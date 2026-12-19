@@ -10,6 +10,7 @@ package app
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,8 +54,12 @@ func hasComponent(t *testing.T, home, name string) {
 		[]byte(name+" installed by loomatic bootstrap\n"), 0o644)
 }
 
-func expectGoCommandsSkipped(t *testing.T, a *testApp, home, name, command string) {
+func expectGoCommandsSkipped(t *testing.T, a *testApp, home, name, command string, names ...string) {
 	t.Helper()
+	listed := filepath.Base(command)
+	if len(names) > 0 {
+		listed = strings.Join(names, ", ")
+	}
 	var lines []string
 	for _, line := range strings.Split(a.out.String(), "\n") {
 		if strings.Contains(line, name+": its Go commands") {
@@ -64,7 +69,7 @@ func expectGoCommandsSkipped(t *testing.T, a *testApp, home, name, command strin
 	if len(lines) != 1 {
 		t.Fatalf("lines %q\n%s", lines, a.out)
 	}
-	if !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: "+name+": its Go commands "+filepath.Base(command)+
+	if !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: "+name+": its Go commands "+listed+
 		" not built: they build with the pinned Go ") ||
 		!strings.HasSuffix(lines[0], "installer/sync.py install --yes --components "+name) {
 		t.Fatalf("line %q", lines[0])
@@ -102,19 +107,56 @@ func TestRexSyncsItsConfigurationAndShimAndSkipsRexAppSettings(t *testing.T) {
 func TestHerdrSyncsItsConfigurationAndLaunchersAndSkipsViaEgress(t *testing.T) {
 	home := tempHome(t)
 	command := formerCommandAt(t, home, "via-egress")
+	// herdr-service and herdr-job, links to the loomux binary (#310): the former launchers stay too.
+	launchers := []string{formerCommandAt(t, home, "herdr-service"), formerCommandAt(t, home, "herdr-job")}
 	a := syncSkipped(t, home, []string{"herdr"}, false)
-	expectGoCommandsSkipped(t, a, home, "herdr", command)
+	expectGoCommandsSkipped(t, a, home, "herdr", command, "loomux", "herdr-service", "herdr-job", "via-egress")
 	if !bytes.Equal(readFile(t, filepath.Join(home, ".config/herdr/config.toml")),
 		readFile(t, filepath.Join(fixtureRepo(t), "dotfiles/herdr/.config/herdr/config.toml"))) {
 		t.Fatal("config.toml")
 	}
-	for _, launcher := range []string{"herdr-service", "herdr-job"} {
-		if !isFile(filepath.Join(home, ".local/bin", launcher)) {
+	for _, launcher := range launchers {
+		if string(readFile(t, launcher)) != formerCommand {
 			t.Fatalf("%s", launcher)
 		}
 	}
+	if lexists(filepath.Join(home, ".local/bin/loomux")) {
+		t.Fatal("loomux built without the pinned Go")
+	}
 	if !isFile(filepath.Join(home, ".local/state/loomatic/herdr.installed")) {
 		t.Fatal("herdr is not marked")
+	}
+}
+
+// test_herdr_keeps_a_former_plugin_until_loomux_builds: a mux-era home's Herdr plugins (their Python script and the
+// manifest that runs it, #310) stay as they are while loomux cannot build; a plugin the home lacks is installed.
+func TestHerdrKeepsAFormerPluginUntilLoomuxBuilds(t *testing.T) {
+	home := tempHome(t)
+	plugins := filepath.Join(home, ".local/share/herdr/plugins")
+	former := map[string]string{"herdr-plugin.toml": "[[events]]\ncommand = \"python3 autoname.py\"\n",
+		"autoname.py": "# the former plugin\n"}
+	for name, data := range former {
+		writeFile(t, filepath.Join(plugins, "autoname", name), []byte(data), 0o644)
+	}
+	a := syncSkipped(t, home, []string{"herdr"}, false)
+	entries, _ := os.ReadDir(filepath.Join(plugins, "autoname"))
+	if len(entries) != len(former) {
+		t.Fatalf("autoname has %d files", len(entries))
+	}
+	for name, data := range former {
+		if string(readFile(t, filepath.Join(plugins, "autoname", name))) != data {
+			t.Fatalf("the former %s changed", name)
+		}
+	}
+	if !strings.Contains(a.out.String(), "[bootstrap] "+filepath.Join(plugins, "autoname")+" stays as it is: its files "+
+		"run loomux, herdr-service, herdr-job, via-egress, not built\n") {
+		t.Fatal(a.out.String())
+	}
+	if !isFile(filepath.Join(plugins, "laneguard/herdr-plugin.toml")) {
+		t.Fatal("a plugin the home lacks is not installed")
+	}
+	if lexists(filepath.Join(home, ".local/bin/loomux")) {
+		t.Fatal("loomux built without the pinned Go")
 	}
 }
 
@@ -136,8 +178,11 @@ func TestWorktrunkSyncsItsConfigurationAndHooksAndSkipsWtHydrate(t *testing.T) {
 func TestGitSyncsItsConfigurationAndScriptsAndSkipsForgeTask(t *testing.T) {
 	home := tempHome(t)
 	command := formerCommandAt(t, home, "forge-task")
+	// git-ff-default (the post-merge loop's other command there), a link to the loomux binary (#310): the former
+	// Python launcher stays.
+	formerFF := formerCommandAt(t, home, "git-ff-default")
 	a := syncSkipped(t, home, []string{"git"}, false)
-	expectGoCommandsSkipped(t, a, home, "git", command)
+	expectGoCommandsSkipped(t, a, home, "git", command, "loomux", "git-ff-default", "forge-task")
 	repo := fixtureRepo(t)
 	for _, file := range [][2]string{{"dotfiles/git/.gitconfig", ".gitconfig"},
 		{"tools/helpers/bin/agent-aware-ssh-sign", ".local/bin/agent-aware-ssh-sign"}} {
@@ -145,8 +190,7 @@ func TestGitSyncsItsConfigurationAndScriptsAndSkipsForgeTask(t *testing.T) {
 			t.Fatalf("%s", file[1])
 		}
 	}
-	// git-ff-default (the post-merge loop's other command there), on the hook Python's interpreter line.
-	if !isFile(filepath.Join(home, ".local/bin/git-ff-default")) {
+	if string(readFile(t, formerFF)) != formerCommand {
 		t.Fatal("git-ff-default")
 	}
 }

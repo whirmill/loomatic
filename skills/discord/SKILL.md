@@ -97,7 +97,7 @@ component is not installed on this machine and stop. `discord-bot --help` and
   or `--max-bytes`); `--file` is the text,
   not an attachment. Never post files through the API by hand.
 - Run a long `wait` (or `typing --for`) so the session is not blocked: in Rex
-  or Herdr as a `mux-job run`, waited on as your root contract's Processes
+  or Herdr as a `loomux-job run`, waited on as your root contract's Processes
   paragraph says; elsewhere in the harness's managed background mode. Never
   with `&`.
 - Exit codes: 1 Discord or network error, 2 usage, ambiguous name or missing

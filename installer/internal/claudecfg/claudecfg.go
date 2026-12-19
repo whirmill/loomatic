@@ -154,7 +154,7 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 		return nil, err
 	}
 	// Every earlier sync's form of the notifier goes (replaced, never doubled).
-	merged, err = hconfig.WithHooks(merged, notify, "Claude", home, []string{filepath.Join(home, hconfig.Notifier)},
+	merged, err = hconfig.WithHooks(merged, notify, "Claude", home, []string{filepath.Join(home, hconfig.Notifier), filepath.Join(home, hconfig.Loomux)},
 		"~/"+harness.Claude.Hooks+" hooks")
 	if err != nil {
 		return nil, err

@@ -156,3 +156,87 @@ func TestTheRootNotifierRunsForARootSessionOnly(t *testing.T) {
 		}
 	}
 }
+
+// With the loomux binary installed (#310) the hooks run it (its notifier and lane session entries) and never the former
+// Python; the loomux notify.toml wins over the former one; a loomux that is no executable file falls back to the Python
+// (test_harness_lane_marker.py's test_the_loomux_binary_runs_the_hooks_before_the_former_python).
+func TestTheLoomuxBinaryRunsTheHooksBeforeTheFormerPython(t *testing.T) {
+	f := newLaneFixture(t)
+	repo, err := fixture.FixtureRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(f.base, "loomux.log")
+	binary := filepath.Join(f.home, hconfig.Loomux)
+	if err := os.MkdirAll(filepath.Dir(binary), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho \"$*\" >> '"+logPath+"'\ncat >/dev/null\nprintf '{}\\n'\n"),
+		0o755); err != nil {
+		t.Fatal(err)
+	}
+	ran := func() []string {
+		data, _ := os.ReadFile(logPath)
+		_ = os.Remove(logPath)
+		return strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(data)), "\n", " | "))
+	}
+	data, _ := os.ReadFile(filepath.Join(repo, "dotfiles/codex/.codex/config.toml"))
+	table, err := py.LoadsTOML(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notify, _ := py.StringList(table.Value("notify"))
+	commands := map[string][]string{"codex": append(notify, `{"type": "agent-turn-complete"}`)}
+	for _, harness := range []string{"claude", "agy"} {
+		command, err := hconfig.NotifyCommand(f.home, harness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands[harness] = []string{"sh", "-c", command}
+	}
+	for harness, command := range commands {
+		if _, python := f.run(t, command, nil); python || strings.Join(ran(), " ") != "--as=loomux-notify hook "+harness+
+			map[bool]string{true: ` {"type": "agent-turn-complete"}`, false: ""}[harness == "codex"] {
+			t.Errorf("%s: the notifier did not run loomux alone (python3 %v)", harness, python)
+		}
+		if _, python := f.run(t, command, lanes["LOOMATIC_LANE"]); python || len(ran()) != 0 {
+			t.Errorf("%s: a notifier ran in a lane", harness)
+		}
+	}
+	for _, harness := range []string{"codex", "agy"} {
+		command, err := hconfig.LaneSessionCommand(f.home, harness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, python := f.run(t, []string{"sh", "-c", command}, lanes["LOOMATIC_LANE"])
+		if got := strings.Join(ran(), " "); python || got != "--as=lane-session "+harness ||
+			(harness == "agy" && strings.TrimSpace(stdout) != "{}") {
+			t.Errorf("%s: the lane session hook ran %q, python3 %v, stdout %q", harness, got, python, stdout)
+		}
+	}
+	// The loomux notify.toml, once there, decides: off here, though the former one says on.
+	config := filepath.Join(f.base, "config/loomux/notify.toml")
+	if err := os.MkdirAll(filepath.Dir(config), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte("enabled = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for harness, command := range commands {
+		if _, python := f.run(t, command, nil); python || len(ran()) != 0 {
+			t.Errorf("%s: the former notify.toml decided beside the loomux one", harness)
+		}
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	// A loomux that is no executable file: the former Python runs.
+	if err := os.Chmod(binary, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for harness, command := range commands {
+		if _, python := f.run(t, command, nil); !python || len(ran()) != 0 {
+			t.Errorf("%s: without an executable loomux the former notifier did not run", harness)
+		}
+	}
+}

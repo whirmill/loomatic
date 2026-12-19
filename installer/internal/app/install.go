@@ -449,7 +449,7 @@ func (a *App) PrintNextSteps(selected []string) {
 	}
 	if has("mux") && !a.Runner.DryRun && ConfiguredMuxBackend(a.Home, a.Lookup) == "" {
 		steps = append(steps, fmt.Sprintf("Choose %s: %s; %s. There is no built-in one: until then, outside a "+
-			"session, lane start, mux-job run and mux-service start stop with this hint", MuxBackendMeaning,
+			"session, lane start, loomux-job run and loomux-service start stop with this hint", MuxBackendMeaning,
 			MuxBackendChoice, MuxBackendLinux))
 	}
 	if has("bash-login") {

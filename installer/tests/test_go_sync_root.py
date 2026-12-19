@@ -635,8 +635,9 @@ def test_worktrunks_wt_hydrate_is_its_go_sync_roots_build_and_the_former_launche
 def test_the_git_components_forge_task_is_its_go_sync_roots_build_and_its_other_files_sync_without_go(
         machine: Machine) -> None:
     # #307: the git component builds ~/.local/bin/forge-task (the forge-pr-workflow skill's command and the remote
-    # post-merge watchdog) beside git-ff-default. Without the pinned Go, its configuration and scripts still sync and it
-    # is recorded (owner decision, #308): only forge-task is skipped, a former file left in place.
+    # post-merge watchdog) beside git-ff-default (#310: a link to the loomux binary it builds). Without the pinned Go,
+    # its configuration and scripts still sync and it is recorded (owner decision, #308): only its Go commands are
+    # skipped, a former file left in place.
     forge, gitconfig = machine.home / ".local/bin/forge-task", machine.home / ".gitconfig"
     # The component's own package (git, a distro one) is not under test here: a pacman that has every package.
     (machine.bin / "pacman").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -647,14 +648,15 @@ def test_the_git_components_forge_task_is_its_go_sync_roots_build_and_its_other_
     code, output = machine.install("--skip-dependency-install", components="git")
     assert code == 0, output[-3000:]
     assert [line for line in output.splitlines() if "git:" in line and "not built" in line] == [
-        f"[bootstrap] Configuration only: git: its Go commands forge-task not built: they build with the pinned "
+        f"[bootstrap] Configuration only: git: its Go commands loomux, git-ff-default, forge-task not built: they "
+        f"build with the pinned "
         f"Go {GO_PIN} (installer/mise.toml), which is not at "
         f"{machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; an explicit install puts it there: "
         "installer/sync.py install --yes --components git"]
     assert forge.read_text(encoding="utf-8") == former and "git" in machine.recorded()
     assert gitconfig.read_bytes() == (machine.repo / "dotfiles/git/.gitconfig").read_bytes()
-    for script in ("agent-aware-ssh-sign", "git-ff-default"):
-        assert (machine.home / ".local/bin" / script).is_file(), script
+    assert (machine.home / ".local/bin/agent-aware-ssh-sign").is_file()
+    assert not (machine.home / ".local/bin/git-ff-default").exists()  # no link without its binary
     # The explicit install brings the pinned Go (the git component's implied go key) and builds forge-task.
     code, output = machine.install(components="git")
     assert code == 0, output[-3000:]
@@ -663,6 +665,9 @@ def test_the_git_components_forge_task_is_its_go_sync_roots_build_and_its_other_
     assert stat.S_IMODE(forge.stat().st_mode) == 0o755
     [args] = [line for line in machine.calls("go-args ") if "forge-task" in line]
     assert args.endswith(" ./tools/forge/cmd/forge-task")
+    [args] = [line for line in machine.calls("go-args ") if "/loomux " in line]
+    assert args.endswith(" ./tools/loomux/cmd/loomux")
+    assert os.readlink(machine.home / ".local/bin/git-ff-default") == "loomux"
     assert [path.read_text(encoding="utf-8") for path in machine.home.rglob("forge-task")
             if "backups" in str(path)] == [former]
     # Every later sync rebuilds it (code arrives with every merge).
@@ -706,6 +711,151 @@ def test_the_engram_components_commands_are_its_go_sync_roots_builds_and_the_for
                if "backups" in str(path)}
     assert backups == former
     assert "engram-memory" in machine.recorded()
+
+
+LINKED_COMPONENT = """
+[components.golinked]
+kind = "sync"
+label = "Go hello under several names (a test fixture)"
+installed_marker = "~/.local/state/loomatic/golinked.installed"
+description = "A fixture component with a multi-call Go command."
+consequences = ["Builds ~/.local/bin/hello with the pinned Go and links hi and hey to it."]
+targets = ["~/.local/bin/hello", "~/.local/bin/hi", "~/.local/bin/hey"]
+
+[[components.golinked.sync_roots]]
+type = "go"
+source = "tools/hello/cmd/hello"
+target = "~/.local/bin/hello"
+links = ["~/.local/bin/hi", "~/.local/bin/hey"]
+
+[[components.golinked.sync_roots]]
+type = "file"
+source = "tools/hello/README"
+target = "~/.local/share/hello/README"
+"""
+
+
+def test_a_go_sync_roots_links_are_managed_symlinks_made_only_once_its_binary_is_built(machine: Machine) -> None:
+    # The coordinator's decision for loomux (#310): a go sync root builds one binary and links its other command names
+    # to it (`links`), managed: a former launcher or another file at a link path moves to the run's backup, a correct
+    # link is left alone, and without the pinned Go nothing is built or linked (the former commands stay, no link
+    # ever dangles).
+    machine.add_component(LINKED_COMPONENT)
+    bin_dir = machine.home / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    former = {"hi": "#!/bin/sh\n# the former hi launcher\n", "hey": "#!/bin/sh\n# the former hey launcher\n"}
+    for name, text in former.items():
+        (bin_dir / name).write_text(text, encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install", components="golinked")
+    assert code == 0, output[-3000:]
+    assert [line for line in output.splitlines() if "not synced" in line or "not built" in line] == [
+        f"[bootstrap] Configuration only: golinked: its Go commands hello, hi, hey not built: they build with the "
+        f"pinned Go {GO_PIN} (installer/mise.toml), which is not at "
+        f"{machine.root / f'mise/mise_data_dir/installs/go/{GO_PIN}/bin/go'}; "
+        "an explicit install puts it there: installer/sync.py install --yes --components golinked"]
+    # Its other files sync (like the mux component's): only the binary and its links wait for the Go.
+    assert (machine.home / ".local/share/hello/README").is_file()
+    assert {name: (bin_dir / name).read_text(encoding="utf-8") for name in former} == former
+    assert not any((bin_dir / name).is_symlink() for name in former) and not (bin_dir / "hello").exists()
+    # The explicit install builds the binary once, then links each name to it; the former launchers go to the backup.
+    code, output = machine.install(components="golinked")
+    assert code == 0, output[-3000:]
+    assert len(machine.calls("go-args ")) == 1
+    assert (bin_dir / "hello").read_text(encoding="utf-8") == "fake binary\n" and not (bin_dir / "hello").is_symlink()
+    for name in former:
+        assert (bin_dir / name).is_symlink() and os.readlink(bin_dir / name) == "hello", name
+        assert f"Linking {bin_dir / name} to hello" in output
+    backups = {path.name: path.read_text(encoding="utf-8") for path in machine.home.rglob("h*")
+               if "backups" in str(path) and path.name in former}
+    assert backups == former
+    # A repeat leaves the correct links alone; a link elsewhere, or a copy, is replaced and backed up as it was.
+    (bin_dir / "hey").unlink()
+    (bin_dir / "hey").symlink_to("/elsewhere/hey")
+    code, output = machine.install("--skip-dependency-install", components="golinked")
+    assert code == 0, output[-3000:]
+    assert f"{bin_dir / 'hi'} is current (a link to hello)" in output
+    assert f"Linking {bin_dir / 'hey'} to hello" in output and os.readlink(bin_dir / "hey") == "hello"
+    assert [os.readlink(path) for path in machine.home.rglob("hey") if "backups" in str(path) and path.is_symlink()] \
+        == ["/elsewhere/hey"]
+    assert "golinked" in machine.recorded()
+
+
+@pytest.mark.parametrize("links", [[], "~/.local/bin/hi", ["~/.local/share/hi"], ["~/.local/bin/hello"],
+                                   ["~/.local/bin/hi", "~/.local/bin/hi"], ["hi"], [1]])
+def test_a_go_sync_roots_links_must_be_other_names_in_its_targets_directory(links: object) -> None:
+    root = {"type": "go", "source": "tools/hello/cmd/hello", "target": "~/.local/bin/hello", "links": links}
+    manifest = load_manifest(REPO / "installer/manifest.toml")
+    manifest["components"]["golinked"] = {"kind": "sync", "label": "x", "description": "x", "consequences": ["x"],
+                                          "targets": [], "sync_roots": [root]}
+    assert any("the links of the go sync root '~/.local/bin/hello'" in issue for issue in validate_manifest(manifest))
+
+
+def test_the_mux_components_loomux_binary_and_its_command_names(machine: Machine) -> None:
+    # #310: the mux component builds ~/.local/bin/loomux and links lane, lane-heavy, loomux-job, loomux-service and,
+    # for one release, mux, mux-job and mux-service to it; the former Python launchers move to the run's backup.
+    bin_dir = machine.home / ".local/bin"
+    bin_dir.mkdir(parents=True)
+    names = ("lane", "lane-heavy", "loomux-job", "loomux-service", "mux", "mux-job", "mux-service")
+    former = {name: f"#!/usr/bin/env python3\n# the former {name} launcher\n"
+              for name in ("lane", "lane-heavy", "mux", "mux-job", "mux-service")}
+    for name, text in former.items():
+        (bin_dir / name).write_text(text, encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install", components="mux")
+    assert code == 0, output[-3000:]
+    assert {name: (bin_dir / name).read_text(encoding="utf-8") for name in former} == former
+    assert not (bin_dir / "loomux").exists() and not (bin_dir / "loomux-job").exists()
+    code, output = machine.install(components="mux")
+    assert code == 0, output[-3000:]
+    [args] = machine.calls("go-args ")
+    assert args.endswith(" ./tools/loomux/cmd/loomux") and " -o " in args
+    assert (bin_dir / "loomux").read_text(encoding="utf-8") == "fake binary\n"
+    assert {name: os.readlink(bin_dir / name) for name in names} == dict.fromkeys(names, "loomux")
+    backups = {path.name: path.read_text(encoding="utf-8") for path in machine.home.rglob("*")
+               if "backups" in str(path) and path.is_file() and path.name in former}
+    assert backups == former
+    assert "mux" in machine.recorded()
+
+
+def test_a_runs_go_directory_the_home_has_stays_until_its_go_command_builds(machine: Machine) -> None:
+    # #310 (Herdr's plugins): a dir sync root whose files run the component's Go command (runs_go) is left as the home
+    # has it while a sync cannot build that command, so its former files keep working; a home without it gets it; the
+    # first run that builds the command replaces it (delete = true: the former files move to the run's backup).
+    machine.add_component('\n[[components.gohello.sync_roots]]\ntype = "dir"\nsource = "tools/hello/plugin"\n'
+                          'target = "~/.local/share/hello/plugin"\ndelete = true\nruns_go = true\n')
+    (machine.repo / "tools/hello/plugin").mkdir()
+    (machine.repo / "tools/hello/plugin/plugin.toml").write_text("runs hello\n", encoding="utf-8")
+    plugin = machine.home / ".local/share/hello/plugin"
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert sorted(path.name for path in plugin.iterdir()) == ["plugin.toml"], "a home without it gets it"
+    (plugin / "plugin.toml").write_text("runs the former plugin.py\n", encoding="utf-8")
+    (plugin / "plugin.py").write_text("# the former plugin\n", encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert f"[bootstrap] {plugin} stays as it is: its files run hello, not built" in output.splitlines()
+    assert {path.name: path.read_text(encoding="utf-8") for path in plugin.iterdir()} == {
+        "plugin.toml": "runs the former plugin.py\n", "plugin.py": "# the former plugin\n"}
+    code, output = machine.install()
+    assert code == 0, output[-3000:]
+    assert machine.target.read_text(encoding="utf-8") == "fake binary\n"
+    assert {path.name: path.read_text(encoding="utf-8") for path in plugin.iterdir()} == {"plugin.toml": "runs hello\n"}
+    assert "stays as it is" not in output
+
+
+@pytest.mark.parametrize("root", [
+    {"type": "file", "source": "tools/hello/README", "target": "~/.local/share/hello/README", "runs_go": True},
+    {"type": "dir", "source": "tools/hello", "target": "~/.local/share/hello", "runs_go": "yes"},
+])
+def test_the_manifest_refuses_runs_go_elsewhere_than_a_dir_sync_root_of_a_component_with_go(
+        machine: Machine, root: dict) -> None:
+    manifest = load_manifest(machine.repo / "installer/manifest.toml")
+    manifest["components"]["gohello"]["sync_roots"].append(root)
+    assert any("runs_go = true is a dir sync root's of a component with a go sync root" in issue
+               for issue in validate_manifest(manifest))
+    manifest["components"]["gohello"]["sync_roots"] = [
+        {"type": "dir", "source": "tools/hello", "target": "~/.local/share/hello", "runs_go": True}]
+    assert any("runs_go = true is a dir sync root's of a component with a go sync root" in issue
+               for issue in validate_manifest(manifest))
 
 
 def add_hello_skill(machine: Machine) -> Path:

@@ -15,6 +15,29 @@ PACKAGE_SOURCES = ("brew", "distro", "mise", "uv")
 GO_SYNC_ROOT = "go"
 
 
+
+def go_links(root: dict[str, Any]) -> list[str]:
+    """A go sync root's links (`links`, optional): other command names of the same binary, each a managed symlink
+    beside its target (in the target's directory) to the target's file name."""
+    return [str(link) for link in root.get("links", [])]
+
+
+def valid_go_links(links: Any, target: str) -> bool:
+    """Whether links are a go sync root's valid links: a list of distinct paths, each a file name in the target's
+    directory other than the target's own."""
+    if not isinstance(links, list) or not links:
+        return False
+    directory, _, own = target.rpartition("/")
+    names = set()
+    for link in links:
+        if not isinstance(link, str) or "/" not in link:
+            return False
+        parent, _, name = link.rpartition("/")
+        if parent != directory or name in ("", ".", "..", own) or name in names:
+            return False
+        names.add(name)
+    return True
+
 def platform_sync_roots(config: Mapping[str, Any], platform: str) -> list[dict[str, Any]]:
     """The sync roots of a component's config that apply on platform (their `platform` or `platforms`, else all)."""
     matched: list[dict[str, Any]] = []
@@ -224,14 +247,22 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 if component.get("kind") != "sync":
                     issues.append(f"components.{name}.sync_roots: a {component.get('kind')} component has only go "
                                   f"sync roots, not {root.get('type')!r} {root.get('source')!r}")
+                elif "runs_go" in root and (root.get("type") != "dir" or root["runs_go"] is not True or not any(
+                        other.get("type") == GO_SYNC_ROOT for other in component.get("sync_roots", []))):
+                    # runs_go: a directory whose files run the component's Go commands (Herdr's plugins, #310)
+                    issues.append(f"components.{name}.sync_roots: runs_go = true is a dir sync root's of a component "
+                                  f"with a go sync root, not {root.get('type')!r} {root.get('source')!r}")
                 continue
             source, target = str(root.get("source", "")), str(root.get("target", ""))
             if (not GO_PACKAGE.fullmatch(source) or not target.startswith("~/")
                     or ".." in target.split("/") or target.endswith("/")
-                    or set(root) - {"type", "source", "target", "platform", "platforms"}):
+                    or set(root) - {"type", "source", "target", "links", "platform", "platforms"}):
                 issues.append(f"components.{name}.sync_roots: a go sync root builds source "
                               "tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than "
-                              f"platform or platforms, not {source!r} -> {target!r}")
+                              f"links, platform or platforms, not {source!r} -> {target!r}")
+            elif "links" in root and not valid_go_links(root["links"], target):
+                issues.append(f"components.{name}.sync_roots: the links of the go sync root {target!r} must be a list "
+                              "of distinct other file names in its directory (~/.../<name>)")
     # [retired.dependencies]: each former dependency name or alias, mapped to the components carrying it now.
     retired = manifest.get("retired", {})
     table = retired.get("dependencies", {}) if isinstance(retired, dict) else None

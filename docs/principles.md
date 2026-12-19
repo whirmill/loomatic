@@ -12,6 +12,10 @@ issue that tracks it when there is one. Older documents number thirteen principl
 
 ## A few words first
 
+- **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync.py`, Python with
+  its Go port beside it) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
+  the Go units under `tools/`: `loomux` (the multiplexer layer: `lane`, `loomux-job`, `loomux-service`),
+  `agent-memory`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
 - **Harness:** an AI coding command-line program. Loomatic configures four of them: Claude Code, Codex, Pi and
   Antigravity CLI (`agy`).
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from
@@ -64,7 +68,7 @@ names (abbreviations and typos that fd cannot match), `jq` and `yq` for JSON, YA
 structural search and rewrites, `uv` honoring the lockfile, and ShellCheck, `shfmt -d` and actionlint on changed
 shell scripts and workflows. Any static analyzer runs only with local rules, never a remote rule registry or
 `--config auto`: the rule is tool-neutral, so it holds wherever an analyzer comes from. Example: to find where a
-setting is read, `rg -l 'routing.toml' tools/mux/` prints a few file names instead of hundreds of matching lines.
+setting is read, `rg -l 'routing.toml' tools/loomux/` prints a few file names instead of hundreds of matching lines.
 
 No TUIs (#264): a full-screen or interactive program (fzf without `--filter`, k9s, lazydocker, harlequin, posting,
 a pager, `watch`, bare `dive`) waits for a keypress no one sends or never exits, so an agent uses the tool's batch
@@ -101,9 +105,9 @@ holds), `golang.org/x/sys` and `golang.org/x/term`, with their transitive module
 `go.sum`, verified by the Go checksum database, and downloaded once into the module cache, never vendored (sqlite and
 its libc alone would add about 141 MB to the repository): an explicit install and CI download them, the
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
-`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): until its last stage,
-the units are still Python (typed, standard-library-first, uv-locked), each retiring when its Go port reaches parity,
-one unit per stage. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
+`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
+Go now (the last, loomux, #310); the installer is still Python (typed, standard-library-first, uv-locked) beside its
+Go port, which replaces it once at parity. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
 rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
@@ -207,13 +211,13 @@ reviewer of another vendor ([principle 8](#8-tested-changes-and-cross-vendor-rev
 **What: Rex and Herdr as peers.** **Goal, partly in place** (owner decision, narrowed to code parity with one
 backend per machine, #239): the root-session rules above hold today; this half does not fully match the code yet
 (see Status). Code parity, not install parity. Orchestration works the same on both multiplexers: `lane`,
-`mux-job`, `mux-service`, `lane-heavy` and notifications, through one provider interface, with capabilities and
+`loomux-job`, `loomux-service`, `lane-heavy` and notifications, through one provider interface, with capabilities and
 contract tests on both fakes. A change to one of them lands on both in the same change. Where a multiplexer
 simply has a feature the other lacks (for example Rex's status display of any program, or Herdr's local interface
 on Linux), it is to be a declared capability: a command that needs it exits 69 on the other backend and names the
 gap, instead of a poor imitation. Neither backend is preferred, and there is no built-in default one. Each machine
 installs and runs only the backend it chose (`install --mux-backend`, the overlay's or the home's
-`~/.config/mux/config.toml` from `mux backend set`); the other is an opt-in component. Told nothing, an
+`~/.config/loomux/config.toml` from `loomux backend set`); the other is an opt-in component. Told nothing, an
 interactive install asks which backend, and a non-interactive one (`--yes`) installs none and says how to
 choose, without failing the rest of the install. A profile may name its backend (`access-only`: Rex): a profile
 is the owner's selection, not a built-in default. A backend a machine already has stays: an install never
@@ -228,7 +232,7 @@ Code coordinator can ask Codex for a review. Authority stays in one place: a lan
 user allowed, never widen it. One coordinator lane per project lets one person steer several projects without one
 coordinator being flooded by the events of every lane, and without giving a delegate more than the owner wrote
 down. You choose the terminal you like, per machine, and lose nothing in orchestration. One shared core
-(`mux_lane`, `mux_job.core`, `mux_service.core` under `tools/mux/lib/`) keeps the two multiplexers from drifting.
+(`lane`, `job` and `service` under `tools/loomux/internal/`) keeps the two multiplexers from drifting.
 Installing and running one backend per machine keeps each machine simple (one server, one set of integrations);
 parity lives in the code and its tests on both fakes, not in what every machine installs.
 
@@ -242,22 +246,23 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   and outside every lane record), and a fixed depth in code (each level adds latency and dilutes who answered
   what, so the default stays one level, which covers a project per sub-coordinator; the owner may raise
   `LANE_MAX_DEPTH` where a deeper tree pays off).
-- Emulating a missing native feature badly on the other backend; a built-in default backend (in the mux commands
+- Emulating a missing native feature badly on the other backend; a built-in default backend (in the loomux commands
   or in the installer's defaults: neither `rex` nor `herdr` is a default component); install parity, the default
   install bringing both backends to every machine, which ran a second server and its integrations on machines that
   never used them.
 
 **Status (Rex and Herdr).** The rule and the table of capability differences are in
-[`docs/mux.md`](mux.md#parity-between-rex-and-herdr). Until the tracking issues close:
-- there is no built-in default backend: when nothing selects one (no session, no `MUX_BACKEND`,
-  no machine choice from `mux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
-  that create something (`lane start`, `mux-job run`, `mux-service start`) exit 2 naming
-  `mux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
+[`docs/loomux.md`](loomux.md#parity-between-rex-and-herdr). Until the tracking issues close:
+- there is no built-in default backend: when nothing selects one (no session, no `LOOMUX_BACKEND`,
+  no machine choice from `loomux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
+  that create something (`lane start`, `loomux-job run`, `loomux-service start`) exit 2 naming
+  `loomux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
   backend;
-- the capabilities are declared in that table and in code (`mux_shared.CAPABILITIES`, matching the table's Flag,
-  Rex and Herdr columns); `mux_shared.require_capability` is the exit-69 refusal of a command that needs one, used
-  so far by `mux-service closed` (pane-state-hook, absent on Rex); exit 69 from `not_implemented` in
-  `tools/mux/lib/mux_shared.py` still marks a recorded parity gap that is not implemented yet;
+- the capabilities are declared in that table and in code (`shared.Capabilities` in
+  `tools/loomux/internal/shared/backends.go`, matching the table's Flag, Rex and Herdr columns);
+  `shared.RequireCapability` is the exit-69 refusal of a command that needs one, used so far by `loomux-service closed`
+  (pane-state-hook, absent on Rex); exit 69 from `shared.NotImplemented` still marks a recorded parity gap that is not
+  implemented yet;
 - known gaps between the backends are tracked as bugs in issue #141;
 - one backend per machine (#239) is in the installer: `installer/manifest.toml`'s `[defaults.components]` names no
   backend, the machine's choice selects one (`installer/tests/test_one_backend_per_machine.py`), the `access-only`
@@ -282,30 +287,28 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   `installer/tests/test_antigravity_bootstrap.py`); `/swarm` itself, a slash command, is refused by the contract text, and
   the hook on the swarm and workflow tools is not verified with a model run. agy fails a user hook open
   ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
-- The start role check, `start_role()` in `tools/mux/lib/mux_lane/api.py`: only a root and a coordinator lane start
+- The start role check, `StartRole()` in `tools/loomux/internal/lane/api.go`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
-  the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`coordinator_lane()`).
+  the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`CoordinatorLane()`).
   Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
-  `lane start` checks the depth once, before anything is created (`depth_refusal()` in
-  `tools/mux/lib/mux_lane/starting.py`, the setting `LANE_MAX_DEPTH` read by `max_depth()` in
-  `tools/mux/lib/mux_lane/config.py`); `tools/mux/lib/mux_lane/scope.py` finds a coordinator lane's lanes (`parent` and
+  `lane start` checks the depth once, before anything is created (`DepthRefusal()` in
+  `tools/loomux/internal/lane/starting.go`, the setting `LANE_MAX_DEPTH` read by `MaxDepth()` in
+  `config.go`); `closing.go` finds a coordinator lane's lanes (`parent` and
   `coordinator` in their records) for the `lane status` tree and `close --cascade`. That it drives only the lanes it
-  started is the contract's, not code's. `tools/mux/tests/lane/test_lane_sub_coordinator.py` checks the role on every harness,
-  the depth, tree, cascade and escalation, and `tools/mux/tests/lane/test_lane_sub_coordinator_tree.py` the rest on Rex and
+  started is the contract's, not code's. `tools/loomux/internal/lane/subcoord_test.go` checks the role on every harness,
+  the depth, tree, cascade and escalation, and `subtree_test.go` and `subtree_rex_test.go` the rest on Rex and
   Herdr, local and `--machine`.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
   guard and its capabilities are retired, the contract and the owner's review are the controls).
-- Rex and Herdr, today: the shared core above (the service lifecycle included: `mux_service.core`, with thin backend
-  adapters), the lane provider Protocol (`LaneProvider` in
-  `tools/mux/lib/mux_provider.py`, `LaneBackend` in `tools/mux/lib/mux_lane/backend.py`, checked by
-  `tools/mux/tests/check_lane_types.py`), the generic suites that run each tool's core once in process against the
-  in-memory fake provider (for example `tools/mux/tests/tools/test_mux_job_generic.py`), and one provider contract suite,
-  `tools/mux/tests/tools/test_mux_provider_contract.py`, one case per primitive and capability parameterized over the Rex
-  and Herdr providers on their fakes (with the capability table against
-  `docs/mux.md` and the seams of `mux_shared.SEAMS`); each provider's own forms in its suite
-  (`test_mux_herdr_provider.py`, `tests/lane/test_lane_rex*.py`).
+- Rex and Herdr, today: the shared core above (the service lifecycle included: `internal/service`, with thin backend
+  runners), the lane provider interface (`LaneBackend` in `tools/loomux/internal/lane/backend.go`, over the Go
+  interface `provider.Provider`, which the compiler checks), the generic suites that run each tool's core once in
+  process against the in-memory fake provider (for example `tools/loomux/internal/job`'s), and one provider contract
+  suite, `tools/loomux/internal/provider/contract_*_test.go`, one case per primitive and capability parameterized over
+  the Rex and Herdr providers on their fakes (with the capability table against `docs/loomux.md` and the seams of
+  `shared.Seams`); each provider's own forms in its suite (the Herdr provider's, `internal/lane/rex*_test.go`).
 
 ## 4. Your subscriptions, no surprise bills, no silent fallback
 
@@ -323,7 +326,7 @@ harness into another: your Claude subscription stays in Claude Code, and Pi's si
 without anyone noticing: a review done by a weaker model is not the review you asked for.
 
 **The one exception: a declared route chain.** A role in your machine-local routing table
-(`~/.config/mux/routing.toml`) may declare an ordered route chain, `[[roles.<role>.routes]]` (entry 1 its primary,
+(`~/.config/loomux/routing.toml`) may declare an ordered route chain, `[[roles.<role>.routes]]` (entry 1 its primary,
 the others its fallbacks, at most 6), and your table entry is the decision that lets `lane start --role` walk it
 for a *new* lane ([route chain](orchestration.md#route-chain-and-quota-markers)); an ordered chain with
 listed metered entries is your decision (#221), so routine quota walls need no table edit. A fallback entry on a
@@ -387,31 +390,31 @@ rent GPUs. They are not default components and spend money only when you start t
 - Codex: `dotfiles/codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
   login and refuses an API key unless a machine opts in through its `config.local.toml`; checked in
   `installer/tests/test_codex_config_render.py`.
-- `tools/mux/lib/mux_lane/routing.py`: a role's chain has 1 to `MAX_CHAIN` routes, never two identical, never mixed
+- `tools/loomux/internal/lane/routing.go`: a role's chain has 1 to `MaxChain` routes, never two identical, never mixed
   with the single-route shape (the former single fallback read for one release as entry 2, with a warning); a
-  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checked_fallbacks`, at load); an
-  effort above `max_effort` in the table is refused; `tools/mux/tests/lane/test_lane_start.py`
-  (`test_role_refusals_create_nothing`), `tools/mux/tests/lane/test_lane_billing.py`
-  (`test_an_unlisted_metered_fallback_entry_refuses_the_table_in_every_mode`,
-  `test_no_marker_state_reaches_an_unlisted_metered_route`).
+  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checkedFallbacks`, at load); an
+  effort above `max_effort` in the table is refused; `tools/loomux/internal/lane/start_test.go`
+  (`TestRoleRefusalsCreateNothing`), `billing2_test.go`
+  (`TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode`,
+  `TestNoMarkerStateReachesAnUnlistedMeteredRoute`).
 - Billing settings ([billing settings](orchestration.md#billing-settings)): the routing table's
   `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
-  `routing.check_billing`, the one validator every attempted route of `lane start` passes before its login
+  `CheckBilling` (`routing_plan.go`), the one validator every attempted route of `lane start` passes before its login
   check, so a metered route, an effort above the cap or an ambiguous Pi route never starts without the
-  user's setting; `tools/mux/tests/lane/test_lane_billing.py`. The harness billing defaults above are overridable only
+  user's setting; `tools/loomux/internal/lane/billing_test.go` and `billing2_test.go`. The harness billing defaults above are overridable only
   through `~/.config/loomatic/billing.local.toml` (Claude, Antigravity) and `config.local.toml` (Codex), each
   reported, root-only values reapplied last and any non-billing key refused
   (`installer/lib/loomatic_installer/billing_config.py`; `installer/tests/test_billing_overrides.py`).
-- `tools/mux/lib/mux_lane/starting.py`: `logged_out()` decides the positive "not logged in" answer, `routed_check()`
+- `tools/loomux/internal/lane/starting.go`: `LoggedOut()` decides the positive "not logged in" answer, `RoutedCheck()`
   walks the chain (skipping a marked or logged-out entry, stopping on anything else) and prints `FALLBACK:`;
-  `tools/mux/lib/mux_lane/quota.py` writes
+  `quota.go` writes
   markers only from `lane wait` and `lane watch`, on a quota error of the failed lane's own harness
-  (`quota.DETECTORS`: Pi's structured error on Rex, the screen error line that failed the lane), and from
-  `lane start` (`on_startup`), on such an error before any prompt; `tools/mux/lib/mux_lane/rerouting.py` is
-  `lane reroute`. `tools/mux/tests/lane/test_lane_reroute.py` and `test_lane_forwarding.py`
-  (`ForwardedRouteTests`) cover the start-time walk and `lane reroute` on Herdr, Rex and a forwarded start.
-  `tools/mux/tests/lane/test_lane_fallback.py` covers the chain's refusals, the walk, `--route N`, `lane route`,
-  the logged-out answers, the markers and that `--resume` never switches; `tools/mux/tests/lane/test_lane_quota.py` each detector on its sample, a
+  (`Detectors`: Pi's structured error on Rex, the screen error line that failed the lane), and from
+  `lane start`, on such an error before any prompt; `rerouting.go` is
+  `lane reroute`. `tools/loomux/internal/lane/reroute_test.go`, `reroute2_test.go` and `forwarding6_test.go` (the
+  forwarded routes) cover the start-time walk and `lane reroute` on Herdr, Rex and a forwarded start.
+  `fallback_test.go` to `fallback5_test.go` cover the chain's refusals, the walk, `--route N`, `lane route`,
+  the logged-out answers, the markers and that `--resume` never switches; `quota_test.go` and `quota2_test.go` each detector on its sample, a
   Claude lane's prose and tool output setting none (and the known residual), the holds per class,
   `lane quota mark`'s flags, a marked fallback entry skipped and a FAILED lane's wait and close on Herdr and Rex.
 - [Routing](orchestration.md#accounts-quota-and-failures): the stop-and-ask procedure for
@@ -425,7 +428,7 @@ rent GPUs. They are not default components and spend money only when you start t
 logs, caches and per-machine settings live in files on your machine that are never committed: shell secrets
 in `~/.config/zsh/secrets.zsh`, your Git identity in `~/.gitconfig.local`, SSH hosts in
 `~/.ssh/config.local`, local Codex overrides in `~/.codex/config.local.toml`, your reply language and model
-phrases in `~/.config/loomatic/profile.toml`, your lane routes in `~/.config/mux/routing.toml`. On a normal install the bootstrap
+phrases in `~/.config/loomatic/profile.toml`, your lane routes in `~/.config/loomux/routing.toml`. On a normal install the bootstrap
 seeds some of them from examples and never overwrites them. The committed root contracts are the neutral
 default: English, no personal model or account, and a new default embeds no personal host, account or key. The
 harness settings are not neutral: they ship the author's default models (listed in the
@@ -478,8 +481,10 @@ the rest needs the owner's approval. The costly mistakes are three:
   need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
   required checks), and by the owner's approval elsewhere.
 
-The managed hooks run on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`), never on the first
-`python3` on PATH; a hook that refuses (Engram's) refuses when that Python is missing, with one line naming the fix.
+The managed hooks run their Go commands (`~/.local/bin/agent-memory-hook`, `~/.local/bin/loomux`); a hook that
+refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. For one release
+a former Python hook a Go-less sync kept runs on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`),
+never on the first `python3` on PATH.
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
 
@@ -489,9 +494,9 @@ granted with `lane start --allow`. It was friction against mistakes, never a sec
 command a check; the owner accepted the risks without it (a lane that ignores its brief could merge a green pull
 request, force-push or delete the default branch of a private repository without server rules, reach production
 through the environment it inherits, push to a non-owning remote, run `forge-task ready`/`finish` or background
-with `&`). The contract text and the owner's review are the controls. For one release an always-allow stub stays
-at the guard's installed path in `~/.local/lib/mux` for the sessions started before the sync, which still run its
-hook.
+with `&`). The contract text and the owner's review are the controls. The always-allow stub that stayed at the
+guard's installed path in `~/.local/lib/mux` for the sessions started before that sync went with mux's Python (#310):
+[cleanup.md](cleanup.md) removes it.
 
 **Limits.** The harnesses run with broad permissions (Claude Code's baseline uses `bypassPermissions`, Codex's
 `approval_policy = "never"` with `sandbox_mode = "danger-full-access"`, and `lane start` launches every harness
@@ -500,7 +505,7 @@ session in scope; the real guarantee is a credential a session does not have.
 
 **Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
 their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 6);
-`tools/mux/tests/lane/test_lane_start.py` (`test_role_refusals_create_nothing`); `installer/tests/test_bootstrap_overlay.py`;
+`tools/loomux/internal/lane/start_test.go` (`TestRoleRefusalsCreateNothing`); `installer/tests/test_bootstrap_overlay.py`;
 `installer/sync.py render-contracts` with `tests/repo/test_root_contracts.py`
 (`test_a_bad_profile_stops_the_install_before_any_write`); `installer/lib/loomatic_installer/harness_config.py` (`HOOK_PYTHON`) with
 `installer/tests/test_python_hygiene.py` and `tests/repo/test_python_hygiene.py`.
@@ -514,8 +519,8 @@ their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 
 time, across machines. An agent preserves edits it did not make: it never reverts, overwrites or stashes them, and
 removes only clean worktrees it owns, never with `wt merge` cleanup.
 
-*Owned, visible processes.* Agents never background a command with `&`: a long wait or check runs as a `mux-job`,
-a persistent service as a `mux-service` in its own pane, or through the harness's own background mode. Databases
+*Owned, visible processes.* Agents never background a command with `&`: a long wait or check runs as a `loomux-job`,
+a persistent service as a `loomux-service` in its own pane, or through the harness's own background mode. Databases
 run only in Docker on 127.0.0.1. An agent never kills shared sessions or processes by name and never attaches to,
 types into or closes a terminal it does not own, yours included.
 
@@ -539,12 +544,12 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
 - `contracts/common/worktrees.md`; "never raw git branch/switch/worktree", "One writer per worktree and per
   external system or app, across machines", "preserve unrelated edits and others' work" and "no `wt merge`
   cleanup" are invariants in `tests/repo/test_root_contracts.py`.
-- `lane start --wt-branch` refuses a second writer in the worktree of an active lane or of a running `mux-job`, and
+- `lane start --wt-branch` refuses a second writer in the worktree of an active lane or of a running `loomux-job`, and
   claims the resolved worktree until its record names it, local and forwarded starts alike
-  (`tools/mux/lib/mux_lane/starting.py`, `checkouts.py` `cwd_taken`); `forge-task finish` keeps a worktree a
-  running `mux-job` uses (`tools/forge/internal/forgetask/finishing.go` `removeWorktree`).
+  (`tools/loomux/internal/lane/starting.go`, `checkouts.go` `CwdTaken`); `forge-task finish` keeps a worktree a
+  running `loomux-job` uses (`tools/forge/internal/forgetask/finishing.go` `removeWorktree`).
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
-  services use `mux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
+  services use `loomux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
   not own, the user's included" are invariants in `tests/repo/test_root_contracts.py`.
 - No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
   control.
@@ -605,7 +610,7 @@ test can still fail where the change itself does not show it.
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
-  retired role (`tools/mux/tests/lane/test_lane_start.py`).
+  retired role (`tools/loomux/internal/lane/start_test.go`).
 
 ## Changing a principle
 

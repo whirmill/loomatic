@@ -1,0 +1,1300 @@
+package lane
+
+// `lane start` (starting.py): the route walk, the login check, the admission, the reservation and the start itself,
+// here or forwarded to --machine.
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/heavy"
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
+)
+
+// StartArgs are `lane start`'s arguments and what the start sets on them on its way.
+type StartArgs struct {
+	RoleArgs
+	Name, Cwd, Workspace, Machine, WtBranch string
+	Base                                    *string
+	Force, ShareCwd                         bool
+	RouteTaken                              *pyjson.Object
+	KeepBrief                               *pyjson.Object
+	Announce                                func()
+	AdmissionEvent                          *pyjson.Object
+	AdmissionDown                           []string
+}
+
+// AgentArgs are the harness's arguments: full access, the kind's lane arguments, model and effort; agy's session
+// settings with trusted, Codex's session-only trust of trusted; Claude's `--autocompact window`.
+func AgentArgs(kind, model, effort string, trusted []string, window string) []string {
+	args := append(append([]string{}, Access[kind]...), LaneArgs[kind]...)
+	if kind == "agy" {
+		args = append(args, "--settings", AgySessionSettings(trusted))
+	}
+	switch kind {
+	case "codex":
+		if len(trusted) > 0 {
+			args = append(args, "-c", CodexSessionOverride(trusted))
+		}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		if effort != "" {
+			args = append(args, "-c", "model_reasoning_effort="+effort)
+		}
+	case "claude", "agy":
+		if window != "" && kind == "claude" {
+			args = append(args, "--autocompact", window)
+		}
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		if effort != "" {
+			args = append(args, "--effort", effort)
+		}
+	default:
+		if model != "" {
+			args = append(args, "--model", model)
+		}
+		if effort != "" {
+			args = append(args, "--thinking", effort)
+		}
+	}
+	return args
+}
+
+// AutocompactWindow is a non-coordinator Claude lane's context window on Opus (#142).
+const AutocompactWindow = "600k"
+
+// Autocompact is the lane's `--autocompact` window ("" for none).
+func Autocompact(kind, model, role string) string {
+	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && role != "coordinator" {
+		return AutocompactWindow
+	}
+	return ""
+}
+
+// AgyHeadlessSignin is what a failed agy login check over SSH on Linux adds.
+const AgyHeadlessSignin = "on Linux over SSH agy reads no desktop keyring: sign in once for headless use, see " +
+	"docs/antigravity.md, \"Linux: sign in for headless use\""
+
+// LoginRemedy is what a failed login check adds.
+func LoginRemedy(kind string, overSSH bool, platform string) string {
+	if platform == "" {
+		platform = runtime.GOOS
+	}
+	if kind == "agy" && overSSH && strings.HasPrefix(platform, "linux") {
+		return " (" + AgyHeadlessSignin + ")"
+	}
+	return ""
+}
+
+// JSONAnswer is a login check's JSON object: its whole stdout, else its last line; nil otherwise.
+func JSONAnswer(stdout string) *pyjson.Object {
+	stripped := pyStrip(stdout)
+	lines := splitLines(stripped)
+	last := ""
+	if len(lines) > 0 {
+		last = lines[len(lines)-1]
+	}
+	for _, text := range []string{stripped, last} {
+		if value, err := pyjson.Loads(text); err == nil {
+			if object, ok := value.(*pyjson.Object); ok {
+				return object
+			}
+		}
+	}
+	return nil
+}
+
+// LoggedOut is whether a login check's answer is a positive "logged out", the one failure a chain walk skips.
+func LoggedOut(kind string, code int, stdout, text string) bool {
+	if code != 0 && code != 1 {
+		return false
+	}
+	switch kind {
+	case "pi":
+		answer := JSONAnswer(stdout)
+		return code == 1 && answer != nil && (pyjson.Eq(answer.Value("status"), "not_ready") ||
+			answer.Value("loggedIn") == false)
+	case "claude":
+		answer := JSONAnswer(stdout)
+		return (answer != nil && answer.Value("loggedIn") == false) || strings.Contains(text, "Not logged in")
+	case "codex":
+		return strings.Contains(strings.ToLower(text), "not logged in")
+	}
+	return strings.Contains(strings.ToLower(text), "not logged into antigravity") || text == ""
+}
+
+// preflightRun is runText as Preflight calls it (a seam: the Python tests patch starting.subprocess.run).
+var preflightRun = runText
+
+// Preflight is the target's own login status command; LoginFailed only when it answered "logged out".
+func Preflight(kind, model string, overSSH bool) (string, error) {
+	commands := map[string][]string{"agy": {"agy", "models"}, "claude": {"claude", "auth", "status"},
+		"codex": {"codex", "login", "status"}, "pi": {"pi", "auth", "check", "--model", model, "--json", "--no-refresh"}}
+	command, ok := commands[kind]
+	if !ok {
+		panic("KeyError: " + pyjson.Quote(kind))
+	}
+	if kind == "pi" && model == "" {
+		return "login not checked: Pi needs --model for `pi auth check`", nil
+	}
+	code, out, errOut, err := preflightRun(command, 30*time.Second, nil)
+	if err != nil {
+		return "", Fail("%s: login check failed (%s)", kind, osErrorText(err))
+	}
+	text := pyStrip(out + errOut)
+	if LoggedOut(kind, code, out, text) {
+		return "", LoginFailed(fmt.Sprintf("%s is not logged in: %s%s. Login belongs to the user.", kind, cut(text, 300),
+			LoginRemedy(kind, overSSH, "")))
+	}
+	if code != 0 {
+		return "", Fail("%s: login check failed (exit %d, no logged-out answer): %s", kind, code,
+			orDefault(cut(text, 300), "no output"))
+	}
+	return fmt.Sprintf("login ok (%s)", kind), nil
+}
+
+// CheckAnswer is a login check's answer: {"login", "cwd", "billing"}.
+type CheckAnswer struct{ Login, Cwd, Billing string }
+
+// LoginCheck is the login check of the start's route, here where the lane runs; the route's billing first.
+func LoginCheck(args *StartArgs) (CheckAnswer, error) {
+	line, err := CheckBilling(&args.RoleArgs, nil)
+	if err != nil {
+		return CheckAnswer{}, err
+	}
+	cwd := expandUser(args.Cwd)
+	if !isDir(cwd) {
+		return CheckAnswer{}, Fail("%s is not a directory on this machine", args.Cwd)
+	}
+	login, err := Preflight(args.Kind, args.Model, Forwarded != nil)
+	if err != nil {
+		return CheckAnswer{}, err
+	}
+	return CheckAnswer{login, realpath(absPath(cwd)), line}, nil
+}
+
+// absPath is a path made absolute against the working directory.
+func absPath(path string) string {
+	if absolute, err := filepath.Abs(path); err == nil {
+		return absolute
+	}
+	return path
+}
+
+// MarkerText is why a quota marker skips a route.
+func MarkerText(marker *pyjson.Object) string {
+	return fmt.Sprintf("quota marker %s until %s (%s quota clear %s lifts it)", pyjson.Str(marker.Value("key")),
+		UntilText(marker.Value("until"), nil), Tool, pyjson.Str(marker.Value("key")))
+}
+
+// skip is one entry a walk skipped, with why.
+type skip struct {
+	route Route
+	why   string
+}
+
+func skippedText(skipped []skip) string {
+	parts := make([]string, len(skipped))
+	for index, item := range skipped {
+		parts[index] = fmt.Sprintf("%s (%s)", item.route.Shown(), item.why)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// TakenRecord is the record's `route`: the entry taken (1-based), the chain's length and every skip; nil for entry 1
+// unskipped.
+func TakenRecord(plan *RoutePlan, index int, skipped []skip) *pyjson.Object {
+	if index == 0 && len(skipped) == 0 {
+		return nil
+	}
+	items := []any{}
+	for _, item := range skipped {
+		items = append(items, pyjson.NewObject("route", item.route.Fields(), "reason", cut(collapseSpaces(item.why), 300)))
+	}
+	record := pyjson.NewObject("index", index+1, "of", len(plan.Routes), "skipped", items)
+	if plan.Mode == "pinned" {
+		record.Set("by", plan.OffReason)
+	}
+	return record
+}
+
+// announce is what a start on index prints once it runs: one FALLBACK: line, the billing line, the route line.
+func announce(plan *RoutePlan, index int, skipped []skip, answer CheckAnswer) {
+	if index != 0 {
+		why := orDefault(plan.OffReason, "None")
+		if len(skipped) > 0 {
+			why = "skipped " + skippedText(skipped)
+		}
+		fmt.Fprintf(stdout, "FALLBACK: role %s: %s -> route %d/%d %s: %s\n", plan.Role, plan.Primary().Shown(), index+1,
+			len(plan.Routes), plan.Routes[index].Shown(), why)
+	}
+	if answer.Billing != "" {
+		fmt.Fprintln(stdout, answer.Billing)
+	}
+	fmt.Fprintln(stdout, plan.Line(index))
+}
+
+// activeMarker is ActiveMarker (a seam: the Python tests patch starting.quota.active).
+var activeMarker = ActiveMarker
+
+// RoutedCheck walks the role's chain (an auto plan) from entry 1 (plan.First for `lane reroute`), skipping an entry
+// an unexpired quota marker names, whose login check answers "logged out", or whose harness came up on its quota or
+// credit error before any prompt; any other error stops the start (fail closed). A pinned or off plan starts its one
+// entry. check: LoginCheck here, a forwarded attempt's whole start; run: the start itself (nil: check ran it).
+func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), run func(CheckAnswer) error) (CheckAnswer,
+	error) {
+	if check == nil {
+		check = LoginCheck
+	}
+	plan := args.RoutePlan
+	goOn := func(answer CheckAnswer, say func()) error {
+		if run == nil {
+			say()
+			return nil
+		}
+		args.Announce = say
+		defer func() { args.Announce = nil }()
+		return run(answer)
+	}
+	if plan == nil {
+		answer, err := check(args)
+		if err != nil {
+			return answer, err
+		}
+		return answer, goOn(answer, func() {
+			if answer.Billing != "" {
+				fmt.Fprintln(stdout, answer.Billing)
+			}
+		})
+	}
+	if plan.Mode != "auto" {
+		index := plan.Pinned
+		route := plan.Routes[index]
+		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
+			fmt.Fprintf(stdout, "warning: quota marker %s until %s names this route; starting it anyway (%s)\n",
+				pyjson.Str(marker.Value("key")), UntilText(marker.Value("until"), nil), orDefault(plan.OffReason, "None"))
+		}
+		Take(&args.RoleArgs, route)
+		args.RouteTaken = TakenRecord(plan, index, nil)
+		answer, err := check(args)
+		if err != nil {
+			return answer, err
+		}
+		return answer, goOn(answer, func() { announce(plan, index, nil, answer) })
+	}
+	var skipped []skip
+	for index, why := range plan.FirstWhys {
+		skipped = append(skipped, skip{plan.Routes[index], why})
+	}
+	for index, route := range plan.Routes {
+		if index < plan.First {
+			continue
+		}
+		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
+			skipped = append(skipped, skip{route, MarkerText(marker)})
+			continue
+		}
+		Take(&args.RoleArgs, route)
+		args.RouteTaken = TakenRecord(plan, index, skipped)
+		answer, err := check(args)
+		if err != nil {
+			switch {
+			case isKind(err, startupQuotaErr):
+				skipped = append(skipped, skip{route, asLane(err).Reason})
+				continue
+			case isKind(err, loginFailedErr):
+				skipped = append(skipped, skip{route, "login check failed: " + collapseSpaces(errText(err))})
+				continue
+			case isLane(err) && len(skipped) > 0:
+				return answer, FailCode(asLane(err).Code, "role %s: skipped %s, and route %d/%d %s fails: %s", plan.Role,
+					skippedText(skipped), index+1, len(plan.Routes), route.Shown(), errText(err))
+			}
+			return answer, err
+		}
+		shown, at := append([]skip{}, skipped...), index
+		err = goOn(answer, func() { announce(plan, at, shown, answer) })
+		if isKind(err, startupQuotaErr) {
+			fmt.Fprintf(stdout, "%s; the walk goes on\n", errText(err))
+			skipped = append(skipped, skip{route, asLane(err).Reason})
+			continue
+		}
+		return answer, err
+	}
+	args.RouteTaken = nil
+	return CheckAnswer{}, Fail("role %s: every route of its chain is skipped: %s; nothing was started", plan.Role,
+		skippedText(skipped))
+}
+
+var (
+	modelPrefix  = regexp.MustCompile(`^claude|[-_. ]`)
+	modelSpaces  = regexp.MustCompile(`[-_. ]`)
+	modelGeneric = regexp.MustCompile(`(?i)opus|sonnet|haiku|fable|gemini|gpt-|glm|claude max| high| medium`)
+)
+
+// ModelLine is the model line from the lane's screen; settleS re-reads a screen still being drawn.
+func ModelLine(name, model string, settleS float64) string {
+	parts := strings.Split(strings.ToLower(model), "/")
+	wanted := modelPrefix.ReplaceAllString(parts[len(parts)-1], "")
+	deadline := time.Now().Add(seconds(settleS))
+	for {
+		lines := LaneScreen(name)
+		if lines == nil {
+			return "model: screen not readable"
+		}
+		for _, line := range lines {
+			flat := modelSpaces.ReplaceAllString(strings.ToLower(line), "")
+			if (wanted != "" && strings.Contains(flat, wanted)) || (wanted == "" && modelGeneric.MatchString(line)) {
+				return "model: " + cut(line, 160)
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return "model: no model line on screen; check it before prompting"
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// ExistingLane is why name cannot be started again ("" when it can): its start record here, a flat record of that
+// name, or a live agent of that name there.
+func ExistingLane(name string) string {
+	if flat := FlatRecordNote(name); flat != "" {
+		return name + ": " + flat
+	}
+	record := StartRecord(name)
+	if record.Len() == 0 {
+		record = Pointer(name)
+	}
+	if record != nil {
+		where := ""
+		if record.Truthy("machine") {
+			where = " on " + pyjson.Str(record.Value("machine"))
+		}
+		pane, coordinator := "?", "?"
+		if record.Truthy("pane_id") {
+			pane = pyjson.Str(record.Value("pane_id"))
+		}
+		if record.Truthy("coordinator") {
+			coordinator = pyjson.Str(record.Value("coordinator"))
+		}
+		return fmt.Sprintf("a lane named %s is already recorded (pane %s%s, coordinator %s): pick another name "+
+			"(%s-2, or a -<kind> suffix), or release it first with %s close %s when it is done", name, pane, where,
+			coordinator, name, Tool, name)
+	}
+	pane := NamedAgentPane(name)
+	if pane == "" {
+		return ""
+	}
+	return fmt.Sprintf("an agent named %s already runs (pane %s; another coordinator's lane?): pick another name",
+		name, pane)
+}
+
+// NamedAgentPane is the pane of a live agent of that name on the current multiplexer ("" for none).
+func NamedAgentPane(name string) string {
+	backend, err := CurrentBackend()
+	if err != nil {
+		panic(err)
+	}
+	return backend.NamedAgent(name)
+}
+
+// Admission is a start's admission: the cap line to print and the event its usage-log start row records (the cap
+// passed with --force); Refused: why it is refused, with the live lanes there its hint looks at.
+type Admission struct {
+	Line    string
+	Event   *pyjson.Object
+	Refused string
+	Live    []LaneRecordPair
+	Down    []string
+}
+
+// AdmissionCheck is the cap, under AdmissionLocked when it starts a lane: this machine's lanes against lane-heavy's
+// lane budget, refused at it unless --force. report: this machine's lane-heavy report (nil: the budget read here).
+func AdmissionCheck(name string, force bool, report *pyjson.Object) Admission {
+	budget, budgetOK := exactInt(report.Value("lane_budget"))
+	origin := report.Value("lane_budget_source")
+	if _, isBool := report.Value("lane_budget").(bool); isBool || !budgetOK || budget < 1 {
+		value, source, _ := heavy.LaneBudgetInfo()
+		budget, origin = int64(value), source
+	}
+	source := ""
+	if pyjson.Eq(origin, "LANE_HEAVY_LANE_BUDGET") {
+		source = " from LANE_HEAVY_LANE_BUDGET"
+	}
+	here := NewListing(nil)
+	lanes, live := AdmissionCount(name, here.LocalPanes)
+	_, unknown := UnknownLanes(name, here)
+	line := fmt.Sprintf("lanes on this machine: %d (starts in flight included) of its cap %d (lane-heavy's lane "+
+		"budget%s)", lanes, budget, source)
+	var notes []string
+	for _, backend := range sortedStringKeys(here.Unasked) {
+		why := here.Unasked[backend]
+		if len(unknown[backend]) > 0 {
+			why += fmt.Sprintf(", %d lane(s) not counted", len(unknown[backend]))
+		} else if why == "failed" {
+			why += ", its lanes counted as gone"
+		}
+		notes = append(notes, fmt.Sprintf("%s (%s)", backend, why))
+	}
+	if len(notes) > 0 {
+		line += "; not asked: " + strings.Join(notes, ", ")
+	}
+	down := here.DownNames()
+	unseen := 0
+	var where []string
+	for backend, lanesThere := range unknown {
+		unseen += len(lanesThere)
+		where = append(where, backend)
+	}
+	sortStrings(where)
+	if int64(lanes+unseen) < budget {
+		return Admission{Line: line, Down: down}
+	}
+	var over, refused, forced string
+	if int64(lanes) >= budget {
+		over = fmt.Sprintf("%d lane(s) reach the cap of %d", lanes, budget)
+		refused, forced = fmt.Sprintf("this machine is at its lane cap: %s (%s)", over, line), "at the cap"
+	} else {
+		over = fmt.Sprintf("%d lane(s) and %d not asked on %s may reach the cap of %d", lanes, unseen,
+			strings.Join(where, ", "), budget)
+		refused, forced = fmt.Sprintf("this machine may be at its lane cap: %s (%s)", over, line), "maybe at the cap"
+	}
+	if !force {
+		return Admission{Line: line, Refused: refused, Live: live, Down: down}
+	}
+	return Admission{Line: fmt.Sprintf("%s; %s, started with --force", line, forced),
+		Event: pyjson.NewObject("budget", budget, "over", []any{over}, "live", pyjson.NewObject("lanes", lanes),
+			"forced", "--force"), Down: down}
+}
+
+// sortedStringKeys are a map's keys, sorted.
+func sortedStringKeys[V any](items map[string]V) []string {
+	keys := make([]string, 0, len(items))
+	for key := range items {
+		keys = append(keys, key)
+	}
+	sortStrings(keys)
+	return keys
+}
+
+// AdmissionRefusal is a refused admission's error, with the idle or done lanes there to close.
+func AdmissionRefusal(verdict Admission) error {
+	var closable []string
+	for _, row := range verdict.Live {
+		var state string
+		err := using(RecordBackend(row.Record), func() error {
+			look, err := LaneLook(row.Lane, true, nil)
+			state = look.State
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if state != "idle" && state != "done" {
+			continue
+		}
+		result := ""
+		func() {
+			defer recoverLane()
+			view := ViewOf(row.Lane, DefaultCaller, row.Record, false)
+			file := view.ResultPath()
+			found := ""
+			if file != "" {
+				found = pyjson.Str(LaneResult(file, false).Value("line"))
+				if LaneResult(file, false).Value("line") == nil {
+					found = ""
+				}
+			}
+			if found != "" {
+				result = ", " + pyjson.Quote(cut(found, 60))
+			} else {
+				result = ", no RESULT: line"
+			}
+		}()
+		closable = append(closable, fmt.Sprintf("%s (%s%s)", row.Lane, state, result))
+	}
+	hint := ""
+	if len(closable) > 0 {
+		hint = fmt.Sprintf(" Idle or done lanes there: %s; close the accepted ones with %s close <name>...",
+			strings.Join(closable, "; "), Tool)
+	}
+	return Fail("%s. Wait for lanes to finish, pick another machine, or start anyway with --force.%s", verdict.Refused,
+		hint)
+}
+
+// CapCheck is AdmissionCheck's line to print; its refusal's error.
+func CapCheck(name string, force bool, report *pyjson.Object) (string, error) {
+	verdict := AdmissionCheck(name, force, report)
+	if verdict.Refused != "" {
+		return "", AdmissionRefusal(verdict)
+	}
+	return verdict.Line, nil
+}
+
+// LaneDepth are the new lane's depth fields: one deeper than its coordinator (a coordinator lane, its `parent`, or a
+// root); `orchestrate` only with role coordinator.
+func LaneDepth(role string) *pyjson.Object {
+	fields := pyjson.NewObject("depth", 1)
+	if Sub != nil {
+		fields = pyjson.NewObject("depth", Sub.Depth+1, "parent", Sub.Name)
+	}
+	if role == "coordinator" {
+		fields.Set("orchestrate", true)
+	}
+	return fields
+}
+
+// DepthRefusal is why this start goes deeper than LANE_MAX_DEPTH allows ("" for none).
+func DepthRefusal(name, role string) string {
+	limit, ok := MaxDepth()
+	if !ok {
+		return fmt.Sprintf("%s: LANE_MAX_DEPTH is not a whole number >= 0; nothing was started (unset it for the "+
+			"default, one level below the root)", name)
+	}
+	depth, who := 0, "a root"
+	if Sub != nil {
+		depth, who = Sub.Depth, "coordinator lane "+Sub.Name
+	}
+	if depth > limit {
+		return fmt.Sprintf("%s: %s is at depth %d, beyond LANE_MAX_DEPTH=%d, so it starts no lanes; start %s from a "+
+			"root coordinator or a coordinator lane above it", name, who, depth, limit, name)
+	}
+	if role == "coordinator" && depth+1 > limit {
+		where := ""
+		if Sub != nil {
+			where = "from a root coordinator, or "
+		}
+		return fmt.Sprintf("%s: a coordinator lane started by %s would be at depth %d, beyond LANE_MAX_DEPTH=%d; start "+
+			"%s %swithout --role coordinator", name, who, depth+1, limit, name, where)
+	}
+	return ""
+}
+
+// Start is `lane start` here: typed here, or forwarded from another machine (then the coordinator is the one the
+// envelope names and, without --workspace, the lane opens in the session or workspace labeled like the
+// coordinator's).
+func Start(args *StartArgs) (int, error) {
+	record := StatePath(args.Name, ".lane")
+	if err := os.MkdirAll(StateDir(), 0o777); err != nil {
+		return 0, err
+	}
+	if flat := FlatRecordNote(args.Name); flat != "" {
+		return 0, Fail("%s: %s", args.Name, flat)
+	}
+	if StartRecord(args.Name) != nil {
+		if reason := ExistingLane(args.Name); reason != "" {
+			return 0, Fail("%s", reason)
+		}
+	}
+	envelope := Forwarded
+	var own *pyjson.Object
+	if envelope == nil {
+		if found, err := OwnPane(); err == nil {
+			own = found
+		} else if !isLane(err) {
+			return 0, err
+		}
+	}
+	if args.Workspace != "" {
+		mux, err := CurrentBackend()
+		if err != nil {
+			return 0, err
+		}
+		if args.Workspace, err = mux.ResolveWorkspace(args.Workspace); err != nil {
+			return 0, err
+		}
+	}
+	run := func(answer CheckAnswer) error {
+		var coordinator, coordinatorWorkspace any
+		if envelope != nil {
+			coordinator = strOrNone(envelope.Coordinator())
+		} else {
+			if args.Workspace == "" {
+				if own == nil {
+					found, err := OwnPane()
+					if err != nil {
+						return err
+					}
+					own = found
+				}
+				args.Workspace = pyjson.Str(own.Value("workspace_id"))
+			}
+			if own != nil {
+				coordinator = own.Value("pane_id")
+			}
+			coordinatorWorkspace = strOrNone(args.Workspace)
+		}
+		if Sub != nil {
+			coordinator = Sub.Pane
+			coordinatorWorkspace = strOrNone(orDefault(Sub.Workspace, args.Workspace))
+		}
+		return startOnRoute(args, record, answer.Cwd, answer.Login, coordinator, coordinatorWorkspace)
+	}
+	if _, err := RoutedCheck(args, nil, run); err != nil {
+		return 0, err
+	}
+	return 0, nil
+}
+
+func startOnRoute(args *StartArgs, record, cwd, login string, coordinator, coordinatorWorkspace any) error {
+	if reason := ExistingLane(args.Name); reason != "" {
+		return Fail("%s", reason)
+	}
+	report := HeavyReport(false) // asked before the admission lock
+	var verdict Admission
+	var flight *Flight
+	err := AdmissionLocked("", func() error {
+		if Duplicate(args.Name) {
+			return Fail("another %s start or close of %s is running or already recorded it: pick another name", Tool,
+				args.Name)
+		}
+		verdict = AdmissionCheck(args.Name, args.Force, report)
+		if verdict.Refused == "" {
+			var err error
+			flight, err = Reserve(args.Name, "")
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if flight == nil {
+		return AdmissionRefusal(verdict)
+	}
+	defer Release(flight)
+	fmt.Fprintln(stdout, verdict.Line)
+	args.AdmissionEvent, args.AdmissionDown = verdict.Event, verdict.Down
+	claimed, releaseClaim, err := LaneClaim(args.Name)
+	if err != nil {
+		return err
+	}
+	defer releaseClaim()
+	taken := func() error {
+		return Fail("another %s start or close of %s is running or already recorded it: pick another name", Tool,
+			args.Name)
+	}
+	if !claimed {
+		return taken()
+	}
+	reservation := -1
+	err = RecordsLocked(nil, true, func() error {
+		if err := os.MkdirAll(filepath.Dir(record), 0o777); err != nil {
+			return err
+		}
+		fd, err := syscall.Open(record, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_CLOEXEC, 0o644)
+		if err == syscall.EEXIST {
+			return taken()
+		}
+		if err != nil {
+			return &os.PathError{Op: "open", Path: record, Err: err}
+		}
+		reservation = fd
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(reservation)
+	return startReserved(args, record, reservation, cwd, login, coordinator, coordinatorWorkspace)
+}
+
+// isReservation is whether path is the empty inode this start reserved (fd kept open keeps its inode number).
+func isReservation(path string, fd int) bool {
+	var current, held syscall.Stat_t
+	if syscall.Lstat(path, &current) != nil || syscall.Fstat(fd, &held) != nil {
+		return false
+	}
+	return current.Size == 0 && current.Dev == held.Dev && current.Ino == held.Ino
+}
+
+// randomHex is secrets.token_hex(n).
+func randomHex(n int) string {
+	data := make([]byte, n)
+	rand.Read(data)
+	return hex.EncodeToString(data)
+}
+
+// startReserved opens the lane's pane, writes its record and starts its harness, then says so.
+func startReserved(args *StartArgs, record string, reservation int, cwd, login string, coordinator,
+	coordinatorWorkspace any) error {
+	up, err := startHarness(args, record, reservation, cwd, coordinator, coordinatorWorkspace)
+	if err != nil {
+		return err
+	}
+	resumed := ""
+	if up.resume != "" {
+		resumed = ", resuming its session"
+	}
+	settle := 0.0
+	if up.trust != "" {
+		settle = 10
+	}
+	fmt.Fprintf(stdout, "started %s: tab %s, pane %s, %s in %s%s; %s; %s\n", args.Name, up.tab, up.pane, args.Kind,
+		up.cwd, resumed, login, ModelLine(args.Name, args.Model, settle))
+	if up.trust != "" {
+		fmt.Fprintln(stdout, up.trust)
+	}
+	if resumed != "" {
+		fmt.Fprintf(stdout, "next: check the model line above, then arm a wait or watch on it (%s watch %s)\n", Tool,
+			args.Name)
+	} else {
+		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
+			"--brief\n", Tool, args.Name, Tool, args.Name)
+	}
+	return nil
+}
+
+// harnessUp is what a start that runs prints.
+type harnessUp struct{ pane, tab, cwd, trust, resume string }
+
+// startHarness is start_reserved up to its `finally`: anything that fails before the harness runs removes what this
+// call created (its pane, its record); a harness that runs says its route and loses `starting`.
+func startHarness(args *StartArgs, record string, reservation int, cwd string, coordinator,
+	coordinatorWorkspace any) (up harnessUp, failure error) {
+	pane, tab := "", ""
+	var data *pyjson.Object
+	started := false
+	envelope := Forwarded
+	var releaseClaims []func()
+	closeClaims := func() {
+		for _, release := range releaseClaims {
+			release()
+		}
+		releaseClaims = nil
+	}
+	ownsRecord := func() bool {
+		return isReservation(record, reservation) || (data != nil && SameIdentity(StartRecord(args.Name), data))
+	}
+	trust := ""
+	defer func() {
+		recovered := recover()
+		if recovered != nil || failure != nil {
+			if !started {
+				owns := false
+				RecordsLocked(nil, true, func() error { owns = ownsRecord(); return nil })
+				if pane != "" && owns {
+					ClosePaneID(pane)
+				}
+				RecordsLocked(nil, true, func() error {
+					if ownsRecord() {
+						os.Remove(record)
+						os.Remove(filepath.Dir(record))
+						os.Remove(filepath.Dir(filepath.Dir(record)))
+					}
+					return nil
+				})
+			}
+		}
+		closeClaims()
+		if started && args.Announce != nil {
+			say := args.Announce
+			args.Announce = nil
+			say()
+		}
+		if started && data != nil {
+			UpdateRecord(record, func(current *pyjson.Object) bool {
+				if !SameIdentity(current, data) {
+					return false
+				}
+				current.Delete("starting")
+				// A kept brief's result name, never reused by a new brief: reserved only here, under the records lock
+				// with the ownership check, so a start rolled back or superseded, or a close that archived the lane
+				// meanwhile, leaves no reservation behind (re-review #2 of PR #323).
+				if data.Truthy("brief_result") {
+					ReserveResult(args.Name, pyjson.Str(data.Value("brief_result")))
+				}
+				return true
+			}, false, nil)
+		}
+		if recovered != nil {
+			panic(recovered)
+		}
+	}()
+	generation := randomHex(8)
+	mux, err := CurrentBackend()
+	if err != nil {
+		return up, err
+	}
+	workspace := args.Workspace
+	var created *pyjson.Object
+	if envelope != nil && args.Workspace == "" {
+		label, _ := envelope.Caller.Value("session").(string)
+		if rex, ok := mux.(*RexBackend); ok {
+			if workspace, created, err = rex.HostSession(label); err != nil {
+				return up, err
+			}
+		} else {
+			if workspace, created, err = ProjectWorkspace(label, cwd, args.Name); err != nil {
+				return up, err
+			}
+			if created != nil {
+				pane = pyjson.Str(created.Object("root_pane").Value("pane_id"))
+			}
+		}
+	}
+	rootPane := ""
+	if created != nil {
+		rootPane, _ = created.Object("root_pane").Value("pane_id").(string)
+	}
+	fmt.Fprintln(stdout, LaneFreshMain(cwd, args.Name, rootPane))
+	if args.WtBranch != "" {
+		tree, err := MakeWorktree(cwd, args.WtBranch, args.Base)
+		if err != nil {
+			return up, err
+		}
+		if !tree.Truthy("path") {
+			why := "no answer"
+			if tree.Truthy("error") {
+				why = pyjson.Str(tree.Value("error"))
+			}
+			return up, Fail("worktree for %s: %s", args.WtBranch, why)
+		}
+		cwd = pyjson.Str(tree.Value("path"))
+		line := fmt.Sprintf("worktree: %s %s at %s", pyjson.Str(tree.Value("action")), pyjson.Str(tree.Value("branch")), cwd)
+		if tree.Truthy("base") {
+			line += " from " + pyjson.Str(tree.Value("base"))
+		}
+		if tree.Truthy("base_ignored") {
+			line += " (the branch exists: --base ignored)"
+		}
+		if tree.Has("upstream") {
+			if tree.Truthy("upstream") {
+				line += ", tracking " + pyjson.Str(tree.Value("upstream"))
+			} else {
+				line += ", no upstream"
+			}
+		}
+		fmt.Fprintln(stdout, line)
+		if tree.Truthy("note") {
+			fmt.Fprintln(stdout, "warning: "+pyjson.Str(tree.Value("note")))
+		}
+	}
+	if !args.ShareCwd {
+		claimed, release, err := CwdClaim(cwd)
+		if err != nil {
+			return up, err
+		}
+		releaseClaims = append(releaseClaims, release)
+		other := ""
+		if !claimed {
+			other = fmt.Sprintf("another %s start in flight", Tool)
+		}
+		var down []string
+		for _, name := range args.AdmissionDown {
+			if name != mux.Name() {
+				down = append(down, name)
+			}
+		}
+		takenText := ""
+		if other == "" {
+			holder, err := CwdTaken(args.Name, cwd, down)
+			if err != nil {
+				if !isLane(err) {
+					return up, err
+				}
+				takenText = fmt.Sprintf("cannot tell whether a loomux-job works in %s (%s): one writer per worktree", cwd,
+					errText(err))
+			}
+			other = holder
+		}
+		if other != "" {
+			takenText = fmt.Sprintf("%s already works in %s: one writer per worktree", other, cwd)
+		}
+		if takenText != "" {
+			if args.WtBranch != "" {
+				return up, Fail("%s. Pick another --wt-branch, or pass --share-cwd for a read-only lane", takenText)
+			}
+			fmt.Fprintf(stdout, "warning: %s (a writer needs its own: --wt-branch)\n", takenText)
+		}
+	}
+	env := [][2]string{{shared.LaneVar, args.Name}, {shared.LaneVar + "_GENERATION", generation}}
+	env = append(env, LaneEnvByKind[args.Kind]...)
+	var seeded []string
+	if contains(SessionTrust, args.Kind) {
+		var note string
+		seeded, note = SessionTrustOf(args.Kind, cwd)
+		fmt.Fprintln(stdout, note)
+	}
+	resume := ""
+	if args.Resume != nil {
+		resume = *args.Resume
+	}
+	window := Autocompact(args.Kind, args.Model, args.Role)
+	argv := []string{args.Kind}
+	if resume != "" {
+		resumed, err := ResumeArgv(args.Kind, resume)
+		if err != nil {
+			return up, err
+		}
+		argv = append(argv, resumed...)
+	}
+	argv = append(argv, AgentArgs(args.Kind, args.Model, args.Effort, seeded, window)...)
+	opened, err := mux.OpenLane(args.Name, workspace, cwd, created, args.WtBranch != "", env, argv, generation)
+	if err != nil {
+		return up, err
+	}
+	pane = pyjson.Str(opened.Object("root_pane").Value("pane_id"))
+	tab = pyjson.Str(opened.Object("tab").Value("tab_id"))
+	if opened.Truthy("workspace_id") {
+		workspace = pyjson.Str(opened.Value("workspace_id"))
+	}
+	data = startData(args, mux, pane, tab, workspace, cwd, coordinator, coordinatorWorkspace, generation, window,
+		resume, envelope)
+	err = RecordsLocked(nil, true, func() error {
+		if !isReservation(record, reservation) {
+			return Fail("%s: start reservation changed; stopped without replacing it", args.Name)
+		}
+		return writeJSON(record, data.Copy().Set("starting", true))
+	})
+	if err != nil {
+		return up, err
+	}
+	closeClaims()
+	err = RecordsLocked(nil, true, func() error {
+		if !SameIdentity(StartRecord(args.Name), data) {
+			return Fail("%s: start record changed; stopped without updating it", args.Name)
+		}
+		forced := any(nil)
+		if args.AdmissionEvent != nil {
+			forced = true
+		}
+		UsageRecord("start", "target", args.Name, "kind", args.Kind, "backend", mux.Name(), "caller", coordinator,
+			"forced", forced)
+		return nil
+	})
+	if err != nil {
+		return up, err
+	}
+	Log(StatePath(args.Name, ".log"), startedLine(args, tab, pane, envelope, resume))
+	if trust, err = startAgent(args, mux, pane, cwd, env, argv, envelope, &started); err != nil {
+		return up, err
+	}
+	return harnessUp{pane, tab, cwd, trust, resume}, nil
+}
+
+// startData is the lane's start record.
+func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd string, coordinator, coordinatorWorkspace any,
+	generation, window, resume string, envelope *Envelope) *pyjson.Object {
+	data := pyjson.NewObject("pane_id", pane, "tab_id", tab, "workspace_id", strOrNone(workspace), "kind", args.Kind,
+		"cwd", cwd, "coordinator", coordinator, "coordinator_workspace", coordinatorWorkspace, "started", now(),
+		"generation", generation)
+	data.Update(PaneIdentity(mux, pane))
+	if args.WtBranch != "" {
+		data.Set("branch", args.WtBranch)
+	}
+	if args.Model != "" {
+		data.Set("model", args.Model)
+	}
+	if args.Effort != "" {
+		data.Set("effort", args.Effort)
+	}
+	if window != "" {
+		data.Set("autocompact", window)
+	}
+	if args.Role != "" {
+		data.Set("role", args.Role)
+	}
+	data.Update(LaneDepth(args.Role))
+	if args.RouteTaken.Len() > 0 {
+		data.Set("route", args.RouteTaken)
+	}
+	if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
+		data.Update(kept) // its result name is reserved once the start owns its record and runs (Start's defer)
+	}
+	if resume != "" {
+		data.Set("resume", resume)
+	}
+	if envelope != nil {
+		data.Set("coordinator_machine", envelope.Machine())
+		if target, ok := envelope.Caller.Value("target").(string); ok {
+			data.Set("machine_label", target)
+		}
+	}
+	data.Update(ParentFields(envelope))
+	if mux.Name() != "herdr" {
+		data.Set("backend", mux.Name())
+	}
+	return data
+}
+
+// startedLine is the lane log's start line.
+func startedLine(args *StartArgs, tab, pane string, envelope *Envelope, resume string) string {
+	line := fmt.Sprintf("started tab=%s pane=%s kind=%s", tab, pane, args.Kind)
+	if envelope != nil {
+		line += " for " + envelope.Machine()
+	}
+	if resume != "" {
+		line += " resumed its session"
+	}
+	if taken := args.RouteTaken; taken.Len() > 0 {
+		line += fmt.Sprintf(" on route %s/%s of role %s", pyjson.Str(taken.Value("index")), pyjson.Str(taken.Value("of")),
+			orDefault(args.Role, "None"))
+		items, _ := pyjson.List(taken.Value("skipped"))
+		for _, item := range items {
+			route := pyjson.Get(item, "route")
+			var values []string
+			if object, ok := route.(*pyjson.Object); ok {
+				for _, key := range object.Keys() {
+					values = append(values, pyjson.Str(object.Value(key)))
+				}
+			}
+			line += ", skipped " + strings.Join(values, "/")
+		}
+	}
+	return line
+}
+
+// startAgent starts the harness in its pane: a quota or credit error at startup rolls the start back (StartupQuota),
+// any other startup error leaves the lane running; a dialog at startup is a trust dialog answered under the
+// same-origin rule, else exit 3.
+func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]string, argv []string, envelope *Envelope,
+	started *bool) (string, error) {
+	err := mux.StartAgent(args.Name, args.Kind, pane, env, argv)
+	if err == nil {
+		*started = true
+		return "", nil
+	}
+	if isKind(err, startupErr) {
+		label := ""
+		if envelope != nil {
+			label, _ = envelope.Caller.Value("target").(string)
+		}
+		backend := ""
+		if mux.Name() == "rex" {
+			backend = "rex"
+		}
+		reason := QuotaOnStartup(args.Name, args.Kind, args.Model, backend, asLane(err).Detail, label)
+		if reason == "" {
+			*started = true
+			return "", nil
+		}
+		kept := ""
+		if args.WtBranch != "" {
+			kept = fmt.Sprintf("; its worktree %s is kept", cwd)
+		}
+		model := ""
+		if args.Model != "" {
+			model = "/" + args.Model
+		}
+		return "", StartupQuota(fmt.Sprintf("%s: %s%s came up on a quota or credit error before any prompt: rolled back "+
+			"(no pane, no record%s): %s", args.Name, args.Kind, model, kept, reason), reason)
+	}
+	if !isLane(err) {
+		return "", err
+	}
+	text := errText(err)
+	if strings.Contains(text, "login_required") {
+		*started = true
+		return "", FailCode(3, "%s: a login blocker for the user, who signs in to agy in that pane (read it with %s); "+
+			"never sign in for them", text, ReadCommand(args.Name))
+	}
+	if !strings.Contains(text, "agent_not_ready") {
+		return "", err
+	}
+	*started = true
+	if args.Kind == "claude" || args.Kind == "agy" || args.Kind == "codex" {
+		return AcceptTrust(args.Name, pane, cwd, args.Kind)
+	}
+	return "", FailCode(3, "%s (%s) stopped on a dialog at startup: read it in full with %s, then %s", args.Name, pane,
+		ReadCommand(args.Name), DialogRule)
+}
+
+// ForwardStart is `start --machine M`: the role resolved here, each attempted route forwarded with its role label and
+// the coordinator's trust decision; the target checks its billing and login there. The pointer is written once the
+// lane runs there.
+func ForwardStart(args *StartArgs) (int, error) {
+	if flat := FlatRecordNote(args.Name); flat != "" {
+		return 0, Fail("%s: %s", args.Name, flat)
+	}
+	if reason := ExistingLane(args.Name); reason != "" && (StartRecord(args.Name) != nil || Pointer(args.Name) != nil) {
+		return 0, Fail("%s", reason)
+	}
+	target, err := Resolve(args.Machine)
+	if err != nil {
+		return 0, err
+	}
+	session := ""
+	if args.Workspace == "" {
+		if own, err := OwnPane(); err == nil {
+			if mux, err := CurrentBackend(); err == nil {
+				session = mux.WorkspaceLabel(pyjson.Str(own.Value("workspace_id")))
+			}
+		} else if !isLane(err) {
+			return 0, err
+		}
+	}
+	plan := args.RoutePlan
+	var origins *pyjson.Object
+	var started *Answer
+	attempts := 0
+	attempt := func(_ *StartArgs) (CheckAnswer, error) {
+		attempts++
+		if attempts > 1 {
+			if reason := StartRefusal("", true); reason != "" {
+				return CheckAnswer{}, Fail("%s", reason)
+			}
+		}
+		trust := pyjson.NewObject()
+		if args.Kind == "claude" || args.Kind == "agy" || args.Kind == "codex" {
+			if origins == nil {
+				origins = TrustedOrigins()
+			}
+			trust = origins
+		}
+		argv := []string{"start", args.Name, "--kind", args.Kind, "--cwd", args.Cwd}
+		optional := []struct {
+			flag  string
+			value *string
+		}{{"--model", nonEmpty(args.Model, args.HasModel)}, {"--effort", nonEmpty(args.Effort, args.HasEffort)},
+			{"--workspace", nonEmpty(args.Workspace, args.Workspace != "")},
+			{"--wt-branch", nonEmpty(args.WtBranch, args.WtBranch != "")}, {"--base", args.Base}, {"--resume", args.Resume}}
+		for _, item := range optional {
+			if item.value != nil {
+				argv = append(argv, item.flag, *item.value)
+			}
+		}
+		if args.Force {
+			argv = append(argv, "--force")
+		}
+		if args.ShareCwd {
+			argv = append(argv, "--share-cwd")
+		}
+		route := pyjson.NewObject("role", strOrNone(args.Role), "trust", trust)
+		route.Update(ParentRoute())
+		route.Set("taken", nilObject(args.RouteTaken))
+		explicit := []any{}
+		if plan != nil {
+			route.Set("routed", plan.Routed)
+			explicit = stringsAny(plan.Explicit)
+		} else {
+			route.Set("routed", nil)
+		}
+		route.Set("explicit", explicit)
+		if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
+			route.Set("brief", kept)
+		}
+		command := NewCommand(argv...)
+		command.Lanes, command.Start = []string{args.Name}, route
+		if session != "" {
+			command.Caller = pyjson.NewObject("session", session)
+		}
+		answer, err := Call(target, command, CallOptions{Timeout: ShortS(), Relay: true})
+		if err != nil {
+			return CheckAnswer{}, err
+		}
+		if answer.Trailer.Truthy("login_failed") {
+			return CheckAnswer{}, LoginFailed(fmt.Sprintf("%s: %s", target.Label, LastError(answer)))
+		}
+		code := 1
+		if answer.Code == 1 || answer.Code == 2 || answer.Code == 3 {
+			code = answer.Code
+		}
+		if reason, ok := answer.Trailer.Value("startup_quota").(string); ok {
+			applyQuota(answer.Trailer)
+			failure := StartupQuota(fmt.Sprintf("%s: %s", target.Label, LastError(answer)), reason)
+			failure.Code = code
+			return CheckAnswer{}, failure
+		}
+		if answer.Code != 0 {
+			return CheckAnswer{}, FailCode(code, "start on %s failed (exit %d): %s", target.Label, answer.Code,
+				LastError(answer))
+		}
+		started = answer
+		return CheckAnswer{Login: "", Cwd: args.Cwd}, nil
+	}
+	if _, err := RoutedCheck(args, attempt, nil); err != nil {
+		return 0, err
+	}
+	identity, _ := started.Trailer.Object("records").Value(args.Name).(*pyjson.Object)
+	applyAnswer(started)
+	if identity == nil || !identity.Truthy("pane_id") {
+		return 0, Fail("%s: %s reported no record of the lane it started: read it there", args.Name, target.Label)
+	}
+	coordinator := pyjson.Str(identity.Value("coordinator"))
+	if !identity.Truthy("coordinator") {
+		coordinator = CoordinatorPane()
+	}
+	if err := WritePointer(args.Name, target, identity, coordinator); err != nil {
+		return 0, err
+	}
+	label, ok := shared.BackendLabels[target.Backend]
+	if !ok {
+		label = "?"
+	}
+	fmt.Fprintf(stdout, "forwarded to %s (%s): %s commands on %s run there; this machine keeps its pointer and your "+
+		"cursors\n", target.Label, label, Tool, args.Name)
+	return 0, nil
+}
+
+// nonEmpty is a given value as a pointer (nil when not given).
+func nonEmpty(value string, given bool) *string {
+	if !given {
+		return nil
+	}
+	return &value
+}
+
+// ParentRoute is a forwarded start's parent: the coordinator lane it runs in, with its machine, start identity and
+// depth; empty for a root's start.
+func ParentRoute() *pyjson.Object {
+	if Sub == nil {
+		return pyjson.NewObject()
+	}
+	record := StartRecord(Sub.Name)
+	return pyjson.NewObject("parent", pyjson.NewObject("name", Sub.Name, "machine", ThisMachine(), "depth", Sub.Depth,
+		"generation", record.Value("generation")))
+}
+
+// ForwardedRoute is a forwarded start's route as the coordinator resolved it: its role label and chain entry for the
+// record, and what this machine's billing check needs.
+func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
+	route := envelope.Start
+	role := route.Value("role")
+	if role != nil {
+		text, ok := role.(string)
+		if !ok || !contains(Roles, text) {
+			return Fail("the forwarded start names an unknown role %s (known: %s); nothing was started here",
+				pyjson.Repr(role), strings.Join(Roles, ", "))
+		}
+	}
+	args.Role, _ = role.(string)
+	args.RoutePlan = nil
+	parent, err := ForwardedParent(envelope)
+	if err != nil {
+		return err
+	}
+	if parent != nil {
+		Sub = parent
+	}
+	if taken, ok := route.Value("taken").(*pyjson.Object); ok {
+		args.RouteTaken = taken
+	} else if from, ok := route.Value("fallback_from").(*pyjson.Object); ok {
+		args.RouteTaken = RouteOf(pyjson.NewObject("fallback", from))
+	}
+	if kept := BriefFields(route.Value("brief")); kept.Len() > 0 {
+		args.KeepBrief = kept
+	} else {
+		args.KeepBrief = nil
+	}
+	if args.Role != "" {
+		var explicit []string
+		items, _ := pyjson.List(route.Value("explicit"))
+		for _, item := range items {
+			explicit = append(explicit, pyjson.Str(item))
+		}
+		args.BillingPlan = &BillingPlan{Path: TablePath(), Routed: route.Value("routed") == true, Explicit: explicit}
+	}
+	return nil
+}

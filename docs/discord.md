@@ -230,7 +230,7 @@ discord-bot --json threads '#general' --guild MyServer          # find e.g. the 
 discord-bot thread-create '#general' --guild MyServer 'Follow-up' --message 1234567890123456789
 discord-bot send 1575000000000000000 'Posted in the thread'        # a thread id is a channel target
 discord-bot react '#general' --guild MyServer 1234567890123456789 👀      # working on a reply
-discord-bot typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with mux-job
+discord-bot typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with loomux-job
 discord-bot send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
 discord-bot unreact '#general' --guild MyServer 1234567890123456789 👀
 discord-bot --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'

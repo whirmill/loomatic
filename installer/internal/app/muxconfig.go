@@ -1,8 +1,8 @@
 package app
 
-// The mux config's backend editor: tools/mux/lib/mux_dispatch/core.py's config_with_backend, which the Python
-// installer loaded from the checkout so `mux backend set` and the installer write the same file the same way. The Go
-// port carries its own copy (the mux unit's Go port, #310, owns the command's; PR B makes one of them shared).
+// The loomux config's backend editor (`loomux backend set`'s, tools/loomux/internal/dispatch ConfigWithBackend): the
+// installer carries its own copy, as the Python installer does (overlay.py's config_with_backend), so the command and
+// the installer write the same file the same way; the installer never imports the loomux unit.
 
 import (
 	"fmt"

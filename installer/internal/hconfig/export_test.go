@@ -9,4 +9,8 @@ var (
 	LaneGuardCommandFixture = laneGuardCommand
 	LaneGuardHooksFixture   = laneGuardHooks
 	DualLaneCommandFixture  = dualLaneCommand
+	// The notifier's and the lane session hook's commands before the loomux switchover (#310).
+	PreLoomuxNotifyCommandFixture      = preLoomuxNotifyCommand
+	PreLoomuxLaneSessionCommandFixture = preLoomuxLaneSessionCommand
+	BeforeLoomuxFixture                = beforeLoomux
 )

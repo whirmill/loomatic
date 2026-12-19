@@ -33,7 +33,7 @@ on:
         type: boolean
         default: false
       python:
-        description: "The pinned Python as python3 (test_pi_root_notify.mjs runs the notifier with it; python-tests)"
+        description: "The pinned Python as python3 (a package whose tests or CLIs run it; python-tests)"
         required: false
         type: boolean
         default: false

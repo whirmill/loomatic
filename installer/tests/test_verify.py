@@ -136,12 +136,13 @@ def test_runtime_selection() -> None:
     assert verify.selected({"skills/a/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
     assert verify.selected(set(), "+version = 'worktrunk 1'\n--- a/config\n") == ["worktrunk"]
     assert verify.selected({"scripts/test_x.py"}, "") == []
-    # A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
-    for shared in ("tools/mux/lib/mux_dispatch/core.py", "tools/mux/lib/mux_provider.py",
-                   "tools/mux/lib/mux_notify.py", "tools/mux/bin/mux", "tools/mux/lib/mux_lane/state.py"):
+    # A loomux package or its binary's entry calls for both backends' checks, a backend's own provider for its own.
+    for shared in ("tools/loomux/internal/dispatch/dispatch.go", "tools/loomux/internal/provider/provider.go",
+                   "tools/loomux/internal/notify/notify.go", "tools/loomux/cmd/loomux/main.go",
+                   "tools/loomux/internal/lane/state.go"):
         assert {"herdr", "rex"} <= set(verify.selected({shared}, "")), shared
-    assert "herdr" in verify.selected({"tools/mux/lib/mux_herdr/job.py"}, "")
-    assert "rex" in verify.selected({"tools/mux/lib/mux_rex/job.py"}, "")
+    assert "herdr" in verify.selected({"tools/loomux/internal/provider/herdr.go"}, "")
+    assert "rex" in verify.selected({"tools/loomux/internal/provider/rex.go"}, "")
     assert verify.runtime_summary("main", [], []) == "[verify] No runtime checks selected for paths changed " \
                                                          "since main"
     assert verify.runtime_summary("main", ["rex"], ["pi"]).endswith("passed: rex; skipped (not passing): pi")
@@ -190,24 +191,26 @@ def test_a_moved_pi_package_calls_for_the_pi_runtime_checks() -> None:
         assert verify.selected({path}, "") == ["pi"], path
 
 
-def test_a_moved_mux_source_calls_for_the_runtime_checks_that_cover_it() -> None:
-    # The mux launchers, modules and Herdr plugins left mux/ and herdr/ for tools/mux, the orchestration skill for
-    # skills/orchestration (#174); each still calls for the checks its former path did, git-ff-default, the example
-    # routing table, the member's pyproject and its tests for none.
-    for path in ("tools/mux/bin/lane", "tools/mux/bin/lane-heavy", "tools/mux/bin/mux-job",
-                 "tools/mux/lib/mux_lane/state.py", "tools/mux/lib/mux_job/core.py"):
+def test_a_loomux_source_calls_for_the_runtime_checks_that_cover_it() -> None:
+    # tools/mux became the Go unit tools/loomux (#310): the binary's entry and the packages lane and loomux-job import
+    # call for Pi's check too (as tools/mux/bin/lane, the lane engine and mux-job's modules did), the other packages for
+    # both backends' (as tools/mux/lib did), the Herdr plugins for Herdr's; git-ff-default's package, the provider
+    # fakes, the example routing table and the unit's documentation for none (as tools/mux/bin/git-ff-default, its
+    # tests and the example did).
+    for path in ("tools/loomux/cmd/loomux/main.go", "tools/loomux/internal/lane/state.go",
+                 "tools/loomux/internal/job/core.go", "tools/loomux/internal/dispatch/dispatch.go",
+                 "tools/loomux/internal/entries/herdr_job.go", "tools/loomux/internal/shared/rename.go"):
         assert verify.selected({path}, "") == ["pi", "herdr", "rex"], path
-    for path in ("tools/mux/bin/mux", "tools/mux/bin/mux-service",
-                 "tools/mux/lib/mux_notify.py", "tools/mux/lib/mux_rex/provider.py"):
+    for path in ("tools/loomux/internal/notify/notify.go", "tools/loomux/internal/smoke/smoke.go",
+                 "tools/loomux/internal/autoname/autoname.go"):
         assert verify.selected({path}, "") == ["herdr", "rex"], path
-    assert verify.selected({"tools/mux/bin/herdr-job"}, "") == ["pi", "herdr"]
-    for path in ("tools/mux/bin/herdr-service",
-                 "tools/mux/herdr-plugins/laneguard/laneguard.py", "tools/mux/herdr-plugins/autoname/autoname.py"):
+    for path in ("tools/loomux/herdr-plugins/laneguard/herdr-plugin.toml",
+                 "tools/loomux/herdr-plugins/autoname/herdr-plugin.toml"):
         assert verify.selected({path}, "") == ["herdr"], path
     assert verify.selected({"skills/orchestration/SKILL.md"}, "") == ["pi", "claude", "herdr", "antigravity", "rex"]
-    for path in ("tools/mux/bin/git-ff-default", "tools/mux/routing.example.toml", "tools/mux/pyproject.toml",
-                 "tools/mux/tests/conftest.py", "tools/mux/tests/fakes/fake_rex_hygiene.py",
-                 "tools/mux/tests/check_lane_types.py", "tools/mux/tests/lane/test_lane_core.py"):
+    for path in ("tools/loomux/internal/gitff/users.go", "tools/loomux/internal/fakes/provider.go",
+                 "tools/loomux/internal/fakecli/main.go", "tools/loomux/routing.example.toml",
+                 "tools/loomux/README.md", "tools/loomux/unit.toml"):
         assert verify.selected({path}, "") == [], path
 
 
@@ -254,6 +257,14 @@ def test_a_moved_installer_source_calls_for_the_runtime_checks_that_cover_it() -
         assert verify.selected({path}, "") == checks, path
     for path in ("installer/sync.py", "installer/tests/test_sync_entry.py", "installer/pyproject.toml"):
         assert verify.selected({path}, "") == [], path
+
+
+def test_the_provider_smokes_checkout_loomux_calls_for_its_runtime_and_live_probes() -> None:
+    # check_provider_smoke.py imports checkout_loomux.py (#310): a change to it alone calls for the Herdr runtime probe
+    # and both backends' live smokes.
+    path = "installer/checks/checkout_loomux.py"
+    assert verify.selected({path}, "") == ["herdr"]
+    assert verify.selected({path}, "", verify.live_table()) == ["herdr", "rex"]
 
 
 def test_selected_uses_word_boundaries_for_manifest_diff() -> None:

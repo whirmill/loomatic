@@ -307,9 +307,10 @@ var duringRename = map[[2]string]string{
 // sync wrote (the retired guard's too, a fixture of the rule's tests).
 func TestAHomeSyncedDuringTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testing.T) {
 	makers := map[string]func(home, kind string) string{
-		"guard":   hconfig.LaneGuardCommandFixture,
-		"notify":  func(home, kind string) string { return must(hconfig.NotifyCommand(home, kind)) },
-		"session": func(home, kind string) string { return must(hconfig.LaneSessionCommand(home, kind)) },
+		"guard": hconfig.LaneGuardCommandFixture,
+		// The notifier and the lane session hook as they were then: before the loomux switchover (#310).
+		"notify":  hconfig.PreLoomuxNotifyCommandFixture,
+		"session": hconfig.PreLoomuxLaneSessionCommandFixture,
 	}
 	for key, digest := range duringRename {
 		t.Run(key[0]+"/"+key[1], func(t *testing.T) {
@@ -328,13 +329,15 @@ func TestAHomeSyncedDuringTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 	useBootstrapPython(t, h.python(t))
 	home := h.home
 	notify := must(hconfig.NotifyHooks(home))
+	beforeLoomux := hconfig.BeforeLoomuxFixture(home)
+	during := func(command string) string { return hconfig.DualLaneCommandFixture(beforeLoomux(command)) }
 	old := map[string]*py.Object{
 		"claude_guard":  inForm(hconfig.LaneGuardHooksFixture(home, "claude").Value("PreToolUse"), hconfig.DualLaneCommandFixture),
 		"codex_guard":   inForm(hconfig.LaneGuardHooksFixture(home, "codex").Value("PreToolUse"), hconfig.DualLaneCommandFixture),
-		"codex_session": inForm(must(hconfig.LaneSessionHooks(home)).Value("SessionStart"), hconfig.DualLaneCommandFixture),
+		"codex_session": inForm(must(hconfig.LaneSessionHooks(home)).Value("SessionStart"), during),
 	}
 	for _, event := range notify.Keys() {
-		old["claude_"+event] = inForm(notify.Value(event), hconfig.DualLaneCommandFixture)
+		old["claude_"+event] = inForm(notify.Value(event), during)
 	}
 	for name, value := range old {
 		if !strings.Contains(firstCommand(py.NewObject("g", value), "g"), hconfig.DualLaneSetFixture) {

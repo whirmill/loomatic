@@ -10,7 +10,7 @@ on:
     inputs:
       pytest-paths:
         description: >-
-          The pytest paths, space-separated (tools/<unit>, a mux shard's files, installer, tests/dotfiles, ...): one
+          The pytest paths, space-separated (tools/<unit>, installer, tests/dotfiles, ...): one
           pytest invocation per line, each with the configuration of its paths' unit; every line runs, and the job
           fails if any did
         required: true
@@ -27,11 +27,6 @@ on:
         default: ubuntu-latest
       zsh:
         description: "Install zsh (Linux) and tighten the zsh function directories compinit refuses"
-        required: false
-        type: boolean
-        default: false
-      basedpyright:
-        description: "Install basedpyright at its pin and run tools/mux/tests/check_lane_types.py (the mux unit)"
         required: false
         type: boolean
         default: false
@@ -86,12 +81,6 @@ jobs:
           GOFLAGS: -mod=readonly
           GOWORK: "off"
         run: go mod download
-
-      # basedpyright for tools/mux/tests/check_lane_types.py, which fails in CI without it: the npm:basedpyright pin of
-      # installer/mise.toml and its minimum_release_age as npm's cutoff.
-      - name: Install basedpyright
-        if: ${{ inputs.basedpyright }}
-        run: npm install --global basedpyright@1.39.9 --before 2026-06-28T00:00:00Z
 
       # Git (the image's: Worktrunk needs 2.43+, Ubuntu 24.04's) and zsh; gh is preinstalled on both images.
       - name: Install zsh (Linux)
@@ -151,6 +140,3 @@ jobs:
           done <<< "$PYTEST_PATHS"
           exit "$status"
 
-      - name: Lane state-machine types
-        if: ${{ inputs.basedpyright }}
-        run: uv run --locked python3 tools/mux/tests/check_lane_types.py

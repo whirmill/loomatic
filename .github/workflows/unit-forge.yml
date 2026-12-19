@@ -21,7 +21,7 @@ on:
       - "skills/forge-pr-workflow/**"
       - "tests/gokit/**"
       - "tools/forge/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
 
 permissions:
   contents: read

@@ -14,7 +14,10 @@ def test_every_member_test_root_is_scanned() -> None:
     # A member's tests are scanned once it exists: the moved helpers, gpu and discord suites were missed while the
     # roots were listed by hand (#174).
     scanned = set(check_gate_python.scanned())
-    roots = sorted(ROOT.glob("tools/*/tests")) + [ROOT / "tests/repo"]
+    # Every tools/<unit> is Go since #310 (no tools/*/tests left): the Pi packages' Python-driven tests are the members'.
+    roots = [root for root in (*sorted(ROOT.glob(check_gate_python.MEMBER_TESTS)),
+                               *sorted(ROOT.glob(check_gate_python.PACKAGE_TESTS))) if any(root.rglob("test_*.py"))]
+    roots.append(ROOT / "tests/repo")
     assert len(roots) > 1
     for root in roots:
         tests = set(root.rglob("test_*.py"))
@@ -48,5 +51,4 @@ def test_the_shared_helpers_are_scanned_where_they_are() -> None:
     missing = [name for name in check_gate_python.SHARED if not (ROOT / name).is_file()]
     assert not missing, missing
     scanned = set(check_gate_python.scanned())
-    for name in ("tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/fakes/fake_mux_fixtures.py"):
-        assert ROOT / name in scanned, name
+    assert {ROOT / name for name in check_gate_python.SHARED} <= scanned

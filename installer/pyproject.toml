@@ -36,10 +36,10 @@ testpaths = ["tests"]
 [tool.loomatic]
 # Runtime couplings to other Loomatic members: the engine's GPU kit planner (gpu_install, the sync_gpu_kit kind) reads
 # the kits' install spec (tools/gpu/install/kits.toml) and renders their Pi models with the gpu unit's gpu-provider
-# (built from tools/gpu/cmd by the kit components), loads mux's dispatch core
-# (tools/mux/lib/mux_dispatch, `mux backend set`'s editor) and its probes run the mux commands it installs. Every
+# (built from tools/gpu/cmd by the kit components), and its probes run the loomux commands it installs and build
+# loomux from the checkout (checks/checkout_loomux.py; it no longer loads mux's Python, #310). Every
 # other tree it installs from (dotfiles, skills, contracts, the other tools, pi-packages) is no coupling: its suites
 # install from a fixture repository (tests/fixture_tree.py, #228), and pr-gate checks the real trees (tests/repo).
-uses = ["gpu", "mux"]
+uses = ["gpu", "loomux"]
 # reads: the repository trees and files its suites read in place outside the unit and its uses: none since #228.
 reads = []

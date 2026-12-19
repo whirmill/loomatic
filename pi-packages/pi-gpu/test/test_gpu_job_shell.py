@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""The GPU kits' shared mux-job runner (pi-packages/pi-gpu/gpu-job.ts): the job's shell.
+"""The GPU kits' shared loomux-job runner (pi-packages/pi-gpu/gpu-job.ts): the job's shell.
 
 Split from test_pi_gpu_common.py (#174; its one-kit-home half is test_one_kit_home.py). The job's shell itself runs
-under each bash here with a fake launcher: the window shows its output live, the kit log keeps it with the exit
-marker, and the job ends with the launcher even when it leaves a child holding its output. No network, Azure, Vast,
-Colab, Rex, Herdr or real launcher call: the launchers are fakes.
+under each bash here with a fake launcher, its output on a pipe (the window): the window shows its output live, the
+kit log keeps it with the exit marker, and the job ends with the launcher even when it leaves a child holding its
+output. The same shell under loomux-job's runner (its pseudo-terminal and plain log) is
+tools/loomux/internal/job/gpujobshell_test.go's (#310; mux-job's Python runner ran here before). No network, Azure,
+Vast, Colab, Rex, Herdr or real launcher call: the launchers are fakes.
 """
 from __future__ import annotations
 
@@ -13,7 +15,6 @@ import os
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -24,7 +25,6 @@ from gate_python import system_path
 
 REPO = Path(__file__).resolve().parents[3]
 COMMON = REPO / "pi-packages/pi-gpu"
-MUX_LIB = REPO / "tools/mux/lib"
 SECRET = "unrelated-secret-value-4711"
 
 
@@ -45,38 +45,6 @@ sleep 60 & echo $! >"$HOLDER"
 exit 3
 """
 
-# mux-job's own runner (Rex and Herdr share it) with a stub record store: it runs the job on a pseudo-terminal,
-# copies its output to this process's stdout (the window) and to <log> as plain text, and exits with the job's code.
-MUX_RUNNER = """import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from mux_job import core
-class Store:
-    def update(self, *args, **changes):
-        return None
-class Provider:  # the provider interface's members the runner calls; no capability, no pane to find
-    capabilities = frozenset()
-    id_keys = ("pane",)
-    def own_ids(self):
-        return {}
-    def sidebar_status(self, *args, **kwargs):
-        return None
-    def notify(self, *args, **kwargs):
-        return None
-    def locate(self, *args, **kwargs):
-        return None
-    def close_pane(self, *args, **kwargs):
-        return None
-class Core:  # mux-job's core as the runner reads it (core.provider, core.store)
-    provider = Provider()
-    store = Store()
-log = core.Log(Path(sys.argv[2]), 1e6)
-code = core.Runner(Core(), "colab-llm", "token", sys.argv[3:]).execute(log)
-log.close()
-sys.exit(code)
-"""
-
-
 @unittest.skipUnless(shutil.which("node"), "node reads the job's shell from the shared runner")
 class JobShellTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -93,15 +61,12 @@ class JobShellTests(unittest.TestCase):
         # Every bash a job may get: the one on PATH and macOS's /bin/bash 3.2.
         self.bashes = sorted({path for path in (shutil.which("bash"), "/bin/bash") if path and os.access(path, os.X_OK)})
 
-    def run_job(self, bash: str, case: Path, snapshot: Path, log: Path, mux_log: Path | None = None):
-        """Runs the job's shell with its output on a pipe (the window), or through mux-job's runner (its PTY) when
-        `mux_log` is given; the test creates $GO once the window shows the launcher's first line. Returns (rc,
-        window, seconds until the pipe closed)."""
+    def run_job(self, bash: str, case: Path, snapshot: Path, log: Path):
+        """Runs the job's shell with its output on a pipe (the window); the test creates $GO once the window shows
+        the launcher's first line. Returns (rc, window, seconds until the pipe closed)."""
         go = case / "go"
         command = [bash, "-c", self.script, "gpu colab-job", str(snapshot), str(log), "colab-llm", str(self.launcher),
                    "start", "T4"]
-        if mux_log:
-            command = [sys.executable, "-B", "-c", MUX_RUNNER, str(MUX_LIB), str(mux_log), *command]
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, env={"PATH": system_path()}, cwd=case, start_new_session=True)
         window: list[bytes] = []
@@ -134,35 +99,33 @@ class JobShellTests(unittest.TestCase):
     def test_the_window_follows_the_launcher_live_and_the_job_ends_with_it(self) -> None:
         self.assertTrue(self.bashes)
         for bash in self.bashes:
-            for via in ("pipe", "mux-job runner"):
-                with self.subTest(bash=bash, via=via):
-                    case = self.root / f"{via}{bash}".replace("/", "_").replace(" ", "-")
-                    case.mkdir()
-                    holder = case / "holder.pid"
-                    snapshot = case / "env-snapshot"
-                    snapshot.write_text(f"export GO={case / 'go'}\nexport HOLDER={holder}\n"
-                                        f"export SNAPSHOT_SECRET='{SECRET}'\n")
-                    log, mux_log = case / "job.log", case / "mux-job.log"
-                    log.write_text("a previous run\n")
-                    rc, window, closed = self.run_job(bash, case, snapshot, log, mux_log if via != "pipe" else None)
-                    # The launcher saw its first line in the window before going on (live, not at the end) and its
-                    # exit code is the job's; the window closed although its child still held the launcher's output.
-                    self.assertEqual(rc, 3, window)
-                    self.assertTrue(holder.exists(), window)
-                    self.assertLess(closed, 15, "the launcher's child kept the job alive")
-                    shown = [window] + ([mux_log.read_text()] if via != "pipe" else [])
-                    for lines in (text.splitlines() for text in shown):  # the window, mux-job's plain log
-                        self.assertEqual(lines[0], f"[colab-llm] fake-launcher start: output below and in {log} "
-                                                   "(Pi: /gpu colab log)")
-                        self.assertEqual(sorted(lines[1:4]), ["error line", "first line start T4", "second line"])
-                        self.assertEqual(lines[4:], ["[colab-llm] exit 3"])
-                    # The kit log has the whole output and one exit marker, last; nothing of the snapshot is anywhere.
-                    text = log.read_text()
-                    self.assertEqual(sorted(text.splitlines()[:-1]), ["error line", "first line start T4", "second line"])
-                    self.assertTrue(text.endswith("\n[colab-llm] exit 3\n"), text)
-                    self.assertEqual(text.count("exit 3"), 1)
-                    self.assertNotIn(SECRET, "".join(shown) + text)
-                    self.assertFalse(snapshot.exists())
+            with self.subTest(bash=bash):
+                case = self.root / f"pipe{bash}".replace("/", "_").replace(" ", "-")
+                case.mkdir()
+                holder = case / "holder.pid"
+                snapshot = case / "env-snapshot"
+                snapshot.write_text(f"export GO={case / 'go'}\nexport HOLDER={holder}\n"
+                                    f"export SNAPSHOT_SECRET='{SECRET}'\n")
+                log = case / "job.log"
+                log.write_text("a previous run\n")
+                rc, window, closed = self.run_job(bash, case, snapshot, log)
+                # The launcher saw its first line in the window before going on (live, not at the end) and its exit
+                # code is the job's; the window closed although its child still held the launcher's output.
+                self.assertEqual(rc, 3, window)
+                self.assertTrue(holder.exists(), window)
+                self.assertLess(closed, 15, "the launcher's child kept the job alive")
+                lines = window.splitlines()
+                self.assertEqual(lines[0], f"[colab-llm] fake-launcher start: output below and in {log} "
+                                           "(Pi: /gpu colab log)")
+                self.assertEqual(sorted(lines[1:4]), ["error line", "first line start T4", "second line"])
+                self.assertEqual(lines[4:], ["[colab-llm] exit 3"])
+                # The kit log has the whole output and one exit marker, last; nothing of the snapshot is anywhere.
+                text = log.read_text()
+                self.assertEqual(sorted(text.splitlines()[:-1]), ["error line", "first line start T4", "second line"])
+                self.assertTrue(text.endswith("\n[colab-llm] exit 3\n"), text)
+                self.assertEqual(text.count("exit 3"), 1)
+                self.assertNotIn(SECRET, window + text)
+                self.assertFalse(snapshot.exists())
 
     def test_a_missing_snapshot_runs_nothing(self) -> None:
         for bash in self.bashes:

@@ -137,7 +137,7 @@ func TestUpSetsTheProxyForThatCommandOnly(t *testing.T) {
 	}
 	check := run(t, []string{"--check"}, port(forward), "VIA_EGRESS_SERVICE=egress-x")
 	if check.code != 0 || check.stdout != "via-egress: forward up on 127.0.0.1:"+strconv.Itoa(forward)+
-		" (mux-service egress-x on the egress machine)\n" {
+		" (loomux-service egress-x on the egress machine)\n" {
 		t.Errorf("--check: %+v", check)
 	}
 	missing := run(t, []string{"no-such-command-xyz"}, port(forward), "PATH="+gokit.SystemPath())
@@ -165,10 +165,10 @@ func TestDownNamesTheRestartOnTheEgressMachineAndRunsNothing(t *testing.T) {
 	}
 	for _, want := range []string{
 		"forward on 127.0.0.1:" + strconv.Itoa(closed) + " is down",
-		"Ask the coordinator to bring it back on the egress machine: `mux-service restart egress-socks-box` if " +
-			"`mux-service list` there still shows it",
+		"Ask the coordinator to bring it back on the egress machine: `loomux-service restart egress-socks-box` if " +
+			"`loomux-service list` there still shows it",
 		"else start the forward again as it was set up on the egress machine (a reverse SOCKS forward kept by a " +
-			"mux-service there; its setup is machine-local, see docs/orchestration.md, \"Borrowed network egress\")",
+			"loomux-service there; its setup is machine-local, see docs/orchestration.md, \"Borrowed network egress\")",
 	} {
 		if !strings.Contains(got.stderr, want) {
 			t.Errorf("stderr lacks %q: %q", want, got.stderr)
@@ -183,7 +183,7 @@ func TestDownNamesTheRestartOnTheEgressMachineAndRunsNothing(t *testing.T) {
 	// Without VIA_EGRESS_SERVICE the name is never guessed from this host's name.
 	fallback := run(t, []string{"--check"}, port(closed))
 	if fallback.code != Unavailable || !strings.Contains(fallback.stderr,
-		"`mux-service restart <the service forwarding this port (mux-service list there)>`") {
+		"`loomux-service restart <the service forwarding this port (loomux-service list there)>`") {
 		t.Errorf("%+v", fallback)
 	}
 }
@@ -200,7 +200,7 @@ func TestAStoppedRecordDoesNotMakeAMissingForwardUsable(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := run(t, []string{"--check"}, "XDG_STATE_HOME="+state, port(closed), "VIA_EGRESS_SERVICE=egress-x")
-	if got.code != Unavailable || !strings.Contains(got.stderr, "`mux-service restart egress-x` if `mux-service list` "+
+	if got.code != Unavailable || !strings.Contains(got.stderr, "`loomux-service restart egress-x` if `loomux-service list` "+
 		"there still shows it (including stopped or gone)") {
 		t.Errorf("%+v", got)
 	}

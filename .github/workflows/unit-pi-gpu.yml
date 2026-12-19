@@ -13,14 +13,17 @@ on:
       - ".github/workflows/_node-unit.yml"
       - ".github/workflows/unit-pi-gpu.yml"
       - ".python-version"
+      - "go.mod"
+      - "go.sum"
       - "installer/**"
+      - "internal/**"
       - "package-lock.json"
       - "package.json"
       - "pi-packages/pi-gpu/**"
       - "pyproject.toml"
       - "tests/testkit/**"
       - "tools/gpu/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
       - "uv.lock"
 
 permissions:
@@ -37,5 +40,6 @@ jobs:
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: "pi-packages/pi-gpu"
-      python: true
       python-tests: true
+      # The pinned Go: it uses loomux, a Go unit (its jobs run through loomux-job).
+      go: true

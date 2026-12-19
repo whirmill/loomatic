@@ -1,7 +1,8 @@
 # No multiplexer backend (#239, owner decision 2026-12-16: one backend per machine, no built-in one): the backend the
-# machine is told (install --mux-backend, else the remembered overlay's ~/.config/mux/config.toml, else that file:
-# `mux backend set`) joins the default selection, the interactive selector asks when nothing tells it, and --yes then
-# installs none. The rex and herdr components are opt-in otherwise, and one a home has stays selected.
+# machine is told (install --mux-backend, else the remembered overlay's ~/.config/loomux/config.toml, else that file,
+# or the former ~/.config/mux one: `loomux backend set`) joins the default selection, the interactive selector asks
+# when nothing tells it, and --yes then installs none. The rex and herdr components are opt-in otherwise, and one a
+# home has stays selected.
 [defaults.components]
 darwin = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "orchestration", "git"]
 linux = ["zsh", "mux", "codex", "pi", "claude", "antigravity", "engram-memory", "worktrunk", "orchestration", "git"]
@@ -201,7 +202,7 @@ label = "Rex"
 # A multiplexer backend: opt-in, selected by the machine's backend choice (defaults.components); the marker keeps it
 # where a home has it.
 installed_marker = "~/.local/state/loomatic/rex.installed"
-description = "Rex (superlogical) terminal and multiplexer, the backend of a machine that chooses rex (install --mux-backend rex or mux backend set rex): on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary from installer/mise.toml; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
+description = "Rex (superlogical) terminal and multiplexer, the backend of a machine that chooses rex (install --mux-backend rex or loomux backend set rex): on macOS Rex.app from its Homebrew cask rex-app (an existing app is adopted), managed init.lua key bindings and a rex CLI shim on PATH; on Linux the pinned rex server binary from installer/mise.toml; then on both rex skill setup for Claude Code, Codex and Pi when Rex is installed."
 # Per platform: the rex-app cask from installer/Brewfile on macOS; on Linux the rex server binary, the http:rex key of
 # installer/mise.toml (os = ["linux"], locked in mise.lock), with mise from the distro. There the sync roots below
 # install nothing and the component only runs rex skill setup, as on a Mac.
@@ -307,7 +308,7 @@ description = "Managed Codex root-only baseline: Rex or Herdr orchestration, nat
 packages = { mise = ["aqua:openai/codex", "aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
 # Selecting it selects the agent toolbelt component too.
 implies = ["agent-shell"]
-consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the mux root notifier) keeping an unmanaged local config and workspace trust entries.", "Never removes a file it no longer manages (docs/cleanup.md); auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
+consequences = ["On an explicit install, Codex CLI 0.177.1 with mise install --locked (the official codex-package release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), its executables linked from ~/.local/bin (a different ~/.local/bin/codex moves to the run's backup), plus Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key) and the agent toolbelt (the agent-shell component); mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them. Update checks and the app-server daemon's auto-update are off, and an existing daemon on another package is backed up and re-pinned to 0.177.1 (never started).", "Syncs the rendered AGENTS.md (contracts/ with ~/.config/loomatic/profile.toml), selected skills (skills/selection.toml) as real files, and renders ~/.codex/config.toml (notify runs the loomux root notifier) keeping an unmanaged local config and workspace trust entries.", "Never removes a file it no longer manages (docs/cleanup.md); auth, cache, sessions, approvals, logs and ~/.codex/rules/default.rules (seeded only when missing) stay machine-local."]
 targets = ["~/.codex"]
 backup_targets = ["~/.codex/AGENTS.md", "~/.codex/config.toml", "~/.codex/config.local.example.toml"]
 managed_sections = ["agents_doc", "config", "rules", "skills"]
@@ -331,137 +332,20 @@ npm_before = "2026-11-03T00:00:00Z"
 [components.mux]
 kind = "sync"
 group = "shell"
-label = "Multiplexer-neutral commands"
-description = "lane, lane-heavy, mux-service and mux-job: lane (the lane engine) and lane-heavy run in-process on both backends, and mux-service and mux-job run herdr-service and herdr-job on the Herdr backend, or their Rex backends; mux-job runs one-shot background jobs on either; mux backend says which."
-consequences = ["Installs lane, lane-heavy, mux-service, mux-job and mux into ~/.local/bin and their modules into ~/.local/lib/mux (lane engine, Rex and Herdr backends, the Herdr library herdr_shared and herdr_events, the shared service core and Rex client, mux_heavy slots in /tmp/lane-heavy-<uid>, root notifier, lane session hook); lane and lane-heavy run in-process on both backends (lane state in ~/.local/state/lane), the others exec the herdr-* commands on Herdr and use the rex CLI on Rex. Backend: MUX_BACKEND, else the current Herdr pane or Rex terminal, else this machine's choice in ~/.config/mux/config.toml (`mux backend set rex|herdr`); there is no built-in backend: without a choice, lane start, mux-job run and mux-service start exit 2 with that hint, while commands on existing lanes, jobs and services follow their records' backend. The installed launchers start on the hooks' Python (first line #!<home>/.local/lib/loomatic/python3; the repository copies keep #!/usr/bin/env python3): every install points that link at the CPython pinned in .python-version, installed with uv into ~/.local/share/loomatic/python (never uv's own directory or ~/.local/bin), else keeps its working target or the bootstrap's Python with a warning (docs/bootstrap.md).", "The lane authority guard is retired (#167): ~/.local/lib/mux/lane_authority.py is, for one release, an always-allow stub for the harness sessions and lanes started before the sync, which still run its hook; its lane shims go with the mux_lane sync. Its former package ~/.local/lib/mux/lane_auth and hook groups are removed by hand (docs/cleanup.md).", "Writes no machine-local config unless asked: install --mux-backend rex|herdr (or the selector's m) writes the machine's backend to ~/.config/mux/config.toml (on Linux Herdr is the local terminal UI, Rex a server) and selects that backend's component, the one backend the default selection installs (none when nothing chose one); the root notifier stays off until `mux notify on`, never forwards a lane's question and never stores the token; lane start --role reads the user's routing.toml, and every lane start its [billing] settings (metered routes denied and effort capped at high by default). `lane guard` now only says it is retired; files the mux sync no longer installs stay until removed by hand (docs/cleanup.md)."]
-targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/lane_session.py"]
-backup_targets = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/mux-service", "~/.local/bin/mux-job", "~/.local/bin/mux", "~/.local/lib/mux/mux_dispatch", "~/.local/lib/mux/mux_rex", "~/.local/lib/mux/mux_job", "~/.local/lib/mux/mux_herdr", "~/.local/lib/mux/mux_lane", "~/.local/lib/mux/mux_heavy.py", "~/.local/lib/mux/mux_shared.py", "~/.local/lib/mux/mux_provider.py", "~/.local/lib/mux/herdr_shared.py", "~/.local/lib/mux/herdr_events.py", "~/.local/lib/mux/mux_service", "~/.local/lib/mux/lane_authority.py", "~/.local/lib/mux/mux_notify.py", "~/.local/lib/mux/lane_session.py"]
+label = "loomux: multiplexer-neutral commands"
+description = "loomux (the multiplexer layer, formerly mux) and its commands lane, lane-heavy, loomux-job and loomux-service: lane (the lane engine) and lane-heavy run in-process on both backends, and loomux-service and loomux-job run herdr-service and herdr-job on the Herdr backend, or their Rex backends; loomux-job runs one-shot background jobs on either; loomux backend says which."
+consequences = ["Builds ~/.local/bin/loomux from tools/loomux/cmd/loomux with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as a managed real file, and links lane, lane-heavy, loomux-job, loomux-service and, for one release, the former names mux, mux-job and mux-service to it as managed symlinks in ~/.local/bin (one multi-call binary: it runs the command its name says; the former Python launchers at those paths move to the run's backup). The binary also carries the lane runner, the job and service runners, the root notifier (`loomux --as=loomux-notify`), the lane session hook (`--as=lane-session`) and the Herdr plugins' hooks. Lane state stays in ~/.local/state/lane and the heavy slots in /tmp/lane-heavy-<uid>, their formats unchanged, so lanes, jobs and services started before the sync keep working. Without that Go or its modules the configuration-only sync builds and links nothing (the former commands stay, no link is left dangling) and prints one line naming the explicit install; an explicit install also brings mise and that Go.", "Backend: LOOMUX_BACKEND, else the current Herdr pane or Rex terminal, else this machine's choice in ~/.config/loomux/config.toml (`loomux backend set rex|herdr`); there is no built-in backend: without a choice, lane start, loomux-job run and loomux-service start exit 2 with that hint, while commands on existing lanes, jobs and services follow their records' backend. For one release a former MUX_* variable stands in for its unset LOOMUX_* one, and ~/.config/mux files and the mux-job, mux-service and mux-notify state directories are read while their loomux ones do not exist (nothing is moved or deleted; docs/cleanup.md).", "Writes no machine-local config unless asked: install --mux-backend rex|herdr (or the selector's m) writes the machine's backend to ~/.config/loomux/config.toml (on Linux Herdr is the local terminal UI, Rex a server) and selects that backend's component, the one backend the default selection installs (none when nothing chose one); the root notifier stays off until `loomux notify on`, never forwards a lane's question and never stores the token; lane start --role reads the user's routing.toml, and every lane start its [billing] settings (metered routes denied and effort capped at high by default). Files the mux sync no longer installs (the Python modules in ~/.local/lib/mux, the retired lane authority stub) stay until removed by hand (docs/cleanup.md)."]
+targets = ["~/.local/bin/loomux", "~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/loomux-job", "~/.local/bin/loomux-service", "~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
+backup_targets = ["~/.local/bin/loomux", "~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/loomux-job", "~/.local/bin/loomux-service", "~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
 
+# loomux, one Go multi-call binary (the Go port, #310): the go sync root builds it with the pinned Go (docs/bootstrap.md,
+# go sync roots) and links its other command names to it; without that Go nothing is built or linked (the former
+# commands stay). The former names mux, mux-job and mux-service are links for one release (docs/cleanup.md).
 [[components.mux.sync_roots]]
-source = "tools/mux/bin/lane"
-target = "~/.local/bin/lane"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/bin/lane-heavy"
-target = "~/.local/bin/lane-heavy"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/bin/mux-service"
-target = "~/.local/bin/mux-service"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/bin/mux-job"
-target = "~/.local/bin/mux-job"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/bin/mux"
-target = "~/.local/bin/mux"
-type = "file"
-backup = true
-
-# Before mux_dispatch and mux_lane: a concurrent lane-heavy or lane call during sync never finds them missing.
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_shared.py"
-target = "~/.local/lib/mux/mux_shared.py"
-type = "file"
-backup = true
-
-# The Herdr backend's library, after mux_shared (herdr_shared re-exports it) and before the Herdr backends that
-# import them (mux_herdr, mux_lane, herdr-service): a lane or service exit during the sync never finds them missing.
-# The provider interface, after mux_shared (it imports it) and before every tool that builds a provider (mux_heavy,
-# mux_notify, mux_job, the Rex and Herdr providers in mux_rex and mux_herdr).
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_provider.py"
-target = "~/.local/lib/mux/mux_provider.py"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/herdr_shared.py"
-target = "~/.local/lib/mux/herdr_shared.py"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/herdr_events.py"
-target = "~/.local/lib/mux/herdr_events.py"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_heavy.py"
-target = "~/.local/lib/mux/mux_heavy.py"
-type = "file"
-backup = true
-
-# Before mux_rex and herdr-service (herdr component): the shared service core they import, so a concurrent service
-# exit during the sync never finds it missing.
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_service"
-target = "~/.local/lib/mux/mux_service"
-type = "dir"
-backup = true
-
-# Before mux_rex, whose job backend imports it.
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_job"
-target = "~/.local/lib/mux/mux_job"
-type = "dir"
-backup = true
-
-# Before mux_dispatch and mux_lane: the lane Rex backend imports its Rex client (mux_rex.client).
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_rex"
-target = "~/.local/lib/mux/mux_rex"
-type = "dir"
-backup = true
-
-# Before mux_dispatch: `mux hosts` (mux_dispatch/hosts.py) lists through the Herdr provider (mux_herdr.provider).
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_herdr"
-target = "~/.local/lib/mux/mux_herdr"
-type = "dir"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_dispatch"
-target = "~/.local/lib/mux/mux_dispatch"
-type = "dir"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_lane"
-target = "~/.local/lib/mux/mux_lane"
-type = "dir"
-delete = true
-
-# The retired lane authority guard's always-allow stub (#167), for one release: sessions started before the sync still
-# run its hook.
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/lane_authority.py"
-target = "~/.local/lib/mux/lane_authority.py"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/lane_session.py"
-target = "~/.local/lib/mux/lane_session.py"
-type = "file"
-backup = true
-
-[[components.mux.sync_roots]]
-source = "tools/mux/lib/mux_notify.py"
-target = "~/.local/lib/mux/mux_notify.py"
-type = "file"
-backup = true
+type = "go"
+source = "tools/loomux/cmd/loomux"
+target = "~/.local/bin/loomux"
+links = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/loomux-job", "~/.local/bin/loomux-service", "~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
 
 [components.orchestration]
 kind = "sync_orchestration"
@@ -529,13 +413,13 @@ label = "Herdr"
 # A multiplexer backend: opt-in, selected by the machine's backend choice (defaults.components); the marker keeps it
 # where a home has it.
 installed_marker = "~/.local/state/loomatic/herdr.installed"
-description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a machine that chooses herdr (install --mux-backend herdr or mux backend set herdr), with user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications)."
+description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a machine that chooses herdr (install --mux-backend herdr or loomux backend set herdr), with user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications)."
 # The herdr TUI comes from installer/mise.toml (github:herdrdev/herdr, locked in mise.lock); mise from the Brewfile on
 # macOS and the distro on Linux.
 packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
-consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Installs herdr-service, herdr-job and via-egress into ~/.local/bin (via-egress a Go command built from tools/helpers/cmd/via-egress with the Go pinned in installer/mise.toml, offline from the module cache an explicit install fills, the former Python launcher backed up; without that Go or its modules the configuration-only sync still syncs the component's other files and skips only via-egress, its former file staying, with one line naming the explicit install) (the Herdr library they import, herdr_shared and herdr_events, is the mux component's, in ~/.local/lib/mux); the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
-targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
-backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
+consequences = ["Installs herdr 0.9.5 with mise install --locked on an explicit install (the official release binary, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/herdr; a different ~/.local/bin/herdr (the former ~/.local/share/herdr/0.9.5 link included) moves to the bootstrap backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing; an update is a pin bump in the repository.", "Backs up and replaces only ~/.config/herdr/config.toml (Dracula theme, status symbols, in-app toasts); sessions, machines and logs stay local, and no server is launched, stopped or reloaded (run herdr config check, then herdr server reload-config).", "Builds ~/.local/bin/loomux (the mux component's binary too) and links herdr-service and herdr-job to it, and builds via-egress, Go commands built from tools/loomux/cmd/loomux and tools/helpers/cmd/via-egress with the Go pinned in installer/mise.toml, offline from the module cache an explicit install fills, a former Python launcher backed up; without that Go or its modules the configuration-only sync still syncs the component's other files and skips only its Go commands (loomux, herdr-service, herdr-job, via-egress), their former files staying, with one line naming the explicit install; the lane engine is the mux component's lane. Files it no longer installs stay until removed by hand (docs/cleanup.md).", "Installs the laneguard and autoname plugins under ~/.local/share/herdr/plugins (they run ~/.local/bin/loomux; a plugin directory the home has stays as it is while loomux cannot build, so a former Python plugin keeps working) and links them as loomatic.autoname and loomatic.laneguard, only from the real home with a reachable server (otherwise it prints herdr plugin unlink and link); they notify about lanes and services and name panes, never touching names someone set.", "Then runs herdr integration status and, for each of Claude Code, Codex, Pi and Antigravity whose configuration directory is in the home and whose Herdr integration is missing or outdated, herdr integration install <target> against the bootstrap home (nothing on a dry run, nothing while LOOMATIC_HERDR_AGENT_SETUP is not 1): Herdr writes its hook and registers it beside the other hooks, and its Codex install adds [features] hooks = true, which the next Codex render drops (hooks run without it). A current integration is never rewritten; no Herdr or a Herdr error is a skip or a warning, never a failed install.", "One backend per machine: the default selection brings it only on a machine told herdr, and keeps it where the home has it (its marker ~/.local/state/loomatic/herdr.installed or the install record), installed and stopped beside Rex on a development machine; nothing uninstalls it."]
+targets = ["~/.config/herdr/config.toml", "~/.local/bin/loomux", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard", "~/.local/state/loomatic/herdr.installed"]
+backup_targets = ["~/.config/herdr/config.toml", "~/.local/bin/loomux", "~/.local/bin/herdr-service", "~/.local/bin/herdr-job", "~/.local/bin/via-egress", "~/.local/share/herdr/plugins/autoname", "~/.local/share/herdr/plugins/laneguard"]
 
 [[components.herdr.sync_roots]]
 source = "dotfiles/herdr/.config/herdr/config.toml"
@@ -543,17 +427,13 @@ target = "~/.config/herdr/config.toml"
 type = "file"
 backup = true
 
+# herdr-service and herdr-job, names of the loomux binary (the Go port, #310): the go sync root builds
+# ~/.local/bin/loomux (the mux component's binary too) and links them to it; without the pinned Go the former ones stay.
 [[components.herdr.sync_roots]]
-source = "tools/mux/bin/herdr-service"
-target = "~/.local/bin/herdr-service"
-type = "file"
-backup = true
-
-[[components.herdr.sync_roots]]
-source = "tools/mux/bin/herdr-job"
-target = "~/.local/bin/herdr-job"
-type = "file"
-backup = true
+type = "go"
+source = "tools/loomux/cmd/loomux"
+target = "~/.local/bin/loomux"
+links = ["~/.local/bin/herdr-service", "~/.local/bin/herdr-job"]
 
 # The Go command (the Go port, #308): built with the pinned Go (docs/bootstrap.md, go sync roots).
 [[components.herdr.sync_roots]]
@@ -561,17 +441,22 @@ type = "go"
 source = "tools/helpers/cmd/via-egress"
 target = "~/.local/bin/via-egress"
 
+# The plugins run ~/.local/bin/loomux (runs_go, #310): while a sync cannot build it, a plugin directory the home has
+# stays as it is, so a former plugin (its Python script and manifest) keeps working; the first sync that builds it
+# replaces them.
 [[components.herdr.sync_roots]]
-source = "tools/mux/herdr-plugins/autoname"
+source = "tools/loomux/herdr-plugins/autoname"
 target = "~/.local/share/herdr/plugins/autoname"
 type = "dir"
 delete = true
+runs_go = true
 
 [[components.herdr.sync_roots]]
-source = "tools/mux/herdr-plugins/laneguard"
+source = "tools/loomux/herdr-plugins/laneguard"
 target = "~/.local/share/herdr/plugins/laneguard"
 type = "dir"
 delete = true
+runs_go = true
 
 [components.herdr-app]
 kind = "dependencies"
@@ -1020,9 +905,9 @@ description = "Shared Git base config with a machine-local override layer, and f
 # git itself from the Brewfile (macOS) or the distro (Linux, checked: a missing one is reported with its sudo command);
 # its go sync root (forge-task) implies the pinned Go and mise on the explicit install.
 packages = { brew = ["git"], distro = ["git"] }
-consequences = ["On an explicit install, git from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of git, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Seeds ~/.gitconfig.local from an existing unmanaged ~/.gitconfig and backs up a conflicting ~/.gitconfig before applying the managed base; ~/.gitconfig.local keeps identity, signing and machine overrides.", "Installs ~/.local/bin/agent-aware-ssh-sign: Codex, Claude Code, Pi and Antigravity sign with their own ~/.ssh/id_ed25519_<harness>_github key, user shells with plain ssh-keygen unless ~/.gitconfig.local opts into another signer (agent-aware-ssh-sign.userProgram, e.g. 1password); keys and allowed signers stay machine-local.", "Installs ~/.local/bin/git-ff-default, which fast-forwards a primary checkout's default branch only when it is checked out and the fast-forward is clean.", "Builds ~/.local/bin/forge-task (the forge-pr-workflow skill's issue, pull request and finish command, called by name, and the remote post-merge watchdog finish runs on each saved machine through it) from tools/forge/cmd/forge-task with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as a managed real file (a conflicting copy is backed up); an explicit install also brings mise and that Go. Without the pinned Go or its modules the configuration-only sync still syncs the component's other files and skips only forge-task (its former file stays) with one line naming the explicit install."]
-targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default", "~/.local/bin/forge-task"]
-backup_targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/git-ff-default", "~/.local/bin/forge-task"]
+consequences = ["On an explicit install, git from installer/Brewfile with brew bundle --no-upgrade on macOS (keeping any installed version), or on Linux the distro-package check of git, a missing one reported with its sudo command (exit 75), never running sudo. The configuration-only sync installs nothing.", "Seeds ~/.gitconfig.local from an existing unmanaged ~/.gitconfig and backs up a conflicting ~/.gitconfig before applying the managed base; ~/.gitconfig.local keeps identity, signing and machine overrides.", "Installs ~/.local/bin/agent-aware-ssh-sign: Codex, Claude Code, Pi and Antigravity sign with their own ~/.ssh/id_ed25519_<harness>_github key, user shells with plain ssh-keygen unless ~/.gitconfig.local opts into another signer (agent-aware-ssh-sign.userProgram, e.g. 1password); keys and allowed signers stay machine-local.", "Builds ~/.local/bin/loomux (the mux component's binary too) and links ~/.local/bin/git-ff-default to it, which fast-forwards a primary checkout's default branch only when it is checked out and the fast-forward is clean.", "Builds ~/.local/bin/forge-task (the forge-pr-workflow skill's issue, pull request and finish command, called by name, and the remote post-merge watchdog finish runs on each saved machine through it) from tools/forge/cmd/forge-task with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as a managed real file (a conflicting copy is backed up); an explicit install also brings mise and that Go. Without the pinned Go or its modules the configuration-only sync still syncs the component's other files and skips only its Go commands (loomux, git-ff-default, forge-task; their former files stay) with one line naming the explicit install."]
+targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/loomux", "~/.local/bin/git-ff-default", "~/.local/bin/forge-task"]
+backup_targets = ["~/.gitconfig", "~/.local/bin/agent-aware-ssh-sign", "~/.local/bin/loomux", "~/.local/bin/git-ff-default", "~/.local/bin/forge-task"]
 
 [[components.git.sync_roots]]
 source = "dotfiles/git/.gitconfig"
@@ -1036,11 +921,13 @@ target = "~/.local/bin/agent-aware-ssh-sign"
 type = "file"
 backup = true
 
+# git-ff-default, a name of the loomux binary (the Go port, #310): the go sync root builds ~/.local/bin/loomux (the mux
+# component's binary too: whichever syncs first builds it, the other finds it current) and links git-ff-default to it.
 [[components.git.sync_roots]]
-source = "tools/mux/bin/git-ff-default"
-target = "~/.local/bin/git-ff-default"
-type = "file"
-backup = true
+type = "go"
+source = "tools/loomux/cmd/loomux"
+target = "~/.local/bin/loomux"
+links = ["~/.local/bin/git-ff-default"]
 
 # forge-task, a Go command (the Go port, #307): built with the pinned Go (docs/bootstrap.md, go sync roots), installed
 # once and called by name; beside git-ff-default, so every machine finish's post-merge loop reaches has its watchdog.

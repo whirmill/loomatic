@@ -130,7 +130,7 @@ func TestSyncInstallsWithoutPythonOrUv(t *testing.T) {
 	if done.code != 0 {
 		t.Fatalf("exit %d: %s%s", done.code, done.stdout, done.stderr)
 	}
-	for _, relative := range []string{".gitconfig", ".local/bin/git-ff-default"} {
+	for _, relative := range []string{".gitconfig", ".local/bin/agent-aware-ssh-sign"} {
 		if _, err := os.Stat(filepath.Join(f.home, relative)); err != nil {
 			t.Fatal(err)
 		}

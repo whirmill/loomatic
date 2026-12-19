@@ -27,7 +27,7 @@ on:
       - "skills/browser-debug/**"
       - "tests/gokit/**"
       - "tools/helpers/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
       - "uv.lock"
 
 permissions:

@@ -17,7 +17,7 @@ from typing import Any
 import billing_config
 from harness.merge import deep_merge, string_array, union_strings
 from harness.registry import CLAUDE
-from harness_config import (NOTIFIER, Write, harness_file_writes, harness_files, json_write, notify_hooks, pending,
+from harness_config import (LOOMUX, NOTIFIER, Write, harness_file_writes, harness_files, json_write, notify_hooks, pending,
                             read_settings, safe_target, with_hooks)
 
 
@@ -86,7 +86,7 @@ def plan(repo: Path, home: Path, optional: Iterable[str] | None = None) -> list[
     merged = merge_settings(current, read_settings(repo / CLAUDE.settings_source),
                             billing=billing_config.load_overrides(home).get("claude"))
     # Every earlier sync's form of the notifier goes (replaced, never doubled).
-    merged = with_hooks(merged, notify_hooks(home), "Claude", home=home, scripts=(home / NOTIFIER,),
+    merged = with_hooks(merged, notify_hooks(home), "Claude", home=home, scripts=(home / NOTIFIER, home / LOOMUX),
                         label=f"~/{CLAUDE.hooks} hooks")
     desired: list[Write] = harness_file_writes(repo, home, CLAUDE, pairs)
     # Preserves byte representation and mtime when the semantic value already matches.

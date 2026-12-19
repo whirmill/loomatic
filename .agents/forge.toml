@@ -19,8 +19,8 @@ required_checks = ["pr-gate"]
 # tools/forge/internal/forgetask/jobs.go): for each entry (`workflow`, its file) whose `paths` (GitHub `paths`
 # patterns) a changed file of the pull request matches, every one of its `jobs` (as the runs' jobs API names them:
 # the calling job's name / the reusable workflow's job) must have succeeded on the head commit. Each entry equals its
-# unit workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/test_ci_paths.py); the mux
-# shards are separate jobs. A docs-only pull request matches none.
+# unit workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/test_ci_paths.py); the
+# loomux shards are separate jobs. A docs-only pull request matches none.
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-discord.yml"
@@ -51,7 +51,7 @@ paths = [
     "tests/dotfiles/**",
     "tests/testkit/**",
     "tools/gpu/**",
-    "tools/mux/**",
+    "tools/loomux/**",
     "uv.lock",
 ]
 
@@ -82,7 +82,7 @@ paths = [
     "skills/forge-pr-workflow/**",
     "tests/gokit/**",
     "tools/forge/**",
-    "tools/mux/**",
+    "tools/loomux/**",
 ]
 
 [[expected_jobs]]
@@ -99,7 +99,7 @@ paths = [
     "pi-packages/pi-gpu/**",
     "tests/gokit/**",
     "tools/gpu/**",
-    "tools/mux/**",
+    "tools/loomux/**",
 ]
 
 [[expected_jobs]]
@@ -121,7 +121,7 @@ paths = [
     "skills/browser-debug/**",
     "tests/gokit/**",
     "tools/helpers/**",
-    "tools/mux/**",
+    "tools/loomux/**",
     "uv.lock",
 ]
 
@@ -139,32 +139,27 @@ paths = [
     "pyproject.toml",
     "tests/testkit/**",
     "tools/gpu/**",
-    "tools/mux/**",
+    "tools/loomux/**",
     "uv.lock",
 ]
 
+
 [[expected_jobs]]
-workflow = ".github/workflows/unit-mux.yml"
-jobs = ["mux-lane-a / pytest", "mux-lane-b / pytest", "mux-tools / pytest"]
+workflow = ".github/workflows/unit-loomux.yml"
+jobs = ["loomux-lane / go", "loomux-tools / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
-    ".github/workflows/unit-mux.yml",
-    ".python-version",
-    "docs/mux.md",
+    ".github/workflows/_go-unit.yml",
+    ".github/workflows/unit-loomux.yml",
+    "docs/loomux.md",
     "docs/orchestration.md",
-    "dotfiles/codex/**",
     "go.mod",
     "go.sum",
-    "installer/**",
+    "installer/manifest.toml",
     "internal/**",
+    "pi-packages/pi-gpu/**",
     "pi-packages/pi-loomatic-core/**",
-    "pyproject.toml",
-    "skills/orchestration/**",
-    "tests/testkit/**",
-    "tools/gpu/**",
-    "tools/helpers/**",
-    "tools/mux/**",
-    "uv.lock",
+    "tests/gokit/**",
+    "tools/loomux/**",
 ]
 
 [[expected_jobs]]
@@ -185,14 +180,17 @@ paths = [
     ".github/workflows/_node-unit.yml",
     ".github/workflows/unit-pi-gpu.yml",
     ".python-version",
+    "go.mod",
+    "go.sum",
     "installer/**",
+    "internal/**",
     "package-lock.json",
     "package.json",
     "pi-packages/pi-gpu/**",
     "pyproject.toml",
     "tests/testkit/**",
     "tools/gpu/**",
-    "tools/mux/**",
+    "tools/loomux/**",
     "uv.lock",
 ]
 
@@ -202,12 +200,14 @@ jobs = ["pi-loomatic-core / node"]
 paths = [
     ".github/workflows/_node-unit.yml",
     ".github/workflows/unit-pi-loomatic-core.yml",
-    ".python-version",
+    "go.mod",
+    "go.sum",
+    "internal/**",
     "package-lock.json",
     "package.json",
     "pi-packages/pi-loomatic-core/**",
     "tests/pi-testkit/**",
-    "tools/mux/**",
+    "tools/loomux/**",
 ]
 
 [[expected_jobs]]
@@ -235,7 +235,7 @@ merged = "Done"
 # that runs it; #171, 8.1; antidote is a manual step on every run). Bounded, never fatal. It runs on the Python the last install recorded
 # (3.11+), python3 on PATH only when there is none (a Mac's own python3 is 3.9). On each saved machine it runs under
 # that machine's own forge-task (its hidden post-merge watchdog, #307; the git component installs it, and this sync
-# rebuilds it), or the legacy Python watchdog where forge-task is not installed yet (docs/mux.md, forge-task and the
+# rebuilds it), or the legacy Python watchdog where forge-task is not installed yet (docs/loomux.md, forge-task and the
 # saved machines).
 [post_merge]
 command = 'py="$HOME/.local/lib/loomatic/python3"; [ -x "$py" ] || py=python3; "$py" installer/sync.py install --yes --skip-dependency-install'

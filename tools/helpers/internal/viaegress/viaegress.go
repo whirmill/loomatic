@@ -31,11 +31,11 @@ const doc = "Run one command with its HTTPS traffic leaving from the egress mach
 	"  via-egress <command> [args...]\n" +
 	"  via-egress --check\n" +
 	"\n" +
-	"The egress machine's mux-service (Rex or Herdr) opens a reverse SOCKS forward on this machine's\n" +
+	"The egress machine's loomux-service (Rex or Herdr) opens a reverse SOCKS forward on this machine's\n" +
 	"127.0.0.1:1080 (docs/orchestration.md, \"Borrowed network egress\"). This\n" +
 	"helper first checks that the forward answers a SOCKS5 greeting. When it does\n" +
 	"not, it exits 69 and says how the coordinator brings it back on the egress machine:\n" +
-	"`mux-service restart` if the service is listed there (including stopped or\n" +
+	"`loomux-service restart` if the service is listed there (including stopped or\n" +
 	"gone), else starting the forward again as it was set up there (the setup is\n" +
 	"machine-local and the user's; that docs section documents none). A lane asks\n" +
 	"the coordinator to do either. When the forward answers, the helper runs the command with\n" +
@@ -47,8 +47,8 @@ const doc = "Run one command with its HTTPS traffic leaving from the egress mach
 	"--check only checks the forward and says so (exit 0 up, 69 down).\n" +
 	"\n" +
 	"Environment: VIA_EGRESS_PORT (default 1080) and VIA_EGRESS_SERVICE, the\n" +
-	"forward's mux-service name on the egress machine, used in messages (not\n" +
-	"guessed: without it they point at `mux-service list` there).\n" +
+	"forward's loomux-service name on the egress machine, used in messages (not\n" +
+	"guessed: without it they point at `loomux-service list` there).\n" +
 	"\n" +
 	"The greeting proves only that the forward is up. Whether the egress machine is\n" +
 	"on the expected network shows in the egress IP:\n" +
@@ -101,12 +101,12 @@ func Port(environ []string) (int, error) {
 	return number, nil
 }
 
-// service is the forwarding mux-service's name when VIA_EGRESS_SERVICE says it; never guessed from this host's name.
+// service is the forwarding loomux-service's name when VIA_EGRESS_SERVICE says it; never guessed from this host's name.
 func service(environ []string) string {
 	if _, name := setting(environ, "SERVICE"); name != "" {
 		return name
 	}
-	return "<the service forwarding this port (mux-service list there)>"
+	return "<the service forwarding this port (loomux-service list there)>"
 }
 
 // ForwardState is "up" when 127.0.0.1:<port> answers a SOCKS5 greeting (no authentication), else why not.
@@ -189,15 +189,15 @@ func Main(argv []string, deps Deps) int {
 	}
 	if state := ForwardState(port); state != "up" {
 		fmt.Fprintf(deps.Stderr, "via-egress: the borrowed-egress forward on 127.0.0.1:%d is %s. Ask the coordinator "+
-			"to bring it back on the egress machine: `mux-service restart %s` if `mux-service "+
+			"to bring it back on the egress machine: `loomux-service restart %s` if `loomux-service "+
 			"list` there still shows it (including stopped or gone), else start the forward again as it was "+
-			"set up on the egress machine (a reverse SOCKS forward kept by a mux-service there; its setup is "+
+			"set up on the egress machine (a reverse SOCKS forward kept by a loomux-service there; its setup is "+
 			"machine-local, see docs/orchestration.md, \"Borrowed network egress\").\n", port, state,
 			service(deps.Environ))
 		return Unavailable
 	}
 	if len(argv) == 1 && argv[0] == "--check" {
-		fmt.Fprintf(deps.Stdout, "via-egress: forward up on 127.0.0.1:%d (mux-service %s on the egress machine)\n", port,
+		fmt.Fprintf(deps.Stdout, "via-egress: forward up on 127.0.0.1:%d (loomux-service %s on the egress machine)\n", port,
 			service(deps.Environ))
 		return 0
 	}

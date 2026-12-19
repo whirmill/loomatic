@@ -113,6 +113,9 @@ func (a *App) goCommands(name string) string {
 	var names []string
 	for _, root := range a.GoSyncRoots(config) {
 		names = append(names, filepath.Base(py.Str(root.Value("target"))))
+		for _, link := range manifest.GoLinks(root) {
+			names = append(names, filepath.Base(link))
+		}
 	}
 	return strings.Join(names, ", ")
 }
@@ -269,18 +272,78 @@ func (a *App) goSkippedLine(name, reason string) string {
 // kind): each command built and installed at its target (SyncGoRoot).
 func (a *App) SyncGoRoots(name string, config *py.Object) error {
 	for _, root := range a.GoSyncRoots(config) {
-		target := strings.ReplaceAll(py.Str(root.Value("target")), "~", a.Home)
-		if err := a.SyncGoRoot(name, py.Str(root.Value("source")), target); err != nil {
+		if err := a.SyncGoRoot(name, py.Str(root.Value("source")), a.homePath(py.Str(root.Value("target"))),
+			a.homePaths(manifest.GoLinks(root))); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// SyncGoRoot builds and installs a go sync root of component name.
-func (a *App) SyncGoRoot(name, source, target string) error {
-	_, err := a.InstallGoBinary(name, source, target)
-	return err
+func (a *App) homePath(path string) string { return strings.ReplaceAll(path, "~", a.Home) }
+
+func (a *App) homePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		out = append(out, a.homePath(path))
+	}
+	return out
+}
+
+// SyncGoRoot builds and installs a go sync root of component name (InstallGoBinary), then each of its links
+// (SyncGoLink) once the binary is there; without the pinned Go nothing is built or linked, so a former command at a
+// link path stays and no link ever dangles.
+func (a *App) SyncGoRoot(name, source, target string, links []string) error {
+	installed, err := a.InstallGoBinary(name, source, target)
+	if err != nil || !installed {
+		return err
+	}
+	for _, link := range links {
+		if err := a.SyncGoLink(link, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SyncGoLink places a managed symlink at link to target's file name (target is in link's directory): another command
+// name of the same binary, which dispatches on its name. A correct link is left as it is; anything else there (a
+// former launcher, a copy, another link) moves to the run's backup and the link is renamed over it, so the path is
+// never absent; a dry run only says so.
+func (a *App) SyncGoLink(link, target string) error {
+	name := filepath.Base(target)
+	if isLink(link) {
+		if current, err := os.Readlink(link); err == nil && current == name {
+			a.Runner.Logf("%s is current (a link to %s)", link, name)
+			return nil
+		}
+	}
+	if a.Runner.DryRun {
+		a.Runner.Logf("Would link %s to %s", link, name)
+		return nil
+	}
+	if lexists(link) {
+		var err error
+		if isDir(link) && !isLink(link) {
+			err = a.BackupPath(link, false)
+		} else {
+			err = a.BackupBeforeReplace(link)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	a.Runner.Logf("Linking %s to %s", link, name)
+	staging, err := os.MkdirTemp(filepath.Dir(link), "."+filepath.Base(link)+".")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	placed := filepath.Join(staging, filepath.Base(link))
+	if err := os.Symlink(name, placed); err != nil {
+		return err
+	}
+	return os.Rename(placed, link)
 }
 
 // InstallGoBinary builds the command package of component with the pinned Go and places it at target as a managed

@@ -1,10 +1,10 @@
 package forgetask
 
 // tools/forge/tests/test_machine_list.py, one to one. The Python's MachineListTests ran the repository's Python mux
-// over fake rex and herdr; forge reads only the registry document `mux hosts --json` prints, so each case here gives
-// forge the document mux prints for that case's rex and herdr (tools/mux's test_mux_hosts.py pins how mux composes
-// it) and checks forge's side: order, names, one entry per SSH target, errors, missing sources. RegistryTests fake mux
-// itself, as the Python's did.
+// over fake rex and herdr; forge reads only the registry document `loomux hosts --json` (or its former name, `mux
+// hosts --json`) prints, so each case here gives forge the document loomux prints for that case's rex and herdr
+// (tools/loomux/internal/dispatch/hosts_test.go pins how loomux composes it) and checks forge's side: order, names,
+// one entry per SSH target, errors, missing sources. RegistryTests fake loomux itself, as the Python's faked mux.
 
 import (
 	"os"
@@ -203,7 +203,8 @@ func TestRexOnlyNeverAutostartsAndSkipsAHostWithoutSSH(t *testing.T) {
 }
 
 func TestRex101NestedRowsAndFlatRowsBothList(t *testing.T) {
-	// How mux reads Rex 1.0.1's nested and flat rows is mux's (test_mux_hosts.py); forge lists the hosts it prints.
+	// How loomux reads Rex 1.0.1's nested and flat rows is loomux's (hosts_test.go's
+	// TestRex101NestedRowsFlatRowsAndDisabledHosts); forge lists the hosts it prints.
 	l := newListFixture(t)
 	l.registry(document("herdr", nil, host("rex", "box2", "host:01a2", "me@192.0.2.10", true, nil)), 0, "")
 	equal(t, summary(l.list(nil)), []row{{"box2 (Rex host)", "rex", "me@192.0.2.10", true, "", ""}})
@@ -245,8 +246,8 @@ func TestBothDedupeByResolvedSSHTargetAndThisMachinesBackendComesFirst(t *testin
 }
 
 func TestThisMachinesBackendFollowsMuxBackendSelection(t *testing.T) {
-	// The selection itself (MUX_BACKEND, the pane, the config file, an invalid value) is mux's
-	// (test_mux_hosts.py's test_no_backend_chosen_still_lists_and_an_invalid_choice_is_none_with_a_warning): forge
+	// The selection itself (LOOMUX_BACKEND, the pane, the config file, an invalid value) is loomux's (hosts_test.go's
+	// TestNoBackendChosenStillListsAndAnInvalidChoiceIsNoneWithAWarning): forge
 	// follows the document's backend, and with none, every entry names its source, in BACKENDS order, the shared
 	// target kept once and recording the other source.
 	l := newListFixture(t)
@@ -404,6 +405,22 @@ func TestNoUsableRegistryIsOneErrorAndNoMachine(t *testing.T) {
 	truth(t, time.Since(started) < 4*time.Second)
 	equal(t, []any{len(listing.Machines), listing.Errors},
 		[]any{0, map[string]string{"mux": "cannot list the saved machines: mux hosts timed out after 0.4 s"}})
+}
+
+// forge-task runs loomux (#310) where it is installed, its former name mux only where that alone is (a home the
+// switchover has not reached), and names the one it ran; without either, loomux.
+func TestTheRegistryIsLoomuxsOrItsFormerNamesWhereOnlyThatIsInstalled(t *testing.T) {
+	l := newListFixture(t)
+	equal(t, errorsOf(l.list(nil)), map[string]string{"mux": "cannot list the saved machines: loomux not found " +
+		"(forge-task reads them from `loomux hosts --json`: sync the mux component)"})
+	l.registry(emptyRegistry, 0, "")
+	l.writeFake("loomux", fakeScript)
+	l.file("loomux.out", "not json")
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: its output is not JSON"})
+	equal(t, l.calls(), []string{"loomux hosts --json --timeout=30"})
+	must(t, os.Remove(filepath.Join(l.bin, "loomux")))
+	equal(t, len(l.list(nil).Errors), 0)
+	equal(t, l.calls()[1:], []string{"mux hosts --json --timeout=30"})
 }
 
 // A mux that is found but cannot be executed (its #! interpreter is missing) is the Python's FileNotFoundError too.

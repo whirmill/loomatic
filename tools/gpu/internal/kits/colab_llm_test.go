@@ -631,6 +631,27 @@ func TestColabIdleWatchStopsTheVMWhenVllmIsQuiet(t *testing.T) {
 	}
 }
 
+// With loomux-job installed (#310) the cancel stops the job through it, with its selection variable; mux-job (the
+// test below) only where that alone is.
+func TestColabCancelJobPrefersLoomuxJob(t *testing.T) {
+	c := newColab(t)
+	c.install(false, "colab-llm")
+	state := filepath.Dir(mkdir(t, filepath.Join(c.home, ".local/state/colab-llm/env")))
+	record := filepath.Join(state, "job-llm.json")
+	calls := filepath.Join(c.root, "mux-calls")
+	c.fake("mux-job", fmt.Sprintf(`echo "mux-job $MUX_BACKEND $*" >>%s`, shellQuote(calls)))
+	c.fake("loomux-job", fmt.Sprintf(`echo "loomux-job $LOOMUX_BACKEND $*" >>%s`, shellQuote(calls)))
+	gputest.Write(t, record, `{"run": "colab-llm-llm-1-2", "job": "colab-llm", "backend": "rex", "command": "up", "args": ["up", "test-t4"]}`)
+	ok(t, gputest.Run(t, c.environ("GPU_KIT_DIR="+filepath.Join(c.home, ".local/share/colab-llm")), "", "",
+		30*time.Second, filepath.Join(c.shim, "colab-profiles"), "cancel-job", "llm"))
+	if got := py.SplitLines(gputest.Read(t, calls)); !reflect.DeepEqual(got, []string{"loomux-job rex stop colab-llm"}) {
+		t.Errorf("calls %v", got)
+	}
+	if gputest.Exists(record) {
+		t.Errorf("the record stayed")
+	}
+}
+
 func TestColabCancelJobStopsTheRecordedMuxJobOnItsBackend(t *testing.T) {
 	// `colab-llm stop` (and /colab stop) cancel the Pi job through its record: cancel marker, mux-job stop on the
 	// recorded backend, snapshot and record gone. A fake mux-job; no Rex, Herdr or Colab call.

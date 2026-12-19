@@ -30,7 +30,7 @@ CHECKOUT = INSTALLER.parent
 TREE = TESTS / "fixtures/tree"
 # The members' runtime code the engine loads (installer/pyproject.toml's uses): imported, run by the probes or
 # installed as is. Everything else outside installer/ comes from TREE or a stub.
-USES = ("tools/gpu", "tools/mux/bin", "tools/mux/lib", "tools/mux/herdr-plugins")
+USES = ("tools/gpu", "tools/loomux/herdr-plugins")
 # The rest of its closure the engine reads (tests/repo/test_ci_paths.py): the Python pin it installs, and the test kit
 # whose lane markers its probes import.
 CLOSURE = (".python-version", "tests/testkit/src")

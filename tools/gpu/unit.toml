@@ -6,9 +6,9 @@
 # (owner, #309). The kit components build the Go commands with the pinned Go (installer/manifest.toml go sync roots)
 # into ~/.local/bin. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths) is this directory, the Go
 # module's files and these declarations.
-# Runtime couplings to other Loomatic CLIs: the kits' Pi jobs run and stop through mux-job (tools/mux); three suites
+# Runtime couplings to other Loomatic CLIs: the kits' Pi jobs run and stop through loomux-job (tools/loomux); three suites
 # drive the installer's engine (its install record, former names and Pi sync) in a temporary home.
-uses = ["installer", "mux"]
+uses = ["installer", "loomux"]
 # The repository trees its suites read in place outside the unit: the Pi baseline the kits extend and the Pi package
 # whose extension the Pi suites load with node.
 reads = ["dotfiles/pi", "pi-packages/pi-gpu"]

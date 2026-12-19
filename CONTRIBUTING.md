@@ -31,7 +31,7 @@ releases: run them on Python 3.14 with a recent SQLite (uv's managed CPython
 has both, as in CI), with Node 24, a current Git and zsh installed:
 
 ```sh
-uv run pytest tools/<unit> -n auto           # one unit's tests (installer, tests/dotfiles, a mux shard ...), in temporary homes
+uv run pytest tools/<unit> -n auto           # one unit's tests (installer, tests/dotfiles ...), in temporary homes
 uv run pytest <unit>/tests/<test_file>.py     # one focused test file (-k, ::Class::test as usual)
 uv run pytest tests/repo -n auto              # the repository-level tests and source checks
 node --test pi-packages/<name>/test/test_*.mjs  # a Pi package's hermetic tests

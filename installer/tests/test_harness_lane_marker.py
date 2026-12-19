@@ -113,6 +113,58 @@ class HarnessLaneMarkerTests(unittest.TestCase):
                     self.assertEqual(ran, label in self.ROOTS, "the notifier runs in a root session only")
 
 
+    def test_the_loomux_binary_runs_the_hooks_before_the_former_python(self) -> None:
+        # #310: with the loomux binary installed the hooks run it (its notifier and lane session entries), never the
+        # former Python; the loomux notify.toml wins over the former one; a loomux that is no executable file falls
+        # back to the Python (lane_marker_test.go's TestTheLoomuxBinaryRunsTheHooksBeforeTheFormerPython).
+        import tomllib
+        log = self.base / "loomux.log"
+        binary = self.home / self.hc.LOOMUX
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_text(f"#!/bin/sh\necho \"$*\" >> '{log}'\ncat >/dev/null\nprintf '{{}}\\n'\n")
+        binary.chmod(0o755)
+
+        def ran() -> str:
+            text = log.read_text().strip() if log.exists() else ""
+            log.unlink(missing_ok=True)
+            return text
+
+        turn = json.dumps({"type": "agent-turn-complete"})
+        notify = tomllib.loads((ROOT / "dotfiles/codex/.codex/config.toml").read_text())["notify"]
+        commands = {"claude": ["sh", "-c", self.hc.notify_command(self.home, "claude")],
+                    "agy": ["sh", "-c", self.hc.notify_command(self.home, "agy")],
+                    "codex": [*notify, turn]}
+        lane = self.LANES["LOOMATIC_LANE"]
+        for harness, command in commands.items():
+            with self.subTest(harness=harness):
+                _, python = self.run_sh(command, "{}", {})
+                self.assertEqual((ran(), python),
+                                 (f"--as=loomux-notify hook {harness}" + (f" {turn}" if harness == "codex" else ""),
+                                  False))
+                _, python = self.run_sh(command, "{}", lane)
+                self.assertEqual((ran(), python), ("", False), "no notifier runs in a lane")
+        for harness in ("codex", "agy"):
+            with self.subTest(harness=harness, hook="lane session"):
+                result, python = self.run_sh(["sh", "-c", self.hc.lane_session_command(self.home, harness)], "{}", lane)
+                self.assertEqual((ran(), python), (f"--as=lane-session {harness}", False))
+                if harness == "agy":
+                    self.assertEqual(result.stdout.strip(), "{}")
+        # The loomux notify.toml, once there, decides: off here, though the former one says on.
+        config = self.base / "config/loomux/notify.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text("enabled = false\n")
+        for harness, command in commands.items():
+            with self.subTest(harness=harness, config="loomux off"):
+                _, python = self.run_sh(command, "{}", {})
+                self.assertEqual((ran(), python), ("", False))
+        config.unlink()
+        # A loomux that is no executable file: the former Python runs.
+        binary.chmod(0o644)
+        for harness, command in commands.items():
+            with self.subTest(harness=harness, loomux="not executable"):
+                _, python = self.run_sh(command, "{}", {})
+                self.assertEqual((ran(), python), ("", True))
+
 
 if __name__ == "__main__":
     unittest.main()

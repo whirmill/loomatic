@@ -23,7 +23,7 @@ on:
       - "pi-packages/pi-gpu/**"
       - "tests/gokit/**"
       - "tools/gpu/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
 
 permissions:
   contents: read

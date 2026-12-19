@@ -96,14 +96,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     pinning.add_argument("--unpin-selection", action="store_true",
                          help="Forget the pinned selection: this install and later ones select the platform defaults.")
     install.add_argument("--mux-backend", choices=MUX_BACKENDS,
-                         help="Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml: this "
-                              "machine's multiplexer outside a Rex or Herdr session (inside one, the session "
+                         help="Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml: "
+                              "this machine's multiplexer outside a Rex or Herdr session (inside one, the session "
                               "decides), and the backend component its default selection installs (one backend per "
                               "machine; the other is opt-in, and a backend the home has stays). Without it, the "
                               "remembered overlay's mux config, else the existing file, says which; with none, the "
                               "interactive selector asks, and --yes installs no backend and says how to choose. On "
-                              "Linux, Herdr is the local terminal UI and Rex a server. Same file as `mux backend set` "
-                              "(docs/mux.md, Backend choice).")
+                              "Linux, Herdr is the local terminal UI and Rex a server. Same file as `loomux backend set` "
+                              "(docs/loomux.md, Backend choice).")
 
     doctor = subparsers.add_parser("doctor", help="Validate manifest and platform state.")
     doctor.add_argument("--home", type=Path, default=home_default, help="Target home directory.")

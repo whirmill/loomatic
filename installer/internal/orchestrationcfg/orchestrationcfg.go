@@ -69,7 +69,7 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 	}
 	// Every earlier sync's form of the session hook goes (replaced, never doubled).
 	write, err := hconfig.HookFileWrite(home, CodexHooks, hooks, "Codex",
-		[]string{filepath.Join(home, hconfig.LaneSession)})
+		[]string{filepath.Join(home, hconfig.LaneSession), filepath.Join(home, hconfig.Loomux)})
 	if err != nil {
 		return nil, err
 	}

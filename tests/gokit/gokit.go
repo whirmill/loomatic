@@ -39,7 +39,7 @@ const TestHome = "LOOMATIC_TEST_HOME"
 // a test's own.
 const TestConstants = "LOOMATIC_TEST_CONSTANTS"
 
-// HeavyPrefix starts every lane-heavy variable (mux_heavy.ENV_PREFIX): a caller's never reaches a test.
+// HeavyPrefix starts every lane-heavy variable (loomux's heavy package): a caller's never reaches a test.
 const HeavyPrefix = "LANE_HEAVY_"
 
 // SystemDirs and SbinDirs are the system directories SystemPath appends.
@@ -52,7 +52,7 @@ var (
 // (tests/testkit's environment.CALLER_VARIABLES and LOOMATIC_TEST_CONSTANTS).
 var CallerVariables = []string{
 	"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
-	"REX_APP", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
+	"REX_APP", "LOOMUX_BACKEND", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
 	"LOOMATIC_TEST_CONSTANTS",
 }
 
@@ -66,7 +66,7 @@ var SecretVariables = []string{
 	"OPENAI_API_KEY",                    // tools/engram (never forwarded)
 	"HF_TOKEN",                          // tools/gpu (gated Hugging Face repositories)
 	"VAST_API_KEY", "CONTAINER_API_KEY", // tools/gpu Vast.ai launcher and its remote guard
-	"NTFY_TOKEN",                  // tools/mux mux_notify.py
+	"NTFY_TOKEN",                  // tools/loomux (loomux-notify)
 	"RAILWAY_API_TOKEN",           // dotfiles/codex config.local env_vars
 	"CLAUDE_CODE_MESSAGING_TOKEN", // installer/checks/check_claude_runtime.py
 	"GH_TOKEN", "GITHUB_TOKEN",    // the gh CLI the forge tooling runs
@@ -88,6 +88,7 @@ var SourceSettings = map[string]string{
 	"GIT_CONFIG_GLOBAL":          "/dev/null",
 	"LOOMATIC_REX_AGENT_SETUP":   "0",
 	"LOOMATIC_HERDR_AGENT_SETUP": "0",
+	"LOOMUX_NOTICE_TTY":          "none", // loomux's (#310), and its former name, read for one release
 	"MUX_NOTICE_TTY":             "none",
 }
 

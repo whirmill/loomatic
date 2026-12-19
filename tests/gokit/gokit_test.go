@@ -23,7 +23,7 @@ func TestScrub(t *testing.T) {
 		{
 			name: "drops the caller's multiplexer session, harness homes and test constants",
 			environ: []string{"REX_BLOCK=block:1", "REX_SESSION=s", "REX_SERVER=unix:///x", "REX_BIN_DIR=/x",
-				"REX_APP=/x", "HERDR_ENV=1", "HERDR_SOCKET_PATH=/x", "HERDR_PANE_ID=p", "MUX_BACKEND=rex",
+				"REX_APP=/x", "HERDR_ENV=1", "HERDR_SOCKET_PATH=/x", "HERDR_PANE_ID=p", "LOOMUX_BACKEND=rex", "MUX_BACKEND=rex",
 				"CODEX_HOME=/x", "CLAUDE_CONFIG_DIR=/x", "PI_CODING_AGENT_DIR=/x", "PI_ENGRAM_HOME=/x",
 				"LOOMATIC_TEST_CONSTANTS={}", "KEEP=1"},
 			absent: CallerVariables,
@@ -50,7 +50,7 @@ func TestScrub(t *testing.T) {
 		},
 		{
 			name:    "sets the source settings over the caller's",
-			environ: []string{"GIT_CONFIG_GLOBAL=/home/me/.gitconfig", "MUX_NOTICE_TTY=/dev/tty"},
+			environ: []string{"GIT_CONFIG_GLOBAL=/home/me/.gitconfig", "LOOMUX_NOTICE_TTY=/dev/tty", "MUX_NOTICE_TTY=/dev/tty"},
 			want:    SourceSettings,
 		},
 		{
@@ -341,8 +341,8 @@ func (r *recorder) Fatalf(string, ...any) {
 }
 
 func TestRepoPathFindsTheCheckoutFromAPackageDirectory(t *testing.T) {
-	path := RepoPath(t, "docs/mux.md")
-	if !filepath.IsAbs(path) || !strings.HasSuffix(filepath.ToSlash(path), "/docs/mux.md") {
+	path := RepoPath(t, "docs/loomux.md")
+	if !filepath.IsAbs(path) || !strings.HasSuffix(filepath.ToSlash(path), "/docs/loomux.md") {
 		t.Fatalf("RepoPath = %q", path)
 	}
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(path)), "go.mod"))
@@ -350,7 +350,7 @@ func TestRepoPathFindsTheCheckoutFromAPackageDirectory(t *testing.T) {
 		t.Fatalf("the root RepoPath found has no go.mod of %s: %v", Module, err)
 	}
 	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("docs/mux.md not found in the checkout: %v", err)
+		t.Fatalf("docs/loomux.md not found in the checkout: %v", err)
 	}
 }
 
@@ -370,7 +370,7 @@ func TestRepoPathSkipsAnotherModulesGoMod(t *testing.T) {
 	write("fixture/go.mod", "module example.com/other\n")
 	write("fixture/pkg/x_test.go", "package pkg\n")
 	t.Chdir(filepath.Join(root, "fixture/pkg"))
-	if got, want := RepoPath(t, "docs/mux.md"), filepath.Join(root, "docs", "mux.md"); got != want {
+	if got, want := RepoPath(t, "docs/loomux.md"), filepath.Join(root, "docs", "loomux.md"); got != want {
 		t.Fatalf("RepoPath = %q, want %q", got, want)
 	}
 }
@@ -402,7 +402,7 @@ func TestRepoPathRefusesAPathOutsideTheRepositoryAndAMissingCheckout(t *testing.
 		}
 	}
 	t.Chdir(Home(t))
-	if message := fails("docs/mux.md"); !strings.Contains(message, "no go.mod of github.com/whirmill/loomatic") {
+	if message := fails("docs/loomux.md"); !strings.Contains(message, "no go.mod of github.com/whirmill/loomatic") {
 		t.Errorf("outside a checkout: %q", message)
 	}
 }

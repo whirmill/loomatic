@@ -313,13 +313,14 @@ func TestOutsideAGitWorktree(t *testing.T) {
 
 // Scope
 
-// Lane start never hydrates: no mux code names wt-hydrate (the Python test scanned the former herdr/ and mux/
-// directories, gone since the mux unit moved to tools/mux; this one scans tools/mux's code, its tests aside).
+// Lane start never hydrates: no loomux code names wt-hydrate (the Python test scanned the former herdr/ and mux/
+// directories, gone since the mux unit moved to tools/mux; tools/mux became the Go unit tools/loomux, #310: this one
+// scans its commands, packages and Herdr plugins, their tests aside).
 func TestLaneStartNeverHydrates(t *testing.T) {
-	for _, root := range []string{"tools/mux/bin", "tools/mux/lib", "tools/mux/herdr-plugins"} {
+	for _, root := range []string{"tools/loomux/cmd", "tools/loomux/internal", "tools/loomux/herdr-plugins"} {
 		scanned := 0
 		err := filepath.WalkDir(filepath.Join(repo, root), func(name string, entry os.DirEntry, err error) error {
-			if err != nil || entry.IsDir() || strings.Contains(filepath.ToSlash(name), "/skills/") {
+			if err != nil || entry.IsDir() || strings.HasSuffix(name, "_test.go") {
 				return err
 			}
 			scanned++
@@ -335,8 +336,8 @@ func TestLaneStartNeverHydrates(t *testing.T) {
 	}
 }
 
-// The former limiter's names, built here so that the legacy-name repository guard of tools/mux
-// (tools/mux/tests/lane/test_lane_state_dir_and_wakes.py) finds none in a tracked file: its heavy command, its slot
+// The former limiter's names, built here so that the legacy-name repository guard of tools/loomux
+// (tools/loomux/internal/lane/statedir2_test.go) finds none in a tracked file: its heavy command, its slot
 // variable's prefix and its slot directory.
 var (
 	formerHeavy     = "herdr" + "-heavy"

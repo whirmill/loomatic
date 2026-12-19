@@ -29,7 +29,7 @@ others create nothing.
 - macOS or Linux with `ssh`, `scp`, `ssh-keygen`, `curl`, and the Azure CLI `az` (install it yourself: the component
   does not install it); the kit's Go commands need the pinned Go and its modules, which the explicit install below puts
   in place.
-- For the `/gpu azure` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+- For the `/gpu azure` jobs in Pi, `loomux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
   ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
   used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
 - Access to a **development** Azure subscription. You run `az login`; the kit does not
@@ -63,7 +63,7 @@ install). Then (its entry of the one install spec,
 `~/.local/share/azure-llm` (it works without the `vast-llm`
 component), puts `azure-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the `./packages/pi-gpu`
 entry's `extensions` filter: `/gpu`, which offers the providers whose kits are installed; the package comes with
-`gpu-job.ts`, its mux-job runner), adds the `azure` provider to `models.json` without
+`gpu-job.ts`, its loomux-job runner), adds the `azure` provider to `models.json` without
 touching the others, and creates the `~/.config/azure-llm/config.toml` configuration template **only if
 it is missing** (permissions 600, empty values). From the checkout, `tools/gpu/providers/azure/azure-llm` also works (same
 commands, `pi-sync` for the provider). Manually modified installed files are not overwritten.
@@ -202,12 +202,12 @@ or rental happens at Pi's start. Bare `/gpu azure` is `/gpu azure status`.
 | `/gpu azure log`, `/gpu azure server` | the local job's last lines, the server's log |
 | `/gpu azure prepare`, `/gpu azure tunnel`, `/gpu azure allow-ip` | as the launcher's commands of the same name |
 
-Jobs run as the mux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no mux backend chosen,
-`/gpu azure up`, `prepare`, `bench` and `down` refuse and name `mux backend set rex|herdr` (from a terminal,
+Jobs run as the loomux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no loomux backend chosen,
+`/gpu azure up`, `prepare`, `bench` and `down` refuse and name `loomux backend set rex|herdr` (from a terminal,
 `azure-llm down` needs no backend). A job's environment is an allowlist of Pi's: `PATH`, `HOME`, the locale and
 XDG directories, `PI_CODING_AGENT_DIR`, `AZURE_LLM_*` and `AZURE_CONFIG_DIR` (where `az` keeps your login);
 no token or other exported variable is passed. The job window shows the launcher's output live. Inspect a job
-with `mux-job status azure-llm`, `mux-job log azure-llm` or `/gpu azure log`.
+with `loomux-job status azure-llm`, `loomux-job log azure-llm` or `/gpu azure log`.
 
 ## 4. The guard: expiry even when your computer is off, with no secrets on the VM
 
@@ -297,6 +297,6 @@ catalog), `VAST_LLM_BENCH_TIMEOUT` (the benchmark, every kit's), and for Pi's `/
 go test ./tools/gpu/internal/kits -run 'TestAzure'  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
 go test ./tools/gpu/internal/iface      # the generic layer and its billing guards
 go test ./tools/gpu/internal/kits -run 'TestContract|TestOneKit'  # the provider contract, a one-kit home
-uv run pytest pi-packages/pi-gpu/test            # the Pi job runner on mux-job's
+uv run pytest pi-packages/pi-gpu/test            # the Pi job runner on loomux-job's
 node installer/checks/check_gpu_kits.mjs         # /gpu with Pi's loader in one-kit homes; needs the pinned Pi SDK installed
 ```

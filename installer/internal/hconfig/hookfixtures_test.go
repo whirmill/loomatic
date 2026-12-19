@@ -151,9 +151,62 @@ func preFailClosedGuardCommand(home, kind string) string {
 		`*\&*) printf '%s\n' "$p" | grep -qE '` + laneBgPrefilterERE + `' || exit 0; ` + run + `;; esac`)
 }
 
+// The root notifier's and the lane session hook's commands as every sync before the loomux switchover (#310) wrote
+// them: the Python notifier and session hook under ~/.local/lib/mux on the recorded interpreter, notify.toml under
+// ~/.config/mux. Frozen: never edit.
+const (
+	preLoomuxNotifyConfig = `"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"`
+	preLoomuxNotifyOn     = `^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true`
+)
+
+func preLoomuxNotifyGate(target string) string {
+	return `[ -z "` + LaneSet + `" ] && [ -f '` + target + `' ] && grep -qE '` + preLoomuxNotifyOn + `' ` +
+		preLoomuxNotifyConfig + " 2>/dev/null"
+}
+
+func preLoomuxNotifyCommand(home, kind string) string {
+	target := filepath.Join(home, Notifier)
+	python := filepath.Join(home, HookPython)
+	run := HookPythonUsable(home) + " && '" + python + "' '" + target + "' hook " + kind + " >/dev/null 2>&1"
+	if kind == "agy" {
+		return "if " + preLoomuxNotifyGate(target) + "; then " + run + "; fi; printf '%s\\n' '" + AgyPass + "'"
+	}
+	return preLoomuxNotifyGate(target) + " || exit 0; " + run + "; exit 0"
+}
+
+func preLoomuxLaneSessionCommand(home, kind string) string {
+	target := filepath.Join(home, LaneSession)
+	python := filepath.Join(home, HookPython)
+	gate := `[ -n "` + LaneSet + `" ] && [ -f '` + target + `' ] && ` + HookPythonUsable(home)
+	if kind == "agy" {
+		return "if " + gate + "; then '" + python + "' '" + target + "' agy 2>/dev/null || printf '%s\\n' '{}'; " +
+			"else printf '%s\\n' '{}'; fi"
+	}
+	return gate + " || exit 0; '" + python + "' '" + target + "' " + kind + " >/dev/null 2>&1; exit 0"
+}
+
+// beforeLoomux is a managed hook command of this home as a sync before the loomux switchover wrote it.
+func beforeLoomux(home string) func(string) string {
+	frozen := map[string]string{}
+	for _, kind := range []string{"claude", "agy"} {
+		notify, _ := NotifyCommand(home, kind)
+		frozen[notify] = preLoomuxNotifyCommand(home, kind)
+	}
+	for _, kind := range []string{"codex", "agy"} {
+		session, _ := LaneSessionCommand(home, kind)
+		frozen[session] = preLoomuxLaneSessionCommand(home, kind)
+	}
+	return func(command string) string {
+		if form, ok := frozen[command]; ok {
+			return form
+		}
+		return command
+	}
+}
+
 func preFailClosedNotifyCommand(home, kind string) string {
 	target := filepath.Join(home, Notifier)
-	return NotifyGate(target) + ` || exit 0; python3 '` + target + `' hook ` + kind + ` >/dev/null 2>&1; exit 0`
+	return preLoomuxNotifyGate(target) + ` || exit 0; python3 '` + target + `' hook ` + kind + ` >/dev/null 2>&1; exit 0`
 }
 
 func beforeFailClosed(home string) func(string) string {
@@ -175,7 +228,8 @@ func earlierForms(home string) []func(string) string {
 	before := beforeFailClosed(home)
 	dualBefore := func(command string) string { return dualLaneCommand(before(command)) }
 	return []func(string) string{before8a, dualLaneCommand, dualBefore,
-		func(command string) string { return formerLaneCommand(dualBefore(command)) }, beforeAccept, beforeIsolated}
+		func(command string) string { return formerLaneCommand(dualBefore(command)) }, beforeAccept, beforeIsolated,
+		beforeLoomux(home)}
 }
 
 // earlierCommands is every earlier form of command that differs from it, once each.

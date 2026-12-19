@@ -27,24 +27,32 @@ import (
 )
 
 const (
-	OverlayManifest   = "loomatic-overlay.toml"
-	OverlayFormat     = 1
-	MaxSourceBytes    = 1 << 20 // a machine-local config file, not a payload
-	MuxConfig         = "~/.config/mux/config.toml"
+	OverlayManifest = "loomatic-overlay.toml"
+	OverlayFormat   = 1
+	MaxSourceBytes  = 1 << 20 // a machine-local config file, not a payload
+	MuxConfig       = "~/.config/loomux/config.toml"
+	// FormerMuxConfig is the loomux config's former name (#310), read by loomux for one release while the loomux one
+	// does not exist; an overlay may still name it (and the former routing.toml) for that release: each installs the
+	// loomux file (FormerTargets).
+	FormerMuxConfig   = "~/.config/mux/config.toml"
 	MuxBackendSection = "--mux-backend"
 	// MuxBackendMeaning is what the choice means, shown by the selector and the install's next steps.
 	MuxBackendMeaning = "this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides) " +
 		"and the backend component its default install brings (one backend per machine; the other is " +
 		"opt-in, and one the home has stays)"
 	MuxBackendLinux  = "on Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI"
-	MuxBackendChoice = "install --yes --mux-backend rex|herdr (or `mux backend set rex|herdr`, then an install " +
+	MuxBackendChoice = "install --yes --mux-backend rex|herdr (or `loomux backend set rex|herdr`, then an install " +
 		"brings its component)"
 )
 
 var (
 	PrivateKeyMarker = []byte("PRIVATE KEY-----")
-	// MuxBackends are the values backend in ~/.config/mux/config.toml takes (mux_dispatch.core.BACKENDS).
+	// MuxBackends are the values backend in ~/.config/loomux/config.toml takes (loomux's BACKENDS).
 	MuxBackends = []string{"rex", "herdr"}
+	// FormerTargets are the former names of the loomux config files an overlay may name for one release, each with
+	// the loomux file it installs.
+	FormerTargets = map[string]string{FormerMuxConfig: MuxConfig,
+		"~/.config/mux/routing.toml": "~/.config/loomux/routing.toml"}
 )
 
 // AllowedTarget is a machine-local file an overlay may install.
@@ -77,8 +85,11 @@ func billingDependents() [][2]string {
 // AllowedTargets are the files an overlay may install, in their stable order.
 var AllowedTargets = []AllowedTarget{
 	{"~/" + contracts.ProfilePath, 0o644, "profile", contractDependents(), ""},
-	{"~/.config/mux/routing.toml", 0o644, "toml", nil, "mux/routing.toml"},
-	{"~/.config/mux/config.toml", 0o644, "mux-config", nil, "mux/config.toml"},
+	{"~/.config/loomux/routing.toml", 0o644, "toml", nil, "loomux/routing.toml"},
+	{"~/.config/loomux/config.toml", 0o644, "mux-config", nil, "loomux/config.toml"},
+	// Their former names (FormerTargets), for one release: each installs its loomux file.
+	{"~/.config/mux/routing.toml", 0o644, "toml", nil, "loomux/routing.toml"},
+	{"~/.config/mux/config.toml", 0o644, "mux-config", nil, "loomux/config.toml"},
 	{"~/.codex/config.local.toml", 0o600, "toml", [][2]string{{harness.Codex.Key, harness.Codex.Settings}}, ""},
 	{"~/" + billing.Local, 0o644, "billing", billingDependents(), ""},
 	{"~/.ssh/config.local", 0o600, "text", nil, ""},
@@ -318,7 +329,28 @@ func ResolveTarget(name, home string, lookup func(string) (string, bool)) (strin
 		}
 		return target, nil
 	}
+	if current, former := FormerTargets[name]; former {
+		name = current
+	}
 	return filepath.Join(home, name[2:]), nil
+}
+
+// MuxConfigSource is the loomux config this home's loomux reads: the loomux one when it exists, else for one release
+// the former ~/.config/mux/config.toml when that exists, else the loomux one (loomux's shared.ConfigFile).
+func MuxConfigSource(home string, lookup func(string) (string, bool)) (string, error) {
+	target, err := ResolveTarget(MuxConfig, home, lookup)
+	if err != nil {
+		return "", err
+	}
+	former := filepath.Join(filepath.Dir(filepath.Dir(target)), "mux", filepath.Base(target))
+	if lexists(target) || !lexists(former) {
+		return target, nil
+	}
+	return former, nil
+}
+
+func isMuxConfig(item OverlayFile) bool {
+	return item.TargetName == MuxConfig || item.TargetName == FormerMuxConfig
 }
 
 // ReadSource reads the source file named for a target after its path checks: a relative path inside the overlay, a
@@ -388,7 +420,7 @@ func CheckContent(name, source string, content []byte) error {
 			return py.Equal(data.Value("backend"), backend)
 		}) {
 			return runner.Errorf("overlay: %s (for %s) needs backend = \"rex\" or \"herdr\" (this machine's multiplexer "+
-				"outside a session; docs/mux.md, Backend choice)", source, name)
+				"outside a session; docs/loomux.md, Backend choice)", source, name)
 		}
 	case "billing":
 		if _, err := billing.ParseOverrides(text); err != nil {
@@ -641,6 +673,12 @@ func LoadOverlay(root, home, machine string, lookup func(string) (string, bool),
 			}
 		}
 	}
+	for _, former := range []string{FormerMuxConfig, "~/.config/mux/routing.toml"} {
+		if current := FormerTargets[former]; chosen.Has(former) && chosen.Has(current) {
+			return nil, runner.Errorf("overlay: %s and %s are the same file (its former name, read for one release): "+
+				"keep %s", former, current, current)
+		}
+	}
 	plan := &OverlayPlan{Root: root, Machine: machine}
 	for _, allowed := range AllowedTargets { // a stable order, whatever the manifest's
 		if !chosen.Has(allowed.Name) {
@@ -698,9 +736,9 @@ func expandHome(path string, lookup func(string) (string, bool)) string {
 	return home + path[1:]
 }
 
-// ConfiguredMuxBackend is the backend this home's mux config sets ("" when it sets none, or cannot be read).
+// ConfiguredMuxBackend is the backend this home's loomux config sets ("" when it sets none, or cannot be read).
 func ConfiguredMuxBackend(home string, lookup func(string) (string, bool)) string {
-	target, err := ResolveTarget(MuxConfig, home, lookup)
+	target, err := MuxConfigSource(home, lookup)
 	if err != nil {
 		return ""
 	}
@@ -730,7 +768,7 @@ func (a *App) MachineMuxBackend(given string) string {
 	}
 	if a.Overlay != nil {
 		for _, item := range a.Overlay.Files {
-			if item.TargetName == MuxConfig {
+			if isMuxConfig(item) {
 				backend := ""
 				if utf8.Valid(item.Content) {
 					if table, err := py.LoadsTOML(string(item.Content)); err == nil {
@@ -854,9 +892,7 @@ func (a *App) SetMuxBackend(backend string) error {
 		return runner.Errorf("--mux-backend %s: expected one of %s", py.ReprString(backend),
 			strings.Join(MuxBackends, ", "))
 	}
-	if a.Overlay != nil && slices.ContainsFunc(a.Overlay.Files, func(item OverlayFile) bool {
-		return item.TargetName == MuxConfig
-	}) {
+	if a.Overlay != nil && slices.ContainsFunc(a.Overlay.Files, isMuxConfig) {
 		return runner.Errorf("--mux-backend and the overlay both write %s: keep one (the overlay's file, or --overlay "+
 			"none)", MuxConfig)
 	}
@@ -864,26 +900,32 @@ func (a *App) SetMuxBackend(backend string) error {
 	if err != nil {
 		return err
 	}
-	if isLink(target) || (exists(target) && !isFile(target)) {
-		return runner.Errorf("--mux-backend: %s is a symlink or not a regular file; set backend = \"%s\" there "+
-			"yourself, or replace it with a file", target, backend)
+	source, err := MuxConfigSource(a.Home, a.Lookup) // the former config while the loomux one is absent
+	if err != nil {
+		return err
+	}
+	for _, path := range slices.Compact([]string{target, source}) {
+		if isLink(path) || (exists(path) && !isFile(path)) {
+			return runner.Errorf("--mux-backend: %s is a symlink or not a regular file; set backend = \"%s\" there "+
+				"yourself, or replace it with a file", path, backend)
+		}
 	}
 	text := ""
-	if exists(target) {
-		data, err := os.ReadFile(target)
+	if exists(source) {
+		data, err := os.ReadFile(source)
 		if err != nil {
-			return runner.Errorf("--mux-backend: cannot read %s (%s)", target, py.OSErrorText(err))
+			return runner.Errorf("--mux-backend: cannot read %s (%s)", source, py.OSErrorText(err))
 		}
 		if !utf8.Valid(data) {
-			return runner.Errorf("--mux-backend: cannot read %s ('utf-8' codec can't decode the file)", target)
+			return runner.Errorf("--mux-backend: cannot read %s ('utf-8' codec can't decode the file)", source)
 		}
 		text = strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n")
 	}
-	updated, err := ConfigWithBackend(text, backend, target)
+	updated, err := ConfigWithBackend(text, backend, source)
 	if err != nil {
 		return runner.Errorf("--mux-backend: %v", err)
 	}
-	if updated == text {
+	if updated == text && source == target {
 		a.Runner.Logf("Mux backend: %s already sets backend = \"%s\"", target, backend)
 		a.MuxBackendFile = nil
 		return nil

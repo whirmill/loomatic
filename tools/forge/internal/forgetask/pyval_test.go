@@ -1,9 +1,9 @@
 package forgetask
 
 // The port's own helpers where the Python had a standard-library or mirrored function: normalize_remote (its cases
-// are tests/repo/test_origin_normalization.py's URLS, plus edge forms, recorded from the former Python forge.core; that
-// test checks the Python copies, mux_shared's and Engram's, give the same results and that this table holds each
-// URL), shlex, str.splitlines, pathlib's str(Path), format(x, "g").
+// are tests/repo/test_origin_normalization.py's EXPECTED, plus edge forms, recorded from the former Python forge.core;
+// that test checks this table holds each URL with the same result as loomux's and Engram's), shlex, str.splitlines,
+// pathlib's str(Path), format(x, "g").
 
 import "testing"
 

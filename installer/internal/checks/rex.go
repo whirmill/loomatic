@@ -18,17 +18,18 @@ const (
 	rexInit       = ".config/rex/init.lua"
 	rexShim       = ".local/bin/rex"
 	rexRecord     = ".local/state/loomatic/installed.json"
-	rexMuxLib     = ".local/lib/mux"
+	rexLoomux     = ".local/bin/loomux"
 	rexSync       = "python3 installer/sync.py install --yes --skip-dependency-install"
 	rexInstallApp = "python3 installer/sync.py install --yes --components rex"
 	rexTimeout    = 30 * time.Second
 )
 
 var (
-	rexOwn          = []string{"mux_rex", "mux_job", "mux_provider.py"}
-	rexOtherBackend = []string{"mux_herdr"}
-	rexAgents       = []string{"claude", "codex", "pi"}
-	// RexCLI is command -> the flags the mux helpers pass; each must stay in its --help.
+	// RexLoomuxLinks are the mux component's names of the loomux binary (installer/manifest.toml's links), each a link
+	// to it (#310).
+	RexLoomuxLinks = []string{"lane", "lane-heavy", "loomux-job", "loomux-service", "mux", "mux-job", "mux-service"}
+	rexAgents      = []string{"claude", "codex", "pi"}
+	// RexCLI is command -> the flags the loomux helpers and rex_agents pass; each must stay in its --help.
 	RexCLI = []struct {
 		Command []string
 		Flags   []string
@@ -221,88 +222,6 @@ func checkRexConfig(binary, home string, deps Deps, warnings *[]string) (string,
 		len(py.Iter(report.Value("actions")))), nil
 }
 
-// installedFiles is a tools/mux/lib entry's files (a package's by relative path, a module's under ""); nil when
-// missing.
-func installedFiles(path string) map[string][]byte {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil
-	}
-	files := map[string][]byte{}
-	if !info.IsDir() {
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		data, _ := os.ReadFile(path)
-		files[""] = data
-		return files
-	}
-	_ = filepath.Walk(path, func(item string, info os.FileInfo, err error) error {
-		if err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		relative, _ := filepath.Rel(path, item)
-		if strings.Contains("/"+relative+"/", "/__pycache__/") || filepath.Ext(item) == ".pyc" {
-			return nil
-		}
-		data, _ := os.ReadFile(item)
-		files[relative] = data
-		return nil
-	})
-	return files
-}
-
-func staleNames(left, right map[string][]byte, whole string) []string {
-	names := map[string]bool{}
-	for name := range left {
-		names[name] = true
-	}
-	for name := range right {
-		names[name] = true
-	}
-	var stale []string
-	for name := range names {
-		a, inA := left[name]
-		b, inB := right[name]
-		if inA != inB || !bytes.Equal(a, b) {
-			if name == "" {
-				name = whole
-			}
-			stale = append(stale, name)
-		}
-	}
-	sort.Strings(stale)
-	return stale
-}
-
-func checkRexShared(home string, deps Deps, warnings *[]string) int {
-	source := filepath.Join(deps.Root, "tools/mux/lib")
-	entries, _ := os.ReadDir(source)
-	matched := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		skip := name == "__pycache__"
-		for _, other := range append(append([]string{}, rexOwn...), rexOtherBackend...) {
-			skip = skip || name == other
-		}
-		if skip || !(entry.IsDir() || filepath.Ext(name) == ".py") {
-			continue
-		}
-		target := filepath.Join(home, rexMuxLib, name)
-		installed, expected := installedFiles(target), installedFiles(filepath.Join(source, name))
-		switch {
-		case installed == nil:
-			*warnings = append(*warnings, fmt.Sprintf("%s is missing: install the mux component (%s)", target, rexSync))
-		case len(staleNames(installed, expected, name)) > 0:
-			*warnings = append(*warnings, fmt.Sprintf("%s differs from tools/mux/lib/%s in %s; sync it (%s)", target, name,
-				strings.Join(staleNames(installed, expected, name), ", "), rexSync))
-		default:
-			matched++
-		}
-	}
-	return matched
-}
-
 func muxComponentAbsent(home string) bool {
 	data, err := os.ReadFile(filepath.Join(home, rexRecord))
 	if err != nil {
@@ -321,25 +240,24 @@ func muxComponentAbsent(home string) bool {
 	return true
 }
 
-func checkMuxRex(home string, deps Deps, warnings *[]string) (string, error) {
+// checkLoomux is the loomux binary installed (an executable file) and the mux component's names of it linked to it.
+func checkLoomux(home string) (string, error) {
 	if muxComponentAbsent(home) {
 		return "skipped: the install record (" + rexRecord + ") lists no mux component", nil
 	}
-	count := 0
-	for _, pkg := range rexOwn {
-		installed := filepath.Join(home, rexMuxLib, pkg)
-		target := installedFiles(installed)
-		if target == nil {
-			return "", checkErrorf("%s is missing: install the mux component (%s)", installed, rexSync)
-		}
-		source := installedFiles(filepath.Join(deps.Root, "tools/mux/lib", pkg))
-		if stale := staleNames(source, target, pkg); len(stale) > 0 {
-			return "", checkErrorf("%s differs from tools/mux/lib/%s in %s; sync it (%s)", installed, pkg,
-				strings.Join(stale, ", "), rexSync)
-		}
-		count += len(source)
+	binary := filepath.Join(home, rexLoomux)
+	info, err := os.Lstat(binary)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", checkErrorf("%s is missing or not an executable file: install the mux component (%s)", binary, rexSync)
 	}
-	return fmt.Sprintf("%d files match; %d shared tools/mux/lib entries match", count, checkRexShared(home, deps, warnings)), nil
+	for _, name := range RexLoomuxLinks {
+		link := filepath.Join(filepath.Dir(binary), name)
+		if target, err := os.Readlink(link); err != nil || target != filepath.Base(binary) {
+			return "", checkErrorf("%s is not a link to %s: install the mux component (%s)", link, filepath.Base(binary),
+				rexSync)
+		}
+	}
+	return fmt.Sprintf("%s and its %d command names", binary, len(RexLoomuxLinks)), nil
 }
 
 func checkRexSkill(binary string, deps Deps, warnings *[]string) (*py.Object, error) {
@@ -430,7 +348,7 @@ func RexRuntime(_ []string, deps Deps) int {
 		{"version", func() (any, error) { return checkRexVersion(binary, deps, &warnings) }},
 		{"cli", func() (any, error) { return checkRexCLI(binary, deps) }},
 		{"init.lua", func() (any, error) { return checkRexConfig(binary, home, deps, &warnings) }},
-		{"mux_rex", func() (any, error) { return checkMuxRex(home, deps, &warnings) }},
+		{"loomux", func() (any, error) { return checkLoomux(home) }},
 		{"skill", func() (any, error) { return checkRexSkill(binary, deps, &warnings) }},
 	}
 	for _, step := range steps {

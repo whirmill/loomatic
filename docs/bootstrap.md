@@ -57,7 +57,7 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
 - `access-only`: a home-only host reached over SSH, without root ([its steps](package-sources.md#access-only-a-no-root-linux-host)). It
   syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads `~/.profile`, then starts zsh,
   `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start leaves bash) and nothing else: no
-  package step, fetch or `sudo`, no harness, lane, mux tool or service, no write outside the home. `--components` may
+  package step, fetch or `sudo`, no harness, lane, loomux tool or service, no write outside the home. `--components` may
   name only those two; `--dependencies`, `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are
   refused before anything is written. Its backend is Rex only (the profile's `mux_backend = "rex"`, the owner's
   selection; no Herdr TUI or herdr-core). Each missing manual step (zsh, antidote, the Rex Linux server) is one `Manual
@@ -71,11 +71,11 @@ Each machine installs and runs one multiplexer backend, the `rex` or the `herdr`
 ([principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers)), and there is no built-in default. An
 install without `--components` or a pinned selection adds the backend the machine is told, the first of:
 
-1. `--mux-backend rex|herdr`, which also writes `backend` to `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml` (the file
-   `mux backend set` writes, read outside a Rex or Herdr session: [backend choice](mux.md#backend-choice)), backed up
+1. `--mux-backend rex|herdr`, which also writes `backend` to `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml` (the file
+   `loomux backend set` writes, read outside a Rex or Herdr session: [backend choice](loomux.md#backend-choice)), backed up
    like an overlay file; an overlay that installs the same file refuses it;
-2. the remembered overlay's `~/.config/mux/config.toml`;
-3. `backend` in `~/.config/mux/config.toml`;
+2. the remembered overlay's `~/.config/loomux/config.toml`;
+3. `backend` in `~/.config/loomux/config.toml`;
 4. the profile's `mux_backend` (`access-only`: `rex`).
 
 Told nothing, the interactive selector asks (`m` cycles not set, rex, herdr while `mux` is selected), and `install
@@ -184,6 +184,12 @@ install where it is not built, #306).
   component pending, and any other explicit install without the Go, or whose download fails, fails before any
   configuration is written (in its package step for the download), also for a component the home already has. `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
   builds nothing and says what it would build.
+- **Files that run a Go command.** A `dir` sync root marked `runs_go = true` (only on a component with a go sync root:
+  Herdr's plugins, whose manifests run `~/.local/bin/loomux`, #310) is left as the home has it while the run cannot
+  build the component's Go commands, with one `<target> stays as it is: its files run <list>, not built` line: a
+  former version of its files (a plugin's Python script and the manifest that runs it) keeps working, as a former
+  command does. A home without it gets it; the first run that builds the commands syncs it as usual (`delete = true`
+  then moves the former files to the run's backup).
 
 ### Pinned selection
 
@@ -227,16 +233,17 @@ checks and path-safety rules, `UV_PYTHON_DOWNLOADS=never` and the cleanup of a f
 `installer/lib/loomatic_installer/bootstrap_app/python_pin.py`. A newer patch comes only with a new pin or once the
 directory is removed; moving the pin is a repository change and a new install on each machine.
 
-Every managed Python hook (the root notifier, the lane session hook) runs on that link, never on the `python3` first
-on `PATH`, and does nothing without it (they only notify or record). Engram's hook and the Pi engram extension run the
+The root notifier's and the lane session's hook lines run the loomux binary (`~/.local/bin/loomux`) when it is built,
+else, on a home not yet synced with the pinned Go, the former Python hook on that link, never on the `python3` first on
+`PATH`, and else nothing (they only notify or record: [renamed from mux](loomux.md#renamed-from-mux)). Engram's hook and the Pi engram extension run the
 Go commands themselves (#306): the hook command fails closed with one line naming the explicit install when
-`agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
-`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`, `wt-hydrate`,
-`rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `agent-memory`, `pi-memory` and
-`agent-memory-hook` are Go binaries) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
-link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
-cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. A launcher or Herdr plugin started on a Python older than 3.11
-reruns on the link once, or stops with one line. None writes bytecode, and the install compiles nothing.
+`agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
+Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`,
+`wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `agent-memory`, `pi-memory`,
+`agent-memory-hook`) or shell scripts. The installer's mechanics for a Python launcher (its installed first line the
+link, `#!<home>/.local/lib/loomatic/python3`, so a new pin needs no new launcher; a run on a Python older than 3.11 again
+on the link once, or one line) stay, with their fixture tests. Nothing writes bytecode, and the install compiles nothing.
 
 If the link is missing or dangling (an interrupted first install, a Homebrew Python removed after an upgrade), no root
 session is blocked, and the line the hooks print names both fixes: from the Loomatic checkout,
@@ -281,7 +288,7 @@ format = 1
 "~/.ssh/config.local" = "ssh/config.local"
 
 [machines.box2.files]                      # only with --overlay-machine box2
-"~/.config/mux/routing.toml" = "box2/routing.toml"
+"~/.config/loomux/routing.toml" = "box2/routing.toml"
 "~/.gitconfig.local" = "box2/gitconfig.local"   # wins over [files] for this target
 
 [selection]                                # every machine: opt-in items to install with the defaults
@@ -336,8 +343,8 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 | Target | New file mode | Checked as |
 |---|---|---|
 | `~/.config/loomatic/profile.toml` | 0644 | the contract profile (`contracts/profile.example.toml`) |
-| `~/.config/mux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/mux/` when that is set (it must be inside the home) |
-| `~/.config/mux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](mux.md#backend-choice)); under `$XDG_CONFIG_HOME/mux/` when set |
+| `~/.config/loomux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/loomux/` when that is set (it must be inside the home). For one release an overlay may still name it, and `config.toml` below, by the former `~/.config/mux/` path: it installs the loomux file; naming both is refused |
+| `~/.config/loomux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](loomux.md#backend-choice)); under `$XDG_CONFIG_HOME/loomux/` when set |
 | `~/.codex/config.local.toml` | 0600 | TOML |
 | `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`installer/lib/loomatic_installer/billing_config.py`): one table per harness, only their billing settings ([billing settings](orchestration.md#billing-settings)) |
 | `~/.ssh/config.local` | 0600 | text (a new `~/.ssh` is created 0700) |
@@ -401,9 +408,9 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
 | `engram-memory` | the `agent-memory` CLI and its hook (Go commands), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
-| `mux` | `lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux` and `~/.local/lib/mux` ([neutral commands](mux.md)) |
+| `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one release, `mux`, `mux-job`, `mux-service` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
-| `herdr` | the Herdr config, `herdr-service`, `herdr-job`, `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
+| `herdr` | the Herdr config, `herdr-service` and `herdr-job` (links to the loomux binary), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf
@@ -421,7 +428,7 @@ uninstalled; a fresh home gets them only from the overlay's `[selection]` or `--
 default set).
 
 Opt-in: `colab-llm` ([Colab](colab-llm.md)), `vast-llm` ([Vast.ai](vast-llm.md)) and `azure-llm` ([Azure
-GPU](azure-llm.md)), whose Pi packages run their jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs));
+GPU](azure-llm.md)), whose Pi packages run their jobs with `loomux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs));
 `bash-login` (`~/.bash_profile`, the [access-only profile](#profiles)'s login wiring); `kubernetes-azure`
 ([below](#kubernetes-on-azure-opt-in)); `herdr-app` ([Herdr app; herdr-core on Linux is a manual
 step](herdr.md#herdr-app-and-herdr-core)); `discord` ([Discord bot CLI](discord.md)); `browser-debug` ([Playwright
@@ -558,7 +565,7 @@ separate root CLI session through Rex or Herdr ([root-only orchestration](orches
 skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram-memory.md)), native memories are off.
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
 lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
-`installer/lib/loomatic_installer/harness/registry.py`; mux keeps its own lane-kind tables, which
+`installer/lib/loomatic_installer/harness/registry.py`; loomux keeps its own lane-kind tables (Go), which
 `tests/repo/test_harness_parity.py` keeps agreeing with it.
 
 | Harness | Default model set in | Runbook |
@@ -667,7 +674,7 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   and module checks `tests/repo/test_go_module.py`.
 - Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the test kit's pytest plugin (the hermetic
   environment and temporary `HOME`), `tests/testkit/src/loomatic_testkit/plugin.py`; `system_path()` and
-  `check_gate_python.py`, `tests/testkit/src/gate_python.py`; the mux suites' extras, `tools/mux/tests/conftest.py`.
+  `check_gate_python.py`, `tests/testkit/src/gate_python.py`.
 - The installer's suites install from a fixture repository, never the checkout's trees:
   `installer/tests/fixture_tree.py`; pr-gate reruns the assertions about the real trees
   (`tests/repo/test_installer_real_trees.py`). A guard about secrets, privacy, machine-local data or neutrality always
@@ -684,14 +691,14 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
 - `installer/sync.py verify`: the docstring of `installer/lib/loomatic_installer/verify.py` (the probes, `--changed`
   and its `RUNTIME` map, a missing runtime skipped and never passing, a failed probe retried once, the exit codes). It
   probes only the multiplexer backends the home has (the record's components or its profile's `mux_backend`; with no
-  record, the command on `PATH`), and a backend's probe skips its `~/.local/lib/mux` checks where the record lists no
+  record, the command on `PATH`), and a backend's probe skips its loomux checks where the record lists no
   `mux` component (`access-only`'s manual Rex). Bare `verify` is offline and CI-safe: it contacts no multiplexer
   server and no account (Herdr's probe is `check_herdr_runtime.py`, the CLI, config and installed helpers).
 - `installer/sync.py verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` or
   `GITHUB_ACTIONS` is present (empty included), and no workflow passes it. After the same probes it runs the live
   ones, each only where this home has it:
   `check_provider_smoke.py --provider rex|herdr --write` for each backend the home has (the read-only calls on the
-  server already running, then a `mux-job` and a `mux-service` in a scratch state directory, closed on a failure too;
+  server already running, then a `loomux-job` and a `loomux-service` in a scratch state directory, closed on a failure too;
   it never starts, stops or restarts a server). A backend whose terminal is not the current one is reported as
   skipped, not passing (`REX_BLOCK` for Rex; `HERDR_PANE_ID` for Herdr), so a home recording both
   runs only its current backend's write smoke and a non-multiplexer terminal skips both. For a component the install

@@ -30,17 +30,17 @@ func TestTheMuxBackendFlagIsOptionalAndExplicit(t *testing.T) {
 		return runSync(t, repo, env, append([]string{"install", "--yes", "--skip-dependency-install", "--home", home},
 			args...)...)
 	}
-	config := filepath.Join(home, ".config/mux/config.toml")
+	config := filepath.Join(home, ".config/loomux/config.toml")
 	done := install("--components", "mux")
 	if done.code != 0 {
 		t.Fatalf("exit %d: %s%s", done.code, done.stderr, done.stdout)
 	}
-	if _, err := os.Stat(config); err == nil || !strings.Contains(done.stdout, "mux backend set rex|herdr") {
+	if _, err := os.Stat(config); err == nil || !strings.Contains(done.stdout, "loomux backend set rex|herdr") {
 		t.Fatalf("config written or no next step: %s", done.stdout)
 	}
 	done = install("--components", "mux", "--mux-backend", "herdr")
 	if data, _ := os.ReadFile(config); done.code != 0 || string(data) != "backend = \"herdr\"\n" ||
-		strings.Contains(done.stdout, "mux backend set rex|herdr") {
+		strings.Contains(done.stdout, "loomux backend set rex|herdr") {
 		t.Fatalf("exit %d, config %q: %s%s", done.code, data, done.stderr, done.stdout)
 	}
 	// A later --yes run without the flag keeps the choice.

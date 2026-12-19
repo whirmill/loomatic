@@ -2,7 +2,7 @@
 """Root-session orchestration (Rex or Herdr): the shared skill and the Codex lane hooks.
 
 The skill is copied to the native skill roots. Codex gets the lane session hook as a SessionStart hook in
-~/.codex/hooks.json (tools/mux/lib/lane_session.py: inside a lane only, it records the lane's own Codex session, for
+~/.codex/hooks.json (the loomux binary's `--as=lane-session`, or the former Python hook until it is built: inside a lane only, it records the lane's own Codex session, for
 `lane start --resume` by hand). Codex's other hooks are kept.
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from harness.registry import CLAUDE, CODEX
-from harness_config import LANE_SESSION, Write, hook_file_write, lane_session_hooks, pending, safe_target
+from harness_config import LANE_SESSION, LOOMUX, Write, hook_file_write, lane_session_hooks, pending, safe_target
 
 SKILL = "skills/orchestration/SKILL.md"
 FILES = (
@@ -40,5 +40,6 @@ def plan(repo: Path, home: Path, *, preflight: bool = False) -> list[Write]:
         desired.append(Write(home / target, path.read_bytes(), mode))
 
     # Every earlier sync's form of the session hook goes (replaced, never doubled).
-    desired.append(hook_file_write(home, CODEX_HOOKS, lane_session_hooks(home), "Codex", scripts=(home / LANE_SESSION,)))
+    desired.append(hook_file_write(home, CODEX_HOOKS, lane_session_hooks(home), "Codex",
+                                   scripts=(home / LANE_SESSION, home / LOOMUX)))
     return pending(desired)

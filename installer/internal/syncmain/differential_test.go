@@ -187,6 +187,28 @@ var pythonEraGPUKit = map[string]string{recordPath: `{"format": 1, "components":
 	".pi/agent/packages/pi-gpu/index.ts":           "// the Python-era pi-gpu index.ts\n",
 	".pi/agent/packages/pi-gpu/package.json":       "{}\n"}
 
+// muxEraHome is a home the mux component of the Python era installed: its launchers, its library, its configuration and
+// a job's state (#310).
+var muxEraHome = map[string]string{recordPath: `{"format": 1, "components": ["mux", "git"]}`,
+	".local/bin/lane":                                   "#!/usr/bin/env python3\n# the former lane\n",
+	".local/bin/mux-job":                                "#!/usr/bin/env python3\n# the former mux-job\n",
+	".local/bin/mux":                                    "#!/usr/bin/env python3\n# the former mux\n",
+	".local/bin/git-ff-default":                         "#!/usr/bin/env python3\n# the former git-ff-default\n",
+	".local/bin/herdr-job":                              "#!/usr/bin/env python3\n# the former herdr-job\n",
+	".local/lib/mux/mux_shared.py":                      "# the former library\n",
+	".config/mux/config.toml":                           "backend = \"rex\"\n",
+	".config/mux/notify.toml":                           "# the former notifier configuration\n",
+	".local/state/mux-job/rex/a.json":                   "{}\n",
+	".local/share/herdr/plugins/laneguard/laneguard.py": "# the former plugin script\n"}
+
+// muxEraHerdrPlugins are a mux-era home's Herdr plugins: each manifest running its Python script (#310).
+var muxEraHerdrPlugins = map[string]string{recordPath: `{"format": 1, "components": ["herdr"]}`,
+	".local/state/loomatic/herdr.installed":                  "herdr installed by loomatic bootstrap\n",
+	".local/share/herdr/plugins/autoname/herdr-plugin.toml":  "[[events]]\ncommand = \"python3 autoname.py\"\n",
+	".local/share/herdr/plugins/autoname/autoname.py":        "# the former autoname\n",
+	".local/share/herdr/plugins/laneguard/herdr-plugin.toml": "[[events]]\ncommand = \"python3 laneguard.py\"\n",
+	".local/share/herdr/plugins/laneguard/laneguard.py":      "# the former laneguard\n"}
+
 type diffCase struct {
 	code int
 	args []string
@@ -332,6 +354,24 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 			seed: pythonEraGPUKit, twice: true},
 		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "pi"},
 			seed: pythonEraGPUKit},
+		// #310: the mux component's one loomux binary and the command names linked to it (go sync root links), the git
+		// and herdr components' names of it. Without the pinned Go nothing is built or linked: a mux-era home (its
+		// Python launchers, its ~/.local/lib/mux, its ~/.config/mux files) keeps them, never a dangling link, twice;
+		// with Herdr, its plugins' manifests; the doctor and the dry run's build plan; a backend set beside the
+		// former config file writes the loomux one.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "mux"},
+			seed: muxEraHome, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "mux,git,herdr"},
+			seed: muxEraHome},
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "mux,git,herdr", "--format", "text"},
+			seed: muxEraHome},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "mux,git,herdr"}},
+		// Herdr's plugins on a mux-era home without the pinned Go (runs_go): their Python scripts and manifests stay,
+		// twice.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "herdr"},
+			seed: muxEraHerdrPlugins, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--mux-backend", "rex", "--home", "{home}",
+			"--components", "git"}, seed: map[string]string{".config/mux/config.toml": "backend = \"herdr\"\n"}},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))

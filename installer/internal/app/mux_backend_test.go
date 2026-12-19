@@ -15,7 +15,7 @@ import (
 	"github.com/whirmill/loomatic/installer/internal/py"
 )
 
-const muxConfig = ".config/mux/config.toml"
+const muxConfig = ".config/loomux/config.toml"
 
 type muxFixture struct {
 	root, home, repo, config string
@@ -107,7 +107,7 @@ func TestTheChoiceIsWrittenWithOtherKeysKeptAndABackup(t *testing.T) {
 func TestWithoutTheFlagNothingIsWrittenAndTheNextStepSaysHow(t *testing.T) {
 	f := newMuxFixture(t)
 	output := f.install(t, f.app(t, false).App, "")
-	if fileExists(f.config) || strings.Contains(output, "mux backend set") {
+	if fileExists(f.config) || strings.Contains(output, "loomux backend set") {
 		t.Fatal(output)
 	}
 	next := func() string {
@@ -118,12 +118,12 @@ func TestWithoutTheFlagNothingIsWrittenAndTheNextStepSaysHow(t *testing.T) {
 		return out.String()
 	}
 	steps := next()
-	if !strings.Contains(steps, "mux backend set rex|herdr") ||
+	if !strings.Contains(steps, "loomux backend set rex|herdr") ||
 		!strings.Contains(steps, "on Linux, Herdr is the local terminal UI and Rex a server") || fileExists(f.config) {
 		t.Fatal(steps)
 	}
 	writeFile(t, f.config, []byte("backend = \"rex\"\n"), 0o644)
-	if strings.Contains(next(), "mux backend set") {
+	if strings.Contains(next(), "loomux backend set") {
 		t.Fatal("the next step is named although the home sets a backend")
 	}
 }
@@ -156,7 +156,7 @@ func TestMuxRefusalsHappenBeforeAnythingIsWritten(t *testing.T) {
 	os.Remove(f.config)
 	overlay := filepath.Join(f.root, "overlay")
 	writeFile(t, filepath.Join(overlay, OverlayManifest),
-		[]byte("format = 1\n[files]\n\"~/.config/mux/config.toml\" = \"mux.toml\"\n"), 0o644)
+		[]byte("format = 1\n[files]\n\"~/.config/loomux/config.toml\" = \"mux.toml\"\n"), 0o644)
 	writeFile(t, filepath.Join(overlay, "mux.toml"), []byte("backend = \"herdr\"\n"), 0o644)
 	a.Runner.Out = &strings.Builder{}
 	if _, err := a.SetOverlay(overlay, ""); err != nil {
@@ -172,7 +172,7 @@ func TestXdgConfigHomeIsHonouredInsideTheHomeOnly(t *testing.T) {
 	f := newMuxFixture(t)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.home, "xdg"))
 	f.install(t, f.app(t, false).App, "herdr")
-	if got := string(readFile(t, filepath.Join(f.home, "xdg/mux/config.toml"))); got != "backend = \"herdr\"\n" {
+	if got := string(readFile(t, filepath.Join(f.home, "xdg/loomux/config.toml"))); got != "backend = \"herdr\"\n" {
 		t.Fatalf("%q", got)
 	}
 	if ConfiguredMuxBackend(f.home, os.LookupEnv) != "herdr" || fileExists(f.config) {
@@ -181,5 +181,26 @@ func TestXdgConfigHomeIsHonouredInsideTheHomeOnly(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(f.root, "outside"))
 	if err := f.app(t, false).SetMuxBackend("rex"); err == nil || !strings.Contains(err.Error(), "outside --home") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// test_bootstrap_mux_backend.py::...::test_the_former_config_is_read_and_the_choice_written_to_the_loomux_one (#310).
+func TestTheFormerConfigIsReadAndTheChoiceWrittenToTheLoomuxOne(t *testing.T) {
+	f := newMuxFixture(t)
+	former := filepath.Join(f.home, ".config/mux/config.toml")
+	writeFile(t, former, []byte("# mine\nbackend = \"rex\"\nother = 1\n"), 0o644)
+	if got := ConfiguredMuxBackend(f.home, os.LookupEnv); got != "rex" {
+		t.Fatalf("configured %q", got)
+	}
+	output := f.install(t, f.app(t, false).App, "rex") // the same choice: still copied to the loomux config
+	if !strings.Contains(output, "Writing the mux backend choice to "+f.config) ||
+		string(readFile(t, f.config)) != "# mine\nbackend = \"rex\"\nother = 1\n" {
+		t.Fatal(output)
+	}
+	f.install(t, f.app(t, false).App, "herdr")
+	if string(readFile(t, f.config)) != "# mine\nbackend = \"herdr\"\nother = 1\n" ||
+		string(readFile(t, former)) != "# mine\nbackend = \"rex\"\nother = 1\n" ||
+		ConfiguredMuxBackend(f.home, os.LookupEnv) != "herdr" {
+		t.Fatal("the loomux config")
 	}
 }

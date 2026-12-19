@@ -168,7 +168,7 @@ class SyncEntryTests(unittest.TestCase):
                            "--home", str(self.home))
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         self.assertTrue((self.home / ".gitconfig").is_file())
-        self.assertTrue((self.home / ".local/bin/git-ff-default").is_file())
+        self.assertTrue((self.home / ".local/bin/agent-aware-ssh-sign").is_file())
         record = json.loads((self.home / INSTALL_RECORD).read_text())
         self.assertEqual(record["components"], ["git"])
         self.assertEqual(record["repo"], str(ROOT))

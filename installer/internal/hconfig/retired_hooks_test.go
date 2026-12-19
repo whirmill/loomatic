@@ -4,9 +4,7 @@ package hconfig
 // guard's always-allow stub, which answers the sessions started before the sync that dropped the guard's hook (#167).
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -224,127 +222,6 @@ func TestEveryFormASyncWroteOfTheGuardsHookGoes(t *testing.T) {
 		}
 		if strings.Contains(reported, "lane_authority") {
 			t.Errorf("%s: reported %q", kind, reported)
-		}
-	}
-}
-
-// stubPython is a python3 for the stub (the checkout's tools/mux/lib/lane_authority.py, a mux file the installer
-// installs); the stub tests skip without one.
-func stubPython(t *testing.T) string {
-	t.Helper()
-	python, err := exec.LookPath("python3")
-	if err != nil || !PythonAtLeast(python, MinPython) {
-		t.Skip("no python3 3.11+ to run the retired guard's stub")
-	}
-	return python
-}
-
-func installStub(t *testing.T, home, python string) {
-	t.Helper()
-	stub := filepath.Join(home, laneGuard)
-	if err := os.MkdirAll(filepath.Dir(stub), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(checkout(t), "tools/mux/lib/lane_authority.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(stub, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(home, HookPython)
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(python, link); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func cleanEnv(t *testing.T, home string, extra ...string) []string {
-	var env []string
-	for _, entry := range gokit.Env(t) {
-		if !strings.HasPrefix(entry, "LOOMATIC_LANE") && !strings.HasPrefix(entry, "DOTFILES_LANE") &&
-			!strings.HasPrefix(entry, "HOME=") {
-			env = append(env, entry)
-		}
-	}
-	return append(append(env, "HOME="+home), extra...)
-}
-
-// A session started before the sync runs the guard's hook, framed or as an older sync wrote it: through the stub
-// every command passes, a merge and a backgrounding & included.
-func TestTheStubAllowsThroughEveryFormOfTheGuardsHook(t *testing.T) {
-	python := stubPython(t)
-	home := realHome(t)
-	installStub(t, home, python)
-	for _, kind := range []string{"claude", "codex", "agy"} {
-		current := laneGuardCommand(home, kind)
-		forms := []string{current}
-		if kind != "agy" {
-			forms = append(forms, earlierCommands(home, current)...)
-		}
-		for index, command := range forms {
-			for _, text := range []string{"gh pr merge 1", "git push --force origin main", "sleep 1 &", "ls"} {
-				var payload string
-				if kind == "agy" {
-					payload = py.MustDumps(py.NewObject("toolCall", py.NewObject("name", "run_command",
-						"args", py.NewObject("CommandLine", text))), py.DumpOptions{})
-				} else {
-					payload = py.MustDumps(py.NewObject("tool_input", py.NewObject("command", text), "cwd", home),
-						py.DumpOptions{})
-				}
-				for _, lane := range [][]string{{"LOOMATIC_LANE=lane-x"}, nil} {
-					cmd := exec.Command("sh", "-c", command)
-					cmd.Stdin = strings.NewReader(payload)
-					cmd.Env = cleanEnv(t, home, lane...)
-					var stdout, stderr bytes.Buffer
-					cmd.Stdout, cmd.Stderr = &stdout, &stderr
-					if err := cmd.Run(); err != nil {
-						t.Errorf("%s form %d %q lane %v: %v %s", kind, index, text, lane != nil, err, stderr.String())
-						continue
-					}
-					if kind == "agy" {
-						if !py.Equal(jsonValue(t, stdout.String()), py.NewObject("decision", "ask")) {
-							t.Errorf("%s form %d %q: %q", kind, index, text, stdout.String())
-						}
-					} else if strings.TrimSpace(stdout.String()) != "" {
-						t.Errorf("%s form %d %q: %q", kind, index, text, stdout.String())
-					}
-				}
-			}
-		}
-	}
-}
-
-func TestTheStubAnswersEachEntryPointWithAnAllow(t *testing.T) {
-	python := stubPython(t)
-	home := realHome(t)
-	installStub(t, home, python)
-	stub := filepath.Join(home, laneGuard)
-	merge := `{"tool_input": {"command": "gh pr merge 1"}}`
-	for _, test := range []struct {
-		argv     []string
-		payload  string
-		expected string
-	}{
-		{[]string{"claude", "--framed"}, merge, guardDecided},
-		{[]string{"codex", "--framed"}, merge, guardDecided},
-		{[]string{"claude"}, merge, ""},
-		{[]string{"agy", "--framed"}, "{}", agyGuardAsk + guardDecided},
-		{[]string{"agy"}, "{}", agyGuardAsk},
-		{[]string{"pi"}, `{"command": "gh pr merge 1"}`, `{"block": false, "reason": ""}`},
-		{[]string{"pre-push", "origin", "git@example.invalid:o/r.git"}, "refs/heads/main 1 refs/heads/main 2\n", ""},
-		{[]string{"exec", "echo", "/bin/echo", "ran"}, "", "ran"},
-	} {
-		cmd := exec.Command(python, append([]string{"-I", stub}, test.argv...)...)
-		cmd.Stdin = strings.NewReader(test.payload)
-		cmd.Env = append(gokit.Env(t), "LOOMATIC_LANE=lane-x")
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		err := cmd.Run()
-		if err != nil || strings.TrimSpace(stdout.String()) != test.expected {
-			t.Errorf("%v: %v %q, want %q (%s)", test.argv, err, stdout.String(), test.expected, stderr.String())
 		}
 	}
 }

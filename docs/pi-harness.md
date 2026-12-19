@@ -167,32 +167,32 @@ clipboard as before.
 ### GPU kit jobs
 
 `/gpu colab`, `/gpu vast` and `/gpu azure` run their long launcher commands (a VM start, a model load, a bench, Azure's
-`down`) through pi-gpu's `gpu-job.ts` as a [`mux-job`](mux.md#mux-job) (Rex window or Herdr tab
+`down`) through pi-gpu's `gpu-job.ts` as a [`loomux-job`](loomux.md#loomux-job) (Rex window or Herdr tab
 `job-<name>`), so a job survives closing Pi and the terminal:
 
 - **Name:** one per kit, `vast-llm`, `azure-llm` and `colab-<session>` (`colab-llm` by default; a session that
-  is not a valid job name becomes `colab-<12 hex of its SHA-256>`). mux-job refuses a second run of a name that
+  is not a valid job name becomes `colab-<12 hex of its SHA-256>`). loomux-job refuses a second run of a name that
   still runs, and the kit's own record refuses one more (no two concurrent operations).
-- **Backend:** the one `mux backend --json` names (the session, `MUX_BACKEND`, else `~/.config/mux/config.toml`).
-  With none, the kit refuses with `mux backend set rex|herdr` and starts nothing: there is no fallback to another
+- **Backend:** the one `loomux backend --json` names (the session, `LOOMUX_BACKEND`, else `~/.config/loomux/config.toml`).
+  With none, the kit refuses with `loomux backend set rex|herdr` and starts nothing: there is no fallback to another
   runner or to a bare background process. The record keeps the backend, and every later `status` or `stop`
-  passes it as `MUX_BACKEND`, so a job started in Rex is still found from a Herdr pane or a plain terminal.
+  passes it as `LOOMUX_BACKEND`, so a job started in Rex is still found from a Herdr pane or a plain terminal.
 - **Records:** the kit's state directory keeps the record (`job.json`, Colab `job-<session>.json`: run ID,
-  mux-job name, backend, arguments, served model) and the launcher's output (`job.log`, Colab
-  `job-<session>.log`) ending with `[<launcher>] exit <rc>`; mux-job keeps its own record, log and result under
-  `${XDG_STATE_HOME:-~/.local/state}/mux-job/<backend>/`. The launcher writes only to the kit log (a process it
+  loomux-job name, backend, arguments, served model) and the launcher's output (`job.log`, Colab
+  `job-<session>.log`) ending with `[<launcher>] exit <rc>`; loomux-job keeps its own record, log and result under
+  `${XDG_STATE_HOME:-~/.local/state}/loomux-job/<backend>/` (the former `mux-job/` where only that exists). The launcher writes only to the kit log (a process it
   leaves behind, the SSH proxy, holds that file, so the job still ends with the launcher); the job's shell copies
-  that log to the window live (and so to mux-job's log) from a follower it stops and reaps before it exits.
-- **Following:** Pi's widget shows the kit log; a job ends at its exit marker, or when `mux-job status` (read
+  that log to the window live (and so to loomux-job's log) from a follower it stops and reaps before it exits.
+- **Following:** Pi's widget shows the kit log; a job ends at its exit marker, or when `loomux-job status` (read
   every 5 s) reports it done, failed, stopped or gone (window closed by hand). A reopened Pi follows the recorded
-  job but never switches the model on its own. Inspect from a terminal with `mux-job status <name>`,
-  `mux-job log <name>` and the kit log; `/gpu vast down`, `/gpu azure down` and `/gpu colab stop` (or `colab-llm stop`) run
-  `mux-job stop <name>`, which ends the job's process group and closes its window.
+  job but never switches the model on its own. Inspect from a terminal with `loomux-job status <name>`,
+  `loomux-job log <name>` and the kit log; `/gpu vast down`, `/gpu azure down` and `/gpu colab stop` (or `colab-llm stop`) run
+  `loomux-job stop <name>`, which ends the job's process group and closes its window.
 - **Environment:** the job starts from `env -i` and sources an allowlisted snapshot of Pi's environment, so it
   never sees a stale terminal environment nor an unrelated exported secret. Pi writes the snapshot 0600 into
   `<kit state>/env/` (0700), named by the run ID; the job's shell sources it and removes it before the
-  launcher starts (and on every exit of that shell), and Pi removes it when `mux-job run` fails, on stop and
-  before the next run. Only its path appears in the mux-job command and record; nothing of it is printed.
+  launcher starts (and on every exit of that shell), and Pi removes it when `loomux-job run` fails, on stop and
+  before the next run. Only its path appears in the loomux-job command and record; nothing of it is printed.
   Every kit gets `PATH` (with `~/.local/bin` first), `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TZ`,
   `LANG`, `LC_*`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
   `PI_CODING_AGENT_DIR`; each kit adds its own (Vast: `VAST_LLM_*`; Azure: `AZURE_LLM_*`, `AZURE_CONFIG_DIR`;
@@ -200,8 +200,8 @@ clipboard as before.
   `COLAB_LLM_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`). Vast's key stays in
   `~/.config/vastai/vast_api_key` and Azure's login in az's own store: neither is in the environment. SSH agent,
   proxy and API-key variables are not passed; a kit that needs another one names it in its `index.ts`.
-- **Leftovers:** the launcher's output goes to the kit log, not to mux-job's pipe, so what it leaves behind (the
-  SSH tunnel and its proxy, Colab's idle watch) outlives the job and its window; `mux-job stop` ends the whole
+- **Leftovers:** the launcher's output goes to the kit log, not to loomux-job's pipe, so what it leaves behind (the
+  SSH tunnel and its proxy, Colab's idle watch) outlives the job and its window; `loomux-job stop` ends the whole
   process group, which the stop commands follow with the launcher's own `stop`/`down`.
 
 Local packages load from ~/.pi/agent/packages; no private registry is needed. A local package
@@ -249,8 +249,8 @@ see [Engram](pi-engram-memory.md). Memory is prior context, never authority.
 
 Herdr and Rex own in-app notifications, so they also reach SSH sessions. A root
 Pi's questions can also go to ntfy: the `loomatic-core` package's `root-notify.ts`
-hands each `ask_user_question` call to the mux component's notifier, off until
-`mux notify on` and never in a lane ([root notifier](notify.md)).
+hands each `ask_user_question` call to the mux component's notifier (`loomux --as=loomux-notify`), off until
+`loomux notify on` and never in a lane ([root notifier](notify.md)).
 
 Herdr's own agent-state extension (~/.pi/agent/extensions/herdr-agent-state.ts,
 native session restore on Herdr) is installed by the `herdr` component when it is
@@ -258,7 +258,7 @@ missing or outdated (`herdr integration install pi`; `LOOMATIC_HERDR_AGENT_SETUP
 skips it); `herdr integration status` reports it. It reports only the state; the `loomatic-core` package's `herdr-status.ts` adds what
 Pi is doing ("Running git status", allowlisted: never arguments) and the lane and job
 waits it runs, as the `$activity` token of Pi's row in Herdr's sidebar
-([parity](mux.md#parity-between-rex-and-herdr)); `PI_HERDR_STATUS=0` turns it off.
+([parity](loomux.md#parity-between-rex-and-herdr)); `PI_HERDR_STATUS=0` turns it off.
 The same package's `blocked.ts` forwards Pi's open dialogs to Herdr as
 `herdr:blocked`, so a Pi lane waiting on a dialog reads `blocked`, not `idle`.
 
@@ -266,8 +266,8 @@ As a coordinator, Pi keeps a lane wait running across turns with the `lane_wait`
 tool of the local `loomatic-core` package (a wrapper around `~/.local/bin/lane`, else `lane` on PATH; `prompt` to send), which wakes it with a follow-up
 message when the lane settles ([waking the coordinator](orchestration.md)).
 Every Pi session, delegated lanes included, waits on its own long jobs with the
-same package's `job_wait` tool: start the job with `mux-job run <name> -- <command>`
-(an unfocused Rex window or Herdr tab, [mux-job](mux.md#mux-job)), then call
+same package's `job_wait` tool: start the job with `loomux-job run <name> -- <command>`
+(an unfocused Rex window or Herdr tab, [loomux-job](loomux.md#loomux-job)), then call
 `job_wait {"jobs": ["<name>"]}`. It returns at once and does not end the turn;
 each job's outcome (its result file, or the timeout) arrives as a steer while Pi
 works, or starts a turn when Pi is idle. Plan long commands as jobs. Esc (and Alt+Up)
@@ -287,9 +287,9 @@ operations: same prompt text, results and renderer, so no new tool and no system
 change). Ctrl+B is taken only while a `bash` call runs; otherwise it stays the editor's
 cursor left, with no keybinding change. A detached command lives inside Pi: the model's
 `timeout` no longer bounds it, Esc does not stop it, and `/jobs` stop or the end of the
-session does. Use `mux-job` for anything that must outlive Pi. A line above the editor
-lists running jobs (these and this pane's or lane's `mux-job` jobs) while there are any;
-`/jobs` shows a job's last lines, focuses a `mux-job` job's own pane (its Rex block or
+session does. Use `loomux-job` for anything that must outlive Pi. A line above the editor
+lists running jobs (these and this pane's or lane's `loomux-job` jobs) while there are any;
+`/jobs` shows a job's last lines, focuses a `loomux-job` job's own pane (its Rex block or
 Herdr tab), or stops a job
 (`/jobs tail|focus|stop <name>`). `pi-packages/pi-loomatic-core/test/test_pi_background.mjs` tests it on a stub SDK;
 `installer/checks/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.

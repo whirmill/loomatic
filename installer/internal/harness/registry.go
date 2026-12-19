@@ -11,7 +11,7 @@ package harness
 type Harness struct {
 	Key               string   // the installer key: the component, contracts/<key>.md, the billing table
 	Label             string   // as the install log and doctor name it
-	LaneKind          string   // mux's lane kind (tools/mux)
+	LaneKind          string   // loomux's lane kind (tools/loomux)
 	Contract          string   // the rendered root contract, a repository path (render_contracts)
 	InstalledContract string   // where the installer installs it, relative to the home
 	Skills            string   // the root of the exact shared skill copies ("": Codex mirrors whole directories)

@@ -24,7 +24,6 @@ from types import ModuleType
 from unittest import mock
 
 import antigravity_config
-import gate_python
 import skill_selection
 from bootstrap import CUSTOM_KINDS, BootstrapApp, load_manifest
 from bootstrap_platforms.macos import MacOSPlatform
@@ -328,6 +327,20 @@ class ManifestLauncherTests(BootstrapPinBase):
                 components.append(name)
         return components, launchers, go_commands
 
+    def manifest_go_links(self) -> dict[str, str]:
+        """Each command name a go sync root links to its binary in ~/.local/bin (its `links`, #310), with the binary's
+        name the link names."""
+        manifest = load_manifest(REPO / skill_selection.MANIFEST)
+        app = BootstrapApp(repo_root=REPO, home=self.home, manifest=manifest, dry_run=True)
+        found: dict[str, str] = {}
+        for config in manifest["components"].values():
+            for root in app.sync_roots_for_platform(config):
+                if root.get("type") == "go" and root["target"].startswith(LOCAL_BIN):
+                    for link in root.get("links", []):
+                        self.assertTrue(link.startswith(LOCAL_BIN), link)
+                        found[link[len(LOCAL_BIN):]] = root["target"][len(LOCAL_BIN):]
+        return found
+
     def go_environment(self, go_commands: list[str]) -> dict[str, str]:
         """With Go commands to build, the pinned Go and its caches for the test home (provide_pinned_go); the test is
         skipped on a machine without a Go of the pin, and fails when the module cache lacks a module go.sum pins."""
@@ -358,6 +371,8 @@ class ManifestLauncherTests(BootstrapPinBase):
 
     def test_every_launcher_the_manifest_installs_into_local_bin_runs_on_hook_python(self) -> None:
         components, launchers, go_commands = self.manifest_launchers()
+        go_links = self.manifest_go_links()
+        self.assertEqual(go_links.get("lane"), "loomux")
         # discord-bot is a Go command since the switchover (#305), and the helpers' since theirs (#308; rex-app-settings
         # on macOS only), never a Python launcher again.
         helpers = ["via-egress", "wt-hydrate", "focused-checks", "browser-session"]
@@ -378,19 +393,10 @@ class ManifestLauncherTests(BootstrapPinBase):
                                             extra_env=self.go_environment(go_commands))
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout[-2000:])
 
-        link = self.assert_hook_python_not_dangling()
-        expected_shebang = f"#!{link}"
-        link_target_shebang = f"#!{os.readlink(link)}"
-        # With a real binary of the pin behind the link, each installed Python launcher is also run directly, with a
-        # failing decoy `python3` first on PATH (as LauncherShebangTests does for the fixture's).
-        decoy_env: dict[str, str] | None = None
-        if find_real_python_binary(self.pin) is not None:
-            decoy_bin = self.base / "decoy-bin"
-            decoy_bin.mkdir()
-            (decoy_bin / "python3").write_text("#!/bin/sh\necho 'decoy python3 must not run' >&2\nexit 99\n",
-                                               encoding="utf-8")
-            (decoy_bin / "python3").chmod(0o755)
-            decoy_env = {**self.install_env(with_uv=False), "PATH": gate_python.system_path(decoy_bin)}
+        self.assert_hook_python_not_dangling()
+        # Every Python launcher went with its unit's Go port (#303; the last ones, mux's and herdr's, with the loomux
+        # switchover, #310): a launcher left is a shell script, which keeps every byte of its repository copy and, when
+        # it runs Python, names the hooks' Python (never bare `python3` alone).
         python_launchers: list[str] = []
         for bin_name, source in sorted(launchers.items()):
             with self.subTest(launcher=bin_name):
@@ -399,45 +405,17 @@ class ManifestLauncherTests(BootstrapPinBase):
                                 f"Expected installed regular file at {installed}")
                 self.assertTrue(os.access(installed, os.X_OK), f"Installed launcher {installed} is not executable")
                 installed_lines = installed.read_text(encoding="utf-8").splitlines()
-                if "python" not in installed_lines[0]:
-                    # A shell launcher keeps its shebang and every other byte of its repository copy, and when it
-                    # runs Python, it names the hooks' Python (never bare `python3` alone).
-                    if source is not None:
-                        self.assertEqual(installed.read_bytes(), source.read_bytes(),
-                                         f"Installed shell launcher {bin_name} differs from {source}")
-                    code = "\n".join(line for line in installed_lines[1:] if not line.lstrip().startswith("#"))
-                    if "python" in code:
-                        self.assertIn(HOOK_PYTHON, code, f"Installed {bin_name} must run on HOOK_PYTHON")
+                if "python" in installed_lines[0]:
+                    python_launchers.append(bin_name)
                     continue
-                python_launchers.append(bin_name)
-                self.assertEqual(
-                    installed_lines[0],
-                    expected_shebang,
-                    f"Installed {bin_name} shebang must be the HOOK_PYTHON link {expected_shebang!r}, "
-                    f"got {installed_lines[0]!r}",
-                )
-                self.assertNotEqual(installed_lines[0], link_target_shebang,
-                                    f"Installed {bin_name} must point at HOOK_PYTHON link, not its resolved target")
-                repo_path = source or repository_launcher(bin_name, installed_lines[1:])
-                self.assertIsNotNone(repo_path, f"No repository copy of installed {bin_name} with the same body")
-                assert repo_path is not None
-                repo_lines = repo_path.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(repo_lines[0], "#!/usr/bin/env python3",
-                                 f"Repository copy {repo_path} must keep `#!/usr/bin/env python3`")
-                self.assertEqual(installed_lines[1:], repo_lines[1:],
-                                 f"Installed {bin_name} body differs from repository copy {repo_path}")
-                # The repository copy still runs directly from the checkout.
-                repo_run = subprocess.run([str(repo_path), "--help"], capture_output=True, text=True, timeout=30,
-                                          env=self.install_env(with_uv=False), cwd=self.base)
-                self.assertEqual(repo_run.returncode, 0, repo_run.stderr)
-                if decoy_env is not None:
-                    # The installed copy runs directly on the pinned Python, never on PATH's `python3`.
-                    installed_run = subprocess.run([str(installed), "--help"], capture_output=True, text=True,
-                                                   timeout=30, env=decoy_env, cwd=self.base)
-                    self.assertEqual(installed_run.returncode, 0,
-                                     f"installed {bin_name} --help failed: {installed_run.stderr}")
-                    self.assertNotIn("decoy python3 must not run", installed_run.stderr)
-        self.assertTrue(python_launchers, f"No Python launcher among {sorted(launchers)}")
+                if source is not None:
+                    self.assertEqual(installed.read_bytes(), source.read_bytes(),
+                                     f"Installed shell launcher {bin_name} differs from {source}")
+                code = "\n".join(line for line in installed_lines[1:] if not line.lstrip().startswith("#"))
+                if "python" in code:
+                    self.assertIn(HOOK_PYTHON, code, f"Installed {bin_name} must run on HOOK_PYTHON")
+        self.assertEqual(python_launchers, [], "a Python launcher installed into ~/.local/bin")
+        self.assertTrue(launchers, "no shell launcher found")
         # A Go command is a binary built with the pinned Go: an executable regular file, never read as text.
         for bin_name in go_commands:
             with self.subTest(go_command=bin_name):
@@ -445,6 +423,12 @@ class ManifestLauncherTests(BootstrapPinBase):
                 self.assertTrue(installed.is_file() and not installed.is_symlink() and os.access(installed, os.X_OK),
                                 f"Expected an installed executable Go command at {installed}")
                 self.assertNotEqual(installed.read_bytes()[:2], b"#!", f"{installed} is a script, not a Go binary")
+        # A go root's command names (links, #310) are links to its binary beside them, never a file of their own.
+        for bin_name, binary in go_links.items():
+            with self.subTest(go_link=bin_name):
+                installed = self.home / ".local/bin" / bin_name
+                self.assertTrue(installed.is_symlink() and os.readlink(installed) == binary, installed)
+                self.assertTrue(os.access(installed, os.X_OK), f"{installed} runs no binary")
 
 
 class AntigravitySourcesTests(unittest.TestCase):

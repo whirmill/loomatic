@@ -125,7 +125,7 @@ upload: the authentication key is registered by hand).
 If you use more than one machine with remote lanes, the machines reach each other
 with the herdr auth key, never through an interactive agent: Rex's and Herdr's
 links to a saved machine, `lane` remote lanes, `forge-task finish`'s
-fast-forward and post-merge steps and `mux-service`
+fast-forward and post-merge steps and `loomux-service`
 forwards all connect unattended, and an
 agent prompt would stall them (a respawned forward would wait for approval
 while nobody looks). For each saved machine (each Rex host in `rex hosts`
@@ -206,7 +206,7 @@ an agent in `~/.ssh/config.local`, keep this order:
 
 1. Unattended hosts: `Host github.com` and each saved machine (`Host <address>
    <label>`), with the herdr auth key and `IdentityAgent none` (blocks above).
-   Lanes, `forge-task finish` and `mux-service` forwards
+   Lanes, `forge-task finish` and `loomux-service` forwards
    use them with nobody watching.
 2. Aliases that use the agent on purpose, such as a work GitHub account
    (`Host <alias>` with `HostName github.com`, `User git` and that key's public

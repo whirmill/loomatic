@@ -176,7 +176,7 @@ func TestAccessOnlySyncsTheZshConfigurationAndBashLoginWithNoPackageEffect(t *te
 		}
 	}
 	// Nothing else: no harness, lane, mux tool, git or ssh configuration, no service.
-	for _, relative := range []string{".gitconfig", ".ssh", ".claude", ".codex", ".pi", ".config/mux", ".config/systemd"} {
+	for _, relative := range []string{".gitconfig", ".ssh", ".claude", ".codex", ".pi", ".config/mux", ".config/loomux", ".config/systemd"} {
 		if lexists(filepath.Join(h.home, relative)) {
 			t.Errorf("~/%s was written", relative)
 		}

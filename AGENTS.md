@@ -2,8 +2,11 @@
 
 ## Layout
 
-Dotfiles managed by a Python bootstrap engine; configuration trees sit in `dotfiles/<tool>/` and
-`docs/repository-map.md` maps every directory and concern. Shared method skills: `skills/` (selected for every
+Loomatic is an installer, a suite of products and configuration. The installer: a Python bootstrap engine (its Go port
+beside it) that syncs the configuration into `$HOME` and builds the products; the products: Go units under `tools/`
+(`loomux`, the multiplexer layer: `lane`, `loomux-job`, `loomux-service`; `engram`: `agent-memory`; `forge`:
+`forge-task`; `discord`: `discord-bot`; `gpu`: the GPU kits; `helpers`); the configuration: trees in
+`dotfiles/<tool>/`. `docs/repository-map.md` maps every directory and concern. Shared method skills: `skills/` (selected for every
 harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 `python3 installer/sync.py render-contracts --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
 copies. Installer: `installer/` (entry point `installer/sync.py`, engine `installer/lib/loomatic_installer`,
@@ -31,9 +34,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
    one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance. Rex and Herdr
    are peers in code, not in installs (goal, #141; no built-in default backend): core orchestration changes land on
-   both through the provider interface, tested on both fakes; a native extra goes in `docs/mux.md`'s capability
-   table, and a command needing it on the other backend exits 69 naming the gap (in code for `mux-service closed`;
-   the capability flags are in `mux_shared.py`), never a poor emulation. Each machine installs and runs one
+   both through the provider interface, tested on both fakes; a native extra goes in `docs/loomux.md`'s capability
+   table, and a command needing it on the other backend exits 69 naming the gap (in code for `loomux-service closed`;
+   the capability flags are in `tools/loomux/internal/shared/backends.go`), never a poor emulation. Each machine installs and runs one
    backend, its choice (a profile may name it), the other opt-in; one a machine has is never uninstalled.
 4. No paid usage, `xhigh`/`max` effort or automatic model/provider fallback without the user's decision; the
    one exception is a fallback route the user declared for `lane start --role` (an entry of the role's route
@@ -44,7 +47,7 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 6. Fail closed where a mistake is costly (billing settings, secrets, irreversible forge actions: server-enforced
    where available, the owner's approval elsewhere): never loosen a refusal (routing, overlay, profile, hook Python)
    to make something pass.
-7. One writer per worktree, Worktrunk only; no `&` backgrounding (use `mux-job`/`mux-service`); Engram is
+7. One writer per worktree, Worktrunk only; no `&` backgrounding (use `loomux-job`/`loomux-service`); Engram is
    the one memory, native memories stay off.
 8. Tested changes and cross-vendor review: every behavioral change ships a test that fails without it, named in
    the PR's `Test:` line (removing a retired feature needs only a check that no kept behavior lost its test);
@@ -89,8 +92,8 @@ a temporary home and the scrubbed environment; `gokit.Env`, `gokit.SystemPath` f
 `gofmt`- and `go vet`-clean. Python, while units remain: typed and standard-library-first, `from __future__ import
 annotations`, `Path`, dataclasses where useful, explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case,
 executable command scripts. Tests run under pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked`
-installs the test kit `tests/testkit` and its plugin; the mux suites' `tools/mux/tests/conftest.py`), each unit with
-its own `[tool.pytest.ini_options]`: every test file sits in its unit (`tools/<unit>/tests`, `installer/tests`,
+installs the test kit `tests/testkit` and its plugin), each unit with
+its own `[tool.pytest.ini_options]`: every test file sits in its unit (`installer/tests`,
 `pi-packages/<name>/test`) or under `tests/` (`tests/repo`, the repository-level tests; `tests/dotfiles`; the kits),
 unittest or pytest style; `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node --test`, in a clean
 environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary homes, never real user

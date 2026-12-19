@@ -14,4 +14,4 @@ and read-only rules are no sandbox or confidentiality boundary. Login, account,
 credential and billing changes belong to the user.
 Write shell-neutral commands: quote `* ? [ ]` and URLs, avoid unquoted `$var`
 splitting, 0-based arrays and `path`/`status`, or use `bash -c`. Never
-background with `&`: use the harness's background mode or mux tools.
+background with `&`: use the harness's background mode or loomux tools.

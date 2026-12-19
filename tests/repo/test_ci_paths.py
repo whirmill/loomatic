@@ -16,11 +16,12 @@ Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one
 use, failing on any other form; no YAML dependency), that closure and the unit's [[expected_jobs]] entry of
 .agents/forge.toml (forge-task finish's expected-jobs check) must be equal, and every unit workflow has an entry. The
 workflows also run every test of their unit, pr-gate always runs, a change to a doc no unit reads runs no unit, and
-no pull request workflow names macOS. unit-mux's lane shards (lane-a, lane-b; stage 17, #240) list every
-tools/mux/tests/lane/test_*.py exactly once, the same in nightly.yml. nightly.yml runs every unit on Ubuntu (one job per
-unit, each mux shard its own) and on macOS (the mux shards and verify as their own jobs, the small Python units in one
-job, one pytest invocation per unit, and the Node packages in one job, each timeout the sum of its parts'); ruff on
-Ubuntu only.
+no pull request workflow names macOS. A Go unit's workflow may shard it by Go package (loomux: its lane package in
+loomux-lane, every other in loomux-tools, #310; the former mux-lane-a and mux-lane-b of stage 17, #240): together its
+jobs run every package of the unit, each in one job, and nightly.yml runs the same shards (go-<job>) beside a -race job
+of the lane package. nightly.yml runs every unit on Ubuntu (one job per unit, each shard its own) and on macOS (verify
+as its own job, the small Python units in one job, one pytest invocation per unit, and the Node packages in one job,
+each timeout the sum of its parts'); ruff on Ubuntu only.
 """
 from __future__ import annotations
 
@@ -67,7 +68,7 @@ def python_members(root: Path = ROOT) -> dict[str, Path]:
     members = toml(root / "pyproject.toml")["tool"]["uv"]["workspace"]["members"]
     found = {path.parent.name: path.parent for pattern in members for path in root.glob(f"{pattern}/pyproject.toml")}
     if root == ROOT:
-        assert {"installer", "testkit", "mux"} <= set(found), found
+        assert {"installer", "testkit"} <= set(found), found
     return found
 
 
@@ -348,7 +349,7 @@ UNITS = units()
 
 def test_the_twelve_units_and_eighteen_workflow_files() -> None:
     assert toml(ROOT / "pyproject.toml")["tool"].get("loomatic", {}).get("dotfiles", {}).get("tests") == "tests/dotfiles"
-    assert sorted(UNITS) == ["discord", "dotfiles", "engram", "forge", "gpu", "helpers", "installer", "mux",
+    assert sorted(UNITS) == ["discord", "dotfiles", "engram", "forge", "gpu", "helpers", "installer", "loomux",
                              "pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"]
     files = sorted(path.name for path in WORKFLOWS.iterdir())
     assert files == sorted([PYTHON_UNIT, NODE_UNIT, GO_UNIT, "pr-gate.yml", "nightly.yml", "nightly-rerun.yml",
@@ -399,8 +400,10 @@ def test_the_unit_workflow_runs_every_test_of_its_unit_on_ubuntu_for_ready_pull_
                   if not any(path.is_relative_to(ROOT / directory) for directory in run)]
         assert missed == [], f"{file} runs no pytest path over these tests"
     elif unit.kind == "go":
-        [job] = called
-        assert go_packages_missed(unit, job.inputs["packages"].split()) == [], f"{file} runs no package pattern over these"
+        shards = [job.inputs["packages"].split() for job in called]
+        assert go_packages_missed(unit, [item for shard in shards for item in shard]) == [], \
+            f"{file} runs no package pattern over these"
+        assert go_packages_twice(unit, shards) == [], f"{file}: these packages run in two of its jobs"
     else:
         [job] = called
         assert job.inputs["package"] == unit.directory
@@ -421,6 +424,20 @@ def go_packages_missed(unit: Unit, packages: list[str], root: Path = ROOT) -> li
     missed = [directory.relative_to(root).as_posix() for directory in directories
               if not any(directory == base or (recursive and directory.is_relative_to(base)) for base, recursive in covered)]
     return outside + missed
+
+
+def go_packages_twice(unit: Unit, shards: list[list[str]], root: Path = ROOT) -> list[str]:
+    """The Go packages of a unit that more than one shard (a job's package patterns) reaches."""
+    directories = sorted({path.parent for path in (root / unit.directory).rglob("*.go")
+                          if "testdata" not in path.relative_to(root).parts})
+
+    def reaches(shard: list[str], directory: Path) -> bool:
+        return any(directory == root / item.removesuffix("/...")
+                   or (item.endswith("/...") and directory.is_relative_to(root / item.removesuffix("/...")))
+                   for item in shard)
+
+    return [directory.relative_to(root).as_posix() for directory in directories
+            if sum(reaches(shard, directory) for shard in shards) > 1]
 
 
 def test_pr_gate_always_runs_on_ready_pull_requests_into_main() -> None:
@@ -444,32 +461,30 @@ def test_pr_gate_always_runs_on_ready_pull_requests_into_main() -> None:
     assert "go mod vendor" not in steps and "-mod=vendor" not in steps
 
 
-LANE_SHARDS = ("mux-lane-a", "mux-lane-b")
-
-
-def lane_shards(file: str) -> dict[str, list[str]]:
-    """The mux lane shards of a workflow: each job's id and its explicit pytest paths, one line (a folded >- value: one
-    pytest invocation per shard; a literal block would run one per line)."""
-    found = jobs((WORKFLOWS / file).read_text(encoding="utf-8"), file)
-    shards = {job.id: job.inputs.get("pytest-paths", "") for job in found if job.id.startswith("mux-lane")}
-    assert [shard for shard, paths in shards.items() if "\n" in paths.strip()] == [], f"{file}: a shard's paths span lines"
-    return {shard: paths.split() for shard, paths in shards.items()}
-
-
-def test_every_lane_test_file_is_in_exactly_one_mux_lane_shard() -> None:
-    # The shards are explicit file lists (stage 17, #240): a new tools/mux/tests/lane/test_*.py must be added to one, a
-    # file listed twice or a stale name fails, and nightly.yml runs the same split.
-    lane = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / "tools/mux/tests/lane").rglob("test_*.py"))
-    assert lane
-    shards = lane_shards("unit-mux.yml")
-    assert sorted(shards) == list(LANE_SHARDS), "unit-mux.yml: the lane runs as two shards, mux-lane-a and mux-lane-b"
-    listed = [path for paths in shards.values() for path in paths]
-    assert all(path.endswith(".py") and (ROOT / path).is_file() for path in listed), "a shard lists its test files"
-    assert sorted(set(listed) - set(lane)) == [], "a shard lists a file that is no lane test"
-    assert sorted(set(lane) - set(listed)) == [], "add these lane test files to one shard of unit-mux.yml"
-    assert sorted(path for path in set(listed) if listed.count(path) > 1) == [], "a lane test file in two shards"
-    assert all(shards.values()), "an empty shard"
-    assert lane_shards("nightly.yml") == shards, "nightly.yml's mux-lane shards differ from unit-mux.yml's"
+def test_loomux_runs_sharded_by_go_package_the_same_in_nightly_with_a_race_job() -> None:
+    # The lane package, the largest suite (the former mux-lane-a and mux-lane-b, stage 17, #240), runs in loomux-lane
+    # and every other package in loomux-tools, listed one by one (a pattern ./tools/loomux/... there would run the lane
+    # package twice; a new package must be added to it: the per-unit test above fails until it is). nightly.yml runs the
+    # same shards, with the same go test timeout, and the lane package under the race detector with a longer one.
+    called = jobs((WORKFLOWS / "unit-loomux.yml").read_text(encoding="utf-8"), "unit-loomux.yml")
+    shards = {job.id: job.inputs["packages"].split() for job in called}
+    assert sorted(shards) == ["loomux-lane", "loomux-tools"]
+    assert shards["loomux-lane"] == ["./tools/loomux/internal/lane"]
+    assert not [item for item in shards["loomux-tools"] if item.endswith("/...")], "loomux-tools lists its packages"
+    nightly = {job.id: job for job in jobs((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"), "nightly.yml")}
+    for job in called:
+        twin = nightly.get(f"go-{job.id}")
+        assert twin is not None and twin.inputs["packages"].split() == shards[job.id], f"nightly.yml: go-{job.id}"
+        assert twin.inputs.get("test-timeout") == job.inputs.get("test-timeout"), f"nightly.yml: go-{job.id}"
+    race = nightly["go-loomux-lane-race"]
+    assert race.inputs["packages"].split() == shards["loomux-lane"] and race.inputs.get("race") == "true"
+    assert job_oses(race) == ["ubuntu-latest"]
+    assert int(race.inputs["timeout-minutes"]) > reusable_timeout(GO_UNIT)
+    minutes = {job.id: int(job.inputs["test-timeout"].removesuffix("m")) for job in (race, nightly["go-loomux-lane"])}
+    assert minutes["go-loomux-lane-race"] > minutes["go-loomux-lane"]
+    assert minutes["go-loomux-lane-race"] < int(race.inputs["timeout-minutes"]), "go test's timeout, before the job's"
+    text = (WORKFLOWS / GO_UNIT).read_text(encoding="utf-8")
+    assert 'CGO_ENABLED=1 go test -race -count=1 -timeout "$TEST_TIMEOUT"' in text, "-race needs cgo on Linux"
 
 
 def job_oses(job: Job) -> list[str]:
@@ -507,11 +522,11 @@ def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs
         assert job.uses or job.runs_on == "${{ matrix.os }}", job.id
         for runner in job_oses(job):
             on[runner].append(job)
-    # macOS runners are scarce (stage 17, #240): the mux shards and verify as their own jobs, the rest in two (and the
-    # Go units' jobs, the Go port's, #303); no ruff.
+    # macOS runners are scarce (stage 17, #240): verify as its own job, the rest in two (and the Go units' jobs, the Go
+    # port's, #303); no ruff.
     go_units = {name: unit for name, unit in UNITS.items() if unit.kind == "go"}
     assert sorted(job.id for job in on["macos-latest"]) == sorted(
-        [*LANE_SHARDS, "mux-tools", "verify", "python-units-macos", "node-units-macos", GO_CORE_JOB,
+        ["verify", "python-units-macos", "node-units-macos", GO_CORE_JOB,
          *(["go-units-macos"] if go_units else [])])
     assert go_jobs_follow_the_design(go_units, on) == []
     assert [job.id for job in called if job.id == "ruff"] == ["ruff"] and job_oses(
@@ -536,7 +551,7 @@ def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs
                 assert any(spawns_python(package) for package in node_checks(job)) <= (
                     job.inputs.get("python") == "true"), job.id
     assert spawns_python("tests/pi-testkit")
-    # Ubuntu: one job per unit, as the pull request workflows run them (each mux shard its own).
+    # Ubuntu: one job per unit, as the pull request workflows run them (each shard its own).
     for job in on["ubuntu-latest"]:
         if "pytest-paths" in job.inputs:
             assert "\n" not in job.inputs["pytest-paths"] and len(units_of(job.inputs["pytest-paths"].split())) <= 1
@@ -560,7 +575,8 @@ def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs
 
 
 def go_jobs_follow_the_design(go_units: dict[str, Unit], on: dict[str, list[Job]], root: Path = ROOT) -> list[str]:
-    """What breaks nightly's Go design: on Ubuntu one _go-unit.yml job per Go unit (id go-<unit>, its own packages);
+    """What breaks nightly's Go design: on Ubuntu the _go-unit.yml jobs of each Go unit (id go-<unit>, or go-<unit>-<shard>
+    for a sharded one) run exactly its packages, each in one job, beside its -race jobs (race: true, inside the unit);
     on macOS one go-units-macos job running every Go unit's packages, its timeout the sum of its units' (_go-unit.yml's
     default each); on both, the go-core job running the shared packages and the Go test kit (GO_CORE_PACKAGES); no
     other job calling _go-unit.yml."""
@@ -570,14 +586,28 @@ def go_jobs_follow_the_design(go_units: dict[str, Unit], on: dict[str, list[Job]
         core = [job for job in on[runner] if job.id == GO_CORE_JOB and job.uses == called]
         if [job.inputs.get("packages", "").split() for job in core] != [GO_CORE_PACKAGES]:
             problems.append(f"{GO_CORE_JOB}: one job on {runner} running {' '.join(GO_CORE_PACKAGES)}")
-    ubuntu = {job.id: job for job in on["ubuntu-latest"] if job.uses == called and job.id != GO_CORE_JOB}
     macos = {job.id: job for job in on["macos-latest"] if job.uses == called and job.id != GO_CORE_JOB}
-    if sorted(ubuntu) != sorted(f"go-{name}" for name in go_units):
-        problems.append(f"Ubuntu: one go-<unit> job per Go unit, not {sorted(ubuntu)}")
+    owned: dict[str, list[Job]] = {name: [] for name in go_units}
+    for job in on["ubuntu-latest"]:
+        if job.uses != called or job.id == GO_CORE_JOB:
+            continue
+        names = [name for name in go_units if job.id == f"go-{name}" or job.id.startswith(f"go-{name}-")]
+        if len(names) != 1:
+            problems.append(f"Ubuntu: {job.id} is no go-<unit> job")
+            continue
+        owned[names[0]].append(job)
     for name, unit in go_units.items():
-        job = ubuntu.get(f"go-{name}")
-        if job is not None and go_packages_missed(unit, job.inputs.get("packages", "").split(), root):
+        plain = [job.inputs.get("packages", "").split() for job in owned[name] if job.inputs.get("race") != "true"]
+        race = [job.inputs.get("packages", "").split() for job in owned[name] if job.inputs.get("race") == "true"]
+        if not plain:
+            problems.append(f"Ubuntu: no go-{name} job")
+        elif go_packages_missed(unit, [item for shard in plain for item in shard], root) or go_packages_twice(
+                unit, plain, root):
             problems.append(f"go-{name}: its packages are not exactly the unit's")
+        for shard in race:
+            if not shard or [item for item in shard if not (root / item.removesuffix("/...")).resolve().is_relative_to(
+                    (root / unit.directory).resolve())]:
+                problems.append(f"go-{name}: a -race job runs packages outside the unit")
     if sorted(macos) != (["go-units-macos"] if go_units else []):
         problems.append(f"macOS: every Go unit in one go-units-macos job, not {sorted(macos)}")
     elif go_units:
@@ -591,6 +621,29 @@ def go_jobs_follow_the_design(go_units: dict[str, Unit], on: dict[str, list[Job]
         if int(group.inputs.get("timeout-minutes", 0)) != len(go_units) * reusable_timeout(GO_UNIT):
             problems.append("go-units-macos: its timeout is not the sum of its units'")
     return problems
+
+
+def test_nightly_sets_up_what_each_unit_workflow_sets_up() -> None:
+    # nightly runs each unit's suites as its pull request workflow does (#310): the pinned Go and its modules (`go`)
+    # wherever that workflow's job has them, for a Python or Node unit's Ubuntu twin (the job running the same
+    # pytest-paths or package); the pinned Node (`node`) wherever a Go unit's shard has it, for its go-<shard> twin and
+    # macOS's go-units job.
+    nightly = jobs((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"), "nightly.yml")
+    ubuntu = [job for job in nightly if "ubuntu-latest" in job_oses(job)]
+    for name, unit in UNITS.items():
+        for job in jobs((WORKFLOWS / f"unit-{name}.yml").read_text(encoding="utf-8"), f"unit-{name}.yml"):
+            if unit.kind == "go":
+                twin = next(other for other in nightly if other.id == f"go-{job.id}")
+                assert twin.inputs.get("node") == job.inputs.get("node"), f"nightly.yml go-{job.id}: node"
+                if job.inputs.get("node") == "true":
+                    macos = next(other for other in nightly if other.id == "go-units-macos")
+                    assert macos.inputs.get("node") == "true", f"nightly.yml go-units-macos: node ({name})"
+                continue
+            key = "pytest-paths" if unit.kind == "python" else "package"
+            twins = [other for other in ubuntu if other.inputs.get(key) == job.inputs[key]]
+            assert twins, f"nightly.yml: no Ubuntu job runs {job.inputs[key]!r}"
+            for twin in twins:
+                assert twin.inputs.get("go") == job.inputs.get("go"), f"nightly.yml {twin.id}: go as unit-{name}.yml"
 
 
 def test_the_nightly_go_design_on_a_synthetic_unit(tmp_path: Path) -> None:
@@ -616,7 +669,26 @@ def test_the_nightly_go_design_on_a_synthetic_unit(tmp_path: Path) -> None:
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu, "macos-latest": partial}, root) == [
         "go-units-macos: other's packages are not all run"]
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [ubuntu[0], ubuntu[2]], "macos-latest": macos},
-                                     root) == ["Ubuntu: one go-<unit> job per Go unit, not ['go-demo']"]
+                                     root) == ["Ubuntu: no go-other job"]
+    # A sharded unit: its shards together run its packages, each once, beside a -race job of one package.
+    (root / "tools/demo/internal/extra").mkdir(parents=True)
+    (root / "tools/demo/internal/extra/extra.go").write_text("package extra\n", encoding="utf-8")
+    shards = [job("go-demo-core", "./tools/demo/internal/core"),
+              job("go-demo-rest", "./tools/demo/cmd/demo ./tools/demo/internal/extra")]
+    race = job("go-demo-core-race", "./tools/demo/internal/core")
+    race.inputs["race"] = "true"
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [*shards, race, *ubuntu[1:]],
+                                                "macos-latest": macos}, root) == []
+    twice = [shards[0], job("go-demo-rest", "./tools/demo/...")]
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [*twice, *ubuntu[1:]], "macos-latest": macos},
+                                     root) == ["go-demo: its packages are not exactly the unit's"]
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [shards[0], *ubuntu[1:]], "macos-latest": macos},
+                                     root) == ["go-demo: its packages are not exactly the unit's"]
+    outside = job("go-demo-race", "./tools/other/...")
+    outside.inputs["race"] = "true"
+    assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [*shards, outside, *ubuntu[1:]],
+                                                "macos-latest": macos}, root) == [
+        "go-demo: a -race job runs packages outside the unit"]
 
 
 def test_nightly_runs_the_shared_go_packages_and_the_test_kit_on_ubuntu_and_macos(tmp_path: Path) -> None:
@@ -681,13 +753,13 @@ def spawns_python(package: str) -> bool:
 def test_a_docs_only_change_runs_no_unit_workflow_unless_a_unit_reads_the_doc() -> None:
     for path in ("docs/bootstrap.md", "docs/rex.md", "README.md", "AGENTS.md", "CONTRIBUTING.md"):
         assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == [], path
-    for path in ("docs/mux.md", "docs/orchestration.md"):
-        assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == ["mux"], path
+    for path in ("docs/loomux.md", "docs/orchestration.md"):
+        assert [name for name, unit in UNITS.items() if matches(path, closure(unit))] == ["loomux"], path
 
 
 @pytest.mark.parametrize("name", sorted(UNITS))
 def test_the_docs_a_unit_reads_are_in_its_closure(name: str) -> None:
-    # A doc its suites compare (docs/mux.md's capability table, docs/orchestration.md's defaults) is a test input: a
+    # A doc its suites compare (docs/loomux.md's capability table, docs/orchestration.md's defaults) is a test input: a
     # change to it alone runs the unit, through the `reads` of its manifest.
     patterns = closure(UNITS[name])
     missing = sorted(path for path in doc_reads(UNITS[name])
@@ -695,28 +767,31 @@ def test_the_docs_a_unit_reads_are_in_its_closure(name: str) -> None:
     assert missing == [], f"{name}: declare these docs in its manifest's reads"
 
 
-def test_the_doc_read_finder_sees_the_mux_suites_reads() -> None:
-    assert doc_reads(UNITS["mux"]) >= {"docs/mux.md", "docs/orchestration.md"}
-    assert {name for name, unit in UNITS.items() if doc_reads(unit)} == {"mux"}
+def test_the_doc_read_finder_sees_the_loomux_suites_reads() -> None:
+    assert doc_reads(UNITS["loomux"]) >= {"docs/loomux.md", "docs/orchestration.md"}
+    assert {name for name, unit in UNITS.items() if doc_reads(unit)} == {"loomux"}
 
 
 def test_the_closures_follow_the_declarations() -> None:
     # A shared kit or the engine reaches every unit that imports it; a used member the units that run it. The installer
     # reads no tree in place (its suites install from a fixture repository, #228): its closure has the members its
-    # engine loads (the GPU kits' planner and install spec, mux), and the trees it installs from are pr-gate's (tests/repo).
+    # engine runs (the GPU kits' planner and install spec, loomux), and the trees it installs from are pr-gate's
+    # (tests/repo).
     for name, unit in UNITS.items():
         if unit.kind == "python" or has_python_tests(unit):
             assert "tests/testkit/**" in closure(unit), name
         if unit.kind == "go":
             assert {"go.mod", "go.sum", "internal/**", "tests/gokit/**"} <= set(closure(unit)), name
     assert "tests/testkit/**" in closure(UNITS["pi-gpu"])
-    assert "tools/mux/**" in closure(UNITS["forge"]) and "tools/mux/**" in closure(UNITS["pi-gpu"])
-    assert "installer/**" in closure(UNITS["mux"]) and "installer/**" not in closure(UNITS["discord"])
+    assert "tools/loomux/**" in closure(UNITS["forge"]) and "tools/loomux/**" in closure(UNITS["pi-gpu"])
+    # loomux reads the installer manifest in place (its Herdr plugin and command-name tests), not the engine.
+    assert "installer/manifest.toml" in closure(UNITS["loomux"]) and "installer/**" not in closure(UNITS["loomux"])
+    assert "installer/**" not in closure(UNITS["discord"])
     assert UNITS["installer"].reads == []
-    assert {"tools/gpu/**", "tools/mux/**"} <= set(closure(UNITS["installer"]))
+    assert {"tools/gpu/**", "tools/loomux/**"} <= set(closure(UNITS["installer"]))
     assert not {"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**", ".agents/forge.toml",
                 ".github/workflows/**"} & set(closure(UNITS["installer"]))
-    assert "tools/mux/**" not in closure(UNITS["pi-render"])
+    assert "tools/loomux/**" not in closure(UNITS["pi-render"])
 
 
 @pytest.mark.parametrize("name", sorted(UNITS))

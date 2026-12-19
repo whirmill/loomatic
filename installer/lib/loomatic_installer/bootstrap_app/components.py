@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from runner import PROBE_TIMED_OUT, BootstrapError
-from bootstrap_manifest import GO_SYNC_ROOT
+from bootstrap_manifest import GO_SYNC_ROOT, go_links
 from bootstrap_sync import atomic_write_bytes
 from pi_config import (
     ASK_USER_CONFIG, ASK_USER_SOURCE, merge_ask_user_question as merge_pi_ask_user,
@@ -208,7 +208,13 @@ class ComponentsMixin:
                 if sync_root["type"] == "file":
                     self.sync_file(source, target, backup=bool(sync_root.get("backup")))
                 elif sync_root["type"] == GO_SYNC_ROOT:
-                    self.sync_go_root(name, sync_root["source"], target)
+                    self.sync_go_root(name, sync_root["source"], target,
+                                      [self.home_path(link) for link in go_links(sync_root)])
+                elif sync_root.get("runs_go") and os.path.lexists(target) and not self.go_ready(name):
+                    # Its files run the component's Go commands (Herdr's plugins, #310): while they cannot be built,
+                    # the directory the home has stays as it is (its former files keep working), as a former command
+                    # does; the first run that builds them replaces it.
+                    self.runner.log(f"{target} stays as it is: its files run {self.go_commands(name)}, not built")
                 else:
                     self.sync_directory(
                         source,

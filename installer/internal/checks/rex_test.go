@@ -6,7 +6,6 @@ package checks
 
 import (
 	"bytes"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -91,29 +90,19 @@ func copyFile(t *testing.T, source, target string) {
 	}
 }
 
-// installMuxLib copies tools/mux/lib into home as the mux component installs it: its packages and its modules.
-func installMuxLib(t *testing.T, repo, home string) {
-	source := filepath.Join(repo, "tools/mux/lib")
-	entries, err := os.ReadDir(source)
-	if err != nil {
+// installLoomux puts the loomux binary and the mux component's names of it into home, as the mux component installs
+// them (#310).
+func installLoomux(t *testing.T, home string) {
+	bin := filepath.Join(home, ".local/bin")
+	if err := os.MkdirAll(bin, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		switch {
-		case entry.IsDir() && entry.Name() != "__pycache__":
-			root := filepath.Join(source, entry.Name())
-			_ = filepath.WalkDir(root, func(path string, item fs.DirEntry, err error) error {
-				if err != nil || item.Name() == "__pycache__" && item.IsDir() {
-					return filepath.SkipDir
-				}
-				if item.Type().IsRegular() {
-					relative, _ := filepath.Rel(source, path)
-					copyFile(t, path, filepath.Join(home, ".local/lib/mux", relative))
-				}
-				return nil
-			})
-		case strings.HasSuffix(entry.Name(), ".py"):
-			copyFile(t, filepath.Join(source, entry.Name()), filepath.Join(home, ".local/lib/mux", entry.Name()))
+	if err := os.WriteFile(filepath.Join(bin, "loomux"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range RexLoomuxLinks {
+		if err := os.Symlink("loomux", filepath.Join(bin, name)); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -153,7 +142,7 @@ func runRexCheck(t *testing.T, options map[string]string) rexRun {
 		t.Fatal(err)
 	}
 	copyFile(t, filepath.Join(repo, "dotfiles/rex/.config/rex/init.lua"), filepath.Join(home, ".config/rex/init.lua"))
-	installMuxLib(t, repo, home)
+	installLoomux(t, home)
 	env := map[string]string{}
 	write := func(relative, text string) {
 		if err := os.WriteFile(filepath.Join(home, relative), []byte(text), 0o644); err != nil {
@@ -162,17 +151,11 @@ func runRexCheck(t *testing.T, options map[string]string) rexRun {
 	}
 	for key, value := range options {
 		switch key {
-		case "stale":
-			write(".local/lib/mux/mux_rex/lane.py", "# stale\n")
-		case "stale_provider":
-			write(".local/lib/mux/mux_provider.py", "# stale\n")
-		case "missing_provider":
-			os.Remove(filepath.Join(home, ".local/lib/mux/mux_provider.py"))
-		case "no_mux_lib":
-			os.RemoveAll(filepath.Join(home, ".local/lib/mux"))
-		case "stale_shared":
-			write(".local/lib/mux/mux_service/core.py", "# stale\n")
-			os.Remove(filepath.Join(home, ".local/lib/mux/mux_notify.py"))
+		case "former_launcher":
+			os.Remove(filepath.Join(home, ".local/bin", value))
+			write(".local/bin/"+value, "#!/usr/bin/env python3\n# the former launcher\n")
+		case "no_loomux":
+			os.RemoveAll(filepath.Join(home, ".local/bin"))
 		default:
 			env[key] = value
 		}
@@ -262,30 +245,27 @@ func TestRexConfigErrorFails(t *testing.T) {
 	expectRex(t, runRexCheck(t, map[string]string{"FAKE_REX_CONFIG": "error"}), 1, "syntax error")
 }
 
-func TestStaleMuxRexFails(t *testing.T) {
-	expectRex(t, runRexCheck(t, map[string]string{"stale": "1"}), 1, "differs from tools/mux/lib/mux_rex in lane.py")
+// test_check_rex_runtime.py::...::test_a_missing_loomux_or_a_name_that_is_no_link_to_it_fails (#310).
+func TestAMissingLoomuxOrANameThatIsNoLinkToItFails(t *testing.T) {
+	expectRex(t, runRexCheck(t, map[string]string{"no_loomux": "1"}), 1,
+		"loomux is missing or not an executable file: install the mux component")
+	expectRex(t, runRexCheck(t, map[string]string{"former_launcher": "mux-job"}), 1,
+		"mux-job is not a link to loomux: install the mux component")
 }
 
 func TestAnAccessOnlyHomeWithoutTheMuxComponentPasses(t *testing.T) {
 	accessOnly := `{"format": 1, "profile": "access-only", "components": ["bash-login", "zsh"]}`
-	for _, option := range []string{"no_mux_lib", "stale"} {
-		done := runRexCheck(t, map[string]string{"record": accessOnly, option: "1"})
+	for option, value := range map[string]string{"no_loomux": "1", "former_launcher": "lane"} {
+		done := runRexCheck(t, map[string]string{"record": accessOnly, option: value})
 		expectRex(t, done, 0)
-		if checks := py.Dict(report(t, done.stdout).Value("checks")); !strings.Contains(py.Str(checks.Value("mux_rex")),
+		if checks := py.Dict(report(t, done.stdout).Value("checks")); !strings.Contains(py.Str(checks.Value("loomux")),
 			"lists no mux component") {
 			t.Fatalf("%s: %s", option, done.stdout)
 		}
 	}
 	// A record that lists the mux component still checks it.
-	expectRex(t, runRexCheck(t, map[string]string{"record": `{"format": 1, "components": ["mux", "rex"]}`, "stale": "1"}),
-		1, "differs from tools/mux/lib/mux_rex in lane.py")
-}
-
-func TestAStaleOrMissingProviderInterfaceFails(t *testing.T) {
-	expectRex(t, runRexCheck(t, map[string]string{"stale_provider": "1"}), 1,
-		"mux_provider.py differs from tools/mux/lib/mux_provider.py in mux_provider.py")
-	expectRex(t, runRexCheck(t, map[string]string{"missing_provider": "1"}), 1,
-		"mux_provider.py is missing: install the mux component")
+	expectRex(t, runRexCheck(t, map[string]string{"record": `{"format": 1, "components": ["mux", "rex"]}`,
+		"no_loomux": "1"}), 1, "is missing or not an executable file")
 }
 
 func TestAFlagTheHelpersPassLostFromItsHelpFails(t *testing.T) {
@@ -308,14 +288,6 @@ func TestTheEnvAndKeepOpenFlagsOfNewBlocksAreChecked(t *testing.T) {
 	}
 	for _, flag := range []string{"--env", "--keep-open"} {
 		expectRex(t, runRexCheck(t, map[string]string{"FAKE_REX_LOST": flag}), 1, "rex new lost "+flag)
-	}
-}
-
-func TestAStaleSharedMuxModuleOnlyWarns(t *testing.T) {
-	done := runRexCheck(t, map[string]string{"stale_shared": "1"})
-	expectRex(t, done, 0, "differs from tools/mux/lib/mux_service in core.py", "mux_notify.py is missing: install the mux component")
-	if !py.Equal(report(t, done.stdout).Value("warnings"), int64(2)) {
-		t.Fatal(done.stdout)
 	}
 }
 

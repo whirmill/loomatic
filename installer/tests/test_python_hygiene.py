@@ -456,9 +456,12 @@ class UpgradeTests(Base):
         import tomllib
         import hook_fixtures
         from bootstrap import BootstrapApp
-        from harness_config import lane_session_command, lane_session_hooks, notify_command, notify_hooks
-        from hook_fixtures import dual_lane_command, lane_guard_command, lane_guard_hooks
-        makers = {"guard": lane_guard_command, "notify": notify_command, "session": lane_session_command}
+        from harness_config import lane_session_hooks, notify_hooks
+        from hook_fixtures import (before_loomux, dual_lane_command, lane_guard_command, lane_guard_hooks,
+                                   pre_loomux_lane_session_command, pre_loomux_notify_command)
+        # The notifier and the lane session hook as they were then: before the loomux switchover (#310).
+        makers = {"guard": lane_guard_command, "notify": pre_loomux_notify_command,
+                  "session": pre_loomux_lane_session_command}
         for (kind, harness), digest in self.DURING_RENAME.items():
             with self.subTest(kind=kind, harness=harness):
                 written = dual_lane_command(makers[kind](Path("/HOME"), harness))
@@ -466,10 +469,14 @@ class UpgradeTests(Base):
                 self.assertIn(hook_fixtures.DUAL_LANE_SET, written)
                 self.assertNotIn("DOTFILES_LANE", makers[kind](Path("/HOME"), harness))
         home = self.home
+        loomux = before_loomux(home)
+
+        def during(command: str) -> str:
+            return dual_lane_command(loomux(command))
         old = {"claude_guard": in_form(lane_guard_hooks(home, "claude")["PreToolUse"], dual_lane_command),
                "codex_guard": in_form(lane_guard_hooks(home, "codex")["PreToolUse"], dual_lane_command),
-               "codex_session": in_form(lane_session_hooks(home)["SessionStart"], dual_lane_command),
-               **{f"claude_{event}": in_form(group, dual_lane_command) for event, group in notify_hooks(home).items()}}
+               "codex_session": in_form(lane_session_hooks(home)["SessionStart"], during),
+               **{f"claude_{event}": in_form(group, during) for event, group in notify_hooks(home).items()}}
         for group in old.values():
             self.assertIn(hook_fixtures.DUAL_LANE_SET, group["hooks"][0]["command"])
         local = {"hooks": [{"type": "command", "command": "local-hook"}]}

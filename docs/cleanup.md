@@ -20,7 +20,7 @@ The `ghostty` and `tmux` components (and the Linux `ghostty-font` dependency) ar
 terminals. A removed component never syncs again; its last managed `~/.tmux.conf`, Ghostty config and
 `ghostty.installed` marker are removed by hand, and so is the GPU kits' former shared runner
 `~/.pi/agent/packages/pi-gpu-common/tmux-job.ts`: the kits (`colab-llm`, `vast-llm`, `azure-llm`), tmux's last users,
-run their Pi jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
+run their Pi jobs with `loomux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
 font and a `tmux` binary (Homebrew, distribution package) are never uninstalled: remove tmux yourself if nothing else
 needs it. Each install writes the install record without the component and dependency names the manifest no longer has.
 
@@ -49,7 +49,7 @@ needs it. Each install writes the install record without the component and depen
 - `gh-dash` (opt-in, GitHub dashboard): use `gh pr list`, `gh pr status` and `gh issue list`. Its config,
   `gh-dash-diff-pager`, marker and pinned release are removed by hand; gh-dash's own state and cache, and a Homebrew
   `gh-dash` or `gh` extension, stay.
-- `lnav-jless` (opt-in, lnav and jless): `mux-job log` and `tail -F` follow the mux-job logs, and `jq` (the
+- `lnav-jless` (opt-in, lnav and jless): `loomux-job log` and `tail -F` follow the loomux-job logs, and `jq` (the
   `agent-shell` toolbelt) reads JSON. Its marker and pinned releases are removed by hand; lnav's own configuration and
   state (`~/.config/lnav`, `~/.lnav`) and a Homebrew or distro lnav or jless stay.
 
@@ -88,9 +88,9 @@ The lane authority guard is gone (#167): its text guard, exec-time shims, pre-pu
 capabilities (`lane start --allow`, `lane allow`) and the bytecode compile of the installed trees that served its
 hooks. Its package `~/.local/lib/mux/lane_auth/`, its hook groups (Claude Code, Codex, Antigravity's
 `loomatic-lane-authority`) and `~/.pi/agent/packages/loomatic-core/lane-authority.ts` are removed by hand, and the
-`mux_lane` sync drops the lane shims. For one release `~/.local/lib/mux/lane_authority.py` stays as an always-allow
-stub: harness sessions and lanes started before the sync still run the guard's hook (a framed hook refuses an answer
-without the guard's token) or its pre-push hook.
+`mux_lane` sync drops the lane shims. The always-allow stub `~/.local/lib/mux/lane_authority.py` that stayed for the
+sessions started before that sync is no longer installed since the loomux switchover (#310): it goes with mux's Python
+([loomux switchover](#loomux-switchover-310)).
 
 ### Retired: `mux-layout` and `herdr-layout`
 
@@ -214,8 +214,7 @@ lines to `~/.bashrc` (and `~/.bash_profile` or `~/.profile`): remove them there 
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,
 the Rex lane guard, the lane authority guard's package and the per-backend host listers, now in the providers (#74,
-#141, #159, #167, #211). The always-allow stub
-`~/.local/lib/mux/lane_authority.py` is still installed by the mux component: leave it.
+#141, #159, #167, #211). What the loomux switchover (#310) left is [its own section](#loomux-switchover-310).
 
 `via-mac-egress` is now `via-egress` (#239), with `VIA_EGRESS_PORT` and `VIA_EGRESS_SERVICE`; the forwarding stub and
 the former `VIA_MAC_EGRESS_PORT`/`VIA_MAC_EGRESS_SERVICE` names are retired (follow-up of #239) and no longer
@@ -422,6 +421,50 @@ rm -r -- "$HOME/.tmux"                   # TPM and its plugins, never managed
   `~/.local/lib/herdr/unattended.py` (with `~/.local/lib/herdr`, above), `~/.claude/skills/yolo`
   (`rm -r -- "$HOME/.claude/skills/yolo"`), Pi's `unattended.ts` extension and
   `~/.local/state/unattended/` (`rm -r -- "$HOME/.local/state/unattended"`).
+
+## loomux switchover (#310)
+
+The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). A sync with the
+pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it changes nothing, so a
+machine keeps mux's Python until a sync with Go. Its former names work for one release: the release after it stops
+reading and installing them. On each machine:
+
+- mux's Python library, `~/.local/lib/mux` (its modules, the lane authority guard's always-allow stub, the lane session
+  hook, the notifier and their bytecode), once loomux is installed and `lane` links to it, so no hook or launcher still
+  runs it. Wait until no lane, job or service started before that sync still runs (`lane status`, `loomux-job status`,
+  `loomux-service list`): their runners and hooks are the Python ones. A file of yours in that directory stays.
+
+```sh
+lib="$HOME/.local/lib/mux"
+if [ -f "$HOME/.local/bin/loomux" ] && [ -x "$HOME/.local/bin/loomux" ] &&
+  [ "$(readlink "$HOME/.local/bin/lane" 2>/dev/null)" = loomux ] && [ -d "$lib" ]; then
+  find "$lib" -type f \( -name '*.py' -o -name '*.pyc' \) -exec rm -f -- {} + &&
+    find "$lib" -depth -type d -empty -exec rmdir -- {} \;
+fi
+```
+
+- The former configuration, `~/.config/mux/` (`config.toml`, `notify.toml`, `routing.toml`): loomux reads each file
+  there only while its `~/.config/loomux/` one is absent; a change is always written to the `~/.config/loomux/` file,
+  leaving the former one as it is. Move each one to `~/.config/loomux/`
+  (the overlay names the loomux path: an overlay of yours that still names `~/.config/mux/...` installs the loomux file
+  this release and is refused after it).
+- The former state, under `${XDG_STATE_HOME:-~/.local/state}`: `mux-job/`, `mux-service/` and `mux-notify/` are read
+  beside their `loomux-*` directories, so a job or service started before the switch stays listed, waitable and
+  stoppable; new ones are recorded under `loomux-*` (starting again a finished one moves its name there), and nothing
+  needs moving. Once nothing recorded there runs (`loomux-job status`, `loomux-service list`), remove each former
+  directory (`loomux-job clean` and `prune` remove its finished jobs too); `mux-ssh/` and `/tmp/mux-ssh-<uid>` (SSH
+  master sockets, which expire on their own) can go at once.
+- A former `MUX_<NAME>` variable in your shell configuration or scripts: rename it `LOOMUX_<NAME>`.
+- After the compatibility release, the links `~/.local/bin/mux`, `mux-job` and `mux-service` (no longer installed
+  then), and the former Python launchers a Go-less sync kept in `~/.local/bin` if a sync with Go never replaced them.
+
+The code that reads the former names, removed in that release: `shared.AdoptLegacyEnv` and the former paths of
+`shared.StateDirs` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
+`cmd/loomux/main.go`, the remote call's former names (`internal/service`), the `mux`, `mux-job` and `mux-service` links
+of `installer/manifest.toml`, the overlay's former targets (both installers), the hook lines' former Python notifier
+and lane session fallbacks (both installers, `dotfiles/codex/.codex/config.toml`, pi-loomatic-core's `root-notify.ts`),
+and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
+sources `loomatic:mux-job` and `loomatic:mux-service` stay: they are names Rex shows, not commands.
 
 ## Settings entries and registrations
 

@@ -12,12 +12,14 @@ on:
     paths:
       - ".github/workflows/_node-unit.yml"
       - ".github/workflows/unit-pi-loomatic-core.yml"
-      - ".python-version"
+      - "go.mod"
+      - "go.sum"
+      - "internal/**"
       - "package-lock.json"
       - "package.json"
       - "pi-packages/pi-loomatic-core/**"
       - "tests/pi-testkit/**"
-      - "tools/mux/**"
+      - "tools/loomux/**"
 
 permissions:
   contents: read
@@ -34,4 +36,5 @@ jobs:
     with:
       package: "pi-packages/pi-loomatic-core"
       node-tests: true
-      python: true
+      # The pinned Go: it uses loomux, a Go unit (its job names and notifier).
+      go: true

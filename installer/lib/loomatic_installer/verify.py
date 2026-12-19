@@ -69,10 +69,11 @@ def flaky_summary(flaky: list[str]) -> list[str]:
 
 def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """The probes' environment: no bytecode, no global Git config, no Rex or Herdr agent setup, no terminal notice
-    (the test kit's loomatic_testkit.environment.source_environment, which the installer's tests compare)."""
+    (the test kit's loomatic_testkit.environment.source_environment, which the installer's tests compare; the notice
+    under loomux's name and its former one, read for one release, #310)."""
     return dict(environ) | {"PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
                             "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0",
-                            "MUX_NOTICE_TTY": "none"}
+                            "LOOMUX_NOTICE_TTY": "none", "MUX_NOTICE_TTY": "none"}
 
 
 def check_name(command: list[str]) -> str:
@@ -105,19 +106,22 @@ def run(command: list[str], *, env: dict[str, str], quiet: bool = False, retries
         raise subprocess.CalledProcessError(code, command)
 
 
-# The lane engine `lane` runs, its helpers, the heavy-slot module its heavy_report() imports, the Rex client its Rex
-# backend imports and the Herdr library its Herdr backend imports
-LANE_ENGINE = ("tools/mux/lib/mux_lane/", "tools/mux/lib/mux_shared.py",
-               "tools/mux/lib/lane_session.py", "tools/mux/lib/mux_heavy.py", "tools/mux/lib/mux_rex/client.py",
-               "tools/mux/lib/herdr_shared.py", "tools/mux/lib/herdr_events.py")
-# mux-job, which Pi's job_wait runs (check_pi_packages.mjs): its launchers, dispatcher, core and both backends (the
-# Rex one with service's helpers, the service core they import and the Rex client)
-MUX_JOB = ("tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/lib/mux_job/",
-           "tools/mux/lib/mux_rex/job.py", "tools/mux/lib/mux_rex/service.py", "tools/mux/lib/mux_rex/client.py",
-           "tools/mux/lib/mux_service/", "tools/mux/lib/mux_herdr/", "tools/mux/bin/herdr-job")
-# The mux component's sources (tools/mux, #174) that both backends' checks cover, as mux/ did: the lane, lane-heavy and
-# mux* launchers, the modules and the orchestration skill; not git-ff-default, the example routing table or the tests.
-MUX = ("tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/")
+# The loomux unit's Go packages (#310: one binary, tools/loomux/cmd/loomux, whose name picks the command).
+LOOMUX_PACKAGES = "tools/loomux/internal/"
+# The lane engine `lane` runs and the packages it imports: its session hook, the heavy slots, the providers (the Rex
+# client and the Herdr library among them) and the shared helpers, with the one binary's entry.
+LANE_ENGINE = ("tools/loomux/cmd/loomux/", *(f"{LOOMUX_PACKAGES}{name}/" for name in (
+    "lane", "lanesession", "heavy", "job", "provider", "pty", "pyjson", "shared")))
+# loomux-job, which Pi's job_wait runs (check_pi_packages.mjs): the binary's entry, the dispatcher, the job and service
+# cores, the runners (entries) and the providers they use.
+MUX_JOB = ("tools/loomux/cmd/loomux/", *(f"{LOOMUX_PACKAGES}{name}/" for name in (
+    "dispatch", "job", "service", "entries", "provider", "pty", "pyjson", "shared")))
+# The mux component's sources (tools/loomux) that both backends' checks cover, as its Python sources did: the
+# binary's entry, its packages and the orchestration skill; not git-ff-default's (gitff), the provider fakes, the
+# example routing table or the documentation.
+MUX = ("tools/loomux/cmd/loomux/", *(f"{LOOMUX_PACKAGES}{name}/" for name in (
+    "autoname", "dispatch", "entries", "heavy", "job", "lane", "lanesession", "notify", "provider", "pty", "pyjson",
+    "service", "shared", "smoke")), "skills/orchestration/")
 # probe -> path prefixes that call for it, and the word (or words) whose whole-word mention in a diff of the manifest or
 # installer/mise.toml (the pins moved to the package lists, #171) calls for it too.
 # The installer's engine (ENGINE) and its runtime probes (CHECKS) by repository path (#174); ENGINE's harness_config.py
@@ -129,7 +133,7 @@ HARNESS_CONFIG = (f"{ENGINE}harness_config.py", f"{ENGINE}harness/")
 RUNTIME = {
     # The memory CLI and its hook, Go commands (#306): their commands and packages, not the fake core of the tests.
     "pi": (("dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/", "tools/engram/internal/memory/",
-            "tools/engram/internal/hook/", "tools/engram/internal/pyjson/", "tools/mux/bin/lane", *LANE_ENGINE, *MUX_JOB,
+            "tools/engram/internal/hook/", "tools/engram/internal/pyjson/", *LANE_ENGINE, *MUX_JOB,
             f"{CHECKS}check_pi_", f"{ENGINE}pi_config.py", f"{ENGINE}skill_selection.py",
             "tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run",
             *HARNESS_CONFIG),
@@ -140,11 +144,12 @@ RUNTIME = {
     "worktrunk": (("dotfiles/worktrunk/", f"{ENGINE}worktrunk_config.py", f"{CHECKS}check_worktrunk_runtime.py",
                    "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/", "tools/helpers/internal/wthydrate/",
                    *HARNESS_CONFIG), "worktrunk"),
-    # Both backends' checks cover all of MUX: their own packages, and the shared modules' installed copies; Herdr's
-    # also covers its launchers and plugins (herdr/bin and herdr/plugins before #174).
-    "herdr": (("dotfiles/herdr/", *MUX, "tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
+    # Both backends' checks cover all of MUX: the one binary both run; Herdr's also covers its plugins (herdr/plugins
+    # before #174).
+    "herdr": (("dotfiles/herdr/", *MUX, "tools/loomux/herdr-plugins/",
                "tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/",
-               f"{CHECKS}check_herdr_runtime.py", f"{CHECKS}check_provider_smoke.py", *HARNESS_CONFIG),
+               f"{CHECKS}check_herdr_runtime.py", f"{CHECKS}check_provider_smoke.py", f"{CHECKS}checkout_loomux.py",
+               *HARNESS_CONFIG),
               "herdr"),
     # It copies the shared skills/ tree, the engram-memory skill (skills/engram-memory) included.
     "antigravity": (("dotfiles/antigravity/", "skills/",
@@ -173,7 +178,9 @@ LIVE = {
     "rex": (("check_provider_smoke.py", "--provider", "rex", "--write"),),
 }
 # component -> the paths that call for its live probes besides its RUNTIME (or LIVE_ONLY) entry: their own programs.
-LIVE_PATHS = {"claude": (f"{CHECKS}check_claude_auth.py",), "rex": (f"{CHECKS}check_provider_smoke.py",)}
+# check_provider_smoke.py imports checkout_loomux.py (the loomux binary built from the checkout).
+LIVE_PATHS = {"claude": (f"{CHECKS}check_claude_auth.py",),
+              "rex": (f"{CHECKS}check_provider_smoke.py", f"{CHECKS}checkout_loomux.py")}
 CI_REFUSAL = 3
 
 

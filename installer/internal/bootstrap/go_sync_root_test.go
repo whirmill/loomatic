@@ -825,7 +825,8 @@ func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWitho
 		t.Fatal(tail(output))
 	}
 	if lines := goLines(output, "git:", "not built"); !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: " +
-		"git: its Go commands forge-task not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), " +
+		"git: its Go commands loomux, git-ff-default, forge-task not built: they build with the pinned Go " + m.pin +
+		" (installer/mise.toml), " +
 		"which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install " +
 		"puts it there: installer/sync.py install --yes --components git"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
@@ -834,10 +835,11 @@ func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWitho
 		readText(t, gitconfig) != readText(t, filepath.Join(m.repo, "dotfiles/git/.gitconfig")) {
 		t.Fatal(tail(output))
 	}
-	for _, script := range []string{"agent-aware-ssh-sign", "git-ff-default"} {
-		if !isRegularFile(filepath.Join(m.home, ".local/bin", script)) {
-			t.Fatalf("%s\n%s", script, tail(output))
-		}
+	if !isRegularFile(filepath.Join(m.home, ".local/bin/agent-aware-ssh-sign")) {
+		t.Fatal(tail(output))
+	}
+	if _, err := os.Lstat(filepath.Join(m.home, ".local/bin/git-ff-default")); err == nil {
+		t.Fatal("git-ff-default linked without its binary") // #310: a link to loomux, made only once it is built
 	}
 	// The explicit install brings the pinned Go (the git component's implied go key) and builds forge-task.
 	code, output = m.install(t, "git", nil)
@@ -859,6 +861,9 @@ func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWitho
 	if len(args) != 1 || !strings.HasSuffix(args[0], " ./tools/forge/cmd/forge-task") {
 		t.Fatalf("go-args %q", args)
 	}
+	if link, err := os.Readlink(filepath.Join(m.home, ".local/bin/git-ff-default")); err != nil || link != "loomux" {
+		t.Fatalf("git-ff-default -> %q %v", link, err)
+	}
 	var backups []string
 	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && entry.Name() == "forge-task" && strings.Contains(path, "backups") {
@@ -873,6 +878,181 @@ func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWitho
 	code, output = m.install(t, "git", []string{"--skip-dependency-install"}, "FAKE_BUILD=rebuilt binary")
 	if code != 0 || readText(t, forge) != "rebuilt binary\n" || !slices.Contains(m.recorded(t), "git") {
 		t.Fatal(tail(output))
+	}
+}
+
+const linkedComponent = `
+[components.golinked]
+kind = "sync"
+label = "Go hello under several names (a test fixture)"
+installed_marker = "~/.local/state/loomatic/golinked.installed"
+description = "A fixture component with a multi-call Go command."
+consequences = ["Builds ~/.local/bin/hello with the pinned Go and links hi and hey to it."]
+targets = ["~/.local/bin/hello", "~/.local/bin/hi", "~/.local/bin/hey"]
+
+[[components.golinked.sync_roots]]
+type = "go"
+source = "tools/hello/cmd/hello"
+target = "~/.local/bin/hello"
+links = ["~/.local/bin/hi", "~/.local/bin/hey"]
+
+[[components.golinked.sync_roots]]
+type = "file"
+source = "tools/hello/README"
+target = "~/.local/share/hello/README"
+`
+
+// test_go_sync_root.py::test_a_go_sync_roots_links_are_managed_symlinks_made_only_once_its_binary_is_built (#310, the
+// coordinator's decision for loomux): a go sync root builds one binary and links its other command names to it, managed;
+// without the pinned Go nothing is built or linked (the former commands stay, no link ever dangles).
+func TestAGoSyncRootsLinksAreManagedSymlinksMadeOnlyOnceItsBinaryIsBuilt(t *testing.T) {
+	m := newGoMachine(t)
+	m.addComponent(t, linkedComponent)
+	bin := filepath.Join(m.home, ".local/bin")
+	former := map[string]string{"hi": "#!/bin/sh\n# the former hi launcher\n", "hey": "#!/bin/sh\n# the former hey launcher\n"}
+	for name, text := range former {
+		writeText(t, filepath.Join(bin, name), text)
+	}
+	code, output := m.install(t, "golinked", []string{"--skip-dependency-install"})
+	if code != 0 {
+		t.Fatal(tail(output))
+	}
+	var skipped []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "not synced") || strings.Contains(line, "not built") {
+			skipped = append(skipped, line)
+		}
+	}
+	if !reflect.DeepEqual(skipped, []string{"[bootstrap] Configuration only: golinked: its Go commands hello, hi, hey " +
+		"not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
+		filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it there: " +
+		"installer/sync.py install --yes --components golinked"}) {
+		t.Fatalf("%q", skipped)
+	}
+	// Its other files sync (like the mux component's): only the binary and its links wait for the Go.
+	if _, err := os.Stat(filepath.Join(m.home, ".local/share/hello/README")); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range former {
+		if path := filepath.Join(bin, name); readText(t, path) != text || isLinkPath(path) {
+			t.Fatalf("%s changed without its binary", name)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(bin, "hello")); err == nil {
+		t.Fatal("hello built without the pinned Go")
+	}
+	code, output = m.install(t, "golinked", nil)
+	if code != 0 || len(m.calls(t, "go-args ")) != 1 || readText(t, filepath.Join(bin, "hello")) != "fake binary\n" ||
+		isLinkPath(filepath.Join(bin, "hello")) {
+		t.Fatal(tail(output))
+	}
+	for name := range former {
+		if link, err := os.Readlink(filepath.Join(bin, name)); err != nil || link != "hello" ||
+			!strings.Contains(output, "Linking "+filepath.Join(bin, name)+" to hello") {
+			t.Fatalf("%s -> %q %v\n%s", name, link, err, tail(output))
+		}
+	}
+	backups := map[string]string{}
+	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
+		if _, named := former[entry.Name()]; err == nil && named && strings.Contains(path, "backups") {
+			backups[entry.Name()] = readText(t, path)
+		}
+		return nil
+	})
+	if !reflect.DeepEqual(backups, former) {
+		t.Fatalf("backups %q", backups)
+	}
+	// A repeat leaves the correct links alone; a link elsewhere is replaced and backed up as the link it was.
+	os.Remove(filepath.Join(bin, "hey"))
+	if err := os.Symlink("/elsewhere/hey", filepath.Join(bin, "hey")); err != nil {
+		t.Fatal(err)
+	}
+	code, output = m.install(t, "golinked", []string{"--skip-dependency-install"})
+	if link, _ := os.Readlink(filepath.Join(bin, "hey")); code != 0 || link != "hello" ||
+		!strings.Contains(output, filepath.Join(bin, "hi")+" is current (a link to hello)") {
+		t.Fatal(tail(output))
+	}
+	var kept []string
+	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Name() == "hey" && strings.Contains(path, "backups") {
+			if link, err := os.Readlink(path); err == nil {
+				kept = append(kept, link)
+			}
+		}
+		return nil
+	})
+	if !reflect.DeepEqual(kept, []string{"/elsewhere/hey"}) || !slices.Contains(m.recorded(t), "golinked") {
+		t.Fatalf("kept %q", kept)
+	}
+}
+
+func isLinkPath(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
+// test_go_sync_root.py::test_a_go_sync_roots_links_must_be_other_names_in_its_targets_directory
+func TestAGoSyncRootsLinksMustBeOtherNamesInItsTargetsDirectory(t *testing.T) {
+	m := newGoMachine(t)
+	for _, links := range []any{[]any{}, "~/.local/bin/hi", []any{"~/.local/share/hi"}, []any{"~/.local/bin/hello"},
+		[]any{"~/.local/bin/hi", "~/.local/bin/hi"}, []any{"hi"}, []any{int64(1)}} {
+		manifestData := m.manifest(t)
+		component := py.Dict(py.Dict(manifestData.Value("components")).Value("gohello"))
+		component.Set("sync_roots", []any{py.NewObject("type", "go", "source", "tools/hello/cmd/hello",
+			"target", "~/.local/bin/hello", "links", links)})
+		if !slices.ContainsFunc(manifest.Validate(manifestData), func(issue string) bool {
+			return strings.Contains(issue, "the links of the go sync root '~/.local/bin/hello'")
+		}) {
+			t.Fatalf("%s accepted", py.Repr(links))
+		}
+	}
+}
+
+// test_go_sync_root.py::test_the_mux_components_loomux_binary_and_its_command_names (#310): the mux component builds
+// ~/.local/bin/loomux and links lane, lane-heavy, loomux-job, loomux-service and, for one release, mux, mux-job and
+// mux-service to it; the former Python launchers move to the run's backup.
+func TestTheMuxComponentsLoomuxBinaryAndItsCommandNames(t *testing.T) {
+	m := newGoMachine(t)
+	bin := filepath.Join(m.home, ".local/bin")
+	names := []string{"lane", "lane-heavy", "loomux-job", "loomux-service", "mux", "mux-job", "mux-service"}
+	former := map[string]string{}
+	for _, name := range []string{"lane", "lane-heavy", "mux", "mux-job", "mux-service"} {
+		former[name] = "#!/usr/bin/env python3\n# the former " + name + " launcher\n"
+		writeText(t, filepath.Join(bin, name), former[name])
+	}
+	if code, output := m.install(t, "mux", []string{"--skip-dependency-install"}); code != 0 {
+		t.Fatal(tail(output))
+	}
+	for name, text := range former {
+		if readText(t, filepath.Join(bin, name)) != text {
+			t.Fatalf("%s changed without the pinned Go", name)
+		}
+	}
+	for _, name := range []string{"loomux", "loomux-job"} {
+		if _, err := os.Lstat(filepath.Join(bin, name)); err == nil {
+			t.Fatalf("%s without the pinned Go", name)
+		}
+	}
+	code, output := m.install(t, "mux", nil)
+	args := m.calls(t, "go-args ")
+	if code != 0 || len(args) != 1 || !strings.HasSuffix(args[0], " ./tools/loomux/cmd/loomux") ||
+		readText(t, filepath.Join(bin, "loomux")) != "fake binary\n" {
+		t.Fatalf("%q\n%s", args, tail(output))
+	}
+	for _, name := range names {
+		if link, err := os.Readlink(filepath.Join(bin, name)); err != nil || link != "loomux" {
+			t.Fatalf("%s -> %q %v", name, link, err)
+		}
+	}
+	backups := map[string]string{}
+	_ = filepath.WalkDir(m.home, func(path string, entry fs.DirEntry, err error) error {
+		if _, named := former[entry.Name()]; err == nil && named && !entry.IsDir() && strings.Contains(path, "backups") {
+			backups[entry.Name()] = readText(t, path)
+		}
+		return nil
+	})
+	if !reflect.DeepEqual(backups, former) || !slices.Contains(m.recorded(t), "mux") {
+		t.Fatalf("backups %q", backups)
 	}
 }
 
@@ -1207,5 +1387,68 @@ func TestTheDoctorChecksTheGoSyncRootsOfEveryKind(t *testing.T) {
 	}
 	if entry := doctor("worktrunk"); entry.Value("ok") != false || !slices.Contains(py.Iter(entry.Value("missing")), any(hydrate)) {
 		t.Fatalf("worktrunk: %s", py.Repr(entry))
+	}
+}
+
+// test_go_sync_root.py::test_a_runs_go_directory_the_home_has_stays_until_its_go_command_builds (#310, Herdr's
+// plugins): a dir sync root whose files run the component's Go command (runs_go) is left as the home has it while a
+// sync cannot build that command; a home without it gets it; the first run that builds the command replaces it.
+func TestARunsGoDirectoryTheHomeHasStaysUntilItsGoCommandBuilds(t *testing.T) {
+	m := newGoMachine(t)
+	m.addComponent(t, "\n[[components.gohello.sync_roots]]\ntype = \"dir\"\nsource = \"tools/hello/plugin\"\n"+
+		"target = \"~/.local/share/hello/plugin\"\ndelete = true\nruns_go = true\n")
+	writeText(t, filepath.Join(m.repo, "tools/hello/plugin/plugin.toml"), "runs hello\n")
+	plugin := filepath.Join(m.home, ".local/share/hello/plugin")
+	files := func() map[string]string {
+		out := map[string]string{}
+		entries, _ := os.ReadDir(plugin)
+		for _, entry := range entries {
+			out[entry.Name()] = readText(t, filepath.Join(plugin, entry.Name()))
+		}
+		return out
+	}
+	if code, output := m.install(t, "", []string{"--skip-dependency-install"}); code != 0 ||
+		!reflect.DeepEqual(files(), map[string]string{"plugin.toml": "runs hello\n"}) {
+		t.Fatalf("a home without it gets it: %v\n%s", files(), tail(output))
+	}
+	former := map[string]string{"plugin.toml": "runs the former plugin.py\n", "plugin.py": "# the former plugin\n"}
+	for name, text := range former {
+		writeText(t, filepath.Join(plugin, name), text)
+	}
+	code, output := m.install(t, "", []string{"--skip-dependency-install"})
+	if code != 0 || !strings.Contains(output, "[bootstrap] "+plugin+" stays as it is: its files run hello, not built\n") ||
+		!reflect.DeepEqual(files(), former) {
+		t.Fatalf("%v\n%s", files(), tail(output))
+	}
+	code, output = m.install(t, "", nil)
+	if code != 0 || readText(t, m.target()) != "fake binary\n" || strings.Contains(output, "stays as it is") ||
+		!reflect.DeepEqual(files(), map[string]string{"plugin.toml": "runs hello\n"}) {
+		t.Fatalf("%v\n%s", files(), tail(output))
+	}
+}
+
+// test_go_sync_root.py::test_the_manifest_refuses_runs_go_elsewhere_than_a_dir_sync_root_of_a_component_with_go
+func TestTheManifestRefusesRunsGoElsewhereThanADirSyncRootOfAComponentWithGo(t *testing.T) {
+	m := newGoMachine(t)
+	refused := func(manifestData *py.Object) bool {
+		return slices.ContainsFunc(manifest.Validate(manifestData), func(issue string) bool {
+			return strings.Contains(issue, "runs_go = true is a dir sync root's of a component with a go sync root")
+		})
+	}
+	for _, root := range []*py.Object{
+		py.NewObject("type", "file", "source", "tools/hello/README", "target", "~/.local/share/hello/README", "runs_go", true),
+		py.NewObject("type", "dir", "source", "tools/hello", "target", "~/.local/share/hello", "runs_go", "yes"),
+	} {
+		manifestData := m.manifest(t)
+		component := py.Dict(py.Dict(manifestData.Value("components")).Value("gohello"))
+		component.Set("sync_roots", append(py.Iter(component.Value("sync_roots")), root))
+		if !refused(manifestData) {
+			t.Fatalf("%s accepted", py.Repr(root))
+		}
+		component.Set("sync_roots", []any{py.NewObject("type", "dir", "source", "tools/hello",
+			"target", "~/.local/share/hello", "runs_go", true)})
+		if !refused(manifestData) {
+			t.Fatal("runs_go without a go sync root accepted")
+		}
 	}
 }

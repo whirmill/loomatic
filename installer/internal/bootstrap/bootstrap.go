@@ -133,13 +133,13 @@ func Parse(argv []string, deps Deps) (*Args, int, bool) {
 	unpin := install.Flag(&args.UnpinSelect, "Forget the pinned selection: this install and later ones select the "+
 		"platform defaults.", "--unpin-selection")
 	install.Exclusive(pin, unpin)
-	install.String(&args.MuxBackend, "Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/mux/config.toml: "+
+	install.String(&args.MuxBackend, "Write backend = rex|herdr to ${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml: "+
 		"this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides), and the "+
 		"backend component its default selection installs (one backend per machine; the other is opt-in, and a "+
 		"backend the home has stays). Without it, the remembered overlay's mux config, else the existing file, "+
 		"says which; with none, the interactive selector asks, and --yes installs no backend and says how to "+
-		"choose. On Linux, Herdr is the local terminal UI and Rex a server. Same file as `mux backend set` "+
-		"(docs/mux.md, Backend choice).", "--mux-backend").Choices(app.MuxBackends...)
+		"choose. On Linux, Herdr is the local terminal UI and Rex a server. Same file as `loomux backend set` "+
+		"(docs/loomux.md, Backend choice).", "--mux-backend").Choices(app.MuxBackends...)
 
 	doctor := parser.Command("doctor", "Validate manifest and platform state.")
 	homeDoctor := doctor.String(&doctorHome, "Target home directory.", "--home")

@@ -53,7 +53,7 @@ expected versus observed behavior and verify a fix through the same flow.
 ## Lifecycle
 
 Record the session when you open it and `close` it on success, failure and
-interruption; verify it is gone. Start dev servers with `mux-service` in a named,
+interruption; verify it is gone. Start dev servers with `loomux-service` in a named,
 task-owned window or tab (the global instructions' persistent-process policy) and stop only what this
 task created. Never use `close-all` or `kill-all`. Keep a
 reproduction open only with a stated owner, reason and expiry.
