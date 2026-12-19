@@ -133,6 +133,14 @@ func (a *App) InstallPackageLists(components []string) error {
 	if !anySelected(selected) {
 		return nil
 	}
+	release := a.usesRelease(components)
+	if release && !a.namesGoKey(components) {
+		// The release source never installs the Go a go sync root implies (release.go): the release provides the
+		// commands, or a Go already there builds them, or the install stops.
+		selected["mise"] = slices.DeleteFunc(slices.Clone(selected["mise"]), func(key string) bool {
+			return key == pkglists.Go
+		})
+	}
 	if err := a.BrewBundle(selected["brew"]); err != nil {
 		return err
 	}
@@ -142,8 +150,14 @@ func (a *App) InstallPackageLists(components []string) error {
 	if err := a.MiseInstall(selected["mise"]); err != nil {
 		return err
 	}
-	if slices.Contains(selected["mise"], pkglists.Go) {
-		// The Go modules too, before any configuration is written.
+	if release && !slices.Contains(a.PendingPackages, "mise") {
+		if err := a.PrepareRelease(components); err != nil {
+			return err
+		}
+	}
+	if slices.Contains(selected["mise"], pkglists.Go) || (release && a.ReleaseBin() == "") {
+		// The Go modules too, before any configuration is written (with the release source, only for a local build
+		// with a Go already there).
 		if err := a.PrefetchGoModules(); err != nil {
 			return err
 		}

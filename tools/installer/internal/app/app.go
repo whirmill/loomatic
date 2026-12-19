@@ -87,6 +87,9 @@ type App struct {
 	Profile                     *Profile
 	RetiredNodeMoved            []string
 	ToldMuxBackend              string
+	// ToldBinarySource is --binary-source ("": the install record's, else source); release the run's decision.
+	ToldBinarySource string
+	release          releaseState
 
 	Overlay        *OverlayPlan
 	MuxBackendFile *OverlayFile
