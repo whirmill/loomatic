@@ -745,16 +745,22 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
 - **Assets:** `loomatic-<version>-<os>-<arch>.tar.gz` per platform, one top-level directory with `bin/` inside (the
   layout mise's `github:` backend strips and puts on `PATH`; it picks the asset by OS and architecture and checks it
   against `SHA256SUMS`, in `sha256sum`'s format, and the asset's attestation); a build provenance attestation per
-  archive (`actions/attest-build-provenance`). Check one by hand: `gh attestation verify <archive> -R whirmill/loomatic
-  --source-ref refs/heads/main` and `sha256sum -c` against `SHA256SUMS`.
+  archive (`actions/attest-build-provenance`). Each build leg uploads only its own platform's archive and checksum
+  (exact paths); `attest` and `release` each download every platform's artifact into its own directory and check that
+  they are exactly the three archives of the version, each matching a checksum file that names it alone, before
+  attesting or publishing anything, and `release` publishes only a `SHA256SUMS` byte for byte the one `attest` checked.
+  Check one by hand: `gh attestation verify <archive> -R whirmill/loomatic --source-ref refs/heads/main
+  --source-digest <commit>` and `sha256sum -c` against `SHA256SUMS`.
 - **Permissions and concurrency:** none at the workflow's top; `contents: write` only in the `release` job, `id-token`
   and `attestations: write` only in `attest`, read scopes elsewhere. One `release` concurrency group: a release in
   progress is never cancelled and two promotions never race (GitHub keeps one waiting run per group: a third promotion
   merged while one runs and one waits replaces the waiting one, which then needs a rerun).
 - **Reproducibility:** the archive is a function of the commit and the runner's tar and gzip (fixed modes and mtimes,
-  the commit's time, owner 0, sorted ustar entries, `gzip -n`). The `reproduce` job rebuilds linux-amd64 from the same
-  commit with the build job's own steps (YAML aliases) after the release, and compares it with the release's
-  `SHA256SUMS` and attestation. By hand, on a linux-amd64 machine with the pinned Go, GNU tar and `yq`:
+  the commit's time, `umask 022`, owner 0, sorted ustar entries, `gzip -n`). The `reproduce` job rebuilds linux-amd64
+  from the same commit with the build job's own steps (YAML aliases) after the release, downloads the published archive
+  and compares it byte for byte with the rebuild and with `SHA256SUMS`, and verifies the published archive's
+  attestation for that commit (`--source-digest`). By hand, on a linux-amd64 machine with the pinned Go, GNU tar and
+  `yq`:
 
   ```sh
   git checkout vX.Y.Z
@@ -763,7 +769,8 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
   export COMMANDS="$(yq '.env.COMMANDS' "$wf")" LINKS="$(yq '.env.LINKS' "$wf")"
   export PLATFORM=linux-amd64 VERSION=vX.Y.Z RUNNER_TEMP="$(mktemp -d)"
   bash -c "$(yq '.jobs.build.steps[2].run' "$wf")" && bash -c "$(yq '.jobs.build.steps[3].run' "$wf")"
-  gh release download vX.Y.Z -R whirmill/loomatic -p SHA256SUMS -D "$RUNNER_TEMP"
+  gh release download vX.Y.Z -R whirmill/loomatic -p SHA256SUMS -p loomatic-vX.Y.Z-linux-amd64.tar.gz -D "$RUNNER_TEMP"
+  cmp "$RUNNER_TEMP/loomatic-vX.Y.Z-linux-amd64.tar.gz" "$RUNNER_TEMP/out/loomatic-vX.Y.Z-linux-amd64.tar.gz"
   (cd "$RUNNER_TEMP/out" && grep " loomatic-vX.Y.Z-linux-amd64.tar.gz$" ../SHA256SUMS | sha256sum -c -)
   ```
 

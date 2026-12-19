@@ -16,10 +16,14 @@
 # (COMMANDS) and the names it links to them (LINKS), plus the installer loomatic-sync; tests/repo/release_workflow_test.go
 # checks both lists against the manifest. Assets: one loomatic-<version>-<os>-<arch>.tar.gz per platform (one
 # top-level directory with bin/ inside, the layout mise's github: backend strips and puts on PATH), SHA256SUMS in
-# sha256sum's format, and a build provenance attestation of each archive. The archive is reproducible: fixed modes and
-# mtimes (the commit's time), numeric owner 0, sorted ustar entries, gzip -n; the reproduce job rebuilds linux-amd64
-# from the same commit with the same steps (YAML aliases of the build's) and compares it with the release's SHA256SUMS
-# and attestation.
+# sha256sum's format, and a build provenance attestation of each archive. Each build leg uploads only its platform's
+# archive and checksum; attest and release each download every platform's artifact into its own directory and check
+# that they are exactly the three archives of the version, each matching its checksum, before attesting or publishing
+# anything, and release publishes only a SHA256SUMS byte for byte the one attest checked. The archive is reproducible:
+# fixed modes and mtimes (the commit's time), umask 022, numeric owner 0, sorted ustar entries, gzip -n; the reproduce
+# job rebuilds linux-amd64 from the same commit with the same steps (YAML aliases of the build's), downloads the
+# published archive and compares it byte for byte with the rebuild and SHA256SUMS, and verifies its attestation for
+# this commit.
 #
 # Permissions: none at the top; per job only what it needs (contents: write only in release, id-token and
 # attestations: write only in attest). One release at a time (the concurrency group, never cancelling one in
@@ -106,9 +110,10 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # The merged develop -> main pull request of this repository whose merge commit this push is, if any.
-          promotion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" | jq -c --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" \
-            '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main"
+          # The merged develop -> main pull request of this repository whose merge commit this push is, if any, on any
+          # page (a late rerun can find more than a page of later pull requests containing the commit).
+          promotion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --paginate --slurp | jq -c --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" \
+            '[(add // [])[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main"
               and .head.ref == "develop" and .head.repo.full_name == $repo)] | first // empty')"
           if [ -z "$promotion" ]; then
             echo "::notice::$SHA is not the merge of a develop -> main promotion: no release"
@@ -127,6 +132,8 @@ jobs:
             exit 1
           fi
           IFS=. read -r major minor patch <<<"${previous#v}"
+          # Base 10: a hand-made tag with a leading zero (v0.08.0) is never read as octal.
+          major=$((10#$major)) minor=$((10#$minor)) patch=$((10#$patch))
           if grep -Eq '^fix(\([^)]*\))?!?: ' <<<"$title"; then
             version="v$major.$minor.$((patch + 1))"
           else
@@ -188,6 +195,8 @@ jobs:
         name: Build and package
         run: |
           set -euo pipefail
+          # Fixed modes whatever the caller's umask: macOS symlinks take theirs from it (chmod below sets the rest).
+          umask 022
           # Native only: the runner's own platform, never a cross-compiled or emulated one.
           native="$(go env GOOS)-$(go env GOARCH)"
           if [ "$native" != "$PLATFORM" ]; then
@@ -236,33 +245,79 @@ jobs:
           cat "$name.tar.gz.sha256"
           tar -tvzf "$name.tar.gz"
 
+      # Exactly this platform's two files, no glob: a leg never uploads another platform's archive.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archive-${{ matrix.platform }}
           path: |
-            ${{ runner.temp }}/out/loomatic-*.tar.gz
-            ${{ runner.temp }}/out/loomatic-*.tar.gz.sha256
+            ${{ runner.temp }}/out/loomatic-${{ needs.plan.outputs.version }}-${{ matrix.platform }}.tar.gz
+            ${{ runner.temp }}/out/loomatic-${{ needs.plan.outputs.version }}-${{ matrix.platform }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 7
 
   attest:
     name: attest
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       id-token: write
       attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    outputs:
+      sums: ${{ steps.check.outputs.sums }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # Each platform's artifact in its own directory (archives/archive-<platform>/, never merged into one): no leg's file
+      # can overwrite or join another's.
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: archive-*
-          merge-multiple: true
           path: archives
+
+      # Before any attestation: exactly the three platforms' archives of this version, each in its own platform's
+      # directory with the checksum file naming it alone, each matching it; then SHA256SUMS, sorted, and its digest.
+      - &check
+        name: Check the archives and write SHA256SUMS
+        id: check
+        run: |
+          set -euo pipefail
+          platforms="darwin-arm64 linux-amd64 linux-arm64"
+          want="archives"
+          for platform in $platforms; do
+            want+=$'\n'"archives/archive-$platform"
+            want+=$'\n'"archives/archive-$platform/loomatic-$VERSION-$platform.tar.gz"
+            want+=$'\n'"archives/archive-$platform/loomatic-$VERSION-$platform.tar.gz.sha256"
+          done
+          got="$(find archives -print | LC_ALL=C sort)"
+          if [ "$got" != "$(LC_ALL=C sort <<<"$want")" ] || [ -n "$(find archives ! -type d ! -type f -print)" ]; then
+            echo "::error::the artifacts are not exactly the three platforms' $VERSION archives and checksums:"
+            find archives -ls
+            exit 1
+          fi
+          : >SHA256SUMS
+          for platform in $platforms; do
+            name="loomatic-$VERSION-$platform.tar.gz"
+            line="$(cat "archives/archive-$platform/$name.sha256")"
+            digest="${line%%  *}"
+            if [ "$line" != "$digest  $name" ] || ! grep -Eqx '[0-9a-f]{64}' <<<"$digest"; then
+              echo "::error::$name.sha256 is not one SHA-256 line naming $name"
+              exit 1
+            fi
+            (cd "archives/archive-$platform" && sha256sum --strict -c "$name.sha256")
+            echo "$line" >>SHA256SUMS
+          done
+          LC_ALL=C sort -k 2 -o SHA256SUMS SHA256SUMS
+          cat SHA256SUMS
+          echo "sums=$(sha256sum SHA256SUMS | cut -d ' ' -f 1)" >>"$GITHUB_OUTPUT"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: archives/loomatic-*.tar.gz
+          subject-path: |
+            archives/archive-darwin-arm64/loomatic-${{ needs.plan.outputs.version }}-darwin-arm64.tar.gz
+            archives/archive-linux-amd64/loomatic-${{ needs.plan.outputs.version }}-linux-amd64.tar.gz
+            archives/archive-linux-arm64/loomatic-${{ needs.plan.outputs.version }}-linux-arm64.tar.gz
 
   release:
     name: release
@@ -271,27 +326,29 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: archive-*
-          merge-multiple: true
-          path: archives
+      - *download
+      - *check
 
-      - name: Check the archives and write SHA256SUMS
-        working-directory: archives
+      # The archives published are the ones attested: the same SHA256SUMS, byte for byte.
+      - name: Check SHA256SUMS is the attested one
+        env:
+          ATTESTED: ${{ needs.attest.outputs.sums }}
         run: |
           set -euo pipefail
-          sha256sum -c loomatic-*.tar.gz.sha256
-          cat loomatic-*.tar.gz.sha256 | LC_ALL=C sort -k 2 >SHA256SUMS
-          cat SHA256SUMS
+          sums="$(sha256sum SHA256SUMS | cut -d ' ' -f 1)"
+          if [ "$sums" != "$ATTESTED" ]; then
+            echo "::error::SHA256SUMS ($sums) is not the one attest checked (${ATTESTED:-none})"
+            exit 1
+          fi
 
       - name: Create the tag and the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-          VERSION: ${{ needs.plan.outputs.version }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
           PROMOTION: ${{ needs.plan.outputs.promotion }}
         run: |
@@ -299,7 +356,10 @@ jobs:
           gh release create "$VERSION" --target "$SHA" --title "Loomatic $VERSION" \
             --notes "Promotion #$PROMOTION. Binaries for darwin-arm64, linux-amd64 and linux-arm64 with SHA256SUMS and build provenance attestations (gh attestation verify <archive> -R $GH_REPO)." \
             --generate-notes --notes-start-tag "$PREVIOUS" \
-            archives/loomatic-*.tar.gz archives/SHA256SUMS
+            "archives/archive-darwin-arm64/loomatic-$VERSION-darwin-arm64.tar.gz" \
+            "archives/archive-linux-amd64/loomatic-$VERSION-linux-amd64.tar.gz" \
+            "archives/archive-linux-arm64/loomatic-$VERSION-linux-arm64.tar.gz" \
+            SHA256SUMS
 
   reproduce:
     name: reproduce (linux-amd64)
@@ -318,20 +378,23 @@ jobs:
       - *modules
       - *package
 
+      # The published archive itself, not only SHA256SUMS: byte for byte the rebuild, listed in SHA256SUMS, and
+      # attested by this workflow on main for this very commit.
       - name: Compare with the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           name="loomatic-$VERSION-$PLATFORM.tar.gz"
-          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$RUNNER_TEMP/release"
-          published="$(awk -v name="$name" '$2 == name { print $1 }' "$RUNNER_TEMP/release/SHA256SUMS")"
+          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p "$name" -D "$RUNNER_TEMP/release"
+          listed="$(awk -v name="$name" '$2 == name { print $1 }' "$RUNNER_TEMP/release/SHA256SUMS")"
+          published="$(sha256sum "$RUNNER_TEMP/release/$name" | cut -d ' ' -f 1)"
           rebuilt="$(sha256sum "$RUNNER_TEMP/out/$name" | cut -d ' ' -f 1)"
-          echo "published $published, rebuilt $rebuilt"
-          if [ -z "$published" ] || [ "$published" != "$rebuilt" ]; then
-            echo "::error::the rebuilt $name is not the release's"
+          echo "listed $listed, published $published, rebuilt $rebuilt"
+          if [ "$listed" != "$rebuilt" ] || ! cmp -s "$RUNNER_TEMP/release/$name" "$RUNNER_TEMP/out/$name"; then
+            echo "::error::the published $name is not the rebuilt one"
             exit 1
           fi
-          gh attestation verify "$RUNNER_TEMP/out/$name" -R "$GITHUB_REPOSITORY" \
+          gh attestation verify "$RUNNER_TEMP/release/$name" -R "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-            --source-ref refs/heads/main --deny-self-hosted-runners
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
