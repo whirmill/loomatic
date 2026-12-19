@@ -29,7 +29,8 @@ trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 # The kit's Go commands (gpu-helper and colab-profiles, installed into ~/.local/bin by the bootstrap) run by
-# name; its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
+# name; each subcommand checks the ones it runs before it does anything (need_commands, below); its profiles command
+# reads this kit's profiles and catalog (the checkout's from a checkout).
 export GPU_KIT_DIR="$DIR"
 # The shared flow's logging and formatting (the generic layer): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib). Colab's own state, tunnel and polling below replace the rest of it.
@@ -38,6 +39,14 @@ KIT=colab-llm KIT_ENV=COLAB_LLM
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
 export PATH="$HOME/.local/bin:$PATH"
+# Exactly what each subcommand runs. Every SSH to the VM goes through lib/proxy.sh, which asks gpu-helper for the
+# local session record; start/up check it before allocating (new_session). stop/down need none: colab-profiles only
+# cancels recorded retries, and the VM is stopped without it. help, init-key, vm and idle-watch run none.
+case "${1:-help}" in
+  start|up|load|pull) need_commands gpu-helper colab-profiles ;;
+  status|tunnel|save-cache|logs|ssh) need_commands gpu-helper ;;
+  profiles|pi-sync) need_commands colab-profiles ;;
+esac
 COLAB_BIN=${COLAB_BIN:-$(command -v colab || true)}
 export COLAB_BIN
 colab() { [ -n "$COLAB_BIN" ] || { echo 'Install google-colab-cli==0.7.5 first' >&2; return 1; }; command "$COLAB_BIN" "$@"; }
@@ -57,7 +66,14 @@ quiet() { grep --line-buffered -v "A new version\|colab update\|silence this" ||
 # Capture first: `colab sessions | grep -q` under pipefail SIGPIPEs colab (exit 141) when the match is not the
 # last line -> false "no session" -> a second VM + an overwritten local record (2026-10-19).
 has_session() { local out; out=$(colab sessions 2>&1) || true; grep -q "^\[$S\]" <<<"$out"; }
-has_local_record() { gpu-helper session-known "$S" "$HOME/.config/colab-cli/sessions.json" 2>/dev/null; }
+# session-known exits 0 (a record), 1 (none, or no readable record file); anything else (gpu-helper missing: 127) is
+# no answer, and a "no" read from it would let `colab new` overwrite a live VM's record: stop instead.
+has_local_record() {
+  local rc=0
+  gpu-helper session-known "$S" "$HOME/.config/colab-cli/sessions.json" 2>/dev/null || rc=$?
+  case "$rc" in 0|1) return "$rc" ;; esac
+  die "gpu-helper could not check the local session record (exit $rc): nothing was allocated"
+}
 VLLM_VERSION=${VLLM_VERSION:-0.32.0}   # pinned: compile caches carried between VMs stay valid
 # Explicit opt-in for gated repos only: COLAB_LLM_USE_HF_TOKEN=1 reads $HF_TOKEN,
 # then Keychain item `hf-token`, then ~/.cache/huggingface/token (0600).
@@ -332,7 +348,9 @@ case "$cmd" in
     T0=$SECONDS
     idle_watch_stop
     # Cancel recorded allocation retries even when stopping outside Pi.
-    colab-profiles cancel-job "$S" || say 'local cancellation incomplete; verify jobs and Colab sessions'
+    if command -v colab-profiles >/dev/null 2>&1; then
+      colab-profiles cancel-job "$S" || say 'local cancellation incomplete; verify jobs and Colab sessions'
+    else say 'colab-profiles is missing: recorded allocation retries were not cancelled; verify jobs and Colab sessions'; fi
     # Cache or SSH failure must not delay paid-resource shutdown.
     colab stop -s "$S" 2>&1 | quiet
     tunnel_down; rm -f "$STATE"
