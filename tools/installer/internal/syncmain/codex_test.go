@@ -53,3 +53,34 @@ func TestRenderCodexConfigDryRunWritesNothingAndARenderWrites(t *testing.T) {
 		t.Fatalf("nothing rendered: %v", err)
 	}
 }
+
+// With --home, the inventory is what a sync installs there: an optional skill only once its component is installed in
+// that home (its marker), the always-installed ones either way.
+func TestCodexSourceInventoryForAHomeListsItsOptionalSkillsOnly(t *testing.T) {
+	repo := fixtureRepo(t)
+	home := t.TempDir()
+	inventory := func() []string {
+		t.Helper()
+		result := runSync(t, repo, gokit.Env(t), "codex-source-inventory", "--home", home)
+		var payload map[string][]string
+		if result.code != 0 || json.Unmarshal([]byte(result.stdout), &payload) != nil {
+			t.Fatalf("%d %q %s", result.code, result.stdout, result.stderr)
+		}
+		return payload["runtime_skills"]
+	}
+	bare := inventory()
+	if slices.Contains(bare, "semgrep") || !slices.Contains(bare, "implementation") {
+		t.Fatalf("a home without the semgrep component: %v", bare)
+	}
+	marker := filepath.Join(home, ".local/state/loomatic/semgrep.installed")
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("semgrep installed by loomatic bootstrap\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	with := inventory()
+	if !slices.Contains(with, "semgrep") || len(with) != len(bare)+1 {
+		t.Fatalf("a home with the semgrep component: %v (without: %v)", with, bare)
+	}
+}
