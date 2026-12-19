@@ -30,7 +30,7 @@ const (
 	runMain       = "FORGE_TASK_TEST_RUN_MAIN"
 )
 
-var fakeNames = []string{"gh", "wt", "ssh", "mux", "mux-job", "git-ff-default"}
+var fakeNames = []string{"gh", "wt", "ssh", "mux", "mux-job", "loomux-job", "git-ff-default"}
 
 // remotePython is a python3 of at least 3.11 on the caller's PATH (the remote post-merge watchdog is Python, shipped
 // as the Python forge-task ships it); "" when there is none.
@@ -91,7 +91,10 @@ func runFake(name string, args []string) int {
 		return fakeSSH(args)
 	case "mux":
 		return fakeMux(args)
-	case "mux-job":
+	case "mux-job", "loomux-job": // loomux-job reads LOOMUX_BACKEND first: forge sets both (#310)
+		if os.Getenv("LOOMUX_BACKEND") != os.Getenv("MUX_BACKEND") {
+			return fail(2, "fake %s: LOOMUX_BACKEND and MUX_BACKEND differ", name)
+		}
 		return fakeMuxJob()
 	}
 	return fakeFFDefault(args)

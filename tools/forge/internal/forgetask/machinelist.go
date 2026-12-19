@@ -181,19 +181,23 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 
 func (b *limitedBuffer) Bytes() []byte { return b.buffer.Bytes() }
 
-// registry is (the `mux hosts --json` document, "") or (nil, why there is none); bounded in time and size.
+// registry is (the `loomux hosts --json` document, "") or (nil, why there is none); bounded in time and size. It runs
+// loomux, or its former name mux where only that is installed (a home the loomux switchover, #310, has not reached:
+// docs/cleanup.md), and names the one it ran in its errors.
 func (a *app) registry(environ []string) (object, string) {
-	argv := []string{"mux", "hosts", "--json", "--timeout=" + fmtG(a.listTimeout)}
+	tool := loomuxCommand("loomux", environ)
+	argv := []string{tool, "hosts", "--json", "--timeout=" + fmtG(a.listTimeout)}
 	code, stdout, stderr, err := a.boundedRun(argv, seconds(a.listTimeout+a.muxMargin), environ, maxRegistryBytes)
 	switch {
 	case err == nil:
 	case isNotFound(err):
-		return nil, "cannot list the saved machines: mux not found (forge-task reads them from `mux hosts --json`: " +
-			"sync the mux component)"
+		return nil, "cannot list the saved machines: " + tool + " not found (forge-task reads them from `" + tool +
+			" hosts --json`: sync the mux component)"
 	case errors.Is(err, context.DeadlineExceeded):
-		return nil, "cannot list the saved machines: mux hosts timed out after " + fmtG(a.listTimeout+a.muxMargin) + " s"
+		return nil, "cannot list the saved machines: " + tool + " hosts timed out after " +
+			fmtG(a.listTimeout+a.muxMargin) + " s"
 	case errors.Is(err, errOutputTooLarge):
-		return nil, fmt.Sprintf("mux hosts failed: its output is over %d bytes", maxRegistryBytes)
+		return nil, fmt.Sprintf("%s hosts failed: its output is over %d bytes", tool, maxRegistryBytes)
 	default:
 		return nil, "cannot list the saved machines: " + pyOSError(err)
 	}
@@ -202,7 +206,7 @@ func (a *app) registry(environ []string) (object, string) {
 		if detail == "" {
 			detail = fmt.Sprintf("exit %d", code)
 		}
-		return nil, "mux hosts failed: " + detail
+		return nil, tool + " hosts failed: " + detail
 	}
 	var data any
 	if utf8.Valid(stdout) {
@@ -212,19 +216,19 @@ func (a *app) registry(environ []string) (object, string) {
 	}
 	if err != nil {
 		if detail != "" {
-			return nil, fmt.Sprintf("mux hosts failed: its output is not JSON (%s)", detail)
+			return nil, fmt.Sprintf("%s hosts failed: its output is not JSON (%s)", tool, detail)
 		}
-		return nil, "mux hosts failed: its output is not JSON"
+		return nil, tool + " hosts failed: its output is not JSON"
 	}
 	document, ok := data.(object)
 	if !ok || !pyEq(get(document, "schema"), int64(1)) {
-		return nil, "mux hosts failed: unexpected JSON"
+		return nil, tool + " hosts failed: unexpected JSON"
 	}
 	if _, ok := get(document, "listings").(object); !ok {
-		return nil, "mux hosts failed: unexpected JSON"
+		return nil, tool + " hosts failed: unexpected JSON"
 	}
 	if _, ok := get(document, "hosts").([]any); !ok {
-		return nil, "mux hosts failed: unexpected JSON"
+		return nil, tool + " hosts failed: unexpected JSON"
 	}
 	return document, ""
 }

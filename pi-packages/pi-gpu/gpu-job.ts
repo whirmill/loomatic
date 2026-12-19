@@ -1,11 +1,12 @@
 /**
  * The job runner of the opt-in GPU kits (pi-gpu's /gpu extension, one runner per installed provider): a launcher
- * command runs as a `mux-job` (Rex or Herdr, docs/mux.md) under one fixed name per kit, its output goes to the kit's
- * private log, a JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until the
- * launcher's exit marker or mux-job's final state. Not an extension (pi-gpu's package.json does not list it): the
+ * command runs as a `loomux-job` (Rex or Herdr, docs/loomux.md) under one fixed name per kit, its output goes to the
+ * kit's private log, a JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until
+ * the launcher's exit marker or loomux-job's final state. Where only the former names are installed (a home the loomux
+ * switchover, #310, has not reached), it runs mux-job and mux. Not an extension (pi-gpu's package.json does not list it): the
  * extension imports it by relative path; each provider's spec comes from the provider interface (gpu-provider
  * describe).
- * Zero npm dependencies; no network, launcher or mux call at import.
+ * Zero npm dependencies; no network, launcher or loomux call at import.
  */
 import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export const exec = promisify(execFile);
 export const HOME = homedir();
 export const ENV = { ...process.env, PATH: `${HOME}/.local/bin:${process.env.PATH ?? ""}` };
-/** A kit's record: `job` is the mux-job name, `run` this run's ID, `backend` the mux backend it was started on. */
+/** A kit's record: `job` is the loomux-job name, `run` this run's ID, `backend` the backend it was started on. */
 export type Job = { run: string; job: string; backend: string; command: string; args: string[]; served?: string };
 
 export function text(path: string): string {
@@ -49,10 +50,10 @@ export function summary(log: string, marker: string): string {
 	return log.split("\n").filter(line => !exit.test(line)).slice(-12).join("\n");
 }
 
-/** mux-job's job name rule (mux_job.core.NAME): lowercase kebab, at most 28 characters. */
+/** loomux-job's job name rule (its job package's NAME): lowercase kebab, at most 28 characters. */
 export const JOB_NAME = /^[a-z][a-z0-9-]{0,27}$/;
-export const NO_BACKEND = "No multiplexer backend chosen: the GPU kits run their jobs with mux-job (Rex or Herdr). " +
-	"Run `mux backend set rex|herdr` on this machine (or start Pi inside Rex or Herdr); nothing was started.";
+export const NO_BACKEND = "No multiplexer backend chosen: the GPU kits run their jobs with loomux-job (Rex or Herdr). " +
+	"Run `loomux backend set rex|herdr` on this machine (or start Pi inside Rex or Herdr); nothing was started.";
 
 /** The environment every job gets from Pi: where things are and the locale, never a credential. */
 export const COMMON_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TZ", "LANG", "LC_ALL", "XDG_CONFIG_HOME",
@@ -77,7 +78,7 @@ export function allowedEnv(source: NodeJS.ProcessEnv, names: string[], prefixes:
 // `/gpu <provider> log`), $1 the snapshot (sourced, then removed, whatever happens next), $2 the kit log, $3 the
 // marker, then the launcher and its arguments. Nothing of the snapshot is
 // printed. The launcher runs in the foreground (signals and terminal as before) with its output in the kit log, so a
-// process it leaves behind (the SSH proxy) holds that file, never mux-job's PTY: the job still ends with the launcher.
+// process it leaves behind (the SSH proxy) holds that file, never loomux-job's PTY: the job still ends with the launcher.
 // The launcher appends (>>): a writer it leaves behind then also appends, never overwriting the exit marker.
 // The window shows the log live: a follower subshell copies the emptied log from a read descriptor (fd 3, offset
 // shared) every 0.2 s. When the launcher exits, the shell sends the follower TERM (its trap waits for a running `cat`,
@@ -106,7 +107,7 @@ export type JobSpec = {
 	state: string;
 	log: string;
 	job: string;
-	/** The mux-job name (JOB_NAME): one per kit (Colab: per session), so mux-job itself refuses a second live run. */
+	/** The loomux-job name (JOB_NAME): one per kit (Colab: per session), so loomux-job refuses a second live run. */
 	muxName: string;
 	/** A new run is `${prefix}-${pid}-${ms}`; a recorded one must match `run`. */
 	prefix: string;
@@ -124,18 +125,25 @@ export type JobSpec = {
 	model: (info: Job) => string | undefined;
 };
 
-/** Calls mux-job (or mux) with Pi's environment, pinned to `backend` when given. */
-function mux(tool: "mux" | "mux-job", args: string[], backend?: string, timeout = 60_000) {
-	return exec(tool, args, { env: backend ? { ...ENV, MUX_BACKEND: backend } : ENV, timeout });
+/** Calls loomux-job (or loomux) with Pi's environment, pinned to `backend` when given (both selection variables:
+ * loomux reads LOOMUX_BACKEND first, the former commands MUX_BACKEND); its former name (mux-job, mux) only when the
+ * loomux one is not installed. */
+async function mux(tool: "loomux" | "loomux-job", args: string[], backend?: string, timeout = 60_000) {
+	const env = backend ? { ...ENV, LOOMUX_BACKEND: backend, MUX_BACKEND: backend } : ENV;
+	try { return await exec(tool, args, { env, timeout }); }
+	catch (error: any) {
+		if (error.code !== "ENOENT") throw error;
+		return exec(tool.replace(/^loomux/, "mux"), args, { env, timeout });
+	}
 }
 
-/** The backend mux-job would use here; throws NO_BACKEND when none is chosen (never a fallback). */
+/** The backend loomux-job would use here; throws NO_BACKEND when none is chosen (never a fallback). */
 export async function muxBackend(): Promise<string> {
 	let out;
-	try { out = await mux("mux", ["backend", "--json"], undefined, 15_000); }
+	try { out = await mux("loomux", ["backend", "--json"], undefined, 15_000); }
 	catch (error: any) {
-		if (error.code === "ENOENT") throw new Error("mux is not installed: sync the Loomatic mux component (mux-job runs the GPU kits' jobs)");
-		throw new Error(`mux backend failed: ${`${error.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ") || error.message}`);
+		if (error.code === "ENOENT") throw new Error("loomux is not installed: sync the Loomatic mux component (loomux-job runs the GPU kits' jobs)");
+		throw new Error(`loomux backend failed: ${`${error.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ") || error.message}`);
 	}
 	const backend = JSON.parse(out.stdout).backend;
 	if (backend !== "rex" && backend !== "herdr") throw new Error(NO_BACKEND);
@@ -144,7 +152,7 @@ export async function muxBackend(): Promise<string> {
 
 /** One kit's job state; create it once per module so a reloaded extension stops the previous poller. */
 export function gpuJob(spec: JobSpec) {
-	if (!JOB_NAME.test(spec.muxName)) throw new Error(`invalid mux-job name ${spec.muxName}`);
+	if (!JOB_NAME.test(spec.muxName)) throw new Error(`invalid loomux-job name ${spec.muxName}`);
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let generation = 0;
 	const snapshots = `${spec.state}/env`;
@@ -154,10 +162,10 @@ export function gpuJob(spec: JobSpec) {
 			if (spec.run.test(info.run) && info.job === spec.muxName && ["rex", "herdr"].includes(info.backend)) return info;
 		} catch { /* no job */ }
 	}
-	/** True while mux-job runs the recorded job, false once it ended (or mux-job no longer has it), undefined if unknown. */
+	/** True while loomux-job runs the recorded job, false once it ended (or it no longer has it), undefined if unknown. */
 	async function active(info: Job): Promise<boolean | undefined> {
 		try {
-			const out = await mux("mux-job", ["status", info.job, "--json"], info.backend, 30_000);
+			const out = await mux("loomux-job", ["status", info.job, "--json"], info.backend, 30_000);
 			const state = JSON.parse(out.stdout).jobs?.[0]?.state;
 			return typeof state === "string" ? !["done", "failed", "stopped", "gone"].includes(state) : undefined;
 		} catch (error: any) {
@@ -189,7 +197,7 @@ export function gpuJob(spec: JobSpec) {
 					const info = job();
 					if (!info) return clear(ctx);
 					ctx.ui.setWidget(spec.name, [`${spec.name} ${info.args.join(" ")}`, ...text(spec.log).split("\n").slice(-7)]);
-					// The marker ends a run that finished; mux-job's state (every 5 s) ends one stopped or closed by hand.
+					// The marker ends a run that finished; loomux-job's state (every 5 s) ends one stopped or closed by hand.
 					if (!exitLine(spec.marker, "\\d+").test(text(spec.log))) {
 						if (Date.now() - checked < 5000) return;
 						checked = Date.now();
@@ -227,25 +235,26 @@ export function gpuJob(spec: JobSpec) {
 			writeFileSync(spec.log, "", { mode: 0o600 });
 			const command = ["env", "-i", `PATH=${ENV.PATH}`, "bash", "-c", SCRIPT, `gpu ${spec.name}-job`, snapshot, spec.log, spec.marker, spec.cli, ...args];
 			try {
-				await mux("mux-job", ["run", spec.muxName, "--cwd", process.cwd(), "--", ...command], backend);
+				await mux("loomux-job", ["run", spec.muxName, "--cwd", process.cwd(), "--", ...command], backend);
 			} catch (error: any) {
 				rmSync(snapshot, { force: true });
 				const said = `${error.stderr ?? ""}`.trim();
-				if (error.code === "ENOENT") throw new Error("mux-job is not installed: sync the Loomatic mux component");
+				if (error.code === "ENOENT") throw new Error("loomux-job is not installed: sync the Loomatic mux component");
+				// "loomux backend set" or the former "mux backend set": no backend chosen.
 				if (/mux backend set/.test(said)) throw new Error(NO_BACKEND);
-				throw new Error(`mux-job run ${spec.muxName} failed: ${said.split("\n").slice(-6).join("\n") || error.message}`);
+				throw new Error(`loomux-job run ${spec.muxName} failed: ${said.split("\n").slice(-6).join("\n") || error.message}`);
 			}
 			writeFileSync(spec.job, JSON.stringify({ run, job: spec.muxName, backend, command: args[0], args, served }), { mode: 0o600 });
 			follow(ctx, true);
 		}
-		/** Stops the recorded job (mux-job stop: its process group, then its window), if any, and forgets it. Returns
+		/** Stops the recorded job (loomux-job stop: its process group, then its window), if any, and forgets it. Returns
 		 * false when the stop failed and the job may still run: its record stays (and is followed again), so the next
 		 * down still finds it; the caller's down then runs the launcher itself. */
 		async function stop(ctx: any): Promise<boolean> {
 			const info = job();
 			clear(ctx);
 			if (info && (await active(info)) !== false) {
-				try { await mux("mux-job", ["stop", info.job], info.backend, 60_000); }
+				try { await mux("loomux-job", ["stop", info.job], info.backend, 60_000); }
 				catch {
 					if ((await active(info)) !== false) {
 						follow(ctx);

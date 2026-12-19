@@ -93,6 +93,18 @@ func TestARunningJobInsideTheWorktreeHoldsIt(t *testing.T) {
 		"mux-job stop build, or wait for it)")
 }
 
+// With loomux-job installed (#310) it asks that one, with both selection variables, and names it and the one it reads
+// first in the description; mux-job only where that alone is installed (the cases above).
+func TestARunningJobIsAskedOfLoomuxJobWhereItIsInstalled(t *testing.T) {
+	h := newHolding(t)
+	self, _ := os.Executable()
+	must(t, os.Symlink(self, filepath.Join(h.bin, "loomux-job")))
+	held, err := h.holding(nil, jobs(jsonMap{"name": "build", "state": "running", "cwd": h.tree}), false)
+	must(t, err)
+	equal(t, held, "loomux-job build (herdr, running in "+h.tree+"; stop it with LOOMUX_BACKEND=herdr "+
+		"loomux-job stop build, or wait for it)")
+}
+
 func TestAFailingOrGarbageStatusKeepsTheWorktree(t *testing.T) {
 	h := newHolding(t)
 	kept := "the worktree was kept: rerun finish once mux-job status answers"

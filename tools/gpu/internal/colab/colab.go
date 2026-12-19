@@ -162,11 +162,11 @@ func PiModels(repoDir, home, port string) py.Object {
 	return Provider(LoadProfiles(source, filepath.Join(repoDir, "tools/gpu/catalog/catalog.json")), port)
 }
 
-// cancelTimeout bounds mux-job stop (the Python's timeout=60; a variable for tests).
+// cancelTimeout bounds loomux-job stop (the Python's timeout=60; a variable for tests).
 var cancelTimeout = 60 * time.Second
 
 // CancelJob is the shared shutdown path of the terminal and Pi: it marks the recorded job cancelled, removes its
-// environment snapshot and stops its mux-job on the backend it started on; it never blocks the remote stop.
+// environment snapshot and stops its loomux-job on the backend it started on; it never blocks the remote stop.
 func CancelJob(deps kit.Deps, home, session string) {
 	if !Session.MatchString(session) {
 		valueError("Invalid Colab session")
@@ -195,20 +195,15 @@ func CancelJob(deps kit.Deps, home, session string) {
 	if err := os.Remove(filepath.Join(state, "env", taskText)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		common.OSError(err)
 	}
-	tool := filepath.Join(home, ".local/bin/mux-job")
-	if !common.Exists(tool) {
-		tool = "mux-job"
-	}
+	path := jobTool(home, deps.Env()["PATH"])
 	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
 	defer cancel()
 	cancelled := false
-	path := tool
-	if tool == "mux-job" {
-		path, _ = lookPath("mux-job", deps.Env()["PATH"])
-	}
 	if path != "" {
 		command := exec.CommandContext(ctx, path, "stop", jobText)
-		command.Env = append(append([]string{}, deps.Environ...), "MUX_BACKEND="+py.Str(backend))
+		// Both selection variables: loomux-job reads LOOMUX_BACKEND first, the former mux-job MUX_BACKEND (#310).
+		command.Env = append(append([]string{}, deps.Environ...), "LOOMUX_BACKEND="+py.Str(backend),
+			"MUX_BACKEND="+py.Str(backend))
 		command.WaitDelay = time.Second // a timed-out stop is over even if a descendant holds its output open
 		output, err := command.Output()
 		var exitError *exec.ExitError
@@ -217,7 +212,7 @@ func CancelJob(deps kit.Deps, home, session string) {
 			cancelled = true
 		case ctx.Err() != nil:
 		case errors.As(err, &exitError):
-			// A job mux-job no longer knows (cleaned or pruned) is over too.
+			// A job loomux-job no longer knows (cleaned or pruned) is over too.
 			cancelled = strings.Contains(string(output), "no such job")
 		}
 	}
@@ -229,6 +224,22 @@ func CancelJob(deps kit.Deps, home, session string) {
 		fmt.Fprintln(deps.Stdout, "Local deletion not confirmed: record and markers kept; retry stop and check every "+
 			"Colab session.")
 	}
+}
+
+// jobTool is the job runner that stops a Colab job: the home's ~/.local/bin/loomux-job, else its former name mux-job
+// there (a home the loomux switchover, #310, has not reached), else either on PATH, in that order; "" for none.
+func jobTool(home, path string) string {
+	for _, name := range []string{"loomux-job", "mux-job"} {
+		if tool := filepath.Join(home, ".local/bin", name); common.Exists(tool) {
+			return tool
+		}
+	}
+	for _, name := range []string{"loomux-job", "mux-job"} {
+		if found, _ := lookPath(name, path); found != "" {
+			return found
+		}
+	}
+	return ""
 }
 
 // lookPath finds a command on the given PATH (the child's, as subprocess.run's lookup does).

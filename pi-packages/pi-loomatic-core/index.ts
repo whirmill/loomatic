@@ -2,7 +2,7 @@
  * Wake Pi from outside: Pi has no background command that starts a turn.
  * - lane_wait (every session, delegated lanes included): send to a delegated lane (Herdr or Rex) and wake Pi when it
  *   settles.
- * - job_wait (everywhere, delegated lanes included): wait on mux-job background jobs without ending
+ * - job_wait (everywhere, delegated lanes included): wait on loomux-job background jobs without ending
  *   the turn; each completion arrives as a steer while Pi works, or starts a turn when it is idle.
  * Lost-wake guard: a wake queued while Pi works is dropped when the queue is cleared (Esc, or Alt+Up
  * restoring the queue to the editor, clears custom messages with it), so a wake not yet seen in the
@@ -22,12 +22,15 @@ import { createWaker } from "./wake.ts";
 export const WAIT_EVENT = "mux:lane-wait";
 const JOB_NAME = /^[a-z][a-z0-9-]{0,27}$/;
 
-// The lane engine owns submission, the two-phase wait and replacement, and mux-job (mux component) the job
+// The lane engine owns submission, the two-phase wait and replacement, and loomux-job (mux component) the job
 // and its wait; this package only runs them in the foreground and wakes Pi. It runs `lane` (mux component, the
 // lane engine on Rex and Herdr): ~/.local/bin/lane, else `lane` on PATH.
 const LOCAL_LANE = join(homedir(), ".local/bin/lane");
 const laneCommand = () => (existsSync(LOCAL_LANE) ? LOCAL_LANE : "lane");
-const LOCAL_JOB = join(homedir(), ".local/bin/mux-job");
+// loomux-job (mux component): ~/.local/bin/loomux-job, else its former name mux-job there (a home the loomux
+// switchover, #310, has not reached), else loomux-job on PATH.
+const jobCommand = () => [join(homedir(), ".local/bin/loomux-job"), join(homedir(), ".local/bin/mux-job")]
+	.find((local) => existsSync(local)) ?? "loomux-job";
 
 // The running waits of one session: every live lane_wait child per lane, each until its own close, and one
 // job_wait child per job. Session shutdown starts a new generation, so a late close of an older one stays silent.
@@ -42,9 +45,9 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool(defineTool({
 		name: "job_wait",
 		label: "Job wait",
-		description: "Wait in the background for mux-job jobs (started with `mux-job run <name> -- <command>`) and return at once: keep working. Each job's outcome (exit code, duration, last output lines, its RESULT: line, or a timeout) arrives as a message when it finishes: a steer while you work, a new turn when you are idle. Do not poll it with mux-job status or sleep. Calling it again for a job already waited on changes nothing.",
+		description: "Wait in the background for loomux-job jobs (started with `loomux-job run <name> -- <command>`) and return at once: keep working. Each job's outcome (exit code, duration, last output lines, its RESULT: line, or a timeout) arrives as a message when it finishes: a steer while you work, a new turn when you are idle. Do not poll it with loomux-job status or sleep. Calling it again for a job already waited on changes nothing.",
 		parameters: Type.Object({
-			jobs: Type.Array(Type.String({ description: "mux-job name" }), { minItems: 1, description: "Names of the jobs to wait for, each reported on its own" }),
+			jobs: Type.Array(Type.String({ description: "loomux-job name" }), { minItems: 1, description: "Names of the jobs to wait for, each reported on its own" }),
 			timeout_minutes: Type.Optional(Type.Number({ description: "Bound for each wait, sized to the job (default 60)" })),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -53,7 +56,7 @@ export default function (pi: ExtensionAPI) {
 			if (!(minutes > 0)) throw new Error("timeout_minutes must be positive");
 			const names = [...new Set(params.jobs)];
 			const bad = names.filter((name) => !JOB_NAME.test(name));
-			if (bad.length) throw new Error(`not a mux-job name: ${bad.join(", ")} (lowercase kebab, at most 28 characters)`);
+			if (bad.length) throw new Error(`not a loomux-job name: ${bad.join(", ")} (lowercase kebab, at most 28 characters)`);
 			const armed: string[] = [];
 			const already: string[] = [];
 			const own = session;
@@ -63,7 +66,7 @@ export default function (pi: ExtensionAPI) {
 					already.push(name);
 					continue;
 				}
-				const child = spawn(existsSync(LOCAL_JOB) ? LOCAL_JOB : "mux-job",
+				const child = spawn(jobCommand(),
 					["wait", name, "--foreground", "--timeout-min", String(minutes)], { stdio: ["ignore", "pipe", "pipe"] });
 				let output = "";
 				let failure = "";
@@ -76,8 +79,8 @@ export default function (pi: ExtensionAPI) {
 					jobWaits.delete(name);
 					pi.events.emit(WAIT_EVENT, { active: false, lane: `job-${name}` });
 					const content = code === 0 && output.trim() ? output.trim()
-						: `mux-job wait ${name} failed (${signal ? `signal ${signal}` : `exit ${code}`})${failure.trim() ? `: ${failure.trim()}` : ""}${output.trim() ? `\n${output.trim()}` : ""}. Check it with mux-job status ${name}.`;
-					deliver({ customType: "mux-job", content, deliverAs: "steer" });
+						: `loomux-job wait ${name} failed (${signal ? `signal ${signal}` : `exit ${code}`})${failure.trim() ? `: ${failure.trim()}` : ""}${output.trim() ? `\n${output.trim()}` : ""}. Check it with loomux-job status ${name}.`;
+					deliver({ customType: "loomux-job", content, deliverAs: "steer" });
 				});
 				jobWaits.set(name, child);
 				pi.events.emit(WAIT_EVENT, { active: true, lane: `job-${name}`, label: `Waiting for job ${name}` });

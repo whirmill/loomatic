@@ -331,6 +331,33 @@ func TestOneKitColabPassesTheHFTokenOnlyOnItsOptIn(t *testing.T) {
 	}
 }
 
+// With loomux and loomux-job installed (#310) a kit's job runs through them, with both selection variables; the former
+// mux and mux-job (the fakes the other tests have alone) only where they alone are.
+func TestOneKitRunsItsJobThroughLoomuxJobWhereItIsInstalled(t *testing.T) {
+	c := newOneKit(t)
+	kit := oneKits[0]
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux"), "#!/bin/sh\nmkdir -p \"$FAKE_MUX_DIR\"\n"+
+		"echo loomux >>\"$FAKE_MUX_DIR/tools\"\nexec \"$(dirname \"$0\")/mux\" \"$@\"\n")
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux-job"), "#!/bin/sh\nmkdir -p \"$FAKE_MUX_DIR\"\n"+
+		"echo \"loomux-job $LOOMUX_BACKEND\" >>\"$FAKE_MUX_DIR/tools\"\nexec \"$(dirname \"$0\")/mux-job\" \"$@\"\n")
+	home := mkdir(t, filepath.Join(c.root, kit.component+"-loomux", "home"))
+	c.install(home, kit.component)
+	fakeLaunch(t, home, kit.cli)
+	out := c.drive(home, kit.provider, "start", strings.Fields(kit.start), "FAKE_MUX_BACKEND=herdr")
+	if len(out.Notices) != 1 || out.Notices[0].Level != "info" {
+		t.Fatalf("notices %v", out.Notices)
+	}
+	tools := py.SplitLines(gputest.Read(t, filepath.Join(c.root, "mux", kit.provider, "tools")))
+	if len(tools) < 2 || tools[0] != "loomux" || tools[1] != "loomux-job herdr" {
+		t.Errorf("tools %v", tools)
+	}
+	for _, call := range py.SplitLines(gputest.Read(t, filepath.Join(c.root, "mux", kit.provider, "calls"))) {
+		if !strings.HasPrefix(call, "herdr ") {
+			t.Errorf("a call without MUX_BACKEND too: %q", call)
+		}
+	}
+}
+
 func TestOneKitNoBackendRefusesAndStartsNothing(t *testing.T) {
 	c := newOneKit(t)
 	for _, kit := range oneKits {

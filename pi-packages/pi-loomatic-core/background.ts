@@ -18,7 +18,8 @@
  *   Herdr tab), or stops a job.
  */
 import {
-	closeSync, createWriteStream, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync,
+	closeSync, createWriteStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
+	unlinkSync,
 	writeFileSync, type WriteStream,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -47,7 +48,7 @@ const FINAL = new Set(["done", "failed", "stopped", "gone"]);
 export interface Deps {
 	env: NodeJS.ProcessEnv;
 	home: string;
-	/** Widget refresh period for mux-job jobs (ms); 0 turns the timer off. */
+	/** Widget refresh period for loomux-job jobs (ms); 0 turns the timer off. */
 	pollMs: number;
 	operations?: () => BashOperations;
 }
@@ -71,7 +72,7 @@ interface Job {
 	detach: () => void;
 }
 
-/** A mux-job job; `focus` is the argv that brings its own pane forward (`rex focus <block>`, `herdr tab focus <tab>`). */
+/** A loomux-job job; `focus` is the argv that brings its own pane forward (`rex focus <block>`, `herdr tab focus <tab>`). */
 export interface MuxJob { name: string; backend: string; summary: string; block?: string; tab?: string; focus?: string[]; log?: string }
 
 /** The menu label of focusing a job's own pane, per backend. */
@@ -106,7 +107,7 @@ function alive(pid: unknown): boolean {
 	}
 }
 
-/** The last `bytes` of a file, without reading the rest (a mux-job log can be large). */
+/** The last `bytes` of a file, without reading the rest (a loomux-job log can be large). */
 export function readTail(path: string, bytes = KEEP_CHARS): string {
 	const fd = openSync(path, "r");
 	try {
@@ -126,12 +127,32 @@ export function readTail(path: string, bytes = KEEP_CHARS): string {
 }
 
 /**
- * Running mux-job jobs started from this pane (or this lane): the records under mux-job's state directory whose
+ * The job runner's state directory: loomux-job's, else (for one release, #310) the former mux-job's where only that
+ * exists, as loomux itself resolves it (shared.StatePath): jobs started before the switch keep their records there.
+ */
+export function jobStateDir(env: NodeJS.ProcessEnv, home: string): string {
+	const state = env.XDG_STATE_HOME || join(home, ".local/state");
+	const current = join(state, "loomux-job");
+	const former = join(state, "mux-job");
+	return !existsSync(current) && existsSync(former) ? former : current;
+}
+
+/** The job runner a /jobs stop runs: ~/.local/bin/loomux-job, else its former name mux-job there, else loomux-job. */
+export function jobCommand(home: string): string {
+	for (const name of ["loomux-job", "mux-job"]) {
+		const local = join(home, ".local/bin", name);
+		if (existsSync(local)) return local;
+	}
+	return "loomux-job";
+}
+
+/**
+ * Running loomux-job jobs started from this pane (or this lane): the records under its state directory whose
  * owner pane is this pane's ID for their backend (REX_BLOCK, HERDR_PANE_ID). Outside a pane of a backend only its
  * records without an owner pane count, so another multiplexer's or another pane's jobs never show here.
  */
 export function muxJobs(env: NodeJS.ProcessEnv, home: string, now = Date.now()): MuxJob[] {
-	const root = join(env.XDG_STATE_HOME || join(home, ".local/state"), "mux-job");
+	const root = jobStateDir(env, home);
 	const lane = env.LOOMATIC_LANE || null;
 	const jobs: MuxJob[] = [];
 	for (const [backend, paneVar] of [["rex", "REX_BLOCK"], ["herdr", "HERDR_PANE_ID"]] as const) {
@@ -189,7 +210,7 @@ export function createBackground(deps: Deps) {
 		const refresh = () => {
 			if (!ui) return;
 			const items = [...running().map((job) => `${job.name} ${job.summary}`),
-				...muxJobs(deps.env, deps.home).map((job) => `${job.name} ${job.summary} (mux-job)`)];
+				...muxJobs(deps.env, deps.home).map((job) => `${job.name} ${job.summary} (loomux-job)`)];
 			const text = items.length
 				? `⏵ ${items.slice(0, 3).join(" · ")}${items.length > 3 ? ` · +${items.length - 3}` : ""} — /jobs`
 				: "";
@@ -411,7 +432,7 @@ export function createBackground(deps: Deps) {
 				return { job, label: `${job.name} · ${job.state}${job.exitCode != null && job.state !== "running" ? ` (exit ${job.exitCode})` : ""} · ${age} · ${job.summary}` };
 			}
 			const mux = muxJobs(deps.env, deps.home).find((entry) => entry.name === name);
-			return mux && { mux, label: `${mux.name} · running (mux-job, ${mux.backend}) · ${mux.summary}` };
+			return mux && { mux, label: `${mux.name} · running (loomux-job, ${mux.backend}) · ${mux.summary}` };
 		};
 		const names = () => [...[...jobs.keys()].reverse(), ...muxJobs(deps.env, deps.home).map((job) => job.name)];
 
@@ -442,15 +463,13 @@ export function createBackground(deps: Deps) {
 					entry.job.control.abort();
 					return ctx.ui.notify(`Stopping ${name}.`, "info");
 				}
-				const local = join(deps.home, ".local/bin/mux-job");
-				let command = "mux-job";
-				try {
-					statSync(local);
-					command = local;
-				} catch {}
-				// On the job's own backend, which the dispatcher would not pick in a Herdr pane inside a Rex terminal.
-				const result = await pi.exec("env", [`MUX_BACKEND=${entry.mux.backend}`, command, "stop", name], { timeout: 60_000 });
-				ctx.ui.notify(result.code === 0 ? `Stopped ${name}.` : `mux-job stop ${name} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}`,
+				const command = jobCommand(deps.home);
+				// On the job's own backend, which the dispatcher would not pick in a Herdr pane inside a Rex terminal: both
+				// selection variables (loomux reads LOOMUX_BACKEND first, the former mux-job MUX_BACKEND).
+				const backend = entry.mux.backend;
+				const result = await pi.exec("env", [`LOOMUX_BACKEND=${backend}`, `MUX_BACKEND=${backend}`, command, "stop", name],
+					{ timeout: 60_000 });
+				ctx.ui.notify(result.code === 0 ? `Stopped ${name}.` : `loomux-job stop ${name} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}`,
 					result.code === 0 ? "info" : "error");
 				refresh();
 				return;
@@ -459,7 +478,7 @@ export function createBackground(deps: Deps) {
 		};
 
 		pi.registerCommand("jobs", {
-			description: "Background jobs (Ctrl+B and mux-job): show output, focus its own pane, or stop one",
+			description: "Background jobs (Ctrl+B and loomux-job): show output, focus its own pane, or stop one",
 			getArgumentCompletions: (prefix: string) => {
 				const words = prefix.split(/\s+/);
 				const options = words.length > 1 ? names().map((name) => `${words[0]} ${name}`) : [...names(), "tail", "focus", "stop"];

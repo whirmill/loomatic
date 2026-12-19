@@ -406,6 +406,22 @@ func TestNoUsableRegistryIsOneErrorAndNoMachine(t *testing.T) {
 		[]any{0, map[string]string{"mux": "cannot list the saved machines: mux hosts timed out after 0.4 s"}})
 }
 
+// forge-task runs loomux (#310) where it is installed, its former name mux only where that alone is (a home the
+// switchover has not reached), and names the one it ran; without either, loomux.
+func TestTheRegistryIsLoomuxsOrItsFormerNamesWhereOnlyThatIsInstalled(t *testing.T) {
+	l := newListFixture(t)
+	equal(t, errorsOf(l.list(nil)), map[string]string{"mux": "cannot list the saved machines: loomux not found " +
+		"(forge-task reads them from `loomux hosts --json`: sync the mux component)"})
+	l.registry(emptyRegistry, 0, "")
+	l.writeFake("loomux", fakeScript)
+	l.file("loomux.out", "not json")
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: its output is not JSON"})
+	equal(t, l.calls(), []string{"loomux hosts --json --timeout=30"})
+	must(t, os.Remove(filepath.Join(l.bin, "loomux")))
+	equal(t, len(l.list(nil).Errors), 0)
+	equal(t, l.calls()[1:], []string{"mux hosts --json --timeout=30"})
+}
+
 // A mux that is found but cannot be executed (its #! interpreter is missing) is the Python's FileNotFoundError too.
 func TestAMuxWhoseInterpreterIsMissingIsNotFound(t *testing.T) {
 	l := newListFixture(t)
