@@ -495,14 +495,27 @@ wait`. The command word is matched by its base name, after leading `VAR=value` a
 `-u NAME`) and one optional `cd [-L|-P]... [--] [<dir>] &&`. The wait may pipe (`|`, `|&`) only to plain stdin
 filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,
 `--lines`, `--bytes`; never `-f`, `-F`, `--follow` or `--pid`), a bare `cat`, or `cut` with only `-c`/`-f` lists and
-`-d`; none takes a file operand. Comment and blank lines and a line break after `&&` or `|` are layout. Any other
-chaining (`&&`, `||`, `;`, `&`, a newline between two commands), any other pipe, a subshell, a command or process
-substitution (Bash 5.3's `${ cmd; }` and `${|cmd;}` included, quoted or not), a numeric or control escape in `$'...'`
-(`\x`, `\0`-`\7`, `\u`, `\U`, `\c`; `\'` and the letter escapes are read as Bash does) or a here-document is not an
-allowed wait; redirections are (`&>` and `&>>` included). The denial (Claude Code's `permissionDecision: deny`, exit
-0) names `loomux-job run <name> -- <command>`, then `loomux-job wait <name>` in the background, `loomux-service
-start` and the filters a wait may pipe to. It fails open: malformed
-input or an internal error is a diagnostic on stderr and exit 0, never exit 2. Its hook command is a POSIX `sh`
+`-d`; none takes a file operand or a redirection (`| tail -5 >/tmp/last` and `| tail -5 </dev/null` are denied). The
+wait itself may redirect (`2>&1`, `>file`, `&>` and `&>>` included). Comment and blank lines and a line break after
+`&&` or `|` are layout. Any other chaining (`&&`, `||`, `;`, `&`, a newline between two commands), any other pipe or a
+here-document or here-string is not an allowed wait.
+
+The guard models no shell expansion: a wait must be a plain command line, every word one it reads with certainty in
+Bash and zsh alike. Unquoted text holds only letters, digits and `_./:=,@%+-`, a `~` that starts a word, blanks,
+newlines as layout, comments (a `#` that starts a word, to the line's end) and the operators and redirections above.
+`'...'` holds anything, newlines included (a multi-line prompt; nothing in single quotes is special in either shell,
+so the closing quote is the next `'` and a newline there separates nothing). `"..."` holds anything but `$`, a
+backtick, `\` and `!`. Any `$`, `\`, backtick, `{`, `}`, `[`, `]`, `*`, `?`, `(`, `)`, `!` or other byte outside single
+quotes is not a wait, so `$'...'` and `$"..."` are not decoded, `\<newline>` does not continue a line and `${X}`,
+`$[...]`, brace expansion and globs never reach a wait. A mid-word `#` or `~` is denied too: zsh's `EXTENDED_GLOB`
+reads them as glob operators. A quoted digit word before a redirection (`"3">x`) is an argument, not an IO number.
+This replaces an earlier lexer that modelled Bash's quoting and expansions, which the reviews of #345 kept
+desynchronizing (`$$'...'`, `\<newline>` inside two-byte constructs, nested quotes in `"${X:-"..."}"`).
+
+The denial (Claude Code's `permissionDecision: deny`, exit 0) names `loomux-job run <name> -- <command>`, then
+`loomux-job wait <name>` in the background, `loomux-service start`, the filters a wait may pipe to and the plain
+command line rule. It fails open: malformed input or an internal error is a diagnostic on stderr and exit 0, never
+exit 2. Its hook command is a POSIX `sh`
 prefilter that returns without spawning `loomux` when `LOOMUX_BG_GUARD=0` (the user's switch, in Claude Code's own
 environment), outside Rex and Herdr, without the binary, or when the payload asks for no background run. A future
 Claude Code that renames `run_in_background` makes the guard a silent no-op: check the field on a pin bump.
