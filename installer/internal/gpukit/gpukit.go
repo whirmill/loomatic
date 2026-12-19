@@ -1,8 +1,7 @@
 // Package gpukit plans and applies an opt-in GPU kit component (colab-llm, vast-llm, azure-llm) from the one install
-// spec, tools/gpu/install/kits.toml: the Python's tools/gpu/install/gpu_install.py and the gpu_common helpers it
-// uses (link checks, locked and atomic writes, the additive Pi merge). The provider's Pi models (pi_models, the
-// profile validation the launcher shares) stay in the provider's Python module until the gpu unit's port: Models runs
-// it in an isolated python3 and reads its JSON.
+// spec, tools/gpu/install/kits.toml: the Python installer's gpu_install.py (link checks, locked and atomic writes, the
+// additive Pi merge). The provider's Pi models (the profile validation the launchers share) are the gpu unit's:
+// GoModels runs the kit's installed gpu-provider pi-models and reads its JSON.
 package gpukit
 
 import (
@@ -19,7 +18,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/whirmill/loomatic/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/installer/internal/paths"
 	"github.com/whirmill/loomatic/installer/internal/picfg"
 	"github.com/whirmill/loomatic/installer/internal/py"
@@ -559,61 +557,39 @@ type Write struct {
 	Previous *string
 }
 
-// ModelsFunc renders the provider's Pi models (the provider module's pi_models).
+// ModelsFunc renders the provider's Pi models; a nil one (the doctor's preflight, a dry run) leaves them out.
 type ModelsFunc func(repo, home, kit string, port string) (*py.Object, error)
 
-// PythonModels runs the provider module's pi_models(repo, home, port) in an isolated python3 from the checkout and
-// reads its JSON: the profile validation stays the launcher's own until the gpu unit's Go port.
-func PythonModels(python string, environ []string) ModelsFunc {
+// GoModels runs `<command> pi-models KIT REPO HOME PORT` (command: the gpu-provider the kit component installed into
+// ~/.local/bin, the gpu unit's one implementation of the profile validation the launchers share) and reads its JSON
+// object. A refusal (exit 1) is its ValueError's message, any other failure names the command and its last line.
+func GoModels(command string, environ []string) ModelsFunc {
 	return func(repo, home, kit, port string) (*py.Object, error) {
-		spec, err := LoadSpec(repo)
-		if err != nil {
-			return nil, err
-		}
-		entry, err := spec.Kit(kit)
-		if err != nil {
-			return nil, err
-		}
-		lib := filepath.Join(repo, "tools/gpu/providers", py.Str(entry.Value("provider")), "lib")
-		code := "import json, sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\n" +
-			"sys.path.insert(0, sys.argv[2])\nmodule = __import__(sys.argv[3])\n" +
-			"print(json.dumps(module.pi_models(Path(sys.argv[4]), Path(sys.argv[5]), sys.argv[6])))\n"
-		command := exec.Command(python, "-I", "-B", "-c", code, filepath.Join(repo, "tools/gpu/lib"), lib,
-			py.Str(entry.Value("models")), repo, home, port)
-		command.Env = environ
+		run := exec.Command(command, "pi-models", kit, repo, home, port)
+		run.Env = environ
 		var stderr strings.Builder
-		command.Stderr = &stderr
-		output, err := command.Output()
+		run.Stderr = &stderr
+		output, err := run.Output()
 		if err != nil {
 			lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
 			last := lines[len(lines)-1]
+			if last == "" {
+				last = err.Error()
+				if exit, ok := err.(*exec.ExitError); ok {
+					last = fmt.Sprintf("exit %d", exit.ExitCode())
+				}
+			}
 			if _, message, ok := strings.Cut(last, "ValueError: "); ok {
 				return nil, errorf("%s", message)
 			}
-			return nil, errorf("%s's Pi models (%s.pi_models) failed: %s", kit, py.Str(entry.Value("models")), last)
+			return nil, errorf("%s's Pi models (gpu-provider pi-models) failed: %s", kit, last)
 		}
 		value, err := py.Loads(string(output))
-		if err != nil {
-			return nil, err
-		}
 		object, ok := value.(*py.Object)
-		if !ok {
+		if err != nil || !ok {
 			return nil, errorf("%s's Pi models are not a JSON object", kit)
 		}
 		return object, nil
-	}
-}
-
-// DefaultModels is PythonModels on the first python3 on PATH that runs Python 3.11+.
-func DefaultModels(environ []string) ModelsFunc {
-	return func(repo, home, kit, port string) (*py.Object, error) {
-		path, _ := paths.Lookup(paths.ListEnviron(environ), "PATH")
-		python := hconfig.BootstrapPython(path)
-		if python == "" {
-			return nil, errorf("the %s kit's Pi models need python3 (3.11 or newer) on PATH until the gpu unit's Go "+
-				"port", kit)
-		}
-		return PythonModels(python, environ)(repo, home, kit, port)
 	}
 }
 
@@ -643,14 +619,16 @@ func (s *Spec) Plan(repo, home, kit string, env []string, models ModelsFunc) ([]
 	before := map[string]*string{}
 	repoReal := skills.Resolve(repo)
 	for _, path := range all {
+		// A target inside the repository is refused as such first, also where a symlinked root (macOS /tmp) leads
+		// there: both sides resolved (#309).
+		if resolved := skills.Resolve(path); resolved == repoReal || strings.HasPrefix(resolved, repoReal+"/") {
+			return nil, errorf("%s target must not be inside the repository", name)
+		}
 		if err := SafeTarget(path); err != nil {
 			return nil, err
 		}
 		if before[path], err = Fingerprint(path); err != nil {
 			return nil, err
-		}
-		if resolved := skills.Resolve(path); resolved == repoReal || strings.HasPrefix(resolved, repoReal+"/") {
-			return nil, errorf("%s target must not be inside the repository", name)
 		}
 	}
 	formers, _ := s.FormerDirs(kit)
@@ -672,9 +650,11 @@ func (s *Spec) Plan(repo, home, kit string, env []string, models ModelsFunc) ([]
 	if !ok {
 		portValue = py.Str(port[1])
 	}
-	provider, err := models(repo, home, kit, portValue)
-	if err != nil {
-		return nil, err
+	var provider *py.Object
+	if models != nil {
+		if provider, err = models(repo, home, kit, portValue); err != nil {
+			return nil, err
+		}
 	}
 	files, err := s.Files(kit)
 	if err != nil {
@@ -775,9 +755,11 @@ func (s *Spec) Plan(repo, home, kit string, env []string, models ModelsFunc) ([]
 	if err != nil {
 		return nil, err
 	}
-	merged, err := MergeModels(currentModels, provider, providerName)
-	if err != nil {
-		return nil, err
+	merged := currentModels
+	if provider != nil {
+		if merged, err = MergeModels(currentModels, provider, providerName); err != nil {
+			return nil, err
+		}
 	}
 	if !py.Equal(merged, currentModels) {
 		writes = append(writes, Write{Path: modelsPath, Content: []byte(py.MustDumps(merged,

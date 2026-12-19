@@ -303,6 +303,19 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 					`"python3 '{home}/.local/share/agent-memory/agent-memory-hook' antigravity", "timeout": 30}]}}`},
 			twice: true},
 		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "engram-memory", "--format", "text"}},
+		// #309: a GPU kit is stopped whole without the pinned Go (its plan renders the Pi models with its gpu-provider):
+		// a Python-era kit (record, marker, receipt and a helper) stays as it is and recorded, twice; a former colab-qwen
+		// kit's directories are not moved; the doctor checks a kit without its Go commands; a dry run names the builds and the Pi models.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "vast-llm"},
+			seed: map[string]string{recordPath: `{"format": 1, "components": ["vast-llm"]}`,
+				".local/state/loomatic/vast-llm.installed":     "vast-llm installed by loomatic bootstrap\n",
+				".local/share/vast-llm/.loomatic-managed.json": `{"files": {}}`,
+				".local/share/vast-llm/lib/vast_profiles.py":   "# the former helper\n"}, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "colab-llm"},
+			seed: map[string]string{".local/state/colab-qwen/ssh/id_ed25519": "not-a-key-test-fixture",
+				".local/share/colab-qwen/colab-qwen": "#!/bin/sh\n"}},
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "vast-llm,azure-llm,colab-llm", "--format", "text"}},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "azure-llm,vast-llm"}},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))

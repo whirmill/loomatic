@@ -50,7 +50,8 @@ class CustomKind:
 
     installer: str  # module that renders its files (an installer/lib/loomatic_installer name, or a repository path outside it)
     # codex, pi: BootstrapApp methods; managed: module.plan writes with backups; kit: module.plan(repo, home, component)
-    # + module.apply(writes, component), the component's entry of its install spec (tools/gpu/install/kits.toml)
+    # + module.apply(writes, component), the component's entry of its install spec (tools/gpu/install/kits.toml), its Pi
+    # models rendered by the gpu-provider its go sync roots install (gpu_install.gpu_models)
     style: str
     module: ModuleType | None = None
     label: str = ""
@@ -73,7 +74,7 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_orchestration": CustomKind("orchestration_config.py", "managed", orchestration_config, "Orchestration",
                                      preflight=True),
     # The GPU kits (colab-llm, vast-llm, azure-llm): one planner over one install spec, tools/gpu/install/kits.toml.
-    "sync_gpu_kit": CustomKind("tools/gpu/install/gpu_install.py", "kit", gpu_install, "GPU kit"),
+    "sync_gpu_kit": CustomKind("gpu_install.py", "kit", gpu_install, "GPU kit"),
 }
 
 def split_selector(raw: str) -> list[str]:

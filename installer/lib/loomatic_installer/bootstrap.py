@@ -10,8 +10,8 @@ def _is_preview(argv: list[str]) -> bool:
 
 
 # Set this before any file-backed import (including __future__) so no command writes import caches into the
-# checkout: a standalone preview, and every install, whose imports reach installer/lib and the kits' libraries
-# (tools/gpu/lib, tools/gpu/providers/{colab,vast,azure}/lib), where the bytecode guards of their tests would find them.
+# checkout: a standalone preview, and every install, whose imports reach installer/lib, where the bytecode guards of
+# the tests would find them.
 if __name__ == "__main__":
     sys.dont_write_bytecode = True
 

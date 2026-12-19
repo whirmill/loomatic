@@ -679,6 +679,16 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	a.runComponents = a.EffectiveComponents(components, skipDependencyInstall)
 	spec := (*gpukit.Spec)(nil)
 	for _, name := range a.KitComponents(components) {
+		// A configuration-only sync that cannot build the kit's Go commands leaves the kit as it is (GoOnly).
+		if skipDependencyInstall && a.GoOnly(name) {
+			ready, err := a.GoReady(name)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				continue
+			}
+		}
 		if spec == nil {
 			var err error
 			if spec, err = a.gpuSpec(); err != nil {

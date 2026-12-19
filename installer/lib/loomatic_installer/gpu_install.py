@@ -1,39 +1,183 @@
 #!/usr/bin/env python3
-"""Plan and apply an opt-in GPU kit component (colab-llm, vast-llm, azure-llm) from the one install spec, kits.toml.
+"""Plan and apply an opt-in GPU kit component (colab-llm, vast-llm, azure-llm) from the one install spec,
+tools/gpu/install/kits.toml (the installer's sync_gpu_kit components; its Go port is installer/internal/gpukit).
 
-The installer runs it for the manifest's sync_gpu_kit components: plan(repo, home, kit) lists the writes (and
-removals) without touching anything, apply(writes) checks each target is still what the plan saw and writes it
-atomically. Never touches a provider, a credential store or a kit's runtime state (the one secret a spec names is
-copied from the environment or secrets.zsh, never logged). Replaces the three kit planners (colab_llm.py, vast_llm.py,
-azure_llm.py) with the same receipts, link checks, atomic writes and additive Pi merge.
+plan(repo, home, kit, models=...) lists the writes (and removals) without touching anything, apply(writes) checks each
+target is still what the plan saw and writes it atomically. Never touches a provider, a credential store or a kit's
+runtime state (the one secret a spec names is copied from the environment or secrets.zsh, never logged). The kit's Pi
+models (the provider's profiles, validated as its launcher validates them) come from the gpu unit's one Go
+implementation, `gpu-provider pi-models` (gpu_models), which the kit component builds into ~/.local/bin before its
+files: the doctor's preflight and a dry run plan without them. Moved from tools/gpu/install (#309), with the gpu_common
+helpers it used (the link checks, the configuration lock, atomic writes and the additive Pi merge), so tools/gpu keeps
+no Python run on Loomatic's machines; it goes with the Python installer (stage 7).
 """
 from __future__ import annotations
 
 import contextlib
+import copy
+import fcntl
 import functools
 import hashlib
-import importlib
 import json
 import os
 import shlex
 import stat
-import sys
+import subprocess
+import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
-GPU = Path(__file__).resolve().parents[1]
-SPEC_PATH = Path(__file__).resolve().parent / "kits.toml"
-sys.path.insert(0, str(GPU / "lib"))
-from gpu_common import (  # noqa: E402
-    allow_models, fingerprint, merge_models, read_object, safe_target, write_private)
-from gpu_common import configuration_lock as configuration_lock  # noqa: E402  (re-exported: bootstrap_app/install.py)
-from loomatic_paths import RECEIPT_NAME  # noqa: E402
-from pi_config import PACKAGE_FILES, PACKAGES_SOURCE, enable_gpu_kit, load_secrets  # noqa: E402
+from loomatic_paths import RECEIPT_NAME
+from pi_config import PACKAGE_FILES, PACKAGES_SOURCE, enable_gpu_kit, load_secrets
 
+SPEC_PATH = Path(__file__).resolve().parents[3] / "tools/gpu/install/kits.toml"
+# A kit's Pi models: (kit, port) -> the provider object merged into Pi's models.json; None: not rendered (a preflight).
+Models = Callable[[str, str], dict[str, Any]]
+
+
+def read_object(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        result = json.loads(path.read_text())
+    except (ValueError, OSError):
+        raise ValueError(f"Cannot read JSON object: {path} (contents suppressed)") from None
+    if not isinstance(result, dict):
+        raise ValueError(f"Expected JSON object: {path}")
+    return result
+
+
+def seed_fields(current: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
+    result = copy.deepcopy(current)
+    for key, value in defaults.items():
+        if key not in result:
+            result[key] = copy.deepcopy(value)
+        elif isinstance(value, dict) and isinstance(result[key], dict):
+            result[key] = seed_fields(result[key], value)
+    return result
+
+
+def merge_models(current: dict[str, Any], desired: dict[str, Any], name: str = "colab") -> dict[str, Any]:
+    """Fill missing fields/models of provider NAME, never overwrite local fields or other providers."""
+    result = copy.deepcopy(current)
+    providers = result.setdefault("providers", {})
+    if not isinstance(providers, dict):
+        raise ValueError("Pi providers must be an object")
+    entry = providers.setdefault(name, {})
+    if not isinstance(entry, dict):
+        raise ValueError(f"Pi {name} provider must be an object")
+    models = entry.get("models", [])
+    if not isinstance(models, list) or any(not isinstance(m, dict) or not isinstance(m.get("id"), str) for m in models):
+        raise ValueError(f"Pi {name} models must have string IDs")
+    if len({m["id"] for m in models}) != len(models):
+        raise ValueError(f"Duplicate Pi {name} model IDs")
+    defaults = {m["id"]: m for m in desired["models"]}
+    merged = [seed_fields(model, defaults.pop(model["id"], {})) for model in models]
+    merged.extend(defaults.values())
+    providers[name] = seed_fields(entry, {k: v for k, v in desired.items() if k != "models"})
+    providers[name]["models"] = merged
+    return result
+
+
+def allow_models(settings: dict[str, Any], pattern: str) -> dict[str, Any]:
+    """Return settings whose existing enabledModels scope also matches PATTERN (a Pi glob like `vast/*`).
+
+    Without an enabledModels list Pi offers every model, so none is created; local entries and order stay."""
+    scope = settings.get("enabledModels")
+    if scope is None:
+        return settings
+    if not isinstance(scope, list):
+        raise ValueError("Pi enabledModels must be an array")
+    return settings if pattern in scope else {**settings, "enabledModels": [*scope, pattern]}
+
+
+def safe_target(path: Path) -> None:
+    """Fail closed on links, including dangling links and ancestor links."""
+    if not path.is_absolute():
+        raise ValueError("Colab/Pi paths must be absolute")
+    for parent in (path, *path.parents):
+        if parent.is_symlink():
+            raise ValueError(f"Refusing symlinked Colab/Pi path: {parent}")
+    if path.exists() and not path.is_file():
+        raise ValueError(f"Expected regular file: {path}")
+
+
+@contextlib.contextmanager
+def configuration_lock(roots: list[Path]) -> Iterator[None]:
+    """Serialize the installers and every kit's pi-sync (gpu-provider's Go commands take the same lock files);
+    external editors still require one-writer discipline."""
+    descriptors = []
+    try:
+        for root in sorted(set(roots)):
+            digest = hashlib.sha256(str(root).encode()).hexdigest()
+            lock = Path(tempfile.gettempdir()) / f"colab-llm-{os.getuid()}-{digest}.lock"
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            descriptors.append(fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError("Another Colab configuration writer is active; retry later") from None
+        yield
+    finally:
+        for fd in reversed(descriptors):
+            os.close(fd)
+        # Keep lock inodes: unlinking could split locks between waiting writers.
+
+
+def fingerprint(path: Path) -> str | None:
+    safe_target(path)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+_UNCHECKED = object()
+
+
+def write_private(path: Path, content: bytes, mode: int = 0o600, *, expected: str | None | object = _UNCHECKED) -> None:
+    safe_target(path)
+    if expected is not _UNCHECKED and fingerprint(path) != expected:
+        raise ValueError(f"Colab target changed concurrently; retry with one writer: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".colab-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+            os.fchmod(handle.fileno(), mode)
+        if expected is not _UNCHECKED and fingerprint(path) != expected:
+            raise ValueError(f"Colab target changed concurrently; retry with one writer: {path}")
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def gpu_models(command: Path, repo: Path, home: Path, *, environ: dict[str, str] | None = None) -> Models:
+    """The kit's Pi models from the gpu unit's Go code: `<command> pi-models KIT REPO HOME PORT` (command: the
+    gpu-provider the kit component installed into ~/.local/bin), its JSON object. A refusal (exit 1) raises its
+    ValueError's message, any other failure names the command and its last line."""
+    def render(kit: str, port: str) -> dict[str, Any]:
+        try:
+            result = subprocess.run([str(command), "pi-models", kit, str(repo), str(home), port],
+                                    env=dict(os.environ if environ is None else environ), stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=120, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ValueError(f"{kit}'s Pi models (gpu-provider pi-models) failed: {error}") from None
+        if result.returncode != 0:
+            lines = result.stderr.strip().splitlines() or [f"exit {result.returncode}"]
+            last = lines[-1]
+            if "ValueError: " in last:
+                raise ValueError(last.split("ValueError: ", 1)[1])
+            raise ValueError(f"{kit}'s Pi models (gpu-provider pi-models) failed: {last}")
+        try:
+            value = json.loads(result.stdout)
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise ValueError(f"{kit}'s Pi models are not a JSON object")
+        return value
+    return render
 
 
 @functools.cache
@@ -142,14 +286,6 @@ def former_dirs(kit: str) -> tuple[str, ...]:
     return (f".local/state/{old}", f".local/share/{old}", f".config/{old}") if old else ()
 
 
-def models_module(kit: str) -> ModuleType:
-    """The provider module (tools/gpu/providers/<provider>/lib) whose pi_models renders the kit's Pi provider."""
-    lib = GPU / "providers" / spec(kit)["provider"] / "lib"
-    if str(lib) not in sys.path:
-        sys.path.insert(0, str(lib))
-    return importlib.import_module(spec(kit)["models"])
-
-
 def paths(repo: Path, home: Path, kit: str) -> list[Path]:
     """Every path the kit's plan reads or writes."""
     entry, code, agent = spec(kit), code_dir(home, kit), agent_dir(home)
@@ -205,22 +341,27 @@ def migrate(home: Path, kit: str, *, dry_run: bool, log: Callable[[str], None]) 
     return moves
 
 
-def plan(repo: Path, home: Path, kit: str) -> list[Write]:
+def plan(repo: Path, home: Path, kit: str, models: Models | None = None) -> list[Write]:
+    """The kit's writes. models renders its Pi provider (gpu_models), merged into Pi's models.json after it validates
+    the profiles (never install profiles the launcher would reject); None (the doctor's preflight, a dry run) plans
+    the rest without it."""
     entry, name = spec(kit), label(kit)
     code, agent = code_dir(home, kit), agent_dir(home)
     before = {}
     for path in paths(repo, home, kit):
-        safe_target(path)
-        before[path] = fingerprint(path)
+        # A target inside the repository is refused as such first, also where a symlinked root (macOS /tmp) leads
+        # there: both sides resolved (#309).
         if path.resolve().is_relative_to(repo.resolve()):
             raise ValueError(f"{name} target must not be inside the repository")
+        safe_target(path)
+        before[path] = fingerprint(path)
     # A dry run before a renamed kit's move (migrate) reads the receipt where it still is.
     former = home / former_dirs(kit)[1] if former_dirs(kit) else None
     moved = code.exists() or former is None or not former.is_dir() or former.is_symlink()
     hashes = read_receipt(code if moved else former, name)
     port_name, port_default = entry["port"]
     # Never install profiles the launcher would reject: the provider's Pi models validate them first.
-    pi_provider = models_module(kit).pi_models(repo, home, os.environ.get(port_name, port_default))
+    pi_provider = models(kit, os.environ.get(port_name, port_default)) if models is not None else None
     desired = {f"code/{target}": (code / target, (repo / source).read_bytes(), 0o755 if executable else 0o644)
                for target, (source, executable) in files(kit).items()}
     launcher = f'#!/usr/bin/env bash\n# Managed {kit} launcher by loomatic.\nexec {shlex.quote(str(code / kit))} "$@"\n'
@@ -254,11 +395,11 @@ def plan(repo: Path, home: Path, kit: str) -> list[Write]:
     merged_settings = allow_models(enable_gpu_kit(current_settings, provider), f"{provider}/*")
     if merged_settings != current_settings:
         writes.append(Write(settings, (json.dumps(merged_settings, indent=2) + "\n").encode()))
-    models = agent / "models.json"
-    current_models = read_object(models)
-    merged = merge_models(current_models, pi_provider, name=provider)
+    models_path = agent / "models.json"
+    current_models = read_object(models_path)
+    merged = merge_models(current_models, pi_provider, name=provider) if pi_provider is not None else current_models
     if merged != current_models:
-        writes.append(Write(models, (json.dumps(merged, indent=2) + "\n").encode()))
+        writes.append(Write(models_path, (json.dumps(merged, indent=2) + "\n").encode()))
     if "secret" in entry:
         # The environment or ~/.config/zsh/secrets.zsh is the source of truth; without one the target is left alone.
         # Never in the receipt or any log line.
