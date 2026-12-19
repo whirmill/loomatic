@@ -787,7 +787,8 @@ def test_the_closures_follow_the_declarations() -> None:
     # loomux reads the installer manifest in place (its Herdr plugin and command-name tests), not the engine.
     assert "installer/manifest.toml" in closure(UNITS["loomux"]) and "installer/**" not in closure(UNITS["loomux"])
     assert "installer/**" not in closure(UNITS["discord"])
-    assert UNITS["installer"].kind == "go" and UNITS["installer"].reads == ["installer"]
+    # dotfiles/nvim: the setup-nvim tests compare its toolchain minimums with the health check's.
+    assert UNITS["installer"].kind == "go" and UNITS["installer"].reads == ["dotfiles/nvim", "installer"]
     assert {"tools/gpu/**", "tools/loomux/**"} <= set(closure(UNITS["installer"]))
     assert not {"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**", ".agents/forge.toml",
                 ".github/workflows/**"} & set(closure(UNITS["installer"]))

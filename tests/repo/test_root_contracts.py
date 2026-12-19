@@ -9,7 +9,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-import go_installer
+from loomatic_testkit import go_installer
 
 # The renders come from the installer itself (`installer/sync render-contracts --print`, #311: the Python engine's
 # render_contracts is the Go contracts package, whose tests check the render's and the profile's mechanics and the

@@ -16,6 +16,7 @@ on:
     paths:
       - ".github/workflows/_go-unit.yml"
       - ".github/workflows/unit-installer.yml"
+      - "dotfiles/nvim/**"
       - "go.mod"
       - "go.sum"
       - "installer/**"

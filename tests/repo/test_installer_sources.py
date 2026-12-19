@@ -17,7 +17,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-import go_installer
+from loomatic_testkit import go_installer
 import skill_sources as skill_selection
 
 REPO = Path(__file__).resolve().parents[2]

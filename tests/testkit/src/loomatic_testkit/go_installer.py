@@ -1,10 +1,10 @@
-"""The Go installer for the repository tests (#311: the Python engine they imported is gone).
+"""The Go installer for the Python suites (tests/repo, tests/dotfiles; #311: the Python engine they imported is gone).
 
 pinned_go() finds the machine's Go at installer/mise.toml's pin (the go on PATH, as setup-go puts it, else mise's
 install under the user's real home: the test kit's HOME is a temporary one) with that user's module and build caches;
 go_env() is the environment a go command runs in (offline from the module cache, the pinned toolchain only, the
 caches kept). installer() builds tools/installer/cmd/loomatic-sync once per session and run() runs it as installer/sync
-does (LOOMATIC_SYNC_ROOT, LOOMATIC_SYNC_PROG). (skills/selection.toml: skill_sources.py.) Without the pinned Go, a test that needs
+does (LOOMATIC_SYNC_ROOT, LOOMATIC_SYNC_PROG). (skills/selection.toml: tests/repo/skill_sources.py.) Without the pinned Go, a test that needs
 the installer is skipped (never passing).
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 GO_PIN = str(tomllib.loads((ROOT / "installer/mise.toml").read_text(encoding="utf-8"))["tools"]["go"])
 
 

@@ -8,5 +8,5 @@
 uses = ["gpu", "loomux"]
 # The repository trees its suites read in place outside the unit: installer/ (the manifest, the profiles, the package
 # lists and mise pins, the entry point and the bootstrap its tests run, the Node probes), which the fixture repository
-# copies whole.
-reads = ["installer"]
+# copies whole; dotfiles/nvim, whose health-check minimums the setup-nvim tests compare with its toolchain.
+reads = ["dotfiles/nvim", "installer"]

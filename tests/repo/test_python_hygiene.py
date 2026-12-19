@@ -23,7 +23,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 
-import go_installer  # noqa: E402
+from loomatic_testkit import go_installer  # noqa: E402
 
 # A python3 that runs the script it is given as Python 3.9 would see itself (version_info and version), on the
 # real interpreter: a launcher's version check takes it for macOS's /usr/bin/python3.

@@ -7,7 +7,7 @@ import re
 import tomllib
 from pathlib import Path
 
-import go_installer
+from loomatic_testkit import go_installer
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SOURCES_DOC = ROOT / "docs/package-sources.md"

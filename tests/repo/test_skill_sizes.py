@@ -10,7 +10,7 @@ import unittest
 from collections.abc import Iterable
 from pathlib import Path
 
-import go_installer
+from loomatic_testkit import go_installer
 import skill_sources as skill_selection
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -11,7 +11,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-import go_installer
+from loomatic_testkit import go_installer
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text(encoding="utf-8"))
