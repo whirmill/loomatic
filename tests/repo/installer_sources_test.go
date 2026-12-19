@@ -188,7 +188,8 @@ var stubHistory = map[string]string{
 	"docs/bootstrap.md": "one-release forwarding stubs|removed `scripts/bootstrap.py` stub",
 	"tools/installer/internal/hconfig/hookfixtures_test.go":           "", // the frozen hook lines
 	"tools/installer/internal/hconfig/python_hygiene_upgrade_test.go": "", // an upgraded home's former stubs
-	"tests/repo/compare_staged_homes.py":                              "",
+	"tests/stagedhomes/stagedhomes.go":                                "", // its refusal of a pre-#311 revision
+	"tests/stagedhomes/stagedhomes_test.go":                           "",
 	"tests/repo/installer_sources_test.go":                            "", // this table
 }
 
@@ -253,35 +254,6 @@ func TestThePolicyPostMergeIsTheConfigurationOnlySync(t *testing.T) {
 	}
 	if command, _ := table(tomlMap(t, ".agents/forge.toml"), "post_merge")["command"].(string); command != "installer/sync "+found[0][1] {
 		t.Errorf("post_merge %q, the suite's %q", command, "installer/sync "+found[0][1])
-	}
-}
-
-// PythonPinSourcesTests: every workflow's `uv python install` and `uv sync` reads the pin.
-
-func TestCIWorkflowsReadPythonVersionPinInsteadOfHardcoding(t *testing.T) {
-	var installs int
-	version := regexp.MustCompile(`\b3\.\d+(?:\.\d+)?\b`)
-	syncVersion := regexp.MustCompile(`(?:--python|-p)(?:=|\s+)3\.\d+(?:\.\d+)?\b`)
-	for _, path := range append(glob(t, repoRoot(t), ".github/workflows/*.yml"), glob(t, repoRoot(t), ".github/workflows/*.yaml")...) {
-		for number, raw := range strings.Split(readFile(t, path), "\n") {
-			stripped := strings.TrimSpace(raw)
-			if strings.HasPrefix(stripped, "#") {
-				continue
-			}
-			code, _, _ := strings.Cut(stripped, "#")
-			if regexp.MustCompile(`\buv\s+python\s+install\b`).MatchString(code) {
-				installs++
-				if version.MatchString(code) {
-					t.Errorf("%s:%d hardcodes a Python version in `uv python install`: %q", filepath.Base(path), number+1, code)
-				}
-			}
-			if regexp.MustCompile(`\buv\s+sync\b`).MatchString(code) && syncVersion.MatchString(code) {
-				t.Errorf("%s:%d hardcodes a Python version in `uv sync`: %q", filepath.Base(path), number+1, code)
-			}
-		}
-	}
-	if installs == 0 {
-		t.Error("no `uv python install` step")
 	}
 }
 

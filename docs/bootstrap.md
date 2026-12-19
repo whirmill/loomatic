@@ -672,9 +672,7 @@ Details, setup and troubleshooting: [GitHub keys](github-keys.md).
 
 The commands are in [AGENTS.md](../AGENTS.md#commands) and [CONTRIBUTING](../CONTRIBUTING.md#running-the-gate): a unit's
 tests (`go test ./tools/<unit>/...`, the installer's included), the repository and configuration tests (`go test
-./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`; `uv run pytest` for the Python ones left, `tests/repo`
-and `tests/testkit`), a Pi package's `node --test`, `uv run ruff
-check`, and `installer/sync verify [--changed [REF]]`, the installed-runtime probes. Run the focused tests of
+./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`), a Pi package's `node --test`, and `installer/sync verify [--changed [REF]]`, the installed-runtime probes. Run the focused tests of
 the area you changed; the runbooks list them. How pull requests are gated (feature pull requests into `develop` on the
 workstation, a `develop -> main` promotion with CI green and `verify --changed`): [the develop
 flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live beside the code:
@@ -683,17 +681,17 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   `GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0` (AGENTS.md,
   "Commands"); the Go test kit `tests/gokit` (its package comment), the Go pin
   and module checks `tests/repo/go_module_test.go`.
-- Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the test kit's pytest plugin (the hermetic
-  environment and temporary `HOME`), `tests/testkit/src/loomatic_testkit/plugin.py`; `system_path()` and
-  `check_gate_python.py`, `tests/testkit/src/gate_python.py`.
+- Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the Go test kit's `Main` and `Env` (the hermetic
+  environment and temporary `HOME`) and `SystemPath`, `tests/gokit/gokit.go`.
 - The installer's suites (Go, `tools/installer`) install from a fixture repository, never the checkout's trees:
   `tools/installer/internal/fixture` (its `testdata/tree`); pr-gate reruns the assertions about the real trees
   (`tests/repo/installer_cli_test.go`). A guard about secrets, privacy, machine-local data or neutrality always
   reads the real files.
-- A restructuring that must leave installed homes unchanged proves it with `python3 tests/repo/compare_staged_homes.py
-  --base <base> [--head HEAD]` (exit 0 equal, 1 different, 2 an install failed; usage in its docstring).
-- CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_python-unit.yml`,
-  `_node-unit.yml` and `_go-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`).
+- A restructuring that must leave installed homes unchanged proves it with `go run
+  ./tests/stagedhomes/cmd/compare-staged-homes --base <base> [--head HEAD]` (the Go environment above; exit 0 equal,
+  1 different, 2 an install failed; usage in `--help` and `tests/stagedhomes`' package comment).
+- CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_node-unit.yml`
+  and `_go-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`).
   `tests/repo/ci_paths_test.go` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
   `tools/<unit>/unit.toml`, with the Go module's files; its `reads` include the docs its suites compare)
   and to `.agents/forge.toml`'s `[[expected_jobs]]`; a change to any other doc runs only `pr-gate`. The workflows have

@@ -9,15 +9,13 @@
 uses = ["loomux"]
 # The repository trees and files its suites read in place outside the unit: the managed Rex app settings
 # (rex-app-settings), the Playwright CLI pin, its runtime probe and the browser-debug skill (browser-session), the
-# repository root's workspaces (wt-hydrate's own-repository plan) and the nightly-rerun workflow.
+# repository root's npm workspace (wt-hydrate's own-repository plan) and the nightly-rerun workflow.
 reads = [
     ".github/workflows/nightly-rerun.yml",
     "dotfiles/rex",
     "installer/mise.toml",
     "package-lock.json",
     "package.json",
-    "pyproject.toml",
     "skills/browser-debug",
     "tools/installer/internal/checks/browser.go",
-    "uv.lock",
 ]

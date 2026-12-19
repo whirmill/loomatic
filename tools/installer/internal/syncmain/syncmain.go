@@ -126,8 +126,6 @@ func Main(argv []string, prog string, deps Deps) (code int) {
 				Stdout: stdout, Stderr: stderr})
 		case Check:
 			return check(argv[1:], root, environ, stdout, stderr)
-		case Tables:
-			return tables(argv[1:], prog+" "+Tables, root, stdout, stderr)
 		case RenderCodexConfig, CodexSourceInventory:
 			home := lookup(environ, "HOME")
 			if home == "" {

@@ -1,11 +1,10 @@
 # One Node unit's checks (stage 7f, #174): a Pi package (pi-packages/<name>) or the Node test kit (tests/pi-testkit),
 # called by the unit-<name>.yml pull request workflows (Ubuntu) and by nightly.yml (Ubuntu and macOS; on macOS every
-# package in one job, one `package` line each, with its own `node-tests`/`python-tests` words). `npm ci` installs the
-# root lock (package-lock.json, the npm workspace of package.json); a Pi package's manifest check packs it without
-# writing it; `node --test` runs its hermetic test_*.mjs (no installed Pi SDK) when `node-tests` is on, so no workflow
-# runs an empty `node --test`; `python-tests` runs a package's Python-driven tests (none since pi-gpu's, #312). No
-# secret, login or model call. The pull request's head commit is checked out (not the merge ref); a scheduled run checks
-# out the default branch.
+# package in one job, one `package` line each, with its own `node-tests` word). `npm ci` installs the root lock
+# (package-lock.json, the npm workspace of package.json); a Pi package's manifest check packs it without writing it;
+# `node --test` runs its hermetic test_*.mjs (no installed Pi SDK) when `node-tests` is on, so no workflow runs an empty
+# `node --test`. No Python (#312: no Node test runs it). No secret, login or model call. The pull request's head commit
+# is checked out (not the merge ref); a scheduled run checks out the default branch.
 name: _node-unit
 
 on:
@@ -14,8 +13,8 @@ on:
       package:
         description: >-
           The package directory (pi-packages/<name>, tests/pi-testkit); several packages: one line each, the directory
-          followed by the words node-tests and python-tests that apply to it alone; every package's checks run, and
-          the job fails if any did
+          followed by the word node-tests when it applies to it alone; every package's checks run, and the job fails if
+          any did
         required: true
         type: string
       timeout-minutes:
@@ -30,16 +29,6 @@ on:
         default: ubuntu-latest
       node-tests:
         description: "Run every package's test_*.mjs with node --test"
-        required: false
-        type: boolean
-        default: false
-      python:
-        description: "The pinned Python as python3 (a package whose tests or CLIs run it; python-tests)"
-        required: false
-        type: boolean
-        default: false
-      python-tests:
-        description: "Run every package's Python-driven tests (its test_*.py) with pytest, the locked dev group"
         required: false
         type: boolean
         default: false
@@ -84,32 +73,11 @@ jobs:
           GOWORK: "off"
         run: go mod download
 
-      # uv's managed CPython at the repository's pin (.python-version), as on the workstations.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: ${{ inputs.python || inputs.python-tests || contains(inputs.package, 'python-tests') }}
-        with:
-          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
-          enable-cache: false
-      - name: Install the pinned Python (.python-version) as python3
-        if: ${{ inputs.python || inputs.python-tests || contains(inputs.package, 'python-tests') }}
-        run: |
-          uv python install --default
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install tools (macOS)
-        if: ${{ runner.os == 'macOS' && (inputs.python-tests || contains(inputs.package, 'python-tests')) }}
-        # The kits' job shell targets bash 4+ and coreutils' timeout, as a workstation with Homebrew has them.
-        run: |
-          brew install bash coreutils
-          [ -e "$(brew --prefix)/bin/timeout" ] || ln -s "$(brew --prefix)/bin/gtimeout" "$(brew --prefix)/bin/timeout"
-          "$(brew --prefix)/bin/timeout" --version | head -n 1
-
       - name: Tool versions
         run: |
           node --version
           npm --version
           if command -v go >/dev/null; then go version; fi
-          if command -v python3 >/dev/null; then python3 --version; fi
 
       - name: Install the workspace (npm ci)
         id: workspace
@@ -160,28 +128,3 @@ jobs:
           done <<< "$PACKAGES"
           exit "$status"
 
-      - name: Install the dev group
-        id: devgroup
-        if: ${{ !cancelled() && steps.workspace.outcome == 'success' && (inputs.python-tests || contains(inputs.package, 'python-tests')) }}
-        run: uv sync --locked
-
-      - name: Python tests
-        if: ${{ !cancelled() && steps.devgroup.outcome == 'success' }}
-        env:
-          PACKAGES: ${{ inputs.package }}
-          PYTHON_TESTS: ${{ inputs.python-tests }}
-        run: |
-          status=0
-          while read -r package words; do
-            [ -n "$package" ] || continue
-            case " $words " in *" python-tests "*) ;; *) [ "$PYTHON_TESTS" = true ] || continue ;; esac
-            echo "::group::pytest $package"
-            rc=0
-            uv run --locked pytest "$package" -n auto -ra || rc=$?
-            echo "::endgroup::"
-            if [ "$rc" -ne 0 ]; then
-              status=1
-              echo "::error title=python tests failed (exit $rc)::$package"
-            fi
-          done <<< "$PACKAGES"
-          exit "$status"

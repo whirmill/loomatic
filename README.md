@@ -137,7 +137,7 @@ Otherwise change a default in the file named above in your checkout.
 
 ## Validation
 
-The commands (unit and repository tests, ruff, `installer/sync verify --changed`) are in
+The commands (unit and repository tests, `installer/sync verify --changed`) are in
 [AGENTS.md](AGENTS.md#commands) and [CONTRIBUTING](CONTRIBUTING.md#running-the-gate); the tests never install
 dependencies, log in or run model inference. How pull requests and CI gate a change:
 [the develop flow](docs/orchestration.md#gating-pull-requests-the-develop-flow), [validation](docs/bootstrap.md#validation).

@@ -107,9 +107,11 @@ its libc alone would add about 141 MB to the repository): an explicit install an
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
 `GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
 Go now (the last, loomux, #310), and so is the installer (#311: no Python entry point or fallback is left); the
-repository's Python test kit (`tests/testkit`) and the few Python tests on it (`tests/repo`'s staged-homes comparison
-and gate-python scan; the repository and configuration suites are Go since #312) are the Python left. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
-rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
+repository's tests are Go since #312, which retired the Python test kit, the uv workspace (`pyproject.toml`,
+`uv.lock`), Loomatic's ruff configuration and every Python CI step (`tests/repo/python_hygiene_test.go` and
+`ci_paths_test.go` keep it so). One exception stays Python by the owner's decision: the remote scripts of `tools/gpu`
+that run on rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards), which the Semgrep Python
+rules guard (`.semgrep/loomatic.yml`, scoped to them; owner, #312). Python and ruff otherwise stay the user's tools.
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
 non-interactive output (`gh`, `glab`, `kubectl`, `docker exec`) rather than an MCP server or a plugin. Example:

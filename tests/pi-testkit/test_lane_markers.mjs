@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Hermetic test of lane_markers.mjs and its Python twin lane_markers.py: on a simulated lane environment (its
-// variables, a shim directory twice on PATH, guard hook pairs between unrelated Git config pairs) both drop every
-// lane marker, keep and renumber the unrelated pairs and agree key for key; dropLaneMarkers cleans an environment in
-// place, and the runtime checks that build a fake environment call it (or the Python helper).
+// Hermetic test of lane_markers.mjs: on a simulated lane environment (its variables, a shim directory twice on PATH,
+// guard hook pairs between unrelated Git config pairs) it drops every lane marker and keeps and renumbers the
+// unrelated pairs; dropLaneMarkers cleans an environment in place, and the runtime checks that build a fake
+// environment call it. Its agreement with the Go test kit's gokit.WithoutLaneMarkers, key for key, is the Go test
+// TestGoAndNodeLaneMarkersAgree (lane_markers_test.go; #312: the Python twin retired with tests/testkit).
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +14,6 @@ import { dropLaneMarkers, withoutLaneMarkers } from "./lane_markers.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 const checks = path.join(root, "installer/checks");
-const testkit = path.join(root, "tests/testkit/src");
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "lane-markers-")));
 try {
 	const shims = path.join(base, "lane-shims");
@@ -57,17 +56,12 @@ try {
 		GIT_CONFIG_KEY_1: "hook.dotfiles-lane-guard.event", GIT_CONFIG_VALUE_1: "pre-push",
 	});
 	assert.deepEqual(onlyGuard, {});
-	// A count Git would not read leaves the pairs alone, as the Python helper does.
+	// A count Git would not read leaves the pairs alone, as the Go test kit does.
 	const odd = { GIT_CONFIG_COUNT: "x", GIT_CONFIG_KEY_0: "hook.dotfiles-lane-guard.event", GIT_CONFIG_VALUE_0: "y" };
 	assert.deepEqual(withoutLaneMarkers(odd), odd);
-
-	// The Python twin agrees key for key on every fixture.
-	const python = (env) => JSON.parse(execFileSync("python3", ["-I", "-c",
-		"import json, sys; sys.path.insert(0, sys.argv[1]); from lane_markers import without_lane_markers; "
-		+ "print(json.dumps(without_lane_markers(json.load(sys.stdin))))", testkit],
-	{ input: JSON.stringify(env), encoding: "utf8" }));
-	for (const env of [caller, onlyGuard, odd, { PATH: shims }, {}])
-		assert.deepEqual(sorted(python(env)), sorted(withoutLaneMarkers(env)), JSON.stringify(env));
+	// A PATH of only a shim directory becomes empty; an empty environment stays empty.
+	assert.deepEqual(withoutLaneMarkers({ PATH: shims }), { PATH: "" });
+	assert.deepEqual(withoutLaneMarkers({}), {});
 
 	// In place, on an environment object such as process.env.
 	const live = { ...caller };
@@ -81,8 +75,7 @@ try {
 	// check_worktrunk_runtime.py is the installer's Go probe since #311 (its WithoutLaneMarkers, tested in Go).
 	assert.match(source("worktrunk.go", path.join(root, "tools/installer/internal/checks")),
 		/env := append\(WithoutLaneMarkers\(deps\.environ\(\)\),/);
-	assert.match(source("environment.py", path.join(testkit, "loomatic_testkit")), /env = without_lane_markers\(env\)/,
-		"hermetic_env reuses the helper");
+	// The Go test kit's hermetic environment (gokit.Scrub) reuses its WithoutLaneMarkers: tests/gokit's TestScrub.
 } finally {
 	rmSync(base, { recursive: true, force: true });
 }
