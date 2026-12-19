@@ -85,8 +85,8 @@ projects/:id/merge_requests/<iid>/closes_issues`. Use the remote's host,
 bounded read of the paths you need), `gh run view --log-failed | tail -n 200`,
 `gh api` with `--jq`; `glab mr view/diff`, `glab ci get`, `glab ci trace | tail
 -n 200`. Bound every log and diff. Wait with one bounded watch, never
-watch plus polling: inside Rex or Herdr launch it via `mux-job run` (e.g.
-`mux-job run ci-pr-<n> -- timeout 30m gh pr checks <n> --watch --fail-fast`)
+watch plus polling: inside Rex or Herdr launch it via `loomux-job run` (e.g.
+`loomux-job run ci-pr-<n> -- timeout 30m gh pr checks <n> --watch --fail-fast`)
 and wait on it as your root contract's Processes paragraph says; outside
 Rex/Herdr run `timeout 30m gh pr checks <n> --watch --fail-fast`.
 Independent review: a fresh read-only delegated root (Rex or Herdr); post only when asked.

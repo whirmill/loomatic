@@ -35,7 +35,7 @@ INVARIANTS = (
     "Shell first, with bounded output", "--filter Q`", "no TUIs", "ast-grep", "`shfmt -d`", "local rules only",
     "Never background with `&`", "Skills and workflows grant nothing",
     "explicit authorization", "connectors grant no external write",
-    "close a terminal you do not own, the user's included", "Persistent services use `mux-service`",
+    "close a terminal you do not own, the user's included", "Persistent services use `loomux-service`",
     "Never kill shared sessions or processes by name",
     # fail closed where a mistake is costly (principle 6): billing settings, secrets, irreversible forge actions
     "Login, account, credential and billing changes belong to the user", "Never expose credentials",
@@ -51,7 +51,7 @@ HARNESS = {
     "claude": ("denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",
                "automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background"),
     "codex": ("multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
-              "agent-memory checkpoint", "codex queue", "`mux-job wait --foreground`"),
+              "agent-memory checkpoint", "codex queue", "`loomux-job wait --foreground`"),
     "pi": ("No subagent packages", "ask_user_question", "automatic model/provider fallback",
            "OpenRouter only explicitly or as a listed route", "job_wait", "lane_wait"),
     "antigravity": ("Google Cloud project, Pay As You Go, AI credits", "xhigh/max",

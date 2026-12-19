@@ -31,7 +31,7 @@ that are authenticated, for example:
   `--browser`, `--enable-mcp`, `--export` or without `--stop-after`;
 - k9s, lazydocker and `watch` are the user's screens: use kubectl or stern,
   `docker ps --format '{{json .}}'` and `docker logs --tail`, and a bounded loop
-  or a `mux-job` instead, and suggest them to the user;
+  or a `loomux-job` instead, and suggest them to the user;
 - observability CLIs or project skills the repository documents (e.g. Sentry):
   service-specific tooling is project-scoped, not assumed.
 
