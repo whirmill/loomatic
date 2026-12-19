@@ -776,7 +776,7 @@ func (a *app) startBackgroundSync(root, cwd string, repo *Repo) {
 	if touch(stamp, a.now()) != nil {
 		return
 	}
-	command := exec.Command(a.executable, "sync", "--background")
+	command := exec.Command(a.executable, append(slices.Clone(a.executableArgs), "sync", "--background")...)
 	command.Dir, command.Env = cwd, a.environ
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if a.seams.spawn != nil {

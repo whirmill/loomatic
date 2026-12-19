@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,5 +172,16 @@ func TestLoomemRunsTheCommandItsNameSays(t *testing.T) {
 	}
 	if code, _, stderr := run("memory", "status"); code != 2 || !strings.Contains(stderr, `unknown command name "memory"`) {
 		t.Errorf("memory: %d %q", code, stderr)
+	}
+}
+
+// #334: the memory CLI's background sync re-runs this binary with --as=loomem first, so it runs the memory CLI
+// whatever name the binary or its link has (a copy named agent-memory-hook would otherwise run the hook).
+func TestTheBackgroundSyncReRunsLoomemByItsInternalName(t *testing.T) {
+	for _, name := range []string{"loomem", "agent-memory", "pi-memory"} {
+		deps := memoryDeps(name)
+		if deps.Prog != name || deps.Executable == "" || !slices.Equal(deps.ExecutableArgs, []string{"--as=loomem"}) {
+			t.Errorf("%s: %+v", name, deps)
+		}
 	}
 }

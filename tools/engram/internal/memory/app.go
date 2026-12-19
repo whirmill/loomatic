@@ -30,6 +30,7 @@ type Deps struct {
 	Stdout, Stderr  io.Writer                                     // os.Stdout, os.Stderr
 	Now             func() time.Time                              // time.Now
 	Executable      string                                        // what a background sync starts (os.Executable())
+	ExecutableArgs  []string                                      // its first arguments, before `sync --background`
 	Download        func(url string, limit int64) ([]byte, error) // the release archive (HTTPS, 60 s)
 	Hostname        func() string                                 // os.Hostname
 	Prog            string                                        // the name in usage messages ("loomem")
@@ -68,6 +69,7 @@ type app struct {
 	stdout, stderr io.Writer
 	now            func() time.Time
 	executable     string
+	executableArgs []string
 	download       func(url string, limit int64) ([]byte, error)
 	hostname       func() string
 	prog           string
@@ -92,8 +94,8 @@ func normalizeEnviron(environ []string) []string {
 
 func newApp(deps Deps) *app {
 	a := &app{environ: deps.Environ, cwd: deps.Cwd, stdin: deps.Stdin, stdout: deps.Stdout, stderr: deps.Stderr,
-		now: deps.Now, executable: deps.Executable, download: deps.Download, hostname: deps.Hostname, prog: deps.Prog,
-		seams: deps.seams}
+		now: deps.Now, executable: deps.Executable, executableArgs: deps.ExecutableArgs, download: deps.Download,
+		hostname: deps.Hostname, prog: deps.Prog, seams: deps.seams}
 	if a.environ == nil {
 		a.environ = os.Environ()
 	}

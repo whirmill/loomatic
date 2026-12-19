@@ -54,8 +54,12 @@ before `loomem install`, in disabled repositories or on any failure.
   on the former link are removed by hand (docs/cleanup.md). Without the pinned Go, a configuration-only sync builds
   and links nothing, so the former commands stay (`agent-memory`, `pi-memory`: the #306 Go builds, or Python launchers
   that still run the former CLI left under `~/.local/share/agent-memory`), until an explicit install builds `loomem`.
-  The Claude, Codex and Antigravity hook lines are the guarded `loomem hook` line on every sync, a home with the former
-  hooks included (#311: never kept), failing closed with one line naming the explicit install until `loomem` is built.
+  The component builds `loomem` before it writes its hook lines, so a failed build leaves them as they were. The
+  Claude, Codex and Antigravity hook lines are the guarded `loomem hook` line on every sync once `loomem` is built, a
+  home with the former hooks included (#311: never kept); while it is not built, a home of the previous release whose
+  `~/.local/bin/agent-memory-hook` is still an executable file keeps that hook's lines (no regression without the
+  pinned Go; Antigravity's switch on the first sync after `loomem` is built), and any other home gets the `loomem hook`
+  line, failing closed with one line naming the explicit install until `loomem` is built.
 
 Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native

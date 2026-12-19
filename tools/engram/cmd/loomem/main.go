@@ -43,13 +43,19 @@ func run(args []string) int {
 		if len(argv) > 0 && argv[0] == hookCommand {
 			return hook.Main(argv[1:], hook.Deps{})
 		}
-		return memory.Main(argv, memory.Deps{Prog: name, Executable: self()})
+		return memory.Main(argv, memoryDeps(name))
 	case formerHook:
 		return hook.Main(argv, hook.Deps{})
 	}
 	fmt.Fprintf(os.Stderr, "loomem: unknown command name %q (expected loomem, or a former name: agent-memory, "+
 		"pi-memory or agent-memory-hook)\n", name)
 	return 2
+}
+
+// memoryDeps is the memory CLI's run as name: a background sync re-runs this binary as loomem (--as=loomem, the hook's
+// As), whatever its file or link is named.
+func memoryDeps(name string) memory.Deps {
+	return memory.Deps{Prog: name, Executable: self(), ExecutableArgs: []string{hook.As}}
 }
 
 // self is what a background sync starts: this executable with its links resolved, so it runs as loomem whatever

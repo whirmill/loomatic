@@ -251,6 +251,16 @@ func TestTheFormerEngramPythonCLIGoesOnceTheGoHookIsInstalled(t *testing.T) {
 	if !isFile(hook) || !isFile(store) {
 		t.Error("the hook or the store is gone")
 	}
+	// #334: loomem alone (its agent-memory-hook link removed after the compatibility release) is the Go hook too.
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	h.file(".local/bin/loomem", "go\n", 0o755)
+	layOut()
+	h.ok(script)
+	if got := names(t, share); !slices.Equal(got, []string{"mine.txt"}) {
+		t.Errorf("with loomem only, left: %v", got)
+	}
 }
 
 func TestTheFormerMuxPythonGoesOnceLoomuxIsInstalledAndLaneLinksToIt(t *testing.T) {

@@ -311,10 +311,11 @@ pinned Go and its modules, and its hook lines run that hook. The former Python C
 `__pycache__`) stays, and nothing runs it once the Go commands are built (until then only the former launchers do: the
 hook lines run the Go hook since the #311 cutover, which names the explicit install while it is not built).
 It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
-Remove it once `agent-memory-hook` is installed:
+Remove it once `loomem` (#334) or `agent-memory-hook` is installed:
 
 ```sh
-if [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; then
+if { [ -f "$HOME/.local/bin/loomem" ] && [ -x "$HOME/.local/bin/loomem" ]; } ||
+  { [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; }; then
   (cd "$HOME/.local/share/agent-memory" 2>/dev/null &&
     rm -f -- engram_memory.py agent-memory-hook &&
     rm -rf -- engram_app __pycache__) &&

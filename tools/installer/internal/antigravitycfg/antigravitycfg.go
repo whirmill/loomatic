@@ -86,9 +86,11 @@ func command(text string, timeout int64) *py.Object {
 	return py.NewObject("type", "command", "command", text, "timeout", timeout)
 }
 
-// ManagedHooks is the named hook groups this component owns, in Antigravity's hooks.json shape.
+// ManagedHooks is the named hook groups this component owns, in Antigravity's hooks.json shape. Its Engram group runs
+// `loomem hook antigravity`, or keeps the previous release's agent-memory-hook line while loomem is not built and that
+// hook is (engramcfg.KeepsFormerHook: it follows what the home has when this component syncs).
 func ManagedHooks(home string) (*py.Object, error) {
-	engram, err := engramcfg.HookCommand(home, "antigravity")
+	engram, err := engramcfg.EngramHookCommand(home, "antigravity", false)
 	if err != nil {
 		return nil, err
 	}

@@ -477,8 +477,9 @@ func TestSelectedIncludesHarnessConfigAndRegistryRuntimeChecks(t *testing.T) {
 	}
 }
 
-// #334: verify reports the Engram hook lines still running agent-memory-hook (the condition for removing its link),
-// else, on a home that has the engram-memory component, that they are rewritten; on any other home nothing.
+// #334: verify reports the Engram hook lines still running agent-memory-hook and the hook files it could not check
+// (the condition for removing its link); else, on a home that has the engram-memory component, that loomem is not
+// built or that the lines are rewritten; on any other home nothing.
 func TestVerifyReportsWhetherTheEngramHookLinesAreRewritten(t *testing.T) {
 	v := newVerifyRun(t, "/repo")
 	v.deps.PinnedClaude = func() (bool, string) { return false, "absent" }
@@ -522,8 +523,59 @@ func TestVerifyReportsWhetherTheEngramHookLinesAreRewritten(t *testing.T) {
 		t.Fatalf("rewritten, no record: %q", got)
 	}
 	v.record(components("engram-memory"))
-	if got := report(); !slices.Equal(got, []string{"[verify] Engram hook lines: rewritten, none runs " +
-		"agent-memory-hook (they run `loomem hook <harness>`)"}) {
+	// Rewritten lines whose loomem is not built yet inject no recall: never reported rewritten.
+	loomem := filepath.Join(v.home, ".local/bin/loomem")
+	if got := report(); len(got) != 1 || !strings.HasPrefix(got[0], "[verify] Engram hook lines run `loomem hook "+
+		"<harness>`, but "+loomem+" is not an executable file (") {
+		t.Fatalf("without loomem: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Dir(loomem), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loomem, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); len(got) != 1 || !strings.Contains(got[0], "is not an executable file") {
+		t.Fatalf("loomem without x: %q", got)
+	}
+	if err := os.Chmod(loomem, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rewritten := []string{"[verify] Engram hook lines: rewritten, none runs agent-memory-hook (they run " +
+		"`loomem hook <harness>`)"}
+	if got := report(); !slices.Equal(got, rewritten) {
 		t.Fatalf("rewritten: %q", got)
+	}
+	// A hook file it cannot parse or read is not checked: reported, never rewritten.
+	claude := filepath.Join(v.home, ".claude/settings.json")
+	if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unchecked := "[verify] Engram hook lines not checked: Claude Code (unreadable or not valid JSON); keep the " +
+		"agent-memory-hook link until they are checked (docs/cleanup.md)"
+	for _, body := range []string{`{"hooks": {"SessionStart": [],}}`, "\xff\xfe"} {
+		if err := os.WriteFile(claude, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := report(); !slices.Equal(got, []string{unchecked}) {
+			t.Fatalf("%q: %q", body, got)
+		}
+	}
+	if err := os.Remove(claude); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(claude, 0o755); err != nil { // unreadable as a file
+		t.Fatal(err)
+	}
+	if got := report(); !slices.Equal(got, []string{unchecked}) {
+		t.Fatalf("a directory: %q", got)
+	}
+	// A former line and an unchecked file: both reported.
+	if err := os.WriteFile(path, []byte(py.MustDumps(former, py.DumpOptions{})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := report(); len(got) != 2 || !strings.Contains(got[0], "still running agent-memory-hook: Codex") ||
+		got[1] != unchecked {
+		t.Fatalf("former and unchecked: %q", got)
 	}
 }

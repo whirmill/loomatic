@@ -182,7 +182,8 @@ far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-setti
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
 #307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary, its former
 names `agent-memory`, `pi-memory` and `agent-memory-hook` linked to it for one release; its hook lines run `loomem hook
-<harness>` and fail closed with one line naming the explicit install where it is not built).
+<harness>`, written once it is built, and fail closed with one line naming the explicit install where it is not built;
+a home whose `agent-memory-hook` is still installed keeps that hook's lines until `loomem` is built).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which

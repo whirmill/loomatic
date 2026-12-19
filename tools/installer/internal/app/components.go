@@ -38,6 +38,9 @@ type CustomKind struct {
 	Preflight bool
 	Skills    bool
 	Contract  bool // renders a root contract: doctor checks the profile first
+	// GoFirst builds the component's go sync roots before its own files, once its preflight plan passed: files that run
+	// a Go command are written only once the command is built (a failed build leaves them as they were).
+	GoFirst bool
 	// plan is a managed kind's planner.
 	plan func(a *App, preflight bool) ([]hconfig.Write, error)
 	// notes is a managed kind's billing notes.
@@ -64,9 +67,11 @@ var CustomKinds = map[string]*CustomKind{
 			}
 			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional)
 		}, notes: antigravitycfg.BillingNotes},
+	// Engram builds loomem before writing its hook lines (GoFirst), which then run it, or keep the previous release's
+	// hook while loomem is not built (a dry run plans the lines of the build it would do).
 	"sync_engram": {Installer: "tools/installer/internal/engramcfg", Style: "managed", Label: "Engram", Preflight: true,
-		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
-			return engramcfg.Plan(a.RepoRoot, a.Home, preflight)
+		GoFirst: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
+			return engramcfg.PlanFor(a.RepoRoot, a.Home, preflight, a.Runner.DryRun)
 		}},
 	"sync_worktrunk": {Installer: "tools/installer/internal/worktrunkcfg", Style: "managed", Label: "Worktrunk", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
@@ -382,6 +387,15 @@ func (a *App) SyncComponentFiles(name string) error {
 	if custom, ok := CustomKinds[kind]; ok {
 		if custom.Style == "kit" {
 			// A GPU kit's Go commands first: its plan renders the Pi models with the gpu-provider they install.
+			if err := a.SyncGoRoots(name, config); err != nil {
+				return err
+			}
+			return a.SyncCustomComponent(custom, name)
+		}
+		if custom.GoFirst {
+			if _, err := custom.plan(a, true); err != nil {
+				return asBootstrap(err)
+			}
 			if err := a.SyncGoRoots(name, config); err != nil {
 				return err
 			}
