@@ -184,6 +184,12 @@ install where it is not built, #306).
   component pending, and any other explicit install without the Go, or whose download fails, fails before any
   configuration is written (in its package step for the download), also for a component the home already has. `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
   builds nothing and says what it would build.
+- **Files that run a Go command.** A `dir` sync root marked `runs_go = true` (only on a component with a go sync root:
+  Herdr's plugins, whose manifests run `~/.local/bin/loomux`, #310) is left as the home has it while the run cannot
+  build the component's Go commands, with one `<target> stays as it is: its files run <list>, not built` line: a
+  former version of its files (a plugin's Python script and the manifest that runs it) keeps working, as a former
+  command does. A home without it gets it; the first run that builds the commands syncs it as usual (`delete = true`
+  then moves the former files to the run's backup).
 
 ### Pinned selection
 

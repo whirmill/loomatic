@@ -247,6 +247,11 @@ def validate_manifest(manifest: dict[str, Any]) -> list[str]:
                 if component.get("kind") != "sync":
                     issues.append(f"components.{name}.sync_roots: a {component.get('kind')} component has only go "
                                   f"sync roots, not {root.get('type')!r} {root.get('source')!r}")
+                elif "runs_go" in root and (root.get("type") != "dir" or root["runs_go"] is not True or not any(
+                        other.get("type") == GO_SYNC_ROOT for other in component.get("sync_roots", []))):
+                    # runs_go: a directory whose files run the component's Go commands (Herdr's plugins, #310)
+                    issues.append(f"components.{name}.sync_roots: runs_go = true is a dir sync root's of a component "
+                                  f"with a go sync root, not {root.get('type')!r} {root.get('source')!r}")
                 continue
             source, target = str(root.get("source", "")), str(root.get("target", ""))
             if (not GO_PACKAGE.fullmatch(source) or not target.startswith("~/")

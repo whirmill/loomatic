@@ -201,6 +201,14 @@ var muxEraHome = map[string]string{recordPath: `{"format": 1, "components": ["mu
 	".local/state/mux-job/rex/a.json":                   "{}\n",
 	".local/share/herdr/plugins/laneguard/laneguard.py": "# the former plugin script\n"}
 
+// muxEraHerdrPlugins are a mux-era home's Herdr plugins: each manifest running its Python script (#310).
+var muxEraHerdrPlugins = map[string]string{recordPath: `{"format": 1, "components": ["herdr"]}`,
+	".local/state/loomatic/herdr.installed":                  "herdr installed by loomatic bootstrap\n",
+	".local/share/herdr/plugins/autoname/herdr-plugin.toml":  "[[events]]\ncommand = \"python3 autoname.py\"\n",
+	".local/share/herdr/plugins/autoname/autoname.py":        "# the former autoname\n",
+	".local/share/herdr/plugins/laneguard/herdr-plugin.toml": "[[events]]\ncommand = \"python3 laneguard.py\"\n",
+	".local/share/herdr/plugins/laneguard/laneguard.py":      "# the former laneguard\n"}
+
 type diffCase struct {
 	code int
 	args []string
@@ -358,6 +366,10 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "mux,git,herdr", "--format", "text"},
 			seed: muxEraHome},
 		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "mux,git,herdr"}},
+		// Herdr's plugins on a mux-era home without the pinned Go (runs_go): their Python scripts and manifests stay,
+		// twice.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "herdr"},
+			seed: muxEraHerdrPlugins, twice: true},
 		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--mux-backend", "rex", "--home", "{home}",
 			"--components", "git"}, seed: map[string]string{".config/mux/config.toml": "backend = \"herdr\"\n"}},
 	}

@@ -10,6 +10,7 @@ package app
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -124,6 +125,38 @@ func TestHerdrSyncsItsConfigurationAndLaunchersAndSkipsViaEgress(t *testing.T) {
 	}
 	if !isFile(filepath.Join(home, ".local/state/loomatic/herdr.installed")) {
 		t.Fatal("herdr is not marked")
+	}
+}
+
+// test_herdr_keeps_a_former_plugin_until_loomux_builds: a mux-era home's Herdr plugins (their Python script and the
+// manifest that runs it, #310) stay as they are while loomux cannot build; a plugin the home lacks is installed.
+func TestHerdrKeepsAFormerPluginUntilLoomuxBuilds(t *testing.T) {
+	home := tempHome(t)
+	plugins := filepath.Join(home, ".local/share/herdr/plugins")
+	former := map[string]string{"herdr-plugin.toml": "[[events]]\ncommand = \"python3 autoname.py\"\n",
+		"autoname.py": "# the former plugin\n"}
+	for name, data := range former {
+		writeFile(t, filepath.Join(plugins, "autoname", name), []byte(data), 0o644)
+	}
+	a := syncSkipped(t, home, []string{"herdr"}, false)
+	entries, _ := os.ReadDir(filepath.Join(plugins, "autoname"))
+	if len(entries) != len(former) {
+		t.Fatalf("autoname has %d files", len(entries))
+	}
+	for name, data := range former {
+		if string(readFile(t, filepath.Join(plugins, "autoname", name))) != data {
+			t.Fatalf("the former %s changed", name)
+		}
+	}
+	if !strings.Contains(a.out.String(), "[bootstrap] "+filepath.Join(plugins, "autoname")+" stays as it is: its files "+
+		"run loomux, herdr-service, herdr-job, via-egress, not built\n") {
+		t.Fatal(a.out.String())
+	}
+	if !isFile(filepath.Join(plugins, "laneguard/herdr-plugin.toml")) {
+		t.Fatal("a plugin the home lacks is not installed")
+	}
+	if lexists(filepath.Join(home, ".local/bin/loomux")) {
+		t.Fatal("loomux built without the pinned Go")
 	}
 }
 

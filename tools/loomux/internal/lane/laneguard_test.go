@@ -174,7 +174,7 @@ func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(roots, []map[string]any{{"source": "tools/loomux/herdr-plugins/laneguard",
-		"target": "~/.local/share/herdr/plugins/laneguard", "type": "dir", "delete": true}}) {
+		"target": "~/.local/share/herdr/plugins/laneguard", "type": "dir", "delete": true, "runs_go": true}}) {
 		t.Errorf("roots %v", roots)
 	}
 	manifests, _ := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(gokit.RepoPath(t,

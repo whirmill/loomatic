@@ -88,6 +88,26 @@ class GoCommandsSkippedTests(unittest.TestCase):
             self.assertFalse((home / ".local/bin/loomux").exists())
             self.assertTrue((home / ".local/state/loomatic/herdr.installed").is_file())
 
+    def test_herdr_keeps_a_former_plugin_until_loomux_builds(self) -> None:
+        """A mux-era home's Herdr plugins (their Python script and the manifest that runs it, #310) stay as they are
+        while loomux cannot build: the new manifests run only ~/.local/bin/loomux. A plugin the home lacks is installed."""
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw).resolve()
+            plugins = home / ".local/share/herdr/plugins"
+            former = {"herdr-plugin.toml": b'[[events]]\ncommand = "python3 autoname.py"\n',
+                      "autoname.py": b"# the former plugin\n"}
+            (plugins / "autoname").mkdir(parents=True)
+            for name, data in former.items():
+                (plugins / "autoname" / name).write_bytes(data)
+            app, output = self.sync(home, ["herdr"])
+            self.assertEqual({path.name: path.read_bytes() for path in (plugins / "autoname").iterdir()}, former)
+            self.assertIn(f"[bootstrap] {plugins / 'autoname'} stays as it is: its files run loomux, herdr-service, "
+                          "herdr-job, via-egress, not built", output)
+            laneguard = REPO / "tools/loomux/herdr-plugins/laneguard"
+            self.assertEqual(sorted(path.name for path in (plugins / "laneguard").iterdir()),
+                             sorted(path.name for path in laneguard.iterdir()))
+            self.assertFalse((home / ".local/bin/loomux").exists())
+
     def test_worktrunk_syncs_its_configuration_and_hooks_and_skips_wt_hydrate(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()

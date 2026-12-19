@@ -210,6 +210,11 @@ class ComponentsMixin:
                 elif sync_root["type"] == GO_SYNC_ROOT:
                     self.sync_go_root(name, sync_root["source"], target,
                                       [self.home_path(link) for link in go_links(sync_root)])
+                elif sync_root.get("runs_go") and os.path.lexists(target) and not self.go_ready(name):
+                    # Its files run the component's Go commands (Herdr's plugins, #310): while they cannot be built,
+                    # the directory the home has stays as it is (its former files keep working), as a former command
+                    # does; the first run that builds them replaces it.
+                    self.runner.log(f"{target} stays as it is: its files run {self.go_commands(name)}, not built")
                 else:
                     self.sync_directory(
                         source,

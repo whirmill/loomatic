@@ -463,6 +463,12 @@ func Validate(manifest *py.Object) []string {
 					issues = append(issues, fmt.Sprintf("components.%s.sync_roots: a %s component has only go sync "+
 						"roots, not %s %s", name, py.Str(component.Value("kind")), py.Repr(root.Value("type")),
 						py.Repr(root.Value("source"))))
+				} else if root.Has("runs_go") && (!py.Equal(root.Value("type"), "dir") ||
+					root.Value("runs_go") != true || !hasGoSyncRoot(component)) {
+					// runs_go: a directory whose files run the component's Go commands (Herdr's plugins, #310)
+					issues = append(issues, fmt.Sprintf("components.%s.sync_roots: runs_go = true is a dir sync root's "+
+						"of a component with a go sync root, not %s %s", name, py.Repr(root.Value("type")),
+						py.Repr(root.Value("source"))))
 				}
 				continue
 			}
@@ -518,4 +524,14 @@ func Validate(manifest *py.Object) []string {
 		}
 	}
 	return issues
+}
+
+// hasGoSyncRoot is whether component has a go sync root.
+func hasGoSyncRoot(component *py.Object) bool {
+	for _, item := range py.Iter(py.GetOr(component, "sync_roots", []any{})) {
+		if py.Equal(py.Dict(item).Value("type"), GoSyncRoot) {
+			return true
+		}
+	}
+	return false
 }

@@ -816,6 +816,48 @@ def test_the_mux_components_loomux_binary_and_its_command_names(machine: Machine
     assert "mux" in machine.recorded()
 
 
+def test_a_runs_go_directory_the_home_has_stays_until_its_go_command_builds(machine: Machine) -> None:
+    # #310 (Herdr's plugins): a dir sync root whose files run the component's Go command (runs_go) is left as the home
+    # has it while a sync cannot build that command, so its former files keep working; a home without it gets it; the
+    # first run that builds the command replaces it (delete = true: the former files move to the run's backup).
+    machine.add_component('\n[[components.gohello.sync_roots]]\ntype = "dir"\nsource = "tools/hello/plugin"\n'
+                          'target = "~/.local/share/hello/plugin"\ndelete = true\nruns_go = true\n')
+    (machine.repo / "tools/hello/plugin").mkdir()
+    (machine.repo / "tools/hello/plugin/plugin.toml").write_text("runs hello\n", encoding="utf-8")
+    plugin = machine.home / ".local/share/hello/plugin"
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert sorted(path.name for path in plugin.iterdir()) == ["plugin.toml"], "a home without it gets it"
+    (plugin / "plugin.toml").write_text("runs the former plugin.py\n", encoding="utf-8")
+    (plugin / "plugin.py").write_text("# the former plugin\n", encoding="utf-8")
+    code, output = machine.install("--skip-dependency-install")
+    assert code == 0, output[-3000:]
+    assert f"[bootstrap] {plugin} stays as it is: its files run hello, not built" in output.splitlines()
+    assert {path.name: path.read_text(encoding="utf-8") for path in plugin.iterdir()} == {
+        "plugin.toml": "runs the former plugin.py\n", "plugin.py": "# the former plugin\n"}
+    code, output = machine.install()
+    assert code == 0, output[-3000:]
+    assert machine.target.read_text(encoding="utf-8") == "fake binary\n"
+    assert {path.name: path.read_text(encoding="utf-8") for path in plugin.iterdir()} == {"plugin.toml": "runs hello\n"}
+    assert "stays as it is" not in output
+
+
+@pytest.mark.parametrize("root", [
+    {"type": "file", "source": "tools/hello/README", "target": "~/.local/share/hello/README", "runs_go": True},
+    {"type": "dir", "source": "tools/hello", "target": "~/.local/share/hello", "runs_go": "yes"},
+])
+def test_the_manifest_refuses_runs_go_elsewhere_than_a_dir_sync_root_of_a_component_with_go(
+        machine: Machine, root: dict) -> None:
+    manifest = load_manifest(machine.repo / "installer/manifest.toml")
+    manifest["components"]["gohello"]["sync_roots"].append(root)
+    assert any("runs_go = true is a dir sync root's of a component with a go sync root" in issue
+               for issue in validate_manifest(manifest))
+    manifest["components"]["gohello"]["sync_roots"] = [
+        {"type": "dir", "source": "tools/hello", "target": "~/.local/share/hello", "runs_go": True}]
+    assert any("runs_go = true is a dir sync root's of a component with a go sync root" in issue
+               for issue in validate_manifest(manifest))
+
+
 def add_hello_skill(machine: Machine) -> Path:
     """An optional skill, hello, bound to the gohello component (skills/selection.toml); its Claude copy's path."""
     with (machine.repo / "skills/selection.toml").open("a", encoding="utf-8") as handle:
