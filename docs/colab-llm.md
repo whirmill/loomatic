@@ -59,13 +59,13 @@ writing to the configuration during the sync**:
 # Optional: the same directory must be used when pi starts.
 # export PI_CODING_AGENT_DIR="$HOME/your-path/pi-agent"
 
-# Preview, with no writes and no dependencies.
+# Preview, with no writes and no dependencies (it names the Go commands it would build).
 python3 installer/sync.py install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
-# Copy only the Colab component, not the other components, providers or preferences.
-python3 installer/sync.py install --yes --packages colab-llm \
-  --dependencies none --skip-dependency-install
+# Only the Colab component, not the other components, providers or preferences: its Go commands (gpu-provider,
+# gpu-helper, gpu-eval, colab-profiles; the explicit install brings the pinned Go and its modules once), then its files.
+python3 installer/sync.py install --yes --components colab-llm
 
 export PATH="$HOME/.local/bin:$PATH"
 # Explicit download of the tool (no login, no GPU). Do not use --force:
@@ -95,7 +95,8 @@ identical binary environment over time is not guaranteed.
 
 | Path | Responsibility |
 |---|---|
-| `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog every GPU kit shares) and the generic layer's `lib/` (the shared flow, helpers and the provider interface `/gpu` calls); a receipt with the hashes of the managed files only |
+| `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog every GPU kit shares) and the generic layer's `lib/` (the shared flow); a receipt with the hashes of the managed files only |
+| `~/.local/bin/{gpu-provider,gpu-helper,gpu-eval,colab-profiles}` | The kit's Go commands (#309), built from the checkout with the pinned Go: the provider interface `/gpu` runs, the launcher's helpers and the profiles; without the pinned Go a configuration-only sync leaves the kit as it is |
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
 | `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../tools/gpu/catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
 | `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
@@ -320,7 +321,8 @@ files neither stops remote runtimes nor revokes credentials.
 ## Reproducible checks without a real installation
 
 ```bash
-uv run pytest tools/gpu/tests/test_colab_llm.py tools/gpu/tests/test_gpu_interface.py tools/gpu/tests/test_provider_contract.py installer/tests/test_bootstrap_atomicity.py installer/tests/test_pi_bootstrap.py
+go test ./tools/gpu/internal/iface && go test ./tools/gpu/internal/kits -run 'TestColab|TestContract'
+uv run pytest installer/tests/test_gpu_kits.py installer/tests/test_bootstrap_atomicity.py installer/tests/test_pi_bootstrap.py
 shellcheck tools/gpu/providers/colab/colab-llm tools/gpu/providers/colab/lib/proxy.sh tools/gpu/providers/colab/remote/*.sh
 node installer/checks/check_gpu_kits.mjs  # /gpu in one-kit homes; needs the pinned Pi SDK already installed
 ```

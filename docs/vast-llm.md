@@ -19,8 +19,10 @@ guard at the deadline) ends the charges. Paid commands: `up` and `extend`; all t
 
 ## 1. Prerequisites
 
-- macOS or Linux with `python3`, `ssh`, `scp`, `ssh-keygen`, `curl` and [uv](https://docs.astral.sh/uv/)
-  (`uvx` runs the official CLI `vastai==1.8.3` in an isolated environment, without installing it).
+- macOS or Linux with `ssh`, `scp`, `ssh-keygen`, `curl` and [uv](https://docs.astral.sh/uv/)
+  (`uvx` runs the official CLI `vastai==1.8.3` in an isolated environment, without installing it); the kit's Go
+  commands need the pinned Go and its modules, which the explicit install below puts in place (every machine with the
+  agent toolbelt has them).
 - For the `/gpu vast` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
   ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
   used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
@@ -38,23 +40,29 @@ guard at the deadline) ends the charges. Paid commands: `up` and `extend`; all t
 
 - Pi, if you want to use it as the client (any OpenAI-compatible client works over the tunnel).
 
-Installation (an opt-in bootstrap component, files only: no Vast call, nothing rented):
+Installation (an opt-in bootstrap component: its Go commands and files, no Vast call, nothing rented; the explicit
+install brings the pinned Go and its modules once, a configuration-only sync then keeps the kit current):
 
 ```bash
-python3 installer/sync.py install --yes --packages vast-llm --dependencies none --skip-dependency-install
+python3 installer/sync.py install --yes --components vast-llm
 vast-llm init-key      # a dedicated SSH key in ~/.local/state/vast-llm/ssh, no network
 vast-llm profiles
 ```
 
-The component (its entry of the one install spec, `tools/gpu/install/kits.toml`) copies the launcher, profiles, Vast's
-guard and the GPU kits' generic layer (the shared flow and its billing guards, the serving profiles, the instance
-scripts of `tools/gpu/remote`, the bench and the provider interface Pi calls, `tools/gpu/lib`) to
+The component first builds the kit's Go commands with the pinned Go into `~/.local/bin`: `gpu-provider` (the provider
+interface Pi calls, which also renders the kit's Pi models), `gpu-helper`, `gpu-bench`, `gpu-eval` and `vast-profiles`
+(the serving profiles and their validation); `vast-llm` runs them by name. Then (its entry of the one install spec,
+`tools/gpu/install/kits.toml`) it copies the launcher, profiles, Vast's guard and the GPU kits' generic layer (the shared
+flow and its billing guards, `tools/gpu/lib`, and the instance scripts of `tools/gpu/remote`) to
 `~/.local/share/vast-llm`, puts `vast-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the
 `./packages/pi-gpu` entry's `extensions` filter: `/gpu`, which offers the providers whose kits are installed; the
 package comes with `gpu-job.ts`, its mux-job runner) and adds the `vast` provider to
 `models.json` without touching the others; it also copies the model catalog (`catalog.json`) and, when
 `settings.json` has an `enabledModels` list, appends `vast/*` to it. From the checkout, `tools/gpu/providers/vast/vast-llm` works too (same
-commands, `pi-sync` for the provider). Installed files edited by hand are not overwritten.
+commands, `pi-sync` for the provider; the Go commands on PATH). Installed files edited by hand are not overwritten.
+Without the pinned Go a configuration-only sync leaves the kit as it is, with one line naming the explicit install (a
+kit installed before #309 keeps running its Python helpers until then); the first sync with the Go commands removes
+those helpers while unmodified ([cleanup](cleanup.md#the-gpu-kits-former-python-helpers-gpu-kit-components)).
 
 ## 2. Models, profiles and costs
 
@@ -282,7 +290,7 @@ window. Today only `qwen4-heretic-fp8-1m-1xpro6000` does:
   fit, 5 do not.
 - A long orchestrator prefill (475k tokens, ~18 s) slows the concurrent lanes by ~4.5× while it lasts
   (measured, section 9); later turns reuse the prefix cache.
-- Validation (`vast_profiles.py`): `pi_aliases` absent or a non-empty list (`null` is refused), a suffix of
+- Validation (`vast-profiles`): `pi_aliases` absent or a non-empty list (`null` is refused), a suffix of
   1–16 characters `[a-z0-9]`, a label of 1–32 characters in plain words separated by a single space,
   `context_window` an integer between 1024 and `ctx_per_slot`, unique suffixes, vLLM runtimes only
   (`llama-server`'s `--alias` accepts a single name), and no `<served>-<suffix>` name may equal a profile's
@@ -451,18 +459,18 @@ The keys are always present (`null` when a value is missing), so `diff <(jq -S .
 shows only the numbers that changed. With the same synthetic prompt the comparison is direct; with
 `--prefill`, compare only runs with the same files (`sha256` in the report).
 
-### Agentic evaluation: `tools/gpu/eval`
+### Agentic evaluation: `gpu-eval`
 
 To compare the agentic quality of models served through the tunnel and Pi (for example
-`vast/qwen4-35b-a3b-heretic-q8`, `vast/qwen4-35b-a3b-q8` and `vast/huihui-qwen3.8-abl-q8`), the repository
-includes a deterministic 12-task suite with automatic scoring in [`tools/gpu/eval/`](../tools/gpu/eval/).
-It rents nothing, needs no secrets and never changes `~/.pi`.
+`vast/qwen4-35b-a3b-heretic-q8`, `vast/qwen4-35b-a3b-q8` and `vast/huihui-qwen3.8-abl-q8`), every kit installs
+`gpu-eval` (`tools/gpu/cmd/gpu-eval`, its tasks in [`tools/gpu/internal/eval/`](../tools/gpu/internal/eval/)): a
+deterministic 12-task suite with automatic scoring. It rents nothing, needs no secrets and never changes `~/.pi`.
 
 ```bash
-tools/gpu/eval/run_eval.py --list-tasks
-tools/gpu/eval/run_eval.py --model vast/qwen4-35b-a3b-heretic-q8 --thinking high --repeats 3 \
+gpu-eval --list-tasks
+gpu-eval --model vast/qwen4-35b-a3b-heretic-q8 --thinking high --repeats 3 \
   --out /tmp/eval-qwen4-heretic.json
-tools/gpu/eval/run_eval.py --model vast/qwen4-35b-a3b-q8 --tasks da_missing_gap,da_hidden_corr --repeats 2
+gpu-eval --model vast/qwen4-35b-a3b-q8 --tasks da_missing_gap,da_hidden_corr --repeats 2
 ```
 
 Main options: `--model` (Pi model ID), `--thinking` (default `high`), `--repeats` (default `3`), `--tasks`
@@ -566,8 +574,8 @@ weighs little in VRAM: once measured at the first start, the per-slot context ca
 
 To add other models: an entry in the catalog shared with Colab,
 [`tools/gpu/catalog/catalog.json`](../tools/gpu/catalog/README.md) (`repo`, `revision`, `entry`, `files` with SHA-256
-and bytes generated by `vast_profiles.py hf-files`, `pi` metadata), and a profile in `tools/gpu/providers/vast/profiles.json`
-that names it; `tools/gpu/tests/test_vast_llm.py` validates both.
+and bytes generated by `vast-profiles hf-files`, `pi` metadata), and a profile in `tools/gpu/providers/vast/profiles.json`
+that names it; `go test ./tools/gpu/internal/kits -run TestVast` validates both.
 
 ## 9. Hardware trials (October–December 2026): summary
 

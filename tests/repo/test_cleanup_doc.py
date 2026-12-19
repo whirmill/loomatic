@@ -75,6 +75,30 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in mine.parent.iterdir()), ["mine.sh"])
         self.assertTrue(all(path.is_file() for path in kept))
 
+    def test_the_gpu_kits_python_caches_go_and_edited_helpers_are_listed_once_gpu_provider_is_installed(self) -> None:
+        # #309: a kit's former bytecode cache goes, and each Python helper the sync kept (edited by hand) is named,
+        # only where gpu-provider is installed; the helpers themselves, the remote scripts and other files stay.
+        script = block('"$HOME/.local/share/$kit/lib"')
+        lib = self.home / ".local/share/vast-llm/lib"
+        cache = lib / "__pycache__/vast_profiles.cpython-314.pyc"
+        kept = (lib / "vast_profiles.py", lib / "flow.sh", self.home / ".local/share/vast-llm/remote/guard.py")
+        for path in (cache, *kept):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x\n", encoding="utf-8")
+        # Without gpu-provider (a sync that could not build it): the kit still runs its Python, nothing goes.
+        result = self.run_sh(script)
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        self.assertTrue(cache.is_file())
+        provider = self.home / ".local/bin/gpu-provider"
+        provider.parent.mkdir(parents=True)
+        provider.write_text("go\n", encoding="utf-8")
+        provider.chmod(0o755)
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"edited by hand, kept: {lib / 'vast_profiles.py'}\n")
+        self.assertFalse(cache.parent.exists())
+        self.assertTrue(all(path.is_file() for path in kept))
+
     def test_the_former_engram_python_cli_goes_once_the_go_hook_is_installed(self) -> None:
         # #306: the Python CLI an earlier sync copied into ~/.local/share/agent-memory (its modules, hook and bytecode)
         # goes, and the directory once empty, only where the Go hook is installed; a file someone added there, the
