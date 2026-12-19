@@ -33,8 +33,7 @@ runbook where one exists.
 | `.agents/forge.toml` | this repository's `forge-task` settings: owning remote, required checks, expected jobs, `[post_merge]` |
 | `.semgrep/`, `.semgrepignore` | the repository's own Semgrep rules and their test fixtures (AGENTS.md, "Commands") |
 | `go.mod`, `go.sum`, `internal/` | the one Go module (`github.com/whirmill/loomatic`, the Go port, #303): its modules (the owner's approved BurntSushi/toml, modernc.org/sqlite, golang.org/x/sys and x/term, with their transitive ones) pinned in `go.sum` and downloaded into the module cache, never vendored (`vendor/` is ignored: sqlite's libc alone would add ~141 MB); the shared packages `internal/cli` (argparse-compatible parsing) and `internal/jsonout` (json.dumps-compatible output). A Go unit keeps its commands in `tools/<unit>/cmd/<binary>/`, its packages in `tools/<unit>/internal/`, its tests beside them and its CI closure (`uses`, `reads`) in `tools/<unit>/unit.toml`; the installer builds its commands (go sync roots, [bootstrap](bootstrap.md#go-commands)) |
-| `tests/gokit/` | the Go test kit (package `gokit`): `Main` (a temporary home per run, the scrubbed environment), `Env`, `SystemPath`, `Constants`, `ReadTOML`,
-`RepoPath` |
+| `tests/gokit/` | the Go test kit (package `gokit`): `Main` (a temporary home per run, the scrubbed environment), `Env`, `SystemPath`, `Constants`, `ReadTOML`, `RepoPath` |
 | `pyproject.toml`, `uv.lock` | the uv workspace root (`installer`, `tools/*`, `tests/testkit`): the test and lint environment |
 | `package.json`, `package-lock.json` | the npm workspace root (`pi-packages/*`, `tests/pi-testkit`) |
 | `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` | overview and index, contribution and security policy, licences |
