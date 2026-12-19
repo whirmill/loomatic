@@ -44,6 +44,10 @@ const snapshotSecret = "unrelated-secret-value-4711"
 func TestTheGPUJobShellRunsLiveUnderTheRunnerAndEndsWithItsLauncher(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
+		// CI sets node up for this test (_go-unit.yml's node input): never a silent skip there.
+		if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" {
+			t.Fatal("no node on PATH in CI: the unit's _go-unit.yml call needs node: true")
+		}
 		t.Skip("node reads the job's shell from pi-gpu's runner")
 	}
 	root := t.TempDir()

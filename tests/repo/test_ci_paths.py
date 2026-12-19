@@ -623,6 +623,29 @@ def go_jobs_follow_the_design(go_units: dict[str, Unit], on: dict[str, list[Job]
     return problems
 
 
+def test_nightly_sets_up_what_each_unit_workflow_sets_up() -> None:
+    # nightly runs each unit's suites as its pull request workflow does (#310): the pinned Go and its modules (`go`)
+    # wherever that workflow's job has them, for a Python or Node unit's Ubuntu twin (the job running the same
+    # pytest-paths or package); the pinned Node (`node`) wherever a Go unit's shard has it, for its go-<shard> twin and
+    # macOS's go-units job.
+    nightly = jobs((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"), "nightly.yml")
+    ubuntu = [job for job in nightly if "ubuntu-latest" in job_oses(job)]
+    for name, unit in UNITS.items():
+        for job in jobs((WORKFLOWS / f"unit-{name}.yml").read_text(encoding="utf-8"), f"unit-{name}.yml"):
+            if unit.kind == "go":
+                twin = next(other for other in nightly if other.id == f"go-{job.id}")
+                assert twin.inputs.get("node") == job.inputs.get("node"), f"nightly.yml go-{job.id}: node"
+                if job.inputs.get("node") == "true":
+                    macos = next(other for other in nightly if other.id == "go-units-macos")
+                    assert macos.inputs.get("node") == "true", f"nightly.yml go-units-macos: node ({name})"
+                continue
+            key = "pytest-paths" if unit.kind == "python" else "package"
+            twins = [other for other in ubuntu if other.inputs.get(key) == job.inputs[key]]
+            assert twins, f"nightly.yml: no Ubuntu job runs {job.inputs[key]!r}"
+            for twin in twins:
+                assert twin.inputs.get("go") == job.inputs.get("go"), f"nightly.yml {twin.id}: go as unit-{name}.yml"
+
+
 def test_the_nightly_go_design_on_a_synthetic_unit(tmp_path: Path) -> None:
     # The rule every Go unit follows (discord the first, #305), checked on the synthetic two.
     root = synthetic_repo(tmp_path)

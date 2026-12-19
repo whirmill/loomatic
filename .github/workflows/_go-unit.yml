@@ -42,6 +42,13 @@ on:
         required: false
         type: boolean
         default: false
+      node:
+        description: >-
+          Set up the pinned Node (TypeScript type stripping needs Node >= 23.6): a unit whose tests run a Pi package's
+          .ts with node (loomux's job package, pi-gpu's gpu-job.ts)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,6 +76,11 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ inputs.node }}
+        with:
+          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+
       # zsh (Linux; the macOS image has it), for a unit whose tests run it.
       - name: Install zsh (Linux)
         if: ${{ inputs.zsh && runner.os == 'Linux' }}
@@ -81,6 +93,7 @@ jobs:
           go version
           go env GOTOOLCHAIN GOFLAGS GOWORK CGO_ENABLED
           if command -v zsh >/dev/null; then zsh --version; fi
+          if command -v node >/dev/null; then node --version; fi
 
       - name: go mod download
         run: go mod download

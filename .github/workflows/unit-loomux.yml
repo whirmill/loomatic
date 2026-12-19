@@ -68,3 +68,5 @@ jobs:
         ./tools/loomux/internal/shared
         ./tools/loomux/internal/smoke
       zsh: true
+      # The job package's GPU job shell test runs pi-gpu's gpu-job.ts with node.
+      node: true

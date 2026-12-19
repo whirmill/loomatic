@@ -70,6 +70,8 @@ jobs:
       pytest-paths: "installer"
       os: ${{ matrix.os }}
       zsh: true
+      # The pinned Go and its modules, as unit-installer.yml: the installer's Go build test uses a real toolchain.
+      go: true
 
   dotfiles:
     name: dotfiles (${{ matrix.os }})
@@ -82,6 +84,8 @@ jobs:
       pytest-paths: "tests/dotfiles"
       os: ${{ matrix.os }}
       zsh: true
+      # The pinned Go and its modules, as unit-dotfiles.yml: the zsh startup test builds git-ff-default (loomux).
+      go: true
 
   repo:
     name: repo (${{ matrix.os }})
@@ -273,6 +277,8 @@ jobs:
         ./tools/loomux/internal/smoke
       os: ${{ matrix.os }}
       zsh: true
+      # The job package's GPU job shell test runs pi-gpu's gpu-job.ts with node.
+      node: true
 
   # The lane package under the race detector (its watchers, forwarders and locks run concurrently), Ubuntu only: a
   # longer go test timeout and job timeout than the plain shard's (-race slows it several times).
@@ -300,6 +306,7 @@ jobs:
         ./tools/discord/... ./tools/engram/... ./tools/forge/... ./tools/gpu/... ./tools/helpers/...
         ./tools/loomux/...
       os: macos-latest
+      node: true
       test-timeout: "25m"
       timeout-minutes: 180
 
