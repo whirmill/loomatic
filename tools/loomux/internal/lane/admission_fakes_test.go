@@ -54,14 +54,7 @@ func lockedHerdrMain(args []string) int {
 			waitGate("FAKE_AGENT_GET_GATE_DONE", "FAKE_AGENT_GET_GATE_RELEASE")
 		}
 	}
-	state := os.Getenv("FAKE_STATE")
-	lock, err := os.OpenFile(strings.TrimSuffix(state, filepath.Ext(state))+".lock", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
-	if err != nil {
-		panic(err)
-	}
-	defer lock.Close()
-	syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
-	return herdrServerMain(args)
+	return lockedHerdrServer(args)
 }
 
 // claudeBarrierMain is BARRIER_CLAUDE_WRAPPER: FAKE_BARRIER_N `claude auth status` calls wait for each other (up to

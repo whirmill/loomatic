@@ -235,15 +235,21 @@ func TestRemotePostMergeSkipsWithoutAUsablePSSnapshot(t *testing.T) {
 
 func TestRemotePostMergeGivesTermHandlerTimeToRollBack(t *testing.T) {
 	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
-		// The handler runs once the background sleep's wait is interrupted; the sleep itself dies of the SIGTERM.
-		command := `trap 'sleep 0.15; print -r -- restored > rolled-back; exit 0' TERM; sleep 10 & wait`
+		// The command ends only through its handler: foreground sleeps (each dies of the group's SIGTERM, then the
+		// handler runs), never `sleep & wait`, whose wait can end with the killed sleep and let the shell exit before
+		// it runs its handler; bounded at 120 s, past any timeout here, should the watchdog never signal it.
+		command := `trap 'sleep 0.15; print -r -- restored > rolled-back; exit 0' TERM; : > armed; ` +
+			`i=0; while [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done`
 		checkout := filepath.Join(home, "Sources/o/r")
 		a := f.app()
-		a.postMergeGrace = 1.5
-		// 2 s: time for the shell to set its trap even on a loaded machine.
-		line := a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, 2})
-		equal(t, line, "post-merge timed out after 2 s and was stopped (SIGTERM); log "+
-			fmt.Sprintf(postMergeLog, f.initial[:12]))
+		// The drain ends as soon as the handler exits: a generous grace costs nothing and never cuts a slow handler.
+		a.postMergeGrace = 30
+		line, timeout := armedPostMerge(t, filepath.Join(checkout, "armed"), func(timeout int) string {
+			removeAll(t, filepath.Join(checkout, "rolled-back"))
+			return a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, float64(timeout)})
+		})
+		equal(t, line, fmt.Sprintf("post-merge timed out after %d s and was stopped (SIGTERM); log %s",
+			timeout, fmt.Sprintf(postMergeLog, f.initial[:12])))
 		equal(t, strings.TrimSpace(f.read(filepath.Join(checkout, "rolled-back"))), "restored")
 	})
 }
@@ -252,14 +258,17 @@ func TestRemotePostMergeKillsDescendantEvenAfterCommandLeaderExits(t *testing.T)
 	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
 		checkout := filepath.Join(home, "Sources/o/r")
 		// The descendant ignores SIGTERM and outlives the command's leader, which exits at once.
-		command := `sh -c 'trap "" TERM; echo $$ > descendant; exec sleep 5' & ` +
+		command := `sh -c 'trap "" TERM; echo $$ > descendant; exec sleep 60' & ` +
 			`while [ ! -s descendant ]; do sleep 0.01; done; touch leader-exited`
 		a := f.app()
 		a.postMergeGrace = 1
-		// 2 s: time for the descendant to start even on a loaded machine.
-		line := a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, 2})
+		line, timeout := armedPostMerge(t, filepath.Join(checkout, "leader-exited"), func(timeout int) string {
+			removeAll(t, filepath.Join(checkout, "descendant"))
+			return a.machinePostMerge("user@m1", []string{checkout}, f.initial, PostMerge{command, float64(timeout)})
+		})
 		truth(t, f.exists(filepath.Join(checkout, "leader-exited")))
-		contains(t, line, "post-merge timed out after 2 s and was killed (SIGKILL after 1 s of SIGTERM grace)")
+		contains(t, line, fmt.Sprintf("post-merge timed out after %d s and was killed (SIGKILL after 1 s of SIGTERM "+
+			"grace)", timeout))
 		pid := strings.TrimSpace(f.read(filepath.Join(checkout, "descendant")))
 		state, _ := exec.Command("ps", "-p", pid, "-o", "state=").Output()
 		text := strings.TrimSpace(string(state))
@@ -267,46 +276,98 @@ func TestRemotePostMergeKillsDescendantEvenAfterCommandLeaderExits(t *testing.T)
 	})
 }
 
+// armedPostMerge is run's line and command timeout for the first run whose command reached marker (set its signal
+// handling up) before the watchdog's timeout signalled it. The timeout counts from before the shell starts, so a
+// loaded machine can start the command too late for any fixed one: 2 s, then doubled up to 32 s while the marker is
+// missing, each run logged. A run that reached the marker is the one the test judges, whatever its outcome.
+func armedPostMerge(t *testing.T, marker string, run func(timeout int) string) (string, int) {
+	t.Helper()
+	for timeout := 2; ; timeout *= 2 {
+		removeAll(t, marker)
+		line := run(timeout)
+		if _, err := os.Stat(marker); err == nil || timeout >= 32 {
+			return line, timeout
+		}
+		t.Logf("the command did not reach %s within its %d s timeout (%s); again with a longer one", marker, timeout,
+			line)
+	}
+}
+
+func removeAll(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRemotePostMergeSSHBudgetAndWatchdogSurvivesLauncherHUP(t *testing.T) {
 	eachWatchdog(t, func(t *testing.T, f *fixture, home string) {
-		command := `trap 'touch after-disconnect; exit 0' TERM; touch ready-to-disconnect; sleep 10 & wait`
+		// The handler waits for the test's disconnect, so the watchdog (draining the group within its grace) is still
+		// at work when the launcher gets its SIGHUP; the drain ends as soon as the handler exits. The command ends only
+		// through its handler (foreground sleeps, never `sleep & wait`: see the rollback test).
+		command := `trap 'while [ ! -e disconnected ]; do sleep 0.05; done; touch after-disconnect; exit 0' TERM; ` +
+			`touch ready-to-disconnect; i=0; while [ $i -lt 120 ]; do sleep 1; i=$((i+1)); done`
 		a := f.app()
-		a.postMergeGrace = 1
-		var targets, scripts []string
-		var budgets []float64
-		a.sshHook = func(target, s string, timeout float64) (*result, error) {
-			targets, scripts, budgets = append(targets, target), append(scripts, s), append(budgets, timeout)
-			return nil, stopf("private transport diagnostics")
+		a.postMergeGrace = 30
+		ready := filepath.Join(f.main, "ready-to-disconnect")
+		var launcher *exec.Cmd
+		var exited chan error
+		// The command timeout counts from before the shell starts: 2 s, doubled up to 32 s while a loaded machine
+		// started the command too late to set its trap (the launcher then ends with the watchdog, no ready marker).
+		for timeout := 2; ; timeout *= 2 {
+			var targets, scripts []string
+			var budgets []float64
+			a.sshHook = func(target, s string, timeout float64) (*result, error) {
+				targets, scripts, budgets = append(targets, target), append(scripts, s), append(budgets, timeout)
+				return nil, stopf("private transport diagnostics")
+			}
+			line := a.machinePostMerge("user@m1", []string{f.main}, f.initial, PostMerge{command, float64(timeout)})
+			for index, target := range targets {
+				equal(t, target, "user@m1")
+				truth(t, budgets[index] >= float64(timeout)+2*a.postMergeGrace+30, budgets[index])
+			}
+			equal(t, line, "post-merge unconfirmed (SSH failed or timed out; log "+
+				fmt.Sprintf(postMergeLog, f.initial[:12])+")")
+			notContains(t, line, "private transport diagnostics")
+			// Simulate loss of the channel-side shell and launcher, without SSH or host login rc files: the machine's
+			// PATH (its forge-task).
+			removeAll(t, ready)
+			launcher = exec.Command("zsh", "-flc", scripts[len(scripts)-1])
+			launcher.Env = gokitWith(f.env, "PATH="+gokit.SystemPath(append([]string{filepath.Join(f.base, "remote-bin")},
+				filepath.SplitList(pathOf(f.env))...)...))
+			launcher.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			must(t, launcher.Start())
+			defer func(launcher *exec.Cmd) { _ = launcher.Process.Kill() }(launcher)
+			exited = make(chan error, 1)
+			go func(launcher *exec.Cmd, exited chan<- error) { exited <- launcher.Wait() }(launcher, exited)
+			gone := false
+			for limit := time.Now().Add(60 * time.Second); !f.exists(ready) && !gone && time.Now().Before(limit); {
+				select {
+				case err := <-exited:
+					exited <- err
+					gone = true
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			// A launcher still running after 60 s without the marker is judged now, never overlapped by a retry.
+			if f.exists(ready) || !gone || timeout >= 32 {
+				break
+			}
+			t.Logf("the command did not reach its ready marker within its %d s timeout; again with a longer one", timeout)
 		}
-		line := a.machinePostMerge("user@m1", []string{f.main}, f.initial, PostMerge{command, 2})
-		for index, target := range targets {
-			equal(t, target, "user@m1")
-			truth(t, budgets[index] >= 2+1+1+30, budgets[index])
-		}
-		equal(t, line, "post-merge unconfirmed (SSH failed or timed out; log "+
-			fmt.Sprintf(postMergeLog, f.initial[:12])+")")
-		notContains(t, line, "private transport diagnostics")
-		// Simulate loss of the channel-side shell and launcher, without SSH or host login rc files: the machine's
-		// PATH (its forge-task).
-		launcher := exec.Command("zsh", "-flc", scripts[len(scripts)-1])
-		launcher.Env = gokitWith(f.env, "PATH="+gokit.SystemPath(append([]string{filepath.Join(f.base, "remote-bin")},
-			filepath.SplitList(pathOf(f.env))...)...))
-		launcher.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		must(t, launcher.Start())
-		defer func() { _ = launcher.Process.Kill() }()
-		limit := time.Now().Add(5 * time.Second)
-		for !f.exists(filepath.Join(f.main, "ready-to-disconnect")) && time.Now().Before(limit) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		truth(t, f.exists(filepath.Join(f.main, "ready-to-disconnect")))
+		truth(t, f.exists(ready))
 		must(t, syscall.Kill(-launcher.Process.Pid, syscall.SIGHUP))
-		err := launcher.Wait()
-		exit, ok := err.(*exec.ExitError)
-		truth(t, ok && exitCode(exit.ProcessState) == -int(syscall.SIGHUP), err)
+		select {
+		case err := <-exited:
+			exit, ok := err.(*exec.ExitError)
+			truth(t, ok && exitCode(exit.ProcessState) == -int(syscall.SIGHUP), err)
+		case <-time.After(60 * time.Second):
+			t.Fatal("the launcher outlived its SIGHUP")
+		}
+		f.write(filepath.Join(f.main, "disconnected"), "")
 		log := filepath.Join(f.base, fmt.Sprintf(postMergeLog, f.initial[:12])[2:])
-		limit = time.Now().Add(8 * time.Second)
-		for time.Now().Before(limit) {
-			if data, _ := os.ReadFile(log); strings.Contains(string(data), "[forge-task] timeout-term") {
+		for limit := time.Now().Add(60 * time.Second); time.Now().Before(limit); {
+			if data, _ := os.ReadFile(log); strings.Contains(string(data), "[forge-task] ") {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -327,15 +388,28 @@ func gokitWith(env []string, entries ...string) []string {
 }
 
 func TestAPostMergeThatIgnoresSIGTERMIsKilledAndFinishContinues(t *testing.T) {
-	f := newFixture(t)
-	f.setenv("FORGE_TASK_POST_MERGE_GRACE_S", "1")
-	f.postMerge("trap '' TERM; sleep 30; echo late", 1)
-	started := time.Now()
-	result := f.finish()
-	truth(t, time.Since(started) < 20*time.Second, "finish waited for the command it should have killed")
-	code(t, result, 0)
-	contains(t, result.stdout, "PostMerge here: timed out after 1 s and was killed (SIGKILL, it ignored SIGTERM for 1 s); log ")
-	truth(t, !f.exists(f.feat)) // finish carried on to the worktree step
+	// The timeout counts from the shell's start, before it ignores SIGTERM: 1 s, doubled up to 8 s while a loaded
+	// machine left the shell no time to (no armed marker), each on a fresh fixture since finish removes the worktree.
+	for timeout := 1; ; timeout *= 2 {
+		f := newFixture(t)
+		armed := filepath.Join(t.TempDir(), "armed")
+		f.setenv("FORGE_TEST_ARMED", armed)
+		f.setenv("FORGE_TASK_POST_MERGE_GRACE_S", "1")
+		f.postMerge(`trap '' TERM; : > "$FORGE_TEST_ARMED"; sleep 30; echo late`, timeout)
+		started := time.Now()
+		result := f.finish()
+		if !f.exists(armed) && timeout < 8 {
+			t.Logf("the command did not ignore SIGTERM within its %d s timeout; again with a longer one", timeout)
+			continue
+		}
+		truth(t, time.Since(started) < time.Duration(timeout+19)*time.Second,
+			"finish waited for the command it should have killed")
+		code(t, result, 0)
+		contains(t, result.stdout, fmt.Sprintf("PostMerge here: timed out after %d s and was killed (SIGKILL, it ignored "+
+			"SIGTERM for 1 s); log ", timeout))
+		truth(t, !f.exists(f.feat)) // finish carried on to the worktree step
+		return
+	}
 }
 
 func TestAPostMergeThatHonoursSIGTERMIsStopped(t *testing.T) {
