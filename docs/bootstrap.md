@@ -145,7 +145,9 @@ probes: it is not an isolation boundary.
   retry of the lock is paused and ends at that timeout. A symbolic link at `~/.local`, `~/.local/state` or
   `~/.local/state/loomatic` (a link to nothing, to a file or to a real directory, as the access-only shell path
   refuses one), or a file or FIFO there, fails at once naming it, before the lock is created or opened; so does a home
-  that is a link to nothing. `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
+  that is a link to nothing, and `install.lock` itself when it is no regular file (a link as one, a directory or a
+  FIFO with `<path> is not a regular file: remove it`, as the access-only shell path): never opened, locked nor
+  removed, even when it appears there between the check and the open. `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
   SIGHUP removes the staging directories, releases the lock and exits 128 + the signal (143, 129), during the wait for
   the lock too.
 - **No rollback.** A failed or stopped install keeps what it synced (each file is written in one rename); its last line
