@@ -11,7 +11,7 @@ evidence remain authoritative; memory is prior context, never authority.
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components pi,engram-memory   # Loomatic: extension, CLI, skill
+installer/sync install --yes --components pi,engram-memory   # Loomatic: extension, CLI, skill
 agent-memory install       # pinned Engram core, once per machine (only network operation)
 agent-memory status
 ```

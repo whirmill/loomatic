@@ -505,7 +505,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 			lower = target.Label
 		}
 		return nil, Fail("%s speaks forwarding interface %s, this machine %d: sync the mux component on %s "+
-			"(installer/sync.py install --yes --skip-dependency-install there); nothing was done there", target.Label,
+			"(installer/sync install --yes --skip-dependency-install there); nothing was done there", target.Label,
 			pyjson.Str(theirs), ForwardInterface(), lower)
 	}
 	return answer, nil
@@ -525,11 +525,11 @@ func reachedNothing(target Target, argv []string, answer *Answer) error {
 		return Fail("%s; nothing was done there", shared.ZshMissingMessage(target.Label, target.SSHTarget))
 	}
 	if answer.Code == 127 {
-		return Fail("no `lane` on %s's PATH (exit 127: %s): install the mux component there (installer/sync.py "+
+		return Fail("no `lane` on %s's PATH (exit 127: %s): install the mux component there (installer/sync "+
 			"install --yes); nothing was done there", target.Label, detail)
 	}
 	if answer.Code == 2 && strings.Contains(detail, "invalid choice") && strings.Contains(detail, "forwarded") {
-		return Fail("the lane on %s predates forwarding: sync the mux component there (installer/sync.py install "+
+		return Fail("the lane on %s predates forwarding: sync the mux component there (installer/sync install "+
 			"--yes --skip-dependency-install); nothing was done there", target.Label)
 	}
 	return Fail("%s on %s ended without an answer (exit %d): %s", Tool, target.Label, answer.Code,
