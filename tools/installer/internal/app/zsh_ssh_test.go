@@ -120,3 +120,30 @@ func TestALocalTemplateIsNeverCreatedThroughALinkToNothing(t *testing.T) {
 		}
 	}
 }
+
+// ~/.gitconfig.local is seeded from an existing ~/.gitconfig only where nothing is: a link to nothing there (pointing
+// outside the home) is left alone with a line, never written through, and the git component's sync goes on (#331
+// re-review N1).
+func TestGitconfigLocalIsNeverSeededThroughALinkToNothing(t *testing.T) {
+	home := tempHome(t)
+	outside := tempHome(t) // exists: a write through a link would succeed
+	writeFile(t, filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = me\n"), 0o644)
+	local := filepath.Join(home, ".gitconfig.local")
+	if err := os.Symlink(filepath.Join(outside, "gitconfig.local"), local); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp(t, fixtureRepo(t), home, false, nil)
+	if err := a.SeedGitconfigLocalFromExisting(); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("~/.gitconfig was copied through the link: %v %v", entries, err)
+	}
+	if info, err := os.Lstat(local); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s: not left alone: %v", local, err)
+	}
+	if want := "Not seeding " + local + ": it is a symbolic link to nothing"; !bytes.Contains(a.out.Bytes(),
+		[]byte(want)) || bytes.Contains(a.out.Bytes(), []byte("Seeding "+local)) {
+		t.Fatalf("want %q:\n%s", want, a.out)
+	}
+}

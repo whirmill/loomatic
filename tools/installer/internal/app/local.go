@@ -105,6 +105,11 @@ func (a *App) SeedGitconfigLocalFromExisting() error {
 	if !exists(gitconfig) || isLink(gitconfig) || exists(local) {
 		return nil
 	}
+	// A link to nothing: a copy would create its target, wherever it points (outside the home too).
+	if isLink(local) {
+		a.Runner.Logf("Not seeding %s: it is a symbolic link to nothing; remove it or create what it points to", local)
+		return nil
+	}
 	a.Runner.Logf("Seeding %s from existing %s", local, gitconfig)
 	if a.Runner.DryRun {
 		return nil
