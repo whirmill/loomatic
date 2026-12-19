@@ -104,10 +104,11 @@ homes, never real user state; a PATH with system directories comes from `gokit.S
 
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
 pull requests target `develop` and run no CI: before their merge, the lane's focused tests, the tests of every unit the
-change reaches (its `unit-<name>.yml` paths), `go test ./tests/repo/...` and `uv run pytest` on the workstation, and the
-review. Each plan stage reaches main with one `develop -> main` promotion pull request, which needs `installer/sync
-verify --changed` on the workstation plus CI green on its head commit: `pr-gate` (always: ruff, the lock checks, the
-test kits, the Go module's shared packages and the repository tests) and every unit workflow the change reaches (Ubuntu;
+change reaches (its `unit-<name>.yml` paths), `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`
+and `uv run pytest` on the workstation, and the review. Each plan stage reaches main with one `develop -> main`
+promotion pull request, which needs `installer/sync verify --changed` on the workstation plus CI green on its head
+commit: `pr-gate` (always: ruff, the lock checks, the test kits, the Go module's shared packages and the repository
+tests) and every unit workflow the change reaches (Ubuntu;
 `.agents/forge.toml`'s `[[expected_jobs]]`); `nightly` runs every unit on macOS and Linux; `installer/sync verify
 --changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report a failed Linux job
 too. Fix Linux issues when observed.

@@ -129,7 +129,7 @@ func TestInteractiveShellsLeaveTheTerminalForegroundGroupAlone(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Minute):
-		_ = watcher.Process.Kill()
+		_ = syscall.Kill(-watcher.Process.Pid, syscall.SIGKILL) // its session: the go test under it too
 		<-done
 		t.Fatal("the watcher timed out")
 	}
@@ -146,8 +146,8 @@ func TestInteractiveShellsLeaveTheTerminalForegroundGroupAlone(t *testing.T) {
 		t.Errorf("the tests failed (exit %d):\n%s", found.Exit, tailText(output, 4000))
 	}
 	for _, name := range interactiveTests {
-		if !strings.Contains(output, "--- PASS: "+name+" ") && !strings.Contains(output, "--- SKIP: "+name+" ") {
-			t.Errorf("%s did not run:\n%s", name, tailText(output, 2000))
+		if !strings.Contains(output, "--- PASS: "+name+" ") {
+			t.Errorf("%s did not pass:\n%s", name, tailText(output, 2000))
 		}
 	}
 	if len(found.Foreign) > 0 {
