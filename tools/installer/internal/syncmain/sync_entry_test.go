@@ -10,7 +10,6 @@ package syncmain
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -21,7 +20,9 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/checks"
+	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
+	"github.com/whirmill/loomatic/tools/installer/internal/verify"
 )
 
 const (
@@ -188,17 +189,32 @@ func TestSyncVerifyRunsTheRuntimeProbesWithoutPython(t *testing.T) {
 	}
 }
 
-// The Go counterpart of test_the_runtime_probes_reach_the_engine_on_a_bare_interpreter: every Python probe of
-// installer/checks that the Go binary replaces runs as `check <name>`; the others stay Python (PR B's couplings).
+// The Go counterpart of test_the_runtime_probes_reach_the_engine_on_a_bare_interpreter: every probe of Loomatic's
+// own is in the binary (`check <name>`, #311: installer/checks keeps only the Node probes), each live probe verify
+// dispatches but the Codex diagnostics (tests/repo's CLIs) among them, and an unknown name exits 2.
 func TestTheRuntimeProbesAreInTheBinary(t *testing.T) {
 	f := newEntryFixture(t)
-	for _, name := range checks.Names() {
-		if _, err := os.Stat(filepath.Join(f.repo, "installer/checks", name)); err != nil {
-			t.Fatalf("%s: no Python probe of that name", name)
+	scripts, _ := filepath.Glob(filepath.Join(f.repo, "installer/checks/*.py"))
+	if len(scripts) > 0 {
+		t.Fatalf("Python probes left: %v", scripts)
+	}
+	for _, name := range []string{"check_claude_runtime.py", "check_rex_runtime.py", "check_worktrunk_runtime.py",
+		"check_antigravity_runtime.py", "check_herdr_runtime.py", "check_agent_shell_tools.py",
+		"check_browser_runtime.py"} {
+		if !slices.Contains(checks.Names(), name) {
+			t.Errorf("%s is not in the binary", name)
 		}
 	}
-	if len(checks.Names()) < 6 {
-		t.Fatalf("probes %v", checks.Names())
+	for _, live := range verify.Live {
+		for _, probe := range live.Probes {
+			if !slices.Contains(checks.Names(), probe[0]) && !strings.HasPrefix(probe[0], "check_codex_") {
+				t.Errorf("live probe %s is not in the binary", probe[0])
+			}
+		}
+	}
+	if unknown := f.sync(t, "check", "check_no_such_probe.py"); unknown.code != 2 ||
+		!strings.Contains(unknown.stderr, "unknown probe 'check_no_such_probe.py'") {
+		t.Fatalf("exit %d: %s", unknown.code, unknown.stderr)
 	}
 }
 

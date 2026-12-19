@@ -10,6 +10,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -471,5 +472,27 @@ func TestWithoutThePinnedGoThePreflightLeavesAStoppedKitAlone(t *testing.T) {
 	}
 	if !fileExists(filepath.Join(home, ".pi/agent/AGENTS.md")) {
 		t.Error("Pi not synced")
+	}
+}
+
+// test_install_record_maps_the_former_name (from the gpu unit's TestColabTheInstallRecordMapsTheFormerName, which drove
+// the Python engine until #311): a record naming the former colab-qwen selects colab-llm, and the next record lists
+// colab-llm in its place beside the recorded and the new components.
+func TestColabTheInstallRecordMapsTheFormerName(t *testing.T) {
+	repo := fixtureRepo(t)
+	home := tempHome(t)
+	record := filepath.Join(home, ".local/state/loomatic/installed.json")
+	writeFile(t, record, []byte(`{"format": 1, "commit": null, "components": ["colab-qwen", "zsh"], "dependencies": []}`), 0o644)
+	a := newTestApp(t, repo, home, false, nil)
+	if optIn, err := a.InstalledOptInComponents(nil); err != nil || !slices.Contains(optIn, "colab-llm") {
+		t.Fatalf("the former record does not select colab-llm: %v %v", optIn, err)
+	}
+	if err := a.WriteInstallRecord([]string{"git"}); err != nil {
+		t.Fatal(err)
+	}
+	var written struct{ Components []string }
+	data, _ := os.ReadFile(record)
+	if err := json.Unmarshal(data, &written); err != nil || !slices.Equal(written.Components, []string{"colab-llm", "git", "zsh"}) {
+		t.Fatalf("components %v (%v)", written.Components, err)
 	}
 }

@@ -3,7 +3,7 @@ package syncmain
 // The standalone Codex commands (the former render_codex_config.py and codex_source_inventory.py, #311; docs/codex.md):
 //
 //	installer/sync render-codex-config [--repo-root ROOT] [--home HOME] [--preserve-unmanaged] [--dry-run]
-//	installer/sync codex-source-inventory [--repo-root ROOT]
+//	installer/sync codex-source-inventory [--repo-root ROOT] [--home HOME]
 
 import (
 	"fmt"
@@ -14,6 +14,7 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonout"
 	"github.com/whirmill/loomatic/tools/installer/internal/codexcfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/codexinv"
+	"github.com/whirmill/loomatic/tools/installer/internal/skills"
 )
 
 const (
@@ -55,12 +56,14 @@ func renderCodexConfig(argv []string, prog, root, home string, stdout, stderr io
 	return 0
 }
 
-// codexSourceInventory prints the shared skills Codex gets (skills/selection.toml) as JSON: {"runtime_skills": [...]}.
+// codexSourceInventory prints the shared skills Codex gets (skills/selection.toml) as JSON: {"runtime_skills": [...]};
+// with --home, only the optional ones that home has enabled (the selection a sync installs there).
 func codexSourceInventory(argv []string, prog, root string, stdout, stderr io.Writer) int {
 	parser := cli.New(prog, "List the shared skills Codex gets (skills/selection.toml).")
 	parser.Stdout, parser.Stderr = stdout, stderr
-	repoRoot := root
+	repoRoot, home := root, ""
 	parser.String(&repoRoot, "", "--repo-root")
+	parser.String(&home, "only the optional skills this home has enabled", "--home")
 	if code, ok := parser.Run(argv); !ok {
 		return code
 	}
@@ -68,7 +71,21 @@ func codexSourceInventory(argv []string, prog, root string, stdout, stderr io.Wr
 	if resolved, err := filepath.EvalSymlinks(repoRoot); err == nil {
 		repoRoot = resolved
 	}
-	names, err := (&codexinv.Inventory{RepoRoot: repoRoot}).SelectedSkillNames(nil)
+	var optional *skills.Optional
+	if home != "" {
+		enabled, err := skills.EnabledOptional(repoRoot, home, nil, nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+			return 1
+		}
+		var names []string
+		for name := range enabled {
+			names = append(names, name)
+		}
+		set := skills.Optional(names)
+		optional = &set
+	}
+	names, err := (&codexinv.Inventory{RepoRoot: repoRoot}).SelectedSkillNames(optional)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 		return 1
