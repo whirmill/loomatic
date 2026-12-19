@@ -92,7 +92,7 @@ it succeeds there.
 - Set up commit signing and the GitHub auth key: [GitHub keys](github-keys.md).
 - Log in to each harness yourself: [Pi](pi-harness.md),
   [Claude Code](claude-code.md), [Codex](codex.md),
-  [Antigravity](antigravity.md) (`agy`). Run `agent-memory install` once for
+  [Antigravity](antigravity.md) (`agy`). Run `loomem install` once for
   the Engram core.
 - Herdr's agent integrations (native conversation restore) are installed by
   the `herdr` component for each harness already set up in the home; after a

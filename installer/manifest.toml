@@ -341,12 +341,14 @@ backup_targets = ["~/.local/bin/loomux", "~/.local/bin/lane", "~/.local/bin/lane
 
 # loomux, one Go multi-call binary (the Go port, #310): the go sync root builds it with the pinned Go (docs/bootstrap.md,
 # go sync roots) and links its other command names to it; without that Go nothing is built or linked (the former
-# commands stay). The former names mux, mux-job and mux-service are links for one release (docs/cleanup.md).
+# commands stay). The former names mux, mux-job and mux-service are links for one release (docs/cleanup.md), marked
+# former_links (#334: kept for one compatibility release, removed in the next; nothing removes them automatically).
 [[components.mux.sync_roots]]
 type = "go"
 source = "tools/loomux/cmd/loomux"
 target = "~/.local/bin/loomux"
 links = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/loomux-job", "~/.local/bin/loomux-service", "~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
+former_links = ["~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
 
 [components.orchestration]
 kind = "sync_orchestration"
@@ -362,30 +364,24 @@ managed_sections = ["skills", "hooks"]
 kind = "sync_engram"
 group = "ai"
 label = "Shared Engram memory"
-description = "One Engram memory per Git repository shared by Pi, Codex and Claude Code: agent-memory CLI, recall/checkpoint hooks and a neutral skill."
-consequences = ["Builds ~/.local/bin/agent-memory, its pi-memory alias (the same command) and ~/.local/bin/agent-memory-hook from tools/engram/cmd with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as managed real files (a conflicting copy, the former shell launchers included, moves to the run's backup); the Pi extension runs agent-memory. Without that Go or its modules the configuration-only sync still syncs the skill and hooks and skips only these commands (their former files stay) with one line naming the explicit install; an explicit install also brings mise and that Go. Installs the neutral engram-memory skill into ~/.codex/skills, ~/.claude/skills and ~/.pi/agent/skills; one archive and one data set for every harness.", "Idempotently merges SessionStart recall hooks (plus Claude Code's PostCompact checkpoint) running ~/.local/bin/agent-memory-hook into ~/.claude/settings.json and ~/.codex/hooks.json, replacing the former Python hook's lines and preserving other hooks; without the hook installed they print one line naming the explicit install (exit 2), never run a missing file; Codex asks once to trust them.", "Silent outside Git, before `agent-memory install` or in disabled repositories; never installs the core, deletes notes or imports native memories. The former Python CLI under ~/.local/share/agent-memory is left in place (docs/cleanup.md)."]
-targets = ["~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.codex/skills/engram-memory", "~/.claude/skills/engram-memory", "~/.pi/agent/skills/engram-memory", "~/.claude/settings.json", "~/.codex/hooks.json"]
-backup_targets = ["~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.claude/settings.json", "~/.codex/hooks.json"]
+description = "One Engram memory per Git repository shared by Pi, Codex and Claude Code: the loomem CLI, recall/checkpoint hooks and a neutral skill."
+consequences = ["Builds ~/.local/bin/loomem from tools/engram/cmd/loomem with the Go pinned in installer/mise.toml, on every sync (offline, from the module cache an explicit install fills), as a managed real file, and links its former names agent-memory, pi-memory and agent-memory-hook to it for one release (managed symlinks in ~/.local/bin; one multi-call binary: it runs the command its name says, and the former Go commands or shell launchers at those paths move to the run's backup); the Pi extension runs loomem, else agent-memory for one release. Without that Go or its modules the configuration-only sync still syncs the skill and hooks and builds and links nothing (the former commands stay, no link is left dangling) with one line naming the explicit install; an explicit install also brings mise and that Go. Installs the neutral engram-memory skill into ~/.codex/skills, ~/.claude/skills and ~/.pi/agent/skills; one archive and one data set for every harness.", "Builds loomem first, then idempotently merges SessionStart recall hooks (plus Claude Code's PostCompact checkpoint) running `~/.local/bin/loomem hook <harness>` into ~/.claude/settings.json and ~/.codex/hooks.json (Antigravity's through its component), replacing the lines that ran agent-memory-hook or the former Python hook and preserving other hooks; a failed build leaves them as they were. While loomem is not built, a home whose ~/.local/bin/agent-memory-hook (the previous release's hook) is still an executable file keeps its agent-memory-hook lines; any other home gets the loomem lines, which print one line naming the explicit install (exit 2) until it is built, never running a missing file. installer/sync verify reports the lines still running agent-memory-hook, the hook files it could not read, and whether loomem is built: only all rewritten with loomem built is the condition for removing the agent-memory-hook link. Codex asks once to trust them.", "Silent outside Git, before `loomem install` or in disabled repositories; never installs the core, deletes notes or imports native memories; its configuration, data and state paths and its ENGRAM_* and PI_ENGRAM_* variables are unchanged by the rename. The former Python CLI under ~/.local/share/agent-memory is left in place (docs/cleanup.md)."]
+targets = ["~/.local/bin/loomem", "~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.codex/skills/engram-memory", "~/.claude/skills/engram-memory", "~/.pi/agent/skills/engram-memory", "~/.claude/settings.json", "~/.codex/hooks.json"]
+backup_targets = ["~/.local/bin/loomem", "~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.claude/settings.json", "~/.codex/hooks.json"]
 managed_sections = ["cli", "hooks", "skills"]
 
-# agent-memory, its pi-memory alias and agent-memory-hook, Go commands (the Go port, #306): the custom kind syncs the
-# skill copies and hooks, then the go sync roots build them with the pinned Go (docs/bootstrap.md, go sync roots);
-# without that Go only these commands are skipped (their former files stay), and the skill and hooks still sync.
+# loomem, one Go multi-call binary (#334; the Go commands agent-memory, pi-memory and agent-memory-hook since #306):
+# after the component's preflight (its targets and hook files checked), the go sync root builds it first with the
+# pinned Go (docs/bootstrap.md, go sync roots) and links its former names to it, then the custom kind syncs the skill
+# copies and hooks (a failed build stops before them); without that Go nothing is built or linked (the former commands
+# stay), and the skill and hooks still sync, keeping agent-memory-hook's lines while it is installed. The former names are former_links: kept for one compatibility release,
+# removed in the next (docs/cleanup.md; agent-memory-hook once installer/sync verify reports the hook lines rewritten).
 [[components.engram-memory.sync_roots]]
 type = "go"
-source = "tools/engram/cmd/agent-memory"
-target = "~/.local/bin/agent-memory"
-
-# The former Pi command: the same command under another name (its usage names it).
-[[components.engram-memory.sync_roots]]
-type = "go"
-source = "tools/engram/cmd/agent-memory"
-target = "~/.local/bin/pi-memory"
-
-[[components.engram-memory.sync_roots]]
-type = "go"
-source = "tools/engram/cmd/agent-memory-hook"
-target = "~/.local/bin/agent-memory-hook"
+source = "tools/engram/cmd/loomem"
+target = "~/.local/bin/loomem"
+links = ["~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook"]
+former_links = ["~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook"]
 
 [components.worktrunk]
 kind = "sync_worktrunk"

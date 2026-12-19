@@ -309,7 +309,9 @@ func TestRecallAndSaveStartABackgroundSyncAtMostOnceAMinutePerProject(t *testing
 	root, app := s.machines["mac"].root, s.machines["mac"].repo
 	other := s.checkout("other", "git@github.com:acme/other.git")
 	local, scratch := s.checkout("local", ""), s.checkout("scratch", "")
-	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/agent-memory"})
+	// The start runs the executable with its first arguments (loomem's --as=loomem, #334), then `sync --background`.
+	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/loomem",
+		ExecutableArgs: []string{"--as=loomem"}})
 	started := spawns(a)
 	start := func(cwd string) {
 		repo, _ := a.repository(cwd, false)
@@ -327,7 +329,8 @@ func TestRecallAndSaveStartABackgroundSyncAtMostOnceAMinutePerProject(t *testing
 		t.Fatalf("%d starts", len(*started))
 	}
 	last := (*started)[0]
-	if strings.Join(last.Args[len(last.Args)-2:], " ") != "sync --background" || last.Dir != app || !last.SysProcAttr.Setsid {
+	if strings.Join(last.Args, " ") != "/fixture/loomem --as=loomem sync --background" || last.Dir != app ||
+		!last.SysProcAttr.Setsid {
 		t.Fatalf("start: %v in %s", last.Args, last.Dir)
 	}
 	start(other)
@@ -379,7 +382,7 @@ func TestABusySyncLockWaitsThenLeavesTheRetryToTheNextTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer holder.Close()
-	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/agent-memory"})
+	a := newApp(Deps{Environ: gokitWithout(s.envOf("mac"), "PI_ENGRAM_SYNC"), Executable: "/fixture/loomem"})
 	a.seams.syncLockWait = 300 * time.Millisecond
 	started := spawns(a)
 	a.startBackgroundSync(root, app, repo)

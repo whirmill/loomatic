@@ -1,7 +1,7 @@
 {
   "name": "@whirmill/pi-engram-memory",
   "version": "0.1.0",
-  "description": "Engram project and personal memory for Pi in every Git repository: recall and compaction checkpoints over the installed agent-memory CLI",
+  "description": "Engram project and personal memory for Pi in every Git repository: recall and compaction checkpoints over the installed loomem CLI",
   "license": "UNLICENSED",
   "keywords": [
     "pi-package"

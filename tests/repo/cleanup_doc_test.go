@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -249,6 +250,16 @@ func TestTheFormerEngramPythonCLIGoesOnceTheGoHookIsInstalled(t *testing.T) {
 	}
 	if !isFile(hook) || !isFile(store) {
 		t.Error("the hook or the store is gone")
+	}
+	// #334: loomem alone (its agent-memory-hook link removed after the compatibility release) is the Go hook too.
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	h.file(".local/bin/loomem", "go\n", 0o755)
+	layOut()
+	h.ok(script)
+	if got := names(t, share); !slices.Equal(got, []string{"mine.txt"}) {
+		t.Errorf("with loomem only, left: %v", got)
 	}
 }
 
@@ -631,5 +642,62 @@ func TestNoRunbookOrManifestSaysTheInstallerStillRetires(t *testing.T) {
 		if strings.Contains(flat(readRepo(t, claim[0])), claim[1]) {
 			t.Errorf("%s still says: %s", claim[0], claim[1])
 		}
+	}
+}
+
+// #334: a go sync root's former_links (former command names kept for one compatibility release) are each listed in
+// docs/cleanup.md's former command names section, on a line naming the binary it links to: the release after it stops
+// installing the link, which then stays until removed by hand (nothing removes it automatically).
+func TestEveryFormerLinkOfTheManifestIsListedInTheCleanupPage(t *testing.T) {
+	page := readRepo(t, "docs/cleanup.md")
+	start := strings.Index(page, "\n## Former command names")
+	if start < 0 {
+		t.Fatal("docs/cleanup.md has no ## Former command names section")
+	}
+	section := page[start+1:]
+	if end := strings.Index(section[1:], "\n## "); end >= 0 {
+		section = section[:end+1]
+	}
+	lines := strings.Split(section, "\n")
+	block := cleanupBlockOf(t, "<<'FORMER'")
+	listed := strings.Split(strings.SplitN(strings.SplitN(block, "<<'FORMER'\n", 2)[1], "\nFORMER", 2)[0], "\n")
+	marked := 0
+	for name, component := range table(tomlMap(t, "installer/manifest.toml"), "components") {
+		config, _ := component.(map[string]any)
+		roots, _ := config["sync_roots"].([]map[string]any)
+		for _, root := range roots {
+			target, _ := root["target"].(string)
+			for _, link := range stringList(t, root["former_links"]) {
+				marked++
+				want := []string{"`" + link + "`", "`" + path.Base(target) + "`"}
+				if !slices.ContainsFunc(lines, func(line string) bool {
+					return strings.Contains(line, want[0]) && strings.Contains(line, want[1])
+				}) {
+					t.Errorf("components.%s: the former link %s (to %s) is not listed in docs/cleanup.md's former "+
+						"command names", name, link, path.Base(target))
+				}
+				if !slices.Contains(listed, path.Base(link)+" "+path.Base(target)) {
+					t.Errorf("components.%s: the former link %s is not in docs/cleanup.md's removal list", name, link)
+				}
+			}
+		}
+	}
+	if marked == 0 {
+		t.Fatal("installer/manifest.toml marks no former link")
+	}
+}
+
+// #334: the former links' removal takes a former name only while it is still the link to its binary: a link elsewhere,
+// a file of yours under the name and every other command stay.
+func TestAFormerLinkGoesOnlyWhileItLinksToItsBinary(t *testing.T) {
+	h := newCleanupHome(t)
+	h.file(".local/bin/loomux", "binary\n", 0o755)
+	h.link(".local/bin/mux", "loomux")
+	h.link(".local/bin/mux-job", "/elsewhere/mux-job")
+	h.file(".local/bin/mux-service", "#!/bin/sh\n# yours\n", 0o755)
+	h.link(".local/bin/lane", "loomux")
+	h.ok(cleanupBlockOf(t, "<<'FORMER'"))
+	if got := names(t, h.path(".local/bin")); !slices.Equal(got, []string{"lane", "loomux", "mux-job", "mux-service"}) {
+		t.Errorf("bin: %v", got)
 	}
 }

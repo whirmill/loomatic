@@ -72,7 +72,7 @@ func TestRekeyCopiesNotesRevisionsAndTopicsAndASecondRunIsANoOp(t *testing.T) {
 	}
 	done := s.ok("mac", "rekey", "--from", "github.com/acme/app", "--to", "github.com/acme/renamed", "--confirm")
 	if _, synced := done["sync"]; done["rekeyed"] != true || done["backup_id"] != nil || synced ||
-		!strings.Contains(done["next"].(string), "agent-memory doctor") {
+		!strings.Contains(done["next"].(string), "loomem doctor") {
 		t.Fatalf("done: %v", done)
 	}
 	copied := s.rows("mac", "github.com/acme/renamed")

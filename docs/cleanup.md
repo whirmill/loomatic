@@ -311,10 +311,11 @@ pinned Go and its modules, and its hook lines run that hook. The former Python C
 `__pycache__`) stays, and nothing runs it once the Go commands are built (until then only the former launchers do: the
 hook lines run the Go hook since the #311 cutover, which names the explicit install while it is not built).
 It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
-Remove it once `agent-memory-hook` is installed:
+Remove it once `loomem` (#334) or `agent-memory-hook` is installed:
 
 ```sh
-if [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; then
+if { [ -f "$HOME/.local/bin/loomem" ] && [ -x "$HOME/.local/bin/loomem" ]; } ||
+  { [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; }; then
   (cd "$HOME/.local/share/agent-memory" 2>/dev/null &&
     rm -f -- engram_memory.py agent-memory-hook &&
     rm -rf -- engram_app __pycache__) &&
@@ -502,6 +503,41 @@ promotion that brings this change to main is finished with `--config-from-head`,
 `installer/sync` command rather than main's former `"$py" installer/sync.py ...` (a machine where that ran anyway
 reports a failed post-merge; `installer/sync install --yes --skip-dependency-install` there catches it up). A command
 you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...`.
+
+## Former command names
+
+A renamed command keeps its former names as links to its new binary for one compatibility release (N): a machine on
+the previous release and one on this one interoperate, and scripts, hooks and running sessions that call a former name
+keep working. The manifest marks each such link `former_links` on its go sync root (#334). The release after it (N+1)
+stops installing the link once its condition below holds; no sync ever removes one, so it stays in `~/.local/bin`
+until removed by hand. Each link and the binary it runs:
+
+- `~/.local/bin/mux` → `loomux`, `~/.local/bin/mux-job` → `loomux`, `~/.local/bin/mux-service` → `loomux` (#310):
+  [the loomux switchover](#loomux-switchover-310) says when they go.
+- `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): after the
+  compatibility release, once no script, alias or note of yours runs them (the skill, the contracts and the
+  SessionStart recall name `loomem`; the Pi extension falls back to `agent-memory` only while `loomem` is missing).
+- `~/.local/bin/agent-memory-hook` → `loomem` (#334, the hook): after the compatibility release, and only once
+  `installer/sync verify` reports `Engram hook lines: rewritten` on that machine: a sync rewrites the Claude Code,
+  Codex and Antigravity hook lines to `loomem hook <harness>`, and a line still naming the removed hook would inject no
+  recall, only a line saying it is missing.
+
+Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:
+
+```sh
+# Each line: a former name and its binary; drop the lines whose condition above does not hold yet.
+while read -r name binary; do
+  link="$HOME/.local/bin/$name"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$binary" ]; then rm -- "$link"; fi
+done <<'FORMER'
+mux loomux
+mux-job loomux
+mux-service loomux
+agent-memory loomem
+pi-memory loomem
+agent-memory-hook loomem
+FORMER
+```
 
 ## Settings entries and registrations
 

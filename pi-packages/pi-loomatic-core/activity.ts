@@ -19,7 +19,7 @@ const MAX_ARG_CHARS = 56;
 export const SUBCOMMAND_PROGRAMS = new Set(`
 agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
 dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr
-herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomux loomux-job
+herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomem loomux loomux-job
 loomux-service make mamba mise mux mux-job mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl
 packer pacman pdm pi-memory pip pip3 pipx playwright pnpm podman poetry prisma pulumi railway rex ruff rustup
 service snap supabase svn swift systemctl tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite

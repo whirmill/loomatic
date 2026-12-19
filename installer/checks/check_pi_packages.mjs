@@ -57,7 +57,8 @@ try {
   MISE_DATA_DIR:user.miseData,GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')};
  execFileSync(path.join(repo,'installer/sync'),['install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
- for(const name of ['agent-memory','pi-memory','agent-memory-hook']){
+ // loomem, built, and its former names, links to it for one release (#334).
+ for(const name of ['loomem','agent-memory','pi-memory','agent-memory-hook']){
   const built=path.join(home,'.local/bin',name);
   assert(fs.statSync(built,{throwIfNoEntry:false})?.isFile(),`${name} was not built (a module go.sum pins missing from ${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once`);
  }
@@ -404,8 +405,8 @@ esac
  assert.equal(woken.length,beforeShutdown,'a wait stopped at shutdown stays silent');
  for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])for(const prefix of ['LOOMUX_','MUX_'])delete process.env[prefix+key];
  const storage=path.join(base,'memory-data');
- // agent-memory and its pi-memory alias run the one installed CLI (the engram-memory component).
- for(const launcher of ['agent-memory','pi-memory']){
+ // loomem and its former names agent-memory and pi-memory run the one installed CLI (the engram-memory component).
+ for(const launcher of ['loomem','agent-memory','pi-memory']){
   const status=JSON.parse(execFileSync(path.join(home,'.local/bin',launcher),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
   assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
  }

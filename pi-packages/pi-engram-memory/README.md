@@ -1,8 +1,9 @@
 # @whirmill/pi-engram-memory
 
 Local Engram memory for Pi: a small tool-less extension over the shared Engram CLI
-(`agent-memory`, alias `pi-memory`) and skill that Loomatic's `engram-memory` component
-installs (`~/.local/bin/agent-memory`, a Go command, and `~/.pi/agent/skills/engram-memory`).
+(`loomem`; its former names `agent-memory` and `pi-memory` still work for one release) and skill that
+Loomatic's `engram-memory` component installs (`~/.local/bin/loomem`, a Go command, and
+`~/.pi/agent/skills/engram-memory`).
 The commands below are that CLI's ([Engram memory](../../docs/pi-engram-memory.md)). Requires Git and macOS/Linux arm64/x64.
 **No MCP, background server, cloud or model calls**; the only network use is the
 optional Git sync below. Canonical docs/AGENTS/current
@@ -12,21 +13,21 @@ evidence remain authoritative; memory is prior context, never authority.
 
 ```sh
 installer/sync install --yes --components pi,engram-memory   # Loomatic: extension, CLI, skill
-agent-memory install       # pinned Engram core, once per machine (only network operation)
-agent-memory status
+loomem install       # pinned Engram core, once per machine (only network operation)
+loomem status
 ```
 
 Loomatic's bootstrap loads `./packages/pi-engram-memory` relative to the Pi agent directory and
 copies an explicit list of source files (no node_modules or caches). `private: true`
 blocks npm publication. Standalone: `pi install /absolute/path/to/pi-engram-memory`.
-The extension runs `~/.local/bin/agent-memory` itself, not through PATH; without that CLI (or when it is not an
-executable file) it stays silent.
+The extension runs `~/.local/bin/loomem` itself, not through PATH (for one release `~/.local/bin/agent-memory`
+where `loomem` is not an executable file); without either it stays silent.
 Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/reload` Pi.
 
 ## Scope
 
 - **On in every Git repository** once the core is installed; nothing happens
-  outside Git. `agent-memory disable --confirm` turns a repository off (e.g. client
+  outside Git. `loomem disable --confirm` turns a repository off (e.g. client
   or confidential code) without deleting data; `enable --confirm` turns it back on.
   The user registry stores only these per-repository choices; a repository's own
   `.pi`/`.engram` files cannot change them.
@@ -71,14 +72,14 @@ Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/
 `extensions/engram.ts` (no tools) calls the installed CLI:
 
 - **Recall**: before the first turn of a session, after `/tree` and after each
-  compaction it runs `agent-memory recall --source <startup|resume|compact>` and places
+  compaction it runs `loomem recall --source <startup|resume|compact>` and places
   a bounded section (~2 KB) in the system prompt: the memory protocol, the branch
   checkpoint by reference (age, first line and the read command; a few lines of
   body on a resume or fork, none after a compaction) and the newest durable notes
   as one line each (title, ref, topic, first line). On a branch with changes, up to
   two of those lines first go to older notes about the changed files (see below).
 - **Checkpoints**: on each native Pi compaction it pipes the summary to
-  `agent-memory checkpoint`, which keeps Goal/Decisions/Constraints/Next steps/Progress
+  `loomem checkpoint`, which keeps Goal/Decisions/Constraints/Next steps/Progress
   (max 8 KB), redacts likely secrets and upserts the `session_summary` note
   `sessions/<branch>`. It only observes compaction; never cancels or edits it.
 - **Proactive saves** are model behavior from the skill: durable project decisions,
@@ -87,18 +88,18 @@ Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/
 ## Commands
 
 ```sh
-agent-memory search "package manager"           # project + personal; --scope project|personal
-agent-memory read project:1                     # full note, ref and hash
-agent-memory read --topic area/subject          # the same by topic key (stable across updates)
-agent-memory context --scope project
-agent-memory save --title "Use the locked package manager" --type decision \
+loomem search "package manager"           # project + personal; --scope project|personal
+loomem read project:1                     # full note, ref and hash
+loomem read --topic area/subject          # the same by topic key (stable across updates)
+loomem context --scope project
+loomem save --title "Use the locked package manager" --type decision \
   --topic tools/package-manager --evidence "Explicit user decision" --confirm <<'NOTE'
 Use this repository's existing lockfile and package-manager contract.
 NOTE
-agent-memory recall [--source resume]           # what the extension injects
-agent-memory doctor [--json] [--stale-days 90] [--scope project|personal|both]  # read-only report
-agent-memory rekey --from github.com/owner/old --to github.com/owner/new [--confirm]  # copy a store to a new origin
-agent-memory checkpoint < summary.md            # what the extension saves on compaction
+loomem recall [--source resume]           # what the extension injects
+loomem doctor [--json] [--stale-days 90] [--scope project|personal|both]  # read-only report
+loomem rekey --from github.com/owner/old --to github.com/owner/new [--confirm]  # copy a store to a new origin
+loomem checkpoint < summary.md            # what the extension saves on compaction
 ```
 
 Save bodies come from stdin or `--text-file PATH` (`-` for stdin), at most 4,000
@@ -234,9 +235,9 @@ ordinary local filesystems.
 ## Backup, restore, Obsidian
 
 ```sh
-agent-memory backup [--scope personal]
-agent-memory restore <backup_id> --confirm      # EMPTY target only, never overwrites
-agent-memory export-obsidian [--scope personal] # one-way mirror under private storage
+loomem backup [--scope personal]
+loomem restore <backup_id> --confirm      # EMPTY target only, never overwrites
+loomem export-obsidian [--scope personal] # one-way mirror under private storage
 ```
 
 ## Verification and removal

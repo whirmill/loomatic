@@ -8,7 +8,7 @@ overlay. Every harness uses the same CLI and archive
 the others in the same repository.
 
 Engram is active in every Git repository (opt-out per repository with
-`agent-memory disable --confirm`). Each project has its own archive, shared by its
+`loomem disable --confirm`). Each project has its own archive, shared by its
 linked worktrees; personal notes require an explicit user choice. Native
 compaction manages active context; Engram keeps what should outlive a session.
 
@@ -16,15 +16,15 @@ compaction manages active context; Engram keeps what should outlive a session.
 |---|---|---|---|
 | Pi | package extension, start and after compaction | automatic (Pi summary) | `~/.pi/agent/skills/engram-memory` |
 | Claude Code | SessionStart hook (startup, resume, clear, compact) | automatic (`PostCompact.compact_summary`) | `~/.claude/skills/engram-memory` |
-| Codex | SessionStart hook | model-driven: `agent-memory checkpoint` before ending long work (Codex `PostCompact` carries no summary) | `~/.codex/skills/engram-memory` |
-| Antigravity | SessionStart hook (the `loomatic-engram` group in `~/.gemini/config/hooks.json`, [Antigravity](antigravity.md#engram)) | model-driven: `agent-memory checkpoint` | `~/.gemini/config/skills/engram-memory` |
+| Codex | SessionStart hook | model-driven: `loomem checkpoint` before ending long work (Codex `PostCompact` carries no summary) | `~/.codex/skills/engram-memory` |
+| Antigravity | SessionStart hook (the `loomatic-engram` group in `~/.gemini/config/hooks.json`, [Antigravity](antigravity.md#engram)) | model-driven: `loomem checkpoint` | `~/.gemini/config/skills/engram-memory` |
 
 Recall is bounded (~2 KB): the memory protocol, the branch checkpoint by
-reference (age, first line, `agent-memory read <ref>`) and the newest durable
+reference (age, first line, `loomem read <ref>`) and the newest durable
 notes. On a branch with changes (against the default branch, plus uncommitted and
 untracked files), up to two of those lines go first to older notes whose topic or
 cited paths match the changed files; without changes or outside Git the digest is
-plain newest-first. `agent-memory doctor [--json]` is a read-only report of dead
+plain newest-first. `loomem doctor [--json]` is a read-only report of dead
 cited paths, cited commits the repository lacks, stale topics and near-duplicate titles (package README for its rules
 and limits). The start's source picks the checkpoint view: Claude Code and Codex send
 it (startup, resume, clear, compact, fork), Pi's extension maps its
@@ -32,27 +32,34 @@ it (startup, resume, clear, compact, fork), Pi's extension maps its
 view). A resume or fork adds a few lines of its body, a compaction not even its
 first line, since the summary is already in context. Proactive project-scope saves of decisions, root causes,
 discoveries and conventions follow the skill. The hook is silent outside Git,
-before `agent-memory install`, in disabled repositories or on any failure.
+before `loomem install`, in disabled repositories or on any failure.
 
 ## Components
 
 - `pi`: the thin Engram package (`pi-engram-memory`: the extension only). It runs the CLI the `engram-memory`
   component installs and is silent without it.
-- `engram-memory`: `~/.local/bin/agent-memory`, its `pi-memory` alias (the same command) and
-  `~/.local/bin/agent-memory-hook`, Go commands the component's go sync roots build from `tools/engram/cmd` with
-  the pinned Go on every sync (#306); copies of the one `engram-memory` skill for Pi, Codex and Claude (Antigravity
-  gets one too), and idempotent hook entries in `~/.claude/settings.json` and `~/.codex/hooks.json` that keep
-  unrelated hooks (e.g. Herdr). Codex asks once to trust the new hook; that approval stays with the user and
-  survives later Codex renders. The hooks and the Pi extension run the installed commands themselves, with no
-  interpreter. A hook command whose `agent-memory-hook` is not an executable file (a sync that could not build it:
-  no pinned Go or modules) prints one line naming `installer/sync install --yes --components engram-memory` and
-  exits 2 (Antigravity: that line as an injected message, exit 0), never running a missing file. Sync replaces every earlier hook form (the Python hook on the recorded interpreter, the former
-  bare-`python3` groups), so Codex asks once more; groups on the former link are removed by hand
-  (docs/cleanup.md). Without the pinned Go, a configuration-only sync keeps the former Python launchers
-  (`agent-memory`, `pi-memory`), which still run the former CLI left under `~/.local/share/agent-memory`, until an
-  explicit install builds the Go commands. The Claude, Codex and Antigravity hook lines are the guarded Go line on
-  every sync, a home with the former Python hook included (#311: never kept), failing closed with one line naming the
-  explicit install until the Go hook is built.
+- `engram-memory`: `~/.local/bin/loomem`, one Go binary the component's go sync root builds from
+  `tools/engram/cmd/loomem` with the pinned Go on every sync (#306, one binary since #334): the memory CLI and its
+  hook (`loomem hook <harness>`), its former names `agent-memory`, `pi-memory` and `agent-memory-hook` linked to it
+  for one release ([former command names](cleanup.md#former-command-names)); copies of the one `engram-memory` skill
+  for Pi, Codex and Claude (Antigravity gets one too), and idempotent hook entries in `~/.claude/settings.json` and
+  `~/.codex/hooks.json` that keep unrelated hooks (e.g. Herdr). Codex asks once to trust the new hook; that approval
+  stays with the user and survives later Codex renders. The hooks and the Pi extension run the installed command
+  themselves, with no interpreter; the hook re-runs its own binary as the memory CLI (`--as=loomem`, 20 s per run).
+  A hook command whose `loomem` is not an executable file (a sync that could not build it: no pinned Go or modules)
+  prints one line naming `installer/sync install --yes --components engram-memory` and exits 2 (Antigravity: that
+  line as an injected message, exit 0), never running a missing file. Sync replaces every earlier hook form (the
+  `agent-memory-hook` lines of #306, the Python hook on the recorded interpreter, the former bare-`python3` groups),
+  so Codex asks once more; `installer/sync verify` reports any hook file still running `agent-memory-hook`, and groups
+  on the former link are removed by hand (docs/cleanup.md). Without the pinned Go, a configuration-only sync builds
+  and links nothing, so the former commands stay (`agent-memory`, `pi-memory`: the #306 Go builds, or Python launchers
+  that still run the former CLI left under `~/.local/share/agent-memory`), until an explicit install builds `loomem`.
+  The component builds `loomem` before it writes its hook lines, so a failed build leaves them as they were. The
+  Claude, Codex and Antigravity hook lines are the guarded `loomem hook` line on every sync once `loomem` is built, a
+  home with the former hooks included (#311: never kept); while it is not built, a home of the previous release whose
+  `~/.local/bin/agent-memory-hook` is still an executable file keeps that hook's lines (no regression without the
+  pinned Go; Antigravity's switch on the first sync after `loomem` is built), and any other home gets the `loomem hook`
+  line, failing closed with one line naming the explicit install until `loomem` is built.
 
 Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native
@@ -87,7 +94,7 @@ new note and then hard-delete the old one, whose deletion travels as a tombstone
 by chunk presence; other machines import the new note and drop the old. Note
 IDs (`project:N`) are therefore not stable across updates: the save prints the
 new ref, an old ref no longer reads (`read` says so), and topic keys are the
-stable handle (`agent-memory read --topic area/subject`; search matches topic
+stable handle (`loomem read --topic area/subject`; search matches topic
 keys too). A replacement saves the new version first, in a scratch store whose
 export is imported beside the old note, and deletes the old one only then: a run
 killed in between leaves both versions (synced as two notes), never none, and
@@ -127,7 +134,7 @@ mixes with a project's chunks. Engram core 3.4.0's
 `sync --project` exports only project-scope rows, so the isolated personal store
 exports with `sync --all`, after checking that it holds nothing but `pi-personal`
 rows; incoming personal chunks are checked the same way before import. Any
-repository's session or `agent-memory sync` syncs it, a repository without a
+repository's session or `loomem sync` syncs it, a repository without a
 network origin included; a machine that never had personal notes creates the store
 on the first import, and an unused one creates nothing. A personal failure is
 recorded in `sync-state/personal.json`, named by recall,
@@ -143,24 +150,24 @@ Every repository with a network origin syncs, whoever owns it: keep the memory
 repository private, and check that this suits each project you work on. It holds
 only memories that the save rules already keep free of credentials. A project's
 notes reach a machine at the first sync run from a clone there (its first
-session, or `agent-memory sync` in it). Repositories without a network origin
+session, or `loomem sync` in it). Repositories without a network origin
 keep a local, path-keyed store.
 
-Once per machine, after `agent-memory install`:
+Once per machine, after `loomem install`:
 
 ```sh
-agent-memory sync --setup git@github.com:example-user/memory.git --confirm
-agent-memory migrate            # in each repository with an older store: the plan
-agent-memory migrate --confirm  # backup, copy every note to the origin key, keep the old store aside
-agent-memory sync               # first exchange, personal memory included; later ones run by themselves
-agent-memory status             # identity, sync remote, last result (sync.personal: the personal store's)
+loomem sync --setup git@github.com:example-user/memory.git --confirm
+loomem migrate            # in each repository with an older store: the plan
+loomem migrate --confirm  # backup, copy every note to the origin key, keep the old store aside
+loomem sync               # first exchange, personal memory included; later ones run by themselves
+loomem status             # identity, sync remote, last result (sync.personal: the personal store's)
 ```
 
 On a machine with many older stores, migrate every checkout that has one (the
 plan first, then `--confirm`; each gets its own backup and count check):
 
 ```sh
-for git in $(fd -H -t d -d 4 '^\.git$' ~/Sources); do (cd "${git%/.git}" && agent-memory migrate); done
+for git in $(fd -H -t d -d 4 '^\.git$' ~/Sources); do (cd "${git%/.git}" && loomem migrate); done
 ```
 
 Repositories without an origin stay path-keyed, and a store whose checkout no
@@ -170,11 +177,11 @@ A renamed or moved repository gets a new origin key, so its notes stay under the
 old one until copied:
 
 ```sh
-agent-memory sync                       # on every machine, from a checkout of the old origin
-agent-memory rekey --from github.com/owner/old --to github.com/owner/new            # the plan
-agent-memory rekey --from github.com/owner/old --to github.com/owner/new --confirm  # copy, then sync the copy
-git remote set-url origin git@github.com:owner/new.git && agent-memory sync          # each other machine
-agent-memory doctor                     # cited paths and commits to review in the new checkout
+loomem sync                       # on every machine, from a checkout of the old origin
+loomem rekey --from github.com/owner/old --to github.com/owner/new            # the plan
+loomem rekey --from github.com/owner/old --to github.com/owner/new --confirm  # copy, then sync the copy
+git remote set-url origin git@github.com:owner/new.git && loomem sync          # each other machine
+loomem doctor                     # cited paths and commits to review in the new checkout
 ```
 
 The old key's store stays as it was (the archive); a second rekey is a no-op.
@@ -186,8 +193,8 @@ Details in the package README (Rekey).
 
 ```sh
 installer/sync install --yes --packages pi,engram-memory,codex,claude,antigravity
-agent-memory install   # pinned Engram core, once per machine
-agent-memory status
+loomem install   # pinned Engram core, once per machine
+loomem status
 ```
 
 ## Verification
@@ -208,7 +215,7 @@ enabled, run it once, then take a small median sample:
 
 ```sh
 cd /path/to/checkout
-cli="$HOME/.local/bin/agent-memory"
+cli="$HOME/.local/bin/loomem"
 "$cli" recall --source startup >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9; do /usr/bin/time -p "$cli" recall --source startup 2>&1 >/dev/null | awk '/^real/ {print $2}'; done | sort -n | sed -n 5p
 ```

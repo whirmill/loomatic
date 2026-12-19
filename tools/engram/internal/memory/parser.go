@@ -79,7 +79,7 @@ func (a *app) parse(argv []string) (*arguments, int, bool) {
 	save.Description = "Save one curated note. The note body is read from stdin (pipe it) or from --text-file; " +
 		"--evidence is only its source."
 	save.Epilog = "Limits: body 4000 UTF-8 bytes, --evidence 1000, --title and --topic 120. Example: printf '%s\\n' " +
-		"'Decision and rationale' | agent-memory save --topic area/subject --title 'Short title' --evidence 'Issue #12' " +
+		"'Decision and rationale' | loomem save --topic area/subject --title 'Short title' --evidence 'Issue #12' " +
 		"--confirm"
 	save.String(scopeOf("save", "project"), "", "--scope").Choices("project", "personal")
 	save.String(&args.title, "short title (max 120 bytes)", "--title").Required()

@@ -20,7 +20,7 @@ installer/sync install --yes --packages pi,agent-shell,mux,herdr,orchestration  
 installer/sync install --yes --packages pi,orchestration --skip-dependency-install
 go test ./tools/installer/internal/app -run 'Pi|Orchestration|Engram'  # the installer's (Go env: AGENTS.md)
 go test -count=1 -run 'TestLocalPackages|TestNoRegistry|TestRenderDependencies|TestCoreRegisters|TestGPUKits|TestNativeDelegation|TestMemoryIsSkillOnly' ./tests/repo
-go test ./tools/engram/...  # agent-memory and its hook (Go env: AGENTS.md)
+go test ./tools/engram/...  # loomem, the memory CLI and its hook (Go env: AGENTS.md)
 go test ./tools/helpers/internal/browsersession  # the browser-debug session helper (Go env: AGENTS.md)
 installer/sync check check_agent_shell_tools.py
 node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
@@ -145,7 +145,7 @@ clipboard as before.
   or newer (Pi is pinned to 1.9.1); an older Pi keeps every web tool available.
   A local `toolActivation` value is replaced on the next sync, like other managed
   top-level keys; changing the default is a repository change.
-- Local engram-memory: project recall/checkpoints over the shared `agent-memory` CLI (the `engram-memory` component).
+- Local engram-memory: project recall/checkpoints over the shared `loomem` CLI (the `engram-memory` component).
 - Local loomatic-core `rex-status.ts`: adds Pi's background waits to its OSC 7501 Program Status in Rex
   (TUI mode with a TTY stdout when `REX_BLOCK` is set or `PI_PROGRAM_STATUS=1`; off when
   `PI_PROGRAM_STATUS=0` or in RPC/JSON/print modes). Pi's built-in `ProgramStatusReporter` owns

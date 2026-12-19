@@ -47,7 +47,7 @@ shell_snapshot = true
 multi_agent = false
 multi_agent_v2 = false
 apps = false
-# Native memories are off: Engram (agent-memory) is the memory shared with Pi and Claude.
+# Native memories are off: Engram (loomem) is the memory shared with Pi and Claude.
 memories = false
 
 [memories]

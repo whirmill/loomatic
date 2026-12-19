@@ -48,8 +48,6 @@ env:
   # The archive's commands: `<name> <package> [<goos>]`, one per line (a <goos> builds it only there, the manifest's
   # platform). The installer/manifest.toml go sync roots' packages, each built once under its package's name.
   COMMANDS: |
-    agent-memory tools/engram/cmd/agent-memory
-    agent-memory-hook tools/engram/cmd/agent-memory-hook
     azure-profiles tools/gpu/cmd/azure-profiles
     browser-session tools/helpers/cmd/browser-session
     colab-profiles tools/gpu/cmd/colab-profiles
@@ -61,14 +59,17 @@ env:
     gpu-helper tools/gpu/cmd/gpu-helper
     gpu-provider tools/gpu/cmd/gpu-provider
     loomatic-sync tools/installer/cmd/loomatic-sync
+    loomem tools/engram/cmd/loomem
     loomux tools/loomux/cmd/loomux
     rex-app-settings tools/helpers/cmd/rex-app-settings darwin
     vast-profiles tools/gpu/cmd/vast-profiles
     via-egress tools/helpers/cmd/via-egress
     wt-hydrate tools/helpers/cmd/wt-hydrate
   # The archive's links: `<name> <command>`, a relative symlink in bin/: the manifest's links and every go sync root
-  # whose target is not its package's name (pi-memory, a second build of agent-memory).
+  # whose target is not its package's name (none since loomem, #334).
   LINKS: |
+    agent-memory loomem
+    agent-memory-hook loomem
     git-ff-default loomux
     herdr-job loomux
     herdr-service loomux
@@ -79,7 +80,7 @@ env:
     mux loomux
     mux-job loomux
     mux-service loomux
-    pi-memory agent-memory
+    pi-memory loomem
 
 jobs:
   plan:

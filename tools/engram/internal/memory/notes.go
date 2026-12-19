@@ -134,7 +134,7 @@ func (a *app) supersede(root string, store *Store, previous []object, kind, topi
 		if _, _, err := a.runCore(root, store, []string{"delete", str(rowID(row)), "--hard"}, lock, "", false); err != nil {
 			if isValueFamily(err) {
 				return nil, valueError("The new version is saved as %s, but removing %s failed: topic %s holds both. "+
-					"`agent-memory read --topic %s` and replace again with every ref and hash it shows", ref,
+					"`loomem read --topic %s` and replace again with every ref and hash it shows", ref,
 					strings.Join(names, ", "), topic, topic)
 			}
 			return nil, err
@@ -260,7 +260,7 @@ func checkpointPointer(row object, content, source string, now time.Time) string
 	if source != "compact" && len(body) > 0 {
 		head += ": " + clip(strings.TrimLeft(body[0], "-* "), 160, " …")
 	}
-	text := head + "\nFull text: `agent-memory read " + ref + "`."
+	text := head + "\nFull text: `loomem read " + ref + "`."
 	if (source == "resume" || source == "fork") && len(body) > 1 {
 		text += "\n" + clip(strings.Join(body[1:min(6, len(body))], "\n"), excerpt, "\n[...]")
 	}
@@ -275,11 +275,11 @@ type note struct {
 }
 
 const (
-	newestHeader   = "Durable notes, newest first (%d of %d; `agent-memory read <ref>` for full text):"
+	newestHeader   = "Durable notes, newest first (%d of %d; `loomem read <ref>` for full text):"
 	relevantHeader = "On this branch's changed files (%d of %d):"
 	// Protocol is what a session start injects before the recall (the hooks send `context` verbatim).
 	Protocol = "Engram project memory is active here (rules: skill `engram-memory`).\n" +
-		"- Before investigating an area, incident or past decision, run `agent-memory search \"<terms>\"`.\n" +
+		"- Before investigating an area, incident or past decision, run `loomem search \"<terms>\"`.\n" +
 		"- Once durable knowledge is established (a decision and its rationale, a root cause, a non-obvious discovery, " +
 		"a convention), save it to project scope without being asked.\n" +
 		"- Verify the paths, commands and state a note names before relying on it."
@@ -783,9 +783,9 @@ func (a *app) relatedReport(root string, store *Store, topic, title string, outc
 // checkReplacement checks a save onto an existing topic: every active note of it named (--replace-ref) with the
 // hash of a full read (--if-hash, in the same order), and the type kept.
 func checkReplacement(previous []object, scope, topic, kind string, refs, hashes []string) error {
-	read := "`agent-memory read --topic " + topic + "`"
+	read := "`loomem read --topic " + topic + "`"
 	if scope == "personal" {
-		read = "`agent-memory read --topic " + topic + " --scope personal`"
+		read = "`loomem read --topic " + topic + " --scope personal`"
 	}
 	var currentRefs []string
 	current := map[string]string{}

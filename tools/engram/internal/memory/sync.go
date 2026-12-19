@@ -62,7 +62,7 @@ func syncConfig(root string) (object, error) {
 	}
 	config, ok := data.(object)
 	if !ok || !pyEq(get(config, "format"), 1) || !syncRemote.MatchString(str(get(config, "remote"))) {
-		return nil, valueError("Invalid sync.json; run `agent-memory sync --setup <url> --confirm` again")
+		return nil, valueError("Invalid sync.json; run `loomem sync --setup <url> --confirm` again")
 	}
 	return config, nil
 }
@@ -115,7 +115,8 @@ func (a *app) syncSetup(root, remote string, confirm bool) (object, error) {
 	return newObject("configured", true, "remote", remote, "clone", clone), nil
 }
 
-// identity names agent-memory as author and committer when the machine has no Git identity.
+// identity names agent-memory as author and committer when the machine has no Git identity (the sync repository's
+// commit identity, unchanged by the loomem rename: it names no command).
 func (a *app) identity(clone string) ([]string, error) {
 	email, err := a.syncGit(clone, "config", "user.email")
 	if err != nil {
@@ -354,7 +355,7 @@ func (a *app) sync(root string, repo *Repo, project *Store) (object, error) {
 		return nil, err
 	}
 	if config == nil {
-		return newObject("synced", false, "reason", "not configured: agent-memory sync --setup <url> --confirm"), nil
+		return newObject("synced", false, "reason", "not configured: loomem sync --setup <url> --confirm"), nil
 	}
 	info := project
 	if info == nil {
@@ -364,7 +365,7 @@ func (a *app) sync(root string, repo *Repo, project *Store) (object, error) {
 	if info.Origin == "" {
 		reason = "no network origin remote: this repository's memory stays on this machine"
 		if repo != nil && repo.Origin != "" {
-			reason = "path-keyed store: run agent-memory migrate --confirm first"
+			reason = "path-keyed store: run loomem migrate --confirm first"
 		}
 		info = nil
 	}
@@ -775,7 +776,7 @@ func (a *app) startBackgroundSync(root, cwd string, repo *Repo) {
 	if touch(stamp, a.now()) != nil {
 		return
 	}
-	command := exec.Command(a.executable, "sync", "--background")
+	command := exec.Command(a.executable, append(slices.Clone(a.executableArgs), "sync", "--background")...)
 	command.Dir, command.Env = cwd, a.environ
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if a.seams.spawn != nil {
