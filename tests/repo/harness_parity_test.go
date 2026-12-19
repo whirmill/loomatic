@@ -50,7 +50,7 @@ func mapTable(t *testing.T, path, name string) map[string]string {
 	}
 	text := string(data)
 	// `var name = map[...]...{` or, inside a `var (...)` block, `\tname = map[...]...{`.
-	match := regexp.MustCompile(`(?m)^(?:var |\t)`+regexp.QuoteMeta(name)+`\s*=\s*map\[string\][^{\n]*\{`).FindStringIndex(text)
+	match := regexp.MustCompile(`(?m)^(?:var |\t)` + regexp.QuoteMeta(name) + `\s*=\s*map\[string\][^{\n]*\{`).FindStringIndex(text)
 	if match == nil {
 		t.Fatalf("%s has no package-level map literal %s", path, name)
 	}
