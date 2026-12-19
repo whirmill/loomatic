@@ -1,6 +1,7 @@
-// Package helper is gpu-helper: the Go side of the inline `python3 -I -c` snippets the GPU kits' launchers ran on
-// Loomatic's machines (tools/gpu/lib/flow.sh, providers/vast/vast-llm, providers/colab/colab-llm and lib/proxy.sh)
-// and of providers/colab/lib/hfsize.py. Each subcommand prints what its snippet printed and exits as it did.
+// Package helper is loomgpu helper (formerly gpu-helper, #334): the Go side of the inline `python3 -I -c` snippets the
+// GPU kits' launchers ran on Loomatic's machines (tools/gpu/lib/flow.sh, providers/vast/vast-llm,
+// providers/colab/colab-llm and lib/proxy.sh) and of providers/colab/lib/hfsize.py. Each subcommand prints what its
+// snippet printed and exits as it did.
 //
 //	gpu-helper json EXPR            flow.sh's json(): one of the launchers' expressions over the JSON on stdin (d)
 //	gpu-helper at EPOCH             flow.sh's at(): the local time as HH:MM DD/MM
@@ -119,18 +120,18 @@ func emit(deps kit.Deps, values ...any) {
 	fmt.Fprintln(deps.Stdout, strings.Join(texts, " "))
 }
 
-// Main runs gpu-helper with argv (without the program name) and returns the exit code.
+// Main runs loomgpu helper (formerly gpu-helper) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	if len(argv) == 0 {
-		fmt.Fprintln(deps.Stderr, "usage: gpu-helper json EXPR | at EPOCH | session-known SESSION FILE | tunnel-models | "+
+		fmt.Fprintln(deps.Stderr, "usage: loomgpu helper json EXPR | at EPOCH | session-known SESSION FILE | tunnel-models | "+
 			"vast-listed ID | vast-labeled LABEL | hf-size REPO [GLOB...]")
 		return 2
 	}
 	command, args := argv[0], argv[1:]
 	if command == "json" {
 		if len(args) != 1 || Expressions[args[0]] == nil {
-			fmt.Fprintf(deps.Stderr, "gpu-helper: unsupported json expression: %s\n", strings.Join(args, " "))
+			fmt.Fprintf(deps.Stderr, "loomgpu helper: unsupported json expression: %s\n", strings.Join(args, " "))
 			return 2
 		}
 	}
@@ -196,7 +197,7 @@ func run(command string, args []string, deps kit.Deps) int {
 	case "hf-size":
 		fmt.Fprintln(deps.Stdout, HFSize(deps, HFBase, kit.Arg(args, 0), args[1:]))
 	default:
-		fmt.Fprintf(deps.Stderr, "gpu-helper: unknown command %s\n", command)
+		fmt.Fprintf(deps.Stderr, "loomgpu helper: unknown command %s\n", command)
 		return 2
 	}
 	return 0

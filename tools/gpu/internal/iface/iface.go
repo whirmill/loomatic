@@ -1,12 +1,12 @@
-// Package iface is gpu-provider (formerly tools/gpu/lib/gpu.py): the GPU provider interface (the generic layer)
-// that puts Colab, Vast and Azure behind one Pi command.
+// Package iface is loomgpu provider (formerly gpu-provider, #334; before it tools/gpu/lib/gpu.py): the GPU provider
+// interface (the generic layer) that puts Colab, Vast and Azure behind one Pi command.
 //
-//	gpu-provider describe                          JSON: the installed providers, each with its Pi job spec
-//	gpu-provider plan PROVIDER [--cwd DIR] [SUB [ARG...]]
+//	loomgpu provider describe                      JSON: the installed providers, each with its Pi job spec
+//	loomgpu provider plan PROVIDER [--cwd DIR] [SUB [ARG...]]
 //	                                               JSON: the one action `/gpu PROVIDER SUB ARG...` runs; exit 2 with
 //	                                               the usage (stderr) when the arguments are refused
-//	gpu-provider complete PREFIX                   the completions of `/gpu PREFIX`, one per line
-//	gpu-provider pi-models KIT REPO HOME PORT      JSON: the kit's Pi provider rendered from the checkout REPO's
+//	loomgpu provider complete PREFIX               the completions of `/gpu PREFIX`, one per line
+//	loomgpu provider pi-models KIT REPO HOME PORT  JSON: the kit's Pi provider rendered from the checkout REPO's
 //	                                               profiles, validated (the installer merges it into Pi's models.json)
 //
 // The billing guards are the generic layer's and hold for every provider: a paid step (provision, extension) runs
@@ -709,7 +709,7 @@ func Describe(ctx Context) py.Object {
 	return py.NewObject("providers", result)
 }
 
-// Main runs gpu-provider with argv (without the program name) and returns the exit code.
+// Main runs loomgpu provider (formerly gpu-provider) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	ctx := Context{Home: deps.Home(), Cwd: kit.Getcwd(), Env: deps.Env()}
@@ -792,7 +792,7 @@ func run(argv []string, ctx Context, deps kit.Deps) int {
 		fmt.Fprintln(deps.Stdout, common.Dumps(action))
 		return 0
 	}
-	fmt.Fprintln(deps.Stderr, "usage: gpu-provider describe | plan PROVIDER [--cwd DIR] [SUB [ARG...]] | complete PREFIX | "+
+	fmt.Fprintln(deps.Stderr, "usage: loomgpu provider describe | plan PROVIDER [--cwd DIR] [SUB [ARG...]] | complete PREFIX | "+
 		"pi-models KIT REPO HOME PORT")
 	return 2
 }

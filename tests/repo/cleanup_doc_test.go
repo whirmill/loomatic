@@ -213,6 +213,19 @@ func TestTheGPUKitsPythonCachesGoAndEditedHelpersAreListedOnceGPUProviderIsInsta
 			t.Errorf("%s is gone", path)
 		}
 	}
+	// #334: loomgpu alone (a home past the release that stops linking gpu-provider) runs them too.
+	if err := os.Remove(h.path(".local/bin/gpu-provider")); err != nil {
+		t.Fatal(err)
+	}
+	h.file(".local/share/vast-llm/lib/__pycache__/vast_profiles.cpython-314.pyc", "x\n", 0o644)
+	if result := h.ok(script); result.stdout != "" || !isFile(cache) {
+		t.Errorf("without loomgpu or gpu-provider: %q", result.stdout)
+	}
+	h.file(".local/bin/loomgpu", "go\n", 0o755)
+	if result := h.ok(script); result.stdout != "edited by hand, kept: "+filepath.Join(lib, "vast_profiles.py")+"\n" ||
+		lexists(filepath.Dir(cache)) {
+		t.Errorf("with loomgpu: %q, cache kept %v", result.stdout, lexists(cache))
+	}
 }
 
 func TestTheFormerEngramPythonCLIGoesOnceTheGoHookIsInstalled(t *testing.T) {

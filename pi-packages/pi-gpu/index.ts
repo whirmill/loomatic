@@ -2,11 +2,12 @@
  * Opt-in GPU kits UI: one `/gpu <provider>` command (colab, vast, azure) over the installed kits' launchers. No
  * provider call, login or rental on Pi startup.
  *
- * The provider logic is the gpu-provider command (tools/gpu/cmd/gpu-provider, which every kit component installs into
- * ~/.local/bin): `describe` names the installed providers and their job specs (a one-kit home offers exactly its
- * provider), `plan` turns `/gpu <provider> <args>` into one action (confirmation, job, launcher call, log), `complete`
- * its argument completions. This file only runs those actions with Pi: confirmations, the mux-job runner (gpu-job.ts),
- * notices and the model switch after a start.
+ * The provider logic is the loomgpu provider command (tools/gpu/cmd/loomgpu, #334, which every kit component installs
+ * into ~/.local/bin; for one release the former ~/.local/bin/gpu-provider where loomgpu is not there): `describe`
+ * names the installed providers and their job specs (a one-kit home offers exactly its provider), `plan` turns
+ * `/gpu <provider> <args>` into one action (confirmation, job, launcher call, log), `complete` its argument
+ * completions. This file only runs those actions with Pi: confirmations, the mux-job runner (gpu-job.ts), notices and
+ * the model switch after a start.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -16,8 +17,14 @@ import { complete, ENV, exec, gpuJob, HOME, type Job, type JobSpec, runTail, sum
 const SHARE = `${HOME}/.local/share`;
 /** A kit's ownership receipt (the installer's): the provider interface runs only where a kit is installed. */
 const RECEIPT = ".loomatic-managed.json";
-/** The provider interface the kit components install (a managed real file, built from the checkout). */
-const GPU_PROVIDER = `${HOME}/.local/bin/gpu-provider`;
+/** The provider interface the kit components install, the first of these that exists: loomgpu provider (a managed
+ * real file, built from the checkout), then for one release (#334) the former gpu-provider a machine on the previous
+ * release still has. */
+type Interface = { command: string; prefix: string[] };
+const INTERFACES: Interface[] = [
+	{ command: `${HOME}/.local/bin/loomgpu`, prefix: ["provider"] },
+	{ command: `${HOME}/.local/bin/gpu-provider`, prefix: [] },
+];
 
 type Data = {
 	name: string; cli: string; marker: string; state: string; log: string; job: string; muxName: string; prefix: string;
@@ -34,23 +41,26 @@ type Plan = {
 	stopFailed?: { warning: string; args: string[]; timeout: number; fallback: string };
 };
 
-/** The provider interface, once a kit is installed (its launcher next to its receipt) and gpu-provider with it. */
-function member(): string | undefined {
+/** The provider interface, once a kit is installed (its launcher next to its receipt) and loomgpu with it. */
+function member(): Interface | undefined {
 	let names: string[] = [];
 	try { names = readdirSync(SHARE); } catch { return undefined; }
-	if (!existsSync(GPU_PROVIDER)) return undefined;
+	const found = INTERFACES.find(item => existsSync(item.command));
+	if (!found) return undefined;
 	for (const name of names.sort()) {
 		if (/^[a-z]+-llm$/.test(name) && existsSync(`${SHARE}/${name}/${RECEIPT}`) && existsSync(`${SHARE}/${name}/${name}`))
-			return GPU_PROVIDER;
+			return found;
 	}
 }
 
+/** The interface this module runs, decided once when it loads. */
+const INTERFACE = member();
+
 let problem = "";
 function describe(): Provider[] {
-	const command = member();
-	if (!command) return [];
+	if (!INTERFACE) return [];
 	try {
-		return JSON.parse(execFileSync(command, ["describe"], { env: ENV, encoding: "utf8", timeout: 15_000 })).providers;
+		return JSON.parse(execFileSync(INTERFACE.command, [...INTERFACE.prefix, "describe"], { env: ENV, encoding: "utf8", timeout: 15_000 })).providers;
 	} catch (error: any) {
 		problem = `${error.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ") || error.message;
 		return [];
@@ -85,22 +95,23 @@ export function completions(prefix: string) {
 	if (!p.includes(" ")) return complete(p, [...PROVIDERS.keys()]);
 	const name = p.slice(0, p.indexOf(" "));
 	const provider = PROVIDERS.get(name);
-	if (!provider) return [];
+	if (!provider || !INTERFACE) return [];
 	if (!p.slice(name.length + 1).includes(" ")) return complete(p, provider.subs.map(sub => `${name} ${sub}`));
 	try {
-		const out = execFileSync(GPU_PROVIDER, ["complete", p], { env: ENV, encoding: "utf8", timeout: 5000 });
+		const out = execFileSync(INTERFACE.command, [...INTERFACE.prefix, "complete", p], { env: ENV, encoding: "utf8", timeout: 5000 });
 		return complete(p, out.split("\n").filter(Boolean));
 	} catch { return []; }
 }
 
 /** The plan of `/gpu NAME WORDS`; a refusal (exit 2) is its usage. */
 async function plan(name: string, words: string[], cwd: string): Promise<Plan> {
+	if (!INTERFACE) throw new Error("loomgpu is not installed");
 	try {
-		const out = await exec(GPU_PROVIDER, ["plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
+		const out = await exec(INTERFACE.command, [...INTERFACE.prefix, "plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
 		return JSON.parse(out.stdout);
 	} catch (error: any) {
 		const said = `${error.stderr ?? ""}`.trim();
-		throw new Error(error.code === 2 && said ? said : `gpu-provider plan failed: ${said.split("\n").slice(-3).join(" ") || error.message}`);
+		throw new Error(error.code === 2 && said ? said : `loomgpu provider plan failed: ${said.split("\n").slice(-3).join(" ") || error.message}`);
 	}
 }
 

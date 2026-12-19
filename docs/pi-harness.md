@@ -161,7 +161,7 @@ clipboard as before.
   extension (`index.ts`) to the entry's filter (dropping the per-kit `colab/index.ts`, `vast/index.ts` and
   `azure/index.ts` of before #227); a Pi sync keeps the filter. `/gpu` offers only the providers whose kits are
   installed (a one-kit home offers exactly its own), and holds no provider logic: it runs what the kits' provider
-  interface (`~/.local/bin/gpu-provider`, which every kit component builds) plans, its billing guards included
+  interface (`~/.local/bin/loomgpu provider`, #334, which every kit component builds) plans, its billing guards included
   ([Colab](colab-llm.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
 
 ### GPU kit jobs

@@ -28,9 +28,9 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); VM may still be billi
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-# The kit's Go commands (gpu-helper and colab-profiles, installed into ~/.local/bin by the bootstrap) run by
-# name; each subcommand checks the ones it runs before it does anything (need_commands, below); its profiles command
-# reads this kit's profiles and catalog (the checkout's from a checkout).
+# The kit's Go commands (loomgpu helper and profiles colab: the one binary loomgpu, installed into ~/.local/bin by the
+# bootstrap) run by name; each subcommand that runs one checks loomgpu before it does anything (need_commands, below);
+# its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
 export GPU_KIT_DIR="$DIR"
 # The shared flow's logging and formatting (the generic layer): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib). Colab's own state, tunnel and polling below replace the rest of it.
@@ -39,13 +39,12 @@ KIT=colab-llm KIT_ENV=COLAB_LLM
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
 export PATH="$HOME/.local/bin:$PATH"
-# Exactly what each subcommand runs. Every SSH to the VM goes through lib/proxy.sh, which asks gpu-helper for the
-# local session record; start/up check it before allocating (new_session). stop/down need none: colab-profiles only
-# cancels recorded retries, and the VM is stopped without it. help, init-key, vm and idle-watch run none.
+# Exactly the subcommands that run loomgpu. Every SSH to the VM goes through lib/proxy.sh, which asks loomgpu helper
+# for the local session record; start/up check it before allocating (new_session). stop/down need none: loomgpu
+# profiles colab only cancels recorded retries, and the VM is stopped without it. help, init-key, vm and idle-watch
+# run none.
 case "${1:-help}" in
-  start|up|load|pull) need_commands gpu-helper colab-profiles ;;
-  status|tunnel|save-cache|logs|ssh) need_commands gpu-helper ;;
-  profiles|pi-sync) need_commands colab-profiles ;;
+  start|up|load|pull|status|tunnel|save-cache|logs|ssh|profiles|pi-sync) need_commands loomgpu ;;
 esac
 COLAB_BIN=${COLAB_BIN:-$(command -v colab || true)}
 export COLAB_BIN
@@ -66,13 +65,13 @@ quiet() { grep --line-buffered -v "A new version\|colab update\|silence this" ||
 # Capture first: `colab sessions | grep -q` under pipefail SIGPIPEs colab (exit 141) when the match is not the
 # last line -> false "no session" -> a second VM + an overwritten local record (2026-10-19).
 has_session() { local out; out=$(colab sessions 2>&1) || true; grep -q "^\[$S\]" <<<"$out"; }
-# session-known exits 0 (a record), 1 (none, or no readable record file); anything else (gpu-helper missing: 127) is
+# session-known exits 0 (a record), 1 (none, or no readable record file); anything else (loomgpu missing: 127) is
 # no answer, and a "no" read from it would let `colab new` overwrite a live VM's record: stop instead.
 has_local_record() {
   local rc=0
-  gpu-helper session-known "$S" "$HOME/.config/colab-cli/sessions.json" 2>/dev/null || rc=$?
+  loomgpu helper session-known "$S" "$HOME/.config/colab-cli/sessions.json" 2>/dev/null || rc=$?
   case "$rc" in 0|1) return "$rc" ;; esac
-  die "gpu-helper could not check the local session record (exit $rc): nothing was allocated"
+  die "loomgpu helper could not check the local session record (exit $rc): nothing was allocated"
 }
 VLLM_VERSION=${VLLM_VERSION:-0.32.0}   # pinned: compile caches carried between VMs stay valid
 # Explicit opt-in for gated repos only: COLAB_LLM_USE_HF_TOKEN=1 reads $HF_TOKEN,
@@ -90,7 +89,7 @@ setup_vm() {  # setup_vm [--no-wait] REPO  (uses HF_INCLUDE / HF_REVISION from t
   hf_token | ssh_ "IFS= read -r t || true; [ -n \"\$t\" ] && export HF_TOKEN=\"\$t\"; unset t; HF_INCLUDE=$(printf %q "${HF_INCLUDE:-}") HF_REVISION=$(printf %q "${HF_REVISION:-}") VLLM_VERSION=$(printf %q "$VLLM_VERSION") bash /content/setup.sh $([ $# -eq 0 ] || printf '%q ' "$@")"
 }
 state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null; }
-profile_env() { local assignments; assignments=$(colab-profiles env "$@") || return; eval "$assignments"; }
+profile_env() { local assignments; assignments=$(loomgpu profiles colab env "$@") || return; eval "$assignments"; }
 
 IDLE_PID="$RUNTIME/idle-$S.pid"
 # Stop a running idle watch, unless it is this very process (the watch itself execs `stop`).
@@ -279,7 +278,7 @@ load_profile() {
   local includes=()
   read -r -a includes <<<"${HF_INCLUDE:-}"
   # Bash 3.2 treats an empty array as unset under nounset.
-  total=$(gpu-helper hf-size "$REPO" ${includes[@]+"${includes[@]}"})
+  total=$(loomgpu helper hf-size "$REPO" ${includes[@]+"${includes[@]}"})
   say "download: $REPO ($(gb "$total") GB)"
   setup_vm --no-wait "$REPO" >/dev/null || true   # success is judged by wait_setup from the VM markers
   wait_setup "$name" "$total" || return 1
@@ -292,7 +291,7 @@ load_profile() {
   if cancelled; then say 'job cancelled'; return 1; fi
   t1=$SECONDS
   say "boot: vLLM $PROFILE (context $MAX_LEN)"
-  # VLLM_ARGS and extra are already shell-quoted word lists (colab-profiles env, printf %q): left to split remotely.
+  # VLLM_ARGS and extra are already shell-quoted word lists (loomgpu profiles colab env, printf %q): left to split remotely.
   ssh_ "GPU_UTIL=$(printf %q "${GPU_UTIL:-0.90}") bash /content/serve.sh $(printf '%q ' "$PROFILE" "/content/models/$name" "$SERVED" "$MAX_LEN")$VLLM_ARGS $extra" >/dev/null
   wait_boot "$PROFILE" || { say "failed: vLLM did not start (VM still up, billing): colab-llm logs 60 | colab-llm stop"; return 1; }
   tunnel_up
@@ -302,8 +301,8 @@ load_profile() {
 
 cmd=${1:-help}; shift || true
 case "$cmd" in
-  profiles) exec colab-profiles list ;;
-  pi-sync) exec colab-profiles pi-sync ;;
+  profiles) exec loomgpu profiles colab list ;;
+  pi-sync) exec loomgpu profiles colab pi-sync ;;
   help|--help|-h) sed -n '2,21p' "$0"; exit 0 ;;
 esac
 # Bootstrap and Pi startup never create runtime or keys.
@@ -324,7 +323,7 @@ case "$cmd" in
     gpu=${1:-}
     if [ -z "$gpu" ]; then
       profile_env || exit; gpu=$GPU
-    elif colab-profiles env "$gpu" >/dev/null 2>&1; then
+    elif loomgpu profiles colab env "$gpu" >/dev/null 2>&1; then
       profile_env "$gpu" || exit; gpu=$GPU
     fi
     gpu=$(tr '[:lower:]' '[:upper:]' <<<"$gpu")
@@ -348,9 +347,9 @@ case "$cmd" in
     T0=$SECONDS
     idle_watch_stop
     # Cancel recorded allocation retries even when stopping outside Pi.
-    if command -v colab-profiles >/dev/null 2>&1; then
-      colab-profiles cancel-job "$S" || say 'local cancellation incomplete; verify jobs and Colab sessions'
-    else say 'colab-profiles is missing: recorded allocation retries were not cancelled; verify jobs and Colab sessions'; fi
+    if command -v loomgpu >/dev/null 2>&1; then
+      loomgpu profiles colab cancel-job "$S" || say 'local cancellation incomplete; verify jobs and Colab sessions'
+    else say 'loomgpu is missing: recorded allocation retries were not cancelled; verify jobs and Colab sessions'; fi
     # Cache or SSH failure must not delay paid-resource shutdown.
     colab stop -s "$S" 2>&1 | quiet
     tunnel_down; rm -f "$STATE"
@@ -359,7 +358,7 @@ case "$cmd" in
   status)
     say "session $S: $(has_session && echo up || echo down); profile: $(state_get profile || true) on $(state_get gpu || true)"
     curl -s --max-time 10 "127.0.0.1:$PORT/v1/models" \
-      | gpu-helper tunnel-models \
+      | loomgpu helper tunnel-models \
       2>/dev/null || say "tunnel: not reachable on $PORT"
     colab usage 2>&1 | quiet
     ;;
@@ -390,12 +389,12 @@ case "$cmd" in
   pull)  # pull PROFILE|HF_REPO...: background download on the live VM; serving is untouched
     # Every argument is checked before anything reaches the VM: a profile, else an owner/name Hugging Face repo.
     for x in "$@"; do
-      colab-profiles env "$x" >/dev/null 2>&1 || [[ "$x" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] \
+      loomgpu profiles colab env "$x" >/dev/null 2>&1 || [[ "$x" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] \
         || { echo "colab-llm pull: not a profile or an owner/name Hugging Face repo: $x" >&2; exit 1; }
     done
     scp_ "$DIR"/remote/setup.sh "$S:/content/"
     for x in "$@"; do
-      if colab-profiles env "$x" >/dev/null 2>&1; then
+      if loomgpu profiles colab env "$x" >/dev/null 2>&1; then
         profile_env "$x" || exit
         setup_vm --no-wait "$REPO"
       else

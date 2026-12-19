@@ -1196,15 +1196,13 @@ func TestVastDownDestroysRecordedInstanceAndReadsBack(t *testing.T) {
 }
 
 // PR #326 review #1: whatever the caller's PATH (system directories only: cron, `ssh host ~/.local/bin/vast-llm down`),
-// the launcher finds its Go commands in ~/.local/bin, so down destroys, reads back and clears the record, as the
+// the launcher finds its Go binary loomgpu in ~/.local/bin, so down destroys, reads back and clears the record, as the
 // Python era's helpers by absolute path did.
 func TestVastDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
 	c := newVast(t)
 	c.initKey()
 	ok(t, c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"))
-	for _, name := range []string{"gpu-helper", "gpu-bench", "vast-profiles"} {
-		installedCommand(t, c.home, name)
-	}
+	installedCommand(t, c.home, "loomgpu")
 	c.env = withEnv(c.env, "PATH="+systemPath())
 	c.respond("instances.json", `[{"id": 5}]`)
 	result := c.run("down", "--yes")
@@ -1216,41 +1214,39 @@ func TestVastDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
 	}
 }
 
-// A missing Go command stops the launcher loudly before anything runs, and each subcommand checks exactly the ones it
-// runs (PR #326 re-review #2): up rents nothing without gpu-helper or vast-profiles but never needs gpu-bench; down
-// keeps the record without gpu-helper, its read-back, and destroys with gpu-helper alone (gpu-bench and vast-profiles
-// missing).
+// A missing Go binary stops the launcher loudly before anything runs (PR #326 re-review #2; one binary since #334):
+// up rents nothing without loomgpu, and down keeps the record without it (loomgpu helper is its read-back), then
+// destroys with it. The former command names alone (a home whose sync has not built loomgpu yet) are not loomgpu.
 func TestVastWithoutItsGoCommandsStopsBeforeRentingAndKeepsTheRecord(t *testing.T) {
 	c := newVast(t)
 	c.initKey()
 	c.env = withEnv(c.env, "PATH="+systemPath())
 	up := []string{"up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"}
+	for _, name := range []string{"gpu-helper", "gpu-bench", "vast-profiles"} {
+		installedCommand(t, c.home, name)
+	}
 	result := c.run(up...)
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper vast-profiles (not on PATH")
+	contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	contains(t, result.Stderr, "install --yes --components vast-llm")
-	installedCommand(t, c.home, "gpu-helper")
-	result = c.run(up...)
-	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: vast-profiles (not on PATH")
 	if c.log("vastai.log") != "" {
 		t.Errorf("vastai ran: %s", c.log("vastai.log"))
 	}
-	installedCommand(t, c.home, "vast-profiles")
-	ok(t, c.run(up...)) // gpu-bench is not up's
+	installedCommand(t, c.home, "loomgpu")
+	ok(t, c.run(up...))
 	contains(t, c.log("vastai.log"), "create instance 4242")
-	uninstalledCommand(t, c.home, "gpu-helper")
-	installedCommand(t, c.home, "gpu-bench")
+	uninstalledCommand(t, c.home, "loomgpu")
 	result = c.run("down", "--yes")
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper (not on PATH")
+	contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	lacks(t, c.log("vastai.log"), "destroy instance")
 	if c.state()["id"] != "777" {
 		t.Errorf("state %v", c.state())
 	}
-	installedCommand(t, c.home, "gpu-helper")
-	uninstalledCommand(t, c.home, "gpu-bench")
-	uninstalledCommand(t, c.home, "vast-profiles")
+	installedCommand(t, c.home, "loomgpu")
+	for _, name := range []string{"gpu-helper", "gpu-bench", "vast-profiles"} {
+		uninstalledCommand(t, c.home, name)
+	}
 	result = c.run("down", "--yes")
 	ok(t, result)
 	contains(t, c.log("vastai.log"), "destroy instance 777 -y --raw")
@@ -1260,31 +1256,24 @@ func TestVastWithoutItsGoCommandsStopsBeforeRentingAndKeepsTheRecord(t *testing.
 	}
 }
 
-// The read-only and running-instance subcommands check only what they run (PR #326 re-review #2): status, idle and
-// extend gpu-helper, offers vast-profiles, bench gpu-bench and vast-profiles; tunnel, logs and ssh none.
+// The read-only and running-instance subcommands check loomgpu only where they run it (PR #326 re-review #2): status,
+// idle and extend (loomgpu helper), offers (loomgpu profiles vast) and bench (loomgpu bench); tunnel, logs and ssh
+// none.
 func TestVastReadOnlyAndInstanceSubcommandsCheckOnlyTheirGoCommands(t *testing.T) {
 	c := newVast(t)
 	c.initKey()
 	ok(t, c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"))
 	c.env = withEnv(c.env, "PATH="+systemPath())
-	for _, check := range []struct {
-		args    []string
-		missing string
-	}{
-		{[]string{"status"}, "gpu-helper"},
-		{[]string{"idle", "0"}, "gpu-helper"},
-		{[]string{"extend", "1", "--yes"}, "gpu-helper"},
-		{[]string{"offers", "glm-abl-4xa100"}, "vast-profiles"},
-		{[]string{"bench"}, "gpu-bench vast-profiles"},
-	} {
-		result := c.run(check.args...)
+	for _, args := range [][]string{{"status"}, {"idle", "0"}, {"extend", "1", "--yes"}, {"offers", "glm-abl-4xa100"},
+		{"bench"}} {
+		result := c.run(args...)
 		failed(t, result)
-		contains(t, result.Stderr, "missing the kit's Go commands: "+check.missing+" (not on PATH")
+		contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	}
 	logs := c.run("logs", "5")
 	ok(t, logs)
 	lacks(t, logs.Stderr, "missing the kit's Go commands")
-	installedCommand(t, c.home, "gpu-helper")
+	installedCommand(t, c.home, "loomgpu")
 	result := c.run("status")
 	ok(t, result)
 	contains(t, result.Stdout, "instance 777 (glm-abl-4xa100): running")
@@ -1292,8 +1281,6 @@ func TestVastReadOnlyAndInstanceSubcommandsCheckOnlyTheirGoCommands(t *testing.T
 	if c.state()["idle"] != "0" {
 		t.Errorf("idle %q", c.state()["idle"])
 	}
-	uninstalledCommand(t, c.home, "gpu-helper")
-	installedCommand(t, c.home, "vast-profiles")
 	result = c.run("offers", "glm-abl-4xa100")
 	ok(t, result)
 	contains(t, result.Stdout, "4242")
@@ -2787,8 +2774,8 @@ func TestVastGuardStatusFailsForAnotherInstance(t *testing.T) {
 	contains(t, result.Stdout, `"reads_this_instance": false`)
 }
 
-// VastPiExtensionTests: /gpu vast with offline fakes (node runs the real Pi extension; its ~/.local/bin/gpu-provider
-// is the shim, so the Go interface answers it): a reattached job reports without changing the model; only an
+// VastPiExtensionTests: /gpu vast with offline fakes (node runs the real Pi extension; its ~/.local/bin/loomgpu is
+// the shim, so the Go interface answers it): a reattached job reports without changing the model; only an
 // explicit successful `up` switches to the instance it started.
 
 var piGPUIndex = gputest.Path("pi-packages/pi-gpu/index.ts")
@@ -2865,11 +2852,11 @@ func newPiVast(t *testing.T) *piVastCase {
 	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), fakeMuxJob)
 	c.profiles = filepath.Join(root, "profiles.json")
 	gputest.Write(t, c.profiles, `{"profiles": {"p1": {"model": "m1", "served": "vast-p1"}}}`)
-	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/gpu-provider.
+	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/loomgpu.
 	code := filepath.Join(c.home, ".local/share/vast-llm")
 	gputest.Executable(t, filepath.Join(code, "vast-llm"), "#!/bin/sh\nexit 0\n")
 	gputest.Write(t, filepath.Join(code, ".loomatic-managed.json"), "{}")
-	installedCommand(t, c.home, "gpu-provider")
+	installedCommand(t, c.home, "loomgpu")
 	c.driver = filepath.Join(root, "drive-vast.mjs")
 	gputest.Write(t, c.driver, piVastDriver)
 	c.path = piPath(t, c.fakes, node, shimDir(t, root))
@@ -2951,6 +2938,19 @@ func TestVastPiExplicitJobWithoutAServedModelKeepsTheModel(t *testing.T) {
 	out := c.runExtension("command", "prepare", "0")
 	if len(list(out, "switches")) != 0 ||
 		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "vast prepare: ready", "level", "info")}) {
+		t.Errorf("out %v", out)
+	}
+}
+
+// #334: for one release the extension runs the former ~/.local/bin/gpu-provider where loomgpu is not there (a Pi sync
+// that brought the new package to a home whose kit has not built loomgpu yet).
+func TestVastPiRunsTheFormerProviderCommandWhereLoomgpuIsNotThere(t *testing.T) {
+	c := newPiVast(t)
+	uninstalledCommand(t, c.home, "loomgpu")
+	installedCommand(t, c.home, "gpu-provider")
+	out := c.runExtension("command", "up p1 123 2", "0")
+	if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) ||
+		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "vast up: ready", "level", "info")}) {
 		t.Errorf("out %v", out)
 	}
 }

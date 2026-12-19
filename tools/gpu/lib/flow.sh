@@ -27,7 +27,7 @@ need_commands() {
     "until $KIT can stop it or you delete it in the provider's console."
 }
 gb() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1e9 }'; }
-json() { gpu-helper json "$1"; }   # json 'EXPR printing a value' < input (gpu-helper's table of expressions)
+json() { loomgpu helper json "$1"; }   # json 'EXPR printing a value' < input (loomgpu helper's table of expressions)
 state_get() { sed -n "s/^$1=//p" "$STATE" 2>/dev/null || true; }   # empty without a recorded instance
 state_set() {
   mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
@@ -48,7 +48,7 @@ hours_ok() { [[ "${1:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v h="$1" -v m="$2" '
 idle_label() { local m; m=$(state_get idle); if [ "${m:-0}" = 0 ]; then echo ' or never when idle'; else echo " or after $m min idle"; fi; }
 remaining() { local d; d=$(state_get deadline); echo $(( ${d:-0} - $(date +%s) )); }
 quote_args() { [ $# -eq 0 ] || printf '%q ' "$@"; }   # bare `printf '%q '` would yield '' (an empty argument)
-at() { gpu-helper at "$1"; }   # HH:MM DD/MM of an epoch, local time
+at() { loomgpu helper at "$1"; }   # HH:MM DD/MM of an epoch, local time
 hm() { local s=$1; [ "$s" -gt 0 ] || { echo 'passed'; return; }; printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60)); }
 
 tunnel_down() { [ -f "$SSHCFG" ] && $(kenv SSH ssh) -F "$SSHCFG" -O exit "$KIT" 2>/dev/null || true; }

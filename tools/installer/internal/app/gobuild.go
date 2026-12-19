@@ -52,6 +52,9 @@ func (a *App) MiseGo() (string, error) {
 type goState struct {
 	downloaded bool
 	cached     *bool
+	// installed is the go targets this run placed, each with its package (InstallGoBinary): a command several
+	// components install (the GPU kits' loomgpu, #334) is built once per run.
+	installed map[string]string
 }
 
 func (a *App) goState() *goState { return &a.goModules }
@@ -80,9 +83,9 @@ func (a *App) PrefetchGoModules() error {
 }
 
 // GoOnly reports component name cannot sync without its Go commands on this platform: a sync component whose every
-// sync root is a go one (discord), or a GPU kit (sync_gpu_kit, #309: its plan renders the Pi models with its
-// gpu-provider and its launchers run its Go commands, so its files alone would replace a working kit of the Python era
-// with one that cannot run). Without its Go it is stopped whole (GoReady): an existing install stays as it is.
+// sync root is a go one (discord), or a GPU kit (sync_gpu_kit, #309: its plan renders the Pi models with its loomgpu
+// provider and its launchers run its Go commands, so its files alone would replace a working kit of the Python era with
+// one that cannot run). Without its Go it is stopped whole (GoReady): an existing install stays as it is.
 func (a *App) GoOnly(name string) bool {
 	config, ok := a.Components().Value(name).(*py.Object)
 	if !ok {
@@ -340,12 +343,33 @@ func (a *App) SyncGoLink(link, target string) error {
 
 // InstallGoBinary places the command package of component at target as a managed real file: the verified release's
 // command with the release binary source (ReleaseBin), else one built with the pinned Go; false when the component is
-// stopped (nothing built).
+// stopped (nothing built). A target this run already placed from the same package (another component's go sync root:
+// the GPU kits share loomgpu) is current: built once per run.
 func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	ready, err := a.GoReady(component)
 	if err != nil || !ready {
 		return false, err
 	}
+	if previous, ok := a.goState().installed[target]; ok && previous == pkg {
+		if a.Runner.DryRun {
+			a.Runner.Logf("Would leave %s as this run places it above", target)
+		} else {
+			a.Runner.Logf("%s is current (placed earlier in this run)", target)
+		}
+		return true, nil
+	}
+	installed, err := a.installGoBinary(pkg, target)
+	if err == nil && installed {
+		state := a.goState()
+		if state.installed == nil {
+			state.installed = map[string]string{}
+		}
+		state.installed[target] = pkg
+	}
+	return installed, err
+}
+
+func (a *App) installGoBinary(pkg, target string) (bool, error) {
 	bin := a.ReleaseBin()
 	goPath, err := a.MiseGo()
 	if err != nil && bin == "" {

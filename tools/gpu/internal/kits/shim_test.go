@@ -1,7 +1,8 @@
 // Package kits holds the GPU kits' launcher suites (ported from tools/gpu/tests/test_vast_llm.py,
 // test_azure_llm.py, test_colab_llm.py and test_provider_contract.py): the bash launchers run with their fakes, and
-// every Go command they start by name (gpu-helper, gpu-provider, gpu-bench, vast-profiles, azure-profiles,
-// colab-profiles: ~/.local/bin once installed) is this test binary, re-executed in that command's role (commandShims).
+// the Go binary they start by name (loomgpu, #334, and its former names gpu-helper, gpu-provider, gpu-bench,
+// vast-profiles, azure-profiles and colab-profiles, links to it for one release: ~/.local/bin once installed) is this
+// test binary, re-executed in that name's role through loomgpu's own dispatch (commandShims).
 // A python3 they start on this machine fails loudly (exit 127): no launcher runs Loomatic Python locally any more.
 // The remote scripts (tools/gpu/remote, the providers' guards) stay Python: their tests run python3 itself and skip
 // where it is absent.
@@ -19,16 +20,12 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonout"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/gpu/internal/azure"
-	"github.com/whirmill/loomatic/tools/gpu/internal/bench"
-	"github.com/whirmill/loomatic/tools/gpu/internal/colab"
 	"github.com/whirmill/loomatic/tools/gpu/internal/gputest"
 	"github.com/whirmill/loomatic/tools/gpu/internal/helper"
-	"github.com/whirmill/loomatic/tools/gpu/internal/iface"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
+	"github.com/whirmill/loomatic/tools/gpu/internal/loomgpu"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
 	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
-	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
 
 // commandVariable marks a re-executed test binary as the Go command it names (commandShims).
@@ -44,12 +41,13 @@ func TestMain(m *testing.M) {
 	os.Exit(gokit.Main(m))
 }
 
-// commandShims are the kits' Go commands a launcher or Pi's extension runs by name, each routed to its package's
-// Main as its cmd/<name>/main.go does; python3 is the trap for a local Python call left in a launcher.
-var commandShims = []string{"gpu-helper", "gpu-provider", "gpu-bench", "vast-profiles", "azure-profiles",
+// commandShims are the names a launcher or Pi's extension runs: loomgpu and its former names, each routed through
+// loomgpu.Run as cmd/loomgpu/main.go routes it (by the name it was run as); python3 is the trap for a local Python call
+// left in a launcher.
+var commandShims = []string{"loomgpu", "gpu-helper", "gpu-provider", "gpu-bench", "vast-profiles", "azure-profiles",
 	"colab-profiles", "python3"}
 
-// command plays the Go command name with args (deps.Kit: the launcher's GPU_KIT_DIR, as the real command reads it).
+// command plays the Go command name (loomgpu or a former name) with args (deps.Kit: the launcher's GPU_KIT_DIR, as the real command reads it).
 func command(name string, args []string) int {
 	deps := kit.Deps{}
 	// Never Hugging Face: a test names its fake hub, else a closed local port (hf-size answers 0, as unknown).
@@ -58,19 +56,8 @@ func command(name string, args []string) int {
 		hub = "http://127.0.0.1:9"
 	}
 	helper.HFBase, serving.HFBase = hub, hub
-	switch name {
-	case "gpu-helper":
-		return helper.Main(args, deps)
-	case "gpu-provider":
-		return iface.Main(args, deps)
-	case "gpu-bench":
-		return bench.Main(args, deps)
-	case "vast-profiles":
-		return vast.Main(args, deps)
-	case "azure-profiles":
-		return azure.Main(args, deps)
-	case "colab-profiles":
-		return colab.Main(args, deps)
+	if name == loomgpu.Name || loomgpu.Former[name].Main != nil {
+		return loomgpu.Run(append([]string{name}, args...), deps)
 	}
 	fmt.Fprintf(os.Stderr, "%s shim: unrouted call %s %q: a launcher ran Python on this machine\n", name, name, args)
 	return 127
@@ -185,7 +172,7 @@ func shimDir(t testing.TB, root string) string {
 }
 
 // installedCommand writes the Go command name (this test binary in its role) where the installer puts it:
-// <home>/.local/bin/name. Pi's extension runs ~/.local/bin/gpu-provider by its path.
+// <home>/.local/bin/name. Pi's extension runs ~/.local/bin/loomgpu provider by its path.
 func installedCommand(t testing.TB, home, name string) {
 	t.Helper()
 	binary, err := os.Executable()

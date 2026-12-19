@@ -386,7 +386,7 @@ func (a *App) SyncComponentFiles(name string) error {
 	}
 	if custom, ok := CustomKinds[kind]; ok {
 		if custom.Style == "kit" {
-			// A GPU kit's Go commands first: its plan renders the Pi models with the gpu-provider they install.
+			// A GPU kit's Go commands first: its plan renders the Pi models with the loomgpu they install.
 			if err := a.SyncGoRoots(name, config); err != nil {
 				return err
 			}
@@ -410,10 +410,10 @@ func (a *App) SyncComponentFiles(name string) error {
 	return runner.Errorf("Unsupported component kind for %s: %s", name, kind)
 }
 
-// GPUModels renders a kit's Pi models on a sync with the gpu-provider its go sync roots installed (a variable for
+// GPUModels renders a kit's Pi models on a sync with the loomgpu its go sync root installed (a variable for
 // tests).
 var GPUModels = func(a *App) gpukit.ModelsFunc {
-	return gpukit.GoModels(filepath.Join(a.Home, ".local/bin/gpu-provider"), a.env())
+	return gpukit.GoModels(filepath.Join(a.Home, ".local/bin/loomgpu"), a.env())
 }
 
 func (a *App) gpuSpec() (*gpukit.Spec, error) { return gpukit.LoadSpec(a.RepoRoot) }
@@ -470,8 +470,8 @@ func (a *App) SyncCustomComponent(custom *CustomKind, name string) error {
 		if err != nil {
 			return asBootstrap(err)
 		}
-		a.Runner.Logf("Would render the %s provider's Pi models with %s pi-models and merge them into %s",
-			py.Str(entry.Value("provider")), filepath.Join(a.Home, ".local/bin/gpu-provider"),
+		a.Runner.Logf("Would render the %s provider's Pi models with %s provider pi-models and merge them into %s",
+			py.Str(entry.Value("provider")), filepath.Join(a.Home, ".local/bin/loomgpu"),
 			filepath.Join(agent, "models.json"))
 	} else {
 		models = GPUModels(a)

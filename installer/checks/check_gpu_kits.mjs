@@ -4,8 +4,8 @@
 // registry reads its provider, and /gpu offers exactly its provider. No auth, sockets, network, provider calls or
 // rentals: the launchers, loomux, loomux-job (and their former names mux, mux-job), Colab CLI and ssh are fakes that
 // record their arguments, on a PATH without the real home's ~/.local/bin (no real loomux is ever reached).
-// Merges check_vast_llm.mjs and check_colab_llm.mjs (#227). Since #309 each kit builds its Go commands (gpu-provider,
-// which /gpu runs, and the launchers' helpers) from this checkout: with the real user's pinned Go and module cache,
+// Merges check_vast_llm.mjs and check_colab_llm.mjs (#227). Since #309 each kit builds its Go commands (loomgpu since
+// #334: its provider command /gpu runs, the launchers' helpers; the kit's former names linked to it) from this checkout: with the real user's pinned Go and module cache,
 // used read-only (offline builds, a build cache of the check's own), never the real home's installed commands.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -83,9 +83,12 @@ async function oneKitHome(component, provider, env, fakes) {
     throw new Error(`${component} did not install with its Go commands built from the checkout (a module go.sum pins missing ` +
       `from ${userGo.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once\n${error.stdout ?? ''}${error.stderr ?? error.message}`);
   }
-  // Its Go commands are built from this checkout into the home (not the real home's), /gpu's gpu-provider among them.
+  // Its Go binary is built from this checkout into the home (not the real home's): loomgpu, whose provider command /gpu
+  // runs, and the former names every kit links to it (#334).
+  assert.ok(fs.lstatSync(path.join(home, '.local/bin/loomgpu')).isFile() &&
+    fs.statSync(path.join(home, '.local/bin/loomgpu')).mode & 0o111, `${component}: loomgpu not built`);
   for (const command of ['gpu-provider', 'gpu-helper', 'gpu-eval'])
-    assert.ok(fs.statSync(path.join(home, '.local/bin', command)).mode & 0o111, `${component}: ${command} not built`);
+    assert.equal(fs.readlinkSync(path.join(home, '.local/bin', command)), 'loomgpu', `${component}: ${command} not linked`);
   const agent = process.env.PI_CODING_AGENT_DIR;
   const settings = JSON.parse(fs.readFileSync(path.join(agent, 'settings.json'), 'utf8'));
   // Installing the component enables the one extension: Pi's loader, on these settings, loads only /gpu (and the
