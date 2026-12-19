@@ -316,3 +316,27 @@ func TestTheFailureSaysWhichItIs(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Take keeps a model or effort given empty as given (#310, PR #323's re-review: Python's take keeps "" apart from None):
+// the start refuses or forwards it as given; a route's model the table leaves out is not given.
+func TestTakeKeepsAModelOrEffortGivenEmptyAsGiven(t *testing.T) {
+	r := newRoutingTables(t)
+	path := r.table("[roles.review]\nkind = \"claude\"\nmodel = \"claude-a\"\n")
+	args := &RoleArgs{Role: "review", HasModel: true, HasEffort: true}
+	plan, err := Plan(args, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	Take(args, plan.Primary())
+	if args.Model != "" || !args.HasModel || nonEmpty(args.Model, args.HasModel) == nil {
+		t.Errorf("an empty --model: %q given %v", args.Model, args.HasModel)
+	}
+	if args.Effort != "" || !args.HasEffort {
+		t.Errorf("an empty --effort: %q given %v", args.Effort, args.HasEffort)
+	}
+	bare := &RoleArgs{}
+	Take(bare, Route{Kind: "agy"})
+	if bare.HasModel || bare.HasEffort {
+		t.Errorf("a table route without model or effort: %+v", bare)
+	}
+}

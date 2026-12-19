@@ -44,3 +44,35 @@ exit 0
 		t.Fatalf("it waited %s for the held output", elapsed)
 	}
 }
+
+// A forwarded call whose output pipe cannot be made fails with no descriptor left open: its stdin pipe included
+// (#310, PR #323's re-review).
+func TestACallWhosePipeFailsLeavesNoDescriptorOpen(t *testing.T) {
+	saved := newPipe
+	t.Cleanup(func() { newPipe = saved })
+	openFDs := func() int {
+		entries, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(entries)
+	}
+	for _, failing := range []int{1, 2} {
+		calls := 0
+		newPipe = func() (*os.File, *os.File, error) {
+			if calls++; calls == failing {
+				return nil, nil, syscall.EMFILE
+			}
+			return os.Pipe()
+		}
+		before := openFDs()
+		_, err := Call(Target{Label: "box2", Backend: "herdr", SSHTarget: "me@box"}, NewCommand("read", "fix-x"),
+			CallOptions{Timeout: 5})
+		if err == nil || !strings.Contains(errText(err), "cannot reach box2") {
+			t.Fatalf("pipe %d: %v", failing, err)
+		}
+		if after := openFDs(); after != before {
+			t.Fatalf("pipe %d failed: %d descriptors open before, %d after", failing, before, after)
+		}
+	}
+}

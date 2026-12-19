@@ -342,6 +342,9 @@ func childEnv() []string {
 	return out
 }
 
+// newPipe is os.Pipe (a seam: a test makes one fail).
+var newPipe = os.Pipe
+
 // ReaderJoinS is how long a forwarded call still reads its output once its process ended (reader.join(timeout=5)).
 const ReaderJoinS = 5
 
@@ -372,15 +375,14 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		process.Args[0] = "lane" // the multi-call program runs as `lane`
 		process.Env = childEnv()
 	}
-	stdin, _ := process.StdinPipe()
 	// Its own output pipes, not exec's: Wait reaps the process alone, and a child of it that still holds them (an SSH
 	// control master, a detached helper) never holds this call (forwarding.py: proc.wait(), then the readers
-	// joined for at most ReaderJoinS).
-	stdoutPipe, stdoutWrite, err := os.Pipe()
+	// joined for at most ReaderJoinS). Made before its stdin pipe, so a failed one leaves no descriptor open.
+	stdoutPipe, stdoutWrite, err := newPipe()
 	if err != nil {
 		return nil, Fail("cannot reach %s: %s", target.Label, osErrorText(err))
 	}
-	stderrPipe, stderrWrite, err := os.Pipe()
+	stderrPipe, stderrWrite, err := newPipe()
 	if err != nil {
 		stdoutPipe.Close()
 		stdoutWrite.Close()
@@ -388,6 +390,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	}
 	defer stdoutPipe.Close()
 	defer stderrPipe.Close()
+	stdin, _ := process.StdinPipe()
 	process.Stdout, process.Stderr = stdoutWrite, stderrWrite
 	err = process.Start()
 	stdoutWrite.Close()

@@ -68,9 +68,11 @@ func (b Billing) lists(entry Listed) bool {
 
 // Route is one route of a role's chain ("" for a missing model or effort). EmptyEffort: an explicit --effort given
 // empty (Python's "" against None), which CheckBilling refuses as an unknown effort; a table's effort is never empty.
+// EmptyModel: an explicit --model given empty, kept given as Python's take keeps it (Pi refuses it; a forwarded
+// start passes it on instead of taking the role's model there).
 type Route struct {
 	Role, Kind, Model, Effort string
-	EmptyEffort               bool
+	EmptyEffort, EmptyModel   bool
 }
 
 // Same is whether two routes are the same harness, model and effort.

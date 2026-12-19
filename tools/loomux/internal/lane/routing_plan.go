@@ -134,7 +134,7 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 	}
 	primary := Route{Role: role, Kind: first.Kind, Model: first.Model, Effort: first.Effort}
 	if args.HasModel {
-		primary.Model = args.Model
+		primary.Model, primary.EmptyModel = args.Model, args.Model == ""
 	}
 	if args.HasEffort {
 		primary.Effort, primary.EmptyEffort = args.Effort, args.Effort == ""
@@ -210,11 +210,13 @@ func explicitPlan(args *RoleArgs, role, path string) (*RoutePlan, error) {
 		Explicit: append([]string{}, routeFields...), Path: path, Mode: "off", OffReason: off, Routed: false}, nil
 }
 
-// Take starts on route: its kind, model and effort become the start's; an effort given empty stays given, so
-// CheckBilling refuses it here and a forwarded start passes it on (Python's take keeps "" apart from None).
+// Take starts on route: its kind, model and effort become the start's; a model or effort given empty stays given, so
+// CheckBilling refuses an empty effort (Pi an empty model) here and a forwarded start passes it on (Python's take
+// keeps "" apart from None).
 func Take(args *RoleArgs, route Route) {
 	args.Kind, args.Model, args.Effort = route.Kind, route.Model, route.Effort
-	args.HasKind, args.HasModel, args.HasEffort = true, route.Model != "", route.Effort != "" || route.EmptyEffort
+	args.HasKind, args.HasModel = true, route.Model != "" || route.EmptyModel
+	args.HasEffort = route.Effort != "" || route.EmptyEffort
 }
 
 // PiRoute is a Pi --model as provider, model and thinking suffix.
