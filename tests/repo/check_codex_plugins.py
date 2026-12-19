@@ -11,11 +11,11 @@ from pathlib import Path
 
 import tomllib
 
-# The installer's engine (installer/lib/loomatic_installer, #174) holds skill_selection and codex_source_inventory:
-# reachable whether or not this interpreter is the workspace's.
-sys.path.append(str(Path(__file__).resolve().parents[2] / "installer/lib/loomatic_installer"))
+# The selection reader beside this file (skill_sources.py, #311: the installer's Python engine is gone): reachable
+# whether or not this interpreter is the workspace's.
+sys.path.append(str(Path(__file__).resolve().parent))
 
-from codex_source_inventory import selected_skill_dirs
+from skill_sources import selected_skill_dirs
 from codex_prompt_skills import available_skill_names
 
 

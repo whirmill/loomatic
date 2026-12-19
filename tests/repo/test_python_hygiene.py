@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Interpreter hygiene of the checkout (moved from installer/tests by #228; the record and upgrade mechanics stayed
-there, in installer/tests/test_python_hygiene.py, on a fixture repository).
+"""Interpreter hygiene of the checkout (moved from installer/tests by #228).
 
-The installer's entry point started on an interpreter older than 3.11 (a fake python3 reporting 3.9 first on PATH
-stands for macOS's /usr/bin/python3) stops with one line naming the fix, and an install writes no bytecode into the
+The installer is Go since #311 (installer/sync, the wrapper that builds and runs it): its former entry point
+installer/sync.py, a forwarding stub for one release, runs on any python3, an old one too (a fake python3 reporting
+3.9 first on PATH stands for macOS's /usr/bin/python3), and an install through it writes no bytecode into the
 checkout. Hermetic: temporary homes only. The mux and herdr components' Python launchers and Herdr plugin scripts,
 which ran on the recorded interpreter (~/.local/lib/loomatic/python3) or again on it from an old python3, became the
 loomux binary (#310: its plugin commands run it, or nothing, tools/loomux/internal/lane/laneguard_test.go), as
@@ -23,9 +23,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 
-from harness_config import (  # noqa: E402
-    HOOK_PYTHON,
-)
+import go_installer  # noqa: E402
 
 # A python3 that runs the script it is given as Python 3.9 would see itself (version_info and version), on the
 # real interpreter: a launcher's version check takes it for macOS's /usr/bin/python3.
@@ -78,19 +76,17 @@ class Base(unittest.TestCase):
 
 
 class EntryPointTests(Base):
-    def test_the_installer_entry_point_names_the_fix_on_an_old_python(self) -> None:
-        # installer/sync.py (#174), the installer's one entry point (the scripts/ forwarding stubs retired in 8a),
-        # checks first, in syntax Python 3.9 reads, and stops with one line.
+    def test_the_former_entry_point_forwards_on_an_old_python(self) -> None:
+        # installer/sync.py (#174; a forwarding stub since #311), in syntax Python 3.9 reads, needs no newer Python:
+        # it runs installer/sync with its arguments, under its own name.
         sync = ROOT / "installer/sync.py"
         self.assertTrue(sync.is_file(), sync)
         ast.parse(sync.read_text(), feature_version=(3, 9))
         result = subprocess.run(["python3", str(sync), "--help"], capture_output=True, text=True,
-                                env=self.old_env(), timeout=60)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, "")
-        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-        self.assertIn("sync: needs Python 3.11+ (tomllib), not 3.9.6", result.stderr)
-        self.assertIn("brew install python", result.stderr)
+                                env=go_installer.wrapper_env(self.old_env()), timeout=600)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nusage: sync.py [-h]", result.stdout, result.stdout[:400])
+        self.assertNotIn("Python", result.stderr)
 
 class GateTests(Base):
     def test_clean_env_points_no_run_at_the_real_pi_locations(self) -> None:
@@ -133,9 +129,10 @@ class CheckoutBytecodeTests(Base):
         self.assertEqual(self.caches(), [])
         done = subprocess.run([sys.executable, str(self.checkout / "installer/sync.py"), "install", "--yes",
                                "--skip-dependency-install", "--home", str(self.home)],
-                              cwd=self.checkout, capture_output=True, text=True, env=self.env, timeout=300)
+                              cwd=self.checkout, capture_output=True, text=True, env=go_installer.wrapper_env(self.env),
+                              timeout=600)
         self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])
-        self.assertTrue((self.home / HOOK_PYTHON).is_symlink(), "the install ran")
+        self.assertTrue((self.home / ".local/state/loomatic/installed.json").is_file(), "the install ran")
         self.assertEqual(self.caches(), [], "the install wrote bytecode into the checkout")
 
 

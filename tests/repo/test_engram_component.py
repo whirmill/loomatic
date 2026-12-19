@@ -11,11 +11,29 @@ import tomllib
 import unittest
 from pathlib import Path
 
-import antigravity_config
-import engram_config
+import go_installer
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((ROOT / "installer/manifest.toml").read_text(encoding="utf-8"))
+
+
+class _Tables:
+    """The installer's engram and Antigravity tables (`installer/sync __tables`, #311: the engine's modules are Go)."""
+
+    @property
+    def FILES(self) -> list[tuple[str, str, int]]:  # noqa: N802
+        return [tuple(item) for item in go_installer.tables()["engram"]["files"]]
+
+    @property
+    def SKILL_SOURCE(self) -> str:  # noqa: N802
+        return go_installer.tables()["engram"]["skill_source"]
+
+    @property
+    def EXTRA_SKILLS(self) -> list[tuple[str, str]]:  # noqa: N802
+        return [tuple(item) for item in go_installer.tables()["antigravity"]["extra_skills"]]
+
+
+engram_config = antigravity_config = _Tables()
 
 
 class EngramComponentTests(unittest.TestCase):

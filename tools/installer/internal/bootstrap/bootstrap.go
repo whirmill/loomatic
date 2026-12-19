@@ -96,7 +96,7 @@ func Parse(argv []string, deps Deps) (*Args, int, bool) {
 	if !isPreview {
 		homeDefault = userHome(deps)
 	}
-	parser := cli.New(prog, "Python-first Loomatic bootstrap.")
+	parser := cli.New(prog, "Loomatic bootstrap.")
 	parser.Stdout, parser.Stderr = deps.stdout(), deps.stderr()
 	var packages, dependencies, profile, overlay, overlayMachine, components, previewHome string
 	install := parser.Command("install", "Install the selected components' packages and sync their files.")

@@ -3,18 +3,43 @@
 invariants, with and without a profile."""
 from __future__ import annotations
 
-import contextlib
-import io
-import os
-import re
+import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from bootstrap import BootstrapApp, load_manifest
-from runner import BootstrapError
-from render_contracts import DEFAULTS, INSTALLED, PROFILE, ROOT, SOURCE, TARGETS, installed_drift, parse_profile, render
+import go_installer
+
+# The renders come from the installer itself (`installer/sync render-contracts --print`, #311: the Python engine's
+# render_contracts is the Go contracts package, whose tests check the render's and the profile's mechanics and the
+# install's render with the home's profile).
+ROOT = go_installer.ROOT
+SOURCE = ROOT / "contracts"
+TARGETS = {harness["key"]: ROOT / harness["contract"] for harness in go_installer.tables()["harnesses"]}
+# The runtime defaults a partial profile keeps (contracts.Defaults), as a profile states them.
+RUNTIME_DEFAULTS = """
+[runtime]
+claude = "model and effort from settings.json"
+pi = "the model and thinking level in settings.json"
+antigravity = "with the model in its settings.json"
+"""
+
+
+def render_result(harness: str, profile: str | None = None) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory() as raw:
+        args = ["render-contracts", "--print", harness]
+        if profile is not None:
+            path = Path(raw) / "profile.toml"
+            path.write_text(profile, encoding="utf-8")
+            args += ["--profile", str(path)]
+        return go_installer.run(*args, check=False)
+
+
+def render(harness: str, profile: str | None = None) -> str:
+    result = render_result(harness, profile)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
 
 BUDGET = 6400  # always-loaded context per harness
 # One anchor per enforced rule/principle (docs/principles.md) and code/harness tokens; wording lives in
@@ -85,7 +110,7 @@ class RootContractTests(unittest.TestCase):
         for harness, target in TARGETS.items():
             with self.subTest(harness=harness):
                 self.assertEqual(target.read_text(), render(harness),
-                                 "edit contracts/ and run python3 installer/sync.py render-contracts --write")
+                                 "edit contracts/ and run installer/sync render-contracts --write")
 
     def test_every_template_includes_every_shared_fragment(self) -> None:
         fragments = {f"{{{{common/{path.name}}}}}" for path in (SOURCE / "common").glob("*.md")}
@@ -94,7 +119,7 @@ class RootContractTests(unittest.TestCase):
             self.assertEqual(fragments - lines, set(), harness)
 
     def test_budget_and_invariants(self) -> None:
-        bilingual = parse_profile(BILINGUAL)
+        bilingual = BILINGUAL
         for harness, target in TARGETS.items():
             for name, text, markers in (("default", target.read_text(), DEFAULT_MARKERS),
                                         ("bilingual", render(harness, profile=bilingual), BILINGUAL_MARKERS)):
@@ -114,19 +139,19 @@ class RootContractTests(unittest.TestCase):
                 self.assertNotIn("delegation never broadens authority or nests", flat(target.read_text()))
 
     def test_the_default_render_names_no_personal_value(self) -> None:
-        bilingual = parse_profile(BILINGUAL)
+        bilingual = tomllib.loads(BILINGUAL)
         personal = [value for table in ("runtime",) for value in bilingual[table].values()] + ["French"]
         for harness, target in TARGETS.items():
             text = target.read_text()
             with self.subTest(harness=harness):
-                self.assertEqual(text, render(harness, profile=parse_profile("")))
+                self.assertEqual(text, render(harness, profile=""))
                 for value in personal:
                     self.assertNotIn(value.split("\n")[0], text)
                 self.assertNotIn("translate for the user", text)
 
     def test_a_long_language_name_stays_within_budget(self) -> None:
         # language.user is rendered three times: a 12-byte name must still fit every harness.
-        profile = parse_profile(BILINGUAL.replace('"French"', '"Scots Gaelic"'))
+        profile = BILINGUAL.replace('"French"', '"Scots Gaelic"')
         for harness in TARGETS:
             with self.subTest(harness=harness):
                 text = render(harness, profile=profile)
@@ -135,76 +160,27 @@ class RootContractTests(unittest.TestCase):
                 self.assertIn("quoted copy for Scots Gaelic readers", flat(text))
 
     def test_profile_defaults_partial_values_and_the_example(self) -> None:
-        self.assertEqual(parse_profile(""), DEFAULTS)
-        partial = parse_profile('[language]\nuser = "French"\n')
-        self.assertEqual(partial["language"], {"user": "French", "lane": "English"})
-        self.assertEqual(partial["runtime"], DEFAULTS["runtime"])
+        # A partial profile keeps the other defaults (the Go contracts package's tests check the parse itself).
+        partial = '[language]\nuser = "French"\n'
         self.assertIn("quoted copy for French readers", render("codex", profile=partial))
+        for harness in TARGETS:
+            with self.subTest(harness=harness):
+                self.assertEqual(render(harness, profile=partial),
+                                 render(harness, profile=partial + RUNTIME_DEFAULTS))
         # The documented example states exactly the defaults.
-        self.assertEqual(parse_profile((ROOT / "contracts/profile.example.toml").read_text()), DEFAULTS)
+        example = (ROOT / "contracts/profile.example.toml").read_text()
+        for harness, target in TARGETS.items():
+            with self.subTest(harness=harness, profile="example"):
+                self.assertEqual(render(harness, profile=example), target.read_text())
 
     def test_a_bad_profile_is_refused(self) -> None:
-        for text, words in (("[colour]\nx = 'y'\n", "unknown table [colour]"),
-                            ("[language]\nuser = 'French'\nreply = 'x'\n", "unknown key language.reply"),
-                            ("[language]\nuser = ''\n", "language.user must be a non-empty string"),
-                            ("[runtime]\nclaude = 3\n", "runtime.claude must be a non-empty string"),
-                            ("[runtime]\npi = '{{runtime.claude}}'\n", "runtime.pi must be"),
-                            ("language = 'French'\n", "unknown table [language]"),
+        # Every refusal's wording: the Go contracts package's TestABadProfileIsRefused; here the command's exit.
+        for text, words in (("[language]\nuser = 'French'\nreply = 'x'\n", "unknown key language.reply"),
                             ("[language\n", "invalid TOML")):
-            with self.subTest(text=text), self.assertRaisesRegex(ValueError, re.escape(words)):
-                parse_profile(text)
-
-    def test_an_unknown_profile_value_in_a_template_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            source = Path(raw)
-            (source / "x.md").write_text("# X\nreply in {{language.reply}}\n")
-            with self.assertRaisesRegex(ValueError, "unknown profile value"):
-                render("x", source)
-
-    def test_bootstrap_installs_the_render_with_the_home_profile(self) -> None:
-        manifest = load_manifest(ROOT / "installer/manifest.toml")
-        for profile in (None, BILINGUAL):
-            with self.subTest(profile=bool(profile)), tempfile.TemporaryDirectory() as raw:
-                home = Path(raw).resolve()
-                if profile:
-                    (home / PROFILE).parent.mkdir(parents=True)
-                    (home / PROFILE).write_text(profile)
-                app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
-                with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
-                    app.apply_install(components=["pi", "codex", "claude", "antigravity"], dependencies=[],
-                                      skip_dependency_install=True, deps_only=False)
-                values = parse_profile(profile or "")
-                for harness, relative in INSTALLED.items():
-                    self.assertEqual((home / relative).read_text(), render(harness, profile=values), relative)
-                self.assertEqual(installed_drift(home), [])
-                if profile:
-                    # A changed profile is drift until the next install renders it.
-                    (home / PROFILE).write_text('[language]\nuser = "German"\n')
-                    self.assertEqual(installed_drift(home), list(INSTALLED.values()))
-
-    def test_a_bad_profile_stops_the_install_before_any_write(self) -> None:
-        manifest = load_manifest(ROOT / "installer/manifest.toml")
-        with tempfile.TemporaryDirectory() as raw:
-            home = Path(raw).resolve()
-            (home / PROFILE).parent.mkdir(parents=True)
-            (home / PROFILE).write_text("[language]\nreply = 'x'\n")
-            app = BootstrapApp(repo_root=ROOT, home=home, manifest=manifest, dry_run=False)
-            for component in ("pi", "codex", "claude", "antigravity"):
-                with self.subTest(component=component), contextlib.redirect_stdout(io.StringIO()), \
-                        mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}), \
-                        self.assertRaisesRegex(BootstrapError, "unknown key language.reply"):
-                    app.apply_install(components=[component], dependencies=[], skip_dependency_install=True,
-                                      deps_only=False)
-            self.assertEqual(sorted(path.relative_to(home).as_posix() for path in home.rglob("*") if path.is_file()),
-                             [PROFILE])
-
-    def test_an_unknown_include_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            source = Path(raw)
-            (source / "common").mkdir()
-            (source / "x.md").write_text("# X\n{{common/missing.md}}\n")
-            with self.assertRaises(FileNotFoundError):
-                render("x", source)
+            with self.subTest(text=text):
+                result = render_result("claude", text)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(words, result.stderr)
 
 
 if __name__ == "__main__":

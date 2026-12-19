@@ -56,12 +56,13 @@ xfail_strict = true
 
 [tool.loomatic.dotfiles]
 # The dotfiles unit (unit-dotfiles.yml): the configuration behavior tests of tests/dotfiles, on this configuration and the
-# dev group (the test kit; the installer is the Go command installer/sync builds). Its declarations, as each workspace member's [tool.loomatic]
-# (tests/repo/test_ci_paths.py): uses, the Loomatic CLIs its configuration runs (the zsh startup runs
-# git-ff-default, a loomux command); reads, what its suites read in place (the configuration trees under dotfiles/).
+# dev group (the test kit). Its declarations, as each workspace member's [tool.loomatic] (tests/repo/test_ci_paths.py):
+# uses, the Loomatic CLIs its suites and configuration run (the installer, Go since #311, installs the trees they check;
+# the zsh startup runs git-ff-default, a loomux command); reads, what its suites read in place (the configuration trees
+# under dotfiles/, the installer's manifest and pins).
 tests = "tests/dotfiles"
-uses = ["loomux"]
-reads = ["dotfiles"]
+uses = ["installer", "loomux"]
+reads = ["dotfiles", "installer"]
 
 [tool.ruff]
 # `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/uv-tools.toml [tools.ruff]). Lint only:

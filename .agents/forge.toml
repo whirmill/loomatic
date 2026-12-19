@@ -51,6 +51,7 @@ paths = [
     "tests/dotfiles/**",
     "tests/testkit/**",
     "tools/gpu/**",
+    "tools/installer/**",
     "tools/loomux/**",
     "uv.lock",
 ]

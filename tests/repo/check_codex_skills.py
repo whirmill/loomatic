@@ -11,13 +11,12 @@ from pathlib import Path
 
 import tomllib
 
-# The installer's engine (installer/lib/loomatic_installer, #174) holds skill_selection and codex_source_inventory:
-# reachable whether or not this interpreter is the workspace's.
-sys.path.append(str(Path(__file__).resolve().parents[2] / "installer/lib/loomatic_installer"))
+# The selection reader beside this file (skill_sources.py, #311: the installer's Python engine is gone): reachable
+# whether or not this interpreter is the workspace's.
+sys.path.append(str(Path(__file__).resolve().parent))
 
-import skill_selection
 from codex_prompt_skills import available_skill_entry_lines, available_skill_names, implicit_invocation_allowed
-from codex_source_inventory import CodexSourceInventory, selected_skill_dirs
+from skill_sources import installed_skill_names, selected_skill_dirs
 
 
 # Shared method skills (skills/) Codex must load at runtime, like Pi and Claude.
@@ -196,10 +195,7 @@ def main() -> int:
         return 0
 
     installed_home = codex_home.parent if codex_home.name == ".codex" else Path.home()
-    live_skill_dirs = CodexSourceInventory(root).selected_skill_dirs(
-        skill_selection.enabled_optional(root, installed_home)
-    )
-    managed_skills = sorted(path.name for path in live_skill_dirs)
+    managed_skills = sorted(installed_skill_names(root, installed_home))
     if not managed_skills:
         fail("No managed custom runtime skills found")
 
