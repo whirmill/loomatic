@@ -94,7 +94,7 @@ paths = [
     "dotfiles/pi/**",
     "go.mod",
     "go.sum",
-    "installer/**",
+    "installer/manifest.toml",
     "internal/**",
     "pi-packages/pi-gpu/**",
     "tests/gokit/**",
@@ -127,22 +127,19 @@ paths = [
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-installer.yml"
-jobs = ["installer / pytest"]
+jobs = ["installer / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
     ".github/workflows/unit-installer.yml",
-    ".python-version",
     "go.mod",
     "go.sum",
     "installer/**",
     "internal/**",
-    "pyproject.toml",
-    "tests/testkit/**",
+    "tests/gokit/**",
     "tools/gpu/**",
+    "tools/installer/**",
     "tools/loomux/**",
-    "uv.lock",
 ]
-
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-loomux.yml"
@@ -182,14 +179,12 @@ paths = [
     ".python-version",
     "go.mod",
     "go.sum",
-    "installer/**",
     "internal/**",
     "package-lock.json",
     "package.json",
     "pi-packages/pi-gpu/**",
     "pyproject.toml",
     "tests/testkit/**",
-    "tools/gpu/**",
     "tools/loomux/**",
     "uv.lock",
 ]
