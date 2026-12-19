@@ -29,8 +29,7 @@ case $0 in
 esac
 installer=$(CDPATH='' cd -P -- "$(dirname -- "$script")" && pwd) || fail 70 "cannot locate $script"
 root=$(dirname -- "$installer")
-[ -f "$root/go.mod" ] && [ -f "$installer/mise.toml" ] && [ -d "$root/tools/installer/cmd/loomatic-sync" ] ||
-	fail 70 "$root is not a Loomatic checkout (go.mod, installer/mise.toml, tools/installer)"
+[ -f "$installer/mise.toml" ] || fail 70 "$root is not a Loomatic checkout (no installer/mise.toml)"
 
 # The Go installer/mise.toml pins: its top-level `go = "X.Y.Z"` line.
 version=$(sed -n 's/^go = "\([0-9][0-9.]*\)"[[:space:]]*$/\1/p' "$installer/mise.toml" | sed -n 1p)
@@ -67,8 +66,28 @@ for argument in "$@"; do
 done
 [ "$command" = install ] && [ "$explicit" = no ] && explicit=yes
 
+# Without the pinned Go an install of the access-only profile (--profile access-only, or the install record names it
+# and no --profile is given) takes installer/bootstrap's pure-shell path.
+if [ -z "$go" ] && [ "$command" = install ]; then
+	profile=''
+	previous=''
+	for argument in "$@"; do
+		case $previous in --profile) profile=$argument ;; esac
+		case $argument in --profile=*) profile=${argument#--profile=} ;; esac
+		previous=$argument
+	done
+	record=$HOME/.local/state/loomatic/installed.json
+	if [ "$profile" = access-only ] || { [ -z "$profile" ] && [ -f "$record" ] &&
+		grep -q '^  "profile": "access-only",\{0,1\}$' "$record"; }; then
+		exec /bin/sh "$installer/bootstrap" "$@"
+	fi
+fi
+
 [ -n "$go" ] || fail 69 "the pinned Go (go $version, installer/mise.toml) is not installed: run $installer/bootstrap" \
 	"(it installs mise and the pinned Go, then the explicit install)"
+
+[ -f "$root/go.mod" ] && [ -d "$root/tools/installer/cmd/loomatic-sync" ] ||
+	fail 70 "$root is not a Loomatic checkout (go.mod, tools/installer)"
 
 hash_stdin() {
 	if command -v sha256sum >/dev/null 2>&1; then

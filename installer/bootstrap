@@ -1,0 +1,309 @@
+#!/bin/sh
+# installer/bootstrap: a new machine's first step (#311). It installs mise and the Go installer/mise.toml pins, then
+# runs installer/sync install with the same arguments (the explicit install: it downloads the Go modules once, builds
+# the installer and every selected component). Usage: installer/bootstrap [install] [INSTALL FLAGS...]
+#
+# mise: the one on PATH or in ~/.local/bin; else on macOS `brew install mise` (Homebrew first: docs/package-sources.md,
+# "Bootstrap order"); on Linux the distribution's mise package, named when missing (it runs no sudo). The pinned Go:
+# `mise install --locked go` reading installer/mise.toml alone (the installer's own mise environment).
+#
+# The access-only profile (installer/profiles/access-only.toml; --profile access-only, or a home whose install record
+# names it and no --profile) takes a pure-shell path instead: no mise, no Go, no download. It syncs the zsh and
+# bash-login components' files as the Go installer does (a conflicting file copied into the run's backup first,
+# antidote's static bundle moved there when ~/.zsh_plugins.txt changes, the zsh caches cleared, the local template, the
+# marker and the install record, old backup runs pruned), checks antidote and the profile's manual prerequisites and
+# never fetches. It takes --yes and --profile only, and fails closed on a symlink on a target's way (the Go installer
+# reconciles those). The Go suite compares it with the Go installer (tools/installer/internal/syncmain).
+set -u
+
+fail() {
+	printf 'bootstrap error: %s\n' "$*" >&2
+	exit "${code:-1}"
+}
+
+case $0 in
+*/*) script=$0 ;;
+*) script=$(command -v -- "$0") || fail "cannot locate $0" ;;
+esac
+installer=$(CDPATH='' cd -P -- "$(dirname -- "$script")" && pwd) || fail "cannot locate $script"
+root=$(dirname -- "$installer")
+: "${HOME:?HOME is not set}"
+state=$HOME/.local/state/loomatic
+record=$state/installed.json
+
+[ "${1-}" = install ] && shift
+
+# --profile, from the arguments or the install record.
+profile=''
+from_record=no
+previous=''
+for argument in "$@"; do
+	case $previous in --profile) profile=$argument ;; esac
+	case $argument in --profile=*) profile=${argument#--profile=} ;; esac
+	previous=$argument
+done
+if [ -z "$profile" ] && [ -f "$record" ] && grep -q '^  "profile": "access-only",\{0,1\}$' "$record"; then
+	profile=access-only
+	from_record=yes
+fi
+
+log() { printf '[bootstrap] %s\n' "$*"; }
+
+platform=linux
+[ "$(uname -s)" = Darwin ] && platform=darwin
+
+# A path is refused when it, or a directory between the home and it, is a symbolic link.
+refuse_links() {
+	path=$1
+	while [ "$path" != "$HOME" ] && [ "$path" != / ] && [ -n "$path" ]; do
+		[ -L "$path" ] && code=1 fail "$path is a symbolic link: the access-only shell path never follows one;" \
+			"reconcile it by hand, or run the Go installer (installer/sync install --yes)"
+		path=$(dirname -- "$path")
+	done
+}
+
+backup_dir=''
+new_backup_dir() {
+	name=$(date +%Y%m%d-%H%M%S)
+	candidate=$state/backups/$name
+	counter=1
+	while [ -e "$candidate" ] || [ -L "$candidate" ]; do
+		counter=$((counter + 1))
+		candidate=$state/backups/$name-$counter
+	done
+	backup_dir=$candidate
+}
+
+# backup PATH COPY: PATH into this run's backup, laid out like the home (a copy when COPY is yes, else a move).
+backup() {
+	relative=${1#"$HOME"/}
+	destination=$backup_dir/$relative
+	if [ -e "$destination" ] || [ -L "$destination" ]; then
+		counter=1
+		while [ -e "$destination.$counter" ] || [ -L "$destination.$counter" ]; do counter=$((counter + 1)); done
+		destination=$destination.$counter
+	fi
+	mkdir -p -- "$(dirname -- "$destination")" || fail "cannot create $(dirname -- "$destination")"
+	log "Backing up $1 to $destination"
+	if [ "$2" = yes ]; then
+		cp -pPR -- "$1" "$destination" || fail "cannot back up $1"
+	else
+		mv -- "$1" "$destination" || fail "cannot back up $1"
+	fi
+}
+
+same_file() { [ -f "$2" ] && [ ! -L "$2" ] && cmp -s -- "$1" "$2"; }
+
+# sync_file SOURCE TARGET: SOURCE's bytes, mode and times at TARGET in one rename, a differing file backed up first.
+sync_file() {
+	source=$root/$1
+	target=$HOME/$2
+	refuse_links "$target"
+	mkdir -p -- "$(dirname -- "$target")" || fail "cannot create $(dirname -- "$target")"
+	if [ -d "$target" ]; then
+		backup "$target" no
+	elif { [ -e "$target" ] || [ -L "$target" ]; } && ! same_file "$source" "$target"; then
+		backup "$target" yes
+	fi
+	log "Syncing file $target from $source"
+	staged=$(mktemp "$(dirname -- "$target")/tmpXXXXXXXX") || fail "cannot create a file beside $target"
+	if ! cp -p -- "$source" "$staged" || ! mv -f -- "$staged" "$target"; then
+		rm -f -- "$staged"
+		fail "cannot sync $target"
+	fi
+}
+
+# The zsh component's file sync roots, then bash-login's (installer/manifest.toml; the Go suite keeps them equal).
+zsh_files='.zprofile .zshenv .zshrc .zsh_plugins.txt .p10k.zsh .config/zsh/env.zsh .config/zsh/secrets.zsh.example
+.zshrc.local.example'
+antidote_commit=db7fc72fe4def06248893584f43857c0858a7a3e
+
+antidote_state() {
+	if [ ! -f "$HOME/.antidote/antidote.zsh" ]; then
+		echo 'is missing'
+	elif [ ! -f "$HOME/.antidote/.git/HEAD" ] || [ -p "$HOME/.antidote/.git/HEAD" ]; then
+		echo 'is not a git checkout'
+	elif [ "$(head -c 257 "$HOME/.antidote/.git/HEAD" | tr -d '[:space:]')" != "$antidote_commit" ]; then
+		echo "is not checked out at v2.4.0 ($antidote_commit)"
+	fi
+}
+
+# The real directories compinit audits under the home: ~/.antidote, antidote's bundle home, ~/.docker/completions and
+# its parent; the ones group or other can write.
+writable_zsh_directories() {
+	antidote_home=.cache/antidote
+	[ "$platform" = darwin ] && antidote_home=Library/Caches/antidote
+	home_real=$(cd -P -- "$HOME" && pwd)
+	for tree in .antidote "$antidote_home" .docker/completions; do
+		path=$HOME/$tree
+		[ -L "$path" ] || [ ! -d "$path" ] && continue
+		resolved=$(cd -P -- "$path" && pwd) || continue
+		case $resolved in "$home_real"/*) ;; *) continue ;; esac
+		if [ "$tree" = .docker/completions ]; then
+			parent=$(dirname -- "$resolved")
+			[ "$parent" != "$home_real" ] && find "$parent" -prune -type d \( -perm -020 -o -perm -002 \) -print
+		fi
+		find "$resolved" -type d \( -perm -020 -o -perm -002 \) -print
+	done | awk '!seen[$0]++'
+}
+
+json_string() {
+	printf '"'
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+	printf '"'
+}
+
+access_only() {
+	for argument in "$@"; do
+		case $argument in
+		--yes | --profile | --profile=access-only | access-only) ;;
+		*) code=2 fail "the access-only shell path takes --yes and --profile access-only only, not $argument:" \
+			"run installer/sync install with the pinned Go for anything else" ;;
+		esac
+	done
+	if [ "$from_record" = yes ]; then
+		log 'Profile: access-only (the install record names it; --profile full leaves it)'
+	else
+		log 'Profile: access-only'
+	fi
+	log 'Profile access-only: no package step runs (no package list, fetch or root command); a missing manual' \
+		'prerequisite is named with its step'
+	if [ -f "$record" ] && grep -Eq '^  "(overlay|pinned_components|go_skipped)":' "$record"; then
+		fail "$record names an overlay, a pinned selection or skipped Go commands: the access-only shell path" \
+			"keeps none of them; run installer/sync install --yes with the pinned Go"
+	fi
+	new_backup_dir
+	plugins_changed=yes
+	same_file "$root/dotfiles/zsh/.zsh_plugins.txt" "$HOME/.zsh_plugins.txt" && plugins_changed=no
+	for file in $zsh_files; do
+		sync_file "dotfiles/zsh/$file" "$file"
+	done
+	[ "$platform" = darwin ] && sync_file dotfiles/zsh/.hushlogin .hushlogin
+	if [ "$plugins_changed" = yes ]; then
+		present=''
+		for file in .zsh_plugins.zsh .zsh_plugins.zsh.zwc; do
+			[ -f "$HOME/$file" ] && present="$present $file"
+		done
+		if [ -n "$present" ]; then
+			log "Refreshing antidote's static bundle ~/.zsh_plugins.zsh (~/.zsh_plugins.txt changed); antidote" \
+				'rebuilds it at the next shell'
+			for file in $present; do backup "$HOME/$file" no; done
+		fi
+	fi
+	sync_file dotfiles/bash/.bash_profile .bash_profile
+	marker=$state/bash-login.installed
+	if ! [ -f "$marker" ] || [ -L "$marker" ] || [ "$(cat "$marker")" != 'bash-login installed by loomatic bootstrap' ]; then
+		refuse_links "$marker"
+		if ! { mkdir -p -- "$state" && printf 'bash-login installed by loomatic bootstrap\n' >"$marker.tmp.$$" &&
+			chmod 644 "$marker.tmp.$$" && mv -f -- "$marker.tmp.$$" "$marker"; }; then
+			fail "cannot write $marker"
+		fi
+	fi
+
+	problem=$(antidote_state)
+	[ -n "$problem" ] && log "Manual step: antidote (~/.antidote) $problem, so the managed zsh loads no plugins;" \
+		"install it (docs/package-sources.md, antidote): git init -q ~/.antidote && git -C ~/.antidote fetch -q" \
+		"--depth 1 https://github.com/mattmc3/antidote.git $antidote_commit && git -C ~/.antidote -c" \
+		"advice.detachedHead=false checkout -q --detach $antidote_commit"
+	writable=$(writable_zsh_directories)
+	if [ -n "$writable" ]; then
+		log "Removing group/other write from $(printf '%s\n' "$writable" | wc -l | tr -d ' ') zsh completion" \
+			'directories so compinit trusts them'
+		printf '%s\n' "$writable" | while IFS= read -r directory; do chmod go-w "$directory" || exit 1; done ||
+			fail 'cannot change the zsh completion directories'
+	fi
+	removed=no
+	for path in "$HOME/.zshenv.zwc" "$HOME/.zprofile.zwc" "$HOME/.zshrc.zwc" "$HOME"/.zcompdump*; do
+		[ -e "$path" ] || continue
+		removed=yes
+		log "Removing stale zsh runtime artifact $path"
+		rm -f -- "$path" || fail "cannot remove $path"
+	done
+	[ "$removed" = no ] && log 'No stale zsh runtime artifacts found'
+	secrets=$HOME/.config/zsh/secrets.zsh
+	if ! [ -e "$secrets" ]; then
+		log "Creating local template $secrets"
+		if ! { cp -p -- "$root/dotfiles/zsh/.config/zsh/secrets.zsh.example" "$secrets" && chmod 600 "$secrets"; }; then
+			fail "cannot create $secrets"
+		fi
+	fi
+	printf '\nBootstrap completed.\n\nNext steps:\n  1. Fill in ~/.config/zsh/secrets.zsh\n'
+	printf '  2. Log in again: ~/.bash_profile starts zsh for interactive login shells\n\n'
+
+	time=$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\([0-9][0-9]\)$/:\1/')
+	render() {
+		printf '{\n  "components": [\n    "bash-login",\n    "zsh"\n  ],\n  "format": 1,\n  "profile": "access-only",\n'
+		printf '  "repo": %s,\n  "time": %s\n}\n' "$(json_string "$root")" "$(json_string "$1")"
+	}
+	write=yes
+	if [ -f "$record" ]; then
+		old=$(sed -n 's/^  "time": "\(.*\)"$/\1/p' "$record")
+		[ -n "$old" ] && [ "$(render "$old")" = "$(cat "$record")" ] && write=no
+	fi
+	if [ "$write" = yes ]; then
+		refuse_links "$record"
+		if ! { mkdir -p -- "$state" && render "$time" >"$record.tmp.$$" && chmod 644 "$record.tmp.$$" &&
+			mv -f -- "$record.tmp.$$" "$record"; }; then
+			fail "cannot write $record"
+		fi
+		log "Install record: $record"
+	fi
+
+	# Only a successful run prunes: the 10 most recent backup runs stay.
+	runs=$(find "$state/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's#.*/##' |
+		grep -E '^[0-9]{8}-[0-9]{6}(-[A-Za-z0-9._-]+)?$' | LC_ALL=C sort)
+	count=$(printf '%s' "$runs" | grep -c '^')
+	if [ "$count" -gt 10 ]; then
+		doomed=$(printf '%s\n' "$runs" | head -n $((count - 10)) | grep -vxF "${backup_dir##*/}")
+		removed_runs=''
+		for name in $doomed; do
+			[ -d "$state/backups/$name" ] && [ ! -L "$state/backups/$name" ] && rm -rf -- "${state:?}/backups/$name" &&
+				removed_runs="$removed_runs${removed_runs:+, }$name"
+		done
+		[ -n "$removed_runs" ] && log "Removed $(printf '%s\n' "$doomed" | grep -c '^') old backup run(s) from" \
+			"$state/backups, keeping the 10 most recent: $removed_runs"
+	fi
+	# The profile's manual prerequisites (installer/profiles/access-only.toml [[manual]]).
+	present() { [ -f "$HOME/.local/bin/$1" ] && [ -x "$HOME/.local/bin/$1" ] || command -v "$1" >/dev/null 2>&1; }
+	present zsh || log 'Manual step: zsh is not installed (zsh in ~/.local/bin or on PATH); see' \
+		'docs/package-sources.md, "access-only (a no-root Linux host)", step 1'
+	present rex || log 'Manual step: the Rex Linux server is not installed (rex in ~/.local/bin or on PATH); see' \
+		'docs/package-sources.md, "access-only (a no-root Linux host)", step 3'
+	exit 0
+}
+
+if [ "$profile" = access-only ]; then
+	access_only "$@"
+fi
+
+# Every other profile: mise, the pinned Go, then the explicit install.
+version=$(sed -n 's/^go = "\([0-9][0-9.]*\)"[[:space:]]*$/\1/p' "$installer/mise.toml" | sed -n 1p)
+[ -n "$version" ] || fail "installer/mise.toml pins no go"
+data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+mise=$(command -v mise 2>/dev/null) || mise=''
+[ -z "$mise" ] && [ -x "$HOME/.local/bin/mise" ] && mise=$HOME/.local/bin/mise
+if [ -z "$mise" ]; then
+	if [ "$platform" = darwin ] && command -v brew >/dev/null 2>&1; then
+		log 'Installing mise with Homebrew: brew install mise'
+		brew install mise || fail 'brew install mise failed'
+		mise=$(command -v mise 2>/dev/null) || fail 'mise is not on PATH after brew install mise'
+	elif [ "$platform" = darwin ]; then
+		code=69 fail 'mise is missing and so is Homebrew: install Homebrew (https://brew.sh, docs/package-sources.md' \
+			'"Bootstrap order"), then rerun installer/bootstrap'
+	else
+		code=69 fail "mise is missing: install your distribution's mise package (docs/linux-bootstrap-runbook.md)," \
+			'then rerun installer/bootstrap'
+	fi
+fi
+if ! [ -x "$data/installs/go/$version/bin/go" ]; then
+	scratch=$(mktemp -d "${TMPDIR:-/tmp}/loomatic-bootstrap.XXXXXX") || fail 'cannot create a scratch directory'
+	mkdir "$scratch/config" || fail "cannot create $scratch/config"
+	log "Installing the pinned Go $version with mise (installer/mise.toml, locked)"
+	(cd "$scratch" && MISE_GLOBAL_CONFIG_FILE=$installer/mise.toml MISE_LOCKED=1 MISE_YES=1 \
+		MISE_CONFIG_DIR=$scratch/config MISE_SYSTEM_CONFIG_FILE=$scratch/config/system.toml \
+		MISE_CEILING_PATHS=$scratch "$mise" install --locked go)
+	status=$?
+	rm -rf -- "$scratch"
+	[ "$status" -eq 0 ] || fail "mise install --locked go failed (exit $status)"
+fi
+exec "$installer/sync" install "$@"
