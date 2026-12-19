@@ -281,3 +281,120 @@ func TestTheAccessOnlyShellPathFollowsTheManifestAndTheProfile(t *testing.T) {
 		t.Skip()
 	}
 }
+
+// treeOf is homeTree of a path that may not exist (nil then).
+func treeOf(t *testing.T, path string) []string {
+	t.Helper()
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	}
+	return homeTree(t, path)
+}
+
+// A symbolic link at any path the shell path writes, or on the way there from the home (a link to nothing too, in the
+// state and backup directories, the lock's), is refused before anything is written: the home and what the link points
+// to stay as they were (#331 review B1, B2).
+func TestTheAccessOnlyShellPathRefusesEveryLinkBeforeWriting(t *testing.T) {
+	repo := fixtureRepo(t)
+	for _, test := range []struct {
+		link      string
+		directory bool // the link points to an existing directory, else to nothing
+	}{
+		{".config/zsh", true},
+		{".config/zsh/secrets.zsh", false},
+		{".local/state/loomatic/backups", true},
+		{".bash_profile", false},
+		{".zshrc.local.example", false},
+		{".local/state/loomatic/installed.json", false},
+		{".local/state/loomatic/bash-login.installed", false},
+		{".local/state/loomatic/install.lock", false},
+		{".local/state", true},
+		{".zsh_plugins.zsh", false},
+	} {
+		t.Run(strings.ReplaceAll(test.link, "/", "_"), func(t *testing.T) {
+			_, home, env := accessOnlyHomes(t)
+			outside := filepath.Join(t.TempDir(), "outside")
+			if test.directory {
+				if err := os.MkdirAll(outside, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A file the run would back up and replace, and the link's directory.
+			if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("# mine\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(home, test.link)
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			before, outsideBefore := homeTree(t, home), treeOf(t, outside)
+			result := shellInstall(t, repo, env(home), "install", "--yes", "--profile", "access-only")
+			if result.code != 1 || !strings.Contains(result.stderr, "bootstrap error: "+link+" is a symbolic link") {
+				t.Fatalf("%s: %d\n%s\n%s", test.link, result.code, result.stdout, result.stderr)
+			}
+			if after := homeTree(t, home); !slices.Equal(after, before) {
+				t.Fatalf("%s: the home changed:\nbefore %q\nafter  %q", test.link, before, after)
+			}
+			if after := treeOf(t, outside); !slices.Equal(after, outsideBefore) {
+				t.Fatalf("%s: written through the link: %q", test.link, after)
+			}
+		})
+	}
+}
+
+// A home given with a trailing slash, under a linked directory (macOS's /var): the same install.
+func TestTheAccessOnlyShellPathTakesAHomeWithATrailingSlash(t *testing.T) {
+	repo := fixtureRepo(t)
+	base := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(base, "real/home"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "linked/home")
+	env := gokit.Env(t, "HOME="+home+"/", "PATH="+gokit.SystemPath(), "TZ=UTC")
+	result := shellInstall(t, repo, env, "install", "--yes", "--profile", "access-only")
+	if result.code != 0 || strings.Contains(result.stdout, home+"//") {
+		t.Fatalf("%d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local/state/loomatic/installed.json")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The shell path holds the home's install lock, the Go installer's: while that is held it waits, then gives up
+// without writing; once released it installs and releases the lock in turn (#331 review M3).
+func TestTheAccessOnlyShellPathHoldsTheGoInstallersLock(t *testing.T) {
+	repo := fixtureRepo(t)
+	_, home, env := accessOnlyHomes(t)
+	held, err := app.AcquireInstallLock(home, func(string) {}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(home, ".local/state/loomatic/install.lock")
+	result := shellInstall(t, repo, gokit.With(env(home), "LOOMATIC_INSTALL_LOCK_TIMEOUT=0.5"), "install", "--yes",
+		"--profile", "access-only")
+	held.Release()
+	if result.code != 1 || !strings.Contains(result.stdout, "waiting up to 0.5s for "+lock) ||
+		!strings.Contains(result.stderr, "Another bootstrap install is running in "+home+" (lock "+lock+
+			"); gave up after 0.5s") {
+		t.Fatalf("while held: %d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
+		t.Fatalf("written while the lock was held: %v", err)
+	}
+	if result := shellInstall(t, repo, env(home), "install", "--yes", "--profile", "access-only"); result.code != 0 {
+		t.Fatalf("released: %d\n%s", result.code, result.stderr)
+	}
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatalf("the lock was not released: %v", err)
+	}
+	if result := shellInstall(t, repo, gokit.With(env(home), "LOOMATIC_INSTALL_LOCK_TIMEOUT=soon"), "install",
+		"--yes"); result.code != 1 || !strings.Contains(result.stderr, "must be a number of seconds") {
+		t.Fatalf("a bad timeout: %d\n%s", result.code, result.stderr)
+	}
+}
