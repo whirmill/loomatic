@@ -804,19 +804,19 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			say()
 		}
 		if started && data != nil {
-			owned := false
 			UpdateRecord(record, func(current *pyjson.Object) bool {
 				if !SameIdentity(current, data) {
 					return false
 				}
-				owned = true
 				current.Delete("starting")
+				// A kept brief's result name, never reused by a new brief: reserved only here, under the records lock
+				// with the ownership check, so a start rolled back or superseded, or a close that archived the lane
+				// meanwhile, leaves no reservation behind (re-review #2 of PR #323).
+				if data.Truthy("brief_result") {
+					ReserveResult(args.Name, pyjson.Str(data.Value("brief_result")))
+				}
 				return true
 			}, false, nil)
-			if owned && data.Truthy("brief_result") { // a kept brief's result name, never reused by a new brief;
-				// reserved only here: a start rolled back or superseded leaves no reservation behind
-				ReserveResult(args.Name, pyjson.Str(data.Value("brief_result")))
-			}
 		}
 		if recovered != nil {
 			panic(recovered)

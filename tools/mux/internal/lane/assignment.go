@@ -76,6 +76,9 @@ func NewResultFile(lane string) (string, error) {
 // and its `send --brief` be refused as already sent. (The Python engine has the same gap; its slower processes hide
 // it.) A name outside the lane's directory is not one NewResultFile gave out: it is left alone.
 func ReserveResult(lane, path string) {
+	if reserving != nil {
+		reserving()
+	}
 	if path == "" || filepath.Dir(path) != LaneDir(lane) {
 		return
 	}
@@ -88,6 +91,9 @@ func ReserveResult(lane, path string) {
 		syscall.Close(fd)
 	}
 }
+
+// reserving, when set, runs as ReserveResult begins (the tests' probe of the records lock it runs under).
+var reserving func()
 
 // lexists is os.path.lexists.
 func lexists(path string) bool {

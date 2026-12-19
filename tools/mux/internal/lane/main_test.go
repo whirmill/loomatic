@@ -28,6 +28,8 @@ const (
 	spyEnv = "LANE_TEST_SPY"
 	// pausedWatchEnv names the flag a `lane watch` child writes once its outcome is staged, then sleeps 30 s.
 	pausedWatchEnv = "LANE_TEST_PAUSED_WATCH"
+	// reserveProbeEnv names the file a `lane` child writes, per reserved result name, whether it held the records lock.
+	reserveProbeEnv = "LANE_TEST_RESERVE_PROBE"
 	// groupRaceEnv: run that many harnesses through runHarness and print the failures; groupProbeEnv: be one.
 	groupRaceEnv  = "LANE_TEST_GROUP_RACE"
 	groupProbeEnv = "LANE_TEST_GROUP_PROBE"
@@ -145,6 +147,14 @@ func TestMain(m *testing.M) {
 				}
 				data, _ := json.Marshal(row)
 				appendLine(spy, string(data))
+			}
+		}
+		if probe := os.Getenv(reserveProbeEnv); probe != "" {
+			reserving = func() { // whether this goroutine holds the records lock as it reserves a result name
+				lockMu.Lock()
+				locked := lockDepth > 0 && lockHolder == goroutineID()
+				lockMu.Unlock()
+				appendLine(probe, map[bool]string{true: "locked", false: "unlocked"}[locked])
 			}
 		}
 		if flag := os.Getenv(pausedWatchEnv); flag != "" {

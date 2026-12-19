@@ -166,6 +166,33 @@ func TestRerouteOnRexRestartsAFailedLaneOnItsNextRouteWithItsBrief(t *testing.T)
 	}
 }
 
+// A restart's kept brief reserves its result name under the records lock, atomic with the ownership check, so a close
+// that archives the lane between them cannot leave a recreated reservation behind (re-review #2 of PR #323).
+func TestARestartReservesItsKeptResultNameUnderTheRecordsLock(t *testing.T) {
+	s := newStartupQuotaRex(t)
+	if started := s.lane([]string{"start", "rev-l", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
+		t.Fatal(started, s.startEvidence("rev-l"))
+	}
+	task := s.tmp + "/task.md"
+	os.WriteFile(task, []byte(rerouteTask), 0o644)
+	if brief := s.lane([]string{"brief", "rev-l", "--task", task, "--read-only"}); brief.code != 0 {
+		t.Fatal(brief)
+	}
+	result := s.record("rev-l")["brief_result"].(string)
+	s.nameResult("rev-l", result)
+	if failed := s.lane([]string{"send", "rev-l", "error:" + allowance, "--timeout-min", "1"}); !strings.Contains(failed.stdout,
+		"Recovery, never automatic: lane reroute rev-l (") {
+		t.Fatal(failed)
+	}
+	probe := s.tmp + "/reserve-probe"
+	if done := s.lane([]string{"reroute", "rev-l"}, "FAKE_AGENT_MODE=idle", reserveProbeEnv+"="+probe); done.code != 0 {
+		t.Fatal(done, s.startEvidence("rev-l"))
+	}
+	if got := fileText(probe); got != "locked\n" || !exists(s.lanes+"/rev-l/.meta/reserved/"+filepath.Base(result)) {
+		t.Fatalf("reservations %q (want one, under the records lock)", got)
+	}
+}
+
 // pyjsonObject is a JSON object of fields (its keys sorted).
 func pyjsonObject(fields map[string]any) *pyjson.Object {
 	return pyjson.LoadsObject(pyjson.Dump(fields))
