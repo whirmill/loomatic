@@ -82,6 +82,7 @@ abbreviates() {
 # --help, --dry-run and --skip-dependency-install up to `--`, and --profile, from the arguments or the install record.
 dry_run=no
 skip=no
+home_given=no
 profile=''
 binary_source=''
 from_record=no
@@ -113,6 +114,7 @@ for argument in "$@"; do
 			exit 0
 		fi
 		abbreviates "$argument" --dry-run 4 && dry_run=yes
+		abbreviates "$argument" --home 4 && home_given=yes
 		abbreviates "$argument" --skip-dependency-install 3 && skip=yes
 		;;
 	esac
@@ -502,10 +504,12 @@ mise=$(command -v mise 2>/dev/null) || mise=''
 have_go=no
 [ -f "$go" ] && [ -x "$go" ] && have_go=yes
 
-# The release binary source without the pinned Go: the release of this very commit instead of the Go.
+# The release binary source without the pinned Go: the release of this very commit instead of the Go. Only for this
+# home: with --home another home's install builds with the pinned Go, installed as usual (installer/sync runs a
+# release's loomatic-sync only for $HOME).
 release=no
-if [ "$have_go" = no ] && { [ "$binary_source" = release ] || { [ -z "$binary_source" ] && [ -f "$record" ] &&
-	grep -q '^  "binary_source": "release",\{0,1\}$' "$record"; }; }; then
+if [ "$have_go" = no ] && [ "$home_given" = no ] && { [ "$binary_source" = release ] || { [ -z "$binary_source" ] &&
+	[ -f "$record" ] && grep -q '^  "binary_source": "release",\{0,1\}$' "$record"; }; }; then
 	release=yes
 	# shellcheck source=installer/release-source.sh
 	. "$installer/release-source.sh"

@@ -692,6 +692,7 @@ func (a *App) resetRunState() {
 	a.PendingPackages, a.PendingComponents, a.WithheldComponents = nil, nil, nil
 	a.DeferredMiseKeys, a.DeferredUVTools, a.RetiredNodeMoved, a.runComponents = nil, nil, nil, nil
 	a.goUnready = nil
+	a.release = releaseState{}
 }
 
 func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, withSkillDependents bool) error {

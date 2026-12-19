@@ -8,15 +8,20 @@ package app
 // (SHA256SUMS, its provenance attestation, a mise too old to verify it) is refused, never installed and never replaced
 // by a local build.
 //
-// The checksums: a tag's commit cannot carry its own release's digests (the archives are built after it), so an
-// explicit install fetches the release's SHA256SUMS (curl, HTTPS only, bounded in size and time, redirects only to
-// GitHub's download hosts), takes this platform's one line and writes a machine-local mise config and mise.lock (format
-// 4: the asset's url, its sha256 and `provenance = "github-attestations"`) in a scratch directory, then runs `mise
-// install --locked github:whirmill/loomatic` with GitHub attestation verification forced on: mise refuses an archive
-// whose digest is not SHA256SUMS' and one whose attestation it cannot verify (a lock requiring provenance with the
-// verification off is refused as a downgrade). A receipt (ReleaseReceipt: tag, platform, digest, install directory)
-// records the verified install; the configuration-only sync, which downloads nothing, and installer/sync, which runs
-// the release's loomatic-sync where the pinned Go is missing, trust an installed release only through it.
+// The tag: the public remote's (git ls-remote of ReleaseRemote, no login) must name the checkout's commit, so a local
+// tag that drifted or was moved never selects another commit's release (a mismatch is refused). The checksums: a tag's
+// commit cannot carry its own release's digests (the archives are built after it), so an explicit install fetches the
+// release's SHA256SUMS (curl -q, HTTPS only, bounded in size and time, redirects only to GitHub's download hosts),
+// takes this platform's one line and writes a machine-local mise config and mise.lock (format 4: the asset's url, its
+// sha256 and `provenance = "github-attestations"`) in a scratch directory, then runs `mise install --locked
+// github:whirmill/loomatic` in an environment of its own (releaseMiseEnv: no inherited MISE_* setting but the data,
+// cache and state directories) with provenance verification forced on at install time (locked_verify_provenance: a
+// locked install otherwise trusts the lock's provenance line and checks only the digest) and API failures fatal. mise
+// refuses an archive whose digest is not SHA256SUMS' and one whose GitHub attestation for the repository it cannot
+// verify; the attestation binds the repository, not the workflow or the commit (the remote tag check covers the
+// commit). A receipt (ReleaseReceipt: tag, platform, digest, commit, install directory) records the verified install;
+// the configuration-only sync, which downloads nothing, and installer/sync, which runs the release's loomatic-sync where
+// the pinned Go is missing, trust an installed release only through it, for the checkout's very commit.
 
 import (
 	"bytes"
@@ -54,7 +59,10 @@ const (
 	// ReleaseMiseFloor is the oldest mise known to verify a github: tool's attestation and to refuse a lock that
 	// requires provenance with the verification off (installer/mise.lock's oldest mise, docs/package-sources.md).
 	ReleaseMiseFloor = "2026.11.8"
-	// ReleaseReceipt is the verified install's receipt under the home: one line `<tag> <platform> <sha256> <dir>`.
+	// ReleaseRemote is the public remote whose tags name the releases' commits (git ls-remote, no login).
+	ReleaseRemote = "https://github.com/" + ReleaseRepository + ".git"
+	// ReleaseReceipt is the verified install's receipt under the home: one line
+	// `<tag> <platform> <sha256> <commit> <dir>`.
 	ReleaseReceipt = paths.State + "/release-install"
 	// UnavailableExit is a needed tool or release missing (EX_UNAVAILABLE, installer/sync's 69).
 	UnavailableExit = 69
@@ -73,7 +81,15 @@ var (
 	ReleaseHosts = []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 	releaseTag   = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 	sumsLine     = regexp.MustCompile(`^([0-9a-f]{64})  ([A-Za-z0-9._-]+)$`)
-	miseVersion  = regexp.MustCompile(`^(?:mise )?([0-9]+)\.([0-9]+)\.([0-9]+)`)
+	sha256Hex    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	commitHex    = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	// releaseSettings are the mise settings the release install forces on, each checked with `mise settings get` before
+	// the install: a mise that does not honor one is refused.
+	releaseSettings = [][2]string{{"MISE_GITHUB_ATTESTATIONS", "github_attestations"},
+		{"MISE_GITHUB_GITHUB_ATTESTATIONS", "github.github_attestations"},
+		{"MISE_LOCKED_VERIFY_PROVENANCE", "locked_verify_provenance"},
+		{"MISE_PROVENANCE_API_FAILURES_FATAL", "provenance_api_failures_fatal"}}
+	miseVersion = regexp.MustCompile(`^(?:mise )?([0-9]+)\.([0-9]+)\.([0-9]+)`)
 	// releasePlatforms maps GOOS-GOARCH to the release asset's platform and mise's lock platform.
 	releasePlatforms = map[string][2]string{"darwin-arm64": {"darwin-arm64", "macos-arm64"},
 		"linux-amd64": {"linux-amd64", "linux-x64"}, "linux-arm64": {"linux-arm64", "linux-arm64"}}
@@ -91,6 +107,7 @@ func (e *Unavailable) ExitCode() int { return UnavailableExit }
 type releaseState struct {
 	decided bool
 	tag     string // the checkout's release tag (vX.Y.Z), "" when it is none
+	commit  string // the checkout's commit
 	bin     string // the verified release's bin directory, "" when its commands are not taken from it
 	why     string // why they are not, for the lines and the refusals
 	logged  bool
@@ -136,11 +153,12 @@ func (a *App) gitOutput(args ...string) (string, bool) {
 }
 
 // CheckoutRelease is the release tag the checkout is exactly (HEAD carries one vX.Y.Z tag and the Go sources it
-// builds from, go.mod, go.sum, internal/ and tools/, have no local change, untracked files included), or "" and why not.
-func (a *App) CheckoutRelease() (string, string) {
+// builds from, go.mod, go.sum, internal/ and tools/, have no local change, untracked files included) and its commit,
+// or "" and why not.
+func (a *App) CheckoutRelease() (string, string, string) {
 	commit, ok := a.gitOutput("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-	if !ok || commit == "" {
-		return "", a.RepoRoot + " is not a Git checkout with a commit"
+	if !ok || !commitHex.MatchString(commit) {
+		return "", "", a.RepoRoot + " is not a Git checkout with a commit"
 	}
 	short := commit[:min(12, len(commit))]
 	listed, _ := a.gitOutput("tag", "--points-at", "HEAD")
@@ -152,19 +170,70 @@ func (a *App) CheckoutRelease() (string, string) {
 	}
 	switch {
 	case len(tags) == 0:
-		return "", "the checkout's commit " + short + " is not a release tag's (vX.Y.Z)"
+		return "", commit, "the checkout's commit " + short + " is not a release tag's (vX.Y.Z)"
 	case len(tags) > 1:
-		return "", "the checkout's commit " + short + " carries more than one release tag (" + strings.Join(tags, ", ") + ")"
+		return "", commit, "the checkout's commit " + short + " carries more than one release tag (" +
+			strings.Join(tags, ", ") + ")"
 	}
 	changes, ok := a.gitOutput("status", "--porcelain", "--untracked-files=all", "--", "go.mod", "go.sum", "internal",
 		"tools")
 	if !ok {
-		return "", "git status failed in " + a.RepoRoot
+		return "", commit, "git status failed in " + a.RepoRoot
 	}
 	if changes != "" {
-		return "", "the checkout (" + tags[0] + ") has local changes in the Go sources (go.mod, go.sum, internal/, tools/)"
+		return "", commit, "the checkout (" + tags[0] + ") has local changes in the Go sources (go.mod, go.sum, internal/, " +
+			"tools/)"
 	}
-	return tags[0], ""
+	return tags[0], commit, ""
+}
+
+// RemoteTagCommit checks the public remote's tag against commit: git ls-remote of ReleaseRemote (no login, no prompt,
+// no user or system git configuration, so no url rewrite), the tag's commit (its peeled ^{} line for an annotated
+// one). Unreachable, or a tag the remote does not have, is unavailable; another commit is refused.
+func (a *App) RemoteTagCommit(tag, commit string) error {
+	git := a.Which("git")
+	if git == "" {
+		return &fetchError{message: "git is missing, so the public remote's " + tag + " cannot be checked"}
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, (ReleaseFetchSeconds+5)*time.Second)
+	defer cancel()
+	ref := "refs/tags/" + tag
+	cmd := exec.CommandContext(ctx, git, "-c", "credential.helper=", "-c", "protocol.allow=never", "-c",
+		"protocol.https.allow=always", "ls-remote", "--tags", "--", ReleaseRemote, ref, ref+"^{}")
+	cmd.Env = append(a.env(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull, "LC_ALL=C", "GIT_HTTP_LOW_SPEED_LIMIT=1",
+		"GIT_HTTP_LOW_SPEED_TIME="+strconv.Itoa(ReleaseFetchSeconds))
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		return &fetchError{message: fmt.Sprintf("the public remote %s cannot be reached (git ls-remote: %v): %s",
+			ReleaseRemote, err, strings.TrimSpace(errOut.String()))}
+	}
+	direct, peeled := "", ""
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		hash, name, found := strings.Cut(line, "\t")
+		if !found || !commitHex.MatchString(hash) {
+			continue
+		}
+		switch name {
+		case ref:
+			direct = hash
+		case ref + "^{}":
+			peeled = hash
+		}
+	}
+	remote := peeled
+	if remote == "" {
+		remote = direct
+	}
+	switch {
+	case remote == "":
+		return &fetchError{message: "the public remote " + ReleaseRemote + " has no tag " + tag}
+	case remote != commit:
+		return &fetchError{true, fmt.Sprintf("the public remote's %s is commit %s, not the checkout's %s", tag, remote,
+			commit)}
+	}
+	return nil
 }
 
 // releaseVersion is mise's version of tag (vX.Y.Z: X.Y.Z).
@@ -214,7 +283,9 @@ func (a *App) FetchReleaseSums(tag string) ([]byte, error) {
 	for hop := 0; ; hop++ {
 		_ = os.Remove(body)
 		ctx, cancel := context.WithTimeout(a.ctx, (ReleaseFetchSeconds+5)*time.Second)
-		cmd := exec.CommandContext(ctx, curl, "--silent", "--show-error", "--proto", "=https", "--max-time",
+		// -q first: no ~/.curlrc (it could follow redirects or weaken TLS); curl follows no redirect itself.
+		cmd := exec.CommandContext(ctx, curl, "-q", "--silent", "--show-error", "--proto", "=https", "--proto-redir",
+			"=https", "--max-time",
 			strconv.Itoa(ReleaseFetchSeconds), "--max-filesize", strconv.Itoa(ReleaseSumsLimit), "--output", body,
 			"--write-out", "%{http_code} %{redirect_url}", "--", location)
 		cmd.Env = a.env()
@@ -310,27 +381,68 @@ func miseAtLeastFloor(output string) bool {
 	return true
 }
 
-// ReadReleaseReceipt is the home's receipt: tag, platform, digest and install directory ("" each when there is none
-// or it is malformed).
-func (a *App) ReadReleaseReceipt() (tag, platform, digest, dir string) {
-	data, err := os.ReadFile(filepath.Join(a.Home, ReleaseReceipt))
-	if err != nil {
-		return "", "", "", ""
+// releaseReceipt is a verified install's receipt.
+type releaseReceipt struct{ tag, platform, digest, commit, dir string }
+
+// ReadReleaseReceipt is the home's receipt (the zero value when there is none or it is not one regular file of one
+// well-formed line: a symbolic link is never read).
+func (a *App) ReadReleaseReceipt() releaseReceipt {
+	path := filepath.Join(a.Home, ReleaseReceipt)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return releaseReceipt{}
 	}
-	fields := strings.SplitN(strings.TrimSuffix(string(data), "\n"), " ", 4)
-	if len(fields) != 4 || !releaseTag.MatchString(fields[0]) || strings.Contains(fields[3], "\n") {
-		return "", "", "", ""
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.HasSuffix(string(data), "\n") || strings.Count(string(data), "\n") != 1 {
+		return releaseReceipt{}
 	}
-	return fields[0], fields[1], fields[2], fields[3]
+	fields := strings.SplitN(strings.TrimSuffix(string(data), "\n"), " ", 5)
+	if len(fields) != 5 || !releaseTag.MatchString(fields[0]) || !sha256Hex.MatchString(fields[2]) ||
+		!commitHex.MatchString(fields[3]) || !filepath.IsAbs(fields[4]) {
+		return releaseReceipt{}
+	}
+	return releaseReceipt{fields[0], fields[1], fields[2], fields[3], fields[4]}
 }
 
-// receiptVouches reports the receipt names tag's verified install on this platform at its install directory, and that
-// directory holds a bin directory.
-func (a *App) receiptVouches(tag string) bool {
+// receiptVouches is the receipt's digest when it names tag's verified install for commit on this platform at its
+// install directory, a real directory (not a link) holding a real bin directory; "" otherwise.
+func (a *App) receiptVouches(tag, commit string) string {
 	asset, _, ok := ReleasePlatform()
-	got, platform, _, dir := a.ReadReleaseReceipt()
-	bin := filepath.Join(a.ReleaseInstallDir(tag), "bin")
-	return ok && got == tag && platform == asset && dir == a.ReleaseInstallDir(tag) && isDir(bin) && !isLink(bin)
+	receipt := a.ReadReleaseReceipt()
+	dir := a.ReleaseInstallDir(tag)
+	bin := filepath.Join(dir, "bin")
+	if !ok || receipt.tag != tag || receipt.platform != asset || receipt.commit != commit || receipt.dir != dir ||
+		isLink(dir) || !isDir(dir) || isLink(bin) || !isDir(bin) {
+		return ""
+	}
+	return receipt.digest
+}
+
+// releaseMiseEnv is the release install's environment: the caller's without any MISE_* variable, then mise's data,
+// cache and state directories for this home and the settings the install needs, set explicitly (an inherited
+// MISE_LOCKFILE=false, MISE_URL_REPLACEMENTS or MISE_LOCKED_SCOPES could bypass the lock or its urls).
+func (a *App) releaseMiseEnv(scratch, config string) []string {
+	data := a.MiseDataEnv()
+	var env []string
+	for _, entry := range a.env() {
+		if name, _, ok := cut(entry); ok && !strings.HasPrefix(name, "MISE_") {
+			env = append(env, entry)
+		}
+	}
+	env = append(env, "MISE_DATA_DIR="+filepath.Dir(a.MiseInstalls(data)))
+	for _, name := range []string{"MISE_CACHE_DIR", "MISE_STATE_DIR"} {
+		if value := py.Text(data.Value(name)); value != "" {
+			env = append(env, name+"="+value)
+		}
+	}
+	configDir := filepath.Join(scratch, "config")
+	env = append(env, "MISE_GLOBAL_CONFIG_FILE="+config, "MISE_CONFIG_DIR="+configDir,
+		"MISE_SYSTEM_CONFIG_FILE="+filepath.Join(configDir, "system.toml"), "MISE_CEILING_PATHS="+scratch,
+		"MISE_LOCKED=1", "MISE_LOCKFILE=true", "MISE_LOCKED_SCOPES=global", "MISE_YES=1")
+	for _, setting := range releaseSettings {
+		env = append(env, setting[0]+"=true")
+	}
+	return env
 }
 
 // usesRelease reports the run takes the Go commands from a release: release source and a selected component with a go
@@ -367,15 +479,10 @@ func (a *App) PrepareRelease(components []string) error {
 	}
 	state := &a.release
 	state.decided = true
-	tag, why := a.CheckoutRelease()
-	state.tag = tag
+	tag, commit, why := a.CheckoutRelease()
+	state.tag, state.commit = tag, commit
 	if tag == "" {
 		state.why = why
-		return nil
-	}
-	if a.Runner.DryRun {
-		a.Runner.Logf("Would install the release %s (%s, checked against its SHA256SUMS and attestation) and take the "+
-			"Go commands from it", tag, ReleaseMiseKey)
 		return nil
 	}
 	asset, lockPlatform, ok := ReleasePlatform()
@@ -383,34 +490,43 @@ func (a *App) PrepareRelease(components []string) error {
 		state.why = "the releases have no " + runtime.GOOS + "-" + runtime.GOARCH + " archive"
 		return nil
 	}
+	if a.Runner.DryRun {
+		a.Runner.Logf("Would install the release %s (%s, its tag checked on %s, its archive against its SHA256SUMS and "+
+			"attestation) and take the Go commands from it", tag, ReleaseMiseKey, ReleaseRemote)
+		state.bin = filepath.Join(a.ReleaseInstallDir(tag), "bin")
+		return nil
+	}
 	mise := a.LocalCommand("mise")
 	if mise == "" {
 		state.why = "mise is missing (it installs the release)"
 		return nil
 	}
+	unavailable := func(err error) (bool, error) {
+		var failure *fetchError
+		if !errors.As(err, &failure) {
+			return false, err
+		}
+		if failure.refused {
+			return false, releaseRefused(tag, "%s", failure.message)
+		}
+		state.why = "the release " + tag + " cannot be had: " + failure.message
+		return true, nil
+	}
+	if err := a.RemoteTagCommit(tag, commit); err != nil {
+		if skip, err := unavailable(err); skip || err != nil {
+			return err
+		}
+	}
 	sums, err := a.FetchReleaseSums(tag)
 	if err != nil {
-		var failure *fetchError
-		if errors.As(err, &failure) && !failure.refused {
-			state.why = "the release " + tag + " cannot be had: " + failure.message
-			return nil
+		if skip, err := unavailable(err); skip || err != nil {
+			return err
 		}
-		if errors.As(err, &failure) {
-			return releaseRefused(tag, "%s", failure.message)
-		}
-		return err
 	}
 	name := ReleaseAsset(tag, asset)
 	digest, err := ReleaseDigest(sums, name)
 	if err != nil {
 		return releaseRefused(tag, "%v", err)
-	}
-	version, err := a.Runner.Run([]string{mise, "--version"}, runner.Options{Capture: true, NoCheck: true,
-		Env: entries(a.MiseDataEnv())})
-	if err != nil || version.ReturnCode != 0 || !miseAtLeastFloor(version.Stdout) {
-		return releaseRefused(tag, "mise %s cannot verify its provenance attestation: mise %s or newer verifies it "+
-			"(upgrade mise, or install with --binary-source source)", py.ReprString(strings.TrimSpace(version.Stdout)),
-			ReleaseMiseFloor)
 	}
 	directory, err := os.MkdirTemp("", "bootstrap-release-")
 	if err != nil {
@@ -418,11 +534,30 @@ func (a *App) PrepareRelease(components []string) error {
 	}
 	defer os.RemoveAll(directory)
 	scratch := resolvedDir(directory)
-	env, err := a.MiseEnvironment(scratch)
-	if err != nil {
-		return err
+	for _, sub := range []string{"config", "work"} {
+		if err := os.Mkdir(filepath.Join(scratch, sub), 0o777); err != nil {
+			return err
+		}
 	}
 	config := filepath.Join(scratch, "mise.toml")
+	env := a.releaseMiseEnv(scratch, config)
+	cwd := filepath.Join(scratch, "work")
+	version, err := a.Runner.Run([]string{mise, "--version"}, runner.Options{Cwd: cwd, Capture: true, NoCheck: true,
+		Env: env})
+	if err != nil || version.ReturnCode != 0 || !miseAtLeastFloor(version.Stdout) {
+		return releaseRefused(tag, "mise %s cannot verify its provenance attestation: mise %s or newer verifies it "+
+			"(upgrade mise, or install with --binary-source source)", py.ReprString(strings.TrimSpace(version.Stdout)),
+			ReleaseMiseFloor)
+	}
+	for _, setting := range releaseSettings {
+		got, err := a.Runner.Run([]string{mise, "settings", "get", setting[1]}, runner.Options{Cwd: cwd, Capture: true,
+			NoCheck: true, Env: env})
+		if err != nil || got.ReturnCode != 0 || strings.TrimSpace(got.Stdout) != "true" {
+			return releaseRefused(tag, "mise does not honor %s=true (its %s is %s), so it may skip the provenance "+
+				"attestation: upgrade mise, or install with --binary-source source", setting[0], setting[1],
+				py.ReprString(strings.TrimSpace(got.Stdout)))
+		}
+	}
 	assetURL := ReleaseDownload + "/" + tag + "/" + name
 	if err := os.WriteFile(config, []byte(fmt.Sprintf("[tools]\n%q = %q\n", ReleaseMiseKey, releaseVersion(tag))),
 		0o644); err != nil {
@@ -432,34 +567,27 @@ func (a *App) PrepareRelease(components []string) error {
 		digest)), 0o644); err != nil {
 		return err
 	}
-	env.Set("MISE_GLOBAL_CONFIG_FILE", config)
-	// Attestation verification on, whatever the caller's environment says: the lock requires it.
-	for _, name := range []string{"MISE_GITHUB_ATTESTATIONS", "MISE_GITHUB_GITHUB_ATTESTATIONS"} {
-		env.Set(name, "true")
-	}
-	cwd := filepath.Join(scratch, "work")
-	if err := os.Mkdir(cwd, 0o777); err != nil {
-		return err
-	}
 	command := []string{mise, "install", "--locked"}
-	if !a.receiptVouches(tag) {
-		command = append(command, "--force") // an install no receipt vouches for is never trusted: reinstalled
+	if a.receiptVouches(tag, commit) != digest {
+		// Only the very install the receipt vouches for, of this digest, is kept: anything else is reinstalled and
+		// verified (mise skips an installed version otherwise).
+		command = append(command, "--force")
 	}
 	a.Runner.Logf("Binary source release: installing %s %s (%s, sha256 %s from its SHA256SUMS, provenance attestation "+
 		"verified by mise)", ReleaseMiseKey, tag, name, digest)
-	if _, err := a.Runner.Run(append(command, ReleaseMiseKey), runner.Options{Cwd: cwd, Env: entries(env)}); err != nil {
+	if _, err := a.Runner.Run(append(command, ReleaseMiseKey), runner.Options{Cwd: cwd, Env: env}); err != nil {
 		return releaseRefused(tag, "mise did not install it (its digest against SHA256SUMS, or its provenance "+
 			"attestation): %v", err)
 	}
 	dir := a.ReleaseInstallDir(tag)
 	bin := filepath.Join(dir, "bin")
-	if !isDir(bin) || isLink(bin) {
-		return releaseRefused(tag, "mise installed no %s", bin)
+	if isLink(dir) || !isDir(dir) || isLink(bin) || !isDir(bin) {
+		return releaseRefused(tag, "mise installed no real %s", bin)
 	}
 	if err := a.EnsureDirectory(filepath.Join(a.Home, paths.State)); err != nil {
 		return err
 	}
-	receipt := fmt.Sprintf("%s %s %s %s\n", tag, asset, digest, dir)
+	receipt := fmt.Sprintf("%s %s %s %s %s\n", tag, asset, digest, commit, dir)
 	if err := bsync.AtomicWriteBytes(filepath.Join(a.Home, ReleaseReceipt), []byte(receipt), bsync.Mode(0o644)); err != nil {
 		return err
 	}
@@ -482,11 +610,11 @@ func (a *App) ReleaseBin() string {
 	state := &a.release
 	if !state.decided && a.BinarySource() == SourceRelease {
 		state.decided = true
-		tag, why := a.CheckoutRelease()
-		state.tag, state.why = tag, why
+		tag, commit, why := a.CheckoutRelease()
+		state.tag, state.commit, state.why = tag, commit, why
 		switch {
 		case tag == "":
-		case a.receiptVouches(tag):
+		case a.receiptVouches(tag, commit) != "":
 			state.bin = filepath.Join(a.ReleaseInstallDir(tag), "bin")
 		case a.Runner.DryRun:
 			state.why = "the release " + tag + " is not installed (a dry run installs nothing)"

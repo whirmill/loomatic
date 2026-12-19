@@ -63,12 +63,17 @@ func newReleaseShell(t *testing.T) *releaseShell {
 		}
 	}
 	writeReleaseFile(t, filepath.Join(s.checkout, "tools/hello/README"), "hello\n")
-	for name, body := range map[string]string{"mise": releaseFakeMise, "curl": releaseFakeCurl} {
+	for name, body := range map[string]string{"mise": releaseFakeMise, "curl": releaseFakeCurl, "git": releaseFakeGit} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.env = gokit.Env(t, "HOME="+s.home, "PATH="+gokit.SystemPath(bin), "FAKE_LOG="+s.log, "FAKE_RELEASES="+s.releases,
+		"FAKE_REAL_GIT="+realGit, "FAKE_REMOTE="+s.checkout,
 		"FAKE_LOCK_COPY="+filepath.Join(base, "mise.lock.copy"), "FAKE_GO_SOURCE="+filepath.Join(base, "no-go"),
 		"MISE_DATA_DIR="+s.data, "XDG_CACHE_HOME="+filepath.Join(base, "cache"))
 	s.git(t, "init", "-q")
@@ -107,6 +112,12 @@ func releaseShellPlatform(t *testing.T) string {
 // digest (""): its true one); it returns the archive's true digest.
 func (s *releaseShell) publish(t *testing.T, tag, digest string) string {
 	t.Helper()
+	return s.publishSync(t, tag, digest, releaseFakeSync)
+}
+
+// publishSync is publish with the archive's loomatic-sync body sync.
+func (s *releaseShell) publishSync(t *testing.T, tag, digest, sync string) string {
+	t.Helper()
 	platform := releaseShellPlatform(t)
 	name := "loomatic-" + tag + "-" + platform + ".tar.gz"
 	top := strings.TrimSuffix(name, ".tar.gz")
@@ -114,7 +125,7 @@ func (s *releaseShell) publish(t *testing.T, tag, digest string) string {
 	zipped := gzip.NewWriter(&buffer)
 	archive := tar.NewWriter(zipped)
 	for _, entry := range []struct{ name, body string }{{top + "/", ""}, {top + "/bin/", ""},
-		{top + "/bin/loomatic-sync", releaseFakeSync}} {
+		{top + "/bin/loomatic-sync", sync}} {
 		header := &tar.Header{Name: entry.name, Mode: 0o755, Size: int64(len(entry.body)), Typeflag: tar.TypeReg}
 		if strings.HasSuffix(entry.name, "/") {
 			header.Typeflag = tar.TypeDir
@@ -203,11 +214,11 @@ func TestTheWrapperRunsOnlyTheVerifiedReleaseInstallerOfTheTagAtHEAD(t *testing.
 	}{
 		{"the verified install of the tag at HEAD", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 		}, true},
 		{"chosen by the flag instead of the record", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 			if err := os.Remove(filepath.Join(s.home, ".local/state/loomatic/installed.json")); err != nil {
 				t.Fatal(err)
 			}
@@ -215,7 +226,7 @@ func TestTheWrapperRunsOnlyTheVerifiedReleaseInstallerOfTheTagAtHEAD(t *testing.
 		{"no receipt", func(t *testing.T, s *releaseShell) { s.install(t, "v0.2.0", "") }, false},
 		{"another version's install", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.1.0", "")
-			s.install(t, "v0.1.0", "v0.1.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.1.0", "v0.1.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 		}, false},
 		{"another path's loomatic-sync", func(t *testing.T, s *releaseShell) {
 			other := filepath.Join(s.base, "elsewhere")
@@ -223,15 +234,15 @@ func TestTheWrapperRunsOnlyTheVerifiedReleaseInstallerOfTheTagAtHEAD(t *testing.
 			if err := os.Chmod(filepath.Join(other, "bin/loomatic-sync"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+other)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+other)
 		}, false},
 		{"another platform's receipt", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 plan9-amd64 "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 plan9-amd64 "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 		}, false},
 		{"a linked loomatic-sync", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 			target := filepath.Join(s.base, "linked-sync")
 			writeReleaseFile(t, target, releaseFakeSync)
 			if err := os.Chmod(target, 0o755); err != nil {
@@ -246,18 +257,18 @@ func TestTheWrapperRunsOnlyTheVerifiedReleaseInstallerOfTheTagAtHEAD(t *testing.
 		}, false},
 		{"a later commit", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 			writeReleaseFile(t, filepath.Join(s.checkout, "tools/hello/README"), "hello again\n")
 			s.commit(t, "a later commit")
 		}, false},
 		{"local changes in the Go sources", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 			writeReleaseFile(t, filepath.Join(s.checkout, "tools/hello/extra.go"), "package hello\n")
 		}, false},
 		{"the source binary source", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
-			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+dir)
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 			if err := os.Remove(filepath.Join(s.home, ".local/state/loomatic/installed.json")); err != nil {
 				t.Fatal(err)
 			}
@@ -304,7 +315,7 @@ func TestBootstrapWithTheReleaseSourceInstallsTheVerifiedReleaseInsteadOfGo(t *t
 		digest := s.publish(t, "v0.2.0", "")
 		result, log := s.run(t, "bootstrap", args...)
 		dir := filepath.Join(s.data, "installs/github-whirmill-loomatic/0.2.0")
-		if result.code != 0 || !strings.Contains(log, "mise-release attestations=true,true locked=1\n") ||
+		if result.code != 0 || !strings.Contains(log, releaseMiseLine+"\n") ||
 			strings.Contains(log, "mise install --locked go") ||
 			!strings.HasSuffix(log, "release-sync install "+strings.Join(args, " ")+" | root="+s.checkout+" prog=sync\n") {
 			t.Fatalf("%d %q\n%s\n%s", result.code, log, result.stdout, result.stderr)
@@ -315,7 +326,7 @@ func TestBootstrapWithTheReleaseSourceInstallsTheVerifiedReleaseInsteadOfGo(t *t
 			t.Fatal(lock)
 		}
 		if got := readReleaseFile(t, filepath.Join(s.home, ".local/state/loomatic/release-install")); got !=
-			"v0.2.0 "+platform+" "+digest+" "+dir+"\n" {
+			"v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir+"\n" {
 			t.Fatalf("receipt %q", got)
 		}
 	})
@@ -369,4 +380,169 @@ func TestBootstrapWithTheReleaseSourceInstallsTheVerifiedReleaseInsteadOfGo(t *t
 func releaseExists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
+}
+
+// The review fixes of #349 on installer/bootstrap's release path: no inherited MISE_* setting reaches the install
+// (a hostile MISE_LOCKFILE or MISE_URL_REPLACEMENTS would install a forged archive), a mise that does not honor the
+// forced provenance settings is refused, curl reads no ~/.curlrc, an oversized SHA256SUMS (curl exit 63) is refused,
+// the public remote's tag must be the checkout's commit, and another --home never takes this home's release path.
+func TestBootstrapsReleasePathHoldsAgainstItsEnvironment(t *testing.T) {
+	args := []string{"--binary-source", "release", "--yes"}
+	sums := "https://github.com/whirmill/loomatic/releases/download/v0.2.0/SHA256SUMS"
+	t.Run("hostile mise settings", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.publish(t, "v0.2.0", "")
+		s.env = gokit.With(s.env, "MISE_LOCKFILE=false", `MISE_URL_REPLACEMENTS={"https://github.com":"http://127.0.0.1:9"}`,
+			"MISE_LOCKED_SCOPES=project", "MISE_LOCKED_VERIFY_PROVENANCE=false", "MISE_PROVENANCE_API_FAILURES_FATAL=false")
+		result, log := s.run(t, "bootstrap", args...)
+		if result.code != 0 || strings.Contains(log, "forged-sync") || !strings.Contains(log, releaseMiseLine+"\n") ||
+			!strings.Contains(log, "release-sync install") {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+	for _, check := range []struct {
+		name, want string
+		code       int
+		prep       func(t *testing.T, s *releaseShell)
+	}{
+		{"a mise that ignores the provenance settings", "refusing the release v0.2.0: mise does not honor " +
+			"MISE_GITHUB_ATTESTATIONS=true", 1, func(t *testing.T, s *releaseShell) {
+			s.env = gokit.With(s.env, "FAKE_MISE_IGNORES=1")
+		}},
+		{"a curlrc that follows redirects", "refusing the release v0.2.0: its SHA256SUMS redirects to " +
+			"'https://downloads.example.invalid/SHA256SUMS'", 1, func(t *testing.T, s *releaseShell) {
+			writeReleaseFile(t, filepath.Join(s.home, ".curlrc"), "location\n")
+			writeReleaseFile(t, filepath.Join(s.releases, "hosts/downloads.example.invalid/SHA256SUMS"),
+				readReleaseFile(t, filepath.Join(s.releases, "v0.2.0/SHA256SUMS")))
+			s.env = gokit.With(s.env, "FAKE_REDIRECT="+sums+" https://downloads.example.invalid/SHA256SUMS")
+		}},
+		{"an oversized SHA256SUMS", "refusing the release v0.2.0: its SHA256SUMS is larger than 65536 bytes", 1,
+			func(t *testing.T, s *releaseShell) {
+				path := filepath.Join(s.releases, "v0.2.0/SHA256SUMS")
+				writeReleaseFile(t, path, readReleaseFile(t, path)+strings.Repeat(strings.Repeat("1", 64)+"  pad\n", 1000))
+			}},
+		{"the public remote's tag on another commit", "refusing the release v0.2.0: the public remote's v0.2.0 is " +
+			"commit ", 1, func(t *testing.T, s *releaseShell) {
+			other := filepath.Join(s.base, "upstream")
+			if err := os.MkdirAll(other, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			upstream := &releaseShell{base: s.base, checkout: other}
+			upstream.git(t, "init", "-q")
+			upstream.git(t, "commit", "-q", "--allow-empty", "-m", "upstream")
+			upstream.git(t, "tag", "v0.2.0")
+			s.env = gokit.With(s.env, "FAKE_REMOTE="+other)
+		}},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			s := newReleaseShell(t)
+			s.git(t, "tag", "v0.2.0")
+			s.publish(t, "v0.2.0", "")
+			check.prep(t, s)
+			result, log := s.run(t, "bootstrap", args...)
+			if result.code != check.code || !strings.Contains(result.stderr, check.want) ||
+				strings.Contains(log, "release-sync") || strings.Contains(log, "mise install --locked go") ||
+				releaseExists(filepath.Join(s.home, ".local/state/loomatic/release-install")) {
+				t.Fatalf("%d %q\n%s\n%s", result.code, log, result.stdout, result.stderr)
+			}
+		})
+	}
+	t.Run("another home", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.publish(t, "v0.2.0", "")
+		writeReleaseFile(t, filepath.Join(s.checkout, "installer/sync"), "#!/bin/sh\nprintf 'sync-stub %s\\n' \"$*\" >>\"$FAKE_LOG\"\n")
+		writeReleaseFile(t, filepath.Join(s.base, "no-go"), "#!/bin/sh\n")
+		other := filepath.Join(s.base, "other-home")
+		result, log := s.run(t, "bootstrap", append(slices.Clone(args), "--home", other)...)
+		if result.code != 0 || !strings.Contains(log, "mise install --locked go\n") || strings.Contains(log, "mise-release") ||
+			!strings.Contains(log, "sync-stub install --binary-source release --yes --home "+other+"\n") ||
+			releaseExists(filepath.Join(s.home, ".local/state/loomatic/release-install")) {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+}
+
+// #349 review 3 on the shell side: bootstrap keeps an installed release only when the receipt vouches for the very
+// digest SHA256SUMS lists now; a rebuilt release of the same tag is reinstalled (--force) and its own loomatic-sync runs.
+func TestBootstrapReinstallsAReleaseWhoseDigestChanged(t *testing.T) {
+	s := newReleaseShell(t)
+	s.git(t, "tag", "v0.2.0")
+	s.publish(t, "v0.2.0", "")
+	args := []string{"--binary-source", "release", "--yes"}
+	if result, log := s.run(t, "bootstrap", args...); result.code != 0 || !strings.Contains(log, "release-sync install") {
+		t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+	}
+	rebuilt := "#!/bin/sh\nprintf 'rebuilt-sync %s\\n' \"$*\" >>\"$FAKE_LOG\"\n"
+	digest := s.publishSync(t, "v0.2.0", "", rebuilt)
+	result, log := s.run(t, "bootstrap", args...)
+	if result.code != 0 || !strings.Contains(log, "mise install --locked --force github:whirmill/loomatic\n") ||
+		!strings.Contains(log, "rebuilt-sync install") || strings.Contains(log, "release-sync") ||
+		!strings.Contains(readReleaseFile(t, filepath.Join(s.home, ".local/state/loomatic/release-install")), " "+digest+" ") {
+		t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+	}
+}
+
+// installer/sync with trailing slashes on HOME and MISE_DATA_DIR still finds the receipt's install (#349 review 9);
+// a receipt of a commit the tag no longer names is never trusted; bootstrap's --dry-run names the release it would
+// install and its --skip-dependency-install runs only a verified one; access-only takes no --binary-source.
+func TestTheReleaseShellPathsMatchTheReceiptExactly(t *testing.T) {
+	platform := releaseShellPlatform(t)
+	digest := strings.Repeat("ab", 32)
+	t.Run("trailing slashes", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.recordRelease(t)
+		dir := s.install(t, "v0.2.0", "")
+		s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
+		s.env = gokit.With(s.env, "HOME="+s.home+"/", "MISE_DATA_DIR="+s.data+"//")
+		result, log := s.run(t, "sync", "install", "--yes", "--skip-dependency-install")
+		if result.code != 0 || !strings.Contains(log, "release-sync install") {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+	t.Run("a tag moved to another commit", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.recordRelease(t)
+		dir := s.install(t, "v0.2.0", "")
+		s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
+		writeReleaseFile(t, filepath.Join(s.checkout, "tools/hello/README"), "hello again\n")
+		s.commit(t, "a later commit")
+		s.git(t, "tag", "-f", "v0.2.0")
+		result, log := s.run(t, "sync", "install", "--yes", "--skip-dependency-install")
+		if result.code != 69 || strings.Contains(log, "release-sync") ||
+			!strings.Contains(result.stderr, "no verified install of the release v0.2.0 for the commit") {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+	t.Run("bootstrap's dry run and configuration-only sync", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.publish(t, "v0.2.0", "")
+		result, log := s.run(t, "bootstrap", "--binary-source", "release", "--dry-run")
+		if result.code != 0 || !strings.Contains(result.stdout, "Would install the release v0.2.0 with mise") || log != "" {
+			t.Fatalf("%d %q\n%s%s", result.code, log, result.stdout, result.stderr)
+		}
+		result, log = s.run(t, "bootstrap", "--binary-source", "release", "--skip-dependency-install")
+		if result.code != 69 || log != "" {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+		if result, _ := s.run(t, "bootstrap", "--binary-source", "release", "--yes"); result.code != 0 {
+			t.Fatalf("%d\n%s", result.code, result.stderr)
+		}
+		result, log = s.run(t, "bootstrap", "--binary-source", "release", "--skip-dependency-install")
+		if result.code != 0 || log != "release-sync install --binary-source release --skip-dependency-install | root="+
+			s.checkout+" prog=sync\n" {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+	t.Run("access-only", func(t *testing.T) {
+		s := newReleaseShell(t)
+		result, log := s.run(t, "bootstrap", "--profile", "access-only", "--binary-source", "release", "--yes")
+		if result.code != 2 || !strings.Contains(result.stderr, "not --binary-source") || log != "" {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
 }

@@ -437,12 +437,13 @@ func (a *App) WriteInstallRecord(components []string) error {
 	if py.Truthy(profile) {
 		record.Set(RecordKey, profile)
 	}
-	// The binary source (release.go): --binary-source, else the former record's; source, the default, is not written.
+	// The binary source (release.go): --binary-source, else the former record's; only release is written (source, the
+	// default, is not), and never under a profile that lists its components (access-only builds nothing).
 	var source any = previous.Value(BinarySourceKey)
 	if a.ToldBinarySource != "" {
 		source = a.ToldBinarySource
 	}
-	if py.Truthy(source) && !py.Equal(source, SourceBuild) {
+	if py.Equal(source, SourceRelease) && (a.Profile == nil || !a.Profile.Restricted()) {
 		record.Set(BinarySourceKey, source)
 	}
 	var pinned any = previous.Value(manifest.PinnedKey)
