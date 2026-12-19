@@ -1,9 +1,11 @@
 package gokit
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -336,4 +338,71 @@ func (r *recorder) Helper() {}
 func (r *recorder) Fatalf(string, ...any) {
 	r.failed = true
 	panic("fatal")
+}
+
+func TestRepoPathFindsTheCheckoutFromAPackageDirectory(t *testing.T) {
+	path := RepoPath(t, "docs/mux.md")
+	if !filepath.IsAbs(path) || !strings.HasSuffix(filepath.ToSlash(path), "/docs/mux.md") {
+		t.Fatalf("RepoPath = %q", path)
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(path)), "go.mod"))
+	if err != nil || !declares(string(data), Module) {
+		t.Fatalf("the root RepoPath found has no go.mod of %s: %v", Module, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("docs/mux.md not found in the checkout: %v", err)
+	}
+}
+
+func TestRepoPathSkipsAnotherModulesGoMod(t *testing.T) {
+	// A nested go.mod of another module (a fixture's) is not the repository's root: the walk goes on above it.
+	root := Home(t)
+	write := func(rel, text string) {
+		path := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "// the repository\nmodule \"github.com/whirmill/loomatic\"\n\ngo 1.27\n")
+	write("fixture/go.mod", "module example.com/other\n")
+	write("fixture/pkg/x_test.go", "package pkg\n")
+	t.Chdir(filepath.Join(root, "fixture/pkg"))
+	if got, want := RepoPath(t, "docs/mux.md"), filepath.Join(root, "docs", "mux.md"); got != want {
+		t.Fatalf("RepoPath = %q, want %q", got, want)
+	}
+}
+
+// fatalRecorder is a testing.TB whose Fatalf records the message and stops the goroutine as t.Fatalf would.
+type fatalRecorder struct {
+	testing.TB
+	message string
+}
+
+func (r *fatalRecorder) Helper() {}
+
+func (r *fatalRecorder) Fatalf(format string, args ...any) {
+	r.message = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestRepoPathRefusesAPathOutsideTheRepositoryAndAMissingCheckout(t *testing.T) {
+	fails := func(rel string) string {
+		recorder := &fatalRecorder{TB: t}
+		done := make(chan struct{})
+		go func() { defer close(done); RepoPath(recorder, rel) }()
+		<-done
+		return recorder.message
+	}
+	for _, rel := range []string{"../outside", "/etc/passwd", "docs/../../x"} {
+		if message := fails(rel); !strings.Contains(message, "not a path inside the repository") {
+			t.Errorf("RepoPath(%q) message %q", rel, message)
+		}
+	}
+	t.Chdir(Home(t))
+	if message := fails("docs/mux.md"); !strings.Contains(message, "no go.mod of github.com/whirmill/loomatic") {
+		t.Errorf("outside a checkout: %q", message)
+	}
 }

@@ -1,0 +1,318 @@
+package lane
+
+// The dispatch of each command but send and wait (cli.py's plain_command and start_main).
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+func errorsAs(err error, target any) bool { return errors.As(err, target) }
+
+// dispatch runs one plain command: its exit code, or the LaneError (or ArgError) it raised.
+func (p *parsed) dispatch(command string) (int, error) {
+	if LauncherBackend == "" && contains(NeedsLauncherBackend, command) {
+		return 0, FailCode(2, "%s", NoChoice())
+	}
+	switch command {
+	case "start":
+		return p.startMain(p.startArgs())
+	case "reroute":
+		return p.reroute()
+	case "forwarded":
+		return ForwardedMain(p.iface, RunArgv), nil
+	case "remote":
+		if !RetiredRemote(p.rest) {
+			return RemoteMain(p.rest)
+		}
+		fmt.Fprintln(stdout, pyjson.Dump(pyjson.NewObject("error", "protocol", "protocol", RetiredProtocol)))
+		return 0, nil
+	}
+	if (command == "read" || command == "result" || command == "put" || command == "brief") && Forwarded == nil {
+		lane := p.lane
+		if command == "brief" {
+			lane = p.brief.Lane
+			if err := p.briefGroup(); err != nil { // argparse's: before the lane is looked up, here or there
+				return 0, err
+			}
+		}
+		record, err := CheckedLane(lane)
+		if err != nil {
+			return 0, err
+		}
+		if record != nil {
+			return p.forwardLaneCommand(command, record)
+		}
+	}
+	switch command {
+	case "close":
+		if p.closeArgs.TimeoutMin <= 0 {
+			return 0, argError("--timeout-min must be positive")
+		}
+		return Close(p.closeArgs)
+	case "status":
+		return Status(p.all, p.asJSON), nil
+	case "prune":
+		if math.IsInf(p.days, 0) || math.IsNaN(p.days) || p.days < 0 {
+			return 0, argError("--days must be a finite number, not negative")
+		}
+		return PruneMain(p.days, p.dryRun, p.asJSON), nil
+	case "quota":
+		p.quota.Hours, p.quota.Until = nil, nil
+		if p.hoursOpt.Given() {
+			p.quota.Hours = &p.hours
+		}
+		if p.untilOpt.Given() {
+			p.quota.Until = &p.until
+		}
+		return 0, QuotaMain(p.quota)
+	case "route":
+		return 0, RouteMain(p.role, p.asJSON)
+	case "read":
+		if p.linesOpt.Given() && p.lines <= 0 {
+			return 0, argError("--lines must be positive")
+		}
+		return 0, ReadLane(p.lane, p.lines)
+	case "result":
+		if p.resultLines <= 0 {
+			return 0, argError("--lines must be positive")
+		}
+		return 0, ShowResult(p.lane, p.file, p.resultLines)
+	case "put":
+		return 0, Put(p.lane, p.source, p.putName)
+	case "brief":
+		if err := p.briefChecks(); err != nil {
+			return 0, err
+		}
+		return 0, Brief(p.brief)
+	case "watch":
+		p.watch.AsName = nil
+		if p.asNameOpt.Given() {
+			p.watch.AsName = &p.asName
+		}
+		return WatchMain(&p.watch)
+	case "checkpoint":
+		text, err := p.checkpointText()
+		if err != nil {
+			return 0, err
+		}
+		return 0, CheckpointCommand(pyStrip(text), p.checkpointKind)
+	}
+	return 0, fmt.Errorf("unknown command %s", command)
+}
+
+// briefGroup is brief's required group (--writes or --read-only), a usage error.
+func (p *parsed) briefGroup() error {
+	if !p.writesOpt.Given() && !p.readOnlyOpt.Given() {
+		p.commands["brief"].PrintError("one of the arguments --writes --read-only is required")
+		return &exitError{cliExitUsage}
+	}
+	return nil
+}
+
+// briefChecks are brief's own usage errors: its required group, an absolute --result.
+func (p *parsed) briefChecks() error {
+	if err := p.briefGroup(); err != nil {
+		return err
+	}
+	if p.briefResultOpt.Given() && !filepath.IsAbs(p.brief.Result) {
+		return argError("--result must be an absolute path on the lane's machine")
+	}
+	return nil
+}
+
+// checkpointText is checkpoint's text, from the command line or --file.
+func (p *parsed) checkpointText() (string, error) {
+	if p.textArg.Given() == p.fileOpt.Given() {
+		return "", argError("checkpoint takes the text or --file PATH, exactly one of them")
+	}
+	text := p.text
+	if p.fileOpt.Given() {
+		data, err := os.ReadFile(expandUser(p.file))
+		if err != nil {
+			return "", argError("--file %s: %s", p.file, osErrorText(err))
+		}
+		decoded, err := decodeUTF8Sig(data)
+		if err != nil {
+			return "", argError("--file %s: %s", p.file, err.Error())
+		}
+		text = pyRstrip(decoded)
+	}
+	if pyStrip(text) == "" {
+		return "", argError("the checkpoint text is empty")
+	}
+	return text, nil
+}
+
+// exitError is an exit status already explained on stderr.
+type exitError struct{ code int }
+
+func (e *exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
+
+const cliExitUsage = 2
+
+// forwardLaneCommand is read, result, put or brief of a lane another machine runs: the same checks, then forwarded.
+func (p *parsed) forwardLaneCommand(command string, record *pyjson.Object) (int, error) {
+	switch command {
+	case "read":
+		if p.linesOpt.Given() && p.lines <= 0 {
+			return 0, argError("--lines must be positive")
+		}
+		return ForwardRead(p.lane, record, p.lines)
+	case "result":
+		if p.resultLines <= 0 {
+			return 0, argError("--lines must be positive")
+		}
+		return ForwardResultCommand(p.lane, record, p.file, p.resultLines)
+	case "put":
+		return ForwardPut(p.lane, record, p.source, p.putName)
+	}
+	if p.briefResultOpt.Given() && !filepath.IsAbs(p.brief.Result) {
+		return 0, argError("--result must be an absolute path on the lane's machine")
+	}
+	return ForwardBrief(p.brief, record)
+}
+
+// startArgs are start's parsed arguments.
+func (p *parsed) startArgs() *StartArgs {
+	args := p.start
+	args.Kind, args.HasKind = p.kind, p.kindOpt.Given()
+	args.Role = p.role
+	args.Model, args.HasModel = p.model, p.modelOpt.Given()
+	args.Effort, args.HasEffort = p.effort, p.effortOpt.Given()
+	if p.routeOpt.Given() {
+		route := p.route
+		args.Route = &route
+	}
+	if p.resumeOpt.Given() {
+		resume := p.resume
+		args.Resume = &resume
+	}
+	if p.baseOpt.Given() {
+		base := p.base
+		args.Base = &base
+	}
+	args.Workspace, args.Machine, args.WtBranch = p.workspace, p.machine, p.wtBranch
+	return &args
+}
+
+// startMain is `start` (and the start `reroute` runs): the remote pause, who may start lanes and how deep, the name
+// and flags, the route plan, then the start here or forwarded to --machine.
+func (p *parsed) startMain(args *StartArgs) (int, error) {
+	if args.Machine != "" || Forwarded != nil {
+		from := ""
+		if Forwarded != nil {
+			from = Forwarded.Machine()
+		}
+		if reason := StartRefusal(from, false); reason != "" {
+			return 0, Fail("%s", reason)
+		}
+	}
+	if _, err := StartRole(nil, ""); err != nil {
+		return 0, err
+	}
+	if envelope := Forwarded; envelope != nil {
+		if args.Machine != "" {
+			return 0, Fail("a start forwarded from %s runs on this machine: --machine %s is refused here; nothing was "+
+				"started", envelope.Machine(), args.Machine)
+		}
+		if err := ForwardedRoute(args, envelope); err != nil {
+			return 0, err
+		}
+	}
+	if reason := DepthRefusal(args.Name, args.Role); reason != "" {
+		return 0, Fail("%s", reason)
+	}
+	if AsyncList() {
+		fmt.Fprintf(stderr, "%s start: warning: this runs as `... &` inside a compound shell command. start arms no "+
+			"wait: once %s is up, send its prompt with %s send as its own command (Claude Code: one run_in_background "+
+			"command per lane), never `... &`.\n", Tool, args.Name, Tool)
+	}
+	if !LaneName.MatchString(args.Name) {
+		return 0, argError("the name must match [a-z][a-z0-9_-]{0,31}")
+	}
+	if !args.HasKind && args.Role == "" {
+		return 0, argError("--kind or --role is required")
+	}
+	args.RoutePlan = nil
+	if Forwarded == nil {
+		plan, err := Plan(&args.RoleArgs, "")
+		if err != nil {
+			return 0, err
+		}
+		args.RoutePlan = plan
+	}
+	if args.Resume != nil && !ValidSession(*args.Resume) {
+		return 0, argError("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, not " +
+			"starting with -")
+	}
+	if args.Machine != "" {
+		return ForwardStart(args)
+	}
+	return Start(args)
+}
+
+// sendOrWait is send and wait: a refusal before anything is armed is told and exits 1.
+func (p *parsed) sendOrWait(command string) (code int) {
+	args := p.send
+	args.Command = command
+	args.AsName = nil
+	if p.sendAsOpt[command].Given() {
+		asName := p.asName
+		args.AsName = &asName
+	}
+	if command == "send" {
+		if p.sendTextArg.Given() {
+			text := p.sendText
+			args.Text = &text
+		}
+		if p.sendFileOpt.Given() {
+			file := p.file
+			args.TextFile = &file
+		}
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err, ok := recovered.(error)
+			if !ok || asLane(err) == nil {
+				panic(recovered)
+			}
+			fmt.Fprintf(stderr, "%s %s %s: %s\n", Tool, command, args.Lane, errText(err))
+			code = 1
+		}
+	}()
+	result, err := SendOrWait(&args)
+	if err != nil {
+		var arg *ArgError
+		if errorsAs(err, &arg) {
+			return p.usageError(arg.Message)
+		}
+		if asLane(err) == nil {
+			panic(err)
+		}
+		fmt.Fprintf(stderr, "%s %s %s: %s\n", Tool, command, args.Lane, errText(err))
+		return 1
+	}
+	return result
+}
+
+// RunArgv is a command forwarded here: parsed and run as `lane <argv>`, its exit code.
+func RunArgv(argv []string) int {
+	p := buildParser()
+	if code, ok := p.top.Run(argv); !ok {
+		return code
+	}
+	command := p.top.Chosen().Name()
+	if command == "help" {
+		return ShowHelp(p.topic)
+	}
+	if code, done := p.plainCommand(command); done {
+		return code
+	}
+	return p.sendOrWait(command)
+}

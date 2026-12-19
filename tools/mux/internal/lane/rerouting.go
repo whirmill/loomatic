@@ -1,0 +1,330 @@
+package lane
+
+// `lane reroute` (rerouting.py): restart a lane that failed on its route's quota or credit limit on its role's next
+// route (#221). It never moves a running lane; every refusal comes before anything is closed.
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
+)
+
+// QuotaFailure is the lane's last outcome when it is a recorded quota or credit failure; nil otherwise. remote: a
+// lane on another machine (its pointer), read through its `status --json` row there.
+func QuotaFailure(lane string, remote *pyjson.Object) *pyjson.Object {
+	var failure any
+	if remote != nil {
+		failure = remoteFailure(lane, remote)
+	} else if found := ViewOf(lane, DefaultCaller, nil, true); found.Assigned() {
+		failure = found.Record.Value("failure")
+	}
+	object, ok := failure.(*pyjson.Object)
+	if !ok {
+		return nil
+	}
+	if _, ok := object.Value("quota").(*pyjson.Object); !ok {
+		return nil
+	}
+	return object
+}
+
+// remoteFailure is the `failure` of a lane on another machine: its row of one `status --json --all` there.
+func remoteFailure(lane string, pointer *pyjson.Object) any {
+	command := NewCommand("status", "--json", "--all")
+	command.Lanes, command.Expect = []string{lane}, pyjson.NewObject(lane, Expected(pointer))
+	answer, err := Call(TargetOf(pointer), command, CallOptions{Timeout: ShortS(), Relay: false})
+	if err != nil {
+		if isLane(err) {
+			return nil
+		}
+		panic(err)
+	}
+	stdout := answer.Stdout
+	if stdout == "" {
+		stdout = "[]"
+	}
+	value, err := pyjson.Loads(stdout)
+	if err != nil {
+		return nil
+	}
+	rows, _ := value.([]any)
+	for _, item := range rows {
+		row, ok := item.(*pyjson.Object)
+		if ok && pyjson.Eq(row.Value("lane"), lane) && pyjson.Eq(row.Value("pane_id"), pointer.Value("pane_id")) {
+			return row.Value("failure")
+		}
+	}
+	return nil
+}
+
+// FailedIndex is the chain entry (1-based) the lane ran on: its record's `route`, entry 1 without one.
+func FailedIndex(record *pyjson.Object) int {
+	taken := RouteOf(record)
+	if index, ok := exactInt(taken.Value("index")); ok && index >= 1 {
+		return int(index)
+	}
+	return 1
+}
+
+// Writer is whether the lane is a writer: its brief said so, else it started in its own worktree.
+func Writer(record *pyjson.Object) bool {
+	if flag, ok := record.Value("brief_writer").(bool); ok {
+		return flag
+	}
+	return record.Truthy("branch")
+}
+
+// EarlierWhys are why the lane's own start skipped each entry before the one it ran on, in order.
+func EarlierWhys(record *pyjson.Object) []string {
+	whys := []string{}
+	items, ok := RouteOf(record).Value("skipped").([]any)
+	if !ok {
+		return whys
+	}
+	for _, item := range items {
+		if object, ok := item.(*pyjson.Object); ok {
+			reason := ""
+			if object.Truthy("reason") {
+				reason = pyjson.Str(object.Value("reason"))
+			}
+			whys = append(whys, reason)
+		}
+	}
+	return whys
+}
+
+// RestartNote is what the resent kickoff adds: the previous lane stopped on its quota; a writer runs `git status`.
+func RestartNote(name, why string, writes bool) string {
+	note := fmt.Sprintf(" The previous lane %s stopped on its route's quota or credit limit (%s) and was closed; you "+
+		"are its restart on another route of its role.", name, why)
+	if writes {
+		note += " Its worktree and branch are kept as it left them, possibly mid-change: run `git status` first and " +
+			"carry on from what is there."
+	}
+	return note
+}
+
+// reroute is `lane reroute <lane> [--route N] [--reason TEXT]`: close, restart on the role's next route, resend the
+// brief.
+func (p *parsed) reroute() (int, error) {
+	name := p.lane
+	remote, err := CheckedLane(name)
+	if err != nil {
+		return 0, err
+	}
+	record := remote
+	if record == nil {
+		record = StartRecord(name)
+	}
+	if record.Len() == 0 {
+		return 0, Fail("%s: no lane of that name is recorded here (nothing to reroute; %s start --role starts one)",
+			name, Tool)
+	}
+	if record.Truthy("coordinator_machine") {
+		return 0, Fail("%s was started from %s: its coordinator reroutes it there (%s reroute %s); nothing was done", name,
+			pyjson.Str(record.Value("coordinator_machine")), Tool, name)
+	}
+	role, _ := record.Value("role").(string)
+	if role == "" {
+		return 0, Fail("%s was started without --role: no route chain to walk on; close it and start the work again "+
+			"yourself; nothing was done", name)
+	}
+	failure := QuotaFailure(name, remote)
+	reason := ""
+	if p.rerouteReasonOpt.Given() {
+		reason = collapseSpaces(p.rerouteReason)
+	}
+	if failure == nil && reason == "" {
+		return 0, Fail("%s: its last outcome is no recorded quota or credit failure (a wait or watch records one): "+
+			"never rerouted on a guess; pass --reason TEXT to reroute it anyway; nothing was done", name)
+	}
+	why := reason
+	if failure != nil {
+		spent := failure.Object("quota")
+		key := "quota"
+		if spent.Truthy("key") {
+			key = pyjson.Str(spent.Value("key"))
+		} else if spent.Truthy("error") {
+			key = pyjson.Str(spent.Value("error"))
+		}
+		line := ""
+		if failure.Truthy("line") {
+			line = pyjson.Str(failure.Value("line"))
+		}
+		why = key + ": " + collapseSpaces(line)
+	}
+	why = cut(why, 200)
+	index := FailedIndex(record)
+	cwd, _ := record.Value("cwd").(string)
+	branch, _ := record.Value("branch").(string)
+	if cwd == "" {
+		return 0, Fail("%s: its record names no cwd; nothing was done", name)
+	}
+	argv := []string{"start", name, "--role", role, "--cwd", cwd}
+	if branch != "" {
+		argv = append(argv, "--wt-branch", branch)
+	}
+	if remote != nil {
+		argv = append(argv, "--machine", pyjson.Str(remote.Value("machine")))
+	}
+	if p.rerouteRouteOpt.Given() {
+		argv = append(argv, "--route", strconv.Itoa(p.rerouteRoute))
+	}
+	again := buildParser()
+	if code, ok := again.top.Run(argv); !ok {
+		return 0, &exitError{code}
+	}
+	args := again.startArgs()
+	if !p.rerouteRouteOpt.Given() {
+		args.WalkFrom = index
+	}
+	args.WalkWhy = fmt.Sprintf("lane reroute: %s failed on route %d: %s", name, index, why)
+	args.WalkEarlier = EarlierWhys(record)
+	planned, err := Plan(&args.RoleArgs, "")
+	if err != nil {
+		return 0, err
+	}
+	if planned != nil && planned.Mode == "auto" {
+		left := planned.Routes[planned.First:]
+		var parts []string
+		all := len(left) > 0
+		for _, route := range left {
+			marker := ActiveMarker(route.Kind, route.Model, nil)
+			if marker == nil {
+				all = false
+				break
+			}
+			parts = append(parts, fmt.Sprintf("%s (%s)", route.Shown(), MarkerText(marker)))
+		}
+		if all {
+			return 0, Fail("%s: every route of role %s after route %d has a quota marker: %s; nothing was done (%s reroute "+
+				"%s once one clears, or --route N starts a marked entry anyway)", name, role, index,
+				joinSemicolon(parts), Tool, name)
+		}
+	}
+	if _, err := StartRole(nil, ""); err != nil {
+		return 0, err
+	}
+	if refusal := DepthRefusal(name, role); refusal != "" {
+		return 0, Fail("%s", refusal)
+	}
+	if remote != nil {
+		if refusal := StartRefusal("", false); refusal != "" {
+			return 0, Fail("%s", refusal)
+		}
+	} else {
+		var state string
+		err := using(RecordBackend(record), func() error {
+			look, err := LaneLook(name, true, nil)
+			state = look.State
+			return err
+		})
+		if err != nil {
+			return 0, err
+		}
+		if state == "working" {
+			return 0, Fail("%s is working: %s reroute never moves a running lane; nothing was done", name, Tool)
+		}
+	}
+	return p.restart(name, record, remote, args, argv, why)
+}
+
+func joinSemicolon(parts []string) string {
+	out := ""
+	for index, part := range parts {
+		if index > 0 {
+			out += "; "
+		}
+		out += part
+	}
+	return out
+}
+
+// rerouteClose and rerouteStart are the restart's close and start (seams: the Python test patches closing.close and
+// cli.start_main).
+var (
+	rerouteClose = Close
+	rerouteStart = func(p *parsed, args *StartArgs) (int, error) { return p.startMain(args) }
+)
+
+// restart closes the lane, starts it again on its new route and resends its brief.
+func (p *parsed) restart(name string, record, remote *pyjson.Object, args *StartArgs, argv []string,
+	why string) (int, error) {
+	brief, _ := record.Value("brief").(string)
+	result, _ := record.Value("brief_result").(string)
+	hasBrief := brief != "" && result != ""
+	writes := Writer(record)
+	var fields *pyjson.Object
+	if hasBrief {
+		fields = pyjson.NewObject("brief", brief, "brief_result", result, "brief_writer", writes, "brief_note",
+			RestartNote(name, why, writes))
+	}
+	if hasBrief && remote == nil {
+		if _, err := os.Lstat(result); err == nil {
+			return 0, Fail("%s: its brief's result file %s is there already (the stopped lane wrote it), so the restart "+
+				"could not wait on it: read it (%s result %s), move it aside, then reroute again, or close the lane and "+
+				"`%s brief` a new task; nothing was done", name, result, Tool, name, Tool)
+		}
+	}
+	args.KeepBrief = fields
+	backend := Backend
+	code, err := func() (int, error) {
+		defer func() { Backend = backend }()
+		return rerouteClose(CloseArgs{Names: []string{name}, TimeoutMin: CloseWaitMin})
+	}()
+	if err != nil {
+		return 0, err
+	}
+	if code != 0 {
+		return 0, Fail("%s was not closed (above): nothing was restarted", name)
+	}
+	started, err := rerouteStart(p, args)
+	if err != nil {
+		failure := asLane(err)
+		if failure == nil {
+			return 0, err
+		}
+		var restarted *pyjson.Object
+		if failure.Code == 3 {
+			if remote == nil {
+				restarted = StartRecord(name)
+			} else {
+				restarted = Pointer(name)
+			}
+		}
+		if restarted.Len() > 0 {
+			then := fmt.Sprintf("then send its prompt again yourself (%s send %s <its prompt>)", Tool, name)
+			if fields != nil {
+				then = "then resend its brief with the restart note: " + shared.Join([]string{Tool, "send", name, "--brief"})
+			}
+			return 0, FailCode(3, "%s was closed and restarted on its role's next route, but stopped before any prompt: "+
+				"%s. Handle that first, %s", name, failure.Message, then)
+		}
+		return 0, FailCode(failure.Code, "%s was closed, but its restart failed: %s. Its worktree is kept; start it "+
+			"again yourself (%s)", name, failure.Message, shared.Join(append([]string{Tool}, argv...)))
+	}
+	if started != 0 {
+		return started, nil
+	}
+	if fields == nil {
+		fmt.Fprintf(stdout, "%s restarted; it had no brief from %s brief: send its prompt again yourself (%s send %s "+
+			"<its prompt>)\n", name, Tool, Tool, name)
+		return 0, nil
+	}
+	if remote != nil {
+		KeepBrief(name, fields)
+	}
+	send := buildParser()
+	if code, ok := send.top.Run([]string{"send", name, "--brief", "--no-wait"}); !ok {
+		return code, nil
+	}
+	sent := send.sendOrWait("send")
+	if sent == 0 {
+		fmt.Fprintf(stdout, "next: arm a wait on it: %s wait %s (Claude Code: its own run_in_background command)\n", Tool,
+			name)
+	}
+	return sent, nil
+}

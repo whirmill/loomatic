@@ -1,0 +1,402 @@
+package lane
+
+// Quota recovery, the markers a wait, a watch or a start sets, and `lane quota` (quota.py).
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
+)
+
+// chainLength is how many routes the role's chain holds (0: none); why not when the table cannot be read.
+func chainLength(role string) (int, string) {
+	chains, err := LoadTable(TablePath())
+	if err != nil {
+		return 0, errText(err)
+	}
+	return len(chains.Get(role)), ""
+}
+
+// unrouted is an ExplicitRoles role with no route here.
+func unrouted(role string) bool {
+	if !contains(ExplicitRoles, role) {
+		return false
+	}
+	path := TablePath()
+	if !isFile(path) {
+		return true
+	}
+	chains, err := LoadTable(path)
+	return err == nil && !chains.Has(role)
+}
+
+// Recovery is the one command that restarts a failed lane on its role's chain (`lane reroute`), with what it does.
+func Recovery(lane string, record *pyjson.Object) string {
+	role := record.Str("role")
+	manual := "Never restarted automatically: close it and start the work on another route yourself, or wait for " +
+		"the reset."
+	if role == "" {
+		return fmt.Sprintf(" %s was started without --role: no route chain applies to it. %s", lane, manual)
+	}
+	if unrouted(role) {
+		return fmt.Sprintf(" Role %s has no route ([roles.%s]) in %s: %s was started on explicit --kind, --model and "+
+			"--effort, so no route chain applies to it. %s", role, role, TablePath(), lane, manual)
+	}
+	length, unreadable := chainLength(role)
+	taken := RouteOf(record)
+	index := 1
+	if taken != nil {
+		if number, ok := pyjson.Int(taken.Value("index")); ok {
+			if _, isBool := taken.Value("index").(bool); !isBool {
+				index = int(number)
+			}
+		}
+	}
+	if unreadable == "" && length == 0 {
+		return fmt.Sprintf(" Role %s has no route ([roles.%s]) in %s any more, so no chain can restart %s: close it and "+
+			"start the work again on explicit --kind, --model and --effort, or once [[roles.%s.routes]] is back in the "+
+			"table; or wait for the reset. Never restarted automatically.", role, role, TablePath(), lane, role)
+	}
+	if unreadable == "" && length == 1 {
+		return fmt.Sprintf(" Role %s declares one route in %s (no fallback in [[roles.%s.routes]]). %s", role,
+			TablePath(), role, manual)
+	}
+	of, ofKnown := length, unreadable == ""
+	if !ofKnown && taken != nil {
+		if number, ok := pyjson.Int(taken.Value("of")); ok {
+			of, ofKnown = int(number), true
+		}
+	}
+	if ofKnown && index >= of {
+		when := ""
+		if unreadable != "" {
+			when = " when it started (the routing table cannot be read here)"
+		}
+		return fmt.Sprintf(" %s ran on route %d/%d, the last of role %s's chain%s: there is no further one. %s", lane,
+			index, of, role, when, manual)
+	}
+	note := ""
+	if unreadable != "" {
+		note = fmt.Sprintf(" The routing table cannot be read here, so a restart by --role would be refused until it "+
+			"is fixed (%s); %s route %s checks it.", unreadable, Tool, role)
+	}
+	start := []string{Tool, "start", lane, "--role", role, "--cwd", orDefault(record.Str("cwd"), "<cwd>")}
+	if record.Truthy("branch") {
+		start = append(start, "--wt-branch", pyjson.Str(record.Value("branch")))
+	}
+	machine := record.Str("machine")
+	if machine == "" && record.Truthy("coordinator_machine") {
+		machine = record.Str("machine_label")
+	}
+	if machine != "" {
+		start = append(start, "--machine", machine)
+	}
+	send := fmt.Sprintf("has no brief to resend (none from %s brief): send its prompt again yourself", Tool)
+	if record.Truthy("brief") && record.Truthy("brief_result") {
+		send = fmt.Sprintf("resends its existing brief (%s, result %s)", pyjson.Str(record.Value("brief")),
+			pyjson.Str(record.Value("brief_result")))
+	}
+	return fmt.Sprintf("%s Recovery, never automatic: %s reroute %s (it closes %s, runs %s walking the chain from "+
+		"route %d on, and %s).", note, Tool, lane, lane, shared.Join(start), index+1, send)
+}
+
+// QuotaOnFailure is a wait or watch told that lane failed with detail: the route's marker when that error is a quota
+// error of its harness. (text added to the outcome, fields for its event)
+func QuotaOnFailure(lane string, detail any, via string) (string, *pyjson.Object) {
+	record := StartRecord(lane)
+	text, ok := detail.(string)
+	if !ok {
+		return "", pyjson.NewObject()
+	}
+	source := SourceOf(record, text)
+	if source == "" {
+		return "", pyjson.NewObject()
+	}
+	kind := pyjson.Str(record.Value("kind"))
+	found := Classify(kind, source, text)
+	if found == nil || found.Class == Throttle {
+		return "", pyjson.NewObject()
+	}
+	model := textOf(record.Value("model"))
+	if kind == "pi" && !record.Truthy("model") {
+		return fmt.Sprintf(" QUOTA: %s reports %s; no marker set: the lane recorded no --model, so no route of a role "+
+				"names it (%s quota mark <role|key> sets one by hand).", kind, found.Label, Tool) + Recovery(lane, record),
+			pyjson.NewObject("quota", pyjson.NewObject("key", nil, "error", "no model recorded"))
+	}
+	at := now()
+	until, how := Expiry(text, at, found.Class)
+	key := RouteKey(kind, model)
+	_, err := WriteMarker(kind, model, until, "source", via, "origin", found.Source, "cls", found.Class, "lane", lane,
+		"machine", record.Value("machine"), "how", how, "line", cut(text, 1000))
+	if err != nil {
+		return fmt.Sprintf(" QUOTA: %s reports %s, but its marker could not be written (%s): set it with %s quota "+
+				"mark %s.", key, found.Label, osErrorText(err), Tool, key) + Recovery(lane, record),
+			pyjson.NewObject("quota", pyjson.NewObject("key", key, "error", osErrorText(err)))
+	}
+	then := "until then"
+	var untilValue any
+	if until == nil {
+		then = "until it is cleared"
+	} else {
+		untilValue = pyjson.Round(*until, 3)
+	}
+	return fmt.Sprintf(" QUOTA: %s reports %s; marker set until %s (%s, from its %s error): a %s start --role skips "+
+			"that route in its role's chain %s (%s quota clear %s lifts it).", key, found.Label, UntilText(untilOrNil(until),
+			&at), how, found.Source, Tool, then, Tool, key) + Recovery(lane, record),
+		pyjson.NewObject("quota", pyjson.NewObject("key", key, "until", untilValue, "how", how, "class", found.Class,
+			"origin", found.Source))
+}
+
+func untilOrNil(until *float64) any {
+	if until == nil {
+		return nil
+	}
+	return *until
+}
+
+// QuotaOnStartup is a start's harness that came up on detail: its route's marker when that is a quota error; the
+// skip a chain walk records, "" for any other error.
+func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
+	record := pyjson.NewObject("kind", kind)
+	if backend != "" {
+		record.Set("backend", backend)
+	}
+	source := SourceOf(record, detail)
+	if source == "" {
+		return ""
+	}
+	found := Classify(kind, source, detail)
+	if found == nil || found.Class == Throttle {
+		return ""
+	}
+	line := cut(collapseSpaces(detail), 200)
+	if kind == "pi" && model == "" {
+		return fmt.Sprintf("startup quota error: %s reports %s (%s); no marker set: no --model recorded", kind,
+			found.Label, line)
+	}
+	at := now()
+	until, how := Expiry(detail, at, found.Class)
+	key := RouteKey(kind, model)
+	if _, err := WriteMarker(kind, model, until, "source", "start", "origin", found.Source, "cls", found.Class, "lane",
+		lane, "machine", strOrNone(machine), "how", how, "line", cut(detail, 1000)); err != nil {
+		return fmt.Sprintf("startup quota error: %s reports %s (%s); its marker could not be written (%s): set it with "+
+			"%s quota mark %s", key, found.Label, line, osErrorText(err), Tool, key)
+	}
+	return fmt.Sprintf("startup quota error: %s reports %s (%s); marker set until %s (%s; %s quota clear %s lifts it)",
+		key, found.Label, line, UntilText(untilOrNil(until), &at), how, Tool, key)
+}
+
+// TargetKey is `quota mark|clear <role|key>`: a role's primary route, else a route key.
+func TargetKey(target string) (string, string, error) {
+	if contains(Roles, target) {
+		path := TablePath()
+		chains, err := LoadTable(path)
+		if err != nil {
+			return "", "", err
+		}
+		chain := chains.Get(target)
+		if len(chain) == 0 {
+			return "", "", Fail("%s has no [roles.%s]", path, target)
+		}
+		return chain[0].Kind, chain[0].Model, nil
+	}
+	kind, model, err := SplitKey(target)
+	if err != nil {
+		return "", "", err
+	}
+	if kind == "pi" && model == "" {
+		return "", "", Fail("a pi key names its model: pi/<provider>/<model>")
+	}
+	return kind, model, nil
+}
+
+// QuotaArgs are `lane quota`'s arguments.
+type QuotaArgs struct {
+	Action, Target string
+	Hours          *float64
+	Until          *string
+	UntilCleared   bool
+	JSON           bool
+}
+
+func (a QuotaArgs) timed() []string {
+	var given []string
+	if a.Hours != nil {
+		given = append(given, "--hours")
+	}
+	if a.Until != nil {
+		given = append(given, "--until")
+	}
+	if a.UntilCleared {
+		given = append(given, "--until-cleared")
+	}
+	return given
+}
+
+// untilArg is `--until <ISO time>`: that time, QuotaMinS..QuotaMaxS from now.
+func untilArg(text string, at float64) (float64, error) {
+	moment, err := parseISO(text)
+	if err != nil {
+		return 0, Fail("--until %s is no ISO time (2026-12-18T09:30, with an optional +01:00)", pyjson.Quote(text))
+	}
+	until := float64(moment.UnixNano()) / 1e9
+	if left := float64(pyjson.RoundInt(until - at)); left < QuotaMinS || left > QuotaMaxS {
+		return 0, Fail("--until must be between %s min and %s days from now", pyjson.FormatG(QuotaMinS/60),
+			pyjson.FormatG(QuotaMaxS/86_400))
+	}
+	return until, nil
+}
+
+// markUntil is `quota mark`'s (until, how).
+func markUntil(args QuotaArgs, at float64) (*float64, string, error) {
+	if given := args.timed(); len(given) > 1 {
+		return nil, "", Fail("quota mark takes one of --hours, --until and --until-cleared, not %s",
+			strings.Join(given, " and "))
+	}
+	if args.UntilCleared {
+		return nil, "until cleared, by hand", nil
+	}
+	if args.Until != nil {
+		until, err := untilArg(*args.Until, at)
+		if err != nil {
+			return nil, "", err
+		}
+		return &until, "until " + time.Unix(0, int64(until*1e9)).Format("2006-01-02 15:04") + ", by hand", nil
+	}
+	hours := WindowS() / 3600
+	if args.Hours != nil {
+		hours = *args.Hours
+	}
+	if math.IsInf(hours, 0) || math.IsNaN(hours) || float64(pyjson.RoundInt(hours*3600)) < QuotaMinS ||
+		float64(pyjson.RoundInt(hours*3600)) > QuotaMaxS {
+		return nil, "", Fail("--hours must be between %s (%s min) and %s (%s days)",
+			pythonG(QuotaMinS/3600, 4), pyjson.FormatG(QuotaMinS/60), pyjson.FormatG(QuotaMaxS/3600),
+			pyjson.FormatG(QuotaMaxS/86_400))
+	}
+	until := at + hours*3600
+	return &until, pyjson.FormatG(hours) + " h by hand", nil
+}
+
+// pythonG is format(value, ".Ng").
+func pythonG(value float64, digits int) string {
+	text := fmt.Sprintf("%.*g", digits, value)
+	if strings.Contains(text, "e") {
+		return text
+	}
+	return text
+}
+
+// QuotaMain is `lane quota [list|mark|clear]`.
+func QuotaMain(args QuotaArgs) error {
+	action := orDefault(args.Action, "list")
+	timed := args.timed()
+	switch action {
+	case "list":
+		if args.Target != "" || len(timed) > 0 {
+			return Fail("quota list takes no key and no --hours, --until or --until-cleared")
+		}
+		rows := Markers()
+		at := now()
+		if args.JSON {
+			out := []any{}
+			for _, row := range rows {
+				out = append(out, merge(row, pyjson.NewObject("expired", expiredMarker(row, at))))
+			}
+			fmt.Fprintln(stdout, pyjson.DumpIndent(out, 2, false))
+			return nil
+		}
+		if len(rows) == 0 {
+			fmt.Fprintf(stdout, "no quota markers (%s)\n", QuotaDir())
+		}
+		for _, row := range rows {
+			state := "expired"
+			if !expiredMarker(row, at) {
+				state = "until " + UntilText(row.Value("until"), &at)
+			}
+			origin := orDefault(row.Str("source"), "?")
+			if row.Truthy("lane") {
+				origin += " on lane " + pyjson.Str(row.Value("lane"))
+			}
+			if row.Truthy("machine") {
+				origin += " (" + pyjson.Str(row.Value("machine")) + ")"
+			}
+			if row.Truthy("origin") {
+				origin += ", from its " + pyjson.Str(row.Value("origin")) + " error"
+			}
+			if row.Truthy("cls") {
+				origin += " (" + pyjson.Str(row.Value("cls")) + ")"
+			}
+			how := ""
+			if row.Truthy("how") {
+				how = ": " + pyjson.Str(row.Value("how"))
+			}
+			fmt.Fprintf(stdout, "%s  %s  set by %s%s\n", pyjson.Str(row.Value("key")), state, origin, how)
+			if row.Truthy("line") || row.Truthy("error") {
+				line := row.Value("line")
+				if !pyjson.Truthy(line) {
+					line = row.Value("error")
+				}
+				fmt.Fprintf(stdout, "  line: %s\n", pyjson.Str(line))
+			}
+		}
+		return nil
+	case "mark":
+		if args.Target == "" {
+			return Fail("quota mark needs a role or a route key")
+		}
+		kind, model, err := TargetKey(args.Target)
+		if err != nil {
+			return err
+		}
+		at := now()
+		until, how, err := markUntil(args, at)
+		if err != nil {
+			return err
+		}
+		data, err := WriteMarker(kind, model, until, "source", "mark", "how", how)
+		if err != nil {
+			return err
+		}
+		then := "until then"
+		if data.Value("until") == nil {
+			then = "until it is cleared"
+		}
+		fmt.Fprintf(stdout, "%s: marked out of quota until %s: %s start --role skips that route in its role's chain "+
+			"%s (%s quota clear %s)\n", pyjson.Str(data.Value("key")), UntilText(data.Value("until"), &at), Tool, then,
+			Tool, pyjson.Str(data.Value("key")))
+		return nil
+	}
+	if len(timed) > 0 {
+		return Fail("quota clear takes no --hours, --until or --until-cleared")
+	}
+	if args.Target != "" {
+		kind, model, err := TargetKey(args.Target)
+		if err != nil {
+			return err
+		}
+		key := RouteKey(kind, model)
+		if err := os.Remove(MarkerPath(key)); err != nil {
+			if os.IsNotExist(err) {
+				return Fail("no quota marker for %s (%s quota lists them)", key, Tool)
+			}
+			return err
+		}
+		fmt.Fprintf(stdout, "%s: quota marker cleared\n", key)
+		return nil
+	}
+	rows := Markers()
+	for _, row := range rows {
+		os.Remove(pyjson.Str(row.Value("path")))
+	}
+	if len(rows) > 0 {
+		fmt.Fprintf(stdout, "cleared %d quota marker(s)\n", len(rows))
+	} else {
+		fmt.Fprintln(stdout, "no quota markers to clear")
+	}
+	return nil
+}

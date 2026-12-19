@@ -1,0 +1,431 @@
+package lane
+
+// The command line (cli.py): the parser, then each subcommand's own function.
+
+import (
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/whirmill/loomatic/internal/cli"
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/mux/internal/shared"
+)
+
+// NeedsLauncherBackend are the commands that act for the caller rather than on one lane's record: with no backend
+// chosen they exit 2 before doing anything.
+var NeedsLauncherBackend = []string{"start", "reroute"}
+
+// RetiredProtocol is the remote protocol number a retired `lane remote` answers with.
+const RetiredProtocol = 7
+
+// RetiredRemoteOps are the ops of the retired remote protocol (none of them pause, resume or status).
+var RetiredRemoteOps = map[string]bool{"version": true, "preflight": true, "stat": true, "result": true, "watch": true,
+	"heavy": true, "origin": true, "fresh": true, "checkpoints": true, "record": true, "release": true,
+	"close-mirror": true, "read": true, "seen": true, "dir": true, "put": true, "worktree": true, "job": true,
+	"poll": true, "lanes": true, "status-batch": true, "session": true}
+
+// GuardRetired is `lane guard`'s retirement text (mux_rex/lane.py).
+const GuardRetired = "lane: `lane guard` is retired: Rex has no lane guard any more (docs/mux.md). Stop a leftover " +
+	"one with: mux-service stop lane-guard"
+
+// RetiredRemote is whether `remote <rest>` is a call of the retired remote protocol.
+func RetiredRemote(rest []string) bool {
+	return contains(rest, "--protocol") || (len(rest) > 0 && RetiredRemoteOps[rest[0]])
+}
+
+// floatValue is argparse's type=float.
+func floatValue(text string) (float64, error) {
+	number, err := shared.PyFloat(text)
+	if err != nil {
+		return 0, fmt.Errorf("invalid float value: %s", pyjson.Quote(text))
+	}
+	return number, nil
+}
+
+// parsed is the command line, every subcommand's arguments.
+type parsed struct {
+	top                                                                     *cli.Parser
+	start                                                                   StartArgs
+	kind, role, model, effort, resume, workspace, machine, wtBranch, base   string
+	kindOpt, roleOpt, modelOpt, effortOpt, resumeOpt, workspaceOpt, baseOpt *cli.Option
+	machineOpt, wtBranchOpt, routeOpt                                       *cli.Option
+	route                                                                   int
+	closeArgs                                                               CloseArgs
+	lane, rerouteReason, file, source, putName, text, checkpointKind, topic string
+	rerouteRoute, lines                                                     int
+	linesOpt, rerouteReasonOpt, rerouteRouteOpt, fileOpt, putNameOpt        *cli.Option
+	textArg                                                                 *cli.Positional
+	all, asJSON                                                             bool
+	brief                                                                   BriefArgs
+	briefResultOpt, branchOpt, forgeOpt, writesOpt, readOnlyOpt             *cli.Option
+	watch                                                                   WatchArgs
+	asName                                                                  string
+	asNameOpt                                                               *cli.Option
+	days                                                                    float64
+	dryRun                                                                  bool
+	quota                                                                   QuotaArgs
+	hours                                                                   float64
+	until                                                                   string
+	hoursOpt, untilOpt                                                      *cli.Option
+	iface                                                                   int
+	rest                                                                    []string
+	send                                                                    SendArgs
+	sendText                                                                string
+	sendTextArg                                                             *cli.Positional
+	sendFileOpt                                                             *cli.Option
+	commands                                                                map[string]*cli.Parser
+	resultLines                                                             int
+	resultFileOpt                                                           *cli.Option
+	sendAsOpt                                                               map[string]*cli.Option
+}
+
+// command adds a subcommand with its own text (CommandHelp) as the epilog of its --help.
+func (p *parsed) command(name, help string, listed bool) *cli.Parser {
+	var sub *cli.Parser
+	if listed {
+		sub = p.top.Command(name, help)
+	} else {
+		sub = p.top.CommandWithoutHelp(name)
+	}
+	text, ok := CommandHelp[name]
+	if name == "checkpoint" {
+		text, ok = Topics["checkpoints"], true
+	}
+	if ok {
+		sub.Epilog = ToolWords(text)
+	}
+	sub.RawDescription = true
+	p.commands[name] = sub
+	return sub
+}
+
+// machineHelp is --machine's help, by the launcher's backend.
+func machineHelp() string {
+	text := "a saved Herdr machine (herdr machine list): start the lane there"
+	switch LauncherBackend {
+	case "rex":
+		text = "a Rex host (rex hosts): start the lane on its Rex server"
+	case "":
+		text = "a Rex host (rex hosts) on Rex, a saved Herdr machine (herdr machine list) on Herdr: start the lane there"
+	}
+	return text + "; --cwd is a path on that machine"
+}
+
+// buildParser is `lane`'s parser.
+func buildParser() *parsed {
+	p := &parsed{commands: map[string]*cli.Parser{}, sendAsOpt: map[string]*cli.Option{}}
+	usage := ToolWords(Usage)
+	description, epilog, _ := strings.Cut(usage, "\n\n")
+	top := cli.New(Tool, description)
+	top.Epilog, top.RawDescription = epilog, true
+	top.CommandDest, top.CommandMetavar = "command", "<command>"
+	top.Stdout, top.Stderr = stdout, stderr
+	p.top = top
+
+	begin := p.command("start", "start a lane's root in its own tab", true)
+	begin.Arg(&p.start.Name, "name", cli.One, "lane name: its branch slug, lowercase kebab, at most 32 characters")
+	kinds := sortedStringKeys(Access)
+	p.kindOpt = begin.String(&p.kind, "the harness (required without --role)", "--kind").Choices(kinds...)
+	p.roleOpt = begin.String(&p.role, "take --kind, --model and --effort from this role's route in the routing table "+
+		"(${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml); explicit --model/--effort win and pin it, an explicit --kind "+
+		"must be the role's (coordinator without a route: explicit --kind, --model and --effort, all three); it walks "+
+		"the role's route chain, skipping an entry on a failed login check or a quota marker, always printed "+
+		"(FALLBACK:)", "--role").Choices(Roles...)
+	p.routeOpt = begin.Int(&p.route, "with --role: start entry N of the role's route chain as it is (no walk)",
+		"--route").Metavar("N")
+	noFallback := begin.Flag(&p.start.NoFallback, "with --role: start entry 1 only, never walk the chain (a failed "+
+		"entry 1 stops the start)", "--no-fallback")
+	fallback := begin.Flag(&p.start.Fallback, "", "--fallback").Suppress()
+	begin.Exclusive(p.routeOpt, noFallback, fallback)
+	begin.String(&p.start.Cwd, "the lane's worktree", "--cwd").Required()
+	p.modelOpt = begin.String(&p.model, "model to pass to the CLI (Pi: also needed for the login check)", "--model")
+	p.effortOpt = begin.String(&p.effort, "reasoning effort (Codex model_reasoning_effort, Claude and agy --effort, "+
+		"Pi --thinking)", "--effort")
+	p.workspaceOpt = begin.String(&p.workspace, "a workspace's (Rex: session's) ID or unique label, recorded as its "+
+		"ID; an unknown one is refused. Default: your own pane's workspace (with --machine: the workspace there "+
+		"labeled like yours, created without focus when missing)", "--workspace")
+	p.machineOpt = begin.String(&p.machine, machineHelp(), "--machine")
+	begin.Flag(&p.start.Force, "start even when the target machine's lanes reach its lane cap (lane-heavy's lane "+
+		"budget; recorded in the usage log); never lifts a taken name or worktree", "--force")
+	p.wtBranchOpt = begin.String(&p.wtBranch, "--cwd is the repository: start in BRANCH's Worktrunk worktree there, "+
+		"created when missing (wt switch [--create] --no-cd --no-hooks, on the lane's machine), tracking "+
+		"origin/BRANCH when only origin has it", "--wt-branch").Metavar("BRANCH")
+	p.baseOpt = begin.String(&p.base, "with --wt-branch: base of a new branch (default: wt's, the default branch); "+
+		"refused when origin has the branch", "--base").Metavar("REF")
+	p.resumeOpt = begin.String(&p.resume, "resume this harness session instead of a new one (claude --resume, pi "+
+		"--session, codex resume, agy --conversation); the other flags come from this start", "--resume").
+		Metavar("SESSION")
+	begin.Flag(&p.start.ShareCwd, "with --wt-branch: allow another live lane in that worktree (read-only lanes; one "+
+		"writer per worktree), else refused; without it a shared cwd only warns", "--share-cwd")
+
+	p.closeArgs.TimeoutMin = CloseWaitMin
+	end := p.command("close", "close accepted lanes", true)
+	end.Args(&p.closeArgs.Names, "names", cli.Some, "")
+	end.Flag(&p.closeArgs.Wait, "wait for a working lane to stop (an unknown one to reach idle, done or blocked), "+
+		"then close it", "--wait")
+	end.Flag(&p.closeArgs.Force, "close a working or unknown lane too, stopping its harness (with --cascade, its "+
+		"lanes too; with --wait, once the wait times out); the usage log records it as forced", "--force")
+	cli.Func(end, &p.closeArgs.TimeoutMin, floatValue, fmt.Sprintf("bound for --wait (default %d)", CloseWaitMin),
+		"--timeout-min").Metavar("TIMEOUT_MIN")
+	end.Flag(&p.closeArgs.Cascade, "a coordinator lane: close its own lanes first (else refused while it has any), "+
+		"then it; one that does not close leaves it open", "--cascade")
+
+	again := p.command("reroute", "restart a lane that hit its quota on its role's next route", true)
+	again.Arg(&p.lane, "lane", cli.One, "")
+	p.rerouteRouteOpt = again.Int(&p.rerouteRoute, "start entry N of its role's chain as it is (default: walk on "+
+		"from the entry after the failed one)", "--route").Metavar("N")
+	p.rerouteReasonOpt = again.String(&p.rerouteReason, "why, when its last outcome is no recorded quota or credit "+
+		"failure (else refused)", "--reason").Metavar("TEXT")
+
+	listing := p.command("status", "name your own pane, list your lanes and what needs you", true)
+	listing.Flag(&p.all, "every recorded lane, not only yours (and your workspace's orphans)", "--all")
+	listing.Flag(&p.asJSON, "print the rows as JSON", "--json")
+
+	reader := p.command("read", "print the lane's recent screen, read on the lane's machine", true)
+	reader.Arg(&p.lane, "lane", cli.One, "lane name (or pane ID)")
+	p.linesOpt = reader.Int(&p.lines, "last N lines (default: the lane's multiplexer's)", "--lines").Metavar("N")
+
+	shown := p.command("result", "print the lane's result file, read on the lane's machine", true)
+	shown.Arg(&p.lane, "lane", cli.One, "")
+	p.fileOpt = shown.String(&p.file, "another file there (default: the recorded one)", "--file").Metavar("PATH")
+	p.resultLines = ResultLines
+	p.resultFileOpt = p.fileOpt
+	shown.Int(&p.resultLines, fmt.Sprintf("last N lines (default %d)", ResultLines), "--lines").Metavar("N")
+
+	copier := p.command("put", "copy a local file into the lane's directory on its machine", true)
+	copier.Arg(&p.lane, "lane", cli.One, "")
+	copier.Arg(&p.source, "source", cli.One, "a file on this machine")
+	p.putNameOpt = copier.String(&p.putName, "file name there (default: the source's)", "--name")
+
+	briefer := p.command("brief", "write the lane's assignment: task plus standing lane rules", true)
+	briefer.Arg(&p.brief.Lane, "lane", cli.One, "")
+	briefer.String(&p.brief.Task, "your text, with sections headed Objective and Acceptance (a path on this machine)",
+		"--task").Required().Metavar("FILE")
+	p.writesOpt = briefer.Append(&p.brief.Writes, "a path, app or system the lane may change (repeatable)",
+		"--writes").Metavar("WHAT")
+	p.readOnlyOpt = briefer.Flag(&p.brief.ReadOnly, "the lane changes nothing but its result file", "--read-only")
+	briefer.Exclusive(p.writesOpt, p.readOnlyOpt)
+	p.branchOpt = briefer.String(&p.brief.Branch, "default: the --wt-branch of start, else the local cwd's branch",
+		"--branch")
+	briefer.Append(&p.brief.Skill, "a skill to load (repeatable)", "--skill").Metavar("NAME")
+	briefer.Append(&p.brief.Check, "a check to run (repeatable)", "--check").Metavar("COMMAND")
+	briefer.Append(&p.brief.Service, "a shared or rate-limited service and how this lane may use it (repeatable)",
+		"--service").Metavar("RULE")
+	p.forgeOpt = briefer.String(&p.brief.Forge, "the Git and forge authority it carries", "--forge").Metavar("TEXT")
+	p.briefResultOpt = briefer.String(&p.brief.Result, "absolute result path on the lane's machine (default: a new "+
+		"one in its directory)", "--result").Metavar("PATH")
+	requiredGroup(briefer, "[--writes WHAT | --read-only]", "(--writes WHAT | --read-only)")
+
+	p.watch.TimeoutMin = 60
+	watcher := p.command("watch", "wait on several lanes: the first event of any of them, at once", true)
+	watcher.Args(&p.watch.Lanes, "lanes", cli.Some, "")
+	cli.Func(watcher, &p.watch.TimeoutMin, floatValue, "bound (default 60)", "--timeout-min").Metavar("TIMEOUT_MIN")
+	p.asNameOpt = watcher.String(&p.asName, "who reads the outcomes, outside a pane (default: your pane, else "+
+		"\"default\")", "--as").Metavar("NAME")
+	watchForeground := watcher.Flag(&p.watch.Foreground, "wait here (implied in Claude Code)", "--foreground")
+	watchThread := watcher.String(&p.watch.Thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
+	watcher.Exclusive(watchForeground, watchThread)
+
+	p.checkpointKind = CheckpointKinds[0]
+	mark := p.command("checkpoint", "from a lane's own pane: wake its coordinator's armed wait", true)
+	p.textArg = mark.Arg(&p.text, "text", cli.Optional, "what the coordinator should know or decide (or --file)")
+	p.fileOpt2(mark)
+	mark.String(&p.checkpointKind, "summary (default: news a watch may batch), question (the coordinator must "+
+		"decide; you go on) or alert (something broke or is at risk): a question or an alert wakes every watch at "+
+		"once", "--kind").Choices(CheckpointKinds...)
+
+	p.days = PruneDays
+	pruner := p.command("prune", "remove this machine's archives of closed lanes older than N days", true)
+	cli.Func(pruner, &p.days, floatValue, fmt.Sprintf("remove the archives closed more than N days ago (default %s)",
+		pyjson.FormatG(PruneDays)), "--days").Metavar("N")
+	pruner.Flag(&p.dryRun, "only list each archive and whether it would go", "--dry-run")
+	pruner.Flag(&p.asJSON, "print the rows as JSON", "--json")
+
+	routes := p.command("route", "show each role's route chain and the entry a start takes now", true)
+	routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table)").Choices(Roles...)
+	routes.Flag(&p.asJSON, "print the chains as JSON", "--json")
+
+	quotas := p.command("quota", "list, mark or clear the quota markers start --role skips", true)
+	quotas.Arg(&p.quota.Action, "action", cli.Optional, "default: list (read-only)").Choices("list", "mark", "clear")
+	quotas.Arg(&p.quota.Target, "target", cli.Optional, "a role (its primary route in the routing table) or a key "+
+		"<kind>[/<model>]; clear without one clears every marker").Metavar("ROLE|KEY")
+	p.hoursOpt = cli.Func(quotas, &p.hours, floatValue, "mark: how long, up to 840 (35 days; default "+
+		"LANE_QUOTA_HOURS, 5)", "--hours").Metavar("N")
+	p.untilOpt = quotas.String(&p.until, "mark: until this ISO time (local without an offset)", "--until").
+		Metavar("TIME")
+	quotas.Flag(&p.quota.UntilCleared, "mark: until quota clear lifts it", "--until-cleared")
+	quotas.Flag(&p.quota.JSON, "list: print the markers as JSON", "--json")
+
+	topic := p.command("help", "what several commands share, by topic", true)
+	topic.Arg(&p.topic, "topic", cli.Optional, "").Choices(append(append([]string{}, TopicsOrder...), "all")...)
+
+	inner := p.command("forwarded", "", false)
+	inner.Int(&p.iface, "", "--interface").Required()
+
+	remote := p.command("remote", "pause or resume new remote lanes on this machine (a cutover)", true)
+	remote.Args(&p.rest, "rest", cli.Remainder, "").Metavar("pause [REASON] | resume | status [--json]")
+
+	for _, name := range []string{"send", "wait"} {
+		help := "wait for a lane to settle or to finish its result file"
+		if name == "send" {
+			help = "submit a prompt or reply, then wait"
+		}
+		command := p.command(name, help, true)
+		command.Arg(&p.send.Lane, "lane", cli.One, "lane name (or pane ID)")
+		if name == "send" {
+			p.sendTextArg = command.Arg(&p.sendText, "text", cli.Optional, "prompt or reply to submit (or --file)")
+			p.sendFileOpt = command.String(&p.file, "submit this file's text instead (a path on this machine): no "+
+				"shell quoting", "--file").Metavar("PATH")
+			command.Flag(&p.send.Brief, fmt.Sprintf("submit the kickoff prompt of the brief `%s brief` wrote and wait "+
+				"on its result file", Tool), "--brief")
+			command.Flag(&p.send.NoWait, "submit only: arm no wait and leave an armed wait running", "--no-wait")
+			command.Flag(&p.send.NewResult, "allocate a new result file in the lane's directory on its machine, name "+
+				"it in the prompt and wait on it", "--new-result")
+		}
+		p.send.TimeoutMin = 60
+		cli.Func(command, &p.send.TimeoutMin, floatValue, "bound for the wait (default 60)", "--timeout-min").
+			Metavar("TIMEOUT_MIN")
+		command.Flag(&p.send.CloseOnDone, "with a result file (its assignment's): close the lane after RESULT: done "+
+			"once it is idle, never after BLOCKED", "--close-on-done")
+		foreground := command.Flag(&p.send.Foreground, "wait here and print the outcome (Pi; implied in Claude Code)",
+			"--foreground")
+		thread := command.String(&p.send.Thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
+		command.Exclusive(foreground, thread)
+		command.Flag(&p.send.NoDetach, "", "--no-detach").Suppress()
+		p.sendAsOpt[name] = command.String(&p.asName, "who reads the outcome, outside a pane (default: your pane, else \"default\"): "+
+			"each caller gets each outcome once", "--as").Metavar("NAME")
+	}
+	return p
+}
+
+// fileOpt2 is checkpoint's --file.
+func (p *parsed) fileOpt2(mark *cli.Parser) {
+	p.fileOpt = mark.String(&p.file, "take the text from this file", "--file").Metavar("PATH")
+}
+
+// requiredGroup shows a required mutually exclusive group in parentheses in the usage (argparse's required=True
+// group); main checks that one of its options was given.
+func requiredGroup(parser *cli.Parser, optional, required string) {
+	usage := strings.TrimSuffix(strings.TrimPrefix(parser.FormatUsage(), "usage: "), "\n")
+	parser.Usage = strings.Replace(usage, optional, required, 1)
+}
+
+// ShowHelp is `lane help [topic]`.
+func ShowHelp(topic string) int {
+	switch topic {
+	case "all":
+		fmt.Fprintln(stdout, pyStrip(ToolWords(Usage)))
+		fmt.Fprintf(stdout, "\n%s\n", pyRstrip(ToolWords(Synopsis)))
+		for _, name := range CommandHelpOrder {
+			fmt.Fprintf(stdout, "\n== %s %s\n\n%s\n", Tool, name, ToolWords(CommandHelp[name]))
+		}
+		for _, name := range TopicsOrder {
+			fmt.Fprintf(stdout, "\n== %s\n\n%s\n", name, ToolWords(Topics[name]))
+		}
+	case "":
+		fmt.Fprintf(stdout, "%s help <topic>: %s, all. A command's rules: %s <command> --help.\n", Tool,
+			strings.Join(TopicsOrder, ", "), Tool)
+	default:
+		fmt.Fprintln(stdout, ToolWords(Topics[topic]))
+	}
+	return 0
+}
+
+// Main is `lane`'s command line with backend for new lanes ("" for none chosen: only the commands keyed by a lane
+// record run); `guard` prints its retirement and exits 2 (mux_dispatch.core.run_lane).
+// brokenPipes makes a write to a closed pipe an EPIPE error here, never the end of this process, as Python ignores
+// SIGPIPE (a foreground outcome nobody reads is then recorded as not delivered); handled, not ignored, so the
+// commands this process starts get the default disposition back at exec.
+var brokenPipes sync.Once
+
+func Main(argv []string, backend string) int {
+	brokenPipes.Do(func() { signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) })
+	resetCtx()
+	LauncherBackend, Tool = backend, "lane"
+	commandWords = append([]string{Tool}, argv...)
+	if len(argv) > 0 && argv[0] == "guard" {
+		fmt.Fprintln(stderr, GuardRetired)
+		return 2
+	}
+	if err := loadConfig(); err != nil { // Python's import-time ValueError: its traceback ends with this line
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if len(argv) > 0 && argv[0] == "allow" {
+		fmt.Fprintf(stderr, "%s allow: retired with the lane authority guard (#167): lanes hold no capabilities.\n", Tool)
+		return 2
+	}
+	p := buildParser()
+	if code, ok := p.top.Run(argv); !ok {
+		return code
+	}
+	command := p.top.Chosen().Name()
+	if command == "help" {
+		return ShowHelp(p.topic)
+	}
+	if code, done := p.plainCommand(command); done {
+		return code
+	}
+	return p.sendOrWait(command)
+}
+
+// usageError prints a parser.error of the top parser: exit 2.
+func (p *parsed) usageError(message string) int {
+	p.top.PrintError(message)
+	return cli.ExitUsage
+}
+
+// laneFailure is a caught LaneError: `lane <command>: <error>` and its exit code; a forwarded command's trailer
+// learns a login or startup-quota refusal.
+func (p *parsed) laneFailure(command string, err error) int {
+	var arg *ArgError
+	if errorsAs(err, &arg) {
+		return p.usageError(arg.Message)
+	}
+	var exit *exitError
+	if errorsAs(err, &exit) {
+		return exit.code
+	}
+	failure := asLane(err)
+	if failure == nil {
+		panic(err)
+	}
+	fmt.Fprintf(stderr, "%s %s: %s\n", Tool, command, failure.Message)
+	if ForwardResult != nil && failure.Kind == loginFailedErr {
+		ForwardResult.Set("login_failed", true)
+	}
+	if ForwardResult != nil && failure.Kind == startupQuotaErr {
+		ForwardResult.Set("startup_quota", failure.Reason)
+	}
+	return failure.Code
+}
+
+// plainCommand runs every command but send and wait: (its exit code, true); (0, false) for those two.
+func (p *parsed) plainCommand(command string) (code int, done bool) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err, ok := recovered.(error)
+			if !ok || (asLane(err) == nil && !isArgError(err)) {
+				panic(recovered)
+			}
+			code, done = p.laneFailure(command, err), true
+		}
+	}()
+	if command == "send" || command == "wait" {
+		return 0, false
+	}
+	code, err := p.dispatch(command)
+	if err != nil {
+		return p.laneFailure(command, err), true
+	}
+	return code, true
+}
+
+func isArgError(err error) bool {
+	var arg *ArgError
+	return errorsAs(err, &arg)
+}

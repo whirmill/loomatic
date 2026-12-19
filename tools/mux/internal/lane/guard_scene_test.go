@@ -1,0 +1,241 @@
+package lane
+
+// The Scene of tools/mux/tests/lane/test_lane_guard.py: a state directory with lane fix-auth in pane w1:p4, a
+// service record and the in-memory fake provider, the guard run in process.
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/fakes"
+	"github.com/whirmill/loomatic/tools/mux/internal/provider"
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+// guardFake is the fake provider with the members a test patches: its name, ID keys, child environment and agent
+// state calls.
+type guardFake struct {
+	*fakes.Provider
+	name       string
+	idKeys     []string
+	childEnv   func() ([]provider.KV, error)
+	namedState func(string) (string, error)
+	paneState  func(string) (string, error)
+}
+
+func (g *guardFake) Name() string {
+	if g.name != "" {
+		return g.name
+	}
+	return g.Provider.Name()
+}
+
+func (g *guardFake) IDKeys() []string {
+	if g.idKeys != nil {
+		return g.idKeys
+	}
+	return g.Provider.IDKeys()
+}
+
+func (g *guardFake) ChildEnv() ([]provider.KV, error) {
+	if g.childEnv != nil {
+		return g.childEnv()
+	}
+	return g.Provider.ChildEnv()
+}
+
+func (g *guardFake) NamedAgentState(name string) (string, error) {
+	if g.namedState != nil {
+		return g.namedState(name)
+	}
+	return g.Provider.NamedAgentState(name)
+}
+
+func (g *guardFake) AgentState(id string) (string, error) {
+	if g.paneState != nil {
+		return g.paneState(id)
+	}
+	return g.Provider.AgentState(id)
+}
+
+// guardLaneFiles is where a lane's files are in its .meta (mux_shared.LANE_FILES).
+var guardLaneFiles = map[string]string{".lane": "lane.json", ".forward": "forward.json", ".pid": "pid", ".watch": "watch",
+	".remote-pid": "remote-pid"}
+
+type guardScene struct {
+	t                                            *testing.T
+	base, state, lanes, services, log, serviceBn string
+	fake                                         *guardFake
+	serial                                       int
+}
+
+func newGuardScene(t *testing.T) *guardScene {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	s := &guardScene{t: t, base: base, state: base + "/state", lanes: base + "/state/lane", services: base + "/state/herdr-service",
+		log: base + "/service.log", serviceBn: base + "/mux-service"}
+	os.MkdirAll(s.lanes, 0o755)
+	os.MkdirAll(s.services, 0o755)
+	t.Setenv("XDG_STATE_HOME", s.state)
+	t.Setenv("LANE_GUARD_SETTLE_S", "0")
+	t.Setenv("FAKE_LOG", s.log)
+	writeScript(t, s.serviceBn, "#!/bin/sh\necho \"$* MUX_BACKEND=${MUX_BACKEND:-} PATH=${PATH%%:*}\" >> \"$FAKE_LOG\"\n")
+	setConstants(t, map[string]any{"mux_lane.guard.SERVICE_BIN": s.serviceBn})
+	resetCtx()
+	loadConfig()
+	t.Cleanup(resetCtx)
+	s.fake = &guardFake{Provider: fakes.New()}
+	s.pane("w1:p4", "fix-auth", "", "")
+	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "kind": "codex"})
+	writeJSONFile(t, s.services+"/tunnel.json", map[string]any{"pane_id": "w1:p6", "command": []string{"ssh", "-N", "box"}})
+	return s
+}
+
+// pane puts a pane in the fake's table (agent, name: "" for none).
+func (s *guardScene) pane(id, label, agent, name string) *fakes.Pane {
+	s.serial++
+	pane := &fakes.Pane{PaneID: id, Label: label, Workspace: "ws1", Instance: 100 + s.serial, PID: 4242, Env: map[string]string{}}
+	if agent != "" {
+		pane.Agent = &agent
+	}
+	if name != "" {
+		pane.AgentName = &name
+	}
+	if _, had := s.fake.Panes[id]; !had {
+		s.fake.Order = append(s.fake.Order, id)
+	}
+	s.fake.Panes[id] = pane
+	return pane
+}
+
+func (s *guardScene) setAgent(id, state string) { s.fake.Panes[id].Agent = &state }
+
+func (s *guardScene) file(name, suffix string) string {
+	path := filepath.Join(s.lanes, name, ".meta", guardLaneFiles[suffix])
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	return path
+}
+
+func (s *guardScene) record(name, suffix string, record map[string]any) {
+	writeJSONFile(s.t, s.file(name, suffix), record)
+}
+
+func (s *guardScene) start(lane string) *pyjson.Object {
+	return pyjson.ReadObject(filepath.Join(s.lanes, lane, ".meta", "lane.json"))
+}
+
+// assign is `lane send`'s snapshot of a send to lane (rotating: a new assignment), keyed to the pane instance its
+// start record names (identity: written into it) or the one the provider names now; sent 0: now.
+func (s *guardScene) assign(lane, result string, sent float64, rotating, identity bool) {
+	s.t.Helper()
+	path := filepath.Join(s.lanes, lane, ".meta", "lane.json")
+	start := map[string]any{}
+	json.Unmarshal([]byte(fileText(path)), &start)
+	where, err := InstanceOf(s.fake, start["pane_id"].(string))
+	if err != nil || where == nil {
+		s.t.Fatal(err)
+	}
+	if identity {
+		start["server"], start["instance"], start["backend"] = where.Server, where.Instance, where.Provider
+		writeJSONFile(s.t, path, start)
+	}
+	directory, _ := LaneMeta(lane)
+	var at *float64
+	if sent != 0 {
+		at = &sent
+	}
+	if _, _, err := Begin(directory, *where, lane, rotating, result, nil, at); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// told is the lane's assignment record's (announced, delivered) digests.
+func (s *guardScene) told(lane string) [2]any {
+	directory, _ := LaneMeta(lane)
+	record := ReadAssignment(directory)
+	if record == nil {
+		return [2]any{nil, nil}
+	}
+	return [2]any{record.Value("announced"), record.Value("delivered")}
+}
+
+// deliver: a wait or watch delivered the result in path.
+func (s *guardScene) deliver(lane, path string) {
+	s.t.Helper()
+	directory, _ := LaneMeta(lane)
+	record := ReadAssignment(directory)
+	where := Instance{pyjson.Str(record.Value("provider")), pyjson.Str(record.Value("server")), pyjson.Str(record.Value("pane")),
+		pyjson.Str(record.Value("instance"))}
+	if written, err := Deliver(directory, where, pyjson.Str(record.Value("send_id")), pyjson.NewObject("delivered", digestOf(s.t, path)), nil); written == nil {
+		s.t.Fatal("not delivered", err)
+	}
+}
+
+// sleeper is a process whose command line ends with argv, killed with the test.
+func (s *guardScene) sleeper(argv ...string) int {
+	command := exec.Command("sh", append([]string{"-c", "sleep 60; :"}, argv...)...)
+	if err := command.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { command.Process.Kill(); command.Wait() })
+	return command.Process.Pid
+}
+
+func (s *guardScene) arm(lane, suffix string, argv ...string) {
+	if len(argv) == 0 {
+		argv = []string{"lane", "wait", lane}
+	}
+	s.record(lane, suffix, map[string]any{"pid": s.sleeper(argv...), "lane": lane})
+}
+
+type guardNotice struct{ title, body string }
+
+// fire is the notices one event gave; each asked for its body uncut.
+func (s *guardScene) fire(pane, status, kind string) []guardNotice {
+	s.t.Helper()
+	if kind == "" {
+		kind = "pane.agent_status_changed"
+	}
+	s.fake.Notices = nil
+	if code := Hook(s.fake, kind, pane, status); code != 0 {
+		s.t.Fatal(code)
+	}
+	var out []guardNotice
+	for _, notice := range s.fake.Notices {
+		if !notice.Whole {
+			s.t.Errorf("a cut notice: %v", notice)
+		}
+		out = append(out, guardNotice{notice.Title, notice.Body})
+	}
+	return out
+}
+
+func (s *guardScene) servicesCalled() []string {
+	if !exists(s.log) {
+		return nil
+	}
+	return splitLines(fileText(s.log))
+}
+
+// coordinate records lanes started by coordinator pane w1:p1 (idle); states: an agent's state by its name (its
+// recorded pane) or by a pane ID.
+func (s *guardScene) coordinate(states map[string]string, lanes map[string]map[string]any) {
+	s.pane("w1:p1", "coord", "idle", "")
+	for lane, record := range lanes {
+		record["coordinator"] = "w1:p1"
+		s.record(lane, ".lane", record)
+	}
+	for name, state := range states {
+		if pane, ok := s.fake.Panes[name]; ok {
+			pane.Agent = &state
+			continue
+		}
+		id := "w1:x-" + name
+		if record, ok := lanes[name]; ok && record["pane_id"] != nil {
+			id = record["pane_id"].(string)
+		}
+		s.pane(id, name, state, name)
+	}
+}

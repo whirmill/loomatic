@@ -1,0 +1,992 @@
+package lane
+
+// `lane watch`: the wait on several lanes (watching.py).
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/mux/internal/provider"
+	"github.com/whirmill/loomatic/tools/mux/internal/pyjson"
+)
+
+// WatchName is how a watch's messages begin: "Herdr watch" or "Rex watch" for `lane` on Herdr or Rex, "lane watch"
+// for `lane` with no backend chosen.
+func WatchName() string {
+	if LauncherBackend == "" {
+		return "lane watch"
+	}
+	return LauncherLabel() + " watch"
+}
+
+// WatchSpec is what a watch judges a lane by: its assignment record as this caller sees it (view nil: no send, no
+// result file).
+func WatchSpec(lane string, view *View) *pyjson.Object {
+	marker := pyjson.NewObject("time", 0.0)
+	file := ""
+	if view != nil {
+		marker = view.Marker()
+		file = view.ResultPath()
+	}
+	spec, _ := marker.Value("checkpoints").(*pyjson.Object)
+	delivered, _ := marker.Value("delivered").(*pyjson.Object)
+	kept := pyjson.NewObject()
+	for _, key := range []string{"time", "assigned", "answered", "at_send"} {
+		if marker.Has(key) {
+			kept.Set(key, marker.Value(key))
+		}
+	}
+	if delivered.Len() > 0 {
+		kept.Set("delivered", delivered)
+	}
+	kept.Set("reported", sortedStrings(ReportedOf(marker)))
+	checkpoints := any(spec)
+	if spec == nil {
+		checkpoints = pyjson.NewObject("lane", lane, "file", nil, "pattern", CheckpointPat, "log", 0, "lines", 0)
+	}
+	return pyjson.NewObject("lane", lane, "file", strOrNone(file), "marker", kept,
+		"result_unsettled", ResultUnsettledOf(marker), "checkpoints", checkpoints, "baseline", spec == nil,
+		"notice", true)
+}
+
+// SpecTracker is a watch's tracker of one lane on this machine: a result delivered before is complete, not news, and
+// an idle lane is owed nothing before its first send; with no baseline from a send, the checkpoints there now are
+// the baseline.
+func SpecTracker(spec *pyjson.Object) (*Tracker, error) {
+	given, _ := spec.Value("marker").(*pyjson.Object)
+	marker := pyjson.NewObject("time", 0.0)
+	if given.Len() > 0 {
+		marker = given.Copy()
+	}
+	marker.Set("checkpoints", spec.Value("checkpoints"))
+	var unsettled bool
+	if spec.Has("result_unsettled") {
+		unsettled = pyjson.Truthy(spec.Value("result_unsettled"))
+	} else {
+		unsettled = ResultUnsettledOf(marker)
+	}
+	path := ""
+	if spec.Truthy("file") {
+		path = expandUser(pyjson.Str(spec.Value("file")))
+	}
+	options := TrackerOptions{NotOwed: !pyjson.Truthy(given.Value("time")), Notice: spec.Truthy("notice"),
+		ResultUnsettled: &unsettled, QuietS: numberOf(spec.Value("quiet_s")), IdleS: numberOf(spec.Value("idle_s"))}
+	tracker, err := NewTracker(pyjson.Str(spec.Value("lane")), path, marker, options)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Truthy("baseline") {
+		tracker.Baseline()
+	}
+	return tracker, nil
+}
+
+// numberOf is a JSON number as a float (nil for anything else, a bool included).
+func numberOf(value any) *float64 {
+	if _, isBool := value.(bool); isBool || value == nil {
+		return nil
+	}
+	number, ok := pyjson.Float(value)
+	if !ok {
+		return nil
+	}
+	return &number
+}
+
+// Epoch is a checkpoint's lane-side time when it is a finite Unix epoch, else nil.
+func Epoch(value any) any {
+	number := numberOf(value)
+	if number == nil || math.IsInf(*number, 0) || math.IsNaN(*number) {
+		return nil
+	}
+	return *number
+}
+
+// FollowHere follows this machine's lanes until one ends: on the event bus (FollowEvents, on the held subscription
+// when given), else by polling them every WatchPollS. Returns (the lanes that ended, why it stopped otherwise, why
+// the event bus was not used).
+func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool, tick *float64, bus bool,
+	held *Held) ([]Found, string, string, error) {
+	unavailable := ""
+	names := map[string]bool{}
+	name := ""
+	for _, tracker := range trackers {
+		names[tracker.Backend] = true
+		name = tracker.Backend
+	}
+	reason := "lanes on more than one multiplexer (Herdr and Rex)"
+	if len(names) == 1 {
+		reason = Named(name).EventsUnavailableReason()
+	}
+	if bus && reason == "" {
+		found, why, err := FollowEvents(trackers, deadline, FollowOptions{Alive: alive, Stop: stop, Tick: tick,
+			Held: held})
+		if err == nil {
+			return found, why, "", nil
+		}
+		if !eventsUnavailable(err) {
+			return nil, "", "", err
+		}
+		unavailable = errText(err)
+	} else if bus {
+		unavailable = reason
+	}
+	var waker *provider.Waker
+	if held != nil {
+		held.Close() // polled: no stream
+		waker = held.Waker
+	}
+	step := tick
+	if waker == nil && held != nil {
+		step = held.Tick(tick)
+	}
+	pause := WatchPollS
+	if step != nil && *step != 0 {
+		pause = *step
+	}
+	for {
+		now := laneNow()
+		for _, tracker := range trackers {
+			tracker.Refresh()
+		}
+		var found []Found
+		for _, tracker := range trackers {
+			if verdict := tracker.Judge(&now); verdict.Ends {
+				found = append(found, Found{tracker, verdict})
+			}
+		}
+		if len(found) > 0 {
+			return reconcile(trackers, found, &now), "", unavailable, nil
+		}
+		left := deadline.Sub(laneNow())
+		if left <= 0 {
+			return nil, "timeout", unavailable, nil
+		}
+		if alive != nil && !alive() {
+			return nil, "coordinator_gone", unavailable, nil
+		}
+		end := laneNow().Add(min(left, seconds(WatchPollS)))
+		for laneNow().Before(end) {
+			if stop != nil && stop() {
+				return nil, "stopped", unavailable, nil
+			}
+			wait := max(0, min(end.Sub(laneNow()), seconds(pause)))
+			if waker != nil {
+				wakerWait(waker, wait)
+			} else {
+				laneSleep(wait)
+			}
+		}
+	}
+}
+
+// told is one outcome a watch reports: (lane, kind, state, summary line).
+type told struct{ lane, kind, state, line string }
+
+// Watch is `lane watch`: the lanes, where each runs, and what the caller is told about them. It ends at the first
+// wake that finds an outcome, whatever its kind: that wake's outcomes (every other lane judged once more with it),
+// with a summary and one re-arm line.
+type Watch struct {
+	Lanes    []string
+	Who      string
+	views    map[string]*View
+	Minutes  float64
+	deadline time.Time
+	notes    []string
+	dropped  map[string]bool
+	trackers map[string]*Tracker
+	waker    *provider.Waker
+	held     *Held
+	told     []told
+	Lines    map[string]string
+	order    []string // Lines' keys in the order they were first told (a Python dict's)
+}
+
+// watchLineOrder is WatchLines' keys in insertion order (WatchLanes sets both).
+var watchLineOrder []string
+
+// NewWatch is a watch of lanes for minutes, judged by who's cursors.
+func NewWatch(lanes []string, minutes float64, who string) *Watch {
+	waker := provider.NewWaker()
+	unwoken := 2.0
+	return &Watch{Lanes: unique(lanes), Who: who, views: map[string]*View{}, Minutes: minutes,
+		deadline: laneNow().Add(seconds(minutes * 60)), dropped: map[string]bool{}, trackers: map[string]*Tracker{},
+		waker: waker, held: &Held{Waker: waker, UnwokenTick: &unwoken}, Lines: map[string]string{}}
+}
+
+// unique is list(dict.fromkeys(items)).
+func unique(items []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// groups is the lanes still recorded here; lanes without a start record are dropped.
+func (w *Watch) groups() []string {
+	var local []string
+	for _, lane := range w.Lanes {
+		record := pyjson.NewObject()
+		if exists(StatePath(lane, ".lane")) {
+			record = LaneRecord(lane)
+		}
+		if record.Len() == 0 {
+			if !w.dropped[lane] {
+				w.dropped[lane] = true
+				delete(w.trackers, lane)
+				w.notes = append(w.notes, lane+": no start record here (closed, or never started here): dropped")
+			}
+			continue
+		}
+		if record.Truthy("machine") {
+			if !w.dropped[lane] {
+				w.dropped[lane] = true
+				w.notes = append(w.notes, fmt.Sprintf("%s: started on %s before forwarding (#220): watch it there; "+
+					"dropped", lane, pyjson.Str(record.Value("machine"))))
+			}
+			continue
+		}
+		local = append(local, lane)
+	}
+	return local
+}
+
+// tracker is this machine's lane, followed across polls and events; a new send starts a new tracker.
+func (w *Watch) tracker(lane string) (*Tracker, error) {
+	tracker := w.trackers[lane]
+	if tracker == nil || tracker.Since != w.sent(lane) {
+		view := ViewOf(lane, w.Who, nil, false)
+		w.views[lane] = view
+		made, err := SpecTracker(WatchSpec(lane, view))
+		if err != nil {
+			return nil, err
+		}
+		tracker = made
+		w.trackers[lane] = tracker
+	}
+	return tracker, nil
+}
+
+func (w *Watch) sent(lane string) float64 { return SentTime(lane, nil) }
+
+// watchEvent is one lane's outcome message, with its kind.
+type watchEvent struct{ kind, message string }
+
+// localEvents are this machine's lanes that ended: their reported outcomes and events.
+func (w *Watch) localEvents(found []Found) []watchEvent {
+	var events []watchEvent
+	for _, item := range found {
+		tracker, verdict := item.Tracker, item.Verdict
+		news := tracker.News
+		var counts *pyjson.Object
+		if (verdict.Kind == OutcomeCheckpoint || verdict.Kind == OutcomeResult) && tracker.Spec != nil {
+			logs, _ := pyjson.Int(news.Value("log"))
+			lines, _ := pyjson.Int(news.Value("lines"))
+			counts = tracker.Spec.Copy().Set("log", logs).Set("lines", lines)
+		}
+		var job *watchJob
+		if verdict.Job != nil {
+			job = &watchJob{verdict.Job.String(), verdict.Job.AgeS, tracker.IdleS(laneNow())}
+		}
+		texts, _ := pyjson.List(news.Value("texts"))
+		events = append(events, w.event(tracker.Lane, "", tracker.Path, tracker.Marker, verdict, tracker.State,
+			orList(texts), job, copySet(tracker.Reported), counts, news.Value("kinds"), news.Value("checkpoint_t")))
+	}
+	return events
+}
+
+// watchJob is a job notice's (job, age_s, idle_s).
+type watchJob struct {
+	text string
+	age  float64
+	idle *float64
+}
+
+// event is what the caller reads about one lane's outcome, staged for its record and cursor.
+func (w *Watch) event(lane, label, file string, marker *pyjson.Object, verdict Verdict, state string, texts []any,
+	job *watchJob, reported map[string]bool, checkpoints *pyjson.Object, kinds, checkpointT any) watchEvent {
+	kind, message := w.message(lane, label, file, verdict, state, texts, job)
+	spent := pyjson.NewObject()
+	if kind == "failed" {
+		more, fields := QuotaOnFailure(lane, verdict.Detail, "watch")
+		message += more
+		if fields != nil {
+			spent = fields
+		}
+	}
+	if _, ok := w.Lines[lane]; !ok {
+		w.order = append(w.order, lane)
+	}
+	w.Lines[lane] = message
+	w.told = append(w.told, told{lane, kind, state, summaryLine(lane, label, kind, verdict, state)})
+	fields := pyjson.NewObject("via", "watch", "state", strOrNone(state), "machine", strOrNone(label),
+		"reported", nilSet(reported), "checkpoints", nilObject(checkpoints))
+	if kind == "checkpoint" {
+		var given []any
+		if items, ok := kinds.([]any); ok {
+			for _, item := range items {
+				given = append(given, pyjson.Str(item))
+			}
+		}
+		fields.Set("kinds", orNilList(given)).Set("checkpoint_t", Epoch(checkpointT))
+	}
+	switch kind {
+	case "result":
+		sha := any(nil)
+		if label == "" && file != "" {
+			sha = strOrNone(Digest(file))
+		}
+		fields.Set("line", verdict.Detail).Set("sha256", sha).Set("file", strOrNone(file))
+	case "checkpoint":
+		fields.Set("texts", texts)
+	case "failed", "quiet":
+		fields.Set("line", verdict.Detail)
+		fields.Update(spent)
+	case "idle-on-job":
+		var text, age, idle any
+		if job != nil {
+			text, age = job.text, job.age
+			if job.idle != nil {
+				idle = *job.idle
+			}
+		}
+		fields.Set("job", text).Set("age_s", age).Set("idle_s", idle)
+	}
+	if view := w.views[lane]; label == "" && view != nil {
+		staged := kind
+		if kind == "idle-on-job" {
+			staged = "job"
+		}
+		Stage(view, staged, fields)
+	}
+	return watchEvent{kind, message}
+}
+
+// orNilList is `list or None`.
+func orNilList(items []any) any {
+	if len(items) == 0 {
+		return nil
+	}
+	return items
+}
+
+// message is what the coordinator reads about one lane's outcome.
+func (w *Watch) message(lane, label, file string, verdict Verdict, state string, texts []any,
+	job *watchJob) (string, string) {
+	where := ""
+	if label != "" {
+		where = " on " + label
+	}
+	name, _ := LaneBackendName(lane)
+	mux := Named(name).Label()
+	tool := Tool
+	unknown := orDefault(state, "unknown")
+	kind := string(verdict.Kind)
+	switch verdict.Kind {
+	case OutcomeResult:
+		message := fmt.Sprintf("%s lane %s: %s%s ends with %s (lane %s). %s", mux, lane, orDefault(file, "."), where,
+			pyjson.Quote(cut(verdict.Detail, 160)), unknown, ResultStep(lane, verdict.Detail, false))
+		if len(texts) > 0 {
+			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
+		}
+		return kind, message
+	case OutcomeCheckpoint:
+		return kind, fmt.Sprintf("%s lane %s%s: CHECKPOINT %s (still %s).", mux, lane, where, CheckpointText(texts),
+			unknown)
+	case OutcomeBlocked:
+		dialog := ""
+		if verdict.Detail != "" && verdict.Detail != "blocked" {
+			dialog = fmt.Sprintf(" The dialog says: %s.", pyjson.Quote(cut(verdict.Detail, 300)))
+		}
+		return kind, fmt.Sprintf("%s lane %s%s is blocked (a dialog or question):%s read it in full (%s read %s): "+
+			"%s. It ends every watch until then.", mux, lane, where, dialog, tool, lane, DialogRule)
+	case OutcomeGone:
+		return kind, fmt.Sprintf("%s lane %s%s: no agent in its pane (its harness exited or the pane closed): read "+
+			"its result, then %s close %s.", mux, lane, where, tool, lane)
+	case OutcomeFailed:
+		before := ""
+		if file != "" {
+			before = fmt.Sprintf(" before %s ended with a RESULT: line", file)
+		}
+		return kind, fmt.Sprintf("%s lane %s%s settled on a harness error%s: %s. Read its pane first (%s read %s); "+
+			"fix the cause or report it, then send again.", mux, lane, where, before,
+			pyjson.Quote(cut(verdict.Detail, 200)), tool, lane)
+	case OutcomeIdleOnJob:
+		text, age, idle := "None", 0.0, 0.0
+		if job != nil {
+			text, age = job.text, job.age
+			if job.idle != nil {
+				idle = *job.idle
+			}
+		}
+		missing := "without settling"
+		if file != "" {
+			missing = "without a RESULT: line in " + file
+		}
+		return kind, fmt.Sprintf("%s lane %s%s: JOB NOTICE: %s for %.0f min on its own background job %s, running "+
+			"%.0f min, %s. Not settled, reported once per send: read its pane (%s read %s); if it still needs that "+
+			"job, re-arm; if it waits on nothing (a stray watcher or dev server), answer or tell it to stop the job.",
+			mux, lane, where, orDefault(state, "None"), idle/60, text, age/60, missing, tool, lane)
+	case OutcomeSettled:
+		if file != "" {
+			return kind, fmt.Sprintf("%s lane %s%s settled: %s, with no background job of its own (its result in %s "+
+				"was already delivered while it was working). Read its pane (%s read %s) or close it (%s close %s).",
+				mux, lane, where, orDefault(state, "None"), file, tool, lane, tool, lane)
+		}
+		return kind, fmt.Sprintf("%s lane %s%s settled: %s, with no background job of its own (no result file to "+
+			"check: it reports in its pane or checkpoints). Read its pane (%s read %s).", mux, lane, where,
+			orDefault(state, "None"), tool, lane)
+	}
+	tail := ""
+	if verdict.Detail != "" {
+		tail = "; its screen ends with " + pyjson.Quote(cut(verdict.Detail, 200))
+	}
+	return kind, fmt.Sprintf("%s lane %s%s has been %s for %s min without a RESULT: line in %s and without a "+
+		"background job of its own%s: read its pane (%s read %s).", mux, lane, where, orDefault(state, "None"),
+		pyjson.FormatG(IdleGraceS/60), orDefault(file, "None"), tail, tool, lane)
+}
+
+// signature is what changes when a lane is started, closed or sent to: its records' stats (nothing is read).
+func (w *Watch) signature(local []string) string {
+	var rows strings.Builder
+	paths := []string{}
+	for _, lane := range w.Lanes {
+		paths = append(paths, StatePath(lane, ".lane"))
+	}
+	for _, lane := range local {
+		paths = append(paths, RecordFile(lane))
+	}
+	for _, path := range paths {
+		stat := fileStat(nil)
+		if path != "" {
+			stat = statOf(path)
+		}
+		if stat == nil {
+			rows.WriteString("None;")
+			continue
+		}
+		fmt.Fprintf(&rows, "%d,%d,%d;", stat[0], stat[1], stat[2])
+	}
+	return rows.String()
+}
+
+// Run follows the lanes until the first event (one subscription, held across rounds): (message, exit).
+func (w *Watch) Run() (string, int, error) {
+	defer w.held.Close()
+	return w.rounds()
+}
+
+func (w *Watch) rounds() (string, int, error) {
+	bus := true
+	tick := WatchTickS
+	for {
+		local := w.groups()
+		if len(local) == 0 {
+			return WatchName() + ": no recorded lane left to watch. " + strings.Join(w.notes, "; "), 0, nil
+		}
+		if !laneNow().Before(w.deadline) {
+			message, code := w.timedOut()
+			return message, code, nil
+		}
+		var trackers []*Tracker
+		sends := map[string]float64{}
+		for _, lane := range local {
+			tracker, err := w.tracker(lane)
+			if err != nil {
+				return "", 0, err
+			}
+			trackers = append(trackers, tracker)
+			sends[tracker.Lane] = tracker.Since
+		}
+		seen := w.signature(local)
+		changed := func() bool { // a lane closed or sent to: start over
+			now := w.signature(local)
+			if now == seen {
+				return false
+			}
+			seen = now
+			if !equalStrings(w.groups(), local) {
+				return true
+			}
+			for lane, since := range sends {
+				if w.sent(lane) != since {
+					return true
+				}
+			}
+			return false
+		}
+		found, why, unavailable, err := FollowHere(trackers, w.deadline, nil, changed, &tick, bus, w.held)
+		if err != nil {
+			return "", 0, err
+		}
+		if unavailable != "" && bus {
+			bus = false
+			for _, lane := range local {
+				name, _ := LaneBackendName(lane)
+				Log(StatePath(lane, ".log"), fmt.Sprintf("watch: no %s events (%s); polling every %s s",
+					Named(name).Label(), unavailable, pyjson.FormatG(WatchPollS)))
+			}
+		}
+		if why == "the lane pane kept moving" {
+			bus = false
+			w.notes = append(w.notes, fmt.Sprintf("%s: %s; polled from then on", strings.Join(local, ", "), why))
+		}
+		for _, tracker := range trackers {
+			if tracker.Error != "" && tracker.Error != "agent_not_found" && len(found) == 0 {
+				w.notes = append(w.notes, tracker.Lane+": "+tracker.Error)
+			}
+		}
+		if len(found) > 0 {
+			message, code := w.ended(w.localEvents(found))
+			return message, code, nil
+		}
+		if why == "timeout" {
+			message, code := w.timedOut()
+			return message, code, nil
+		}
+	}
+}
+
+// summaryLine is one event in the watch's closing summary: the lane, its outcome and what to run.
+func summaryLine(lane, label, kind string, verdict Verdict, state string) string {
+	where := ""
+	if label != "" {
+		where = " on " + label
+	}
+	unknown := orDefault(state, "unknown")
+	switch kind {
+	case "result":
+		return fmt.Sprintf("%s%s: result %s (lane %s): %s result %s", lane, where, pyjson.Quote(cut(verdict.Detail, 120)),
+			unknown, Tool, lane)
+	case "checkpoint":
+		return fmt.Sprintf("%s%s: checkpoint (still %s)", lane, where, unknown)
+	case "blocked", "quiet", "idle-on-job":
+		shown := kind
+		if kind == "idle-on-job" {
+			shown = "job notice"
+		}
+		return fmt.Sprintf("%s%s: %s: %s read %s", lane, where, shown, Tool, lane)
+	case "failed":
+		return fmt.Sprintf("%s%s: failed %s: %s read %s", lane, where, pyjson.Quote(cut(verdict.Detail, 80)), Tool, lane)
+	case "gone":
+		return fmt.Sprintf("%s%s: gone: %s close %s", lane, where, Tool, lane)
+	}
+	return fmt.Sprintf("%s%s: settled (%s)", lane, where, unknown)
+}
+
+// ended is every event, then the closing block: the summary and the re-arm of every lane without an outcome that
+// ends its work here.
+func (w *Watch) ended(events []watchEvent) (string, int) {
+	tail := ""
+	if len(w.notes) > 0 {
+		tail = " (" + strings.Join(w.notes, "; ") + ")"
+	}
+	var messages []string
+	for _, event := range events {
+		messages = append(messages, event.message)
+	}
+	text := strings.Join(messages, "\n") + tail
+	settled := map[string]bool{}
+	for _, item := range w.told {
+		if item.kind == "settled" || item.kind == "gone" || (item.kind == "result" && contains(SettledStates, item.state)) {
+			settled[item.lane] = true
+		}
+	}
+	others := []string{}
+	for _, lane := range w.Lanes {
+		if !w.dropped[lane] && !settled[lane] {
+			others = append(others, lane)
+		}
+	}
+	if ForwardResult != nil {
+		ForwardResult.Set("rearm", stringsAny(others))
+	}
+	plural := "s"
+	if len(w.told) == 1 {
+		plural = ""
+	}
+	text += fmt.Sprintf("\nSummary (%d event%s):", len(w.told), plural)
+	for _, item := range w.told {
+		text += "\n  " + item.line
+	}
+	if len(others) > 0 {
+		text += fmt.Sprintf("\nRe-arm: %s watch %s --timeout-min %s", Tool, strings.Join(others, " "),
+			pyjson.FormatG(w.Minutes))
+	} else {
+		text += fmt.Sprintf("\nRe-arm: nothing left to watch (every lane settled or is gone): read the results, then "+
+			"close the accepted lanes (%s close <lane>).", Tool)
+	}
+	code := CheckpointExit
+	for _, event := range events {
+		if event.kind != "checkpoint" && event.kind != "idle-on-job" {
+			code = 0
+		}
+	}
+	return text, code
+}
+
+func (w *Watch) timedOut() (string, int) {
+	tail := ""
+	if len(w.notes) > 0 {
+		tail = " (" + strings.Join(w.notes, "; ") + ")"
+	}
+	var lanes []string
+	for _, lane := range w.Lanes {
+		if !w.dropped[lane] {
+			lanes = append(lanes, lane)
+		}
+	}
+	return fmt.Sprintf("%s: no event from %s in %s min%s. Inspect them (%s status), then re-arm or report.", WatchName(),
+		strings.Join(lanes, ", "), pyjson.FormatG(w.Minutes), tail, Tool), 0
+}
+
+// stringsAny is a []string as JSON list items.
+func stringsAny(items []string) []any {
+	out := make([]any, len(items))
+	for index, item := range items {
+		out[index] = item
+	}
+	return out
+}
+
+// WatchLanes is `lane watch`'s follow: until the first wake with an outcome of any lane (message, exit); each lane's
+// own event message in WatchLines; judged by Caller's cursors.
+func WatchLanes(lanes []string, minutes float64) (string, int, error) {
+	running := NewWatch(lanes, minutes, Caller)
+	WatchLines = running.Lines
+	defer func() { watchLineOrder = running.order }()
+	return running.Run()
+}
+
+// WatchOwner is the coordinator identity for watch replacement: its pane, else its --as NAME, else its Codex thread.
+func WatchOwner(thread string) string {
+	if pane := CoordinatorPane(); pane != "" {
+		return pane
+	}
+	if Caller != DefaultCaller {
+		return Caller
+	}
+	if thread != "" {
+		return "thread:" + thread
+	}
+	return ""
+}
+
+// WatchMarkerOf is where this caller's watch on lane keeps its pid: watch-<caller>.pid in the lane's metadata
+// directory; a forwarded watch, and one on a lane of another machine, keep the legacy `.meta/watch`.
+func WatchMarkerOf(lane string) (string, error) {
+	if Forwarded != nil || watchPointer(lane) != nil {
+		return StatePath(lane, ".watch"), nil
+	}
+	meta, err := LaneMeta(lane)
+	if err != nil {
+		return "", err
+	}
+	return WatchMarker(meta, Caller)
+}
+
+// WatchArgs are `lane watch`'s arguments.
+type WatchArgs struct {
+	Lanes      []string
+	TimeoutMin float64
+	Foreground bool
+	Thread     string
+	AsName     *string
+}
+
+// WatchMain is `lane watch` in the caller's mode: foreground (Claude Code, Pi, Antigravity) or detached with a Codex
+// wake. Each lane's watch marker names it while it runs.
+func WatchMain(args *WatchArgs) (int, error) {
+	if args.TimeoutMin <= 0 {
+		return 0, argError("--timeout-min must be positive")
+	}
+	Delivery = nil
+	clearCall()
+	who, err := CallerName(CallerEnv(), args.AsName)
+	if err != nil {
+		return 0, argError("%s", errText(err))
+	}
+	Caller = who
+	var bad []string
+	for _, lane := range args.Lanes {
+		if !LaneName.MatchString(lane) {
+			bad = append(bad, lane)
+		}
+	}
+	if len(bad) > 0 {
+		return 0, argError("watch takes lane names, not %s", strings.Join(bad, ", "))
+	}
+	if !args.Foreground && args.Thread == "" {
+		args.Thread = os.Getenv("CODEX_THREAD_ID")
+		args.Foreground = args.Thread == "" && os.Getenv("CLAUDE_CODE_SESSION_ID") != ""
+	}
+	if !args.Foreground && args.Thread == "" {
+		return 0, argError("no Codex thread: run it from a Codex shell command or pass --thread; Claude Code, Pi and " +
+			"Antigravity watch with --foreground")
+	}
+	lanes := unique(args.Lanes)
+	if Forwarded == nil { // a name both here and forwarded is refused before anything
+		for _, lane := range lanes {
+			if _, err := watchCheckedLane(lane); err != nil {
+				return 0, err
+			}
+		}
+	}
+	logPath := StatePath(lanes[0], ".log")
+	owner := WatchOwner(args.Thread)
+	foreign := map[string]bool{}
+	if resumed := DetachedState(); resumed != nil { // the detached copy: the original surveyed and replaced
+		for _, lane := range pyjson.Strings(resumed.Value("foreign")) {
+			foreign[lane] = true
+		}
+		if _, _, err := Detach(nil); err != nil {
+			return 0, err
+		}
+	} else {
+		if args.Foreground && AsyncList() {
+			fmt.Fprintf(stderr, "%s watch: %s\n", Tool, AsyncRefusal)
+			Notify(Tool+" watch refused", "It ran as `... &` inside a compound shell command: run it as its own "+
+				"command.")
+			return 1, nil
+		}
+		same := map[int64][]string{}
+		var order []int64
+		for _, lane := range lanes {
+			marker, err := WatchMarkerOf(lane)
+			if err != nil {
+				return 0, err
+			}
+			running := RunningWatch(marker, lane)
+			if running == nil || running.PID == int64(os.Getpid()) {
+				continue
+			}
+			if owner != "" && running.By != "" && running.By == owner {
+				if _, ok := same[running.PID]; !ok {
+					same[running.PID] = running.Lanes
+					order = append(order, running.PID)
+				}
+			} else {
+				foreign[lane] = true
+			}
+		}
+		wanted := map[string]bool{}
+		for _, lane := range lanes {
+			wanted[lane] = true
+		}
+		var partial []int64
+		var covered []string
+		for _, pid := range order {
+			for _, lane := range same[pid] {
+				if !wanted[lane] {
+					partial = append(partial, pid)
+					covered = append(covered, same[pid]...)
+					break
+				}
+			}
+		}
+		if len(partial) > 0 {
+			covered = unique(covered)
+			union := map[string]bool{}
+			for _, lane := range append(append([]string{}, lanes...), covered...) {
+				union[lane] = true
+			}
+			pids := make([]string, len(partial))
+			for index, pid := range partial {
+				pids[index] = fmt.Sprint(pid)
+			}
+			fmt.Fprintf(stderr, "%s watch: refused: your running watch (pid %s) already watches %s, which partially "+
+				"overlaps %s (not a lane result). Run the union instead: %s watch %s\n", Tool, strings.Join(pids, ", "),
+				strings.Join(covered, ", "), strings.Join(lanes, ", "), Tool, strings.Join(sortedKeys(union), " "))
+			return 1, nil
+		}
+		if args.Foreground {
+			ownGroup()
+		}
+		replacement := fmt.Sprintf("%s watch %s", Tool, strings.Join(lanes, " "))
+		for _, pid := range order {
+			var markers []string
+			for _, lane := range same[pid] {
+				marker, _ := WatchMarkerOf(lane)
+				markers = append(markers, ReplacedMarker(marker))
+			}
+			if ReplaceWatch(int(pid), same[pid], replacement, 5.0, markers) != nil {
+				for _, lane := range same[pid] {
+					Log(StatePath(lane, ".log"), fmt.Sprintf("watch replaced pid=%d by pid=%d", pid, os.Getpid()))
+				}
+			}
+		}
+		if !args.Foreground {
+			detached, _, err := Detach(pyjson.NewObject("foreign", stringsAny(sortedKeys(foreign))))
+			if err != nil {
+				return 0, err
+			}
+			if !detached {
+				fmt.Fprintf(stdout, "armed: %s watch %s wakes Codex thread %s within %s min; log %s.\n", Tool,
+					strings.Join(lanes, " "), args.Thread, pyjson.FormatG(args.TimeoutMin), logPath)
+				return 0, nil
+			}
+		}
+	}
+	return watchArmed(args, lanes, foreign, owner, logPath)
+}
+
+// watchArmed arms the watch (its pid markers, its stop handler), follows the lanes and delivers the outcome.
+func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner, logPath string) (int, error) {
+	var owned, pidFiles, replaced []string
+	for _, lane := range lanes {
+		marker, err := WatchMarkerOf(lane)
+		if err != nil {
+			return 0, err
+		}
+		replaced = append(replaced, ReplacedMarker(marker))
+		if !foreign[lane] {
+			owned = append(owned, lane)
+			pidFiles = append(pidFiles, marker)
+		}
+	}
+	release := func() {
+		for _, pidFile := range pidFiles {
+			if record := readJSON(pidFile); record != nil {
+				if pid, ok := pyjson.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
+					if _, isBool := record.Value("pid").(bool); !isBool {
+						os.Remove(pidFile)
+					}
+				}
+			}
+		}
+	}
+	stopped := func(sig os.Signal) {
+		Current.Terminate()
+		replacedBy := WatchReplacedBy(lanes, replaced)
+		release()
+		Delivery = nil // nothing it staged reached its caller
+		if args.Foreground {
+			if replacedBy != "" {
+				fmt.Fprintf(stdout, "%s on %s: replaced by a newer `%s`, which carries on (exit %d: not a lane result, "+
+					"ignore it).\n", WatchName(), strings.Join(lanes, " "), replacedBy, ReplacedExit)
+			} else {
+				fmt.Fprintf(stdout, "%s on %s: stopped by %s. Not a lane result: re-arm it if the lanes still work.\n",
+					WatchName(), strings.Join(lanes, " "), signalName(sig))
+			}
+		}
+		runAtStop()
+		if replacedBy != "" {
+			os.Exit(ReplacedExit)
+		}
+		os.Exit(0)
+	}
+	ReplacedMarkers = replaced
+	restore := installStop(stopped)
+	for index, lane := range owned {
+		pidFile := pidFiles[index]
+		if os.MkdirAll(filepath.Dir(pidFile), 0o777) != nil {
+			continue
+		}
+		record := pyjson.NewObject("pid", os.Getpid(), "lane", lane, "lanes", stringsAny(lanes))
+		if owner != "" {
+			record.Set("by", owner)
+		}
+		if writeJSON(pidFile, record) != nil {
+			continue
+		}
+		Log(StatePath(lane, ".log"), fmt.Sprintf("watch armed lanes=%s timeout=%smin pid=%d", strings.Join(lanes, ","),
+			pyjson.FormatG(args.TimeoutMin), os.Getpid()))
+	}
+	for _, lane := range lanes { // armed: a lane closed from now on by another process is never written into again
+		ArmLive(lane)
+	}
+	for _, lane := range lanes {
+		if Pointer(lane) == nil { // a lane of another machine: its watch there writes its row
+			UsageRecord("arm", "target", lane, "caller", Caller, "kind", LaneRecord(lane).Value("kind"))
+		}
+	}
+	WatchLines, watchLineOrder = map[string]string{}, nil
+	var pending []*Pending
+	var message string
+	var code int
+	err := func() error {
+		defer release()
+		if anyForwarded(lanes) { // lanes on other machines: one watch per machine, the first outcome ends them all
+			message, code, pending = fanOutWatch(lanes, args.TimeoutMin)
+			return nil
+		}
+		var failure error
+		message, code, failure = watchLanes(lanes, args.TimeoutMin)
+		if afterWatch != nil {
+			afterWatch()
+		}
+		return failure
+	}()
+	if err != nil {
+		restore()
+		clearCall()
+		return 0, err
+	}
+	own, ended := WatchLines, watchLineOrder
+	for _, lane := range lanes { // each lane's own event; the others name the lanes that ended this watch
+		line, ok := own[lane]
+		if !ok || line == "" {
+			if len(own) > 0 {
+				line = fmt.Sprintf("ended by %s (no event of its own)", strings.Join(ended, ", "))
+			} else if first := splitLines(message); len(first) > 0 {
+				line = first[0]
+			} else {
+				panic("IndexError: list index out of range")
+			}
+		}
+		Log(StatePath(lane, ".log"), "watch: "+cut(line, 300))
+	}
+	beginDelivering()
+	defer func() {
+		restore()
+		endDelivering()
+		clearCall()
+	}()
+	exitCode := 0
+	delivered, announced := false, false
+	if args.Foreground {
+		_, failure := fmt.Fprintln(stdout, message)
+		delivered = failure == nil
+		exitCode = code
+	} else {
+		woken := Wake(cut(strings.Join(lanes, ","), 60), args.Thread, message, logPath, ": watch event")
+		delivered, announced = woken == Queued, woken == Notified
+	}
+	commitDelivery(delivered, announced)
+	if delivered {
+		for _, taken := range pending {
+			taken.Take()
+		}
+	} else if announced {
+		for _, taken := range pending {
+			taken.Announce()
+		}
+	}
+	return exitCode, nil
+}
+
+// anyForwarded and fanOutWatch are AnyForwarded and FanOutWatch (seams: the Python tests patch watching's).
+var anyForwarded, fanOutWatch = AnyForwarded, FanOutWatch
+
+// watchPointer, watchCheckedLane, watchLanes, ownGroup and commitDelivery are Pointer, CheckedLane, WatchLanes, OwnGroup and
+// Commit as the watch and wait sites call them
+// (seams: the Python tests patch watching.pointer, checked_lane, watch, own_group and delivery.commit).
+var (
+	watchPointer     = Pointer
+	watchCheckedLane = CheckedLane
+	watchLanes       = WatchLanes
+	ownGroup         = OwnGroup
+	commitDelivery   = Commit
+)
+
+// afterWatch, when set, runs once a local watch found its outcome, before it delivers (the Python tests' paused watch).
+var afterWatch func()
