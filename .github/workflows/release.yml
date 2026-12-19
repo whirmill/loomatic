@@ -301,7 +301,7 @@ jobs:
             name="loomatic-$VERSION-$platform.tar.gz"
             line="$(cat "archives/archive-$platform/$name.sha256")"
             digest="${line%%  *}"
-            if [ "$line" != "$digest  $name" ] || ! grep -Eqx '[0-9a-f]{64}' <<<"$digest"; then
+            if [ "$line" != "$digest  $name" ] || [ "${#digest}" -ne 64 ] || ! grep -Eqx '[0-9a-f]{64}' <<<"$digest"; then
               echo "::error::$name.sha256 is not one SHA-256 line naming $name"
               exit 1
             fi

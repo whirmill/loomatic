@@ -686,6 +686,14 @@ func TestTheReleaseChecksExactlyTheThreePlatformsArchivesBeforeAttestingOrPublis
 			writeFile(t, archive(dir, "darwin-arm64", "v0.2.0")+".sha256",
 				sha256Line("archive linux-amd64", "../archive-linux-amd64/loomatic-v0.2.0-linux-amd64.tar.gz"))
 		},
+		// A second, binary-mode line (no double space) carries its own valid digest: without the length check the
+		// line test and sha256sum -c pass and the extra line reaches the published SHA256SUMS.
+		"a checksum file of two lines": func(t *testing.T, dir string) {
+			name := "loomatic-v0.2.0-linux-amd64.tar.gz"
+			empty := sha256.Sum256(nil) // /dev/null's digest: a line sha256sum -c accepts
+			first := hex.EncodeToString(empty[:]) + " */dev/null\n"
+			writeFile(t, archive(dir, "linux-amd64", "v0.2.0")+".sha256", first+sha256Line("archive linux-amd64", name))
+		},
 		// The listing and sha256sum -c alone would follow it.
 		"a symlink in place of an archive": func(t *testing.T, dir string) {
 			elsewhere := filepath.Join(dir, "elsewhere")
