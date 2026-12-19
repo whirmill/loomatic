@@ -995,9 +995,13 @@ func TestTheLogRotatesAtItsCapAndItsTailReadsTheLastLines(t *testing.T) {
 // test_tails_reach_into_the_rotated_log
 func TestTailsReachIntoTheRotatedLog(t *testing.T) {
 	r := newRuns(t)
-	script := `i=0; out=""; while [ $i -lt 100 ]; do out="${out}$(printf 'line %03d %030d' $i 0)
-"; i=$((i+1)); done; printf '%s' "$out"; n=0; until grep -q 'line 099 ' "$1" 2>/dev/null; do sleep 0.01; ` +
-		`n=$((n+1)); [ $n -gt 1000 ] && exit 3; done; printf 'tail %055d\ntail %055d\n' 1 2`
+	// The 100 lines are exactly the log's part (4096 of LOG_MAX_BYTES 8192; line 000 is the longer one), so however
+	// the output reaches the runner (one read or several, an unfinished line logged after PartialS), they all stay in
+	// the first part and the first byte of the tails rotates it. The tails wait until the whole of line 099 is logged.
+	script := `i=0; out=""; while [ $i -lt 100 ]; do w=30; [ $i -eq 0 ] && w=126; out="${out}$(printf "line %03d %0${w}d" $i 0)
+"; i=$((i+1)); done; printf '%s' "$out"; last="line 099 $(printf '%030d' 0)"; n=0; ` +
+		`until grep -qx "$last" "$1" 2>/dev/null; do sleep 0.01; n=$((n+1)); [ $n -gt 4000 ] && exit 3; done; ` +
+		`printf 'tail %055d\ntail %055d\n' 1 2`
 	r.runJob("rot", []string{"sh", "-c", script, "sh", r.files("rot", ".log")}, nil, "LOOMUX_JOB_LOG_MAX_BYTES=8192")
 	r.wait("rot")
 	log := strings.Split(strings.TrimRight(r.read("rot", ".log"), "\n"), "\n")
