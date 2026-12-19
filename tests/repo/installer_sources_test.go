@@ -355,11 +355,15 @@ func TestThePinnedGoReachesATestHomeWithItsModuleCache(t *testing.T) {
 
 func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t *testing.T) {
 	manifest := manifestLaunchers(t)
+	if manifest.goLinks["discord-bot"] != "loomcord" { // its former name, a link for one release (#334)
+		t.Errorf("discord-bot links to %q", manifest.goLinks["discord-bot"])
+	}
 	if manifest.goLinks["lane"] != "loomux" {
 		t.Errorf("lane links to %q", manifest.goLinks["lane"])
 	}
-	// discord-bot and the helpers are Go commands since their switchovers, never a Python launcher again.
-	helpers := []string{"discord-bot", "via-egress", "wt-hydrate", "focused-checks", "browser-session"}
+	// loomcord (discord-bot before #334) and the helpers are Go commands since their switchovers, never a Python
+	// launcher again.
+	helpers := []string{"loomcord", "via-egress", "wt-hydrate", "focused-checks", "browser-session"}
 	if runtime.GOOS == "darwin" {
 		helpers = append(helpers, "rex-app-settings")
 	}

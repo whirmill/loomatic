@@ -49,10 +49,10 @@ env:
   # platform). The installer/manifest.toml go sync roots' packages, each built once under its package's name.
   COMMANDS: |
     browser-session tools/helpers/cmd/browser-session
-    discord-bot tools/discord/cmd/discord-bot
     focused-checks tools/helpers/cmd/focused-checks
     forge-task tools/forge/cmd/forge-task
     loomatic-sync tools/installer/cmd/loomatic-sync
+    loomcord tools/discord/cmd/loomcord
     loomem tools/engram/cmd/loomem
     loomgpu tools/gpu/cmd/loomgpu
     loomux tools/loomux/cmd/loomux
@@ -66,6 +66,7 @@ env:
     agent-memory-hook loomem
     azure-profiles loomgpu
     colab-profiles loomgpu
+    discord-bot loomcord
     git-ff-default loomux
     gpu-bench loomgpu
     gpu-eval loomgpu

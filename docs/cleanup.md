@@ -261,15 +261,16 @@ find "${XDG_STATE_HOME:-$HOME/.local/state}/lane" -maxdepth 1 -type f -name '*.r
 ```sh
 rm -- "$HOME/.codex/experimental.config.toml" "$HOME/.codex/mcp-census.json" "$HOME/.codex/mcp-census.md"
 rm -r -- "$HOME/.gemini/config/skills/orchestration"   # agy reads orchestration from ~/.agents/skills
-rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/discord-bot
-rm -r -- "$HOME/.local/lib/discord"                    # the former Python CLI's package; discord-bot is Go now
+rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/loomcord
+rm -r -- "$HOME/.local/lib/discord"                    # the former Python CLI's package; loomcord is Go now
 rm -- "$HOME/.ssh/config.macos"                        # move what you still need into ~/.ssh/config.local first
 ```
 
 The discord component's CLI is a Go binary since the Go port's first switchover (#305): the first sync that builds it
 (the explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts it at
-`~/.local/bin/discord-bot` in place of the former Python launcher, which moves into that run's bootstrap backup. The
-launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
+`~/.local/bin/loomcord` (#334) and its former name `~/.local/bin/discord-bot`, a link to it ([former command
+names](#former-command-names)), in place of the former Python launcher, which moves into that run's bootstrap backup.
+The launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
 `rm -r` line above takes it (the whole `~/.local/lib/discord`, which held nothing else).
 
 The helper commands are Go binaries since the helpers' switchover (#308): the first sync that builds them (the
@@ -522,6 +523,8 @@ until removed by hand. Each link and the binary it runs:
   `installer/sync verify` reports `Engram hook lines: rewritten` on that machine: a sync rewrites the Claude Code,
   Codex and Antigravity hook lines to `loomem hook <harness>`, and a line still naming the removed hook would inject no
   recall, only a line saying it is missing.
+- `~/.local/bin/discord-bot` → `loomcord` (#334, the Discord bot CLI): after the compatibility release, once no
+  script, alias or note of yours runs it (the discord skill and the runbook name `loomcord`).
 - The GPU kits' former commands (#334), each linked only by the kits that built it before:
   `~/.local/bin/gpu-provider` → `loomgpu`, `~/.local/bin/gpu-helper` → `loomgpu`,
   `~/.local/bin/gpu-eval` → `loomgpu` (every kit);
@@ -547,6 +550,7 @@ mux-service loomux
 agent-memory loomem
 pi-memory loomem
 agent-memory-hook loomem
+discord-bot loomcord
 gpu-provider loomgpu
 gpu-helper loomgpu
 gpu-bench loomgpu

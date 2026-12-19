@@ -279,7 +279,7 @@ func TestJSONOutputIsMachineReadable(t *testing.T) {
 	}
 	equal(t, names, []string{"Alpha", "Beta", "Gamma"})
 	// The command's source names it as managed by loomatic, as the Python launcher's header did.
-	source, err := os.ReadFile(filepath.Join("..", "..", "cmd", "discord-bot", "main.go"))
+	source, err := os.ReadFile(filepath.Join("..", "..", "cmd", "loomcord", "main.go"))
 	if err != nil {
 		t.Fatal(err)
 	}

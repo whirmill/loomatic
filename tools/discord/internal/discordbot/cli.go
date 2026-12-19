@@ -1,5 +1,5 @@
-// Package discordbot is the discord-bot CLI: one Discord bot driven through the REST API v10 (no gateway, no
-// daemon), the port of the former Python discord_cli (removed by #305) with the same commands, flags, output, exit codes and messages.
+// Package discordbot is the loomcord CLI (formerly discord-bot, #334): one Discord bot driven through the REST API v10
+// (no gateway, no daemon), the port of the former Python discord_cli (removed by #305) with the same commands, flags, output, exit codes and messages.
 //
 // Auth comes from DISCORD_BOT_TOKEN, or else from a literal export line of ~/.config/zsh/secrets.zsh (read, never
 // run); the token is never printed. Exit codes: 0 ok, 1 Discord or network error, 2 usage or missing token, 3 wait
@@ -71,9 +71,9 @@ func (a *Args) Given(dest string) bool {
 
 // buildParser declares the commands as the Python's build_parser does, in the same order (the help, the usage and
 // argparse's "required" list follow it).
-func buildParser(a *Args) *cli.Parser {
+func buildParser(a *Args, prog string) *cli.Parser {
 	a.given = map[string]*cli.Option{}
-	p := cli.New("discord-bot", "Drive the Discord bot through the REST API v10 (token: $DISCORD_BOT_TOKEN).")
+	p := cli.New(prog, "Drive the Discord bot through the REST API v10 (token: $DISCORD_BOT_TOKEN).")
 	p.Epilog = "Destructive commands need --yes; --dry-run sends no change. " +
 		"Exit codes: 1 error, 2 usage/token, 3 wait timeout, 4 needs --yes."
 	p.CommandMetavar = "COMMAND"
@@ -87,7 +87,7 @@ func buildParser(a *Args) *cli.Parser {
 		parser.String(&a.Reason, "audit-log reason (X-Audit-Log-Reason)", "--reason")
 	}
 	common(p)
-	p.Version("discord-bot " + Version)
+	p.Version(prog + " " + Version)
 	add := func(name, help string) *cli.Parser {
 		sub := p.Command(name, help)
 		sub.Description = help
@@ -197,7 +197,7 @@ func buildParser(a *Args) *cli.Parser {
 	s.Flag(&a.SyncPerms, "replace its permission overwrites with its category's (needs --yes)", "--sync-perms")
 	add("layout", "print the --guild's layout as JSON: categories in order with their channels (layout-apply's input)")
 	s = add("layout-apply", "rearrange categories and channels as a layout file says (needs --yes)")
-	s.Arg(&a.File, "file", cli.One, "JSON from 'discord-bot layout' with the order changed (- for stdin)")
+	s.Arg(&a.File, "file", cli.One, "JSON from 'loomcord layout' with the order changed (- for stdin)")
 	s = add("channel-delete", "delete a channel (needs --yes)")
 	s.Arg(&a.Channel, "channel", cli.One, "")
 	s = add("channel-perms", "show a channel's permission overwrites (--show), or set a role's or member's "+
@@ -289,6 +289,7 @@ var commands = map[string]func(*App) error{
 
 // Deps are what a run touches outside itself; Main fills what is left zero with the real ones.
 type Deps struct {
+	Prog      string // the name its usage, version line and messages show (the name it ran as); empty: Name
 	Context   context.Context
 	Environ   func(string) (string, bool) // os.LookupEnv
 	API       string                      // the API base URL (API)
@@ -303,6 +304,9 @@ type Deps struct {
 }
 
 func (d *Deps) fill() {
+	if d.Prog == "" {
+		d.Prog = Name
+	}
 	if d.Context == nil {
 		d.Context = context.Background()
 	}
@@ -352,10 +356,10 @@ func (d *Deps) fill() {
 	}
 }
 
-// Main runs discord-bot with argv (without the program name) and returns its exit code.
+// Main runs loomcord (deps.Prog: the name it ran as) with argv (without the program name) and returns its exit code.
 func Main(argv []string, deps Deps) (code int) {
 	deps.fill()
-	out, errOut := deps.Stdout, deps.Stderr
+	out, errOut, prog := deps.Stdout, deps.Stderr, deps.Prog
 	token, _ := deps.Environ(TokenEnv)
 	token = strip(token)
 	redact := func(text string) string {
@@ -370,12 +374,12 @@ func Main(argv []string, deps Deps) (code int) {
 			if !ok {
 				panic(recovered)
 			}
-			fmt.Fprintf(errOut, "discord-bot: unexpected %s: %s\n", unexpected.Kind, redact(unexpected.Message))
+			fmt.Fprintf(errOut, "%s: unexpected %s: %s\n", prog, unexpected.Kind, redact(unexpected.Message))
 			code = ExitError
 		}
 	}()
 	args := newArgs()
-	parser := buildParser(args)
+	parser := buildParser(args, deps.Prog)
 	parser.Stdout, parser.Stderr = out, errOut
 	if status, ok := parser.Run(argv); !ok {
 		return status
@@ -386,14 +390,14 @@ func Main(argv []string, deps Deps) (code int) {
 		token = TokenFromSecrets(home)
 	}
 	if token == "" {
-		fmt.Fprintf(errOut, "discord-bot: %s\n", redact(fmt.Sprintf("%s is not set and ~/%s has no literal export "+
+		fmt.Fprintf(errOut, "%s: %s\n", prog, redact(fmt.Sprintf("%s is not set and ~/%s has no literal export "+
 			"%s='...' line; add one there. If it is already there, this shell predates it (an inherited "+
 			"ZSH_SECRETS_CONFIG_LOADED makes secrets.zsh return early): open a new shell (docs/discord.md)",
 			TokenEnv, SecretsFile, TokenEnv)))
 		return ExitUsage
 	}
 	client := newClient(deps.Context, token, deps.API, deps.Transport, deps.Sleep, deps.Clock)
-	client.onNote = func(text string) { fmt.Fprintf(errOut, "discord-bot: %s\n", redact(text)) }
+	client.onNote = func(text string) { fmt.Fprintf(errOut, "%s: %s\n", prog, redact(text)) }
 	app := &App{ctx: deps.Context, args: args, client: client, out: out, stdin: deps.Stdin, fetch: deps.Fetch,
 		now: deps.Now}
 	err := commands[args.Command](app)
@@ -405,23 +409,23 @@ func Main(argv []string, deps Deps) (code int) {
 	case err == nil:
 		return 0
 	case errors.As(err, &usage):
-		fmt.Fprintf(errOut, "discord-bot: %s\n", redact(usage.Message))
+		fmt.Fprintf(errOut, "%s: %s\n", prog, redact(usage.Message))
 		return ExitUsage
 	case errors.Is(err, errConfirmationRequired):
 		return ExitConfirm
 	case errors.As(err, &timeout):
-		fmt.Fprintf(errOut, "discord-bot: %s\n", redact(timeout.Message))
+		fmt.Fprintf(errOut, "%s: %s\n", prog, redact(timeout.Message))
 		return ExitTimeout
 	case errors.As(err, &discord):
-		fmt.Fprintf(errOut, "discord-bot: error: %s\n", redact(discord.Message))
+		fmt.Fprintf(errOut, "%s: error: %s\n", prog, redact(discord.Message))
 		return ExitError
 	case errors.Is(err, context.Canceled):
 		return 130 // Ctrl-C, as the Python's KeyboardInterrupt
 	case errors.As(err, &unexpected):
-		fmt.Fprintf(errOut, "discord-bot: unexpected %s: %s\n", unexpected.Kind, redact(unexpected.Message))
+		fmt.Fprintf(errOut, "%s: unexpected %s: %s\n", prog, unexpected.Kind, redact(unexpected.Message))
 		return ExitError
 	}
 	// No stack trace: it could carry request state.
-	fmt.Fprintf(errOut, "discord-bot: unexpected error: %s\n", redact(err.Error()))
+	fmt.Fprintf(errOut, "%s: unexpected error: %s\n", prog, redact(err.Error()))
 	return ExitError
 }
