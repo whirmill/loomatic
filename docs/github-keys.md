@@ -84,7 +84,7 @@ for h in codex claude pi antigravity; do
   ssh-keygen -t ed25519 -N '' -C "${h}-github-signing-$(date +%F)" -f ~/.ssh/id_ed25519_${h}_github
 done
 ssh-keygen -t ed25519 -N '' -C "herdr-github-auth-$(date +%F)" -f ~/.ssh/id_ed25519_herdr_auth
-python3 installer/sync.py install --yes --packages git,ssh --skip-dependency-install
+installer/sync install --yes --packages git,ssh --skip-dependency-install
 ```
 
 1. In `~/.gitconfig.local` set `user.name`, `user.email`, your signing key as
@@ -125,7 +125,7 @@ upload: the authentication key is registered by hand).
 If you use more than one machine with remote lanes, the machines reach each other
 with the herdr auth key, never through an interactive agent: Rex's and Herdr's
 links to a saved machine, `lane` remote lanes, `forge-task finish`'s
-fast-forward and post-merge steps and `mux-service`
+fast-forward and post-merge steps and `loomux-service`
 forwards all connect unattended, and an
 agent prompt would stall them (a respawned forward would wait for approval
 while nobody looks). For each saved machine (each Rex host in `rex hosts`
@@ -153,7 +153,7 @@ connecting machine can open a shell on the target without a prompt.
 ssh -T git@github.com                                  # Hi <user>! You've successfully authenticated…
 git log -1 --format='%G? %GF %cn <%ce>'                # G, expected fingerprint, your identity
 gh api repos/<owner>/<repo>/commits/<sha> --jq '.commit.verification | "\(.verified) \(.reason)"'
-uv run pytest tools/helpers/tests/test_agent_signing.py  # hermetic process-tree tests
+go test ./tools/helpers/internal/scripts -run Sign  # hermetic process-tree tests (Go env: AGENTS.md)
 ```
 
 Expected fingerprints: `ssh-keygen -lf ~/.ssh/id_ed25519_<harness>_github.pub`.
@@ -206,7 +206,7 @@ an agent in `~/.ssh/config.local`, keep this order:
 
 1. Unattended hosts: `Host github.com` and each saved machine (`Host <address>
    <label>`), with the herdr auth key and `IdentityAgent none` (blocks above).
-   Lanes, `forge-task finish` and `mux-service` forwards
+   Lanes, `forge-task finish` and `loomux-service` forwards
    use them with nobody watching.
 2. Aliases that use the agent on purpose, such as a work GitHub account
    (`Host <alias>` with `HostName github.com`, `User git` and that key's public

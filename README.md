@@ -3,22 +3,29 @@
 *Loomatic* combines **"loom" + "automatic"**: the workshop that builds the looms
 on which many agents' threads are woven into one piece of work.
 
-Loomatic is a set of dotfiles and a toolkit for orchestrating AI coding agents as
-separate root sessions across harnesses. A Python bootstrap syncs versioned
-sources into `$HOME` as real files: shell, editor, terminal and Git
-configuration, plus a managed baseline for the Pi, Claude Code, Codex and
-Antigravity CLIs, with one shared Engram memory per repository.
+Loomatic is three things:
 
-The orchestration toolkit ([`tools/mux`](tools/mux/README.md)) runs on the Rex and Herdr terminal multiplexers:
+- **an installer** (`installer/`, entry point `installer/sync`: the Go installer `tools/installer`, built with a pinned
+  Go) that syncs versioned sources into `$HOME` as real files and builds its Go commands;
+- **a suite of products**, each a Go unit under `tools/`: [loomux](tools/loomux/README.md) (the multiplexer layer:
+  lanes, jobs and services on Rex and Herdr), `agent-memory` (one shared Engram memory per repository, `tools/engram`),
+  `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `discord-bot` (`tools/discord`), the GPU
+  kits (Colab, Vast.ai and Azure serving models for Pi, `tools/gpu`) and the helpers (`tools/helpers`: `via-egress`,
+  `wt-hydrate`, `browser-session`, `focused-checks`, ...);
+- **configuration**: shell, editor, terminal and Git, plus a managed baseline for the Pi, Claude Code, Codex and
+  Antigravity CLIs, one root contract rendered for each, and shared skills.
+
+Together they orchestrate AI coding agents as separate root sessions across harnesses. loomux runs on the Rex and Herdr
+terminal multiplexers:
 
 - **`lane`**: start, wait on, message and close delegated root sessions ("lanes"), each in its own pane and Worktrunk
   worktree, with a written brief, scoped authority, checkpoints and a result file;
-- **`mux-job`**: one-shot background jobs with a log, a result file and an end notification;
-- **`mux-service`**: persistent services in their own pane, with readiness, down/up notifications and optional respawn;
+- **`loomux-job`**: one-shot background jobs with a log, a result file and an end notification;
+- **`loomux-service`**: persistent services in their own pane, with readiness, down/up notifications and optional respawn;
 - helpers: `lane start --role` (a routed harness and model per role), `lane-heavy` (a slot limit for heavy commands)
-  and `mux notify` (forward a root session's questions to ntfy).
+  and `loomux notify` (forward a root session's questions to ntfy).
 
-Native subagents stay off in every harness ([orchestration](docs/orchestration.md), [mux](docs/mux.md)).
+Native subagents stay off in every harness ([orchestration](docs/orchestration.md), [loomux](docs/loomux.md)).
 
 Loomatic is a personal project published as is. Use it as a whole, or read it as
 a reference and take the pieces you need.
@@ -38,7 +45,7 @@ and where each rule is enforced are in [principles](docs/principles.md).
   session keeps the authority and checks the result. Orchestration is to work the
   same on both multiplexers (a goal, not yet complete), and neither is a built-in
   default: each machine chooses one with `install --mux-backend rex|herdr` or
-  `mux backend set rex|herdr` and installs only that one, the other opt-in
+  `loomux backend set rex|herdr` and installs only that one, the other opt-in
   ([details](docs/principles.md#3-root-sessions-only-rex-and-herdr-are-peers)).
 - **Your accounts, no surprises:** no paid usage, highest effort levels
   (`xhigh`/`max`) or model/provider fallback without your decision; the one
@@ -69,16 +76,19 @@ and Linux nightly ([validation](#validation)).
 
 ## Quick start
 
-Requirements: Git and Python 3.11+ (on macOS install Homebrew's Python: the
-system `/usr/bin/python3` is 3.9).
+Requirements: Git and a POSIX shell; on macOS Homebrew, on Linux the distribution's mise package
+([bootstrap order](docs/package-sources.md#bootstrap-order)). `installer/bootstrap` installs mise and the pinned Go
+(`installer/mise.toml`), then runs the explicit install with its arguments; afterwards `installer/sync` builds the
+installer offline from the module cache. The `access-only` profile needs neither: its bootstrap is pure shell.
 
 ```sh
 git clone https://github.com/whirmill/loomatic.git ~/Sources/loomatic
 cd ~/Sources/loomatic
-python3 installer/sync.py preview                    # what would be installed, without touching anything
-python3 installer/sync.py                            # interactive selector in a terminal
-python3 installer/sync.py install --yes              # non-interactive, platform defaults
-python3 installer/sync.py install --yes --skip-dependency-install   # files only, no packages
+installer/bootstrap --yes                 # first install: mise, the pinned Go, then the platform defaults
+installer/sync preview                    # what would be installed, without touching anything
+installer/sync                            # interactive selector in a terminal
+installer/sync install --yes              # non-interactive, platform defaults
+installer/sync install --yes --skip-dependency-install   # files only, no packages
 ```
 
 Choose components with `--components` (`none` skips them). Conflicting files are backed up under
@@ -94,7 +104,7 @@ their examples when missing (with the `zsh`, `git` and `ssh` components) and nev
 `~/.config/zsh/secrets.zsh` (0600: shell secrets and API keys), `~/.gitconfig.local` and `~/.ssh/config.local`. The
 others exist only once you copy them from their examples or install them with `--overlay`: `~/.codex/config.local.toml`
 (from `~/.codex/config.local.example.toml`) and, optional, `~/.config/loomatic/profile.toml` and
-`~/.config/mux/routing.toml` (below). Auth, sessions, logs, caches and runtime state stay local too. To keep them in a
+`~/.config/loomux/routing.toml` (below). Auth, sessions, logs, caches and runtime state stay local too. To keep them in a
 private repository of your own (never secrets or logins):
 [Overlay](docs/bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own). Signing and GitHub SSH:
 [GitHub keys](docs/github-keys.md).
@@ -105,9 +115,9 @@ The root contracts (the instructions every harness loads: `CLAUDE.md`, Codex and
 rendered from `contracts/`. The tracked copies are the neutral default render: sessions and lane traffic in English, and
 each contract points to its harness's own settings for the model and effort. Personal values come from machine-local
 files: `~/.config/loomatic/profile.toml` (`contracts/profile.example.toml`: the reply and lane languages and each
-contract's account/model phrase, rendered into the installed contracts) and `~/.config/mux/routing.toml`
-(`tools/mux/routing.example.toml`: the harness, model and effort of each `lane start --role` role). To change the shared
-contract text, edit `contracts/` and run `python3 installer/sync.py render-contracts --write` (never edit the rendered
+contract's account/model phrase, rendered into the installed contracts) and `~/.config/loomux/routing.toml`
+(`tools/loomux/routing.example.toml`: the harness, model and effort of each `lane start --role` role). To change the shared
+contract text, edit `contracts/` and run `installer/sync render-contracts --write` (never edit the rendered
 files).
 
 ### Default models
@@ -127,7 +137,7 @@ Otherwise change a default in the file named above in your checkout.
 
 ## Validation
 
-The commands (unit and repository tests, ruff, `installer/sync.py verify --changed`) are in
+The commands (unit and repository tests, `installer/sync verify --changed`) are in
 [AGENTS.md](AGENTS.md#commands) and [CONTRIBUTING](CONTRIBUTING.md#running-the-gate); the tests never install
 dependencies, log in or run model inference. How pull requests and CI gate a change:
 [the develop flow](docs/orchestration.md#gating-pull-requests-the-develop-flow), [validation](docs/bootstrap.md#validation).
@@ -146,8 +156,8 @@ dependencies, log in or run model inference. How pull requests and CI gate a cha
 | [pi-harness.md](docs/pi-harness.md), [claude-code.md](docs/claude-code.md), [codex.md](docs/codex.md), [antigravity.md](docs/antigravity.md) | harness runbooks |
 | [orchestration.md](docs/orchestration.md) | root-only delegation on Rex or Herdr, in one document |
 | [herdr.md](docs/herdr.md) | Herdr preferences, plugins, services and the optional desktop app |
-| [mux.md](docs/mux.md) | multiplexer tools reference: Rex/Herdr parity, backend choice, `mux-service`, `mux-job` |
-| [notify.md](docs/notify.md) | forward a root session's questions to ntfy (`mux notify`) |
+| [loomux.md](docs/loomux.md) | multiplexer tools reference: Rex/Herdr parity, backend choice, `loomux-service`, `loomux-job` |
+| [notify.md](docs/notify.md) | forward a root session's questions to ntfy (`loomux notify`) |
 | [rex.md](docs/rex.md) | Rex terminal: app, managed config, CLI shim, agent status |
 | [pi-engram-memory.md](docs/pi-engram-memory.md) | shared Engram memory |
 | [github-keys.md](docs/github-keys.md) | commit signing and GitHub SSH authentication |
@@ -158,7 +168,7 @@ dependencies, log in or run model inference. How pull requests and CI gate a cha
 | [posting.md](docs/posting.md) | optional Posting API client |
 | [lazydocker-harlequin.md](docs/lazydocker-harlequin.md) | optional container and SQL TUIs for the Docker-only databases |
 | [tools/gpu/catalog/README.md](tools/gpu/catalog/README.md) | model catalog of the GPU kits |
-| [tools/mux/README.md](tools/mux/README.md) | where the mux tools live in `tools/mux` |
+| [tools/loomux/README.md](tools/loomux/README.md) | where the loomux commands live in `tools/loomux` |
 | [nvim-treesitter-bootstrap-notes.md](docs/nvim-treesitter-bootstrap-notes.md) | Neovim parser pins |
 | [backlog.md](docs/backlog.md) | initiatives to evaluate, not decisions |
 | [codex-storage-portability-todo.md](docs/codex-storage-portability-todo.md) | deferred TODO, not current state |

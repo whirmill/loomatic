@@ -5,11 +5,12 @@ installs the runtime and model from a validated `vast-llm` profile, serves it wi
 `vllm serve`, and brings it to the local computer through an SSH tunnel, where Pi sees it as the `azure`
 provider. The kit is in [`tools/gpu/providers/azure/`](../tools/gpu/providers/azure/), a thin provider on the GPU
 kits' generic layer, which it shares with Vast and Colab and never reaches past (#227): the model catalog
-([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), the serving profiles' validation (`tools/gpu/lib/serving.py`;
-the profiles themselves are vast-llm's `tools/gpu/providers/vast/profiles.json`, which an Azure profile names), the
-instance scripts (`tools/gpu/remote/`: setup, verified download, serve, probe, the deadline and idle watch), the shared
-Bash flow and its billing guards (`tools/gpu/lib/flow.sh`), the provider interface Pi's `/gpu` calls
-(`tools/gpu/lib/gpu.py`), the benchmark (`tools/gpu/lib/bench.py`) and eval (`tools/gpu/eval`).
+([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), the serving profiles' validation (`azure-profiles`, built
+from `tools/gpu/cmd`; the profiles themselves are vast-llm's `tools/gpu/providers/vast/profiles.json`, which an Azure
+profile names), the instance scripts (`tools/gpu/remote/`: setup, verified download, serve, probe, the deadline and
+idle watch), the shared Bash flow and its billing guards (`tools/gpu/lib/flow.sh`), the provider interface Pi's `/gpu`
+runs (`gpu-provider`), the benchmark (`gpu-bench`) and eval (`gpu-eval`): the Go commands the component builds into
+`~/.local/bin` (#309).
 
 ```text
 pi → http://127.0.0.1:18082/v1 ──ssh -L──▶ Azure VM: llama-server / vLLM on 127.0.0.1:18081
@@ -25,9 +26,10 @@ others create nothing.
 
 ## 1. Prerequisites
 
-- macOS or Linux with `python3` (3.11+), `ssh`, `scp`, `ssh-keygen`, `curl`, and the Azure CLI `az`
-  (install it yourself: the component does not install it).
-- For the `/gpu azure` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+- macOS or Linux with `ssh`, `scp`, `ssh-keygen`, `curl`, and the Azure CLI `az` (install it yourself: the component
+  does not install it); the kit's Go commands need the pinned Go and its modules, which the explicit install below puts
+  in place.
+- For the `/gpu azure` jobs in Pi, `loomux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
   ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
   used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
 - Access to a **development** Azure subscription. You run `az login`; the kit does not
@@ -43,19 +45,25 @@ others create nothing.
   Without the latter, `up` works but warns that only the backstop remains.
 - Pi, if you want to use it as the client (any OpenAI-compatible client works over the tunnel).
 
-Installation (an opt-in bootstrap component, files only: no Azure calls, login, or VM):
+Installation (an opt-in bootstrap component: its Go commands and files, no Azure calls, login, or VM; the explicit
+install brings the pinned Go and its modules once, a configuration-only sync then keeps the kit current):
 
 ```bash
-python3 installer/sync.py install --yes --packages azure-llm --dependencies none --skip-dependency-install
+installer/sync install --yes --components azure-llm
 azure-llm init-key      # dedicated SSH key in ~/.local/state/azure-llm/ssh, no network
 azure-llm profiles
 ```
 
-The component (its entry of the one install spec, `tools/gpu/install/kits.toml`) copies the launcher, profiles, the
-serving profiles and the generic layer's files to `~/.local/share/azure-llm` (it works without the `vast-llm`
+The component first builds its Go commands into `~/.local/bin` (`gpu-provider`, which also renders the kit's Pi models,
+`gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles`, which `azure-llm` runs from `~/.local/bin` whatever the
+caller's PATH and stops before anything runs, `down` included, when one is missing; without the pinned Go a
+configuration-only sync leaves the kit, and a Pi sync its pi-gpu package, as it is, with one line naming the explicit
+install). Then (its entry of the one install spec,
+`tools/gpu/install/kits.toml`) it copies the launcher, profiles, the serving profiles and the generic layer's files to
+`~/.local/share/azure-llm` (it works without the `vast-llm`
 component), puts `azure-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the `./packages/pi-gpu`
 entry's `extensions` filter: `/gpu`, which offers the providers whose kits are installed; the package comes with
-`gpu-job.ts`, its mux-job runner), adds the `azure` provider to `models.json` without
+`gpu-job.ts`, its loomux-job runner), adds the `azure` provider to `models.json` without
 touching the others, and creates the `~/.config/azure-llm/config.toml` configuration template **only if
 it is missing** (permissions 600, empty values). From the checkout, `tools/gpu/providers/azure/azure-llm` also works (same
 commands, `pi-sync` for the provider). Manually modified installed files are not overwritten.
@@ -167,7 +175,7 @@ Other commands: `tunnel` (reopens the tunnel), `allow-ip` (moves the SSH rule to
 changed), `extend H` (H > 0; moves the deadline for the guard, backstop, and tag), `idle MIN` (0 = never
 delete for inactivity; default 30), `logs [N]`, `ssh [CMD]`, `bench [--prefill FILE...]` (the same
 benchmark as vast-llm, with reports in `~/.local/state/azure-llm/bench`), `pi-sync`. The vast-llm agentic
-evaluation works with any Pi model ID: from the checkout, `tools/gpu/eval/run_eval.py --model azure/qwen4-35b-a3b-heretic-q8-1m --repeats 3` (see [agentic evaluation](vast-llm.md#agentic-evaluation-toolsgpueval)).
+evaluation works with any Pi model ID: `gpu-eval --model azure/qwen4-35b-a3b-heretic-q8-1m --repeats 3` (see [agentic evaluation](vast-llm.md#agentic-evaluation-gpu-eval)).
 Local port: 18082 (`AZURE_LLM_PORT`), so Vast and Azure can run side by side.
 
 `down` deletes the entire resource group (`az group delete --force-deletion-types
@@ -194,12 +202,12 @@ or rental happens at Pi's start. Bare `/gpu azure` is `/gpu azure status`.
 | `/gpu azure log`, `/gpu azure server` | the local job's last lines, the server's log |
 | `/gpu azure prepare`, `/gpu azure tunnel`, `/gpu azure allow-ip` | as the launcher's commands of the same name |
 
-Jobs run as the mux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no mux backend chosen,
-`/gpu azure up`, `prepare`, `bench` and `down` refuse and name `mux backend set rex|herdr` (from a terminal,
+Jobs run as the loomux-job `azure-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no loomux backend chosen,
+`/gpu azure up`, `prepare`, `bench` and `down` refuse and name `loomux backend set rex|herdr` (from a terminal,
 `azure-llm down` needs no backend). A job's environment is an allowlist of Pi's: `PATH`, `HOME`, the locale and
 XDG directories, `PI_CODING_AGENT_DIR`, `AZURE_LLM_*` and `AZURE_CONFIG_DIR` (where `az` keeps your login);
 no token or other exported variable is passed. The job window shows the launcher's output live. Inspect a job
-with `mux-job status azure-llm`, `mux-job log azure-llm` or `/gpu azure log`.
+with `loomux-job status azure-llm`, `loomux-job log azure-llm` or `/gpu azure log`.
 
 ## 4. The guard: expiry even when your computer is off, with no secrets on the VM
 
@@ -286,8 +294,9 @@ catalog), `VAST_LLM_BENCH_TIMEOUT` (the benchmark, every kit's), and for Pi's `/
 ## 9. Tests
 
 ```bash
-uv run pytest tools/gpu/tests/test_azure_llm.py  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
-uv run pytest tools/gpu/tests/test_gpu_interface.py tools/gpu/tests/test_provider_contract.py  # the generic layer and its billing guards, the provider contract
-uv run pytest pi-packages/pi-gpu/test            # the Pi job runner and a one-kit home
+go test ./tools/gpu/internal/kits -run 'TestAzure'  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
+go test ./tools/gpu/internal/iface      # the generic layer and its billing guards
+go test ./tools/gpu/internal/kits -run 'TestContract|TestOneKit'  # the provider contract, a one-kit home
+go test ./tools/loomux/internal/job -run 'GPUJob|Window|Snapshot|LateWriter|AnswersBefore|FormerMux|NeitherInstalled'  # the Pi job runner
 node installer/checks/check_gpu_kits.mjs         # /gpu with Pi's loader in one-kit homes; needs the pinned Pi SDK installed
 ```

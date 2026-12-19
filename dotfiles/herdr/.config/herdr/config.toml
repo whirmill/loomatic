@@ -11,6 +11,6 @@ status_indicators = "symbols"
 delivery = "herdr"
 
 # Pi's sidebar entry adds its activity and running waits (pane metadata token $activity, reported by the
-# loomatic-core package's herdr-status.ts): the Herdr side of Rex's tab tooltip (docs/mux.md, parity).
+# loomatic-core package's herdr-status.ts): the Herdr side of Rex's tab tooltip (docs/loomux.md, parity).
 [ui.sidebar.agents.rows_by_agent]
 pi = [["state_icon", "machine", "workspace", "tab"], ["agent"], [{ token = "$activity", dim = true }]]

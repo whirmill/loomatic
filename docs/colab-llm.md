@@ -17,13 +17,13 @@ GPU; the start commands of section 4, however, are paid.
 
 ## 1. Prerequisites
 
-- Python **3.11+** for the bootstrap (standard library only).
+- The pinned Go for the install (`installer/bootstrap` installs it with mise); the installer needs no Python.
 - Bash (macOS's Bash 3.2 works too), an OpenSSH client with `ssh`, `scp`,
   `ssh-keygen` and ControlMaster, `curl`, `tar` and common Unix tools.
 - Pi, Node.js and npm at the repository's pins ([Pi harness](pi-harness.md), `installer/manifest.toml`).
 - `uv`; the Colab CLI **0.7.5** needs Python >=3.12: the command below asks uv for
   an isolated Python 3.13 environment, without changing the system Python.
-- For the extension's jobs, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+- For the extension's jobs, `loomux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
   ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
   used: a tmux installed earlier (Homebrew, distribution package) stays, remove it yourself if nothing else
   needs it.
@@ -59,13 +59,13 @@ writing to the configuration during the sync**:
 # Optional: the same directory must be used when pi starts.
 # export PI_CODING_AGENT_DIR="$HOME/your-path/pi-agent"
 
-# Preview, with no writes and no dependencies.
-python3 installer/sync.py install --yes --packages colab-llm \
+# Preview, with no writes and no dependencies (it names the Go commands it would build).
+installer/sync install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
-# Copy only the Colab component, not the other components, providers or preferences.
-python3 installer/sync.py install --yes --packages colab-llm \
-  --dependencies none --skip-dependency-install
+# Only the Colab component, not the other components, providers or preferences: its Go commands (gpu-provider,
+# gpu-helper, gpu-eval, colab-profiles; the explicit install brings the pinned Go and its modules once), then its files.
+installer/sync install --yes --components colab-llm
 
 export PATH="$HOME/.local/bin:$PATH"
 # Explicit download of the tool (no login, no GPU). Do not use --force:
@@ -95,11 +95,12 @@ identical binary environment over time is not guaranteed.
 
 | Path | Responsibility |
 |---|---|
-| `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog every GPU kit shares) and the generic layer's `lib/` (the shared flow, helpers and the provider interface `/gpu` calls); a receipt with the hashes of the managed files only |
+| `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog every GPU kit shares) and the generic layer's `lib/` (the shared flow); a receipt with the hashes of the managed files only |
+| `~/.local/bin/{gpu-provider,gpu-helper,gpu-eval,colab-profiles}` | The kit's Go commands (#309), built from the checkout with the pinned Go: the provider interface `/gpu` runs, the launcher's helpers and the profiles; without the pinned Go a configuration-only sync leaves the kit (and a Pi sync its pi-gpu package) as it is |
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
 | `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../tools/gpu/catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
 | `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
-| `<agent-dir>/packages/pi-gpu/` | The GPU kits' Pi package, whole: its one extension (`index.ts`: `/gpu`, which offers the providers whose kits are installed, and this kit's `/candor`) and `gpu-job.ts`, its mux-job runner (not an extension); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
+| `<agent-dir>/packages/pi-gpu/` | The GPU kits' Pi package, whole: its one extension (`index.ts`: `/gpu`, which offers the providers whose kits are installed, and this kit's `/candor`) and `gpu-job.ts`, its loomux-job runner (not an extension); `<agent-dir>` follows `PI_CODING_AGENT_DIR`, else `~/.pi/agent` |
 | `<agent-dir>/models.json` | An **additive merge of `providers.colab` only**; other providers and existing values are not changed |
 | `<agent-dir>/settings.json` | Additive merge: enables the pi-gpu extension (adds `index.ts` to the `./packages/pi-gpu` entry's `extensions` filter, dropping a former `colab/index.ts`, or adds that entry when absent); if `enabledModels` already exists, appends `colab/*` (when it is missing none is created, because Pi already shows every model). Existing entries and their order stay, and the install order relative to vast-llm does not change the result |
 | `~/.local/state/colab-llm/` | Private state: the key in `ssh/id_ed25519`, SSH socket, model state, cache, logs, the job records and the jobs' environment snapshots (`env/`, removed when a job starts) |
@@ -202,9 +203,9 @@ The extension shows no fixed hint in the footer: `/gpu colab` stays available wi
 argument completion. The jobs widget and the notifications stay active; they do not
 show a GPU state verified in real time.
 
-The start and load jobs run as the mux-job `colab-<session>` (`colab-llm` by default) in a Rex window or
-Herdr tab and can go on after pi closes ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). With no mux backend
-chosen, `/gpu colab start`, `load` and `up` refuse and name `mux backend set rex|herdr`. Each job starts from an
+The start and load jobs run as the loomux-job `colab-<session>` (`colab-llm` by default) in a Rex window or
+Herdr tab and can go on after pi closes ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). With no loomux backend
+chosen, `/gpu colab start`, `load` and `up` refuse and name `loomux backend set rex|herdr`. Each job starts from an
 empty environment plus an allowlisted snapshot of pi's: `PATH`, `HOME`, the locale and XDG directories,
 `PI_CODING_AGENT_DIR`, `COLAB_LLM_*`, `COLAB_BIN`, `GPU_UTIL`, `VLLM_VERSION`, `LLM_CATALOG`, the run's
 `COLAB_LLM_CANCEL_FILE`, and `HF_TOKEN` only with `COLAB_LLM_USE_HF_TOKEN=1`; nothing else of pi's
@@ -212,7 +213,7 @@ environment (other API keys included) reaches it. The launcher's output goes to 
 proxy it starts writes there and ignores the SIGHUP of the job window closing: the tunnel keeps working after
 the job ends; the normal closing of the SSH pipes still ends the bridge. The job window follows that log live
 (plain text, no colors) and ends with the launcher's exit. To inspect a job, use
-`mux-job status colab-llm`, `mux-job log colab-llm` or `/gpu colab log` (the launcher's output).
+`loomux-job status colab-llm`, `loomux-job log colab-llm` or `/gpu colab log` (the launcher's output).
 A reopened pi follows the local record, but **does not automatically select an old
 job's model**: the VM may have been stopped or changed meanwhile; check the state and
 pick `/model` by hand. This does not prevent the computer from sleeping and does not
@@ -260,7 +261,7 @@ colab usage
 If you use `COLAB_LLM_SESSION`, replace `llm` in the direct stop. If the CLIs do not
 work, open Colab in the browser, end the runtime from session management and check
 the usage. A "stop requested" message, the tunnel closing or a local deletion **are
-not proof that the remote runtime stopped**. If stopping the job (`mux-job stop`) fails, the job
+not proof that the remote runtime stopped**. If stopping the job (`loomux-job stop`) fails, the job
 record stays available and the error is reported: run stop again. A private marker
 prevents new allocation attempts from that job; if an allocation already in flight
 returns after the marker, the launcher asks for stop at once. This does not replace
@@ -320,7 +321,8 @@ files neither stops remote runtimes nor revokes credentials.
 ## Reproducible checks without a real installation
 
 ```bash
-uv run pytest tools/gpu/tests/test_colab_llm.py tools/gpu/tests/test_gpu_interface.py tools/gpu/tests/test_provider_contract.py installer/tests/test_bootstrap_atomicity.py installer/tests/test_pi_bootstrap.py
+go test ./tools/gpu/internal/iface && go test ./tools/gpu/internal/kits -run 'TestColab|TestContract'
+go test ./tools/installer/internal/app -run 'Gpu|Colab|Pi' && go test ./tools/installer/internal/bsync  # the installer's
 shellcheck tools/gpu/providers/colab/colab-llm tools/gpu/providers/colab/lib/proxy.sh tools/gpu/providers/colab/remote/*.sh
 node installer/checks/check_gpu_kits.mjs  # /gpu in one-kit homes; needs the pinned Pi SDK already installed
 ```
@@ -328,7 +330,7 @@ node installer/checks/check_gpu_kits.mjs  # /gpu in one-kit homes; needs the pin
 The tests use temporary homes and simulated CLIs, including paths with spaces, an
 external `PI_CODING_AGENT_DIR`, collisions, invalid JSON, symlinks, preservation,
 stop, deletions and the refusal of SSH
-auto-creation; a fake `mux-job` that really runs the job checks the environment it inherits (the
+auto-creation; a fake `loomux-job` that really runs the job checks the environment it inherits (the
 allowlist, never an unrelated secret). The SDK check also
 covers a failed deletion and stale completions, and loads the provider and the
 extension without inference, authentication or network. **They are not end-to-end

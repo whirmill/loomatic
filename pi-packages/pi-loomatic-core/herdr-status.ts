@@ -8,7 +8,7 @@
  *   is active; then " · waiting: <names>" when waits run; only the waits when idle;
  * - waits: the lane and job waits running for this session (lane_wait, job_wait), heard on the shared
  *   `mux:lane-wait` event ({active, lane, label}) that rex-status.ts also draws as Rex child records.
- * Herdr has no child records: the waits are one line (docs/mux.md records the gap).
+ * Herdr has no child records: the waits are one line (docs/loomux.md records the gap).
  *
  * Only in TUI mode inside a Herdr pane (HERDR_ENV=1, HERDR_SOCKET_PATH, HERDR_PANE_ID); PI_HERDR_STATUS=0
  * turns it off. Reports are coalesced (the latest wins) and cleared at shutdown.

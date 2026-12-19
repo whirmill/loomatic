@@ -1,6 +1,6 @@
 # Loomatic's pinned tools from mise (docs/package-sources.md, "Package sources" and "mise rules"): an exact version and an
 # explicit backend per key, locked in mise.lock beside it with the oldest mise in use (lockfile format 4; never
-# `mise lock --upgrade`). An explicit `installer/sync.py install` runs `mise install --locked` with only the keys its
+# `mise lock --upgrade`). An explicit `installer/sync install` runs `mise install --locked` with only the keys its
 # selected components name (a component's `packages.mise` in installer/manifest.toml) and links their executables
 # into ~/.local/bin; the configuration-only sync never does.
 [tools]
@@ -8,6 +8,17 @@
 # by its resolved path (the pi and playwright-cli shims, the local Pi packages' npm ci) and the npm: keys below need it
 # installed first. Linked into ~/.local/bin with node, npm and npx; it replaces nvm (F7).
 node = "24.24.0"
+# Go (core:go, go.dev's archives, checked against their sha256 at lock time): the installer's build toolchain for
+# Loomatic's own Go commands (a component's `type = "go"` sync roots, docs/bootstrap.md), run by its resolved path with
+# GOTOOLCHAIN=local, never the go on PATH, and the Go the go: keys below build with. The agent toolbelt (agent-shell)
+# and lsp-extra name it, and a selected component with a go sync root implies it on an explicit install; it is not
+# linked into ~/.local/bin (the go on PATH stays the user's).
+go = "1.27.5"
+# Python (core:python, python-build-standalone's precompiled CPython, checked against its sha256 at lock time): a tool
+# provided for the user, unused by Loomatic (no Loomatic command, hook, probe or installer step runs it; #311). The
+# agent-shell component installs it and links its executables into ~/.local/bin (python, python3, python3.15, pip,
+# pip3, ...), which come first on PATH: the user's python3 and pip, shadowing Homebrew's or the system's.
+python = "3.15.3"
 # Pi (the pi component) and the Playwright CLI (the browser-debug component): npm: keys locked through aube like the
 # language servers below, each minimum_release_age the former npm --before cutoff (the day after its publish). Their
 # ~/.local/bin commands are managed shims that exec the node above, never the node on PATH.
@@ -83,7 +94,8 @@ node = "24.24.0"
 "github:JohnnyMorganz/StyLua" = "2.6.0"
 "aqua:hashicorp/terraform-ls" = "0.39.1"
 "github:supabase-community/postgres-language-server" = "0.28.2"
-# Built with the host's Go, verified by the Go checksum database (no download to lock); Go itself is the user's.
+# Built with the go key above (lsp-extra names both; mise installs go first), verified by the Go checksum database (no
+# download to lock).
 "go:golang.org/x/tools/gopls" = "0.25.0"
 
 # taplo publishes no digest for its release assets (F10): mise checks each download against these as well as the lock.

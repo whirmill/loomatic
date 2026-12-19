@@ -2,14 +2,13 @@
  * Root notifier for Pi (docs/notify.md): forward a root session's question to ntfy.
  *
  * When the question tool (ask_user_question, @juicesharp/rpiv-ask-user-question) is called, this bridge hands its
- * arguments to the mux component's ~/.local/lib/mux/mux_notify.py (`hook pi`), the notifier the Claude Code,
- * Codex and Antigravity hooks share: it keeps the questions and options only, and a detached sender posts them
- * to the machine-local ntfy server. Nothing happens in a delegated lane (inLane), without the
- * notifier installed, or until `mux notify on` writes `enabled = true` to notify.toml (checked here before any
- * spawn). The spawn is detached and unawaited: the question opens at once, and a notifier failure never reaches
- * the session (the notifier logs it once in its own state directory). The notifier runs on the Python the Loomatic
- * bootstrap recorded (defaultPython: mux_notify.py needs 3.11+), never a python3 on PATH that may be too old; without
- * a usable one nothing is sent.
+ * arguments to the mux component's notifier (`~/.local/bin/loomux --as=loomux-notify hook pi`), the one the Claude
+ * Code, Codex and Antigravity hooks share: it keeps the questions and options only, and a detached sender posts them
+ * to the machine-local ntfy server. Nothing happens in a delegated lane (inLane), without the notifier installed, or
+ * until `loomux notify on` writes `enabled = true` to notify.toml (the loomux one, else for one release the former
+ * ~/.config/mux one; checked here before any spawn). The spawn is detached and unawaited: the question opens at once,
+ * and a notifier failure never reaches the session (the notifier logs it once in its own state directory). Without
+ * the loomux binary nothing is sent (#311: no former Python notifier).
  */
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
@@ -17,19 +16,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-/** The interpreter the Loomatic bootstrap records for every managed hook: scripts/harness_config.py's HOOK_PYTHON. */
-const PYTHON_REL = ".local/lib/loomatic/python3";
-
-/** The recorded interpreter. */
-export function defaultPython(env: NodeJS.ProcessEnv): string {
-	return join(env.HOME || homedir(), PYTHON_REL);
-}
-
 /** An executable regular file (the sh hooks' `[ -f ] && [ -x ]`): a directory or a file without x is unusable. */
-export function usablePython(python: string): boolean {
+export function usableExecutable(path: string): boolean {
 	try {
-		if (!statSync(python).isFile()) return false;
-		accessSync(python, constants.X_OK);
+		if (!statSync(path).isFile()) return false;
+		accessSync(path, constants.X_OK);
 		return true;
 	} catch {
 		return false;
@@ -46,32 +37,38 @@ export function inLane(env: NodeJS.ProcessEnv): boolean {
 }
 
 export const QUESTION_TOOL = "ask_user_question";
-const NOTIFIER_REL = ".local/lib/mux/mux_notify.py";
-/** Keep in step with NOTIFY_ON in scripts/harness_config.py. */
+/** The loomux binary (mux component); its notifier entry is `--as=loomux-notify`. */
+const LOOMUX_REL = ".local/bin/loomux";
+/** Keep in step with NotifyOn in tools/installer/internal/hconfig. */
 export const ENABLED = /^[ \t]*enabled[ \t]*=[ \t]*true/m;
 
 export interface NotifyOptions {
 	env?: NodeJS.ProcessEnv;
-	python?: string;
-	notifier?: string;
+	loomux?: string;
 }
 
 function home(env: NodeJS.ProcessEnv): string {
 	return env.HOME || homedir();
 }
 
-export function notifierPath(env: NodeJS.ProcessEnv): string {
-	return join(home(env), NOTIFIER_REL);
+/** The loomux binary's path. */
+export function loomuxPath(env: NodeJS.ProcessEnv): string {
+	return join(home(env), LOOMUX_REL);
 }
 
+/** notify.toml: the loomux one when it exists, else for one release the former ~/.config/mux one when that exists,
+ * else the loomux one (loomux's own rule). */
 export function configPath(env: NodeJS.ProcessEnv): string {
-	return join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "mux", "notify.toml");
+	const base = env.XDG_CONFIG_HOME || join(home(env), ".config");
+	const current = join(base, "loomux", "notify.toml");
+	const former = join(base, "mux", "notify.toml");
+	return existsSync(current) || !existsSync(former) ? current : former;
 }
 
-/** Whether this session may notify now: a root (no lane: inLane), the notifier installed, switched on. */
-export function shouldNotify(env: NodeJS.ProcessEnv, notifier = notifierPath(env)): boolean {
+/** Whether this session may notify now: a root (no lane: inLane), the loomux binary installed, switched on. */
+export function shouldNotify(env: NodeJS.ProcessEnv, loomux = loomuxPath(env)): boolean {
 	if (inLane(env)) return false;
-	if (!existsSync(notifier)) return false;
+	if (!usableExecutable(loomux)) return false;
 	try {
 		return ENABLED.test(readFileSync(configPath(env), "utf8"));
 	} catch {
@@ -82,18 +79,16 @@ export function shouldNotify(env: NodeJS.ProcessEnv, notifier = notifierPath(env
 /** Hand a question to the notifier and return at once; true when a notifier was started. */
 export function notifyQuestion(input: unknown, cwd: string, options: NotifyOptions = {}): boolean {
 	const env = options.env ?? process.env;
-	const notifier = options.notifier ?? notifierPath(env);
-	if (!shouldNotify(env, notifier)) return false;
-	const python = options.python ?? defaultPython(env);
-	if (!usablePython(python)) return false;
+	const loomux = options.loomux ?? loomuxPath(env);
+	if (!shouldNotify(env, loomux)) return false;
 	try {
-		const child = spawn(python, [notifier, "hook", "pi"], {
+		const child = spawn(loomux, ["--as=loomux-notify", "hook", "pi"], {
 			stdio: ["pipe", "ignore", "ignore"],
 			env,
 			detached: true,
 		});
 		child.on("error", () => {
-			// the interpreter could not start: nothing to send, nothing to show
+			// the notifier could not start: nothing to send, nothing to show
 		});
 		child.stdin?.on("error", () => {
 			// EPIPE when the notifier exited before reading

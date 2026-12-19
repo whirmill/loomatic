@@ -2,11 +2,18 @@
 # Scan: semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]
 # Test, one fixture per run (semgrep --test takes one target, and finds no tests in a dot directory given alone):
 #   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.py
-#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.sh A deliberate site carries
-# "# nosemgrep: <rule-id>" with its reason on the line before.
+#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.sh
+#   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.go
+# A deliberate site carries "# nosemgrep: <rule-id>" ("// nosemgrep: <rule-id>" in Go) with its reason on the line
+# before.
+# The Python rules (languages: [python]) guard the one Python Loomatic keeps, the GPU kits' remote scripts (owner,
+# #309/#312): each is scoped to them by paths.include; `semgrep --test` applies no paths filter, so loomatic.py stays
+# their fixture where it is.
 rules:
   - id: subprocess-shell-true
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: subprocess with shell=True runs a string through /bin/sh; pass an argv list, or justify a trusted command string with a nosemgrep comment.
     patterns:
@@ -14,6 +21,8 @@ rules:
       - pattern-not: subprocess.$F(..., shell=False, ...)
   - id: os-system-or-popen
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: os.system and os.popen go through the shell and lose the exit status; use subprocess.run with an argv list.
     pattern-either:
@@ -21,6 +30,8 @@ rules:
       - pattern: os.popen(...)
   - id: yaml-unsafe-load
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: A YAML load without a safe loader can build arbitrary objects; use yaml.safe_load or yaml.safe_load_all.
     pattern-either:
@@ -41,13 +52,15 @@ rules:
     severity: ERROR
     message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
     pattern-either:
-      # Not on a comment line (a note that forbids it is no use of it).
-      - pattern-regex: (?m)^[^#\n]*?\bsemgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
-      - pattern-regex: (?m)^[^#\n]*?\bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
+      # Not on a comment line, # or // (a note that forbids it is no use of it); a URL's :// is no comment.
+      - pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*?\bsemgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
+      - pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*?\bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
     paths:
       exclude: ["*.md", "*.txt"]
   - id: secret-value-printed
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: WARNING
     message: A value named as a secret is printed or logged; report its presence or a masked form.
     patterns:
@@ -94,16 +107,20 @@ rules:
               metavariable: $A
               regex: ^["'](?:-[a-zA-Z]*f[a-zA-Z]*|--force)["']$
     paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
       exclude: ["**/tests/**"]
   - id: pipe-to-shell
     languages: [generic]
     severity: ERROR
     message: A downloaded script piped to a shell runs unpinned, unverified code; download, check a pinned checksum, then run.
-    pattern-regex: (?m)^[^#\n]*\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:-\S+\s+|\w+=\S*\s+)*)?(?:/\S*/)?(?:ba|z|da|k)?sh\b
+    # Not on a # or // comment line (a URL's :// is no comment).
+    pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:-\S+\s+|\w+=\S*\s+)*)?(?:/\S*/)?(?:ba|z|da|k)?sh\b
     paths:
       exclude: ["*.md", "*.txt"]
   - id: tls-verify-disabled
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: TLS verification disabled; keep the default context and fix the trust store instead.
     pattern-either:
@@ -116,14 +133,15 @@ rules:
     languages: [generic]
     severity: ERROR
     message: TLS verification disabled in a download (curl -k/--insecure, wget --no-check-certificate).
-    # One command only: the match stops at a pipe, a list operator or a comment (sort -k after curl is no flag).
-    pattern-regex: (?m)^[^#\n]*?(?:\bcurl\b[^\n|;&#]*?[\s"'](?:-[a-zA-Z]*k[a-zA-Z]*|--insecure)(?=[\s"',]|$)|\bwget\b[^\n|;&#]*?--no-check-certificate\b)
+    # One command only: the match stops at a pipe, a list operator or a comment, # or // (sort -k after curl is no
+    # flag); a URL's :// is no comment.
+    pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*?(?:\bcurl\b(?:(?!(?<!:)//)[^\n|;&#])*?[\s"'](?:-[a-zA-Z]*k[a-zA-Z]*|--insecure)(?=[\s"',]|$)|\bwget\b(?:(?!(?<!:)//)[^\n|;&#])*?--no-check-certificate\b)
     paths:
       exclude: ["*.md", "*.txt"]
   - id: shell-background-ampersand
     languages: [bash]
     severity: WARNING
-    message: A command backgrounded with & outlives its caller unowned; use mux-job or mux-service, or wait for it.
+    message: A command backgrounded with & outlives its caller unowned; use loomux-job or loomux-service, or wait for it.
     patterns:
       - pattern: ... &
       # Waited for at once (its pid taken first, or not): the caller owns it.
@@ -136,4 +154,177 @@ rules:
           wait ...
     paths:
       # Remote GPU hosts have no mux: their setup scripts own their background jobs with pid files.
-      exclude: ["tools/gpu/**/remote/**"]
+      exclude: ["/tools/gpu/**/remote/**"]
+  # Go equivalents (#312): the same intents for the Go port; the generic rules above (semgrep-remote-config,
+  # pipe-to-shell, tls-verify-disabled-shell) already scan Go files line by line.
+  - id: subprocess-shell-true-go
+    languages: [go]
+    severity: ERROR
+    message: >-
+      A shell runs a non-constant string with -c (the Go form of shell=True and os.system); pass an argv list,
+      or justify a trusted command string with a nosemgrep comment.
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command($SH, ..., $C, $CMD, ...)
+          - pattern: exec.CommandContext($CTX, $SH, ..., $C, $CMD, ...)
+          - pattern: '[]string{$SH, ..., $C, $CMD, ...}'
+          # A -- before the command string cannot hide it.
+          - pattern: exec.Command($SH, ..., $C, "--", $CMD, ...)
+          - pattern: exec.CommandContext($CTX, $SH, ..., $C, "--", $CMD, ...)
+          - pattern: '[]string{$SH, ..., $C, "--", $CMD, ...}'
+      - metavariable-regex:
+          metavariable: $SH
+          # A shell named by a literal ("/bin/sh", `zsh`), a shell-named variable or field (shell, sh, cfg.Shell,
+          # what LookPath resolved) or $SHELL; python3 -c and git -c are no shell.
+          regex: ^(?:["`](?:/\S*/)?(?:ba|z|da|k)?sh["`]|(?:\w+\.)*(?:\w*(?i:shell)|(?:ba|z|da|k)?sh)|os\.Getenv\("SHELL"\))$
+      - metavariable-regex:
+          metavariable: $C
+          # -c alone or grouped with other flags (-ec, -fc, -ce, -cx).
+          regex: ^["`]-[a-zA-Z]*c[a-zA-Z]*["`]$
+      # A constant command string is the code's own.
+      - metavariable-pattern:
+          metavariable: $CMD
+          patterns:
+            - pattern-not: '"..."'
+    paths:
+      # A test runs its own shell fixtures (the Python rule never matched an ["sh", "-c", x] list either).
+      exclude: ["*_test.go"]
+  - id: semgrep-remote-config-go
+    languages: [go]
+    severity: ERROR
+    message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
+    # The generic semgrep-remote-config sees one line; this one sees an argv split over lines or appended to.
+    pattern-either:
+      # --config auto, -c p/x: the flag, then its value (--color auto and a p/foo.go target are no config).
+      - patterns:
+          - pattern-either:
+              - pattern: $F(..., $S, ..., $FLAG, $V, ...)
+              - pattern: '[]string{..., $S, ..., $FLAG, $V, ...}'
+              - pattern: |
+                  $ARGS := []string{..., $S, ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $FLAG, $V, ...)
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^"(?:\S*/)?semgrep"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"(?:--config|-c)"$
+          - metavariable-regex:
+              metavariable: $V
+              # The source text, so a built URL counts too ("https://" + host).
+              regex: ^"(?:auto"|[prs]/|https?://)
+      # --config=auto, -cp/x: one argument; login is the subcommand.
+      - patterns:
+          - pattern-either:
+              - pattern: $F(..., $S, ..., $V, ...)
+              - pattern: '[]string{..., $S, ..., $V, ...}'
+              - pattern: |
+                  $ARGS := []string{..., $S, ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $V, ...)
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^"(?:\S*/)?semgrep"$
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^"(?:(?:--config=|-c=?)(?:auto"|[prs]/|https?://)|login")
+  - id: secret-value-printed-go
+    languages: [go]
+    severity: WARNING
+    message: A value named as a secret is printed or logged; report its presence or a masked form.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: fmt.$P(..., <... $X ...>, ...)
+              - metavariable-regex:
+                  metavariable: $P
+                  regex: ^(Print|Println|Printf|Fprint|Fprintln|Fprintf)$
+          - patterns:
+              - pattern: $LOG.$M(..., <... $X ...>, ...)
+              - metavariable-regex:
+                  metavariable: $M
+                  # log, slog and testing (t.Logf, t.Errorf: a test's output); fmt.Errorf builds a message to show.
+                  regex: ^(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln|Debug|Info|Warn|Error|Errorf|Log|Logf|DebugContext|InfoContext|WarnContext|ErrorContext|LogAttrs)$
+          - pattern: $W.WriteString(<... $X ...>)
+          - pattern: $W.Write([]byte(<... $X ...>))
+          - pattern: io.WriteString($W, <... $X ...>)
+      - pattern-either:
+          # A name or field that carries a secret: apiKey, authToken, githubToken, cfg.APIToken, secrets,
+          # cfg.Password, client_secret; hasSecret, maskedPassword, tokenPath, secretFile, maxTokens and the like
+          # only describe one.
+          - patterns:
+              - pattern: $X
+              - metavariable-regex:
+                  metavariable: $X
+                  # A plural ...Tokens is a count (maxTokens); secrets, passwords, apiKeys, authTokens are values.
+                  regex: ^(?:\w+\.)*(?!(?i:has|is|no|redacted|masked|empty|missing)(?:_|[A-Z]))\w*?(?:(?i:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer)|(?:_[Tt]oken|[a-zA-Z0-9]Token|_TOKEN)(?!s\b))(?!(?:s|S)?_?(?i:path|file|name|names|len|count|present|exists|env|var|ref|id|kind|type|limit)(?:_|[A-Z0-9]|\b))\w*$
+          # The value of an environment variable named as a secret: os.Getenv("GITHUB_TOKEN"), environ["API_KEY"].
+          - patterns:
+              - pattern-either:
+                  - pattern: os.Getenv($K)
+                  - pattern: os.LookupEnv($K)
+                  - pattern: $MAP[$K]
+              - metavariable-regex:
+                  metavariable: $K
+                  regex: (?i)^"\w*?(?:secret|passw(?:or)?d|api_?key|private_?key|credential|token|bearer)\w*"$
+  - id: irreversible-git-in-code-go
+    languages: [go]
+    severity: WARNING
+    message: >-
+      Code runs an irreversible Git operation (force push, remote branch deletion, hard reset, branch -D,
+      clean -f); it needs separate authority and an explicit, tested guard.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: '[]string{..., "push", ..., $A, ...}'
+              - pattern: $F(..., "push", ..., $A, ...)
+              # An argv appended to (args = append(args, "--force")).
+              - pattern: |
+                  $ARGS := []string{..., "push", ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $A, ...)
+          # The argument's source text, so a built one counts too ("--force-with-lease="+ref, ":"+ref,
+          # fmt.Sprintf(":%s", ref)).
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^(?:"(?:-f"|--force(?:-with-lease|-if-includes)?(?:"|=)|--delete"|-d"|--mirror"|--prune"|:|\+)|fmt\.Sprintf\("(?::|\+|--force(?:-with-lease|-if-includes)?=))
+      - pattern: '[]string{..., "reset", ..., "--hard", ...}'
+      - pattern: $F(..., "reset", ..., "--hard", ...)
+      - pattern: |
+          $ARGS := []string{..., "reset", ...}
+          ...
+          $ARGS = append($ARGS, ..., "--hard", ...)
+      - pattern: '[]string{..., "branch", ..., "-D", ...}'
+      - pattern: $F(..., "branch", ..., "-D", ...)
+      - pattern: |
+          $ARGS := []string{..., "branch", ...}
+          ...
+          $ARGS = append($ARGS, ..., "-D", ...)
+      - patterns:
+          - pattern-either:
+              - pattern: '[]string{..., "clean", ..., $A, ...}'
+              - pattern: $F(..., "clean", ..., $A, ...)
+              - pattern: |
+                  $ARGS := []string{..., "clean", ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $A, ...)
+          - metavariable-regex:
+              metavariable: $A
+              regex: ^"(?:-[a-zA-Z]*f[a-zA-Z]*|--force)"$
+    paths:
+      # **/tests/** covers the root tests/ (tests/gokit) too.
+      exclude: ["**/tests/**", "*_test.go"]
+  - id: tls-verify-disabled-go
+    languages: [go]
+    severity: ERROR
+    message: TLS verification disabled; keep the default configuration and fix the trust store instead.
+    # Anything but a literal false may disable it (a flag, a setting, an expression); false is the zero value.
+    patterns:
+      - pattern-either:
+          - pattern: 'tls.Config{..., InsecureSkipVerify: $V, ...}'
+          - pattern: $CFG.InsecureSkipVerify = $V
+      - metavariable-pattern:
+          metavariable: $V
+          patterns:
+            - pattern-not: "false"

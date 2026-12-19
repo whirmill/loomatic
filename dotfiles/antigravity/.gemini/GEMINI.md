@@ -68,7 +68,7 @@ and read-only rules are no sandbox or confidentiality boundary. Login, account,
 credential and billing changes belong to the user.
 Write shell-neutral commands: quote `* ? [ ]` and URLs, avoid unquoted `$var`
 splitting, 0-based arrays and `path`/`status`, or use `bash -c`. Never
-background with `&`: use the harness's background mode or mux tools.
+background with `&`: use the harness's background mode or loomux tools.
 Do not change your own permission mode.
 
 ## Processes
@@ -76,12 +76,12 @@ Do not change your own permission mode.
 Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Owned
 panes get explicit IDs and never take focus; never attach to, type into
 or close a terminal you do not own, the user's included. Persistent services
-use `mux-service`; report any left running
+use `loomux-service`; report any left running
 with its stop command. In Rex/Herdr run long waits/checks (CI watches,
-`forge_task.py finish`, full suites, heavy builds) via `mux-job run`.
+`forge-task finish`, full suites, heavy builds) via `loomux-job run`.
 Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
 shared sessions or processes by name, nor stop or restart Herdr or Rex. Wait
-on a `mux-job` or a lane (`lane send`/`wait`)
+on a `loomux-job` or a lane (`lane send`/`wait`)
 with `--foreground` in an async run_command.
 
 ## Forge

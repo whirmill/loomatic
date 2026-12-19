@@ -31,7 +31,7 @@ frontend-design); skills do not load each other automatically.
 
 ## Focused checks
 
-`python3 <skill-dir>/scripts/focused_checks.py` runs the generic checks of the
+`focused-checks` (a command on PATH) runs the generic checks of the
 changed files (shell, YAML, TOML, workflows, Dockerfiles, and the project's own
 local analyzer rules where it ships them; `--help`) and lists passed, failed and
 not run. Add the project's own: Python's uv workflow (`uv run --locked ...`
@@ -47,7 +47,7 @@ asks, with Docker up (`docker info`): first `act -n -W <file> -j <job> -P
 <label>=<image> --secret-file /dev/null --env-file /dev/null --var-file
 /dev/null --container-daemon-socket - </dev/null`, then the same without `-n`
 and with `--rm` (`--pull=false` for a local image, `--container-architecture`
-matching it) as a `mux-job`; never real secrets, deploy, publish or release
+matching it) as a `loomux-job`; never real secrets, deploy, publish or release
 jobs. Image size or layers, for a local image (`docker image inspect <image>`
 succeeds, or `--source docker-archive <tar>`): `dive <image> -j <file>` into a
 `mktemp` file, read with `jq '{image: .image | {sizeBytes, inefficientBytes,

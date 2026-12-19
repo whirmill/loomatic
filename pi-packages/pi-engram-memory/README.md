@@ -2,8 +2,8 @@
 
 Local Engram memory for Pi: a small tool-less extension over the shared Engram CLI
 (`agent-memory`, alias `pi-memory`) and skill that Loomatic's `engram-memory` component
-installs (`~/.local/share/agent-memory`, `~/.pi/agent/skills/engram-memory`).
-The commands below are that CLI's ([Engram memory](../../docs/pi-engram-memory.md)). Requires Python 3.11+, Git and macOS/Linux arm64/x64.
+installs (`~/.local/bin/agent-memory`, a Go command, and `~/.pi/agent/skills/engram-memory`).
+The commands below are that CLI's ([Engram memory](../../docs/pi-engram-memory.md)). Requires Git and macOS/Linux arm64/x64.
 **No MCP, background server, cloud or model calls**; the only network use is the
 optional Git sync below. Canonical docs/AGENTS/current
 evidence remain authoritative; memory is prior context, never authority.
@@ -11,7 +11,7 @@ evidence remain authoritative; memory is prior context, never authority.
 ## Install
 
 ```sh
-python3 installer/sync.py install --yes --components pi,engram-memory   # Loomatic: extension, CLI, skill
+installer/sync install --yes --components pi,engram-memory   # Loomatic: extension, CLI, skill
 agent-memory install       # pinned Engram core, once per machine (only network operation)
 agent-memory status
 ```
@@ -19,11 +19,9 @@ agent-memory status
 Loomatic's bootstrap loads `./packages/pi-engram-memory` relative to the Pi agent directory and
 copies an explicit list of source files (no node_modules or caches). `private: true`
 blocks npm publication. Standalone: `pi install /absolute/path/to/pi-engram-memory`.
-The extension runs `~/.local/share/agent-memory/engram_memory.py` on `~/.local/lib/loomatic/python3`, not
-through PATH; without that CLI it stays silent.
+The extension runs `~/.local/bin/agent-memory` itself, not through PATH; without that CLI (or when it is not an
+executable file) it stays silent.
 Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/reload` Pi.
-If Python.org Python lacks a CA bundle on macOS, use `SSL_CERT_FILE=/etc/ssl/cert.pem`
-for `install`; never disable certificate checks.
 
 ## Scope
 
@@ -243,9 +241,11 @@ agent-memory export-obsidian [--scope personal] # one-way mirror under private s
 
 ## Verification and removal
 
-`uv run pytest tools/engram/tests/test_pi_engram_memory.py` (fixture core, disposable repos),
+`go test ./tools/engram/...` (fake core, disposable repos),
 `node --test pi-packages/pi-engram-memory/test/test_*.mjs` (the extension's wiring, fake CLI),
 `node installer/checks/check_pi_engram_extension.mjs` (real Pi loader and pinned core,
-disposable home) and `node installer/checks/check_pi_packages.mjs` run offline. They verify
+disposable home) and `node installer/checks/check_pi_packages.mjs` run offline. Both build
+the checkout's Go commands with the pinned Go and module cache an explicit install of
+engram-memory put in place, reading them only. They verify
 wiring, not recall quality or model behavior. Uninstalling the package removes the
 capability, not the memories; back up before any separately requested deletion.

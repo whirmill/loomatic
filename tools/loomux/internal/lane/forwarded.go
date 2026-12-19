@@ -1,0 +1,481 @@
+package lane
+
+// `lane forwarded`: the target's side of a forwarded command (forwarded.py).
+
+import (
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+)
+
+const (
+	Trailer     = "\x1elane-forwarded "
+	FileMark    = "\x00file:"
+	EnvelopeMax = 8 << 20
+	RefusedExit = 2
+)
+
+// forwardedCommands are the commands a caller forwards here.
+var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
+	"read": true, "result": true, "close": true, "status": true, "put": true}
+
+var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// Envelope is a forwarded command's envelope.
+type Envelope struct {
+	Argv    []string
+	Backend string
+	Caller  *pyjson.Object
+	Files   []*pyjson.Object
+	Cursors *pyjson.Object
+	Expect  *pyjson.Object
+	Start   *pyjson.Object
+	Held    bool
+	Nonce   string
+	Local   bool
+}
+
+// Machine is the caller's machine, as this target names it in messages.
+func (e *Envelope) Machine() string {
+	return orDefault(e.Caller.Str("machine"), "the coordinator's machine")
+}
+
+// Coordinator is the envelope's coordinator pane ("" for none).
+func (e *Envelope) Coordinator() string { return textOf(e.Caller.Value("pane")) }
+
+// CoordinatorPane is the pane this lane process runs for: a forwarded command's envelope's, else the launcher's own
+// multiplexer's pane variable first.
+func CoordinatorPane() string {
+	if Forwarded != nil {
+		return Forwarded.Coordinator()
+	}
+	names := []string{"REX_BLOCK", "HERDR_PANE_ID"}
+	if LauncherBackend == "herdr" {
+		names = []string{"HERDR_PANE_ID", "REX_BLOCK"}
+	}
+	for _, name := range names {
+		if value := os.Getenv(name); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// writeTrailer prints the trailer line, with the envelope's nonce once one was read.
+func writeTrailer(data *pyjson.Object) {
+	if Forwarded != nil && Forwarded.Nonce != "" {
+		data = merge(data, pyjson.NewObject("nonce", Forwarded.Nonce))
+	}
+	text, err := pyjson.Dumps(data, jsonout.Options{Compact: true, UTF8: true})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Fprintln(stdout, Trailer+text)
+}
+
+func refuse(code, message string, fields ...any) int {
+	fmt.Fprintf(stderr, "lane forwarded: %s\n", message)
+	writeTrailer(merge(pyjson.NewObject("interface", ForwardInterface(), "error", code, "message", message),
+		pyjson.NewObject(fields...)))
+	return RefusedExit
+}
+
+// readLine is the envelope line from fd, read without a buffer of its own.
+func readLine(fd int, bound int) []byte {
+	var data []byte
+	chunk := make([]byte, 1<<16)
+	for len(data) <= bound && (len(data) == 0 || data[len(data)-1] != '\n') {
+		count, err := syscall.Read(fd, chunk)
+		if count <= 0 || err != nil {
+			if err == syscall.EINTR {
+				continue
+			}
+			break
+		}
+		data = append(data, chunk[:count]...)
+	}
+	return data
+}
+
+func envelopeError(format string, args ...any) error { return fmt.Errorf(format, args...) }
+
+// ReadEnvelope is the envelope line; an error naming what is wrong with it.
+func ReadEnvelope(raw []byte) (*Envelope, error) {
+	if len(raw) == 0 || len(raw) > EnvelopeMax || raw[len(raw)-1] != '\n' {
+		return nil, envelopeError("no complete envelope line on stdin (or one above the bound)")
+	}
+	value, err := pyjson.Loads(string(raw))
+	if err != nil {
+		return nil, envelopeError("%s", jsonErrorText(err))
+	}
+	data, ok := value.(*pyjson.Object)
+	if !ok {
+		return nil, envelopeError("the envelope is not an object")
+	}
+	items, ok := data.Value("argv").([]any)
+	var argv []string
+	for _, item := range items {
+		text, isText := item.(string)
+		if !isText {
+			ok = false
+		}
+		argv = append(argv, text)
+	}
+	if !ok || len(argv) == 0 {
+		return nil, envelopeError("the envelope names no command")
+	}
+	if !forwardedCommands[argv[0]] {
+		return nil, envelopeError("%s is not a forwarded command", pyjson.Quote(argv[0]))
+	}
+	backend := data.Value("backend")
+	if backend != nil && backend != "rex" && backend != "herdr" {
+		return nil, envelopeError("unknown backend %s", pyjson.Repr(backend))
+	}
+	parts := map[string]*pyjson.Object{}
+	for _, name := range []string{"caller", "cursors", "expect", "start"} {
+		value := data.Value(name)
+		if !pyjson.Truthy(value) {
+			parts[name] = pyjson.NewObject()
+			continue
+		}
+		object, isObject := value.(*pyjson.Object)
+		if !isObject {
+			return nil, envelopeError("caller, cursors, expect and start must be objects")
+		}
+		parts[name] = object
+	}
+	var files []*pyjson.Object
+	if raw := data.Value("files"); pyjson.Truthy(raw) {
+		list, isList := raw.([]any)
+		if !isList {
+			return nil, envelopeError("files must be a list of objects")
+		}
+		for _, item := range list {
+			object, isObject := item.(*pyjson.Object)
+			if !isObject {
+				return nil, envelopeError("files must be a list of objects")
+			}
+			files = append(files, object)
+		}
+	}
+	var bad []string
+	for _, lane := range append(parts["cursors"].Keys(), parts["expect"].Keys()...) {
+		if !LaneName.MatchString(lane) {
+			bad = append(bad, lane)
+		}
+	}
+	if len(bad) > 0 {
+		return nil, envelopeError("not lane names: %s", strings.Join(bad, ", "))
+	}
+	nonce, _ := data.Value("nonce").(string)
+	if !noncePattern.MatchString(nonce) {
+		return nil, envelopeError("the envelope carries no valid nonce")
+	}
+	return &Envelope{Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
+		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: pyjson.Truthy(data.Value("held")),
+		Nonce: nonce, Local: data.Value("local") == true}, nil
+}
+
+// jsonErrorText is a JSON decoding error as Python's json.JSONDecodeError says it (in short).
+func jsonErrorText(err error) string { return "Expecting value: " + err.Error() }
+
+// materialize is the command's words with each file mark replaced by a scratch file holding the caller's file.
+func materialize(envelope *Envelope, scratch string) ([]string, error) {
+	var paths []string
+	for index, item := range envelope.Files {
+		name := filepath.Base(pyjson.Str(orNil(item.Value("name"))))
+		if name == "" || name == "." || name == ".." || name == "/" || !item.Truthy("name") {
+			name = fmt.Sprintf("file%d", index)
+		}
+		directory := filepath.Join(scratch, fmt.Sprintf("file%d", index))
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			return nil, err
+		}
+		path := filepath.Join(directory, name)
+		switch {
+		case isString(item.Value("b64")):
+			data, err := base64.StdEncoding.Strict().DecodeString(item.Value("b64").(string))
+			if err != nil {
+				return nil, envelopeError("file %d: %s", index, err)
+			}
+			if err := os.WriteFile(path, data, 0o666); err != nil {
+				return nil, err
+			}
+		case isString(item.Value("text")):
+			if err := os.WriteFile(path, []byte(item.Value("text").(string)), 0o666); err != nil {
+				return nil, err
+			}
+		default:
+			return nil, envelopeError("file %d has no content", index)
+		}
+		paths = append(paths, path)
+	}
+	var words []string
+	for _, word := range envelope.Argv {
+		if strings.HasPrefix(word, FileMark) {
+			index, err := strconv.Atoi(word[len(FileMark):])
+			if err != nil {
+				return nil, envelopeError("invalid literal for int() with base 10: %s", pyjson.Quote(word[len(FileMark):]))
+			}
+			if index < 0 || index >= len(paths) {
+				return nil, envelopeError("argv names file %d, the envelope has %d", index, len(paths))
+			}
+			word = paths[index]
+		}
+		words = append(words, word)
+	}
+	return words, nil
+}
+
+func isString(value any) bool { _, ok := value.(string); return ok }
+
+func orNil(value any) any {
+	if value == nil {
+		return ""
+	}
+	return value
+}
+
+// staleLanes is the named lanes whose record here is not the instance the caller's pointer binds.
+func staleLanes(envelope *Envelope) []string {
+	var found []string
+	for _, lane := range envelope.Expect.Keys() {
+		expected, ok := envelope.Expect.Value(lane).(*pyjson.Object)
+		record := StartRecord(lane)
+		if ok && SameIdentity(record, expected) {
+			continue
+		}
+		there := "no lane of that name"
+		if record.Len() > 0 {
+			there = "pane " + pyjson.Str(record.Value("pane_id"))
+		}
+		theirs := "?"
+		if ok {
+			theirs = pyjson.Str(expected.Value("pane_id"))
+		}
+		found = append(found, fmt.Sprintf("%s (your pointer: pane %s; here: %s)", lane, theirs, there))
+	}
+	return found
+}
+
+// identityFields are what the caller's pointer keeps of this machine's record of a lane.
+var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "depth", "parent",
+	"orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
+	"brief_result", "brief_writer"}
+
+// recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
+func recordIdentity(lane string) any {
+	record := StartRecord(lane)
+	if record.Len() == 0 || !record.Truthy("pane_id") {
+		return nil
+	}
+	out := pyjson.NewObject()
+	for _, key := range identityFields {
+		if value, ok := record.Get(key); ok {
+			out.Set(key, value)
+		}
+	}
+	return out
+}
+
+// collect is the trailer's records, send IDs and quota markers.
+func collect(lanes []string, sent any) *pyjson.Object {
+	sends := pyjson.NewObject()
+	sentMap, _ := sent.(*pyjson.Object)
+	for _, lane := range lanes {
+		sendID := ViewOf(lane, DefaultCaller, nil, false).SendID()
+		if sendID == nil {
+			if text, ok := sentMap.Value(lane).(string); ok && text != "" {
+				sendID = text
+			}
+		}
+		if sendID != nil {
+			sends.Set(lane, sendID)
+		}
+	}
+	quota := []any{}
+	overlay := Overlay
+	if overlay == "" {
+		overlay = "/nonexistent"
+	}
+	found, _ := filepath.Glob(filepath.Join(globEscape(filepath.Join(overlay, ".quota")), "*.json"))
+	sort.Strings(found)
+	for _, path := range found {
+		if marker := readJSON(path); marker != nil {
+			quota = append(quota, marker)
+		}
+	}
+	records := pyjson.NewObject()
+	for _, lane := range lanes {
+		records.Set(lane, recordIdentity(lane))
+	}
+	return pyjson.NewObject("records", records, "send_ids", sends, "quota", quota)
+}
+
+// namedLanes is the lanes the command names.
+func namedLanes(envelope *Envelope) []string {
+	if envelope.Expect.Len() > 0 {
+		return envelope.Expect.Keys()
+	}
+	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
+		return []string{envelope.Argv[1]}
+	}
+	return nil
+}
+
+// watchStdin stops this process (its own stop path) once the caller's end of stdin closes.
+func watchStdin() {
+	go func() {
+		buffer := make([]byte, 4096)
+		for {
+			count, err := syscall.Read(0, buffer)
+			if err == syscall.EINTR {
+				continue
+			}
+			if count <= 0 || err != nil {
+				break
+			}
+		}
+		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	}()
+}
+
+// ForwardedMain is `lane forwarded --interface N`: the forwarded command's exit code; its trailer last on stdout.
+func ForwardedMain(iface int, run func([]string) int) int {
+	if iface != ForwardInterface() {
+		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d: sync "+
+			"the mux component on the machine with the lower number (installer/sync install --yes "+
+			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface), "theirs",
+			ForwardInterface())
+	}
+	envelope, err := ReadEnvelope(readLine(0, EnvelopeMax))
+	if err != nil {
+		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
+	}
+	Forwarded = envelope
+	if envelope.Backend != "" {
+		LauncherBackend = envelope.Backend
+	}
+	base := filepath.Join(StateDir(), ".forwarded")
+	if err := os.MkdirAll(base, 0o777); err != nil {
+		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", osErrorText(err)))
+	}
+	scratch, err := os.MkdirTemp(base, "cmd-")
+	if err != nil {
+		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", osErrorText(err)))
+	}
+	overlay := filepath.Join(scratch, "state")
+	os.Mkdir(overlay, 0o700)
+	defer func() {
+		Overlay = ""
+		var lanes []string
+		if envelope.Held {
+			lanes = namedLanes(envelope)
+		}
+		forwardedCleanup(scratch, lanes)
+	}()
+	if found := staleLanes(envelope); len(found) > 0 {
+		names := []any{}
+		for _, item := range found {
+			names = append(names, strings.SplitN(item, " ", 2)[0])
+		}
+		return refuse("stale", fmt.Sprintf("not the lane your pointer binds: %s. The name was closed or reused there: "+
+			"nothing was done here (lane close drops your stale pointer)", strings.Join(found, "; ")), "lanes", names)
+	}
+	argv, err := materialize(envelope, scratch)
+	if err != nil {
+		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", errText(err)))
+	}
+	Overlay = overlay
+	lanes := namedLanes(envelope)
+	if envelope.Held {
+		AtStop = append(AtStop, func() { forwardedCleanup(scratch, lanes) })
+		installStop(func(sig os.Signal) {
+			runAtStop()
+			os.Exit(128 + int(sig.(syscall.Signal)))
+		})
+		for _, lane := range lanes {
+			marker := StatePath(lane, ".remote-pid")
+			if os.MkdirAll(filepath.Dir(marker), 0o777) == nil {
+				os.WriteFile(marker, []byte(pyjson.Dump(pyjson.NewObject("pid", os.Getpid(), "lane", lane))), 0o666)
+			}
+		}
+		watchStdin()
+	}
+	code := 1
+	ForwardResult = pyjson.NewObject()
+	defer func() {
+		trailer := merge(pyjson.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
+			collect(lanes, ForwardResult.Value("send_ids")))
+		writeTrailer(trailer)
+	}()
+	code = run(argv)
+	return code
+}
+
+// forwardedCleanup is a forwarded command's end: its scratch directory and the .remote-pid markers that name it.
+func forwardedCleanup(scratch string, lanes []string) {
+	os.RemoveAll(scratch)
+	for _, lane := range lanes {
+		marker := StatePath(lane, ".remote-pid")
+		if record := readJSON(marker); record != nil {
+			if pid, ok := pyjson.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
+				os.Remove(marker)
+			}
+		}
+	}
+}
+
+// ForwardedParent is the coordinator lane a forwarded start runs for; nil for a root's start.
+func ForwardedParent(envelope *Envelope) (*SubLane, error) {
+	parent := envelope.Start.Value("parent")
+	callerLane := envelope.Caller.Value("lane")
+	if parent == nil {
+		if callerLane != nil {
+			return nil, Fail("the forwarded start comes from lane %s but names no parent lane; nothing was started "+
+				"here", pyjson.Repr(callerLane))
+		}
+		return nil, nil
+	}
+	object, _ := parent.(*pyjson.Object)
+	name, _ := object.Value("name").(string)
+	depth, depthOK := pyjson.Int(object.Value("depth"))
+	if _, isBool := object.Value("depth").(bool); isBool {
+		depthOK = false
+	}
+	generation, _ := object.Value("generation").(string)
+	if !LaneName.MatchString(name) || !depthOK || depth < 1 || generation == "" || envelope.Coordinator() == "" {
+		return nil, Fail("the forwarded start names an invalid parent lane (%s); nothing was started here",
+			pyjson.Repr(parent))
+	}
+	if !pyjson.Eq(callerLane, name) {
+		from := "no lane"
+		if callerLane != nil {
+			from = "lane " + pyjson.Repr(callerLane)
+		}
+		return nil, Fail("the forwarded start names parent lane %s but comes from %s; nothing was started here",
+			pyjson.Quote(name), from)
+	}
+	return &SubLane{Name: name, Pane: envelope.Coordinator(), Depth: int(depth)}, nil
+}
+
+// ParentFields is a forwarded child's record fields beyond depth and parent.
+func ParentFields(envelope *Envelope) *pyjson.Object {
+	if envelope == nil {
+		return pyjson.NewObject()
+	}
+	parent, ok := envelope.Start.Value("parent").(*pyjson.Object)
+	if !ok {
+		return pyjson.NewObject()
+	}
+	return pyjson.NewObject("parent_machine", envelope.Machine(), "parent_generation", parent.Value("generation"))
+}

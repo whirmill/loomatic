@@ -1,0 +1,7 @@
+# discord: the opt-in discord-bot CLI (cmd/discord-bot, its packages in internal/), a Go unit of the port (#303, #305),
+# built by the bootstrap's discord component with the pinned Go. Its CI closure (tests/repo/ci_paths_test.go, the unit
+# workflow's paths) is this directory, the Go module's files and these declarations.
+# Runtime couplings to other Loomatic CLIs: none.
+uses = []
+# The repository trees and docs its suites read in place outside the unit: none.
+reads = []

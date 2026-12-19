@@ -1,6 +1,6 @@
 # Linux bootstrap runbook
 
-[`installer/sync.py`](../installer/sync.py) is the reproducible path for a
+[`installer/sync`](../installer/sync) (with [`installer/bootstrap`](../installer/bootstrap) first) is the reproducible path for a
 fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
 they are observed. CI's pull request workflows run on Linux (`pr-gate` and the
 unit workflows), and the `nightly` one on macOS and Linux. Run the workstation gate on the Linux machine itself after a
@@ -68,14 +68,14 @@ and the self-updater settings: [pinned harnesses](bootstrap.md#pinned-harnesses)
 ## Rex server (Linux only)
 
 Linux pins `rex` 1.0.1, the same version as the macOS Rex.app pin, so the machine can be a
-Rex host for lanes (`lane start --machine HOST`, [mux](mux.md)): the `rex` component's
+Rex host for lanes (`lane start --machine HOST`, [loomux](loomux.md)): the `rex` component's
 `http:rex` key of `installer/mise.toml` (Linux only), the official glibc tarball of that
 release, addressed by its commit, with its url and SHA-256 per platform there and in
 `mise.lock`; an explicit install runs `mise install --locked` and links it from
 `~/.local/bin/rex` (the configuration-only sync installs nothing). macOS has no installer for it: there `~/.local/bin/rex` is the
 `rex` component's shim (a darwin-only sync root), so the two never write the same
 path. The `rex` component is the backend component of a Linux machine that chooses Rex (`install --mux-backend rex`
-or `mux backend set rex`; [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)): it syncs no
+or `loomux backend set rex`; [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)): it syncs no
 file there but its marker, and after the binary is installed runs `rex skill setup` for Claude Code, Codex and
 Pi, as on macOS ([Rex](rex.md)). The bootstrap never writes, enables or restarts the systemd units: set up the
 server once from the machine that runs Rex.app with `rex server install --label HOST ssh://USER@HOST`
@@ -131,19 +131,23 @@ Pins and commands: [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in
 
 ```sh
 cd ~/Sources/loomatic
-python3 ./installer/sync.py
+./installer/bootstrap        # mise (the distribution's package) and the pinned Go, then the install
 ```
+
+`installer/bootstrap` runs no `sudo`: install mise from the distribution first (it names the package when missing),
+then it runs `mise install --locked go` and the explicit install with its arguments; afterwards use `installer/sync`.
+The `access-only` profile needs neither ([access-only](package-sources.md#access-only-a-no-root-linux-host)).
 
 On a headless host, skip GUI-oriented components:
 
 ```sh
-LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes
+LOOMATIC_PACKAGES="zsh nvim codex git ssh" installer/sync install --yes
 ```
 
 With the toolchain already installed, sync the configuration only (no package step):
 
 ```sh
-python3 installer/sync.py install --yes --skip-dependency-install
+installer/sync install --yes --skip-dependency-install
 ```
 
 The installer never runs sudo or a package manager's install: an explicit install
@@ -169,12 +173,12 @@ See [Lanes on other machines](orchestration.md#9-lanes-on-other-machines).
 ## Neovim only
 
 ```sh
-python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim
-python3 installer/lib/loomatic_installer/setup_nvim.py
+installer/sync install --yes --components nvim --dependencies none
+installer/sync doctor --components nvim
+installer/sync setup-nvim
 ```
 
-`setup_nvim.py` runs Lazy sync, missing Mason tools, Treesitter parsers, health
+`installer/sync setup-nvim` runs Lazy sync, missing Mason tools, Treesitter parsers, health
 and two startup smokes in a temporary HOME/XDG tree. Use `--xdg-root <dir>` to
 keep the evidence and `--live` only after the isolated run passes. See the [Treesitter notes](nvim-treesitter-bootstrap-notes.md).
 
@@ -210,9 +214,9 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
 ## Validation
 
 ```sh
-uv run pytest tests/repo -n auto                                  # the source checks and the bootstrap dry run
-uv run pytest installer/tests/test_bootstrap_symlink_safety.py   # a focused area
-python3 installer/sync.py verify --changed                        # the installed-runtime probes a change calls for
+go test ./tests/repo/...                                          # the source checks and the bootstrap dry run (Go env: AGENTS.md)
+go test ./tools/installer/internal/syncmain -run Symlink        # a focused area of the installer (Go env: AGENTS.md)
+installer/sync verify --changed                        # the installed-runtime probes a change calls for
 ```
 
 `tests/repo` validates sources and dry-runs bootstrap with a temporary home; it

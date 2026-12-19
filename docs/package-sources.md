@@ -4,7 +4,7 @@ The package lists (`installer/Brewfile`, `installer/Brewfile.optional`, `install
 `installer/mise.toml` with `installer/mise.lock` and its npm sidecars, `installer/uv-tools.toml`) and the steps that
 read them: one inventory row per managed package (83), its source per platform and profile, the rules behind each
 choice, and the manual prerequisites in bootstrap order. No component has an installer of its own any more, and the
-manifest refuses one; `installer/tests/test_package_lists.py` holds the lists to this inventory. The pins, the default
+manifest refuses one; `tools/installer/internal/pkglists/table_test.go` holds the lists to this inventory. The pins, the default
 and opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
 defaults; a fork changes them in the package lists. How each row moved to the lists is in the history of #171, #249,
 #256 and #262.
@@ -43,7 +43,7 @@ the version shown, `uv` = an `installer/uv-tools.toml` entry, `distro` = `instal
 
 A component names the package-list entries it needs in `installer/manifest.toml`, per list: `packages = { brew =
 [...], distro = [...], mise = [...], uv = [...] }` (lazydocker: `mise = ["aqua:jesseduffield/lazydocker"]`, with `brew
-= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync.py install`, before any configuration is written, runs for the selected components only,
+= ["mise"]` and `distro = ["mise"]` for mise itself). An explicit `installer/sync install`, before any configuration is written, runs for the selected components only,
 in this order:
 
 1. macOS: `brew bundle install --no-upgrade` with a temporary Brewfile of the selected lines of `installer/Brewfile`
@@ -84,7 +84,7 @@ entry without a sha256 for one of its platforms, an `npm:` key without a `minimu
 lock entry lacks its aube sidecar (a `.mise/locks` directory beside `mise.lock` with `package.json` and
 `aube-lock.yaml`, and its sha256 digest), a lock format that is not an integer from 1 to 4, a uv tool without an exact
 pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the module against its checksum database);
-`installer/tests/test_package_lists.py` holds the moved rows to exactly this table.
+`tools/installer/internal/pkglists/table_test.go` holds the moved rows to exactly this table.
 
 ## mise rules
 
@@ -116,7 +116,21 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   lock` runs on a trusted machine and every lock diff is reviewed. Each download is checked against the lock's
   sha256 at install.
 - **glab**'s aqua spec lists no versions: its exact pin is bumped by hand (`mise lock --bump` and `mise outdated`
-  skip it). **gopls** builds with the host's Go and the Go checksum database; Go itself is the user's.
+  skip it). **gopls** builds with the pinned go key (lsp-extra names it beside gopls, and mise installs it first;
+  a component naming a `go:` key must name `go`, as one naming an `npm:` key names `node`) and the Go checksum database.
+- **go** (core:go, go.dev's archives with their sha256, locked like node) is the installer's build toolchain for
+  Loomatic's own Go commands ([Go commands](bootstrap.md#go-commands)): the agent toolbelt (`agent-shell`, which every
+  harness implies) and `lsp-extra` name it, a selected component with a go sync root implies it on an explicit install,
+  and it is not linked into `~/.local/bin` (the `go` on `PATH` stays yours). The Go modules `go.mod` and `go.sum`
+  pin are no package list: an explicit install whose selection has the go key downloads them into the module cache
+  (`go mod download`) in its package step, before any configuration is written, never the configuration-only sync. A
+  go sync root implies mise too (the Brewfile's or `linux-packages.txt`'s, as a component naming a mise key declares
+  it). Its pin
+  is the Go of CI too: `actions/setup-go` in `.github/workflows/_go-unit.yml`, `pr-gate.yml`, `nightly.yml` (whose
+  verify job also links it as `installs/go/<version>` of the fixture home), `nightly-rerun.yml` and `_node-unit.yml`
+  names the same version (`tests/repo/go_module_test.go`), and `go.mod`'s `go` directive is its language version. To
+  move it, change the key, run `mise lock go` (format 4, never `--upgrade`) and update those five workflows and, for
+  a new minor, `go.mod`.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.
 
 ## Copies from Homebrew or the distribution
@@ -214,7 +228,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 57 | lsp-toml | opt-in (nvim) | mise `github:tamasfe/taplo` 0.10.0 | same | — | F10: four sha256 pinned in `mise.toml` |
 | 58 | stylua | opt-in (nvim) | mise `github:JohnnyMorganz/StyLua` 2.6.0 | same | — | GitHub attestations at lock |
 | 59 | lsp-tailwind | opt-in (lsp-extra) | mise `npm:@tailwindcss/language-server` 0.16.0 | same | — | F6 sidecar; cutoff 2026-07-18 |
-| 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the host's Go |
+| 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the pinned go key |
 | 61 | lsp-terraform | opt-in (lsp-extra) | mise `aqua:hashicorp/terraform-ls` 0.39.1 | same | — | aqua checksum |
 | 62 | tfswitch | retired (#255) | — | — | — | Terraform from mise per project ([Runtime policy](bootstrap.md#runtime-policy)) |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
@@ -238,12 +252,13 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
 | 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
+| 84 | python | default (agent-shell) | mise `python` 3.15.3 | same | — | Lock sha256 and GitHub attestations (python-build-standalone); the user's Python, unused by Loomatic (#311): every executable linked into `~/.local/bin`, so `python3` and `pip` there shadow Homebrew's and the system's |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 56 keys: 55 on every platform (`node`, a mise core tool, the one
-key without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
+which is not a manifest row. `installer/mise.toml` has 58 keys: 57 on every platform (`node`, `go` and `python`, mise core tools, the
+keys without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
 
 Rows by source (counted from the table):
 
@@ -251,13 +266,13 @@ Rows by source (counted from the table):
 |---|---|---|---|
 | Brewfile (`BF`) | 4 | — | — |
 | `Brewfile.optional` (`BFO`) | 11 | — | — |
-| mise | 54 | 55 | — |
+| mise | 55 | 56 | — |
 | `uv-tools.toml` | 8 | 8 | — |
 | distro (`linux-packages.txt`) | — | 13 | — |
 | manual | 4 | 4 | 4 |
 | n/a | 2 | 3 | 3 |
-| outside the profile (`—`) | — | — | 76 |
-| **Total** | **83** | **83** | **83** |
+| outside the profile (`—`) | — | — | 77 |
+| **Total** | **84** | **84** | **84** |
 
 ## Decisions
 
@@ -287,33 +302,34 @@ The owner's decisions on the inventory (#171), all as recommended by the cross-v
 
 ## Bootstrap order
 
-The manual prerequisites, in order, before the first explicit `python3 installer/sync.py install --yes`. The
-configuration-only sync (`--skip-dependency-install`, the unattended `post_merge`) runs none of the package steps.
+The manual prerequisites, in order, before the first explicit install (`installer/bootstrap --yes`: mise and the
+pinned Go, then `installer/sync install --yes`). The configuration-only sync (`--skip-dependency-install`, the
+unattended `post_merge`) runs none of the package steps.
 macOS commands check with `shasum -a 256 -c -`; on Linux use `sha256sum -c -`.
 
 ### Full profile, macOS
 
 1. Xcode Command Line Tools, the C compiler (row 25) and Homebrew's own prerequisite: `xcode-select --install`.
 2. Homebrew, from its documented installer at <https://brew.sh>.
-3. A Python 3.11 or later to run the installer (macOS's `/usr/bin/python3` is older): `brew install python`, then
-   run the installer with `/opt/homebrew/bin/python3`.
+3. `installer/bootstrap --yes`: `brew install mise` when mise is missing, `mise install --locked go` (the Go
+   `installer/mise.toml` pins, the installer's only toolchain: no Python), then the first explicit install.
 4. The first explicit install runs, in order: `brew bundle` with `installer/Brewfile` (and `Brewfile.optional` for
-   opt-ins), which brings `mise`; `mise install --locked`, with `node` before the `npm:` tools, which brings `uv` and
-   antidote ([antidote](package-sources.md#antidote)); `uv tool install` from `installer/uv-tools.toml`; `uv python install` at the pin.
+   opt-ins); `mise install --locked`, with `node` before the `npm:` tools, which brings `uv` and
+   antidote ([antidote](package-sources.md#antidote)); `uv tool install` from `installer/uv-tools.toml`.
 5. Opt-in manual steps, when wanted: `rustup component add rust-analyzer` (lsp-rust, row 51, with your own rustup;
    the installer no longer runs it), the [az-log-analytics](package-sources.md#az-log-analytics) step, and Go for gopls (before the
    `lsp-extra` component).
 
 ### Full profile, Arch-family Linux
 
-1. The distro packages, by hand with `sudo`: `sudo pacman -S --needed git python mise`, then the rest of
+1. The distro packages, by hand with `sudo`: `sudo pacman -S --needed git mise`, then the rest of
    `installer/linux-packages.txt`. The installer checks that list and prints the exact `sudo pacman -S` for what is
    missing. mise may also come from its documented installer; uv comes from mise (F12), not from the distro.
 2. herdr-core (F3), only with the herdr-app component: Herdr's documented herdr-core install, checked against the
    sha256 that `https://releases.herdr.dev/core/latest.json` lists, then `hc update` to update it.
-3. The first explicit install runs, in order: the distro-package check (a missing package exits 75 with the exact
-   command); `mise install --locked`, which brings uv, `node` and antidote ([antidote](package-sources.md#antidote)); `uv tool install`;
-   `uv python install`.
+3. `installer/bootstrap --yes` (mise from step 1; it installs the pinned Go), then the first explicit install, in
+   order: the distro-package check (a missing package exits 75 with the exact command); `mise install --locked`,
+   which brings uv, `node` and antidote ([antidote](package-sources.md#antidote)); `uv tool install`.
 4. Opt-in manual steps as on macOS.
 
 ### apt and dnf hosts
@@ -338,7 +354,8 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
 
    zsh-bin ships zsh 5.8, which predates the fix for CVE-2021-45444 (prompt expansion under `PROMPT_SUBST`), and it
    cannot load dynamic modules. `~/.bash_profile` starts zsh for interactive shells only when it is present.
-2. A Python 3.11 or later able to run `installer/sync.py` (the host's `python3`).
+2. Nothing for the installer itself: the access-only path of `installer/sync` (and `installer/bootstrap`) is pure
+   POSIX shell, with no mise, Go, Python or download (#311).
 3. Where absent, the Rex Linux server (row 42), its one backend (no Herdr TUI, no herdr-core: #239), into
    `~/.local/bin` (x86_64 shown; on aarch64 use `rex-linux-arm64.tar.gz` with sha256
    `8668f9a895c444e18c6df83094e290cdb920c5ae7cbc92eb4d3e12fc10d05cea`):
@@ -348,7 +365,8 @@ The 8f profile: home-only, no `sudo`, no mise, no writes outside `$HOME`.
    ```
 
 4. antidote (F5): see [antidote](package-sources.md#antidote).
-5. `python3 installer/sync.py install --yes --profile access-only` from the host's checkout ([Profiles](bootstrap.md#profiles)):
+5. `installer/sync install --yes --profile access-only` (or `installer/bootstrap --yes --profile access-only`) from
+   the host's checkout ([Profiles](bootstrap.md#profiles)):
    it syncs the zsh configuration and `~/.bash_profile` (the previous one goes to the run's backup; keep machine-local
    login lines in `~/.profile`), records the profile, and names each manual step above still missing. Rerun it after
    a `git pull`; it is idempotent. `ssh -t HOST bash --noprofile` reaches a plain bash if zsh misbehaves.
@@ -370,7 +388,7 @@ file; otherwise the link is left as it is and the run says why. The new link is 
 over it, so a starting shell never finds it missing: a link to another of mise's versions is replaced, anything else
 there is backed up into the run's backup first. antidote has no executable, so nothing goes into `~/.local/bin`. Every install, explicit or configuration-only, checks that `~/.local/share/antidote` points to mise's
 install of that version (that directory, nothing shallower or deeper) and otherwise prints the explicit install
-(`installer/sync.py install --yes`), saying whether `~/.zshrc` falls back to the checkout meanwhile (and whether that
+(`installer/sync install --yes`), saying whether `~/.zshrc` falls back to the checkout meanwhile (and whether that
 checkout is off the pin). To move the pin, change the key's version, url and sha256 in
 `installer/mise.toml`, run `mise lock`, and move the access-only pin below with it (a test keeps them one release).
 
@@ -382,8 +400,9 @@ git init -q ~/.antidote && git -C ~/.antidote fetch -q --depth 1 https://github.
 ```
 
 The access-only profile fetches nothing: every install checks that `~/.antidote` holds `antidote.zsh` with its git HEAD
-detached at that commit and otherwise prints this command. To move the pin, change `ANTIDOTE_VERSION` and
-`ANTIDOTE_COMMIT` in `installer/lib/loomatic_installer/bootstrap_app/local.py` and this command together. On a full
+detached at that commit and otherwise prints this command. To move the pin, change `AntidoteVersion` and
+`AntidoteCommit` in `tools/installer/internal/app/local.go`, `antidote_commit` in `installer/bootstrap` (the
+access-only shell path) and this command together. On a full
 machine a checkout made before #262 is only the fallback: once the link exists it can go
 ([cleanup](cleanup.md#antidote-checkout-zsh-component-full-profile)).
 

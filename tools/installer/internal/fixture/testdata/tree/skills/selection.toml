@@ -1,0 +1,27 @@
+# A fixture skill selection (installer/tests/fixture_tree.py), in the shape of the real skills/selection.toml: shared
+# method skills, one with Codex agents/ metadata, and the optional skills of opt-in components. The commands a skill
+# calls by name (focused-checks, browser-session, forge-task) are its components' go sync roots; the skill assembly
+# from tools/ sources, which no real skill uses since #307, is tested on a selection of its own.
+[skills]
+implementation = ["SKILL.md"]
+exploration = ["SKILL.md"]
+review = ["SKILL.md"]
+git-publish-workflow = ["SKILL.md"]
+forge-pr-workflow = ["SKILL.md"]
+finish-pr = ["SKILL.md"]
+
+[optional.discord]
+component = "discord"
+files = ["SKILL.md"]
+
+[optional.browser-debug]
+component = "browser-debug"
+files = ["SKILL.md"]
+
+[optional.semgrep]
+component = "semgrep"
+files = ["SKILL.md"]
+
+[optional.api-probes]
+component = "posting"
+files = ["SKILL.md"]

@@ -1,0 +1,287 @@
+package service
+
+// test_mux_service_generic.py, the runner's signals, readiness and identity.
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
+	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
+)
+
+func statuses(status bool) []shared.Capability {
+	if status {
+		return []shared.Capability{shared.ProgramStatus}
+	}
+	return nil
+}
+
+var statusNames = map[bool]string{true: "program-status", false: "without"}
+
+// test_a_ctrl_c_by_hand_stops_it_for_good_even_when_the_command_exits_255
+func TestACtrlCByHandStopsItForGoodEvenWhenTheCommandExits255(t *testing.T) {
+	for _, status := range []bool{true, false} {
+		t.Run(statusNames[status], func(t *testing.T) {
+			home(t)
+			svc, fake, out := service(t, statuses(status)...)
+			noExec(svc)
+			_, runToken := recordRun(svc, fake, "ssh", "respawn", 0.1, "health", "up")
+			runRunner(svc, "ssh", runToken, "sh", "-c", "kill -INT $PPID; sleep 0.2; exit 255")
+			record := svc.Store.Read("ssh")
+			want(t, []string{record.Str("health"), pyjson.Str(record.Value("exits"))}, []string{"interrupted", "1"})
+			stdout, _ := out.take()
+			contains(t, stdout, "exited with code 255; not run again (interrupted by hand)")
+			if status {
+				sidebar := fake.sidebar()
+				last := sidebar[len(sidebar)-1]
+				if last.State != "idle" || !strings.Contains(last.Text, "interrupted by hand") ||
+					len(fake.notices()) != 0 {
+					t.Fatalf("%+v", last)
+				}
+				return
+			}
+			notices := fake.notices()
+			want(t, len(notices), 1)
+			want(t, notices[0].Title, "Service ssh interrupted by hand")
+		})
+	}
+}
+
+// test_a_hangup_records_the_pane_gone_and_tells
+func TestAHangupRecordsThePaneGoneAndTells(t *testing.T) {
+	for _, status := range []bool{true, false} {
+		t.Run(statusNames[status], func(t *testing.T) {
+			home(t)
+			svc, fake, _ := service(t, statuses(status)...)
+			seen := noExec(svc)
+			pane, runToken := recordRun(svc, fake, "web", "health", "up")
+			runRunner(svc, "web", runToken, "sh", "-c", "kill -HUP $PPID; sleep 5")
+			record := svc.Store.Read("web")
+			if !record.Truthy("gone_at") || record.Has("shell_pid") || len(*seen) != 0 {
+				t.Fatal(pyjson.Dump(record))
+			}
+			if status {
+				sidebar := fake.sidebar()
+				last := sidebar[len(sidebar)-1]
+				if last.State != "error" || !strings.HasPrefix(last.Text, "web terminated unexpectedly (pane closed by "+
+					"hand at ") {
+					t.Fatalf("%+v", last)
+				}
+				notices := fake.notices()
+				want(t, len(notices), 1)
+				want(t, notices[0].Here, true)
+				return
+			}
+			want(t, fake.notices(), []fakes.Notice{{Title: "Service web: its pane closed", Body: fmt.Sprintf("Pane %s "+
+				"closed while the service ran (closed by hand, or its shell ended). Restart: loomux-service restart web",
+				pane), Sound: "request", Whole: true}})
+		})
+	}
+}
+
+// test_up_is_told_once_and_back_up_after_down
+func TestUpIsToldOnceAndBackUpAfterDown(t *testing.T) {
+	for _, status := range []bool{true, false} {
+		t.Run(statusNames[status], func(t *testing.T) {
+			home(t)
+			svc, fake, _ := service(t, statuses(status)...)
+			svc.Store.Write("web", object("token", "t1", "health", "starting", "cwd", "/srv", "command", []any{"x"}))
+			markUp(svc, "web", "t1")
+			markUp(svc, "web", "t1")
+			svc.Store.Update("web", "t1", "health", "down", "down_at", Now())
+			markUp(svc, "web", "t1")
+			if status {
+				sidebar := fake.sidebar()
+				want(t, []string{sidebar[0].State, sidebar[1].State}, []string{"idle", "done"})
+				want(t, len(sidebar), 2)
+				if !strings.HasPrefix(sidebar[1].Text, "web is back up at ") || len(fake.notices()) != 0 {
+					t.Fatalf("%+v", sidebar[1])
+				}
+				return
+			}
+			want(t, len(fake.sidebar()), 0)
+			notices := fake.notices()
+			want(t, len(notices), 1)
+			if !notices[0].Whole || notices[0].Title != "Service web is back up" ||
+				!strings.HasPrefix(notices[0].Body, "Up again at ") ||
+				!strings.HasSuffix(notices[0].Body, ". Stop it: loomux-service stop web") {
+				t.Fatalf("%+v", notices[0])
+			}
+		})
+	}
+}
+
+// test_readiness_counts_only_the_services_own_lines_after_the_runs_marker
+func TestReadinessCountsOnlyTheServicesOwnLinesAfterTheRunsMarker(t *testing.T) {
+	home(t)
+	svc, _, _ := service(t)
+	svc.Store.Write("web", object("token", "tok1", "health", "starting", "ready", "policy", "timeout_s", int64(5),
+		"cwd", "/srv", "command", []any{"x"}))
+	screens := []string{"policy loaded (an earlier run)\nmux-service web (tok1): restart policy: runs once",
+		"loomux-service web (tok1): run 1 (tok1.1.5)\nmux-service web (tok1): restart policy: runs once",
+		"loomux-service web (tok1): run 1 (tok1.1.5)\nbooting\npolicy loaded"}
+	var seen []string
+	var asked []int
+	output := func(lines int) string {
+		if svc.Store.Read("web").Value("health") != "starting" {
+			t.Error("read after up")
+		}
+		asked = append(asked, lines)
+		next := ""
+		if len(seen) < len(screens) {
+			next = screens[len(seen)]
+		}
+		seen = append(seen, next)
+		return next
+	}
+	watchUp(svc, "web", "tok1", output, svc.Store.Read("web"), "tok1.1.5", newEvent())
+	want(t, []any{svc.Store.Read("web").Value("health"), len(seen)}, []any{"up", 3})
+	want(t, asked, []int{200, 200, 200})
+	svc.Store.Write("api", object("token", "t2", "health", "starting", "ready", "x", "timeout_s", int64(5),
+		"stopped_at", Now()))
+	watchUp(svc, "api", "t2", func(int) string { t.Fatal("read a stopped service"); return "" },
+		svc.Store.Read("api"), "t2.1.1", newEvent())
+}
+
+// test_the_runner_reads_only_its_own_pane_where_it_is_now
+func TestTheRunnerReadsOnlyItsOwnPaneWhereItIsNow(t *testing.T) {
+	home(t)
+	svc, fake, _ := service(t)
+	pane, runToken := recordRun(svc, fake, "web")
+	fake.setPane(pane, func(p *fakes.Pane) { p.Screen = "mine\n" })
+	reader := svc.NewRunner("web", runToken, []string{"x"})
+	want(t, reader.output(10), "mine")
+	fake.setPane(pane, func(p *fakes.Pane) { p.Label, p.Screen = "someone-else", "foreign policy line\n" })
+	want(t, reader.output(10), "")
+	fake.setPane(pane, func(p *fakes.Pane) { p.Label = "svc-web" })
+	moved := fake.move(pane)
+	fake.setPane(moved, func(p *fakes.Pane) { p.Screen = "moved policy line\n" })
+	want(t, reader.output(10), "moved policy line")
+	want(t, svc.Store.Read("web").Value("pane_id"), moved)
+}
+
+// test_an_older_panes_shell_that_ended_with_its_pane_is_gone_and_one_unverifiable_in_a_live_pane_is_refused
+func TestAnOlderPanesShellThatEndedWithItsPaneIsGoneAndOneUnverifiableInALivePaneIsRefused(t *testing.T) {
+	home(t)
+	svc, fake, _ := service(t)
+	shell := exec.Command("true")
+	shell.Run() // a PID ps no longer knows
+	pane := fake.addPane("svc-web", "")
+	data := func() Record {
+		return object("token", "t1", "pane_id", pane, "workspace_id", "ws1",
+			"pane_shell", []any{int64(shell.Process.Pid), "Sun Jan  1 00:00:00 2023"})
+	}
+	_, err := svc.WhereNow("web", data())
+	refused(t, err, "cannot verify shell identity for "+regexp.QuoteMeta(pane))
+	fake.locate = func(ids provider.IDs, label string) (provider.IDs, error) {
+		found, err := fake.locateNow(ids, label)
+		fake.vanish(pane) // the pane closes right after the provider found it
+		return found, err
+	}
+	found, err := svc.WhereNow("web", data())
+	if err != nil {
+		t.Fatalf("a pane that closed is gone, not unverifiable: %v", err)
+	}
+	if found != nil {
+		t.Fatal("found")
+	}
+}
+
+// test_runner_identity_tolerates_clock_drift_and_falls_back_to_the_string
+func TestRunnerIdentityToleratesClockDriftAndFallsBackToTheString(t *testing.T) {
+	saved := pidIdentity
+	t.Cleanup(func() { pidIdentity = saved })
+	identity := "Mon Dec  7 02:00:10 2026"
+	pidIdentity = func(any) (bool, string) { return true, identity }
+	check := func(expected bool, pairs ...any) {
+		t.Helper()
+		if got := RunnerAlive(object(append([]any{"runner_pid", int64(42)}, pairs...)...)); got != expected {
+			t.Fatalf("%v: %v", pairs, got)
+		}
+	}
+	check(true, "runner_started", "Mon Dec  7 02:00:08 2026")
+	check(true, "runner_started", "Mon Dec  7 02:00:12 2026")
+	check(false, "runner_started", "Mon Dec  7 02:00:07 2026")
+	check(false, "runner_started", "Mon Dec  7 02:00:13 2026")
+	check(false, "runner_started", "not-a-date")
+	identity = "weird-format"
+	check(true, "runner_started", "weird-format")
+	check(false, "runner_started", "other-format")
+	check(false, "shell_pid", int64(7))
+}
+
+// test_a_zombie_runner_counts_as_dead (the ps half: shared's TestPidIdentityOfAZombie)
+func TestAZombieRunnerCountsAsDead(t *testing.T) {
+	zombie := exec.Command("true")
+	if err := zombie.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer zombie.Wait()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		out, _ := exec.Command("ps", "-o", "stat=", "-p", fmt.Sprint(zombie.Process.Pid)).Output()
+		if strings.HasPrefix(strings.TrimSpace(string(out)), "Z") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	alive, started := shared.PidIdentity(zombie.Process.Pid)
+	want(t, []any{alive, started}, []any{false, ""})
+	if RunnerAlive(object("runner_pid", int64(zombie.Process.Pid))) {
+		t.Fatal("a zombie runner is alive")
+	}
+}
+
+// test_a_ps_failure_conservatively_counts_as_alive (the ps half: shared's TestPidIdentityWhenPsFails)
+func TestAPsFailureConservativelyCountsAsAlive(t *testing.T) {
+	saved := pidIdentity
+	t.Cleanup(func() { pidIdentity = saved })
+	pidIdentity = func(any) (bool, string) { return true, "" } // what PidIdentity says when ps fails
+	if !RunnerAlive(object("runner_pid", int64(99999), "runner_started", "Mon Dec  7 02:00:10 2026")) ||
+		!RunnerAlive(object("runner_pid", int64(99999), "started_at", 1.0)) {
+		t.Fatal("a runner ps cannot read counts as dead")
+	}
+}
+
+// test_the_runner_names_a_signal_in_its_exit_line_and_says_a_stop
+func TestTheRunnerNamesASignalInItsExitLineAndSaysAStop(t *testing.T) {
+	root := home(t)
+	svc, fake, out := service(t)
+	noExec(svc)
+	runs := filepath.Join(root, "runs")
+	_, runToken := recordRun(svc, fake, "quiet", "respawn", 0.1, "health", "up")
+	script := fmt.Sprintf(`echo r >> %s; [ "$(wc -l < %s)" -ge 2 ] && { sleep 0.6; exit 0; }; kill -TERM $$`, runs,
+		runs)
+	go func() {
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			if text, err := os.ReadFile(runs); err == nil && len(strings.Split(strings.TrimSpace(string(text)), "\n")) >= 2 {
+				svc.Store.Update("quiet", runToken, "stopping_at", Now()) // what `stop` marks first
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	runRunner(svc, "quiet", runToken, "sh", "-c", script)
+	lines := runnerLines(t, out, "quiet", runToken)
+	matches := func(pattern, line string) {
+		t.Helper()
+		if !regexp.MustCompile(pattern).MatchString(line) {
+			t.Fatalf("%q !~ %q (%q)", line, pattern, lines)
+		}
+	}
+	matches(`^restart policy: respawns 0.1 s after each exit \(doubling up to [0-9.]+ s while it exits within `+
+		`[0-9.]+ s\); a Ctrl-C by hand ends it$`, lines[2])
+	matches(`^exited with code 143 \(SIGTERM\); runs again in [0-9.]+ s \(Ctrl-C stops it for good\)$`, lines[4])
+	matches(`^started .* \(run 2\) in /srv$`, lines[5])
+	want(t, lines[len(lines)-1], "exited with code 0; not run again (stopped by loomux-service stop)")
+}

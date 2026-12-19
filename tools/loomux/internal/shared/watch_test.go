@@ -1,0 +1,194 @@
+package shared
+
+// test_mux_shared_foundations.py, the file watcher: every mode the platform has (the stat poll everywhere, kqueue on
+// macOS and the BSDs).
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func watchModes() []string {
+	probe := NewFileWatcher([]string{os.TempDir() + "/x"}, false)
+	defer probe.Close()
+	if probe.Mode() == "kqueue" {
+		return []string{"poll", "kqueue"}
+	}
+	return []string{"poll"}
+}
+
+var wakeBound = map[string]time.Duration{"kqueue": 800 * time.Millisecond, "poll": 1200 * time.Millisecond}
+
+func newWatcher(t *testing.T, paths []string, mode string) *FileWatcher {
+	watch := NewFileWatcher(paths, mode == "poll")
+	if watch.Mode() != mode {
+		t.Fatalf("mode %s, want %s", watch.Mode(), mode)
+	}
+	t.Cleanup(watch.Close)
+	return watch
+}
+
+// wakesOn is what Next answered and how long it took, for change made 0.1 s into the wait from another goroutine.
+func wakesOn(watch *FileWatcher, change func(), timeout float64) (WatchResult, time.Duration) {
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		change()
+	}()
+	began := time.Now()
+	woke := watch.Next(timeout)
+	return woke, time.Since(began)
+}
+
+func settle(t *testing.T, watch *FileWatcher) {
+	for range 20 {
+		if watch.Next(0.2) != WatchChanged {
+			return
+		}
+	}
+	t.Fatal("the watcher kept waking with no change")
+}
+
+func replaceText(path, text string) {
+	scratch := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".scratch")
+	os.WriteFile(scratch, []byte(text), 0o644)
+	os.Rename(scratch, path)
+}
+
+func appendText(path, text string) {
+	file, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	file.WriteString(text)
+	file.Close()
+}
+
+func wakes(t *testing.T, mode, label string, watch *FileWatcher, change func()) {
+	t.Helper()
+	woke, elapsed := wakesOn(watch, change, 5)
+	if woke != WatchChanged {
+		t.Fatalf("%s: %v", label, woke)
+	}
+	if elapsed >= wakeBound[mode] {
+		t.Fatalf("%s: %s woke in %s", label, mode, elapsed)
+	}
+}
+
+// test_the_watcher_wakes_when_a_missing_file_is_created
+func TestTheWatcherWakesWhenAMissingFileIsCreated(t *testing.T) {
+	for _, mode := range watchModes() {
+		target := filepath.Join(t.TempDir(), "later.json")
+		watch := newWatcher(t, []string{target}, mode)
+		wakes(t, mode, "create", watch, func() { os.WriteFile(target, []byte("{}"), 0o644) })
+	}
+}
+
+// test_the_watcher_wakes_on_an_append_which_its_directory_never_sees
+func TestTheWatcherWakesOnAnAppendWhichItsDirectoryNeverSees(t *testing.T) {
+	for _, mode := range watchModes() {
+		target := filepath.Join(t.TempDir(), "job.log")
+		os.WriteFile(target, []byte("first line\n"), 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		wakes(t, mode, "append", watch, func() { appendText(target, "second line\n") })
+	}
+}
+
+// test_the_watcher_wakes_on_an_atomic_replace_and_follows_the_new_file
+func TestTheWatcherWakesOnAnAtomicReplaceAndFollowsTheNewFile(t *testing.T) {
+	for _, mode := range watchModes() {
+		target := filepath.Join(t.TempDir(), "record.json")
+		os.WriteFile(target, []byte(`{"state": "running"}`+"\n"), 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		wakes(t, mode, "replace", watch, func() { replaceText(target, `{"state": "done"}`+"\n") })
+		settle(t, watch)
+		wakes(t, mode, "append to the replacement", watch, func() { appendText(target, "more\n") })
+	}
+}
+
+// test_the_watcher_watches_paths_across_several_directories
+func TestTheWatcherWatchesPathsAcrossSeveralDirectories(t *testing.T) {
+	for _, mode := range watchModes() {
+		base := t.TempDir()
+		var dirs []string
+		for _, name := range []string{"a", "b", "c"} {
+			dirs = append(dirs, filepath.Join(base, name))
+			os.Mkdir(dirs[len(dirs)-1], 0o755)
+		}
+		existing := filepath.Join(dirs[0], "one.json")
+		os.WriteFile(existing, []byte("{}"), 0o644)
+		missing := filepath.Join(dirs[1], "two.json")
+		appended := filepath.Join(dirs[2], "three.log")
+		os.WriteFile(appended, nil, 0o644)
+		watch := newWatcher(t, []string{existing, missing, appended}, mode)
+		for _, step := range []struct {
+			label  string
+			change func()
+		}{{"create in b", func() { os.WriteFile(missing, []byte("{}"), 0o644) }},
+			{"replace in a", func() { replaceText(existing, `{"v": 2}`) }},
+			{"append in c", func() { appendText(appended, "line\n") }}} {
+			settle(t, watch)
+			wakes(t, mode, step.label, watch, step.change)
+		}
+		settle(t, watch)
+		woke, _ := wakesOn(watch, func() { os.WriteFile(filepath.Join(dirs[0], "other.json"), []byte("{}"), 0o644) },
+			0.6)
+		if woke != WatchTimeout {
+			t.Fatalf("%s: a file the watcher does not name woke it", mode)
+		}
+	}
+}
+
+// test_the_watcher_times_out_without_a_change_and_answers_none_once_closed
+func TestTheWatcherTimesOutWithoutAChangeAndAnswersNoneOnceClosed(t *testing.T) {
+	for _, mode := range watchModes() {
+		target := filepath.Join(t.TempDir(), "quiet.json")
+		os.WriteFile(target, []byte("{}"), 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		began := time.Now()
+		if watch.Next(0.3) != WatchTimeout || time.Since(began) < 250*time.Millisecond {
+			t.Fatal(mode, "no timeout")
+		}
+		watch.Close()
+		if watch.Next(0.1) != WatchBroken {
+			t.Fatal(mode, "a closed watcher answered")
+		}
+	}
+}
+
+// test_the_watcher_wakes_when_its_file_is_removed_and_again_when_it_is_recreated
+func TestTheWatcherWakesWhenItsFileIsRemovedAndAgainWhenItIsRecreated(t *testing.T) {
+	for _, mode := range watchModes() {
+		target := filepath.Join(t.TempDir(), "job.json")
+		os.WriteFile(target, []byte("{}"), 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		for _, step := range []struct {
+			label  string
+			change func()
+		}{{"unlink", func() { os.Remove(target) }},
+			{"recreate", func() { os.WriteFile(target, []byte(`{"v": 2}`), 0o644) }},
+			{"append to the recreated file", func() { appendText(target, "more\n") }}} {
+			settle(t, watch)
+			wakes(t, mode, step.label, watch, step.change)
+		}
+	}
+}
+
+// test_the_watcher_polls_when_a_parent_directory_is_missing
+func TestTheWatcherPollsWhenAParentDirectoryIsMissing(t *testing.T) {
+	base := t.TempDir()
+	present := filepath.Join(base, "present")
+	os.Mkdir(present, 0o755)
+	first := filepath.Join(present, "a.json")
+	missing := filepath.Join(base, "missing")
+	later := filepath.Join(missing, "b.json")
+	watch := NewFileWatcher([]string{first, later}, false)
+	defer watch.Close()
+	if watch.Mode() != "poll" {
+		t.Fatal(watch.Mode())
+	}
+	wakes(t, "poll", "first", watch, func() { os.WriteFile(first, []byte("{}"), 0o644) })
+	settle(t, watch)
+	wakes(t, "poll", "the missing directory's", watch, func() {
+		os.Mkdir(missing, 0o755)
+		os.WriteFile(later, []byte("{}"), 0o644)
+	})
+}

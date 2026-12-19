@@ -2,13 +2,13 @@
 
 Pi, Claude Code, Codex and Antigravity (`agy`) delegate only to **root** sessions: every lane, same-harness work
 included, is a separate root CLI session in its own tab of the terminal multiplexer, Rex or Herdr (peers: the session
-decides, else the machine's [backend choice](mux.md#backend-choice)), driven by the same `lane` commands. No native
+decides, else the machine's [backend choice](loomux.md#backend-choice)), driven by the same `lane` commands. No native
 subagents, agent teams, custom scheduler or API bridge. Why: [principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers).
 
 This is the one orchestration document. The `orchestration` skill (`skills/orchestration/SKILL.md`) is the
 coordinator's procedure and points here; `lane --help`, `lane <command> --help` and `lane help <topic>` give the
-syntax; [mux.md](mux.md) is the reference of the multiplexer tools (backends, capabilities, machine registry, `mux-job`,
-`mux-service`).
+syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backends, capabilities, machine registry, `loomux-job`,
+`loomux-service`).
 
 ## 1. The model
 
@@ -44,8 +44,8 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
   focus. Never type into a user's session; arrange panes only when the user asks.
 - **Unique names.** A name with a start record, or a live agent of that name, is refused; the record is created
   exclusively and a failed start removes only what it created. A remote lane's name is unique on both machines.
-- **Lane marker.** `LOOMATIC_LANE` and `LOOMATIC_LANE_GENERATION` go into the lane's environment; hooks, `mux-job`,
-  `mux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
+- **Lane marker.** `LOOMATIC_LANE` and `LOOMATIC_LANE_GENERATION` go into the lane's environment; hooks, `loomux-job`,
+  `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
 - **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
   `--autocompact 600k` unless its role is `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
@@ -65,9 +65,9 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
 `--wt-branch <type>/<slug> [--base <ref>]` makes the lane's worktree on its machine (`wt switch --no-cd --no-hooks`) and
 names its base and upstream. An existing branch or worktree is reused; a branch only origin has is tracked (another
 `--base` is refused); `--base` alone is ignored. Where pull requests target a develop branch, a writer starts with
-`--base origin/develop`. A worktree another live lane, a start or a running `mux-job` (any owner, its cwd inside) holds
+`--base origin/develop`. A worktree another live lane, a start or a running `loomux-job` (any owner, its cwd inside) holds
 is refused (`--share-cwd` for a read-only lane; without `--wt-branch` a shared cwd only warns), and so is a
-`--wt-branch` start when `mux-job status` cannot answer.
+`--wt-branch` start when `loomux-job status` cannot answer.
 
 **Read-only review worktrees.** A review gets a worktree at the pinned commit (`--wt-branch review/<slug> --base
 <sha>`), never a primary checkout, which fresh main moves. A branch someone else wrote (a colleague's or external PR, a
@@ -118,7 +118,7 @@ The `worktrunk` component (default) gives Pi, Claude Code and Codex one setup; a
   no harness prefix); the lane is named after the slug. The path comes only from `~/.config/worktrunk/config.toml`:
   `{{ repo_path }}/../{{ repo }}.{{ branch | sanitize }}`.
 - Claude's managed hook approves only entering a Worktrunk worktree of the same repository at that path. Never pass
-  `--yes` to Worktrunk. After a Worktrunk bump run `installer/checks/check_worktrunk_runtime.py`. `wt remove` deletes
+  `--yes` to Worktrunk. After a Worktrunk bump run `installer/sync check check_worktrunk_runtime.py`. `wt remove` deletes
   only integrated branches.
 
 ### Hydrating dependencies
@@ -130,7 +130,7 @@ gitignored files a `.worktreeinclude` selects (never secrets or virtual environm
 only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable` or
 `--frozen-lockfile`, `uv sync --locked`; no lockfile, nothing; two JavaScript lockfiles, refused). It always runs in one
 heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
-`.worktreeinclude`; it runs `npm ci` and `uv sync --locked`.
+`.worktreeinclude`; it runs `npm ci`.
 
 ## 3. Assignment, result file and checkpoints
 
@@ -215,7 +215,7 @@ state and dialogs (`blocked.ts`).
 
 ### Outcomes
 
-One judge (`mux_lane/engine.py`) decides for `wait`, `watch` and `status` by precedence: result > checkpoint > blocked >
+One judge (`tools/loomux/internal/lane/engine.go`'s `Judge`) decides for `wait`, `watch` and `status` by precedence: result > checkpoint > blocked >
 gone > failed > idle on its own job > settled (no result file) > quiet > idle. The result file, the record and the
 caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 
@@ -226,7 +226,7 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
   route's [marker](#route-chain-and-quota-markers) and names `lane reroute <name>`.
 - **Quiet:** idle without the line or a change for `LANE_IDLE_GRACE_S` ends the wait quoting the last screen line;
   re-arm only for a real background job. The grace waits while the lane's own job runs (a shell below its harness,
-  started 60 s after it and running 30 s, or a `mux-job` it owns).
+  started 60 s after it and running 30 s, or a `loomux-job` it owns).
 - **Job notice:** an idle lane on its own job without a result is reported after `LANE_JOB_NOTICE_S` (exit 4, the lane
   untouched).
 - Failed, settled, quiet and the job notice come once per send per caller, so a re-armed wait waits for the next change.
@@ -260,8 +260,8 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   (`--wait` waits up to 10 min) and an `unknown` one (it may work; `--wait` waits for it to settle); a harness whose
   screen ends on its own error line is FAILED and closes as idle. `--force` closes either (logged `forced`; with
   `--cascade`, also for the lanes closed first). A remote lane's close runs on its machine.
-- **Jobs** are not tied to a lane: `close` lists the running `mux-job`s it started, with their stop commands, and leaves
-  them; a running job keeps its worktree from another writer and from `forge_task.py finish` ([mux-job](mux.md#mux-job)).
+- **Jobs** are not tied to a lane: `close` lists the running `loomux-job`s it started, with their stop commands, and leaves
+  them; a running job keeps its worktree from another writer and from `forge-task finish` ([loomux-job](loomux.md#loomux-job)).
 - **Status.** `lane status` names the caller's own pane, then its lanes and its workspace's orphans (`--all` every
   record, `--json`): pane, branch, state, armed wait, the result's last line, `not told yet:` and the last event.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
@@ -285,7 +285,7 @@ For a harness or multiplexer upgrade, a restart or a reboot (zero running lanes)
 
 1. Let lanes settle and note each one's session ID **before** closing it: Herdr's `agent_session`, Rex's
    `program_resume_records` (`rex block call -b <block> program_resume_records`), `<lane>/.meta/session` (Codex, agy;
-   written by the `lane_session.py` hook for the lane's own harness), or the harness's picker in the lane's cwd. Never
+   written by the lane session hook, `loomux --as=lane-session`, for the lane's own harness), or the harness's picker in the lane's cwd. Never
    `--last` or `--continue`. Herdr alone: `herdr update --handoff` keeps the PTYs.
 2. `lane close` every lane.
 3. `lane start <name> --kind <kind> --cwd <path> --resume <session>` with its other flags (the harness resumes that
@@ -315,13 +315,13 @@ Feature pull requests target `develop` (`develop = "develop"` in `.agents/forge.
 origin/develop`); each plan stage reaches `main` with one `develop -> main` promotion pull request. Each check runs once:
 
 - **A lane** runs the focused tests of its area, under `lane-heavy`.
-- **A feature pull request** runs no CI. Before its merge: the focused tests, every reached unit's tests (`uv run pytest
-  tools/<unit> -n auto`, `installer`, `tests/dotfiles`; its `unit-<name>.yml` paths say which) and `uv run pytest
-  tests/repo`, under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
+- **A feature pull request** runs no CI. Before its merge: the focused tests, every reached unit's tests (`go test
+  ./tools/<unit>/...`; its `unit-<name>.yml` paths say which) and the repository tests (`go test ./tests/repo/...
+  ./tests/dotfiles/... ./tests/pi-testkit/...`), under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
   or canceled check stops it); no issue closes, no machine syncs.
-- **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check: ruff, lock checks, repository tests,
-  test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs `python3
-  installer/sync.py verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; its Herdr probe is
+- **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check, Go and Node only: the lock check,
+  repository tests, test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs
+  `installer/sync verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; its Herdr probe is
   offline, the server's checks are `verify --live`'s). Its `forge-task finish` closes the stage's issues and runs the
   `[post_merge]` sync on the saved machines (printing the install command where a package list changed; access-only
   machines skipped, [Profiles](bootstrap.md#profiles)).
@@ -340,7 +340,8 @@ harness by itself except a new start walking a chain the user declared, always r
 
 ### The routing table
 
-`${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml`, machine-local; copy [`routing.example.toml`](../tools/mux/routing.example.toml).
+`${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml` (for one release the former `mux/routing.toml` while the loomux one
+is absent), machine-local; copy [`routing.example.toml`](../tools/loomux/routing.example.toml).
 Per role one `[roles.<role>]` route (`kind`: `agy`, `claude`, `codex` or `pi`; optional `model`, `effort`) or a chain
 `[[roles.<role>.routes]]` of 1 to 6 distinct routes. `--role` passes the route and prints `role <role>: <kind> / <model>
 / <effort>`; explicit `--model`/`--effort` win and pin entry 1, an explicit `--kind` must be the role's. `lane route
@@ -366,7 +367,7 @@ can carry the effort. `--kind pi` needs `--model <provider>/<model>`. The coordi
 (named by the root contract, rendered from the machine's [profile](../contracts/profile.example.toml)).
 
 **Ops lanes** run the exact commands their brief names and report evidence (command, head SHA, exit code, log path,
-verbatim failures): gates under `lane-heavy` as a `mux-job`, reruns, read-only checks, benchmarks, cleanup surveys,
+verbatim failures): gates under `lane-heavy` as a `loomux-job`, reruns, read-only checks, benchmarks, cleanup surveys,
 triage (a "flake" counts once the coordinator confirms it), issue drafts in the result file. On request only: test
 infrastructure and docs, never a behavioral change's tests. Never: syncs, installs, services, removals, Docker, kube,
 watching lanes, contracts, skills, hooks, auth code, product logic, pins, merge, finish, force. One-shot; `RESULT:
@@ -418,7 +419,7 @@ useG1Credits = false
 
 Any other key or value (a permission, a hook, a credential) is refused before anything is written; a credential never
 goes in this file. Codex overrides in `~/.codex/config.local.toml`. Root-only values are applied last and each override
-is reported (install log, `installer/sync.py doctor`).
+is reported (install log, `installer/sync doctor`).
 
 ### Accounts, quota and failures
 
@@ -549,7 +550,7 @@ the trailer, carries the exit code and the caller's record changes, matched by a
 - **Failures** are named: exit 255 not reachable over SSH, 127 no `lane` on its PATH (sync it), zsh missing (umbrelOS:
   `sudo apt-get install -y zsh` after every update). An unreachable machine ends a wait with the re-arm command. A
   different `--interface` is refused, naming the machine to sync.
-- `mux-service … --machine <label>` runs the whole command there ([mux-service](mux.md#rex-service)).
+- `loomux-service … --machine <label>` runs the whole command there ([loomux-service](loomux.md#rex-service)).
 
 ### Cutover
 
@@ -561,13 +562,13 @@ remote resume` on each; (5) run the change's live check (one that must run pause
 
 ### SSH, clones and memory
 
-- Forwarded commands and `mux-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
-  of `mux_shared.ssh_argv` share a master (`ControlPersist=60`, sockets in `~/.local/state/mux-ssh` or
-  `/tmp/mux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
+- Forwarded commands and `loomux-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
+  of `shared.SSHArgv` share a master (`ControlPersist=60`, sockets in `~/.local/state/loomux-ssh` or
+  `/tmp/loomux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
 - Clones live in `$SOURCES_ROOT/<owner>/<repo>` (`~/Sources` unless the machine sets it), expanded on the target, never
   from the coordinator's value; `--wt-branch` makes the worktree there. Briefs and results live there under
   `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
-  ([saved machines](mux.md#forge-task-and-the-saved-machines)).
+  ([saved machines](loomux.md#forge-task-and-the-saved-machines)).
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane
   within `LANE_MAX_DEPTH`.
@@ -613,12 +614,12 @@ and never changes it (system settings are the user's): on a dedicated volume `su
 `sudo mdutil -X /Volumes/<disk>` (`-i on` undoes it); on the system volume, exclude the source folder in System Settings
 > Spotlight > Search Privacy instead.
 
-### Background jobs: foreground, mux-job, mux-service
+### Background jobs: foreground, loomux-job, loomux-service
 
 Three tiers, in every harness and lane: (1) **foreground** for short commands (under about 30 s; Ctrl+B or Codex's
-auto-yield rescues a slow one); (2) **`mux-job`** for long one-shot jobs (builds, full suites, benchmarks, CI watches,
-downloads): `mux-job run <name> -- <command>` returns at once, waited on per harness like a lane ([mux-job](mux.md#mux-job)),
-taking no lane budget; (3) **`mux-service`** for servers and watchers ([mux-service](mux.md#rex-service),
+auto-yield rescues a slow one); (2) **`loomux-job`** for long one-shot jobs (builds, full suites, benchmarks, CI watches,
+downloads): `loomux-job run <name> -- <command>` returns at once, waited on per harness like a lane ([loomux-job](loomux.md#loomux-job)),
+taking no lane budget; (3) **`loomux-service`** for servers and watchers ([loomux-service](loomux.md#rex-service),
 [on Herdr](herdr.md#persistent-services)), Docker for databases. Native background tasks host these waits. **Never
 background a command with `&`.**
 
@@ -627,12 +628,12 @@ background a command with `&`.**
 ### Lane settings
 
 A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools themselves whichever launcher runs
-(`lane`, `mux-job`, `herdr-job`). There are ten:
+(`lane`, `loomux-job`, `herdr-job`). There are ten:
 
 | Setting | Default | What it bounds |
 |---|---|---|
 | `LANE_MAX_DEPTH` | 1 | how deep coordinator lanes nest ([depth](#coordinator-lanes)) |
-| `LANE_CALL_S` (then `MUX_CALL_S`) | 60 s | one multiplexer call; the first name set wins |
+| `LANE_CALL_S` (then `LOOMUX_CALL_S`) | 60 s | one multiplexer call; the first name set wins |
 | `LANE_IDLE_GRACE_S` | 300 s | an idle lane without its result line before a wait reports it quiet |
 | `LANE_FILE_BACKSTOP_S` | 60 s | a wait's re-read of the result file and the lane's state without an event |
 | `LANE_JOB_NOTICE_S` | 1200 s | an idle lane on its own background job before the job notice |
@@ -645,7 +646,7 @@ A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools 
 `lane-heavy` reads its own three: `LANE_HEAVY_DIR` (the slot directory), `LANE_HEAVY_MAX` (slots, default `max(2,
 round(cores / 4))`) and `LANE_HEAVY_LANE_BUDGET` (the lane budget, a whole number >= 1, default `int(cores / 1.5)`);
 empty means the default. `LANE_HEAVY_SLOT` and `LANE_HEAVY_THREADS` are what it sets for its child, not settings.
-`LANE_REX` locates the `rex` CLI (default `MUX_SERVICE_REX`, then PATH, then Rex.app). Every other bound is a module
+`LANE_REX` locates the `rex` CLI (default `LOOMUX_SERVICE_REX`, then PATH, then Rex.app). Every other bound is a module
 constant. `lane help state` names the same settings.
 
 ### State
@@ -694,15 +695,15 @@ other fields as `key=value`; `lane_starts 2026-12-17` a day's starts, `lane_star
 
 ## 12. Backends
 
-`lane` is one engine (`mux_lane`) on both multiplexers, through `mux_provider.LaneProvider`: the same commands,
+`lane` is one engine (`tools/loomux/internal/lane`) on both multiplexers, through its `LaneBackend`: the same commands,
 records, waits and usage log. A lane's start record names its backend and every command on it goes there, whichever
 launcher runs (`lane read` on Herdr reads a Rex lane); a new lane uses the launcher's backend. Messages name it ("Rex
-lane <lane>"). What differs is a declared capability ([mux.md](mux.md#capability-differences)).
+lane <lane>"). What differs is a declared capability ([loomux.md](loomux.md#capability-differences)).
 
 ### lane on Rex
 
 A Rex session is the workspace, a window the tab, a block the pane. The lane's window gets its environment from `rex
-window new --env` and runs `mux_rex/lane_runner.py`, which waits for the start record, runs the harness in the
+window new --env` and runs the lane runner (`loomux --as=lane-runner`), which waits for the start record, runs the harness in the
 foreground and then execs the login shell, so the block stays. Harnesses report their state (OSC 7501; Claude `blocked`
 with the dialog's kind and text, Pi `error` with the provider's message), followed on `rex events`; only root records
 decide, and without a report the screen and processes do (`gone`, `blocked` on a known startup dialog, else `unknown`).
@@ -713,17 +714,17 @@ endpoint) the host's `lane` opens the window in its session named like yours. Ev
 
 ### lane on Herdr
 
-Waits subscribe to Herdr's event socket (`herdr_events.py`: agent state changes, pane exits, closes and moves, followed
+Waits subscribe to Herdr's event socket (`internal/provider/herdr_events.go`: agent state changes, pane exits, closes and moves, followed
 through the agent name), else poll and log it. A harness restarted in a lane's pane gets the lane's name back on the
 next `send`, `wait` or `watch`. The [autoname plugin](herdr.md#naming-every-root-session) names every agent pane.
 
 **Lanes nobody waits on.** The herdr component's `laneguard` plugin passes pane events to the lane guard
-(`mux_lane/guard.py`), a safety net that notifies and never wakes a coordinator:
+(`internal/lane/guard.go`), a safety net that notifies and never wakes a coordinator:
 
 - a lane with no armed wait that turns `blocked` (with the command to read it and to re-arm), or settles with a fresh
   `RESULT:` line no wait delivered ("a result nobody is waiting for", once; recorded `announced`);
 - a coordinator pane idle, after `LANE_GUARD_SETTLE_S`, with lanes no wait covers: once per idle spell, naming them and
   `lane watch <lanes…>` (a remote lane is "state not known here");
 - a coordinator pane that exits with open lanes, which the next coordinator's `lane status` lists as orphans;
-- a service pane that closes: `mux-service closed` with `MUX_BACKEND=herdr` notifies with the restart command unless it
+- a service pane that closes: `loomux-service closed` with `LOOMUX_BACKEND=herdr` notifies with the restart command unless it
   was stopped ([persistent services](herdr.md#persistent-services)).

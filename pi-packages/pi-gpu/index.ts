@@ -2,10 +2,11 @@
  * Opt-in GPU kits UI: one `/gpu <provider>` command (colab, vast, azure) over the installed kits' launchers. No
  * provider call, login or rental on Pi startup.
  *
- * The provider logic is Python (tools/gpu/lib/gpu.py, installed in each kit's lib/): `describe` names the installed
- * providers and their job specs (a one-kit home offers exactly its provider), `plan` turns `/gpu <provider> <args>` into
- * one action (confirmation, job, launcher call, log), `complete` its argument completions. This file only runs those
- * actions with Pi: confirmations, the mux-job runner (gpu-job.ts), notices and the model switch after a start.
+ * The provider logic is the gpu-provider command (tools/gpu/cmd/gpu-provider, which every kit component installs into
+ * ~/.local/bin): `describe` names the installed providers and their job specs (a one-kit home offers exactly its
+ * provider), `plan` turns `/gpu <provider> <args>` into one action (confirmation, job, launcher call, log), `complete`
+ * its argument completions. This file only runs those actions with Pi: confirmations, the mux-job runner (gpu-job.ts),
+ * notices and the model switch after a start.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +14,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { complete, ENV, exec, gpuJob, HOME, type Job, type JobSpec, runTail, summary, text } from "./gpu-job.ts";
 
 const SHARE = `${HOME}/.local/share`;
-/** A kit's ownership receipt (the installer's): only an installed kit's Python member is ever run. */
+/** A kit's ownership receipt (the installer's): the provider interface runs only where a kit is installed. */
 const RECEIPT = ".loomatic-managed.json";
+/** The provider interface the kit components install (a managed real file, built from the checkout). */
+const GPU_PROVIDER = `${HOME}/.local/bin/gpu-provider`;
 
 type Data = {
 	name: string; cli: string; marker: string; state: string; log: string; job: string; muxName: string; prefix: string;
@@ -24,29 +27,30 @@ type Data = {
 	model: { from: "served" } | { from: "arg"; index: number; commands: string[] };
 };
 type Prompt = { file: string; section: string; command: string; description: string; editor: string };
-type Provider = { name: string; kit: string; python: string; description: string; subs: string[]; usage: string; job: Data; prompt: Prompt | null };
+type Provider = { name: string; kit: string; description: string; subs: string[]; usage: string; job: Data; prompt: Prompt | null };
 type Plan = {
 	action: "job" | "run" | "log"; args: string[]; confirm: { title: string; body: string } | null;
 	stop: "job" | "clear" | null; served?: string | null; timeout?: number; fallback?: string; hidden?: boolean; empty?: string;
 	stopFailed?: { warning: string; args: string[]; timeout: number; fallback: string };
 };
 
-/** The Python member of the first installed kit (its lib/gpu.py, next to its receipt), which lists every installed one. */
+/** The provider interface, once a kit is installed (its launcher next to its receipt) and gpu-provider with it. */
 function member(): string | undefined {
 	let names: string[] = [];
 	try { names = readdirSync(SHARE); } catch { return undefined; }
+	if (!existsSync(GPU_PROVIDER)) return undefined;
 	for (const name of names.sort()) {
-		if (/^[a-z]+-llm$/.test(name) && existsSync(`${SHARE}/${name}/${RECEIPT}`) && existsSync(`${SHARE}/${name}/lib/gpu.py`))
-			return `${SHARE}/${name}/lib/gpu.py`;
+		if (/^[a-z]+-llm$/.test(name) && existsSync(`${SHARE}/${name}/${RECEIPT}`) && existsSync(`${SHARE}/${name}/${name}`))
+			return GPU_PROVIDER;
 	}
 }
 
 let problem = "";
 function describe(): Provider[] {
-	const python = member();
-	if (!python) return [];
+	const command = member();
+	if (!command) return [];
 	try {
-		return JSON.parse(execFileSync("python3", ["-I", python, "describe"], { env: ENV, encoding: "utf8", timeout: 15_000 })).providers;
+		return JSON.parse(execFileSync(command, ["describe"], { env: ENV, encoding: "utf8", timeout: 15_000 })).providers;
 	} catch (error: any) {
 		problem = `${error.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ") || error.message;
 		return [];
@@ -84,19 +88,19 @@ export function completions(prefix: string) {
 	if (!provider) return [];
 	if (!p.slice(name.length + 1).includes(" ")) return complete(p, provider.subs.map(sub => `${name} ${sub}`));
 	try {
-		const out = execFileSync("python3", ["-I", provider.python, "complete", p], { env: ENV, encoding: "utf8", timeout: 5000 });
+		const out = execFileSync(GPU_PROVIDER, ["complete", p], { env: ENV, encoding: "utf8", timeout: 5000 });
 		return complete(p, out.split("\n").filter(Boolean));
 	} catch { return []; }
 }
 
 /** The plan of `/gpu NAME WORDS`; a refusal (exit 2) is its usage. */
-async function plan(python: string, name: string, words: string[], cwd: string): Promise<Plan> {
+async function plan(name: string, words: string[], cwd: string): Promise<Plan> {
 	try {
-		const out = await exec("python3", ["-I", python, "plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
+		const out = await exec(GPU_PROVIDER, ["plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
 		return JSON.parse(out.stdout);
 	} catch (error: any) {
 		const said = `${error.stderr ?? ""}`.trim();
-		throw new Error(error.code === 2 && said ? said : `gpu.py plan failed: ${said.split("\n").slice(-3).join(" ") || error.message}`);
+		throw new Error(error.code === 2 && said ? said : `gpu-provider plan failed: ${said.split("\n").slice(-3).join(" ") || error.message}`);
 	}
 }
 
@@ -130,7 +134,7 @@ export default function (pi: ExtensionAPI) {
 					throw new Error(`Usage: /gpu <${names()}> [command]\n${[...PROVIDERS.values()].map(p => p.usage).join("\n")}`);
 				}
 				const handle = handles.get(provider.name)!;
-				const action = await plan(provider.python, provider.name, words, ctx.cwd ?? process.cwd());
+				const action = await plan(provider.name, words, ctx.cwd ?? process.cwd());
 				if (action.confirm && (!ctx.hasUI || !(await ctx.ui.confirm(action.confirm.title, action.confirm.body)))) return;
 				if (action.stop === "clear") handle.clear(ctx);
 				if (action.stop === "job" && !(await handle.stop(ctx)) && action.stopFailed) {

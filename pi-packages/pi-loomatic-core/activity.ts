@@ -1,8 +1,8 @@
 /**
  * Pi's current activity as one short line, from an allowlist: paths for the file tools, the program and at
  * most one allowlisted subcommand for bash, fixed labels for search and web tools; never arguments,
- * patterns, queries or URLs. Keeps the same `SUBCOMMAND_PROGRAMS` allowlist as mux-job's
- * summarize (mux/lib/mux_job/core.py; verified by scripts/test_pi_herdr_status.mjs).
+ * patterns, queries or URLs. Keeps the same `SUBCOMMAND_PROGRAMS` allowlist as loomux-job's
+ * summarize (tools/loomux/internal/job/store.go; verified by test/test_pi_herdr_status.mjs).
  */
 import { homedir } from "node:os";
 import path from "node:path";
@@ -19,12 +19,13 @@ const MAX_ARG_CHARS = 56;
 export const SUBCOMMAND_PROGRAMS = new Set(`
 agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
 dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr
-herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl make mamba mise mux-job
-mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl packer pacman pdm pi-memory pip pip3 pipx
-playwright pnpm podman poetry prisma pulumi railway rex ruff rustup service snap supabase svn swift systemctl
-tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite wrangler wt yarn yum zellij zig
+herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomux loomux-job
+loomux-service make mamba mise mux mux-job mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl
+packer pacman pdm pi-memory pip pip3 pipx playwright pnpm podman poetry prisma pulumi railway rex ruff rustup
+service snap supabase svn swift systemctl tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite
+wrangler wt yarn yum zellij zig
 `.split(/\s+/).filter(Boolean));
-// Wrappers looked through, with the options that take a value (mux-job's WRAPPERS).
+// Wrappers looked through, with the options that take a value (loomux-job's wrappers).
 const WRAPPERS: Record<string, Set<string>> = {
 	env: new Set(["-u", "--unset", "-C", "--chdir", "-S"]), "lane-heavy": new Set(["--wait-min"]),
 	nice: new Set(["-n"]), nohup: new Set(), time: new Set(),

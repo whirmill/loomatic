@@ -1,0 +1,629 @@
+package lane
+
+// `lane status` (reporting.py).
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+)
+
+// treeRow is one start record status may list: (name, record, mirror, coordinator, orphaned).
+type treeRow struct {
+	name        string
+	record      *pyjson.Object
+	mirror      bool
+	coordinator any
+	orphaned    bool
+}
+
+// ShownSituations are the situations status adds to the state.
+var ShownSituations = []string{"result", "checkpoint", "failed", "settled", "quiet"}
+
+// exactInt is a value Python's `type(value) is int` accepts, as an int.
+func exactInt(value any) (int64, bool) {
+	switch number := value.(type) {
+	case pyjson.Number:
+		if number.IsInt() {
+			return number.Int64()
+		}
+	case int:
+		return int64(number), true
+	case int64:
+		return number, true
+	}
+	return 0, false
+}
+
+// Status is `lane status`: one row per lane `start` recorded: where it is, what its multiplexer says, its result and
+// last event. By default the caller's own lanes and the orphans of its workspace; --all lists every record; inside a
+// lane, only that lane and the lanes under it.
+func Status(all, asJSON bool) int {
+	here := NewLocalPanes(nil)
+	var own *pyjson.Object
+	if LauncherBackend != "" {
+		own = here.Own(LauncherBackend)
+		here.Live(LauncherBackend)
+	}
+	mine := CallerLane(here)
+	var sub *SubLane
+	if mine != "" {
+		sub, _ = CoordinatorLane(mine)
+	}
+	var records []treeRow
+	for _, pair := range LaneRecords(".lane") {
+		records = append(records, treeRow{name: pair.Lane, record: pair.Record})
+	}
+	if mine != "" {
+		var below []treeRow
+		if sub != nil {
+			below = descendants([]treeRow{{name: sub.Name, record: pyjson.NewObject("pane_id", sub.Pane)}}, records)
+		}
+		var kept []treeRow
+		for _, row := range records {
+			if row.name == mine && !row.record.Truthy("machine") {
+				kept = append(kept, row)
+			}
+		}
+		records = append(kept, below...)
+	}
+	filtered := !(all || mine != "" || own == nil)
+	var shown []treeRow
+	for _, row := range records {
+		record := row.record
+		UseRecord(record)
+		coordinator := record.Value("coordinator")
+		orphaned := false
+		if pyjson.Truthy(coordinator) && !row.mirror && !record.Truthy("coordinator_machine") {
+			alive := here.Alive(coordinator)
+			orphaned = alive != nil && !*alive
+		}
+		if filtered {
+			workspace := record.Value("coordinator_workspace")
+			if !pyjson.Truthy(workspace) {
+				workspace = nil
+				if !record.Truthy("machine") {
+					workspace = record.Value("workspace_id")
+				}
+			}
+			ours := pyjson.Truthy(coordinator) && pyjson.Eq(here.Own(PaneBackend(coordinator)).Value("pane_id"),
+				coordinator)
+			if !ours && !((orphaned || !pyjson.Truthy(coordinator)) && pyjson.Eq(workspace, own.Value("workspace_id"))) {
+				continue
+			}
+		}
+		shown = append(shown, treeRow{row.name, record, row.mirror, coordinator, orphaned})
+	}
+	if filtered { // the tree: the lanes under the caller's coordinator lanes too
+		var tops []treeRow
+		names := map[string]bool{}
+		for _, row := range shown {
+			names[row.name] = true
+			if !row.record.Truthy("machine") {
+				tops = append(tops, row)
+			}
+		}
+		var unshown []treeRow
+		for _, pair := range LaneRecords(".lane") {
+			if !names[pair.Lane] {
+				unshown = append(unshown, treeRow{name: pair.Lane, record: pair.Record})
+			}
+		}
+		for _, row := range descendants(tops, unshown) {
+			coordinator := row.record.Value("coordinator")
+			alive := here.Alive(coordinator)
+			shown = append(shown, treeRow{row.name, row.record, false, coordinator, alive != nil && !*alive})
+		}
+	}
+	shown = treeOrder(shown)
+	listing := &ProcessListing{}
+	who := DeliveryCaller(nil)
+	type paneKey struct{ label, backend string }
+	panes := map[paneKey]map[string]bool{}
+	panesRead := map[paneKey]bool{}
+	heavyReports := map[string]*pyjson.Object{}
+	heavyRead := map[string]bool{}
+	rows := []any{}
+	var rowObjects []*pyjson.Object
+	for _, row := range shown {
+		name, record := row.name, row.record
+		UseRecord(record)
+		label := ""
+		if record.Truthy("machine") {
+			label = pyjson.Str(record.Value("machine"))
+		}
+		backend, _ := CurrentName()
+		key := paneKey{label, backend}
+		if !panesRead[key] {
+			panesRead[key] = true
+			if label == "" {
+				panes[key] = here.Live(backend)
+			}
+		}
+		if !heavyRead[label] {
+			heavyRead[label] = true
+			if label == "" {
+				heavyReports[label] = HeavyReport(false)
+			}
+		}
+		pane := record.Value("pane_id")
+		var state, agentState, agentError, note string
+		if panes[key] == nil {
+			if label != "" {
+				state = fmt.Sprintf("unknown: started on %s before forwarding (#220): close it there by hand", label)
+			} else {
+				state = fmt.Sprintf("unknown: %s not reachable (%s)", MuxLabel(), ServerStatusCommand(""))
+			}
+		} else {
+			look, err := LaneLook(name, true, nil)
+			if err != nil {
+				panic(err)
+			}
+			if look.Pane != "" {
+				pane = look.Pane
+			}
+			state, agentError, note = look.State, look.Error, look.Note
+			agentState = state
+			if state == "" {
+				text, _ := pane.(string)
+				if panes[key][text] {
+					state = "no agent"
+				} else {
+					state = "gone (close it to release the record)"
+				}
+			}
+		}
+		assigned := ViewOf(name, who, record, false)
+		resultFile := assigned.ResultPath()
+		var result any
+		fresh, sha := false, ""
+		marker := assigned.Marker()
+		if resultFile != "" {
+			var line string
+			line, sha = ReadResult(resultFile)
+			fresh = line != "" && !BeforeSend(marker, sha)
+			switch {
+			case fresh:
+				result = line
+			case line != "":
+				result = line + " (from before the last send)"
+			case sha != "":
+				result = "no final RESULT: line"
+			default:
+				result = "missing"
+			}
+		}
+		var situation *Verdict
+		if panes[key] != nil {
+			freshResult := ""
+			if fresh {
+				freshResult, _ = result.(string)
+			}
+			text, _ := pane.(string)
+			found := LaneSituation(name, text, agentState, agentError, resultFile != "", freshResult, marker, note,
+				listing)
+			situation = &found
+		}
+		armed := AnyWait(name) != nil
+		var job *Job
+		if situation != nil {
+			job = situation.Job
+		}
+		toldResult, owed := deliveryOwed(assigned.Record.Value("delivered"), fresh, sha, situation, marker)
+		marks := []string{}
+		if row.orphaned {
+			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", pyjson.Str(row.coordinator)))
+		}
+		if fresh && !armed && !toldResult {
+			marks = append(marks, "result unread (no wait armed)")
+		}
+		flags, warnings := LaneFlags(name, state, armed, fresh, resultFile, assigned.Sent())
+		marks = append(marks, flags...)
+		if mine != "" && (sub == nil || name == mine) {
+			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
+		}
+		heavyRows := []any{}
+		for _, slot := range busySlots(heavyReports[label]) {
+			if pyjson.Truthy(pane) && pyjson.Eq(slot.Value("pane"), pane) {
+				kept := pyjson.NewObject()
+				for _, field := range []string{"slot", "pid", "command", "elapsed_s"} {
+					kept.Set(field, slot.Value(field))
+				}
+				heavyRows = append(heavyRows, kept)
+			}
+		}
+		depth, ok := exactInt(record.Value("depth"))
+		if !ok {
+			depth = 1
+		}
+		var ownJob, kind any
+		if job != nil {
+			ownJob = job.String()
+		}
+		if situation != nil {
+			kind = string(situation.Kind)
+		}
+		object := pyjson.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
+			"kind", record.Value("kind"), "branch", record.Value("branch"), "role", record.Value("role"),
+			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
+			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
+			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed,
+			"result_file", strOrNone(resultFile), "result", result, "failure", assigned.Record.Value("failure"),
+			"owed", stringsAny(owed), "last_event", cut(LastLine(StatePath(name, ".log")), 200), "heavy", heavyRows)
+		rows = append(rows, object)
+		rowObjects = append(rowObjects, object)
+	}
+	UseRecord(pyjson.NewObject())
+	if !heavyRead[""] {
+		heavyRead[""] = true
+		heavyReports[""] = HeavyReport(false)
+	}
+	var forwardedWarnings []string
+	if Forwarded == nil && !(mine != "" && sub == nil) {
+		var coordinators map[string]bool // every pointer: --all, or no caller pane
+		if mine != "" || (own != nil && !all) {
+			coordinators = map[string]bool{}
+			if sub != nil {
+				coordinators[sub.Pane] = true
+			} else {
+				coordinators[pyjson.Str(own.Value("pane_id"))] = true
+			}
+			for _, row := range shown {
+				if row.record.Truthy("pane_id") && !row.record.Truthy("machine") {
+					coordinators[pyjson.Str(row.record.Value("pane_id"))] = true
+				}
+			}
+		}
+		found, warnings := StatusRows(coordinators)
+		for _, object := range found {
+			rows = append(rows, object)
+			rowObjects = append(rowObjects, object)
+		}
+		forwardedWarnings = warnings
+	}
+	if flat := FlatRecordNote(""); flat != "" {
+		forwardedWarnings = append(forwardedWarnings, flat)
+	}
+	note, mineLine := "", ""
+	if Forwarded == nil {
+		note = StatusNote()
+		mineLine = ownPaneLine(here)
+	}
+	if asJSON {
+		fmt.Fprintln(stdout, pyjson.DumpIndent(rows, 2, false))
+		if mineLine != "" {
+			fmt.Fprintln(stderr, mineLine)
+		}
+		for _, warning := range forwardedWarnings {
+			fmt.Fprintln(stderr, "warning: "+warning)
+		}
+		if note != "" {
+			fmt.Fprintln(stderr, note)
+		}
+		return 0
+	}
+	printStatus(rowObjects, own, all, mineLine, note, heavyReports, forwardedWarnings)
+	return 0
+}
+
+// busySlots are a lane-heavy report's busy slots.
+func busySlots(report *pyjson.Object) []*pyjson.Object {
+	var busy []*pyjson.Object
+	items, _ := pyjson.List(report.Value("slots"))
+	for _, item := range items {
+		if slot, ok := item.(*pyjson.Object); ok && slot.Truthy("busy") {
+			busy = append(busy, slot)
+		}
+	}
+	return busy
+}
+
+// printStatus is status's text output.
+func printStatus(rows []*pyjson.Object, own *pyjson.Object, all bool, mineLine, note string,
+	heavyReports map[string]*pyjson.Object, warnings []string) {
+	if mineLine != "" {
+		fmt.Fprintln(stdout, mineLine)
+	}
+	if note != "" {
+		fmt.Fprintln(stdout, note)
+	}
+	if len(rows) == 0 {
+		suffix := ""
+		if !all && own != nil {
+			suffix = fmt.Sprintf(" for pane %s (--all: every lane)", pyjson.Str(own.Value("pane_id")))
+		}
+		fmt.Fprintln(stdout, "no lanes recorded"+suffix)
+	}
+	for _, row := range rows {
+		where := ""
+		if row.Truthy("machine") {
+			where = "  on " + pyjson.Str(row.Value("machine"))
+		}
+		shown := ""
+		if situation, ok := row.Value("situation").(string); ok && contains(ShownSituations, situation) {
+			shown = " (" + situation + ")"
+		}
+		line := fmt.Sprintf("%s  %s%s  %s  %s%s", pyjson.Str(row.Value("lane")), pyjson.Str(row.Value("pane_id")), where,
+			pyjson.Str(row.Value("kind")), pyjson.Str(row.Value("state")), shown)
+		if row.Truthy("own_job") {
+			line += ", own job " + pyjson.Str(row.Value("own_job"))
+		}
+		if row.Truthy("wait_armed") {
+			line += "  wait armed"
+		} else {
+			line += "  wait none"
+		}
+		for _, mark := range pyjson.Strings(row.Value("marks")) {
+			line += "  [" + mark + "]"
+		}
+		fmt.Fprintln(stdout, line)
+		if row.Truthy("coordinator") && !pyjson.Eq(row.Value("coordinator"), own.Value("pane_id")) {
+			fmt.Fprintln(stdout, "  coordinator: "+pyjson.Str(row.Value("coordinator")))
+		}
+		if row.Truthy("parent") {
+			fmt.Fprintf(stdout, "  parent: %s (depth %s)\n", pyjson.Str(row.Value("parent")), pyjson.Str(row.Value("depth")))
+		}
+		if row.Truthy("branch") {
+			fmt.Fprintln(stdout, "  branch: "+pyjson.Str(row.Value("branch")))
+		}
+		if route, ok := row.Value("route").(*pyjson.Object); ok {
+			fmt.Fprintln(stdout, "  route: "+RouteText(row.Value("role"), route))
+		}
+		if row.Truthy("result_file") {
+			fmt.Fprintf(stdout, "  result: %s: %s\n", pyjson.Str(row.Value("result_file")), pyjson.Str(row.Value("result")))
+		}
+		if row.Truthy("owed") {
+			suffix := " (no wait armed)"
+			if row.Truthy("wait_armed") {
+				suffix = ""
+			}
+			fmt.Fprintf(stdout, "  not told yet: %s%s\n", strings.Join(pyjson.Strings(row.Value("owed")), ", "), suffix)
+		}
+		last := "(no log)"
+		if row.Truthy("last_event") {
+			last = pyjson.Str(row.Value("last_event"))
+		}
+		fmt.Fprintln(stdout, "  last: "+last)
+		items, _ := pyjson.List(row.Value("heavy"))
+		for _, item := range items {
+			slot, _ := item.(*pyjson.Object)
+			fmt.Fprintf(stdout, "  heavy: slot %s  pid %s  %ss  %s\n", pyjson.Str(slot.Value("slot")),
+				pyjson.Str(slot.Value("pid")), pyjson.Str(slot.Value("elapsed_s")), pyjson.Str(slot.Value("command")))
+		}
+		for _, warning := range pyjson.Strings(row.Value("warnings")) {
+			fmt.Fprintln(stdout, "  warning: "+warning)
+		}
+	}
+	labels := make([]string, 0, len(heavyReports))
+	for label := range heavyReports {
+		labels = append(labels, label)
+	}
+	sort.Strings(labels)
+	for _, label := range labels {
+		report := heavyReports[label]
+		if report.Len() == 0 {
+			continue
+		}
+		on := ""
+		if label != "" {
+			on = " on " + label
+		}
+		loads, _ := pyjson.List(report.Value("load"))
+		if len(loads) == 0 {
+			panic("lane-heavy report without a load")
+		}
+		load, _ := pyjson.Float(loads[0])
+		fmt.Fprintf(stdout, "lane-heavy%s: %d/%s slots busy, load %s on %s cores (lane-heavy status)\n", on,
+			len(busySlots(report)), pyjson.Str(report.Value("max")), pyjson.FormatF(load, 1), pyjson.Str(report.Value("cores")))
+	}
+	for _, warning := range warnings {
+		fmt.Fprintln(stdout, "warning: "+warning)
+	}
+	var flagged []string
+	for _, row := range rows {
+		if row.Truthy("warnings") {
+			flagged = append(flagged, pyjson.Str(row.Value("lane")))
+		}
+	}
+	if len(flagged) > 0 {
+		fmt.Fprintf(stdout, "warning: %d lane(s) need you: %s (see each warning above)\n", len(flagged),
+			strings.Join(flagged, ", "))
+	}
+}
+
+// ownPaneLine is the caller's own pane on the launcher's multiplexer, or `own pane: unknown (<why>)`.
+func ownPaneLine(here *LocalPanes) string {
+	if LauncherBackend == "" {
+		return fmt.Sprintf("own pane: unknown (%s)", NoChoice())
+	}
+	pane := here.Own(LauncherBackend)
+	if pane == nil {
+		return fmt.Sprintf("own pane: unknown (%s)", orDefault(here.OwnError(LauncherBackend), "no pane found"))
+	}
+	line := "own pane: " + pyjson.Str(pane.Value("pane_id"))
+	for _, pair := range [][2]string{{"tab", "tab_id"}, {"workspace", "workspace_id"}, {"label", "label"}} {
+		if pane.Truthy(pair[1]) {
+			line += fmt.Sprintf("  %s %s", pair[0], pyjson.Str(pane.Value(pair[1])))
+		}
+	}
+	return line
+}
+
+// descendants are the rows under the coordinator lanes tops, down the tree, each once; a local coordinator lane's
+// lanes only.
+func descendants(tops, rows []treeRow) []treeRow {
+	var found []treeRow
+	seen := map[string]bool{}
+	for _, top := range tops {
+		seen[top.name] = true
+	}
+	level := tops
+	for len(level) > 0 {
+		var next []treeRow
+		for _, row := range rows {
+			if seen[row.name] {
+				continue
+			}
+			for _, top := range level {
+				if IsChild(top.name, top.record.Value("pane_id"), row.record) {
+					next = append(next, row)
+					break
+				}
+			}
+		}
+		for _, row := range next {
+			seen[row.name] = true
+		}
+		found = append(found, next...)
+		level = nil
+		for _, row := range next {
+			if !row.record.Truthy("machine") {
+				level = append(level, row)
+			}
+		}
+	}
+	return found
+}
+
+// treeOrder is rows in order, each coordinator lane's own lanes right after it, down the tree.
+func treeOrder(shown []treeRow) []treeRow {
+	placed := map[string]bool{}
+	var ordered []treeRow
+	var place func(row treeRow)
+	place = func(row treeRow) {
+		ordered = append(ordered, row)
+		placed[row.name] = true
+		for _, child := range shown {
+			if !placed[child.name] && IsChild(row.name, row.record.Value("pane_id"), child.record) {
+				place(child)
+			}
+		}
+	}
+	for _, row := range shown {
+		if placed[row.name] {
+			continue
+		}
+		child := false
+		for _, other := range shown {
+			if IsChild(other.name, other.record.Value("pane_id"), row.record) {
+				child = true
+				break
+			}
+		}
+		if !child {
+			place(row)
+		}
+	}
+	for _, row := range shown {
+		if !placed[row.name] {
+			ordered = append(ordered, row)
+		}
+	}
+	return ordered
+}
+
+// deliveryOwed is (whether this send's fresh result was given to a caller, what was not given yet).
+func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, marker *pyjson.Object) (bool, []string) {
+	given, isText := delivered.(string)
+	toldResult := fresh && sha != "" && isText && sha == given
+	owed := []string{}
+	if fresh && !toldResult {
+		owed = append(owed, "result")
+	}
+	if situation != nil {
+		kind := string(situation.Kind)
+		if kind == "checkpoint" {
+			owed = append(owed, "checkpoint")
+		} else if (kind == "failed" || kind == "settled" || kind == "quiet") && !ReportedOf(marker)[kind] {
+			owed = append(owed, kind)
+		}
+	}
+	return toldResult, owed
+}
+
+// LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed.
+func LaneFlags(lane, state string, armed, fresh bool, resultFile string, sent float64) ([]string, []string) {
+	rearm := Tool + " wait " + lane
+	marks, warnings := []string{}, []string{}
+	if state == "blocked" {
+		marks = append(marks, "WAITING FOR INPUT")
+		warnings = append(warnings, fmt.Sprintf("%s waits for input: read it in full (%s read %s), answer within "+
+			"scope or ask the user, then re-arm with %s", lane, Tool, lane, rearm))
+	}
+	if (state == "working" || state == "blocked") && !armed {
+		marks = append(marks, "NO WAIT ARMED")
+		warnings = append(warnings, fmt.Sprintf("%s is %s and no wait is armed, so nothing wakes you when it ends or "+
+			"asks: arm %s as its own background command (never `... &` in a compound command)", lane, state, rearm))
+	} else if (state == "idle" || state == "done") && !armed && !fresh && sent != 0 {
+		marks = append(marks, "IDLE, NO RESULT")
+		warnings = append(warnings, fmt.Sprintf("%s is %s since its last send with no fresh RESULT: line and no wait "+
+			"armed: read it (%s read %s); answer a question, or re-arm with %s if it waits on its own job", lane, state,
+			Tool, lane, rearm))
+	}
+	return marks, warnings
+}
+
+// LaneSituation is the engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its
+// grace and nothing counts as reported. Its own job, checkpoints and screen are read here.
+func LaneSituation(lane, pane, state, failure string, hasFile bool, result string, marker *pyjson.Object,
+	note string, listing *ProcessListing) Verdict {
+	since := floatOf(marker.Value("time"))
+	spec, _ := marker.Value("checkpoints").(*pyjson.Object)
+	texts := []any{}
+	if spec.Len() > 0 {
+		func() {
+			defer recoverLane()
+			items, _ := pyjson.List(CheckpointNews(spec).Value("texts"))
+			texts = orList(items)
+		}()
+	}
+	var job *Job
+	jobRead := false
+	own := func() *Job {
+		if !jobRead {
+			jobRead = true
+			if contains(SettledStates, state) && pane != "" {
+				func() {
+					defer recoverLane()
+					job = OwnJob(pane, since, listing)
+					if job == nil {
+						job = OwnMuxJob(lane, pane, since)
+					}
+				}()
+			}
+		}
+		return job
+	}
+	look := NewObservation(state)
+	look.Error, look.HasFile, look.Checkpoints, look.Owed = failure, hasFile, texts, since != 0
+	if hasFile {
+		look.Result = result
+	}
+	quiet := math.Inf(1)
+	look.QuietS = &quiet
+	look.Screen = func() []string { return lastN(LaneScreen(lane), ScreenTail) }
+	look.Job = own
+	if contains(SettledStates, state) {
+		look.Failure = note
+	}
+	if state == "blocked" {
+		look.Dialog = note
+	}
+	verdict := Judge(look)
+	if verdict.Job == nil && contains(SettledStates, state) {
+		verdict.Job = own()
+	}
+	return verdict
+}
+
+// recoverLane is contextlib.suppress(LaneError) for a deferred call: a panicking LaneError is dropped.
+func recoverLane() {
+	if recovered := recover(); recovered != nil {
+		if _, ok := recovered.(*LaneError); !ok {
+			panic(recovered)
+		}
+	}
+}

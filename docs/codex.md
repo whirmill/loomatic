@@ -11,10 +11,10 @@ separate runtime checkout).
 
 ```sh
 # Install the CLI and Worktrunk, then sync the Codex baseline only.
-python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
+installer/sync install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
-python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components codex
+installer/sync install --yes --packages codex,orchestration --skip-dependency-install
+installer/sync doctor --components codex
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
@@ -93,14 +93,15 @@ the run's directory under `~/.local/state/loomatic/backups/`.
 
 ## Configuration render
 
-`installer/lib/loomatic_installer/render_codex_config.py` renders `~/.codex/config.toml` from
+`installer/sync render-codex-config` (the installer's Go command, tools/installer/internal/codexcfg) renders
+`~/.codex/config.toml` from
 `dotfiles/codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
 runtime-owned hook trust/TUI state, then applies `~/.codex/config.local.toml` last.
 A live `config.toml` without the managed marker is preserved untouched. To adopt
 the baseline, back up `config.toml` and `config.local.toml`, merge the keys that
 belong to this machine into `config.local.toml` (a different model or effort too,
 since it applies last; never the baseline's feature and concurrency keys), then run
-`python3 installer/lib/loomatic_installer/render_codex_config.py --repo-root "$PWD"` once; omitting
+`installer/sync render-codex-config` once (`--dry-run` prints the render, `--home` names another home); omitting
 `--preserve-unmanaged` is deliberate only for this adoption.
 Shadowed bundled plugin servers are removed from the render and the overlay;
 unrelated local settings survive.
@@ -158,7 +159,7 @@ not used for repository work. The `worktrunk` component adds activity-marker
 hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
 `orchestration` component keeps every other hook there (the retired lane authority guard's PreToolUse group is
 removed by hand: [cleanup.md](cleanup.md); [lane authority](orchestration.md#1-the-model)). It adds a
-SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
+SessionStart hook running the lane session hook (`loomux --as=lane-session`, `tools/loomux/internal/lanesession`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>/.meta/session` (0600), the
 lane's session, which Codex writes to no Rex resume record; outside
@@ -208,8 +209,8 @@ optional skills of opt-in components: discord (`discord`, [runbook](discord.md))
 browser-debug (`browser-debug`), semgrep (`semgrep`) and api-probes (`posting`).
 `skills/selection.toml`, shared by every harness, names them (an optional skill
 only where its component is installed); bootstrap copies each one's directory,
-with the files the selection assembles from `tools/` (forge-pr-workflow's
-`scripts/` from `tools/forge/lib`), into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
+with any files the selection assembles from `tools/` (none since forge-task became the git component's Go command,
+#307), into `~/.codex/skills/` and records it in its `.loomatic-managed.json` receipt.
 A skill a later selection drops is removed; an optional skill its component no
 longer enables is retired like in the other harnesses: an exact copy into the
 bootstrap backup, an edited copy kept (and still listed, so each sync reports it).
@@ -225,12 +226,13 @@ skills `use-railway` (in `~/.agents/skills` and `~/.codex/skills`) and
 `azure-devops-pipeline-triage` (in `~/.codex/skills`); their sources stay untouched.
 
 ```sh
-python3 installer/lib/loomatic_installer/codex_source_inventory.py   # runtime skills
+installer/sync codex-source-inventory                 # runtime skills: the shared selection
+installer/sync codex-source-inventory --home ~         # the ones a home's sync installs (its optional components)
 ```
 
 ## MCP
 
-The baseline defines no global MCP server (`tests/repo/test_codex_plugins.py` fails on any
+The baseline defines no global MCP server (`check_codex_plugins.py` fails on any
 `[mcp_servers]` entry or plugin `mcp_servers` override). The formerly agent-scoped servers
 (ClickUp, Context7, Figma, Medusa, Notion, 1Password, Railway, Sentry, shadcn)
 retired with the agent catalog. Use an
@@ -248,7 +250,7 @@ host-agnostic and useful on a fresh machine; keep one tied to a single project,
 port, path or incident local.
 
 ```sh
-python3 tools/helpers/lib/audit_codex_processes.py
+GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0 go run ./tools/helpers/cmd/audit-codex-processes
 ```
 
 It is read-only: it reports a sanitized process census and never terminates
@@ -263,18 +265,19 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 ## Verification
 
 ```sh
-uv run pytest tests/repo/test_codex_agents.py tests/repo/test_codex_skills.py tests/repo/test_codex_plugins.py
-uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
-python3 tests/repo/check_codex_agents.py
-python3 tests/repo/check_codex_skills.py
-python3 tests/repo/check_codex_plugins.py
+go test -count=1 -run TestTheRepositoryCodexSourcesHold ./tests/repo  # the repository's sources, through the Go probes
+go test ./tools/installer/internal/checks/ -run 'Codex|Skill|Plugin'  # the diagnostics' logic, on fixtures
+go test ./tools/installer/internal/codexcfg/ ./tools/installer/internal/app/ -run 'Codex'  # the render, the integrity
+installer/sync check check_codex_agents.py
+installer/sync check check_codex_skills.py
+installer/sync check check_codex_plugins.py
 ```
 
-The pytest suites check the repository source and run in pr-gate with `tests/repo`.
-The three `check_codex_*.py` scripts inspect the installed runtime; `python3
-installer/sync.py verify --live` runs them (through the adapters `installer/checks/check_codex_*.py`, the agents
-one with `--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never
-under CI ([Validation](bootstrap.md#validation)). Each repeats the source checks first, and
+The three diagnostics are Go probes of the installer (`tools/installer/internal/checks/codex.go`, #311: formerly
+`tests/repo`'s Python CLIs). `tests/repo/codex_sources_test.go` runs their source halves on the repository in pr-gate;
+the installed runtime is theirs alone: `installer/sync verify --live` runs them (the agents one with
+`--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never under CI
+([Validation](bootstrap.md#validation)). Each repeats the source checks first, and
 `--source-only` stops `check_codex_skills` and `check_codex_plugins` there. Run
 without it, those two inspect the installed runtime (`--strict-prompt-discovery`
 makes missing plugin skills fail; with `features.plugins` off, `check_codex_plugins`

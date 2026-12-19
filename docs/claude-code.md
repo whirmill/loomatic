@@ -8,10 +8,10 @@ CLI is **2.1.341**; actual model/account availability is verified after user log
 
 ```sh
 # Install the CLI and Worktrunk, then sync the Claude baseline only.
-python3 installer/sync.py install --yes --packages claude,orchestration --dependencies none
+installer/sync install --yes --packages claude,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
-python3 installer/sync.py install --yes --packages claude,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components claude
+installer/sync install --yes --packages claude,orchestration --skip-dependency-install
+installer/sync doctor --components claude
 ```
 
 Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
@@ -109,7 +109,7 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   other path but the hooks' interpreter), keeping every other hook, matcher and the order; a form you edited stays
   and is reported.
 - Root notifier groups (`hooks.PreToolUse` on `AskUserQuestion`, `hooks.Notification` on
-  `permission_prompt`): after `mux notify on` a root session's question or permission prompt
+  `permission_prompt`): after `loomux notify on` a root session's question or permission prompt
   goes to the machine-local ntfy server; in a lane or while off they return at once
   ([root notifier](notify.md)).
 - No custom subagent profiles. The native Agent tool is denied by default,
@@ -201,7 +201,7 @@ repository:
   its whole reference into the `Workflow` tool (+6k tokens). `/context` shows
   "System tools" growing as "Skills" shrinks under any override, but their sum
   stays the same: the API usage, not that split, is the measure.
-- `installer/checks/check_claude_runtime.py` runs the installed pinned Claude with
+- `installer/sync check check_claude_runtime.py` runs the installed pinned Claude with
   `/context` (no model call, no session saved, no setting sources but the
   baseline) and fails if Claude Code lists a skill to the model other than a
   `name-only` one: after a pin bump, a new bundled skill shows up there; hide it
@@ -219,8 +219,8 @@ repository:
   not override under both its names: a newly synced skill reaches
   every live session until it is added here. `built-in-browser`,
   `chrome-browser`, `computer-use` and `deep-research` were added that way.
-  `installer/sync.py verify --changed` runs it when `dotfiles/claude/`, `skills/`, `contracts/`,
-  `installer/lib/loomatic_installer/claude_config.py`, `installer/lib/loomatic_installer/skill_selection.py`, the check itself or
+  `installer/sync verify --changed` runs it when `dotfiles/claude/`, `skills/`, `contracts/`,
+  `tools/installer/internal/claudecfg`, `tools/installer/internal/skills`, the check itself or
   the Claude Code pin changed, and reports it as
   skipped when claude is missing, not the pinned version or not signed in.
 - Git instructions and the git status snapshot stay (`includeGitInstructions`,
@@ -296,7 +296,7 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   `"off"` in `skillOverrides`: `RemoteTrigger` backs `/schedule` (tools
   reference). `design-sync` keeps its value: neither the documentation nor the
   init message ties it to `DesignSync`.
-- `installer/checks/check_claude_runtime.py` fails when the installed Claude Code, with
+- `installer/sync check check_claude_runtime.py` fails when the installed Claude Code, with
   the baseline, offers a tool the baseline denies by bare name (the init
   message's `tools`, no model call). Non-interactive sessions never load
   `Artifact` or `SendFeedback`, so the two variables were verified by the
@@ -347,9 +347,9 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 ## Verification
 
 ```sh
-uv run pytest installer/tests/test_claude_bootstrap.py installer/tests/test_herdr_bootstrap.py
-python3 installer/checks/check_claude_runtime.py   # the installed pinned claude, no model call
-uv run pytest tests/repo -n auto
+go test ./tools/installer/internal/app -run 'Claude|Herdr'   # the installer's (Go env: AGENTS.md)
+installer/sync check check_claude_runtime.py   # the installed pinned claude, no model call
+go test ./tests/repo/...   # the source checks (Go env: AGENTS.md)
 claude --version
 claude doctor
 herdr config check
@@ -358,7 +358,7 @@ herdr integration status
 
 Source tests use temporary homes and mocks, without API calls, login or remote
 package installs. The skill drift probe above is an installed-runtime check
-(`check_claude_runtime.py`, run by `installer/sync.py verify`), not part of them. `claude doctor` is a local installation/settings diagnostic,
+(`check_claude_runtime.py`, run by `installer/sync verify`), not part of them. `claude doctor` is a local installation/settings diagnostic,
 not proof of successful subscription inference. Interactive skill use,
 root-session coordination, account/model eligibility and real notification delivery require user validation.
 

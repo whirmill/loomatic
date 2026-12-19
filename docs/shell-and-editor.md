@@ -26,7 +26,7 @@ marker (`CLAUDECODE`, `CODEX_THREAD_ID`, `ANTIGRAVITY_AGENT`,
 `ANTIGRAVITY_CONVERSATION_ID` or `LOOMATIC_LANE`), so bash-style commands
 behave as the harness expects;
 `dotfiles/zsh/.zshrc` restores stock zsh options while it is sourced and turns them
-back on at the end. Interactive shells, zsh scripts, `mux-job` windows and a
+back on at the end. Interactive shells, zsh scripts, `loomux-job` windows and a
 lane's post-exit pane shell keep default zsh semantics. Set
 `LOOMATIC_ZSH_BASH_COMPAT=0` to opt out. Pi, and `agy` on Linux, run bash; the root contract's shell-neutral
 rule covers every harness.
@@ -117,6 +117,6 @@ and in agent harness shells (`CLAUDECODE`, `CODEX_THREAD_ID`).
 ## Neovim
 
 `nvim` targets Neovim `0.12+` with `nvim-treesitter` `main`. Use
-`python3 installer/lib/loomatic_installer/setup_nvim.py` (isolated by default, `--live` after it passes);
+`installer/sync setup-nvim` (isolated by default, `--live` after it passes);
 read the [Treesitter notes](nvim-treesitter-bootstrap-notes.md) before
 changing pins.

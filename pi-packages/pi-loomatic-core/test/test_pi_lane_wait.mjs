@@ -558,7 +558,7 @@ try {
 		releaseCall(jobB, { exitCode: 0, stdout: "mux-job build: exit 0\nRESULT: done\n" });
 		await waitReaped(jobB);
 		await until(() => instB2.sent.length === 1 && hasInactive(instB2.waitEvents, "job-build"), "instB2 job wake");
-		assert.equal(instB2.sent[0].message.customType, "mux-job");
+		assert.equal(instB2.sent[0].message.customType, "loomux-job");
 		assert.equal(instB2.sent[0].options.deliverAs, "steer");
 		assert.equal(instB2.sent[0].message.content, "mux-job build: exit 0\nRESULT: done");
 		assert.equal(instA2.sent.length, 0, "instA2 stays silent after shutdown");

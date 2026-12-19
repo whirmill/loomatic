@@ -1,0 +1,134 @@
+# One Go unit's checks (the Go port, #303/#304): called by the unit-<name>.yml pull request workflows of the units ported
+# to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
+# version, which tests/repo/go_module_test.go keeps equal) with its module cache keyed on go.sum, downloads the modules
+# go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
+# test (with -race when asked: cgo on for that step only) on the unit's package patterns with GOTOOLCHAIN=local (no
+# toolchain download), GOFLAGS=-mod=readonly (go.mod and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
+# commit is checked out (not the merge ref); a scheduled run checks out the default branch.
+name: _go-unit
+
+on:
+  workflow_call:
+    inputs:
+      packages:
+        description: >-
+          The unit's Go package patterns, space-separated (./tools/<unit>/...; nightly's go-core: ./internal/...
+          ./tests/gokit/...): gofmt, go vet and go test run on them
+        required: true
+        type: string
+      timeout-minutes:
+        description: "The job's timeout: 30 per unit"
+        required: false
+        type: number
+        default: 30
+      os:
+        description: "The runner (pull request workflows: ubuntu-latest only)"
+        required: false
+        type: string
+        default: ubuntu-latest
+      zsh:
+        description: "Install zsh (Linux): a unit whose tests run zsh (forge's remote-command fakes)"
+        required: false
+        type: boolean
+        default: false
+      test-timeout:
+        description: "go test's -timeout per package (a Go duration; Go's own default 10m): a package whose suite runs longer"
+        required: false
+        type: string
+        default: "10m"
+      race:
+        description: >-
+          Run go test with the race detector (-race, with cgo on, which it needs on Linux; nightly's loomux-lane-race)
+        required: false
+        type: boolean
+        default: false
+      node:
+        description: >-
+          Set up the pinned Node (TypeScript type stripping needs Node >= 23.6): a unit whose tests run a Pi package's
+          .ts with node (loomux's job package, pi-gpu's gpu-job.ts)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: go
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      GOWORK: "off"
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          # The module and build caches, keyed on go.sum (the modules are not in the repository).
+          cache: true
+          cache-dependency-path: go.sum
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ inputs.node }}
+        with:
+          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+
+      # zsh (Linux; the macOS image has it), for a unit whose tests run it.
+      - name: Install zsh (Linux)
+        if: ${{ inputs.zsh && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zsh
+          # The runner image leaves some zsh function directories group-writable, so compinit refuses them
+          # ("insecure directories"): tighten what compaudit lists (tests/dotfiles' TestSingleCompinit).
+          zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
+
+      - name: Tool versions
+        run: |
+          go version
+          go env GOTOOLCHAIN GOFLAGS GOWORK CGO_ENABLED
+          if command -v zsh >/dev/null; then zsh --version; fi
+          if command -v node >/dev/null; then node --version; fi
+
+      - name: go mod download
+        run: go mod download
+
+      # The Go files of each package directory of the patterns (go list: never testdata/), tests included.
+      - name: gofmt
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -r -a patterns <<< "$PACKAGES"
+          unformatted=$(go list -f '{{.Dir}}' "${patterns[@]}" | while read -r dir; do gofmt -l "$dir"/*.go; done)
+          if [ -n "$unformatted" ]; then
+            echo "::error title=gofmt::these files need gofmt: $unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          read -r -a patterns <<< "$PACKAGES"
+          go vet "${patterns[@]}"
+
+      - name: go test
+        env:
+          PACKAGES: ${{ inputs.packages }}
+          TEST_TIMEOUT: ${{ inputs.test-timeout }}
+          RACE: ${{ inputs.race }}
+        run: |
+          read -r -a patterns <<< "$PACKAGES"
+          if [ "$RACE" = "true" ]; then
+            CGO_ENABLED=1 go test -race -count=1 -timeout "$TEST_TIMEOUT" "${patterns[@]}"
+          else
+            go test -count=1 -timeout "$TEST_TIMEOUT" "${patterns[@]}"
+          fi

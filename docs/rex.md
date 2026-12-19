@@ -3,12 +3,12 @@
 [Rex](https://www.superlogical.com/rex) (superlogical) is a native terminal app
 with a persistent multiplexer server, built-in Tailscale and an iOS app. Rex
 and Herdr are peers in code; each machine installs and runs the one it chooses, the other being an opt-in component
-([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine), [backend choice](mux.md#backend-choice)). The `rex` component manages Rex's config and puts the CLI on PATH.
+([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine), [backend choice](loomux.md#backend-choice)). The `rex` component manages Rex's config and puts the CLI on PATH.
 Root-session orchestration runs through Rex or Herdr
 ([policy](orchestration.md)) with the backend-neutral `lane`, `lane-heavy`,
-`mux-service`, `mux-job` and `mux` commands ([mux](mux.md)). They run on the
+`loomux-service`, `loomux-job` and `loomux` commands ([loomux](loomux.md)). They run on the
 multiplexer of the pane they start in and, elsewhere, on the machine's choice
-(`mux backend set rex|herdr`); the `herdr-*` names stay their Herdr aliases.
+(`loomux backend set rex|herdr`); the `herdr-*` names stay their Herdr aliases.
 
 ## Install
 
@@ -30,7 +30,7 @@ never starts or stops the app or its server. Homebrew is a prerequisite of the
 macOS install (it stops naming <https://brew.sh> without it); without it, install
 Rex.app by hand from the [download page](https://www.superlogical.com/rex/download).
 `--skip-dependency-install` skips the app. To install the app with the component:
-`python3 installer/sync.py install --yes --components rex` (the former
+`installer/sync install --yes --components rex` (the former
 `--dependencies rex-app` selects the same component, with a deprecation line).
 
 On macOS the component syncs:
@@ -40,7 +40,7 @@ On macOS the component syncs:
 | `dotfiles/rex/.config/rex/init.lua` | `~/.config/rex/init.lua` (real file, backed up) |
 | `tools/helpers/bin/rex` | `~/.local/bin/rex` (CLI shim) |
 | `dotfiles/rex/.config/rex/app-settings.toml` | `~/.config/rex/app-settings.toml` (app-only settings, backed up) |
-| `tools/helpers/bin/rex-app-settings` | `~/.local/bin/rex-app-settings` (applies them, only when you run it) |
+| `tools/helpers/cmd/rex-app-settings` | `~/.local/bin/rex-app-settings` (a Go command built with the pinned Go; applies them, only when you run it) |
 
 After the sync it runs `rex skill setup` ([below](#agent-skill-and-hooks)).
 Bootstrap does not reload the server after a sync. Reload it yourself:
@@ -171,8 +171,8 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   repo-backed `~/.codex` link would otherwise take Rex's writes into the checkout. The `codex`
   component turns that link into a real directory later in the same install, so the next install
   runs the step.
-- `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. The test kit's
-  plugin sets it for the source checks, and so do the tests that install the default components, so no
+- `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. The Go test kit
+  (`tests/gokit`, its source settings) sets it for the source checks, and so do the tests that install the default components, so no
   check runs the real Rex CLI.
 - `bootstrap.py install --dry-run` runs `rex skill setup --dry-run`, which writes nothing.
   `bootstrap.py preview` names the step in the component description.
@@ -180,7 +180,7 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   `rex skill status --json` reports their state, and `rex skill remove` removes them.
 - Session naming stays off (`--session-naming=false`).
 - The other hook merges (`claude`, `engram-memory`, `worktrunk`, `orchestration`) keep
-  Rex's SessionStart group in either order. `installer/tests/test_rex_agent_setup.py` covers this.
+  Rex's SessionStart group in either order. `tools/installer/internal/app/rex_agents_test.go` covers this.
 - Codex asks once to review the new hook ("Hooks need review"). That approval belongs to the user.
   Bootstrap never approves it and uses no bypass.
 - The `antigravity` component copies the stub from `~/.agents/skills/rex/SKILL.md` only while
@@ -189,21 +189,22 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
 
 ## Runtime check
 
-`python3 installer/checks/check_rex_runtime.py` checks the installed Rex without starting a
+`installer/sync check check_rex_runtime.py` checks the installed Rex without starting a
 server (every call passes `--autostart=false`) and changes nothing: the `rex`
 command resolves and `rex version` reports a version, the Linux pin's (another
 one fails on Linux and warns on macOS, where Rex.app updates itself: move the
-pin); `rex <command> --help` still lists every flag the mux helpers pass (for
+pin); `rex <command> --help` still lists every flag the loomux helpers pass (for
 example `--env` and `--keep-open` on `new` and `window new`); the managed
-`~/.config/rex/init.lua` passes `rex config check`; `~/.local/lib/mux/mux_rex`
-(the Rex backends and `client.py`, the Rex CLI client they share) and
-`~/.local/lib/mux/mux_job` match `tools/mux/lib`, and the other shared `tools/mux/lib`
-modules are a warning when missing or different; and `rex skill status` reports
+`~/.config/rex/init.lua` passes `rex config check`; `~/.local/bin/loomux` (the mux
+component's one binary, its Rex backends and Rex CLI client included) is an executable file and the mux component's
+command names (`lane`, `lane-heavy`, `loomux-job`, `loomux-service`, `mux`, `mux-job`, `mux-service`) link to it,
+where the install record lists the mux component; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
-is a warning. `installer/sync.py verify --changed` runs it for changes under `dotfiles/rex/`, `tools/mux/`'s launchers and modules,
-`scripts/rex_*` and the check itself, and reports it as skipped without `rex`
-on PATH. Tests: `installer/tests/test_check_rex_runtime.py` (a
+is a warning. `installer/sync verify --changed` runs it for changes under `dotfiles/rex/`, `tools/loomux/`'s binary and packages,
+`tools/helpers/bin/rex`, `tools/helpers/cmd/rex-app-settings/` and its package, the installer's `rexagents` and the
+check itself (`checks/rex.go`), and reports it as skipped without `rex`
+on PATH. Tests: `tools/installer/internal/checks/rex_test.go` (a
 fake rex).
 
 ## Agent status
@@ -241,7 +242,7 @@ reads the screen only while nothing reports (Claude's trust dialog, a Codex star
 Pi's root state in Rex's tab tooltip is Pi's own report; its running waits are child records from
 `loomatic-core`'s `rex-status.ts` (which writes no root reports), which the Rex lane backend ignores. On Herdr,
 `herdr-status.ts` reports the waits and the running tool as pane metadata
-([parity](mux.md#parity-between-rex-and-herdr)).
+([parity](loomux.md#parity-between-rex-and-herdr)).
 
 ## Terminology
 
@@ -256,6 +257,6 @@ Pi's root state in Rex's tab tooltip is Pi's own report; its running waits are c
 try them). `forge-task finish` reads
 them before the Herdr machines and drive a host over its `ssh://` endpoint
 (`rex hosts add LABEL ssh://user@host`). See
-[the saved machine list](mux.md#forge-task-and-the-saved-machines).
+[the saved machine list](loomux.md#forge-task-and-the-saved-machines).
 
 Closing Rex.app leaves the server and its sessions running.

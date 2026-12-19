@@ -1,21 +1,21 @@
 # Bootstrap reference
 
-How `installer/sync.py` selects, installs and validates components; the
+How `installer/sync` selects, installs and validates components; the
 [README](../README.md) has the overview and the quick start.
 
 ## Commands
 
 ```sh
-python3 installer/sync.py                      # interactive TUI in a terminal
-python3 installer/sync.py install --yes        # non-interactive, platform defaults
-python3 installer/sync.py install --yes --skip-dependency-install   # configuration only (the post-merge sync)
-python3 installer/sync.py render-contracts [--write]                # check or regenerate the root contracts
-python3 installer/sync.py verify [--changed [REF]] [--live]         # the installed-runtime probes (Validation)
-LOOMATIC_PACKAGES="zsh nvim codex git ssh" python3 installer/sync.py install --yes   # headless host
-python3 installer/sync.py doctor --components claude                # manifest and platform state
+installer/sync                      # interactive TUI in a terminal
+installer/sync install --yes        # non-interactive, platform defaults
+installer/sync install --yes --skip-dependency-install   # configuration only (the post-merge sync)
+installer/sync render-contracts [--write]                # check or regenerate the root contracts
+installer/sync verify [--changed [REF]] [--live]         # the installed-runtime probes (Validation)
+LOOMATIC_PACKAGES="zsh nvim codex git ssh" installer/sync install --yes   # headless host
+installer/sync doctor --components claude                # manifest and platform state
 ```
 
-Every flag is in `--help` (`installer/sync.py install --help`); `list` lists the components, `preview` describes a
+Every flag is in `--help` (`installer/sync install --help`); `list` lists the components, `preview` describes a
 selection ([below](#preview-a-selection)). `--components` (alias `--packages`, environment `LOOMATIC_PACKAGES`) takes
 names, comma or space separated, `none` to skip; `--dependencies` (`LOOMATIC_DEPENDENCIES`) only [retired dependency
 names](#retired-dependency-names). Other knobs: `LOOMATIC_INSTALL_LOCK_TIMEOUT`, `LOOMATIC_PROBE_TIMEOUT`,
@@ -23,10 +23,25 @@ names](#retired-dependency-names). Other knobs: `LOOMATIC_INSTALL_LOCK_TIMEOUT`,
 `LOOMATIC_ZSH_BASH_COMPAT` and `LOOMATIC_MISE_ACTIVATE` ([shell-and-editor.md](shell-and-editor.md)). `deps`,
 `install --deps-only`, `--changed-since` and `pins` are retired; `mise outdated` and uv report the pins.
 
-Prerequisite: Python 3.11+ as `python3` (`tomllib`); an older one stops `sync.py` with one line naming the fix. macOS's
-`/usr/bin/python3` is 3.9: `brew install python` and run `/opt/homebrew/bin/python3` until the first install records
-[its own interpreter](#state-and-the-hooks-python). `sync.py` is standard library only and puts its engine,
-`installer/lib/loomatic_installer`, on `sys.path` (no uv, no virtual environment).
+The installer is Go (#311): `installer/sync`, a POSIX shell wrapper, finds the Go `installer/mise.toml` pins (mise's
+install of it, `<MISE_DATA_DIR>/installs/go/<version>`; for any command but `install`, else a `go` on `PATH` of
+exactly that version), builds `tools/installer/cmd/loomatic-sync` once per source hash into
+`~/.cache/loomatic/installer/<hash>/` and runs it with the same arguments, every command, flag, output and exit status
+of the former `sync.py`; no command at all (or only `--`) is `install`, as the installer's parser takes it. An install
+needs mise's Go: the components' Go commands build with it alone, so with only a `go` on `PATH` an install changes
+nothing and exits 69 like a machine without Go (never a sync that switches hooks to commands it could not build).
+Every run holds a shared `flock` on `~/.cache/loomatic/installer.lock` (`flock(1)` or `perl`) until the installer
+exits (it writes through no symbolic link there: one at `loomatic`, `installer`, `installer.lock` or an entry's
+directory fails with exit 70 before anything is written), and a build removes the other builds only while it can hold that lock exclusively, so syncs of different
+checkouts at once never remove a build another one runs; a broken entry (a directory or an empty file) is rebuilt. The
+build is offline (`GOPROXY=off`) from the module cache; only an explicit install (`install` without
+`--skip-dependency-install`, `--dry-run` or `--help`) downloads a module `go.sum` pins that the cache lacks. Without
+the pinned Go it changes nothing and exits 69 naming `installer/bootstrap`, which installs mise (`brew install mise`
+on macOS, `HOMEBREW_NO_ASK=1`; the distribution's package on Linux, named when missing) and the pinned Go (`mise
+install --locked go`), then runs the explicit install with its arguments; it reads `--help`, `--dry-run` (it names
+what it would install) and `--skip-dependency-install` (exit 69 while mise or the pinned Go is missing) before it
+changes anything. The `access-only` profile takes a pure-shell path instead (below, in [Profiles](#profiles)). The
+former entry point `installer/sync.py` is gone: run `installer/sync`.
 
 ### Configuration-only sync
 
@@ -34,10 +49,8 @@ Prerequisite: Python 3.11+ as `python3` (`tomllib`); an older one stops `sync.py
 a merge (`.agents/forge.toml` `[post_merge]`). Without `--components` it syncs the machine's recorded selection (the
 pinned selection or the platform defaults, every installed opt-in, dependencies-kind ones keeping their skills, the
 remembered overlay and its selection): all their files, with backups. It runs no package effect (no package list, no
-`npm ci` of the local Pi packages, no CPython install: it uses a verified one already in
-`~/.local/share/loomatic/python`, else the `~/.local/lib/loomatic/python3` link's target while that runs Python 3.11+,
-else its own interpreter), and names each skipped one in a `Configuration only:` line with the explicit command
-(`installer/sync.py install --yes`, `... --components pi`). antidote is checked on every run ([antidote](package-sources.md#antidote)).
+`npm ci` of the local Pi packages, no module download), and names each skipped one in a `Configuration only:` line with the explicit command
+(`installer/sync install --yes`, `... --components pi`). antidote is checked on every run ([antidote](package-sources.md#antidote)).
 A dependencies-kind component the home lacks is neither marked, recorded nor enabled. New pins and package-list entries
 need an explicit install.
 
@@ -57,11 +70,20 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
 - `access-only`: a home-only host reached over SSH, without root ([its steps](package-sources.md#access-only-a-no-root-linux-host)). It
   syncs the `zsh` component and `bash-login` (a `~/.bash_profile` that reads `~/.profile`, then starts zsh,
   `~/.local/bin/zsh` first, for interactive login shells; a zsh that fails to start leaves bash) and nothing else: no
-  package step, fetch or `sudo`, no harness, lane, mux tool or service, no write outside the home. `--components` may
+  package step, fetch or `sudo`, no harness, lane, loomux tool or service, no write outside the home. `--components` may
   name only those two; `--dependencies`, `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are
   refused before anything is written. Its backend is Rex only (the profile's `mux_backend = "rex"`, the owner's
   selection; no Herdr TUI or herdr-core). Each missing manual step (zsh, antidote, the Rex Linux server) is one `Manual
-  step:` line. The record lists only what the profile syncs (a former full install's components leave it).
+  step:` line. The record lists only what the profile syncs (a former full install's components leave it). Where the
+  pinned Go is missing, `installer/sync install` under this profile (`--profile access-only`, or a record naming it and
+  no `--profile`) runs `installer/bootstrap`'s pure-shell path (owner, #311): no mise, Go or download; the same files,
+  backups, record and manual steps as the Go installer (`tools/installer/internal/syncmain`'s comparison test), `--yes`,
+  `--profile` and `--skip-dependency-install` (a no-op there) only (not `--home`: it installs into `$HOME`), the
+  home's install lock held as the Go installer holds it (with `perl`, else `flock(1)` with GNU `stat` and `/dev/fd`;
+  without them, or with a directory or an unopenable file at the lock's path, it fails before waiting or writing), and
+  a symbolic link at any path it would write or on the way
+  there from the home (a link to nothing too; the state, backup and lock paths included) refused before it writes
+  anything, rather than reconciled, so it never writes outside the home.
   `forge-task finish` skips the machine, with that reason (`[post_merge.skip]`): update it by hand (`git pull`, then
   the same install).
 
@@ -71,11 +93,11 @@ Each machine installs and runs one multiplexer backend, the `rex` or the `herdr`
 ([principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers)), and there is no built-in default. An
 install without `--components` or a pinned selection adds the backend the machine is told, the first of:
 
-1. `--mux-backend rex|herdr`, which also writes `backend` to `${XDG_CONFIG_HOME:-~/.config}/mux/config.toml` (the file
-   `mux backend set` writes, read outside a Rex or Herdr session: [backend choice](mux.md#backend-choice)), backed up
+1. `--mux-backend rex|herdr`, which also writes `backend` to `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml` (the file
+   `loomux backend set` writes, read outside a Rex or Herdr session: [backend choice](loomux.md#backend-choice)), backed up
    like an overlay file; an overlay that installs the same file refuses it;
-2. the remembered overlay's `~/.config/mux/config.toml`;
-3. `backend` in `~/.config/mux/config.toml`;
+2. the remembered overlay's `~/.config/loomux/config.toml`;
+3. `backend` in `~/.config/loomux/config.toml`;
 4. the profile's `mux_backend` (`access-only`: `rex`).
 
 Told nothing, the interactive selector asks (`m` cycles not set, rex, herdr while `mux` is selected), and `install
@@ -83,13 +105,13 @@ Told nothing, the interactive selector asks (`m` cycles not set, rex, herdr whil
 has (its `~/.local/state/loomatic/<rex|herdr>.installed` marker or the install record) stays selected without
 `--components` (a pin excepted), so a sync uninstalls nothing: the development machines keep Herdr, stopped, beside Rex
 for live smokes. On Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI.
-`installer/sync.py verify` probes only the backends the home has ([Validation](#validation)).
+`installer/sync verify` probes only the backends the home has ([Validation](#validation)).
 
 ### Preview a selection
 
 ```sh
-python3 installer/sync.py preview
-python3 installer/sync.py preview --components pi,claude --home /path/to/home --format json
+installer/sync preview
+installer/sync preview --components pi,claude --home /path/to/home --format json
 ```
 
 `preview` reads only the checkout's `installer/manifest.toml` and the current platform. It takes `install`'s
@@ -99,9 +121,9 @@ managed categories; `--format json` adds per-component metadata with the package
 templates, `"path": null`). `--home` (default `$HOME`; required if unset) only supplies the base of the displayed `~/`
 paths. It never inspects that home or its symlinks, reads no installed settings, auth, secrets or install records, runs
 no command, probe or download, renders no config, takes no lock and writes nothing (limits of the bootstrap code, not
-of Python or user startup hooks). It is not an action list, a content diff, a preflight or a safety guarantee, and does
+of user startup hooks). It is not an action list, a content diff, a preflight or a safety guarantee, and does
 not predict merges, backups, runtime path overrides or installer decisions. Write `preview` without a leading `--`
-(older argument parsers: Python 3.11, early 3.12). `install --dry-run` instead runs the live planning path without the
+(as the former Python's argument parser required). `install --dry-run` instead runs the live planning path without the
 installation writes and the install lock, so it can read installed configuration, source `secrets.zsh` and execute
 probes: it is not an isolation boundary.
 
@@ -119,8 +141,15 @@ probes: it is not an isolation boundary.
   `~/.zsh_plugins.txt` (copied with the checkout's modification time; antidote rebuilds only from a newer list), it
   moves `~/.zsh_plugins.zsh` and its `.zwc` into the backup, and antidote rebuilds the bundle at the next shell.
 - **One install per home.** A real run holds `~/.local/state/loomatic/install.lock`; a second one waits up to 300 s
-  (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), saying so, then fails. `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
-  SIGHUP removes the staging directories, releases the lock and exits 128 + the signal (143, 129).
+  (`LOOMATIC_INSTALL_LOCK_TIMEOUT`), saying so, then fails (the access-only shell path holds the same lock); every
+  retry of the lock is paused and ends at that timeout. A symbolic link at `~/.local`, `~/.local/state` or
+  `~/.local/state/loomatic` (a link to nothing, to a file or to a real directory, as the access-only shell path
+  refuses one), or a file or FIFO there, fails at once naming it, before the lock is created or opened; so does a home
+  that is a link to nothing, and `install.lock` itself when it is no regular file (a link as one, a directory or a
+  FIFO with `<path> is not a regular file: remove it`, as the access-only shell path): never opened, locked nor
+  removed, even when it appears there between the check and the open. `--dry-run`, `doctor` and `list` take no lock. SIGTERM or
+  SIGHUP removes the staging directories, releases the lock and exits 128 + the signal (143, 129), during the wait for
+  the lock too.
 - **No rollback.** A failed or stopped install keeps what it synced (each file is written in one rename); its last line
   names the backup directory holding what it replaced, removed or retired, and the next install syncs the rest. A
   `~/.bootstrap-config-journal-*` an earlier Loomatic left is no longer read: restore what you need by hand (its
@@ -134,13 +163,67 @@ probes: it is not an isolation boundary.
   for `forge-task finish`); a component waiting on it is not recorded until then ([Package steps](package-sources.md#package-steps)).
   Homebrew needs no sudo (`HOMEBREW_NO_ASK=1`).
 
+### Go commands
+
+The Go port (epic #303) installs each unit's commands as it is ported: a component names a
+`[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
+and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it, and no other key
+applies (the manifest check refuses one). A `sync` component's go sync roots sit beside its other sync roots; a
+`dependencies` or custom-kind component may have go sync roots and only them: a dependencies one builds them as its
+only files (on every sync where the home has the component; a configuration-only sync of a home without it builds
+nothing), a custom kind after its own files (`tools/installer/internal/app/gobuild.go`).
+Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
+far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress`
+(`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
+`browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
+on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
+#307); `agent-memory`, its `pi-memory` alias (a second go sync root of the same package) and `agent-memory-hook`
+(`engram-memory`, a custom kind: its hook lines run the Go hook and fail closed with one line naming the explicit
+install where it is not built, #306).
+
+- **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
+  (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
+  every harness implies) installs it on an explicit install, and a selected component with a go sync root implies the
+  `go` key too (`mise install --locked go`). It is not linked into `~/.local/bin`, so the `go` on `PATH` stays yours.
+- **The modules.** `go.mod` and `go.sum` pin them; they are not in the repository (no `vendor/`: `modernc.org/sqlite`
+  and its libc alone would add about 141 MB). An explicit install whose selection has the `go` key runs `go mod
+  download` in its package step, before any configuration is written (a failed download stops it with the home's
+  configuration untouched): online, into your normal module cache, each module checked against `go.sum` and the Go
+  checksum database. A merge
+  that changes `go.mod` or `go.sum` prints that explicit install for each machine (`.agents/forge.toml`
+  `[post_merge.packages]`).
+- **The build.** Every install builds the command, the explicit one and the configuration-only sync alike (code
+  arrives with every merge): `go build -trimpath -buildvcs=false -o <staging file> ./<source>` from the checkout,
+  offline (`GOPROXY=off`, every module from the cache), with `GOTOOLCHAIN=local`, `GOFLAGS=-mod=readonly`,
+  `GOWORK=off`, `CGO_ENABLED=0` and `GOENV=off`; every other inherited `GO*` and `CGO_*` variable is dropped except
+  the caches (`GOCACHE`, `GOMODCACHE`, `GOPATH`), which stay yours and warm across runs. The binary is then placed
+  like a `file` sync root's managed real file: an unchanged (and executable) one is left as it is, anything else
+  there goes to the run's backup and the new file replaces it in one rename.
+- **What is missing.** Without the pinned Go, or with a module missing from the cache (checked offline with `go mod
+  download` and `GOPROXY=off`, which leaves no empty module cache behind), the configuration-only sync skips that
+  component's Go commands and says so in one `Configuration only: <name>: its Go commands <list> not built` line
+  naming `installer/sync install --yes --components <name>` (the run goes on and exits 0, as for the other skipped
+  package steps). Each skipped command keeps its former file; the component's other files (configuration, hooks,
+  launchers) still sync, and it is marked and recorded as otherwise (owner decision, #308). A component that is
+  nothing but its Go commands (`discord`) is stopped whole instead: nothing synced, and where the home did not have
+  it, not recorded. Either way, a component the home did not have brings no optional skill without its command: its
+  skill does not reach the harnesses, nor pulls them into the sync, whatever the components' order, and on every
+  later run until one builds its commands (the install record lists it under `go_skipped` until then; one the home
+  had before keeps its skill, as it keeps its command). An explicit install whose mise is pending leaves the
+  component pending, and any other explicit install without the Go, or whose download fails, fails before any
+  configuration is written (in its package step for the download), also for a component the home already has. `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
+  builds nothing and says what it would build.
+- **Files that run a Go command** (Herdr's plugins, whose manifests run `~/.local/bin/loomux`) sync on every run,
+  whether or not it can build the commands: their commands do nothing until it is built (#311: a former Python
+  version is never kept; `delete = true` moves its files to the run's backup).
+
 ### Pinned selection
 
 A machine that should not carry the defaults (a server without harnesses, a box that only needs zsh, git and the mux
 tools) pins its own selection:
 
 ```sh
-python3 installer/sync.py install --yes --components zsh,git,mux,nvim --pin-selection
+installer/sync install --yes --components zsh,git,mux,nvim --pin-selection
 ```
 
 The run installs that list and records it as the machine's pinned selection (`pinned_components` in the install
@@ -154,7 +237,7 @@ replaces it; `--unpin-selection` forgets it and installs the platform defaults (
 no longer has (removed, retired or unknown) stops every install before anything is written, except one that pins a
 valid list again or passes `--unpin-selection`.
 
-### State and the hooks' Python
+### State
 
 State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup runs, install lock). The
 bootstrap's ownership receipts are `.loomatic-managed.json` (`~/.codex/skills/`, the GPU kits under `~/.local/share/`)
@@ -165,36 +248,23 @@ still drops managed hook groups an earlier sync wrote in their former forms on t
 upgrade never doubles one. Everything else a rename or a retired component left (the former link
 `~/.local/lib/dotfiles/python3`, hook groups on it, retired files and settings) is in [cleanup.md](cleanup.md).
 
-The hooks and launchers run on one CPython, the minor pinned in `.python-version` (one `3.<minor>` line; CI's `uv python
-install` reads it too). Every explicit install makes sure it is in `~/.local/share/loomatic/python` (installing it with
-`uv python install <pin> --install-dir ~/.local/share/loomatic/python --no-bin --no-config --no-cache` after the package
-steps when it is not there, never into uv's own directory, `~/.local/bin` or your default Python), verifies it, and
-points `~/.local/lib/loomatic/python3` at it before any component syncs. A failure is one warning, never a failed
-install: the link keeps a current target that passes the same checks (any minor from 3.11), else gets the installing
-interpreter (the `python3` on `PATH` when it is that same file, so Homebrew's follows brew upgrades). Which uv runs, the
-checks and path-safety rules, `UV_PYTHON_DOWNLOADS=never` and the cleanup of a failed uv run are in
-`installer/lib/loomatic_installer/bootstrap_app/python_pin.py`. A newer patch comes only with a new pin or once the
-directory is removed; moving the pin is a repository change and a new install on each machine.
+Loomatic runs on no Python (#311). The agent-shell component installs Python 3.15.3 (`installer/mise.toml`'s `python`,
+locked like every mise tool) as a tool provided for the user, unused by Loomatic: no Loomatic command, hook, probe or
+installer step runs it. Like every mise tool its executables are linked into `~/.local/bin` (`python`, `python3`,
+`python3.15`, `pip`, `pip3`, ...), which comes first on `PATH`: `~/.local/bin/python3` and `pip` shadow Homebrew's and
+the system's `python3` and `pip` in your shells. The former managed CPython (`~/.local/share/loomatic/python`) and its
+link (`~/.local/lib/loomatic/python3`) are neither installed nor updated; an earlier install's copies stay until you
+remove them ([cleanup](cleanup.md)).
 
-Every managed hook (Engram, the root notifier, the lane session hook) and the Pi extensions run on that link, never on
-the `python3` first on `PATH`, and fail closed with one line naming the fix when it is missing (Antigravity's Engram hook
-injects the line as a message instead: memory never blocks a session). The Python launchers the install copies into
-`~/.local/bin` (`lane`, `lane-heavy`, `mux*`, `herdr-*`, `via-egress`, `wt-hydrate`, `git-ff-default`,
-`discord-bot`, `rex-app-settings`) start on it: their installed first line is `#!<home>/.local/lib/loomatic/python3` (the
-link, so a new pin needs no new launcher), the repository copy's `#!/usr/bin/env python3`, which a home whose link path
-cannot be a `#!` line (whitespace, a control character, over 127 bytes) keeps. Shell wrappers (`agent-memory`,
-`pi-memory`, the `rex` shim) name the link themselves. A launcher or Herdr plugin started on a Python older than 3.11
-reruns on the link once, or stops with one line. None writes bytecode, and the install compiles nothing.
-
-If the link is missing or dangling (an interrupted first install, a Homebrew Python removed after an upgrade), no root
-session is blocked, and the line the hooks print names both fixes: from the Loomatic checkout,
-
-```sh
-python3 installer/sync.py install --yes --skip-dependency-install   # macOS: /opt/homebrew/bin/python3 ...
-```
-
-or, when an install cannot run, the link alone:
-`mkdir -p ~/.local/lib/loomatic && ln -sfn <absolute path of a Python 3.11+> ~/.local/lib/loomatic/python3`.
+The root notifier's and the lane session's hook lines run the loomux binary (`~/.local/bin/loomux`) when it is built,
+and else nothing (they only notify or record; #311: never the former Python hooks, [cleanup](cleanup.md)). Engram's hook and the Pi engram extension run the
+Go commands themselves (#306): the hook command fails closed with one line naming the explicit install when
+`agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
+Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`,
+`wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `agent-memory`, `pi-memory`,
+`agent-memory-hook`) or shell scripts, copied byte for byte. Nothing writes bytecode, and the install compiles nothing
+but the Go commands.
 
 ### Legacy cleanup
 
@@ -213,8 +283,8 @@ own, typically a private Git repository kept outside this checkout, and be
 installed by the bootstrap on every machine:
 
 ```sh
-python3 installer/sync.py install --yes --overlay ~/src/my-overlay --overlay-machine box2
-python3 installer/sync.py install --yes --overlay ~/src/my-overlay --dry-run   # the plan, nothing written
+installer/sync install --yes --overlay ~/src/my-overlay --overlay-machine box2
+installer/sync install --yes --overlay ~/src/my-overlay --dry-run   # the plan, nothing written
 ```
 
 The overlay holds `loomatic-overlay.toml`, mapping each target to a file in the
@@ -229,7 +299,7 @@ format = 1
 "~/.ssh/config.local" = "ssh/config.local"
 
 [machines.box2.files]                      # only with --overlay-machine box2
-"~/.config/mux/routing.toml" = "box2/routing.toml"
+"~/.config/loomux/routing.toml" = "box2/routing.toml"
 "~/.gitconfig.local" = "box2/gitconfig.local"   # wins over [files] for this target
 
 [selection]                                # every machine: opt-in items to install with the defaults
@@ -274,20 +344,20 @@ from a `--components` list typed by hand:
   install without `--components` and `--dependencies`: the configuration-only
   post-merge sync syncs a newly selected component's files (a dependencies-kind
   one waits for its packages), and the next explicit install
-  (`python3 installer/sync.py install --yes`) installs the selected components' packages.
+  (`installer/sync install --yes`) installs the selected components' packages.
   Once installed it is in the install record, and later configuration-only
   syncs keep it current. Removing a name from the selection uninstalls nothing.
 
 Allowed targets (any other is refused; `ALLOWED_TARGETS` in
-`installer/lib/loomatic_installer/bootstrap_app/overlay.py` is the list):
+`tools/installer/internal/app/overlay.go`'s `AllowedTargets` is the list):
 
 | Target | New file mode | Checked as |
 |---|---|---|
 | `~/.config/loomatic/profile.toml` | 0644 | the contract profile (`contracts/profile.example.toml`) |
-| `~/.config/mux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/mux/` when that is set (it must be inside the home) |
-| `~/.config/mux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](mux.md#backend-choice)); under `$XDG_CONFIG_HOME/mux/` when set |
+| `~/.config/loomux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/loomux/` when that is set (it must be inside the home). For one release an overlay may still name it, and `config.toml` below, by the former `~/.config/mux/` path: it installs the loomux file; naming both is refused |
+| `~/.config/loomux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](loomux.md#backend-choice)); under `$XDG_CONFIG_HOME/loomux/` when set |
 | `~/.codex/config.local.toml` | 0600 | TOML |
-| `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`installer/lib/loomatic_installer/billing_config.py`): one table per harness, only their billing settings ([billing settings](orchestration.md#billing-settings)) |
+| `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`tools/installer/internal/billing`): one table per harness, only their billing settings ([billing settings](orchestration.md#billing-settings)) |
 | `~/.ssh/config.local` | 0600 | text (a new `~/.ssh` is created 0700) |
 | `~/.gitconfig.local` | 0644 | text |
 | `~/.config/direnv/direnvrc` | 0644 | text; under `$XDG_CONFIG_HOME/direnv/` when set. Your direnv helper functions, for example one that exports a per-project tool config directory, called by a one-line `.envrc`: paths only, no secrets |
@@ -310,8 +380,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   remembered) that matches none of the manifest's `[machines.<label>.files]`
   tables, rather than installing only `[files]` there; with no machine table at
   all, a label installs the common `[files]`.
-- **Copied, backed up.** The files are copied (never linked) after the hooks'
-  Python link and before the components sync, so the contracts render with the
+- **Copied, backed up.** The files are copied (never linked) before the components sync, so the contracts render with the
   overlay's profile and the Codex config merges its `config.local.toml` in the
   same run. A target whose content changes is backed up into the
   run's backup directory first; an identical one is left untouched; a symlink at
@@ -323,7 +392,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
   those whose contract is in the home) are synced in the same run even if not
   selected, a changed `config.local.toml` syncs codex and a changed `billing.local.toml` syncs claude and
   antigravity, so
-  `python3 installer/sync.py render-contracts --installed` agrees afterwards.
+  `installer/sync render-contracts --installed` agrees afterwards.
 - **Remembered.** A successful run stores the overlay's path (and the
   `--overlay-machine` label) in `~/.local/state/loomatic/installed.json`; every
   later install without `--overlay`, the configuration-only sync after a merge
@@ -338,20 +407,20 @@ Platform runbooks: [macOS](macos-bootstrap-runbook.md),
 ## Components
 
 `installer/manifest.toml` is the source of truth: each component's sources, install targets, `consequences` and
-package-list entries (`installer/sync.py list`; `preview --components NAME` shows the targets). The defaults on macOS
+package-list entries (`installer/sync list`; `preview --components NAME` shows the targets). The defaults on macOS
 and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machine](#one-multiplexer-backend-per-machine)):
 
 | Component | What it brings |
 |---|---|
 | `zsh` | the zsh configuration ([shell notes](shell-and-editor.md)); zsh and antidote from the package lists ([antidote](package-sources.md#antidote); manual steps on access-only); on macOS an empty `~/.hushlogin`, so new terminals print no "Last login" line |
-| `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`; git from the package lists ([Git and SSH](#git-and-ssh)) |
+| `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`, `forge-task` (a Go command, [Go commands](#go-commands)); git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
-| `engram-memory` | the `agent-memory` CLI, hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
+| `engram-memory` | the `agent-memory` CLI and its hook (Go commands), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
-| `mux` | `lane`, `lane-heavy`, `mux-service`, `mux-job`, `mux` and `~/.local/lib/mux` ([neutral commands](mux.md)) |
+| `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one release, `mux`, `mux-job`, `mux-service` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
-| `herdr` | the Herdr config, `herdr-service`, `herdr-job`, `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
+| `herdr` | the Herdr config, `herdr-service` and `herdr-job` (links to the loomux binary), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf
@@ -369,7 +438,7 @@ uninstalled; a fresh home gets them only from the overlay's `[selection]` or `--
 default set).
 
 Opt-in: `colab-llm` ([Colab](colab-llm.md)), `vast-llm` ([Vast.ai](vast-llm.md)) and `azure-llm` ([Azure
-GPU](azure-llm.md)), whose Pi packages run their jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs));
+GPU](azure-llm.md)), whose Pi packages run their jobs with `loomux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs));
 `bash-login` (`~/.bash_profile`, the [access-only profile](#profiles)'s login wiring); `kubernetes-azure`
 ([below](#kubernetes-on-azure-opt-in)); `herdr-app` ([Herdr app; herdr-core on Linux is a manual
 step](herdr.md#herdr-app-and-herdr-core)); `discord` ([Discord bot CLI](discord.md)); `browser-debug` ([Playwright
@@ -411,7 +480,7 @@ Install notes the [inventory](package-sources.md#inventory) does not show:
 - `check_agent_shell_tools.py` probes the toolbelt's pins as floors: a newer copy of your own first on `PATH` passes.
   ruff, Semgrep and the toolkit come as CLIs only: no hook, CI job or project configuration.
 - The tree-sitter CLI, a single binary, also leaves its platform-named file (`tree-sitter-linux-x64`, ...) in
-  `~/.local/bin`. Neovim and tree-sitter stay on the minor lines the Neovim config and `setup_nvim.py` require (`0.12+`,
+  `~/.local/bin`. Neovim and tree-sitter stay on the minor lines the Neovim config and `installer/sync setup-nvim` require (`0.12+`,
   `0.26.1+`); a minor bump is a change of its own ([nvim-treesitter notes](nvim-treesitter-bootstrap-notes.md)).
 - glances replaced btop; an installed `btop` stays, like every Homebrew or distribution copy of a tool now from mise
   ([copies](package-sources.md#copies-from-homebrew-or-the-distribution)). A former archive install's `~/.local/share/<tool>/<version>`
@@ -434,7 +503,7 @@ Mason never downloads the opt-in servers: it only fills in a missing default ser
 name `lsp-extra` in an overlay `[selection]`:
 
 ```sh
-python3 installer/sync.py install --yes --components lsp-extra
+installer/sync install --yes --components lsp-extra
 rustup component add rust-analyzer
 ```
 
@@ -496,7 +565,7 @@ int128's OIDC plugin a bare `kubelogin` names. The log-analytics extension is a 
 login`, `argocd login`, `~/.azure` and `~/.kube` stay yours.
 
 ```sh
-python3 installer/sync.py install --yes --components kubernetes-azure
+installer/sync install --yes --components kubernetes-azure
 ```
 
 ## AI harnesses
@@ -506,8 +575,8 @@ separate root CLI session through Rex or Herdr ([root-only orchestration](orches
 skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram-memory.md)), native memories are off.
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
 lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
-`installer/lib/loomatic_installer/harness/registry.py`; mux keeps its own lane-kind tables, which
-`tests/repo/test_harness_parity.py` keeps agreeing with it.
+`tools/installer/internal/harness/registry.go`; loomux keeps its own lane-kind tables (Go), which
+`tests/repo/harness_parity_test.go` keeps agreeing with it.
 
 | Harness | Default model set in | Runbook |
 |---|---|---|
@@ -602,46 +671,51 @@ Details, setup and troubleshooting: [GitHub keys](github-keys.md).
 ## Validation
 
 The commands are in [AGENTS.md](../AGENTS.md#commands) and [CONTRIBUTING](../CONTRIBUTING.md#running-the-gate): a unit's
-tests (`uv run pytest tools/<unit>`, `installer`, `tests/dotfiles`; `-n auto` for the whole unit), the repository tests
-(`uv run pytest tests/repo`; bare `uv run pytest` adds `tests/testkit`), a Pi package's `node --test`, `uv run ruff
-check`, and `python3 installer/sync.py verify [--changed [REF]]`, the installed-runtime probes. Run the focused tests of
+tests (`go test ./tools/<unit>/...`, the installer's included), the repository and configuration tests (`go test
+./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`), a Pi package's `node --test`, and `installer/sync verify [--changed [REF]]`, the installed-runtime probes. Run the focused tests of
 the area you changed; the runbooks list them. How pull requests are gated (feature pull requests into `develop` on the
 workstation, a `develop -> main` promotion with CI green and `verify --changed`): [the develop
 flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live beside the code:
 
-- Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the test kit's pytest plugin (the hermetic
-  environment and temporary `HOME`), `tests/testkit/src/loomatic_testkit/plugin.py`; `system_path()` and
-  `check_gate_python.py`, `tests/testkit/src/gate_python.py`; the mux suites' extras, `tools/mux/tests/conftest.py`.
-- The installer's suites install from a fixture repository, never the checkout's trees:
-  `installer/tests/fixture_tree.py`; pr-gate reruns the assertions about the real trees
-  (`tests/repo/test_installer_real_trees.py`). A guard about secrets, privacy, machine-local data or neutrality always
+- Go: `go mod download`, then `go build ./... && go vet ./... && go test ./...` and `gofmt -l` with
+  `GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0` (AGENTS.md,
+  "Commands"); the Go test kit `tests/gokit` (its package comment), the Go pin
+  and module checks `tests/repo/go_module_test.go`.
+- Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the Go test kit's `Main` and `Env` (the hermetic
+  environment and temporary `HOME`) and `SystemPath`, `tests/gokit/gokit.go`.
+- The installer's suites (Go, `tools/installer`) install from a fixture repository, never the checkout's trees:
+  `tools/installer/internal/fixture` (its `testdata/tree`); pr-gate reruns the assertions about the real trees
+  (`tests/repo/installer_cli_test.go`). A guard about secrets, privacy, machine-local data or neutrality always
   reads the real files.
-- A restructuring that must leave installed homes unchanged proves it with `python3 tests/repo/compare_staged_homes.py
-  --base <base> [--head HEAD]` (exit 0 equal, 1 different, 2 an install failed; usage in its docstring).
-- CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_python-unit.yml` and
-  `_node-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`). `tests/repo/test_ci_paths.py`
-  keeps each unit's paths equal to the closure its manifests declare (its `reads` include the docs its suites compare)
+- A restructuring that must leave installed homes unchanged proves it with `go run
+  ./tests/stagedhomes/cmd/compare-staged-homes --base <base> [--head HEAD]` (the Go environment above; exit 0 equal,
+  1 different, 2 an install failed; usage in `--help` and `tests/stagedhomes`' package comment).
+- CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_node-unit.yml`
+  and `_go-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`).
+  `tests/repo/ci_paths_test.go` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
+  `tools/<unit>/unit.toml`, with the Go module's files; its `reads` include the docs its suites compare)
   and to `.agents/forge.toml`'s `[[expected_jobs]]`; a change to any other doc runs only `pr-gate`. The workflows have
   read-only permissions (`nightly-rerun.yml` adds `actions: write` and `checks: read`), use no secrets and no
   `pull_request_target`, and pin every action by commit SHA.
-- `installer/sync.py verify`: the docstring of `installer/lib/loomatic_installer/verify.py` (the probes, `--changed`
+- `installer/sync verify`: the package comment of `tools/installer/internal/verify/verify.go` (the probes, `--changed`
   and its `RUNTIME` map, a missing runtime skipped and never passing, a failed probe retried once, the exit codes). It
   probes only the multiplexer backends the home has (the record's components or its profile's `mux_backend`; with no
-  record, the command on `PATH`), and a backend's probe skips its `~/.local/lib/mux` checks where the record lists no
+  record, the command on `PATH`), and a backend's probe skips its loomux checks where the record lists no
   `mux` component (`access-only`'s manual Rex). Bare `verify` is offline and CI-safe: it contacts no multiplexer
   server and no account (Herdr's probe is `check_herdr_runtime.py`, the CLI, config and installed helpers).
-- `installer/sync.py verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` or
+- `installer/sync verify --live` (stage 15), on a workstation only: it exits 3 before any probe when `CI` or
   `GITHUB_ACTIONS` is present (empty included), and no workflow passes it. After the same probes it runs the live
   ones, each only where this home has it:
   `check_provider_smoke.py --provider rex|herdr --write` for each backend the home has (the read-only calls on the
-  server already running, then a `mux-job` and a `mux-service` in a scratch state directory, closed on a failure too;
+  server already running, then a `loomux-job` and a `loomux-service` in a scratch state directory, closed on a failure too;
   it never starts, stops or restarts a server). A backend whose terminal is not the current one is reported as
   skipped, not passing (`REX_BLOCK` for Rex; `HERDR_PANE_ID` for Herdr), so a home recording both
   runs only its current backend's write smoke and a non-multiplexer terminal skips both. For a component the install
   record lists it also runs `check_claude_auth.py` (`claude auth
   status --json` only), `check_pi_credentials.py` (Pi's local `auth.json`, offline, nothing printed but a count) and
   the three Codex diagnostics (`check_codex_agents.py --runtime-models`, `check_codex_plugins.py`,
-  `check_codex_skills.py`, adapters that run `tests/repo`'s CLIs). No login, token refresh, model prompt, install or
+  `check_codex_skills.py`). The probes keep their former file names; each is in the installer's binary
+  (`tools/installer/internal/checks`, #311: no probe runs a Python) but the Node `installer/checks/*.mjs`. No login, token refresh, model prompt, install or
   sync. A live probe whose command is missing, or whose component the record does not list (or with no record), is
   skipped and never passing; `--changed` selects live probes as it does the others, and they get the same retry.
   Sync `$HOME` first (`install --yes --skip-dependency-install`) so the installed helpers match the tree it checks.

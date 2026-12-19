@@ -1,0 +1,14 @@
+id = "loomatic.autoname"
+name = "Auto-name agent panes"
+version = "1.2.0"
+min_herdr_version = "0.9.5"
+description = "Names an agent's unnamed pane and numbered tab after its task branch or session title"
+platforms = ["macos", "linux"]
+
+# Every command runs the loomux binary's autoname entry (`loomux --as=herdr-autoname`, the mux component's
+# ~/.local/bin/loomux), and nothing while it is not installed.
+
+# Fires on every agent state change (turn start and end): cheap no-op once named.
+[[events]]
+on = "pane.agent_status_changed"
+command = ["/bin/sh", "-c", "b=\"$HOME/.local/bin/loomux\"; [ -f \"$b\" ] && [ -x \"$b\" ] || exit 0; exec \"$b\" --as=herdr-autoname"]

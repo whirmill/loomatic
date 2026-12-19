@@ -1,0 +1,384 @@
+package lane
+
+// The lane's repository: origin, fresh main, worktrees (checkouts.py).
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/job"
+	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
+)
+
+// jobFinal are loomux-job's finished states.
+var jobFinal = []string{"done", "failed", "stopped", "gone"}
+
+// runText runs argv (stdin closed) bounded by timeout: exit code, stdout, stderr; err when it cannot start or timed
+// out (subprocess.run's OSError and SubprocessError).
+func runText(argv []string, timeout time.Duration, env []string) (int, string, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	command.Env = env
+	var out, errOut bytes.Buffer
+	command.Stdout, command.Stderr = &out, &errOut
+	err := command.Run()
+	if ctx.Err() != nil {
+		return -1, out.String(), errOut.String(), fmt.Errorf("Command '%s' timed out after %s seconds",
+			pyjson.Repr(argv), pyjson.FormatG(timeout.Seconds()))
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return provider.ExitCode(exit.ProcessState), out.String(), errOut.String(), nil
+	}
+	if err != nil {
+		return -1, "", "", err
+	}
+	return 0, out.String(), errOut.String(), nil
+}
+
+// GitOrigin is the raw remote.origin.url of the repository at path ("" for none).
+func GitOrigin(path string) string {
+	code, out, _, err := runText([]string{"git", "-C", path, "config", "--get", "remote.origin.url"}, 10*time.Second,
+		nil)
+	if err != nil || code != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// PrimaryCheckout is the primary checkout (main worktree) of the repository at path ("" for none).
+func PrimaryCheckout(path string) string {
+	code, out, _, err := runText([]string{"git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"},
+		10*time.Second, nil)
+	common := strings.TrimSpace(out)
+	if err != nil || code != 0 || common == "" || filepath.Base(common) != ".git" {
+		return ""
+	}
+	return realpath(filepath.Dir(common))
+}
+
+// runGroup runs argv in a session of its own (so a timeout kills its whole group): exit code, stdout, stderr.
+func runGroup(argv []string, timeout time.Duration, env []string, stdoutTo bool) (int, string, string, bool, error) {
+	command := exec.Command(argv[0], argv[1:]...)
+	command.Env = env
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	var out, errOut bytes.Buffer
+	if stdoutTo {
+		command.Stdout = &out
+	}
+	command.Stderr = &errOut
+	if err := command.Start(); err != nil {
+		return 0, "", "", false, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+		<-done
+		return 0, out.String(), errOut.String(), true, nil
+	}
+	return provider.ExitCode(command.ProcessState), out.String(), errOut.String(), false, nil
+}
+
+// FreshMain fast-forwards the primary checkout of cwd's repository with git-ff-default: its line, never fatal.
+func FreshMain(cwd string, busy [][2]string, ownPane string) string {
+	tool, err := exec.LookPath("git-ff-default")
+	if err != nil {
+		return "fresh main skipped (git-ff-default not installed)"
+	}
+	primary := ""
+	if len(busy) > 0 {
+		primary = PrimaryCheckout(cwd)
+	}
+	for _, entry := range busy {
+		if primary != "" && realpath(entry[1]) == primary {
+			return fmt.Sprintf("fresh main skipped (%s is in use by lane %s)", primary, entry[0])
+		}
+	}
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if ownPane != "" {
+		env = append(env, "HERDR_PANE_ID="+ownPane)
+	}
+	code, out, errOut, timedOut, err := runGroup([]string{tool, cwd}, seconds(FreshMainS), env, true)
+	if err != nil {
+		return fmt.Sprintf("fresh main: git-ff-default failed (%s)", osErrorText(err))
+	}
+	if timedOut {
+		return fmt.Sprintf("fresh main: git-ff-default timed out after %s s", pyjson.FormatG(FreshMainS))
+	}
+	var lines []string
+	for _, line := range splitLines(out) {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	text := cut(strings.Join(lines, "; "), 300)
+	if code == 0 {
+		return "fresh main: " + orDefault(text, "(no output)")
+	}
+	detail := orDefault(text, orDefault(tail(collapseSpaces(errOut), 300), "no output"))
+	return fmt.Sprintf("fresh main: git-ff-default exit %d: %s", code, detail)
+}
+
+// LaneFreshMain is FreshMain here, skipped when a recorded lane here works in the primary checkout.
+func LaneFreshMain(cwd, exclude, ownPane string) string {
+	var busy [][2]string
+	for _, row := range LaneRecords(".lane") {
+		if row.Lane != exclude && !row.Record.Truthy("machine") && row.Record.Truthy("cwd") {
+			busy = append(busy, [2]string{row.Lane, pyjson.Str(row.Record.Value("cwd"))})
+		}
+	}
+	return FreshMain(cwd, busy, ownPane)
+}
+
+const originFetchS = 60.0
+
+// OriginBranch is whether origin has branch, after fetching it into origin/<branch>: (found, note).
+func OriginBranch(repo, branch string) (bool, string) {
+	if GitOrigin(repo) == "" {
+		return false, ""
+	}
+	ref := "refs/remotes/origin/" + branch
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	code, _, errOut, timedOut, err := runGroup([]string{"git", "-C", repo, "fetch", "--quiet", "--no-tags", "origin",
+		"+refs/heads/" + branch + ":" + ref}, seconds(originFetchS), env, false)
+	switch {
+	case err != nil:
+		errOut, code = osErrorText(err), -1
+	case timedOut:
+		errOut, code = fmt.Sprintf("timed out after %s s", pyjson.FormatG(originFetchS)), -1
+	}
+	if code == 0 {
+		return true, ""
+	}
+	if strings.Contains(errOut, "couldn't find remote ref") {
+		return false, ""
+	}
+	known, _, _, failure := runText([]string{"git", "-C", repo, "show-ref", "--verify", "--quiet", ref},
+		30*time.Second, nil)
+	found := failure == nil && known == 0
+	detail := orDefault(tail(collapseSpaces(errOut), 200), fmt.Sprintf("exit %d", code))
+	fallback := "no origin/" + branch + " known"
+	if found {
+		fallback = "using the origin/" + branch + " already fetched"
+	}
+	return found, fmt.Sprintf("fetch of origin/%s failed (%s); %s", branch, detail, fallback)
+}
+
+// UpstreamOf is the upstream (short name) of the local branch ("" for none).
+func UpstreamOf(repo, branch string) string {
+	code, out, _, err := runText([]string{"git", "-C", repo, "for-each-ref", "--format=%(upstream:short)",
+		"refs/heads/" + branch}, 30*time.Second, nil)
+	if err != nil || code != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// MakeWorktree is the Worktrunk worktree of branch in the repository at repo, on this machine.
+func MakeWorktree(repo, branch string, base *string) (*pyjson.Object, error) {
+	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") {
+		return nil, Fail("--wt-branch %s is no branch name this accepts (%s)", pyjson.Quote(branch), BranchNamePattern)
+	}
+	if base != nil && (!BranchName.MatchString(*base) || strings.Contains(*base, "..")) {
+		return nil, Fail("--base %s is no ref this accepts (%s)", pyjson.Quote(*base), BranchNamePattern)
+	}
+	tool, err := exec.LookPath("wt")
+	if err != nil {
+		return nil, Fail("wt (Worktrunk) is not installed on the lane's machine")
+	}
+	code, _, _, err := runText([]string{"git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch},
+		30*time.Second, nil)
+	if err != nil {
+		return nil, Fail("git show-ref %s in %s: %s", branch, repo, osErrorText(err))
+	}
+	existing := code == 0
+	tracked, note := false, ""
+	if !existing {
+		tracked, note = OriginBranch(repo, branch)
+	}
+	if tracked && base != nil && *base != "origin/"+branch {
+		return nil, Fail("--wt-branch %s exists on origin (origin/%s) and --base %s names another base: two "+
+			"candidate bases. Drop --base to track origin/%s, or pick another branch name", branch, branch, *base,
+			branch)
+	}
+	create := !existing && !tracked
+	argv := []string{tool, "-C", repo, "switch"}
+	if create {
+		argv = append(argv, "--create")
+	}
+	argv = append(argv, branch)
+	if base != nil && *base != "" && create {
+		argv = append(argv, "--base", *base)
+	}
+	argv = append(argv, "--no-cd", "--no-hooks", "--format", "json")
+	code, out, errOut, err := runText(argv, 180*time.Second, nil)
+	if err != nil {
+		return nil, Fail("wt switch %s in %s: %s", branch, repo, osErrorText(err))
+	}
+	payload := pyjson.LoadsObject(orDefault(out, "{}"))
+	if payload == nil || !payload.Truthy("path") {
+		detail := tail(collapseSpaces(orDefault(errOut, out)), 300)
+		return nil, Fail("wt switch %s in %s failed (exit %d): %s", branch, repo, code, orDefault(detail, "no result"))
+	}
+	action := payload.Value("action")
+	if !pyjson.Truthy(action) {
+		action = "created"
+		if existing {
+			action = "existing"
+		}
+	}
+	resultBranch := payload.Value("branch")
+	if !pyjson.Truthy(resultBranch) {
+		resultBranch = branch
+	}
+	baseOut := payload.Value("base_branch")
+	if !pyjson.Truthy(baseOut) {
+		baseOut = payload.Value("from_remote")
+	}
+	if !pyjson.Truthy(baseOut) {
+		baseOut = nil
+		if tracked {
+			baseOut = "origin/" + branch
+		}
+	}
+	result := pyjson.NewObject("path", payload.Value("path"), "action", action, "branch", resultBranch,
+		"base", baseOut, "base_ignored", base != nil && *base != "" && existing, "upstream", UpstreamOf(repo, branch))
+	if note != "" {
+		result.Set("note", note)
+	}
+	return result, nil
+}
+
+// JobBackends are loomux-job's record directories, one per backend.
+var JobBackends = []string{"rex", "herdr"}
+
+// JobRows is every job of this machine as `loomux-job status --json` reports it, both backends, each row with its
+// "backend"; a backend with no record is not asked. A LaneError when one cannot answer.
+func JobRows() ([]*pyjson.Object, error) {
+	var rows []*pyjson.Object
+	for _, backend := range JobBackends {
+		// the former mux-job directory too (#310): a job started before the switch holds its worktree as well
+		if len(shared.StateGlob(shared.StateDirs(stateHomeOf(), "loomux-job", backend), "*.json")) == 0 {
+			continue
+		}
+		code, stdoutText, stderrText, err := jobStatus(backend)
+		if err != nil {
+			return nil, Fail("loomux-job status (%s) failed: %s", backend, errText(err))
+		}
+		var found []any
+		ok := false
+		if code == 0 {
+			payload, err := pyjson.Loads(stdoutText)
+			if err != nil {
+				return nil, Fail("loomux-job status (%s) failed: %s", backend, errText(err))
+			}
+			object, isObject := payload.(*pyjson.Object)
+			if !isObject {
+				return nil, Fail("loomux-job status (%s) failed: '%s' object has no attribute 'get'", backend, pyjson.TypeName(payload))
+			}
+			found, ok = pyjson.List(object.Value("jobs"))
+		}
+		if !ok {
+			detail := tail(collapseSpaces(orDefault(stderrText, stdoutText)), 200)
+			return nil, Fail("loomux-job status (%s) failed (exit %d): %s", backend, code, orDefault(detail, "no answer"))
+		}
+		for _, item := range found {
+			if row, ok := item.(*pyjson.Object); ok && row.Truthy("name") {
+				rows = append(rows, merge(row, pyjson.NewObject("backend", backend)))
+			}
+		}
+	}
+	return rows, nil
+}
+
+// jobStatus is `loomux-job status --json` on backend, run in process: (exit status, stdout, stderr, why it could not run)
+// (a seam: the Python test patches checkouts.subprocess.run).
+var jobStatus = func(backend string) (int, string, string, error) {
+	var out, errOut bytes.Buffer
+	core := job.New(provider.New(backend, "loomux-job"), "", nil)
+	core.Stdout, core.Stderr = &out, &errOut
+	code := core.Main([]string{"status", "--json"})
+	return code, out.String(), errOut.String(), nil
+}
+
+// stateHomeOf is ${XDG_STATE_HOME:-~/.local/state}.
+func stateHomeOf() string {
+	if state := os.Getenv("XDG_STATE_HOME"); state != "" {
+		return state
+	}
+	return filepath.Join(userHome(), ".local/state")
+}
+
+// RunningJobs is JobRows that are not finished.
+func RunningJobs() ([]*pyjson.Object, error) {
+	rows, err := JobRows()
+	if err != nil {
+		return nil, err
+	}
+	var out []*pyjson.Object
+	for _, row := range rows {
+		if state, _ := row.Value("state").(string); !contains(jobFinal, state) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// Within is whether path, resolved, is tree (resolved) or lies inside it.
+func Within(path any, tree string) bool {
+	text, ok := path.(string)
+	if !ok || text == "" {
+		return false
+	}
+	_, inside := relativeTo(realpath(text), realpath(tree))
+	return inside
+}
+
+// CwdTaken is who holds cwd here: another live lane recorded in it, else a running loomux-job in it; "" for nobody.
+func CwdTaken(name, cwd string, down []string) (string, error) {
+	same := func(recorded any) bool {
+		text, ok := recorded.(string)
+		return ok && (text == cwd || realpath(text) == realpath(cwd))
+	}
+	seed := map[string]map[string]bool{}
+	for _, backend := range down {
+		seed[backend] = nil
+	}
+	here := NewLocalPanes(seed)
+	for _, row := range LaneRecords(".lane") {
+		if row.Lane == name || row.Record.Truthy("machine") || !same(row.Record.Value("cwd")) {
+			continue
+		}
+		backend := orDefault(RecordBackend(row.Record), "herdr")
+		if pane, ok := row.Record.Value("pane_id").(string); ok && here.Live(backend)[pane] {
+			return "lane " + row.Lane, nil
+		}
+	}
+	jobs, err := RunningJobs()
+	if err != nil {
+		return "", err
+	}
+	for _, row := range jobs {
+		if Within(row.Value("cwd"), cwd) {
+			backend := pyjson.Str(row.Value("backend"))
+			return fmt.Sprintf("loomux-job %s (%s, %s in %s; stop: LOOMUX_BACKEND=%s loomux-job stop %s)",
+				pyjson.Str(row.Value("name")), backend, pyjson.Str(row.Value("state")), pyjson.Str(row.Value("cwd")),
+				backend, pyjson.Str(row.Value("name"))), nil
+		}
+	}
+	return "", nil
+}

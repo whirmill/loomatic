@@ -20,7 +20,7 @@ The `ghostty` and `tmux` components (and the Linux `ghostty-font` dependency) ar
 terminals. A removed component never syncs again; its last managed `~/.tmux.conf`, Ghostty config and
 `ghostty.installed` marker are removed by hand, and so is the GPU kits' former shared runner
 `~/.pi/agent/packages/pi-gpu-common/tmux-job.ts`: the kits (`colab-llm`, `vast-llm`, `azure-llm`), tmux's last users,
-run their Pi jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
+run their Pi jobs with `loomux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
 font and a `tmux` binary (Homebrew, distribution package) are never uninstalled: remove tmux yourself if nothing else
 needs it. Each install writes the install record without the component and dependency names the manifest no longer has.
 
@@ -49,7 +49,7 @@ needs it. Each install writes the install record without the component and depen
 - `gh-dash` (opt-in, GitHub dashboard): use `gh pr list`, `gh pr status` and `gh issue list`. Its config,
   `gh-dash-diff-pager`, marker and pinned release are removed by hand; gh-dash's own state and cache, and a Homebrew
   `gh-dash` or `gh` extension, stay.
-- `lnav-jless` (opt-in, lnav and jless): `mux-job log` and `tail -F` follow the mux-job logs, and `jq` (the
+- `lnav-jless` (opt-in, lnav and jless): `loomux-job log` and `tail -F` follow the loomux-job logs, and `jq` (the
   `agent-shell` toolbelt) reads JSON. Its marker and pinned releases are removed by hand; lnav's own configuration and
   state (`~/.config/lnav`, `~/.lnav`) and a Homebrew or distro lnav or jless stay.
 
@@ -88,9 +88,9 @@ The lane authority guard is gone (#167): its text guard, exec-time shims, pre-pu
 capabilities (`lane start --allow`, `lane allow`) and the bytecode compile of the installed trees that served its
 hooks. Its package `~/.local/lib/mux/lane_auth/`, its hook groups (Claude Code, Codex, Antigravity's
 `loomatic-lane-authority`) and `~/.pi/agent/packages/loomatic-core/lane-authority.ts` are removed by hand, and the
-`mux_lane` sync drops the lane shims. For one release `~/.local/lib/mux/lane_authority.py` stays as an always-allow
-stub: harness sessions and lanes started before the sync still run the guard's hook (a framed hook refuses an answer
-without the guard's token) or its pre-push hook.
+`mux_lane` sync drops the lane shims. The always-allow stub `~/.local/lib/mux/lane_authority.py` that stayed for the
+sessions started before that sync is no longer installed since the loomux switchover (#310): it goes with mux's Python
+([loomux switchover](#loomux-switchover-310)).
 
 ### Retired: `mux-layout` and `herdr-layout`
 
@@ -214,8 +214,7 @@ lines to `~/.bashrc` (and `~/.bash_profile` or `~/.profile`): remove them there 
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,
 the Rex lane guard, the lane authority guard's package and the per-backend host listers, now in the providers (#74,
-#141, #159, #167, #211). The always-allow stub
-`~/.local/lib/mux/lane_authority.py` is still installed by the mux component: leave it.
+#141, #159, #167, #211). What the loomux switchover (#310) left is [its own section](#loomux-switchover-310).
 
 `via-mac-egress` is now `via-egress` (#239), with `VIA_EGRESS_PORT` and `VIA_EGRESS_SERVICE`; the forwarding stub and
 the former `VIA_MAC_EGRESS_PORT`/`VIA_MAC_EGRESS_SERVICE` names are retired (follow-up of #239) and no longer
@@ -263,7 +262,64 @@ find "${XDG_STATE_HOME:-$HOME/.local/state}/lane" -maxdepth 1 -type f -name '*.r
 rm -- "$HOME/.codex/experimental.config.toml" "$HOME/.codex/mcp-census.json" "$HOME/.codex/mcp-census.md"
 rm -r -- "$HOME/.gemini/config/skills/orchestration"   # agy reads orchestration from ~/.agents/skills
 rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/discord-bot
+rm -r -- "$HOME/.local/lib/discord"                    # the former Python CLI's package; discord-bot is Go now
 rm -- "$HOME/.ssh/config.macos"                        # move what you still need into ~/.ssh/config.local first
+```
+
+The discord component's CLI is a Go binary since the Go port's first switchover (#305): the first sync that builds it
+(the explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts it at
+`~/.local/bin/discord-bot` in place of the former Python launcher, which moves into that run's bootstrap backup. The
+launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
+`rm -r` line above takes it (the whole `~/.local/lib/discord`, which held nothing else).
+
+The helper commands are Go binaries since the helpers' switchover (#308): the first sync that builds them (the
+explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts `wt-hydrate`,
+`via-egress` and (macOS) `rex-app-settings` in `~/.local/bin` in place of their former Python launchers, which move into
+that run's bootstrap backup, and adds `focused-checks` and `browser-session` there. The implementation and
+browser-debug skills no longer ship their scripts: a harness skill directory a sync wrote before may keep
+`scripts/focused_checks.py`, `scripts/browser_session.py`, `scripts/owned-browser.json` and a `scripts/__pycache__`,
+which nothing runs (browser-session writes its configuration to
+`~/.local/state/loomatic/browser-session/owned-browser.json`). Remove them where they are left:
+
+```sh
+for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skills" "$HOME/.gemini/config/skills"; do
+  rm -f -- "$skills/implementation/scripts/focused_checks.py" "$skills/browser-debug/scripts/browser_session.py" \
+    "$skills/browser-debug/scripts/owned-browser.json"
+  rm -rf -- "$skills/implementation/scripts/__pycache__" "$skills/browser-debug/scripts/__pycache__"
+  rmdir -- "$skills/implementation/scripts" "$skills/browser-debug/scripts" 2>/dev/null || true
+done
+```
+
+`forge-task` is a Go binary since the forge switchover (#307): the git component builds `~/.local/bin/forge-task` on
+the first sync that has the pinned Go and its modules (the explicit install, or the configuration-only sync once they
+are there), and every saved machine's post-merge runs through it. The forge-pr-workflow skill no longer ships the
+former Python command: a harness skill directory a sync wrote before may keep `scripts/forge_task.py`, its package
+`scripts/forge/` and a `scripts/__pycache__`, which nothing runs. Remove them where they are left:
+
+```sh
+for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skills" "$HOME/.gemini/config/skills"; do
+  rm -f -- "$skills/forge-pr-workflow/scripts/forge_task.py"
+  rm -rf -- "$skills/forge-pr-workflow/scripts/forge" "$skills/forge-pr-workflow/scripts/__pycache__"
+  rmdir -- "$skills/forge-pr-workflow/scripts" 2>/dev/null || true
+done
+```
+
+`agent-memory` is a Go binary since the engram switchover (#306): the engram-memory component builds
+`~/.local/bin/agent-memory`, its `pi-memory` alias and `~/.local/bin/agent-memory-hook` on the first sync that has the
+pinned Go and its modules, and its hook lines run that hook. The former Python CLI an earlier sync copied into
+`~/.local/share/agent-memory` (`engram_memory.py`, the `engram_app` package, the Python `agent-memory-hook` and their
+`__pycache__`) stays, and nothing runs it once the Go commands are built (until then only the former launchers do: the
+hook lines run the Go hook since the #311 cutover, which names the explicit install while it is not built).
+It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
+Remove it once `agent-memory-hook` is installed:
+
+```sh
+if [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; then
+  (cd "$HOME/.local/share/agent-memory" 2>/dev/null &&
+    rm -f -- engram_memory.py agent-memory-hook &&
+    rm -rf -- engram_app __pycache__) &&
+    rmdir -- "$HOME/.local/share/agent-memory" 2>/dev/null || true
+fi
 ```
 
 The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists (never a path outside it, nor the
@@ -299,17 +355,42 @@ rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 ```
 
 `pi-engram-memory` is a thin extension over the shared Engram CLI (the `engram-memory` component's
-`~/.local/share/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
+`~/.local/bin/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
 (its `package.json` no longer lists `skills/`, and the extension runs the shared CLI):
 
 ```sh
 (cd "$HOME/.pi/agent/packages/pi-engram-memory" && rm -r -- cli skills)
 ```
 
+### The GPU kits' former Python helpers (GPU kit components)
+
+The GPU kits run their Go commands since the gpu switchover (#309): each kit component builds `gpu-provider`,
+`gpu-helper`, `gpu-eval`, `gpu-bench` (vast-llm, azure-llm) and its profiles command into `~/.local/bin` on the first
+sync that has the pinned Go and its modules, and that sync removes the Python helpers an earlier one installed in
+`~/.local/share/<kit>/lib` (`gpu.py`, `gpu_common.py`, `serving.py`, `bench.py`, `hfsize.py` and the provider's
+`*_profiles.py`) while they are what the kit's receipt says. A helper edited by hand stays, and so does the bytecode
+cache (`lib/__pycache__`) a run of the former helpers left; nothing runs them once `gpu-provider` is installed (until
+then the kit stays as the Python era installed it). The remote scripts (`remote/*.py`) are the kit's own and stay.
+Remove the caches, and list the edited helpers to compare or remove by hand:
+
+```sh
+if [ -f "$HOME/.local/bin/gpu-provider" ] && [ -x "$HOME/.local/bin/gpu-provider" ]; then
+  for kit in colab-llm vast-llm azure-llm; do
+    lib="$HOME/.local/share/$kit/lib"
+    [ -d "$lib" ] || continue
+    rm -rf -- "$lib/__pycache__"
+    for left in gpu.py gpu_common.py serving.py bench.py hfsize.py colab_profiles.py vast_profiles.py azure_profiles.py; do
+      if [ -f "$lib/$left" ]; then echo "edited by hand, kept: $lib/$left"; fi
+    done
+  done
+fi
+```
+
 ### The hooks' former interpreter link
 
-The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`), removed
-only while it is a link to the same interpreter as that one (anything else there is not the installer's: read it, and
+The link earlier syncs kept at the path before the rename (the former hooks ran on `~/.local/lib/loomatic/python3`,
+itself retired: [Installer switchover](#installer-switchover-311)), removed only while it is a link to the same
+interpreter as that one, so run this before removing that one (anything else there is not the installer's: read it, and
 remove it yourself once nothing of yours uses it):
 
 ```sh
@@ -342,6 +423,86 @@ rm -r -- "$HOME/.tmux"                   # TPM and its plugins, never managed
   (`rm -r -- "$HOME/.claude/skills/yolo"`), Pi's `unattended.ts` extension and
   `~/.local/state/unattended/` (`rm -r -- "$HOME/.local/state/unattended"`).
 
+## loomux switchover (#310)
+
+The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). A sync with the
+pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it builds nothing, so the
+`~/.local/bin` launchers and `~/.local/lib/mux` stay mux's Python until a sync with Go, while the hook lines, Codex's
+`notify`, Pi's root notifier and the Herdr plugins already run loomux, or nothing while it is not built (#311 cutover).
+Its former names work for one release: the release after it stops reading and installing them. On each machine:
+
+- mux's Python library, `~/.local/lib/mux` (its modules, the lane authority guard's always-allow stub, the lane session
+  hook, the notifier and their bytecode), once loomux is installed and `lane` links to it, so no hook or launcher still
+  runs it. Wait until no lane, job or service started before that sync still runs (`lane status`, `loomux-job status`,
+  `loomux-service list`): their runners and hooks are the Python ones. A file of yours in that directory stays.
+
+```sh
+lib="$HOME/.local/lib/mux"
+if [ -f "$HOME/.local/bin/loomux" ] && [ -x "$HOME/.local/bin/loomux" ] &&
+  [ "$(readlink "$HOME/.local/bin/lane" 2>/dev/null)" = loomux ] && [ -d "$lib" ]; then
+  find "$lib" -type f \( -name '*.py' -o -name '*.pyc' \) -exec rm -f -- {} + &&
+    find "$lib" -depth -type d -empty -exec rmdir -- {} \;
+fi
+```
+
+- The former configuration, `~/.config/mux/` (`config.toml`, `notify.toml`, `routing.toml`): loomux reads each file
+  there only while its `~/.config/loomux/` one is absent; a change is always written to the `~/.config/loomux/` file,
+  leaving the former one as it is. Move each one to `~/.config/loomux/`
+  (the overlay names the loomux path: an overlay of yours that still names `~/.config/mux/...` installs the loomux file
+  this release and is refused after it).
+- The former state, under `${XDG_STATE_HOME:-~/.local/state}`: `mux-job/`, `mux-service/` and `mux-notify/` are read
+  beside their `loomux-*` directories, so a job or service started before the switch stays listed, waitable and
+  stoppable; new ones are recorded under `loomux-*` (starting again a finished one moves its name there), and nothing
+  needs moving. Once nothing recorded there runs (`loomux-job status`, `loomux-service list`), remove each former
+  directory (`loomux-job clean` and `prune` remove its finished jobs too); `mux-ssh/` and `/tmp/mux-ssh-<uid>` (SSH
+  master sockets, which expire on their own) can go at once.
+- A former `MUX_<NAME>` variable in your shell configuration or scripts: rename it `LOOMUX_<NAME>`.
+- After the compatibility release, the links `~/.local/bin/mux`, `mux-job` and `mux-service` (no longer installed
+  then), and the former Python launchers a Go-less sync kept in `~/.local/bin` if a sync with Go never replaced them.
+
+The code that reads the former names, removed in that release: `shared.AdoptLegacyEnv` and the former paths of
+`shared.StateDirs` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
+`cmd/loomux/main.go`, the remote call's former names (`internal/service`), the `mux`, `mux-job` and `mux-service` links
+of `installer/manifest.toml`, the overlay's former targets, and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
+sources `loomatic:mux-job` and `loomatic:mux-service` stay: they are names Rex shows, not commands.
+
+## Installer switchover (#311)
+
+The installer became Go (`tools/installer`, built and run by `installer/sync`). A sync with it installs no Python
+(the former explicit install's `uv python install` and the configuration sync's interpreter link are gone), and nothing
+it installs needs one. On each machine, once every one of its syncs runs the Go installer:
+
+- The managed CPython and its link, which no install updates any more: `~/.local/share/loomatic/python` and
+  `~/.local/lib/loomatic/python3`. Nothing runs them since the cutover (the hook lines, Codex's `notify` and Pi's
+  root notifier run loomux or nothing; the user's Python is mise's `python`, [bootstrap](bootstrap.md)):
+
+  ```sh
+  rm -- "$HOME/.local/lib/loomatic/python3" 2>/dev/null; rmdir -- "$HOME/.local/lib/loomatic" 2>/dev/null
+  rm -r -- "$HOME/.local/share/loomatic/python"
+  ```
+
+- The Python era's files the cutover replaced or no longer runs, never deleted by an install: the former Python hooks
+  and notifier (`~/.local/lib/mux/`, `~/.local/share/agent-memory/agent-memory-hook` and the former CLI beside it), the
+  mux-era Python launchers a sync without the pinned Go left in `~/.local/bin` (`lane`, `lane-heavy`, `mux`, `mux-job`,
+  `mux-service`, `herdr-job`, `herdr-service`, `git-ff-default` while they are files, not links to `loomux`), a Herdr
+  plugin's former Python script (moved to a run's backup when the plugin syncs), and a GPU kit's Python-era helpers
+  (`~/.local/share/<kit>/lib/*.py`) until its next sync with the pinned Go replaces the kit. Remove them once
+  `~/.local/bin/loomux` and the components' Go commands exist:
+
+  ```sh
+  [ -x "$HOME/.local/bin/loomux" ] && rm -r -- "$HOME/.local/lib/mux"
+  ```
+
+- The installer's builds, `~/.cache/loomatic/installer/<source hash>/`: `installer/sync` keeps the current one and
+  removes the others itself; the whole directory may go at any time (the next run builds again, offline).
+
+`installer/sync.py`, the former entry point, is gone with the cutover (no forwarding stub), and nothing in the
+repository runs it. `forge-task finish` reads `[post_merge]` from the default branch as it was before the merge: the
+promotion that brings this change to main is finished with `--config-from-head`, so its post-merge runs the new
+`installer/sync` command rather than main's former `"$py" installer/sync.py ...` (a machine where that ran anyway
+reports a failed post-merge; `installer/sync install --yes --skip-dependency-install` there catches it up). A command
+you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...`.
+
 ## Settings entries and registrations
 
 ### Claude Code (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`)
@@ -358,7 +519,7 @@ The hook entries of the retired scripts (the foreground advice, the lane authori
 `~/.local/lib/dotfiles/python3`. The command drops those hook
 entries, then any matcher group and event they leave empty; every other hook (a prompt or agent hook included), group
 and event stays, and a file without a hooks object stays as it is. Then run a configuration sync
-(`installer/sync.py install --yes --skip-dependency-install`), which writes the current form of each managed hook.
+(`installer/sync install --yes --skip-dependency-install`), which writes the current form of each managed hook.
 
 ```sh
 for file in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
@@ -409,7 +570,7 @@ jqi 'if (.packages | type) == "array" then
 
 The baseline lists `./packages/pi-loomatic-core` and `./packages/pi-engram-memory` in their place, and the next sync
 adds them. A GPU kit that was active (its plain `./packages/pi-<kit>` entry) loads now through the one `pi-gpu`
-package: install its component again (`installer/sync.py install --yes --components colab-llm`, `vast-llm` or
+package: install its component again (`installer/sync install --yes --components colab-llm`, `vast-llm` or
 `azure-llm`), which adds the package's one extension, `index.ts` (`/gpu <provider>`, #227), to the
 `./packages/pi-gpu` entry's `extensions` filter; the same sync drops the per-kit `colab/index.ts`, `vast/index.ts` and
 `azure/index.ts` of before #227 from that filter and removes their unmodified installed files, so nothing is left to

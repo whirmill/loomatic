@@ -1,0 +1,522 @@
+package lane
+
+// The wait on one lane (waiting.py).
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+)
+
+// SubmissionConfirmed is whether the wait may skip the ResumeMS pre-wait for work.
+func SubmissionConfirmed(marker *pyjson.Object) bool {
+	submitted := SubmittedOf(marker.Value("submitted"))
+	switch submitted {
+	case SubmittedWorking, SubmittedBlocked, SubmittedExited:
+		kind := ""
+		if last, ok := marker.Value("last").(*pyjson.Object); ok {
+			kind = textOf(last.Value("kind"))
+		}
+		return orDefault(kind, string(submitted)) != string(SubmittedBlocked)
+	case SubmittedUnconfirmed, "":
+		return false
+	default:
+		unreachable(submitted)
+	}
+	return false
+}
+
+// WaitAnswer is a wait's (state, detail): the detail a string, an object or nil by state.
+type WaitAnswer struct {
+	State  string
+	Detail any
+}
+
+// detailText is the answer's detail as a string ("" when it is none or no string).
+func (a WaitAnswer) detailText() string { return textOf(a.Detail) }
+
+// OutcomeAnswer is a verdict as the wait's (state, detail).
+func OutcomeAnswer(tracker *Tracker, verdict Verdict) WaitAnswer {
+	switch verdict.Kind {
+	case OutcomeCheckpoint:
+		return WaitAnswer{"checkpoint", merge(tracker.News, pyjson.NewObject("state", orDefault(verdict.Detail,
+			"unknown")))}
+	case OutcomeGone:
+		return WaitAnswer{"", "pane_gone"}
+	case OutcomeSettled:
+		return WaitAnswer{orDefault(verdict.Detail, "idle"), nil}
+	case OutcomeFailed, OutcomeQuiet:
+		return WaitAnswer{string(verdict.Kind), verdict.Detail}
+	case OutcomeIdleOnJob:
+		if verdict.Job != nil {
+			idle := 0.0
+			if value := tracker.IdleS(time.Now()); value != nil {
+				idle = *value
+			}
+			return WaitAnswer{"job", pyjson.NewObject("job", verdict.Job.String(), "age_s", verdict.Job.AgeS,
+				"idle_s", idle, "state", orDefault(verdict.Detail, "idle"))}
+		}
+		return WaitAnswer{string(verdict.Kind), nil}
+	case OutcomeBlocked:
+		if verdict.Detail != "blocked" {
+			return WaitAnswer{"blocked", verdict.Detail}
+		}
+		return WaitAnswer{string(verdict.Kind), nil}
+	case OutcomeResult, OutcomeIdle, OutcomeWorking, OutcomeError:
+		return WaitAnswer{string(verdict.Kind), nil}
+	default:
+		unreachable(verdict.Kind)
+	}
+	return WaitAnswer{}
+}
+
+// sortedKeys is sorted(set).
+func sortedKeys(set map[string]bool) []string {
+	var out []string
+	for key := range set {
+		out = append(out, key)
+	}
+	sortStrings(out)
+	return out
+}
+
+func noticeOf(marker *pyjson.Object) bool { return marker.Truthy("notice") }
+
+// eventFileWait is FileWait on the multiplexer's event stream.
+func eventFileWait(lane, path string, marker *pyjson.Object, deadline time.Time, alive func() bool) (WaitAnswer,
+	error) {
+	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
+	if err != nil {
+		return WaitAnswer{}, err
+	}
+	found, why, err := FollowEvents([]*Tracker{tracker}, deadline, FollowOptions{Alive: alive, Strict: true})
+	Reported, ReportedKnown = sortedKeys(tracker.Reported), true
+	if err != nil {
+		return WaitAnswer{}, err
+	}
+	if len(found) > 0 {
+		return OutcomeAnswer(found[0].Tracker, found[0].Verdict), nil
+	}
+	if why == "agent_not_found" {
+		why = "pane_gone"
+	}
+	return WaitAnswer{"", why}, nil
+}
+
+// FileWait waits until the result file is complete ("result") or the lane is blocked (without a file: until it
+// settles); a newer checkpoint ends it too.
+func FileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+	Reported, ReportedKnown = nil, false
+	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	mux, err := CurrentBackend()
+	if err != nil {
+		return WaitAnswer{}, err
+	}
+	if mux.EventsUnavailableReason() == "" {
+		answer, err := eventFileWait(lane, path, marker, deadline, alive)
+		if err == nil || !eventsUnavailable(err) {
+			return answer, err
+		}
+		what := "checkpoints are not watched"
+		if path != "" {
+			what = "polling the result file"
+		}
+		Log(StatePath(lane, ".log"), fmt.Sprintf("no %s events (%s); %s", mux.Label(), errText(err), what))
+	}
+	if path == "" {
+		state, failure, err := waitingState(lane, nil, timeoutMS)
+		return WaitAnswer{state, nilIfEmpty(failure)}, err
+	}
+	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
+	if err != nil {
+		return WaitAnswer{}, err
+	}
+	defer func() { Reported, ReportedKnown = sortedKeys(tracker.Reported), true }()
+	for {
+		if alive != nil && !alive() {
+			return WaitAnswer{"", "coordinator_gone"}, nil
+		}
+		tracker.Refresh()
+		verdict := tracker.Judge(nil)
+		if verdict.Ends {
+			return OutcomeAnswer(tracker, verdict), nil
+		}
+		left := int(pyjson.RoundInt(float64(time.Until(deadline)) / float64(time.Millisecond)))
+		if left <= 0 {
+			return WaitAnswer{"", "timeout"}, nil
+		}
+		state, failure, err := waitingState(lane, []string{"blocked"}, min(FilePollMS, left))
+		if err != nil {
+			return WaitAnswer{}, err
+		}
+		if state != "" || failure != "timeout" {
+			tracker.Refresh()
+			if verdict := tracker.Judge(nil); verdict.Ends && (verdict.Kind == OutcomeResult ||
+				verdict.Kind == OutcomeCheckpoint) {
+				return OutcomeAnswer(tracker, verdict), nil
+			}
+			return WaitAnswer{state, nilIfEmpty(failure)}, nil
+		}
+	}
+}
+
+// nilIfEmpty is a detail: nil (None) for "".
+func nilIfEmpty(text string) any {
+	if text == "" {
+		return nil
+	}
+	return text
+}
+
+// tell is what this wait tells its caller about the lane's send (written once it has it).
+func tell(view *View, kind string, fields *pyjson.Object) {
+	Stage(view, kind, merge(pyjson.NewObject("via", "wait"), fields))
+}
+
+// Finished is the result line there: let the lane finish its turn, then report (and close).
+func Finished(view *View, lane, path string, marker *pyjson.Object, note string, closeOnDone bool,
+	reported map[string]bool, snapshot *pyjson.Object, seen *pyjson.Object) (string, error) {
+	if seen == nil {
+		line, sha := ReadResult(path)
+		seen = pyjson.NewObject("line", strOrNone(line), "sha256", strOrNone(sha))
+	}
+	state, failure, err := waitingState(lane, SettledUntil, SettleMS)
+	if err != nil {
+		return "", err
+	}
+	if closeOnDone && state == "unknown" {
+		known, _, err := waitingState(lane, KnownSettled, SettleMS)
+		if err != nil {
+			return "", err
+		}
+		state = orDefault(known, state)
+	}
+	line, sha := ReadResult(path)
+	if line == "" {
+		line, sha = textOf(seen.Value("line")), textOf(seen.Value("sha256"))
+	}
+	line = orDefault(line, "RESULT:")
+	var after string
+	switch {
+	case state != "":
+		after = fmt.Sprintf(" The lane is %s.", state)
+	case failure == "timeout":
+		after = fmt.Sprintf(" The lane is still working %d min later: stop it, or close it with %s close %s --wait.",
+			SettleMS/60_000, Tool, lane)
+	default:
+		after = fmt.Sprintf(" The lane state is unknown (%s).", orDefault(failure, "None"))
+	}
+	again := ""
+	if view.DeliveredElsewhere(sha) {
+		again = " (already delivered before: given again)"
+	}
+	message := fmt.Sprintf("%s lane %s: %s ends with %s%s.%s%s %s", MuxLabel(), lane, path, pyjson.Quote(cut(line,
+		160)), again, after, note, ResultStep(lane, line, closeOnDone))
+	var counts *pyjson.Object
+	var texts []any
+	if spec, ok := marker.Value("checkpoints").(*pyjson.Object); ok && spec.Len() > 0 {
+		news := CheckpointNews(spec)
+		if items, _ := pyjson.List(news.Value("texts")); len(items) > 0 {
+			texts = items
+			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
+			counts = merge(spec, pyjson.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
+		}
+	}
+	var settled any
+	if state != "" {
+		settled = state
+	} else if failure == "timeout" {
+		settled = "working"
+	}
+	fields := pyjson.NewObject("line", line, "sha256", strOrNone(sha), "file", path, "state", settled,
+		"checkpoints", nilObject(counts), "reported", nilSet(reported))
+	tell(view, "result", fields)
+	if closeOnDone {
+		switch {
+		case state == "unknown":
+			message += fmt.Sprintf(" --close-on-done: left open: its state stayed unknown for %d min (its harness "+
+				"reports none, so it may still work); inspect it (%s read %s), then close it with %s close %s --wait, "+
+				"or --force once you accept it.", SettleMS/60_000, Tool, lane, Tool, lane)
+		case DoneLine.MatchString(line) && (state == "idle" || state == "done"):
+			closeMessage, err := closeOnDoneLane(lane, snapshot)
+			if err != nil {
+				closeMessage = fmt.Sprintf("%s: close failed (%s)", lane, errText(err))
+			}
+			message += " --close-on-done: " + closeMessage
+		default:
+			message += " --close-on-done: left open (not RESULT: done on an idle lane)."
+		}
+	}
+	return message, nil
+}
+
+// closeOnDoneLane closes the lane (a coordinator lane with live lanes of its own is left open, as close without
+// --cascade leaves it).
+func closeOnDoneLane(lane string, snapshot *pyjson.Object) (string, error) {
+	cascaded, err := Cascade(lane, snapshot, false)
+	if err != nil {
+		return "", err
+	}
+	if cascaded != nil {
+		return cascaded.Message, nil
+	}
+	_, message, err := CloseLane(lane, snapshot, false)
+	return message, err
+}
+
+func orZero(value any) any {
+	if value == nil {
+		return 0
+	}
+	return value
+}
+
+// nilObject is an object field: nil (None) for a nil object.
+func nilObject(object *pyjson.Object) any {
+	if object == nil {
+		return nil
+	}
+	return object
+}
+
+// nilSet is a set field: nil (None) for no set.
+func nilSet(set map[string]bool) any {
+	if set == nil {
+		return nil
+	}
+	return sortedStrings(set)
+}
+
+// WaitMessage is the wait's outcome; a lane machine that cannot be reached is reported, the lane untouched.
+func WaitMessage(lane string, minutes float64, note string, closeOnDone, checkpoints bool, snapshot *pyjson.Object,
+	view *View) string {
+	message, err := LaneWaitMessage(lane, minutes, note, closeOnDone, checkpoints, snapshot, view)
+	if err != nil {
+		if !isLane(err) {
+			panic(err)
+		}
+		return fmt.Sprintf("%s lane %s: %s.%s The lane itself was not touched and may still work: check %s (%s), "+
+			"then re-arm with %s.", MuxLabel(), lane, errText(err), note, MuxLabel(), ServerStatusCommand(""),
+			RearmCommand(lane))
+	}
+	return message
+}
+
+// LaneWaitMessage lets the lane resume, runs the bounded wait and describes its outcome.
+func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, checkpoints bool,
+	snapshot *pyjson.Object, view *View) (string, error) {
+	timeout := int(pyjson.RoundInt(minutes * 60_000))
+	rearm := RearmCommand(lane)
+	if view == nil {
+		view = ViewOf(lane, DeliveryCaller(nil), snapshot, true)
+	}
+	marker := view.Marker()
+	resultFile := view.ResultPath()
+	spec := CheckpointSpec(lane, marker, false, checkpoints)
+	if spec != nil {
+		marker.Set("checkpoints", spec)
+	} else {
+		marker.Delete("checkpoints")
+	}
+	marker.Set("notice", true)
+	prior, _ := marker.Value("delivered").(*pyjson.Object)
+	unread := func() *pyjson.Object {
+		if resultFile == "" {
+			return nil
+		}
+		line, sha := ReadResult(resultFile)
+		if line != "" && !BeforeSend(marker, sha) && !pyjson.Eq(sha, prior.Value("sha256")) {
+			return pyjson.NewObject("line", line, "sha256", sha)
+		}
+		return nil
+	}
+	if seen := unread(); seen != nil {
+		return Finished(view, lane, resultFile, marker, note, closeOnDone, nil, snapshot, seen)
+	}
+	resumed := ""
+	var failure any
+	if !SubmissionConfirmed(marker) {
+		state, why, err := waitingState(lane, []string{"working"}, min(ResumeMS, timeout))
+		if err != nil {
+			return "", err
+		}
+		resumed, failure = state, nilIfEmpty(why)
+	}
+	if resumed == "blocked" {
+		failure = nil
+	}
+	if resumed == "working" {
+		kept := []any{}
+		previous := map[string]bool{}
+		items, _ := pyjson.List(marker.Value("reported"))
+		for _, item := range items {
+			previous[pyjson.Str(item)] = true
+		}
+		for _, kind := range sortedKeys(previous) {
+			if !Once[Outcome(kind)] {
+				kept = append(kept, kind)
+			}
+		}
+		marker.Set("reported", kept)
+		marker.Delete("idle_reported")
+	}
+	var reported map[string]bool
+	state := ""
+	if failure == nil || failure == "timeout" {
+		if resultFile != "" || spec != nil || view.Assigned() {
+			answer, err := waitingFileWait(lane, resultFile, marker, timeout, nil)
+			if err != nil {
+				return "", err
+			}
+			state, failure = answer.State, answer.Detail
+			if ReportedKnown {
+				reported = map[string]bool{}
+				for _, kind := range Reported {
+					reported[kind] = true
+				}
+			}
+			if state == "result" {
+				return Finished(view, lane, resultFile, marker, note, closeOnDone, reported, snapshot, nil)
+			}
+			if found, ok := failure.(*pyjson.Object); state == "checkpoint" && ok {
+				texts, _ := pyjson.List(found.Value("texts"))
+				tell(view, "checkpoint", pyjson.NewObject("texts", orList(texts), "state", found.Value("state"),
+					"checkpoints", merge(spec, pyjson.NewObject("log", orZero(found.Value("log")), "lines",
+						orZero(found.Value("lines")))), "reported", nilSet(reported), "kinds", found.Value("kinds")))
+				return CheckpointMessage(lane, found, note), nil
+			}
+		} else {
+			settled, why, err := waitingState(lane, nil, timeout)
+			if err != nil {
+				return "", err
+			}
+			state, failure = settled, nilIfEmpty(why)
+		}
+		told := pyjson.NewObject("reported", nilSet(reported))
+		detail := textOf(failure)
+		switch {
+		case state == "failed":
+			spent, fields := waitQuotaOnFailure(lane, failure, "wait")
+			tell(view, "failed", merge(pyjson.NewObject("line", failure), told, fields))
+			before := ""
+			if resultFile != "" {
+				before = fmt.Sprintf(" before %s ended with a RESULT: line", resultFile)
+			}
+			return fmt.Sprintf("%s lane %s settled on a harness error%s: %s.%s Read its pane first (%s read %s): if "+
+				"it only waits on its own job, re-arm with %s; otherwise fix the cause or report it, then send again.%s",
+				MuxLabel(), lane, before, pyjson.Quote(cut(detail, 200)), note, Tool, lane, rearm, spent), nil
+		case state == "job":
+			if found, ok := failure.(*pyjson.Object); ok {
+				tell(view, "job", merge(pyjson.NewObject("job", found.Value("job"), "age_s", found.Value("age_s"),
+					"idle_s", found.Value("idle_s"), "state", found.Value("state")), told))
+				Checkpointed, Notice = true, true
+				return JobMessage(lane, resultFile, found, note, rearm), nil
+			}
+		case state == "quiet":
+			tell(view, "quiet", merge(pyjson.NewObject("line", failure), told))
+			return fmt.Sprintf("%s lane %s has been idle for %s min without a RESULT: line in %s and without a "+
+				"background job of its own; its screen ends with %s.%s Read its pane (%s read %s): if it still waits "+
+				"on a job of its own, re-arm with %s; otherwise answer or report.", MuxLabel(), lane,
+				pyjson.FormatG(IdleGraceS/60), orDefault(resultFile, "None"), pyjson.Quote(cut(detail, 200)), note, Tool,
+				lane, rearm), nil
+		}
+		if state != "" {
+			if state == "blocked" {
+				dialog := ""
+				fields := told.Copy()
+				if detail != "" {
+					dialog = fmt.Sprintf(" The dialog says: %s.", pyjson.Quote(cut(detail, 300)))
+					fields.Set("dialog", cut(detail, 300))
+				}
+				tell(view, "blocked", fields)
+				return fmt.Sprintf("%s lane %s settled: blocked.%s%s Read the dialog in full (%s read %s): %s. Then "+
+					"re-arm with %s.", MuxLabel(), lane, dialog, note, Tool, lane, DialogRule, rearm), nil
+			}
+			tell(view, "settled", merge(pyjson.NewObject("state", state), told))
+			return fmt.Sprintf("%s lane %s settled: %s.%s %s", MuxLabel(), lane, state, note,
+				strings.ReplaceAll(ToolWords(ReadResultHint), "{lane}", lane)), nil
+		}
+	}
+	errorText := textOf(failure)
+	if errorText == "pane_gone" {
+		if seen := unread(); seen != nil {
+			return Finished(view, lane, resultFile, marker, note, closeOnDone, nil, snapshot, seen)
+		}
+		tell(view, "gone", pyjson.NewObject())
+	}
+	backend, _ := CurrentBackend()
+	unresponsive := "\x00"
+	if backend != nil {
+		unresponsive = backend.Unresponsive()
+	}
+	switch {
+	case errorText == "timeout":
+		return fmt.Sprintf("%s lane %s: the %s-minute wait timed out.%s Inspect the lane, then re-arm with %s or "+
+			"report; never drop it.", MuxLabel(), lane, pyjson.FormatG(minutes), note, rearm), nil
+	case errorText == "coordinator_gone":
+		return fmt.Sprintf("%s lane %s: the waiting coordinator went away.%s", MuxLabel(), lane, note), nil
+	case errorText != "" && strings.HasPrefix(errorText, unresponsive):
+		return fmt.Sprintf("%s lane %s: %s did not answer in time (%s).%s The lane itself was not touched and may "+
+			"still work: check the server (%s), then re-arm with %s.", MuxLabel(), lane, MuxLabel(), unresponsive, note,
+			ServerStatusCommand(""), rearm), nil
+	case errorText == "pane_gone":
+		before := ""
+		if resultFile != "" {
+			before = fmt.Sprintf(" before %s ended with a RESULT: line", resultFile)
+		}
+		return fmt.Sprintf("%s lane %s: its pane exited or was closed%s.%s Read its result, then %s status; close %s "+
+			"releases the record.", MuxLabel(), lane, before, note, Tool, lane), nil
+	}
+	shown := "None"
+	if failure != nil {
+		shown = pyjson.Str(failure)
+	}
+	return fmt.Sprintf("%s lane %s: the wait failed (%s).%s Inspect the lane and its pane.", MuxLabel(), lane, shown,
+		note), nil
+}
+
+func orList(items []any) []any {
+	if items == nil {
+		return []any{}
+	}
+	return items
+}
+
+// JobMessage is the job notice: idle past JobNoticeS on its own background job, not settled (exit 4).
+func JobMessage(lane, resultFile string, found *pyjson.Object, note, rearm string) string {
+	missing := "without settling"
+	if resultFile != "" {
+		missing = "without a RESULT: line in " + resultFile
+	}
+	return fmt.Sprintf("%s lane %s: JOB NOTICE: %s for %s min on its own background job %s, running %s min, %s.%s Not "+
+		"settled, reported once per send: read its pane (%s read %s); if it still needs that job, re-arm with %s; if "+
+		"it waits on nothing (a stray watcher or dev server), answer or tell it to stop the job.", MuxLabel(), lane,
+		orDefault(found.Str("state"), "idle"), pyjson.FormatF(floatOf(found.Value("idle_s"))/60, 0),
+		pyjson.Str(found.Value("job")), pyjson.FormatF(floatOf(found.Value("age_s"))/60, 0), missing, note, Tool, lane,
+		rearm)
+}
+
+var _ = math.Inf
+
+// waitTrace, when set, is told each wait_state and file_wait call a wait makes (the Python tests' spy on them).
+var waitTrace func(call string, until []string)
+
+func waitingState(target string, until []string, timeoutMS int) (string, string, error) {
+	if waitTrace != nil {
+		waitTrace("wait_state", until)
+	}
+	return WaitState(target, until, timeoutMS)
+}
+
+func waitingFileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+	if waitTrace != nil {
+		waitTrace("file_wait", nil)
+	}
+	return FileWait(lane, path, marker, timeoutMS, alive)
+}
+
+// waitQuotaOnFailure is QuotaOnFailure as a wait calls it (a seam: the Python test patches quota.on_failure).
+var waitQuotaOnFailure = QuotaOnFailure

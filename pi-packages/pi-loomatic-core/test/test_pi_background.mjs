@@ -49,7 +49,8 @@ registerHooks({
 	},
 });
 globalThis.piBuffer = [];
-const { createBackground, tailLines, muxJobs, duration, stateDir, readTail, WIDGET, MESSAGE_TYPE } = await import(`${pkg}/background.ts`);
+const { createBackground, tailLines, muxJobs, duration, stateDir, readTail, WIDGET, MESSAGE_TYPE, jobStateDirs, jobCommand } =
+	await import(`${pkg}/background.ts`);
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-bg-test-"));
 const home = path.join(base, "home");
@@ -280,22 +281,22 @@ try {
 		assert.deepEqual(muxJobs({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, home).map((job) => job.name), ["herdr-no-tab", "herdr-root", "plain"]);
 		const t = setup({ REX_BLOCK: "block:me" });
 		await t.fire("session_start");
-		assert.deepEqual(t.widgets.at(-1), ["⏵ tests pnpm test (mux-job) — /jobs"]);
+		assert.deepEqual(t.widgets.at(-1), ["⏵ tests pnpm test (loomux-job) — /jobs"]);
 		t.selects.answer = ["Focus Rex pane"];
 		await t.commands.get("jobs").handler("tests", t.ctx);
 		assert.deepEqual(t.selects.at(-1).options, ["Show output", "Focus Rex pane", "Stop"]);
 		assert.deepEqual(t.execs.at(-1), ["rex", "focus", "block:job-tests"]);
 		await t.commands.get("jobs").handler("tail tests", t.ctx);
-		assert.equal(t.notes.at(-1).message, "tests · running (mux-job, rex) · pnpm test\ncompiling\nok 12 tests");
+		assert.equal(t.notes.at(-1).message, "tests · running (loomux-job, rex) · pnpm test\ncompiling\nok 12 tests");
 		await t.commands.get("jobs").handler("stop tests", t.ctx);
-		assert.deepEqual(t.execs.at(-1), ["env", "MUX_BACKEND=rex", "mux-job", "stop", "tests"]);
+		assert.deepEqual(t.execs.at(-1), ["env", "LOOMUX_BACKEND=rex", "MUX_BACKEND=rex", "loomux-job", "stop", "tests"]);
 		await t.commands.get("jobs").handler("stop herdr-root", t.ctx);
 		assert.match(t.notes.at(-1).message, /no job herdr-root/);
 		await t.fire("session_shutdown");
 		// The same /jobs on Herdr: the widget, the job's last lines, focus on its own tab, stop on its backend.
 		const h = setup({ HERDR_PANE_ID: "w1:p2" });
 		await h.fire("session_start");
-		assert.deepEqual(h.widgets.at(-1), ["⏵ herdr-no-tab pnpm test (mux-job) · herdr-root pnpm test (mux-job) · plain pnpm test (mux-job) — /jobs"]);
+		assert.deepEqual(h.widgets.at(-1), ["⏵ herdr-no-tab pnpm test (loomux-job) · herdr-root pnpm test (loomux-job) · plain pnpm test (loomux-job) — /jobs"]);
 		h.selects.answer = ["Focus Herdr tab"];
 		await h.commands.get("jobs").handler("herdr-root", h.ctx);
 		assert.deepEqual(h.selects.at(-1).options, ["Show output", "Focus Herdr tab", "Stop"]);
@@ -303,7 +304,7 @@ try {
 		await h.commands.get("jobs").handler("focus herdr-root", h.ctx);
 		assert.deepEqual(h.execs.at(-1), ["herdr", "tab", "focus", "w1:t4"]);
 		await h.commands.get("jobs").handler("tail herdr-root", h.ctx);
-		assert.equal(h.notes.at(-1).message, "herdr-root · running (mux-job, herdr) · pnpm test\nbuilding\nbuilt");
+		assert.equal(h.notes.at(-1).message, "herdr-root · running (loomux-job, herdr) · pnpm test\nbuilding\nbuilt");
 		// A record that names no tab yet offers no focus, and refuses one.
 		await h.commands.get("jobs").handler("herdr-no-tab", h.ctx);
 		assert.deepEqual(h.selects.at(-1).options, ["Show output", "Stop"]);
@@ -312,10 +313,42 @@ try {
 		assert.equal(h.execs.length, ran);
 		assert.match(h.notes.at(-1).message, /herdr-no-tab has no pane of its own/);
 		await h.commands.get("jobs").handler("stop herdr-root", h.ctx);
-		assert.deepEqual(h.execs.at(-1), ["env", "MUX_BACKEND=herdr", "mux-job", "stop", "herdr-root"]);
+		assert.deepEqual(h.execs.at(-1), ["env", "LOOMUX_BACKEND=herdr", "MUX_BACKEND=herdr", "loomux-job", "stop", "herdr-root"]);
 		await h.commands.get("jobs").handler("stop tests", h.ctx);
 		assert.match(h.notes.at(-1).message, /no job tests/);
 		await h.fire("session_shutdown");
+	}
+
+	// ---- the loomux rename (#310): loomux-job's state read with the former mux-job's beside it; its command, the ----
+	// ---- former mux-job where only that exists ----
+	{
+		const renamed = path.join(base, "renamed");
+		const env = { XDG_STATE_HOME: path.join(renamed, "state") };
+		const renamedHome = path.join(renamed, "home");
+		// a job started before the switch (mux-job) stays listed after a new one is recorded under loomux-job; a name in
+		// both is loomux-job's record
+		const job = (dir, name, summary) => {
+			mkdirSync(path.join(renamed, "state", dir, "rex"), { recursive: true });
+			writeFileSync(path.join(renamed, "state", dir, "rex", `${name}.json`), JSON.stringify({
+				name, state: "running", runner_pid: process.pid, owner_pane: "block:r1", summary }));
+		};
+		job("mux-job", "before", "old run");
+		const listed = () => muxJobs({ ...env, REX_BLOCK: "block:r1" }, renamedHome).map((entry) => `${entry.name} ${entry.summary}`);
+		assert.deepEqual(listed(), ["before old run"]);
+		job("loomux-job", "after", "new run");
+		job("mux-job", "both", "former record");
+		job("loomux-job", "both", "loomux record");
+		assert.deepEqual(listed(), ["after new run", "before old run", "both loomux record"]);
+		assert.deepEqual(jobStateDirs(env, renamedHome),
+			[path.join(renamed, "state", "loomux-job"), path.join(renamed, "state", "mux-job")]);
+		assert.deepEqual(jobStateDirs({}, renamedHome),
+			[path.join(renamedHome, ".local/state", "loomux-job"), path.join(renamedHome, ".local/state", "mux-job")]);
+		assert.equal(jobCommand(renamedHome), "loomux-job");
+		mkdirSync(path.join(renamedHome, ".local/bin"), { recursive: true });
+		writeFileSync(path.join(renamedHome, ".local/bin/mux-job"), "");
+		assert.equal(jobCommand(renamedHome), path.join(renamedHome, ".local/bin/mux-job"));
+		writeFileSync(path.join(renamedHome, ".local/bin/loomux-job"), "");
+		assert.equal(jobCommand(renamedHome), path.join(renamedHome, ".local/bin/loomux-job"));
 	}
 
 	// ---- package wiring --------------------------------------------------------------------------------------

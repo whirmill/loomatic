@@ -1,13 +1,16 @@
 # nightly-rerun: after a nightly run fails, rerun its failed jobs once when no runner acquired any of them (stage 17,
 # #240). macOS hosted runners are scarce: a job no runner picks up ends cancelled, without steps or a runner, with the
 # annotation "The job was not acquired by Runner of type hosted even after multiple attempts". A separate workflow,
-# because GitHub reruns only a completed run (a job of the run itself cannot); it runs the default branch's
-# .github/scripts/nightly_rerun.py, which decides from the jobs and annotations of the run's attempt and runs
+# because GitHub reruns only a completed run (a job of the run itself cannot); it builds the default branch's Go
+# nightly-rerun (tools/helpers/cmd/nightly-rerun, the Go port #308) with the Go pinned in installer/mise.toml, offline
+# once go mod download has fetched the modules go.sum pins, and with no token in reach, then runs it: it decides from
+# the jobs and annotations of the run's attempt and runs
 # `gh run rerun <id> --failed`: only after the first attempt (never more than once per run) and only when every failed
 # job is one no runner acquired (never for a test failure: a run with a failed job that started is left as it is).
 # It runs only for the nightly's own scheduled or dispatched runs of this repository (`workflows:` matches a workflow's
 # name, which a fork's pull request workflow could take). The workflow's token, with `actions: write` to rerun,
-# `checks: read` to read the jobs' annotations (check runs) and `contents: read` to check out the script; no secret.
+# `checks: read` to read the jobs' annotations (check runs) and `contents: read` to check out the command's sources,
+# reaches only the step that runs it; no secret.
 name: nightly-rerun
 
 on:
@@ -29,14 +32,36 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      GOWORK: "off"
+      CGO_ENABLED: "0"
     steps:
+      # The Go module's files (the root's, cone mode) and the packages the command builds from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            internal
+            tools/helpers
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          # The module and build caches, keyed on go.sum (the default branch's: a workflow_run restores no pull
+          # request's cache).
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Build nightly-rerun
+        run: |
+          go mod download
+          go build -trimpath -o "$RUNNER_TEMP/nightly-rerun" ./tools/helpers/cmd/nightly-rerun
+
       - name: Rerun the jobs no runner acquired
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: python3 .github/scripts/nightly_rerun.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT"
+        run: '"$RUNNER_TEMP/nightly-rerun" --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT"'

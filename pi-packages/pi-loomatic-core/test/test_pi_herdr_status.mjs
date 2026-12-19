@@ -76,11 +76,11 @@ function setup(env = HERDR_ENV) {
   assert.equal(summarizeCommand("$CMD run"), undefined);
 }
 
-// The subcommand allowlist matches mux-job's (tools/mux/lib/mux_job/core.py).
+// The subcommand allowlist matches loomux-job's (tools/loomux/internal/job/store.go).
 {
-  const core = readFileSync(path.join(root, "tools/mux/lib/mux_job/core.py"), "utf8");
-  const block = core.match(/SUBCOMMAND_PROGRAMS = frozenset\("""([\s\S]*?)"""/);
-  assert.ok(block, "SUBCOMMAND_PROGRAMS in core.py");
+  const core = readFileSync(path.join(root, "tools/loomux/internal/job/store.go"), "utf8");
+  const block = core.match(/SubcommandPrograms\[name\] = true[\s\S]*$/) && core.match(/range strings\.Fields\(`(agent-memory[\s\S]*?)`\)/);
+  assert.ok(block, "SubcommandPrograms in store.go");
   assert.deepEqual([...SUBCOMMAND_PROGRAMS].sort(), block[1].split(/\s+/).filter(Boolean).sort());
 }
 

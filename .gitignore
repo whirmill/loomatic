@@ -3,6 +3,8 @@
 __pycache__/
 *.py[cod]
 backups/
+# The Go installer's backups package is source, not a runtime backup directory.
+!installer/internal/backups/
 .omo/
 dotfiles/zsh/.zshrc.local
 dotfiles/zsh/.zcompdump*
@@ -80,8 +82,8 @@ pi-packages/**/node_modules/
 # Worker transcripts/ownership stay local; only portable config is versioned.
 dotfiles/pi/.pi/agent/pi-subagent/*/
 
-# The uv workspace environment and pytest cache (pyproject.toml), and the npm workspace's installs (package.json):
-# recreated by `uv sync --locked` and `npm ci` (wt-hydrate in a new worktree), never copied or committed.
+# The npm workspace's installs (package.json): recreated by `npm ci` (wt-hydrate in a new worktree), never copied or
+# committed. .venv and .pytest_cache are what the retired uv workspace (#312) left in older worktrees: never committed.
 .venv/
 .pytest_cache/
 node_modules/
@@ -110,3 +112,6 @@ dotfiles/antigravity/.gemini/history/
 dotfiles/antigravity/.gemini/tmp/
 dotfiles/antigravity/.gemini/antigravity-cli/*
 !dotfiles/antigravity/.gemini/antigravity-cli/settings.json
+# Go modules are pinned in go.sum and downloaded into the module cache, never vendored (#304: modernc.org/sqlite and its
+# libc alone would add ~141 MB to the repository).
+/vendor/

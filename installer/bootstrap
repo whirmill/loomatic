@@ -1,0 +1,536 @@
+#!/bin/sh
+# installer/bootstrap: a new machine's first step (#311). It installs mise and the Go installer/mise.toml pins, then
+# runs installer/sync install with the same arguments (the explicit install: it downloads the Go modules once, builds
+# the installer and every selected component). Usage: installer/bootstrap [install] [INSTALL FLAGS...]
+#
+# mise: the one on PATH or in ~/.local/bin; else on macOS `brew install mise` (Homebrew first: docs/package-sources.md,
+# "Bootstrap order"); on Linux the distribution's mise package, named when missing (it runs no sudo). The pinned Go:
+# `mise install --locked go` reading installer/mise.toml alone (the installer's own mise environment). Its flags are
+# read before anything changes: --help prints its usage; --dry-run installs nothing (it names what it would install,
+# or runs installer/sync install --dry-run when mise and the pinned Go are there); --skip-dependency-install installs
+# nothing either (installer/sync install with it when they are there, else exit 69 naming the missing step).
+#
+# The access-only profile (installer/profiles/access-only.toml; --profile access-only, or a home whose install record
+# names it and no --profile) takes a pure-shell path instead: no mise, no Go, no download. It syncs the zsh and
+# bash-login components' files as the Go installer does (a conflicting file copied into the run's backup first,
+# antidote's static bundle moved there when ~/.zsh_plugins.txt changes, the zsh caches cleared, the local template, the
+# marker and the install record, old backup runs pruned), checks antidote and the profile's manual prerequisites and
+# never fetches. It takes --yes, --skip-dependency-install (a no-op there, as in the Go installer: the post-merge's
+# configuration-only sync) and --profile only. It holds the home's install lock as the Go installer does (flock(2) on
+# ~/.local/state/loomatic/install.lock, with perl, else flock(1) with GNU stat and /dev/fd to check the file it locked;
+# without them it fails before creating anything), and before writing anything it fails closed on a
+# symbolic link at any path it would write or on the way there from the home (the Go installer reconciles those): no
+# link below the home, so it never writes outside it. The Go suite compares it with the Go installer
+# (tools/installer/internal/syncmain).
+set -u
+
+fail() {
+	printf 'bootstrap error: %s\n' "$*" >&2
+	exit "${code:-1}"
+}
+
+case $0 in
+*/*) script=$0 ;;
+*) script=$(command -v -- "$0") || fail "cannot locate $0" ;;
+esac
+installer=$(CDPATH='' cd -P -- "$(dirname -- "$script")" && pwd) || fail "cannot locate $script"
+root=$(dirname -- "$installer")
+: "${HOME:?HOME is not set}"
+# The home without trailing slashes (a path's parents never end in one).
+home=$(printf '%s\n' "$HOME" | sed 's#//*$##')
+[ -n "$home" ] || home=/
+state=$home/.local/state/loomatic
+record=$state/installed.json
+
+usage() {
+	cat <<'USAGE'
+usage: installer/bootstrap [install] [INSTALL FLAGS...]
+
+A new machine's first step: it installs mise (Homebrew on macOS) and the pinned Go (installer/mise.toml), then runs
+installer/sync install with the same flags (installer/sync install --help lists them once the pinned Go is there).
+
+  -h, --help                  this help; nothing changes
+  --dry-run                   install nothing: name what it would install, or run installer/sync install --dry-run
+                              when mise and the pinned Go are there
+  --skip-dependency-install   install nothing: run installer/sync install with it when mise and the pinned Go are
+                              there, else exit 69
+
+The access-only profile (--profile access-only, or a home whose install record names it) takes a pure-shell path
+instead (no mise, no Go): it takes --yes, --skip-dependency-install and --profile access-only only.
+USAGE
+}
+
+# abbreviates ARGUMENT FLAG SHORTEST: ARGUMENT (before any =VALUE) is FLAG or an abbreviation argparse would accept,
+# at least SHORTEST characters long.
+abbreviates() {
+	abbreviation=${1%%=*}
+	[ ${#abbreviation} -ge "$3" ] && case $2 in "$abbreviation"*) true ;; *) false ;; esac
+}
+
+[ "${1-}" = install ] && shift
+
+# --help, --dry-run and --skip-dependency-install up to `--`, and --profile, from the arguments or the install record.
+dry_run=no
+skip=no
+profile=''
+from_record=no
+previous=''
+for argument in "$@"; do
+	if [ "$previous" = --profile ]; then
+		# Its value, never read as a flag; one that looks like a flag is argparse's usage error, before anything runs.
+		case $argument in -?*) code=2 fail 'argument --profile: expected one argument' ;; esac
+		profile=$argument
+		previous=''
+		continue
+	fi
+	[ "$argument" = -- ] && break
+	case $argument in
+	-h)
+		usage
+		exit 0
+		;;
+	--profile=*) profile=${argument#--profile=} ;;
+	--*)
+		if abbreviates "$argument" --help 4; then
+			usage
+			exit 0
+		fi
+		abbreviates "$argument" --dry-run 4 && dry_run=yes
+		abbreviates "$argument" --skip-dependency-install 3 && skip=yes
+		;;
+	esac
+	previous=$argument
+done
+[ "$previous" = --profile ] && code=2 fail 'argument --profile: expected one argument'
+if [ -z "$profile" ] && [ -f "$record" ] && grep -q '^  "profile": "access-only",\{0,1\}$' "$record"; then
+	profile=access-only
+	from_record=yes
+fi
+
+log() { printf '[bootstrap] %s\n' "$*"; }
+
+platform=linux
+[ "$(uname -s)" = Darwin ] && platform=darwin
+
+# refuse_links PATH: refused when PATH, or a directory between the home and it, is a symbolic link (a dangling one
+# too). Every path the access-only run writes is checked before it writes anything.
+refuse_links() {
+	path=$1
+	while [ "$path" != "$home" ] && [ "$path" != / ] && [ -n "$path" ]; do
+		[ -L "$path" ] && code=1 fail "$path is a symbolic link: the access-only shell path never follows one;" \
+			"reconcile it by hand, or run the Go installer (installer/sync install --yes)"
+		path=$(dirname -- "$path")
+	done
+}
+
+backup_dir=''
+new_backup_dir() {
+	name=$(date +%Y%m%d-%H%M%S)
+	candidate=$state/backups/$name
+	counter=1
+	while [ -e "$candidate" ] || [ -L "$candidate" ]; do
+		counter=$((counter + 1))
+		candidate=$state/backups/$name-$counter
+	done
+	backup_dir=$candidate
+}
+
+# backup PATH COPY: PATH into this run's backup, laid out like the home (a copy when COPY is yes, else a move).
+backup() {
+	relative=${1#"$home"/}
+	destination=$backup_dir/$relative
+	if [ -e "$destination" ] || [ -L "$destination" ]; then
+		counter=1
+		while [ -e "$destination.$counter" ] || [ -L "$destination.$counter" ]; do counter=$((counter + 1)); done
+		destination=$destination.$counter
+	fi
+	mkdir -p -- "$(dirname -- "$destination")" || fail "cannot create $(dirname -- "$destination")"
+	log "Backing up $1 to $destination"
+	if [ "$2" = yes ]; then
+		cp -pPR -- "$1" "$destination" || fail "cannot back up $1"
+	else
+		mv -- "$1" "$destination" || fail "cannot back up $1"
+	fi
+}
+
+same_file() { [ -f "$2" ] && [ ! -L "$2" ] && cmp -s -- "$1" "$2"; }
+
+# sync_file SOURCE TARGET: SOURCE's bytes, mode and times at TARGET in one rename, a differing file backed up first.
+sync_file() {
+	source=$root/$1
+	target=$home/$2
+	refuse_links "$target"
+	mkdir -p -- "$(dirname -- "$target")" || fail "cannot create $(dirname -- "$target")"
+	if [ -d "$target" ]; then
+		backup "$target" no
+	elif { [ -e "$target" ] || [ -L "$target" ]; } && ! same_file "$source" "$target"; then
+		backup "$target" yes
+	fi
+	log "Syncing file $target from $source"
+	staged=$(mktemp "$(dirname -- "$target")/tmpXXXXXXXX") || fail "cannot create a file beside $target"
+	if ! cp -p -- "$source" "$staged" || ! mv -f -- "$staged" "$target"; then
+		rm -f -- "$staged"
+		fail "cannot sync $target"
+	fi
+}
+
+# write_state FILE MODE: standard input into FILE (in the state directory) with MODE, in one rename.
+write_state() {
+	staged=$(mktemp "$state/.${1##*/}.XXXXXX") || return 1
+	if cat >"$staged" && chmod "$2" "$staged" && mv -f -- "$staged" "$1"; then
+		return 0
+	fi
+	rm -f -- "$staged"
+	return 1
+}
+
+# The zsh component's file sync roots, then bash-login's (installer/manifest.toml; the Go suite keeps them equal).
+zsh_files='.zprofile .zshenv .zshrc .zsh_plugins.txt .p10k.zsh .config/zsh/env.zsh .config/zsh/secrets.zsh.example
+.zshrc.local.example'
+antidote_commit=db7fc72fe4def06248893584f43857c0858a7a3e
+
+antidote_state() {
+	if [ ! -f "$home/.antidote/antidote.zsh" ]; then
+		echo 'is missing'
+	elif [ ! -f "$home/.antidote/.git/HEAD" ] || [ -p "$home/.antidote/.git/HEAD" ]; then
+		echo 'is not a git checkout'
+	elif [ "$(head -c 257 "$home/.antidote/.git/HEAD" | tr -d '[:space:]')" != "$antidote_commit" ]; then
+		echo "is not checked out at v2.4.0 ($antidote_commit)"
+	fi
+}
+
+# The real directories compinit audits under the home: ~/.antidote, antidote's bundle home, ~/.docker/completions and
+# its parent; the ones group or other can write.
+writable_zsh_directories() {
+	antidote_home=.cache/antidote
+	[ "$platform" = darwin ] && antidote_home=Library/Caches/antidote
+	home_real=$(cd -P -- "$home" && pwd)
+	for tree in .antidote "$antidote_home" .docker/completions; do
+		path=$home/$tree
+		[ -L "$path" ] || [ ! -d "$path" ] && continue
+		resolved=$(cd -P -- "$path" && pwd) || continue
+		case $resolved in "$home_real"/*) ;; *) continue ;; esac
+		if [ "$tree" = .docker/completions ]; then
+			parent=$(dirname -- "$resolved")
+			[ "$parent" != "$home_real" ] && find "$parent" -prune -type d \( -perm -020 -o -perm -002 \) -print
+		fi
+		find "$resolved" -type d \( -perm -020 -o -perm -002 \) -print
+	done | awk '!seen[$0]++'
+}
+
+json_string() {
+	printf '"'
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+	printf '"'
+}
+
+# try_lock: flock(2) on descriptor 9 (the install lock, open), exclusive without waiting, kept only when the file still
+# at the path is the one locked; status 1 when another run holds it (or released it meanwhile), 2 when it cannot take
+# or check it (no flock(1) or perl; flock(1) without GNU stat or /dev/fd to compare the files: never taken unchecked).
+try_lock() {
+	if command -v perl >/dev/null 2>&1; then
+		perl -MFcntl=:flock -e 'open(my $f, "<&=", 9) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1;
+			my @held = stat($f); my @current = lstat($ARGV[0]) or exit 1;
+			exit($held[0] == $current[0] && $held[1] == $current[1] ? 0 : 1)' "$lock_file"
+	elif command -v flock >/dev/null 2>&1; then
+		flock -n -x 9 || return 1
+		held=$(stat -L -c '%d %i' /dev/fd/9 2>/dev/null) && [ -n "$held" ] || return 2
+		current=$(stat -c '%d %i' -- "$lock_file" 2>/dev/null) || return 1
+		[ "$held" = "$current" ]
+	else
+		return 2
+	fi
+}
+
+# lock_tool: fails, before anything is created, without a way to take and check the lock: perl, else flock(1) with GNU
+# stat and /dev/fd (the file open at a descriptor and the one at its path compared as try_lock does).
+lock_tool() {
+	command -v perl >/dev/null 2>&1 && return 0
+	command -v flock >/dev/null 2>&1 || fail 'cannot take the install lock: neither flock nor perl is installed'
+	probe=$(stat -L -c '%d %i' -- "$script" 2>/dev/null) && [ -n "$probe" ] &&
+		[ "$( (exec 9<"$script" && stat -L -c '%d %i' /dev/fd/9) 2>/dev/null)" = "$probe" ] ||
+		fail 'cannot take the install lock with flock: it needs GNU stat (stat -c) and /dev/fd, or perl'
+}
+
+# The home's install lock, as the Go installer holds it (app.AcquireInstallLock): waiting up to
+# LOOMATIC_INSTALL_LOCK_TIMEOUT seconds (300), saying so; released (at exit) by unlinking the file while held, then the
+# directories it created while they are empty.
+lock_file=$state/install.lock
+lock_held=no
+lock_created=''
+release_lock() {
+	[ "$lock_held" = yes ] || return 0
+	rm -f -- "$lock_file"
+	exec 9<&-
+	lock_held=no
+	for directory in $lock_created; do
+		rmdir -- "$home/$directory" 2>/dev/null || break
+	done
+}
+take_lock() {
+	timeout=${LOOMATIC_INSTALL_LOCK_TIMEOUT:-300}
+	case $timeout in
+	'' | . | *[!0-9.]* | *.*.*) fail "LOOMATIC_INSTALL_LOCK_TIMEOUT must be a number of seconds, not '$timeout'" ;;
+	esac
+	lock_tool
+	trap release_lock EXIT
+	trap 'exit 129' HUP
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	waited=0
+	announced=no
+	while :; do
+		for directory in .local .local/state .local/state/loomatic; do
+			[ -d "$home/$directory" ] && continue
+			mkdir -- "$home/$directory" 2>/dev/null && lock_created="$directory $lock_created"
+			[ -d "$home/$directory" ] || fail "cannot create $home/$directory"
+		done
+		[ -L "$lock_file" ] && refuse_links "$lock_file"
+		# A directory or a FIFO there is no lock a run holds (a holder's is a regular file): never waited on, nor opened.
+		[ -e "$lock_file" ] && ! [ -f "$lock_file" ] && fail "$lock_file is not a regular file: remove it"
+		if (umask 077 && : >>"$lock_file") 2>/dev/null && { command exec 9<"$lock_file"; } 2>/dev/null; then
+			try_lock
+			status=$?
+			if [ "$status" -eq 0 ]; then
+				lock_held=yes
+				return 0
+			fi
+			exec 9<&-
+			[ "$status" -eq 2 ] && fail 'cannot take and check the install lock: it needs perl, or flock with GNU stat' \
+				'(stat -c) and /dev/fd'
+		elif [ -d "$state" ]; then
+			# Not a holder's release (it removes the file, then maybe the directory): a file it cannot open or create.
+			if [ -e "$lock_file" ]; then
+				[ -r "$lock_file" ] && [ -w "$lock_file" ] || fail "cannot open $lock_file (not readable and writable)"
+			else
+				[ -w "$state" ] || fail "cannot create $lock_file"
+			fi
+		fi
+		if awk -v waited="$waited" -v timeout="$timeout" 'BEGIN { exit !(waited >= timeout) }'; then
+			fail "Another bootstrap install is running in $home (lock $lock_file); gave up after ${timeout}s." \
+				'Retry when it has finished.'
+		fi
+		if [ "$announced" = no ]; then
+			log "Another bootstrap install is running in $home; waiting up to ${timeout}s for $lock_file"
+			announced=yes
+		fi
+		sleep 0.2
+		waited=$(awk -v waited="$waited" 'BEGIN { print waited + 0.2 }')
+	done
+}
+
+access_only() {
+	for argument in "$@"; do
+		case $argument in
+		--yes | --profile | --profile=access-only | access-only) ;;
+		# The post-merge's configuration-only sync: access-only runs no package step either way (as the Go installer).
+		--sk | --ski | --skip | --skip-*)
+			skip_flag=--skip-dependency-install
+			[ "${skip_flag#"$argument"}" != "$skip_flag" ] || code=2 fail "unknown argument $argument"
+			;;
+		*) code=2 fail "the access-only shell path takes --yes, --skip-dependency-install and --profile access-only" \
+			"only, not $argument:" \
+			"run installer/sync install with the pinned Go for anything else" ;;
+		esac
+	done
+	if [ "$from_record" = yes ]; then
+		log 'Profile: access-only (the install record names it; --profile full leaves it)'
+	else
+		log 'Profile: access-only'
+	fi
+	log 'Profile access-only: no package step runs (no package list, fetch or root command); a missing manual' \
+		'prerequisite is named with its step'
+	if [ -f "$record" ] && grep -Eq '^  "(overlay|pinned_components|go_skipped)":' "$record"; then
+		fail "$record names an overlay, a pinned selection or skipped Go commands: the access-only shell path" \
+			"keeps none of them; run installer/sync install --yes with the pinned Go"
+	fi
+
+	# Nothing is written before every path the run may write is checked: the lock's, then (under the lock) the
+	# targets, the local template, antidote's static bundle, the backups, the marker and the record.
+	refuse_links "$lock_file"
+	take_lock
+	plugins_changed=yes
+	same_file "$root/dotfiles/zsh/.zsh_plugins.txt" "$home/.zsh_plugins.txt" && plugins_changed=no
+	for file in $zsh_files .bash_profile; do
+		refuse_links "$home/$file"
+	done
+	[ "$platform" = darwin ] && refuse_links "$home/.hushlogin"
+	# The local template is written only where nothing is: a link to nothing would be written through.
+	secrets=$home/.config/zsh/secrets.zsh
+	refuse_links "$(dirname -- "$secrets")"
+	{ [ -L "$secrets" ] && ! [ -e "$secrets" ]; } && refuse_links "$secrets"
+	if [ "$plugins_changed" = yes ]; then
+		refuse_links "$home/.zsh_plugins.zsh"
+		refuse_links "$home/.zsh_plugins.zsh.zwc"
+	fi
+	for file in backups/x bash-login.installed installed.json; do
+		refuse_links "$state/$file"
+	done
+
+	new_backup_dir
+	for file in $zsh_files; do
+		sync_file "dotfiles/zsh/$file" "$file"
+	done
+	[ "$platform" = darwin ] && sync_file dotfiles/zsh/.hushlogin .hushlogin
+	if [ "$plugins_changed" = yes ]; then
+		present=''
+		for file in .zsh_plugins.zsh .zsh_plugins.zsh.zwc; do
+			[ -f "$home/$file" ] && present="$present $file"
+		done
+		if [ -n "$present" ]; then
+			log "Refreshing antidote's static bundle ~/.zsh_plugins.zsh (~/.zsh_plugins.txt changed); antidote" \
+				'rebuilds it at the next shell'
+			for file in $present; do backup "$home/$file" no; done
+		fi
+	fi
+	sync_file dotfiles/bash/.bash_profile .bash_profile
+	marker=$state/bash-login.installed
+	if ! [ -f "$marker" ] || [ "$(cat "$marker")" != 'bash-login installed by loomatic bootstrap' ]; then
+		if ! { mkdir -p -- "$state" &&
+			printf "bash-login installed by loomatic bootstrap\n" | write_state "$marker" 644; }; then
+			fail "cannot write $marker"
+		fi
+	fi
+
+	problem=$(antidote_state)
+	[ -n "$problem" ] && log "Manual step: antidote (~/.antidote) $problem, so the managed zsh loads no plugins;" \
+		"install it (docs/package-sources.md, antidote): git init -q ~/.antidote && git -C ~/.antidote fetch -q" \
+		"--depth 1 https://github.com/mattmc3/antidote.git $antidote_commit && git -C ~/.antidote -c" \
+		"advice.detachedHead=false checkout -q --detach $antidote_commit"
+	writable=$(writable_zsh_directories)
+	if [ -n "$writable" ]; then
+		log "Removing group/other write from $(printf '%s\n' "$writable" | wc -l | tr -d ' ') zsh completion" \
+			'directories so compinit trusts them'
+		printf '%s\n' "$writable" | while IFS= read -r directory; do chmod go-w "$directory" || exit 1; done ||
+			fail 'cannot change the zsh completion directories'
+	fi
+	removed=no
+	for path in "$home/.zshenv.zwc" "$home/.zprofile.zwc" "$home/.zshrc.zwc" "$home"/.zcompdump*; do
+		[ -e "$path" ] || continue
+		removed=yes
+		log "Removing stale zsh runtime artifact $path"
+		rm -f -- "$path" || fail "cannot remove $path"
+	done
+	[ "$removed" = no ] && log 'No stale zsh runtime artifacts found'
+	if ! [ -e "$secrets" ] && ! [ -L "$secrets" ]; then
+		log "Creating local template $secrets"
+		if ! { cp -p -- "$root/dotfiles/zsh/.config/zsh/secrets.zsh.example" "$secrets" && chmod 600 "$secrets"; }; then
+			fail "cannot create $secrets"
+		fi
+	fi
+	printf '\nBootstrap completed.\n\nNext steps:\n  1. Fill in ~/.config/zsh/secrets.zsh\n'
+	printf '  2. Log in again: ~/.bash_profile starts zsh for interactive login shells\n\n'
+
+	time=$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\([0-9][0-9]\)$/:\1/')
+	render() {
+		printf '{\n  "components": [\n    "bash-login",\n    "zsh"\n  ],\n  "format": 1,\n  "profile": "access-only",\n'
+		printf '  "repo": %s,\n  "time": %s\n}\n' "$(json_string "$root")" "$(json_string "$1")"
+	}
+	write=yes
+	if [ -f "$record" ]; then
+		old=$(sed -n 's/^  "time": "\(.*\)"$/\1/p' "$record")
+		[ -n "$old" ] && [ "$(render "$old")" = "$(cat "$record")" ] && write=no
+	fi
+	if [ "$write" = yes ]; then
+		if ! { mkdir -p -- "$state" && render "$time" | write_state "$record" 644; }; then
+			fail "cannot write $record"
+		fi
+		log "Install record: $record"
+	fi
+
+	# Only a successful run prunes: the 10 most recent backup runs stay.
+	runs=$(find "$state/backups" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's#.*/##' |
+		grep -E '^[0-9]{8}-[0-9]{6}(-[A-Za-z0-9._-]+)?$' | LC_ALL=C sort)
+	count=$(printf '%s' "$runs" | grep -c '^')
+	if [ "$count" -gt 10 ]; then
+		doomed=$(printf '%s\n' "$runs" | head -n $((count - 10)) | grep -vxF "${backup_dir##*/}")
+		removed_runs=''
+		removed_count=0
+		for name in $doomed; do
+			if [ -d "$state/backups/$name" ] && [ ! -L "$state/backups/$name" ] &&
+				rm -rf -- "${state:?}/backups/$name"; then
+				removed_runs="$removed_runs${removed_runs:+, }$name"
+				removed_count=$((removed_count + 1))
+			fi
+		done
+		[ -n "$removed_runs" ] && log "Removed $removed_count old backup run(s) from" \
+			"$state/backups, keeping the 10 most recent: $removed_runs"
+	fi
+	# The profile's manual prerequisites (installer/profiles/access-only.toml [[manual]]).
+	present() { [ -f "$home/.local/bin/$1" ] && [ -x "$home/.local/bin/$1" ] || command -v "$1" >/dev/null 2>&1; }
+	present zsh || log 'Manual step: zsh is not installed (zsh in ~/.local/bin or on PATH); see' \
+		'docs/package-sources.md, "access-only (a no-root Linux host)", step 1'
+	present rex || log 'Manual step: the Rex Linux server is not installed (rex in ~/.local/bin or on PATH); see' \
+		'docs/package-sources.md, "access-only (a no-root Linux host)", step 3'
+	exit 0
+}
+
+if [ "$profile" = access-only ]; then
+	access_only "$@"
+fi
+
+# Every other profile: mise, the pinned Go, then the explicit install (or, with --dry-run or
+# --skip-dependency-install, installer/sync install once they are there: neither installs anything).
+version=$(sed -n 's/^go = "\([0-9][0-9.]*\)"[[:space:]]*$/\1/p' "$installer/mise.toml" | sed -n 1p)
+[ -n "$version" ] || fail "installer/mise.toml pins no go"
+data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$home/.local/share}/mise}
+go=$data/installs/go/$version/bin/go
+mise=$(command -v mise 2>/dev/null) || mise=''
+[ -z "$mise" ] && [ -f "$home/.local/bin/mise" ] && [ -x "$home/.local/bin/mise" ] && mise=$home/.local/bin/mise
+have_go=no
+[ -f "$go" ] && [ -x "$go" ] && have_go=yes
+
+if [ -z "$mise" ] || [ "$have_go" = no ]; then
+	missing='the pinned Go'
+	[ -z "$mise" ] && missing='mise and the pinned Go'
+	if [ "$dry_run" = yes ]; then
+		[ -z "$mise" ] && [ "$platform" = darwin ] && log 'Would install mise with Homebrew: brew install mise'
+		[ -z "$mise" ] && [ "$platform" = linux ] && log "Would need the distribution's mise package" \
+			'(docs/linux-bootstrap-runbook.md)'
+		log "Would install the pinned Go $version with mise (installer/mise.toml, locked)"
+		log "Would run installer/sync install; its dry run needs $missing: rerun with --dry-run once they are there"
+		exit 0
+	fi
+	if [ "$skip" = yes ]; then
+		code=69 fail "$missing (go $version, installer/mise.toml) is not installed and --skip-dependency-install" \
+			'installs nothing: run installer/bootstrap without it'
+	fi
+fi
+
+if [ -z "$mise" ]; then
+	if [ "$platform" = darwin ] && command -v brew >/dev/null 2>&1; then
+		log 'Installing mise with Homebrew: brew install mise'
+		HOMEBREW_NO_ASK=1 brew install mise || fail 'brew install mise failed'
+		mise=$(command -v mise 2>/dev/null) || fail 'mise is not on PATH after brew install mise'
+	elif [ "$platform" = darwin ]; then
+		code=69 fail 'mise is missing and so is Homebrew: install Homebrew (https://brew.sh, docs/package-sources.md' \
+			'"Bootstrap order"), then rerun installer/bootstrap'
+	else
+		code=69 fail "mise is missing: install your distribution's mise package (docs/linux-bootstrap-runbook.md)," \
+			'then rerun installer/bootstrap'
+	fi
+fi
+if [ "$have_go" = no ]; then
+	scratch=$(mktemp -d "${TMPDIR:-/tmp}/loomatic-bootstrap.XXXXXX") || fail 'cannot create a scratch directory'
+	# Resolved (macOS: /var is a link; MISE_CEILING_PATHS compares resolved paths), as the Go installer's.
+	resolved=$(cd -P -- "$scratch" && pwd) || {
+		rm -rf -- "$scratch"
+		fail "cannot resolve $scratch"
+	}
+	if ! mkdir "$resolved/config" "$resolved/work"; then
+		rm -rf -- "$scratch"
+		fail "cannot create the scratch directories in $scratch"
+	fi
+	log "Installing the pinned Go $version with mise (installer/mise.toml, locked)"
+	(
+		unset MISE_CONFIG_FILE MISE_ENV MISE_OVERRIDE_CONFIG_FILENAMES MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES \
+			MISE_SETTINGS
+		cd "$resolved/work" && MISE_GLOBAL_CONFIG_FILE=$installer/mise.toml MISE_LOCKED=1 MISE_YES=1 \
+			MISE_CONFIG_DIR=$resolved/config MISE_SYSTEM_CONFIG_FILE=$resolved/config/system.toml \
+			MISE_CEILING_PATHS=$resolved "$mise" install --locked go
+	)
+	status=$?
+	rm -rf -- "$scratch"
+	[ "$status" -eq 0 ] || fail "mise install --locked go failed (exit $status)"
+fi
+exec "$installer/sync" install "$@"

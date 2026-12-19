@@ -13,24 +13,54 @@ import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
 import {dropLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 
 assert.equal(process.argv.length,2,'No flags supported; this check never accesses a registry');
+// The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
+// else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
+// GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
+// own. Without them, an error naming the explicit install that puts them there.
+const EXPLICIT_INSTALL='installer/sync install --yes --components engram-memory';
+const userGo=repo=>{
+ const home=os.homedir();
+ const version=/^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo,'installer/mise.toml'),'utf8'))?.[1];
+ assert(version,'installer/mise.toml pins no go');
+ const miseData=process.env.MISE_DATA_DIR||path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'mise');
+ const go=path.join(miseData,'installs/go',version,'bin/go');
+ const gopath=(process.env.GOPATH??'').split(path.delimiter)[0];
+ const modCache=process.env.GOMODCACHE||(gopath?path.join(gopath,'pkg/mod'):path.join(home,'go/pkg/mod'));
+ const usableGo=(()=>{try{fs.accessSync(go,fs.constants.X_OK);return fs.statSync(go).isFile();}catch{return false;}})();
+ if(!usableGo)throw new Error(`The pinned Go ${version} is not at ${go}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ if(!path.isAbsolute(modCache)||!fs.statSync(modCache,{throwIfNoEntry:false})?.isDirectory())
+  throw new Error(`No Go module cache at ${modCache}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ return {miseData,go,modCache};
+};
 // The check behaves the same inside a delegated lane: its coordinator phase runs as a coordinator, and no lane
 // marker (LOOMATIC_LANE*, the former DOTFILES_LANE*, the shim PATH entries, the guard's Git hook pairs) reaches the fake environment, where
 // lane would refuse lane_wait's call before the fake herdr runs.
 dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const sdk=resolvePiSdk();
+// The engram-memory component's Go commands build in the temporary home from these, never written.
+const user=userGo(repo);
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-package-check-')));
 const previous=process.env.PI_CODING_AGENT_DIR;
 const previousOffline=process.env.PI_OFFLINE;
-const previousEnv={HOME:process.env.HOME,PATH:process.env.PATH,HERDR_ENV:process.env.HERDR_ENV,HERDR_SOCKET_PATH:process.env.HERDR_SOCKET_PATH,LOOMATIC_LANE:process.env.LOOMATIC_LANE,MUX_BACKEND:process.env.MUX_BACKEND,MUX_JOB_REX:process.env.MUX_JOB_REX,MUX_JOB_POLL_S:process.env.MUX_JOB_POLL_S,XDG_STATE_HOME:process.env.XDG_STATE_HOME};
+const previousEnv={HOME:process.env.HOME,PATH:process.env.PATH,HERDR_ENV:process.env.HERDR_ENV,HERDR_SOCKET_PATH:process.env.HERDR_SOCKET_PATH,LOOMATIC_LANE:process.env.LOOMATIC_LANE,XDG_STATE_HOME:process.env.XDG_STATE_HOME,
+ ...Object.fromEntries(['BACKEND','JOB_REX','JOB_POLL_S'].flatMap(key=>['LOOMUX_','MUX_'].map(prefix=>[prefix+key,process.env[prefix+key]])))};
+// The job runner's variables, under both names (#310): loomux adopts a MUX_* only where its LOOMUX_* is unset, so an
+// inherited LOOMUX_* (a switched shell's) would win over the backend this check sets.
+const setJobEnv=values=>{for(const [key,value] of Object.entries(values))for(const prefix of ['LOOMUX_','MUX_'])process.env[prefix+key]=value};
 const originalFetch=globalThis.fetch;
 let network=0;
 try {
  const home=path.join(base,'home');
  const agent=path.join(home,'.pi/agent');
- const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never'}; // never the real Herdr CLI's integrations, never a CPython download
- execFileSync('python3',[path.join(repo,'installer/sync.py'),'install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
+ const env={...process.env,HOME:home,PI_CODING_AGENT_DIR:agent,OPENROUTER_API_KEY:'',ANTHROPIC_API_KEY:'',ZAI_API_KEY:'',PYTHONDONTWRITEBYTECODE:'1',LOOMATIC_HERDR_AGENT_SETUP:'0',UV_PYTHON_DOWNLOADS:'never', // never the real Herdr CLI's integrations, never a CPython download
+  MISE_DATA_DIR:user.miseData,GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')};
+ execFileSync(path.join(repo,'installer/sync'),['install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
+ for(const name of ['agent-memory','pi-memory','agent-memory-hook']){
+  const built=path.join(home,'.local/bin',name);
+  assert(fs.statSync(built,{throwIfNoEntry:false})?.isFile(),`${name} was not built (a module go.sum pins missing from ${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once`);
+ }
  const memory=path.join(agent,'packages/pi-engram-memory');
  for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']){
   const metadata=JSON.parse(fs.readFileSync(path.join(agent,'packages',name,'package.json')));
@@ -65,7 +95,9 @@ case "$1 $2 $4 $5" in
 esac
 `,{mode:0o755});
  // No Herdr event bus: the installed lane never reaches this pane's real server.
- Object.assign(process.env,{HOME:home,PATH:`${fakeBin}:${process.env.PATH}`,HERDR_ENV:'1',HERDR_SOCKET_PATH:path.join(base,'no-herdr.sock')});
+ // The temporary home's state only (never an inherited XDG_STATE_HOME's), no inherited job runner variable.
+ Object.assign(process.env,{HOME:home,PATH:`${fakeBin}:${process.env.PATH}`,HERDR_ENV:'1',HERDR_SOCKET_PATH:path.join(base,'no-herdr.sock'),XDG_STATE_HOME:path.join(home,'.local/state')});
+ for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])for(const prefix of ['LOOMUX_','MUX_'])delete process.env[prefix+key];
  globalThis.fetch=async()=>{network++;throw new Error('No runtime network permitted')};
  const {SettingsManager,DefaultResourceLoader,createEventBus}=await import(pathToFileURL(path.join(sdk,'dist/index.js')));
  const settings=JSON.parse(fs.readFileSync(path.join(agent,'settings.json')));
@@ -243,16 +275,16 @@ esac
  for(const {message} of sent)await hook('message_end',{type:'message_end',message:{role:'custom',customType:message.customType,content:message.content,details:message.details}},idle);
  await hook('agent_settled',{type:'agent_settled',aborted:false},idle);
  assert.equal(woken.length,6,'a delivered wake is never sent again');
- // job_wait runs the installed mux-job (Rex backend) on job records written here; no rex events, so it polls.
- const jobs=path.join(home,'.local/state/mux-job/rex');fs.mkdirSync(jobs,{recursive:true,mode:0o700});
+ // job_wait runs the installed loomux-job (Rex backend) on job records written here; no rex events, so it polls.
+ const jobs=path.join(home,'.local/state/loomux-job/rex');fs.mkdirSync(jobs,{recursive:true,mode:0o700});
  fs.writeFileSync(path.join(fakeBin,'rex'),`#!/bin/sh
 case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id":"window:9"}}' ;; *) exit 1 ;; esac
 `,{mode:0o755});
- Object.assign(process.env,{MUX_BACKEND:'rex',MUX_JOB_REX:path.join(fakeBin,'rex'),MUX_JOB_POLL_S:'0.05'});
- // Written whole and renamed into place, as mux-job does: its poll reads a half-written record as gone.
+ setJobEnv({BACKEND:'rex',JOB_REX:path.join(fakeBin,'rex'),JOB_POLL_S:'0.05'});
+ // Written whole and renamed into place, as loomux-job does: its poll reads a half-written record as gone.
  const writeAtomic=(file,text)=>{const temp=`${file}.${process.pid}.tmp`;fs.writeFileSync(temp,text,{mode:0o600});fs.renameSync(temp,file)};
  const writeJob=(name,state,extra={})=>writeAtomic(path.join(jobs,`${name}.json`),JSON.stringify({name,token:'t',state,block_id:'block:9',summary:'pnpm test',...extra}));
- const finishJob=(name,code)=>{writeAtomic(path.join(jobs,`${name}.result`),`mux-job ${name}: exit ${code} after 1.0 s (pnpm test)\n${code?`RESULT: BLOCKED exit ${code}`:'RESULT: done'}\n`);writeJob(name,code?'failed':'done',{exit_code:code})};
+ const finishJob=(name,code)=>{writeAtomic(path.join(jobs,`${name}.result`),`loomux-job ${name}: exit ${code} after 1.0 s (pnpm test)\n${code?`RESULT: BLOCKED exit ${code}`:'RESULT: done'}\n`);writeJob(name,code?'failed':'done',{exit_code:code})};
  const jobWait=waker.tools.get('job_wait').definition;
  waitEvents.length=0; // lane_wait's events were checked above; only job_wait's from here
  writeJob('unit','running',{runner_pid:process.pid});writeJob('lint','running',{runner_pid:process.pid});
@@ -264,8 +296,8 @@ case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id"
  await new Promise(r=>setTimeout(r,400));
  assert.equal(woken.length,6,'a running job wakes nobody');
  finishJob('unit',0);await settle(7);
- assert.match(woken[6],/^mux-job unit: exit 0 after 1\.0 s \(pnpm test\)\nRESULT: done$/);
- assert.equal(sent[6].message.customType,'mux-job');assert.equal(sent[6].options.deliverAs,'steer');assert.equal(sent[6].options.triggerTurn,true);
+ assert.match(woken[6],/^loomux-job unit: exit 0 after 1\.0 s \(pnpm test\)\nRESULT: done$/);
+ assert.equal(sent[6].message.customType,'loomux-job');assert.equal(sent[6].options.deliverAs,'steer');assert.equal(sent[6].options.triggerTurn,true);
  assert.deepEqual(waitEvents.at(-1),{active:false,lane:'job-unit'});
  // Esc cleared the queued steer before it reached the conversation: the settle sends it again, once.
  await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
@@ -276,16 +308,16 @@ case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id"
  await hook('message_end',{type:'message_end',message:{role:'assistant',content:[]}},busy);
  finishJob('lint',2);await settle(9);
  assert.match(woken[8],/RESULT: BLOCKED exit 2$/);
- await hook('message_end',{type:'message_end',message:{role:'custom',customType:'mux-job',content:woken[8],details:sent[8].message.details}},busy);
+ await hook('message_end',{type:'message_end',message:{role:'custom',customType:'loomux-job',content:woken[8],details:sent[8].message.details}},busy);
  await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
  assert.equal(woken.length,9);
  // An unknown job and a bad name: the failure arrives, or the call is refused.
  await jobWait.execute('j3',{jobs:['ghost']},undefined,undefined,idle);await settle(10);
- assert.match(woken[9],/^mux-job wait ghost failed \(exit 1\): mux-job wait: no job named ghost/);
- await assert.rejects(jobWait.execute('j4',{jobs:['Bad Name']},undefined,undefined,idle),/not a mux-job name/);
+ assert.match(woken[9],/^loomux-job wait ghost failed \(exit 1\): loomux-job wait: no job named ghost/);
+ await assert.rejects(jobWait.execute('j4',{jobs:['Bad Name']},undefined,undefined,idle),/not a loomux-job name/);
  // The same guard covers lane_wait: a follow-up wake queued while busy and cleared is sent again. Its `lane` follows
- // MUX_BACKEND, set to rex above for mux-job: these lanes are Herdr's.
- process.env.MUX_BACKEND='herdr';
+ // LOOMUX_BACKEND, set to rex above for loomux-job: these lanes are Herdr's.
+ setJobEnv({BACKEND:'herdr'});
  await laneWait.execute('t9',{lane:'lane-g',timeout_minutes:1},undefined,undefined,busy);await settle(11);
  assert.match(woken[10],/lane-g settled: done/);
  await hook('agent_settled',{type:'agent_settled',aborted:true},idle);
@@ -303,9 +335,9 @@ case "$*" in *"block inspect"*) echo '{"block":{"block_id":"block:9","window_id"
  assert.equal(woken.length,13);
  assert.match(woken[12],/lane-s\/result-\d{8}-\d{6}-\d+\.md ends with 'RESULT: done' \(already delivered before: given again\)/);
  assert.doesNotMatch(woken[12],/not armed/);
- // lane_wait on Rex: the same tool runs the same `lane`, which follows MUX_BACKEND to the Rex backend; the lane's
+ // lane_wait on Rex: the same tool runs the same `lane`, which follows LOOMUX_BACKEND to the Rex backend; the lane's
  // start record names its block, whose root status record goes from working (the resume) to done (settled).
- process.env.MUX_BACKEND='rex';
+ setJobEnv({BACKEND:'rex'});
  const rexLog=path.join(base,'rex.log'),rexLooks=path.join(base,'rex.looks');
  fs.writeFileSync(path.join(fakeBin,'rex'),`#!/bin/sh
 echo "$*" >> "${rexLog}"
@@ -328,8 +360,10 @@ esac
  assert.equal(sent[13].message.customType,'lane');assert.equal(sent[13].options.deliverAs,'followUp');
  assert.deepEqual(waitEvents,[{active:true,lane:'lane-x',label:'Waiting for lane-x'},{active:false,lane:'lane-x'}]);
  assert(fs.readFileSync(rexLog,'utf8').includes('--autostart=false block call -b block:7 program_status'));
- // job_wait on Herdr: the same tool runs the same mux-job, which follows MUX_BACKEND to its Herdr records.
- process.env.MUX_BACKEND='herdr';
+ // job_wait on Herdr: the same tool runs the same loomux-job, which follows LOOMUX_BACKEND to its Herdr records; this
+ // one under the former mux-job directory (#310: a job started before the switch), read beside loomux-job's.
+ setJobEnv({BACKEND:'herdr'});
+ fs.mkdirSync(path.join(home,'.local/state/loomux-job/herdr'),{recursive:true,mode:0o700});
  const herdrJobs=path.join(home,'.local/state/mux-job/herdr');fs.mkdirSync(herdrJobs,{recursive:true,mode:0o700});
  const writeHerdrJob=(name,state,extra={})=>writeAtomic(path.join(herdrJobs,`${name}.json`),JSON.stringify({name,token:'t',state,pane_id:'w1:p9',tab_id:'w1:t9',summary:'make build',...extra}));
  writeHerdrJob('build','running',{runner_pid:process.pid});
@@ -338,13 +372,13 @@ esac
  assert.equal(herdrStarted.terminate,undefined,'job_wait on Herdr must not end the turn');
  await new Promise(r=>setTimeout(r,400));
  assert.equal(woken.length,14,'a running Herdr job wakes nobody');
- writeAtomic(path.join(herdrJobs,'build.result'),'mux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n');
+ writeAtomic(path.join(herdrJobs,'build.result'),'mux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n'); // a former runner's result
  writeHerdrJob('build','done',{exit_code:0});
  await settle(15);
  assert.match(woken[14],/^mux-job build: exit 0 after 1\.0 s \(make build\)\nRESULT: done$/);
- assert.equal(sent[14].message.customType,'mux-job');assert.equal(sent[14].options.deliverAs,'steer');
+ assert.equal(sent[14].message.customType,'loomux-job');assert.equal(sent[14].options.deliverAs,'steer');
  assert.deepEqual(waitEvents,[{active:true,lane:'job-build',label:'Waiting for job build'},{active:false,lane:'job-build'}]);
- await hook('message_end',{type:'message_end',message:{role:'custom',customType:'mux-job',content:woken[14],details:sent[14].message.details}},busy);
+ await hook('message_end',{type:'message_end',message:{role:'custom',customType:'loomux-job',content:woken[14],details:sent[14].message.details}},busy);
  // new_result (#234) runs `lane send <lane> <prompt> --new-result`: the lane engine allocates a result file in the
  // lane's directory, names it in the prompt and waits on it (here a checkpoint ends the wait and names it).
  process.env.FAKE_CHECKPOINT='halfway';
@@ -357,7 +391,7 @@ esac
  assert.match(woken[beforeNew],/lane-n: CHECKPOINT halfway \(still \w+\); re-arm: lane wait lane-n\. /);
  assert(fs.readFileSync(herdrLog,'utf8').includes(`agent prompt lane-n new task\n\nWrite your whole result to ${allocated}result-`),'the prompt names the new result file');
  await hook('message_end',{type:'message_end',message:{role:'custom',customType:'lane',content:woken[beforeNew],details:sent[beforeNew].message.details}},busy);
- process.env.MUX_BACKEND='rex';
+ setJobEnv({BACKEND:'rex'});
  // Session shutdown stops a running wait silently and clears its Rex child record (an inactive event).
  writeJob('held','running',{runner_pid:process.pid});
  await jobWait.execute('j5',{jobs:['held'],timeout_minutes:1},undefined,undefined,idle);
@@ -367,7 +401,7 @@ esac
  assert.deepEqual(waitEvents.at(-1),{active:false,lane:'job-held'});
  await new Promise(r=>setTimeout(r,300));
  assert.equal(woken.length,beforeShutdown,'a wait stopped at shutdown stays silent');
- for(const key of ['MUX_BACKEND','MUX_JOB_REX','MUX_JOB_POLL_S'])delete process.env[key];
+ for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])for(const prefix of ['LOOMUX_','MUX_'])delete process.env[prefix+key];
  const storage=path.join(base,'memory-data');
  // agent-memory and its pi-memory alias run the one installed CLI (the engram-memory component).
  for(const launcher of ['agent-memory','pi-memory']){
@@ -405,7 +439,7 @@ esac
   const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core',file));
   const laneWaker=extensionAt('index.ts');
   assert(laneWaker,'Herdr lane waker must still load in a lane');
-  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','lane_wait'],'A delegated lane waits on its own mux-job jobs and on lanes');
+  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','lane_wait'],'A delegated lane waits on its own loomux-job jobs and on lanes');
   assert(laneWaker.handlers.has('session_shutdown')&&laneWaker.handlers.has('agent_settled'),'A lane stops its job waits and guards their wakes');
   const laneBridge=extensionAt('blocked.ts');
   assert(laneBridge?.handlers.has('ui_prompt_start')&&laneBridge.handlers.has('ui_prompt_end'),'Dialog bridge must stay active in a lane');
