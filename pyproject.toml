@@ -1,15 +1,14 @@
 # The repository's Python tooling: the test runner (pytest + pytest-xdist), the lint rules (ruff) and the uv workspace
-# root. Not a package itself: nothing is built or installed from here; the bootstrap and every script stay
-# standard-library only. The workspace members (stage 7 layout, #174): tools/* (the Python units left) and tests/testkit; the
+# root. Not a package itself: nothing is built or installed from here; every script stays standard-library only. The workspace members (stage 7 layout, #174): tools/* (the Python units left) and tests/testkit; the
 # literal and the glob may match nothing yet. Only the test kit is a built package (its pytest plugin's entry point);
 # the other members are `package = false` and their tests use `pythonpath = ["lib"]`.
 [project]
 name = "loomatic"
 version = "0"
 description = "Loomatic bootstrap and its validation gate"
-# The test suite's floor: the tests pin behaviour of newer releases (CI: 3.14). The bootstrap itself runs on 3.11+
-# (ruff's target-version below).
-requires-python = ">=3.14"
+# The test suite's floor: the tests pin behaviour of newer releases (.python-version, CI and the workstations: 3.15).
+# Loomatic's own code runs on no Python since #311; ruff's target-version below is the remote GPU scripts' floor.
+requires-python = ">=3.15"
 dependencies = []
 
 [dependency-groups]
@@ -67,7 +66,9 @@ reads = ["dotfiles", "installer"]
 [tool.ruff]
 # `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/uv-tools.toml [tools.ruff]). Lint only:
 # no formatter is enforced.
-target-version = "py311"  # the bootstrap's floor (docs/bootstrap.md)
+# The floor of the Python the repository's own scripts meet outside the tests: the remote GPU scripts run on the rented
+# machine's python3 (tools/gpu/remote, tools/gpu/providers/*/remote).
+target-version = "py311"
 line-length = 120
 
 [tool.ruff.lint]

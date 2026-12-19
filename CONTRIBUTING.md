@@ -27,7 +27,7 @@ for a pull request or make the change.
 
 The installer and the products are Go (`go test`, the pinned Go of `installer/mise.toml`); the remaining Python tests
 run under pytest (`pyproject.toml`'s `dev` group, `uv.lock`). They pin behaviour of newer releases: run them on
-Python 3.14 with a recent SQLite (uv's managed CPython has both, as in CI), with Node 24, a current Git and zsh
+Python 3.15 (`.python-version`) with a recent SQLite (uv's managed CPython has both, as in CI), with Node 24, a current Git and zsh
 installed:
 
 ```sh
