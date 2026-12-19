@@ -114,6 +114,8 @@ func LoadSecrets(home string, names []string, label string, env []string) ([]Sec
 			strings.Repeat(`%s\0`, len(names)) + `" ` + strings.Join(references, " ")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		// The script is built only from names checked above as UPPER_CASE identifiers; the secrets file is $1.
+		// nosemgrep: subprocess-shell-true-go
 		cmd := exec.CommandContext(ctx, shell, "-fc", script, "pi-bootstrap", secrets)
 		cmd.Env = env // the run's environment (nil: this process's), as the values read above
 		var stdout bytes.Buffer

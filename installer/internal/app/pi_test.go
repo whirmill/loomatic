@@ -845,6 +845,8 @@ func TestApiKeySyncRotationPreservationPermissionsAndDryRun(t *testing.T) {
 	}
 	for _, secret := range []string{"fixture-anthropic", "fixture-router", "fixture-zai"} {
 		if strings.Contains(a.out.String()+a.err.String(), secret) {
+			// secret is a fake fixture string the output must not carry; naming it shows which one leaked.
+			// nosemgrep: secret-value-printed-go
 			t.Errorf("the output named %s", secret)
 		}
 	}
