@@ -1,7 +1,8 @@
 package dispatch
 
-// tools/mux/tests/tools/test_mux_hosts.py: `loomux hosts [--json]` over the providers' listings, against fake rex and
-// herdr CLIs on the environment's PATH, in this process.
+// `loomux hosts [--json]`, the machine registry, over the providers' listings, against fake rex and herdr CLIs on the
+// environment's PATH, in this process (the port of mux's former test_mux_hosts.py). Its consumer, forge-task finish's
+// machine list, is tested in tools/forge/internal/forgetask/machinelist_test.go.
 
 import (
 	"bytes"

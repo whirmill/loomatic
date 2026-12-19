@@ -4,7 +4,7 @@ skills root, settings and hook files, billing table and Rex and Herdr integratio
 The installer's tables are projections of it (render_contracts.TARGETS and INSTALLED, skill_selection.TARGETS,
 billing_config.HARNESSES and its labels, the overlay's billing dependents, herdr_agents.TARGETS and WRITES,
 rex_agents.AGENTS) and the harness installers take their paths from it. Data only: standard library, no import of
-another installer module (each of them may import this one). tools/mux keeps its own per-kind tables (it never
+another installer module (each of them may import this one). tools/loomux keeps its own per-kind tables (it never
 imports the installer); tests/repo/test_harness_parity.py keeps them and this registry agreeing.
 
 Antigravity has three names, all kept (user-visible machine-local inputs use the first): `antigravity` (the
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 class Harness:
     key: str  # the installer key: the component, contracts/<key>.md, the billing table
     label: str  # as the install log and doctor name it
-    lane_kind: str  # mux's lane kind (tools/mux)
+    lane_kind: str  # loomux's lane kind (tools/loomux)
     contract: str  # the rendered root contract, a repository path (render_contracts)
     installed_contract: str  # where bootstrap installs it, relative to the home
     skills: str | None  # the root of the exact shared skill copies (None: Codex mirrors whole directories)

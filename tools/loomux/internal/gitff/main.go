@@ -1,4 +1,4 @@
-// Package gitff is git-ff-default (tools/mux/bin/git-ff-default): fast-forward the default branch of each
+// Package gitff is git-ff-default (an entry of the loomux binary; formerly mux's Python launcher): fast-forward the default branch of each
 // repository's primary checkout, only when safe (fetch origin, `git merge --ff-only` on the default branch checked
 // out), and never while a lane, a service, another Herdr pane or a Rex block uses the checkout (--force skips that
 // check). One line per repository; exit 0 whatever each outcome, 2 on a usage error.

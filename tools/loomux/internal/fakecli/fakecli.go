@@ -1,4 +1,4 @@
-// Package fakecli is the Go port of the subprocess fakes of tools/mux/tests/fakes/fake_mux_fixtures.py: FAKE_REX (a
+// Package fakecli is the Go port of the subprocess fakes of mux's former tools/mux/tests/fakes/fake_mux_fixtures.py: FAKE_REX (a
 // stateful rex CLI whose `window new` really runs the window's command) and FAKE_HERDR_PANES (a stateful herdr CLI
 // whose tabs really run their typed line), with fake_rex_hygiene.py's guard and strict session scoping.
 //

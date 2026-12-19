@@ -16,7 +16,7 @@ import (
 	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
 )
 
-// mux-job's backends and its finished states (tools/mux FINAL): forge never imports mux.
+// loomux-job's backends and its finished states (loomux's job FINAL): forge never imports loomux.
 var (
 	jobBackends = []string{"rex", "herdr"}
 	jobFinal    = []string{"done", "failed", "stopped", "gone"}
