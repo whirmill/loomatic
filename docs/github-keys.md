@@ -84,7 +84,7 @@ for h in codex claude pi antigravity; do
   ssh-keygen -t ed25519 -N '' -C "${h}-github-signing-$(date +%F)" -f ~/.ssh/id_ed25519_${h}_github
 done
 ssh-keygen -t ed25519 -N '' -C "herdr-github-auth-$(date +%F)" -f ~/.ssh/id_ed25519_herdr_auth
-python3 installer/sync.py install --yes --packages git,ssh --skip-dependency-install
+installer/sync install --yes --packages git,ssh --skip-dependency-install
 ```
 
 1. In `~/.gitconfig.local` set `user.name`, `user.email`, your signing key as

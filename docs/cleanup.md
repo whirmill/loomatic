@@ -466,6 +466,31 @@ and lane session fallbacks (both installers, `dotfiles/codex/.codex/config.toml`
 and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
 sources `loomatic:mux-job` and `loomatic:mux-service` stay: they are names Rex shows, not commands.
 
+## Installer switchover (#311)
+
+The installer became Go (`tools/installer`, built and run by `installer/sync`). A sync with it installs no Python
+(the former explicit install's `uv python install` and the configuration sync's interpreter link are gone), and nothing
+it installs needs one. On each machine, once every one of its syncs runs the Go installer:
+
+- The managed CPython and its link, which no install updates any more: `~/.local/share/loomatic/python` and
+  `~/.local/lib/loomatic/python3`. The only readers left are the loomux compatibility fallbacks of the hook lines
+  (the former Python notifier and lane session hook, run only while `~/.local/bin/loomux` is not built), removed with
+  the loomux compatibility release (above); once `~/.local/bin/loomux` exists, nothing runs them:
+
+  ```sh
+  if [ -x "$HOME/.local/bin/loomux" ]; then
+    rm -- "$HOME/.local/lib/loomatic/python3" 2>/dev/null; rmdir -- "$HOME/.local/lib/loomatic" 2>/dev/null
+    rm -r -- "$HOME/.local/share/loomatic/python"
+  fi
+  ```
+
+- The installer's builds, `~/.cache/loomatic/installer/<source hash>/`: `installer/sync` keeps the current one and
+  removes the others itself; the whole directory may go at any time (the next run builds again, offline).
+
+The code kept for one release, removed in the next: `installer/sync.py`, the forwarding stub a post-merge
+configuration of an earlier release (`python3 installer/sync.py ...`) still runs; `forge-task finish` reads the merged
+head's `[post_merge]`, which already names `installer/sync`.
+
 ## Settings entries and registrations
 
 ### Claude Code (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`)
@@ -482,7 +507,7 @@ The hook entries of the retired scripts (the foreground advice, the lane authori
 `~/.local/lib/dotfiles/python3`. The command drops those hook
 entries, then any matcher group and event they leave empty; every other hook (a prompt or agent hook included), group
 and event stays, and a file without a hooks object stays as it is. Then run a configuration sync
-(`installer/sync.py install --yes --skip-dependency-install`), which writes the current form of each managed hook.
+(`installer/sync install --yes --skip-dependency-install`), which writes the current form of each managed hook.
 
 ```sh
 for file in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
@@ -533,7 +558,7 @@ jqi 'if (.packages | type) == "array" then
 
 The baseline lists `./packages/pi-loomatic-core` and `./packages/pi-engram-memory` in their place, and the next sync
 adds them. A GPU kit that was active (its plain `./packages/pi-<kit>` entry) loads now through the one `pi-gpu`
-package: install its component again (`installer/sync.py install --yes --components colab-llm`, `vast-llm` or
+package: install its component again (`installer/sync install --yes --components colab-llm`, `vast-llm` or
 `azure-llm`), which adds the package's one extension, `index.ts` (`/gpu <provider>`, #227), to the
 `./packages/pi-gpu` entry's `extensions` filter; the same sync drops the per-kit `colab/index.ts`, `vast/index.ts` and
 `azure/index.ts` of before #227 from that filter and removes their unmodified installed files, so nothing is left to

@@ -30,7 +30,7 @@ never starts or stops the app or its server. Homebrew is a prerequisite of the
 macOS install (it stops naming <https://brew.sh> without it); without it, install
 Rex.app by hand from the [download page](https://www.superlogical.com/rex/download).
 `--skip-dependency-install` skips the app. To install the app with the component:
-`python3 installer/sync.py install --yes --components rex` (the former
+`installer/sync install --yes --components rex` (the former
 `--dependencies rex-app` selects the same component, with a deprecation line).
 
 On macOS the component syncs:
@@ -180,7 +180,7 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   `rex skill status --json` reports their state, and `rex skill remove` removes them.
 - Session naming stays off (`--session-naming=false`).
 - The other hook merges (`claude`, `engram-memory`, `worktrunk`, `orchestration`) keep
-  Rex's SessionStart group in either order. `installer/tests/test_rex_agent_setup.py` covers this.
+  Rex's SessionStart group in either order. `tools/installer/internal/app/rex_agents_test.go` covers this.
 - Codex asks once to review the new hook ("Hooks need review"). That approval belongs to the user.
   Bootstrap never approves it and uses no bypass.
 - The `antigravity` component copies the stub from `~/.agents/skills/rex/SKILL.md` only while
@@ -189,7 +189,7 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
 
 ## Runtime check
 
-`python3 installer/checks/check_rex_runtime.py` checks the installed Rex without starting a
+`installer/sync check check_rex_runtime.py` checks the installed Rex without starting a
 server (every call passes `--autostart=false`) and changes nothing: the `rex`
 command resolves and `rex version` reports a version, the Linux pin's (another
 one fails on Linux and warns on macOS, where Rex.app updates itself: move the
@@ -201,9 +201,9 @@ command names (`lane`, `lane-heavy`, `loomux-job`, `loomux-service`, `mux`, `mux
 where the install record lists the mux component; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
-is a warning. `installer/sync.py verify --changed` runs it for changes under `dotfiles/rex/`, `tools/loomux/`'s binary and packages,
+is a warning. `installer/sync verify --changed` runs it for changes under `dotfiles/rex/`, `tools/loomux/`'s binary and packages,
 `scripts/rex_*` and the check itself, and reports it as skipped without `rex`
-on PATH. Tests: `installer/tests/test_check_rex_runtime.py` (a
+on PATH. Tests: `tools/installer/internal/checks/rex_test.go` (a
 fake rex).
 
 ## Agent status

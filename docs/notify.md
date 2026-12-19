@@ -73,11 +73,10 @@ posts once with a 5 s timeout; a failure is written to
 `${XDG_STATE_HOME:-~/.local/state}/loomux-notify/errors.log` (the former `mux-notify/` where only that exists) once per distinct error
 (until a send succeeds) and never shown in the session. A `notify` set in
 `~/.codex/config.local.toml` replaces Codex's. The hooks start the notifier on
-the interpreter the bootstrap records for every managed hook
-(`~/.local/lib/loomatic/python3`), never the first `python3` on `PATH` (macOS's
-`/usr/bin/python3` is 3.9, without the `tomllib` the notifier needs). Without a
-usable one nothing is sent and nothing is logged: rerun the bootstrap install to
-record it.
+the interpreter an earlier install recorded (`~/.local/lib/loomatic/python3`; none since #311), and only while the
+loomux binary is not built, never the first `python3` on `PATH` (macOS's `/usr/bin/python3` is 3.9, without the
+`tomllib` the notifier needs). Without either nothing is sent and nothing is logged: run a sync with the pinned Go,
+which builds loomux.
 
 ## No fallback for prompts without a hook
 

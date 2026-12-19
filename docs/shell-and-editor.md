@@ -117,6 +117,6 @@ and in agent harness shells (`CLAUDECODE`, `CODEX_THREAD_ID`).
 ## Neovim
 
 `nvim` targets Neovim `0.12+` with `nvim-treesitter` `main`. Use
-`python3 installer/lib/loomatic_installer/setup_nvim.py` (isolated by default, `--live` after it passes);
+`installer/sync setup-nvim` (isolated by default, `--live` after it passes);
 read the [Treesitter notes](nvim-treesitter-bootstrap-notes.md) before
 changing pins.

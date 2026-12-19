@@ -1,8 +1,8 @@
 # The GPU kits' one install spec (stage 14, #227): what each opt-in kit component (colab-llm, vast-llm, azure-llm)
-# installs, read by the installers' kit planner (installer/lib/loomatic_installer/gpu_install.py and its Go port
-# installer/internal/gpukit) for the manifest's sync_gpu_kit components (installer/manifest.toml). Data only: adding a
-# file, a seed or a retired path is an edit here. The kits' Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval
-# and the provider's profiles command) are the components' go sync roots in the manifest, built into ~/.local/bin
+# installs, read by the installer's kit planner (tools/installer/internal/gpukit) for the manifest's sync_gpu_kit
+# components (installer/manifest.toml). Data only: adding a file, a seed or a retired path is an edit here. The kits'
+# Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval and the provider's profiles command) are the components'
+# go sync roots in the manifest, built into ~/.local/bin
 # before the kit's files (the plan renders the Pi models with gpu-provider pi-models).
 #
 # Every kit installs into ~/.local/share/<kit>/ (its code directory, with an ownership receipt), links

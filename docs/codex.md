@@ -11,10 +11,10 @@ separate runtime checkout).
 
 ```sh
 # Install the CLI and Worktrunk, then sync the Codex baseline only.
-python3 installer/sync.py install --yes --packages codex,orchestration --dependencies none
+installer/sync install --yes --packages codex,orchestration --dependencies none
 # Configuration only; no installation, login, model call or Rex/Herdr changes.
-python3 installer/sync.py install --yes --packages codex,orchestration --skip-dependency-install
-python3 installer/sync.py doctor --components codex
+installer/sync install --yes --packages codex,orchestration --skip-dependency-install
+installer/sync doctor --components codex
 codex login status   # user-owned login; bootstrap never logs in
 ```
 
@@ -93,14 +93,15 @@ the run's directory under `~/.local/state/loomatic/backups/`.
 
 ## Configuration render
 
-`installer/lib/loomatic_installer/render_codex_config.py` renders `~/.codex/config.toml` from
+`installer/sync render-codex-config` (the installer's Go command, tools/installer/internal/codexcfg) renders
+`~/.codex/config.toml` from
 `dotfiles/codex/.codex/config.toml`, keeps the managed file's `[projects]` trust table and
 runtime-owned hook trust/TUI state, then applies `~/.codex/config.local.toml` last.
 A live `config.toml` without the managed marker is preserved untouched. To adopt
 the baseline, back up `config.toml` and `config.local.toml`, merge the keys that
 belong to this machine into `config.local.toml` (a different model or effort too,
 since it applies last; never the baseline's feature and concurrency keys), then run
-`python3 installer/lib/loomatic_installer/render_codex_config.py --repo-root "$PWD"` once; omitting
+`installer/sync render-codex-config` once (`--dry-run` prints the render, `--home` names another home); omitting
 `--preserve-unmanaged` is deliberate only for this adoption.
 Shadowed bundled plugin servers are removed from the render and the overlay;
 unrelated local settings survive.
@@ -225,7 +226,8 @@ skills `use-railway` (in `~/.agents/skills` and `~/.codex/skills`) and
 `azure-devops-pipeline-triage` (in `~/.codex/skills`); their sources stay untouched.
 
 ```sh
-python3 installer/lib/loomatic_installer/codex_source_inventory.py   # runtime skills
+installer/sync codex-source-inventory                 # runtime skills: the shared selection
+installer/sync codex-source-inventory --home ~         # the ones a home's sync installs (its optional components)
 ```
 
 ## MCP
@@ -264,16 +266,15 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 
 ```sh
 uv run pytest tests/repo/test_codex_agents.py tests/repo/test_codex_skills.py tests/repo/test_codex_plugins.py
-uv run pytest installer/tests/test_codex_config_render.py installer/tests/test_codex_integrity_regressions.py
+go test ./tools/installer/internal/codexcfg/ ./tools/installer/internal/app/ -run 'Codex'  # the render, the integrity
 python3 tests/repo/check_codex_agents.py
 python3 tests/repo/check_codex_skills.py
 python3 tests/repo/check_codex_plugins.py
 ```
 
 The pytest suites check the repository source and run in pr-gate with `tests/repo`.
-The three `check_codex_*.py` scripts inspect the installed runtime; `python3
-installer/sync.py verify --live` runs them (through the adapters `installer/checks/check_codex_*.py`, the agents
-one with `--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never
+The three `check_codex_*.py` scripts inspect the installed runtime; `installer/sync verify --live` runs them (the
+agents one with `--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never
 under CI ([Validation](bootstrap.md#validation)). Each repeats the source checks first, and
 `--source-only` stops `check_codex_skills` and `check_codex_plugins` there. Run
 without it, those two inspect the installed runtime (`--strict-prompt-discovery`

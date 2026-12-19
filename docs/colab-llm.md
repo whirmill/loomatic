@@ -60,12 +60,12 @@ writing to the configuration during the sync**:
 # export PI_CODING_AGENT_DIR="$HOME/your-path/pi-agent"
 
 # Preview, with no writes and no dependencies (it names the Go commands it would build).
-python3 installer/sync.py install --yes --packages colab-llm \
+installer/sync install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
 # Only the Colab component, not the other components, providers or preferences: its Go commands (gpu-provider,
 # gpu-helper, gpu-eval, colab-profiles; the explicit install brings the pinned Go and its modules once), then its files.
-python3 installer/sync.py install --yes --components colab-llm
+installer/sync install --yes --components colab-llm
 
 export PATH="$HOME/.local/bin:$PATH"
 # Explicit download of the tool (no login, no GPU). Do not use --force:
@@ -322,7 +322,7 @@ files neither stops remote runtimes nor revokes credentials.
 
 ```bash
 go test ./tools/gpu/internal/iface && go test ./tools/gpu/internal/kits -run 'TestColab|TestContract'
-uv run pytest installer/tests/test_gpu_kits.py installer/tests/test_bootstrap_atomicity.py installer/tests/test_pi_bootstrap.py
+go test ./tools/installer/internal/app -run 'Gpu|Colab|Pi' && go test ./tools/installer/internal/bsync  # the installer's
 shellcheck tools/gpu/providers/colab/colab-llm tools/gpu/providers/colab/lib/proxy.sh tools/gpu/providers/colab/remote/*.sh
 node installer/checks/check_gpu_kits.mjs  # /gpu in one-kit homes; needs the pinned Pi SDK already installed
 ```

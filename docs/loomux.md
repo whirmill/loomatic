@@ -72,7 +72,7 @@ release the former names keep working, so lanes, jobs and services started befor
   chose; the other is an opt-in component, kept where a machine already has it (the development machines keep Herdr
   installed and stopped beside Rex for live smokes). The install's default selection brings the chosen backend's
   component and none when nothing chose one ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine));
-  `installer/sync.py verify` probes only the backends a machine has. A profile may name its backend as the owner's
+  `installer/sync verify` probes only the backends a machine has. A profile may name its backend as the owner's
   selection (`access-only`: Rex only).
 
 Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
@@ -120,10 +120,10 @@ generic suites in process against the in-memory fake provider (`tools/loomux/int
 status and close with the fake standing in for each backend), each provider's own suites (the Herdr provider's
 pane-state hook plugin end to end, herdr-service on the panes an older one started; the Rex lane engine's
 `internal/lane/rex*_test.go`), and one live smoke per provider,
-`installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (it builds this checkout's loomux with the
+`installer/sync check check_provider_smoke.py --provider rex|herdr [--write]` (it builds this checkout's loomux with the
 pinned Go and module cache, read-only, and runs its provider calls, `loomux --as=provider-smoke`; read-only without
 `--write`; with it, that build's `loomux-job` and `loomux-service` in a scratch state directory; it never starts or stops a server;
-`installer/sync.py verify --live` runs it with `--write` for each backend the home has, never under CI; bare `verify`
+`installer/sync verify --live` runs it with `--write` for each backend the home has, never under CI; bare `verify`
 runs only Herdr's offline part, `check_herdr_runtime.py`, [Validation](bootstrap.md#validation)).
 
 ### Capability differences

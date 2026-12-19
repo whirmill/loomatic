@@ -27,10 +27,10 @@ Reference: <https://antigravity.google/docs/>.
 
 ```sh
 # Part of the default install; this installs and syncs only it and what it uses.
-python3 installer/sync.py install --yes --packages antigravity,engram-memory,orchestration
+installer/sync install --yes --packages antigravity,engram-memory,orchestration
 # Configuration only; no installation, login or model call.
-python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install
-python3 installer/sync.py doctor --components antigravity
+installer/sync install --yes --packages antigravity --skip-dependency-install
+installer/sync doctor --components antigravity
 ```
 
 The CLI comes from the package lists ([package sources](package-sources.md), F4):
@@ -169,7 +169,7 @@ the guard reads the command from any `CommandLine`/`command` key.
 The `loomatic-engram` group runs
 `~/.local/bin/agent-memory-hook antigravity` at `SessionStart`, the Go hook the
 `engram-memory` component builds (#306); where it is not built the command prints one
-line naming `installer/sync.py install --yes --components engram-memory` on stderr and
+line naming `installer/sync install --yes --components engram-memory` on stderr and
 returns it as an injected system message, exit 0 (agy expects a JSON object on every
 exit and memory never blocks a session). Antigravity sends no event
 name or cwd, so the hook takes the first `workspacePaths` entry, returns the
@@ -285,17 +285,16 @@ where this applies, and how to opt out:
 ## Checks
 
 ```sh
-python3 installer/checks/check_antigravity_runtime.py
-uv run --locked pytest installer/tests/test_antigravity_bootstrap.py installer/tests/test_engram_bootstrap.py
+installer/sync check check_antigravity_runtime.py
+go test ./tools/installer/internal/app -run 'Antigravity|Engram'  # the installer's (Go env: AGENTS.md)
 go test ./tools/loomux/internal/lane  # the lane engine (Go env: AGENTS.md)
 go test ./tools/helpers/internal/scripts -run Sign  # the signer (Go env: AGENTS.md)
-python3 installer/sync.py render-contracts
+installer/sync render-contracts
 ```
 
 `check_antigravity_runtime.py` is the installed-runtime check that
-`installer/sync.py verify --changed` runs for `dotfiles/antigravity/`, `skills/`, the Pi package's
-`engram-memory` skill, `installer/lib/loomatic_installer/antigravity_config.py`,
-`installer/lib/loomatic_installer/skill_selection.py` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
+`installer/sync verify --changed` runs for `dotfiles/antigravity/`, `skills/`, the Pi package's
+`engram-memory` skill, `tools/installer/internal/antigravitycfg`, `tools/installer/internal/skills` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
 model call, login or write. It fails unless `agy` on `PATH` is the managed copy
 reporting the pin, `~/.gemini/config/hooks.json` holds the five managed groups as
 rendered for this `$HOME` (their order has no runtime effect and is only noted;

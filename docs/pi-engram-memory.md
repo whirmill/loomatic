@@ -45,7 +45,7 @@ before `agent-memory install`, in disabled repositories or on any failure.
   unrelated hooks (e.g. Herdr). Codex asks once to trust the new hook; that approval stays with the user and
   survives later Codex renders. The hooks and the Pi extension run the installed commands themselves, with no
   interpreter. A hook command whose `agent-memory-hook` is not an executable file (a sync that could not build it:
-  no pinned Go or modules) prints one line naming `installer/sync.py install --yes --components engram-memory` and
+  no pinned Go or modules) prints one line naming `installer/sync install --yes --components engram-memory` and
   exits 2 (Antigravity: that line as an injected message, exit 0), never running a missing file. Sync replaces every earlier hook form (the Python hook on the recorded interpreter, the former
   bare-`python3` groups), so Codex asks once more; groups on the former link are removed by hand
   (docs/cleanup.md). Without the pinned Go, a configuration-only sync keeps the former Python launchers
@@ -185,7 +185,7 @@ Details in the package README (Rekey).
 ## Setup on a new host
 
 ```sh
-python3 installer/sync.py install --yes --packages pi,engram-memory,codex,claude,antigravity
+installer/sync install --yes --packages pi,engram-memory,codex,claude,antigravity
 agent-memory install   # pinned Engram core, once per machine
 agent-memory status
 ```
@@ -194,7 +194,8 @@ agent-memory status
 
 ```sh
 go test ./tools/engram/...
-uv run --locked pytest installer/tests/test_engram_bootstrap.py tests/repo/test_engram_component.py
+go test ./tools/installer/internal/app -run Engram   # the component's install (Go env: AGENTS.md)
+uv run --locked pytest tests/repo/test_engram_component.py
 node --test pi-packages/pi-engram-memory/test/test_*.mjs
 node installer/checks/check_pi_engram_extension.mjs
 node installer/checks/check_pi_packages.mjs

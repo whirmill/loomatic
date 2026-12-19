@@ -44,7 +44,7 @@ Installation (an opt-in bootstrap component: its Go commands and files, no Vast 
 install brings the pinned Go and its modules once, a configuration-only sync then keeps the kit current):
 
 ```bash
-python3 installer/sync.py install --yes --components vast-llm
+installer/sync install --yes --components vast-llm
 vast-llm init-key      # a dedicated SSH key in ~/.local/state/vast-llm/ssh, no network
 vast-llm profiles
 ```

@@ -78,21 +78,21 @@ nvim --version | head -n 1
 2. Confirm the versioned toolchain and repo-managed config:
 
 ```sh
-python3 ./installer/sync.py install --yes --components nvim --dependencies none
-python3 ./installer/sync.py doctor --components nvim
+./installer/sync install --yes --components nvim --dependencies none
+./installer/sync doctor --components nvim
 ```
 
 3. Refresh plugins, missing Mason tools, parsers, health, and smoke in an
    isolated XDG tree:
 
 ```sh
-python3 ./installer/lib/loomatic_installer/setup_nvim.py --xdg-root /tmp/loomatic-nvim-xdg
+./installer/sync setup-nvim --xdg-root /tmp/loomatic-nvim-xdg
 ```
 
 4. After the isolated run succeeds, update the live Neovim runtime state:
 
 ```sh
-python3 ./installer/lib/loomatic_installer/setup_nvim.py --live
+./installer/sync setup-nvim --live
 ```
 
 5. Only after branch/API alignment is confirmed, investigate compiler or parser

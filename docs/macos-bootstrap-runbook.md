@@ -64,20 +64,25 @@ log-analytics az extension is a manual step. Pins and commands:
 
 ```sh
 cd ~/Sources/loomatic
-python3 ./installer/sync.py                                     # interactive
-python3 ./installer/sync.py install --yes                       # non-interactive
-python3 ./installer/sync.py install --yes --skip-dependency-install   # files only
+./installer/bootstrap                                # first: mise and the pinned Go, then the install (interactive)
+./installer/bootstrap --yes                          # first, non-interactive
+./installer/sync install --yes                       # afterwards: non-interactive
+./installer/sync install --yes --skip-dependency-install   # files only
 ```
+
+`installer/bootstrap` needs Homebrew ([bootstrap order](package-sources.md#bootstrap-order)): it runs `brew install
+mise` when mise is missing and `mise install --locked go`, then the explicit install with its arguments. Without the
+pinned Go, `installer/sync` changes nothing and names it.
 
 Neovim only:
 
 ```sh
-python3 installer/sync.py install --yes --components nvim --dependencies none
-python3 installer/sync.py doctor --components nvim
-python3 installer/lib/loomatic_installer/setup_nvim.py
+installer/sync install --yes --components nvim --dependencies none
+installer/sync doctor --components nvim
+installer/sync setup-nvim
 ```
 
-`setup_nvim.py` works in temporary HOME/XDG directories; pass `--live` only after
+`installer/sync setup-nvim` works in temporary HOME/XDG directories; pass `--live` only after
 it succeeds there.
 
 ## After bootstrap
@@ -101,11 +106,11 @@ installed-runtime checks, on the machine you bootstrapped:
 
 ```sh
 uv run pytest tests/repo -n auto            # the source checks and the bootstrap dry run
-python3 installer/sync.py verify --changed   # the installed-runtime probes a change calls for
+installer/sync verify --changed   # the installed-runtime probes a change calls for
 ```
 
 `tests/repo` runs the source validators, hermetic tests and a bootstrap dry-run in a
-temporary home. `installer/sync.py verify` runs the installed-runtime probes (Pi, Claude Code,
+temporary home. `installer/sync verify` runs the installed-runtime probes (Pi, Claude Code,
 Worktrunk, Antigravity, Herdr, Rex; `--changed`: those the change calls for), which run offline against what this machine
 has installed; the full list, to run one by hand, is in
 [validation](bootstrap.md#validation).
