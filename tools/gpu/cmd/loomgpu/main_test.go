@@ -7,11 +7,14 @@ package main
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -134,5 +137,69 @@ func TestLoomgpuWithoutACommandIsAUsageError(t *testing.T) {
 	}
 	if got := run(t, bin, "", "loomgpu", "--help"); got.code != 0 || !strings.HasPrefix(got.stdout, "usage: loomgpu ") {
 		t.Errorf("%+v", got)
+	}
+}
+
+// PR #354 review: gpu-bench runs the bench through its link, as loomgpu bench does.
+func TestGpuBenchRunsTheBenchThroughItsLink(t *testing.T) {
+	bin := installed(t, "gpu-bench")
+	former, current := run(t, bin, "", "gpu-bench", "--help"), run(t, bin, "", "loomgpu", "bench", "--help")
+	if former.code != 0 || !strings.Contains(former.stdout, "--url") || former.stdout != current.stdout ||
+		former.stderr != current.stderr {
+		t.Errorf("gpu-bench %+v, loomgpu bench %+v", former, current)
+	}
+}
+
+// Ctrl-C ends a bench run with exit 130 (the Python's KeyboardInterrupt), under its name and its former one: the run
+// is waiting on an endpoint that never answers when the interrupt arrives.
+func TestAnInterruptedBenchExits130(t *testing.T) {
+	for _, command := range [][]string{{"loomgpu", "bench"}, {"gpu-bench"}} {
+		t.Run(command[0], func(t *testing.T) {
+			bin := installed(t, "gpu-bench")
+			reached := make(chan struct{}, 16)
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reached <- struct{}{}
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+			}))
+			t.Cleanup(func() { close(release); server.Close() })
+			args := append(append([]string{}, command[1:]...), "--url", server.URL+"/v1", "--model", "m", "--out",
+				filepath.Join(bin, "out"))
+			cmd := exec.Command(filepath.Join(bin, command[0]), args...)
+			cmd.Args[0] = command[0]
+			cmd.Env = gokit.Env(t, asMain+"=1", "HOME="+filepath.Dir(filepath.Dir(bin)),
+				"PATH="+bin+":"+gokit.SystemPath())
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-reached:
+			case <-time.After(20 * time.Second):
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				t.Fatalf("the bench never reached the endpoint: %s", stderr.String())
+			}
+			if err := cmd.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case err := <-done:
+				exit, ok := err.(*exec.ExitError)
+				if !ok || exit.ExitCode() != 130 {
+					t.Errorf("exit %v, want 130: %s", err, stderr.String())
+				}
+			case <-time.After(20 * time.Second):
+				_ = cmd.Process.Kill()
+				<-done
+				t.Fatal("the bench did not end on the interrupt")
+			}
+		})
 	}
 }

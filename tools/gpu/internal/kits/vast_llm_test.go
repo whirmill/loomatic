@@ -2803,6 +2803,7 @@ exit "${VAST_LLM_FAKE_RC:-0}"  # VAST_LLM_*: the runner passes the kit's prefix 
 
 // piVastDriver loads the real extension with a Pi API that records notices and model switches.
 const piVastDriver = `
+import { renameSync, rmSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const [, , index, mode, command = ""] = process.argv;
 const handlers = new Map();
@@ -2825,6 +2826,12 @@ const ctx = {
   modelRegistry: { find: (provider, id) => (provider === "vast" && id ? { provider, id } : undefined) },
 };
 (await import(pathToFileURL(index).href)).default(pi);
+// What changes in the home once the module has loaded: ["mv", FROM, TO] or ["rm", PATH] steps.
+for (const step of JSON.parse(process.env.AFTER_LOAD || "[]")) step[0] === "rm" ? rmSync(step[1]) : renameSync(step[1], step[2]);
+if (mode === "complete") {
+  process.stdout.write(JSON.stringify({ completions: commands.get("gpu").getArgumentCompletions(command) }) + "\n");
+  process.exit(0);
+}
 if (mode === "reattach") await handlers.get("session_start")({}, ctx);
 else await commands.get("gpu").handler(` + "`vast ${command}`" + `, ctx);
 const deadline = Date.now() + 20000;
@@ -2839,6 +2846,8 @@ type piVastCase struct {
 	t                              *testing.T
 	node, root, home, state, fakes string
 	profiles, driver, path         string
+	// afterLoad: the driver's AFTER_LOAD steps (what changes once the extension has loaded).
+	afterLoad string
 }
 
 func newPiVast(t *testing.T) *piVastCase {
@@ -2876,7 +2885,8 @@ func (c *piVastCase) jobRecord(command, log, served string) {
 func (c *piVastCase) runExtension(mode, command, rc string) py.Object {
 	c.t.Helper()
 	env := []string{"HOME=" + c.home, "PATH=" + c.path,
-		"VAST_LLM_PROFILES=" + c.profiles, "VAST_LLM_FAKE_RC=" + rc, "FAKE_MUX_DIR=" + filepath.Join(c.root, "mux")}
+		"VAST_LLM_PROFILES=" + c.profiles, "VAST_LLM_FAKE_RC=" + rc, "FAKE_MUX_DIR=" + filepath.Join(c.root, "mux"),
+		"AFTER_LOAD=" + c.afterLoad}
 	result := gputest.Run(c.t, env, "", "", 90*time.Second, c.node, c.driver, piGPUIndex, mode, command)
 	if result.Code != 0 {
 		c.t.Fatalf("exit %d: %s", result.Code, py.Slice(result.Stderr, -2000, py.NoEnd))
@@ -2952,5 +2962,59 @@ func TestVastPiRunsTheFormerProviderCommandWhereLoomgpuIsNotThere(t *testing.T) 
 	if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) ||
 		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "vast up: ready", "level", "info")}) {
 		t.Errorf("out %v", out)
+	}
+}
+
+// PR #354 review: the extension resolves the provider interface on every call, not once at load. A Pi that loaded while
+// only the former gpu-provider was there (a Pi sync ahead of the kit) runs loomgpu once a later sync builds it, and keeps
+// working when the gpu-provider link is then removed: its plan and its completions.
+func TestVastPiPicksUpALoomgpuInstalledAfterItLoaded(t *testing.T) {
+	c := newPiVast(t)
+	bin := filepath.Join(c.home, ".local/bin")
+	later := filepath.Join(bin, ".loomgpu-later")
+	if err := os.Rename(filepath.Join(bin, "loomgpu"), later); err != nil {
+		t.Fatal(err)
+	}
+	installedCommand(t, c.home, "gpu-provider")
+	steps, _ := json.Marshal([][]string{{"mv", later, filepath.Join(bin, "loomgpu")}, {"rm", filepath.Join(bin, "gpu-provider")}})
+	c.afterLoad = string(steps)
+	out := c.runExtension("command", "up p1 123 2", "0")
+	if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) ||
+		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "vast up: ready", "level", "info")}) {
+		t.Errorf("plan: out %v", out)
+	}
+	// The same swap again for the completions (the home is back to its state before the extension loaded).
+	if err := os.Rename(filepath.Join(bin, "loomgpu"), later); err != nil {
+		t.Fatal(err)
+	}
+	installedCommand(t, c.home, "gpu-provider")
+	out = c.runExtension("complete", "vast up ", "0")
+	if got := list(out, "completions"); len(got) == 0 {
+		t.Errorf("completions: out %v", out)
+	}
+}
+
+// PR #354 review: a ~/.local/bin/loomgpu that is not an executable regular file (no x bit, a directory) is not the
+// interface: the extension runs the former gpu-provider instead.
+func TestVastPiSkipsALoomgpuThatIsNotAnExecutableFile(t *testing.T) {
+	for _, kind := range []string{"no x bit", "a directory"} {
+		t.Run(kind, func(t *testing.T) {
+			c := newPiVast(t)
+			uninstalledCommand(t, c.home, "loomgpu")
+			loomgpu := filepath.Join(c.home, ".local/bin/loomgpu")
+			if kind == "a directory" {
+				mkdir(t, loomgpu)
+			} else {
+				gputest.Write(t, loomgpu, "#!/bin/sh\nexit 0\n")
+				if err := os.Chmod(loomgpu, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			installedCommand(t, c.home, "gpu-provider")
+			out := c.runExtension("command", "up p1 123 2", "0")
+			if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) {
+				t.Errorf("out %v", out)
+			}
+		})
 	}
 }

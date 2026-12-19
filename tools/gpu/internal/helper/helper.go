@@ -3,15 +3,17 @@
 // providers/colab/colab-llm and lib/proxy.sh) and of providers/colab/lib/hfsize.py. Each subcommand prints what its
 // snippet printed and exits as it did.
 //
-//	gpu-helper json EXPR            flow.sh's json(): one of the launchers' expressions over the JSON on stdin (d)
-//	gpu-helper at EPOCH             flow.sh's at(): the local time as HH:MM DD/MM
-//	gpu-helper session-known S FILE colab-llm's and proxy.sh's record check: exit 0 when S is a key of FILE's object
-//	gpu-helper tunnel-models        colab-llm status: "[colab-llm] tunnel ok: ID ctx N" per model of /v1/models (stdin)
-//	gpu-helper vast-listed ID       vast-llm's listed(): yes or no from `vastai show instances --raw` (stdin), exit 2
-//	                                when it is no list
-//	gpu-helper vast-labeled LABEL   vast-llm's create_failed(): the IDs of the instances labeled LABEL (stdin), exit 2
-//	                                when it is no list
-//	gpu-helper hf-size REPO [GLOB...]  hfsize.py: the repo's download size in bytes (0 when unknown)
+//	loomgpu helper json EXPR             flow.sh's json(): one of the launchers' expressions over the JSON on stdin (d)
+//	loomgpu helper at EPOCH              flow.sh's at(): the local time as HH:MM DD/MM
+//	loomgpu helper session-known S FILE  colab-llm's and proxy.sh's record check: exit 0 when S is a key of FILE's
+//	                                     object
+//	loomgpu helper tunnel-models         colab-llm status: "[colab-llm] tunnel ok: ID ctx N" per model of /v1/models
+//	                                     (stdin)
+//	loomgpu helper vast-listed ID        vast-llm's listed(): yes or no from `vastai show instances --raw` (stdin),
+//	                                     exit 2 when it is no list
+//	loomgpu helper vast-labeled LABEL    vast-llm's create_failed(): the IDs of the instances labeled LABEL (stdin),
+//	                                     exit 2 when it is no list
+//	loomgpu helper hf-size REPO [GLOB...]  hfsize.py: the repo's download size in bytes (0 when unknown)
 //
 // json accepts exactly the expressions the launchers pass (a fixed table, not a Python evaluator): any other exits 2.
 // An exception the snippet would have raised prints its traceback's last line and exits 1.

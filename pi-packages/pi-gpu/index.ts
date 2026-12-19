@@ -10,21 +10,38 @@
  * the model switch after a start.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { complete, ENV, exec, gpuJob, HOME, type Job, type JobSpec, runTail, summary, text } from "./gpu-job.ts";
 
 const SHARE = `${HOME}/.local/share`;
 /** A kit's ownership receipt (the installer's): the provider interface runs only where a kit is installed. */
 const RECEIPT = ".loomatic-managed.json";
-/** The provider interface the kit components install, the first of these that exists: loomgpu provider (a managed
- * real file, built from the checkout), then for one release (#334) the former gpu-provider a machine on the previous
- * release still has. */
+/** The provider interface the kit components install, the first of these that is an executable regular file:
+ * loomgpu provider (a managed real file, built from the checkout), then for one release (#334) the former gpu-provider
+ * a machine on the previous release still has. Resolved on every call (installed): a running Pi picks up a loomgpu a
+ * later sync builds, and keeps working once the gpu-provider link is removed. */
 type Interface = { command: string; prefix: string[] };
 const INTERFACES: Interface[] = [
 	{ command: `${HOME}/.local/bin/loomgpu`, prefix: ["provider"] },
 	{ command: `${HOME}/.local/bin/gpu-provider`, prefix: [] },
 ];
+
+/** An executable regular file: a missing or dangling link, a directory or a file without x is unusable. */
+function executable(path: string): boolean {
+	try {
+		if (!statSync(path).isFile()) return false;
+		accessSync(path, constants.X_OK);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** The installed provider interface now, or undefined. */
+function installed(): Interface | undefined {
+	return INTERFACES.find(item => executable(item.command));
+}
 
 type Data = {
 	name: string; cli: string; marker: string; state: string; log: string; job: string; muxName: string; prefix: string;
@@ -45,7 +62,7 @@ type Plan = {
 function member(): Interface | undefined {
 	let names: string[] = [];
 	try { names = readdirSync(SHARE); } catch { return undefined; }
-	const found = INTERFACES.find(item => existsSync(item.command));
+	const found = installed();
 	if (!found) return undefined;
 	for (const name of names.sort()) {
 		if (/^[a-z]+-llm$/.test(name) && existsSync(`${SHARE}/${name}/${RECEIPT}`) && existsSync(`${SHARE}/${name}/${name}`))
@@ -53,14 +70,13 @@ function member(): Interface | undefined {
 	}
 }
 
-/** The interface this module runs, decided once when it loads. */
-const INTERFACE = member();
 
 let problem = "";
 function describe(): Provider[] {
-	if (!INTERFACE) return [];
+	const found = member();
+	if (!found) return [];
 	try {
-		return JSON.parse(execFileSync(INTERFACE.command, [...INTERFACE.prefix, "describe"], { env: ENV, encoding: "utf8", timeout: 15_000 })).providers;
+		return JSON.parse(execFileSync(found.command, [...found.prefix, "describe"], { env: ENV, encoding: "utf8", timeout: 15_000 })).providers;
 	} catch (error: any) {
 		problem = `${error.stderr ?? ""}`.trim().split("\n").slice(-3).join(" ") || error.message;
 		return [];
@@ -95,19 +111,22 @@ export function completions(prefix: string) {
 	if (!p.includes(" ")) return complete(p, [...PROVIDERS.keys()]);
 	const name = p.slice(0, p.indexOf(" "));
 	const provider = PROVIDERS.get(name);
-	if (!provider || !INTERFACE) return [];
+	if (!provider) return [];
 	if (!p.slice(name.length + 1).includes(" ")) return complete(p, provider.subs.map(sub => `${name} ${sub}`));
+	const found = installed();
+	if (!found) return [];
 	try {
-		const out = execFileSync(INTERFACE.command, [...INTERFACE.prefix, "complete", p], { env: ENV, encoding: "utf8", timeout: 5000 });
+		const out = execFileSync(found.command, [...found.prefix, "complete", p], { env: ENV, encoding: "utf8", timeout: 5000 });
 		return complete(p, out.split("\n").filter(Boolean));
 	} catch { return []; }
 }
 
 /** The plan of `/gpu NAME WORDS`; a refusal (exit 2) is its usage. */
 async function plan(name: string, words: string[], cwd: string): Promise<Plan> {
-	if (!INTERFACE) throw new Error("loomgpu is not installed");
+	const found = installed();
+	if (!found) throw new Error("loomgpu is not installed (nor the former gpu-provider)");
 	try {
-		const out = await exec(INTERFACE.command, [...INTERFACE.prefix, "plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
+		const out = await exec(found.command, [...found.prefix, "plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
 		return JSON.parse(out.stdout);
 	} catch (error: any) {
 		const said = `${error.stderr ?? ""}`.trim();

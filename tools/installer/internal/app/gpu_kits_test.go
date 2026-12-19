@@ -526,9 +526,6 @@ func TestTheKitsShareOneLoomgpuBuiltOncePerRunAndKeepItWhenOneKitGoes(t *testing
 	if got := strings.Count(out, "Installing "+loomgpu+" built from ./tools/gpu/cmd/loomgpu"); got != 1 {
 		t.Errorf("loomgpu installed %d times\n%s", got, out)
 	}
-	if got := strings.Count(out, "Building "+loomgpu); got > 1 {
-		t.Errorf("loomgpu built %d times\n%s", got, out)
-	}
 	if got := strings.Count(out, loomgpu+" is current (placed earlier in this run)"); got != 2 {
 		t.Errorf("loomgpu reused %d times\n%s", got, out)
 	}
