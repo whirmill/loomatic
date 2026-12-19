@@ -34,6 +34,9 @@ KITS = {
 FORMER_HELPERS = ("lib/gpu.py", "lib/gpu_common.py", "lib/serving.py", "lib/bench.py", "lib/vast_profiles.py")
 ENVIRONMENT = {"PI_CODING_AGENT_DIR": "", "VAST_API_KEY": "", "FIXTURE_PI_MODELS_REFUSAL": ""}
 PORTS = ("COLAB_LLM_PORT", "VAST_LLM_PORT", "AZURE_LLM_PORT")  # unset: each kit's default port
+# The pi-gpu package a Python-era kit installed: its index.ts ran the kit's lib/gpu.py.
+PI_GPU_FORMER = {name: f"// the Python-era pi-gpu {name}\n".encode()
+                 for name in ("package.json", "README.md", "gpu-job.ts", "index.ts")}
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -58,8 +61,10 @@ class GPUKitTests(unittest.TestCase):
         app = BootstrapApp(repo_root=REPO, home=self.home, manifest=MANIFEST, dry_run=dry_run)
         output = io.StringIO()
         env = {**ENVIRONMENT, "HOME": str(self.home), **environment}
+        # No kit reads a credential; Pi's own sync reads none here (no key in this home).
+        keys = {"return_value": {}} if "pi" in components else {"side_effect": AssertionError("credential read")}
         with contextlib.redirect_stdout(output), patch.dict(os.environ, env), \
-                patch.object(BootstrapApp, "pi_api_keys", side_effect=AssertionError("credential read")):
+                patch.object(BootstrapApp, "pi_api_keys", **keys):
             for name in PORTS:
                 os.environ.pop(name, None)
             app.apply_install(components=components, dependencies=[], skip_dependency_install=True, deps_only=False)
@@ -68,11 +73,18 @@ class GPUKitTests(unittest.TestCase):
     def recorded(self) -> list[str]:
         return json.loads((self.home / RECORD).read_text())["components"]
 
-    def python_era_kit(self, *, modified: str = "") -> Path:
+    def python_era_kit(self, *, modified: str = "", package: bool = False) -> Path:
         """A vast-llm kit as the Python era installed it: its code with the Python helpers (each in the receipt, one
-        edited by hand when modified names it), its launcher, its marker and its install record."""
+        edited by hand when modified names it), its launcher, its marker and its install record; with package, its
+        pi-gpu package too (the Python-era files PI_GPU_FORMER, in the receipt)."""
         code = self.home / ".local/share/vast-llm"
         hashes = {}
+        if package:
+            for name, content in PI_GPU_FORMER.items():
+                target = self.home / ".pi/agent/packages/pi-gpu" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
+                hashes[f"package/{name}"] = hashlib.sha256(content).hexdigest()
         for name in (*FORMER_HELPERS, "vast-llm"):
             content = f"# the former {name}\n".encode()
             (code / name).parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +148,44 @@ class GPUKitTests(unittest.TestCase):
         self.assertFalse(any(name.startswith((".local/bin/gpu-", ".pi/")) for name in after))
         self.assertIn("vast-llm", app.stopped_components)
         self.assertIn("vast-llm", self.recorded())
+
+    def test_a_pi_sync_keeps_a_python_era_kits_pi_gpu_package_until_the_kit_builds_its_go_commands(self) -> None:
+        # PR #326 review #2: the new index.ts runs ~/.local/bin/gpu-provider; replacing the Python-era one before the
+        # kit builds it would leave /gpu without a kit (stop and down included) on a working kit.
+        for components in (["pi", "vast-llm"], ["pi"]):
+            with self.subTest(components=components):
+                self.setUp()
+                package = self.home / ".pi/agent/packages/pi-gpu"
+                self.python_era_kit(package=True)
+                _, output = self.sync(components)
+                self.assertEqual({name: (package / name).read_bytes() for name in PI_GPU_FORMER}, PI_GPU_FORMER)
+                self.assertIn(f"[bootstrap] Keeping the installed Pi package {package}: a GPU kit still runs on its "
+                              "Python-era helpers (vast-llm); installer/sync.py install --yes --components vast-llm "
+                              "builds its Go commands and replaces the package", output)
+                self.assertTrue((self.home / ".pi/agent/AGENTS.md").is_file())  # the rest of Pi still syncs
+        # With its Go commands the kit, synced after Pi, replaces the package and its receipt.
+        provide_fake_go(self.home, REPO)
+        self.sync(["pi", "vast-llm"])
+        for name in PI_GPU_FORMER:
+            self.assertEqual((package / name).read_bytes(), (REPO / "pi-packages/pi-gpu" / name).read_bytes(), name)
+        receipt = json.loads((self.home / ".local/share/vast-llm/.loomatic-managed.json").read_text())["files"]
+        self.assertEqual(receipt["package/index.ts"],
+                         hashlib.sha256((REPO / "pi-packages/pi-gpu/index.ts").read_bytes()).hexdigest())
+        # Then a Pi sync syncs it again; so does one in a home without a Python-era kit.
+        (package / "README.md").write_bytes(b"stale\n")
+        _, output = self.sync(["pi"])
+        self.assertNotIn("Keeping the installed Pi package", output)
+        self.assertEqual((package / "README.md").read_bytes(), (REPO / "pi-packages/pi-gpu/README.md").read_bytes())
+
+    def test_without_the_pinned_go_the_preflight_leaves_a_stopped_kit_alone(self) -> None:
+        # PR #326 review #3: a hand-edited Python-era kit this run leaves as it is (stopped_components) must not fail
+        # the whole sync in the preflight.
+        code = self.python_era_kit(modified="vast-llm")
+        app, output = self.sync(["pi", "vast-llm"])
+        self.assertIn("vast-llm", app.stopped_components)
+        self.assertIn("Configuration only: vast-llm not synced: ", output)
+        self.assertEqual((code / "vast-llm").read_bytes(), b"# edited by hand\n")
+        self.assertTrue((self.home / ".pi/agent/AGENTS.md").is_file())
 
     def test_without_the_pinned_go_a_fresh_home_gets_no_kit_and_no_record(self) -> None:
         app, output = self.sync(["colab-llm"])

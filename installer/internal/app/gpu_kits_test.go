@@ -346,3 +346,101 @@ func TestARepositoryTargetUnderASymlinkedRootIsRefusedAsTheRepository(t *testing
 		}
 	}
 }
+
+// piGPUFormer is the pi-gpu package a Python-era kit installed: its index.ts ran the kit's lib/gpu.py.
+var piGPUFormer = []string{"package.json", "README.md", "gpu-job.ts", "index.ts"}
+
+func piGPUFormerContent(name string) string { return "// the Python-era pi-gpu " + name + "\n" }
+
+// pythonEraPackage adds the Python-era kit's pi-gpu package (piGPUFormer) to its home and its receipt.
+func pythonEraPackage(t *testing.T, home string) {
+	receiptPath := filepath.Join(home, ".local/share/vast-llm/.loomatic-managed.json")
+	receipt := py.Dict(readJSON(t, receiptPath))
+	hashes := py.Dict(receipt.Value("files"))
+	for _, name := range piGPUFormer {
+		content := piGPUFormerContent(name)
+		writeFile(t, filepath.Join(home, ".pi/agent/packages/pi-gpu", name), []byte(content), 0o644)
+		sum := sha256.Sum256([]byte(content))
+		hashes.Set("package/"+name, hex.EncodeToString(sum[:]))
+	}
+	writeFile(t, receiptPath, []byte(py.MustDumps(receipt, py.DumpOptions{Indent: 2, SortKeys: true})+"\n"), 0o644)
+}
+
+// PR #326 review #2: the new index.ts runs ~/.local/bin/gpu-provider; replacing the Python-era one before the kit
+// builds it would leave /gpu without a kit (stop and down included) on a working kit.
+func TestAPiSyncKeepsAPythonEraKitsPiGPUPackageUntilTheKitBuildsItsGoCommands(t *testing.T) {
+	gpuKitEnv(t)
+	var home, pkg string
+	for _, components := range [][]string{{"pi", "vast-llm"}, {"pi"}} {
+		home = tempHome(t)
+		pkg = filepath.Join(home, ".pi/agent/packages/pi-gpu")
+		pythonEraKit(t, home, "")
+		pythonEraPackage(t, home)
+		a, err := syncKits(t, home, false, components...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", components, err, a.out)
+		}
+		for _, name := range piGPUFormer {
+			if got := string(readFile(t, filepath.Join(pkg, name))); got != piGPUFormerContent(name) {
+				t.Errorf("%v: %s replaced: %q", components, name, got)
+			}
+		}
+		want := "[bootstrap] Keeping the installed Pi package " + pkg + ": a GPU kit still runs on its Python-era helpers " +
+			"(vast-llm); installer/sync.py install --yes --components vast-llm builds its Go commands and replaces the package"
+		if !strings.Contains(a.out.String(), want) {
+			t.Errorf("%v: no keeping line\n%s", components, a.out)
+		}
+		if !fileExists(filepath.Join(home, ".pi/agent/AGENTS.md")) {
+			t.Errorf("%v: the rest of Pi not synced", components)
+		}
+	}
+	// With its Go commands the kit, synced after Pi, replaces the package and its receipt.
+	repo := fixtureRepo(t)
+	if _, err := fixture.ProvideFakeGo(home, repo); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := syncKits(t, home, false, "pi", "vast-llm"); err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	for _, name := range piGPUFormer {
+		if !reflect.DeepEqual(readFile(t, filepath.Join(pkg, name)), readFile(t, filepath.Join(repo, "pi-packages/pi-gpu", name))) {
+			t.Errorf("%s not replaced", name)
+		}
+	}
+	files := py.Dict(py.Dict(readJSON(t, filepath.Join(home, ".local/share/vast-llm/.loomatic-managed.json"))).Value("files"))
+	sum := sha256.Sum256(readFile(t, filepath.Join(repo, "pi-packages/pi-gpu/index.ts")))
+	if got := py.Str(files.Value("package/index.ts")); got != hex.EncodeToString(sum[:]) {
+		t.Errorf("receipt package/index.ts %s", got)
+	}
+	// Then a Pi sync syncs it again.
+	writeFile(t, filepath.Join(pkg, "README.md"), []byte("stale\n"), 0o644)
+	a, err := syncKits(t, home, false, "pi")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	if strings.Contains(a.out.String(), "Keeping the installed Pi package") ||
+		!reflect.DeepEqual(readFile(t, filepath.Join(pkg, "README.md")), readFile(t, filepath.Join(repo, "pi-packages/pi-gpu/README.md"))) {
+		t.Errorf("README.md not synced again\n%s", a.out)
+	}
+}
+
+// PR #326 review #3: a hand-edited Python-era kit this run leaves as it is (StoppedComponents) must not fail the whole
+// sync in the preflight.
+func TestWithoutThePinnedGoThePreflightLeavesAStoppedKitAlone(t *testing.T) {
+	gpuKitEnv(t)
+	home := tempHome(t)
+	code := pythonEraKit(t, home, "vast-llm")
+	a, err := syncKits(t, home, false, "pi", "vast-llm")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	if !a.StoppedComponents["vast-llm"] || !strings.Contains(a.out.String(), "Configuration only: vast-llm not synced: ") {
+		t.Errorf("stopped %v\n%s", a.StoppedComponents, a.out)
+	}
+	if got := string(readFile(t, filepath.Join(code, "vast-llm"))); got != "# edited by hand\n" {
+		t.Errorf("launcher %q", got)
+	}
+	if !fileExists(filepath.Join(home, ".pi/agent/AGENTS.md")) {
+		t.Error("Pi not synced")
+	}
+}
