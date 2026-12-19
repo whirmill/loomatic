@@ -7,13 +7,14 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"os"
 	"os/exec"
 )
 
-type config struct{ APIKey, Password, Name string }
+type config struct{ APIKey, APIToken, Password, Name, Shell string }
 
 var (
 	command, script                       = "make check", "echo hi"
@@ -26,7 +27,13 @@ var (
 	cfg                                   = config{}
 	ref, head                             = "refs/heads/feat", "deadbeef"
 	logger                                = slog.Default()
+	secrets, credentials, authTokens      = []string{"x"}, "x", []string{"x"}
+	environ                               = map[string]string{}
+	insecure                              = false
+	python                                = "python3"
 )
+
+const sh = "/bin/sh"
 
 func git(args ...string) error { return exec.Command("git", args...).Run() }
 
@@ -41,6 +48,33 @@ func shell() {
 	_ = exec.CommandContext(ctx, "zsh", "-f", "-c", command)
 	// ruleid: subprocess-shell-true-go
 	argv := []string{"/bin/sh", "-ec", command}
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command(cfg.Shell, "-fc", script, "pi-bootstrap", command)
+	shell, _ := exec.LookPath("zsh")
+	// ruleid: subprocess-shell-true-go
+	_ = exec.CommandContext(ctx, shell, "-c", command)
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command(os.Getenv("SHELL"), "-c", command)
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command(sh, "-c", command)
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command("sh", "-ce", command)
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command("zsh", "-cf", command)
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command("sh", "-c", "--", command)
+	// ruleid: subprocess-shell-true-go
+	_ = []string{"bash", "-c", "--", command}
+	// ruleid: subprocess-shell-true-go
+	_ = exec.Command(`/bin/sh`, `-c`, command)
+	// ok: subprocess-shell-true-go
+	_ = exec.Command("sh", "-c", "--", "command -v zsh")
+	// ok: subprocess-shell-true-go
+	_ = exec.Command(shell, "-fc", `exec "$@"`, "zsh", command)
+	// ok: subprocess-shell-true-go
+	_ = exec.Command(python, "-c", script)
+	// ok: subprocess-shell-true-go
+	_ = exec.Command("jq", "-c", command)
 	// ok: subprocess-shell-true-go
 	_ = exec.Command("sh", "-c", "command -v zsh")
 	// ok: subprocess-shell-true-go
@@ -67,11 +101,42 @@ func semgrep() {
 	_ = exec.Command("semgrep", "login")
 	// ok: semgrep-remote-config-go
 	_ = exec.Command("semgrep", "scan", "--config", ".semgrep", "--metrics", "off", ".")
+	// ruleid: semgrep-remote-config, semgrep-remote-config-go
+	_ = exec.Command("semgrep", "scan", "-c", "auto", ".")
+	// ruleid: semgrep-remote-config, semgrep-remote-config-go
+	_ = exec.Command("semgrep", "scan", "-c=p/default", ".")
+	// ruleid: semgrep-remote-config-go
+	_ = exec.Command("semgrep", "scan", "-cp/default", ".")
+	// ruleid: semgrep-remote-config-go
+	_ = exec.Command("semgrep", "scan",
+		"--config=https://"+ref, ".")
+	// ruleid: semgrep-remote-config-go
+	args := []string{"semgrep", "scan"}
+	args = append(args, "--config", "auto")
+	// ok: semgrep-remote-config-go
+	_ = exec.Command("semgrep", "scan", "--config", ".semgrep", "--color", "auto", ".")
+	// ok: semgrep-remote-config-go
+	_ = exec.Command("semgrep", "scan", "--config", ".semgrep", "p/foo.go", "s/bar.go")
 	// ok: semgrep-remote-config-go
 	_ = exec.Command("gh", "auth", "login")
+	_ = args
+	// ok: semgrep-remote-config, semgrep-remote-config-go
+	// never run semgrep login or semgrep scan --config auto
 }
 
-func secrets() {
+func printed(t interface {
+	Errorf(string, ...any)
+	Logf(string, ...any)
+}) {
+	// ruleid: secret-value-printed-go
+	t.Errorf("the output named %s", password)
+	// ruleid: secret-value-printed-go
+	t.Logf("key %s", apiKey)
+	// ok: secret-value-printed-go
+	t.Errorf("the output named %s", tokenPath)
+}
+
+func secretValues() {
 	// ruleid: secret-value-printed-go
 	fmt.Println(apiKey)
 	// ruleid: secret-value-printed-go
@@ -88,6 +153,20 @@ func secrets() {
 	_, _ = os.Stdout.WriteString(cfg.APIKey)
 	// ruleid: secret-value-printed-go
 	fmt.Println(cfg.Password)
+	// ruleid: secret-value-printed-go
+	fmt.Println(secrets, credentials)
+	// ruleid: secret-value-printed-go
+	fmt.Println(authTokens)
+	// ruleid: secret-value-printed-go
+	log.Printf("token %s", cfg.APIToken)
+	// ruleid: secret-value-printed-go
+	_, _ = io.WriteString(os.Stdout, apiKey)
+	// ruleid: secret-value-printed-go
+	fmt.Println(environ["OPENAI_API_KEY"])
+	// ok: secret-value-printed-go
+	fmt.Println(environ["HOME"])
+	// ok: secret-value-printed-go
+	_, _ = io.WriteString(os.Stdout, cfg.Name)
 	// ok: secret-value-printed-go
 	fmt.Println(hasSecret)
 	// ok: secret-value-printed-go
@@ -121,6 +200,26 @@ func irreversible() {
 	_ = git("branch", "-D", "feat")
 	// ruleid: irreversible-git-in-code-go
 	_ = []string{"git", "clean", "-fdx"}
+	// ruleid: irreversible-git-in-code-go
+	_ = exec.Command("git", "push", "origin", fmt.Sprintf(":%s", ref))
+	// ruleid: irreversible-git-in-code-go
+	_ = exec.Command("git", "push", fmt.Sprintf("--force-with-lease=%s:%s", ref, head), "origin", "main")
+	// ruleid: irreversible-git-in-code-go
+	pushArgs := []string{"git", "push"}
+	pushArgs = append(pushArgs, "--force", "origin", "main")
+	// ruleid: irreversible-git-in-code-go
+	resetArgs := []string{"git", "reset"}
+	resetArgs = append(resetArgs, "--hard", head)
+	// ruleid: irreversible-git-in-code-go
+	branchArgs := []string{"git", "branch"}
+	branchArgs = append(branchArgs, "-D", "feat")
+	// ruleid: irreversible-git-in-code-go
+	cleanArgs := []string{"git", "clean"}
+	cleanArgs = append(cleanArgs, "-fd")
+	// ok: irreversible-git-in-code-go
+	safeArgs := []string{"git", "push"}
+	safeArgs = append(safeArgs, "-u", "origin", fmt.Sprintf("HEAD:%s", ref))
+	_, _, _, _, _ = pushArgs, resetArgs, branchArgs, cleanArgs, safeArgs
 	// ok: irreversible-git-in-code-go
 	_ = git("push", "-u", "origin", "feat")
 	// ok: irreversible-git-in-code-go
@@ -142,6 +241,16 @@ func downloads() {
 	_ = exec.Command("curl", "-k", "https://example.com")
 	// ok: tls-verify-disabled-shell
 	_ = exec.Command("curl", "-fsS", "https://example.com")
+	// ruleid: pipe-to-shell
+	_ = exec.Command("sh", "-c", "echo https://example.com; curl -fsSL https://example.com/install.sh | sh")
+	// ruleid: tls-verify-disabled-shell
+	_ = exec.Command("sh", "-c", "curl -fsS https://example.com -k")
+	// ok: pipe-to-shell
+	// do not run curl https://example.com/install.sh | bash
+	// ok: tls-verify-disabled-shell
+	// never pass curl -k https://example.com
+	// ok: tls-verify-disabled-shell
+	_ = exec.Command("curl", "-fsS", "https://example.com") // never -k
 }
 
 func transport() {
@@ -150,6 +259,12 @@ func transport() {
 	conf := &tls.Config{}
 	// ruleid: tls-verify-disabled-go
 	conf.InsecureSkipVerify = true
+	// ruleid: tls-verify-disabled-go
+	_ = &tls.Config{InsecureSkipVerify: insecure}
+	// ruleid: tls-verify-disabled-go
+	conf.InsecureSkipVerify = os.Getenv("INSECURE") == "1"
+	// ok: tls-verify-disabled-go
+	_ = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: false}
 	// ok: tls-verify-disabled-go
 	_ = &tls.Config{MinVersion: tls.VersionTLS12}
 	// ok: tls-verify-disabled-go

@@ -43,9 +43,9 @@ rules:
     severity: ERROR
     message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
     pattern-either:
-      # Not on a comment line (a note that forbids it is no use of it).
-      - pattern-regex: (?m)^[^#\n]*?\bsemgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
-      - pattern-regex: (?m)^[^#\n]*?\bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
+      # Not on a comment line, # or // (a note that forbids it is no use of it); a URL's :// is no comment.
+      - pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*?\bsemgrep\b[^\n]*?(?:--config|(?<![\w-])-c)(?:[= ]+|["']?\s*,\s*)["']?(?:auto\b|[prs]/|https?://)
+      - pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*?\bsemgrep["']?(?:\s+|\s*,\s*["'])login\b
     paths:
       exclude: ["*.md", "*.txt"]
   - id: secret-value-printed
@@ -101,7 +101,8 @@ rules:
     languages: [generic]
     severity: ERROR
     message: A downloaded script piped to a shell runs unpinned, unverified code; download, check a pinned checksum, then run.
-    pattern-regex: (?m)^[^#\n]*\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:-\S+\s+|\w+=\S*\s+)*)?(?:/\S*/)?(?:ba|z|da|k)?sh\b
+    # Not on a # or // comment line (a URL's :// is no comment).
+    pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:-\S+\s+|\w+=\S*\s+)*)?(?:/\S*/)?(?:ba|z|da|k)?sh\b
     paths:
       exclude: ["*.md", "*.txt"]
   - id: tls-verify-disabled
@@ -118,8 +119,9 @@ rules:
     languages: [generic]
     severity: ERROR
     message: TLS verification disabled in a download (curl -k/--insecure, wget --no-check-certificate).
-    # One command only: the match stops at a pipe, a list operator or a comment (sort -k after curl is no flag).
-    pattern-regex: (?m)^[^#\n]*?(?:\bcurl\b[^\n|;&#]*?[\s"'](?:-[a-zA-Z]*k[a-zA-Z]*|--insecure)(?=[\s"',]|$)|\bwget\b[^\n|;&#]*?--no-check-certificate\b)
+    # One command only: the match stops at a pipe, a list operator or a comment, # or // (sort -k after curl is no
+    # flag); a URL's :// is no comment.
+    pattern-regex: (?m)^(?:(?!#|(?<!:)//)[^\n])*?(?:\bcurl\b(?:(?!(?<!:)//)[^\n|;&#])*?[\s"'](?:-[a-zA-Z]*k[a-zA-Z]*|--insecure)(?=[\s"',]|$)|\bwget\b(?:(?!(?<!:)//)[^\n|;&#])*?--no-check-certificate\b)
     paths:
       exclude: ["*.md", "*.txt"]
   - id: shell-background-ampersand
@@ -138,7 +140,7 @@ rules:
           wait ...
     paths:
       # Remote GPU hosts have no mux: their setup scripts own their background jobs with pid files.
-      exclude: ["tools/gpu/**/remote/**"]
+      exclude: ["/tools/gpu/**/remote/**"]
   # Go equivalents (#312): the same intents for the Go port; the generic rules above (semgrep-remote-config,
   # pipe-to-shell, tls-verify-disabled-shell) already scan Go files line by line.
   - id: subprocess-shell-true-go
@@ -152,12 +154,19 @@ rules:
           - pattern: exec.Command($SH, ..., $C, $CMD, ...)
           - pattern: exec.CommandContext($CTX, $SH, ..., $C, $CMD, ...)
           - pattern: '[]string{$SH, ..., $C, $CMD, ...}'
+          # A -- before the command string cannot hide it.
+          - pattern: exec.Command($SH, ..., $C, "--", $CMD, ...)
+          - pattern: exec.CommandContext($CTX, $SH, ..., $C, "--", $CMD, ...)
+          - pattern: '[]string{$SH, ..., $C, "--", $CMD, ...}'
       - metavariable-regex:
           metavariable: $SH
-          regex: ^"(?:/\S*/)?(?:ba|z|da|k)?sh"$
+          # A shell named by a literal ("/bin/sh", `zsh`), a shell-named variable or field (shell, sh, cfg.Shell,
+          # what LookPath resolved) or $SHELL; python3 -c and git -c are no shell.
+          regex: ^(?:["`](?:/\S*/)?(?:ba|z|da|k)?sh["`]|(?:\w+\.)*(?:\w*(?i:shell)|(?:ba|z|da|k)?sh)|os\.Getenv\("SHELL"\))$
       - metavariable-regex:
           metavariable: $C
-          regex: ^"-[a-zA-Z]*c"$
+          # -c alone or grouped with other flags (-ec, -fc, -ce, -cx).
+          regex: ^["`]-[a-zA-Z]*c[a-zA-Z]*["`]$
       # A constant command string is the code's own.
       - metavariable-pattern:
           metavariable: $CMD
@@ -170,18 +179,42 @@ rules:
     languages: [go]
     severity: ERROR
     message: Semgrep runs with local rules only; --config/-c auto, registry packs, URLs and semgrep login are forbidden.
-    # The generic semgrep-remote-config sees one line; this one sees an argv split over lines.
-    patterns:
-      - pattern-either:
-          - pattern: $F(..., $S, ..., $V, ...)
-          - pattern: '[]string{..., $S, ..., $V, ...}'
-      - metavariable-regex:
-          metavariable: $S
-          regex: ^"(?:\S*/)?semgrep"$
-      - metavariable-regex:
-          metavariable: $V
-          # --config auto and -c p/x are two arguments, --config=auto one; login is the subcommand.
-          regex: ^"(?:(?:--config=|-c=?)?(?:auto|[prs]/.*|https?://.*)|login)"$
+    # The generic semgrep-remote-config sees one line; this one sees an argv split over lines or appended to.
+    pattern-either:
+      # --config auto, -c p/x: the flag, then its value (--color auto and a p/foo.go target are no config).
+      - patterns:
+          - pattern-either:
+              - pattern: $F(..., $S, ..., $FLAG, $V, ...)
+              - pattern: '[]string{..., $S, ..., $FLAG, $V, ...}'
+              - pattern: |
+                  $ARGS := []string{..., $S, ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $FLAG, $V, ...)
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^"(?:\S*/)?semgrep"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"(?:--config|-c)"$
+          - metavariable-regex:
+              metavariable: $V
+              # The source text, so a built URL counts too ("https://" + host).
+              regex: ^"(?:auto"|[prs]/|https?://)
+      # --config=auto, -cp/x: one argument; login is the subcommand.
+      - patterns:
+          - pattern-either:
+              - pattern: $F(..., $S, ..., $V, ...)
+              - pattern: '[]string{..., $S, ..., $V, ...}'
+              - pattern: |
+                  $ARGS := []string{..., $S, ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $V, ...)
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^"(?:\S*/)?semgrep"$
+          - metavariable-regex:
+              metavariable: $V
+              regex: ^"(?:(?:--config=|-c=?)(?:auto"|[prs]/|https?://)|login")
   - id: secret-value-printed-go
     languages: [go]
     severity: WARNING
@@ -197,22 +230,27 @@ rules:
               - pattern: $LOG.$M(..., <... $X ...>, ...)
               - metavariable-regex:
                   metavariable: $M
-                  regex: ^(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln|Debug|Info|Warn|Error|Log|DebugContext|InfoContext|WarnContext|ErrorContext|LogAttrs)$
+                  # log, slog and testing (t.Logf, t.Errorf: a test's output); fmt.Errorf builds a message to show.
+                  regex: ^(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln|Debug|Info|Warn|Error|Errorf|Log|Logf|DebugContext|InfoContext|WarnContext|ErrorContext|LogAttrs)$
           - pattern: $W.WriteString(<... $X ...>)
           - pattern: $W.Write([]byte(<... $X ...>))
+          - pattern: io.WriteString($W, <... $X ...>)
       - pattern-either:
-          # A name or field that carries a secret: apiKey, authToken, githubToken, cfg.Password, client_secret;
-          # hasSecret, maskedPassword, tokenPath, secretFile, maxTokens and the like only describe one.
+          # A name or field that carries a secret: apiKey, authToken, githubToken, cfg.APIToken, secrets,
+          # cfg.Password, client_secret; hasSecret, maskedPassword, tokenPath, secretFile, maxTokens and the like
+          # only describe one.
           - patterns:
               - pattern: $X
               - metavariable-regex:
                   metavariable: $X
-                  regex: ^(?:\w+\.)*(?!(?i:has|is|no|redacted|masked|empty|missing)(?:_|[A-Z]))\w*?(?:(?i:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer)|_[Tt]oken|[a-z0-9]Token|_TOKEN)(?!(?:s|S)?_?(?i:path|file|name|names|len|count|present|exists|env|var|ref|id|kind|type|limit)(?:_|[A-Z0-9]|\b))(?!s\b)\w*$
-          # The value of an environment variable named as a secret: os.Getenv("GITHUB_TOKEN").
+                  # A plural ...Tokens is a count (maxTokens); secrets, passwords, apiKeys, authTokens are values.
+                  regex: ^(?:\w+\.)*(?!(?i:has|is|no|redacted|masked|empty|missing)(?:_|[A-Z]))\w*?(?:(?i:secret|passw(?:or)?d|api_?key|private_?key|credential|access_?token|auth_?token|bearer)|(?:_[Tt]oken|[a-zA-Z0-9]Token|_TOKEN)(?!s\b))(?!(?:s|S)?_?(?i:path|file|name|names|len|count|present|exists|env|var|ref|id|kind|type|limit)(?:_|[A-Z0-9]|\b))\w*$
+          # The value of an environment variable named as a secret: os.Getenv("GITHUB_TOKEN"), environ["API_KEY"].
           - patterns:
               - pattern-either:
                   - pattern: os.Getenv($K)
                   - pattern: os.LookupEnv($K)
+                  - pattern: $MAP[$K]
               - metavariable-regex:
                   metavariable: $K
                   regex: (?i)^"\w*?(?:secret|passw(?:or)?d|api_?key|private_?key|credential|token|bearer)\w*"$
@@ -227,27 +265,52 @@ rules:
           - pattern-either:
               - pattern: '[]string{..., "push", ..., $A, ...}'
               - pattern: $F(..., "push", ..., $A, ...)
-          # The argument's source text, so a built one counts too ("--force-with-lease="+ref, ":"+ref).
+              # An argv appended to (args = append(args, "--force")).
+              - pattern: |
+                  $ARGS := []string{..., "push", ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $A, ...)
+          # The argument's source text, so a built one counts too ("--force-with-lease="+ref, ":"+ref,
+          # fmt.Sprintf(":%s", ref)).
           - metavariable-regex:
               metavariable: $A
-              regex: ^"(?:-f"|--force(?:-with-lease|-if-includes)?(?:"|=)|--delete"|-d"|--mirror"|--prune"|:|\+)
+              regex: ^(?:"(?:-f"|--force(?:-with-lease|-if-includes)?(?:"|=)|--delete"|-d"|--mirror"|--prune"|:|\+)|fmt\.Sprintf\("(?::|\+|--force(?:-with-lease|-if-includes)?=))
       - pattern: '[]string{..., "reset", ..., "--hard", ...}'
       - pattern: $F(..., "reset", ..., "--hard", ...)
+      - pattern: |
+          $ARGS := []string{..., "reset", ...}
+          ...
+          $ARGS = append($ARGS, ..., "--hard", ...)
       - pattern: '[]string{..., "branch", ..., "-D", ...}'
       - pattern: $F(..., "branch", ..., "-D", ...)
+      - pattern: |
+          $ARGS := []string{..., "branch", ...}
+          ...
+          $ARGS = append($ARGS, ..., "-D", ...)
       - patterns:
           - pattern-either:
               - pattern: '[]string{..., "clean", ..., $A, ...}'
               - pattern: $F(..., "clean", ..., $A, ...)
+              - pattern: |
+                  $ARGS := []string{..., "clean", ...}
+                  ...
+                  $ARGS = append($ARGS, ..., $A, ...)
           - metavariable-regex:
               metavariable: $A
               regex: ^"(?:-[a-zA-Z]*f[a-zA-Z]*|--force)"$
     paths:
-      exclude: ["**/tests/**", "*_test.go", "tests/gokit/**"]
+      # **/tests/** covers the root tests/ (tests/gokit) too.
+      exclude: ["**/tests/**", "*_test.go"]
   - id: tls-verify-disabled-go
     languages: [go]
     severity: ERROR
     message: TLS verification disabled; keep the default configuration and fix the trust store instead.
-    pattern-either:
-      - pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
-      - pattern: $CFG.InsecureSkipVerify = true
+    # Anything but a literal false may disable it (a flag, a setting, an expression); false is the zero value.
+    patterns:
+      - pattern-either:
+          - pattern: 'tls.Config{..., InsecureSkipVerify: $V, ...}'
+          - pattern: $CFG.InsecureSkipVerify = $V
+      - metavariable-pattern:
+          metavariable: $V
+          patterns:
+            - pattern-not: "false"
