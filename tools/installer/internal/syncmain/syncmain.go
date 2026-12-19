@@ -165,9 +165,13 @@ func report(err error, stderr io.Writer) int {
 	var failure *runner.BootstrapError
 	var stopped *app.Terminated
 	var value *app.ValueError
+	var unavailable *app.Unavailable
 	switch {
 	case errors.As(err, &stopped):
 		return stopped.ExitCode()
+	case errors.As(err, &unavailable):
+		fmt.Fprintf(stderr, "bootstrap error: %s\n", unavailable.Message)
+		return unavailable.ExitCode()
 	case errors.As(err, &aborted):
 		fmt.Fprintln(stderr, aborted.Message)
 	case errors.As(err, &failure):

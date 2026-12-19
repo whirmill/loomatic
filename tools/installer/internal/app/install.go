@@ -976,7 +976,8 @@ func osErrorText(err error) string {
 }
 
 // valueToBootstrap is _locked_apply_install's `except ValueError as error: raise BootstrapError(str(error))`: a
-// refusal a planner raised becomes the installer's error; an OSError (and a stop by signal) stays what it is.
+// refusal a planner raised becomes the installer's error; an OSError, a stop by signal and an Unavailable (exit 69) stay
+// what they are.
 func valueToBootstrap(err error) error {
 	var bootstrap *runner.BootstrapError
 	var stopped *Terminated
@@ -984,8 +985,10 @@ func valueToBootstrap(err error) error {
 	var linkError *os.LinkError
 	var syscallError *os.SyscallError
 	var program *runner.Program
+	var unavailable *Unavailable
 	if errors.As(err, &bootstrap) || errors.As(err, &stopped) || errors.As(err, &pathError) ||
-		errors.As(err, &linkError) || errors.As(err, &syscallError) || errors.As(err, &program) {
+		errors.As(err, &linkError) || errors.As(err, &syscallError) || errors.As(err, &program) ||
+		errors.As(err, &unavailable) {
 		return err
 	}
 	return &runner.BootstrapError{Message: err.Error()}

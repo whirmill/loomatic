@@ -75,6 +75,7 @@ type Args struct {
 	Yes, PinSelection, UnpinSelect  bool
 	Profile, Overlay, OverlayMachin *string
 	MuxBackend                      string
+	BinarySource                    string
 	Format, Kind                    string
 }
 
@@ -140,6 +141,12 @@ func Parse(argv []string, deps Deps) (*Args, int, bool) {
 		"says which; with none, the interactive selector asks, and --yes installs no backend and says how to "+
 		"choose. On Linux, Herdr is the local terminal UI and Rex a server. Same file as `loomux backend set` "+
 		"(docs/loomux.md, Backend choice).", "--mux-backend").Choices(app.MuxBackends...)
+	install.String(&args.BinarySource, "Where Loomatic's Go commands come from, recorded in the install record so "+
+		"later installs, the configuration-only sync included, reapply it (default: the recorded one, else source). "+
+		"source: built from this checkout with the pinned Go. release: the release whose tag is exactly this "+
+		"checkout's commit, installed with mise (github:whirmill/loomatic) and checked against its SHA256SUMS and "+
+		"provenance attestation; on any other commit they build with the pinned Go where it is, else the install "+
+		"stops (exit 69). See docs/bootstrap.md, Binary source.", "--binary-source").Choices(app.BinarySources...)
 
 	doctor := parser.Command("doctor", "Validate manifest and platform state.")
 	homeDoctor := doctor.String(&doctorHome, "Target home directory.", "--home")
@@ -437,6 +444,7 @@ func restrictedInstall(a *app.App, args *Args, profile *app.Profile, deps Deps) 
 		{"--dependencies", given(or(args.Dependencies, "DEPENDENCIES", deps))},
 		{"--pin-selection", args.PinSelection}, {"--unpin-selection", args.UnpinSelect},
 		{"--mux-backend", args.MuxBackend != ""},
+		{"--binary-source", args.BinarySource != ""},
 		{"--overlay", args.Overlay != nil && *args.Overlay != "" && *args.Overlay != "none"},
 		{"--overlay-machine", args.OverlayMachin != nil && *args.OverlayMachin != ""},
 	} {
@@ -569,6 +577,14 @@ func install(args *Args, deps Deps, newApp func(string, bool) (*app.App, error))
 		return 0, err
 	}
 	a.ToldMuxBackend = args.MuxBackend
+	a.ToldBinarySource = args.BinarySource
+	if source := a.BinarySource(); source != app.SourceBuild {
+		why := "--binary-source"
+		if args.BinarySource == "" {
+			why = "the install record names it; --binary-source source leaves it"
+		}
+		a.Runner.Logf("Binary source: %s (%s)", source, why)
+	}
 	pinned, err := a.PinnedSelection()
 	if err != nil {
 		return 0, err

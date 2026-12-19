@@ -180,6 +180,9 @@ func (a *App) goReadyNow(name string) (bool, error) {
 	if a.Runner.DryRun {
 		return true, nil
 	}
+	if a.ReleaseBin() != "" {
+		return true, nil // the verified release of the checkout's commit provides them (release.go)
+	}
 	goPath, err := a.MiseGo()
 	if err != nil {
 		return false, err
@@ -188,10 +191,14 @@ func (a *App) goReadyNow(name string) (bool, error) {
 		return a.GoModulesReady(name, goPath), nil
 	}
 	version := filepath.Base(filepath.Dir(filepath.Dir(goPath)))
+	release := a.releaseWhy()
 	if a.SkipDependencyInstall {
 		builds := "they build"
 		if a.GoOnly(name) {
 			builds = "its Go commands build"
+		}
+		if release != "" {
+			builds = "the binary source is release, but " + release + ", and " + builds
 		}
 		a.Runner.Log(a.goSkippedLine(name, fmt.Sprintf("%s with the pinned Go %s (installer/mise.toml), which is not "+
 			"at %s; an explicit install puts it there: %s --components %s", builds, version, goPath, ExplicitInstall,
@@ -206,6 +213,14 @@ func (a *App) goReadyNow(name string) (bool, error) {
 				a.goCommands(name))
 		}
 		return false, nil
+	}
+	if release != "" {
+		// The release source never installs the Go itself: a checkout that is no release's builds with a Go already
+		// there, or stops here.
+		return false, &Unavailable{fmt.Sprintf("binary source release: %s, and %s's Go commands then build from the "+
+			"checkout with the pinned Go %s, which is not at %s: check out a release tag (git checkout vX.Y.Z), or "+
+			"install with --binary-source source (the pinned Go is installed and builds them)", release, name, version,
+			goPath)}
 	}
 	return false, runner.Errorf("%s's Go commands need the pinned Go %s at %s: %s --components %s installs it (mise "+
 		"install --locked)", name, version, goPath, ExplicitInstall, name)
@@ -323,20 +338,30 @@ func (a *App) SyncGoLink(link, target string) error {
 	return os.Rename(placed, link)
 }
 
-// InstallGoBinary builds the command package of component with the pinned Go and places it at target as a managed
-// real file; false when the component is stopped (nothing built).
+// InstallGoBinary places the command package of component at target as a managed real file: the verified release's
+// command with the release binary source (ReleaseBin), else one built with the pinned Go; false when the component is
+// stopped (nothing built).
 func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	ready, err := a.GoReady(component)
 	if err != nil || !ready {
 		return false, err
 	}
+	bin := a.ReleaseBin()
 	goPath, err := a.MiseGo()
-	if err != nil {
+	if err != nil && bin == "" {
 		return false, err
 	}
+	origin := "built from ./" + pkg
+	if bin != "" {
+		origin = "from the release " + a.release.tag + " (" + filepath.Base(pkg) + ")"
+	}
 	if a.Runner.DryRun {
-		a.Runner.Logf("Would build %s from ./%s with the pinned Go %s (go build %s)", target, pkg, goPath,
-			strings.Join(gobuild.BuildFlags, " "))
+		if bin != "" {
+			a.Runner.Logf("Would install %s %s", target, origin)
+		} else {
+			a.Runner.Logf("Would build %s from ./%s with the pinned Go %s (go build %s)", target, pkg, goPath,
+				strings.Join(gobuild.BuildFlags, " "))
+		}
 		return true, nil
 	}
 	if err := a.MaterializeRepoBackedTargetPath(target); err != nil {
@@ -345,19 +370,26 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	if err := a.EnsureDirectory(filepath.Dir(target)); err != nil {
 		return false, err
 	}
-	staging, err := os.MkdirTemp("", "bootstrap-go-")
-	if err != nil {
-		return false, err
-	}
-	defer os.RemoveAll(staging)
-	built, err := gobuild.BuildBinary(goPath, a.RepoRoot, pkg, filepath.Join(staging, filepath.Base(target)),
-		a.env(), a.Runner.Run)
-	if err != nil {
-		var buildError *gobuild.Error
-		if as(err, &buildError) {
-			return false, runner.Errorf("%s", buildError.Message)
+	var built string
+	if bin != "" {
+		if built, err = a.releaseCommand(bin, pkg); err != nil {
+			return false, err
 		}
-		return false, err
+	} else {
+		staging, err := os.MkdirTemp("", "bootstrap-go-")
+		if err != nil {
+			return false, err
+		}
+		defer os.RemoveAll(staging)
+		built, err = gobuild.BuildBinary(goPath, a.RepoRoot, pkg, filepath.Join(staging, filepath.Base(target)),
+			a.env(), a.Runner.Run)
+		if err != nil {
+			var buildError *gobuild.Error
+			if as(err, &buildError) {
+				return false, runner.Errorf("%s", buildError.Message)
+			}
+			return false, err
+		}
 	}
 	builtData, err := os.ReadFile(built)
 	if err != nil {
@@ -365,7 +397,7 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	}
 	if current, err := os.ReadFile(target); err == nil && isFile(target) && !isLink(target) &&
 		bytes.Equal(current, builtData) && executableAccess(target) {
-		a.Runner.Logf("%s is current (built from ./%s)", target, pkg)
+		a.Runner.Logf("%s is current (%s)", target, origin)
 		return true, nil
 	}
 	if lexists(target) {
@@ -378,7 +410,7 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 			return false, err
 		}
 	}
-	a.Runner.Logf("Installing %s built from ./%s", target, pkg)
+	a.Runner.Logf("Installing %s %s", target, origin)
 	handle, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".")
 	if err != nil {
 		return false, err

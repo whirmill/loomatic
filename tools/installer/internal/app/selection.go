@@ -368,7 +368,7 @@ func (a *App) ReadInstallRecord() *py.Object {
 }
 
 // WriteInstallRecord records what this install brought the home to: the machine's selection (components and
-// opt-ins, the pinned selection, the remembered overlay, the profile), read by later installs.
+// opt-ins, the pinned selection, the remembered overlay, the profile, the binary source), read by later installs.
 func (a *App) WriteInstallRecord(components []string) error {
 	if a.Runner.DryRun {
 		return nil
@@ -436,6 +436,14 @@ func (a *App) WriteInstallRecord(components []string) error {
 	}
 	if py.Truthy(profile) {
 		record.Set(RecordKey, profile)
+	}
+	// The binary source (release.go): --binary-source, else the former record's; source, the default, is not written.
+	var source any = previous.Value(BinarySourceKey)
+	if a.ToldBinarySource != "" {
+		source = a.ToldBinarySource
+	}
+	if py.Truthy(source) && !py.Equal(source, SourceBuild) {
+		record.Set(BinarySourceKey, source)
 	}
 	var pinned any = previous.Value(manifest.PinnedKey)
 	if a.PinnedRecord != nil {
