@@ -1,0 +1,353 @@
+package lane
+
+// The route plan of `lane start --role`, the billing check and `lane route` (routing.py).
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+)
+
+// RoutePlan is what --role resolved to, before anything is checked.
+type RoutePlan struct {
+	Role      string
+	Routes    []Route
+	Explicit  []string
+	Path      string
+	Mode      string // "auto", "pinned" or "off"
+	OffReason string
+	Routed    bool
+	Pinned    int
+	First     int
+	FirstWhys []string
+}
+
+// Primary is entry 1.
+func (p *RoutePlan) Primary() Route { return p.Routes[0] }
+
+// Line is the route line `start` prints once, for the entry (0-based) it took.
+func (p *RoutePlan) Line(index int) string {
+	route := p.Routes[index]
+	if !p.Routed {
+		return fmt.Sprintf("role %s: %s (explicit --kind, --model, --effort; no [roles.%s] route in %s)", p.Role,
+			route.Shown(), p.Role, p.Path)
+	}
+	pinned := ""
+	if len(p.Explicit) > 0 && index == 0 {
+		pinned = "; explicit --" + strings.Join(p.Explicit, ", --")
+	}
+	which := ""
+	if index > 0 {
+		which = fmt.Sprintf(" route %d/%d", index+1, len(p.Routes))
+	}
+	return fmt.Sprintf("role %s%s: %s (from %s%s)", p.Role, which, route.Shown(), p.Path, pinned)
+}
+
+// BillingPlan is what a forwarded start's billing check needs (its table path here, whether the role had a table
+// route, which flags were explicit).
+type BillingPlan struct {
+	Path     string
+	Routed   bool
+	Explicit []string
+}
+
+// RoleArgs are the start arguments routing reads and sets ("" and nil for None).
+type RoleArgs struct {
+	Kind, Model, Effort string
+	HasKind, HasModel   bool
+	HasEffort           bool
+	Role                string
+	Route               *int
+	NoFallback          bool
+	Fallback            bool
+	Resume              *string
+	WalkFrom            int
+	WalkEarlier         []string
+	WalkWhy             string
+	RoutePlan           *RoutePlan
+	BillingPlan         *BillingPlan
+}
+
+// Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role.
+func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
+	if args.Fallback {
+		return nil, Fail("--fallback is retired (#221): `start --role` walks the role's route chain by itself, and " +
+			"--route N starts its entry N as it is (--route 2: the former declared fallback)")
+	}
+	if args.Role == "" {
+		if args.Route != nil || args.NoFallback {
+			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
+		}
+		return nil, nil
+	}
+	if args.Route != nil && args.NoFallback {
+		return nil, Fail("--route and --no-fallback exclude each other")
+	}
+	if args.Resume != nil && (args.Route != nil || args.NoFallback) {
+		return nil, Fail("--route and --no-fallback are refused with --resume: a resumed session keeps its own " +
+			"harness (pass the --kind/--model it ran on)")
+	}
+	if path == "" {
+		path = TablePath()
+	}
+	role := args.Role
+	chains := Chains{Of: map[string][]Route{}}
+	if !(contains(ExplicitRoles, role) && !isFile(path)) {
+		var err error
+		if chains, err = LoadTable(path); err != nil {
+			return nil, err
+		}
+	}
+	chain, routed := chains.Of[role]
+	if !routed && contains(ExplicitRoles, role) {
+		return explicitPlan(args, role, path)
+	}
+	if !routed {
+		return nil, Fail("%s has no [roles.%s]: add it or pass --kind/--model/--effort (never another role's route "+
+			"instead)", path, role)
+	}
+	var explicit []string
+	if args.HasModel {
+		explicit = append(explicit, "model")
+	}
+	if args.HasEffort {
+		explicit = append(explicit, "effort")
+	}
+	if args.Route != nil {
+		number := *args.Route
+		if len(explicit) > 0 || args.HasKind {
+			return nil, Fail("--route %d takes entry %d of the chain as it is: drop --kind, --model and --effort",
+				number, number)
+		}
+		if number < 1 || number > len(chain) {
+			return nil, Fail("--route %d: role %s's chain in %s has %d route(s) (1..%d)", number, role, path, len(chain),
+				len(chain))
+		}
+		return &RoutePlan{Role: role, Routes: chain, Path: path, Mode: "pinned", OffReason: fmt.Sprintf("--route %d",
+			number), Routed: true, Pinned: number - 1}, nil
+	}
+	first := chain[0]
+	if args.HasKind && args.Kind != first.Kind {
+		return nil, Fail("--kind %s differs from role %s's kind %s in %s: its model and effort belong to that kind; "+
+			"drop --role and pass --kind/--model/--effort instead", args.Kind, role, first.Kind, path)
+	}
+	primary := Route{Role: role, Kind: first.Kind, Model: first.Model, Effort: first.Effort}
+	if args.HasModel {
+		primary.Model = args.Model
+	}
+	if args.HasEffort {
+		primary.Effort, primary.EmptyEffort = args.Effort, args.Effort == ""
+	}
+	off := ""
+	switch {
+	case len(chain) == 1:
+		off = "none declared"
+	case args.NoFallback:
+		off = "--no-fallback"
+	case args.Resume != nil:
+		off = "--resume keeps its harness"
+	case len(explicit) > 0:
+		off = fmt.Sprintf("explicit --%s pin route 1", strings.Join(explicit, ", --"))
+	}
+	routes := append([]Route{primary}, chain[1:]...)
+	if args.WalkFrom > 0 {
+		if off != "" || args.WalkFrom >= len(chain) {
+			return nil, Fail("role %s's chain in %s has no route after route %d/%d: nothing to walk on to (--route N "+
+				"starts a given entry)", role, path, args.WalkFrom, len(chain))
+		}
+		earlier := args.WalkEarlier
+		if len(earlier) > args.WalkFrom-1 {
+			earlier = earlier[:args.WalkFrom-1]
+		}
+		earlier = append([]string{}, earlier...)
+		for len(earlier) < args.WalkFrom-1 {
+			earlier = append(earlier, fmt.Sprintf("not taken before route %d", args.WalkFrom))
+		}
+		failed := orDefault(args.WalkWhy, fmt.Sprintf("lane reroute after route %d", args.WalkFrom))
+		return &RoutePlan{Role: role, Routes: routes, Explicit: explicit, Path: path, Mode: "auto", Routed: true,
+			First: args.WalkFrom, FirstWhys: append(earlier, failed)}, nil
+	}
+	mode := "auto"
+	if off != "" {
+		mode = "off"
+	}
+	return &RoutePlan{Role: role, Routes: routes, Explicit: explicit, Path: path, Mode: mode, OffReason: off,
+		Routed: true}, nil
+}
+
+// explicitPlan is an ExplicitRoles role without [roles.<role>]: the caller's --kind, --model and --effort.
+func explicitPlan(args *RoleArgs, role, path string) (*RoutePlan, error) {
+	var missing []string
+	for _, pair := range [][2]string{{"kind", args.Kind}, {"model", args.Model}, {"effort", args.Effort}} {
+		if strings.TrimSpace(pair[1]) == "" {
+			missing = append(missing, "--"+pair[0])
+		}
+	}
+	lacks := fmt.Sprintf("%s does not exist (no [roles.%s])", path, role)
+	if isFile(path) {
+		lacks = fmt.Sprintf("%s has no [roles.%s]", path, role)
+	}
+	if len(missing) > 0 {
+		verb := "were"
+		if len(missing) == 1 {
+			verb = "was"
+		}
+		return nil, Fail("%s and %s %s not passed (or blank): add [roles.%s] to it, or pass --kind, --model and "+
+			"--effort with --role %s (never another role's route instead)", lacks, strings.Join(missing, ", "), verb,
+			role, role)
+	}
+	if args.Route != nil {
+		return nil, Fail("--route %d: %s, so no route chain is declared: drop --route", *args.Route, lacks)
+	}
+	off := fmt.Sprintf("no [roles.%s]: explicit --kind, --model, --effort", role)
+	if args.NoFallback {
+		off = "--no-fallback"
+	} else if args.Resume != nil {
+		off = "--resume keeps its harness"
+	}
+	return &RoutePlan{Role: role, Routes: []Route{{Role: role, Kind: args.Kind, Model: args.Model, Effort: args.Effort}},
+		Explicit: append([]string{}, routeFields...), Path: path, Mode: "off", OffReason: off, Routed: false}, nil
+}
+
+// Take starts on route: its kind, model and effort become the start's; an effort given empty stays given, so
+// CheckBilling refuses it here and a forwarded start passes it on (Python's take keeps "" apart from None).
+func Take(args *RoleArgs, route Route) {
+	args.Kind, args.Model, args.Effort = route.Kind, route.Model, route.Effort
+	args.HasKind, args.HasModel, args.HasEffort = true, route.Model != "", route.Effort != "" || route.EmptyEffort
+}
+
+// PiRoute is a Pi --model as provider, model and thinking suffix.
+type PiRoute struct{ Provider, Model, Thinking string }
+
+// PiRouteOf is a Pi --model as provider, model and thinking suffix; nil when it names no provider.
+func PiRouteOf(model string) *PiRoute {
+	if model == "" || hasSpace(model) {
+		return nil
+	}
+	provider, name, found := strings.Cut(model, "/")
+	if !found || provider == "" || name == "" {
+		return nil
+	}
+	if index := strings.LastIndex(name, ":"); index > 0 {
+		base, suffix := name[:index], name[index+1:]
+		if _, ok := effortRank(suffix); ok {
+			return &PiRoute{provider, base, strings.ToLower(suffix)}
+		}
+	}
+	return &PiRoute{provider, name, ""}
+}
+
+// MeteredRoute is whether a route is billed per use.
+func MeteredRoute(kind string, pi *PiRoute) bool {
+	return kind == "pi" && (pi == nil || !contains(PISubscriptions, strings.ToLower(pi.Provider)))
+}
+
+// CheckBilling is the one billing validator, run once per attempted route: the line to print for an allowed metered
+// route, else "".
+func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
+	var planPath string
+	var routed bool
+	var explicitFlags []string
+	hasPlan := false
+	if args.RoutePlan != nil {
+		hasPlan, planPath, routed, explicitFlags = true, args.RoutePlan.Path, args.RoutePlan.Routed, args.RoutePlan.Explicit
+	} else if args.BillingPlan != nil {
+		hasPlan, planPath, routed, explicitFlags = true, args.BillingPlan.Path, args.BillingPlan.Routed,
+			args.BillingPlan.Explicit
+	}
+	if billing == nil {
+		path := TablePath()
+		if hasPlan {
+			path = planPath
+		}
+		loaded, err := LoadBilling(path)
+		if err != nil {
+			return "", err
+		}
+		billing = &loaded
+	}
+	route := Route{Kind: args.Kind, Model: args.Model, Effort: args.Effort}
+	shown := route.Shown()
+	var pi *PiRoute
+	if args.Kind == "pi" {
+		pi = PiRouteOf(args.Model)
+		if pi == nil {
+			if args.Resume != nil {
+				return "", Fail("--resume on pi needs --model <provider>/<model> (the provider and model the session " +
+					"ran on): an unresolvable resumed route is refused, its billing cannot be checked")
+			}
+			return "", Fail("pi route %s: --model must be <provider>/<model> (no space), so its billing can be checked: "+
+				"Pi's own default provider is refused as ambiguous", shown)
+		}
+	}
+	levels := [][2]string{{"effort", args.Effort}}
+	if pi != nil {
+		levels = append(levels, [2]string{"pi thinking suffix", pi.Thinking})
+	}
+	for index, pair := range levels {
+		if pair[1] == "" && (index > 0 || !args.HasEffort) { // unset (None); an --effort given empty is refused
+			continue
+		}
+		rank, ok := effortRank(pair[1])
+		if !ok {
+			return "", Fail("route %s: unknown %s %s (known: %s)", shown, pair[0], pair[1], strings.Join(EffortOrder, ", "))
+		}
+		if rank > EffortRank[billing.MaxEffort] {
+			return "", Fail("route %s: %s %s is above max_effort %s (%s): raising it there is the user's decision",
+				shown, pair[0], pair[1], billing.MaxEffort, billing.Source())
+		}
+	}
+	if !MeteredRoute(args.Kind, pi) {
+		return "", nil
+	}
+	what := fmt.Sprintf("metered route pi %s/%s (provider %s is no subscription: billed per use)", pi.Provider,
+		pi.Model, pi.Provider)
+	if billing.Metered == "deny" {
+		return "", Fail("%s is refused: metered = \"deny\" (%s)", what, billing.Source())
+	}
+	if billing.Metered == "listed" {
+		explicit := explicitFlags
+		if hasPlan && !routed {
+			explicit = routeFields
+		}
+		why := ""
+		switch {
+		case !hasPlan:
+			why = "it was started without --role"
+		case !routed:
+			why = fmt.Sprintf("role %s has no table route (explicit --kind, --model, --effort)", args.Role)
+		case args.Resume != nil:
+			why = "--resume is never a listed route"
+		case len(explicit) > 0:
+			why = fmt.Sprintf("explicit --%s override the role's route", strings.Join(explicit, ", --"))
+		}
+		if why == "" && !billing.lists(Listed{args.Role, pi.Provider, pi.Model}) {
+			why = fmt.Sprintf("no [[billing.listed]] has role %s, provider %s, model %s", orDefault(args.Role, "None"),
+				pi.Provider, pi.Model)
+		}
+		if why != "" {
+			return "", Fail("%s is refused: metered = \"listed\" and %s (%s)", what, why, billing.Source())
+		}
+	}
+	return fmt.Sprintf("billing: %s allowed (metered = \"%s\", %s)", what, billing.Metered, billing.Source()), nil
+}
+
+// BillingVerdict is `lane route`'s billing verdict of one chain entry.
+func BillingVerdict(role string, route Route, billing Billing, path string) *pyjson.Object {
+	args := &RoleArgs{Kind: route.Kind, Model: route.Model, Effort: route.Effort, Role: role,
+		RoutePlan: &RoutePlan{Path: path, Routed: true}}
+	var pi *PiRoute
+	if route.Kind == "pi" {
+		pi = PiRouteOf(route.Model)
+	}
+	line, err := CheckBilling(args, &billing)
+	if err != nil {
+		return pyjson.NewObject("metered", MeteredRoute(route.Kind, pi), "verdict", "refused", "detail", errText(err))
+	}
+	verdict := "subscription"
+	if line != "" {
+		verdict = "allowed"
+	}
+	return pyjson.NewObject("metered", line != "", "verdict", verdict, "detail", strOrNone(line))
+}
