@@ -112,7 +112,6 @@ paths = [
     "dotfiles/rex/**",
     "go.mod",
     "go.sum",
-    "installer/checks/check_browser_runtime.py",
     "installer/mise.toml",
     "internal/**",
     "package-lock.json",
@@ -121,6 +120,7 @@ paths = [
     "skills/browser-debug/**",
     "tests/gokit/**",
     "tools/helpers/**",
+    "tools/installer/internal/checks/browser.go",
     "tools/loomux/**",
     "uv.lock",
 ]

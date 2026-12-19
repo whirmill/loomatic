@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
-	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 )
 
 func expectChecks(t *testing.T, v *verifyRun, ref string, live bool, passed, skipped []string) {
@@ -57,25 +56,21 @@ func TestBareVerifyNeverDispatchesAProviderOrHarnessLiveProbe(t *testing.T) {
 	}
 }
 
-// guardRun is a run on the fixture repository whose provider terminal guard is check_provider_smoke.py's on the first
-// python3 3.11+ (it stays Python): skipped without one.
+// guardRun is a run on the fixture repository with the provider smoke's own terminal guard (Go since #311:
+// checks.ProviderWriteTerminalReason; no Python needed).
 func guardRun(t *testing.T, commands ...string) (*verifyRun, string) {
 	t.Helper()
-	python := hconfig.BootstrapPython(os.Getenv("PATH"))
-	if python == "" {
-		t.Skip("no python3 3.11+: check_provider_smoke.py's terminal guard stays Python")
-	}
 	repo, err := fixture.FixtureRepo()
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newVerifyRun(t, repo, commands...)
-	v.deps.Python = python
-	return v, repo
+	return newVerifyRun(t, repo, commands...), repo
 }
 
-func smoke(repo, provider string) [][]string {
-	return [][]string{{filepath.Join(repo, "installer/checks/check_provider_smoke.py"), "--provider", provider, "--write"}}
+// smoke is the provider smoke's command as verify runs it (`<self> check check_provider_smoke.py ...`, argv after
+// `check`).
+func smoke(_, provider string) [][]string {
+	return [][]string{{"check_provider_smoke.py", "--provider", provider, "--write"}}
 }
 
 // VL-1: --write is deliberate and runs only against the already-selected provider.
@@ -192,8 +187,8 @@ func TestLiveCodexKeepsTheThreeExistingRuntimeDiagnosticsComponentAware(t *testi
 			codex = append(codex, argv(command))
 		}
 	}
-	if want := [][]string{{"/repo/installer/checks/check_codex_agents.py", "--runtime-models"},
-		{"/repo/installer/checks/check_codex_plugins.py"}, {"/repo/installer/checks/check_codex_skills.py"}}; !reflect.DeepEqual(codex, want) {
+	if want := [][]string{{"/repo/tests/repo/check_codex_agents.py", "--runtime-models"},
+		{"/repo/tests/repo/check_codex_plugins.py"}, {"/repo/tests/repo/check_codex_skills.py"}}; !reflect.DeepEqual(codex, want) {
 		t.Errorf("codex %v", codex)
 	}
 }
@@ -211,7 +206,7 @@ func TestLiveHarnessAuthChecksUseOnlyTheApprovedNoninteractiveAdapters(t *testin
 			auth = append(auth, argv(command))
 		}
 	}
-	if want := [][]string{{"/repo/installer/checks/check_claude_auth.py"}, {"/repo/installer/checks/check_pi_credentials.py"}}; !reflect.DeepEqual(auth, want) {
+	if want := [][]string{{"check_claude_auth.py"}, {"check_pi_credentials.py"}}; !reflect.DeepEqual(auth, want) {
 		t.Errorf("auth %v", auth)
 	}
 }
@@ -462,7 +457,7 @@ func TestBareVerifyRunsTheOfflineHerdrCheck(t *testing.T) {
 	for _, command := range v.ran {
 		got = append(got, argv(command))
 	}
-	if !reflect.DeepEqual(got, [][]string{{"/repo/installer/checks/check_herdr_runtime.py"}}) {
+	if !reflect.DeepEqual(got, [][]string{{"check_herdr_runtime.py"}}) {
 		t.Errorf("ran %v", got)
 	}
 }

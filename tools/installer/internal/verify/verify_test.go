@@ -426,14 +426,15 @@ func TestAMovedInstallerSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) 
 	expectSelected(t, []string{"rex"}, e+"rexagents/rexagents.go", e+"checks/rex.go")
 	expectSelected(t, harnessChecks, e+"skills/skills.go")
 	expectSelected(t, []string{"pi", "claude", "worktrunk", "herdr", "antigravity", "rex"}, e+"hconfig/hconfig.go")
-	expectSelected(t, []string{"herdr"}, "installer/checks/check_provider_smoke.py")
+	expectSelected(t, []string{"herdr"}, e+"checks/provider.go")
 	expectSelected(t, nil, "installer/sync", "installer/sync.py", e+"app/app_test.go", "tools/installer/unit.toml")
 }
 
-// test_the_provider_smokes_checkout_loomux_calls_for_its_runtime_and_live_probes: check_provider_smoke.py imports
-// checkout_loomux.py (#310): a change to it alone calls for the Herdr runtime probe and both backends' live smokes.
+// test_the_provider_smokes_checkout_loomux_calls_for_its_runtime_and_live_probes: the provider smoke and the checkout's
+// loomux build (#310; checks/provider.go since #311): a change to it alone calls for the Herdr runtime probe and both
+// backends' live smokes.
 func TestTheProviderSmokesCheckoutLoomuxCallsForItsRuntimeAndLiveProbes(t *testing.T) {
-	path := "installer/checks/checkout_loomux.py"
+	path := "tools/installer/internal/checks/provider.go"
 	expectSelected(t, []string{"herdr"}, path)
 	if got := Selected(&Changes{Paths: []string{path}}, LiveTable()); !slices.Equal(got, []string{"herdr", "rex"}) {
 		t.Errorf("live: %v", got)

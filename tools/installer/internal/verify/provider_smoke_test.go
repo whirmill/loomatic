@@ -1,16 +1,15 @@
 package verify
 
-// test_check_provider_smoke.py, its Go part: verify asks check_provider_smoke.py's terminal guard (which stays
-// Python until the mux unit's port) before a --write smoke, and gives its answers as they are
-// (ProviderWriteTerminalGuardTests, through the bridge). The rest of that suite tests check_provider_smoke.py and
-// check_herdr_runtime.py themselves, which stay Python with their tests (PR B: their port is the mux unit's).
+// test_check_provider_smoke.py's ProviderWriteTerminalGuardTests, verify's side: verify asks the provider smoke's
+// terminal guard (checks.ProviderWriteTerminalReason, Go since #311) before a --write smoke and gives its answers as
+// they are. The probe's own tests are checks/provider_test.go.
 
 import (
 	"strings"
 	"testing"
 )
 
-func TestTheProviderWriteTerminalGuardIsThePythonGuardsAnswer(t *testing.T) {
+func TestTheProviderWriteTerminalGuardIsTheProbesAnswer(t *testing.T) {
 	for _, item := range []struct {
 		name, provider string
 		environ        []string

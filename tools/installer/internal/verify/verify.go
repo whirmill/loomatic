@@ -1,7 +1,7 @@
-// Package verify is `sync.py verify`: the installed-runtime probes of installer/checks, with --live the live ones
-// (the Python's verify.py). The probes ported to Go (installer/internal/checks) run as `<this binary> check NAME`; the
-// ones that stay Python until their unit's port (check_herdr_runtime.py, check_provider_smoke.py, the Codex adapters)
-// run on the first python3 3.11+ on PATH, and are skipped (never passing) without one; the Pi probes run on node.
+// Package verify is `installer/sync verify`: the installed-runtime probes, with --live the live ones. Loomatic's own
+// probes are Go (tools/installer/internal/checks), run as `<this binary> check NAME` under their former script names;
+// the Codex live diagnostics are tests/repo's CLIs (check_codex_*.py), run on the first python3 3.11+ on PATH and
+// skipped (never passing) without one; the Pi and GPU kit probes (installer/checks/*.mjs) run on node.
 package verify
 
 import (
@@ -33,6 +33,7 @@ const (
 	CIRefusal = 3
 	engine    = "tools/installer/internal/" // the installer's packages
 	checksDir = "installer/checks/"
+	codexCLIs = "tests/repo/" // the Codex live diagnostics' CLIs
 	// Description is the command's description.
 	Description = "`sync.py verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
 		"(stage 15)."
@@ -106,8 +107,7 @@ var Runtime = []Entry{
 		"tools/helpers/internal/wthydrate/"},
 		harnessConfig), []string{"worktrunk"}},
 	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/loomux/herdr-plugins/",
-		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py",
-		checksDir + "checkout_loomux.py"},
+		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", engine + "checks/provider.go"},
 		harnessConfig), []string{"herdr"}},
 	{"antigravity", join([]string{"dotfiles/antigravity/", "skills/", engine + "antigravitycfg/",
 		engine + "skills/", engine + "checks/antigravity.go"}, harnessConfig),
@@ -118,8 +118,8 @@ var Runtime = []Entry{
 
 // LiveOnly is the components with a live probe only.
 var LiveOnly = []Entry{{"codex", join([]string{"dotfiles/codex/", "skills/", "contracts/",
-	engine + "codexinv/", engine + "codexcfg/", engine + "skills/", engine + "app/codex.go", "tests/repo/check_codex_", "tests/repo/codex_prompt_skills.py",
-	checksDir + "check_codex_", checksDir + "codex_live.py"}, harnessConfig), []string{"codex"}}}
+	engine + "codexinv/", engine + "codexcfg/", engine + "skills/", engine + "app/codex.go", "tests/repo/check_codex_", "tests/repo/codex_prompt_skills.py"},
+	harnessConfig), []string{"codex"}}}
 
 // Live is component -> its live probes, in order.
 var Live = []struct {
@@ -134,9 +134,8 @@ var Live = []struct {
 	{"rex", [][]string{{"check_provider_smoke.py", "--provider", "rex", "--write"}}},
 }
 
-// livePaths: check_provider_smoke.py imports checkout_loomux.py (the loomux binary built from the checkout).
-var livePaths = map[string][]string{"claude": {engine + "checks/live.go"},
-	"rex": {checksDir + "check_provider_smoke.py", checksDir + "checkout_loomux.py"}}
+// livePaths: the provider smoke (and the loomux binary it builds from the checkout) is checks/provider.go.
+var livePaths = map[string][]string{"claude": {engine + "checks/live.go"}, "rex": {engine + "checks/provider.go"}}
 
 // Backends is the multiplexer backends' probes.
 var Backends = []string{"rex", "herdr"}
@@ -294,7 +293,7 @@ func (r *runner) run(command []string, quiet bool) error {
 // none).
 func (r *runner) probeCommand(script string, arguments ...string) []string {
 	if _, ok := checks.Probes[script]; ok {
-		return append([]string{r.deps.Self, "check", filepath.Join(r.deps.Root, checksDir, script)}, arguments...)
+		return append([]string{r.deps.Self, "check", script}, arguments...)
 	}
 	python := r.deps.Python
 	if python == "" {
@@ -304,7 +303,7 @@ func (r *runner) probeCommand(script string, arguments ...string) []string {
 	if python == "" {
 		return nil
 	}
-	return append([]string{python, filepath.Join(r.deps.Root, checksDir, script)}, arguments...)
+	return append([]string{python, filepath.Join(r.deps.Root, codexCLIs, script)}, arguments...)
 }
 
 // InstallRecord is this home's install record (format 1), nil when missing or unreadable.
@@ -502,29 +501,13 @@ func (r *runner) checkDeps() checks.Deps {
 	return checks.Deps{Root: r.deps.Root, Stdout: r.out, Stderr: r.err, Environ: r.deps.Environ}
 }
 
-// providerTerminalReason is the provider smoke's terminal guard (check_provider_smoke.py, which stays Python).
+// providerTerminalReason is the provider smoke's terminal guard (checks.ProviderWriteTerminalReason).
 func (r *runner) providerTerminalReason(name string) string {
 	if r.deps.ProviderTerminalCheck != nil {
 		return r.deps.ProviderTerminalCheck(name)
 	}
-	python := r.deps.Python
-	if python == "" {
-		path, _ := r.lookup("PATH")
-		python = hconfig.BootstrapPython(path)
-	}
-	if python == "" {
-		return "python3 3.11+ is not on PATH (check_provider_smoke.py, the live provider probe, stays Python)"
-	}
-	code := "import os, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1])\n" +
-		"from check_provider_smoke import provider_write_terminal_reason as reason\n" +
-		"print(reason(sys.argv[2], os.environ) or '')\n"
-	command := exec.Command(python, "-c", code, filepath.Join(r.deps.Root, checksDir), name)
-	command.Env = r.deps.Environ
-	output, err := command.Output()
-	if err != nil {
-		return fmt.Sprintf("check_provider_smoke.py's terminal guard failed (%v)", err)
-	}
-	return strings.TrimSpace(string(output))
+	environ := environMap(r.deps.Environ)
+	return checks.ProviderWriteTerminalReason(name, func(key string) string { return environ[key] })
 }
 
 // RuntimeChecks is the probes the changes since ref need (every one when ref is ""), then with live the live

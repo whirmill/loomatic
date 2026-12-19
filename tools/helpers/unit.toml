@@ -13,11 +13,11 @@ uses = ["loomux"]
 reads = [
     ".github/workflows/nightly-rerun.yml",
     "dotfiles/rex",
-    "installer/checks/check_browser_runtime.py",
     "installer/mise.toml",
     "package-lock.json",
     "package.json",
     "pyproject.toml",
     "skills/browser-debug",
+    "tools/installer/internal/checks/browser.go",
     "uv.lock",
 ]

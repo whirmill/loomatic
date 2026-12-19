@@ -112,6 +112,15 @@ func Main(argv []string, prog string, deps Deps) (code int) {
 				Stdout: stdout, Stderr: stderr})
 		case Check:
 			return check(argv[1:], root, environ, stdout, stderr)
+		case RenderCodexConfig, CodexSourceInventory:
+			home := lookup(environ, "HOME")
+			if home == "" {
+				home = app.PasswdHome()
+			}
+			if argv[0] == RenderCodexConfig {
+				return renderCodexConfig(argv[1:], prog+" "+RenderCodexConfig, root, home, stdout, stderr)
+			}
+			return codexSourceInventory(argv[1:], prog+" "+CodexSourceInventory, root, stdout, stderr)
 		case SetupNvim:
 			home := lookup(environ, "HOME")
 			if home == "" {

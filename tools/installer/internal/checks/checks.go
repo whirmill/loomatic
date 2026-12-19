@@ -86,6 +86,9 @@ var Probes = map[string]func(argv []string, deps Deps) int{
 	"check_worktrunk_runtime.py":   WorktrunkRuntime,
 	"check_antigravity_runtime.py": AntigravityRuntime,
 	"check_agent_shell_tools.py":   AgentShellTools,
+	"check_provider_smoke.py":      ProviderSmoke,
+	"check_herdr_runtime.py":       HerdrRuntime,
+	"check_browser_runtime.py":     BrowserRuntime,
 }
 
 // Names is the Go probes' names, sorted.
