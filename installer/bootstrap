@@ -10,6 +10,13 @@
 # or runs installer/sync install --dry-run when mise and the pinned Go are there); --skip-dependency-install installs
 # nothing either (installer/sync install with it when they are there, else exit 69 naming the missing step).
 #
+# The release binary source (#330; --binary-source release, or the install record names it) needs no Go: when the
+# pinned Go is missing it installs mise, then, instead of the Go, the release whose tag is exactly this checkout's
+# commit (installer/release-source.sh: its SHA256SUMS fetched, a machine-local mise.lock, `mise install --locked
+# github:whirmill/loomatic` with the attestation verified, the receipt), and runs installer/sync install, which runs
+# that release's loomatic-sync. A checkout that is no release tag's commit, or a release that is not published, exits
+# 69 saying why; a release that fails a check (SHA256SUMS, the attestation, a mise older than 2026.11.8) exits 1.
+#
 # The access-only profile (installer/profiles/access-only.toml; --profile access-only, or a home whose install record
 # names it and no --profile) takes a pure-shell path instead: no mise, no Go, no download. It syncs the zsh and
 # bash-login components' files as the Go installer does (a conflicting file copied into the run's backup first,
@@ -54,6 +61,9 @@ installer/sync install with the same flags (installer/sync install --help lists 
                               when mise and the pinned Go are there
   --skip-dependency-install   install nothing: run installer/sync install with it when mise and the pinned Go are
                               there, else exit 69
+  --binary-source release     without the pinned Go, install the release whose tag is this checkout's commit
+                              (mise, checked against its SHA256SUMS and attestation) instead of the Go; recorded
+                              by the install (docs/bootstrap.md, Binary source)
 
 The access-only profile (--profile access-only, or a home whose install record names it) takes a pure-shell path
 instead (no mise, no Go): it takes --yes, --skip-dependency-install and --profile access-only only.
@@ -73,6 +83,7 @@ abbreviates() {
 dry_run=no
 skip=no
 profile=''
+binary_source=''
 from_record=no
 previous=''
 for argument in "$@"; do
@@ -83,6 +94,11 @@ for argument in "$@"; do
 		previous=''
 		continue
 	fi
+	if [ "$previous" = --binary-source ]; then
+		binary_source=$argument
+		previous=''
+		continue
+	fi
 	[ "$argument" = -- ] && break
 	case $argument in
 	-h)
@@ -90,6 +106,7 @@ for argument in "$@"; do
 		exit 0
 		;;
 	--profile=*) profile=${argument#--profile=} ;;
+	--binary-source=*) binary_source=${argument#--binary-source=} ;;
 	--*)
 		if abbreviates "$argument" --help 4; then
 			usage
@@ -102,6 +119,11 @@ for argument in "$@"; do
 	previous=$argument
 done
 [ "$previous" = --profile ] && code=2 fail 'argument --profile: expected one argument'
+[ "$previous" = --binary-source ] && code=2 fail 'argument --binary-source: expected one argument'
+case $binary_source in
+'' | source | release) ;;
+*) code=2 fail "argument --binary-source: invalid choice: '$binary_source' (choose from 'source', 'release')" ;;
+esac
 if [ -z "$profile" ] && [ -f "$record" ] && grep -q '^  "profile": "access-only",\{0,1\}$' "$record"; then
 	profile=access-only
 	from_record=yes
@@ -480,7 +502,34 @@ mise=$(command -v mise 2>/dev/null) || mise=''
 have_go=no
 [ -f "$go" ] && [ -x "$go" ] && have_go=yes
 
-if [ -z "$mise" ] || [ "$have_go" = no ]; then
+# The release binary source without the pinned Go: the release of this very commit instead of the Go.
+release=no
+if [ "$have_go" = no ] && { [ "$binary_source" = release ] || { [ -z "$binary_source" ] && [ -f "$record" ] &&
+	grep -q '^  "binary_source": "release",\{0,1\}$' "$record"; }; }; then
+	release=yes
+	# shellcheck source=installer/release-source.sh
+	. "$installer/release-source.sh"
+	if ! release_check_tag "$root" || ! release_check_platform; then
+		code=69 fail "binary source release: $release_why: check out a release tag (git checkout vX.Y.Z), or" \
+			'bootstrap with --binary-source source (it installs the pinned Go)'
+	fi
+	if [ "$dry_run" = yes ] || [ "$skip" = yes ]; then
+		release_verified "$root" "$home" "$data" && exec "$installer/sync" install "$@"
+		if [ "$skip" = yes ]; then
+			code=69 fail "binary source release: $release_why, and --skip-dependency-install installs nothing: run" \
+				'installer/bootstrap without it'
+		fi
+		[ -z "$mise" ] && [ "$platform" = darwin ] && log 'Would install mise with Homebrew: brew install mise'
+		[ -z "$mise" ] && [ "$platform" = linux ] && log "Would need the distribution's mise package" \
+			'(docs/linux-bootstrap-runbook.md)'
+		log "Would install the release $release_tag with mise (github:whirmill/loomatic, checked against its" \
+			'SHA256SUMS and provenance attestation)'
+		log 'Would run installer/sync install; its dry run needs the release installed: rerun with --dry-run once it is'
+		exit 0
+	fi
+fi
+
+if [ "$release" = no ] && { [ -z "$mise" ] || [ "$have_go" = no ]; }; then
 	missing='the pinned Go'
 	[ -z "$mise" ] && missing='mise and the pinned Go'
 	if [ "$dry_run" = yes ]; then
@@ -510,7 +559,15 @@ if [ -z "$mise" ]; then
 			'then rerun installer/bootstrap'
 	fi
 fi
-if [ "$have_go" = no ]; then
+if [ "$release" = yes ]; then
+	release_status=0
+	release_install "$mise" "$root" "$home" "$data" || release_status=$?
+	case $release_status in
+	0) ;;
+	2) fail "binary source release: refusing the release $release_tag: $release_why" ;;
+	*) code=69 fail "binary source release: $release_why: rerun once it is, or bootstrap with --binary-source source" ;;
+	esac
+elif [ "$have_go" = no ]; then
 	scratch=$(mktemp -d "${TMPDIR:-/tmp}/loomatic-bootstrap.XXXXXX") || fail 'cannot create a scratch directory'
 	# Resolved (macOS: /var is a link; MISE_CEILING_PATHS compares resolved paths), as the Go installer's.
 	resolved=$(cd -P -- "$scratch" && pwd) || {

@@ -13,6 +13,11 @@
 # run, it changes nothing and exits 69 naming the step that provides them (installer/bootstrap, or the explicit
 # install). A failed build exits 70.
 #
+# The release binary source (#330; --binary-source release, or the install record names it, and no --home): without
+# the pinned Go it runs the release's own loomatic-sync instead of building one, only from the verified install of the
+# release whose tag is exactly this checkout's commit (installer/release-source.sh: the receipt the verified install
+# wrote names that tag, this platform and mise's install directory of it); anything else exits 69 as above, saying why.
+#
 # The cache: ${XDG_CACHE_HOME:-~/.cache}/loomatic/installer/<hash>/loomatic-sync, one directory per source hash, each
 # binary placed by a rename. Every run holds a shared flock(2) on installer.lock beside it (flock(1) or perl; without
 # either nothing is pruned) from its lookup until the installer exits; a build removes the other entries only when it
@@ -58,12 +63,18 @@ explicit=no
 help=no
 home_given=no
 profile=''
+binary_source=''
 previous=''
 scanning=yes
 for argument in "$@"; do
 	[ "$scanning" = yes ] || break
 	if [ "$previous" = --profile ]; then
 		profile=$argument
+		previous=''
+		continue
+	fi
+	if [ "$previous" = --binary-source ]; then
+		binary_source=$argument
 		previous=''
 		continue
 	fi
@@ -76,7 +87,10 @@ for argument in "$@"; do
 		abbreviates "$argument" --home 4 && home_given=yes
 		abbreviates "$argument" --skip-dependency-install 3 && explicit=never
 		abbreviates "$argument" --dry-run 4 && explicit=never
-		case $argument in --profile=*) profile=${argument#--profile=} ;; esac
+		case $argument in
+		--profile=*) profile=${argument#--profile=} ;;
+		--binary-source=*) binary_source=${argument#--binary-source=} ;;
+		esac
 		;;
 	-*) ;;
 	*) [ -n "$command" ] || command=$argument ;;
@@ -116,12 +130,32 @@ if [ -z "$go" ] && [ "$command" = install ] && [ "$home_given" = no ]; then
 	fi
 fi
 
+# Without the pinned Go, the release binary source runs the verified release's loomatic-sync of this very commit.
+release_hint=''
+if [ -z "$go" ] && [ "$home_given" = no ]; then
+	record=$HOME/.local/state/loomatic/installed.json
+	if [ "$binary_source" = release ] || { [ -z "$binary_source" ] && [ -f "$record" ] &&
+		grep -q '^  "binary_source": "release",\{0,1\}$' "$record"; }; then
+		# shellcheck source=installer/release-source.sh
+		. "$installer/release-source.sh"
+		if release_verified "$root" "$HOME" "$data"; then
+			LOOMATIC_SYNC_PROG=${0##*/}
+			LOOMATIC_SYNC_ROOT=$root
+			LOOMATIC_SYNC_LOCK_FD=''
+			export LOOMATIC_SYNC_PROG LOOMATIC_SYNC_ROOT LOOMATIC_SYNC_LOCK_FD
+			exec "$release_bin/loomatic-sync" "$@"
+		fi
+		release_hint=" (binary source release: $release_why)"
+	fi
+fi
+
 if [ -z "$go" ]; then
 	[ -z "$path_go" ] ||
 		printf 'sync: %s is go %s, but an install builds the Go commands with mise'"'"'s pinned Go only\n' \
 			"$path_go" "$version" >&2
-	fail 69 "the pinned Go (go $version, installer/mise.toml) is not installed: run $installer/bootstrap" \
-		"(it installs mise and the pinned Go, then the explicit install)"
+	fail 69 "the pinned Go (go $version, installer/mise.toml) is not installed$release_hint: run" \
+		"$installer/bootstrap (it installs mise and the pinned Go, or with --binary-source release at a release tag" \
+		"the release, then the explicit install)"
 fi
 
 [ -f "$root/go.mod" ] && [ -d "$root/tools/installer/cmd/loomatic-sync" ] ||
