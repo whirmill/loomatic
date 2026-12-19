@@ -398,3 +398,35 @@ func TestTheAccessOnlyShellPathHoldsTheGoInstallersLock(t *testing.T) {
 		t.Fatalf("a bad timeout: %d\n%s", result.code, result.stderr)
 	}
 }
+
+// The pruning line counts the backup runs it removed, as the Go installer's does: one it cannot remove is not counted.
+func TestTheAccessOnlyShellPathCountsTheBackupRunsItRemoved(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes any file")
+	}
+	repo := fixtureRepo(t)
+	_, home, env := accessOnlyHomes(t)
+	backups := filepath.Join(home, ".local/state/loomatic/backups")
+	for index := range 12 {
+		if err := os.MkdirAll(filepath.Join(backups, fmt.Sprintf("20200101-0000%02d", index)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The oldest run holds a file it cannot remove.
+	stuck := filepath.Join(backups, "20200101-000000/stuck")
+	if err := os.MkdirAll(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuck, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stuck, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+	result := shellInstall(t, repo, env(home), "install", "--yes", "--profile", "access-only")
+	want := "[bootstrap] Removed 1 old backup run(s) from " + backups + ", keeping the 10 most recent: 20200101-000001\n"
+	if result.code != 0 || !strings.Contains(result.stdout, want) {
+		t.Fatalf("%d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+}
