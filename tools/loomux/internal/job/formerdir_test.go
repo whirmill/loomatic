@@ -238,6 +238,40 @@ func TestAFormerCopyWhosePaneCannotBeLocatedIsKeptByCleanAndPrune(t *testing.T) 
 	}
 }
 
+// locateFailsAfterClose is the fake whose Locate fails for a pane once it was asked to close it.
+type locateFailsAfterClose struct {
+	*fakes.Provider
+	closed map[string]bool
+}
+
+func (p *locateFailsAfterClose) ClosePane(id string) error {
+	p.closed[id] = true
+	return p.Provider.ClosePane(id)
+}
+
+func (p *locateFailsAfterClose) Locate(ids provider.IDs, label string) (provider.IDs, error) {
+	if p.closed[pyjson.Str(ids.Value("pane_id"))] {
+		return nil, errors.New("fake locate failed")
+	}
+	return p.Provider.Locate(ids, label)
+}
+
+func TestPruneKeepsAJobWhosePaneCannotBeToldClosedAfterItsClose(t *testing.T) {
+	r := newRuns(t)
+	pane := r.provider.AddPane(LabelOf("old"), "")
+	r.fabricate("old", "done", 3*86400, "pane_id", pane, "workspace_id", "ws1")
+	r.jobs.Provider = &locateFailsAfterClose{r.provider, map[string]bool{}}
+	want(t, r.cli([]string{"prune"}).code, 0)
+	if len(r.calls("close_pane")) != 1 {
+		t.Fatalf("prune never closed the expired job's pane: %v", r.calls("close_pane"))
+	}
+	for _, suffix := range []string{".json", ".log"} {
+		if _, err := os.Stat(r.files("old", suffix)); err != nil {
+			t.Fatalf("prune removed a job whose pane it could not tell closed (old%s): %v", suffix, err)
+		}
+	}
+}
+
 func TestEveryRecordChangeHoldsTheFormerDirectorysLockToo(t *testing.T) {
 	home(t)
 	store := &Store{Backend: "fake"}

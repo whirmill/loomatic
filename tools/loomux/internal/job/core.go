@@ -1145,7 +1145,11 @@ func (c *Core) Prune(dryRun, auto bool) error {
 		}
 		if item.wasOpen {
 			c.Close(item.row.data)
-			if open, _ := c.IsOpen(item.row.data); open {
+			open, err := c.IsOpen(item.row.data)
+			if err != nil {
+				continue // not told closed: its files stay, as for a copy that cannot be located
+			}
+			if open {
 				if !auto {
 					c.say("%s; %s is still open: kept", what, c.Where(item.row.data))
 				}
