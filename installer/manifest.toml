@@ -370,10 +370,11 @@ targets = ["~/.local/bin/loomem", "~/.local/bin/agent-memory", "~/.local/bin/pi-
 backup_targets = ["~/.local/bin/loomem", "~/.local/bin/agent-memory", "~/.local/bin/pi-memory", "~/.local/bin/agent-memory-hook", "~/.claude/settings.json", "~/.codex/hooks.json"]
 managed_sections = ["cli", "hooks", "skills"]
 
-# loomem, one Go multi-call binary (#334; the Go commands agent-memory, pi-memory and agent-memory-hook since #306): the
-# custom kind syncs the skill copies and hooks, then the go sync root builds it with the pinned Go (docs/bootstrap.md,
-# go sync roots) and links its former names to it; without that Go nothing is built or linked (the former commands
-# stay), and the skill and hooks still sync. The former names are former_links: kept for one compatibility release,
+# loomem, one Go multi-call binary (#334; the Go commands agent-memory, pi-memory and agent-memory-hook since #306):
+# after the component's preflight (its targets and hook files checked), the go sync root builds it first with the
+# pinned Go (docs/bootstrap.md, go sync roots) and links its former names to it, then the custom kind syncs the skill
+# copies and hooks (a failed build stops before them); without that Go nothing is built or linked (the former commands
+# stay), and the skill and hooks still sync, keeping agent-memory-hook's lines while it is installed. The former names are former_links: kept for one compatibility release,
 # removed in the next (docs/cleanup.md; agent-memory-hook once installer/sync verify reports the hook lines rewritten).
 [[components.engram-memory.sync_roots]]
 type = "go"
