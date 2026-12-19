@@ -51,6 +51,21 @@ func usageRowsOf(lanes, target string) []*jsonvalue.Object {
 	return rows
 }
 
+// resultSettled is whether lane wrote result and its multiplexer then reports it settled (idle or done): the fake agent
+// writes its result before it reports done, so a watch that reads the result in between tells it with the lane still
+// working, and the next watch then owes the lane's settle once.
+func (f *rexFixture) resultSettled(lane, result string) bool {
+	if !exists(result) {
+		return false
+	}
+	for _, row := range jsonRows(f.t, f.lane([]string{"status", "--json"}).stdout) {
+		if row["lane"] == lane && (row["state"] == "idle" || row["state"] == "done") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestWatchReportsEveryLaneThatFinishesInTheSameSecond(t *testing.T) {
 	f := newRexFixture(t)
 	results := map[string]string{}
@@ -106,6 +121,11 @@ func TestAResultAfterTheWatchEndedIsReportedByTheNextOne(t *testing.T) {
 			t.Fatal(sent)
 		}
 	}
+	// lane-x's result is told settled, so the next watch owes lane-x nothing (a result told with the lane still working
+	// would owe its settle: TestRexLiveGapReplayAndRearmMatrix).
+	if !waitUntil(10*time.Second, func() bool { return f.resultSettled("lane-x", results["lane-x"]) }) {
+		t.Fatal("lane-x did not write its result and settle")
+	}
 	first := f.lane([]string{"watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground"})
 	if !strings.Contains(first.stdout, "Rex lane lane-x") || strings.Contains(first.stdout, "Rex lane lane-y") {
 		t.Fatal(first)
@@ -128,17 +148,7 @@ func TestALaterResultWithTheSameTextIsStillNews(t *testing.T) {
 	if sent := f.lane([]string{"send", "lane-e", "work:0.5:" + second + ":RESULT: done", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	if !waitUntil(10*time.Second, func() bool {
-		if !exists(second) {
-			return false
-		}
-		for _, row := range jsonRows(t, f.lane([]string{"status", "--json"}).stdout) {
-			if row["lane"] == "lane-e" && (row["state"] == "idle" || row["state"] == "done") {
-				return true
-			}
-		}
-		return false
-	}) {
+	if !waitUntil(10*time.Second, func() bool { return f.resultSettled("lane-e", second) }) {
 		t.Fatal("lane-e did not write the second result and settle")
 	}
 	watched := f.lane([]string{"watch", "lane-e", "--timeout-min", "1", "--foreground"})
