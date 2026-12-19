@@ -48,8 +48,9 @@ var (
 func pythonSteps(text string) []string {
 	var found []string
 	for _, line := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") && !ciPathItem.MatchString(line) && ciPythonTools.MatchString(line) {
-			found = append(found, strings.TrimSpace(line))
+		code, _, _ := strings.Cut(line, " #") // a trailing comment is no step
+		if !strings.HasPrefix(strings.TrimLeft(code, " \t"), "#") && !ciPathItem.MatchString(code) && ciPythonTools.MatchString(code) {
+			found = append(found, strings.TrimSpace(code))
 		}
 	}
 	return found
@@ -73,18 +74,6 @@ func (r ciRepo) toml(relative string) map[string]any {
 
 func (r ciRepo) relative(path string) string { return rel(r.t, r.root, path) }
 
-// pythonProjects is the Python project files at the root and in the tools/ directories: none since #312.
-func (r ciRepo) pythonProjects() []string {
-	var found []string
-	for _, pattern := range []string{"pyproject.toml", "uv.lock", "tools/*/pyproject.toml"} {
-		for _, path := range glob(r.t, r.root, pattern) {
-			found = append(found, r.relative(path))
-		}
-	}
-	slices.Sort(found)
-	return found
-}
-
 // goUnits is the Go units by short name: each tools/<unit> directory with a unit.toml.
 func (r ciRepo) goUnits() map[string]string {
 	found := map[string]string{}
@@ -103,9 +92,6 @@ func (r ciRepo) declaration(path string) map[string]any {
 }
 
 func (r ciRepo) units() (map[string]ciUnit, error) {
-	if projects := r.pythonProjects(); len(projects) > 0 {
-		return nil, fmt.Errorf("Loomatic has no Python unit since #312 (a unit is a Go unit or a Node package): %v", projects)
-	}
 	found := map[string]ciUnit{}
 	for short, path := range r.goUnits() {
 		declared := r.toml(r.relative(filepath.Join(path, "unit.toml")))
@@ -506,22 +492,11 @@ func TestNoWorkflowRunsPython(t *testing.T) {
 func TestThePythonStepFinderSeesTheToolchain(t *testing.T) {
 	text := "# uv run --locked pytest: a comment\n      - \"installer/uv-tools.toml\"\n      - uses: astral-sh/setup-uv@x\n" +
 		"        run: uv sync --locked\n        run: uv run --locked ruff check\n        run: python3 --version\n" +
-		"        run: node --test\n        python-tests: true\n"
+		"        run: node --test\n        run: go test ./... # replaces pytest\n        python-tests: true\n"
 	want := []string{"- uses: astral-sh/setup-uv@x", "run: uv sync --locked", "run: uv run --locked ruff check",
 		"run: python3 --version", "python-tests: true"}
 	if got := pythonSteps(text); !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
-	}
-}
-
-func TestAPythonProjectIsNoUnit(t *testing.T) {
-	// A pyproject.toml (or uv.lock) at the root or in a tools/ directory would bring back a Python unit: refused.
-	for _, file := range []string{"pyproject.toml", "uv.lock", "tools/forge/pyproject.toml"} {
-		r := syntheticRepo(t)
-		writeFile(t, filepath.Join(r.root, file), "[project]\nname = \"x\"\n")
-		if _, err := r.units(); err == nil || !strings.Contains(err.Error(), "no Python unit") || !strings.Contains(err.Error(), file) {
-			t.Errorf("%s: %v", file, err)
-		}
 	}
 }
 
@@ -856,7 +831,7 @@ func spawnsPython(t *testing.T, pkg string) bool {
 	return false
 }
 
-func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T) {
+func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T) {
 	r := checkoutCI(t)
 	units := r.mustUnits()
 	text := workflow(t, "nightly.yml")

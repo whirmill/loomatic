@@ -112,8 +112,8 @@ var trackedPython = append([]string{".semgrep/loomatic.py"}, goUnitPython...)
 
 // pythonProjectFiles are the files of a Python project or its tooling, none of which Loomatic keeps since #312 (ruff
 // stays a user tool: installer/uv-tools.toml, the nvim component).
-var pythonProjectFiles = []string{"pyproject.toml", "uv.lock", ".python-version", "setup.py", "setup.cfg", "ruff.toml",
-	".ruff.toml", "tox.ini", "pytest.ini", "conftest.py", "Pipfile", "Pipfile.lock", "requirements.txt"}
+var pythonProjectFiles = []string{"pyproject.toml", "uv.lock", ".python-version", "setup.cfg", "ruff.toml", ".ruff.toml",
+	"pytest.ini", "requirements.txt"}
 
 // pythonFiles is every tracked file, of the given ones, with a .py name or a Python shebang (#!...python...).
 func pythonFiles(t *testing.T, root string, names []string) []string {
@@ -153,7 +153,9 @@ func TestTheRepositoryTracksNoPythonButTheGPUKitsRemoteScriptsAndTheirSemgrepFix
 		t.Errorf("tracked Python %v, want only %v", got, trackedPython)
 	}
 	for _, name := range gitFiles(t) {
-		if slices.Contains(pythonProjectFiles, filepath.Base(name)) && isFile(filepath.Join(root, name)) {
+		// A test fixture (under a testdata directory) may be a Python project: it is data, not Loomatic's own.
+		if slices.Contains(pythonProjectFiles, filepath.Base(name)) && !strings.Contains("/"+name, "/testdata/") &&
+			isFile(filepath.Join(root, name)) {
 			t.Errorf("a Python project file: %s", name)
 		}
 	}

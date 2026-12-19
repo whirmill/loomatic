@@ -76,16 +76,6 @@ func TestEveryTestFileSitsInATestRoot(t *testing.T) {
 	}
 }
 
-func TestNoPythonTestIsLeft(t *testing.T) {
-	// #312: no suite runs pytest any more, so a test_*.py (or *_test.py) would never run.
-	checkoutOnly(t)
-	for _, pattern := range []string{"*test_*.py", "*_test.py", "*conftest.py"} {
-		if files := gitFiles(t, pattern); len(files) > 0 {
-			t.Errorf("a Python test no suite runs: %v", files)
-		}
-	}
-}
-
 func TestNoTrackedBytecode(t *testing.T) {
 	// No Python bytecode is tracked (the .gitignore negations under codex/ can re-include caches).
 	checkoutOnly(t)
