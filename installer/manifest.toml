@@ -509,33 +509,25 @@ renamed_from = ["colab-qwen"]
 # Its Pi extension (pi-gpu) runs each launcher job with mux-job (pi-gpu/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in Colab launcher and Pi extension for macOS/Linux; files only, no login or GPU allocation."
-consequences = ["Builds its Go commands (gpu-provider, gpu-helper, gpu-eval, colab-profiles) with the pinned Go into ~/.local/bin (without them, on a configuration-only sync, the kit is left as it is), then copies allowlisted code to ~/.local/share/colab-llm, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-llm profiles and prompt only when absent; runtime stays in ~/.local/state/colab-llm.", "Installs the pi-gpu Pi package and enables only its colab extension (colab/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-llm.md)."]
-targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles", "~/.local/share/colab-llm", "~/.config/colab-llm", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
-backup_targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles"]
+consequences = ["Builds loomgpu, the GPU kits' one Go binary (loomgpu provider, helper, bench, eval and profiles colab; the same file for every kit, built once per run), with the pinned Go into ~/.local/bin as a managed real file and links this kit's former command names gpu-provider, gpu-helper, gpu-eval and colab-profiles to it for one release (managed symlinks: a former Go command at those paths moves to the run's backup; a link another installed kit also names is shared); without that Go, on a configuration-only sync, the kit is left as it is, then copies allowlisted code to ~/.local/share/colab-llm, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-llm profiles and prompt only when absent; runtime stays in ~/.local/state/colab-llm.", "Installs the pi-gpu Pi package and enables only its colab extension (colab/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-llm.md)."]
+targets = ["~/.local/bin/loomgpu", "~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles", "~/.local/share/colab-llm", "~/.config/colab-llm", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+backup_targets = ["~/.local/bin/loomgpu", "~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles"]
 managed_sections = ["code", "extension", "colab_provider"]
 
-# The kit's Go commands (the Go port, #309): built with the pinned Go into ~/.local/bin before the kit's files (its
-# plan renders the Pi models with gpu-provider pi-models) and run by name by its launcher and Pi's /gpu. Without
-# that Go the kit is not synced at all (a GPU kit cannot run without them): an existing install stays as it is.
+# The kit's Go commands: loomgpu, the gpu unit's one multi-call binary (#334; Go commands since #309), built with the
+# pinned Go into ~/.local/bin before the kit's files (its plan renders the Pi models with loomgpu provider pi-models)
+# and run by its launcher and Pi's /gpu. The former names this kit installed are links to it for one release, so a
+# launcher session started before the rename (gpu-helper by bare name, colab's ProxyCommand) keeps working: marked
+# former_links (removed in the next release, docs/cleanup.md). Every GPU kit installs the same loomgpu (built once per
+# run) and only its own links; a kit removed by hand leaves loomgpu and the links another installed kit names
+# (docs/cleanup.md). Without that Go the kit is not synced at all (a GPU kit cannot run without it): an existing
+# install stays as it is.
 [[components.colab-llm.sync_roots]]
 type = "go"
-source = "tools/gpu/cmd/gpu-provider"
-target = "~/.local/bin/gpu-provider"
-
-[[components.colab-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-helper"
-target = "~/.local/bin/gpu-helper"
-
-[[components.colab-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-eval"
-target = "~/.local/bin/gpu-eval"
-
-[[components.colab-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/colab-profiles"
-target = "~/.local/bin/colab-profiles"
+source = "tools/gpu/cmd/loomgpu"
+target = "~/.local/bin/loomgpu"
+links = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles"]
+former_links = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles"]
 
 [components.vast-llm]
 kind = "sync_gpu_kit"
@@ -543,38 +535,19 @@ installed_marker = "~/.local/state/loomatic/vast-llm.installed"
 # Its Pi extension (pi-gpu) runs each launcher job with mux-job (pi-gpu/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in vast-llm launcher and /vast Pi package for macOS/Linux; files only, no Vast call or rental."
-consequences = ["Builds its Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval, vast-profiles) with the pinned Go into ~/.local/bin (without them, on a configuration-only sync, the kit is left as it is), then copies the allowlisted launcher, profiles and scripts to ~/.local/share/vast-llm and ~/.local/bin/vast-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/vast-llm.", "Installs the pi-gpu Pi package and enables only its vast extension (vast/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the vast provider in Pi's models.json; copies VAST_API_KEY from the environment or secrets.zsh into ~/.config/vastai/vast_api_key (mode 600) only when one exists.", "Does not create SSH keys or rent instances (docs/vast-llm.md)."]
-targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles", "~/.local/share/vast-llm", "~/.local/bin/vast-llm", "~/.config/vastai/vast_api_key", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
-backup_targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles"]
+consequences = ["Builds loomgpu, the GPU kits' one Go binary (loomgpu provider, helper, bench, eval and profiles vast; the same file for every kit, built once per run), with the pinned Go into ~/.local/bin as a managed real file and links this kit's former command names gpu-provider, gpu-helper, gpu-bench, gpu-eval and vast-profiles to it for one release (managed symlinks: a former Go command at those paths moves to the run's backup; a link another installed kit also names is shared); without that Go, on a configuration-only sync, the kit is left as it is, then copies the allowlisted launcher, profiles and scripts to ~/.local/share/vast-llm and ~/.local/bin/vast-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/vast-llm.", "Installs the pi-gpu Pi package and enables only its vast extension (vast/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the vast provider in Pi's models.json; copies VAST_API_KEY from the environment or secrets.zsh into ~/.config/vastai/vast_api_key (mode 600) only when one exists.", "Does not create SSH keys or rent instances (docs/vast-llm.md)."]
+targets = ["~/.local/bin/loomgpu", "~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles", "~/.local/share/vast-llm", "~/.local/bin/vast-llm", "~/.config/vastai/vast_api_key", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+backup_targets = ["~/.local/bin/loomgpu", "~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles"]
 managed_sections = ["code", "package", "vast_provider"]
 
-# The kit's Go commands (the Go port, #309): built with the pinned Go into ~/.local/bin before the kit's files (its
-# plan renders the Pi models with gpu-provider pi-models) and run by name by its launcher and Pi's /gpu. Without
-# that Go the kit is not synced at all (a GPU kit cannot run without them): an existing install stays as it is.
+# The kit's Go commands: loomgpu with this kit's former names as links for one release (as colab-llm's above: one
+# binary every kit shares, built once per run; without the pinned Go the kit is not synced at all).
 [[components.vast-llm.sync_roots]]
 type = "go"
-source = "tools/gpu/cmd/gpu-provider"
-target = "~/.local/bin/gpu-provider"
-
-[[components.vast-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-helper"
-target = "~/.local/bin/gpu-helper"
-
-[[components.vast-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-bench"
-target = "~/.local/bin/gpu-bench"
-
-[[components.vast-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-eval"
-target = "~/.local/bin/gpu-eval"
-
-[[components.vast-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/vast-profiles"
-target = "~/.local/bin/vast-profiles"
+source = "tools/gpu/cmd/loomgpu"
+target = "~/.local/bin/loomgpu"
+links = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles"]
+former_links = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles"]
 
 [components.azure-llm]
 kind = "sync_gpu_kit"
@@ -582,38 +555,19 @@ installed_marker = "~/.local/state/loomatic/azure-llm.installed"
 # Its Pi extension (pi-gpu) runs each launcher job with mux-job (pi-gpu/gpu-job.ts; the default mux component).
 group = "ai"
 description = "Opt-in azure-llm launcher and /azure Pi package for macOS/Linux; files only, no Azure call, login or rental."
-consequences = ["Builds its Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval, azure-profiles) with the pinned Go into ~/.local/bin (without them, on a configuration-only sync, the kit is left as it is), then copies the allowlisted launcher, profiles and scripts to ~/.local/share/azure-llm and ~/.local/bin/azure-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/azure-llm.", "Seeds ~/.config/azure-llm/config.toml (mode 600) with an empty subscription pin only when absent (the kit acts only once it is filled and refuses production subscriptions); installs the pi-gpu Pi package and enables only its azure extension (azure/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the azure provider in Pi's models.json.", "Does not log in to Azure, install az, create SSH keys or rent VMs (docs/azure-llm.md)."]
-targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles", "~/.local/share/azure-llm", "~/.local/bin/azure-llm", "~/.config/azure-llm/config.toml", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
-backup_targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles"]
+consequences = ["Builds loomgpu, the GPU kits' one Go binary (loomgpu provider, helper, bench, eval and profiles azure; the same file for every kit, built once per run), with the pinned Go into ~/.local/bin as a managed real file and links this kit's former command names gpu-provider, gpu-helper, gpu-bench, gpu-eval and azure-profiles to it for one release (managed symlinks: a former Go command at those paths moves to the run's backup; a link another installed kit also names is shared); without that Go, on a configuration-only sync, the kit is left as it is, then copies the allowlisted launcher, profiles and scripts to ~/.local/share/azure-llm and ~/.local/bin/azure-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/azure-llm.", "Seeds ~/.config/azure-llm/config.toml (mode 600) with an empty subscription pin only when absent (the kit acts only once it is filled and refuses production subscriptions); installs the pi-gpu Pi package and enables only its azure extension (azure/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the azure provider in Pi's models.json.", "Does not log in to Azure, install az, create SSH keys or rent VMs (docs/azure-llm.md)."]
+targets = ["~/.local/bin/loomgpu", "~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles", "~/.local/share/azure-llm", "~/.local/bin/azure-llm", "~/.config/azure-llm/config.toml", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+backup_targets = ["~/.local/bin/loomgpu", "~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles"]
 managed_sections = ["code", "package", "azure_provider"]
 
-# The kit's Go commands (the Go port, #309): built with the pinned Go into ~/.local/bin before the kit's files (its
-# plan renders the Pi models with gpu-provider pi-models) and run by name by its launcher and Pi's /gpu. Without
-# that Go the kit is not synced at all (a GPU kit cannot run without them): an existing install stays as it is.
+# The kit's Go commands: loomgpu with this kit's former names as links for one release (as colab-llm's above: one
+# binary every kit shares, built once per run; without the pinned Go the kit is not synced at all).
 [[components.azure-llm.sync_roots]]
 type = "go"
-source = "tools/gpu/cmd/gpu-provider"
-target = "~/.local/bin/gpu-provider"
-
-[[components.azure-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-helper"
-target = "~/.local/bin/gpu-helper"
-
-[[components.azure-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-bench"
-target = "~/.local/bin/gpu-bench"
-
-[[components.azure-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/gpu-eval"
-target = "~/.local/bin/gpu-eval"
-
-[[components.azure-llm.sync_roots]]
-type = "go"
-source = "tools/gpu/cmd/azure-profiles"
-target = "~/.local/bin/azure-profiles"
+source = "tools/gpu/cmd/loomgpu"
+target = "~/.local/bin/loomgpu"
+links = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles"]
+former_links = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles"]
 
 [components.discord]
 kind = "sync"

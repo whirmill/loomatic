@@ -63,8 +63,9 @@ writing to the configuration during the sync**:
 installer/sync install --yes --packages colab-llm \
   --dependencies none --skip-dependency-install --dry-run
 
-# Only the Colab component, not the other components, providers or preferences: its Go commands (gpu-provider,
-# gpu-helper, gpu-eval, colab-profiles; the explicit install brings the pinned Go and its modules once), then its files.
+# Only the Colab component, not the other components, providers or preferences: its Go binary loomgpu (linked as
+# gpu-provider, gpu-helper, gpu-eval and colab-profiles for one release; the explicit install brings the pinned Go and
+# its modules once), then its files.
 installer/sync install --yes --components colab-llm
 
 export PATH="$HOME/.local/bin:$PATH"
@@ -96,7 +97,7 @@ identical binary environment over time is not guaranteed.
 | Path | Responsibility |
 |---|---|
 | `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog every GPU kit shares) and the generic layer's `lib/` (the shared flow); a receipt with the hashes of the managed files only |
-| `~/.local/bin/{gpu-provider,gpu-helper,gpu-eval,colab-profiles}` | The kit's Go commands (#309), built from the checkout with the pinned Go: the provider interface `/gpu` runs, the launcher's helpers and the profiles; without the pinned Go a configuration-only sync leaves the kit (and a Pi sync its pi-gpu package) as it is |
+| `~/.local/bin/loomgpu` and `~/.local/bin/{gpu-provider,gpu-helper,gpu-eval,colab-profiles}` | The kit's Go binary (#309, #334), built from the checkout with the pinned Go: `loomgpu provider` (the interface `/gpu` runs), `helper` (the launcher's and `proxy.sh`'s helpers), `eval` (the agentic eval) and `profiles colab`, the same file every GPU kit installs; the four former names are links to it for one release (docs/cleanup.md); without the pinned Go a configuration-only sync leaves the kit (and a Pi sync its pi-gpu package) as it is |
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
 | `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../tools/gpu/catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
 | `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |
@@ -305,7 +306,9 @@ former state still holds a job record or a live SSH socket (stop the job and the
    unpinned, and vLLM's transitive dependencies are not locked.
 
 Remove **only after a verified stop**: remove the launcher and the managed code (the `packages/pi-gpu` package
-stays: the Pi component and the other kits install it too), then delete by hand only the `colab` provider from
+stays: the Pi component and the other kits install it too; so do `~/.local/bin/loomgpu` and its links
+`gpu-provider`, `gpu-helper` and `gpu-eval` while another GPU kit stays installed: remove only `colab-profiles`, and
+the rest once no GPU kit stays), then delete by hand only the `colab` provider from
 `models.json` if it was not already yours, `index.ts` from the `./packages/pi-gpu` entry's `extensions`
 filter (only when no other GPU kit stays installed) and the `colab/*` models of `enabledModels` in
 `<agent-dir>/settings.json`, and `~/.local/state/loomatic/colab-llm.installed`,

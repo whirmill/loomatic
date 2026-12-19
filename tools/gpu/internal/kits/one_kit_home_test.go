@@ -2,7 +2,7 @@ package kits
 
 // Ported from pi-packages/pi-gpu/test/test_one_kit_home.py (#309): the GPU kits' Pi package (pi-packages/pi-gpu) and
 // its mux-job runner reach a home that installs one kit. Each kit installs into a temporary home on its own (the kit
-// planner the installers mirror; ~/.local/bin/gpu-provider is this test binary in that role, as the kit component
+// planner the installers mirror; ~/.local/bin/loomgpu is this test binary in that role, as the kit component
 // builds it); the pi-gpu entry's filter selects the one extension (index.ts, `/gpu <provider>`), which is then loaded
 // with node from that home: it offers exactly the kit's provider, reattaches a recorded, finished job through the
 // runner, and starts a job through a fake `mux-job` that really runs the job's command (so the job's environment is the
@@ -140,12 +140,12 @@ func newOneKit(t *testing.T) *oneKitCase {
 }
 
 // install installs component alone into home as the kit component does: its files and Pi entries (the kit planner,
-// no credential: VAST_API_KEY empty), and its gpu-provider in ~/.local/bin.
+// no credential: VAST_API_KEY empty), and its loomgpu in ~/.local/bin.
 func (c *oneKitCase) install(home, component string) {
 	h := &componentHome{c.t, home, map[string]string{"HOME": home, "PATH": systemPath(), "PI_CODING_AGENT_DIR": "",
 		"VAST_API_KEY": "", "COLAB_LLM_SESSION": "llm", "COLAB_BIN": ""}}
 	h.install(false, component)
-	installedCommand(c.t, home, "gpu-provider")
+	installedCommand(c.t, home, "loomgpu")
 }
 
 func (c *oneKitCase) drive(home, provider, mode string, words []string, extra ...string) oneKitOutput {
@@ -199,7 +199,7 @@ func TestOneKitEachKitAloneInstallsLoadsOnlyGPUOffersItsProviderAndReattaches(t 
 			if !py.Eq(gpu, []any{py.NewObject("source", "./packages/pi-gpu", "extensions", []any{"index.ts"})}) {
 				t.Errorf("pi-gpu entries %v", gpu)
 			}
-			// The kit's launcher answers for /gpu (gpu-provider), and no other provider's code came with it.
+			// The kit's launcher answers for /gpu (loomgpu provider), and no other provider's code came with it.
 			if !gputest.IsFile(filepath.Join(home, ".local/share", kit.component, kit.component)) {
 				t.Error("the kit's launcher is missing")
 			}

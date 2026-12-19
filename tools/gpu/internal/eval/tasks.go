@@ -1,7 +1,8 @@
-// Package eval is gpu-eval, the port of tools/gpu/eval (run_eval.py and tasks.py): the GPU kits' agentic quality eval
-// against a Pi model ID of any provider. Each of its twelve tasks has a seeded, offline fixture generator (Python's
-// random.Random, so the files are the Python's to the byte), a strict-but-fair automatic checker of the final text
-// or the workspace files, and a documented expected answer with a reference solution (for self-tests).
+// Package eval is loomgpu eval (formerly gpu-eval, #334), the port of tools/gpu/eval (run_eval.py and tasks.py): the
+// GPU kits' agentic quality eval against a Pi model ID of any provider. Each of its twelve tasks has a seeded, offline
+// fixture generator (Python's random.Random, so the files are the Python's to the byte), a strict-but-fair automatic
+// checker of the final text or the workspace files, and a documented expected answer with a reference solution (for
+// self-tests).
 package eval
 
 import (

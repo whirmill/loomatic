@@ -1,12 +1,14 @@
-// Package azure is azure-profiles, the port of tools/gpu/providers/azure/lib/azure_profiles.py: the Azure profiles
-// (each names a validated vast-llm serving profile and the VM sizes that run it), the pinned subscription, the public
-// Retail Prices, cloud-init and the additive Pi provider. Nothing here calls Azure with credentials: the az outputs
-// the launcher fetches arrive on stdin.
+// Package azure is loomgpu profiles azure (formerly azure-profiles, #334), the port of
+// tools/gpu/providers/azure/lib/azure_profiles.py: the Azure profiles (each names a validated vast-llm serving profile
+// and the VM sizes that run it), the pinned subscription, the public Retail Prices, cloud-init and the additive Pi
+// provider. Nothing here calls Azure with credentials: the az outputs the launcher fetches arrive on stdin.
 //
-//	azure-profiles list | env PROFILE [SIZE] | manifest PROFILE | pi-sync | rg-name PROFILE | config | check-account
-//	azure-profiles offers [PROFILE] [HOURS] [REGION] | price PROFILE SIZE spot|regular [REGION] | setup-minutes
-//	azure-profiles cloud-init | sku-check SIZE REGION | quota-check SIZE spot|regular | leftovers GROUP | vm-state
-//	azure-profiles guard-time EPOCH
+//	loomgpu profiles azure list | env PROFILE [SIZE] | manifest PROFILE | pi-sync | rg-name PROFILE | config
+//	loomgpu profiles azure check-account
+//	loomgpu profiles azure offers [PROFILE] [HOURS] [REGION] | price PROFILE SIZE spot|regular [REGION] | setup-minutes
+//	loomgpu profiles azure cloud-init | sku-check SIZE REGION | quota-check SIZE spot|regular | leftovers GROUP
+//	loomgpu profiles azure vm-state
+//	loomgpu profiles azure guard-time EPOCH
 //
 // Exit 1 with the message on a ValueError, OSError, KeyError or IndexError; leftovers exits 3 when something is left.
 package azure
@@ -812,7 +814,7 @@ func PiSync(deps kit.Deps, doc py.Object) {
 	fmt.Fprintln(deps.Stdout, "Pi azure provider synchronized (existing values preserved)")
 }
 
-// Main runs azure-profiles with argv (without the program name) and returns the exit code.
+// Main runs loomgpu profiles azure (formerly azure-profiles) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, []string{"ValueError", "OSError", "KeyError", "IndexError"}, func() int {

@@ -1,7 +1,7 @@
 // Package gpukit plans and applies an opt-in GPU kit component (colab-llm, vast-llm, azure-llm) from the one install
 // spec, tools/gpu/install/kits.toml: the Python installer's gpu_install.py (link checks, locked and atomic writes, the
 // additive Pi merge). The provider's Pi models (the profile validation the launchers share) are the gpu unit's:
-// GoModels runs the kit's installed gpu-provider pi-models and reads its JSON.
+// GoModels runs the kit's installed loomgpu provider pi-models and reads its JSON.
 package gpukit
 
 import (
@@ -560,12 +560,12 @@ type Write struct {
 // ModelsFunc renders the provider's Pi models; a nil one (the doctor's preflight, a dry run) leaves them out.
 type ModelsFunc func(repo, home, kit string, port string) (*py.Object, error)
 
-// GoModels runs `<command> pi-models KIT REPO HOME PORT` (command: the gpu-provider the kit component installed into
-// ~/.local/bin, the gpu unit's one implementation of the profile validation the launchers share) and reads its JSON
-// object. A refusal (exit 1) is its ValueError's message, any other failure names the command and its last line.
+// GoModels runs `<command> provider pi-models KIT REPO HOME PORT` (command: the loomgpu the kit component installed
+// into ~/.local/bin, #334; its provider command is the gpu unit's one implementation of the profile validation the
+// launchers share) and reads its JSON object. A refusal (exit 1) is its ValueError's message, any other failure names the command and its last line.
 func GoModels(command string, environ []string) ModelsFunc {
 	return func(repo, home, kit, port string) (*py.Object, error) {
-		run := exec.Command(command, "pi-models", kit, repo, home, port)
+		run := exec.Command(command, "provider", "pi-models", kit, repo, home, port)
 		run.Env = environ
 		var stderr strings.Builder
 		run.Stderr = &stderr
@@ -582,7 +582,7 @@ func GoModels(command string, environ []string) ModelsFunc {
 			if _, message, ok := strings.Cut(last, "ValueError: "); ok {
 				return nil, errorf("%s", message)
 			}
-			return nil, errorf("%s's Pi models (gpu-provider pi-models) failed: %s", kit, last)
+			return nil, errorf("%s's Pi models (loomgpu provider pi-models) failed: %s", kit, last)
 		}
 		value, err := py.Loads(string(output))
 		object, ok := value.(*py.Object)

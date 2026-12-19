@@ -1042,7 +1042,7 @@ func buildParser(a *Args) *cli.Parser {
 	return p
 }
 
-// Main runs gpu-eval with argv (without the program name) and returns the exit code.
+// Main runs loomgpu eval (formerly gpu-eval) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, nil, func() int { return run(argv, deps) })
@@ -1096,5 +1096,5 @@ func run(argv []string, deps kit.Deps) int {
 }
 
 // progName is the program name in the usage (argparse's prog was the script's name, run_eval.py; the command's is
-// gpu-eval).
-var progName = "gpu-eval"
+// loomgpu eval, formerly gpu-eval, #334).
+var progName = "loomgpu eval"

@@ -1,8 +1,8 @@
-// Package bench is gpu-bench, the port of tools/gpu/lib/bench.py: the profile checks against the running instance's
-// OpenAI-compatible endpoint (the tunnel).
+// Package bench is loomgpu bench (formerly gpu-bench, #334), the port of tools/gpu/lib/bench.py: the profile checks
+// against the running instance's OpenAI-compatible endpoint (the tunnel).
 //
-//	gpu-bench --url URL --model SERVED --out DIR [--kit KIT] [--profile P] [--runtime R] [--runtime-kind K]
-//	          [--instance ID] [--dph PRICE] [--snapshot FILE] [--snapshot-note TEXT] [--prefill FILE...] [--json]
+//	loomgpu bench --url URL --model SERVED --out DIR [--kit KIT] [--profile P] [--runtime R] [--runtime-kind K]
+//	              [--instance ID] [--dph PRICE] [--snapshot FILE] [--snapshot-note TEXT] [--prefill FILE...] [--json]
 //
 // Tests: a short reasoning answer (correctness, first token, tok/s), decode with thinking off, one tool call, and
 // prefill of a long prompt, cold then cached. Token counts and speeds come from the server when it reports them
@@ -877,7 +877,7 @@ func parse(argv []string, stdout, stderr io.Writer) (*Args, int, bool) {
 
 var dphPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
-// Main runs gpu-bench with argv (without the program name) and returns the exit code.
+// Main runs loomgpu bench (formerly gpu-bench) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, nil, func() int { return run(argv, deps) })

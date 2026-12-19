@@ -5,12 +5,12 @@ installs the runtime and model from a validated `vast-llm` profile, serves it wi
 `vllm serve`, and brings it to the local computer through an SSH tunnel, where Pi sees it as the `azure`
 provider. The kit is in [`tools/gpu/providers/azure/`](../tools/gpu/providers/azure/), a thin provider on the GPU
 kits' generic layer, which it shares with Vast and Colab and never reaches past (#227): the model catalog
-([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), the serving profiles' validation (`azure-profiles`, built
-from `tools/gpu/cmd`; the profiles themselves are vast-llm's `tools/gpu/providers/vast/profiles.json`, which an Azure
+([`tools/gpu/catalog`](../tools/gpu/catalog/catalog.json)), the serving profiles' validation (`loomgpu profiles azure`,
+built from `tools/gpu/cmd/loomgpu`; the profiles themselves are vast-llm's `tools/gpu/providers/vast/profiles.json`, which an Azure
 profile names), the instance scripts (`tools/gpu/remote/`: setup, verified download, serve, probe, the deadline and
 idle watch), the shared Bash flow and its billing guards (`tools/gpu/lib/flow.sh`), the provider interface Pi's `/gpu`
-runs (`gpu-provider`), the benchmark (`gpu-bench`) and eval (`gpu-eval`): the Go commands the component builds into
-`~/.local/bin` (#309).
+runs (`loomgpu provider`), the benchmark (`loomgpu bench`) and eval (`loomgpu eval`): the one Go binary the component
+builds into `~/.local/bin` (#309, #334).
 
 ```text
 pi → http://127.0.0.1:18082/v1 ──ssh -L──▶ Azure VM: llama-server / vLLM on 127.0.0.1:18081
@@ -54,9 +54,11 @@ azure-llm init-key      # dedicated SSH key in ~/.local/state/azure-llm/ssh, no 
 azure-llm profiles
 ```
 
-The component first builds its Go commands into `~/.local/bin` (`gpu-provider`, which also renders the kit's Pi models,
-`gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles`, which `azure-llm` runs from `~/.local/bin` whatever the
-caller's PATH and stops before anything runs, `down` included, when one is missing; without the pinned Go a
+The component first builds its Go binary into `~/.local/bin` (`loomgpu`, #334: `provider`, which also renders the kit's
+Pi models, `helper`, `bench`, `eval` and `profiles azure`; the same file every GPU kit installs, with the kit's former
+names `gpu-provider`, `gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles` linked to it for one release), which
+`azure-llm` runs from `~/.local/bin` whatever the caller's PATH and stops before anything runs, `down` included, when
+it is missing; without the pinned Go a
 configuration-only sync leaves the kit, and a Pi sync its pi-gpu package, as it is, with one line naming the explicit
 install). Then (its entry of the one install spec,
 `tools/gpu/install/kits.toml`) it copies the launcher, profiles, the serving profiles and the generic layer's files to
@@ -175,7 +177,7 @@ Other commands: `tunnel` (reopens the tunnel), `allow-ip` (moves the SSH rule to
 changed), `extend H` (H > 0; moves the deadline for the guard, backstop, and tag), `idle MIN` (0 = never
 delete for inactivity; default 30), `logs [N]`, `ssh [CMD]`, `bench [--prefill FILE...]` (the same
 benchmark as vast-llm, with reports in `~/.local/state/azure-llm/bench`), `pi-sync`. The vast-llm agentic
-evaluation works with any Pi model ID: `gpu-eval --model azure/qwen4-35b-a3b-heretic-q8-1m --repeats 3` (see [agentic evaluation](vast-llm.md#agentic-evaluation-gpu-eval)).
+evaluation works with any Pi model ID: `loomgpu eval --model azure/qwen4-35b-a3b-heretic-q8-1m --repeats 3` (see [agentic evaluation](vast-llm.md#agentic-evaluation-loomgpu-eval)).
 Local port: 18082 (`AZURE_LLM_PORT`), so Vast and Azure can run side by side.
 
 `down` deletes the entire resource group (`az group delete --force-deletion-types

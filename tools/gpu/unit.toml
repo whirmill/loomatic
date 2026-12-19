@@ -1,11 +1,12 @@
-# gpu: the GPU kits (colab-llm, vast-llm, azure-llm), a Go unit of the port (#303, #309): the Go commands in cmd/
-# (gpu-provider, the provider interface Pi's /gpu calls; gpu-helper, gpu-bench, gpu-eval and the profiles commands
-# vast-profiles, azure-profiles and colab-profiles), their packages in internal/, the bash launchers and shared flow
+# gpu: the GPU kits (colab-llm, vast-llm, azure-llm), a Go unit of the port (#303, #309): loomgpu (cmd/loomgpu, #334),
+# one multi-call binary (internal/loomgpu): loomgpu provider, the provider interface Pi's /gpu calls; helper, bench,
+# eval and profiles vast|azure|colab, linked under the former names gpu-provider, gpu-helper, gpu-bench, gpu-eval and
+# the *-profiles for one release; their packages in internal/, the bash launchers and shared flow
 # (providers/*/<kit>, lib/), the model catalog (catalog/), the install spec the installers read (install/kits.toml) and
 # the scripts the launchers push to a rented GPU machine (remote/, the providers' remote/), which stay Python there
-# (owner, #309). The kit components build the Go commands with the pinned Go (installer/manifest.toml go sync roots)
-# into ~/.local/bin. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths) is this directory, the Go
-# module's files and these declarations.
+# (owner, #309). The kit components build loomgpu with the pinned Go (installer/manifest.toml go sync roots) into
+# ~/.local/bin, each linking its own former names. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's
+# paths) is this directory, the Go module's files and these declarations.
 # Runtime couplings to other Loomatic CLIs: the kits' Pi jobs run and stop through loomux-job (tools/loomux). The
 # installer's own suite covers how it installs the kits (tools/installer, since #311; the Python engine three suites
 # drove is gone).

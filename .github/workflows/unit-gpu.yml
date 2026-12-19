@@ -1,6 +1,6 @@
-# unit-gpu: the GPU kits (tools/gpu: gpu-provider, gpu-helper, gpu-bench, gpu-eval and the profiles commands, the bash
-# launchers and the remote scripts), a Go unit (the Go port, #303/#309); zsh for the kit flow that sources the shell
-# configuration.
+# unit-gpu: the GPU kits (tools/gpu: loomgpu, #334, the one Go binary of provider, helper, bench, eval and profiles;
+# the bash launchers and the remote scripts), a Go unit (the Go port, #303/#309); zsh for the kit flow that sources the
+# shell configuration.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
 # tests/repo/ci_paths_test.go keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
 # tools/gpu/unit.toml, the members it depends on, the Go module's files, its shared packages and the Go test kit) and

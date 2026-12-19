@@ -1,9 +1,9 @@
 # The GPU kits' one install spec (stage 14, #227): what each opt-in kit component (colab-llm, vast-llm, azure-llm)
 # installs, read by the installer's kit planner (tools/installer/internal/gpukit) for the manifest's sync_gpu_kit
 # components (installer/manifest.toml). Data only: adding a file, a seed or a retired path is an edit here. The kits'
-# Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval and the provider's profiles command) are the components'
-# go sync roots in the manifest, built into ~/.local/bin
-# before the kit's files (the plan renders the Pi models with gpu-provider pi-models).
+# Go commands (loomgpu, #334: provider, helper, bench, eval and the provider's profiles command) are the components'
+# go sync roots in the manifest, built into ~/.local/bin with each kit's former command names linked to it for one
+# release, before the kit's files (the plan renders the Pi models with loomgpu provider pi-models).
 #
 # Every kit installs into ~/.local/share/<kit>/ (its code directory, with an ownership receipt), links
 # ~/.local/bin/<kit> to its launcher, installs the whole pi-gpu Pi package and enables its one extension (index.ts:
@@ -13,7 +13,7 @@
 # layer (tools/gpu/lib, tools/gpu/remote, tools/gpu/catalog) through the groups below.
 
 # The generic layer every kit installs: the shared flow and the catalog (the provider interface Pi calls is the
-# gpu-provider command).
+# loomgpu provider command).
 [groups.common]
 executable = []
 
@@ -38,7 +38,7 @@ executable = ["remote/setup.sh", "remote/serve.sh", "remote/probe.sh"]
 provider = "colab"
 label = "Colab"
 groups = ["common"]
-# The provider's profiles (tools/gpu/internal/<provider>) whose Pi models gpu-provider pi-models renders.
+# The provider's profiles (tools/gpu/internal/<provider>) whose Pi models loomgpu provider pi-models renders.
 models = "colab_profiles"
 port = ["COLAB_LLM_PORT", "18000"]
 executable = ["colab-llm", "lib/proxy.sh"]
