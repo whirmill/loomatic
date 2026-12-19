@@ -252,12 +252,13 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
 | 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
+| 84 | python | default (agent-shell) | mise `python` 3.15.3 | same | — | Lock sha256 and GitHub attestations (python-build-standalone); the user's Python, unused by Loomatic (#311): every executable linked into `~/.local/bin`, so `python3` and `pip` there shadow Homebrew's and the system's |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 56 keys: 55 on every platform (`node`, a mise core tool, the one
-key without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
+which is not a manifest row. `installer/mise.toml` has 58 keys: 57 on every platform (`node`, `go` and `python`, mise core tools, the
+keys without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
 
 Rows by source (counted from the table):
 
@@ -265,13 +266,13 @@ Rows by source (counted from the table):
 |---|---|---|---|
 | Brewfile (`BF`) | 4 | — | — |
 | `Brewfile.optional` (`BFO`) | 11 | — | — |
-| mise | 54 | 55 | — |
+| mise | 55 | 56 | — |
 | `uv-tools.toml` | 8 | 8 | — |
 | distro (`linux-packages.txt`) | — | 13 | — |
 | manual | 4 | 4 | 4 |
 | n/a | 2 | 3 | 3 |
-| outside the profile (`—`) | — | — | 76 |
-| **Total** | **83** | **83** | **83** |
+| outside the profile (`—`) | — | — | 77 |
+| **Total** | **84** | **84** | **84** |
 
 ## Decisions
 

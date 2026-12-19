@@ -47,7 +47,7 @@ var (
 	LockPlatforms   = []string{"linux-arm64", "linux-x64", "macos-arm64", "macos-x64"}
 	SidecarBackends = []string{"npm:"}
 	SourceBackends  = []string{"go:"}
-	CoreTools       = []string{"node", "go"}
+	CoreTools       = []string{"node", "go", "python"}
 	SidecarFiles    = []string{"package.json", "aube-lock.yaml"}
 	brewLine        = regexp.MustCompile(`^(brew|cask)\s+"([^"]+)"\s*(?:#.*)?$`)
 	distroName      = regexp.MustCompile(`^[a-z0-9@._+-]+$`)

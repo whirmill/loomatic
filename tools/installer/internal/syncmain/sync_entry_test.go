@@ -528,7 +528,7 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	} else if !strings.Contains(made(), "brew bundle install --no-upgrade") {
 		t.Fatal(made())
 	}
-	if !strings.Contains(made(), "mise install --locked go aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "+
+	if !strings.Contains(made(), "mise install --locked go python aqua:astral-sh/uv aqua:mikefarah/yq github:ast-grep/ast-grep "+
 		"aqua:gitlab.com/gitlab-org/cli aqua:koalaman/shellcheck aqua:mvdan/sh aqua:rhysd/actionlint "+
 		"aqua:BurntSushi/ripgrep aqua:sharkdp/fd aqua:junegunn/fzf aqua:jqlang/jq aqua:cli/cli") {
 		t.Fatalf("%s: %s", made(), tail(explicit.stdout+explicit.stderr))

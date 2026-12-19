@@ -232,9 +232,13 @@ still drops managed hook groups an earlier sync wrote in their former forms on t
 upgrade never doubles one. Everything else a rename or a retired component left (the former link
 `~/.local/lib/dotfiles/python3`, hook groups on it, retired files and settings) is in [cleanup.md](cleanup.md).
 
-No install records a Python any more (#311): the managed CPython (`~/.local/share/loomatic/python`) and its link
-(`~/.local/lib/loomatic/python3`) are neither installed nor updated, and nothing installed needs them; an earlier
-install's copies stay until you remove them ([cleanup](cleanup.md)).
+Loomatic runs on no Python (#311). The agent-shell component installs Python 3.15.3 (`installer/mise.toml`'s `python`,
+locked like every mise tool) as a tool provided for the user, unused by Loomatic: no Loomatic command, hook, probe or
+installer step runs it. Like every mise tool its executables are linked into `~/.local/bin` (`python`, `python3`,
+`python3.15`, `pip`, `pip3`, ...), which comes first on `PATH`: `~/.local/bin/python3` and `pip` shadow Homebrew's and
+the system's `python3` and `pip` in your shells. The former managed CPython (`~/.local/share/loomatic/python`) and its
+link (`~/.local/lib/loomatic/python3`) are neither installed nor updated; an earlier install's copies stay until you
+remove them ([cleanup](cleanup.md)).
 
 The root notifier's and the lane session's hook lines run the loomux binary (`~/.local/bin/loomux`) when it is built,
 else, on a home not yet synced with the pinned Go, the former Python hook on an earlier install's link, never on the
