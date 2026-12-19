@@ -295,6 +295,9 @@ func (p *Parser) CommandWithoutHelp(name string) *Parser {
 	return sub
 }
 
+// ParseKnown is argparse's parse_known_args: Parse, the arguments it does not recognize returned instead of refused.
+func (p *Parser) ParseKnown(args []string) ([]string, error) { return p.parse(args) }
+
 // Chosen returns the subcommand the command line chose (nil before Parse or without subcommands).
 func (p *Parser) Chosen() *Parser { return p.chosen }
 

@@ -62,6 +62,9 @@ REPO_GUARD_ALLOWLIST = frozenset({
     "tools/mux/tests/lane/test_lane_state_dir_and_wakes.py",
     "tools/mux/tests/lane/test_lane_heavy_only.py",
     "tools/mux/tests/tools/test_mux_neutral_env.py",
+    "tools/mux/internal/heavy/only_test.go",
+    "tools/mux/cmd/mux/neutral_test.go",
+    "tools/mux/cmd/mux/neutral_jobs_test.go",
 })
 
 FAKE_LANEGUARD_HERDR = """#!/bin/sh
