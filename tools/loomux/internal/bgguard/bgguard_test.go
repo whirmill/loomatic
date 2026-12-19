@@ -59,7 +59,7 @@ func TestAllowedWaitIsOnlyALaneOrJobWait(t *testing.T) {
 		"lane wait demo && make":                 false,
 		"lane wait demo || make":                 false,
 		"lane wait demo; make":                   false,
-		"lane wait demo | tail":                  false,
+		"lane wait demo | sh":                    false,
 		"lane wait demo & make":                  false,
 		"make && lane wait demo":                 false,
 		"lane wait demo\nmake":                   false,
@@ -76,6 +76,137 @@ func TestAllowedWaitIsOnlyALaneOrJobWait(t *testing.T) {
 	} {
 		if got := AllowedWait(command); got != want {
 			t.Errorf("AllowedWait(%q) = %v, want %v", command, got, want)
+		}
+	}
+}
+
+// The PR #345 review's commands and their neighbours, finding by finding.
+func TestAllowedWaitFollowsTheReviewedShellForms(t *testing.T) {
+	for _, item := range []struct {
+		command string
+		want    bool
+	}{
+		// 1. a wait piped only to a plain stdin filter: tail/head with counts, a bare cat, cut -c|-f|-d; no file
+		{"mux-job wait name --timeout-min 30 2>&1 | tail -5", true},
+		{"mux-job wait name --timeout 1800 2>&1 | tail -5", true},
+		{"loomux-job wait x 2>&1 | tail -30 | cut -c1-200", true},
+		{"lane wait demo | tail", true},
+		{"lane wait demo |& tail -n 5", true},
+		{"lane wait demo | head -n5", true},
+		{"lane wait demo | head -c 100", true},
+		{"lane wait demo | tail --lines=20", true},
+		{"lane wait demo | tail --bytes 200", true},
+		{"lane wait demo | tail -n +3", true},
+		{"lane wait demo | cat", true},
+		{"lane wait demo | cut -d ' ' -f 1,3", true},
+		{"lane wait demo | cut -f2 -d,", true},
+		{"lane wait demo | /usr/bin/tail -5", true},
+		{"lane wait demo | tail -5 >/tmp/last", true},
+		{"cd /work && lane wait demo | tail -5", true},
+		{"lane send demo --brief | tail -5 | cut -c1-200 | head -3", true},
+		{"lane wait demo | tail -f", false},
+		{"lane wait demo | tail -F", false},
+		{"lane wait demo | tail --follow", false},
+		{"lane wait demo | tail --follow=name", false},
+		{"lane wait demo | tail --pid=1 -n 5", false},
+		{"lane wait demo | tail -n 5 -f", false},
+		{"lane wait demo | tail -f /var/log/app.log", false},
+		{"lane wait demo | tail file.log", false},
+		{"lane wait demo | tail -n 5 file.log", false},
+		{"lane wait demo | tail -", false},
+		{"lane wait demo | tail -n", false},
+		{"lane wait demo | head -n x", false},
+		{"lane wait demo | cat file", false},
+		{"lane wait demo | cat -v", false},
+		{"lane wait demo | cut -c1-5 file", false},
+		{"lane wait demo | cut -c x", false},
+		{"lane wait demo | cut -b1-5", false},
+		{"lane wait demo | bash", false},
+		{"lane wait demo | xargs make", false},
+		{"lane wait demo | awk '{print}'", false},
+		{"lane wait demo | sed -n 1p", false},
+		{"lane wait demo | rg x", false},
+		{"lane wait demo | tee /tmp/x", false},
+		{"lane wait demo | tee >(make)", false},
+		{"lane wait demo | env tail -5", false},
+		{"lane wait demo | X=1 tail -5", false},
+		{"lane wait demo | tail -5 | sh", false},
+		{"lane wait demo | tail -5 && make", false},
+		{"lane wait demo | tail -5 &", false},
+		{"lane wait demo |", false},
+		{"lane wait demo | | tail", false},
+		{"| tail -5", false},
+		{"make | tail -5", false},
+		{"lane start demo | tail -5", false},
+		{"lane send demo --no-wait | tail -5", false},
+		// 2. comment and blank lines, a newline after && or |; never a newline between two commands
+		{"# wait on pr345\nlane wait pr345", true},
+		{"lane wait pr345\n# done", true},
+		{"cd /work &&\nlane wait pr345", true},
+		{"\n\n# a\n\nlane wait demo\n\n# b\n", true},
+		{"lane wait demo |\n  tail -5", true},
+		{"lane wait demo \\\n  --timeout-min 5", true},
+		{"# c\nlane wait demo\nmake", false},
+		{"lane wait demo\n# c\nmake", false},
+		{"cd /work\n&& lane wait demo", false},
+		{"lane wait demo\n>/tmp/x", false},
+		{"lane wait demo >\n/tmp/x", false},
+		{"lane wait demo ||\nmake", false},
+		// 3. ANSI-C quoting: \' does not close it; a numeric or control escape is not followed
+		{`X=$'a\''; make #' lane wait demo`, false},
+		{`lane wait $'x\''; make #'`, false},
+		{`lane send demo $'x\'' --no-wait #'`, false},
+		{`lane wait $'demo`, false},
+		{`lane wait $'demo\`, false},
+		{`lane send demo $'\x2d-no-wait'`, false},
+		{`lane send demo $'\055-no-wait'`, false},
+		{`lane send demo $'\u002d-no-wait'`, false},
+		{`lane send demo $'\cA'`, false},
+		{`lane send demo $"--no-wait"`, false},
+		{`lane send demo $'it\'s ok'`, true},
+		{`lane send demo $'line one\nline two' --brief`, true},
+		{`lane send demo $'a \z b'`, true},
+		{`lane $'wait' demo`, true},
+		{`lane send demo $"hello"`, true},
+		// 4. Bash 5.3's in-shell command substitution, quoted or not
+		{`lane wait "${ make; }"`, false},
+		{`lane wait "${|make;}"`, false},
+		{"lane wait \"${\nmake\n}\"", false},
+		{"lane wait \"${\tmake; }\"", false},
+		{`lane wait ${ make; }`, false},
+		{`lane wait ${|make;}`, false},
+		{`lane wait "${DEMO}"`, true},
+		{`lane wait ${DEMO:-demo}`, true},
+		// 5. cd's options and a bare cd before the wait
+		{"cd -P /work && lane wait pr345", true},
+		{"cd -- /work && lane wait pr345", true},
+		{"cd && lane wait pr345", true},
+		{"cd -L -P -- /w && lane wait demo", true},
+		{"cd -- -dir && lane wait demo", true},
+		{"cd - && lane wait demo", true},
+		{"cd -x /work && lane wait demo", false},
+		{"cd /a /b && lane wait demo", false},
+		{"cd -P && cd /w && lane wait demo", false},
+		{"cd /work &&", false},
+		{"cd &&", false},
+		// 6. &> and &>> are redirections of both streams; --n, --no and --no- are ambiguous in lane send (exit 2)
+		{"lane wait demo &>/tmp/out", true},
+		{"lane wait demo &>>/tmp/out", true},
+		{"lane wait demo &>(make)", false},
+		{"lane send demo --n", false},
+		{"lane send demo --no-", false},
+		{"lane send demo --no-detach", true},
+	} {
+		if got := AllowedWait(item.command); got != item.want {
+			t.Errorf("AllowedWait(%q) = %v, want %v", item.command, got, item.want)
+		}
+	}
+}
+
+func TestTheDenialNamesThePlainFilters(t *testing.T) {
+	for _, filter := range []string{"`tail`/`head` (counts only)", "`cat`", "`cut -c|-f|-d`"} {
+		if !strings.Contains(Reason, filter) {
+			t.Errorf("the reason does not name %s: %s", filter, Reason)
 		}
 	}
 }
