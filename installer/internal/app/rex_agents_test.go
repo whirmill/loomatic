@@ -315,7 +315,7 @@ func TestAntigravityGetsTheStubOnlyWhenRexSetItselfUp(t *testing.T) {
 	if strings.Contains(string(readFile(t, filepath.Join(f.home, antigravitycfg.Hooks))), "rex") {
 		t.Fatal("Rex in the Antigravity hooks")
 	}
-	if writes, err := antigravitycfg.Plan(f.repo, f.home, false, nil); err != nil || len(writes) > 0 {
+	if writes, err := antigravitycfg.Plan(f.repo, f.home, false, nil, false); err != nil || len(writes) > 0 {
 		t.Fatalf("plans %v, %v", writes, err)
 	}
 }

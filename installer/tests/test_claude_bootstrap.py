@@ -208,9 +208,9 @@ class ClaudeBootstrapTests(unittest.TestCase):
             # The implementation skill is its SKILL.md alone: focused-checks is agent-shell's Go command (#308).
             implementation = root / "skills/implementation"
             self.assertEqual(sorted(path.name for path in implementation.iterdir()), ["SKILL.md"])
-            forge = root / "skills/forge-pr-workflow/scripts/forge_task.py"
-            self.assertEqual(forge.read_bytes(), (REPO / "tools/forge/lib/forge_task.py").read_bytes())
-            self.assertEqual(forge.stat().st_mode & 0o777, 0o755)
+            # So is forge-pr-workflow: forge-task is the git component's Go command (#307).
+            forge = root / "skills/forge-pr-workflow"
+            self.assertEqual(sorted(path.name for path in forge.iterdir()), ["SKILL.md"])
             self.assertFalse((home / ".pi").exists())
             # Under ~/.local the install writes only its record, beside its backups, and the link to
             # the interpreter its hooks run on (HOOK_PYTHON).

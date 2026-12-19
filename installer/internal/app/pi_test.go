@@ -346,8 +346,8 @@ func TestInvalidJsonErrorsNeverEchoContents(t *testing.T) {
 // the signer and the Go stubs, #174 and #308) and installer/mise.toml (the Go pin the go sync roots build with, #308).
 func (f *piFixture) piRepo(t *testing.T, repo string) string {
 	t.Helper()
-	for _, tree := range []string{"dotfiles/pi", "pi-packages", "tools/helpers", "installer/mise.toml", "tools/forge/lib",
-		"tools/engram", "skills", "contracts"} {
+	for _, tree := range []string{"dotfiles/pi", "pi-packages", "tools/helpers", "installer/mise.toml", "tools/engram",
+		"skills", "contracts"} {
 		if err := copyTreeForTest(filepath.Join(f.repo, tree), filepath.Join(repo, tree)); err != nil {
 			t.Fatal(err)
 		}
@@ -1165,7 +1165,7 @@ func TestPiSourcesAreIndependentOfCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, root := range roots {
-		if !resolvedUnder(root.Source, "dotfiles/pi", "pi-packages", "skills", "tools/helpers/bin/safe-run", "tools/forge/lib") {
+		if !resolvedUnder(root.Source, "dotfiles/pi", "pi-packages", "skills", "tools/helpers/bin/safe-run") {
 			t.Errorf("source %s", root.Source)
 		}
 	}

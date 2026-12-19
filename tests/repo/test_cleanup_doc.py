@@ -52,6 +52,65 @@ class CleanupDocTests(unittest.TestCase):
         return subprocess.run(["sh", "-c", f"{JQI}\n{script}"], cwd=self.cwd, env=self.env, capture_output=True,
                               text=True, check=False)
 
+    def test_the_former_forge_scripts_go_and_the_skill_stays(self) -> None:
+        # #307: the forge-pr-workflow skill's former Python command (scripts/forge_task.py, scripts/forge/ and its
+        # bytecode) goes from every harness's copy; its SKILL.md, a file someone added and other skills stay.
+        script = block('"$skills/forge-pr-workflow/scripts/forge_task.py"')
+        kept = []
+        for skills in (".claude/skills", ".codex/skills", ".pi/agent/skills", ".gemini/config/skills"):
+            skill = self.home / skills / "forge-pr-workflow"
+            for relative in ("scripts/forge_task.py", "scripts/forge/__init__.py", "scripts/forge/core.py",
+                             "scripts/__pycache__/forge_task.cpython-314.pyc", "SKILL.md"):
+                (skill / relative).parent.mkdir(parents=True, exist_ok=True)
+                (skill / relative).write_text("x\n", encoding="utf-8")
+            kept += [skill / "SKILL.md", self.home / skills / "implementation/SKILL.md"]
+            kept[-1].parent.mkdir(parents=True)
+            kept[-1].write_text("x\n", encoding="utf-8")
+        mine = self.home / ".claude/skills/forge-pr-workflow/scripts/mine.sh"
+        mine.write_text("x\n", encoding="utf-8")
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for skills in (".codex/skills", ".pi/agent/skills", ".gemini/config/skills"):
+            self.assertFalse((self.home / skills / "forge-pr-workflow/scripts").exists(), skills)
+        self.assertEqual(sorted(path.name for path in mine.parent.iterdir()), ["mine.sh"])
+        self.assertTrue(all(path.is_file() for path in kept))
+
+    def test_the_former_engram_python_cli_goes_once_the_go_hook_is_installed(self) -> None:
+        # #306: the Python CLI an earlier sync copied into ~/.local/share/agent-memory (its modules, hook and bytecode)
+        # goes, and the directory once empty, only where the Go hook is installed; a file someone added there, the
+        # Go commands and the memory stores stay.
+        script = block('"$HOME/.local/share/agent-memory"')
+        share = self.home / ".local/share/agent-memory"
+        former = ("engram_memory.py", "agent-memory-hook", "engram_app/__init__.py", "engram_app/store.py",
+                  "engram_app/__pycache__/store.cpython-314.pyc", "__pycache__/engram_memory.cpython-314.pyc")
+
+        def lay_out() -> None:
+            for relative in former:
+                (share / relative).parent.mkdir(parents=True, exist_ok=True)
+                (share / relative).write_text("x\n", encoding="utf-8")
+
+        store = self.home / ".local/share/pi-engram-memory/projects/p/data/engram.db"
+        store.parent.mkdir(parents=True)
+        store.write_text("db\n", encoding="utf-8")
+        lay_out()
+        # Without the Go hook (a sync that could not build it): nothing goes, the former launchers still need it.
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all((share / relative).is_file() for relative in former))
+        hook = self.home / ".local/bin/agent-memory-hook"
+        hook.parent.mkdir(parents=True)
+        hook.write_text("go\n", encoding="utf-8")
+        hook.chmod(0o755)
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(share.exists())
+        lay_out()
+        (share / "mine.txt").write_text("x\n", encoding="utf-8")
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(path.name for path in share.iterdir()), ["mine.txt"])
+        self.assertTrue(hook.is_file() and store.is_file())
+
     def write_json(self, relative: str, value: object) -> Path:
         path = self.home / relative
         path.parent.mkdir(parents=True, exist_ok=True)

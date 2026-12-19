@@ -38,11 +38,20 @@ var remotePython string
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakesVariable) == "1" {
-		if name := filepath.Base(os.Args[0]); slices.Contains(fakeNames, name) {
+		name := filepath.Base(os.Args[0])
+		if slices.Contains(fakeNames, name) {
 			os.Exit(runFake(name, os.Args[1:]))
+		}
+		if name == "forge-task" {
+			os.Exit(Main(os.Args[1:], Deps{}))
 		}
 	}
 	if os.Getenv(runMain) == "1" {
+		os.Exit(Main(os.Args[1:], Deps{}))
+	}
+	// The watchdog's launcher re-executes this binary as the watchdog or its anchor, whatever name started it: never
+	// the test suite again.
+	if len(os.Args) > 1 && os.Args[1] == watchdogCommand {
 		os.Exit(Main(os.Args[1:], Deps{}))
 	}
 	remotePython = findPython()
@@ -471,7 +480,7 @@ func fakeSSH(args []string) int {
 		// Keep the fixture PATH: macOS /etc/zprofile runs path_helper even with a temporary HOME.
 		shell = exec.Command("zsh", "-flc", argv[2])
 	default:
-		return fail(2, "fake ssh: expected a zsh login command")
+		return fail(98, "fake ssh: expected a zsh login command")
 	}
 	shell.Env, shell.Stdout, shell.Stderr = env, os.Stdout, os.Stderr
 	if err := shell.Run(); err != nil {
@@ -968,6 +977,8 @@ func (f *fixture) machines(specs []machineSpec, sourcesRoot map[string]string) s
 	if _, err := os.Lstat(filepath.Join(ffBin, "git-ff-default")); err != nil {
 		self, _ := os.Executable()
 		must(f.t, os.Symlink(self, filepath.Join(ffBin, "git-ff-default")))
+		// A full Loomatic machine: the git component installs forge-task beside git-ff-default.
+		must(f.t, os.Symlink(self, filepath.Join(ffBin, "forge-task")))
 	}
 	var front []string
 	if remotePython != "" {

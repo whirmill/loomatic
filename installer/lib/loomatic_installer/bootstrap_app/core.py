@@ -56,6 +56,9 @@ class CustomKind:
     label: str = ""
     preflight: bool = False  # doctor calls module.plan(..., preflight=True)
     skills: bool = False  # module.plan(..., optional=<this run's enabled optional skills>) (skills/selection.toml)
+    # module.plan(..., keep_former_hook=<BootstrapApp.keep_former_engram_hook()>) on a sync: the kinds writing the
+    # Engram hook lines
+    former_engram_hook: bool = False
 
 
 CUSTOM_KINDS: dict[str, CustomKind] = {
@@ -63,8 +66,9 @@ CUSTOM_KINDS: dict[str, CustomKind] = {
     "sync_pi": CustomKind("pi_config.py", "pi"),
     "sync_claude": CustomKind("claude_config.py", "managed", claude_config, "Claude", skills=True),
     "sync_antigravity": CustomKind("antigravity_config.py", "managed", antigravity_config, "Antigravity",
-                                   preflight=True, skills=True),
-    "sync_engram": CustomKind("engram_config.py", "managed", engram_config, "Engram", preflight=True),
+                                   preflight=True, skills=True, former_engram_hook=True),
+    "sync_engram": CustomKind("engram_config.py", "managed", engram_config, "Engram", preflight=True,
+                              former_engram_hook=True),
     "sync_worktrunk": CustomKind("worktrunk_config.py", "managed", worktrunk_config, "Worktrunk", preflight=True),
     "sync_orchestration": CustomKind("orchestration_config.py", "managed", orchestration_config, "Orchestration",
                                      preflight=True),

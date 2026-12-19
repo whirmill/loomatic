@@ -5,6 +5,7 @@ import os
 import pwd
 import shutil
 from pathlib import Path
+from typing import Any
 
 from runner import PROBE_TIMED_OUT, BootstrapError
 from bootstrap_manifest import GO_SYNC_ROOT
@@ -246,7 +247,9 @@ class ComponentsMixin:
         elif custom.style == "pi":
             self.sync_pi_component()
         elif custom.style == "managed":
-            options = {"optional": self.optional_skills()} if custom.skills else {}
+            options: dict[str, Any] = {"optional": self.optional_skills()} if custom.skills else {}
+            if custom.former_engram_hook:
+                options["keep_former_hook"] = self.keep_former_engram_hook()
             for item in custom.module.plan(self.repo_root, self.home, **options):
                 self.runner.log(f"Syncing managed {custom.label} file {item.path}")
                 if not self.runner.dry_run:

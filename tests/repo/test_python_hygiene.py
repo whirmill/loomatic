@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Interpreter hygiene of the managed hooks and launchers (moved from installer/tests by #228: it checks the
-checkout's real launchers, Herdr plugins and shell launchers; the record and upgrade mechanics stayed there, in
+checkout's real launchers and Herdr plugins; the record and upgrade mechanics stayed there, in
 installer/tests/test_python_hygiene.py, on a fixture repository).
 
 Every managed hook command and extension runs on the interpreter the bootstrap records
@@ -9,13 +9,14 @@ FORMER_HOOK_PYTHON) and fails closed with one line naming the fix when it is
 unusable; a Python launcher started on an interpreter older than 3.11 (a fake python3 reporting
 3.9 first on PATH stands for macOS's /usr/bin/python3) runs again on the recorded one, or stops with one
 line. Hermetic: temporary homes only. The launchers run here are fixture launchers (fixture_launchers: the
-version check the checked components' launchers share, then a body of their own); the checkout's launchers, Herdr
-plugins and shell launchers are found through the manifest and the installer's tables, never by repository path.
+version check the checked components' launchers share, then a body of their own); the checkout's launchers and Herdr
+plugins are found through the manifest and the installer's tables, never by repository path. Engram's shell launchers
+(agent-memory, pi-memory), the only ones that ran Python, and its hook became Go commands (#306): the engram hook
+command's fail-closed tests are installer/tests/test_engram_bootstrap.py's.
 """
 from __future__ import annotations
 
 import ast
-import json
 import os
 import shutil
 import subprocess
@@ -28,11 +29,9 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 
-import engram_config  # noqa: E402
-import pi_config  # noqa: E402
 import skill_selection  # noqa: E402
 from harness_config import (  # noqa: E402
-    HOOK_PYTHON, hook_python_missing,
+    HOOK_PYTHON,
 )
 
 # The link's path before the project was renamed from dotfiles, frozen: never edit. No reader and no install uses it
@@ -81,21 +80,6 @@ def plugin_dirs() -> list[Path]:
     return sorted(ROOT / root["source"] for name in CHECKED_COMPONENTS
                   for root in components[name].get("sync_roots", [])
                   if (ROOT / root["source"] / PLUGIN_MANIFEST).is_file())
-
-
-def shell_launchers(home: Path) -> dict[str, Path]:
-    """Installed name -> repository source of each shell launcher the installer puts into ~/.local/bin (Engram's
-    and Pi's tables) that runs Python: a line that is no comment names python."""
-    roots = [(ROOT / source, home / target) for source, target, _ in engram_config.FILES]
-    roots += [(source, target) for source, target, _ in pi_config.source_roots(ROOT, home, ())]
-    found = {}
-    for source, target in roots:
-        if target.parent != home / ".local/bin":
-            continue
-        lines = source.read_text().splitlines()
-        if "python" not in lines[0] and any("python" in line for line in lines[1:] if not line.lstrip().startswith("#")):
-            found[target.name] = source
-    return found
 
 
 def version_check() -> str:
@@ -267,11 +251,6 @@ class LauncherTests(Base):
                 self.assertEqual(result.returncode, 1, (make, launcher, result.stderr))
                 self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                 self.assertIn(f"none is recorded at {link}", result.stderr)
-            for name, launcher in shell_launchers(self.home).items():
-                refused = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
-                                         env=self.old_env(), timeout=30)
-                self.assertEqual(refused.returncode, 2, (make, launcher, refused.stderr))
-                self.assertTrue(refused.stderr.startswith(f"{name}: no Python 3.11+ recorded at "), refused.stderr)
             if make == "directory":
                 link.rmdir()
             else:
@@ -328,7 +307,7 @@ class LauncherTests(Base):
         self.assertIn("sync: needs Python 3.11+ (tomllib), not 3.9.6", result.stderr)
         self.assertIn("brew install python", result.stderr)
 
-    def test_plugins_and_shell_launchers_name_the_recorded_python(self) -> None:
+    def test_plugins_name_the_recorded_python(self) -> None:
         directories = plugin_dirs()
         self.assertTrue(directories, "no Herdr plugin found in the checked components")
         for directory in directories:
@@ -338,68 +317,7 @@ class LauncherTests(Base):
                 self.assertIn(f'"$HOME/{HOOK_PYTHON}"', command)
                 self.assertNotIn(FORMER_HOOK_PYTHON, command)
                 self.assertIn("|| py=python3;", command)
-        launchers = shell_launchers(self.home)
-        self.assertTrue(launchers, "no shell launcher that runs Python")
-        for name, launcher in launchers.items():
-            missing = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
-                                     env=self.old_env(), timeout=30)
-            self.assertEqual(missing.returncode, 2, missing.stderr)
-            self.assertEqual(missing.stderr.strip(), f"{name}: no Python 3.11+ recorded at {self.home / HOOK_PYTHON}: "
-                                                     "rerun the Loomatic bootstrap with Python 3.11+")
 
-
-class HookTests(Base):
-    """Engram's hook commands, through sh as the harnesses run them."""
-
-    def test_the_engram_hook_fails_closed_without_the_recorded_python(self) -> None:
-        hook = self.home / engram_config.HOOK_TARGET
-        self.write(hook, "#!/usr/bin/env python3\nimport sys\nprint('hook ran on', sys.argv[1])\n")
-        for harness in ("claude", "codex"):
-            command = engram_config.hook_command(self.home, harness)
-            self.assertNotIn("python3 '", command.replace(str(self.home / HOOK_PYTHON), ""))
-            missing = subprocess.run(["sh", "-c", command], capture_output=True, text=True, env=self.old_env(),
-                                     timeout=30)
-            self.assertEqual((missing.returncode, missing.stdout), (2, ""))
-            self.assertEqual(missing.stderr.strip(), hook_python_missing(self.home))
-        self.record()
-        ran = subprocess.run(["sh", "-c", engram_config.hook_command(self.home, "claude")], capture_output=True,
-                             text=True, env=self.old_env(), timeout=30)
-        self.assertEqual((ran.returncode, ran.stdout.strip()), (0, "hook ran on claude"), ran.stderr)
-
-    def test_the_antigravity_engram_hook_answers_json_without_the_recorded_python(self) -> None:
-        # Antigravity expects a JSON object on every SessionStart exit and memory never blocks a
-        # session: the line goes to stderr and, as an injected system message, to the session; exit 0.
-        command = engram_config.hook_command(self.home, "antigravity")
-        self.assertNotIn("python3 '", command.replace(str(self.home / HOOK_PYTHON), ""))
-        missing = subprocess.run(["sh", "-c", command], input="{}", capture_output=True, text=True,
-                                 env=self.old_env(), timeout=30)
-        self.assertEqual(missing.returncode, 0, missing.stderr)
-        self.assertEqual(missing.stderr.strip(), hook_python_missing(self.home))
-        self.assertEqual(json.loads(missing.stdout),
-                         {"injectSteps": [{"systemMessage": {"systemMessage": hook_python_missing(self.home)}}]})
-
-    def test_a_directory_at_the_link_fails_closed_in_every_hook(self) -> None:
-        # `[ -x ]` holds on a directory, so the hooks ran it (exit 126, which Claude Code takes for
-        # a non-blocking error). The link must be an executable file.
-        link = self.home / HOOK_PYTHON
-        link.mkdir(parents=True)
-        missing = hook_python_missing(self.home)
-        engram = subprocess.run(["sh", "-c", engram_config.hook_command(self.home, "claude")], capture_output=True,
-                                text=True, env=self.old_env(), timeout=30)
-        self.assertEqual((engram.returncode, engram.stderr.strip()), (2, missing))
-
-    def test_the_fail_closed_line_names_one_command_that_restores_the_link(self) -> None:
-        hook = self.home / engram_config.HOOK_TARGET
-        self.write(hook, "#!/usr/bin/env python3\nimport sys\nprint('hook ran on', sys.argv[1])\n")
-        missing = hook_python_missing(self.home)
-        self.assertIn("python3 installer/sync.py install --yes --skip-dependency-install", missing)
-        restore = missing.split("restore the link alone: ", 1)[1]
-        restore = restore.replace("<absolute path of a Python 3.11+>", sys.executable)
-        done = subprocess.run(["sh", "-c", restore], capture_output=True, text=True, env=self.old_env(), timeout=30)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        ran = subprocess.run(["sh", "-c", engram_config.hook_command(self.home, "claude")], capture_output=True,
-                             text=True, env=self.old_env(), timeout=30)
-        self.assertEqual((ran.returncode, ran.stdout.strip()), (0, "hook ran on claude"), ran.stderr)
 
 class GateTests(Base):
     def test_clean_env_points_no_run_at_the_real_pi_locations(self) -> None:
@@ -481,12 +399,6 @@ class RecordedLinkTests(Base):
                                     text=True, env=self.old_env(), timeout=60, cwd=self.base)
             self.assertEqual(result.returncode, 0, (launcher, result.stderr))
             seen[launcher] = self.used()
-        for name, launcher in shell_launchers(self.home).items():
-            # The CLI is not installed in this home: the interpreter it ran on still says which link it took.
-            result = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
-                                    env=self.old_env(), timeout=30)
-            self.assertNotIn("no Python 3.11+ recorded", result.stderr)
-            seen[name] = self.used()
         for name, command in self.plugin_events():
             ran = subprocess.run(command, capture_output=True, text=True, timeout=30,
                                  env={**self.old_env(), "HERDR_PLUGIN_ROOT": str(self.plugin_root)})
@@ -506,7 +418,7 @@ class RecordedLinkTests(Base):
 
     def expected(self, tag: str) -> dict[str, list[str]]:
         """Every reader, each plugin event included, ran exactly once on the wrapper tagged `tag`."""
-        readers = [*LAUNCHERS, *shell_launchers(self.home)]
+        readers = list(LAUNCHERS)
         return {name: [tag] for name in [*readers, *(name for name, _ in self.plugin_events())]}
 
     def test_the_recorded_link_serves_every_reader_whatever_the_former_one_is(self) -> None:
@@ -521,12 +433,6 @@ class RecordedLinkTests(Base):
                                     text=True, env=self.old_env(), timeout=60, cwd=self.base)
             self.assertEqual(result.returncode, 1, (launcher, result.stderr))
             self.assertIn(f"none is recorded at {self.home / HOOK_PYTHON}", result.stderr)
-        launchers = shell_launchers(self.home)
-        self.assertTrue(launchers, "no shell launcher that runs Python")
-        for launcher in launchers.values():
-            result = subprocess.run([str(launcher), "status"], capture_output=True, text=True,
-                                    env=self.old_env(), timeout=30)
-            self.assertEqual(result.returncode, 2, result.stderr)
         for name, command in self.plugin_events():  # python3 on PATH (the fake 3.9), never the former link
             ran = subprocess.run(command, capture_output=True, text=True, timeout=30,
                                  env={**self.old_env(), "HERDR_PLUGIN_ROOT": str(self.plugin_root)})

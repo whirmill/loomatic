@@ -1,7 +1,7 @@
 ---
 name: engram-memory
 description: Recall and save durable project knowledge (decisions, root causes, non-obvious discoveries, conventions) with local Engram memory; search before investigating past work.
-compatibility: Python 3.11+, Git, macOS/Linux arm64/x64; pinned Engram core installed once with `agent-memory install`
+compatibility: Git, macOS/Linux arm64/x64; pinned Engram core installed once with `agent-memory install`
 ---
 
 # Engram memory

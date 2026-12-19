@@ -82,7 +82,8 @@ class PinSelectionTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.write_repo("installer/manifest.toml", (REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
         self.write_repo("skills/selection.toml", (REPO / "skills/selection.toml").read_text(encoding="utf-8"))
-        # The selection's external sources (#174: forge-task in tools/forge/lib) must exist where it maps them.
+        # The selection's external sources (the skill assembly, #174; none in the real selection since #307) must
+        # exist where it maps them.
         for source in sorted({s for mapping in skill_selection.load(REPO).sources.values() for s in mapping.values()}):
             self.write_repo(source, (REPO / source).read_text(encoding="utf-8"))
         # The Go pin the default components' go sync roots build with (#308), and the pinned Go, stood in for.
@@ -192,6 +193,7 @@ class PinSelectionTests(unittest.TestCase):
         # Contrast: a plain partial --components install without --pin-selection pins nothing.
         partial_home = self.root / "partial-home"
         partial_home.mkdir()
+        provide_fake_go(partial_home, self.repo)  # git builds forge-task (#307)
         code, synced, _deps, out, err = self.run_cli_install("--components", "zsh,git", home=partial_home)
         self.assertEqual(code, 0, err + out)
         self.assertEqual(set(synced), {"zsh", "git"})
@@ -399,6 +401,7 @@ class PinSelectionTests(unittest.TestCase):
         for bad in ("no-such-component", "yazi"):
             tampered_home = self.root / f"tampered-{bad}"
             tampered_home.mkdir()
+            provide_fake_go(tampered_home, self.repo)  # git builds forge-task (#307)
             code, _synced, _deps, out, err = self.run_cli_install(
                 "--components", "zsh,git", "--pin-selection", home=tampered_home,
             )

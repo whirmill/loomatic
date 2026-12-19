@@ -491,7 +491,7 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	os.Remove(calls)
 	explicit = f.shell(t, home, path, "{self} install --yes --components zsh,git --dependencies none")
 	if !strings.Contains(made(), "uv python install "+pin+" --install-dir "+filepath.Join(home, pinnedPython)) ||
-		!strings.Contains(made(), "mise install --locked http:antidote") || strings.Contains(made(), "mattmc3/antidote") {
+		!strings.Contains(made(), "mise install --locked go http:antidote") || strings.Contains(made(), "mattmc3/antidote") {
 		t.Fatalf("calls %s: %s", made(), tail(explicit.stdout+explicit.stderr))
 	}
 	assertAntidoteFromMise(t, explicit.stdout)

@@ -65,6 +65,17 @@ func TestTheInstalledCommandNamesItself(t *testing.T) {
 	if !strings.HasPrefix(string(output), "usage: forge-task [-h] [-R REPO] {start,track,status,open,ready,finish} ...\n") {
 		t.Errorf("--help printed %q", output)
 	}
+	if strings.Contains(string(output), "__post-merge-watchdog") {
+		t.Errorf("--help names the hidden watchdog: %q", output)
+	}
+	// The hidden remote post-merge watchdog answers outside any repository: the launcher re-executes this installed
+	// binary as the watchdog, in a session of its own, and prints its one status line after a newline.
+	watchdog := exec.Command(tool, "__post-merge-watchdog", "--protocol", "1", `["not a merge commit", [], "true", 1, 1]`)
+	watchdog.Env, watchdog.Dir = gokit.Env(t, runMain+"=1"), home
+	output, err = watchdog.Output()
+	if err != nil || string(output) != "\nforge-task-post-merge invalid\n" {
+		t.Errorf("the watchdog: %v: %q", err, output)
+	}
 	usage := exec.Command(tool, "finish", "9")
 	usage.Env, usage.Dir = gokit.Env(t, runMain+"=1", "COLUMNS=80"), home
 	output, err = usage.CombinedOutput()

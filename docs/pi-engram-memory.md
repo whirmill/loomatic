@@ -38,18 +38,21 @@ before `agent-memory install`, in disabled repositories or on any failure.
 
 - `pi`: the thin Engram package (`pi-engram-memory`: the extension only). It runs the CLI the `engram-memory`
   component installs and is silent without it.
-- `engram-memory`: the CLI under `~/.local/share/agent-memory`, the
-  `agent-memory` launcher and its `pi-memory` alias, `agent-memory-hook`, copies of the one
-  `engram-memory` skill for Pi, Codex and Claude (Antigravity gets one too), and idempotent hook entries in `~/.claude/settings.json` and
-  `~/.codex/hooks.json` that keep unrelated hooks (e.g. Herdr). Codex asks once
-  to trust the new hook; that approval stays with the user and survives later
-  Codex renders. The hooks, both launchers and the Pi extension run the CLI on
-  the interpreter the bootstrap records, `~/.local/lib/loomatic/python3`.
-  The hook commands name only that link, with no fallback, and fail with one
-  line naming the fix without it, and so do the launchers and the extension.
-  Sync replaces the former
-  bare-`python3` hook groups, so Codex asks once more; those on the former link
-  are removed by hand (docs/cleanup.md).
+- `engram-memory`: `~/.local/bin/agent-memory`, its `pi-memory` alias (the same command) and
+  `~/.local/bin/agent-memory-hook`, Go commands the component's go sync roots build from `tools/engram/cmd` with
+  the pinned Go on every sync (#306); copies of the one `engram-memory` skill for Pi, Codex and Claude (Antigravity
+  gets one too), and idempotent hook entries in `~/.claude/settings.json` and `~/.codex/hooks.json` that keep
+  unrelated hooks (e.g. Herdr). Codex asks once to trust the new hook; that approval stays with the user and
+  survives later Codex renders. The hooks and the Pi extension run the installed commands themselves, with no
+  interpreter. A hook command whose `agent-memory-hook` is not an executable file (a sync that could not build it:
+  no pinned Go or modules) prints one line naming `installer/sync.py install --yes --components engram-memory` and
+  exits 2 (Antigravity: that line as an injected message, exit 0), never running a missing file. Sync replaces every earlier hook form (the Python hook on the recorded interpreter, the former
+  bare-`python3` groups), so Codex asks once more; groups on the former link are removed by hand
+  (docs/cleanup.md). Without the pinned Go, a configuration-only sync keeps the former Python launchers
+  (`agent-memory`, `pi-memory`), which still run the former CLI left under `~/.local/share/agent-memory`, until an
+  explicit install builds the Go commands; where that former Python hook is still there, it also keeps the Claude,
+  Codex and Antigravity hook lines running it as they are (a fresh home, or one without it, gets the guarded Go line),
+  and the first sync that builds the Go hook replaces them.
 
 Package, commands, storage and safety: [package README](../pi-packages/pi-engram-memory/README.md).
 Design: proactive use in every project, one memory shared across harnesses, native
@@ -190,8 +193,9 @@ agent-memory status
 ## Verification
 
 ```sh
-uv run pytest tools/engram/tests/test_engram_bootstrap.py tools/engram/tests/test_pi_engram_memory.py \
-  tools/engram/tests/test_engram_sync.py
+go test ./tools/engram/...
+uv run --locked pytest installer/tests/test_engram_bootstrap.py tests/repo/test_engram_component.py
+node --test pi-packages/pi-engram-memory/test/test_*.mjs
 node installer/checks/check_pi_engram_extension.mjs
 node installer/checks/check_pi_packages.mjs
 ```
@@ -199,29 +203,18 @@ node installer/checks/check_pi_packages.mjs
 These verify wiring and hook behavior, not recall quality or model behavior.
 
 To time the real installed startup recall, use a checkout whose Engram store is
-enabled, warm its installed bytecode once, then take a small median sample:
+enabled, run it once, then take a small median sample:
 
 ```sh
 cd /path/to/checkout
-py="$HOME/.local/lib/loomatic/python3"
-cli="$HOME/.local/share/agent-memory/engram_memory.py"
-"$py" "$cli" recall --source startup >/dev/null  # uses the installed tree and its .pyc cache
-"$py" - "$cli" <<'PY'
-import statistics, subprocess, sys, time
-
-samples = []
-for _ in range(9):
-    started = time.perf_counter()
-    subprocess.run([sys.executable, sys.argv[1], "recall", "--source", "startup"], check=True, stdout=subprocess.DEVNULL)
-    samples.append(time.perf_counter() - started)
-print(f"median startup recall: {statistics.median(samples) * 1_000:.1f} ms")
-PY
+cli="$HOME/.local/bin/agent-memory"
+"$cli" recall --source startup >/dev/null
+for _ in 1 2 3 4 5 6 7 8 9; do /usr/bin/time -p "$cli" recall --source startup 2>&1 >/dev/null | awk '/^real/ {print $2}'; done | sort -n | sed -n 5p
 ```
 
 For an isolated sample, point `PI_ENGRAM_HOME` at a temporary copy of an
 enabled store before this loop. Hermetic regression coverage is permanent:
-`tools/engram/tests/test_engram_recall_perf.py` pins the Git-call budget and
-lazy imports; `tools/engram/tests/test_pi_engram_memory.py` pins 5,000-note
-bounded reads and metadata-versus-export parity. When the pinned
+`tools/engram/internal/memory/perf_test.go` and `perf2_test.go` pin the Git-call budget and the recall output;
+`package4_test.go` pins 5,000-note bounded reads and metadata-versus-export parity. When the pinned
 `core_version` changes, verify the real-Go-core export still matches the
 metadata path whenever `metadata_supported` is true.

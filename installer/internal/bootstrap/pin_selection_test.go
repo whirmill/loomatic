@@ -256,6 +256,9 @@ func TestPinSelectionRecordsTheSelection(t *testing.T) {
 	// A plain partial --components install without --pin-selection pins nothing.
 	partial := filepath.Join(f.root, "partial-home")
 	os.Mkdir(partial, 0o777)
+	if _, err := fixture.ProvideFakeGo(partial, f.repo); err != nil { // git builds forge-task (#307)
+		t.Fatal(err)
+	}
 	if run := f.install(t, partial, "--components", "zsh,git").ok(t); !sameSet(run.synced, []string{"zsh", "git"}) {
 		t.Fatalf("synced %v", run.synced)
 	}
@@ -427,6 +430,9 @@ func TestFailClosedUnknownComponentInRecordedPinnedSelection(t *testing.T) {
 	for _, bad := range []string{"no-such-component", "yazi"} {
 		tampered := filepath.Join(f.root, "tampered-"+bad)
 		os.Mkdir(tampered, 0o777)
+		if _, err := fixture.ProvideFakeGo(tampered, f.repo); err != nil { // git builds forge-task (#307)
+			t.Fatal(err)
+		}
 		f.install(t, tampered, "--components", "zsh,git", "--pin-selection").ok(t)
 		record := f.readRecord(t, tampered)
 		extra := pinnedExtra(record)

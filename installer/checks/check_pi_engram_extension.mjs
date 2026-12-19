@@ -16,34 +16,65 @@ dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const installed=path.join(os.homedir(),'.local/share/pi-engram-memory/runtime');
 assert(fs.existsSync(installed),'Install the pinned core once with `agent-memory install`');
+// The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
+// else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
+// GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
+// own. Without them, an error naming the explicit install that puts them there.
+const EXPLICIT_INSTALL='python3 installer/sync.py install --yes --components engram-memory';
+const userGo=repo=>{
+ const home=os.homedir();
+ const version=/^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo,'installer/mise.toml'),'utf8'))?.[1];
+ assert(version,'installer/mise.toml pins no go');
+ const miseData=process.env.MISE_DATA_DIR||path.join(process.env.XDG_DATA_HOME||path.join(home,'.local/share'),'mise');
+ const go=path.join(miseData,'installs/go',version,'bin/go');
+ const gopath=(process.env.GOPATH??'').split(path.delimiter)[0];
+ const modCache=process.env.GOMODCACHE||(gopath?path.join(gopath,'pkg/mod'):path.join(home,'go/pkg/mod'));
+ const usableGo=(()=>{try{fs.accessSync(go,fs.constants.X_OK);return fs.statSync(go).isFile();}catch{return false;}})();
+ if(!usableGo)throw new Error(`The pinned Go ${version} is not at ${go}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ if(!path.isAbsolute(modCache)||!fs.statSync(modCache,{throwIfNoEntry:false})?.isDirectory())
+  throw new Error(`No Go module cache at ${modCache}: run ${EXPLICIT_INSTALL} from the checkout once`);
+ return {miseData,go,modCache};
+};
+const user=userGo(repo);
 const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
-// The thin package as committed: the extension runs the CLI the engram-memory component installs under
-// ~/.local/share/agent-memory, here a disposable HOME's copy of tools/engram/lib.
+// The memory CLI of this checkout (the engram-memory component's Go command), built here and copied into each
+// disposable HOME: run there, never in the real home, and never the real home's installed one.
+const binary=path.join(base,'agent-memory');
+const buildCli=()=>{
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GO')&&!key.startsWith('CGO_')));
+ Object.assign(env,{GOTOOLCHAIN:'local',GOFLAGS:'-mod=readonly',GOWORK:'off',CGO_ENABLED:'0',GOENV:'off',GOPROXY:'off',
+  GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')});
+ try{execFileSync(user.go,['build','-trimpath','-buildvcs=false','-o',binary,'./tools/engram/cmd/agent-memory'],
+  {cwd:repo,env,stdio:['ignore','pipe','pipe']});}
+ catch(error){throw new Error(`agent-memory did not build from the checkout offline (a module go.sum pins missing from `+
+  `${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once\n${error.stderr??error.message}`);}
+};
+// The thin package as committed: the extension runs the CLI the engram-memory component installs at
+// ~/.local/bin/agent-memory, here a disposable HOME's copy of the checkout's.
 const pkg=path.join(base,'package');
 fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true,filter:s=>!s.includes('node_modules')});
-const installCli=home=>{const dir=path.join(home,'.local/share/agent-memory');
- fs.cpSync(path.join(repo,'tools/engram/lib'),dir,{recursive:true,filter:s=>!s.includes('__pycache__')});
- return path.join(dir,'engram_memory.py');};
+const installCli=home=>{const target=path.join(home,'.local/bin/agent-memory');
+ fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(binary,target);fs.chmodSync(target,0o755);
+ return target;};
 const home=path.join(base,'memory');
 const previous=process.env.PI_ENGRAM_HOME;
 process.env.PI_ENGRAM_HOME=home;
-const run=(cwd,args,input)=>JSON.parse(execFileSync('python3',[cli,...args],{cwd,input,encoding:'utf8',env:process.env}));
-// The extension runs the CLI on the interpreter the bootstrap records (~/.local/lib/loomatic/python3, never the
-// link earlier syncs kept at ~/.local/lib/dotfiles/python3): disposable HOMEs holding such links, so the check
-// never depends on the real home's install.
+const run=(cwd,args,input)=>JSON.parse(execFileSync(cli,args,{cwd,input,encoding:'utf8',env:process.env}));
+// The Python era's files, as an earlier sync left them, are never used: here a former CLI and interpreter link that
+// always fail.
 const previousHome=process.env.HOME,linkHome=path.join(base,'home');
-const python=execFileSync('python3',['-c','import sys; print(sys.executable)'],{encoding:'utf8'}).trim();
+const failing=path.join(base,'failing');
+fs.writeFileSync(failing,'#!/bin/sh\necho wrong program >&2\nexit 1\n',{mode:0o755});
 const link=(home,rel,target)=>{fs.mkdirSync(path.dirname(path.join(home,rel)),{recursive:true});
  fs.symlinkSync(target,path.join(home,rel));};
-link(linkHome,'.local/lib/loomatic/python3',python);
-// The former link is never used, here an interpreter that always fails.
-const failing=path.join(base,'failing-python');
-fs.writeFileSync(failing,'#!/bin/sh\necho wrong interpreter >&2\nexit 1\n',{mode:0o755});
-link(linkHome,'.local/lib/dotfiles/python3',failing);
-const cli=installCli(linkHome);
-process.env.HOME=linkHome;
+link(linkHome,'.local/lib/loomatic/python3',failing);
+link(linkHome,'.local/share/agent-memory/engram_memory.py',failing);
+let cli;
 try {
+ buildCli();
+ cli=installCli(linkHome);
+ process.env.HOME=linkHome;
  // Reuse the verified pinned binary; the receipt check still applies.
  fs.mkdirSync(path.join(home,'runtime'),{recursive:true,mode:0o700});
  fs.writeFileSync(path.join(home,'memory.json'),JSON.stringify({format:1,application:'pi-engram-memory'}));
@@ -76,7 +107,7 @@ try {
 
  // Without the engram-memory component (no installed CLI) the extension is silent: no recall, no warning.
  const bareHome=path.join(base,'bare-home');
- link(bareHome,'.local/lib/loomatic/python3',python);
+ fs.mkdirSync(bareHome);
  process.env.HOME=bareHome;
  assert.equal(await start(enabledRepo),undefined,'no installed CLI: nothing injected');
  assert.deepEqual(notes,[],'no installed CLI: silent');
@@ -99,24 +130,19 @@ try {
  await fire('session_compact',{type:'session_compact',reason:'manual',fromExtension:false,willRetry:false,
   compactionEntry:{type:'compaction',summary,firstKeptEntryId:'x',tokensBefore:1}},ctx(plainRepo));
  assert.equal(fs.readdirSync(path.join(home,'projects')).length,1,'no store created for a disabled repo');
- // With the CLI installed but no usable recorded link (missing, a directory, a dangling link), even beside a usable
- // former one: recall is skipped with the fix (naming the recorded link), not a spawn error.
- for(const unusable of ['missing','directory','dangling link']){
+ // An installed CLI that is not an executable file (a directory, a file without x) is no CLI: silent too.
+ for(const unusable of ['directory','no x']){
   const brokenHome=path.join(base,`broken-home-${unusable.replace(' ','-')}`);
-  link(brokenHome,'.local/lib/dotfiles/python3',python);
-  installCli(brokenHome);
-  const recorded=path.join(brokenHome,'.local/lib/loomatic/python3');
-  fs.mkdirSync(path.dirname(recorded),{recursive:true});
-  if(unusable==='directory')fs.mkdirSync(recorded);
-  else if(unusable==='dangling link')fs.symlinkSync(path.join(base,'no-such-python'),recorded);
+  const target=path.join(brokenHome,'.local/bin/agent-memory');
+  if(unusable==='directory')fs.mkdirSync(target,{recursive:true});
+  else {installCli(brokenHome);fs.chmodSync(target,0o644);}
   process.env.HOME=brokenHome;
   notes.length=0;
-  assert.equal(await start(enabledRepo),undefined,`no recall without a usable interpreter (${unusable})`);
-  const missing=`no Python 3.11+ recorded at ${recorded}`;
-  assert(notes.some(([l,m])=>l==='warning'&&m.includes(missing)),JSON.stringify(notes));
+  assert.equal(await start(enabledRepo),undefined,`no recall without a usable CLI (${unusable})`);
+  assert.deepEqual(notes,[],`no usable CLI (${unusable}): silent`);
  }
  console.log(JSON.stringify({status:'PASS',onByDefault:true,missingCliSilent:true,recallInjected:true,disabledRepoSilent:true,outsideGitSilent:true,checkpointSaved:true,
-  checkpointRecalled:true,secretsRedacted:true,formerLinkIgnored:true,tools:0,networkCalls:0,inferenceCalls:0}));
+  checkpointRecalled:true,secretsRedacted:true,formerPythonIgnored:true,unusableCliSilent:true,tools:0,networkCalls:0,inferenceCalls:0}));
 } finally {
  if(previous===undefined)delete process.env.PI_ENGRAM_HOME;else process.env.PI_ENGRAM_HOME=previous;
  if(previousHome===undefined)delete process.env.HOME;else process.env.HOME=previousHome;

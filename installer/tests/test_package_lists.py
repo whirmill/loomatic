@@ -1199,13 +1199,14 @@ class PackageStepTests(unittest.TestCase):
         # Rows 20 and 21: the git and zsh components check their distro packages (never sudo, never a package
         # manager's install); a missing zsh ends the run pending with its sudo command, the zsh component unrecorded
         # until the rerun, and neither name is a manifest dependency any more. antidote, the zsh component's mise key
-        # (#262), installs and links all the same (mise on PATH satisfies its distro entry).
+        # (#262), installs and links all the same (mise on PATH satisfies its distro entry), with the pinned Go that
+        # git's forge-task builds with (#307).
         self.missing = "zsh"
         code, output = self.install(self.linux(), "git,zsh")
         self.assertEqual(code, PENDING_EXIT, output[-3000:])
         self.assertEqual(self.calls("pacman"), ["pacman -T git zsh"])
         self.assertEqual(self.calls("sudo") + self.calls("brew"), [])
-        self.assertEqual(self.calls("mise "), [f"mise install --locked {ANTIDOTE_KEY}", f"mise where {ANTIDOTE_KEY}"])
+        self.assertEqual(self.calls("mise "), [f"mise install --locked go {ANTIDOTE_KEY}", f"mise where {ANTIDOTE_KEY}"])
         self.assert_antidote_linked(output)
         self.assertIn("PENDING (distro packages the installer never installs, it runs no sudo): sudo pacman -S --needed "
                       "zsh;", output)
@@ -1238,8 +1239,9 @@ class PackageStepTests(unittest.TestCase):
                 self.assertEqual(len(bundle), 1, self.calls())
                 log = self.log.read_text().splitlines()
                 start = log.index(bundle[0]) + 1
-                # mise comes with rex now too (the go key of rex-app-settings, a Go command since #308).
-                lines = ['brew "git"', *(['cask "rex-app"'] if run == "stable" else []), 'brew "mise"', 'brew "zsh"']
+                # mise comes with git and rex now too (the go key of forge-task and rex-app-settings, Go commands
+                # since #307 and #308), right after git's own line.
+                lines = ['brew "git"', 'brew "mise"', *(['cask "rex-app"'] if run == "stable" else []), 'brew "zsh"']
                 self.assertEqual(log[start:start + len(lines)], lines)
                 self.assertEqual(log.count('cask "rex-app"'), int(run == "stable"))
                 self.assertEqual(self.calls("pacman") + self.calls("sudo"), [])
@@ -1809,7 +1811,8 @@ class PackageStepTests(unittest.TestCase):
             code, output = self.main(self.linux(), ["install", "--yes", "--home", str(self.home), "--components", "git",
                                                     "--dependencies", "dive,ty"])
         self.assertEqual(code, 0, output[-3000:])
-        self.assertIn("mise install --locked aqua:wagoodman/dive aqua:astral-sh/uv", self.calls("mise "))
+        # go: git's forge-task (#307).
+        self.assertIn("mise install --locked go aqua:wagoodman/dive aqua:astral-sh/uv", self.calls("mise "))
         self.assertEqual([call for call in self.calls("uv ") if " tool install " in call],
                          ["uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ty==1.4.0"])
         for name in ("dive", "ty"):
@@ -2294,12 +2297,13 @@ class PackageSelectionTests(unittest.TestCase):
                               "mise": [*PACKAGES["kubernetes-azure"]["mise"], "aqua:jesseduffield/lazydocker"]})
             self.assertEqual(app.package_selection(["ssh"]), {"brew": [], "distro": [], "mise": [], "uv": []})
             # git and zsh (rows 20 and 21): the Brewfile's on macOS, the distro's on Linux; antidote (row 38, the zsh
-            # component's) from mise on both (#262).
-            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": ["git", "zsh", "mise"], "distro": [],
-                                                                     "mise": [ANTIDOTE_KEY], "uv": []})
+            # component's) from mise on both (#262). git's go sync root (forge-task, #307) implies the pinned Go and
+            # mise, right after git's own entries.
+            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": ["git", "mise", "zsh"], "distro": [],
+                                                                     "mise": ["go", ANTIDOTE_KEY], "uv": []})
             app.platform.key = "linux"
-            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": [], "distro": ["git", "zsh", "mise"],
-                                                                     "mise": [ANTIDOTE_KEY], "uv": []})
+            self.assertEqual(app.package_selection(["git", "zsh"]), {"brew": [], "distro": ["git", "mise", "zsh"],
+                                                                     "mise": ["go", ANTIDOTE_KEY], "uv": []})
 
 
 

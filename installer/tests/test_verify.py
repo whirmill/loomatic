@@ -160,22 +160,26 @@ def test_a_moved_helper_calls_for_the_runtime_check_of_its_component() -> None:
     assert verify.selected({"tools/helpers/bin/agent-aware-ssh-sign"}, "") == []
 
 
-def test_the_moved_forge_scripts_call_for_the_runtime_check_of_each_harness_that_installs_them() -> None:
-    # forge-task left skills/forge-pr-workflow/scripts for tools/forge/lib (#174); it still calls for the checks of the
-    # harnesses with runtime checks that install the skill, as skills/ did.
-    for path in ("tools/forge/lib/forge_task.py", "tools/forge/lib/forge/finishing.py"):
-        assert verify.selected({path}, "") == verify.selected({"skills/forge-pr-workflow/SKILL.md"}, "") \
-            == ["pi", "claude", "antigravity"], path
+def test_forge_task_is_the_git_components_command_and_calls_for_no_harness_check() -> None:
+    # forge-task left the forge-pr-workflow skill's scripts (tools/forge/lib, #174) for the git component's go sync
+    # root (#307), which has no runtime probe, as agent-aware-ssh-sign; the skill itself still calls for the checks of
+    # the harnesses that install it.
+    for path in ("tools/forge/cmd/forge-task/main.go", "tools/forge/internal/forgetask/watchdog.go"):
+        assert verify.selected({path}, "") == [], path
+    assert verify.selected({"skills/forge-pr-workflow/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
 
 
 def test_a_moved_engram_source_calls_for_the_runtime_checks_that_cover_it() -> None:
-    # The memory CLI, its launchers and hook left engram/ and the Pi package for tools/engram, its skill for
-    # skills/engram-memory (#174); each still calls for the checks its former path did, the tests and bench for none.
-    for path in ("tools/engram/bin/agent-memory", "tools/engram/bin/pi-memory", "tools/engram/hooks/agent-memory-hook",
-                 "tools/engram/lib/engram_memory.py", "tools/engram/lib/engram_app/store.py"):
+    # The memory CLI and its hook left engram/ for tools/engram (#174), then became Go commands (#306): their commands
+    # and packages call for the checks the Python CLI, launchers and hook did; the skill for the harnesses' that copy
+    # it; the fake core of the tests and the bench for none.
+    for path in ("tools/engram/cmd/agent-memory/main.go", "tools/engram/cmd/agent-memory-hook/main.go",
+                 "tools/engram/internal/memory/store.go", "tools/engram/internal/hook/hook.go",
+                 "tools/engram/internal/pyjson/pyjson.go"):
         assert verify.selected({path}, "") == ["pi"], path
     assert verify.selected({"skills/engram-memory/SKILL.md"}, "") == ["pi", "claude", "antigravity"]
-    for path in ("tools/engram/tests/test_engram_list.py", "tools/engram/bench/measure_engram_recall.py"):
+    for path in ("tools/engram/internal/fakecore/fakecore.go", "tools/engram/unit.toml",
+                 "tools/engram/bench/measure_engram_recall.py"):
         assert verify.selected({path}, "") == [], path
 
 

@@ -260,9 +260,10 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 		entries[0].Name() != "SKILL.md" {
 		t.Fatalf("the implementation skill: %v, %v", entries, err)
 	}
-	forge := filepath.Join(root, "skills/forge-pr-workflow/scripts/forge_task.py")
-	if !bytes.Equal(readFile(t, forge), readFile(t, filepath.Join(repo, "tools/forge/lib/forge_task.py"))) || mode(t, forge) != 0o755 {
-		t.Fatal("forge_task.py")
+	// So is forge-pr-workflow: forge-task is the git component's Go command (#307).
+	if entries, err := os.ReadDir(filepath.Join(root, "skills/forge-pr-workflow")); err != nil || len(entries) != 1 ||
+		entries[0].Name() != "SKILL.md" {
+		t.Fatalf("the forge-pr-workflow skill: %v, %v", entries, err)
 	}
 	if fileExists(filepath.Join(home, ".pi")) {
 		t.Fatal("~/.pi")

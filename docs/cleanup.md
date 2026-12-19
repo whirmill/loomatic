@@ -291,6 +291,38 @@ for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skil
 done
 ```
 
+`forge-task` is a Go binary since the forge switchover (#307): the git component builds `~/.local/bin/forge-task` on
+the first sync that has the pinned Go and its modules (the explicit install, or the configuration-only sync once they
+are there), and every saved machine's post-merge runs through it. The forge-pr-workflow skill no longer ships the
+former Python command: a harness skill directory a sync wrote before may keep `scripts/forge_task.py`, its package
+`scripts/forge/` and a `scripts/__pycache__`, which nothing runs. Remove them where they are left:
+
+```sh
+for skills in "$HOME/.claude/skills" "$HOME/.codex/skills" "$HOME/.pi/agent/skills" "$HOME/.gemini/config/skills"; do
+  rm -f -- "$skills/forge-pr-workflow/scripts/forge_task.py"
+  rm -rf -- "$skills/forge-pr-workflow/scripts/forge" "$skills/forge-pr-workflow/scripts/__pycache__"
+  rmdir -- "$skills/forge-pr-workflow/scripts" 2>/dev/null || true
+done
+```
+
+`agent-memory` is a Go binary since the engram switchover (#306): the engram-memory component builds
+`~/.local/bin/agent-memory`, its `pi-memory` alias and `~/.local/bin/agent-memory-hook` on the first sync that has the
+pinned Go and its modules, and its hook lines run that hook. The former Python CLI an earlier sync copied into
+`~/.local/share/agent-memory` (`engram_memory.py`, the `engram_app` package, the Python `agent-memory-hook` and their
+`__pycache__`) stays, and nothing runs it once the Go commands are built (until then the former launchers and the
+kept Python hook lines still do).
+It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
+Remove it once `agent-memory-hook` is installed:
+
+```sh
+if [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; then
+  (cd "$HOME/.local/share/agent-memory" 2>/dev/null &&
+    rm -f -- engram_memory.py agent-memory-hook &&
+    rm -rf -- engram_app __pycache__) &&
+    rmdir -- "$HOME/.local/share/agent-memory" 2>/dev/null || true
+fi
+```
+
 The Codex skill catalog: the entries its receipt (`.dotfiles-managed.json`) lists (never a path outside it, nor the
 receipt itself), then the receipt, then the directory once empty:
 
@@ -324,7 +356,7 @@ rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 ```
 
 `pi-engram-memory` is a thin extension over the shared Engram CLI (the `engram-memory` component's
-`~/.local/share/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
+`~/.local/bin/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
 (its `package.json` no longer lists `skills/`, and the extension runs the shared CLI):
 
 ```sh

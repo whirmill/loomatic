@@ -167,11 +167,11 @@ the guard reads the command from any `CommandLine`/`command` key.
 ### Engram
 
 The `loomatic-engram` group runs
-`~/.local/share/agent-memory/agent-memory-hook antigravity` at `SessionStart`
-(from the `engram-memory` component) on the interpreter the bootstrap records,
-`~/.local/lib/loomatic/python3` (without it the hook prints one line naming
-the fix on stderr and returns it as an injected system message, exit 0: agy expects
-a JSON object on every exit and memory never blocks a session). Antigravity sends no event
+`~/.local/bin/agent-memory-hook antigravity` at `SessionStart`, the Go hook the
+`engram-memory` component builds (#306); where it is not built the command prints one
+line naming `installer/sync.py install --yes --components engram-memory` on stderr and
+returns it as an injected system message, exit 0 (agy expects a JSON object on every
+exit and memory never blocks a session). Antigravity sends no event
 name or cwd, so the hook takes the first `workspacePaths` entry, returns the
 recall as an injected system message (`injectSteps`) and prints `{}` when memory
 is off or anything fails. Checkpoints are manual, as in Codex:
@@ -286,7 +286,7 @@ where this applies, and how to opt out:
 
 ```sh
 python3 installer/checks/check_antigravity_runtime.py
-uv run --locked pytest installer/tests/test_antigravity_bootstrap.py tools/engram/tests/test_engram_bootstrap.py \
+uv run --locked pytest installer/tests/test_antigravity_bootstrap.py installer/tests/test_engram_bootstrap.py \
   tools/mux/tests/lane/test_lane_core.py tools/mux/tests/lane/test_lane_*.py
 go test ./tools/helpers/internal/scripts -run Sign  # the signer (Go env: AGENTS.md)
 python3 installer/sync.py render-contracts

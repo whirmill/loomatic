@@ -30,6 +30,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import engram_config
 import package_lists
 import skill_selection
 from bootstrap_manifest import GO_SYNC_ROOT
@@ -92,6 +93,17 @@ class GoBuildMixin:
             if not self.go_ready_decided[name] and self.go_only(name):
                 self.stopped_components.add(name)
         return self.go_ready_decided[name]
+
+    def keep_former_engram_hook(self) -> bool:
+        """Whether this run keeps the hook lines running the former Python hook (engram_config.plan's and
+        antigravity_config.plan's keep_former_hook): a configuration-only sync, in a home that still has that hook,
+        that cannot build the engram-memory component's Go commands (go_ready, decided here when not yet). As an
+        existing former command stays while its Go cannot build, a working hook stays: the guarded Go line would
+        only fail at every session until the explicit install. A fresh home, or an explicit install, gets the Go
+        line; the first sync that builds the Go hook replaces the kept lines."""
+        return (bool(getattr(self, "skip_dependency_install", False))
+                and (self.home / engram_config.FORMER_HOOK_TARGET).is_file()
+                and not self.go_ready(engram_config.COMPONENT))
 
     def go_unready(self, components: Iterable[str]) -> set[str]:
         """Those of components with a go sync root that the home does not have and whose Go commands this run cannot

@@ -261,7 +261,7 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   screen ends on its own error line is FAILED and closes as idle. `--force` closes either (logged `forced`; with
   `--cascade`, also for the lanes closed first). A remote lane's close runs on its machine.
 - **Jobs** are not tied to a lane: `close` lists the running `mux-job`s it started, with their stop commands, and leaves
-  them; a running job keeps its worktree from another writer and from `forge_task.py finish` ([mux-job](mux.md#mux-job)).
+  them; a running job keeps its worktree from another writer and from `forge-task finish` ([mux-job](mux.md#mux-job)).
 - **Status.** `lane status` names the caller's own pane, then its lanes and its workspace's orphans (`--all` every
   record, `--json`): pane, branch, state, armed wait, the result's last line, `not told yet:` and the last event.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT

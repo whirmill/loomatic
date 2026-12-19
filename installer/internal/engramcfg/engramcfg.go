@@ -1,6 +1,9 @@
-// Package engramcfg installs the shared Engram memory for Pi, Codex and Claude Code: files and hook registration
-// (the Python's engram_config.py). Hook entries are merged idempotently and never replace unrelated hooks; they run
-// the hook on the recorded interpreter (HookPython), and sync drops every earlier sync's form of them.
+// Package engramcfg installs the shared Engram memory for Pi, Codex and Claude Code: the skill copies and hook
+// registration (the Python's engram_config.py). The memory CLI and its hook are Go commands (#306): the engram-memory
+// component's go sync roots build agent-memory, its pi-memory alias and agent-memory-hook into ~/.local/bin. Hook
+// entries are merged idempotently and never replace unrelated hooks; they run the installed hook and fail closed with
+// one line naming the explicit install where it is not there, and sync drops every earlier sync's form of them (the
+// Python hook on the recorded interpreter, the former bare python3).
 package engramcfg
 
 import (
@@ -17,14 +20,14 @@ import (
 )
 
 const (
-	CLISource   = "tools/engram/lib/engram_memory.py"
 	SkillSource = "skills/engram-memory/SKILL.md"
-	HookTarget  = ".local/share/agent-memory/agent-memory-hook"
+	// HookTarget is the Go hook, built by the component's go sync root (tools/engram/cmd/agent-memory-hook).
+	HookTarget = ".local/bin/agent-memory-hook"
+	// FormerHookTarget is the Python hook every sync before the Go port installed: its hook lines are earlier
+	// syncs' forms, dropped; the file itself is left behind (docs/cleanup.md).
+	FormerHookTarget = ".local/share/agent-memory/agent-memory-hook"
+	Component        = "engram-memory"
 )
-
-// AppModules are the CLI's modules, exact files only.
-var AppModules = []string{"__init__.py", "archive.py", "base.py", "binary.py", "commands.py", "config.py",
-	"doctor.py", "notes.py", "relevance.py", "rekey.py", "store.py", "sync.py", "sync_state.py", "text.py"}
 
 // File is one installed file: its repository source, its home-relative target and mode.
 type File struct {
@@ -32,53 +35,80 @@ type File struct {
 	Mode           os.FileMode
 }
 
-// Files are the files the component installs, modules first (a hook that starts meanwhile never finds a new entry
-// point without them).
-var Files = func() []File {
-	var files []File
-	lib := CLISource[:strings.LastIndex(CLISource, "/")]
-	for _, name := range AppModules {
-		files = append(files, File{lib + "/engram_app/" + name, ".local/share/agent-memory/engram_app/" + name, 0o644})
-	}
-	return append(files,
-		File{CLISource, ".local/share/agent-memory/engram_memory.py", 0o644},
-		File{"tools/engram/hooks/agent-memory-hook", HookTarget, 0o755},
-		File{"tools/engram/bin/agent-memory", ".local/bin/agent-memory", 0o755},
-		File{"tools/engram/bin/pi-memory", ".local/bin/pi-memory", 0o755},
-		File{SkillSource, ".codex/skills/engram-memory/SKILL.md", 0o644},
-		File{SkillSource, harness.Claude.Skills + "/engram-memory/SKILL.md", 0o644},
-		File{SkillSource, ".pi/agent/skills/engram-memory/SKILL.md", 0o644},
-	)
-}()
+// Files are the files the component installs: the one skill's copies.
+var Files = []File{
+	{SkillSource, ".codex/skills/engram-memory/SKILL.md", 0o644},
+	{SkillSource, harness.Claude.Skills + "/engram-memory/SKILL.md", 0o644},
+	// Pi loads the one packaged skill; it is not selected from skills/selection.toml.
+	{SkillSource, ".pi/agent/skills/engram-memory/SKILL.md", 0o644},
+}
 
 var (
 	ClaudeSettings = harness.Claude.Hooks
 	CodexHooks     = harness.Codex.Hooks
 )
 
-// HookCommand is the hook on the recorded interpreter; without it, one line on stderr and exit 2. Antigravity gets
-// the line on stderr and as an injected system message, exit 0.
+// HookMissing is the one line the hook command prints when the installed hook is not there (or not an executable
+// file).
+func HookMissing(home string) string {
+	return "Loomatic: no agent-memory-hook at " + filepath.Join(home, HookTarget) + " (a Go command of the " +
+		Component + " component, built with the pinned Go): run python3 installer/sync.py install --yes --components " +
+		Component + " from the Loomatic checkout"
+}
+
+// HookCommand is shell: run the installed hook for kind; without it (missing, a directory, not executable), one line
+// on stderr and exit 2. Antigravity gets the line on stderr and as an injected system message, exit 0.
 func HookCommand(home, kind string) (string, error) {
 	target := filepath.Join(home, HookTarget)
 	if strings.Contains(target, "'") {
 		return "", errors.New("Home path cannot be quoted safely for the Engram hook command")
 	}
+	missing := HookMissing(home)
+	answer := "printf '%s\\n' '" + missing + "' >&2; "
 	if kind == "antigravity" {
 		reply := py.NewObject("injectSteps", []any{py.NewObject("systemMessage",
-			py.NewObject("systemMessage", hconfig.HookPythonMissing(home)))})
-		notice := hconfig.HookPythonNotice(home, reply)
-		return hconfig.HookPythonCommand(home, target, []string{kind}, &notice)
+			py.NewObject("systemMessage", missing))})
+		answer += "printf '%s\\n' '" + py.MustDumps(reply, py.DumpOptions{}) + "'; exit 0"
+	} else {
+		answer += "exit 2"
 	}
-	return hconfig.HookPythonCommand(home, target, []string{kind}, nil)
+	return "[ -f '" + target + "' ] && [ -x '" + target + "' ] || { " + answer + "; }; '" + target + "' " + kind, nil
 }
 
 // FormerHookCommand is the command before the recorded interpreter (a bare python3).
 func FormerHookCommand(home, kind string) (string, error) {
-	target := filepath.Join(home, HookTarget)
+	target := filepath.Join(home, FormerHookTarget)
 	if strings.Contains(target, "'") {
 		return "", errors.New("Home path cannot be quoted safely for the Engram hook command")
 	}
 	return "python3 '" + target + "' " + kind, nil
+}
+
+// RunsFormerHook is whether value (a harness's hooks in any shape: Claude's and Codex's event groups, Antigravity's
+// named group) holds a hook running the former Python hook as an earlier sync wrote it (HookInvocation's managed form).
+func RunsFormerHook(value any, home string) bool {
+	switch v := value.(type) {
+	case *py.Object:
+		if v == nil {
+			return false
+		}
+		if command, ok := v.Value("command").(string); ok &&
+			hconfig.HookInvocation(command, []string{filepath.Join(home, FormerHookTarget)}, home) == "managed" {
+			return true
+		}
+		for _, key := range v.Keys() {
+			if RunsFormerHook(v.Value(key), home) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if RunsFormerHook(item, home) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ManagedHooks is event -> matcher group. Claude also checkpoints compaction summaries.
@@ -106,8 +136,10 @@ func Paths(home string) []string {
 }
 
 // Plan is the pending writes; preflight checks the targets only (a repository-backed legacy ~/.codex link is
-// admitted then: the Codex component materializes it first).
-func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
+// admitted then: the Codex component materializes it first). keepFormerHook (a configuration-only sync that cannot
+// build the Go commands, in a home with the former Python hook: App.KeepFormerEngramHook): a hook file running the
+// former hook keeps its hooks as they are; one that does not gets the Go hook's lines.
+func Plan(repo, home string, preflight, keepFormerHook bool) ([]hconfig.Write, error) {
 	allowed := ""
 	if preflight {
 		allowed = skills.Resolve(repo)
@@ -133,15 +165,25 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 		}
 		desired = append(desired, hconfig.Write{Path: filepath.Join(home, file.Target), Content: data, Mode: file.Mode})
 	}
-	script := []string{filepath.Join(home, HookTarget)}
+	// Every earlier sync's form of the hook goes (replaced, never doubled): the Python hook's included.
+	scripts := []string{filepath.Join(home, HookTarget), filepath.Join(home, FormerHookTarget)}
 	for _, entry := range []struct{ relative, kind, label string }{{ClaudeSettings, "claude", "Claude"},
 		{CodexHooks, "codex", "Codex"}} {
+		if keepFormerHook {
+			labels := hconfig.HookFileLabels(entry.label)
+			current, err := hconfig.ReadJSON(filepath.Join(home, entry.relative), labels[0], labels[1])
+			if err != nil {
+				return nil, err
+			}
+			if RunsFormerHook(current.Value("hooks"), home) {
+				continue
+			}
+		}
 		managed, err := ManagedHooks(home, entry.kind)
 		if err != nil {
 			return nil, err
 		}
-		// Every earlier sync's form of the hook goes (replaced, never doubled).
-		write, err := hconfig.HookFileWrite(home, entry.relative, managed, entry.label, script)
+		write, err := hconfig.HookFileWrite(home, entry.relative, managed, entry.label, scripts)
 		if err != nil {
 			return nil, err
 		}

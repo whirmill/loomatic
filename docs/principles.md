@@ -541,8 +541,8 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
   cleanup" are invariants in `tests/repo/test_root_contracts.py`.
 - `lane start --wt-branch` refuses a second writer in the worktree of an active lane or of a running `mux-job`, and
   claims the resolved worktree until its record names it, local and forwarded starts alike
-  (`tools/mux/lib/mux_lane/starting.py`, `checkouts.py` `cwd_taken`); `forge_task.py finish` keeps a worktree a
-  running `mux-job` uses (`tools/forge/lib/forge/finishing.py` `remove_worktree`).
+  (`tools/mux/lib/mux_lane/starting.py`, `checkouts.py` `cwd_taken`); `forge-task finish` keeps a worktree a
+  running `mux-job` uses (`tools/forge/internal/forgetask/finishing.go` `removeWorktree`).
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
   services use `mux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
   not own, the user's included" are invariants in `tests/repo/test_root_contracts.py`.
@@ -552,8 +552,8 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
 - Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
   `installer/tests/test_claude_bootstrap.py`). Codex: `memories = false` and `[memories]` generation and use off
   (`dotfiles/codex/.codex/config.toml`, checked in `installer/tests/test_codex_config_render.py`).
-- `installer/lib/loomatic_installer/engram_config.py` installs the Claude Code (`SessionStart`, `PostCompact`) and Codex (`SessionStart`)
-  hooks on the recorded hook Python; `installer/lib/loomatic_installer/antigravity_config.py` registers Antigravity's `SessionStart` hook
+- `installer/lib/loomatic_installer/engram_config.py` (and the Go installer's `engramcfg`) installs the Claude Code (`SessionStart`,
+  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `agent-memory-hook`; `installer/lib/loomatic_installer/antigravity_config.py` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
 ## 8. Tested changes and cross-vendor review
@@ -604,7 +604,7 @@ test can still fail where the change itself does not show it.
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
-  with a warning (`tools/forge/tests/test_forge_task.py`), and `lane start` refuses a routing table that still routes a
+  with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/mux/tests/lane/test_lane_start.py`).
 
 ## Changing a principle

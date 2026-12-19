@@ -602,11 +602,12 @@ func TestEntriesFollowThePlatform(t *testing.T) {
 		"uv": {"azure-cli"}, "mise": append(kubernetes, "aqua:jesseduffield/lazydocker")}, "kubernetes-azure")
 	expectSelection(t, a.PackageSelection([]string{"ssh"}), map[string][]string{}, "ssh")
 	// git and zsh (rows 20 and 21): the Brewfile's on macOS, the distro's on Linux; antidote from mise on both (#262).
-	expectSelection(t, a.PackageSelection([]string{"git", "zsh"}), map[string][]string{"brew": {"git", "zsh", "mise"},
-		"mise": {"http:antidote"}}, "darwin git zsh")
+	// git's go sync root (forge-task, #307) implies the pinned Go and mise, right after git's own entries.
+	expectSelection(t, a.PackageSelection([]string{"git", "zsh"}), map[string][]string{"brew": {"git", "mise", "zsh"},
+		"mise": {"go", "http:antidote"}}, "darwin git zsh")
 	a.Platform.Key = "linux"
-	expectSelection(t, a.PackageSelection([]string{"git", "zsh"}), map[string][]string{"distro": {"git", "zsh", "mise"},
-		"mise": {"http:antidote"}}, "linux git zsh")
+	expectSelection(t, a.PackageSelection([]string{"git", "zsh"}), map[string][]string{"distro": {"git", "mise", "zsh"},
+		"mise": {"go", "http:antidote"}}, "linux git zsh")
 }
 
 type io_discard struct{}

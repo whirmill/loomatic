@@ -1,6 +1,6 @@
 package forgetask
 
-// Pull request state: checks, ready, merge (the Python's forge/pulls.py).
+// Pull request state: checks, ready, merge (the former Python's forge/pulls.py, removed by #307).
 
 import (
 	"fmt"

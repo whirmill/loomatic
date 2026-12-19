@@ -1,9 +1,9 @@
 /**
  * Engram recall and compaction checkpoints over the shared Engram CLI the
- * engram-memory component installs (~/.local/share/agent-memory). No tools: the
- * model uses the `agent-memory` CLI through bash. Active in every Git repository
- * once the core is installed; silent without that CLI, outside Git and in
- * repositories disabled with `agent-memory disable`.
+ * engram-memory component installs (~/.local/bin/agent-memory, a Go command). No
+ * tools: the model uses the `agent-memory` CLI through bash. Active in every Git
+ * repository once the core is installed; silent without that CLI, outside Git and
+ * in repositories disabled with `agent-memory disable`.
  */
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
@@ -11,18 +11,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-// The one installed Engram CLI (engram-memory component), as agent-memory and pi-memory run it.
-const CLI_REL = ".local/share/agent-memory/engram_memory.py";
-// The Python the Loomatic bootstrap records for every managed hook (scripts/harness_config.py's HOOK_PYTHON), never
-// a python3 on PATH that may be too old.
-const PYTHON_REL = ".local/lib/loomatic/python3";
+// The one installed Engram CLI (engram-memory component; pi-memory is the same command under another name). Run as
+// itself: no interpreter.
+const CLI_REL = ".local/bin/agent-memory";
 const TIMEOUT = 20_000;
 
 /** An executable regular file: a missing or dangling link, a directory or a file without x is unusable. */
-function usablePython(python: string): boolean {
+function executable(path: string): boolean {
 	try {
-		if (!statSync(python).isFile()) return false;
-		accessSync(python, constants.X_OK);
+		if (!statSync(path).isFile()) return false;
+		accessSync(path, constants.X_OK);
 		return true;
 	} catch {
 		return false;
@@ -38,24 +36,17 @@ export default function engram(pi: ExtensionAPI): void {
 	// Why the next recall happens: a resume or fork adds a checkpoint excerpt, a compaction shows it by reference only.
 	let source = "startup";
 
-	/** The installed CLI, or undefined without the engram-memory component: memory is then off, silently. */
+	/** The installed CLI, or undefined without the engram-memory component (or not executable): memory is then off,
+	 * silently. */
 	function installedCli(): string | undefined {
 		const cli = join(process.env.HOME || homedir(), CLI_REL);
-		try {
-			return statSync(cli).isFile() ? cli : undefined;
-		} catch {
-			return undefined;
-		}
+		return executable(cli) ? cli : undefined;
 	}
 
 	// Summaries go through stdin, never argv. Bounded by a timeout; no retries.
-	function cli(ctx: ExtensionContext, script: string, args: string[], input?: string): Promise<any> {
+	function cli(ctx: ExtensionContext, command: string, args: string[], input?: string): Promise<any> {
 		return new Promise((resolve, reject) => {
-			const python = join(process.env.HOME || homedir(), PYTHON_REL);
-			if (!usablePython(python)) {
-				return reject(new Error(`no Python 3.11+ recorded at ${python}: rerun the Loomatic bootstrap with Python 3.11+`));
-			}
-			const child = spawn(python, [script, ...args], { cwd: ctx.cwd, stdio: ["pipe", "pipe", "pipe"] });
+			const child = spawn(command, args, { cwd: ctx.cwd, stdio: ["pipe", "pipe", "pipe"] });
 			let out = "", err = "";
 			const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error("agent-memory timed out")); }, TIMEOUT);
 			child.stdout.on("data", (chunk) => { out += chunk; });
@@ -72,13 +63,13 @@ export default function engram(pi: ExtensionAPI): void {
 
 	async function refresh(ctx: ExtensionContext) {
 		stale = false;
-		const script = installedCli();
-		if (!script) {
+		const command = installedCli();
+		if (!command) {
 			section = undefined;
 			return;
 		}
 		try {
-			const recall: Recall = await cli(ctx, script, ["recall", "--source", source]);
+			const recall: Recall = await cli(ctx, command, ["recall", "--source", source]);
 			section = recall.enabled && recall.context?.trim() ? recall.context.trim() : undefined;
 		} catch (error) {
 			section = undefined;
@@ -105,10 +96,10 @@ export default function engram(pi: ExtensionAPI): void {
 		stale = true;
 		source = "compact";
 		const summary = event.compactionEntry.summary?.trim();
-		const script = installedCli();
-		if (!summary || !script) return;
+		const command = installedCli();
+		if (!summary || !command) return;
 		try {
-			const result = await cli(ctx, script, ["checkpoint"], summary);
+			const result = await cli(ctx, command, ["checkpoint"], summary);
 			if (result.enabled && ctx.hasUI) ctx.ui.notify(`Engram checkpoint saved (${result.topic})`, "info");
 		} catch (error) {
 			if (ctx.hasUI) ctx.ui.notify(`Engram checkpoint failed: ${error instanceof Error ? error.message : error}`, "warning");
