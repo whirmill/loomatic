@@ -69,8 +69,9 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
   step:` line. The record lists only what the profile syncs (a former full install's components leave it). Where the
   pinned Go is missing, `installer/sync install` under this profile (`--profile access-only`, or a record naming it and
   no `--profile`) runs `installer/bootstrap`'s pure-shell path (owner, #311): no mise, Go or download; the same files,
-  backups, record and manual steps as the Go installer (`tools/installer/internal/syncmain`'s comparison test), `--yes`
-  and `--profile` only, and a symlink on a target's way refused rather than reconciled.
+  backups, record and manual steps as the Go installer (`tools/installer/internal/syncmain`'s comparison test), `--yes`,
+  `--profile` and `--skip-dependency-install` (a no-op there) only, and a symlink on a target's way refused rather
+  than reconciled.
   `forge-task finish` skips the machine, with that reason (`[post_merge.skip]`): update it by hand (`git pull`, then
   the same install).
 

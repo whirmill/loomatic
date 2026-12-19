@@ -12,7 +12,8 @@
 # bash-login components' files as the Go installer does (a conflicting file copied into the run's backup first,
 # antidote's static bundle moved there when ~/.zsh_plugins.txt changes, the zsh caches cleared, the local template, the
 # marker and the install record, old backup runs pruned), checks antidote and the profile's manual prerequisites and
-# never fetches. It takes --yes and --profile only, and fails closed on a symlink on a target's way (the Go installer
+# never fetches. It takes --yes, --skip-dependency-install (a no-op there, as in the Go installer: the post-merge's
+# configuration-only sync) and --profile only, and fails closed on a symlink on a target's way (the Go installer
 # reconciles those). The Go suite compares it with the Go installer (tools/installer/internal/syncmain).
 set -u
 
@@ -157,7 +158,13 @@ access_only() {
 	for argument in "$@"; do
 		case $argument in
 		--yes | --profile | --profile=access-only | access-only) ;;
-		*) code=2 fail "the access-only shell path takes --yes and --profile access-only only, not $argument:" \
+		# The post-merge's configuration-only sync: access-only runs no package step either way (as the Go installer).
+		--sk | --ski | --skip | --skip-*)
+			skip_flag=--skip-dependency-install
+			[ "${skip_flag#"$argument"}" != "$skip_flag" ] || code=2 fail "unknown argument $argument"
+			;;
+		*) code=2 fail "the access-only shell path takes --yes, --skip-dependency-install and --profile access-only" \
+			"only, not $argument:" \
 			"run installer/sync install with the pinned Go for anything else" ;;
 		esac
 	done

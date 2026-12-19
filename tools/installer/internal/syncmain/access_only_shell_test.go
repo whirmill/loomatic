@@ -140,14 +140,18 @@ func TestTheAccessOnlyShellPathInstallsWhatTheGoInstallerDoes(t *testing.T) {
 	}
 
 	// A rerun (the record names the profile: no --profile) with conflicts, a changed plugin list and stale caches;
-	// then a repeat that changes nothing.
-	for _, round := range []string{"rerun", "repeat"} {
+	// then a repeat that changes nothing; then the post-merge's configuration-only sync (a no-op flag there).
+	for _, round := range []string{"rerun", "repeat", "post-merge"} {
 		if round == "rerun" {
 			prepareRerun(t, goHome)
 			prepareRerun(t, shellHome)
 		}
-		goRun = runSync(t, repo, env(goHome), "install", "--yes")
-		shellRun = shellInstall(t, repo, env(shellHome), "install", "--yes")
+		args := []string{"install", "--yes"}
+		if round == "post-merge" {
+			args = append(args, "--skip-dependency-install")
+		}
+		goRun = runSync(t, repo, env(goHome), args...)
+		shellRun = shellInstall(t, repo, env(shellHome), args...)
 		if goRun.code != 0 || shellRun.code != 0 {
 			t.Fatalf("%s: go %d, shell %d\n%s\n%s", round, goRun.code, shellRun.code, goRun.stderr, shellRun.stderr)
 		}
