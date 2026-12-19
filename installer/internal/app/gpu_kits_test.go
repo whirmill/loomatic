@@ -159,6 +159,35 @@ func TestEachKitBuildsItsGoCommandsFirstThenSyncsItsFilesAndTheRenderedPiModels(
 	}
 }
 
+// PR #326 review #4: preview names the commands a kit builds into ~/.local/bin, and a conflicting file there moves to
+// the run's backup (installGoBinary).
+func TestTheManifestListsEachKitsGoCommandsAsTargetsAndBackupTargets(t *testing.T) {
+	manifest := loadManifest(t, fixtureRepo(t))
+	for _, item := range gpuKits {
+		component := py.Dict(py.Dict(manifest.Value("components")).Value(item.kit))
+		var roots []string
+		for _, root := range py.Iter(component.Value("sync_roots")) {
+			if value := py.Dict(root); py.Str(value.Value("type")) == "go" {
+				roots = append(roots, py.Str(value.Value("target")))
+			}
+		}
+		var want []string
+		for _, command := range item.commands {
+			want = append(want, "~/.local/bin/"+command)
+		}
+		if !reflect.DeepEqual(roots, want) {
+			t.Errorf("%s: roots %q", item.kit, roots)
+		}
+		targets, _ := py.StringList(component.Value("targets"))
+		backups, _ := py.StringList(component.Value("backup_targets"))
+		for _, target := range roots {
+			if !slices.Contains(targets, target) || !slices.Contains(backups, target) {
+				t.Errorf("%s: %s is not a target and a backup target", item.kit, target)
+			}
+		}
+	}
+}
+
 func TestTheFormerKitsPythonHelpersGoWhileUnmodifiedOnceItsGoCommandsBuild(t *testing.T) {
 	gpuKitEnv(t)
 	home := tempHome(t)

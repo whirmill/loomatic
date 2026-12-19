@@ -626,8 +626,8 @@ renamed_from = ["colab-qwen"]
 group = "ai"
 description = "Opt-in Colab launcher and Pi extension for macOS/Linux; files only, no login or GPU allocation."
 consequences = ["Builds its Go commands (gpu-provider, gpu-helper, gpu-eval, colab-profiles) with the pinned Go into ~/.local/bin (without them, on a configuration-only sync, the kit is left as it is), then copies allowlisted code to ~/.local/share/colab-llm, stopping before writes on modified or unmanaged files; seeds ~/.config/colab-llm profiles and prompt only when absent; runtime stays in ~/.local/state/colab-llm.", "Installs the pi-gpu Pi package and enables only its colab extension (colab/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the colab provider in Pi's models.json, preserving existing fields, providers and credentials (honors PI_CODING_AGENT_DIR).", "Does not install the Colab CLI, generate keys, authenticate or start paid resources (docs/colab-llm.md)."]
-targets = ["~/.local/share/colab-llm", "~/.config/colab-llm", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
-backup_targets = []
+targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles", "~/.local/share/colab-llm", "~/.config/colab-llm", "~/.local/bin/colab-llm", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+backup_targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-eval", "~/.local/bin/colab-profiles"]
 managed_sections = ["code", "extension", "colab_provider"]
 
 # The kit's Go commands (the Go port, #309): built with the pinned Go into ~/.local/bin before the kit's files (its
@@ -660,8 +660,8 @@ installed_marker = "~/.local/state/loomatic/vast-llm.installed"
 group = "ai"
 description = "Opt-in vast-llm launcher and /vast Pi package for macOS/Linux; files only, no Vast call or rental."
 consequences = ["Builds its Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval, vast-profiles) with the pinned Go into ~/.local/bin (without them, on a configuration-only sync, the kit is left as it is), then copies the allowlisted launcher, profiles and scripts to ~/.local/share/vast-llm and ~/.local/bin/vast-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/vast-llm.", "Installs the pi-gpu Pi package and enables only its vast extension (vast/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the vast provider in Pi's models.json; copies VAST_API_KEY from the environment or secrets.zsh into ~/.config/vastai/vast_api_key (mode 600) only when one exists.", "Does not create SSH keys or rent instances (docs/vast-llm.md)."]
-targets = ["~/.local/share/vast-llm", "~/.local/bin/vast-llm", "~/.config/vastai/vast_api_key", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
-backup_targets = []
+targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles", "~/.local/share/vast-llm", "~/.local/bin/vast-llm", "~/.config/vastai/vast_api_key", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+backup_targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/vast-profiles"]
 managed_sections = ["code", "package", "vast_provider"]
 
 # The kit's Go commands (the Go port, #309): built with the pinned Go into ~/.local/bin before the kit's files (its
@@ -699,8 +699,8 @@ installed_marker = "~/.local/state/loomatic/azure-llm.installed"
 group = "ai"
 description = "Opt-in azure-llm launcher and /azure Pi package for macOS/Linux; files only, no Azure call, login or rental."
 consequences = ["Builds its Go commands (gpu-provider, gpu-helper, gpu-bench, gpu-eval, azure-profiles) with the pinned Go into ~/.local/bin (without them, on a configuration-only sync, the kit is left as it is), then copies the allowlisted launcher, profiles and scripts to ~/.local/share/azure-llm and ~/.local/bin/azure-llm, stopping before writes on modified or unmanaged files; runtime stays in ~/.local/state/azure-llm.", "Seeds ~/.config/azure-llm/config.toml (mode 600) with an empty subscription pin only when absent (the kit acts only once it is filled and refuses production subscriptions); installs the pi-gpu Pi package and enables only its azure extension (azure/index.ts in the ./packages/pi-gpu entry's extensions filter); additively seeds only the azure provider in Pi's models.json.", "Does not log in to Azure, install az, create SSH keys or rent VMs (docs/azure-llm.md)."]
-targets = ["~/.local/share/azure-llm", "~/.local/bin/azure-llm", "~/.config/azure-llm/config.toml", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
-backup_targets = []
+targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles", "~/.local/share/azure-llm", "~/.local/bin/azure-llm", "~/.config/azure-llm/config.toml", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-gpu", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/settings.json", "${PI_CODING_AGENT_DIR:-~/.pi/agent}/models.json"]
+backup_targets = ["~/.local/bin/gpu-provider", "~/.local/bin/gpu-helper", "~/.local/bin/gpu-bench", "~/.local/bin/gpu-eval", "~/.local/bin/azure-profiles"]
 managed_sections = ["code", "package", "azure_provider"]
 
 # The kit's Go commands (the Go port, #309): built with the pinned Go into ~/.local/bin before the kit's files (its

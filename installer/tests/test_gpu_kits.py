@@ -125,6 +125,18 @@ class GPUKitTests(unittest.TestCase):
                 self.assertIn(kit, self.recorded())
                 self.assertNotIn(kit, app.stopped_components)
 
+    def test_the_manifest_lists_each_kits_go_commands_as_targets_and_backup_targets(self) -> None:
+        # PR #326 review #4: preview names the commands a kit builds into ~/.local/bin, and a conflicting file there
+        # moves to the run's backup (install_go_binary).
+        for kit, (_, commands, _) in KITS.items():
+            with self.subTest(kit=kit):
+                component = MANIFEST["components"][kit]
+                roots = [root["target"] for root in component["sync_roots"] if root.get("type") == "go"]
+                self.assertEqual(roots, [f"~/.local/bin/{command}" for command in commands])
+                for target in roots:
+                    self.assertIn(target, component["targets"])
+                    self.assertIn(target, component["backup_targets"])
+
     def test_the_former_kits_python_helpers_go_while_unmodified_once_its_go_commands_build(self) -> None:
         code = self.python_era_kit(modified="lib/serving.py")
         provide_fake_go(self.home, REPO)
