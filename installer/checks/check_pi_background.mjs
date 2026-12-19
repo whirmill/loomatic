@@ -4,8 +4,9 @@
 // (same prompt metadata, results, errors, timeout and abort), Ctrl+B moves a running call to the background
 // (the turn goes on with the output so far, the command keeps running past the model's timeout and the turn's
 // abort, its outcome arrives as a steer with exit code, last lines, log and RESULT line), the key passes through
-// when no call runs, the widget follows running jobs (these and this pane's mux-job jobs), /jobs shows output,
-// focuses a mux-job job's own pane (its Rex block, its Herdr tab) and stops jobs, and a session's end stops its jobs silently.
+// when no call runs, the widget follows running jobs (these and this pane's loomux-job jobs, the former mux-job
+// directory's too), /jobs shows output, focuses a loomux-job job's own pane (its Rex block, its Herdr tab) and stops
+// jobs, and a session's end stops its jobs silently.
 // Temporary state directories only; the Pi SDK comes from the pinned runtime (PI_SDK_DIR or `pi` on PATH), so it runs
 // with installer/sync.py verify's Pi probes; pi-packages/pi-loomatic-core/test/test_pi_background.mjs is the hermetic test on a stub SDK.
 import assert from "node:assert/strict";
@@ -225,11 +226,14 @@ try {
 		assert.equal(t.widgets.at(-1), undefined);
 	}
 
-	// ---- mux-job jobs: the widget and /jobs (focus, stop, tail) -----------------------------------------------
+	// ---- loomux-job jobs: the widget and /jobs (focus, stop, tail) --------------------------------------------
 	{
-		const jobsDir = path.join(state, "mux-job", "rex");
+		// loomux-job's records, and (#310) the former mux-job's beside them: a job started before the switch
+		const jobsDir = path.join(state, "loomux-job", "rex");
+		const formerDir = path.join(state, "mux-job", "rex");
 		mkdirSync(jobsDir, { recursive: true });
-		const record = (name, fields) => writeFileSync(path.join(jobsDir, `${name}.json`), JSON.stringify({ name, summary: "pnpm test", created_at: Date.now() / 1000, ...fields }));
+		mkdirSync(formerDir, { recursive: true });
+		const record = (name, fields, dir = jobsDir) => writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ name, summary: "pnpm test", created_at: Date.now() / 1000, ...fields }));
 		const mine = { owner_lane: null, owner_pane: "block:me", runner_pid: process.pid, state: "running" };
 		writeFileSync(path.join(jobsDir, "tests.log"), "compiling\n\x1b[32mok\x1b[0m 12 tests\n");
 		record("tests", { ...mine, block_id: "block:job-tests", log: path.join(jobsDir, "tests.log") });
@@ -238,7 +242,8 @@ try {
 		record("finished", { ...mine, state: "done" });
 		record("dead", { ...mine, runner_pid: 999_999_999 });
 		record("stale-start", { owner_lane: null, owner_pane: "block:me", state: "starting", created_at: Date.now() / 1000 - 600 });
-		record("plain", { ...mine, owner_pane: null });
+		record("plain", { ...mine, owner_pane: null }, formerDir);
+		record("tests", { ...mine, block_id: "block:former-tests", summary: "a former record of the name" }, formerDir);
 		// Another multiplexer's root job: never in a Rex pane's list (it has no Herdr pane ID to compare).
 		mkdirSync(path.join(state, "mux-job", "herdr"), { recursive: true });
 		writeFileSync(path.join(state, "mux-job", "herdr", "herdr-root.json"), JSON.stringify({ ...mine, name: "herdr-root", summary: "make", owner_pane: "w1:p2", tab_id: "w1:t4", created_at: Date.now() / 1000 }));
@@ -249,15 +254,15 @@ try {
 		assert.deepEqual(muxJobs({ ...env, LOOMATIC_LANE: "some-lane" }, home).map((job) => job.name), ["lane-job"]);
 		const t = setup({ REX_BLOCK: "block:me" });
 		await t.fire("session_start");
-		assert.deepEqual(t.widgets.at(-1), ["⏵ tests pnpm test (mux-job) — /jobs"]);
+		assert.deepEqual(t.widgets.at(-1), ["⏵ tests pnpm test (loomux-job) — /jobs"]);
 		t.selects.answer = ["Focus Rex pane"];
 		await t.commands.get("jobs").handler("tests", t.ctx);
 		assert.deepEqual(t.selects.at(-1).options, ["Show output", "Focus Rex pane", "Stop"]);
 		assert.deepEqual(t.execs.at(-1), ["rex", "focus", "block:job-tests"]);
 		await t.commands.get("jobs").handler("tail tests", t.ctx);
-		assert.equal(t.notes.at(-1).message, "tests · running (mux-job, rex) · pnpm test\ncompiling\nok 12 tests");
+		assert.equal(t.notes.at(-1).message, "tests · running (loomux-job, rex) · pnpm test\ncompiling\nok 12 tests");
 		await t.commands.get("jobs").handler("stop tests", t.ctx);
-		assert.deepEqual(t.execs.at(-1), ["env", "MUX_BACKEND=rex", "mux-job", "stop", "tests"]);
+		assert.deepEqual(t.execs.at(-1), ["env", "LOOMUX_BACKEND=rex", "MUX_BACKEND=rex", "loomux-job", "stop", "tests"]);
 		await t.commands.get("jobs").handler("stop nope", t.ctx);
 		assert.match(t.notes.at(-1).message, /no job nope/);
 		await t.fire("session_shutdown");
@@ -269,7 +274,7 @@ try {
 		assert.deepEqual(h.selects.at(-1).options, ["Show output", "Focus Herdr tab", "Stop"]);
 		assert.deepEqual(h.execs.at(-1), ["herdr", "tab", "focus", "w1:t4"]);
 		await h.commands.get("jobs").handler("stop herdr-root", h.ctx);
-		assert.deepEqual(h.execs.at(-1), ["env", "MUX_BACKEND=herdr", "mux-job", "stop", "herdr-root"]);
+		assert.deepEqual(h.execs.at(-1), ["env", "LOOMUX_BACKEND=herdr", "MUX_BACKEND=herdr", "loomux-job", "stop", "herdr-root"]);
 		await h.fire("session_shutdown");
 	}
 
