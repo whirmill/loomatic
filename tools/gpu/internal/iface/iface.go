@@ -1,4 +1,4 @@
-// Package iface is gpu-provider, the port of tools/gpu/lib/gpu.py: the GPU provider interface (the generic layer)
+// Package iface is gpu-provider (formerly tools/gpu/lib/gpu.py): the GPU provider interface (the generic layer)
 // that puts Colab, Vast and Azure behind one Pi command.
 //
 //	gpu-provider describe                          JSON: the installed providers, each with its Pi job spec
@@ -6,6 +6,8 @@
 //	                                               JSON: the one action `/gpu PROVIDER SUB ARG...` runs; exit 2 with
 //	                                               the usage (stderr) when the arguments are refused
 //	gpu-provider complete PREFIX                   the completions of `/gpu PREFIX`, one per line
+//	gpu-provider pi-models KIT REPO HOME PORT      JSON: the kit's Pi provider rendered from the checkout REPO's
+//	                                               profiles, validated (the installer merges it into Pi's models.json)
 //
 // The billing guards are the generic layer's and hold for every provider: a paid step (provision, extension) runs
 // only after an explicit confirmation (Plan fails closed otherwise), a deadline is required and capped by the
@@ -24,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
+	"github.com/whirmill/loomatic/tools/gpu/internal/install"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
 	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
@@ -673,13 +676,13 @@ func Lookup(name string) *Provider {
 	return nil
 }
 
-// Installed are the providers whose kits are installed here (their lib/gpu.py beside the installer's receipt, the
-// rule of Pi's index.ts): a one-kit home offers exactly its own.
+// Installed are the providers whose kits are installed here (their launcher beside the installer's receipt in the
+// kit's code directory, the rule of Pi's index.ts): a one-kit home offers exactly its own.
 func Installed(ctx Context) []*Provider {
 	var out []*Provider
 	for _, provider := range Providers {
 		code := provider.Code(ctx)
-		if common.IsFile(filepath.Join(code, "lib/gpu.py")) && common.IsFile(filepath.Join(code, Receipt)) {
+		if common.IsFile(filepath.Join(code, provider.Kit)) && common.IsFile(filepath.Join(code, Receipt)) {
 			out = append(out, provider)
 		}
 	}
@@ -700,7 +703,6 @@ func Describe(ctx Context) py.Object {
 		}
 		_, inside, _ := strings.Cut(provider.Usage, "[")
 		result = append(result, py.NewObject("name", provider.Name, "kit", provider.Kit,
-			"python", filepath.Join(provider.Code(ctx), "lib/gpu.py"),
 			"description", provider.Title+": "+strings.TrimRight(inside, "]"),
 			"subs", strings2(provider.Subs), "usage", provider.Usage, "job", provider.Job(provider, ctx), "prompt", prompt))
 	}
@@ -748,6 +750,13 @@ func run(argv []string, ctx Context, deps kit.Deps) int {
 		}
 		fmt.Fprintln(deps.Stdout, strings.Join(kept, "\n"))
 		return 0
+	case command == "pi-models" && len(argv) == 5:
+		// The installers' Pi models of a kit (both read tools/gpu/install/kits.toml): never install profiles the
+		// launcher would reject. An unknown kit or an invalid profile or port raises ValueError (exit 1).
+		kitName, repo, home, port := argv[1], argv[2], argv[3], argv[4]
+		entry := install.LoadSpec(install.SpecPath(repo)).Kit(kitName)
+		fmt.Fprintln(deps.Stdout, common.Dumps(install.PiModels(entry.Models, repo, home, port)))
+		return 0
 	case command == "plan" && len(argv) > 1:
 		name, rest := argv[1], argv[2:]
 		if len(rest) > 1 && rest[0] == "--cwd" {
@@ -783,6 +792,7 @@ func run(argv []string, ctx Context, deps kit.Deps) int {
 		fmt.Fprintln(deps.Stdout, common.Dumps(action))
 		return 0
 	}
-	fmt.Fprintln(deps.Stderr, "usage: gpu.py describe | plan PROVIDER [--cwd DIR] [SUB [ARG...]] | complete PREFIX")
+	fmt.Fprintln(deps.Stderr, "usage: gpu-provider describe | plan PROVIDER [--cwd DIR] [SUB [ARG...]] | complete PREFIX | "+
+		"pi-models KIT REPO HOME PORT")
 	return 2
 }

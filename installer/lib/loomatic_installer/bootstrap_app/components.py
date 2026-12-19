@@ -236,7 +236,13 @@ class ComponentsMixin:
             self.write_installed_marker(name, config)
             return
         if config["kind"] in CUSTOM_KINDS:
-            self.sync_custom_component(CUSTOM_KINDS[config["kind"]], name)
+            custom = CUSTOM_KINDS[config["kind"]]
+            if custom.style == "kit":
+                # A GPU kit's Go commands first: its plan renders the Pi models with the gpu-provider they install.
+                self.sync_go_roots(name, config)
+                self.sync_custom_component(custom, name)
+                return
+            self.sync_custom_component(custom, name)
             # Then the Go commands it declares (go sync roots): its own files are synced before them.
             self.sync_go_roots(name, config)
             return
@@ -263,7 +269,15 @@ class ComponentsMixin:
                     self.runner.log(note)
         else:
             kit = custom.module
-            writes = kit.plan(self.repo_root, self.home, name)
+            provider = self.home / ".local/bin/gpu-provider"
+            if self.runner.dry_run:
+                # Nothing is built on a dry run: the plan leaves the Pi models out and says what the sync renders.
+                models = None
+                self.runner.log(f"Would render the {kit.spec(name)['provider']} provider's Pi models with {provider} "
+                                f"pi-models and merge them into {kit.agent_dir(self.home) / 'models.json'}")
+            else:
+                models = kit.gpu_models(provider, self.repo_root, self.home)
+            writes = kit.plan(self.repo_root, self.home, name, models)
             for item in writes:
                 self.runner.log(f"{'Syncing' if item.content is not None else 'Removing'} {kit.label(name)} file {item.path}")
             if not self.runner.dry_run:

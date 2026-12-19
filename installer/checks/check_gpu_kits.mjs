@@ -3,7 +3,9 @@
 // azure-llm): each installs alone, Pi's loader on its settings loads only /gpu (and Colab's /candor), the models
 // registry reads its provider, and /gpu offers exactly its provider. No auth, sockets, network, provider calls or
 // rentals: the launchers, mux, mux-job, Colab CLI and ssh are fakes that record their arguments.
-// Merges check_vast_llm.mjs and check_colab_llm.mjs (#227).
+// Merges check_vast_llm.mjs and check_colab_llm.mjs (#227). Since #309 each kit builds its Go commands (gpu-provider,
+// which /gpu runs, and the launchers' helpers) from this checkout: with the real user's pinned Go and module cache,
+// used read-only (offline builds, a build cache of the check's own), never the real home's installed commands.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +22,26 @@ const {createJiti} = await import(pathToFileURL(require.resolve('jiti')));
 const sdk = await import(pathToFileURL(path.join(sdkPath, 'dist/index.js')));
 const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
 const saved = Object.fromEntries(['HOME', 'PI_CODING_AGENT_DIR', 'COLAB_BIN', 'COLAB_LLM_SESSION'].map(key => [key, process.env[key]]));
+// The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
+// else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
+// GOPATH's first entry or ~/go), read before any HOME changes. Without them, an error naming the explicit install.
+const EXPLICIT_INSTALL = 'python3 installer/sync.py install --yes --components vast-llm';
+const userGo = (() => {
+  const home = os.homedir();
+  const version = /^go = "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo, 'installer/mise.toml'), 'utf8'))?.[1];
+  assert.ok(version, 'installer/mise.toml pins no go');
+  const miseData = process.env.MISE_DATA_DIR || path.join(process.env.XDG_DATA_HOME || path.join(home, '.local/share'), 'mise');
+  const go = path.join(miseData, 'installs/go', version, 'bin/go');
+  const gopath = (process.env.GOPATH ?? '').split(path.delimiter)[0];
+  const modCache = process.env.GOMODCACHE || (gopath ? path.join(gopath, 'pkg/mod') : path.join(home, 'go/pkg/mod'));
+  const usable = (() => { try { fs.accessSync(go, fs.constants.X_OK); return fs.statSync(go).isFile(); } catch { return false; } })();
+  if (!usable) throw new Error(`The pinned Go ${version} is not at ${go}: run ${EXPLICIT_INSTALL} from the checkout once`);
+  if (!path.isAbsolute(modCache) || !fs.statSync(modCache, {throwIfNoEntry: false})?.isDirectory())
+    throw new Error(`No Go module cache at ${modCache}: run ${EXPLICIT_INSTALL} from the checkout once`);
+  return {version, go, modCache};
+})();
+// One build cache for the check's homes (the commands build once), removed at the end.
+const goCache = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gpu-kits-go-cache-')));
 const previousFetch = globalThis.fetch;
 // The live intervals (a /gpu job's poll is one): every check ends its session, so none outlives the home it watched.
 const {setInterval: realSetInterval, clearInterval: realClearInterval} = globalThis;
@@ -38,8 +60,22 @@ async function oneKitHome(component, provider, env, fakes) {
   process.env.HOME = home;
   process.env.PI_CODING_AGENT_DIR = path.join(home, 'custom-agent');
   for (const [key, value] of Object.entries(env)) process.env[key] = typeof value === 'function' ? value(home) : value;
-  execFileSync('python3', [path.join(repo, 'installer/sync.py'), 'install', '--yes', '--home', home, '--packages', component,
-    '--dependencies', 'none', '--skip-dependency-install'], {env: {...process.env, UV_PYTHON_DOWNLOADS: 'never'}, stdio: ['ignore', 'pipe', 'pipe']});
+  // The installer finds a --home's pinned Go under that home's mise installs: there, a link to the user's.
+  const pinned = path.join(home, '.local/share/mise/installs/go', userGo.version, 'bin/go');
+  fs.mkdirSync(path.dirname(pinned), {recursive: true});
+  fs.symlinkSync(userGo.go, pinned);
+  const goEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GO') && !key.startsWith('CGO_')));
+  try {
+    execFileSync('python3', [path.join(repo, 'installer/sync.py'), 'install', '--yes', '--home', home, '--packages', component,
+      '--dependencies', 'none', '--skip-dependency-install'], {env: {...goEnv, UV_PYTHON_DOWNLOADS: 'never',
+      GOMODCACHE: userGo.modCache, GOCACHE: goCache}, stdio: ['ignore', 'pipe', 'pipe']});
+  } catch (error) {
+    throw new Error(`${component} did not install with its Go commands built from the checkout (a module go.sum pins missing ` +
+      `from ${userGo.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once\n${error.stdout ?? ''}${error.stderr ?? error.message}`);
+  }
+  // Its Go commands are built from this checkout into the home (not the real home's), /gpu's gpu-provider among them.
+  for (const command of ['gpu-provider', 'gpu-helper', 'gpu-eval'])
+    assert.ok(fs.statSync(path.join(home, '.local/bin', command)).mode & 0o111, `${component}: ${command} not built`);
   const agent = process.env.PI_CODING_AGENT_DIR;
   const settings = JSON.parse(fs.readFileSync(path.join(agent, 'settings.json'), 'utf8'));
   // Installing the component enables the one extension: Pi's loader, on these settings, loads only /gpu (and the
@@ -353,6 +389,7 @@ try {
   noPoll('azure');
   console.log('GPU kits Pi SDK/provider and offline /gpu checks passed (vast, colab, azure; one kit per home)');
 } finally {
+  fs.rmSync(goCache, {recursive: true, force: true});
   globalThis.fetch = previousFetch;
   Object.assign(globalThis, {setInterval: realSetInterval, clearInterval: realClearInterval});
   for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;

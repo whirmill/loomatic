@@ -1,13 +1,6 @@
 """The bootstrap application: BootstrapApp, assembled from one mixin per concern."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-# The GPU kits' one planner (gpu_install, over the install spec kits.toml), which the mixins import, lives with the
-# kits in tools/gpu/install.
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/gpu/install"))
-
 from .codex import CodexMixin
 from .components import ComponentsMixin
 from .files import FilesMixin

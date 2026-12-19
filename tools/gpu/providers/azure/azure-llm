@@ -33,6 +33,10 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); Azure resources may s
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
+# The kit's Go commands (gpu-helper, gpu-bench, azure-profiles: installed into ~/.local/bin by the bootstrap,
+# which flow.sh adds to PATH) run by name; each subcommand checks the ones it runs before it does anything
+# (need_commands, below); its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
+export GPU_KIT_DIR="$DIR"
 # The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib, tools/gpu/remote).
 if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
@@ -40,6 +44,14 @@ if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
 KIT=azure-llm KIT_ENV=AZURE_LLM RETRY_HINT='run azure-llm up again (another VM may get a faster link)'
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
+# Exactly what each subcommand runs: down needs azure-profiles only (the pinned subscription, the leftover check),
+# never gpu-bench or gpu-helper; help, init-key, tunnel, logs and ssh run none.
+case "${1:-help}" in
+  up|prepare|extend) need_commands gpu-helper azure-profiles ;;
+  idle) need_commands gpu-helper ;;
+  profiles|offers|quota|status|allow-ip|down|pi-sync) need_commands azure-profiles ;;
+  bench) need_commands gpu-bench azure-profiles ;;
+esac
 STATE_DIR="$HOME/.local/state/azure-llm"
 STATE="$STATE_DIR/session"
 SSHDIR="$STATE_DIR/ssh"
@@ -57,7 +69,6 @@ PROFILE='' SERVED='' SERVED_ALIASES='' IMAGE='' DISK_GB='' CUDA_ARCH='' RUNTIME=
 VLLM_VERSION='' UV_VERSION='' VLLM_WHEELS='' VLLM_WHEEL_SHA256='' MODEL_REPO='' MODEL_REVISION='' MODEL_ENTRY='' MODEL_BYTES=''
 CTX='' CTX_PER_SLOT='' SLOTS='' SERVER_ARGS='' SERVER_ENV='' VM_SIZE='' VM_SIZES='' REGION='' ADMIN_USER='' ZONE='' VCPUS=''
 MEMORY_GB='' GPU='' SUBSCRIPTION='' SUBSCRIPTION_NAME='' REGION_OVERRIDE=''
-PY="$DIR/lib/azure_profiles.py"
 REMOTE_FILES=("$REMOTE"/setup.sh "$REMOTE"/fetch.py "$REMOTE"/serve.sh "$REMOTE"/sv.sh "$REMOTE"/probe.sh "$REMOTE"/watch.py
               "$DIR"/remote/azure_guard.py "$DIR"/remote/arm-guard-azure.sh)
 
@@ -67,8 +78,8 @@ REMOTE_FILES=("$REMOTE"/setup.sh "$REMOTE"/fetch.py "$REMOTE"/serve.sh "$REMOTE"
 az_() { AZURE_DEFAULTS_GROUP='' AZURE_DEFAULTS_LOCATION='' "${AZURE_LLM_AZ:-az}" "$@" --subscription "$SUBSCRIPTION" --only-show-errors; }
 ssh_() { "${AZURE_LLM_SSH:-ssh}" -F "$SSHCFG" azure-llm "$@"; }
 scp_() { "${AZURE_LLM_SCP:-scp}" -q -F "$SSHCFG" "$@"; }
-kit_manifest() { python3 -I "$PY" manifest "$PROFILE"; }
-profile_env() { local assignments; assignments=$(python3 -I "$PY" env "$@") || return; eval "$assignments"; }
+kit_manifest() { azure-profiles manifest "$PROFILE"; }
+profile_env() { local assignments; assignments=$(azure-profiles env "$@") || return; eval "$assignments"; }
 runtime_label() {
   if [ "$RUNTIME_KIND" != vllm ]; then echo "$RUNTIME (build sm_${CUDA_ARCH//;/,sm_})"
   elif [ -n "$VLLM_WHEELS" ]; then echo "$RUNTIME (nightly wheel ${VLLM_WHEELS:0:12}, prebuilt)"
@@ -78,14 +89,14 @@ need_instance() { ID=$(state_get id); [ -n "$ID" ] || die 'no recorded session (
 group_id() { echo "/subscriptions/$(state_get subscription)/resourceGroups/$ID"; }
 
 pinned() {  # the pinned subscription, refused when missing or production (no Azure call)
-  local assignments; assignments=$(python3 -I "$PY" config) || exit 1; eval "$assignments"
+  local assignments; assignments=$(azure-profiles config) || exit 1; eval "$assignments"
 }
 need_sub() {  # pinned() and the live account: the same ID and name, enabled, never production
   local account
   pinned
   account=$(trap - ERR; az_ account show -o json 2>/dev/null) \
     || die "az account show failed for the pinned subscription $SUBSCRIPTION_NAME (az login?); nothing was created"
-  python3 -I "$PY" check-account <<<"$account" || exit 1
+  azure-profiles check-account <<<"$account" || exit 1
 }
 need_session_sub() {  # a recorded session is only ever touched in the subscription it was created in
   need_sub
@@ -127,7 +138,7 @@ vm_state() {  # running | deallocated | stopped | starting | deleting | vm-gone 
   err=$(mktemp)
   if view=$(az_ vm get-instance-view -g "$ID" -n "$VM" -o json 2>"$err"); then
     rm -f "$err"
-    python3 -I "$PY" vm-state <<<"$view" 2>/dev/null || echo unknown
+    azure-profiles vm-state <<<"$view" 2>/dev/null || echo unknown
     return
   fi
   # Only Azure saying the VM (or its group) does not exist means gone: a network, token or subscription error
@@ -162,7 +173,7 @@ delete_group() {  # delete the session's resource group, wait until Azure says i
   # The whole pinned subscription (never a configured default group): resources of the session tagged elsewhere.
   resources=$(trap - ERR; az_ resource list -o json 2>/dev/null) \
     || die "resource group $ID is gone, but az could not list the subscription's resources to check for leftovers: azure-llm down again"
-  left=$(trap - ERR; python3 -I "$PY" leftovers "$ID" <<<"$resources") || rc=$?
+  left=$(trap - ERR; azure-profiles leftovers "$ID" <<<"$resources") || rc=$?
   [ "$rc" != 3 ] || die "resource group $ID is gone, but these resources of the session remain and may bill: ${left//$'\n'/; }"
   [ "$rc" = 0 ] || die "resource group $ID is gone, but the resource list could not be read to check for leftovers: azure-llm down again"
   rm -f "$STATE" "$SSHCFG" "$SSHDIR/known_hosts"
@@ -264,7 +275,7 @@ prepare() {  # prepare EXTRA_ARGS (already shell-quoted)
 
 move_deadline() {  # move_deadline EPOCH: the guard on the VM, the backstop and the group's tag
   local out backstop
-  backstop=$(python3 -I "$PY" guard-time "$1") || exit 1
+  backstop=$(azure-profiles guard-time "$1") || exit 1
   out=$(trap - ERR; ssh_ "bash $W/arm-guard-azure.sh $(group_id) $VM $1" 2>&1) || die "the guard on the VM was not updated: ${out:0:400}"
   az_ vm auto-shutdown -g "$ID" -n "$VM" --time "$backstop" -o none >/dev/null 2>&1 \
     || say 'backstop: WARNING the auto-shutdown time was not moved: it may deallocate the VM at the old deadline'
@@ -279,14 +290,14 @@ price_ok() { [[ "$1" = -1 ]] || { [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v p
 
 cmd=${1:-help}; shift || true
 case "$cmd" in
-  profiles) python3 -I "$PY" list ;;
+  profiles) azure-profiles list ;;
   offers)
     [ $# -le 2 ] && [[ -z "${2:-}" || "${2:-}" =~ ^[0-9]+([.][0-9]+)?$ ]] || die 'usage: azure-llm offers [PROFILE] [HOURS]'
     region=''
     if [ -f "${AZURE_LLM_CONFIG:-$HOME/.config/azure-llm/config.toml}" ]; then
-      region=$(python3 -I "$PY" config 2>/dev/null | sed -n "s/^REGION_OVERRIDE=//p" | tr -d "'") || region=''
+      region=$(azure-profiles config 2>/dev/null | sed -n "s/^REGION_OVERRIDE=//p" | tr -d "'") || region=''
     fi
-    python3 -I "$PY" offers "${1:-}" "${2:-2}" "$region"
+    azure-profiles offers "${1:-}" "${2:-2}" "$region"
     ;;
   quota)
     need_sub
@@ -295,7 +306,7 @@ case "$cmd" in
     usage=$(az_ vm list-usage --location "$region" -o json)
     for size in $VM_SIZES; do
       for priority in spot regular; do
-        if line=$(trap - ERR; python3 -I "$PY" quota-check "$size" "$priority" <<<"$usage" 2>&1); then say "$size $priority: ok ($line)"
+        if line=$(trap - ERR; azure-profiles quota-check "$size" "$priority" <<<"$usage" 2>&1); then say "$size $priority: ok ($line)"
         else say "$size $priority: ${line#azure-llm: }"; fi
       done
     done
@@ -336,11 +347,11 @@ case "$cmd" in
     # is one the size is offered in here and not restricted for this subscription (zone numbers differ per
     # subscription), or none when the region has no zones.
     skus=$(az_ vm list-skus --location "$region" --size "$VM_SIZE" --resource-type virtualMachines --all -o json) || die 'az vm list-skus failed (nothing created)'
-    ZONE=$(python3 -I "$PY" sku-check "$VM_SIZE" "$region" <<<"$skus") || exit 1
+    ZONE=$(azure-profiles sku-check "$VM_SIZE" "$region" <<<"$skus") || exit 1
     usage=$(az_ vm list-usage --location "$region" -o json) || die 'az vm list-usage failed (nothing created)'
-    quota=$(python3 -I "$PY" quota-check "$VM_SIZE" "$priority" <<<"$usage") || exit 1
+    quota=$(azure-profiles quota-check "$VM_SIZE" "$priority" <<<"$usage") || exit 1
     ip=$(caller_ip)
-    dph=$(python3 -I "$PY" price "$PROFILE" "$VM_SIZE" "$priority" "$region" 2>/dev/null || true)
+    dph=$(azure-profiles price "$PROFILE" "$VM_SIZE" "$priority" "$region" 2>/dev/null || true)
     label=$([ "$priority" = spot ] && echo spot || echo on-demand)
     if [ -n "$dph" ]; then
       say "rent $VM_SIZE ($GPU, $VCPUS vCPU, $MEMORY_GB GB) $label in $region${ZONE:+ zone $ZONE} for $PROFILE: \$$dph/h with the disk (list price), up to ${hours} h = about \$$(awk -v p="$dph" -v h="$hours" 'BEGIN { printf "%.2f", p * h }')"
@@ -348,13 +359,13 @@ case "$cmd" in
       say "rent $VM_SIZE ($GPU, $VCPUS vCPU, $MEMORY_GB GB) $label in $region${ZONE:+ zone $ZONE} for $PROFILE: price unknown (Retail Prices API unreachable): azure-llm offers"
     fi
     say "subscription: $SUBSCRIPTION_NAME (pinned); quota: $quota; SSH open to $ip/32 only"
-    say "estimated setup before the model answers: ~$(python3 -I "$PY" setup-minutes "$PROFILE" "$VM_SIZE") min"
+    say "estimated setup before the model answers: ~$(azure-profiles setup-minutes "$PROFILE" "$VM_SIZE") min"
     [ "$priority" = regular ] || say "spot: Azure may evict the VM at any time (it is then deleted, and so is the rest of the session); --on-demand avoids it"
     say "the guard deletes the session's resource group at the deadline$( [ "$idle" = 0 ] || echo ", after $idle min idle"), or on eviction; azure-llm down ends it earlier"
     [ -n "$yes" ] || confirm "Type the profile name to rent it:" "$PROFILE"
-    ID=$(python3 -I "$PY" rg-name "$PROFILE")
+    ID=$(azure-profiles rg-name "$PROFILE")
     deadline=$(( $(date +%s) + $(awk -v h="$hours" 'BEGIN { printf "%d", h * 3600 }') ))
-    backstop=$(python3 -I "$PY" guard-time "$deadline") || exit 1   # before anything is created
+    backstop=$(azure-profiles guard-time "$deadline") || exit 1   # before anything is created
     rm -f "$STATE"
     state_set id "$ID"; state_set subscription "$SUBSCRIPTION"; state_set region "$region"; state_set profile "$PROFILE"
     state_set size "$VM_SIZE"; state_set priority "$priority"; state_set dph "${dph:-?}"; state_set deadline "$deadline"
@@ -367,7 +378,7 @@ case "$cmd" in
     az_ network nsg rule create -g "$ID" --nsg-name "$NSG" -n ssh-from-caller --priority 1000 --direction Inbound \
       --access Allow --protocol Tcp --source-address-prefixes "$ip/32" --source-port-ranges '*' \
       --destination-address-prefixes '*' --destination-port-ranges 22 -o none
-    cloud=$(mktemp); python3 -I "$PY" cloud-init > "$cloud"
+    cloud=$(mktemp); azure-profiles cloud-init > "$cloud"
     if [ "$priority" = spot ]; then rent=(--priority Spot --eviction-policy Delete --max-price "$max_price")
     else rent=(--priority Regular); fi
     zone=(); [ -z "$ZONE" ] || zone=(--zone "$ZONE")
@@ -472,7 +483,7 @@ case "$cmd" in
     elif ! (trap - ERR; ssh_ "$SNAPSHOT_CMD" >"$snap" 2>/dev/null); then note='the VM did not answer over the kit SSH'
     fi
     rc=0
-    python3 -I "$FLOW/bench.py" --kit azure-llm --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
+    gpu-bench --kit azure-llm --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
       --runtime "$RUNTIME" --runtime-kind "$RUNTIME_KIND" --instance "$ID" --dph "$(state_get dph)" \
       --out "$STATE_DIR/bench" --snapshot "$snap" --snapshot-note "$note" "$@" || rc=$?
     rm -f "$snap"
@@ -482,7 +493,7 @@ case "$cmd" in
     [[ "${1:-40}" =~ ^[0-9]+$ ]] || die 'usage: azure-llm logs [LINES]   (a whole number)'
     need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
   ssh) need_instance; if [ $# -gt 0 ]; then ssh_ "$@"; else "${AZURE_LLM_SSH:-ssh}" -F "$SSHCFG" azure-llm; fi ;;
-  pi-sync) python3 -I "$PY" pi-sync ;;
+  pi-sync) azure-profiles pi-sync ;;
   help|-h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown command $cmd (azure-llm help)" ;;
 esac

@@ -679,6 +679,16 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	a.runComponents = a.EffectiveComponents(components, skipDependencyInstall)
 	spec := (*gpukit.Spec)(nil)
 	for _, name := range a.KitComponents(components) {
+		// A configuration-only sync that cannot build the kit's Go commands leaves the kit as it is (GoOnly).
+		if skipDependencyInstall && a.GoOnly(name) {
+			ready, err := a.GoReady(name)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				continue
+			}
+		}
 		if spec == nil {
 			var err error
 			if spec, err = a.gpuSpec(); err != nil {
@@ -689,7 +699,15 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 			return err
 		}
 	}
-	if err := a.preflight(components); err != nil {
+	// A kit stopped above (StoppedComponents) is left as it is: the preflight neither plans nor refuses it. Never nil
+	// (Doctor's nil is every component).
+	planned := []string{}
+	for _, name := range components {
+		if !a.StoppedComponents[name] {
+			planned = append(planned, name)
+		}
+	}
+	if err := a.preflight(planned); err != nil {
 		return err
 	}
 	if slices.Contains(components, "codex") && !a.skipped("render_codex_config") {

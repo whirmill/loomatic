@@ -2,7 +2,7 @@
 
 A fixture repository holds the unit itself (installer/: the engine, manifest, profiles, probes and package lists,
 without its tests), the runtime code the engine loads from the members its manifest `uses` (installer/pyproject.toml:
-the GPU kits' planner it imports and the install spec it reads (tools/gpu/install), the mux sources its mux component installs and `mux backend set`'s editor it
+the GPU kits' install spec and kit files its kit planner reads (tools/gpu), the mux sources its mux component installs and `mux backend set`'s editor it
 loads), the minimal copy of the trees it installs from under fixtures/tree (dotfiles, skills, contracts, tools,
 pi-packages: small stand-ins with the shape the engine reads) and, for every other source the manifest names, a stub
 of its type. So a change to dotfiles, skills, contracts, pi-packages or the other tools runs pr-gate's checks of the
@@ -140,17 +140,29 @@ def fixture_repo() -> Path:
 
 
 # A stand-in for the pinned Go of a test home (provide_fake_go): `go mod download` succeeds (every module "cached")
-# and `go build ... -o OUT PACKAGE` writes OUT; nothing is compiled. For the suites that install a component with a go
+# and `go build ... -o OUT PACKAGE` writes OUT; nothing is compiled. The GPU kits' gpu-provider (#309) is a script whose
+# `pi-models KIT REPO HOME PORT` prints a fixture provider (FIXTURE_PI_MODELS_REFUSAL: its refusal), so a kit syncs. For the suites that install a component with a go
 # sync root (discord) for something else than its build (its skill, its marker); test_go_sync_root.py tests the build.
 FAKE_PINNED_GO = """#!/bin/sh
 [ "$1" = mod ] && exit 0
 out=""
+for arg in "$@"; do package="$arg"; done
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; shift; fi
   shift
 done
 [ -n "$out" ] || exit 2
-printf 'fixture go build\\n' > "$out"
+case "$package" in
+  */gpu-provider) cat > "$out" <<'PROVIDER'
+#!/bin/sh
+# The fixture gpu-provider: pi-models KIT REPO HOME PORT prints a provider (FIXTURE_PI_MODELS_REFUSAL: refused).
+[ "$1" = pi-models ] || { echo "fixture gpu-provider: $*" >&2; exit 2; }
+if [ -n "${FIXTURE_PI_MODELS_REFUSAL:-}" ]; then echo "ValueError: $FIXTURE_PI_MODELS_REFUSAL" >&2; exit 1; fi
+printf '{"baseUrl": "http://127.0.0.1:%s/v1", "api": "openai-completions", "apiKey": "%s", "models": [{"id": "fixture-%s", "contextWindow": 4096}]}\\n' "$5" "$2" "$2"
+PROVIDER
+  ;;
+  *) printf 'fixture go build\\n' > "$out" ;;
+esac
 """
 
 

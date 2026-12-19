@@ -7,11 +7,11 @@ from pathlib import Path
 
 from runner import BootstrapError
 from bootstrap_sync import atomic_write_bytes
-from loomatic_paths import LOCK_STAMP_NAME
+from loomatic_paths import LOCK_STAMP_NAME, RECEIPT_NAME
 from harness.registry import PI
 from render_contracts import installed_contract
 from pi_config import (
-    ASK_USER_CONFIG, ASK_USER_SOURCE, PACKAGES_SOURCE, load_api_keys as load_pi_api_keys,
+    ASK_USER_CONFIG, ASK_USER_SOURCE, GPU_PACKAGE, PACKAGES_SOURCE, load_api_keys as load_pi_api_keys,
     load_settings as load_pi_settings,
     merge_api_keys as merge_pi_api_keys, merge_ask_user_question as merge_pi_ask_user,
     merge_models as merge_pi_models, merge_settings as merge_pi_settings,
@@ -45,8 +45,39 @@ class PiMixin:
             if current.is_symlink() and not self.path_resolves_within_repo(current):
                 raise BootstrapError(f"Preserving unmanaged Pi symlink; replace it before sync: {current}")
 
+    def former_gpu_kits(self) -> list[str]:
+        """The GPU kits this home still runs on their Python-era helpers (#309): a kit's code directory with its
+        receipt and its former lib/gpu.py, while ~/.local/bin/gpu-provider (the Go command the pi-gpu extension now
+        runs) is missing. Their pi-gpu package stays (keep_former_gpu_package)."""
+        if (self.home / ".local/bin/gpu-provider").is_file():
+            return []
+        kits = []
+        for name, config in self.components.items():
+            code = self.home / ".local/share" / name
+            if (config.get("kind") == "sync_gpu_kit" and (code / RECEIPT_NAME).is_file()
+                    and (code / "lib/gpu.py").is_file()):
+                kits.append(name)
+        return kits
+
+    def keep_former_gpu_package(self) -> Path | None:
+        """The installed pi-gpu package directory when this Pi sync keeps it as it is: its index.ts is installed and a
+        GPU kit still runs on its Python-era helpers (former_gpu_kits). The new index.ts runs ~/.local/bin/gpu-provider,
+        which only the kit's component builds (after Pi, or never without the pinned Go): replacing it now would leave
+        /gpu without a kit (stop and down included) on a working kit. The kit's component replaces it, with its
+        receipt, once it builds the kit's Go commands; any later Pi sync then syncs it again."""
+        package = self.home / ".pi/agent/packages" / Path(GPU_PACKAGE).name
+        if not (package / "index.ts").is_file() or not (kits := self.former_gpu_kits()):
+            return None
+        self.runner.log(f"Keeping the installed Pi package {package}: a GPU kit still runs on its Python-era helpers "
+                        f"({', '.join(kits)}); {EXPLICIT_INSTALL} --components {kits[0]} builds its Go commands and "
+                        "replaces the package")
+        return package
+
     def sync_pi_component(self) -> None:
+        kept = self.keep_former_gpu_package()
         for source, target, directory in pi_source_roots(self.repo_root, self.home, self.optional_skills()):
+            if kept is not None and target.is_relative_to(kept):
+                continue
             if directory:
                 if target.is_dir() and not self.path_resolves_within_repo(target) and any(
                     (target / item.relative_to(source)).exists()

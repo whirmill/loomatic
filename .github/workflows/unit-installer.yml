@@ -13,7 +13,10 @@ on:
       - ".github/workflows/_python-unit.yml"
       - ".github/workflows/unit-installer.yml"
       - ".python-version"
+      - "go.mod"
+      - "go.sum"
       - "installer/**"
+      - "internal/**"
       - "pyproject.toml"
       - "tests/testkit/**"
       - "tools/gpu/**"
@@ -35,3 +38,5 @@ jobs:
     with:
       pytest-paths: "installer"
       zsh: true
+      # The pinned Go: the GPU kit components build the gpu unit's commands (#309).
+      go: true

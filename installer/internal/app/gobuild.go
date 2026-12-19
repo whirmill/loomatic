@@ -80,12 +80,17 @@ func (a *App) PrefetchGoModules() error {
 	return nil
 }
 
-// GoOnly reports component name is nothing but its Go commands on this platform: a sync component whose every sync
-// root is a go one (discord). Without its Go it has nothing to sync, so it is stopped whole (GoReady).
+// GoOnly reports component name cannot sync without its Go commands on this platform: a sync component whose every
+// sync root is a go one (discord), or a GPU kit (sync_gpu_kit, #309: its plan renders the Pi models with its
+// gpu-provider and its launchers run its Go commands, so its files alone would replace a working kit of the Python era
+// with one that cannot run). Without its Go it is stopped whole (GoReady): an existing install stays as it is.
 func (a *App) GoOnly(name string) bool {
 	config, ok := a.Components().Value(name).(*py.Object)
 	if !ok {
 		config = py.NewObject()
+	}
+	if py.Equal(config.Value("kind"), "sync_gpu_kit") {
+		return len(a.GoSyncRoots(config)) > 0
 	}
 	roots := a.SyncRootsForPlatform(config)
 	if !py.Equal(config.Value("kind"), "sync") || len(roots) == 0 {

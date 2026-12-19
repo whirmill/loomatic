@@ -33,6 +33,10 @@ on_error() { local rc=$?; say "failed: line $1 (exit $rc); an instance may still
 trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
+# The kit's Go commands (gpu-helper, gpu-bench, vast-profiles: installed into ~/.local/bin by the bootstrap,
+# which flow.sh adds to PATH) run by name; each subcommand checks the ones it runs before it does anything
+# (need_commands, below); its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
+export GPU_KIT_DIR="$DIR"
 # The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib, tools/gpu/remote).
 if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
@@ -40,6 +44,14 @@ if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
 KIT=vast-llm KIT_ENV=VAST_LLM RETRY_HINT="rent another offer"
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
+# Exactly what each subcommand runs: down needs gpu-helper only (the read-back that the instance is gone), never
+# gpu-bench or vast-profiles; help, init-key, tunnel, logs and ssh run none.
+case "${1:-help}" in
+  up|prepare) need_commands gpu-helper vast-profiles ;;
+  status|idle|extend|down) need_commands gpu-helper ;;
+  profiles|offers|pi-sync) need_commands vast-profiles ;;
+  bench) need_commands gpu-bench vast-profiles ;;
+esac
 STATE_DIR="$HOME/.local/state/vast-llm"
 STATE="$STATE_DIR/instance"
 OFFERS="$STATE_DIR/offers.json"   # machine and price of the offers last listed, per profile
@@ -62,12 +74,12 @@ vastai() {
   else uvx -q --from 'vastai==1.8.3' vastai "$@"; fi
 }
 ssh_() { ${VAST_LLM_SSH:-ssh} -F "$SSHCFG" vast-llm "$@"; }
-kit_manifest() { python3 -I "$DIR/lib/vast_profiles.py" manifest "$PROFILE"; }
+kit_manifest() { vast-profiles manifest "$PROFILE"; }
 # The shared instance scripts, then Vast's own guard (installed, both in the kit's remote/).
 REMOTE_FILES=("$REMOTE"/*.sh "$REMOTE"/*.py)
 [ "$REMOTE" = "$DIR/remote" ] || REMOTE_FILES+=("$DIR"/remote/*.sh "$DIR"/remote/*.py)
 scp_() { ${VAST_LLM_SCP:-scp} -q -F "$SSHCFG" "$@"; }
-profile_env() { local assignments; assignments=$(python3 -I "$DIR/lib/vast_profiles.py" env "$@") || return; eval "$assignments"; }
+profile_env() { local assignments; assignments=$(vast-profiles env "$@") || return; eval "$assignments"; }
 runtime_label() {
   if [ "$RUNTIME_KIND" != vllm ]; then echo "$RUNTIME (build sm_${CUDA_ARCH//;/,sm_})"
   elif [ -n "$VLLM_WHEELS" ]; then echo "$RUNTIME (nightly wheel ${VLLM_WHEELS:0:12}, prebuilt)"
@@ -145,10 +157,7 @@ arm_guard() {
 listed() {  # listed ID: yes or no from a successful listing of your instances, unknown when the API cannot say
   local list
   list=$(trap - ERR; vastai show instances --raw 2>/dev/null) || { echo unknown; return 0; }
-  (trap - ERR; python3 -I -c 'import json, sys
-d = json.load(sys.stdin)
-if not isinstance(d, list): sys.exit(2)
-print("yes" if any(isinstance(r, dict) and str(r.get("id")) == sys.argv[1] for r in d) else "no")' "$1" <<<"$list" 2>/dev/null) \
+  (trap - ERR; gpu-helper vast-listed "$1" <<<"$list" 2>/dev/null) \
     || echo unknown
 }
 
@@ -174,10 +183,7 @@ create_failed() {  # create_failed OUTPUT: a failed create can still rent (a tim
   say "create failed${1:+: ${1:0:300}}; checking your instances before anything else"
   list=$(trap - ERR; vastai show instances --raw 2>/dev/null) \
     || die "create failed and your instances could not be listed: an instance may have been rented; check the console (vastai show instances) before retrying"
-  ids=$(trap - ERR; python3 -I -c 'import json, sys
-d = json.load(sys.stdin)
-if not isinstance(d, list): sys.exit(2)
-print(" ".join(str(r.get("id")) for r in d if isinstance(r, dict) and r.get("label") == sys.argv[1]))' "vast-llm-$PROFILE" <<<"$list" 2>/dev/null) \
+  ids=$(trap - ERR; gpu-helper vast-labeled "vast-llm-$PROFILE" <<<"$list" 2>/dev/null) \
     || die "create failed and your instances could not be read: an instance may have been rented; check the console (vastai show instances) before retrying"
   [ -n "$ids" ] || die "create failed; your instances list none labeled vast-llm-$PROFILE, so nothing was rented"
   if [[ "$ids" =~ ^[0-9]+$ ]]; then
@@ -225,7 +231,7 @@ prepare() {  # prepare EXTRA_ARGS (already shell-quoted)
 
 cmd=${1:-help}; shift || true
 case "$cmd" in
-  profiles) python3 -I "$DIR/lib/vast_profiles.py" list ;;
+  profiles) vast-profiles list ;;
   offers)
     by=cost min_net='' positional=()
     while [ $# -gt 0 ]; do
@@ -241,7 +247,7 @@ case "$cmd" in
     profile_env ${1:+"$1"}
     use=${3:-2}
     [[ "${2:-10}" =~ ^[0-9]+$ && "$use" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "$usage"
-    query=$(python3 -I "$DIR/lib/vast_profiles.py" search-query "$PROFILE" "$min_net") || die "$usage"
+    query=$(vast-profiles search-query "$PROFILE" "$min_net") || die "$usage"
     say "offers for $PROFILE: $query (price includes ${DISK_GB} GB disk)"
     [ "$query" = "$OFFER_QUERY" ] || say "bandwidth floor raised for this listing (--min-net 0 lists every offer of the profile)"
     if [ "$by" = time ]; then
@@ -252,7 +258,7 @@ case "$cmd" in
     say "\$ DL: what the host bills to download the model once (Vast prices inbound traffic per GB)"
     mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
     vastai search offers "$query" -o dph_total --limit 200 --storage "$DISK_GB" --raw \
-      | python3 -I "$DIR/lib/vast_profiles.py" offer-table "$PROFILE" "$use" "${2:-10}" "$OFFERS" "$by"
+      | vast-profiles offer-table "$PROFILE" "$use" "${2:-10}" "$OFFERS" "$by"
     ;;
   init-key)
     [ ! -e "$KEY" ] || die "key already exists: $KEY"
@@ -284,7 +290,7 @@ case "$cmd" in
     # the same machine at no more than the price `vast-llm offers` showed (pick-offer).
     for try in 1 2 3; do
       row=$(vastai search offers "$OFFER_QUERY" -o dph_total --limit 200 --storage "$DISK_GB" --raw \
-        | python3 -I "$DIR/lib/vast_profiles.py" pick-offer "$PROFILE" "$offer" "$OFFERS") || die 'offer search failed'
+        | vast-profiles pick-offer "$PROFILE" "$offer" "$OFFERS") || die 'offer search failed'
       [ "$row" = '[]' ] && [ "$try" -lt 3 ] || break
       sleep "$POLL"
     done
@@ -296,12 +302,12 @@ case "$cmd" in
     # llama.cpp: build only the rented GPU's arch when the profile lists it (half the build for "86;89").
     cap=$(json 'print((d[0].get("compute_cap") or 0) // 10)' <<<"$row") arch=''
     [ "$RUNTIME_KIND" = vllm ] || [[ ";$CUDA_ARCH;" != *";$cap;"* ]] || arch=$cap
-    python3 -I "$DIR/lib/vast_profiles.py" offer-table <<<"$row"
+    vast-profiles offer-table <<<"$row"
     cost=$(awk -v p="$dph" -v h="$hours" 'BEGIN { printf "%.2f", p * h }')
     per_gb=$(json 'print(d[0].get("inet_down_cost") or 0)' <<<"$row")
     dl=$(awk -v b="$MODEL_BYTES" -v c="$per_gb" 'BEGIN { printf "%.2f", b / 1e9 * c }')
     say "rent offer $offer for $PROFILE: \$$dph/h incl. disk, up to ${hours} h = about \$$cost, plus about \$$dl to download the model ($(gb "$MODEL_BYTES") GB at \$$(awk -v c="$per_gb" 'BEGIN { printf "%.4f", c }')/GB)"
-    say "estimated setup before the model answers: ~$(python3 -I "$DIR/lib/vast_profiles.py" setup-minutes "$PROFILE" "$net" "$cores") min (download at ${net%.*} Mb/s, ${cores%.*} CPU cores)"
+    say "estimated setup before the model answers: ~$(vast-profiles setup-minutes "$PROFILE" "$net" "$cores") min (download at ${net%.*} Mb/s, ${cores%.*} CPU cores)"
     say "the guard destroys the instance (and its disk) at the deadline; vast-llm down ends it earlier"
     [ -n "$yes" ] || confirm "Type the offer ID to rent it:" "$offer"
     out=$(vastai create instance "$offer" --image "$IMAGE" --disk "$DISK_GB" --ssh --direct \
@@ -367,7 +373,7 @@ case "$cmd" in
     elif ! (trap - ERR; ssh_ "$SNAPSHOT_CMD" >"$snap" 2>/dev/null); then note='the instance did not answer over the kit SSH'
     fi
     rc=0
-    python3 -I "$FLOW/bench.py" --kit vast-llm --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
+    gpu-bench --kit vast-llm --url "http://127.0.0.1:$PORT/v1" --model "$SERVED" --profile "$PROFILE" \
       --runtime "$RUNTIME" --runtime-kind "$RUNTIME_KIND" --instance "$ID" --dph "$(state_get dph)" \
       --out "$STATE_DIR/bench" --snapshot "$snap" --snapshot-note "$note" "$@" || rc=$?
     rm -f "$snap"
@@ -377,7 +383,7 @@ case "$cmd" in
     [[ "${1:-40}" =~ ^[0-9]+$ ]] || die 'usage: vast-llm logs [LINES]   (a whole number)'
     need_instance; ssh_ "tail -n ${1:-40} $W/logs/server.log" ;;
   ssh) need_instance; if [ $# -gt 0 ]; then ssh_ "$@"; else ${VAST_LLM_SSH:-ssh} -F "$SSHCFG" vast-llm; fi ;;
-  pi-sync) python3 -I "$DIR/lib/vast_profiles.py" pi-sync ;;
+  pi-sync) vast-profiles pi-sync ;;
   help|-h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown command $cmd (vast-llm help)" ;;
 esac

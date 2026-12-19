@@ -5,8 +5,8 @@ Local, opt-in Pi package: one command, `/gpu <provider> <command>`, over the GPU
 (`azure-llm`, docs/azure-llm.md), and `gpu-job.ts`, its mux-job runner (not an extension; `index.ts` imports it by
 relative path). Package import never logs in, calls a provider or rents anything. No model-callable tools.
 
-The provider logic is the kits' Python provider interface (`tools/gpu/lib/gpu.py`, installed in each kit's `lib/`; no
-TypeScript port): `describe` lists the installed providers, so a home with one kit offers exactly its provider; `plan`
+The provider logic is the kits' provider interface, `gpu-provider` (`tools/gpu/cmd/gpu-provider`, which every kit
+component builds into `~/.local/bin`; no TypeScript port): `describe` lists the installed providers, so a home with one kit offers exactly its provider; `plan`
 turns `/gpu <provider> <args>` into one action, which `index.ts` runs: a confirmation, a mux-job, a launcher call or
 the job's log. The billing guards hold for every provider: provisioning and extending (Colab `start`/`up`/`load`, Vast
 and Azure `up` and `extend`) ask for confirmation, a deadline is required and capped (Vast 72 h, Azure 23 h: Azure's
@@ -28,5 +28,6 @@ kit's component installs the whole package and enables its one extension by addi
 `vast/index.ts`, `azure/index.ts`, with `/colab`, `/vast` and `/azure`): a kit's sync drops those paths from the filter
 and removes their unmodified installed files.
 
-`test/` holds the Python-driven tests (installer and kits in `tools/gpu`: `"loomatic": {"uses": [...]}` in
-`package.json`); the Pi SDK probe `check_gpu_kits.mjs` stays with the installer checks.
+`test/` holds the runner's Python-driven test (the job's shell on mux-job's runner, tools/mux: `"loomatic": {"uses":
+[...]}` in `package.json`); the one-kit-home checks are Go, with the kits' (`go test ./tools/gpu/internal/kits -run
+TestOneKit`), and the Pi SDK probe `check_gpu_kits.mjs` stays with the installer checks.
