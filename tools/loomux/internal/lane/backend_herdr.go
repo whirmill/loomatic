@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -139,20 +139,20 @@ func herdrState(args ...string) (string, string) {
 	if raw == "" {
 		raw = done.Stderr
 	}
-	payload := pyjson.LoadsObject(raw)
-	state := pyjson.Get(pyjson.Get(payload.Value("result"), "agent"), "agent_status")
-	if pyjson.Truthy(state) {
-		return pyjson.Str(state), ""
+	payload := jsonvalue.DecodeObject(raw)
+	state := jsonvalue.Get(jsonvalue.Get(payload.Value("result"), "agent"), "agent_status")
+	if jsonvalue.Truthy(state) {
+		return jsonvalue.Str(state), ""
 	}
-	code := pyjson.Get(payload.Value("error"), "code")
-	if pyjson.Truthy(code) {
-		return "", pyjson.Str(code)
+	code := jsonvalue.Get(payload.Value("error"), "code")
+	if jsonvalue.Truthy(code) {
+		return "", jsonvalue.Str(code)
 	}
 	return "", fmt.Sprintf("exit %d", done.Code)
 }
 
 // HerdrJSON is herdr_json: a herdr call's `result`, or a LaneError with its error code (timeout: a tighter bound).
-func HerdrJSON(timeout *float64, args ...string) (*pyjson.Object, error) {
+func HerdrJSON(timeout *float64, args ...string) (*jsonvalue.Object, error) {
 	bound := callBound(args)
 	if timeout != nil && *timeout != 0 {
 		bound = *timeout
@@ -170,16 +170,16 @@ func HerdrJSON(timeout *float64, args ...string) (*pyjson.Object, error) {
 	if raw == "" {
 		raw = done.Stderr
 	}
-	payload := pyjson.LoadsObject(raw)
+	payload := jsonvalue.DecodeObject(raw)
 	if done.Code == 0 {
-		if result, ok := payload.Value("result").(*pyjson.Object); ok {
+		if result, ok := payload.Value("result").(*jsonvalue.Object); ok {
 			return result, nil
 		}
 	}
-	code := pyjson.Get(payload.Value("error"), "code")
+	code := jsonvalue.Get(payload.Value("error"), "code")
 	text := fmt.Sprintf("exit %d", done.Code)
-	if pyjson.Truthy(code) {
-		text = pyjson.Str(code)
+	if jsonvalue.Truthy(code) {
+		text = jsonvalue.Str(code)
 	}
 	return nil, &LaneError{Message: fmt.Sprintf("herdr %s failed (%s)", name, text), Code: 1, MuxCode: text,
 		HasMux: true}
@@ -187,7 +187,7 @@ func HerdrJSON(timeout *float64, args ...string) (*pyjson.Object, error) {
 
 // herdrErrorCode is the error code of a herdr call's JSON answer ("" when it has none).
 func herdrErrorCode(output string) string {
-	code, _ := pyjson.Get(pyjson.LoadsObject(output).Value("error"), "code").(string)
+	code, _ := jsonvalue.Get(jsonvalue.DecodeObject(output).Value("error"), "code").(string)
 	return code
 }
 
@@ -199,7 +199,7 @@ func PaneRun(pane, command string) error {
 		done, err := runBound(herdrArgv([]string{"pane", "run", pane, command}), CallS, nil)
 		if errors.Is(err, errCallTimedOut) {
 			return Fail("herdr pane run %s: Command '%s' timed out after %s seconds", pane,
-				pyjson.Repr(herdrArgv([]string{"pane", "run", pane, command})), pyjson.FloatRepr(CallS))
+				jsonvalue.Repr(herdrArgv([]string{"pane", "run", pane, command})), jsonvalue.FloatRepr(CallS))
 		}
 		if err != nil {
 			return Fail("herdr pane run %s: %s", pane, startErrorText(err, "herdr"))
@@ -257,7 +257,7 @@ func HerdrBackendOf() *HerdrBackend {
 }
 
 // HerdrJSON is the backend's herdr_json.
-func (h *HerdrBackend) HerdrJSON(timeout *float64, args ...string) (*pyjson.Object, error) {
+func (h *HerdrBackend) HerdrJSON(timeout *float64, args ...string) (*jsonvalue.Object, error) {
 	return HerdrJSON(timeout, args...)
 }
 
@@ -273,21 +273,21 @@ func (h *HerdrBackend) WorkspaceLabel(workspace string) string {
 	if err != nil {
 		return ""
 	}
-	rows, _ := pyjson.List(result.Value("workspaces"))
+	rows, _ := jsonvalue.List(result.Value("workspaces"))
 	for _, item := range rows {
-		row, _ := item.(*pyjson.Object)
-		if pyjson.Eq(row.Value("workspace_id"), workspace) && row.Truthy("label") {
-			return pyjson.Str(row.Value("label"))
+		row, _ := item.(*jsonvalue.Object)
+		if jsonvalue.Eq(row.Value("workspace_id"), workspace) && row.Truthy("label") {
+			return jsonvalue.Str(row.Value("label"))
 		}
 	}
 	return ""
 }
 
-func objects(value any) []*pyjson.Object {
-	items, _ := pyjson.List(value)
-	var out []*pyjson.Object
+func objects(value any) []*jsonvalue.Object {
+	items, _ := jsonvalue.List(value)
+	var out []*jsonvalue.Object
 	for _, item := range items {
-		if row, ok := item.(*pyjson.Object); ok {
+		if row, ok := item.(*jsonvalue.Object); ok {
 			out = append(out, row)
 		}
 	}
@@ -295,7 +295,7 @@ func objects(value any) []*pyjson.Object {
 }
 
 // OwnPane is the caller's Herdr pane: the one carrying its agent session, else HERDR_PANE_ID's.
-func (h *HerdrBackend) OwnPane() (*pyjson.Object, error) {
+func (h *HerdrBackend) OwnPane() (*jsonvalue.Object, error) {
 	result, err := HerdrJSON(nil, "pane", "list")
 	if err != nil {
 		return nil, err
@@ -307,16 +307,16 @@ func (h *HerdrBackend) OwnPane() (*pyjson.Object, error) {
 			sessions[value] = true
 		}
 	}
-	var own []*pyjson.Object
+	var own []*jsonvalue.Object
 	for _, pane := range panes {
-		if value, ok := pyjson.Get(pane.Value("agent_session"), "value").(string); ok && sessions[value] {
+		if value, ok := jsonvalue.Get(pane.Value("agent_session"), "value").(string); ok && sessions[value] {
 			own = append(own, pane)
 		}
 	}
 	if len(own) != 1 {
 		own = nil
 		for _, pane := range panes {
-			if pyjson.Eq(pane.Value("pane_id"), os.Getenv("HERDR_PANE_ID")) {
+			if jsonvalue.Eq(pane.Value("pane_id"), os.Getenv("HERDR_PANE_ID")) {
 				own = append(own, pane)
 			}
 		}
@@ -340,7 +340,7 @@ func (h *HerdrBackend) ResolveWorkspace(target string) (string, error) {
 }
 
 // Panes is the live panes; timeout: a tighter bound than CallS on its one call.
-func (h *HerdrBackend) Panes(timeout *float64) ([]*pyjson.Object, error) {
+func (h *HerdrBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 	var bound *float64
 	if timeout != nil {
 		value := min(callBound([]string{"pane", "list"}), *timeout)
@@ -368,7 +368,7 @@ func codeOfMessage(message string) string {
 }
 
 // Look is (pane, state, error, note) of the lane's agent now.
-func (h *HerdrBackend) Look(lane string, restore bool, record *pyjson.Object) Look {
+func (h *HerdrBackend) Look(lane string, restore bool, record *jsonvalue.Object) Look {
 	result, err := HerdrJSON(nil, "agent", "get", lane)
 	if err != nil {
 		code := codeOfMessage(errText(err))
@@ -392,7 +392,7 @@ func (h *HerdrBackend) Look(lane string, restore bool, record *pyjson.Object) Lo
 func (h *HerdrBackend) LookTime(string) *float64 { return nil }
 
 // RestoreIdentity gives the lane's name back to the unnamed agent in its recorded pane; whether it is back.
-func (h *HerdrBackend) RestoreIdentity(lane string, record *pyjson.Object) bool {
+func (h *HerdrBackend) RestoreIdentity(lane string, record *jsonvalue.Object) bool {
 	if !LaneName.MatchString(lane) {
 		return false
 	}
@@ -402,9 +402,9 @@ func (h *HerdrBackend) RestoreIdentity(lane string, record *pyjson.Object) bool 
 	if !record.Truthy("pane_id") {
 		return false
 	}
-	pane := pyjson.Str(record.Value("pane_id"))
+	pane := jsonvalue.Str(record.Value("pane_id"))
 	result, err := HerdrJSON(nil, "agent", "get", pane)
-	agent, ok := result.Value("agent").(*pyjson.Object)
+	agent, ok := result.Value("agent").(*jsonvalue.Object)
 	if err != nil || !ok || agent.Truthy("name") {
 		return false
 	}
@@ -422,7 +422,7 @@ func (h *HerdrBackend) AgentName(pane string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	agent, ok := result.Value("agent").(*pyjson.Object)
+	agent, ok := result.Value("agent").(*jsonvalue.Object)
 	if !ok {
 		return "", fmt.Errorf("KeyError: 'agent'")
 	}
@@ -469,7 +469,7 @@ func (h *HerdrBackend) WaitState(target string, until []string, timeoutMS int) (
 			return "idle", ""
 		}
 		if blind {
-			left := int(pyjson.RoundInt(float64(time.Until(deadline).Milliseconds())))
+			left := int(jsonvalue.RoundInt(float64(time.Until(deadline).Milliseconds())))
 			if left <= 0 {
 				return "", "timeout"
 			}
@@ -565,7 +565,7 @@ func (h *HerdrBackend) ScreenText(lane string, lines int) (*string, string) {
 		if raw == "" {
 			raw = done.Stderr
 		}
-		failure, _ = pyjson.Get(pyjson.LoadsObject(raw).Value("error"), "code").(string)
+		failure, _ = jsonvalue.Get(jsonvalue.DecodeObject(raw).Value("error"), "code").(string)
 		if failure == "" {
 			other := done.Stderr
 			if other == "" {
@@ -592,8 +592,8 @@ func (h *HerdrBackend) ShellPID(pane string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	value := pyjson.Get(result.Value("process_info"), "shell_pid")
-	number, ok := pyjson.Int(value)
+	value := jsonvalue.Get(result.Value("process_info"), "shell_pid")
+	number, ok := jsonvalue.Int(value)
 	if !ok {
 		if text, isText := value.(string); isText {
 			parsed, err := strconv.Atoi(strings.TrimSpace(text))
@@ -608,16 +608,16 @@ func (h *HerdrBackend) ShellPID(pane string) (int, error) {
 }
 
 // OpenLane is the lane's tab and pane, labeled after the lane.
-func (h *HerdrBackend) OpenLane(name, workspace, cwd string, created *pyjson.Object, movedCwd bool, env [][2]string,
-	argv []string, generation string) (*pyjson.Object, error) {
+func (h *HerdrBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
+	argv []string, generation string) (*jsonvalue.Object, error) {
 	made := created == nil
 	if created != nil {
-		if _, err := HerdrJSON(nil, "tab", "rename", pyjson.Str(pyjson.Get(created.Value("tab"), "tab_id")),
+		if _, err := HerdrJSON(nil, "tab", "rename", jsonvalue.Str(jsonvalue.Get(created.Value("tab"), "tab_id")),
 			name); err != nil {
 			return nil, err
 		}
 		if movedCwd {
-			if err := PaneRun(pyjson.Str(pyjson.Get(created.Value("root_pane"), "pane_id")),
+			if err := PaneRun(jsonvalue.Str(jsonvalue.Get(created.Value("root_pane"), "pane_id")),
 				" cd "+shared.Quote(cwd)); err != nil {
 				return nil, err
 			}
@@ -634,7 +634,7 @@ func (h *HerdrBackend) OpenLane(name, workspace, cwd string, created *pyjson.Obj
 			return nil, err
 		}
 	}
-	pane := pyjson.Str(pyjson.Get(created.Value("root_pane"), "pane_id"))
+	pane := jsonvalue.Str(jsonvalue.Get(created.Value("root_pane"), "pane_id"))
 	if _, err := HerdrJSON(nil, "pane", "rename", pane, name); err != nil {
 		if made {
 			h.CloseLane(pane)

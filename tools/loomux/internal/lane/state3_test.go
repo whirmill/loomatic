@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // docOf is the doc comment of the function name in state.go.
@@ -167,7 +167,7 @@ func TestAStopSignalAfterTheOutcomeIsPrintedIsANoOpAndTheRecordIsWritten(t *test
 		if sent := runProgram(t, f.laneBin, []string{"send", lane, "go", "--no-wait", "--new-result"}, env); sent.code != 0 {
 			t.Fatal(sent)
 		}
-		keyed := pyjson.ReadObject(lanes + "/" + lane + "/.meta/assignment.json")
+		keyed := jsonvalue.ReadObject(lanes + "/" + lane + "/.meta/assignment.json")
 		result := keyed.Value("result_path").(string)
 		start := map[string]any{}
 		jsonUnmarshalFile(t, lanes+"/"+lane+"/.meta/lane.json", &start)
@@ -207,7 +207,7 @@ func TestAStopSignalAfterTheOutcomeIsPrintedIsANoOpAndTheRecordIsWritten(t *test
 		}
 		data, _ := os.ReadFile(result)
 		sum := sha256.Sum256(data)
-		record := pyjson.ReadObject(lanes + "/" + lane + "/.meta/assignment.json")
+		record := jsonvalue.ReadObject(lanes + "/" + lane + "/.meta/assignment.json")
 		if record.Value("delivered") != hex.EncodeToString(sum[:]) || strings.Contains(fileText(lanes+"/"+lane+"/.meta/log"), "stopped by") {
 			t.Errorf("%s: %v\n%s", target, record.Value("delivered"), fileText(lanes+"/"+lane+"/.meta/log"))
 		}

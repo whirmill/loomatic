@@ -1,4 +1,4 @@
-package pyjson
+package jsonvalue
 
 // Python's operations on JSON values, as the mux tools' Python applied them to their records and the multiplexers'
 // answers: json.loads and json.dumps, dict.get, truthiness, isinstance checks, ==, sort_keys, and the number formats
@@ -14,12 +14,13 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonout"
 )
 
-// Loads is json.loads(text): an error for text that is not one JSON document.
-func Loads(text string) (any, error) { return Decode([]byte(text)) }
+// DecodeString is Decode(text): json.loads(text) for the documents encoding/json reads (no NaN or Infinity), an
+// error for text that is not one JSON document. Loads is the exact json.loads.
+func DecodeString(text string) (any, error) { return Decode([]byte(text)) }
 
-// LoadsObject is json.loads(text) when it is an object, else nil.
-func LoadsObject(text string) *Object {
-	value, err := Loads(text)
+// DecodeObject is DecodeString(text) when it is an object, else nil.
+func DecodeObject(text string) *Object {
+	value, err := DecodeString(text)
 	if err != nil {
 		return nil
 	}
@@ -33,7 +34,7 @@ func ReadObject(path string) *Object {
 	if err != nil {
 		return nil
 	}
-	return LoadsObject(string(data))
+	return DecodeObject(string(data))
 }
 
 // Dump is json.dumps(value) with the default separators and ASCII escapes.

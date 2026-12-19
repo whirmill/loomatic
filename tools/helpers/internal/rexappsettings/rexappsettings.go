@@ -19,8 +19,8 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/helpers/internal/py"
-	"github.com/whirmill/loomatic/tools/helpers/internal/pyjson"
 )
 
 const doc = "rex-app-settings: apply the managed Rex.app settings through client actions (docs/rex.md).\n" +
@@ -135,7 +135,7 @@ func home(environ []string) string {
 }
 
 // Tables are the [mac] and [ios] tables, their keys in the file's order.
-type Tables map[string]*pyjson.Object
+type Tables map[string]*jsonvalue.Object
 
 // LoadSettings reads the settings file: each section a table of strings, numbers and booleans.
 func LoadSettings(path string) (Tables, error) {
@@ -158,7 +158,7 @@ func LoadSettings(path string) (Tables, error) {
 	tables := Tables{}
 	for _, section := range sections {
 		raw, present := document[section.table]
-		table := pyjson.NewObject()
+		table := jsonvalue.NewObject()
 		if present {
 			values, isTable := raw.(map[string]any)
 			if !isTable {
@@ -196,10 +196,10 @@ func dumps(value any, options jsonout.Options) string {
 			py.Raise("TypeError", "Object of type %s is not JSON serializable", kind)
 		}
 	}
-	if object, ok := value.(*pyjson.Object); ok {
+	if object, ok := value.(*jsonvalue.Object); ok {
 		for _, key := range object.Keys() {
 			item, _ := object.Get(key)
-			if table, isTable := item.(*pyjson.Object); isTable {
+			if table, isTable := item.(*jsonvalue.Object); isTable {
 				for _, inner := range table.Keys() {
 					found, _ := table.Get(inner)
 					check(found)
@@ -209,7 +209,7 @@ func dumps(value any, options jsonout.Options) string {
 		}
 	}
 	check(value)
-	text, err := pyjson.Dumps(value, options)
+	text, err := jsonvalue.Dumps(value, options)
 	if err != nil {
 		py.Raise("TypeError", "%v", err)
 	}
@@ -228,11 +228,11 @@ func apps(deps Deps, only string, hasOnly bool) ([]app, error) {
 		return nil, fail("rex-app-settings: rex client ls failed: %s", py.Strip(done.Stderr))
 	}
 	unexpected := fail("rex-app-settings: rex client ls --json printed something unexpected")
-	decoded, err := pyjson.Decode([]byte(done.Stdout))
+	decoded, err := jsonvalue.Decode([]byte(done.Stdout))
 	if err != nil {
 		return nil, unexpected
 	}
-	listing, isObject := decoded.(*pyjson.Object)
+	listing, isObject := decoded.(*jsonvalue.Object)
 	if !isObject {
 		return nil, unexpected
 	}
@@ -244,7 +244,7 @@ func apps(deps Deps, only string, hasOnly bool) ([]app, error) {
 	switch value := clients.(type) {
 	case []any:
 		items = value
-	case string, *pyjson.Object: // iterating a str or a dict yields its characters or keys: str has no .get
+	case string, *jsonvalue.Object: // iterating a str or a dict yields its characters or keys: str has no .get
 		if py.Truthy(value) {
 			py.Raise("AttributeError", "'str' object has no attribute 'get'")
 		}
@@ -253,7 +253,7 @@ func apps(deps Deps, only string, hasOnly bool) ([]app, error) {
 	}
 	var targets []app
 	for _, client := range items {
-		info := py.Or(py.Get(client, "info"), pyjson.NewObject())
+		info := py.Or(py.Get(client, "info"), jsonvalue.NewObject())
 		id := py.GetOr(client, "client_id", "")
 		kind := py.Get(info, "kind")
 		if kind != "app" {
@@ -292,7 +292,7 @@ func apply(deps Deps, tables Tables, only string, hasOnly, dryRun bool) (int, er
 	}
 	failed := false
 	for _, target := range targets {
-		table := pyjson.NewObject()
+		table := jsonvalue.NewObject()
 		for _, section := range sections {
 			if section.platform == target.platform {
 				table = tables[section.table]
@@ -313,7 +313,7 @@ func apply(deps Deps, tables Tables, only string, hasOnly, dryRun bool) (int, er
 				continue
 			}
 			done, found := deps.Rex([]string{"-C", target.id, "do", "client.setting." + key, "--args",
-				dumps(pyjson.NewObject("value", value), jsonout.Options{})})
+				dumps(jsonvalue.NewObject("value", value), jsonout.Options{})})
 			if !found {
 				return 0, fail("rex-app-settings: rex is not on PATH: sync the rex component (Loomatic bootstrap)")
 			}
@@ -370,7 +370,7 @@ func Main(argv []string, deps Deps) (code int) {
 	path := SettingsPath(deps.Environ)
 	tables, err := LoadSettings(path)
 	if err == nil && parser.Chosen().Name() == "show" {
-		shown := pyjson.NewObject("path", path)
+		shown := jsonvalue.NewObject("path", path)
 		for _, section := range sections {
 			shown.Set(section.table, tables[section.table])
 		}

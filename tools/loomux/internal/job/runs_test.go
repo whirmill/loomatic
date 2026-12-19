@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -150,7 +150,7 @@ func (r *runs) wait(names ...string) string { return r.jobs.WaitFor(names, 1) + 
 
 func (r *runs) files(name, suffix string) string { return filepath.Join(r.dir, name+suffix) }
 
-func (r *runs) record(name string) *pyjson.Object { return shared.ReadJSON(r.files(name, ".json")) }
+func (r *runs) record(name string) *jsonvalue.Object { return shared.ReadJSON(r.files(name, ".json")) }
 
 func (r *runs) read(name, suffix string) string {
 	data, _ := os.ReadFile(r.files(name, suffix))
@@ -176,7 +176,7 @@ func (r *runs) started(name string) int {
 	r.t.Helper()
 	pgid := 0
 	r.waitFor(name+"'s process group", func() bool {
-		value, ok := pyjson.Int(r.record(name).Value("job_pgid"))
+		value, ok := jsonvalue.Int(r.record(name).Value("job_pgid"))
 		pgid = int(value)
 		return ok && value > 0
 	})
@@ -203,22 +203,22 @@ func (r *runs) openLane(lane, generation string) string {
 }
 
 // fabricate writes a finished job's record (and a log of logBytes) by hand, age seconds after its end.
-func (r *runs) fabricate(name, state string, age float64, fields ...any) *pyjson.Object {
+func (r *runs) fabricate(name, state string, age float64, fields ...any) *jsonvalue.Object {
 	os.MkdirAll(r.dir, 0o700)
 	ended := Now() - age
 	exit := int64(1)
 	if state == "done" {
 		exit = 0
 	}
-	data := pyjson.NewObject("backend", "fake", "name", name, "token", "t-"+name, "state", state, "summary", "sh",
+	data := jsonvalue.NewObject("backend", "fake", "name", name, "token", "t-"+name, "state", state, "summary", "sh",
 		"created_at", ended-5, "started_at", ended-5, "ended_at", ended, "exit_code", exit, "cwd", r.cwd,
 		"command", []any{"true"}, "keep_open", false, "notify", false)
 	apply(data, fields...)
 	logBytes := int64(10)
-	if value, ok := pyjson.Int(data.Pop("log_bytes")); ok {
+	if value, ok := jsonvalue.Int(data.Pop("log_bytes")); ok {
 		logBytes = value
 	}
-	os.WriteFile(r.files(name, ".json"), []byte(pyjson.Dump(data)), 0o644)
+	os.WriteFile(r.files(name, ".json"), []byte(jsonvalue.Dump(data)), 0o644)
 	os.WriteFile(r.files(name, ".log"), bytes.Repeat([]byte("x"), int(logBytes)), 0o644)
 	return data
 }
@@ -226,7 +226,7 @@ func (r *runs) fabricate(name, state string, age float64, fields ...any) *pyjson
 func (r *runs) cleanup() {
 	r.provider.Cleanup()
 	for _, name := range r.names() {
-		if pgid, ok := pyjson.Int(r.record(name).Value("job_pgid")); ok && pgid > 0 {
+		if pgid, ok := jsonvalue.Int(r.record(name).Value("job_pgid")); ok && pgid > 0 {
 			syscall.Kill(-int(pgid), syscall.SIGKILL)
 		}
 	}
@@ -304,7 +304,7 @@ func TestAJobRecordsItsResultAndItsRunnerClosesItsPane(t *testing.T) {
 	if strings.Contains(string(encoded), "hunter2") {
 		t.Fatal("the command reached the launch")
 	}
-	want(t, pyjson.Strings(record.Value("command")), []string{"sh", "-c",
+	want(t, jsonvalue.Strings(record.Value("command")), []string{"sh", "-c",
 		"echo compiling; echo 'secret=hunter2' >&2; echo ok"})
 	waited := r.wait("build")
 	text := r.read("build", ".result")
@@ -656,13 +656,13 @@ func TestStopReadsTheRecordFirstWithNoProviderCallWhenAlreadyFinished(t *testing
 		{"stopped-at-mark", []any{"state", "running", "stopped_at", Now() - 5, "pane_id", "ws1:p93"}},
 		{"dead-runner", []any{"state", "running", "runner_pid", int64(999999), "pane_id", "ws1:p94"}},
 	} {
-		record := pyjson.NewObject("backend", "fake", "name", test.name, "token", "deadbeef", "workspace_id", "ws1",
+		record := jsonvalue.NewObject("backend", "fake", "name", test.name, "token", "deadbeef", "workspace_id", "ws1",
 			"cwd", r.cwd, "command", []any{"true"}, "summary", "true", "keep_open", false, "created_at", Now()-10)
 		apply(record, test.extra...)
 		if test.name == "stopped-at-mark" {
 			record.Set("runner_pid", nil)
 		}
-		os.WriteFile(r.files(test.name, ".json"), []byte(pyjson.Dump(record)), 0o600)
+		os.WriteFile(r.files(test.name, ".json"), []byte(jsonvalue.Dump(record)), 0o600)
 		before := len(r.provider.Refresh().Calls)
 		result := r.cli([]string{"stop", test.name})
 		want(t, result.code, 0)
@@ -709,7 +709,7 @@ func TestAJobThatEndsOnItsOwnDuringAStopKeepsItsOwnExitCode(t *testing.T) {
 	r.runJob("server", []string{"sh", "-c", fmt.Sprintf("sleep 600 & echo $! > %s; wait", quote(marker))}, nil)
 	r.waitFor("the job to start", func() bool { data, _ := os.ReadFile(marker); return strings.TrimSpace(string(data)) != "" })
 	pgid := r.started("server")
-	runner, _ := pyjson.Int(r.record("server").Value("runner_pid"))
+	runner, _ := jsonvalue.Int(r.record("server").Value("runner_pid"))
 	syscall.Kill(int(runner), syscall.SIGSTOP)
 	resumed := make(chan bool, 1)
 	data, _ := os.ReadFile(marker)
@@ -798,7 +798,7 @@ func TestStopEscalatesOnAGroupTheRunnerNamesAfterTheStopReadTheRecord(t *testing
 	r := newRuns(t)
 	os.MkdirAll(r.dir, 0o700)
 	path := r.files("race", ".json")
-	os.WriteFile(path, []byte(pyjson.Dump(pyjson.NewObject("backend", "fake", "name", "race", "token", "abad1dea",
+	os.WriteFile(path, []byte(jsonvalue.Dump(jsonvalue.NewObject("backend", "fake", "name", "race", "token", "abad1dea",
 		"cwd", r.cwd, "command", []any{"sh"}, "summary", "sh", "keep_open", false, "state", "running",
 		"created_at", Now()-2, "started_at", Now()-1, "runner_pid", int64(os.Getpid())))), 0o600)
 	pid := stubbornGroup(t)
@@ -810,7 +810,7 @@ func TestStopEscalatesOnAGroupTheRunnerNamesAfterTheStopReadTheRecord(t *testing
 			data := shared.ReadJSON(path)
 			if data != nil && data.Truthy("stopping_at") {
 				data.Set("job_pgid", int64(pid))
-				os.WriteFile(path+".tmp", []byte(pyjson.Dump(data)), 0o600)
+				os.WriteFile(path+".tmp", []byte(jsonvalue.Dump(data)), 0o600)
 				os.Rename(path+".tmp", path)
 				named <- true
 				return
@@ -836,10 +836,10 @@ func TestAStopBeforeTheRunnerStartsRunsNothingAndALateRunnerHonorsIt(t *testing.
 	token := "feedc0de"
 	os.MkdirAll(r.dir, 0o700)
 	marker := filepath.Join(r.home, "ran")
-	record := pyjson.NewObject("backend", "fake", "name", "early", "token", token, "cwd", r.cwd,
+	record := jsonvalue.NewObject("backend", "fake", "name", "early", "token", token, "cwd", r.cwd,
 		"command", []any{"sh", "-c", "touch " + quote(marker)}, "summary", "sh", "keep_open", false,
 		"created_at", Now()-2, "state", "starting")
-	os.WriteFile(r.files("early", ".json"), []byte(pyjson.Dump(record)), 0o600)
+	os.WriteFile(r.files("early", ".json"), []byte(jsonvalue.Dump(record)), 0o600)
 	stopped := r.cli([]string{"stop", "early"})
 	want(t, stopped.code, 0)
 	contains(t, stopped.stdout, "early: stopped (exit 143)")
@@ -897,7 +897,7 @@ func TestAGrandchildWritingToStdoutDoesNotHoldTheRunner(t *testing.T) {
 	if time.Since(began) >= 10*time.Second || !strings.HasSuffix(waited, "RESULT: done\n") {
 		t.Fatal(waited)
 	}
-	pgid, _ := pyjson.Int(r.record("chatty").Value("job_pgid"))
+	pgid, _ := jsonvalue.Int(r.record("chatty").Value("job_pgid"))
 	r.waitFor("the grandchild's hangup", func() bool { return !GroupAlive(int(pgid)) })
 	want(t, r.record("chatty").Value("state"), "done")
 }
@@ -908,7 +908,7 @@ func TestAReusedRunnerPIDIsGoneAndStopNeverSignalsAnUnrelatedGroup(t *testing.T)
 	r.runJob("stale", []string{"sleep", "600"}, nil)
 	oldGroup := r.started("stale")
 	record := r.record("stale")
-	oldRunner, _ := pyjson.Int(record.Value("runner_pid"))
+	oldRunner, _ := jsonvalue.Int(record.Value("runner_pid"))
 	if r.cli([]string{"run", "stale", "--cwd", r.cwd, "--", "true"}).code == 0 {
 		t.Fatal("a running job was replaced")
 	}
@@ -939,7 +939,7 @@ func TestAReusedRunnerPIDIsGoneAndStopNeverSignalsAnUnrelatedGroup(t *testing.T)
 	}
 	apply(record, "runner_pid", int64(unrelated.Process.Pid), "job_pgid", int64(unrelated.Process.Pid),
 		"started_at", old, "created_at", old, "state", "running")
-	os.WriteFile(r.files("stale", ".json"), []byte(pyjson.Dump(record)), 0o600)
+	os.WriteFile(r.files("stale", ".json"), []byte(jsonvalue.Dump(record)), 0o600)
 	status := r.cli([]string{"status", "--json"})
 	want(t, status.code, 0)
 	var rows struct{ Jobs []map[string]any }

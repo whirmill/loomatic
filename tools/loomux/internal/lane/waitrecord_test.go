@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 const waitResult = "findings\nRESULT: done\n"
 
 // recordOf is the target's current assignment record (a bare pane's, or lane's) and its directory.
-func recordOf(e *engine, target, lane string) (*pyjson.Object, string) {
+func recordOf(e *engine, target, lane string) (*jsonvalue.Object, string) {
 	pane := target
 	if lane != "" {
 		pane = e.fake.NamedAgent(lane)
@@ -135,7 +135,7 @@ func TestAnAnnouncedResultIsReturnedByTheNextWait(t *testing.T) {
 		e.setAgent(pane, "idle")
 		os.WriteFile(path, []byte(waitResult), 0o644)
 		_, directory := recordOf(e, pane, "")
-		UpdateAssignment(directory, e.where(pane), func(data *pyjson.Object) { data.Set("announced", digestOf(t, path)) }, "")
+		UpdateAssignment(directory, e.where(pane), func(data *jsonvalue.Object) { data.Set("announced", digestOf(t, path)) }, "")
 		if code, out, errs := e.run("wait", pane, "--foreground", "--timeout-min", "0.02"); code != 0 || !strings.Contains(out, path+" ends with 'RESULT: done'") {
 			t.Fatal(out, errs)
 		}
@@ -181,7 +181,7 @@ func TestANewSendClearsAnnouncedAndDelivered(t *testing.T) {
 		e.run("send", "lane-a", "next task", "--no-wait", "--new-result")
 		record, _ := recordOf(e, pane, "lane-a")
 		second := record.Value("result_path").(string)
-		if pyjson.Eq(record.Value("send_id"), first.Value("send_id")) || told() != [2]any{nil, nil} || second == path {
+		if jsonvalue.Eq(record.Value("send_id"), first.Value("send_id")) || told() != [2]any{nil, nil} || second == path {
 			t.Fatal(record)
 		}
 		if titles := settle(second); strings.Join(titles, "|") != nobody || told() != [2]any{digestOf(t, second), nil} {

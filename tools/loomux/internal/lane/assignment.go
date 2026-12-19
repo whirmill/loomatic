@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // ReadLane is `lane read`: the lane's recent screen.
@@ -106,14 +106,14 @@ type Assigning struct {
 	Target    string
 	Directory string
 	Where     Instance
-	Prior     *pyjson.Object
+	Prior     *jsonvalue.Object
 	Rotating  bool
-	Snapshot  *pyjson.Object
-	Before    *pyjson.Object
+	Snapshot  *jsonvalue.Object
+	Before    *jsonvalue.Object
 }
 
 // Begin writes the snapshot, before the submission.
-func (a *Assigning) Begin(resultPath string, checkpoints *pyjson.Object, sent *float64) (*pyjson.Object, error) {
+func (a *Assigning) Begin(resultPath string, checkpoints *jsonvalue.Object, sent *float64) (*jsonvalue.Object, error) {
 	var path any
 	if resultPath != "" {
 		path = resultPath
@@ -142,28 +142,28 @@ func (a *Assigning) Submitted(failure *string, shown string) (string, error) {
 		return "not sent: a later send's record kept", nil
 	}
 	_, err := SubmittedRecord(a.Directory, a.Where, a.Snapshot, optional(shown),
-		!pyjson.Eq(a.Snapshot.Value("send_id"), a.Before.Value("send_id")))
+		!jsonvalue.Eq(a.Snapshot.Value("send_id"), a.Before.Value("send_id")))
 	if err != nil {
 		return "", err
 	}
 	if shown == "" {
 		shown = "submitted"
 	}
-	return fmt.Sprintf("%s: send %s", shown, pyjson.Str(a.Snapshot.Value("send_id"))), nil
+	return fmt.Sprintf("%s: send %s", shown, jsonvalue.Str(a.Snapshot.Value("send_id"))), nil
 }
 
 // PaneIdentity is the pane's server and instance for its start record ({} when the provider cannot tell).
-func PaneIdentity(p Identifies, pane string) *pyjson.Object {
+func PaneIdentity(p Identifies, pane string) *jsonvalue.Object {
 	where, err := InstanceOf(p, pane)
 	if err != nil || where == nil {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
-	return pyjson.NewObject("server", where.Server, "instance", where.Instance)
+	return jsonvalue.NewObject("server", where.Server, "instance", where.Instance)
 }
 
 // SendTarget is where target's assignment record lives and the pane instance it is keyed to; nil when the pane is
 // gone or no agent has the name; the provider's error when it cannot tell.
-func SendTarget(target string, record *pyjson.Object) (string, *Instance, error) {
+func SendTarget(target string, record *jsonvalue.Object) (string, *Instance, error) {
 	p, err := CurrentBackend()
 	if err != nil {
 		return "", nil, err
@@ -214,7 +214,7 @@ func SendTarget(target string, record *pyjson.Object) (string, *Instance, error)
 }
 
 // AssigningFor is assignment.assigning: this send's assignment record (nil when its target has no pane instance).
-func AssigningFor(target string, record *pyjson.Object, brief string, newResult bool, directory string,
+func AssigningFor(target string, record *jsonvalue.Object, brief string, newResult bool, directory string,
 	where *Instance) (*Assigning, error) {
 	if where == nil {
 		var err error
@@ -233,9 +233,9 @@ func AssignmentRefusal(plan *Assigning, brief string) string {
 	if brief == "" {
 		return ""
 	}
-	if plan.Prior != nil && pyjson.Eq(brief, plan.Prior.Value("result_path")) {
+	if plan.Prior != nil && jsonvalue.Eq(brief, plan.Prior.Value("result_path")) {
 		return fmt.Sprintf("--brief: the brief was sent already (send %s, result %s): send an addendum without "+
-			"--brief, or `%s brief` a new task", pyjson.Str(plan.Prior.Value("send_id")), brief, Tool)
+			"--brief, or `%s brief` a new task", jsonvalue.Str(plan.Prior.Value("send_id")), brief, Tool)
 	}
 	if lexists(brief) {
 		return Used(brief)
@@ -250,14 +250,14 @@ func Used(path string) string {
 }
 
 // Kickoff is the prompt that hands a lane its brief, with the note a restart adds.
-func Kickoff(record *pyjson.Object) string {
+func Kickoff(record *jsonvalue.Object) string {
 	who := "your coordinator"
 	if record.Truthy("coordinator") {
-		who = "coordinator pane " + pyjson.Str(record.Value("coordinator"))
+		who = "coordinator pane " + jsonvalue.Str(record.Value("coordinator"))
 	}
 	text := fmt.Sprintf("You are a delegated root for %s. Read and follow %s. Write your whole result to %s; its last "+
-		"line is `RESULT: done` or `RESULT: BLOCKED <reason>`.", who, pyjson.Str(record.Value("brief")),
-		pyjson.Str(record.Value("brief_result")))
+		"line is `RESULT: done` or `RESULT: BLOCKED <reason>`.", who, jsonvalue.Str(record.Value("brief")),
+		jsonvalue.Str(record.Value("brief_result")))
 	if note, ok := record.Value("brief_note").(string); ok {
 		text += note
 	}
@@ -342,7 +342,7 @@ func Brief(args BriefArgs) error {
 	remote := record.Truthy("coordinator_machine")
 	coordinator := "the pane that prompts you"
 	if record.Truthy("coordinator") {
-		coordinator = "pane " + pyjson.Str(record.Value("coordinator"))
+		coordinator = "pane " + jsonvalue.Str(record.Value("coordinator"))
 	}
 	if remote {
 		coordinator += ", on another machine: reach it only through your result file and checkpoints"
@@ -376,7 +376,7 @@ func Brief(args BriefArgs) error {
 	if err != nil {
 		return err
 	}
-	record, err = UpdateRecord(StatePath(args.Lane, ".lane"), func(data *pyjson.Object) bool {
+	record, err = UpdateRecord(StatePath(args.Lane, ".lane"), func(data *jsonvalue.Object) bool {
 		data.Set("brief", path).Set("brief_result", result).Set("brief_writer", len(args.Writes) > 0)
 		data.Delete("brief_note")
 		return true
@@ -389,7 +389,7 @@ func Brief(args BriefArgs) error {
 	}
 	where := ""
 	if remote && record.Truthy("machine_label") {
-		where = " on " + pyjson.Str(record.Value("machine_label"))
+		where = " on " + jsonvalue.Str(record.Value("machine_label"))
 	}
 	fmt.Fprintf(stdout, "brief: %s%s\nresult: %s%s\nprompt: %s\nnext: %s send %s --brief --timeout-min <n> (Claude "+
 		"Code: its own run_in_background command; Pi: lane_wait with brief)\n", path, where, result, where,
@@ -410,7 +410,7 @@ func Put(lane, source, name string) error {
 		name = filepath.Base(source)
 	}
 	if !PutName.MatchString(name) {
-		return Fail("put: the file name %s must match %s (no directories)", pyjson.Quote(name), PutNamePattern)
+		return Fail("put: the file name %s must match %s (no directories)", jsonvalue.Quote(name), PutNamePattern)
 	}
 	if len(data) > PutMax {
 		return Fail("put: %d bytes is above the %d-byte bound", len(data), PutMax)
@@ -422,7 +422,7 @@ func Put(lane, source, name string) error {
 	record := UseLaneRecord(lane)
 	where := ""
 	if record.Truthy("coordinator_machine") && record.Truthy("machine_label") {
-		where = " on " + pyjson.Str(record.Value("machine_label"))
+		where = " on " + jsonvalue.Str(record.Value("machine_label"))
 	}
 	suffix := ""
 	if replaced {

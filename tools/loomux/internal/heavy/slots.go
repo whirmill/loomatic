@@ -15,7 +15,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -142,21 +142,21 @@ func envNumber(suffix string, fallback float64, minimum float64, integer bool) (
 	if integer {
 		number, err := shared.PyInt(raw)
 		if err != nil {
-			return 0, fail("%s=%s is not a whole number", name, pyjson.Quote(raw))
+			return 0, fail("%s=%s is not a whole number", name, jsonvalue.Quote(raw))
 		}
 		value = float64(number)
 	} else {
 		number, err := shared.PyFloat(raw)
 		if err != nil {
-			return 0, fail("%s=%s is not a number", name, pyjson.Quote(raw))
+			return 0, fail("%s=%s is not a number", name, jsonvalue.Quote(raw))
 		}
 		value = number
 	}
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return 0, fail("%s=%s is not a finite number", name, pyjson.Quote(raw))
+		return 0, fail("%s=%s is not a finite number", name, jsonvalue.Quote(raw))
 	}
 	if value < minimum {
-		return 0, fail("%s=%s must be at least %s", name, pyjson.Quote(raw), pyjson.FormatG(minimum))
+		return 0, fail("%s=%s must be at least %s", name, jsonvalue.Quote(raw), jsonvalue.FormatG(minimum))
 	}
 	return value, nil
 }
@@ -272,13 +272,13 @@ func gitProject(start string) any {
 }
 
 // describe is a holder's or a waiter's record.
-func describe(command []string) *pyjson.Object {
+func describe(command []string) *jsonvalue.Object {
 	cwd, _ := os.Getwd()
 	var lane any
 	if name, ok := shared.LaneCaller(nil); ok && name != "" {
 		lane = name
 	}
-	return pyjson.NewObject("pid", int64(os.Getpid()), "pane", holderPane(), "lane", lane, "project", gitProject(cwd),
+	return jsonvalue.NewObject("pid", int64(os.Getpid()), "pane", holderPane(), "lane", lane, "project", gitProject(cwd),
 		"cwd", cwd, "command", shared.Join(command), "started", now())
 }
 
@@ -295,19 +295,19 @@ func tryLock(path string) (int, error) {
 	return fd, nil
 }
 
-func elapsed(info *pyjson.Object) any {
-	started, ok := pyjson.Float(info.Value("started"))
+func elapsed(info *jsonvalue.Object) any {
+	started, ok := jsonvalue.Float(info.Value("started"))
 	if !ok {
 		return nil
 	}
-	return pyjson.RoundInt(now() - started)
+	return jsonvalue.RoundInt(now() - started)
 }
 
 func alive(pid any) bool { return shared.PidAlive(pid) }
 
 // slots is every slot up to the configured count plus any recorded above it; observational (no lock, no removal).
-func slots(directory string) ([]*pyjson.Object, error) {
-	records := map[int]*pyjson.Object{}
+func slots(directory string) ([]*jsonvalue.Object, error) {
+	records := map[int]*jsonvalue.Object{}
 	matches, _ := filepath.Glob(filepath.Join(directory, "slot-*.json"))
 	for _, path := range matches {
 		number, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "slot-"), ".json"))
@@ -334,11 +334,11 @@ func slots(directory string) ([]*pyjson.Object, error) {
 		order = append(order, slot)
 	}
 	sort.Ints(order)
-	var rows []*pyjson.Object
+	var rows []*jsonvalue.Object
 	for _, slot := range order {
 		info, ok := records[slot]
 		if !ok {
-			rows = append(rows, pyjson.NewObject("slot", int64(slot), "busy", false))
+			rows = append(rows, jsonvalue.NewObject("slot", int64(slot), "busy", false))
 			continue
 		}
 		row := info.Copy()
@@ -354,8 +354,8 @@ func slots(directory string) ([]*pyjson.Object, error) {
 	return rows, nil
 }
 
-func startedAt(info *pyjson.Object) float64 {
-	started, ok := pyjson.Float(info.Value("started"))
+func startedAt(info *jsonvalue.Object) float64 {
+	started, ok := jsonvalue.Float(info.Value("started"))
 	if !ok {
 		return 0
 	}
@@ -363,8 +363,8 @@ func startedAt(info *pyjson.Object) float64 {
 }
 
 // waiters are (live waiters, stale markers), oldest first: read only.
-func waiters(directory string) ([]*pyjson.Object, []*pyjson.Object) {
-	var infos []*pyjson.Object
+func waiters(directory string) ([]*jsonvalue.Object, []*jsonvalue.Object) {
+	var infos []*jsonvalue.Object
 	matches, _ := filepath.Glob(filepath.Join(directory, "waiting", "*.json"))
 	for _, path := range matches {
 		if info := shared.ReadJSON(path); info != nil {
@@ -372,7 +372,7 @@ func waiters(directory string) ([]*pyjson.Object, []*pyjson.Object) {
 		}
 	}
 	sort.SliceStable(infos, func(a, b int) bool { return startedAt(infos[a]) < startedAt(infos[b]) })
-	live, stale := []*pyjson.Object{}, []*pyjson.Object{}
+	live, stale := []*jsonvalue.Object{}, []*jsonvalue.Object{}
 	for _, info := range infos {
 		row := info.Copy()
 		row.Set("elapsed_s", elapsed(info))
@@ -390,7 +390,7 @@ func pruneWaiting(waiting string) {
 	matches, _ := filepath.Glob(filepath.Join(waiting, "*.json"))
 	for _, path := range matches {
 		info := shared.ReadJSON(path)
-		if info == nil || pyjson.Eq(info.Value("pid"), int64(os.Getpid())) || alive(info.Value("pid")) {
+		if info == nil || jsonvalue.Eq(info.Value("pid"), int64(os.Getpid())) || alive(info.Value("pid")) {
 			continue
 		}
 		os.Remove(path)
@@ -414,7 +414,7 @@ func takeSlot(directory string, total int) (int, int, int, error) {
 }
 
 func duration(seconds any) string {
-	value, ok := pyjson.Float(seconds)
+	value, ok := jsonvalue.Float(seconds)
 	if !ok {
 		return "?"
 	}
@@ -426,10 +426,10 @@ func duration(seconds any) string {
 	return fmt.Sprintf("%dm%02ds", rest/60, rest%60)
 }
 
-func holderLine(row *pyjson.Object) string {
+func holderLine(row *jsonvalue.Object) string {
 	command := "?"
 	if row.Truthy("command") {
-		command = pyjson.Str(row.Value("command"))
+		command = jsonvalue.Str(row.Value("command"))
 	}
 	if runes := []rune(command); len(runes) > 80 {
 		command = string(runes[:77]) + "..."
@@ -442,14 +442,14 @@ func holderLine(row *pyjson.Object) string {
 	}
 	pid := "?"
 	if row.Has("pid") {
-		pid = pyjson.Str(row.Value("pid"))
+		pid = jsonvalue.Str(row.Value("pid"))
 	}
 	pane, cwd := "-", "?"
 	if row.Truthy("pane") {
-		pane = pyjson.Str(row.Value("pane"))
+		pane = jsonvalue.Str(row.Value("pane"))
 	}
 	if row.Truthy("cwd") {
-		cwd = pyjson.Str(row.Value("cwd"))
+		cwd = jsonvalue.Str(row.Value("cwd"))
 	}
 	return fmt.Sprintf("pid %s  %s  %s  %s%s  %s", pid, duration(row.Value("elapsed_s")), pane, labels, cwd, command)
 }

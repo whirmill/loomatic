@@ -33,6 +33,9 @@ const (
 	CIRefusal = 3
 	engine    = "tools/installer/internal/" // the installer's packages
 	checksDir = "installer/checks/"
+	// jsonValues is the shared JSON values package (internal/jsonvalue) that replaced loomux's and engram's own pyjson
+	// copies: it calls for the checks they did.
+	jsonValues = "internal/jsonvalue/"
 	// Description is the command's description.
 	Description = "`installer/sync verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
 		"(stage 15)."
@@ -54,13 +57,13 @@ type Deps struct {
 var (
 	harnessConfig = []string{engine + "hconfig/", engine + "harness/"}
 	// laneEngine is the lane engine `lane` runs and the packages it imports, with the one binary's entry (#310).
-	laneEngine = loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "pyjson", "shared")
+	laneEngine = append(loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "shared"), jsonValues)
 	// muxJob is loomux-job, which Pi's job_wait runs: the dispatcher, the job and service cores, the runners and the
 	// providers they use.
-	muxJob = loomuxPackages("dispatch", "job", "service", "entries", "provider", "pty", "pyjson", "shared")
+	muxJob = append(loomuxPackages("dispatch", "job", "service", "entries", "provider", "pty", "shared"), jsonValues)
 	// mux is the mux component's sources both backends' checks cover: not gitff, the fakes or the documentation.
 	mux = append(loomuxPackages("autoname", "dispatch", "entries", "heavy", "job", "lane", "lanesession", "notify",
-		"provider", "pty", "pyjson", "service", "shared", "smoke"), "skills/orchestration/")
+		"provider", "pty", "service", "shared", "smoke"), jsonValues, "skills/orchestration/")
 )
 
 // loomuxPackages is the loomux binary's entry (tools/loomux/cmd/loomux/), then the unit's packages named
@@ -91,7 +94,7 @@ type Entry struct {
 // Runtime is the runtime probes in order.
 var Runtime = []Entry{
 	{"pi", join([]string{"dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/",
-		"tools/engram/internal/memory/", "tools/engram/internal/hook/", "tools/engram/internal/pyjson/"},
+		"tools/engram/internal/memory/", "tools/engram/internal/hook/", jsonValues},
 		laneEngine, muxJob,
 		[]string{checksDir + "check_pi_", engine + "picfg/", engine + "skills/",
 			"tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run"},

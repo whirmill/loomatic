@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -111,7 +111,7 @@ func TestARecordOfAnotherPaneInstanceIsStale(t *testing.T) {
 	if CurrentAssignment(directory, Instance{"fake", "fake:server-2", pane, where.Instance}) != nil {
 		t.Fatal("another server's")
 	}
-	updated, _ := UpdateAssignment(directory, again, func(record *pyjson.Object) { record.Set("announced", "abc") }, "")
+	updated, _ := UpdateAssignment(directory, again, func(record *jsonvalue.Object) { record.Set("announced", "abc") }, "")
 	if updated.Value("instance") != again.Instance || updated.Value("send_id") != nil || updated.Value("announced") != "abc" ||
 		updated.Value("target") != pane {
 		t.Fatal(updated)
@@ -148,16 +148,16 @@ func TestALaneAndABarePaneKeepTheirRecordsInDotDirectories(t *testing.T) {
 	meta, _ := LaneMeta("lane-a")
 	lane, _ := Rotate(meta, where, "lane-a", home+"/lane-a/r.md", "")
 	metaB, _ := LaneMeta("lane-b")
-	fresh, _ := UpdateAssignment(metaB, where, func(*pyjson.Object) {}, "lane-b")
+	fresh, _ := UpdateAssignment(metaB, where, func(*jsonvalue.Object) {}, "lane-b")
 	if lane.Value("target") != "lane-a" || fresh.Value("target") != "lane-b" || fresh.Value("send_id") != nil {
 		t.Fatal(lane, fresh)
 	}
 	path := home + "/lane-a/.meta/assignment.json"
 	info, _ := os.Stat(path)
-	if pyjson.ReadObject(path).Value("send_id") != lane.Value("send_id") || info.Mode().Perm() != 0o600 {
+	if jsonvalue.ReadObject(path).Value("send_id") != lane.Value("send_id") || info.Mode().Perm() != 0o600 {
 		t.Fatal(info.Mode())
 	}
-	if _, err := WriteAssignment(directory, pyjson.NewObject("prompt", "the whole brief")); err == nil ||
+	if _, err := WriteAssignment(directory, jsonvalue.NewObject("prompt", "the whole brief")); err == nil ||
 		!strings.Contains(err.Error(), "unknown assignment record fields") {
 		t.Error(err)
 	}
@@ -179,13 +179,13 @@ func TestANewAssignmentClearsBothDigestsAndDropsEveryCursor(t *testing.T) {
 	where := instanceOn(t, fake, fake.AddPane("editor", ""))
 	directory, _ := LaneMeta("lane-a")
 	first, _ := Rotate(directory, where, "lane-a", "/r1.md", "")
-	UpdateAssignment(directory, where, func(record *pyjson.Object) {
+	UpdateAssignment(directory, where, func(record *jsonvalue.Object) {
 		record.Set("announced", "a1")
 		record.Set("delivered", "d1")
-		record.Set("failure", pyjson.NewObject("quota", true))
+		record.Set("failure", jsonvalue.NewObject("quota", true))
 	}, "")
-	WriteCursor(directory, "block:01", first.Value("send_id"), pyjson.NewObject("checkpoint", 3))
-	WriteCursor(directory, "default", first.Value("send_id"), pyjson.NewObject("checkpoint", 1))
+	WriteCursor(directory, "block:01", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 3))
+	WriteCursor(directory, "default", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 1))
 	if cursor, _ := ReadCursor(directory, "block:01", first.Value("send_id")); floatOf(cursor.Value("checkpoint")) != 3 {
 		t.Fatal(cursor)
 	}
@@ -206,13 +206,13 @@ func TestALateSubmissionNeverDropsANewerSendsCursors(t *testing.T) {
 	where := instanceOn(t, fake, fake.AddPane("editor", ""))
 	directory, _ := LaneMeta("lane-a")
 	old, _ := Rotate(directory, where, "lane-a", "/r0.md", "")
-	WriteCursor(directory, "block:00", old.Value("send_id"), pyjson.NewObject("checkpoint", 1))
+	WriteCursor(directory, "block:00", old.Value("send_id"), jsonvalue.NewObject("checkpoint", 1))
 	_, first, _ := Begin(directory, where, "lane-a", true, "/r1.md", nil, nil)
 	_, second, _ := Begin(directory, where, "lane-a", true, "/r2.md", nil, nil)
 	if written, _ := SubmittedRecord(directory, where, second, "working", true); written == nil {
 		t.Fatal("second not submitted")
 	}
-	WriteCursor(directory, "block:01", second.Value("send_id"), pyjson.NewObject("checkpoint", 2))
+	WriteCursor(directory, "block:01", second.Value("send_id"), jsonvalue.NewObject("checkpoint", 2))
 	if written, _ := SubmittedRecord(directory, where, first, "working", true); written != nil {
 		t.Fatal("first submitted though replaced")
 	}
@@ -239,7 +239,7 @@ func TestALateSubmissionOfAReplacedPaneInstanceKeepsTheNewInstancesCursors(t *te
 	if written, _ := SubmittedRecord(directory, second, theirs, "working", true); written == nil {
 		t.Fatal("theirs not submitted")
 	}
-	WriteCursor(directory, "block:02", theirs.Value("send_id"), pyjson.NewObject("checkpoint", 3))
+	WriteCursor(directory, "block:02", theirs.Value("send_id"), jsonvalue.NewObject("checkpoint", 3))
 	if written, _ := SubmittedRecord(directory, first, hanging, "working", true); written != nil {
 		t.Fatal("the hanging send wrote")
 	}
@@ -260,9 +260,9 @@ var _ = time.Now
 var _ = shared.Home
 
 // sameRecord is whether two records hold the same fields (in any order).
-func sameRecord(a, b *pyjson.Object) bool {
+func sameRecord(a, b *jsonvalue.Object) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	return pyjson.Dump(pyjson.SortKeys(a)) == pyjson.Dump(pyjson.SortKeys(b))
+	return jsonvalue.Dump(jsonvalue.SortKeys(a)) == jsonvalue.Dump(jsonvalue.SortKeys(b))
 }

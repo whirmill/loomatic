@@ -3,7 +3,7 @@
 // raises, str.format's mini-language, round(), shlex.quote, fnmatch, str.split/strip on Unicode whitespace, and the
 // Mersenne Twister of the random module (the eval fixtures and the bench filler are seeded).
 //
-// A value is what pyjson decodes (nil, bool, string, pyjson.Number, []any, *pyjson.Object) or a Go int, int64,
+// A value is what jsonvalue decodes (nil, bool, string, jsonvalue.Number, []any, *jsonvalue.Object) or a Go int, int64,
 // float64 the port computes. A malformed value the Python would have crashed on panics with *Exception (the
 // Python exception's name and message); each command's Main recovers it as the Python's handler or traceback did.
 // The pilot's tools/discord/internal/discordbot/pyval.go is the model; these are exported for the unit's packages.
@@ -16,17 +16,17 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Object is a JSON object (a Python dict).
-type Object = *pyjson.Object
+type Object = *jsonvalue.Object
 
 // Number is a JSON number as written.
-type Number = pyjson.Number
+type Number = jsonvalue.Number
 
 // NewObject returns a dict with these key, value pairs.
-func NewObject(pairs ...any) Object { return pyjson.NewObject(pairs...) }
+func NewObject(pairs ...any) Object { return jsonvalue.NewObject(pairs...) }
 
 // Exception is a Python exception a malformed value raised: Kind is its class name, Message its str().
 type Exception struct {
@@ -68,7 +68,7 @@ func TypeName(value any) string {
 		return "bool"
 	case string:
 		return "str"
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return "int"
 		}
@@ -120,7 +120,7 @@ func IsInt(value any) bool {
 	switch v := value.(type) {
 	case int, int64:
 		return true
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.IsInt()
 	}
 	return false
@@ -135,7 +135,7 @@ func IsIntOrBool(value any) bool {
 // IsNumber reports a Python int, float or bool.
 func IsNumber(value any) bool {
 	switch value.(type) {
-	case bool, int, int64, float64, pyjson.Number:
+	case bool, int, int64, float64, jsonvalue.Number:
 		return true
 	}
 	return false
@@ -170,7 +170,7 @@ func Item(value any, key string) any {
 			if found, ok := v.Get(key); ok {
 				return found
 			}
-			Raise("KeyError", "%s", pyjson.Repr(key))
+			Raise("KeyError", "%s", jsonvalue.Repr(key))
 		}
 	case []any, []string:
 		Raise("TypeError", "list indices must be integers or slices, not str")
@@ -201,7 +201,7 @@ func Str(value any) string {
 	case int64:
 		return fmt.Sprint(v)
 	}
-	return pyjson.Str(value)
+	return jsonvalue.Str(value)
 }
 
 // Repr is Python's repr() of a value.
@@ -212,7 +212,7 @@ func Repr(value any) string {
 	case int64:
 		return fmt.Sprint(v)
 	}
-	return pyjson.Repr(value)
+	return jsonvalue.Repr(value)
 }
 
 // Truthy is Python's bool().
@@ -224,7 +224,7 @@ func Truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0 || strings.Contains(string(v), "N") // NaN is true
 	case int:
 		return v != 0
@@ -264,7 +264,7 @@ func AsInt(value any) (int64, bool) {
 		return v, true
 	case float64:
 		return int64(v), v == math.Trunc(v)
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return v.Int64()
 		}
@@ -288,7 +288,7 @@ func Float(value any) float64 {
 		return float64(v)
 	case float64:
 		return v
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64()
 	}
 	Raise("TypeError", "unsupported operand type(s) for arithmetic: '%s'", TypeName(value))
@@ -390,7 +390,7 @@ func IntBig(value any) *big.Int {
 		}
 		result, _ := big.NewFloat(math.Trunc(v)).Int(nil)
 		return result
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			result, _ := new(big.Int).SetString(string(v), 10)
 			return result
@@ -601,7 +601,7 @@ func RoundAny(value any, digits int) any {
 	return Round(Float(value), digits)
 }
 
-// JSONValue makes a computed value printable by pyjson: a *big.Int becomes a Number.
+// JSONValue makes a computed value printable by jsonvalue: a *big.Int becomes a Number.
 func JSONValue(value any) any {
 	if number, ok := value.(*big.Int); ok {
 		return Number(number.String())

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // LanePrefix starts every lane setting (LANE_<X>); an empty value counts as unset.
@@ -53,19 +53,19 @@ func PyFloat(raw string) (float64, error) {
 	cleaned := text
 	if strings.Contains(text, "_") {
 		if strings.Contains(text, "__") || strings.HasPrefix(text, "_") || strings.HasSuffix(text, "_") {
-			return 0, fmt.Errorf("could not convert string to float: %s", pyjson.Quote(raw))
+			return 0, fmt.Errorf("could not convert string to float: %s", jsonvalue.Quote(raw))
 		}
 		cleaned = strings.ReplaceAll(text, "_", "")
 	}
 	if cleaned == "" || strings.ContainsAny(cleaned, "xXpP") {
-		return 0, fmt.Errorf("could not convert string to float: %s", pyjson.Quote(raw))
+		return 0, fmt.Errorf("could not convert string to float: %s", jsonvalue.Quote(raw))
 	}
 	value, err := strconv.ParseFloat(cleaned, 64)
 	if err != nil {
 		if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
 			return value, nil
 		}
-		return 0, fmt.Errorf("could not convert string to float: %s", pyjson.Quote(raw))
+		return 0, fmt.Errorf("could not convert string to float: %s", jsonvalue.Quote(raw))
 	}
 	return value, nil
 }
@@ -76,11 +76,11 @@ func PyInt(raw string) (int64, error) {
 	body := strings.TrimLeft(text, "+-")
 	if len(text)-len(body) > 1 || body == "" || strings.HasPrefix(body, "_") || strings.HasSuffix(body, "_") ||
 		strings.Contains(body, "__") {
-		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyjson.Quote(raw))
+		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", jsonvalue.Quote(raw))
 	}
 	value, err := strconv.ParseInt(strings.Replace(text, "_", "", -1), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", pyjson.Quote(raw))
+		return 0, fmt.Errorf("invalid literal for int() with base 10: %s", jsonvalue.Quote(raw))
 	}
 	return value, nil
 }
@@ -334,7 +334,7 @@ func LaneOfPane(env Env) string {
 
 // ServiceLaneEnv is what the command of a service started from lane ({"name"}) adds to its environment: the lane's
 // markers, LOOMATIC_LANE (never empty) and LOOMATIC_LANE_SERVICE.
-func ServiceLaneEnv(lane *pyjson.Object) map[string]string {
+func ServiceLaneEnv(lane *jsonvalue.Object) map[string]string {
 	name, _ := lane.Value("name").(string)
 	if name == "" {
 		name = UnnamedLane
@@ -343,7 +343,7 @@ func ServiceLaneEnv(lane *pyjson.Object) map[string]string {
 }
 
 // ServiceLane is the lane a service starts for: the caller's own, else given, else nil.
-func ServiceLane(given *pyjson.Object, env Env) *pyjson.Object {
+func ServiceLane(given *jsonvalue.Object, env Env) *jsonvalue.Object {
 	name, ok := LaneCaller(env)
 	if !ok && given != nil {
 		name, ok = given.Str("name"), true
@@ -354,7 +354,7 @@ func ServiceLane(given *pyjson.Object, env Env) *pyjson.Object {
 	if name == "" {
 		name = UnnamedLane
 	}
-	return pyjson.NewObject("name", name)
+	return jsonvalue.NewObject("name", name)
 }
 
 // CallSEnv is the raw call bound: LANE_CALL_S, else LOOMUX_CALL_S, else "".

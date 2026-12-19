@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -40,7 +40,7 @@ func StreamReadyS() float64 { return shared.ConstantFloat("mux_rex.provider.STRE
 
 // RexHostsOf is the saved hosts of `rex hosts --json`'s output; ok false when it is not that shape.
 func RexHostsOf(data any) ([]shared.Host, bool) {
-	object, ok := data.(*pyjson.Object)
+	object, ok := data.(*jsonvalue.Object)
 	if !ok {
 		return nil, false
 	}
@@ -48,13 +48,13 @@ func RexHostsOf(data any) ([]shared.Host, bool) {
 	if !present || rows == nil {
 		return []shared.Host{}, true
 	}
-	items, ok := pyjson.List(rows)
+	items, ok := jsonvalue.List(rows)
 	if !ok {
 		return nil, false
 	}
 	hosts := []shared.Host{}
 	for _, item := range items {
-		outer, ok := item.(*pyjson.Object)
+		outer, ok := item.(*jsonvalue.Object)
 		if !ok {
 			continue
 		}
@@ -66,14 +66,14 @@ func RexHostsOf(data any) ([]shared.Host, bool) {
 			continue
 		}
 		var endpoints []string
-		if list, ok := pyjson.List(row.Value("endpoints")); ok {
+		if list, ok := jsonvalue.List(row.Value("endpoints")); ok {
 			for _, endpoint := range list {
 				if text, ok := endpoint.(string); ok {
 					endpoints = append(endpoints, text)
 				}
 			}
 		}
-		host := shared.Host{Backend: "rex", Name: pyjson.Str(row.Value("label"))}
+		host := shared.Host{Backend: "rex", Name: jsonvalue.Str(row.Value("label"))}
 		for _, endpoint := range endpoints {
 			if target := SSHTarget(endpoint); target != "" {
 				host.SSHTarget = shared.Ptr(target)
@@ -91,14 +91,14 @@ func RexHostsOf(data any) ([]shared.Host, bool) {
 			host.Unusable = shared.Ptr(fmt.Sprintf("no ssh:// endpoint to drive it over SSH (endpoints: %s)", shown))
 		}
 		if id, present := row.Get("id"); present && id != nil {
-			host.ID = shared.Ptr(pyjson.Str(id))
+			host.ID = shared.Ptr(jsonvalue.Str(id))
 		}
 		enabled, present := row.Get("enabled")
 		if !present {
 			disabled, has := row.Get("disabled")
-			enabled = !(has && pyjson.Truthy(disabled))
+			enabled = !(has && jsonvalue.Truthy(disabled))
 		}
-		host.Enabled = pyjson.Truthy(enabled)
+		host.Enabled = jsonvalue.Truthy(enabled)
 		hosts = append(hosts, host)
 	}
 	return hosts, true
@@ -157,7 +157,7 @@ func ParseStamp(value any) *Stamp {
 	return nil
 }
 
-func stampLess(a, b *pyjson.Object) bool {
+func stampLess(a, b *jsonvalue.Object) bool {
 	x, y := ParseStamp(a.Value("updated_at")), ParseStamp(b.Value("updated_at"))
 	switch {
 	case x == nil && y == nil:
@@ -172,11 +172,11 @@ func stampLess(a, b *pyjson.Object) bool {
 
 // RootStatus is the block's root status record (no id) of a program_status answer, the latest by its time; nil
 // without one.
-func RootStatus(answer *pyjson.Object) *pyjson.Object {
-	records, _ := pyjson.List(answer.Value("records"))
-	var latest *pyjson.Object
+func RootStatus(answer *jsonvalue.Object) *jsonvalue.Object {
+	records, _ := jsonvalue.List(answer.Value("records"))
+	var latest *jsonvalue.Object
 	for _, item := range records {
-		record, ok := item.(*pyjson.Object)
+		record, ok := item.(*jsonvalue.Object)
 		if !ok || record.Truthy("id") {
 			continue
 		}
@@ -193,7 +193,7 @@ var (
 )
 
 // Looked remembers the root record's time a look read for block (never moving back).
-func Looked(block string, record *pyjson.Object) {
+func Looked(block string, record *jsonvalue.Object) {
 	stamp := ParseStamp(record.Value("updated_at"))
 	if stamp == nil {
 		return
@@ -229,7 +229,7 @@ func stale(event *Event) bool {
 }
 
 // StatusNote is what a blocked or error record says: its kind and message ("" for none).
-func StatusNote(record *pyjson.Object) string {
+func StatusNote(record *jsonvalue.Object) string {
 	message := strings.TrimSpace(control.ReplaceAllString(record.Str("msg"), " "))
 	kind := strings.TrimSpace(record.Str("kind"))
 	switch record.Value("state") {
@@ -251,7 +251,7 @@ func StatusNote(record *pyjson.Object) string {
 }
 
 // Mapped is (state, note) of a status record as an agent state: error is a settled agent with its failure.
-func Mapped(record *pyjson.Object) (string, string) {
+func Mapped(record *jsonvalue.Object) (string, string) {
 	switch state := record.Value("state"); state {
 	case "error":
 		return "idle", StatusNote(record)
@@ -346,7 +346,7 @@ func NewRexStream(blocks []string, binary string, route []string, running Runnin
 	}
 	if len(stream.pending) == 0 {
 		stream.Close()
-		return nil, Coded(fmt.Sprintf("rex events carried nothing within %s s", pyjson.FormatG(ready)),
+		return nil, Coded(fmt.Sprintf("rex events carried nothing within %s s", jsonvalue.FormatG(ready)),
 			EventsUnavailable)
 	}
 	return stream, nil
@@ -499,20 +499,20 @@ func (s *RexStream) followed() []string {
 
 // Normalize is one line of the stream as an event about the followed blocks, else nil (the stream rules).
 func (s *RexStream) Normalize(line string) *Event {
-	value, err := pyjson.Loads(line)
+	value, err := jsonvalue.DecodeString(line)
 	if err != nil {
 		return nil
 	}
-	message, ok := value.(*pyjson.Object)
+	message, ok := value.(*jsonvalue.Object)
 	if ok && message.Value("type") == "session_destroyed" {
-		payload, _ := message.Value("payload").(*pyjson.Object)
+		payload, _ := message.Value("payload").(*jsonvalue.Object)
 		session := payload.Str("session_id")
 		return &Event{Kind: "changed", Panes: s.followed(), Destroyed: session, HasDestroyed: true}
 	}
 	if !ok {
 		return nil
 	}
-	payload, ok := message.Value("payload").(*pyjson.Object)
+	payload, ok := message.Value("payload").(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
@@ -520,16 +520,16 @@ func (s *RexStream) Normalize(line string) *Event {
 	if !present {
 		return nil
 	}
-	body, ok := event.(*pyjson.Object)
+	body, ok := event.(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
 	kind := body.Value("type")
 	data := body.Value("payload")
-	if !pyjson.Truthy(data) {
-		data = pyjson.NewObject()
+	if !jsonvalue.Truthy(data) {
+		data = jsonvalue.NewObject()
 	}
-	inner, ok := data.(*pyjson.Object)
+	inner, ok := data.(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
@@ -550,13 +550,13 @@ func (s *RexStream) Normalize(line string) *Event {
 		return nil
 	}
 	name := inner.Value("name")
-	details, _ := inner.Value("payload").(*pyjson.Object)
+	details, _ := inner.Value("payload").(*jsonvalue.Object)
 	if details == nil {
-		details = pyjson.NewObject()
+		details = jsonvalue.NewObject()
 	}
 	switch name {
 	case "program_status_changed":
-		record, isRecord := details.Value("record").(*pyjson.Object)
+		record, isRecord := details.Value("record").(*jsonvalue.Object)
 		if details.Truthy("id") || (isRecord && record.Truthy("id")) {
 			return nil
 		}
@@ -568,7 +568,7 @@ func (s *RexStream) Normalize(line string) *Event {
 		}
 		return &Event{Kind: "changed", Panes: []string{block}}
 	case "program_status_removed":
-		if ids, ok := pyjson.List(details.Value("ids")); ok && len(ids) > 0 {
+		if ids, ok := jsonvalue.List(details.Value("ids")); ok && len(ids) > 0 {
 			all := true
 			for _, id := range ids {
 				if text, ok := id.(string); !ok || text == "" {
@@ -628,7 +628,7 @@ func (p *RexProvider) Rex(args []string, timeout float64, keepScope bool, route 
 }
 
 // RexJSON is one rex call's JSON object.
-func (p *RexProvider) RexJSON(keepScope bool, args ...string) (*pyjson.Object, error) {
+func (p *RexProvider) RexJSON(keepScope bool, args ...string) (*jsonvalue.Object, error) {
 	text, err := p.Rex(args, DefaultTimeoutS, keepScope, nil)
 	if err != nil {
 		return nil, err
@@ -658,11 +658,11 @@ func (p *RexProvider) BlockWindow(block string) (string, error) {
 		}
 		return "", err
 	}
-	window := pyjson.Get(info.Value("block"), "window_id")
-	if !pyjson.Truthy(window) {
+	window := jsonvalue.Get(info.Value("block"), "window_id")
+	if !jsonvalue.Truthy(window) {
 		return "?", nil
 	}
-	return pyjson.Str(window), nil
+	return jsonvalue.Str(window), nil
 }
 
 // BlockOpen is whether Rex still finds the block.
@@ -673,9 +673,9 @@ func (p *RexProvider) BlockOpen(block string) (bool, error) {
 
 func (p *RexProvider) OwnIDs() IDs {
 	if block := OwnWorkspaceTerminal("rex", nil); block != "" {
-		return pyjson.NewObject("block_id", block)
+		return jsonvalue.NewObject("block_id", block)
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 func (p *RexProvider) OwnWorkspace() (string, error) {
@@ -705,10 +705,10 @@ func (p *RexProvider) Workspaces() ([]Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := pyjson.List(listing.Value("sessions"))
+	rows, _ := jsonvalue.List(listing.Value("sessions"))
 	var out []Workspace
 	for _, item := range rows {
-		if row, ok := item.(*pyjson.Object); ok && row.Truthy("session_id") {
+		if row, ok := item.(*jsonvalue.Object); ok && row.Truthy("session_id") {
 			out = append(out, Workspace{row.Str("session_id"), row.Str("label")})
 		}
 	}
@@ -766,16 +766,16 @@ func (p *RexProvider) OpenPane(workspace, label, cwd string, argv []string, env 
 	if block == "" {
 		return nil, Fail("rex window new returned no block")
 	}
-	return pyjson.NewObject("session_id", workspace, "block_id", block, "window_id", created.Str("window_id")), nil
+	return jsonvalue.NewObject("session_id", workspace, "block_id", block, "window_id", created.Str("window_id")), nil
 }
 
 // firstOf is str((value or [""])[0]).
 func firstOf(value any) string {
-	items, _ := pyjson.List(value)
-	if !pyjson.Truthy(value) || len(items) == 0 {
+	items, _ := jsonvalue.List(value)
+	if !jsonvalue.Truthy(value) || len(items) == 0 {
 		return ""
 	}
-	return pyjson.Str(items[0])
+	return jsonvalue.Str(items[0])
 }
 
 func (p *RexProvider) OpenWorkspace(workspaceLabel, label, cwd string, argv []string, env []KV) (IDs, error) {
@@ -787,16 +787,16 @@ func (p *RexProvider) OpenWorkspace(workspaceLabel, label, cwd string, argv []st
 		return nil, err
 	}
 	session := made.Str("session_id")
-	first := pyjson.NewObject()
-	if windows, _ := pyjson.List(made.Value("initial_windows")); pyjson.Truthy(made.Value("initial_windows")) &&
+	first := jsonvalue.NewObject()
+	if windows, _ := jsonvalue.List(made.Value("initial_windows")); jsonvalue.Truthy(made.Value("initial_windows")) &&
 		len(windows) > 0 {
-		first, _ = windows[0].(*pyjson.Object)
+		first, _ = windows[0].(*jsonvalue.Object)
 	}
 	block := firstOf(first.Value("block_ids"))
 	if session == "" || block == "" {
 		return nil, Fail("rex new returned no session or block")
 	}
-	return pyjson.NewObject("session_id", session, "block_id", block, "window_id", first.Str("window_id")), nil
+	return jsonvalue.NewObject("session_id", session, "block_id", block, "window_id", first.Str("window_id")), nil
 }
 
 func (p *RexProvider) Locate(ids IDs, label string) (IDs, error) {
@@ -833,9 +833,9 @@ func (p *RexProvider) ListPanes(workspace *string) ([]Pane, error) {
 		return nil, err
 	}
 	var rows []Pane
-	sessions, _ := pyjson.List(listing.Value("sessions"))
+	sessions, _ := jsonvalue.List(listing.Value("sessions"))
 	for _, item := range sessions {
-		session, ok := item.(*pyjson.Object)
+		session, ok := item.(*jsonvalue.Object)
 		if !ok || !session.Truthy("session_id") {
 			continue
 		}
@@ -860,18 +860,18 @@ func (p *RexProvider) SessionPanes(workspace string) ([]Pane, error) {
 		}
 		return nil, err
 	}
-	windows, _ := pyjson.List(listing.Value("windows"))
+	windows, _ := jsonvalue.List(listing.Value("windows"))
 	var rows []Pane
 	for _, item := range windows {
-		row, ok := item.(*pyjson.Object)
+		row, ok := item.(*jsonvalue.Object)
 		if !ok {
 			continue
 		}
 		var blocks []string
-		list, _ := pyjson.List(row.Value("block_ids"))
+		list, _ := jsonvalue.List(row.Value("block_ids"))
 		for _, block := range list {
-			if pyjson.Truthy(block) {
-				blocks = append(blocks, pyjson.Str(block))
+			if jsonvalue.Truthy(block) {
+				blocks = append(blocks, jsonvalue.Str(block))
 			}
 		}
 		pane := Pane{WindowID: row.Str("window_id"), WorkspaceID: workspace}
@@ -879,7 +879,7 @@ func (p *RexProvider) SessionPanes(workspace string) ([]Pane, error) {
 			pane.PaneID = blocks[0]
 		}
 		if label, ok := row.Get("label"); ok && label != nil {
-			text := pyjson.Str(label)
+			text := jsonvalue.Str(label)
 			pane.Label = &text
 		}
 		rows = append(rows, pane)
@@ -896,28 +896,28 @@ func (p *RexProvider) ClosePane(pane string) error {
 }
 
 func (p *RexProvider) Describe(pane string) (string, string) {
-	call := func(args ...string) *pyjson.Object {
-		text, err := p.Rex(args, DescribeS+1, false, []string{"--timeout=" + pyjson.FormatG(DescribeS) + "s"})
+	call := func(args ...string) *jsonvalue.Object {
+		text, err := p.Rex(args, DescribeS+1, false, []string{"--timeout=" + jsonvalue.FormatG(DescribeS) + "s"})
 		if err != nil {
-			return pyjson.NewObject()
+			return jsonvalue.NewObject()
 		}
 		object, err := ParseObject(text, func() error { return errors.New("not JSON") })
 		if err != nil {
-			return pyjson.NewObject()
+			return jsonvalue.NewObject()
 		}
 		return object
 	}
 	info := call("block", "inspect", pane, "--json")
 	label := ""
-	if block, ok := info.Value("block").(*pyjson.Object); ok {
+	if block, ok := info.Value("block").(*jsonvalue.Object); ok {
 		label = block.Str("label")
 	}
 	session := info.Str("session_id")
 	name := ""
 	if session != "" {
-		rows, _ := pyjson.List(call("ls", "--json").Value("sessions"))
+		rows, _ := jsonvalue.List(call("ls", "--json").Value("sessions"))
 		for _, item := range rows {
-			if row, ok := item.(*pyjson.Object); ok && row.Value("session_id") == session {
+			if row, ok := item.(*jsonvalue.Object); ok && row.Value("session_id") == session {
 				name = row.Str("label")
 				break
 			}
@@ -932,9 +932,9 @@ func (p *RexProvider) SendText(pane, text string) error {
 		return err
 	}
 	session := info.Value("session_id")
-	payload := pyjson.NewObject("session_id", session, "block_id", pane, "event",
-		pyjson.NewObject("type", "paste", "payload", pyjson.NewObject("text", text)))
-	_, err = p.Rex([]string{"api", "call", "block.event", pyjson.Dump(payload)}, DefaultTimeoutS, false, nil)
+	payload := jsonvalue.NewObject("session_id", session, "block_id", pane, "event",
+		jsonvalue.NewObject("type", "paste", "payload", jsonvalue.NewObject("text", text)))
+	_, err = p.Rex([]string{"api", "call", "block.event", jsonvalue.Dump(payload)}, DefaultTimeoutS, false, nil)
 	if err == nil || StatusOf(err) != RexNotFound {
 		return err
 	}
@@ -943,11 +943,11 @@ func (p *RexProvider) SendText(pane, text string) error {
 		return retryErr
 	}
 	fresh := again.Value("session_id")
-	if !pyjson.Truthy(fresh) || pyjson.Eq(fresh, session) {
+	if !jsonvalue.Truthy(fresh) || jsonvalue.Eq(fresh, session) {
 		return err
 	}
 	payload.Set("session_id", fresh)
-	_, err = p.Rex([]string{"api", "call", "block.event", pyjson.Dump(payload)}, DefaultTimeoutS, false, nil)
+	_, err = p.Rex([]string{"api", "call", "block.event", jsonvalue.Dump(payload)}, DefaultTimeoutS, false, nil)
 	return err
 }
 
@@ -1039,7 +1039,7 @@ func (p *RexProvider) ListHosts(timeout float64, env shared.Env) shared.HostList
 		entries = env.Entries()
 	}
 	data, failed := shared.HostListingJSON(append([]string{binary}, rexHostsArgs...), "rex", RexHostsCommand, timeout,
-		entries, pyjson.NewObject(), RexShimWithoutApp)
+		entries, jsonvalue.NewObject(), RexShimWithoutApp)
 	if failed != nil {
 		return *failed
 	}
@@ -1052,8 +1052,8 @@ func (p *RexProvider) ListHosts(timeout float64, env shared.Env) shared.HostList
 }
 
 func (p *RexProvider) Where(label string, ids IDs) string {
-	return fmt.Sprintf("window %s (%s, block %s, session %s)", label, pyjson.Str(ids.Value("window_id")),
-		pyjson.Str(ids.Value("block_id")), pyjson.Str(ids.Value("session_id")))
+	return fmt.Sprintf("window %s (%s, block %s, session %s)", label, jsonvalue.Str(ids.Value("window_id")),
+		jsonvalue.Str(ids.Value("block_id")), jsonvalue.Str(ids.Value("session_id")))
 }
 
 func (p *RexProvider) ReadHint(pane Pane, workspace string) (string, string) {

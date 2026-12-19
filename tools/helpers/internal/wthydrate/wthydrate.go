@@ -18,8 +18,8 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/helpers/internal/py"
-	"github.com/whirmill/loomatic/tools/helpers/internal/pyjson"
 )
 
 // Exit codes.
@@ -170,7 +170,7 @@ func returnCode(state *os.ProcessState) int {
 }
 
 // wtJSON runs wt with argv in dir and returns the JSON object it printed.
-func (h *hydrator) wtJSON(argv []string, dir string) (*pyjson.Object, error) {
+func (h *hydrator) wtJSON(argv []string, dir string) (*jsonvalue.Object, error) {
 	code, stdout, stderr := h.run(append([]string{"wt"}, argv...), dir, true)
 	shown := strings.Join(argv, " ")
 	if code != 0 {
@@ -180,11 +180,11 @@ func (h *hydrator) wtJSON(argv []string, dir string) (*pyjson.Object, error) {
 		}
 		return nil, refuse("wt %s failed (exit %d): %s", shown, code, py.Strip(detail))
 	}
-	value, err := pyjson.Decode([]byte(stdout))
+	value, err := jsonvalue.Decode([]byte(stdout))
 	if err != nil {
 		return nil, refuse("wt %s printed no JSON: %v", shown, err)
 	}
-	object, ok := value.(*pyjson.Object)
+	object, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return nil, refuse("wt %s printed %s, not an object", shown, py.TypeName(value))
 	}
@@ -197,7 +197,7 @@ func (h *hydrator) userExcludes(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	empty := func() any { return pyjson.NewObject() }
+	empty := func() any { return jsonvalue.NewObject() }
 	config := py.Or(py.Get(py.Or(py.Get(shown, "user"), empty()), "config"), empty())
 	value := py.GetOr(py.Or(py.Get(py.Or(py.Get(config, "step"), empty()), "copy-ignored"), empty()), "exclude", []any{})
 	items, ok := value.([]any)
@@ -242,7 +242,7 @@ func CopyArgv(patterns []string, source string, dryRun bool) []string {
 type entry struct{ path, kind string }
 
 // entries are the (path, kind) pairs of wt's entry list.
-func entries(result *pyjson.Object) ([]entry, error) {
+func entries(result *jsonvalue.Object) ([]entry, error) {
 	raw := py.GetOr(result, "entries", []any{})
 	items, ok := raw.([]any)
 	if !ok {
@@ -250,7 +250,7 @@ func entries(result *pyjson.Object) ([]entry, error) {
 	}
 	var found []entry
 	for _, item := range items {
-		if object, isObject := item.(*pyjson.Object); isObject {
+		if object, isObject := item.(*jsonvalue.Object); isObject {
 			found = append(found, entry{py.Str(py.GetOr(object, "path", "")), py.Str(py.GetOr(object, "kind", ""))})
 		}
 	}
@@ -447,7 +447,7 @@ func (h *hydrator) copy(root, source string, dryRun bool) error {
 		list = "none"
 	}
 	h.say(fmt.Sprintf("copy: %s from %s: %s (%s files, %s written)", py.Str(py.GetOr(done, "outcome", "done")), origin,
-		list, py.Str(py.GetOr(done, "files", pyjson.Number("0"))), py.Str(py.GetOr(done, "written", pyjson.Number("0")))))
+		list, py.Str(py.GetOr(done, "files", jsonvalue.Number("0"))), py.Str(py.GetOr(done, "written", jsonvalue.Number("0")))))
 	var outside []string
 	for _, item := range copied {
 		if !slices.Contains(paths, item) && !slices.Contains(outside, item) {
@@ -478,11 +478,11 @@ func yarnBerry(root string) bool {
 	if err != nil {
 		return false
 	}
-	manifest, err := pyjson.Decode([]byte(text))
+	manifest, err := jsonvalue.Decode([]byte(text))
 	if err != nil {
 		return false
 	}
-	object, ok := manifest.(*pyjson.Object)
+	object, ok := manifest.(*jsonvalue.Object)
 	if !ok {
 		return false
 	}

@@ -186,7 +186,7 @@ func (a *app) unionManifest(clone, path string) (bool, error) {
 		list[index] = c.value
 	}
 	merged.Set("chunks", list)
-	text, err := pyjsonIndentASCII(merged)
+	text, err := dumpsIndentASCII(merged)
 	if err != nil {
 		return false, err
 	}

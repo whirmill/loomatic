@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func (l *lifecycle) withWT() (string, []string) {
@@ -176,7 +176,7 @@ func TestJobRowsFailsClosedWhenMuxJobCannotAnswer(t *testing.T) {
 	data, _ := json.Marshal(map[string]any{"jobs": []any{map[string]any{"name": "build", "state": "running", "cwd": "/x"}, "junk"}})
 	jobStatus = answer(0, string(data))
 	rows, err := JobRows()
-	if err != nil || len(rows) != 1 || !sameRecord(rows[0], pyjson.NewObject("name", "build", "state", "running", "cwd", "/x", "backend", "herdr")) {
+	if err != nil || len(rows) != 1 || !sameRecord(rows[0], jsonvalue.NewObject("name", "build", "state", "running", "cwd", "/x", "backend", "herdr")) {
 		t.Error(rows, err)
 	}
 }

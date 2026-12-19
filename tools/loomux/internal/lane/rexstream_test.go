@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 const streamBlock = "block:01-lane"
@@ -83,9 +83,9 @@ type rexSpy struct {
 	closed  bool
 	calls   [][]string
 	globs   int
-	answer  func(args []string) (*pyjson.Object, error) // the spy's rex_json, replaceable
-	run     func(args []string) (string, error)         // its rex_run
-	stream  provider.EventStream                        // what a wait subscribes to (nil: no stream)
+	answer  func(args []string) (*jsonvalue.Object, error) // the spy's rex_json, replaceable
+	run     func(args []string) (string, error)            // its rex_run
+	stream  provider.EventStream                           // what a wait subscribes to (nil: no stream)
 }
 
 func newRexSpy(t *testing.T) *rexSpy {
@@ -100,7 +100,7 @@ func newRexSpy(t *testing.T) *rexSpy {
 	s.run = func(args []string) (string, error) { s.calls = append(s.calls, args); return "", nil }
 	provider.ForgetLooked()
 	savedRun, savedJSON, savedRecords, savedStream := rexRunCall, rexJSONCall, rexLaneRecords, rexStreamOf
-	rexJSONCall = func(_ float64, _ bool, args ...string) (*pyjson.Object, error) { return s.answer(args) }
+	rexJSONCall = func(_ float64, _ bool, args ...string) (*jsonvalue.Object, error) { return s.answer(args) }
 	rexRunCall = func(args []string, _ float64, _ bool, _ string, _ []string) (string, error) { return s.run(args) }
 	rexLaneRecords = func(string) []LaneRecordPair { s.globs++; return nil }
 	rexStreamOf = func([]string, string) (provider.EventStream, error) {
@@ -117,7 +117,7 @@ func newRexSpy(t *testing.T) *rexSpy {
 	return s
 }
 
-func (s *rexSpy) defaultAnswer(args []string) (*pyjson.Object, error) {
+func (s *rexSpy) defaultAnswer(args []string) (*jsonvalue.Object, error) {
 	s.calls = append(s.calls, args)
 	if s.closed {
 		return nil, rexError("rex block call failed (agent_not_found)", rexNotFound, "agent_not_found")
@@ -136,7 +136,7 @@ func (s *rexSpy) defaultAnswer(args []string) (*pyjson.Object, error) {
 		data = map[string]any{"session_id": rexSession}
 	}
 	raw, _ := json.Marshal(data)
-	return pyjson.LoadsObject(string(raw)), nil
+	return jsonvalue.DecodeObject(string(raw)), nil
 }
 
 func (s *rexSpy) statusCalls() int {
@@ -179,7 +179,7 @@ func stampSeconds(stamp string) float64 {
 func TestAHarnessErrorReadOffTheScreenCarriesNoReportTime(t *testing.T) {
 	s := newRexSpy(t)
 	s.records = []map[string]any{rootRecord("working", rexStamp(1, 0))}
-	if look := s.backend.Look(streamBlock, false, pyjson.NewObject()); look.State != "working" {
+	if look := s.backend.Look(streamBlock, false, jsonvalue.NewObject()); look.State != "working" {
 		t.Fatal(look)
 	}
 	if at := s.backend.LookTime(streamBlock); at == nil || *at != stampSeconds(rexStamp(1, 0)) {
@@ -193,7 +193,7 @@ func TestAHarnessErrorReadOffTheScreenCarriesNoReportTime(t *testing.T) {
 		}
 		return "", nil
 	}
-	look := s.backend.Look(streamBlock, false, pyjson.NewObject())
+	look := s.backend.Look(streamBlock, false, jsonvalue.NewObject())
 	if look.State != "idle" || look.Error != "" || !strings.Contains(look.Note, "401") || s.backend.LookTime(streamBlock) != nil {
 		t.Error(look)
 	}
@@ -222,7 +222,7 @@ func TestAStaleQueuedIdleOlderThanTheLooksWorkingDoesNotEndASettleWait(t *testin
 
 func TestAnEqualTimestampIsKeptAndAStrictlyOlderOneDropped(t *testing.T) {
 	s := newRexSpy(t)
-	provider.Looked(streamBlock, pyjson.LoadsObject(pyjson.Dump(rootRecord("working", rexStamp(5, 7)))))
+	provider.Looked(streamBlock, jsonvalue.DecodeObject(jsonvalue.Dump(rootRecord("working", rexStamp(5, 7)))))
 	older := reportLine(streamBlock, "idle", rexStamp(5, 6), nil)
 	equal := reportLine(streamBlock, "idle", rexStamp(5, 7), nil)
 	stream := scripted(older, equal)
@@ -263,7 +263,7 @@ func TestChildRecordsCostNoRexCall(t *testing.T) {
 	if state, note := s.wait(scripted(children...), nil, 400); state != "" || note != "timeout" || s.statusCalls() != 1 {
 		t.Fatal(state, note, s.statusCalls())
 	}
-	if root := provider.RootStatus(pyjson.LoadsObject(`{"records": [{"id": "lane-x", "state": "idle", "updated_at": "` + rexStamp(50, 0) + `"}]}`)); root != nil {
+	if root := provider.RootStatus(jsonvalue.DecodeObject(`{"records": [{"id": "lane-x", "state": "idle", "updated_at": "` + rexStamp(50, 0) + `"}]}`)); root != nil {
 		t.Fatal(root)
 	}
 	inner := rexLine(streamBlock, "program_status_changed", map[string]any{"reason": "report", "record": map[string]any{"id": "lane-x", "state": "idle", "app": "pi",
@@ -294,7 +294,7 @@ func TestARemovalOfChildIDsOnlyCostsNoLookAndAnyOtherRemovalLooks(t *testing.T) 
 	s.process = map[string]any{"child": map[string]any{"pid": 10, "name": "zsh"}, "foreground": map[string]any{"pid": 10, "name": "zsh"}}
 	statuses := 0
 	answer := s.answer
-	s.answer = func(args []string) (*pyjson.Object, error) {
+	s.answer = func(args []string) (*jsonvalue.Object, error) {
 		if lastOf(args) == "program_status" {
 			statuses++
 			if statuses > 1 {
@@ -338,7 +338,7 @@ func TestStartAgentOpensItsStreamThroughTheSeam(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	opened := 0
 	rexStreamOf = func([]string, string) (provider.EventStream, error) { opened++; return nil, &eventsError{"no stream"} }
-	s.answer = func([]string) (*pyjson.Object, error) { return nil, Fail("rex down") }
+	s.answer = func([]string) (*jsonvalue.Object, error) { return nil, Fail("rex down") }
 	s.backend.StartAgent("lane-a", "pi", "block:01", nil, []string{"pi"})
 	if opened != 1 {
 		t.Fatalf("the seam opened %d streams", opened)

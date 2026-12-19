@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // forwardedThere runs `lane forwarded --interface 2` as box2 with a crafted envelope.
@@ -137,7 +137,7 @@ func TestATrailerLikeLineWithoutThisCallsNonceIsNeverTaken(t *testing.T) {
 func TestARefusalWithoutANonceAppliesNothingHere(t *testing.T) {
 	state := spoofTarget(t, "read line\nprintf '%s\\n' '\036lane-forwarded {\"interface\":1,\"error\":\"envelope\",\"message\":\"m\","+
 		"\"cursors\":{\"fix-x\":{\"events\":[{\"seq\":1,\"ev\":\"sent\"}],\"sent\":{\"send\":1,\"time\":\"t\"}}},\"records\":{\"fix-x\":null}}'\n")
-	record := pyjson.NewObject("machine", "box2", "pane_id", "w1:p2", "backend", "herdr", "target", "me@box")
+	record := jsonvalue.NewObject("machine", "box2", "pane_id", "w1:p2", "backend", "herdr", "target", "me@box")
 	os.MkdirAll(state+"/lane/fix-x/.meta", 0o755)
 	writeJSONFile(t, state+"/lane/fix-x/.meta/forward.json", map[string]any{"machine": "box2", "pane_id": "w1:p2", "backend": "herdr", "target": "me@box"})
 	var sink strings.Builder
@@ -177,7 +177,7 @@ func TestAnEnvelopeWithoutANonceIsRefusedAndItsTrailerEchoesOne(t *testing.T) {
 
 func TestADotFileNameIsAFileOfItsOwn(t *testing.T) {
 	for _, name := range []string{".", "..", "../..", ""} {
-		envelope := &Envelope{Argv: []string{FileMark + "0"}, Files: []*pyjson.Object{pyjson.NewObject("name", name, "text", "x")}}
+		envelope := &Envelope{Argv: []string{FileMark + "0"}, Files: []*jsonvalue.Object{jsonvalue.NewObject("name", name, "text", "x")}}
 		scratch := t.TempDir()
 		argv, err := materialize(envelope, scratch)
 		if err != nil || filepath.Base(argv[0]) != "file0" || fileText(argv[0]) != "x" {
@@ -194,7 +194,7 @@ func keptRow(target, who, sendID string, sent any, sha string) map[string]any {
 // rowsOf is rows as a trailer carries them (decoded JSON).
 func rowsOf(rows ...map[string]any) any {
 	data, _ := json.Marshal(rows)
-	found, _ := pyjson.Loads(string(data))
+	found, _ := jsonvalue.DecodeString(string(data))
 	return found
 }
 

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const (
@@ -34,12 +34,12 @@ var usageFields = map[string]bool{"backend": true, "kind": true, "target": true,
 func UsagePath() string { return filepath.Join(StateDir(), UsageLog) }
 
 // UsageRow is one row: ev and fields (key, value pairs; nil values left out); an error for anything else.
-func UsageRow(ev string, fields ...any) (*pyjson.Object, error) {
+func UsageRow(ev string, fields ...any) (*jsonvalue.Object, error) {
 	if !usageEvents[ev] {
-		return nil, fmt.Errorf("unknown usage event %s", pyjson.Quote(ev))
+		return nil, fmt.Errorf("unknown usage event %s", jsonvalue.Quote(ev))
 	}
 	var unknown []string
-	extra := pyjson.NewObject()
+	extra := jsonvalue.NewObject()
 	for index := 0; index+1 < len(fields); index += 2 {
 		key := fields[index].(string)
 		if !usageFields[key] {
@@ -52,10 +52,10 @@ func UsageRow(ev string, fields ...any) (*pyjson.Object, error) {
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return nil, fmt.Errorf("unknown usage fields: [%s]", pyjson.JoinRepr(unknown))
+		return nil, fmt.Errorf("unknown usage fields: [%s]", jsonvalue.JoinRepr(unknown))
 	}
 	stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	return merge(pyjson.NewObject("v", UsageV, "ts", stamp, "machine", ThisMachine(), "ev", ev), extra), nil
+	return merge(jsonvalue.NewObject("v", UsageV, "ts", stamp, "machine", ThisMachine(), "ev", ev), extra), nil
 }
 
 // isNilValue is a typed nil (a nil *string, a nil *float64) standing for Python's None.
@@ -65,7 +65,7 @@ func isNilValue(value any) bool {
 		return v == nil
 	case *float64:
 		return v == nil
-	case *pyjson.Object:
+	case *jsonvalue.Object:
 		return v == nil
 	}
 	return false
@@ -110,7 +110,7 @@ func UsageRecord(ev string, fields ...any) bool {
 	if err != nil {
 		panic("ValueError: " + err.Error())
 	}
-	line, err := pyjson.Dumps(pyjson.SortKeys(data), jsonout.Options{Compact: true})
+	line, err := jsonvalue.Dumps(jsonvalue.SortKeys(data), jsonout.Options{Compact: true})
 	if err != nil {
 		panic(err)
 	}

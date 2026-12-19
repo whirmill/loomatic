@@ -9,7 +9,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -299,7 +299,7 @@ func (d Deps) route(tool string, argv []string, env shared.Env) (int, error) {
 	herdr, known := tools[tool]
 	if !known {
 		return 0, fail(2, "unknown launcher name %s (expected one of loomux, lane, loomux-service, loomux-job, lane-heavy)",
-			pyjson.Quote(tool))
+			jsonvalue.Quote(tool))
 	}
 	selection, err := SelectBackend(env)
 	if err != nil {

@@ -4,7 +4,7 @@ __pycache__/
 *.py[cod]
 backups/
 # The Go installer's backups package is source, not a runtime backup directory.
-!installer/internal/backups/
+!tools/installer/internal/backups/
 .omo/
 dotfiles/zsh/.zshrc.local
 dotfiles/zsh/.zcompdump*
@@ -36,14 +36,14 @@ dotfiles/codex/.codex/state_*.sqlite*
 dotfiles/codex/.codex/tmp/
 dotfiles/codex/.codex/vendor_imports/
 dotfiles/codex/.codex/config.local.toml
-# The installer suites' fixture Codex sources (installer/tests/fixtures/tree, #228).
-!installer/tests/fixtures/tree/dotfiles/codex/.codex/
-!installer/tests/fixtures/tree/dotfiles/codex/.codex/**
+# The installer suites' fixture Codex sources (tools/installer/internal/fixture/testdata/tree, #228).
+!tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/
+!tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/**
 # The negation above re-includes caches, logs and OS noise; ignore them again.
-installer/tests/fixtures/tree/dotfiles/codex/.codex/**/__pycache__/
-installer/tests/fixtures/tree/dotfiles/codex/.codex/**/*.py[cod]
-installer/tests/fixtures/tree/dotfiles/codex/.codex/**/.DS_Store
-installer/tests/fixtures/tree/dotfiles/codex/.codex/**/*.log
+tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/**/__pycache__/
+tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/**/*.py[cod]
+tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/**/.DS_Store
+tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/**/*.log
 
 # Colab source-only allowlist: runtime must never enter the repository.
 tools/gpu/providers/colab/.ssh/

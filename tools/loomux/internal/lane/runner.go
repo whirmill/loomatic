@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -49,8 +49,8 @@ func startReadyS() float64 {
 // ownRecord is whether the lane's start record names this generation and this block.
 func ownRecord(name, generation, block string) bool {
 	data := readJSON(runnerFile(name, "lane.json"))
-	return data != nil && pyjson.Eq(data.Value("generation"), generation) &&
-		(block == "" || pyjson.Eq(data.Value("pane_id"), block))
+	return data != nil && jsonvalue.Eq(data.Value("generation"), generation) &&
+		(block == "" || jsonvalue.Eq(data.Value("pane_id"), block))
 }
 
 func runnerLog(name, message string) {

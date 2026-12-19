@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // mustObject is a JSON object literal.
-func mustObject(text string) *pyjson.Object {
-	object := pyjson.LoadsObject(text)
+func mustObject(text string) *jsonvalue.Object {
+	object := jsonvalue.DecodeObject(text)
 	if object == nil {
 		panic("not a JSON object: " + text)
 	}

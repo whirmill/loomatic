@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/helpers/internal/pyjson"
 )
 
 const runMain = "NIGHTLY_RERUN_TEST_RUN_MAIN"
@@ -61,14 +61,14 @@ var (
 	testFailure = job(20, "mux-lane-b (macos-latest) / pytest", "failure", true)
 )
 
-// values are Go fixtures as json.loads returns them (pyjson).
+// values are Go fixtures as json.loads returns them (jsonvalue).
 func values(t *testing.T, fixture any) any {
 	t.Helper()
 	data, err := json.Marshal(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := pyjson.Decode(data)
+	value, err := jsonvalue.Decode(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func jobsOf(t *testing.T, jobs ...[]any) []any {
 func annotationsOf(t *testing.T, notes map[int][]any) map[string][]any {
 	out := map[string][]any{}
 	for id, list := range notes {
-		out[key(pyjson.Number(fmt.Sprint(id)))] = values(t, list).([]any)
+		out[key(jsonvalue.Number(fmt.Sprint(id)))] = values(t, list).([]any)
 	}
 	return out
 }

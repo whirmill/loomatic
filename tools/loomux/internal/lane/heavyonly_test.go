@@ -1,14 +1,14 @@
 package lane
 
 // tools/mux/tests/lane/test_lane_heavy_only.py, the lane's halves: the report's HEAVY_BIN seam, and `lane help all`,
-// `lane status` and the start's load check naming no legacy heavy name. (The lane-heavy halves are tools/heavy's;
-// the hermetic_env half is the Python test kit's.)
+// `lane status` and the start's load check naming no legacy heavy name. (The lane-heavy halves are
+// tools/loomux/internal/heavy's; the hermetic_env half is the Go test kit's, tests/gokit's Scrub.)
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // The legacy names, spelled in parts (onlyengine2_test.go; the tracked-files guard flags them whole).
@@ -30,12 +30,12 @@ func TestHeavyReportAndHermeticGuardUseLaneHeavyEnvOnly(t *testing.T) {
 	t.Setenv("LANE_HEAVY_DIR", root+"/slots")
 	t.Setenv("LOOMATIC_TEST_CONSTANTS", `{"mux_lane.api.HEAVY_BIN": "`+fake+`"}`)
 	neutral := HeavyReport(false)
-	if neutral == nil || !pyjson.Eq(neutral.Value("max"), 77) || !pyjson.Eq(neutral.Value("lane_budget"), 33) {
+	if neutral == nil || !jsonvalue.Eq(neutral.Value("max"), 77) || !jsonvalue.Eq(neutral.Value("lane_budget"), 33) {
 		t.Fatal(neutral)
 	}
 	t.Setenv("LOOMATIC_TEST_CONSTANTS", "{}")
 	t.Setenv(legacyHeavyEnv+"BIN", fake)
-	if legacy := HeavyReport(false); legacy == nil || pyjson.Eq(legacy.Value("max"), 77) {
+	if legacy := HeavyReport(false); legacy == nil || jsonvalue.Eq(legacy.Value("max"), 77) {
 		t.Error(legacyHeavyEnv+"BIN was not ignored:", legacy)
 	}
 }
@@ -63,7 +63,7 @@ func TestLaneTextsAndHelpContainNoLegacyHeavyNames(t *testing.T) {
 		"unavail":    `{}`,
 		"legacy_src": `{"load": [0.2], "cores": 8, "lane_budget": 5, "lane_budget_source": "` + legacyHeavyEnv + `LANE_BUDGET", "slots": [], "max": 2}`,
 	} {
-		text, err := CapCheck("demo", false, pyjson.LoadsObject(report))
+		text, err := CapCheck("demo", false, jsonvalue.DecodeObject(report))
 		if err != nil {
 			t.Fatal(key, err)
 		}

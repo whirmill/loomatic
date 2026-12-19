@@ -2,7 +2,7 @@ package common
 
 import (
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func jsonOptions(indent int) jsonout.Options { return jsonout.Options{Indent: indent} }
@@ -12,7 +12,7 @@ func Dumps(value any) string { return DumpsWith(value, jsonout.Options{}) }
 
 // DumpsWith is json.dumps(value, ...) with options.
 func DumpsWith(value any, options jsonout.Options) string {
-	text, err := pyjson.Dumps(value, options)
+	text, err := jsonvalue.Dumps(value, options)
 	if err != nil {
 		panic(err)
 	}

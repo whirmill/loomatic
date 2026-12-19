@@ -8,33 +8,33 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 // QuotaFailure is the lane's last outcome when it is a recorded quota or credit failure; nil otherwise. remote: a
 // lane on another machine (its pointer), read through its `status --json` row there.
-func QuotaFailure(lane string, remote *pyjson.Object) *pyjson.Object {
+func QuotaFailure(lane string, remote *jsonvalue.Object) *jsonvalue.Object {
 	var failure any
 	if remote != nil {
 		failure = remoteFailure(lane, remote)
 	} else if found := ViewOf(lane, DefaultCaller, nil, true); found.Assigned() {
 		failure = found.Record.Value("failure")
 	}
-	object, ok := failure.(*pyjson.Object)
+	object, ok := failure.(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
-	if _, ok := object.Value("quota").(*pyjson.Object); !ok {
+	if _, ok := object.Value("quota").(*jsonvalue.Object); !ok {
 		return nil
 	}
 	return object
 }
 
 // remoteFailure is the `failure` of a lane on another machine: its row of one `status --json --all` there.
-func remoteFailure(lane string, pointer *pyjson.Object) any {
+func remoteFailure(lane string, pointer *jsonvalue.Object) any {
 	command := NewCommand("status", "--json", "--all")
-	command.Lanes, command.Expect = []string{lane}, pyjson.NewObject(lane, Expected(pointer))
+	command.Lanes, command.Expect = []string{lane}, jsonvalue.NewObject(lane, Expected(pointer))
 	answer, err := Call(TargetOf(pointer), command, CallOptions{Timeout: ShortS(), Relay: false})
 	if err != nil {
 		if isLane(err) {
@@ -46,14 +46,14 @@ func remoteFailure(lane string, pointer *pyjson.Object) any {
 	if stdout == "" {
 		stdout = "[]"
 	}
-	value, err := pyjson.Loads(stdout)
+	value, err := jsonvalue.DecodeString(stdout)
 	if err != nil {
 		return nil
 	}
 	rows, _ := value.([]any)
 	for _, item := range rows {
-		row, ok := item.(*pyjson.Object)
-		if ok && pyjson.Eq(row.Value("lane"), lane) && pyjson.Eq(row.Value("pane_id"), pointer.Value("pane_id")) {
+		row, ok := item.(*jsonvalue.Object)
+		if ok && jsonvalue.Eq(row.Value("lane"), lane) && jsonvalue.Eq(row.Value("pane_id"), pointer.Value("pane_id")) {
 			return row.Value("failure")
 		}
 	}
@@ -61,7 +61,7 @@ func remoteFailure(lane string, pointer *pyjson.Object) any {
 }
 
 // FailedIndex is the chain entry (1-based) the lane ran on: its record's `route`, entry 1 without one.
-func FailedIndex(record *pyjson.Object) int {
+func FailedIndex(record *jsonvalue.Object) int {
 	taken := RouteOf(record)
 	if index, ok := exactInt(taken.Value("index")); ok && index >= 1 {
 		return int(index)
@@ -70,7 +70,7 @@ func FailedIndex(record *pyjson.Object) int {
 }
 
 // Writer is whether the lane is a writer: its brief said so, else it started in its own worktree.
-func Writer(record *pyjson.Object) bool {
+func Writer(record *jsonvalue.Object) bool {
 	if flag, ok := record.Value("brief_writer").(bool); ok {
 		return flag
 	}
@@ -78,17 +78,17 @@ func Writer(record *pyjson.Object) bool {
 }
 
 // EarlierWhys are why the lane's own start skipped each entry before the one it ran on, in order.
-func EarlierWhys(record *pyjson.Object) []string {
+func EarlierWhys(record *jsonvalue.Object) []string {
 	whys := []string{}
 	items, ok := RouteOf(record).Value("skipped").([]any)
 	if !ok {
 		return whys
 	}
 	for _, item := range items {
-		if object, ok := item.(*pyjson.Object); ok {
+		if object, ok := item.(*jsonvalue.Object); ok {
 			reason := ""
 			if object.Truthy("reason") {
-				reason = pyjson.Str(object.Value("reason"))
+				reason = jsonvalue.Str(object.Value("reason"))
 			}
 			whys = append(whys, reason)
 		}
@@ -125,7 +125,7 @@ func (p *parsed) reroute() (int, error) {
 	}
 	if record.Truthy("coordinator_machine") {
 		return 0, Fail("%s was started from %s: its coordinator reroutes it there (%s reroute %s); nothing was done", name,
-			pyjson.Str(record.Value("coordinator_machine")), Tool, name)
+			jsonvalue.Str(record.Value("coordinator_machine")), Tool, name)
 	}
 	role, _ := record.Value("role").(string)
 	if role == "" {
@@ -146,13 +146,13 @@ func (p *parsed) reroute() (int, error) {
 		spent := failure.Object("quota")
 		key := "quota"
 		if spent.Truthy("key") {
-			key = pyjson.Str(spent.Value("key"))
+			key = jsonvalue.Str(spent.Value("key"))
 		} else if spent.Truthy("error") {
-			key = pyjson.Str(spent.Value("error"))
+			key = jsonvalue.Str(spent.Value("error"))
 		}
 		line := ""
 		if failure.Truthy("line") {
-			line = pyjson.Str(failure.Value("line"))
+			line = jsonvalue.Str(failure.Value("line"))
 		}
 		why = key + ": " + collapseSpaces(line)
 	}
@@ -168,7 +168,7 @@ func (p *parsed) reroute() (int, error) {
 		argv = append(argv, "--wt-branch", branch)
 	}
 	if remote != nil {
-		argv = append(argv, "--machine", pyjson.Str(remote.Value("machine")))
+		argv = append(argv, "--machine", jsonvalue.Str(remote.Value("machine")))
 	}
 	if p.rerouteRouteOpt.Given() {
 		argv = append(argv, "--route", strconv.Itoa(p.rerouteRoute))
@@ -251,15 +251,15 @@ var (
 )
 
 // restart closes the lane, starts it again on its new route and resends its brief.
-func (p *parsed) restart(name string, record, remote *pyjson.Object, args *StartArgs, argv []string,
+func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *StartArgs, argv []string,
 	why string) (int, error) {
 	brief, _ := record.Value("brief").(string)
 	result, _ := record.Value("brief_result").(string)
 	hasBrief := brief != "" && result != ""
 	writes := Writer(record)
-	var fields *pyjson.Object
+	var fields *jsonvalue.Object
 	if hasBrief {
-		fields = pyjson.NewObject("brief", brief, "brief_result", result, "brief_writer", writes, "brief_note",
+		fields = jsonvalue.NewObject("brief", brief, "brief_result", result, "brief_writer", writes, "brief_note",
 			RestartNote(name, why, writes))
 	}
 	if hasBrief && remote == nil {
@@ -287,7 +287,7 @@ func (p *parsed) restart(name string, record, remote *pyjson.Object, args *Start
 		if failure == nil {
 			return 0, err
 		}
-		var restarted *pyjson.Object
+		var restarted *jsonvalue.Object
 		if failure.Code == 3 {
 			if remote == nil {
 				restarted = StartRecord(name)

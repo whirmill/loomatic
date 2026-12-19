@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestCloseClosesTheBlockAndReleasesTheGeneration(t *testing.T) {
@@ -19,7 +19,7 @@ func TestCloseClosesTheBlockAndReleasesTheGeneration(t *testing.T) {
 	if done.code != 0 || !strings.Contains(done.stdout, "closed and released") || f.hasBlock(record["pane_id"].(string)) {
 		t.Fatal(done)
 	}
-	archived := pyjson.ReadObject(filepath.Join(f.lanes, ".archive", "lane-z-"+record["generation"].(string), ".meta",
+	archived := jsonvalue.ReadObject(filepath.Join(f.lanes, ".archive", "lane-z-"+record["generation"].(string), ".meta",
 		"lane.json"))
 	if archived.Value("generation") != record["generation"] || archived.Value("pane_id") != record["pane_id"] ||
 		exists(f.lanes+"/lane-z/.meta/lane.json") {

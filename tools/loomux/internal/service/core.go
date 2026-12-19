@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -89,7 +89,7 @@ func Knob(name string) float64 {
 		if value := os.Getenv("LOOMUX_SERVICE_" + name); value != "" {
 			number, err := shared.PyFloat(value)
 			if err != nil {
-				panic(fail("LOOMUX_SERVICE_%s=%s is not a number", name, pyjson.Quote(value)))
+				panic(fail("LOOMUX_SERVICE_%s=%s is not a number", name, jsonvalue.Quote(value)))
 			}
 			return number
 		}
@@ -119,28 +119,28 @@ func (c *Core) Stopping(data Record) bool {
 
 // ActiveToken is whether data is this run's record, neither stopped, gone nor being stopped.
 func (c *Core) ActiveToken(data Record, token string) bool {
-	return data != nil && pyjson.Eq(data.Value("token"), token) && !data.Truthy("stopped_at") &&
+	return data != nil && jsonvalue.Eq(data.Value("token"), token) && !data.Truthy("stopped_at") &&
 		!data.Truthy("gone_at") && !c.Stopping(data)
 }
 
 func listOf(value any) []any {
-	items, _ := pyjson.List(value)
+	items, _ := jsonvalue.List(value)
 	return items
 }
 
 func intOf(value any) int64 {
-	if !pyjson.Truthy(value) {
+	if !jsonvalue.Truthy(value) {
 		return 0
 	}
-	if integer, ok := pyjson.Int(value); ok {
+	if integer, ok := jsonvalue.Int(value); ok {
 		return integer
 	}
-	number, _ := pyjson.Float(value)
+	number, _ := jsonvalue.Float(value)
 	return int64(number)
 }
 
 func floatOf(value any) float64 {
-	number, _ := pyjson.Float(value)
+	number, _ := jsonvalue.Float(value)
 	return number
 }
 
@@ -152,7 +152,7 @@ func (c *Core) RespawnDelay(data Record, fast bool) float64 {
 		return base
 	}
 	exits := data.Value("fast_exits")
-	if !pyjson.Truthy(exits) {
+	if !jsonvalue.Truthy(exits) {
 		exits = int64(1)
 	}
 	return math.Min(math.Max(Knob("BACKOFF_MAX_S"), base), base*math.Pow(2, float64(max(0, intOf(exits)-1))))
@@ -177,10 +177,10 @@ func (c *Core) RecordExit(data Record, code int, now float64, interrupted, respa
 		data.Set("fast_exits", int64(0))
 	}
 	data.Set("exits", intOf(data.Value("exits"))+1)
-	data.Set("exit", pyjson.NewObject("code", int64(code), "at", now))
+	data.Set("exit", jsonvalue.NewObject("code", int64(code), "at", now))
 	was := "up" // a record from before health was kept
 	if data.Truthy("health") {
-		was = pyjson.Str(data.Value("health"))
+		was = jsonvalue.Str(data.Value("health"))
 	}
 	if was == "down" && !fast {
 		was = "up" // it ran a while, even if its --ready line was not seen again: this exit is news
@@ -215,7 +215,7 @@ func (c *Core) SetStopping(name string, on bool, token any) (Record, error) {
 	var data Record
 	err := c.Store.Locked(func() error {
 		current := c.Store.Read(name)
-		if current == nil || (token != nil && !pyjson.Eq(current.Value("token"), token)) {
+		if current == nil || (token != nil && !jsonvalue.Eq(current.Value("token"), token)) {
 			return nil
 		}
 		if on {
@@ -233,7 +233,7 @@ func (c *Core) SetStopping(name string, on bool, token any) (Record, error) {
 func (c *Core) MarkStopped(name string, data Record) error {
 	return c.Store.Locked(func() error {
 		current := c.Store.Read(name)
-		if current == nil || pyjson.Eq(current.Value("token"), data.Value("token")) {
+		if current == nil || jsonvalue.Eq(current.Value("token"), data.Value("token")) {
 			if current == nil {
 				current = data
 			}
@@ -264,18 +264,18 @@ func (c *Core) Header(data Record, run int64, at float64, stop, restart string) 
 	var policy string
 	if data.Truthy("respawn") {
 		policy = fmt.Sprintf("respawns %s s after each exit (doubling up to %s s while it exits within %s s); a "+
-			"Ctrl-C by hand ends it", pyjson.FormatG(floatOf(data.Value("respawn"))), pyjson.FormatG(c.BackoffCap(data)),
-			pyjson.FormatG(Knob("FAST_S")))
+			"Ctrl-C by hand ends it", jsonvalue.FormatG(floatOf(data.Value("respawn"))), jsonvalue.FormatG(c.BackoffCap(data)),
+			jsonvalue.FormatG(Knob("FAST_S")))
 	} else {
 		policy = fmt.Sprintf("runs once, no respawn (start it again: %s)", restart)
 	}
-	cwd := pyjson.Str(data.Value("cwd"))
+	cwd := jsonvalue.Str(data.Value("cwd"))
 	if !data.Truthy("cwd") {
 		cwd, _ = os.Getwd()
 	}
 	var words []string
 	for _, word := range listOf(data.Value("command")) {
-		words = append(words, pyjson.Str(word))
+		words = append(words, jsonvalue.Str(word))
 	}
 	return []string{fmt.Sprintf("started %s (run %d) in %s", Clock(at), run, cwd),
 		"command: " + shared.Join(words), "restart policy: " + policy, "stop: " + stop}
@@ -284,7 +284,7 @@ func (c *Core) Header(data Record, run int64, at float64, stop, restart string) 
 // Via is what hints append for a service started with --machine.
 func (c *Core) Via(data Record) string {
 	if data.Truthy("machine") {
-		return " --machine " + pyjson.Str(data.Value("machine"))
+		return " --machine " + jsonvalue.Str(data.Value("machine"))
 	}
 	return ""
 }
@@ -297,7 +297,7 @@ func Label(name string) string { return "svc-" + name }
 // IDsOf is the pane's recorded IDs (the provider's keys, Herdr's pane_pid; a Herdr record from before the generic
 // runner keeps its shell as pane_shell [pid, start]).
 func (c *Core) IDsOf(data Record) provider.IDs {
-	ids := pyjson.NewObject()
+	ids := jsonvalue.NewObject()
 	for _, key := range c.Provider.IDKeys() {
 		if data.Truthy(key) {
 			ids.Set(key, data.Value(key))
@@ -305,8 +305,8 @@ func (c *Core) IDsOf(data Record) provider.IDs {
 	}
 	pid := data.Value("pane_pid")
 	if pid == nil {
-		if shell, ok := pyjson.List(data.Value("pane_shell")); ok && len(shell) > 0 {
-			if _, isInt := pyjson.Int(shell[0]); isInt {
+		if shell, ok := jsonvalue.List(data.Value("pane_shell")); ok && len(shell) > 0 {
+			if _, isInt := jsonvalue.Int(shell[0]); isInt {
 				pid = shell[0]
 			}
 		}
@@ -327,20 +327,20 @@ func (c *Core) WhereNow(name string, data Record) (provider.IDs, error) {
 	if err != nil || found == nil {
 		return nil, err
 	}
-	holds, err := c.legacyShellHolds(data, pyjson.Str(found.Value(c.paneKey)))
+	holds, err := c.legacyShellHolds(data, jsonvalue.Str(found.Value(c.paneKey)))
 	if err != nil || !holds {
 		return nil, err
 	}
 	var moved []any
 	for _, key := range c.Provider.IDKeys() {
-		if found.Truthy(key) && !pyjson.Eq(found.Value(key), data.Value(key)) {
+		if found.Truthy(key) && !jsonvalue.Eq(found.Value(key), data.Value(key)) {
 			moved = append(moved, key, found.Value(key))
 		}
 	}
 	if len(moved) > 0 {
 		err := c.Store.Locked(func() error {
 			current := c.Store.Read(name)
-			if current != nil && pyjson.Eq(current.Value("token"), data.Value("token")) {
+			if current != nil && jsonvalue.Eq(current.Value("token"), data.Value("token")) {
 				apply(current, moved...)
 				return c.Store.Write(name, current)
 			}
@@ -357,11 +357,11 @@ func (c *Core) WhereNow(name string, data Record) (provider.IDs, error) {
 // legacyShellHolds is whether a pane an older herdr-service started is still the service's: its shell the one
 // recorded, by PID and start time; a record without it is the provider's to judge.
 func (c *Core) legacyShellHolds(data Record, pane string) (bool, error) {
-	shell, ok := pyjson.List(data.Value("pane_shell"))
+	shell, ok := jsonvalue.List(data.Value("pane_shell"))
 	if !ok || len(shell) != 2 {
 		return true, nil
 	}
-	pid, ok := pyjson.Int(shell[0])
+	pid, ok := jsonvalue.Int(shell[0])
 	if !ok {
 		return true, nil
 	}
@@ -382,7 +382,7 @@ func (c *Core) legacyShellHolds(data Record, pane string) (bool, error) {
 		}
 		return false, fail("cannot verify shell identity for %s; inspect it before retrying", pane)
 	}
-	return pyjson.Eq(started, shell[1]), nil
+	return jsonvalue.Eq(started, shell[1]), nil
 }
 
 func isExit(err error) bool {
@@ -414,8 +414,8 @@ func runTimed(command *exec.Cmd, limit time.Duration) (string, error) {
 	case <-time.After(limit):
 		command.Process.Kill()
 		<-done
-		return "", fmt.Errorf("Command %s timed out after %s seconds: %w", pyjson.Repr(command.Args),
-			pyjson.FloatRepr(limit.Seconds()), errTimeout)
+		return "", fmt.Errorf("Command %s timed out after %s seconds: %w", jsonvalue.Repr(command.Args),
+			jsonvalue.FloatRepr(limit.Seconds()), errTimeout)
 	}
 }
 
@@ -486,15 +486,15 @@ func (c *Core) StateOf(name string, data Record) (state string, open bool, err e
 		}
 		if RunnerAlive(data) {
 			return fmt.Sprintf("%s (%s no longer finds %s %s; runner pid %s still runs)", Detached,
-				c.Provider.Label(), c.Provider.PaneNoun(), pyjson.Str(data.Value(c.paneKey)),
-				pyjson.Str(data.Value("runner_pid"))), false, nil
+				c.Provider.Label(), c.Provider.PaneNoun(), jsonvalue.Str(data.Value(c.paneKey)),
+				jsonvalue.Str(data.Value("runner_pid"))), false, nil
 		}
 		return "gone", false, nil
 	}
 	if c.Stopping(data) {
 		return "stopping", true, nil
 	}
-	busy, err := c.Busy(pyjson.Str(found.Value(c.paneKey)), data)
+	busy, err := c.Busy(jsonvalue.Str(found.Value(c.paneKey)), data)
 	if err != nil {
 		return "", false, err
 	}
@@ -508,8 +508,8 @@ func optionalText(value any) *string {
 	if text, ok := value.(string); ok && text != "" {
 		return &text
 	}
-	if value != nil && pyjson.Truthy(value) {
-		text := pyjson.Str(value)
+	if value != nil && jsonvalue.Truthy(value) {
+		text := jsonvalue.Str(value)
 		return &text
 	}
 	return nil
@@ -518,7 +518,7 @@ func optionalText(value any) *string {
 // readCommand is the command that reads the service's pane, for a refusal.
 func (c *Core) readCommand(data Record) string {
 	keys := c.Provider.IDKeys()
-	pane := provider.Pane{PaneID: pyjson.Str(data.Value(c.paneKey))}
+	pane := provider.Pane{PaneID: jsonvalue.Str(data.Value(c.paneKey))}
 	if len(keys) > 2 {
 		if window := optionalText(data.Value(keys[1])); window != nil {
 			pane.WindowID = *window
@@ -529,7 +529,7 @@ func (c *Core) readCommand(data Record) string {
 	}
 	workspace := ""
 	if data.Truthy(c.workspaceKey) {
-		workspace = pyjson.Str(data.Value(c.workspaceKey))
+		workspace = jsonvalue.Str(data.Value(c.workspaceKey))
 	}
 	_, read := c.Provider.ReadHint(pane, workspace)
 	return read
@@ -572,9 +572,9 @@ func (c *Core) machineRoute(label string) (string, []string, error) {
 	}
 	if host == nil {
 		if hint, ok := hostHints[c.Provider.Name()]; ok {
-			return "", nil, fail(hint, pyjson.Quote(label), label)
+			return "", nil, fail(hint, jsonvalue.Quote(label), label)
 		}
-		return "", nil, fail("no saved machine %s (%s)", pyjson.Quote(label), listing.Command)
+		return "", nil, fail("no saved machine %s (%s)", jsonvalue.Quote(label), listing.Command)
 	}
 	if !host.Enabled {
 		return "", nil, fail("the %s %s is disabled (%s; enabling it is the user's)", kind, host.Name, listing.Command)
@@ -648,7 +648,7 @@ func (c *Core) Restart(name string, workspace *string, given Record) (int, error
 		spec := LaunchSpecOf(data)
 		var pinned *string
 		if spec.Truthy(c.workspaceKey) {
-			text := pyjson.Str(spec.Value(c.workspaceKey))
+			text := jsonvalue.Str(spec.Value(c.workspaceKey))
 			pinned = &text
 		}
 		target, err := c.restartTarget(name, workspace, pinned, spec.Truthy("workspace_override"))
@@ -662,10 +662,10 @@ func (c *Core) Restart(name string, workspace *string, given Record) (int, error
 		if (found != nil || RunnerAlive(data)) && c.stopOne(name) != 0 {
 			return fail("%s did not stop, so it was not restarted", name)
 		}
-		args := LaunchArgs{Name: name, Cwd: pyjson.Str(spec.Value("cwd")), Ready: optionalText(spec.Value("ready")),
+		args := LaunchArgs{Name: name, Cwd: jsonvalue.Str(spec.Value("cwd")), Ready: optionalText(spec.Value("ready")),
 			TimeoutS: spec.Value("timeout_s"), Respawn: spec.Value("respawn"),
-			Command: pyjson.Strings(spec.Value("command")), Lane: given}
-		if !pyjson.Truthy(args.TimeoutS) {
+			Command: jsonvalue.Strings(spec.Value("command")), Lane: given}
+		if !jsonvalue.Truthy(args.TimeoutS) {
 			args.TimeoutS = int64(60)
 		}
 		if args.Lane == nil {
@@ -716,7 +716,7 @@ type LaunchArgs struct {
 func checkLaunch(ready *string, cwd string) (string, error) {
 	if ready != nil && *ready != "" {
 		if _, err := CompileReady(*ready); err != nil {
-			return "", fail("--ready %s is not a valid regex: %s", pyjson.Quote(*ready), err.Error())
+			return "", fail("--ready %s is not a valid regex: %s", jsonvalue.Quote(*ready), err.Error())
 		}
 	}
 	path := resolvePath(cwd)
@@ -799,7 +799,7 @@ func (c *Core) restartTarget(name string, workspace, pinned *string, override bo
 	if found == "" {
 		shown := "None"
 		if target != nil {
-			shown = pyjson.Quote(*target)
+			shown = jsonvalue.Quote(*target)
 		}
 		return nil, fail("%s: %s %s no longer exists; pass --workspace with a current %s ID or label", name,
 			c.workspaceNoun, shown, c.workspaceNoun)
@@ -827,7 +827,7 @@ func (c *Core) RunnerEnv() ([]provider.KV, error) {
 		env = setKV(env, "XDG_STATE_HOME", state)
 	}
 	for _, name := range KnobsSet() {
-		env = setKV(env, "LOOMUX_SERVICE_"+name, pyjson.FormatG(Knob(name)))
+		env = setKV(env, "LOOMUX_SERVICE_"+name, jsonvalue.FormatG(Knob(name)))
 	}
 	return env, nil
 }
@@ -886,10 +886,10 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 			if open || RunnerAlive(old) {
 				detail := state
 				if !open {
-					detail = fmt.Sprintf("runner pid %s still alive", pyjson.Str(old.Value("runner_pid")))
+					detail = fmt.Sprintf("runner pid %s still alive", jsonvalue.Str(old.Value("runner_pid")))
 				}
 				return fail("%s already has %s %s (%s); restart it: %s restart %s%s, or stop it: %s stop %s%s", name,
-					noun, pyjson.Str(old.Value(c.paneKey)), detail, prog, name, c.viaMachine, prog, name, c.viaMachine)
+					noun, jsonvalue.Str(old.Value(c.paneKey)), detail, prog, name, c.viaMachine, prog, name, c.viaMachine)
 			}
 		}
 		var workspace any
@@ -925,7 +925,7 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 			if pane.LabelIs(label) {
 				where := pane.WorkspaceID
 				if where == "" && workspace != nil {
-					where = pyjson.Str(workspace)
+					where = jsonvalue.Str(workspace)
 				}
 				what, read := c.Provider.ReadHint(pane, where)
 				return fail("%s is labeled %s but %s has no record of it (left over or started by hand); read it (%s) "+
@@ -933,7 +933,7 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 			}
 		}
 		now := Now()
-		data = pyjson.NewObject("backend", c.Provider.Name())
+		data = jsonvalue.NewObject("backend", c.Provider.Name())
 		keys := c.Provider.IDKeys()
 		for _, key := range keys[:len(keys)-1] {
 			data.Set(key, nil)
@@ -954,7 +954,7 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 		}
 		if old != nil {
 			previous := LaunchSpecOf(old)
-			retry := pyjson.NewObject()
+			retry := jsonvalue.NewObject()
 			for _, key := range launchSpec {
 				if key != "token" && previous.Has(key) {
 					retry.Set(key, previous.Value(key))
@@ -977,7 +977,7 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 			if workspace == nil {
 				ids, err = c.Provider.OpenWorkspace(DefaultWorkspace, label, cwd, argv, env)
 			} else {
-				ids, err = c.Provider.OpenPane(pyjson.Str(workspace), label, cwd, argv, env)
+				ids, err = c.Provider.OpenPane(jsonvalue.Str(workspace), label, cwd, argv, env)
 				if code, _ := provider.CodeOf(err); err != nil && explicit == nil && code == provider.WorkspaceGone {
 					ids, err = c.Provider.OpenWorkspace(DefaultWorkspace, label, cwd, argv, env)
 				}
@@ -986,7 +986,7 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 		if err != nil {
 			c.Store.Locked(func() error {
 				current := c.Store.Read(name)
-				if current != nil && pyjson.Eq(current.Value("token"), runToken) {
+				if current != nil && jsonvalue.Eq(current.Value("token"), runToken) {
 					if old != nil {
 						return c.Store.Write(name, old)
 					}
@@ -1019,15 +1019,15 @@ func (c *Core) launch(args LaunchArgs) (int, error) {
 	}
 	c.Store.Locked(func() error { // started: its own spec is the one to start again
 		current := c.Store.Read(name)
-		if current != nil && pyjson.Eq(current.Value("token"), runToken) && current.Has("retry_spec") {
+		if current != nil && jsonvalue.Eq(current.Value("token"), runToken) && current.Has("retry_spec") {
 			current.Pop("retry_spec")
 			return c.Store.Write(name, current)
 		}
 		return nil
 	})
 	respawn := ""
-	if pyjson.Truthy(args.Respawn) {
-		respawn = fmt.Sprintf("; respawns %s s after each exit", pyjson.FormatG(floatOf(args.Respawn)))
+	if jsonvalue.Truthy(args.Respawn) {
+		respawn = fmt.Sprintf("; respawns %s s after each exit", jsonvalue.FormatG(floatOf(args.Respawn)))
 	}
 	c.say("started %s%s", where, respawn)
 	return 0, nil
@@ -1050,11 +1050,11 @@ func anyStrings(values []string) []any {
 // placement is where the service's pane is, in words.
 func (c *Core) placement(data Record) string {
 	keys := c.Provider.IDKeys()
-	parts := []string{fmt.Sprintf("%s %s", c.workspaceNoun, pyjson.Str(data.Value(c.workspaceKey)))}
+	parts := []string{fmt.Sprintf("%s %s", c.workspaceNoun, jsonvalue.Str(data.Value(c.workspaceKey)))}
 	if len(keys) > 2 {
-		parts = append(parts, fmt.Sprintf("%s %s", c.Provider.Place(), pyjson.Str(data.Value(keys[1]))))
+		parts = append(parts, fmt.Sprintf("%s %s", c.Provider.Place(), jsonvalue.Str(data.Value(keys[1]))))
 	}
-	parts = append(parts, fmt.Sprintf("%s %s", c.Provider.PaneNoun(), pyjson.Str(data.Value(c.paneKey))))
+	parts = append(parts, fmt.Sprintf("%s %s", c.Provider.PaneNoun(), jsonvalue.Str(data.Value(c.paneKey))))
 	return strings.Join(parts, ", ")
 }
 
@@ -1072,12 +1072,12 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 	var nextCheck time.Time
 	for {
 		data := c.Store.Read(name)
-		if data == nil || !pyjson.Eq(data.Value("token"), runToken) {
+		if data == nil || !jsonvalue.Eq(data.Value("token"), runToken) {
 			return fail("%s: its record was replaced or removed while it started", name)
 		}
 		pane := ""
 		if data.Truthy(c.paneKey) {
-			pane = pyjson.Str(data.Value(c.paneKey))
+			pane = jsonvalue.Str(data.Value(c.paneKey))
 		}
 		if ready && data.Value("health") == "up" {
 			return nil
@@ -1090,7 +1090,7 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 			if last := data.Object("exit"); last != nil {
 				code = last.Value("code")
 			}
-			return fail("%s exited before it was ready (exit code %s). %s\n%s", name, pyjson.Str(code), where,
+			return fail("%s exited before it was ready (exit code %s). %s\n%s", name, jsonvalue.Str(code), where,
 				c.Tail(pane, 15))
 		}
 		now := time.Now()
@@ -1106,7 +1106,7 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 		}
 		if !now.Before(deadline) {
 			if !ready {
-				return fail("%s: its runner did not begin within %s s. %s\n%s", name, pyjson.FormatG(limitS), where,
+				return fail("%s: its runner did not begin within %s s. %s\n%s", name, jsonvalue.FormatG(limitS), where,
 					c.Tail(pane, 15))
 			}
 			state := "it is not running"
@@ -1115,7 +1115,7 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 					state = "it is still running"
 				}
 			}
-			return fail("%s not ready after %s s; %s. %s\n%s", name, pyjson.FormatG(limitS), state, where,
+			return fail("%s not ready after %s s; %s. %s\n%s", name, jsonvalue.FormatG(limitS), state, where,
 				c.Tail(pane, 15))
 		}
 		c.sleep(100 * time.Millisecond)
@@ -1128,9 +1128,9 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 func (c *Core) requireOwn(name string, runToken any) (Record, error) {
 	data := c.Store.Read(name)
 	if data == nil {
-		data = pyjson.NewObject()
+		data = jsonvalue.NewObject()
 	}
-	if !pyjson.Eq(data.Value("token"), runToken) {
+	if !jsonvalue.Eq(data.Value("token"), runToken) {
 		return nil, fail("its record changed during stop (a newer start?); run %s list", c.Prog)
 	}
 	return data, nil
@@ -1161,7 +1161,7 @@ func (c *Core) waitUntilIdle(name string, runToken any) (bool, error) {
 				if found == nil {
 					return true, nil
 				}
-				busy, err := c.Provider.PaneBusy(pyjson.Str(found.Value(c.paneKey)))
+				busy, err := c.Provider.PaneBusy(jsonvalue.Str(found.Value(c.paneKey)))
 				if err != nil {
 					return false, err
 				}
@@ -1189,7 +1189,7 @@ func (c *Core) stopOne(name string) int {
 	}
 	pane := ""
 	if data.Truthy(c.paneKey) {
-		pane = pyjson.Str(data.Value(c.paneKey))
+		pane = jsonvalue.Str(data.Value(c.paneKey))
 	}
 	alive := RunnerAlive(data)
 	closed := ""
@@ -1231,7 +1231,7 @@ func (c *Core) stopOne(name string) int {
 		return failed(err)
 	}
 	if found != nil {
-		pane = pyjson.Str(found.Value(c.paneKey))
+		pane = jsonvalue.Str(found.Value(c.paneKey))
 		closed = fmt.Sprintf(", %s %s closed", noun, pane)
 		if !alreadyIdle {
 			busy, err := c.Busy(pane, data)
@@ -1260,7 +1260,7 @@ func (c *Core) stopOne(name string) int {
 					return failed(err)
 				}
 				if own.Truthy(c.paneKey) {
-					pane = pyjson.Str(own.Value(c.paneKey))
+					pane = jsonvalue.Str(own.Value(c.paneKey))
 				}
 				closed = fmt.Sprintf(", %s %s closed", noun, pane)
 			}
@@ -1292,7 +1292,7 @@ func (c *Core) stopOne(name string) int {
 	}
 	if RunnerAlive(latest) {
 		clear()
-		pid := pyjson.Str(latest.Value("runner_pid"))
+		pid := jsonvalue.Str(latest.Value("runner_pid"))
 		c.say("%s: runner pid %s is still alive and %s %s could not be verified gone; record kept (confirm/kill pid "+
 			"%s if it is the runner, or remove %s)", name, pid, noun, pane, pid, c.Store.Path(name))
 		return 1
@@ -1313,11 +1313,11 @@ func (c *Core) Closed(pane, name, runToken string, tokenGiven bool) error {
 	}
 	for _, each := range names {
 		data := c.Store.Read(each)
-		if data == nil || !pyjson.Eq(data.Value(c.paneKey), pane) || data.Truthy("stopped_at") ||
+		if data == nil || !jsonvalue.Eq(data.Value(c.paneKey), pane) || data.Truthy("stopped_at") ||
 			data.Truthy("gone_at") {
 			continue
 		}
-		if c.Stopping(data) || (tokenGiven && !pyjson.Eq(data.Value("token"), runToken)) {
+		if c.Stopping(data) || (tokenGiven && !jsonvalue.Eq(data.Value("token"), runToken)) {
 			continue
 		}
 		found, err := c.WhereNow(each, data)
@@ -1330,8 +1330,8 @@ func (c *Core) Closed(pane, name, runToken string, tokenGiven bool) error {
 		var current Record
 		err = c.Store.Locked(func() error {
 			latest := c.Store.Read(each)
-			if latest == nil || !pyjson.Eq(latest.Value("token"), data.Value("token")) ||
-				!pyjson.Eq(latest.Value(c.paneKey), pane) || latest.Truthy("gone_at") || latest.Truthy("stopped_at") ||
+			if latest == nil || !jsonvalue.Eq(latest.Value("token"), data.Value("token")) ||
+				!jsonvalue.Eq(latest.Value(c.paneKey), pane) || latest.Truthy("gone_at") || latest.Truthy("stopped_at") ||
 				c.Stopping(latest) {
 				return nil
 			}
@@ -1370,7 +1370,7 @@ func (c *Core) List() {
 		}
 		var hint string
 		if strings.HasPrefix(state, Detached) { // stop keeps the record while the runner lives: end it first
-			hint = fmt.Sprintf("stop: kill %s (its runner), then %s stop %s%s", pyjson.Str(data.Value("runner_pid")),
+			hint = fmt.Sprintf("stop: kill %s (its runner), then %s stop %s%s", jsonvalue.Str(data.Value("runner_pid")),
 				prog, name, via)
 		} else {
 			hint = fmt.Sprintf("stop: %s stop %s%s", prog, name, via)
@@ -1383,8 +1383,8 @@ func (c *Core) List() {
 		}
 		pane := "-"
 		if data.Truthy(c.paneKey) {
-			pane = pyjson.Str(data.Value(c.paneKey))
+			pane = jsonvalue.Str(data.Value(c.paneKey))
 		}
-		c.say("%s\t%s\t%s\t%s\t%s", name, state, pane, shared.Join(pyjson.Strings(data.Value("command"))), hint)
+		c.say("%s\t%s\t%s\t%s\t%s", name, state, pane, shared.Join(jsonvalue.Strings(data.Value("command"))), hint)
 	}
 }

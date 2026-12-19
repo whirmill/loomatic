@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -80,11 +80,11 @@ var (
 type QuotaMatch struct{ Class, Label, Source string }
 
 // SourceOf is where a failed lane's detail comes from: Screen, Structured or "".
-func SourceOf(record *pyjson.Object, detail string) string {
+func SourceOf(record *jsonvalue.Object, detail string) string {
 	if ErrorLine.MatchString(detail) {
 		return Screen
 	}
-	if pyjson.Eq(record.Value("kind"), "pi") && pyjson.Eq(record.Value("backend"), "rex") {
+	if jsonvalue.Eq(record.Value("kind"), "pi") && jsonvalue.Eq(record.Value("backend"), "rex") {
 		return Structured
 	}
 	return ""
@@ -151,7 +151,7 @@ func SplitKey(key string) (string, string, error) {
 			kinds = append(kinds, name)
 		}
 		sort.Strings(kinds)
-		return "", "", Fail("%s is neither a role (%s) nor a route key <kind>[/<model>] (kinds: %s)", pyjson.Quote(key),
+		return "", "", Fail("%s is neither a role (%s) nor a route key <kind>[/<model>] (kinds: %s)", jsonvalue.Quote(key),
 			strings.Join(Roles, ", "), strings.Join(kinds, ", "))
 	}
 	return kind, model, nil
@@ -164,7 +164,7 @@ func MarkerPath(key string) string {
 }
 
 // validUntil is a marker's `until`: a time, or None.
-func validUntil(data *pyjson.Object) bool {
+func validUntil(data *jsonvalue.Object) bool {
 	until, ok := data.Get("until")
 	if !ok {
 		return false
@@ -175,24 +175,24 @@ func validUntil(data *pyjson.Object) bool {
 	if _, isBool := until.(bool); isBool {
 		return false
 	}
-	value, isNumber := pyjson.Float(until)
+	value, isNumber := jsonvalue.Float(until)
 	return isNumber && !math.IsInf(value, 0) && !math.IsNaN(value)
 }
 
-func expiredMarker(data *pyjson.Object, now float64) bool {
+func expiredMarker(data *jsonvalue.Object, now float64) bool {
 	until := data.Value("until")
 	return until != nil && floatOf(until) <= now
 }
 
 // Markers is every marker here, expired or not, by key.
-func Markers() []*pyjson.Object {
+func Markers() []*jsonvalue.Object {
 	found, _ := filepath.Glob(filepath.Join(globEscape(QuotaDir()), "*.json"))
 	sort.Strings(found)
-	var rows []*pyjson.Object
+	var rows []*jsonvalue.Object
 	for _, path := range found {
 		data := readJSON(path)
 		if data.Len() > 0 && isString(data.Value("key")) && validUntil(data) {
-			rows = append(rows, merge(data, pyjson.NewObject("path", path)))
+			rows = append(rows, merge(data, jsonvalue.NewObject("path", path)))
 		}
 	}
 	sort.SliceStable(rows, func(a, b int) bool { return rows[a].Str("key") < rows[b].Str("key") })
@@ -200,14 +200,14 @@ func Markers() []*pyjson.Object {
 }
 
 // ActiveMarker is the unexpired marker of this route, else nil.
-func ActiveMarker(kind, model string, at *float64) *pyjson.Object {
+func ActiveMarker(kind, model string, at *float64) *jsonvalue.Object {
 	key := RouteKey(kind, model)
 	data := readJSON(MarkerPath(key))
 	moment := now()
 	if at != nil {
 		moment = *at
 	}
-	if data.Len() > 0 && pyjson.Eq(data.Value("key"), key) && validUntil(data) && !expiredMarker(data, moment) {
+	if data.Len() > 0 && jsonvalue.Eq(data.Value("key"), key) && validUntil(data) && !expiredMarker(data, moment) {
 		return data
 	}
 	return nil
@@ -215,7 +215,7 @@ func ActiveMarker(kind, model string, at *float64) *pyjson.Object {
 
 // WriteMarker sets (or replaces) the marker of this route; until nil: held until cleared. fields: key, value pairs
 // (nil values left out).
-func WriteMarker(kind, model string, until *float64, fields ...any) (*pyjson.Object, error) {
+func WriteMarker(kind, model string, until *float64, fields ...any) (*jsonvalue.Object, error) {
 	if err := os.MkdirAll(QuotaDir(), 0o700); err != nil {
 		return nil, err
 	}
@@ -223,10 +223,10 @@ func WriteMarker(kind, model string, until *float64, fields ...any) (*pyjson.Obj
 	key := RouteKey(kind, model)
 	var untilValue any
 	if until != nil {
-		untilValue = pyjson.Round(*until, 3)
+		untilValue = jsonvalue.Round(*until, 3)
 	}
-	data := pyjson.NewObject("key", key, "kind", kind, "model", strOrNone(model), "until", untilValue, "set",
-		pyjson.Round(now(), 3))
+	data := jsonvalue.NewObject("key", key, "kind", kind, "model", strOrNone(model), "until", untilValue, "set",
+		jsonvalue.Round(now(), 3))
 	for index := 0; index+1 < len(fields); index += 2 {
 		if value := fields[index+1]; value != nil && !isNilValue(value) {
 			data.Set(fields[index].(string), value)
@@ -262,15 +262,15 @@ func Expiry(detail string, at float64, class string) (*float64, string) {
 			return nil, fmt.Sprintf("no reset time given: %s, held until cleared", class)
 		}
 		until := at + *held
-		return &until, fmt.Sprintf("no reset time given: %s default %s h", class, pyjson.FormatG(*held/3600))
+		return &until, fmt.Sprintf("no reset time given: %s default %s h", class, jsonvalue.FormatG(*held/3600))
 	}
 	clamped := min(max(*parsed, QuotaMinS), QuotaMaxS)
 	until := at + clamped
 	if clamped == *parsed {
 		return &until, "reset time given"
 	}
-	return &until, fmt.Sprintf("reset time given (%s h), clamped to %s h", pyjson.FormatG(*parsed/3600),
-		pyjson.FormatG(clamped/3600))
+	return &until, fmt.Sprintf("reset time given (%s h), clamped to %s h", jsonvalue.FormatG(*parsed/3600),
+		jsonvalue.FormatG(clamped/3600))
 }
 
 // UntilText is when a marker ends, for a line that reads "until <this>".
@@ -283,7 +283,7 @@ func UntilText(until any, at *float64) string {
 		moment = *at
 	}
 	value := floatOf(until)
-	left := max(0, pyjson.RoundInt((value-moment)/60))
+	left := max(0, jsonvalue.RoundInt((value-moment)/60))
 	return fmt.Sprintf("%s (in %dh %02dm)", time.Unix(0, int64(value*1e9)).Format("2006-01-02 15:04"), left/60,
 		left%60)
 }

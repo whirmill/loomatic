@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -199,9 +199,9 @@ func saveConfig(config Config, path string) error {
 	text := "# loomux notify (docs/notify.md): machine-local, never committed. The token is not here: token_env names\n" +
 		"# the variable ~/.config/zsh/secrets.zsh exports.\n" +
 		"enabled = " + enabled + "\n" +
-		"server = " + pyjson.Dump(config.Server) + "\n" +
-		"topic = " + pyjson.Dump(config.Topic) + "\n" +
-		"token_env = " + pyjson.Dump(config.TokenEnv) + "\n" +
+		"server = " + jsonvalue.Dump(config.Server) + "\n" +
+		"topic = " + jsonvalue.Dump(config.Topic) + "\n" +
+		"token_env = " + jsonvalue.Dump(config.TokenEnv) + "\n" +
 		fmt.Sprintf("priority = %d\n", config.Priority)
 	return shared.WritePrivate(path, []byte(text), false)
 }

@@ -24,10 +24,10 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
 	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
@@ -402,7 +402,7 @@ func FetchItems(deps kit.Deps, pricesURL, query string, pages int) []any {
 			valueError("azure-llm: the Retail Prices API pointed to another host for its next page")
 		}
 		data := kit.URLOpen(deps.Client, address, 30*time.Second)
-		page, err := pyjson.Loads(string(data))
+		page, err := jsonvalue.Loads(string(data))
 		if err != nil {
 			py.Raise("JSONDecodeError", "%s", err)
 		}
@@ -821,7 +821,7 @@ func Main(argv []string, deps kit.Deps) int {
 }
 
 func loadStdin(deps kit.Deps) any {
-	value, err := pyjson.Loads(kit.ReadStdin(deps.Stdin))
+	value, err := jsonvalue.Loads(kit.ReadStdin(deps.Stdin))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}

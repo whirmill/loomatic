@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) {
@@ -128,9 +128,9 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 			for _, name := range marked {
 				held[routes[name]] = true
 			}
-			activeMarker = func(kind, model string, at *float64) *pyjson.Object {
+			activeMarker = func(kind, model string, at *float64) *jsonvalue.Object {
 				if held[[2]string{kind, model}] {
-					return pyjson.NewObject("key", kind+"/"+model, "until", nil)
+					return jsonvalue.NewObject("key", kind+"/"+model, "until", nil)
 				}
 				return nil
 			}

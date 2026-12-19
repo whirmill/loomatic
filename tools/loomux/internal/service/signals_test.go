@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -37,7 +37,7 @@ func TestACtrlCByHandStopsItForGoodEvenWhenTheCommandExits255(t *testing.T) {
 			_, runToken := recordRun(svc, fake, "ssh", "respawn", 0.1, "health", "up")
 			runRunner(svc, "ssh", runToken, "sh", "-c", "kill -INT $PPID; sleep 0.2; exit 255")
 			record := svc.Store.Read("ssh")
-			want(t, []string{record.Str("health"), pyjson.Str(record.Value("exits"))}, []string{"interrupted", "1"})
+			want(t, []string{record.Str("health"), jsonvalue.Str(record.Value("exits"))}, []string{"interrupted", "1"})
 			stdout, _ := out.take()
 			contains(t, stdout, "exited with code 255; not run again (interrupted by hand)")
 			if status {
@@ -67,7 +67,7 @@ func TestAHangupRecordsThePaneGoneAndTells(t *testing.T) {
 			runRunner(svc, "web", runToken, "sh", "-c", "kill -HUP $PPID; sleep 5")
 			record := svc.Store.Read("web")
 			if !record.Truthy("gone_at") || record.Has("shell_pid") || len(*seen) != 0 {
-				t.Fatal(pyjson.Dump(record))
+				t.Fatal(jsonvalue.Dump(record))
 			}
 			if status {
 				sidebar := fake.sidebar()

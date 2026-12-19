@@ -1,11 +1,14 @@
-// Package pyjson holds JSON values the way Python's json.loads returns them, so a port can pass an API's objects
-// through and print them as the Python did: objects keep their keys' order (a dict's insertion order, the last of a
-// repeated key winning in the first one's place), numbers keep Python's int/float distinction, and Str and Repr
-// format a value as Python's str() and repr() do.
+// Package jsonvalue holds JSON values the way Python's json.loads returns them, so Loomatic's commands pass records and
+// API objects through and print them in the stable format their Python originals set (the Go port, #303): objects
+// keep their keys' order (a dict's insertion order, the last of a repeated key winning in the first one's place),
+// numbers keep Python's int/float distinction, and Str and Repr format a value as Python's str() and repr() do.
 //
 // A decoded value is nil, bool, string, Number, []any or *Object. Values a port builds may also hold Go ints, int64,
 // float64, []string and nested *Object; Str, Repr and Object's MarshalJSON accept them.
-package pyjson
+//
+// Decode (and DecodeString) reads a document with encoding/json, Loads exactly as json.loads does (NaN, Infinity and
+// its error messages); ops.go holds the Python operations the ports apply to these values.
+package jsonvalue
 
 import (
 	"bytes"
@@ -26,7 +29,7 @@ import (
 type Number string
 
 // IsInt reports whether Python reads the number as an int.
-func (n Number) IsInt() bool { return !strings.ContainsAny(string(n), ".eE") }
+func (n Number) IsInt() bool { return !strings.ContainsAny(string(n), ".eEIN") } // NaN and Infinity are floats
 
 // Int64 returns the number as an int64 (a float truncated, as Python's int() does) and whether it fits.
 func (n Number) Int64() (int64, bool) {

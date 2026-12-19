@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -44,7 +44,7 @@ func (d Deps) run(argv []string) (int, error) {
 		}
 		number, err := shared.PyFloat(value)
 		if err != nil {
-			return 0, fail("--wait-min %s is not a number", pyjson.Quote(value))
+			return 0, fail("--wait-min %s is not a number", jsonvalue.Quote(value))
 		}
 		if number < 0 {
 			return 0, fail("--wait-min must be at least 0")
@@ -105,12 +105,12 @@ func (d Deps) run(argv []string) (int, error) {
 		for _, row := range rows {
 			if row.Truthy("busy") {
 				count++
-				fmt.Fprintf(&holders, "\n  slot %s: %s", pyjson.Str(row.Value("slot")), holderLine(row))
+				fmt.Fprintf(&holders, "\n  slot %s: %s", jsonvalue.Str(row.Value("slot")), holderLine(row))
 			}
 		}
 		fmt.Fprintf(d.Stderr, "lane-heavy: no free slot after %s min (%d busy); the command did not run: %s%s\nRetry "+
 			"later, wait longer (--wait-min N) or check who holds them: lane-heavy status\n",
-			pyjson.FormatG(waitMinutes), count, shared.Join(argv), holders.String())
+			jsonvalue.FormatG(waitMinutes), count, shared.Join(argv), holders.String())
 		return exTempfail, nil
 	}
 	info := filepath.Join(directory, fmt.Sprintf("slot-%d.json", slot))
@@ -154,7 +154,7 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 		return 0, -1, 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
 	}
 	fmt.Fprintf(d.Stderr, "lane-heavy: no free slot (%d busy); waiting up to %s min for one (lane-heavy status shows "+
-		"who holds them)\n", busy, pyjson.FormatG(minutes))
+		"who holds them)\n", busy, jsonvalue.FormatG(minutes))
 	deadline := time.Now().Add(time.Duration(minutes * 60 * float64(time.Second)))
 	shown = true
 	d.showQueued(fmt.Sprintf("heavy: queued (%d slots busy)", total))

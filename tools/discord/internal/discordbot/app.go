@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/discord/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // App runs one command.
@@ -33,7 +33,7 @@ func (a *App) readStdin() (string, error) {
 
 // oneLine is json.dumps(value, ensure_ascii=False).
 func oneLine(value any) string {
-	text, err := pyjson.Dumps(value, jsonout.Options{UTF8: true})
+	text, err := jsonvalue.Dumps(value, jsonout.Options{UTF8: true})
 	if err != nil {
 		raise("TypeError", "%v", err)
 	}
@@ -43,7 +43,7 @@ func oneLine(value any) string {
 // emit prints data as JSON with --json, else the human lines.
 func (a *App) emit(data any, human ...string) {
 	if a.args.JSON {
-		text, err := pyjson.Dumps(data, jsonout.Options{Indent: 2, UTF8: true})
+		text, err := jsonvalue.Dumps(data, jsonout.Options{Indent: 2, UTF8: true})
 		if err != nil {
 			raise("TypeError", "%v", err)
 		}

@@ -5,4 +5,4 @@ node_modules/
 # The rules and their annotated fixtures (semgrep --test).
 .semgrep/
 # Copies of repository files used as installer test input.
-installer/tests/fixtures/
+tools/installer/internal/fixture/testdata/

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // test_stop_marks_interrupts_waits_closes_and_keeps_a_stopped_record
@@ -27,9 +27,9 @@ func TestStopMarksInterruptsWaitsClosesAndKeepsAStoppedRecord(t *testing.T) {
 		t.Fatal("not interrupted and closed")
 	}
 	record := svc.Store.Read("web")
-	if !record.Truthy("stopped_at") || pyjson.Dump(record.Value("command")) != `["sleep", "60"]` ||
+	if !record.Truthy("stopped_at") || jsonvalue.Dump(record.Value("command")) != `["sleep", "60"]` ||
 		record.Value("ready") != "up" {
-		t.Fatal(pyjson.Dump(record))
+		t.Fatal(jsonvalue.Dump(record))
 	}
 	for _, key := range []string{"pane_id", "runner_pid", "stopping_at", "gone_at", "health"} {
 		if record.Has(key) {
@@ -62,7 +62,7 @@ func TestAServiceThatIgnoresCtrlCIsReportedAndItsMarkCleared(t *testing.T) {
 	want(t, stdout, fmt.Sprintf("web: still running in %s after Ctrl-C; inspect it (fake read %s)\n", pane, pane))
 	record := svc.Store.Read("web")
 	if record.Has("stopping_at") || record.Has("stopped_at") || !fake.has(pane) {
-		t.Fatal(pyjson.Dump(record))
+		t.Fatal(jsonvalue.Dump(record))
 	}
 }
 

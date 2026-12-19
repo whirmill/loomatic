@@ -25,13 +25,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 func loadStdin(deps kit.Deps) any {
-	value, err := pyjson.Loads(kit.ReadStdin(deps.Stdin))
+	value, err := jsonvalue.Loads(kit.ReadStdin(deps.Stdin))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}
@@ -153,7 +153,7 @@ func run(command string, args []string, deps kit.Deps) int {
 		if err != nil {
 			py.Raise("FileNotFoundError", "%s", err)
 		}
-		value, err := pyjson.Loads(string(data))
+		value, err := jsonvalue.Loads(string(data))
 		if err != nil {
 			py.Raise("JSONDecodeError", "%s", err)
 		}
@@ -217,7 +217,7 @@ func HFSize(deps kit.Deps, base, repo string, globs []string) (total string) {
 		}
 	}()
 	data := kit.URLOpen(deps.Client, base+"/api/models/"+repo+"?blobs=true", 20*time.Second)
-	value, err := pyjson.Loads(string(data))
+	value, err := jsonvalue.Loads(string(data))
 	if err != nil {
 		return "0"
 	}

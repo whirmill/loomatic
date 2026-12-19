@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Unexpected is what the Python would have raised as another exception.
@@ -27,7 +27,7 @@ func raise(kind, format string, args ...any) {
 	panic(&Unexpected{Kind: kind, Message: fmt.Sprintf(format, args...)})
 }
 
-type object = *pyjson.Object
+type object = *jsonvalue.Object
 
 // typeName is Python's type(value).__name__.
 func typeName(value any) string {
@@ -38,7 +38,7 @@ func typeName(value any) string {
 		return "bool"
 	case string:
 		return "str"
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return "int"
 		}
@@ -93,7 +93,7 @@ func item(value any, key string) any {
 		if found, ok := v.Get(key); ok {
 			return found
 		}
-		raise("KeyError", "%s", pyjson.Repr(key))
+		raise("KeyError", "%s", jsonvalue.Repr(key))
 	case []any, []string:
 		raise("TypeError", "list indices must be integers or slices, not str")
 	case string:
@@ -119,7 +119,7 @@ func str(value any) string {
 	case int:
 		return strconv.Itoa(v)
 	}
-	return pyjson.Str(value)
+	return jsonvalue.Str(value)
 }
 
 func repr(value any) string {
@@ -138,13 +138,13 @@ func repr(value any) string {
 		parts := make([]string, 0, v.Len())
 		for _, key := range v.Keys() {
 			entry, _ := v.Get(key)
-			parts = append(parts, pyjson.Repr(key)+": "+repr(entry))
+			parts = append(parts, jsonvalue.Repr(key)+": "+repr(entry))
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	case time.Time:
 		return reprTime(v)
 	}
-	return pyjson.Repr(value)
+	return jsonvalue.Repr(value)
 }
 
 // tomlTimeKind is the Python type tomllib gives a TOML date-time: date, time (the local kinds BurntSushi/toml marks
@@ -210,7 +210,7 @@ func truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0
 	case int:
 		return v != 0
@@ -238,7 +238,7 @@ func asInt(value any) (int64, bool) {
 		return v, true
 	case int:
 		return int64(v), true
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return v.Int64()
 		}
@@ -255,7 +255,7 @@ func asNumber(value any) (float64, bool) {
 		return float64(v), true
 	case float64:
 		return v, true
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64(), true
 	}
 	return 0, false

@@ -22,7 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/engram/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Timeout bounds one CLI run.
@@ -37,7 +37,7 @@ type Deps struct {
 	Stdout, Stderr io.Writer // os.Stdout, os.Stderr
 }
 
-type object = *pyjson.Object
+type object = *jsonvalue.Object
 
 func get(o object, key string) any {
 	value, _ := o.Get(key)
@@ -86,7 +86,7 @@ func cli(environ []string, args []string, cwd *string, stdin string) (object, er
 	if err != nil {
 		return nil, err
 	}
-	value, err := pyjson.Decode(stdout.Bytes())
+	value, err := jsonvalue.Decode(stdout.Bytes())
 	if err != nil {
 		return nil, nil
 	}
@@ -102,7 +102,7 @@ func truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0
 	case []any:
 		return len(v) > 0
@@ -165,15 +165,15 @@ func handle(environ []string, harness string, payload any) (any, error) {
 			return nil, nil
 		}
 		if harness == "antigravity" {
-			return pyjson.NewObject("injectSteps", []any{pyjson.NewObject("systemMessage",
-				pyjson.NewObject("systemMessage", context))}), nil
+			return jsonvalue.NewObject("injectSteps", []any{jsonvalue.NewObject("systemMessage",
+				jsonvalue.NewObject("systemMessage", context))}), nil
 		}
-		return pyjson.NewObject("hookSpecificOutput", pyjson.NewObject("hookEventName", "SessionStart",
+		return jsonvalue.NewObject("hookSpecificOutput", jsonvalue.NewObject("hookEventName", "SessionStart",
 			"additionalContext", context)), nil
 	case "PostCompact":
 		summary := ""
 		if value := get(data, "compact_summary"); truthy(value) {
-			summary = strings.TrimFunc(pyjson.Str(value), isSpace)
+			summary = strings.TrimFunc(jsonvalue.Str(value), isSpace)
 		}
 		if summary != "" {
 			_, err := cli(environ, []string{"checkpoint"}, cwd, summary)
@@ -201,17 +201,17 @@ func Main(argv []string, deps Deps) int {
 	}
 	var payload any
 	if data, err := io.ReadAll(stdin); err == nil && utf8.Valid(data) {
-		payload, _ = pyjson.Decode(data)
+		payload, _ = jsonvalue.Decode(data)
 	}
 	reply, err := handle(environ, harness, payload)
 	if err != nil {
 		reply = nil
 	}
 	if reply == nil && harness == "antigravity" {
-		reply = pyjson.NewObject()
+		reply = jsonvalue.NewObject()
 	}
 	if reply != nil {
-		text, _ := pyjson.Dumps(reply, jsonout.Options{})
+		text, _ := jsonvalue.Dumps(reply, jsonout.Options{})
 		io.WriteString(stdout, text+"\n")
 	}
 	return 0

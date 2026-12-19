@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -25,11 +25,11 @@ type LaneBackend interface {
 	provider.Provider
 	Unresponsive() string   // the error code of a call the multiplexer did not answer in time
 	RestoresIdentity() bool // a look gives a restarted harness its lane name back
-	OwnPane() (*pyjson.Object, error)
-	Panes(timeout *float64) ([]*pyjson.Object, error)
-	Look(lane string, restore bool, record *pyjson.Object) Look
+	OwnPane() (*jsonvalue.Object, error)
+	Panes(timeout *float64) ([]*jsonvalue.Object, error)
+	Look(lane string, restore bool, record *jsonvalue.Object) Look
 	LookTime(pane string) *float64
-	RestoreIdentity(lane string, record *pyjson.Object) bool
+	RestoreIdentity(lane string, record *jsonvalue.Object) bool
 	AgentName(pane string) (string, error)
 	NamedAgent(name string) string
 	// WaitState is (state, "") or ("", error); a blocked state carries its dialog text in the second value, a settled
@@ -41,8 +41,8 @@ type LaneBackend interface {
 	ScreenText(lane string, lines int) (*string, string)
 	LaneSendKeys(target string, keys ...string) error
 	ShellPID(pane string) (int, error)
-	OpenLane(name, workspace, cwd string, created *pyjson.Object, movedCwd bool, env [][2]string, argv []string,
-		generation string) (*pyjson.Object, error)
+	OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string, argv []string,
+		generation string) (*jsonvalue.Object, error)
 	StartAgent(name, kind, pane string, env [][2]string, argv []string) error
 	CloseLane(pane string) error
 	Notice(title, body string, sound bool, timeout *float64) (string, error) // "" when shown
@@ -73,16 +73,16 @@ func userHome() string {
 // PickWorkspace is `lane start --workspace value` as the ID of one of rows: an exact ID first, else the one row
 // labeled value.
 func PickWorkspace(rows any, value, key, what, listing string) (string, error) {
-	items, _ := pyjson.List(rows)
-	var found []*pyjson.Object
+	items, _ := jsonvalue.List(rows)
+	var found []*jsonvalue.Object
 	for _, item := range items {
-		if row, ok := item.(*pyjson.Object); ok {
+		if row, ok := item.(*jsonvalue.Object); ok {
 			if id, ok := row.Value(key).(string); ok && id != "" {
 				found = append(found, row)
 			}
 		}
 	}
-	var matches []*pyjson.Object
+	var matches []*jsonvalue.Object
 	for _, row := range found {
 		if row.Value(key) == value {
 			matches = append(matches, row)
@@ -90,7 +90,7 @@ func PickWorkspace(rows any, value, key, what, listing string) (string, error) {
 	}
 	if len(matches) == 0 {
 		for _, row := range found {
-			if pyjson.Eq(row.Value("label"), value) {
+			if jsonvalue.Eq(row.Value("label"), value) {
 				matches = append(matches, row)
 			}
 		}
@@ -131,7 +131,7 @@ var newBackend = func(name string) LaneBackend {
 }
 
 // RecordBackend is the backend a record names: its `backend`, else herdr; "" for no record.
-func RecordBackend(record *pyjson.Object) string {
+func RecordBackend(record *jsonvalue.Object) string {
 	if record.Len() == 0 {
 		return ""
 	}
@@ -151,7 +151,7 @@ func PaneBackend(pane any) string {
 }
 
 // PaneIDs is the pane IDs of a provider's panes() rows.
-func PaneIDs(rows []*pyjson.Object) map[string]bool {
+func PaneIDs(rows []*jsonvalue.Object) map[string]bool {
 	out := map[string]bool{}
 	for _, row := range rows {
 		if pane, ok := row.Value("pane_id").(string); ok && pane != "" {
@@ -165,7 +165,7 @@ func PaneIDs(rows []*pyjson.Object) map[string]bool {
 type LocalPanes struct {
 	live     map[string]map[string]bool // nil value: that multiplexer cannot be asked
 	liveRead map[string]bool
-	own      map[string]*pyjson.Object
+	own      map[string]*jsonvalue.Object
 	ownRead  map[string]bool
 	ownError map[string]string
 	lister   func(name string) map[string]bool // a Listing's own listing (admission.go), else nil
@@ -174,7 +174,7 @@ type LocalPanes struct {
 // NewLocalPanes is LocalPanes(seed).
 func NewLocalPanes(seed map[string]map[string]bool) *LocalPanes {
 	panes := &LocalPanes{live: map[string]map[string]bool{}, liveRead: map[string]bool{},
-		own: map[string]*pyjson.Object{}, ownRead: map[string]bool{}, ownError: map[string]string{}}
+		own: map[string]*jsonvalue.Object{}, ownRead: map[string]bool{}, ownError: map[string]string{}}
 	for name, live := range seed {
 		panes.live[name], panes.liveRead[name] = live, true
 	}
@@ -200,7 +200,7 @@ func (l *LocalPanes) Live(name string) map[string]bool {
 }
 
 // Own is the caller's own pane there (nil when that multiplexer cannot be asked, or it has none there).
-func (l *LocalPanes) Own(name string) *pyjson.Object {
+func (l *LocalPanes) Own(name string) *jsonvalue.Object {
 	if !l.ownRead[name] {
 		l.ownRead[name] = true
 		own, err := Named(name).OwnPane()

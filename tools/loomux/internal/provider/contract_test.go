@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -128,7 +128,7 @@ func TestResolveWorkspaceTakesAnIDOrALabelAndRefusesAnUnknownOne(t *testing.T) {
 
 // test_pick_workspace_refuses_a_label_several_workspaces_share
 func TestPickWorkspaceRefusesALabelSeveralWorkspacesShare(t *testing.T) {
-	rows, _ := pyjson.Loads(`[{"id": "a", "label": "dup"}, {"id": "b", "label": "dup"}, {"id": "dup2", "label": "x"}]`)
+	rows, _ := jsonvalue.DecodeString(`[{"id": "a", "label": "dup"}, {"id": "b", "label": "dup"}, {"id": "dup2", "label": "x"}]`)
 	if got, err := provider.PickWorkspace(rows, "b", "id", "Rex session", "rex ls"); err != nil || got != "b" {
 		t.Fatal(got, err)
 	}
@@ -155,7 +155,7 @@ func TestOpenPaneRunsTheCommandWithItsEnvInALabeledUnfocusedPane(t *testing.T) {
 		pane := h.paneOf(ids)
 		for _, key := range h.p.IDKeys() {
 			if !ids.Has(key) {
-				t.Fatal("no", key, pyjson.Dump(ids))
+				t.Fatal("no", key, jsonvalue.Dump(ids))
 			}
 		}
 		h.waitFor("the program's output", func() bool { return strings.Contains(h.output(pane), "hello opened") })

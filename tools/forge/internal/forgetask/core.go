@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const configPath = ".agents/forge.toml"
@@ -232,7 +232,7 @@ func pyOSError(err error) string {
 			text = strings.ToUpper(text[:1]) + text[1:]
 		}
 		if errors.As(err, &pathError) {
-			return fmt.Sprintf("[Errno %d] %s: %s", int(errno), text, pyjson.Repr(pathError.Path))
+			return fmt.Sprintf("[Errno %d] %s: %s", int(errno), text, jsonvalue.Repr(pathError.Path))
 		}
 		return fmt.Sprintf("[Errno %d] %s", int(errno), text)
 	}
@@ -335,7 +335,7 @@ func (a *app) ghJSON(args ...string) (any, error) {
 
 // loads is json.loads, raising the Python's JSONDecodeError on a malformed document.
 func loads(text string) any {
-	value, err := pyjson.Decode([]byte(text))
+	value, err := jsonvalue.Decode([]byte(text))
 	if err != nil {
 		raise("json.decoder.JSONDecodeError", "%s", err)
 	}

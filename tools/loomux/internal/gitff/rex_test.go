@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 type obj = map[string]any
@@ -145,7 +145,7 @@ func TestNoRexInstalledIsSilentAndRexBinDirIsTheFallback(t *testing.T) {
 // test_rex_path_reads_urls_and_plain_paths
 func TestRexPathReadsURLsAndPlainPaths(t *testing.T) {
 	decode := func(text string) any {
-		value, err := pyjson.Loads(text)
+		value, err := jsonvalue.DecodeString(text)
 		if err != nil {
 			t.Fatal(err)
 		}

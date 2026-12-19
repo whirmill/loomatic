@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -26,14 +26,14 @@ type fakeLane struct {
 	ListingS             float64 // how long Panes takes to list (past a caller's timeout: unresponsive)
 
 	// A test's stand-ins for one member (mock.patch.object): each nil for the fake's own.
-	onLook         func(lane string, restore bool, record *pyjson.Object) Look
+	onLook         func(lane string, restore bool, record *jsonvalue.Object) Look
 	onSubmit       func(lane, text string) (*string, string, string)
 	onServerID     func() (string, error)
 	onPaneInstance func(pane string) (string, error)
 	onNotice       func(title, body string) string // why a notice was not shown ("" when it was)
 	opened         func(*fakes.Pane)               // fields every pane OpenLane adds gets
 	onWaitState    func(target string, until []string, timeoutMS int) (string, string)
-	onPanes        func() []*pyjson.Object // Panes' rows, as a test writes them (malformed ones included)
+	onPanes        func() []*jsonvalue.Object // Panes' rows, as a test writes them (malformed ones included)
 }
 
 func (f *fakeLane) ServerID() (string, error) {
@@ -77,16 +77,16 @@ func (f *fakeLane) AddLane(lane, agent, workspace string, fields ...func(*fakes.
 func (f *fakeLane) Unresponsive() string   { return "fake_unresponsive" }
 func (f *fakeLane) RestoresIdentity() bool { return false }
 
-func (f *fakeLane) OwnPane() (*pyjson.Object, error) {
+func (f *fakeLane) OwnPane() (*jsonvalue.Object, error) {
 	f.record("own_pane")
 	pane, ok := f.Provider.Panes[f.Own]
 	if !ok {
 		return nil, provider.Fail("cannot find your own fake pane: pass --workspace")
 	}
-	return pyjson.NewObject("pane_id", pane.PaneID, "tab_id", nil, "workspace_id", pane.Workspace, "label", pane.Label), nil
+	return jsonvalue.NewObject("pane_id", pane.PaneID, "tab_id", nil, "workspace_id", pane.Workspace, "label", pane.Label), nil
 }
 
-func (f *fakeLane) Panes(timeout *float64) ([]*pyjson.Object, error) {
+func (f *fakeLane) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 	if timeout == nil {
 		f.record("panes", false, nil)
 	} else {
@@ -98,21 +98,21 @@ func (f *fakeLane) Panes(timeout *float64) ([]*pyjson.Object, error) {
 	if f.onPanes != nil {
 		return f.onPanes(), nil
 	}
-	var out []*pyjson.Object
+	var out []*jsonvalue.Object
 	for _, id := range f.Order {
-		out = append(out, pyjson.NewObject("pane_id", id, "label", f.Provider.Panes[id].Label))
+		out = append(out, jsonvalue.NewObject("pane_id", id, "label", f.Provider.Panes[id].Label))
 	}
 	return out, nil
 }
 
-func (f *fakeLane) Look(lane string, restore bool, record *pyjson.Object) Look {
+func (f *fakeLane) Look(lane string, restore bool, record *jsonvalue.Object) Look {
 	if f.onLook != nil {
 		return f.onLook(lane, restore, record)
 	}
 	return f.look(lane, restore, record)
 }
 
-func (f *fakeLane) look(lane string, restore bool, record *pyjson.Object) Look {
+func (f *fakeLane) look(lane string, restore bool, record *jsonvalue.Object) Look {
 	f.record("look", lane)
 	pane := f.LanePane(lane, record)
 	if pane == nil {
@@ -132,7 +132,7 @@ func (f *fakeLane) LookTime(pane string) *float64 {
 	return nil
 }
 
-func (f *fakeLane) RestoreIdentity(string, *pyjson.Object) bool { return false }
+func (f *fakeLane) RestoreIdentity(string, *jsonvalue.Object) bool { return false }
 
 func (f *fakeLane) AgentName(pane string) (string, error) {
 	found, ok := f.Provider.Panes[pane]
@@ -260,12 +260,12 @@ func (f *fakeLane) ShellPID(pane string) (int, error) {
 	return found.PID, nil
 }
 
-func (f *fakeLane) OpenLane(name, workspace, cwd string, created *pyjson.Object, movedCwd bool, env [][2]string,
-	argv []string, generation string) (*pyjson.Object, error) {
+func (f *fakeLane) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
+	argv []string, generation string) (*jsonvalue.Object, error) {
 	f.record("open_lane", name, workspace)
 	var pane string
 	if created.Len() > 0 {
-		root, _ := created.Value("root_pane").(*pyjson.Object)
+		root, _ := created.Value("root_pane").(*jsonvalue.Object)
 		pane, _ = root.Value("pane_id").(string)
 		if found, ok := f.Provider.Panes[pane]; ok {
 			found.Label = name
@@ -290,7 +290,7 @@ func (f *fakeLane) OpenLane(name, workspace, cwd string, created *pyjson.Object,
 			}
 		})
 	}
-	return pyjson.NewObject("tab", pyjson.NewObject("tab_id", "tab-"+pane), "root_pane", pyjson.NewObject("pane_id", pane)), nil
+	return jsonvalue.NewObject("tab", jsonvalue.NewObject("tab_id", "tab-"+pane), "root_pane", jsonvalue.NewObject("pane_id", pane)), nil
 }
 
 func (f *fakeLane) StartAgent(name, kind, pane string, env [][2]string, argv []string) error {
@@ -430,7 +430,7 @@ func (e *engine) run(argv ...string) (int, string, string) {
 // lane is a started lane: its pane on the fake (its agent agent) and its start record, as start leaves them.
 func (e *engine) lane(lane, agent string, fields ...func(*fakes.Pane)) string {
 	pane := e.fake.AddLane(lane, agent, "", fields...)
-	record := pyjson.NewObject("pane_id", pane, "tab_id", "tab-"+pane, "workspace_id", "ws1", "kind", "claude", "cwd", e.base,
+	record := jsonvalue.NewObject("pane_id", pane, "tab_id", "tab-"+pane, "workspace_id", "ws1", "kind", "claude", "cwd", e.base,
 		"coordinator", e.fake.Own, "started", float64(time.Now().UnixNano())/1e9, "generation", "gen-"+lane)
 	if e.name != "herdr" {
 		record.Set("backend", e.name)
@@ -492,7 +492,7 @@ func (e *engine) where(pane string) Instance {
 }
 
 // assignment is the current assignment record of pane (a bare pane's, or lane's) and its directory.
-func (e *engine) assignment(pane, lane string) (*pyjson.Object, string) {
+func (e *engine) assignment(pane, lane string) (*jsonvalue.Object, string) {
 	resetCtx()
 	loadConfig()
 	where := e.where(pane)
@@ -504,15 +504,15 @@ func (e *engine) assignment(pane, lane string) (*pyjson.Object, string) {
 }
 
 // startRecord is the lane's start record (nil without one).
-func (e *engine) startRecord(lane string) *pyjson.Object {
+func (e *engine) startRecord(lane string) *jsonvalue.Object {
 	resetCtx()
 	loadConfig()
 	return StartRecord(lane)
 }
 
 // updateStart changes the lane's start record.
-func (e *engine) updateStart(lane string, change func(*pyjson.Object)) {
-	if _, err := UpdateRecord(e.statePath(lane, ".lane"), func(data *pyjson.Object) bool { change(data); return true }, false,
+func (e *engine) updateStart(lane string, change func(*jsonvalue.Object)) {
+	if _, err := UpdateRecord(e.statePath(lane, ".lane"), func(data *jsonvalue.Object) bool { change(data); return true }, false,
 		nil); err != nil {
 		e.t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func (e *engine) updateStart(lane string, change func(*pyjson.Object)) {
 // start record names: its result file.
 func (e *engine) assign(lane, path string) string {
 	where := e.where(e.fake.NamedAgent(lane))
-	e.updateStart(lane, func(data *pyjson.Object) { data.Set("server", where.Server); data.Set("instance", where.Instance) })
+	e.updateStart(lane, func(data *jsonvalue.Object) { data.Set("server", where.Server); data.Set("instance", where.Instance) })
 	if path == "" {
 		path = e.result(lane)
 	}

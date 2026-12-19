@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/discord/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // routeKey is the rate-limit route: ids are generic except the major parameter after channels/guilds/webhooks.
@@ -143,7 +143,7 @@ func (c *Client) request(method, requestPath string, query Query, body any, reas
 		}
 		headers["Content-Type"], data = contentType, multipart
 	} else if body != nil {
-		text, err := pyjson.Dumps(body, jsonout.Options{})
+		text, err := jsonvalue.Dumps(body, jsonout.Options{})
 		if err != nil {
 			return nil, err
 		}
@@ -194,7 +194,7 @@ func (c *Client) request(method, requestPath string, query Query, body any, reas
 		if len(raw) == 0 {
 			return nil, nil
 		}
-		value, err := pyjson.Decode(raw)
+		value, err := jsonvalue.Decode(raw)
 		if err != nil {
 			return nil, discordError(fmt.Sprintf("HTTP %d: response is not JSON", status))
 		}
@@ -262,11 +262,11 @@ func pyFloat(text string) (float64, bool) {
 
 // retryAfter is the JSON body's retry_after, else the Retry-After header, else 1 second.
 func retryAfter(headers map[string]string, raw []byte) float64 {
-	if payload, err := pyjson.Decode(raw); err == nil {
+	if payload, err := jsonvalue.Decode(raw); err == nil {
 		if o, ok := payload.(object); ok {
 			value, _ := o.Get("retry_after")
 			switch v := value.(type) {
-			case bool, pyjson.Number:
+			case bool, jsonvalue.Number:
 				return asFloat(v)
 			case string:
 				if number, ok := pyFloat(v); ok {
@@ -286,12 +286,12 @@ func retryAfter(headers map[string]string, raw []byte) float64 {
 func errorText(status int, raw []byte) string {
 	var detail string
 	var payload object
-	decoded, err := pyjson.Decode(raw)
+	decoded, err := jsonvalue.Decode(raw)
 	if o, ok := decoded.(object); err == nil && ok {
 		payload = o
 		detail = fmt.Sprintf("%s (code %s)", str(getOr(o, "message", "")), str(getOr(o, "code", "?")))
 		if errs := get(o, "errors"); truthy(errs) {
-			text, _ := pyjson.Dumps(errs, jsonout.Options{})
+			text, _ := jsonvalue.Dumps(errs, jsonout.Options{})
 			detail += ": " + truncateRunes(text, 300)
 		}
 	} else {

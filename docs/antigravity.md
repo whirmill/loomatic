@@ -2,7 +2,7 @@
 
 The Antigravity CLI (`agy`, Google) is the fourth root harness, beside Pi, Claude
 Code and Codex. Like them it is a **default** component (`antigravity`) on every
-platform, so a plain `bootstrap.py install` installs and syncs it; signing in with
+platform, so a plain `installer/sync install` installs and syncs it; signing in with
 a Google account stays the user's step. The tested CLI is **1.5.28**.
 
 ## Account and models

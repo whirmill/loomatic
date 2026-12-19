@@ -41,7 +41,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const (
@@ -529,7 +529,7 @@ func watchdogInput(payload string) (string, []string, string, float64, float64, 
 	if len(payload) > watchdogPayloadMax {
 		return "", nil, "", 0, 0, false
 	}
-	data, err := pyjson.Decode([]byte(payload))
+	data, err := jsonvalue.Decode([]byte(payload))
 	values, isList := data.([]any)
 	if err != nil || !isList || len(values) != 5 {
 		return "", nil, "", 0, 0, false
@@ -555,7 +555,7 @@ func watchdogInput(payload string) (string, []string, string, float64, float64, 
 		return "", nil, "", 0, 0, false
 	}
 	bounded := func(value any) (float64, bool) {
-		number, isNumber := value.(pyjson.Number)
+		number, isNumber := value.(jsonvalue.Number)
 		if !isNumber {
 			return 0, false
 		}

@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/discord/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Transport sends one API request; HTTP errors are responses too. Header names come back lower-case. A network
@@ -150,7 +150,7 @@ func multipartBody(payload object, uploads []Upload) (string, []byte, error) {
 		}
 		boundary = "discord-cli-" + hex.EncodeToString(random)
 	}
-	payloadJSON, err := pyjson.Dumps(payload, jsonout.Options{UTF8: true})
+	payloadJSON, err := jsonvalue.Dumps(payload, jsonout.Options{UTF8: true})
 	if err != nil {
 		return "", nil, err
 	}

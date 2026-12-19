@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const procStatBefore = "cpu  1000 100 500 8000 400 0 50 0 0 0\ncpu0 500 50 250 4000 200 0 25 0 0 0\nintr 12345\n"
@@ -19,7 +19,7 @@ const iostatText = "      cpu    load average\n us sy id   1m   5m   15m\n  6  5
 	" 96  3  1  2.09 2.46 2.43\n"
 
 // cpuReport is the in-process report with the injected sampler, the constants given set.
-func cpuReport(t *testing.T, sampler func(float64) (*float64, string), constants string) *pyjson.Object {
+func cpuReport(t *testing.T, sampler func(float64) (*float64, string), constants string) *jsonvalue.Object {
 	inProcess(t, filepath.Join(t.TempDir(), "heavy"), constants)
 	os.Unsetenv("LANE_HEAVY_MAX")
 	report, err := Deps{Sampler: sampler}.statusReport(false, true)
@@ -64,15 +64,15 @@ func TestStatusReportCarriesTheInjectedSample(t *testing.T) {
 		return sample(42.04), ""
 	}, "{}")
 	want(t, windows, []float64{1.0})
-	want(t, pyjson.Dump(report.Value("cpu_busy_pct")), "42.0")
+	want(t, jsonvalue.Dump(report.Value("cpu_busy_pct")), "42.0")
 	if report.Has("cpu_note") || len(report.Value("load").([]any)) != 3 {
-		t.Fatal(pyjson.Dump(report))
+		t.Fatal(jsonvalue.Dump(report))
 	}
 	tuned := cpuReport(t, func(window float64) (*float64, string) {
 		windows = append(windows, window)
 		return sample(5), ""
 	}, `{"mux_heavy.CPU_SAMPLE_S": 2}`)
-	want(t, []any{windows[len(windows)-1], pyjson.Dump(tuned.Value("cpu_sample_s"))}, []any{2.0, "2.0"})
+	want(t, []any{windows[len(windows)-1], jsonvalue.Dump(tuned.Value("cpu_sample_s"))}, []any{2.0, "2.0"})
 }
 
 // test_a_failed_or_disabled_sample_reports_none_with_a_note

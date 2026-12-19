@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // ResumeArgs is how each harness resumes one session, by ID.
@@ -23,10 +23,10 @@ func ValidSession(session any) bool {
 
 // HookSessionOf is the session in a lane session hook's <lane>/.meta/session when it is of this lane's start and a
 // safe argv word; "" otherwise.
-func HookSessionOf(data any, record *pyjson.Object) string {
-	object, ok := data.(*pyjson.Object)
-	if !ok || !pyjson.Eq(object.Value("generation"), record.Value("generation")) ||
-		!pyjson.Eq(object.Value("harness"), record.Value("kind")) || !ValidSession(object.Value("session")) {
+func HookSessionOf(data any, record *jsonvalue.Object) string {
+	object, ok := data.(*jsonvalue.Object)
+	if !ok || !jsonvalue.Eq(object.Value("generation"), record.Value("generation")) ||
+		!jsonvalue.Eq(object.Value("harness"), record.Value("kind")) || !ValidSession(object.Value("session")) {
 		return ""
 	}
 	return object.Value("session").(string)
@@ -36,7 +36,7 @@ func HookSessionOf(data any, record *pyjson.Object) string {
 func ResumeArgv(kind, session string) ([]string, error) {
 	args, ok := ResumeArgs[kind]
 	if !ok {
-		return nil, fmt.Errorf("no resume arguments for %s", pyjson.Quote(kind))
+		return nil, fmt.Errorf("no resume arguments for %s", jsonvalue.Quote(kind))
 	}
 	if !ValidSession(session) {
 		return nil, fmt.Errorf("not a session reference")

@@ -693,8 +693,9 @@ func (r ciRepo) patternBase(item string) string {
 	return filepath.Clean(filepath.Join(r.root, strings.TrimSuffix(item, "/...")))
 }
 
-// goPackagesMissed is the Go packages of a unit no pattern (./dir/... or ./dir) reaches, and any pattern outside
-// the unit (its workflow runs its own packages).
+// goPackagesMissed is the Go packages of a unit no pattern (./dir/... or ./dir) reaches, any pattern outside the
+// unit (its workflow runs its own packages) and any pattern that reaches none of its packages (a package moved or
+// deleted, which go test would fail on).
 func (r ciRepo) goPackagesMissed(unit ciUnit, packages []string) []string {
 	directories := r.goPackageDirs(unit)
 	if len(directories) == 0 {
@@ -703,7 +704,10 @@ func (r ciRepo) goPackagesMissed(unit ciUnit, packages []string) []string {
 	unitDir := filepath.Join(r.root, unit.directory)
 	var found []string
 	for _, item := range packages {
-		if !within(r.patternBase(item), unitDir) {
+		base := r.patternBase(item)
+		if !within(base, unitDir) || !slices.ContainsFunc(directories, func(directory string) bool {
+			return directory == base || (strings.HasSuffix(item, "/...") && within(directory, base))
+		}) {
 			found = append(found, item)
 		}
 	}
@@ -1464,6 +1468,8 @@ func TestAGoUnitWorkflowRunsEveryPackageOfItsUnit(t *testing.T) {
 		{[]string{"./tools/demo/cmd/demo", "./tools/demo/internal/..."}, nil},
 		{[]string{"./tools/demo/cmd/..."}, []string{"tools/demo/internal/core"}},
 		{[]string{"./tools/demo/...", "./tools/other/..."}, []string{"./tools/other/..."}},
+		{[]string{"./tools/demo/...", "./tools/demo/internal/gone"}, []string{"./tools/demo/internal/gone"}},
+		{[]string{"./tools/demo/...", "./tools/demo/internal/gone/..."}, []string{"./tools/demo/internal/gone/..."}},
 	} {
 		r := syntheticRepo(t)
 		expectProblems(t, r.goPackagesMissed(r.mustUnits()["demo"], check.packages), check.missed...)

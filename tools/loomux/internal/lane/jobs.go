@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 var etimePattern = regexp.MustCompile(`^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$`)
@@ -177,7 +177,7 @@ func OwnMuxJob(target, pane string, since float64) *Job {
 	if since == 0 || target == "" {
 		return nil
 	}
-	var record *pyjson.Object
+	var record *jsonvalue.Object
 	if LaneName.MatchString(target) {
 		record = StartRecord(target)
 	}
@@ -195,18 +195,18 @@ func OwnMuxJob(target, pane string, since float64) *Job {
 			continue
 		}
 		if lane != "" {
-			if !pyjson.Eq(row.Value("owner_lane"), lane) {
+			if !jsonvalue.Eq(row.Value("owner_lane"), lane) {
 				continue
 			}
-			if pyjson.Truthy(generation) && row.Truthy("owner_generation") &&
-				!pyjson.Eq(row.Value("owner_generation"), generation) {
+			if jsonvalue.Truthy(generation) && row.Truthy("owner_generation") &&
+				!jsonvalue.Eq(row.Value("owner_generation"), generation) {
 				continue
 			}
-		} else if pane == "" || !pyjson.Eq(row.Value("owner_pane"), pane) || row.Truthy("owner_lane") {
+		} else if pane == "" || !jsonvalue.Eq(row.Value("owner_pane"), pane) || row.Truthy("owner_lane") {
 			continue
 		}
 		pid := 0
-		if number, ok := pyjson.Int(row.Value("pid")); ok {
+		if number, ok := jsonvalue.Int(row.Value("pid")); ok {
 			pid = int(number)
 		}
 		return &Job{pid, "loomux-job", orDefault(row.Str("name"), "?"), floatOf(row.Value("duration_s"))}

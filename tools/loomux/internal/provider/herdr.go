@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -52,23 +52,23 @@ func HerdrHostsOf(data any) ([]shared.Host, bool) {
 	}
 	hosts := []shared.Host{}
 	for _, item := range rows {
-		row, ok := item.(*pyjson.Object)
+		row, ok := item.(*jsonvalue.Object)
 		if !ok || !row.Truthy("target") {
 			continue
 		}
 		name := row.Value("label")
-		if !pyjson.Truthy(name) {
+		if !jsonvalue.Truthy(name) {
 			name = row.Value("id")
 		}
-		if !pyjson.Truthy(name) {
+		if !jsonvalue.Truthy(name) {
 			name = row.Value("target")
 		}
-		host := shared.Host{Backend: "herdr", Name: pyjson.Str(name), Enabled: true}
+		host := shared.Host{Backend: "herdr", Name: jsonvalue.Str(name), Enabled: true}
 		if id, present := row.Get("id"); present && id != nil {
-			host.ID = shared.Ptr(pyjson.Str(id))
+			host.ID = shared.Ptr(jsonvalue.Str(id))
 		}
 		if enabled, present := row.Get("enabled"); present {
-			host.Enabled = pyjson.Truthy(enabled)
+			host.Enabled = jsonvalue.Truthy(enabled)
 		}
 		if target := UsableTarget(row.Value("target")); target != "" {
 			host.SSHTarget = shared.Ptr(target)
@@ -91,12 +91,12 @@ func NewHerdrStream(panes []string, socket, prefix string) (*HerdrStream, error)
 	if socket == "" {
 		return nil, Coded(prefix+"no Herdr socket for this session", EventsUnavailable)
 	}
-	var subscriptions []*pyjson.Object
+	var subscriptions []*jsonvalue.Object
 	for _, pane := range panes {
-		subscriptions = append(subscriptions, pyjson.NewObject("type", "pane.agent_status_changed", "pane_id", pane))
+		subscriptions = append(subscriptions, jsonvalue.NewObject("type", "pane.agent_status_changed", "pane_id", pane))
 	}
-	subscriptions = append(subscriptions, pyjson.NewObject("type", "pane.exited"),
-		pyjson.NewObject("type", "pane.closed"), pyjson.NewObject("type", "pane.moved"))
+	subscriptions = append(subscriptions, jsonvalue.NewObject("type", "pane.exited"),
+		jsonvalue.NewObject("type", "pane.closed"), jsonvalue.NewObject("type", "pane.moved"))
 	events, err := Subscribe(subscriptions, socket, 5)
 	if err != nil {
 		return nil, Coded(prefix+err.Error(), EventsUnavailable)
@@ -116,7 +116,7 @@ func (s *HerdrStream) Next(timeout float64) (*Event, error) {
 	if event == nil {
 		return nil, nil
 	}
-	name := strings.ReplaceAll(pyjson.Str(event.Value("event")), ".", "_")
+	name := strings.ReplaceAll(jsonvalue.Str(event.Value("event")), ".", "_")
 	data := event.Value("data")
 	pane := PaneOf(event)
 	var panes []string
@@ -124,12 +124,12 @@ func (s *HerdrStream) Next(timeout float64) (*Event, error) {
 		panes = append(panes, pane)
 	}
 	if name == "pane_exited" || name == "pane_closed" || name == "pane_moved" {
-		if previous := pyjson.Get(data, "previous_pane_id"); previous != nil && pyjson.Str(previous) != pane {
-			panes = append(panes, pyjson.Str(previous))
+		if previous := jsonvalue.Get(data, "previous_pane_id"); previous != nil && jsonvalue.Str(previous) != pane {
+			panes = append(panes, jsonvalue.Str(previous))
 		}
 		return &Event{Kind: "changed", Panes: panes, Moved: name == "pane_moved"}, nil
 	}
-	state := pyjson.Get(data, "agent_status")
+	state := jsonvalue.Get(data, "agent_status")
 	stateText, _ := state.(string)
 	return &Event{Kind: "state", Panes: panes, State: stateText, HasState: state != nil}, nil
 }
@@ -191,7 +191,7 @@ func (p *HerdrProvider) Argv(args []string) ([]string, error) {
 }
 
 // Herdr is one herdr call: its result, or the error with Herdr's error code as the message's tail.
-func (p *HerdrProvider) Herdr(timeout float64, args ...string) (*pyjson.Object, error) {
+func (p *HerdrProvider) Herdr(timeout float64, args ...string) (*jsonvalue.Object, error) {
 	argv, err := p.Argv(args)
 	if err != nil {
 		return nil, err
@@ -211,19 +211,19 @@ func (p *HerdrProvider) Herdr(timeout float64, args ...string) (*pyjson.Object, 
 	if raw == "" {
 		raw = "{}"
 	}
-	payload := pyjson.LoadsObject(raw)
+	payload := jsonvalue.DecodeObject(raw)
 	if payload == nil {
-		payload = pyjson.NewObject()
+		payload = jsonvalue.NewObject()
 	}
 	if done.Code == 0 {
-		if result, ok := payload.Value("result").(*pyjson.Object); ok {
+		if result, ok := payload.Value("result").(*jsonvalue.Object); ok {
 			return result, nil
 		}
-		return pyjson.NewObject(), nil
+		return jsonvalue.NewObject(), nil
 	}
-	detail, _ := payload.Value("error").(*pyjson.Object)
+	detail, _ := payload.Value("error").(*jsonvalue.Object)
 	code := detail.Value("code")
-	if !pyjson.Truthy(code) {
+	if !jsonvalue.Truthy(code) {
 		lines := shared.SplitLines(strings.TrimSpace(done.Stderr))
 		if len(lines) > 0 {
 			code = lines[0]
@@ -231,12 +231,12 @@ func (p *HerdrProvider) Herdr(timeout float64, args ...string) (*pyjson.Object, 
 			code = fmt.Sprintf("exit %d", done.Code)
 		}
 	}
-	text := pyjson.Str(code)
+	text := jsonvalue.Str(code)
 	return nil, Coded(fmt.Sprintf("herdr %s failed (%s)", CallName(args), text), text)
 }
 
 // PaneInfo is `herdr pane get`'s pane, or nil when there is no such pane.
-func (p *HerdrProvider) PaneInfo(pane string) (*pyjson.Object, error) {
+func (p *HerdrProvider) PaneInfo(pane string) (*jsonvalue.Object, error) {
 	result, err := p.Herdr(HerdrCallS, "pane", "get", pane)
 	if err != nil {
 		if code, _ := CodeOf(err); code == "pane_not_found" {
@@ -244,14 +244,14 @@ func (p *HerdrProvider) PaneInfo(pane string) (*pyjson.Object, error) {
 		}
 		return nil, err
 	}
-	if info, ok := result.Value("pane").(*pyjson.Object); ok && info.Len() > 0 {
+	if info, ok := result.Value("pane").(*jsonvalue.Object); ok && info.Len() > 0 {
 		return info, nil
 	}
-	return pyjson.NewObject(), nil
+	return jsonvalue.NewObject(), nil
 }
 
 func positivePID(value any) (int64, bool) {
-	pid, ok := pyjson.Int(value)
+	pid, ok := jsonvalue.Int(value)
 	return pid, ok && pid > 0
 }
 
@@ -261,7 +261,7 @@ func (p *HerdrProvider) PanePID(pane string) int64 {
 	if err != nil {
 		return 0
 	}
-	pid, _ := positivePID(pyjson.Get(result.Value("process_info"), "shell_pid"))
+	pid, _ := positivePID(jsonvalue.Get(result.Value("process_info"), "shell_pid"))
 	return pid
 }
 
@@ -286,9 +286,9 @@ func (p *HerdrProvider) owned(ids IDs, pane string, foundLabel any, label string
 
 func (p *HerdrProvider) OwnIDs() IDs {
 	if pane := OwnWorkspaceTerminal("herdr", nil); pane != "" {
-		return pyjson.NewObject("pane_id", pane, "pane_pid", int64(os.Getpid()))
+		return jsonvalue.NewObject("pane_id", pane, "pane_pid", int64(os.Getpid()))
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 func (p *HerdrProvider) OwnWorkspace() (string, error) {
@@ -300,11 +300,11 @@ func (p *HerdrProvider) OwnWorkspace() (string, error) {
 	if err != nil {
 		return "", Fail("cannot tell your Herdr workspace (%v); pass --workspace ID", err)
 	}
-	workspace := pyjson.Get(result.Value("pane"), "workspace_id")
-	if !pyjson.Truthy(workspace) {
+	workspace := jsonvalue.Get(result.Value("pane"), "workspace_id")
+	if !jsonvalue.Truthy(workspace) {
 		return "", Fail("cannot tell your Herdr workspace (herdr pane get names none); pass --workspace ID")
 	}
-	return pyjson.Str(workspace), nil
+	return jsonvalue.Str(workspace), nil
 }
 
 func (p *HerdrProvider) ResolveWorkspace(target string) (string, error) {
@@ -321,10 +321,10 @@ func (p *HerdrProvider) Workspaces() ([]Workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := pyjson.List(listing.Value("workspaces"))
+	rows, _ := jsonvalue.List(listing.Value("workspaces"))
 	var out []Workspace
 	for _, item := range rows {
-		if row, ok := item.(*pyjson.Object); ok && row.Truthy("workspace_id") {
+		if row, ok := item.(*jsonvalue.Object); ok && row.Truthy("workspace_id") {
 			out = append(out, Workspace{row.Str("workspace_id"), row.Str("label")})
 		}
 	}
@@ -370,7 +370,7 @@ func (p *HerdrProvider) PaneInstance(pane string) (string, error) {
 		}
 		return "", err
 	}
-	pid, ok := positivePID(pyjson.Get(result.Value("process_info"), "shell_pid"))
+	pid, ok := positivePID(jsonvalue.Get(result.Value("process_info"), "shell_pid"))
 	if !ok {
 		return "", Fail("cannot tell the instance of %s: Herdr names no shell PID for it", pane)
 	}
@@ -401,8 +401,8 @@ func (p *HerdrProvider) OpenPane(workspace, label, cwd string, argv []string, en
 	if err != nil {
 		return nil, err
 	}
-	pane := pyjson.Str(orNil(pyjson.Get(created.Value("root_pane"), "pane_id")))
-	tab := pyjson.Str(orNil(pyjson.Get(created.Value("tab"), "tab_id")))
+	pane := jsonvalue.Str(orNil(jsonvalue.Get(created.Value("root_pane"), "pane_id")))
+	tab := jsonvalue.Str(orNil(jsonvalue.Get(created.Value("tab"), "tab_id")))
 	if pane == "" {
 		return nil, Fail("herdr tab create returned no pane")
 	}
@@ -421,12 +421,12 @@ func (p *HerdrProvider) OpenPane(workspace, label, cwd string, argv []string, en
 		p.Herdr(HerdrCallS, "pane", "close", pane)
 		return nil, err
 	}
-	return pyjson.NewObject("workspace_id", workspace, "tab_id", tab, "pane_id", pane, "pane_pid", pid), nil
+	return jsonvalue.NewObject("workspace_id", workspace, "tab_id", tab, "pane_id", pane, "pane_pid", pid), nil
 }
 
 // orNil is `value or ""`.
 func orNil(value any) any {
-	if !pyjson.Truthy(value) {
+	if !jsonvalue.Truthy(value) {
 		return ""
 	}
 	return value
@@ -438,12 +438,12 @@ func (p *HerdrProvider) OpenWorkspace(workspaceLabel, label, cwd string, argv []
 		return nil, err
 	}
 	workspace := ""
-	if found, ok := made.Value("workspace").(*pyjson.Object); ok {
-		workspace = pyjson.Str(orNil(found.Value("workspace_id")))
+	if found, ok := made.Value("workspace").(*jsonvalue.Object); ok {
+		workspace = jsonvalue.Str(orNil(found.Value("workspace_id")))
 	}
 	idle := ""
-	if root, ok := made.Value("root_pane").(*pyjson.Object); ok {
-		idle = pyjson.Str(orNil(root.Value("pane_id")))
+	if root, ok := made.Value("root_pane").(*jsonvalue.Object); ok {
+		idle = jsonvalue.Str(orNil(root.Value("pane_id")))
 	}
 	defer func() {
 		if idle != "" {
@@ -458,10 +458,10 @@ func (p *HerdrProvider) OpenWorkspace(workspaceLabel, label, cwd string, argv []
 
 func (p *HerdrProvider) Locate(ids IDs, label string) (IDs, error) {
 	pane := ids.Value("pane_id")
-	if !pyjson.Truthy(pane) {
+	if !jsonvalue.Truthy(pane) {
 		return nil, nil
 	}
-	paneText := pyjson.Str(pane)
+	paneText := jsonvalue.Str(pane)
 	info, err := p.PaneInfo(paneText)
 	if err != nil {
 		return nil, err
@@ -472,7 +472,7 @@ func (p *HerdrProvider) Locate(ids IDs, label string) (IDs, error) {
 			return nil, err
 		}
 		if mine {
-			row := pyjson.NewObject("pane_id", orDefault(info.Value("pane_id"), paneText)).Update(info)
+			row := jsonvalue.NewObject("pane_id", orDefault(info.Value("pane_id"), paneText)).Update(info)
 			return moved(ids, row), nil
 		}
 	}
@@ -481,7 +481,7 @@ func (p *HerdrProvider) Locate(ids IDs, label string) (IDs, error) {
 		return nil, err
 	}
 	for _, row := range rows {
-		other := pyjson.Str(orNil(row.Value("pane_id")))
+		other := jsonvalue.Str(orNil(row.Value("pane_id")))
 		if other == "" || other == paneText {
 			continue
 		}
@@ -497,29 +497,29 @@ func (p *HerdrProvider) Locate(ids IDs, label string) (IDs, error) {
 }
 
 func orDefault(value, fallback any) any {
-	if pyjson.Truthy(value) {
+	if jsonvalue.Truthy(value) {
 		return value
 	}
 	return fallback
 }
 
-func moved(ids IDs, row *pyjson.Object) IDs {
+func moved(ids IDs, row *jsonvalue.Object) IDs {
 	out := ids.Copy()
-	out.Set("pane_id", pyjson.Str(row.Value("pane_id")))
+	out.Set("pane_id", jsonvalue.Str(row.Value("pane_id")))
 	out.Set("tab_id", orDefault(row.Value("tab_id"), ids.Value("tab_id")))
 	out.Set("workspace_id", orDefault(row.Value("workspace_id"), ids.Value("workspace_id")))
 	return out
 }
 
-func (p *HerdrProvider) labeled(label string) ([]*pyjson.Object, error) {
+func (p *HerdrProvider) labeled(label string) ([]*jsonvalue.Object, error) {
 	result, err := p.Herdr(HerdrCallS, "pane", "list")
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := pyjson.List(result.Value("panes"))
-	var out []*pyjson.Object
+	rows, _ := jsonvalue.List(result.Value("panes"))
+	var out []*jsonvalue.Object
 	for _, item := range rows {
-		if row, ok := item.(*pyjson.Object); ok && row.Value("label") == label {
+		if row, ok := item.(*jsonvalue.Object); ok && row.Value("label") == label {
 			out = append(out, row)
 		}
 	}
@@ -539,11 +539,11 @@ func (p *HerdrProvider) PaneBusy(pane string) (bool, error) {
 		}
 		return false, err
 	}
-	info, _ := result.Value("process_info").(*pyjson.Object)
+	info, _ := result.Value("process_info").(*jsonvalue.Object)
 	shell := info.Value("shell_pid")
-	rows, _ := pyjson.List(info.Value("foreground_processes"))
+	rows, _ := jsonvalue.List(info.Value("foreground_processes"))
 	for _, item := range rows {
-		if row, ok := item.(*pyjson.Object); ok && !pyjson.Eq(row.Value("pid"), shell) {
+		if row, ok := item.(*jsonvalue.Object); ok && !jsonvalue.Eq(row.Value("pid"), shell) {
 			return true, nil
 		}
 	}
@@ -555,17 +555,17 @@ func (p *HerdrProvider) ListPanes(workspace *string) ([]Pane, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := pyjson.List(result.Value("panes"))
+	rows, _ := jsonvalue.List(result.Value("panes"))
 	var out []Pane
 	for _, item := range rows {
-		row, ok := item.(*pyjson.Object)
+		row, ok := item.(*jsonvalue.Object)
 		if !ok || (workspace != nil && row.Value("workspace_id") != *workspace) {
 			continue
 		}
-		pane := Pane{PaneID: pyjson.Str(orNil(row.Value("pane_id"))), WindowID: row.Text("tab_id"),
+		pane := Pane{PaneID: jsonvalue.Str(orNil(row.Value("pane_id"))), WindowID: row.Text("tab_id"),
 			WorkspaceID: row.Text("workspace_id")}
 		if label, ok := row.Get("label"); ok && label != nil {
-			text := pyjson.Str(label)
+			text := jsonvalue.Str(label)
 			pane.Label = &text
 		}
 		out = append(out, pane)
@@ -584,20 +584,20 @@ func (p *HerdrProvider) ClosePane(pane string) error {
 }
 
 func (p *HerdrProvider) Describe(pane string) (string, string) {
-	call := func(args ...string) *pyjson.Object {
+	call := func(args ...string) *jsonvalue.Object {
 		result, err := p.Herdr(DescribeS, args...)
 		if err != nil {
-			return pyjson.NewObject()
+			return jsonvalue.NewObject()
 		}
 		return result
 	}
-	info, _ := call("pane", "get", pane).Value("pane").(*pyjson.Object)
+	info, _ := call("pane", "get", pane).Value("pane").(*jsonvalue.Object)
 	label, workspace := info.Str("label"), info.Str("workspace_id")
 	name := ""
 	if workspace != "" {
-		rows, _ := pyjson.List(call("workspace", "list").Value("workspaces"))
+		rows, _ := jsonvalue.List(call("workspace", "list").Value("workspaces"))
 		for _, item := range rows {
-			if row, ok := item.(*pyjson.Object); ok && row.Value("workspace_id") == workspace {
+			if row, ok := item.(*jsonvalue.Object); ok && row.Value("workspace_id") == workspace {
 				name = row.Str("label")
 				break
 			}
@@ -641,10 +641,10 @@ func (p *HerdrProvider) Capture(pane string, lines int) (string, error) {
 		if raw == "" {
 			raw = "{}"
 		}
-		code := pyjson.Get(pyjson.Get(pyjson.LoadsObject(raw), "error"), "code")
+		code := jsonvalue.Get(jsonvalue.Get(jsonvalue.DecodeObject(raw), "error"), "code")
 		text := fmt.Sprintf("exit %d", done.Code)
-		if pyjson.Truthy(code) {
-			text = pyjson.Str(code)
+		if jsonvalue.Truthy(code) {
+			text = jsonvalue.Str(code)
 		}
 		return "", Coded(fmt.Sprintf("herdr pane read failed (%s)", text), text)
 	}
@@ -659,11 +659,11 @@ func (p *HerdrProvider) AgentState(pane string) (string, error) {
 		}
 		return "", err
 	}
-	state := pyjson.Get(result.Value("agent"), "agent_status")
-	if !pyjson.Truthy(state) {
+	state := jsonvalue.Get(result.Value("agent"), "agent_status")
+	if !jsonvalue.Truthy(state) {
 		return "", nil
 	}
-	return pyjson.Str(state), nil
+	return jsonvalue.Str(state), nil
 }
 
 func (p *HerdrProvider) NamedAgentState(name string) (string, error) { return p.AgentState(name) }
@@ -714,7 +714,7 @@ func (p *HerdrProvider) SidebarStatus(ids IDs, label, source, state, text string
 	if found == nil {
 		return
 	}
-	pane := pyjson.Str(found.Value("pane_id"))
+	pane := jsonvalue.Str(found.Value("pane_id"))
 	var change []string
 	if state == "clear" {
 		change = []string{"--clear-title"}
@@ -791,8 +791,8 @@ func (p *HerdrProvider) ListHosts(timeout float64, env shared.Env) shared.HostLi
 }
 
 func (p *HerdrProvider) Where(label string, ids IDs) string {
-	return fmt.Sprintf("tab %s (pane %s, tab %s, workspace %s)", label, pyjson.Str(ids.Value("pane_id")),
-		pyjson.Str(ids.Value("tab_id")), pyjson.Str(ids.Value("workspace_id")))
+	return fmt.Sprintf("tab %s (pane %s, tab %s, workspace %s)", label, jsonvalue.Str(ids.Value("pane_id")),
+		jsonvalue.Str(ids.Value("tab_id")), jsonvalue.Str(ids.Value("workspace_id")))
 }
 
 func (p *HerdrProvider) ReadHint(pane Pane, workspace string) (string, string) {

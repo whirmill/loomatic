@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/cli"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -59,7 +59,7 @@ func (c *Core) locate(data Record, held bool) (provider.IDs, error) {
 	}
 	var moved []any
 	for _, key := range c.Provider.IDKeys() {
-		if !pyjson.Eq(found.Value(key), data.Value(key)) {
+		if !jsonvalue.Eq(found.Value(key), data.Value(key)) {
 			moved = append(moved, key, found.Value(key))
 		}
 	}
@@ -192,19 +192,19 @@ func (c *Core) OwnerFields() []any {
 func (c *Core) OwnerOf(data Record, panes map[string]*bool) (string, string) {
 	lane, pane := data.Value("owner_lane"), data.Value("owner_pane")
 	label := "-"
-	if pyjson.Truthy(lane) {
-		label = pyjson.Str(lane)
-	} else if pyjson.Truthy(pane) {
-		label = pyjson.Str(pane)
+	if jsonvalue.Truthy(lane) {
+		label = jsonvalue.Str(lane)
+	} else if jsonvalue.Truthy(pane) {
+		label = jsonvalue.Str(pane)
 	}
-	if !pyjson.Truthy(lane) && !pyjson.Truthy(pane) {
+	if !jsonvalue.Truthy(lane) && !jsonvalue.Truthy(pane) {
 		return label, ""
 	}
-	if pyjson.Truthy(lane) && !LaneLive(pyjson.Str(lane)) {
+	if jsonvalue.Truthy(lane) && !LaneLive(jsonvalue.Str(lane)) {
 		return label, "closed"
 	}
-	if pyjson.Truthy(pane) {
-		key := pyjson.Str(pane)
+	if jsonvalue.Truthy(pane) {
+		key := jsonvalue.Str(pane)
 		if _, ok := panes[key]; !ok {
 			alive, err := c.Provider.PaneAlive(key)
 			if err != nil {
@@ -365,7 +365,7 @@ func (c *Core) Run(args RunArgs) error {
 		for index, word := range args.Command {
 			command[index] = word
 		}
-		data = pyjson.NewObject("backend", c.Provider.Name(), "name", name, "token", token, "cwd", cwd,
+		data = jsonvalue.NewObject("backend", c.Provider.Name(), "name", name, "token", token, "cwd", cwd,
 			"command", command, "summary", summary, "keep_open", args.KeepOpen, "notify", args.Notify,
 			"created_at", Now(), "state", "starting", "log", c.Store.NewPath(name, ".log"),
 			"result", c.Store.NewPath(name, ".result"))
@@ -434,7 +434,7 @@ func (c *Core) FinishedNow(names []string) map[string]Record {
 	for _, name := range names {
 		data := c.Store.ReadRecord(name)
 		if data == nil {
-			found[name] = pyjson.NewObject("state", "gone", "missing", true)
+			found[name] = jsonvalue.NewObject("state", "gone", "missing", true)
 			continue
 		}
 		state := StateOf(data, false)
@@ -515,7 +515,7 @@ func (c *Core) WaitFor(names []string, minutes float64) string {
 		if left <= 0 {
 			return fmt.Sprintf("%s wait: %s still running after %s min. Inspect (%s status; %s log <name>), then "+
 				"wait again (%s wait %s) or stop (%s stop <name>); never drop it.", Prog, strings.Join(names, ", "),
-				pyjson.FormatG(minutes), Prog, Prog, Prog, strings.Join(names, " "), Prog)
+				jsonvalue.FormatG(minutes), Prog, Prog, Prog, strings.Join(names, " "), Prog)
 		}
 		if watcher != nil {
 			if watcher.Next(min(left, EventBackstopS)) == shared.WatchBroken {
@@ -659,7 +659,7 @@ func (c *Core) Wait(args WaitArgs) (int, error) {
 	if !detached {
 		c.say("armed: %s wait %s wakes Codex thread %s within %s min (codex queue: a Codex on the shared "+
 			"app-server only; in embedded Codex use --foreground)", Prog, joined, args.Thread,
-			pyjson.FormatG(args.TimeoutMin))
+			jsonvalue.FormatG(args.TimeoutMin))
 		return 0, nil
 	}
 	signals := make(chan os.Signal, 1)
@@ -681,18 +681,18 @@ func (c *Core) Describe(name string, data Record, panes map[string]*bool) Record
 	}
 	now := Now()
 	started := data.Value("started_at")
-	if !pyjson.Truthy(started) {
+	if !jsonvalue.Truthy(started) {
 		started = data.Value("created_at")
 	}
-	if !pyjson.Truthy(started) {
+	if !jsonvalue.Truthy(started) {
 		started = now
 	}
 	var duration any = data.Value("duration_s")
 	if !Final[state] {
-		begun, _ := pyjson.Float(started)
-		duration = pyjson.Round(now-begun, 3)
+		begun, _ := jsonvalue.Float(started)
+		duration = jsonvalue.Round(now-begun, 3)
 	}
-	row := pyjson.NewObject("name", name, "state", state, "summary", data.Value("summary"),
+	row := jsonvalue.NewObject("name", name, "state", state, "summary", data.Value("summary"),
 		"exit_code", data.Value("exit_code"), "started_at", started, "ended_at", data.Value("ended_at"),
 		"duration_s", duration, "window_open", window)
 	for _, key := range c.Provider.IDKeys() {
@@ -738,16 +738,16 @@ func (c *Core) Status(names []string, asJSON bool) (int, error) {
 		if rows == nil {
 			rows = []any{}
 		}
-		fmt.Fprintln(c.Stdout, pyjson.DumpIndent(pyjson.NewObject("jobs", rows), 2, false))
+		fmt.Fprintln(c.Stdout, jsonvalue.DumpIndent(jsonvalue.NewObject("jobs", rows), 2, false))
 		return 0, nil
 	}
 	for _, item := range rows {
 		row := item.(Record)
 		detail := ""
 		if row.Value("exit_code") != nil {
-			detail = fmt.Sprintf("exit %s, ", pyjson.Str(row.Value("exit_code")))
+			detail = fmt.Sprintf("exit %s, ", jsonvalue.Str(row.Value("exit_code")))
 		}
-		duration, _ := pyjson.Float(row.Value("duration_s"))
+		duration, _ := jsonvalue.Float(row.Value("duration_s"))
 		detail += Seconds(duration)
 		place := c.Provider.Place()
 		window := place + " unknown"
@@ -763,12 +763,12 @@ func (c *Core) Status(names []string, asJSON bool) (int, error) {
 		if !Final[state] {
 			hint = fmt.Sprintf("wait: %s wait %s", Prog, row.Str("name"))
 		}
-		owner := "owner " + pyjson.Str(row.Value("owner"))
+		owner := "owner " + jsonvalue.Str(row.Value("owner"))
 		if tag := row.Value("owner_state"); tag == "closed" || tag == "pane gone" {
 			owner += " (" + tag.(string) + ")"
 		}
 		fmt.Fprintf(c.Stdout, "%s\t%s (%s)\t%s\t%s\t%s\t%s\n", row.Str("name"), state, detail,
-			pyjson.Str(row.Value("summary")), window, owner, hint)
+			jsonvalue.Str(row.Value("summary")), window, owner, hint)
 	}
 	return 0, nil
 }
@@ -796,7 +796,7 @@ func (c *Core) EndGroup(name string, pgid int) {
 		for Monotonic() < deadline {
 			data := c.Store.ReadRecord(name)
 			if data == nil {
-				data = pyjson.NewObject()
+				data = jsonvalue.NewObject()
 			}
 			if Final[StateOf(data, true)] && !GroupAlive(pgid) {
 				return
@@ -808,7 +808,7 @@ func (c *Core) EndGroup(name string, pgid int) {
 
 func orEmpty(data Record) Record {
 	if data == nil {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
 	return data
 }
@@ -864,8 +864,8 @@ func (c *Core) stopOne(name string) (int, error) {
 			c.Provider.Place())
 		return 0, nil
 	}
-	pgid, _ := pyjson.Int(data.Value("job_pgid"))
-	if pyjson.Truthy(data.Value("job_pgid")) {
+	pgid, _ := jsonvalue.Int(data.Value("job_pgid"))
+	if jsonvalue.Truthy(data.Value("job_pgid")) {
 		c.EndGroup(name, int(pgid))
 	}
 	target := data.Copy().Update(orEmpty(c.Store.ReadRecord(name)))
@@ -881,34 +881,34 @@ func (c *Core) stopOne(name string) (int, error) {
 		sleep(0.1)
 	}
 	now := orEmpty(c.Store.ReadRecord(name))
-	late, _ := pyjson.Int(now.Value("job_pgid"))
-	if !pyjson.Truthy(data.Value("job_pgid")) && pyjson.Truthy(now.Value("job_pgid")) &&
-		pyjson.Eq(now.Value("token"), data.Value("token")) && GroupAlive(int(late)) {
+	late, _ := jsonvalue.Int(now.Value("job_pgid"))
+	if !jsonvalue.Truthy(data.Value("job_pgid")) && jsonvalue.Truthy(now.Value("job_pgid")) &&
+		jsonvalue.Eq(now.Value("token"), data.Value("token")) && GroupAlive(int(late)) {
 		c.EndGroup(name, int(late))
 	}
 	err = c.Store.Locked(func() error {
 		latest := c.Store.ReadRecord(name)
-		if latest == nil || !pyjson.Eq(latest.Value("token"), data.Value("token")) ||
+		if latest == nil || !jsonvalue.Eq(latest.Value("token"), data.Value("token")) ||
 			Final[StateOf(latest, true)] {
 			return nil
 		}
 		ended := Now()
 		started := latest.Value("started_at")
-		if !pyjson.Truthy(started) {
+		if !jsonvalue.Truthy(started) {
 			started = latest.Value("created_at")
 		}
-		begun, ok := pyjson.Float(started)
-		if !pyjson.Truthy(started) || !ok {
+		begun, ok := jsonvalue.Float(started)
+		if !jsonvalue.Truthy(started) || !ok {
 			begun = ended
 		}
 		apply(latest, "state", "stopped", "exit_code", int64(143), "ended_at", ended, "stopped_at", ended,
-			"duration_s", pyjson.Round(ended-begun, 3), "runner_pid", nil)
+			"duration_s", jsonvalue.Round(ended-begun, 3), "runner_pid", nil)
 		if err := c.Store.WriteRecord(name, latest); err != nil {
 			return err
 		}
 		return c.Store.WritePrivate(c.Store.PathOf(name, ".result"), fmt.Sprintf("%s %s: stopped by %s stop "+
 			"before it recorded an end (%s)\nRESULT: BLOCKED exit 143\n", Prog, name, Prog,
-			pyjson.Str(latest.Value("summary"))))
+			jsonvalue.Str(latest.Value("summary"))))
 	})
 	if err != nil {
 		return 0, err
@@ -924,7 +924,7 @@ func (c *Core) stopOne(name string) (int, error) {
 	}
 	code := "143"
 	if value := latest.Value("exit_code"); value != nil {
-		code = pyjson.Str(value)
+		code = jsonvalue.Str(value)
 	}
 	where := "closed"
 	if still {
@@ -1004,7 +1004,7 @@ func (c *Core) Clean(names []string, keepFiles bool) (int, error) {
 		if !keepFiles {
 			c.Store.Locked(func() error {
 				if current := c.Store.ReadRecord(name); current != nil &&
-					pyjson.Eq(current.Value("token"), data.Value("token")) {
+					jsonvalue.Eq(current.Value("token"), data.Value("token")) {
 					removed = c.Store.RemoveFiles(name)
 				}
 				return nil
@@ -1065,10 +1065,10 @@ func (c *Core) Prune(dryRun, auto bool) error {
 			continue
 		}
 		endedValue := data.Value("ended_at")
-		if !pyjson.Truthy(endedValue) {
+		if !jsonvalue.Truthy(endedValue) {
 			endedValue = data.Value("created_at")
 		}
-		ended, ok := pyjson.Float(endedValue)
+		ended, ok := jsonvalue.Float(endedValue)
 		if !ok {
 			if info, err := os.Stat(c.Store.PathOf(name, ".json")); err == nil {
 				ended, ok = float64(info.ModTime().UnixNano())/1e9, true
@@ -1169,7 +1169,7 @@ func (c *Core) Prune(dryRun, auto bool) error {
 		var removed []string
 		c.Store.Locked(func() error {
 			if current := c.Store.ReadRecord(item.row.name); current != nil &&
-				pyjson.Eq(current.Value("token"), item.row.data.Value("token")) {
+				jsonvalue.Eq(current.Value("token"), item.row.data.Value("token")) {
 				removed = c.Store.RemoveFiles(item.row.name)
 			}
 			return nil
@@ -1192,8 +1192,8 @@ func (c *Core) Prune(dryRun, auto bool) error {
 		}
 	} else if len(chosen) == 0 {
 		c.say("nothing to prune (done jobs go after %s h, failed, stopped or gone ones after %s days, the oldest "+
-			"finished past %s jobs or %s MiB)", pyjson.FormatG(knob("PRUNE_DONE_H")),
-			pyjson.FormatG(knob("PRUNE_FAILED_D")), pyjson.FormatG(maxJobs), pyjson.FormatG(maxBytes/(1024*1024)))
+			"finished past %s jobs or %s MiB)", jsonvalue.FormatG(knob("PRUNE_DONE_H")),
+			jsonvalue.FormatG(knob("PRUNE_FAILED_D")), jsonvalue.FormatG(maxJobs), jsonvalue.FormatG(maxBytes/(1024*1024)))
 	}
 	return nil
 }

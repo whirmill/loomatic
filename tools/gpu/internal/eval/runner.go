@@ -22,10 +22,10 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // Schema is the report's schema version.
@@ -165,11 +165,11 @@ func ParsePiJSONStream(raw string) *Parsed {
 		if py.Strip(line) == "" {
 			continue
 		}
-		value, err := pyjson.Loads(line)
+		value, err := jsonvalue.Loads(line)
 		if err != nil {
 			parsed.ParseErrors++
 			message := err.Error()
-			var decodeError *pyjson.DecodeError
+			var decodeError *jsonvalue.DecodeError
 			if errors.As(err, &decodeError) {
 				message = decodeError.Msg
 			}

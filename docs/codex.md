@@ -70,7 +70,7 @@ No daemon (no selected package and no daemon pid/log files): nothing happens and
 none is started. Already pinned: nothing happens. A failure is logged as a
 WARNING with the backup path and the restore steps. Files-only syncs
 (`--skip-dependency-install`) and temporary `--home` runs only report it.
-`bootstrap.py doctor` with the codex component shows the daemon package ("Codex
+`installer/sync doctor --components codex` shows the daemon package ("Codex
 app-server daemon package: <version>[, latest channel] at <release>").
 
 Bootstrap syncs only repo-managed files into `~/.codex` as real files:

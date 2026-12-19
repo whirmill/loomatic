@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // isNull is whether fd is /dev/null.
@@ -178,7 +178,7 @@ func TestRexJSONReadsAnObjectAndNamesOutputThatIsNotJSON(t *testing.T) {
 	newRexCalls(t)
 	for out, want := range map[string]string{`{"a": 1}`: `{"a": 1}`, "": "{}", "[1]": "{}"} {
 		t.Setenv("FAKE_REX_OUT", out)
-		if got, err := RexJSON(0, false, "ls", "--json"); err != nil || pyjson.Dump(got) != want {
+		if got, err := RexJSON(0, false, "ls", "--json"); err != nil || jsonvalue.Dump(got) != want {
 			t.Errorf("%q: %v %v", out, got, err)
 		}
 	}

@@ -11,13 +11,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/whirmill/loomatic/tools/engram/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // object is a JSON object (a Python dict).
-type object = *pyjson.Object
+type object = *jsonvalue.Object
 
-func newObject(pairs ...any) object { return pyjson.NewObject(pairs...) }
+func newObject(pairs ...any) object { return jsonvalue.NewObject(pairs...) }
 
 // isSpace is Python's str.isspace() for one character (the \s of a str pattern).
 func isSpace(r rune) bool {
@@ -169,7 +169,7 @@ func truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0
 	case int:
 		return v != 0
@@ -203,7 +203,7 @@ func asInt(value any) (int64, bool) {
 		return v, true
 	case float64:
 		return int64(v), v == math.Trunc(v) && math.Abs(v) < 1<<63
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return v.Int64()
 		}
@@ -215,7 +215,7 @@ func asInt(value any) (int64, bool) {
 
 func isNumber(value any) bool {
 	switch value.(type) {
-	case bool, int, int64, float64, pyjson.Number:
+	case bool, int, int64, float64, jsonvalue.Number:
 		return true
 	}
 	return false
@@ -234,7 +234,7 @@ func asFloat(value any) float64 {
 		return float64(v)
 	case float64:
 		return v
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64()
 	}
 	return math.NaN()
@@ -297,7 +297,7 @@ func str(value any) string {
 	case []byte:
 		return bytesRepr(v)
 	}
-	return pyjson.Str(value)
+	return jsonvalue.Str(value)
 }
 
 // bytesRepr is Python's repr() of bytes: b'...' (or b"..." when it holds a single quote and no double quote).

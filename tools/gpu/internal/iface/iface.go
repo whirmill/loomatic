@@ -25,11 +25,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/install"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // Receipt is a kit's ownership receipt (the installer's loomatic_paths.RECEIPT_NAME): only an installed kit is offered.
@@ -164,7 +164,7 @@ func ReadProfiles(path string) py.Object {
 	if err != nil {
 		return py.NewObject()
 	}
-	value, err := pyjson.Loads(string(data))
+	value, err := jsonvalue.Loads(string(data))
 	if err != nil {
 		return py.NewObject()
 	}

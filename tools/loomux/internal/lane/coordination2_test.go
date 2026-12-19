@@ -10,17 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // cursorOf is who's cursor of the lane's current send (test_lane_core.cursor): empty without one or for an earlier send
 // or send time.
-func (l *lifecycle) cursorOf(lane, who string) *pyjson.Object {
-	held := pyjson.ReadObject(l.lanes() + "/" + lane + "/.meta/cursor-" + who)
+func (l *lifecycle) cursorOf(lane, who string) *jsonvalue.Object {
+	held := jsonvalue.ReadObject(l.lanes() + "/" + lane + "/.meta/cursor-" + who)
 	record := l.assigned(lane)
-	if held == nil || record == nil || !held.Truthy("send_id") || !pyjson.Eq(held.Value("send_id"), record.Value("send_id")) ||
-		!pyjson.Eq(held.Value("sent"), record.Value("sent")) {
-		return pyjson.NewObject()
+	if held == nil || record == nil || !held.Truthy("send_id") || !jsonvalue.Eq(held.Value("send_id"), record.Value("send_id")) ||
+		!jsonvalue.Eq(held.Value("sent"), record.Value("sent")) {
+		return jsonvalue.NewObject()
 	}
 	return held
 }
@@ -29,7 +29,7 @@ func (l *lifecycle) delivers(lane string) []string {
 	var out []string
 	for _, row := range usageRowsOf(l.lanes(), lane) {
 		if row.Value("ev") == "deliver" {
-			out = append(out, pyjson.Str(row.Value("outcome"))+"/"+pyjson.Str(row.Value("result_sha256")))
+			out = append(out, jsonvalue.Str(row.Value("outcome"))+"/"+jsonvalue.Str(row.Value("result_sha256")))
 		}
 	}
 	return out
@@ -88,7 +88,7 @@ func TestBriefRereadsTheRecordUnderTheLockAndKeepsAConcurrentChange(t *testing.T
 		data := map[string]any{}
 		json.Unmarshal([]byte(fileText(record)), &data)
 		data["concurrent"] = "kept"
-		return writeJSON(record, pyjson.LoadsObject(pyjson.Dump(data)))
+		return writeJSON(record, jsonvalue.DecodeObject(jsonvalue.Dump(data)))
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +115,7 @@ func TestWatchReturnsAtTheFirstEventOfAnyLaneOnce(t *testing.T) {
 	if first.code != 0 || !strings.Contains(first.stdout, "Herdr lane lane-c settled: idle, with no background job of its own (no result file to check") ||
 		!strings.Contains(first.stdout, "lane-gone: no start record here") || !strings.Contains(first.stdout, "Re-arm: lane watch lane-w --timeout-min 0.1") ||
 		settled.Value("ev") != "deliver" || settled.Value("outcome") != "settled" || settled.Value("caller") != "w9:p9" ||
-		strings.Join(pyjson.Strings(l.cursorOf("lane-c", "w9:p9").Value("reported")), ",") != "settled" {
+		strings.Join(jsonvalue.Strings(l.cursorOf("lane-c", "w9:p9").Value("reported")), ",") != "settled" {
 		t.Fatal(first)
 	}
 	watcher := l.spawn([]string{"watch", "lane-w", "lane-c", "lane-s", "--timeout-min", "0.3"}, grace)
@@ -148,7 +148,7 @@ func TestWatchReturnsAtTheFirstEventOfAnyLaneOnce(t *testing.T) {
 	var outcomes []string
 	for _, row := range usageRowsOf(l.lanes(), "lane-s") {
 		if row.Value("ev") == "deliver" {
-			outcomes = append(outcomes, pyjson.Str(row.Value("outcome")))
+			outcomes = append(outcomes, jsonvalue.Str(row.Value("outcome")))
 		}
 	}
 	if strings.Join(l.delivers("lane-w"), ",") != "result/"+sha+",read/"+sha || l.assigned("lane-w").Value("delivered") != sha ||
@@ -184,7 +184,7 @@ func TestWatchReportsAHarnessErrorOncePerSendLikeAWait(t *testing.T) {
 	first := l.lane([]string{"watch", "lane-f", "--timeout-min", "0.05"}, env...)
 	if first.code != 0 || !strings.Contains(first.stdout, "Herdr lane lane-f settled on a harness error before "+file+
 		" ended with a RESULT: line: '■ stream error: unexpected status 401 Unauthorized'.") ||
-		strings.Join(pyjson.Strings(l.cursorOf("lane-f", "w9:p9").Value("reported")), ",") != "failed" {
+		strings.Join(jsonvalue.Strings(l.cursorOf("lane-f", "w9:p9").Value("reported")), ",") != "failed" {
 		t.Fatal(first)
 	}
 	if again := l.lane([]string{"watch", "lane-f", "--timeout-min", "0.02"}, env...); !strings.Contains(again.stdout, "no event from lane-f") {

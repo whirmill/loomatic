@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func settledCall(lane string, ms int) string {
@@ -114,7 +114,7 @@ func TestAnUnconfirmedLegacyOrDialogSubmissionKeepsThePreWait(t *testing.T) {
 			writeJSONFile(t, cursor, map[string]any{"caller": "w9:p9", "send_id": record["send_id"], "sent": record["sent"],
 				"kind": test.last})
 		}
-		check(pyjson.Repr(test.submitted) + "/" + pyjson.Repr(test.last))
+		check(jsonvalue.Repr(test.submitted) + "/" + jsonvalue.Repr(test.last))
 	}
 }
 
@@ -347,7 +347,7 @@ func TestRearmingReplacesTheRunningDetachedWait(t *testing.T) {
 	if len(pids) != 1 {
 		t.Fatalf("%v", pids)
 	}
-	old, _ := pyjson.Int(pyjson.ReadObject(pids[0]).Value("pid"))
+	old, _ := jsonvalue.Int(jsonvalue.ReadObject(pids[0]).Value("pid"))
 	if second := f.lane([]string{"wait", "lane-i", "--thread", "t"}); second.code != 0 {
 		t.Fatal(second)
 	}
@@ -407,7 +407,7 @@ func TestAHerdrCallStoppedBeforeItsWaitIsTheWaitStoppedNotAFailure(t *testing.T)
 
 func writeJSONFile(t *testing.T, path string, value any) {
 	t.Helper()
-	data := pyjson.Dump(value)
+	data := jsonvalue.Dump(value)
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
 	}
