@@ -13,8 +13,10 @@ die() { say "$*" >&2; exit 1; }
 
 # The kit's Go commands run by name from ~/.local/bin, where the bootstrap installs them, whatever the caller's PATH
 # (cron, launchd, `ssh host ~/.local/bin/vast-llm down`): appended when absent, so a PATH that names them earlier keeps
-# its order. need_commands NAME...: every one resolves, else the launcher stops before it does anything.
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin" ;; esac
+# its order (an empty or unset PATH gets it alone, never an empty entry: the current directory). need_commands NAME...:
+# every one resolves, else the launcher stops before it does anything; each launcher names, per subcommand, exactly
+# the commands that subcommand runs, so a stop is never refused for one it does not use.
+case ":${PATH:-}:" in *":$HOME/.local/bin:"*) ;; *) PATH="${PATH:+$PATH:}$HOME/.local/bin" ;; esac
 export PATH
 need_commands() {
   local name missing=()

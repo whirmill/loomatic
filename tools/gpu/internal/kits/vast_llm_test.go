@@ -1216,27 +1216,101 @@ func TestVastDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
 	}
 }
 
-// A missing Go command stops the launcher loudly before anything runs: up rents nothing, down keeps the record.
+// A missing Go command stops the launcher loudly before anything runs, and each subcommand checks exactly the ones it
+// runs (PR #326 re-review #2): up rents nothing without gpu-helper or vast-profiles but never needs gpu-bench; down
+// keeps the record without gpu-helper, its read-back, and destroys with gpu-helper alone (gpu-bench and vast-profiles
+// missing).
 func TestVastWithoutItsGoCommandsStopsBeforeRentingAndKeepsTheRecord(t *testing.T) {
 	c := newVast(t)
 	c.initKey()
-	shims := c.env
 	c.env = withEnv(c.env, "PATH="+systemPath())
-	result := c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes")
+	up := []string{"up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"}
+	result := c.run(up...)
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper gpu-bench vast-profiles")
+	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper vast-profiles (not on PATH")
 	contains(t, result.Stderr, "install --yes --components vast-llm")
-	lacks(t, c.log("vastai.log"), "create instance")
-	c.env = shims
-	ok(t, c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"))
-	c.env = withEnv(c.env, "PATH="+systemPath())
 	installedCommand(t, c.home, "gpu-helper")
+	result = c.run(up...)
+	failed(t, result)
+	contains(t, result.Stderr, "missing the kit's Go commands: vast-profiles (not on PATH")
+	if c.log("vastai.log") != "" {
+		t.Errorf("vastai ran: %s", c.log("vastai.log"))
+	}
+	installedCommand(t, c.home, "vast-profiles")
+	ok(t, c.run(up...)) // gpu-bench is not up's
+	contains(t, c.log("vastai.log"), "create instance 4242")
+	uninstalledCommand(t, c.home, "gpu-helper")
+	installedCommand(t, c.home, "gpu-bench")
 	result = c.run("down", "--yes")
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-bench vast-profiles")
+	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper (not on PATH")
 	lacks(t, c.log("vastai.log"), "destroy instance")
 	if c.state()["id"] != "777" {
 		t.Errorf("state %v", c.state())
+	}
+	installedCommand(t, c.home, "gpu-helper")
+	uninstalledCommand(t, c.home, "gpu-bench")
+	uninstalledCommand(t, c.home, "vast-profiles")
+	result = c.run("down", "--yes")
+	ok(t, result)
+	contains(t, c.log("vastai.log"), "destroy instance 777 -y --raw")
+	lacks(t, result.Stderr, "command not found")
+	if len(c.state()) != 0 {
+		t.Errorf("state %v", c.state())
+	}
+}
+
+// The read-only and running-instance subcommands check only what they run (PR #326 re-review #2): status, idle and
+// extend gpu-helper, offers vast-profiles, bench gpu-bench and vast-profiles; tunnel, logs and ssh none.
+func TestVastReadOnlyAndInstanceSubcommandsCheckOnlyTheirGoCommands(t *testing.T) {
+	c := newVast(t)
+	c.initKey()
+	ok(t, c.run("up", "glm-abl-4xa100", "4242", "--hours", "1", "--yes"))
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	for _, check := range []struct {
+		args    []string
+		missing string
+	}{
+		{[]string{"status"}, "gpu-helper"},
+		{[]string{"idle", "0"}, "gpu-helper"},
+		{[]string{"extend", "1", "--yes"}, "gpu-helper"},
+		{[]string{"offers", "glm-abl-4xa100"}, "vast-profiles"},
+		{[]string{"bench"}, "gpu-bench vast-profiles"},
+	} {
+		result := c.run(check.args...)
+		failed(t, result)
+		contains(t, result.Stderr, "missing the kit's Go commands: "+check.missing+" (not on PATH")
+	}
+	logs := c.run("logs", "5")
+	ok(t, logs)
+	lacks(t, logs.Stderr, "missing the kit's Go commands")
+	installedCommand(t, c.home, "gpu-helper")
+	result := c.run("status")
+	ok(t, result)
+	contains(t, result.Stdout, "instance 777 (glm-abl-4xa100): running")
+	ok(t, c.run("idle", "0"))
+	if c.state()["idle"] != "0" {
+		t.Errorf("idle %q", c.state()["idle"])
+	}
+	uninstalledCommand(t, c.home, "gpu-helper")
+	installedCommand(t, c.home, "vast-profiles")
+	result = c.run("offers", "glm-abl-4xa100")
+	ok(t, result)
+	contains(t, result.Stdout, "4242")
+}
+
+// PR #326 re-review #3: flow.sh adds ~/.local/bin to an empty or unset PATH alone, never after an empty entry (the
+// current directory, searched first), and an unset PATH does not abort it under set -u.
+func TestFlowAddsTheInstalledCommandsToAnEmptyOrUnsetPathAlone(t *testing.T) {
+	home := gputest.Root(t)
+	flow := gputest.Path("tools/gpu/lib/flow.sh")
+	for name, setup := range map[string]string{"empty": `PATH=""`, "unset": "unset PATH"} {
+		script := "set -Eeuo pipefail; " + setup + "; . " + shellQuote(flow) + `; printf '%s' "$PATH"`
+		result := gputest.Run(t, []string{"HOME=" + home}, "", "", 10*time.Second, "/bin/bash", "-c", script)
+		ok(t, result)
+		if want := home + "/.local/bin"; result.Stdout != want {
+			t.Errorf("%s PATH: %q, want %q", name, result.Stdout, want)
+		}
 	}
 }
 

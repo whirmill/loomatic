@@ -34,8 +34,8 @@ trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 # The kit's Go commands (gpu-helper, gpu-bench, vast-profiles: installed into ~/.local/bin by the bootstrap,
-# which flow.sh adds to PATH) run by name, checked before anything runs (need_commands); its profiles command reads
-# this kit's profiles and catalog (the checkout's from a checkout).
+# which flow.sh adds to PATH) run by name; each subcommand checks the ones it runs before it does anything
+# (need_commands, below); its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
 export GPU_KIT_DIR="$DIR"
 # The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib, tools/gpu/remote).
@@ -44,7 +44,14 @@ if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
 KIT=vast-llm KIT_ENV=VAST_LLM RETRY_HINT="rent another offer"
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
-case "${1:-help}" in help|-h|--help) ;; *) need_commands gpu-helper gpu-bench vast-profiles ;; esac
+# Exactly what each subcommand runs: down needs gpu-helper only (the read-back that the instance is gone), never
+# gpu-bench or vast-profiles; help, init-key, tunnel, logs and ssh run none.
+case "${1:-help}" in
+  up|prepare) need_commands gpu-helper vast-profiles ;;
+  status|idle|extend|down) need_commands gpu-helper ;;
+  profiles|offers|pi-sync) need_commands vast-profiles ;;
+  bench) need_commands gpu-bench vast-profiles ;;
+esac
 STATE_DIR="$HOME/.local/state/vast-llm"
 STATE="$STATE_DIR/instance"
 OFFERS="$STATE_DIR/offers.json"   # machine and price of the offers last listed, per profile

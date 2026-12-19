@@ -34,8 +34,8 @@ trap 'on_error "$LINENO"' ERR
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 # The kit's Go commands (gpu-helper, gpu-bench, azure-profiles: installed into ~/.local/bin by the bootstrap,
-# which flow.sh adds to PATH) run by name, checked before anything runs (need_commands); its profiles command reads
-# this kit's profiles and catalog (the checkout's from a checkout).
+# which flow.sh adds to PATH) run by name; each subcommand checks the ones it runs before it does anything
+# (need_commands, below); its profiles command reads this kit's profiles and catalog (the checkout's from a checkout).
 export GPU_KIT_DIR="$DIR"
 # The generic layer (the shared flow, bench and instance scripts): installed next to this file by the bootstrap, else
 # read from the checkout (tools/gpu/lib, tools/gpu/remote).
@@ -44,7 +44,14 @@ if [ -f "$DIR/lib/flow.sh" ]; then FLOW=$DIR/lib REMOTE=$DIR/remote; else
 KIT=azure-llm KIT_ENV=AZURE_LLM RETRY_HINT='run azure-llm up again (another VM may get a faster link)'
 # shellcheck source-path=SCRIPTDIR source=../../lib/flow.sh
 . "$FLOW/flow.sh"
-case "${1:-help}" in help|-h|--help) ;; *) need_commands gpu-helper gpu-bench azure-profiles ;; esac
+# Exactly what each subcommand runs: down needs azure-profiles only (the pinned subscription, the leftover check),
+# never gpu-bench or gpu-helper; help, init-key, tunnel, logs and ssh run none.
+case "${1:-help}" in
+  up|prepare|extend) need_commands gpu-helper azure-profiles ;;
+  idle) need_commands gpu-helper ;;
+  profiles|offers|quota|status|allow-ip|down|pi-sync) need_commands azure-profiles ;;
+  bench) need_commands gpu-bench azure-profiles ;;
+esac
 STATE_DIR="$HOME/.local/state/azure-llm"
 STATE="$STATE_DIR/session"
 SSHDIR="$STATE_DIR/ssh"

@@ -196,6 +196,14 @@ func installedCommand(t testing.TB, home, name string) {
 		"#!/bin/sh\n"+commandVariable+"="+name+" exec "+shellQuote(binary)+" \"$@\"\n")
 }
 
+// uninstalledCommand removes what installedCommand wrote: the Go command name is missing again.
+func uninstalledCommand(t testing.TB, home, name string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(home, ".local/bin", name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func shellQuote(text string) string { return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'" }
 
 // pycacheSnapshot is what the checkout's Python caches hold beside the remote scripts (the Python suites'

@@ -1149,26 +1149,89 @@ func TestAzureDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
 	}
 }
 
-// A missing Go command stops the launcher loudly before anything runs: up creates nothing, down keeps the record.
+// A missing Go command stops the launcher loudly before anything runs, and each subcommand checks exactly the ones it
+// runs (PR #326 re-review #2): up creates nothing without gpu-helper or azure-profiles but never needs gpu-bench; down
+// keeps the record without azure-profiles (the pinned subscription, the leftover check) and deletes with it alone
+// (gpu-helper and gpu-bench missing).
 func TestAzureWithoutItsGoCommandsStopsBeforeCreatingAndKeepsTheRecord(t *testing.T) {
 	c := newAzure(t)
 	c.initKey()
 	c.env = withEnv(c.env, "PATH="+systemPath())
 	result := c.up(nil)
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper gpu-bench azure-profiles")
+	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper azure-profiles (not on PATH")
 	contains(t, result.Stderr, "install --yes --components azure-llm")
+	installedCommand(t, c.home, "gpu-helper")
+	result = c.up(nil)
+	failed(t, result)
+	contains(t, result.Stderr, "missing the kit's Go commands: azure-profiles (not on PATH")
 	if c.log("az.log") != "" {
 		t.Errorf("az ran: %s", c.log("az.log"))
 	}
-	c.record()
-	installedCommand(t, c.home, "gpu-helper")
+	installedCommand(t, c.home, "azure-profiles")
+	ok(t, c.up(nil)) // gpu-bench is not up's
+	if len(c.azCalls("vm create")) != 1 {
+		t.Errorf("vm create calls %v", c.azCalls("vm create"))
+	}
+	group := c.state()["id"]
+	uninstalledCommand(t, c.home, "azure-profiles")
 	installedCommand(t, c.home, "gpu-bench")
 	result = c.kit("down", "--yes")
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: azure-profiles")
-	if len(c.azCalls("group delete")) != 0 || c.state()["id"] != azureSessionID {
+	contains(t, result.Stderr, "missing the kit's Go commands: azure-profiles (not on PATH")
+	if len(c.azCalls("group delete")) != 0 || c.state()["id"] != group {
 		t.Errorf("deleted %v, state %v", c.azCalls("group delete"), c.state())
+	}
+	installedCommand(t, c.home, "azure-profiles")
+	uninstalledCommand(t, c.home, "gpu-helper")
+	uninstalledCommand(t, c.home, "gpu-bench")
+	result = c.kit("down", "--yes")
+	ok(t, result)
+	lacks(t, result.Stderr, "command not found")
+	if calls := c.azCalls("group delete"); len(calls) != 1 || !strings.Contains(calls[0], "-n "+group+" ") {
+		t.Errorf("group delete calls %v", calls)
+	}
+	if len(c.state()) != 0 {
+		t.Errorf("state %v", c.state())
+	}
+}
+
+// The read-only and running-session subcommands check only what they run (PR #326 re-review #2): status, offers and
+// allow-ip azure-profiles, idle gpu-helper, extend both, bench gpu-bench and azure-profiles; tunnel, logs and ssh none.
+func TestAzureReadOnlyAndSessionSubcommandsCheckOnlyTheirGoCommands(t *testing.T) {
+	c := newAzure(t)
+	c.record()
+	c.env = withEnv(c.env, "PATH="+systemPath())
+	for _, check := range []struct {
+		args    []string
+		missing string
+	}{
+		{[]string{"status"}, "azure-profiles"},
+		{[]string{"offers", "qwen4-heretic-fp8-1m-pro6000", "3"}, "azure-profiles"},
+		{[]string{"idle", "0"}, "gpu-helper"},
+		{[]string{"extend", "1", "--yes"}, "gpu-helper azure-profiles"},
+		{[]string{"bench"}, "gpu-bench azure-profiles"},
+	} {
+		result := c.kit(check.args...)
+		failed(t, result)
+		contains(t, result.Stderr, "missing the kit's Go commands: "+check.missing+" (not on PATH")
+	}
+	if c.log("az.log") != "" {
+		t.Errorf("az ran: %s", c.log("az.log"))
+	}
+	logs := c.kit("logs", "5")
+	ok(t, logs)
+	lacks(t, logs.Stderr, "missing the kit's Go commands")
+	installedCommand(t, c.home, "azure-profiles")
+	result := c.kit("status")
+	ok(t, result)
+	contains(t, result.Stdout, "session "+azureSessionID)
+	ok(t, c.kit("offers", "qwen4-heretic-fp8-1m-pro6000", "3"))
+	uninstalledCommand(t, c.home, "azure-profiles")
+	installedCommand(t, c.home, "gpu-helper")
+	ok(t, c.kit("idle", "0"))
+	if c.state()["idle"] != "0" {
+		t.Errorf("idle %q", c.state()["idle"])
 	}
 }
 
