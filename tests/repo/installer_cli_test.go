@@ -172,3 +172,26 @@ func TestTheSuitesHoldOnTheRealTrees(t *testing.T) {
 		})
 	}
 }
+
+// providePinnedGo puts this machine's Go of installer/mise.toml's pin (the go on PATH, as setup-go and mise put it)
+// where the installer resolves it for a home other than the user's (<home>/.local/share/mise/installs/go/<pin>, as
+// nightly's verify job does): its builds then run offline from the caller's module cache (gokit keeps GOMODCACHE). A
+// machine without a Go of the pin fails the test: the repository's CI and workstations have it.
+func providePinnedGo(t testing.TB, home string) {
+	t.Helper()
+	pin, _ := table(tomlMap(t, "installer/mise.toml"), "tools")["go"].(string)
+	command := exec.Command("go", "env", "GOROOT", "GOVERSION")
+	command.Env = goEnviron()
+	output, err := command.Output()
+	lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+	if err != nil || len(lines) != 2 || lines[1] != "go"+pin {
+		t.Fatalf("this machine has no Go %s (installer/mise.toml) on PATH: %v %q", pin, err, output)
+	}
+	installs := filepath.Join(home, ".local/share/mise/installs/go")
+	if err := os.MkdirAll(installs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(lines[0], filepath.Join(installs, pin)); err != nil {
+		t.Fatal(err)
+	}
+}
