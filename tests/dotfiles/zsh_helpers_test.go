@@ -69,6 +69,12 @@ var agentMarkers = []string{"CLAUDECODE", "CODEX_THREAD_ID", "ANTIGRAVITY_AGENT"
 // zshFixture lays out the managed zsh in home and returns the environment its shells run in.
 func zshFixture(t testing.TB, home string) zshEnv {
 	t.Helper()
+	// Owner-only, as a real home and the Python original's mkdtemp: t.TempDir's is 0777 less the umask, group-writable
+	// under umask 002, and compaudit flags a group-writable parent of an fpath directory (~/completion-fixture's) unless
+	// its group is the user's private one, so compinit would prompt, then abort.
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	copyRepo := func(rel, target string) {
 		writeFile(t, filepath.Join(home, target), readFile(t, repoPath(t, rel)), 0o644)
 	}
