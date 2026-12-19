@@ -187,6 +187,7 @@ func TestInstallerSyncTakesTheShellPathForAccessOnlyWithoutTheGo(t *testing.T) {
 	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 69 {
 		t.Fatalf("full without Go: %v\n%s", err, output)
 	}
+	gokit.NoGoTelemetry(t, home) // installer/sync asked a go on the system PATH its version (#340)
 }
 
 func TestTheAccessOnlyShellPathFailsClosed(t *testing.T) {

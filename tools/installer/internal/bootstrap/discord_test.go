@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
 )
 
@@ -132,6 +133,7 @@ func TestARealGoBuildsABinaryWhereThePythonLauncherWas(t *testing.T) {
 	if code != 0 || !strings.Contains(output, "Installing "+target+" built from ./"+discordPackage) {
 		t.Fatalf("exit %d: %s", code, tail(output))
 	}
+	gokit.NoGoTelemetry(t, m.home)
 	data, err := os.ReadFile(target)
 	if err != nil || strings.HasPrefix(string(data), "#!") {
 		t.Fatalf("%s is a script, not a Go binary", target)

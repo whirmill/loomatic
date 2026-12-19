@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/app"
 	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
 	"github.com/whirmill/loomatic/tools/installer/internal/gobuild"
@@ -164,7 +165,8 @@ func (m *goMachine) addComponent(t *testing.T, text string) {
 
 func (m *goMachine) env(extra ...string) []string {
 	env := []string{"PATH=" + m.path, "HOME=" + m.home, "FAKE_LOG=" + m.log, "GOCACHE=" + filepath.Join(m.root, "go-build-cache"),
-		"GOMODCACHE=" + filepath.Join(m.root, "go-mod-cache"), "FAKE_GO_SOURCE=" + m.fakeGo, "FAKE_GOROOT=" + m.goroot}
+		"GOMODCACHE=" + filepath.Join(m.root, "go-mod-cache"), "FAKE_GO_SOURCE=" + m.fakeGo, "FAKE_GOROOT=" + m.goroot,
+		gokit.GoTelemetry()} // FAKE_GOROOT's real go writes no telemetry into the home (#340)
 	for _, name := range miseDirs {
 		env = append(env, name+"="+filepath.Join(m.root, "mise", strings.ToLower(name)))
 	}
@@ -392,7 +394,8 @@ func goToolchain() string {
 		return ""
 	}
 	command := exec.Command(goPath, "env", "GOROOT", "GOVERSION")
-	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GOTOOLCHAIN=local", "GOENV=off"}
+	command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GOTOOLCHAIN=local", "GOENV=off",
+		gokit.GoTelemetry()}
 	output, err := command.Output()
 	lines := strings.Fields(string(output))
 	if err != nil || len(lines) != 2 || !exists(filepath.Join(lines[0], "bin/go")) {
@@ -426,6 +429,7 @@ func TestTheCommandIsReallyBuiltAndRuns(t *testing.T) {
 	if code != 0 || len(m.calls(t, "path-go")) > 0 || !isRegularFile(m.target()) {
 		t.Fatal(tail(output))
 	}
+	gokit.NoGoTelemetry(t, m.home)
 	run, err := exec.Command(m.target()).Output()
 	if err != nil || string(run) != "hello from go\n" {
 		t.Fatalf("%q %v", run, err)
