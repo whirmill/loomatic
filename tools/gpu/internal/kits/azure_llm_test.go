@@ -1699,21 +1699,9 @@ func TestAzureComponentInstallIsFileOnlyIdempotentAndSeedsAnEmptyPin(t *testing.
 		filepath.Join(shim, "azure-profiles"), "manifest", "qwen4-heretic-q8-1m-a100"))
 }
 
-func TestAzureComponentDefaultPiSyncKeepsTheAzurePackageEnabled(t *testing.T) {
-	python := realPython(t)
-	h := newAzureComponentHome(t)
-	h.install(false, "azure-llm")
-	installer(t, python, h, "install", `["pi"]`)
-	packages := list(gputest.LoadFile(t, filepath.Join(h.home, ".pi/agent/settings.json")), "packages")
-	has := func(extensions []any) bool {
-		return slices.ContainsFunc(packages, func(item any) bool {
-			return py.Eq(item, py.NewObject("source", "./packages/pi-gpu", "extensions", extensions))
-		})
-	}
-	if !has([]any{"index.ts"}) || has([]any{}) {
-		t.Errorf("packages %v", packages)
-	}
-}
+// TestAzureComponentDefaultPiSyncKeepsTheAzurePackageEnabled drove the Python engine's Pi sync until #311; the
+// installer's own test of it is tools/installer/internal/app/pi_test.go (a GPU kit's enabled pi-gpu entry survives the
+// default Pi sync).
 
 func TestAzureComponentModifiedInstalledFileIsPreserved(t *testing.T) {
 	h := newAzureComponentHome(t)

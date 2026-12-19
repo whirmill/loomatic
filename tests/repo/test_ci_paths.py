@@ -70,7 +70,7 @@ def python_members(root: Path = ROOT) -> dict[str, Path]:
     members = toml(root / "pyproject.toml")["tool"]["uv"]["workspace"]["members"]
     found = {path.parent.name: path.parent for pattern in members for path in root.glob(f"{pattern}/pyproject.toml")}
     if root == ROOT:
-        assert {"installer", "testkit"} <= set(found), found
+        assert {"testkit"} <= set(found), found
     return found
 
 
@@ -573,7 +573,7 @@ def test_nightly_runs_every_unit_on_ubuntu_one_job_each_and_on_macos_in_six_jobs
     assert int(node_group.inputs["timeout-minutes"]) == len(node_checks(node_group)) * reusable_timeout(NODE_UNIT)
     assert python_group.inputs.get("zsh") == "true"
     steps = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))  # not the comments
-    assert "python3 installer/sync.py verify" in steps
+    assert "installer/sync verify" in steps and "sync.py" not in steps
     assert "uv run --locked ruff check" in steps, "nightly lints as ci.yml's full-gate did"
 
 
@@ -776,10 +776,10 @@ def test_the_doc_read_finder_sees_the_loomux_suites_reads() -> None:
 
 
 def test_the_closures_follow_the_declarations() -> None:
-    # A shared kit or the engine reaches every unit that imports it; a used member the units that run it. The installer
-    # reads no tree in place (its suites install from a fixture repository, #228): its closure has the members its
-    # engine runs (the GPU kits' planner and install spec, loomux), and the trees it installs from are pr-gate's
-    # (tests/repo).
+    # A shared kit reaches every unit that imports it; a used member the units that run it. The installer (a Go unit
+    # since #311) reads installer/ in place (its fixture repository copies it whole) and installs from a fixture
+    # repository's trees (#228): its closure has installer/ and the members it runs (the GPU kits' install spec and
+    # commands, loomux), and the trees it installs from are pr-gate's (tests/repo).
     for name, unit in UNITS.items():
         if unit.kind == "python" or has_python_tests(unit):
             assert "tests/testkit/**" in closure(unit), name
@@ -790,7 +790,8 @@ def test_the_closures_follow_the_declarations() -> None:
     # loomux reads the installer manifest in place (its Herdr plugin and command-name tests), not the engine.
     assert "installer/manifest.toml" in closure(UNITS["loomux"]) and "installer/**" not in closure(UNITS["loomux"])
     assert "installer/**" not in closure(UNITS["discord"])
-    assert UNITS["installer"].reads == []
+    # dotfiles/nvim: the setup-nvim tests compare its toolchain minimums with the health check's.
+    assert UNITS["installer"].kind == "go" and UNITS["installer"].reads == ["dotfiles/nvim", "installer"]
     assert {"tools/gpu/**", "tools/loomux/**"} <= set(closure(UNITS["installer"]))
     assert not {"skills/**", "dotfiles/**", "contracts/**", "tools/**", "pi-packages/**", ".agents/forge.toml",
                 ".github/workflows/**"} & set(closure(UNITS["installer"]))

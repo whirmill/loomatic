@@ -5,23 +5,24 @@
 its checkout's mtime. So when the zsh component's sync changes (or creates) ~/.zsh_plugins.txt, the install moves
 ~/.zsh_plugins.zsh and ~/.zsh_plugins.zsh.zwc into the run's backup directory (home-relative layout) and antidote
 rebuilds the bundle at the next shell. An unchanged list leaves it, a dry run touches nothing, and another component
-leaves it. Hermetic: temporary homes only.
+leaves it. Hermetic: temporary homes only; each install is the Go installer's configuration-only sync from the
+checkout (#311: loomatic_testkit.go_installer; skipped without the pinned Go).
 """
 from __future__ import annotations
 
-import contextlib
-import io
 import shutil
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 
-from bootstrap import BACKUP_ROOT, BootstrapApp
+from loomatic_testkit import go_installer
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = tomllib.loads((REPO / "installer/manifest.toml").read_text(encoding="utf-8"))
 PLUGINS = REPO / "dotfiles/zsh/.zsh_plugins.txt"
+# The install's backups, one directory per run that backs something up (tools/installer/internal/paths).
+BACKUP_ROOT = Path(".local/state/loomatic/backups")
 FAKE_ZWC = b"\x07\x06\x05\x04fake-antidote-zwc"
 STATIC = 'source "$HOME/.cache/antidote/github.com/ohmyzsh/ohmyzsh/plugins/tmux/tmux.plugin.zsh"\n'
 
@@ -52,18 +53,28 @@ def write_static(home: Path, *, with_zwc: bool = True) -> tuple[Path, Path]:
     return static, zwc
 
 
+class Run:
+    """One install's backup directory (the run's own, the newest under BACKUP_ROOT; a path that does not exist when
+    the run backed nothing up) and its output."""
+
+    def __init__(self, home: Path, before: set[Path], output: str) -> None:
+        created = sorted(set((home / BACKUP_ROOT).glob("*")) - before) if (home / BACKUP_ROOT).is_dir() else []
+        self.backup_dir = created[-1] if created else home / BACKUP_ROOT / "(none)"
+        self.output = output
+
+
 class AntidoteStaticRefreshTests(unittest.TestCase):
-    def install(self, home: Path, *, components: list[str] | None = None, dry_run: bool = False) -> tuple[BootstrapApp, str]:
-        app = BootstrapApp(repo_root=REPO, home=home, manifest=MANIFEST, dry_run=dry_run)
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            app.apply_install(
-                components=["zsh"] if components is None else components,
-                dependencies=[],
-                skip_dependency_install=True,
-                deps_only=False,
-            )
-        return app, output.getvalue()
+    @classmethod
+    def setUpClass(cls) -> None:
+        go_installer.require_go()
+
+    def install(self, home: Path, *, components: list[str] | None = None, dry_run: bool = False) -> tuple[Run, str]:
+        before = set((home / BACKUP_ROOT).glob("*")) if (home / BACKUP_ROOT).is_dir() else set()
+        args = ["install", "--yes", "--skip-dependency-install", "--home", str(home), "--components",
+                ",".join(["zsh"] if components is None else components)]
+        result = go_installer.run(*args, *(["--dry-run"] if dry_run else []))
+        run = Run(home, before, result.stdout)
+        return run, run.output
 
     def test_plugins_change_moves_static_bundle_to_backup(self) -> None:
         for with_zwc in (True, False):

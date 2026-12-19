@@ -25,7 +25,7 @@ from pathlib import Path
 
 # tests/testkit/src/loomatic_testkit/: the editable test kit runs from the repository.
 ROOT = Path(__file__).resolve().parents[4]
-TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo", "tests/dotfiles", "installer/tests")
+TEST_ROOTS = ("tests/testkit", "tests/pi-testkit", "tests/repo", "tests/dotfiles")  # installer/tests: Go since #311
 MEMBER_TESTS = "tools/*/tests"  # each member's, as it moves in (#174)
 PACKAGE_TESTS = "pi-packages/*/test"  # pi-gpu's job-shell and one-kit-home suites
 # The helper modules outside the test roots the suites share: none since their units became Go (Engram's fixture,

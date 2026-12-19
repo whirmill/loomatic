@@ -93,14 +93,15 @@ def test_the_python_and_node_units_set_up_go_behind_their_go_input(file: str) ->
 
 def test_the_nightly_verify_job_exposes_the_pinned_go_where_the_installer_resolves_it() -> None:
     # The configuration-only sync into its fixture home builds a default component's go sync roots: the installer
-    # resolves the pinned Go at <MISE_DATA_DIR>/installs/go/<version>/bin/go (BootstrapApp.mise_go).
+    # resolves the pinned Go at <MISE_DATA_DIR>/installs/go/<version>/bin/go (the wrapper installer/sync, to build
+    # itself, and the installer's mise Go for the sync roots).
     text = (WORKFLOWS / "nightly.yml").read_text(encoding="utf-8")
     verify = text[text.index("\n  verify:\n"):]
     assert SETUP_GO.search(verify) and GO_VERSION.findall(verify) == [pinned_go()]
     home = '"$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"'
     assert f"installs={home}" in verify
     assert f'ln -s "$(go env GOROOT)" "$installs/{pinned_go()}" # installer/mise.toml go' in verify
-    assert 'MISE_DATA_DIR="$home/.local/share/mise" python3 installer/sync.py install --yes' in verify
+    assert 'MISE_DATA_DIR="$home/.local/share/mise" installer/sync install --yes' in verify
     assert verify.index("Expose the pinned Go") < verify.index("Install into a fixture home")
 
 
@@ -145,7 +146,7 @@ def test_a_merge_changing_the_go_module_prints_the_explicit_install() -> None:
     # The configuration-only post-merge builds offline from the module cache; only an explicit install downloads.
     packages = tomllib.loads((ROOT / ".agents/forge.toml").read_text(encoding="utf-8"))["post_merge"]["packages"]
     assert {"go.mod", "go.sum"} <= set(packages["paths"])
-    assert packages["command"].endswith("installer/sync.py install --yes")
+    assert packages["command"] == "installer/sync install --yes"
 
 
 def go_files() -> list[Path]:

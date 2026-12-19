@@ -6,13 +6,12 @@ package forgetask
 //
 //	forge-task __post-merge-watchdog --protocol 1 '[sha, paths, command, timeout, grace]'
 //
-// It is a port of the Python watchdog forge-task shipped before (remotePostMergeLauncher and remotePostMerge in
-// texts.go, still the fallback for a target without this subcommand until stages 7+8), with the same behavior:
+// It is a port of the Python watchdog forge-task shipped before (retired by the #311 cutover), with the same behavior:
 //
 //   - The channel-side launcher (the role above) starts the watchdog in a session of its own (setsid: it survives an
 //     SSH drop, which ends the launcher with SIGHUP), its stdin and stderr /dev/null, then waits for its one status
 //     line and prints it after a newline (separating any login shell output). It never exits 2 or 127, which finish
-//     reads as a forge-task without this subcommand (or none) and answers with the legacy Python payload.
+//     reads as a forge-task without this subcommand (or none) and reports as not run.
 //   - The watchdog (--daemon) validates the payload (a 40- or 64-hex merge commit, paths that are non-empty strings
 //     without NUL, a non-blank command without NUL, 0 < timeout and grace <= 3600), takes the first of the paths whose
 //     HEAD is the merge commit (`git rev-parse --verify HEAD`, 10 s in all), checks that `ps -A -o pid= -o pgid= -o

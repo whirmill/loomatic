@@ -2,6 +2,7 @@
 """Every managed skill stays under one shared size tripwire, and each harness under a description budget."""
 from __future__ import annotations
 
+import json
 import re
 import sys
 import tempfile
@@ -9,13 +10,8 @@ import unittest
 from collections.abc import Iterable
 from pathlib import Path
 
-import antigravity_config
-import claude_config
-import engram_config
-import orchestration_config
-import pi_config
-import skill_selection
-from codex_source_inventory import CodexSourceInventory
+from loomatic_testkit import go_installer
+import skill_sources as skill_selection
 
 ROOT = Path(__file__).resolve().parents[2]
 # A coarse tripwire with headroom, not a per-skill squeeze: tight caps forced
@@ -46,20 +42,25 @@ DESCRIPTION = re.compile(r"^description:[ \t]*(.*)$", re.MULTILINE)
 
 
 def installed_skills(repo: Path, home: Path, optional: Iterable[str] | None = None) -> dict[str, dict[Path, Path]]:
-    """Per harness, the installed SKILL.md targets with their sources, from the bootstrap's own plans.
+    """Per harness, the installed SKILL.md targets with their sources, from the installer's own plans (`installer/sync
+    __tables --home`, #311).
 
     optional: the enabled optional skills, the same in every harness (None: the ones the home has installed, so a
     home with no component installed counts the default selection only)."""
-    enabled = skill_selection.enabled_optional(repo, home) if optional is None else set(optional)
-    pairs: list[tuple[Path, Path]] = []
-    pairs.extend(claude_config.source_files(repo, home, enabled))
-    pairs.extend(antigravity_config.source_files(repo, home, enabled))
-    for source, target, directory in pi_config.source_roots(repo, home, enabled):
+    assert repo == go_installer.ROOT, "the installer lists the checkout's own plans"
+    tables = go_installer.tables(home, None if optional is None else sorted(optional))
+    if optional is None:  # the home's: what its sync installs into Codex
+        inventory = json.loads(go_installer.run("codex-source-inventory", "--home", str(home)).stdout)
+        optional = set(inventory["runtime_skills"]) & set(skill_selection.load(repo).optional)
+    enabled = set(optional)
+    pairs: list[tuple[Path, Path]] = [(Path(source), Path(target)) for source, target in tables["harness_source_files"]]
+    for source, target, directory in tables["pi_source_roots"]:
+        source, target = Path(source), Path(target)
         pairs.append((source / "SKILL.md", target / "SKILL.md") if directory else (source, target))
-    pairs.extend((path / "SKILL.md", home / ".codex/skills" / path.name / "SKILL.md")
-                 for path in CodexSourceInventory(repo).selected_skill_dirs(enabled))
-    for module in (engram_config, orchestration_config):
-        pairs.extend((repo / source, home / target) for source, target, _ in module.FILES)
+    codex = skill_selection.selected_skill_dirs(repo, enabled)
+    pairs.extend((path / "SKILL.md", home / ".codex/skills" / path.name / "SKILL.md") for path in codex)
+    for module in ("engram", "orchestration"):
+        pairs.extend((repo / source, home / target) for source, target, _ in tables[module]["files"])
     result: dict[str, dict[Path, Path]] = {}
     for harness, roots in SKILL_ROOTS.items():
         result[harness] = {target: source for source, target in pairs

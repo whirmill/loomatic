@@ -375,7 +375,7 @@ func TestTheWatchdogCommandLineAndProtocol(t *testing.T) {
 
 func TestTheLauncherNeverExitsWithTheCodesThatMeanNoWatchdog(t *testing.T) {
 	// finish reads exit 127 (no forge-task) and 2 (a forge-task without the subcommand, or a Go panic) as a target
-	// without the watchdog and falls back to the legacy one, which would run the command a second time.
+	// without the watchdog, which would report a command that ran as not run.
 	for code, want := range map[int]int{0: 0, 1: 1, 2: 70, 127: 70, 69: 69, -9: 247, -15: 241} {
 		equal(t, launcherCode(code), want, code)
 	}
@@ -415,27 +415,19 @@ func TestFinishSendsOnlyTheWatchdogCommandLineAndABoundedPayload(t *testing.T) {
 	equal(t, len(scripts), 0)
 }
 
-func TestFinishFallsBackToTheLegacyWatchdogOnlyWithoutTheSubcommand(t *testing.T) {
+// A target without forge-task (exit 127) or whose forge-task lacks the watchdog (exit 2) is reported, not synced: no
+// second connection runs anything there (#311 cutover: the legacy Python watchdog is gone).
+func TestFinishReportsATargetWithoutTheWatchdogAndRunsNothingThere(t *testing.T) {
 	log := "log ~/.cache/forge-task/post-merge-aaaaaaaaaaaa.log"
-	ok := &result{0, "\nforge-task-post-merge exit 0\n", ""}
 	for _, entry := range []struct {
 		code int
 		why  string
 	}{{127, "forge-task not installed there"}, {2, "forge-task there has no watchdog"}} {
-		line, scripts := postMergeCalls(t, "true", &result{entry.code, "", "zsh: private"}, ok)
-		equal(t, line, "post-merge via the legacy Python watchdog ("+entry.why+"); post-merge ok; "+log)
-		equal(t, len(scripts), 2)
-		contains(t, scripts[1], remotePostMergeLauncher[1:40])
-		contains(t, scripts[1], `py="$HOME/.local/lib/loomatic/python3"`)
-		// The legacy run's own answers, its connection included.
-		line, _ = postMergeCalls(t, "true", &result{entry.code, "", ""}, &result{0, "forge-task-post-merge python\n", ""})
-		equal(t, line, "post-merge via the legacy Python watchdog ("+entry.why+"); post-merge skipped (target needs "+
-			"Python 3.11+)")
-		truth(t, postMergeSkipped(line))
-		line, _ = postMergeCalls(t, "true", &result{entry.code, "", ""}, stopf("private transport diagnostics"))
-		equal(t, line, "post-merge via the legacy Python watchdog ("+entry.why+"); post-merge unconfirmed (SSH failed "+
-			"or timed out; "+log+")")
+		line, scripts := postMergeCalls(t, "true", &result{entry.code, "", "zsh: private"})
+		equal(t, line, "post-merge not run ("+entry.why+": an explicit install of the git component there installs it)")
+		equal(t, len(scripts), 1)
 		truth(t, !postMergeSkipped(line))
+		notContains(t, line, "private")
 	}
 	// Any other answer is the watchdog's: no second run of the command.
 	for _, answer := range []any{&result{1, "", ""}, &result{70, "", ""}, &result{126, "", ""}, &result{255, "", ""},
@@ -459,26 +451,21 @@ func TestFinishReportsAWatchdogProtocolTheTargetDoesNotSpeak(t *testing.T) {
 	}
 }
 
-func TestALegacySkippedPostMergeKeepsItsReason(t *testing.T) {
-	line := "~/Sources/o/r: main is current; " + legacyWatchdog + "forge-task not installed there); post-merge skipped " +
-		"(no checkout there is at the merge)"
+func TestASkippedPostMergeKeepsItsReason(t *testing.T) {
+	line := "~/Sources/o/r: main is current; post-merge skipped (no checkout there is at the merge)"
 	equal(t, skipReason(line), "the post-merge command was skipped: no checkout there is at the merge")
-	truth(t, postMergeSkipped(legacyWatchdog+"forge-task there has no watchdog); post-merge skipped (log)"))
-	truth(t, !postMergeSkipped(legacyWatchdog+"forge-task there has no watchdog); post-merge ok; log x"))
 	truth(t, postMergeSkipped("post-merge skipped (x)"))
+	truth(t, !postMergeSkipped("post-merge not run (forge-task not installed there: x)"))
 }
 
-func TestAFinishOnALegacyMachineSaysSoAndStillSyncs(t *testing.T) {
-	needPython(t)
+func TestAFinishOnAMachineWithoutForgeTaskSaysSoAndRunsNothingThere(t *testing.T) {
 	f := newFixture(t)
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}}, nil)
 	f.withoutForgeTask()
 	f.postMerge(`pwd >> "$HOME/post-merge-ran"`, 60)
 	result := f.finish()
 	code(t, result, 0)
-	merged := f.mergedOID()
-	contains(t, result.stdout, "Machine  m1: ~/Sources/o/r: main fast-forwarded 3 commits (origin/main); "+legacyWatchdog+
-		"forge-task not installed there); post-merge ok; log ~/.cache/forge-task/post-merge-"+merged[:12]+".log\n")
-	equal(t, strings.Fields(f.read(filepath.Join(base, "home-m1/post-merge-ran"))),
-		[]string{filepath.Join(base, "home-m1/Sources/o/r")})
+	contains(t, result.stdout, "Machine  m1: ~/Sources/o/r: main fast-forwarded 3 commits (origin/main); post-merge "+
+		"not run (forge-task not installed there: an explicit install of the git component there installs it)\n")
+	truth(t, !f.exists(filepath.Join(base, "home-m1/post-merge-ran")), "the post-merge command ran without forge-task")
 }

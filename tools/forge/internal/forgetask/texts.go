@@ -1,7 +1,6 @@
 package forgetask
 
-// The help texts (first generated from the retired Python forge-task's) and the legacy Python watchdog, which finish
-// still sends to a machine whose forge-task lacks the Go one (watchdog.go) until stages 7+8 of the Go port (#307).
+// The help texts (first generated from the retired Python forge-task's).
 
 // usageDoc is forge_task.py's module docstring, the top of the help.
 const usageDoc = `Mechanical GitHub task steps: issue and Project status, draft PR, verified finish.
@@ -105,8 +104,8 @@ var helpTexts = []struct{ name, text string }{
              after 60 s of cleanup grace. The remote watchdog (that machine's
              own forge-task) requires ` + "`" + `ps` + "`" + ` and survives SSH disconnects, but
              not necessarily session-manager teardown. Explicitly detached
-             descendants are outside its process group. A machine without
-             forge-task gets the legacy Python watchdog, its line saying so.
+             descendants are outside its process group. A machine whose
+             forge-task is missing or lacks the watchdog is reported, not synced.
              Remote summaries show only status and the log path:
              ~/.cache/forge-task/post-merge-<sha12>.log; exit 75 reads as
              pending (steps left for an interactive run), a warning; never fatal.
@@ -197,161 +196,3 @@ finish --config-from-head.
   key = "profile"          # skipped when file's key is one of values,
   values = ["access-only"] # with that reason; unset: none skipped`},
 }
-
-// remotePostMergeLauncher is the legacy Python watchdog's launcher: it starts the watchdog in a session of its own.
-const remotePostMergeLauncher = `
-import subprocess, sys
-result = subprocess.run([sys.executable, "-I", "-c", *sys.argv[1:]], start_new_session=True,
-                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-sys.stdout.buffer.write(b"\n" + result.stdout)  # separate from any login shell output
-sys.exit(result.returncode)
-`
-
-// remotePostMerge is the legacy Python watchdog, shipped to a machine without the Go one and run by its Python 3.11+.
-const remotePostMerge = `
-import json, os, re, signal, subprocess, sys, time
-from pathlib import Path
-
-
-def process_snapshot():
-    try:
-        snapshot = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "state="],
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    rows = [line.split() for line in snapshot.stdout.splitlines()]
-    # Linux primary states and BSD state modifiers (e.g. Ss or Z+).
-    if snapshot.returncode != 0 or not all(
-            len(row) == 3 and row[0].isdigit() and row[1].isdigit()
-            and re.fullmatch(rb"[DIKPRSTUWXZtx?][AELNSsVWXl<>+-]*", row[2]) for row in rows):
-        return None
-    # An empty or incomplete snapshot that cannot even see this watchdog is not usable.
-    own_pid, own_group = str(os.getpid()).encode(), str(os.getpgrp()).encode()
-    if not any(pid == own_pid and group == own_group for pid, group, _ in rows):
-        return None
-    return rows
-
-
-def group_drained(pgid, deadline):
-    # True: no live members; False: still live at deadline; None: observation lost.
-    group_id = str(pgid).encode()
-    while True:
-        # A bounded snapshot gets a full chance even if child.wait used the last of
-        # the command budget. An expired polling deadline does not make ps unreliable.
-        rows = process_snapshot()
-        if rows is None:
-            return None
-        # Ignore the anchor and exited zombies, which cannot do more work.
-        if not any(group == group_id and pid != group_id and not state.startswith(b"Z")
-                   for pid, group, state in rows):
-            return True
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return False
-        time.sleep(min(0.1, left))
-
-
-def signal_group(pgid, sig):
-    try:
-        os.killpg(pgid, sig)
-    except ProcessLookupError:
-        pass
-
-
-def supervise(path, command, timeout, grace, out):
-    # A live or unreaped child reserves its PID, hence this process group's ID, even if
-    # the shell exits first. Never poll or wait for the anchor before the last signal.
-    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    anchor = subprocess.Popen([sys.executable, "-I", "-c", "import sys; sys.stdin.buffer.read(1)"],
-                              process_group=0, stdin=subprocess.PIPE,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        deadline = time.monotonic() + timeout
-        child = subprocess.Popen(["zsh", "-f", "-c", command], cwd=path, process_group=anchor.pid,
-                                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-        try:
-            try:
-                code = child.wait(timeout=max(0, deadline - time.monotonic()))
-            except (OSError, subprocess.TimeoutExpired):
-                drained = False
-            else:
-                drained = group_drained(anchor.pid, deadline)
-                if drained is True:
-                    return f"exit {code}"
-            signal_group(anchor.pid, signal.SIGTERM)
-            term_deadline = time.monotonic() + grace
-            term = group_drained(anchor.pid, term_deadline) if drained is not None else None
-            if term is True:
-                return "timeout-term"
-            if term is None:
-                # If visibility failed, don't spin or skip the SIGTERM grace. We can
-                # still signal this pinned group, but cannot confirm it stopped.
-                time.sleep(max(0, term_deadline - time.monotonic()))
-            signal_group(anchor.pid, signal.SIGKILL)
-            killed = group_drained(anchor.pid, time.monotonic() + grace) if term is not None else None
-            if killed is None:
-                return "observation-lost" if drained is None else "timeout-observation-lost"
-            return "timeout-kill" if killed else "timeout-unconfirmed"
-        finally:
-            child.poll()  # reap if exited, without extending a bounded wait
-    finally:
-        anchor.stdin.close()
-        anchor.kill()
-        anchor.wait(timeout=1)
-
-
-def main():
-    sha, paths, command, timeout, grace = json.loads(sys.argv[1])
-    if not (re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha)
-            and isinstance(paths, list)
-            and all(isinstance(path, str) and path and chr(0) not in path for path in paths)
-            and isinstance(command, str) and command.strip() and chr(0) not in command
-            and type(timeout) in (float, int) and 0 < timeout <= 3600
-            and type(grace) in (float, int) and 0 < grace <= 3600):
-        return "invalid"
-    if sys.version_info < (3, 11):
-        return "python"
-    deadline = time.monotonic() + 10
-    for path in paths:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return "checkout-probe"
-        try:
-            head = subprocess.run(["git", "-C", path, "rev-parse", "--verify", "HEAD"],
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=left)
-        except (OSError, subprocess.TimeoutExpired):
-            return "checkout-probe"
-        if head.returncode == 0 and head.stdout.strip() == sha.encode("ascii"):
-            break
-    else:
-        return "no-checkout"
-    if process_snapshot() is None:
-        return "observation-unavailable"
-    log = Path.home() / ".cache/forge-task" / f"post-merge-{sha[:12]}.log"
-    try:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        out = open(log, "wb", opener=lambda path, flags: os.open(path, flags | os.O_APPEND, 0o600))
-    except OSError:
-        return "log"
-    status = "supervisor-error"
-    try:
-        with out:
-            try:
-                status = supervise(path, command, timeout, grace, out)
-            except (OSError, subprocess.SubprocessError):
-                pass
-            out.write(f"\n[forge-task] {status}\n".encode("ascii"))
-    except OSError:  # optional status footer write or close/flush
-        return status + " log-warning"
-    return status
-
-
-if __name__ == "__main__":
-    try:
-        status = main()
-    except (ValueError, TypeError):
-        status = "invalid"
-    except OSError:
-        status = "supervisor-error"
-    print("forge-task-post-merge", status)
-`

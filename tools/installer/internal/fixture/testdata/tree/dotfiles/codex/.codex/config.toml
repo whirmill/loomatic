@@ -1,0 +1,99 @@
+# The default primary model and effort, including orchestration in any worktree; the
+# models a ChatGPT-account login may select vary by plan, so override them in
+# ~/.codex/config.local.toml. Plan mode uses the same model at high effort; verify
+# client mode transitions separately. review_model selects Terra; it does not pin the
+# built-in review effort.
+# Native subagents are disabled; all delegated work uses root CLI sessions through Rex or Herdr.
+model = "gpt-5.6-terra"
+model_reasoning_effort = "high"
+plan_mode_reasoning_effort = "high"
+review_model = "gpt-5.6-terra"
+# No built-in personality section in the developer prompt; the root contract sets the tone.
+personality = "none"
+# Full access, as Claude Code's bypassPermissions: no approval prompts and no sandbox on any machine. Scope and authority still
+# come from the root contract and the user; a permission prompt never granted them.
+approvals_reviewer = "user"
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+# Subscription only, as Claude Code's forceLoginMethod: Codex accepts a ChatGPT-account login and refuses an API key
+# (pay per use). A machine that deliberately bills an API key sets forced_login_method in config.local.toml.
+forced_login_method = "chatgpt"
+# Versions are pinned by the Loomatic bootstrap (identical on every machine), so
+# Codex does not check for or offer updates; the app-server daemon updater is off too.
+check_for_update_on_startup = false
+# Root notifier (mux component: `loomux --as=loomux-notify`, docs/notify.md): at each turn end Codex runs this with the
+# turn as JSON ($1); it forwards a turn that ends on a question to ntfy only in a root session (LOOMATIC_LANE unset)
+# after `loomux notify on` (notify.toml: the loomux one, else for one release ~/.config/mux's), and returns at once
+# otherwise (one grep). Without the loomux binary nothing runs (#311: no former Python notifier). A `notify` in
+# config.local.toml replaces it.
+notify = ["sh", "-c", "c=\"${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml\"; [ -f \"$c\" ] || c=\"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml\"; [ -z \"${LOOMATIC_LANE:-}\" ] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true' \"$c\" 2>/dev/null || exit 0; b=\"$HOME/.local/bin/loomux\"; [ -f \"$b\" ] && [ -x \"$b\" ] || exit 0; exec \"$b\" --as=loomux-notify hook codex \"$1\" >/dev/null 2>&1", "loomux-notify"]
+
+#model = "openai/gpt-5-codex"
+#model_provider = "openrouter"
+
+#[model_providers.openrouter]
+#base_url = "https://openrouter.ai/api/v1"
+#env_key = "OPENROUTER_API_KEY"
+#name = "openrouter"
+# Plugins and apps (connectors) are off: their instructions, tool namespaces and the
+# recommended-plugin list cost ~10 KB of developer prompt in every session. A machine that
+# needs them (Codex Desktop documents, browser, computer use) sets them true in
+# ~/.codex/config.local.toml; the [plugins.*] choices below then apply.
+[features]
+goals = true
+plugins = false
+unified_exec = true
+shell_snapshot = true
+multi_agent = false
+multi_agent_v2 = false
+apps = false
+# Native memories are off: Engram (agent-memory) is the memory shared with Pi and Claude.
+memories = false
+
+[memories]
+generate_memories = false
+use_memories = false
+
+[agents]
+max_concurrent_threads_per_session = 9
+max_depth = 1
+
+# Project trust is intentionally left machine-local. See config.local.example.toml.
+# Leave safety warnings and runtime-owned migration prompts at Codex defaults.
+
+# Browser automation uses available desktop tools or the standalone Playwright CLI.
+# No global browser MCP is started for ordinary root or child sessions.
+
+[tui]
+theme = "dracula"
+
+# Plugin choices for a machine whose overlay turns features.plugins back on.
+[plugins."github@openai-curated-remote"]
+enabled = true
+
+[plugins."code-review@openai-bundled"]
+enabled = true
+
+# Sites and Work Pets use stock native plugin settings, with no TOML override.
+# Template Creator retains its explicit disabled policy.
+[plugins."template-creator@openai-primary-runtime"]
+enabled = false
+
+# Codex's bundled .system skills are off: the shared skills/ tree covers the work, and their
+# listings cost prompt in every session. Selected by name (Codex 0.174.0 [[skills.config]] takes
+# a path or a name); an overlay entry with the same name turns one back on.
+[[skills.config]]
+name = "imagegen"
+enabled = false
+
+[[skills.config]]
+name = "openai-docs"
+enabled = false
+
+[[skills.config]]
+name = "skill-creator"
+enabled = false
+
+[[skills.config]]
+name = "skill-installer"
+enabled = false

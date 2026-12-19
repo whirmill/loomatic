@@ -18,15 +18,15 @@ IGNORED = (
     "dotfiles/pi/.pi/agent/auth.json", "dotfiles/pi/.pi/agent/settings.local.json",
     "dotfiles/zsh/.config/zsh/secrets.zsh", "dotfiles/git/.gitconfig.local", "dotfiles/ssh/.ssh/config.local",
     # The installer suites' fixture Codex sources (#228): their negation re-includes caches, logs and OS noise.
-    "installer/tests/fixtures/tree/dotfiles/codex/.codex/__pycache__/x.cpython-313.pyc",
-    "installer/tests/fixtures/tree/dotfiles/codex/.codex/hooks/x.pyc", "installer/tests/fixtures/tree/dotfiles/codex/.codex/.DS_Store",
-    "installer/tests/fixtures/tree/dotfiles/codex/.codex/rules/.DS_Store", "installer/tests/fixtures/tree/dotfiles/codex/.codex/x.log",
+    "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/__pycache__/x.cpython-313.pyc",
+    "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/hooks/x.pyc", "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/.DS_Store",
+    "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/rules/.DS_Store", "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/x.log",
 )
 VERSIONED = (
     "dotfiles/claude/.claude/settings.json", "dotfiles/claude/.claude/CLAUDE.md", "dotfiles/antigravity/.gemini/antigravity-cli/settings.json",
     "dotfiles/codex/.codex/config.toml", "dotfiles/codex/.codex/config.local.example.toml", "dotfiles/pi/.pi/agent/settings.json",
-    "installer/tests/fixtures/tree/dotfiles/codex/.codex/config.toml",
-    "installer/tests/fixtures/tree/dotfiles/codex/.codex/rules/default.rules",
+    "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/config.toml",
+    "tools/installer/internal/fixture/testdata/tree/dotfiles/codex/.codex/rules/default.rules",
 )
 
 

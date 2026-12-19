@@ -72,7 +72,7 @@ release the former names keep working, so lanes, jobs and services started befor
   chose; the other is an opt-in component, kept where a machine already has it (the development machines keep Herdr
   installed and stopped beside Rex for live smokes). The install's default selection brings the chosen backend's
   component and none when nothing chose one ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine));
-  `installer/sync.py verify` probes only the backends a machine has. A profile may name its backend as the owner's
+  `installer/sync verify` probes only the backends a machine has. A profile may name its backend as the owner's
   selection (`access-only`: Rex only).
 
 Known gaps against this rule are tracked in [#141](https://github.com/whirmill/loomatic/issues/141); they are bugs
@@ -120,10 +120,10 @@ generic suites in process against the in-memory fake provider (`tools/loomux/int
 status and close with the fake standing in for each backend), each provider's own suites (the Herdr provider's
 pane-state hook plugin end to end, herdr-service on the panes an older one started; the Rex lane engine's
 `internal/lane/rex*_test.go`), and one live smoke per provider,
-`installer/checks/check_provider_smoke.py --provider rex|herdr [--write]` (it builds this checkout's loomux with the
+`installer/sync check check_provider_smoke.py --provider rex|herdr [--write]` (it builds this checkout's loomux with the
 pinned Go and module cache, read-only, and runs its provider calls, `loomux --as=provider-smoke`; read-only without
 `--write`; with it, that build's `loomux-job` and `loomux-service` in a scratch state directory; it never starts or stops a server;
-`installer/sync.py verify --live` runs it with `--write` for each backend the home has, never under CI; bare `verify`
+`installer/sync verify --live` runs it with `--write` for each backend the home has, never under CI; bare `verify`
 runs only Herdr's offline part, `check_herdr_runtime.py`, [Validation](bootstrap.md#validation)).
 
 ### Capability differences
@@ -282,9 +282,9 @@ machine's backend first (with none chosen, neither comes first):
   the watchdog runs the command under `zsh -f -c` in the first checkout at the merge, in the process group of an
   anchor it never reaps before the last signal, its output only in `~/.cache/forge-task/post-merge-<sha12>.log` (mode
   0600), and at the monotonic deadline sends the group SIGTERM, then SIGKILL after the grace, confirming the stop
-  with `ps`. A machine without forge-task (exit 127) or with one lacking the subcommand (exit 2) gets the legacy
-  Python watchdog on a second connection, its line starting `post-merge via the legacy Python watchdog (...)`, until
-  stages 7+8 of the Go port retire it and skip such a machine instead; a target that does not speak the protocol is
+  with `ps`. A machine without forge-task (exit 127) or with one lacking the subcommand (exit 2) runs nothing:
+  its line says `post-merge not run (forge-task not installed there | forge-task there has no watchdog: an explicit
+  install of the git component there installs it)` (#311: the legacy Python watchdog is gone); a target that does not speak the protocol is
   `post-merge skipped (target forge-task does not speak watchdog protocol 1; ...)`. Code and protocol:
   `tools/forge/internal/forgetask/watchdog.go`.
 - `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine` and
@@ -520,8 +520,8 @@ ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 refusal, Rex
 backends' capabilities and seams, the former names read for one release) and `smoke`.
 
 Without the pinned Go the component builds nothing and links nothing (#308): a machine keeps what an earlier sync
-installed, the former Python launchers and `~/.local/lib/mux` included, until a sync with Go replaces them; a hook line
-runs loomux when it is there, else the former Python notifier when that is, else nothing. A Rex-only machine needs only
+installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
+with Go replaces them; a hook line runs loomux when it is there, else nothing (never the former Python notifier, #311). A Rex-only machine needs only
 this component: the Herdr provider is in the same binary. Tests: each package's `*_test.go`, run by `unit-loomux.yml`
 (the lane package in one job, the others in another) and nightly (with the lane package under `-race`).
 

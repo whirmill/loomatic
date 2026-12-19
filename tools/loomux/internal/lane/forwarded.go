@@ -353,7 +353,7 @@ func watchStdin() {
 func ForwardedMain(iface int, run func([]string) int) int {
 	if iface != ForwardInterface() {
 		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d: sync "+
-			"the mux component on the machine with the lower number (installer/sync.py install --yes "+
+			"the mux component on the machine with the lower number (installer/sync install --yes "+
 			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface), "theirs",
 			ForwardInterface())
 	}

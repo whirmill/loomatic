@@ -430,7 +430,7 @@ RETIRED_CLAIMS = (
     ("docs/codex.md", "leave `~/.codex/hooks.json` at the next sync"),
     ("docs/discord.md", "an unedited `~/.local/bin/discord` of the former name moves into the bootstrap backup"),
     ("docs/antigravity.md", "with no retired group"),
-    ("installer/checks/check_antigravity_runtime.py", "and no retired group"),
+    ("tools/installer/internal/checks/antigravity.go", "and no retired group"),
     ("docs/bootstrap.md", "Retirement tests that rebuild formerly installed files from pre-snapshot Git history"),
 )
 

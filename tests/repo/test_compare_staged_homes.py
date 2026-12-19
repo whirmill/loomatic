@@ -3,7 +3,11 @@ paths compare equal, the install record and backups are left out, and a changed 
 or a path on one side only is reported."""
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
+
+import pytest
+from loomatic_testkit import go_installer
 
 import compare_staged_homes as staged
 
@@ -57,3 +61,35 @@ def test_every_kind_of_change_is_reported(tmp_path: Path) -> None:
         "differs: .local/bin/tool",
         "differs: skills",
     ], lines
+
+
+def test_installer_syncs_build_cache_and_go_telemetry_are_left_out(tmp_path: Path) -> None:
+    for home, key in zip(snapshots(tmp_path), "01", strict=True):  # each side's installer, built from its sources
+        cache = home / ".cache/loomatic/installer" / (key * 64)
+        cache.mkdir(parents=True)
+        (cache / "loomatic-sync").write_text(f"binary {key}")
+        (home / ".cache/loomatic/installer.lock").write_text("")
+        for config in ("Library/Application Support", ".config"):  # the go command's telemetry, counting its runs
+            (home / config / "go/telemetry/local").mkdir(parents=True)
+            (home / config / "go/telemetry/local/go.count").write_text(f"runs {key}")
+    assert compare(tmp_path) == []
+
+
+def test_an_installer_sync_revision_installs_with_the_test_kits_go(tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    source = tmp_path / "src"
+    (source / "installer").mkdir(parents=True)
+    (source / "installer/sync").write_text("#!/bin/sh\n")
+    seen: dict[str, str] = {}
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.update(kwargs["env"])  # type: ignore[arg-type]
+        assert command[0] == str(source / "installer/sync")
+        return subprocess.CompletedProcess(command, 0, "")
+
+    monkeypatch.setattr(staged.subprocess, "run", run)
+    monkeypatch.setattr(go_installer, "pinned_go", lambda: object())
+    monkeypatch.setattr(go_installer, "wrapper_env", lambda env: env | {"MISE_DATA_DIR": "/mise", "GOMODCACHE": "/mod"})
+    assert staged.install(source, tmp_path / "home", "zsh") == (0, "")
+    assert seen["HOME"] == str(tmp_path / "home")
+    assert (seen.get("MISE_DATA_DIR"), seen.get("GOMODCACHE")) == ("/mise", "/mod")

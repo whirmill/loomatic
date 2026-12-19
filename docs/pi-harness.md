@@ -16,13 +16,13 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 ## Install, sync and verification
 
 ```sh
-python3 installer/sync.py install --yes --packages pi,agent-shell,mux,herdr,orchestration   # wt with pi's package lists
-python3 installer/sync.py install --yes --packages pi,orchestration --skip-dependency-install
-uv run pytest installer/tests/test_pi_bootstrap.py tests/repo/test_pi_package_manifests.py installer/tests/test_orchestration.py \
-  installer/tests/test_engram_bootstrap.py
+installer/sync install --yes --packages pi,agent-shell,mux,herdr,orchestration   # wt with pi's package lists
+installer/sync install --yes --packages pi,orchestration --skip-dependency-install
+go test ./tools/installer/internal/app -run 'Pi|Orchestration|Engram'  # the installer's (Go env: AGENTS.md)
+uv run pytest tests/repo/test_pi_package_manifests.py
 go test ./tools/engram/...  # agent-memory and its hook (Go env: AGENTS.md)
 go test ./tools/helpers/internal/browsersession  # the browser-debug session helper (Go env: AGENTS.md)
-python3 installer/checks/check_agent_shell_tools.py
+installer/sync check check_agent_shell_tools.py
 node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
 node installer/checks/check_pi_runtime.mjs
 node installer/checks/check_pi_packages.mjs
@@ -296,8 +296,8 @@ Herdr tab), or stops a job
 
 The lane authority guard's `lane-authority.ts` is retired (#167;
 [lane authority](orchestration.md#1-the-model)): an installed copy is removed by hand ([cleanup.md](cleanup.md)).
-The root notifier (`root-notify.ts`) runs on the interpreter the bootstrap recorded
-(`~/.local/lib/loomatic/python3`), and sends nothing without it; a lane registers `lane_wait` too.
+The root notifier (`root-notify.ts`) runs the loomux binary, and sends nothing without it (#311: never the former
+Python notifier); a lane registers `lane_wait` too.
 
 Use task-owned Rex or Herdr panes with explicit IDs and --no-focus; no nested
 tmux. Shared project service sessions remain shared, not task-owned.

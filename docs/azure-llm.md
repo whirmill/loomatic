@@ -49,7 +49,7 @@ Installation (an opt-in bootstrap component: its Go commands and files, no Azure
 install brings the pinned Go and its modules once, a configuration-only sync then keeps the kit current):
 
 ```bash
-python3 installer/sync.py install --yes --components azure-llm
+installer/sync install --yes --components azure-llm
 azure-llm init-key      # dedicated SSH key in ~/.local/state/azure-llm/ssh, no network
 azure-llm profiles
 ```

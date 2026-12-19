@@ -5,8 +5,8 @@ on which many agents' threads are woven into one piece of work.
 
 Loomatic is three things:
 
-- **an installer** (`installer/`, entry point `installer/sync.py`) that syncs versioned sources into `$HOME` as real
-  files and builds its Go commands with a pinned Go;
+- **an installer** (`installer/`, entry point `installer/sync`: the Go installer `tools/installer`, built with a pinned
+  Go) that syncs versioned sources into `$HOME` as real files and builds its Go commands;
 - **a suite of products**, each a Go unit under `tools/`: [loomux](tools/loomux/README.md) (the multiplexer layer:
   lanes, jobs and services on Rex and Herdr), `agent-memory` (one shared Engram memory per repository, `tools/engram`),
   `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `discord-bot` (`tools/discord`), the GPU
@@ -76,16 +76,19 @@ and Linux nightly ([validation](#validation)).
 
 ## Quick start
 
-Requirements: Git and Python 3.11+ (on macOS install Homebrew's Python: the
-system `/usr/bin/python3` is 3.9).
+Requirements: Git and a POSIX shell; on macOS Homebrew, on Linux the distribution's mise package
+([bootstrap order](docs/package-sources.md#bootstrap-order)). `installer/bootstrap` installs mise and the pinned Go
+(`installer/mise.toml`), then runs the explicit install with its arguments; afterwards `installer/sync` builds the
+installer offline from the module cache. The `access-only` profile needs neither: its bootstrap is pure shell.
 
 ```sh
 git clone https://github.com/whirmill/loomatic.git ~/Sources/loomatic
 cd ~/Sources/loomatic
-python3 installer/sync.py preview                    # what would be installed, without touching anything
-python3 installer/sync.py                            # interactive selector in a terminal
-python3 installer/sync.py install --yes              # non-interactive, platform defaults
-python3 installer/sync.py install --yes --skip-dependency-install   # files only, no packages
+installer/bootstrap --yes                 # first install: mise, the pinned Go, then the platform defaults
+installer/sync preview                    # what would be installed, without touching anything
+installer/sync                            # interactive selector in a terminal
+installer/sync install --yes              # non-interactive, platform defaults
+installer/sync install --yes --skip-dependency-install   # files only, no packages
 ```
 
 Choose components with `--components` (`none` skips them). Conflicting files are backed up under
@@ -114,7 +117,7 @@ each contract points to its harness's own settings for the model and effort. Per
 files: `~/.config/loomatic/profile.toml` (`contracts/profile.example.toml`: the reply and lane languages and each
 contract's account/model phrase, rendered into the installed contracts) and `~/.config/loomux/routing.toml`
 (`tools/loomux/routing.example.toml`: the harness, model and effort of each `lane start --role` role). To change the shared
-contract text, edit `contracts/` and run `python3 installer/sync.py render-contracts --write` (never edit the rendered
+contract text, edit `contracts/` and run `installer/sync render-contracts --write` (never edit the rendered
 files).
 
 ### Default models
@@ -134,7 +137,7 @@ Otherwise change a default in the file named above in your checkout.
 
 ## Validation
 
-The commands (unit and repository tests, ruff, `installer/sync.py verify --changed`) are in
+The commands (unit and repository tests, ruff, `installer/sync verify --changed`) are in
 [AGENTS.md](AGENTS.md#commands) and [CONTRIBUTING](CONTRIBUTING.md#running-the-gate); the tests never install
 dependencies, log in or run model inference. How pull requests and CI gate a change:
 [the develop flow](docs/orchestration.md#gating-pull-requests-the-develop-flow), [validation](docs/bootstrap.md#validation).
