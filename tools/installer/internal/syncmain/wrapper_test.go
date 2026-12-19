@@ -531,3 +531,62 @@ func TestTheInstallerKeepsTheCacheLockFromWhatItRuns(t *testing.T) {
 		KeepLock(value) // no descriptor, or a standard one: nothing
 	}
 }
+
+// The cache's own paths are written only where they are real: a symbolic link at loomatic, installer, installer.lock
+// or the entry's directory (to nothing, or to a directory outside the home) fails before anything is written there or
+// where it points (#331 re-review N2).
+func TestTheWrapperNeverWritesThroughALinkInTheCache(t *testing.T) {
+	checkout := gokit.RepoPath(t, ".")
+	for _, test := range []struct {
+		link      string // under the cache root (XDG_CACHE_HOME); KEY: the entry's directory (its build removed)
+		directory bool   // the link points to an existing directory, else to nothing
+	}{
+		{"loomatic", true},
+		{"loomatic", false},
+		{"loomatic/installer", true},
+		{"loomatic/installer.lock", false},
+		{"loomatic/installer/KEY", true},
+		{"loomatic/installer/KEY", false},
+	} {
+		h := newWrapperHome(t, true)
+		if strings.HasSuffix(test.link, "/KEY") {
+			// The key hashes the Go's path too (this home's): a build here names it.
+			if result := runWrapper(t, checkout, h.env, "--help"); result.code != 0 {
+				t.Fatalf("build: %d\n%s", result.code, result.stderr)
+			}
+			key := cacheEntries(t, h.cache)[0]
+			if err := os.RemoveAll(filepath.Join(h.cache, key)); err != nil {
+				t.Fatal(err)
+			}
+			test.link = strings.TrimSuffix(test.link, "KEY") + key
+		}
+		outside := filepath.Join(t.TempDir(), "outside")
+		if test.directory {
+			if err := os.MkdirAll(outside, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		link := filepath.Join(filepath.Dir(filepath.Dir(h.cache)), test.link)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		before := treeOf(t, h.home)
+		result := runWrapper(t, checkout, h.env, "--help")
+		if result.code != 70 || !strings.Contains(result.stderr, "sync: "+link+" is a symbolic link: installer/sync "+
+			"never writes through one; remove it") {
+			t.Fatalf("%s (directory %v): %d\n%s%s", test.link, test.directory, result.code, result.stdout,
+				result.stderr)
+		}
+		if after := treeOf(t, h.home); !slices.Equal(after, before) {
+			t.Fatalf("%s: the home changed:\nbefore %q\nafter  %q", test.link, before, after)
+		}
+		if entries, err := os.ReadDir(outside); test.directory && (err != nil || len(entries) != 0) {
+			t.Fatalf("%s: written through the link: %v %v", test.link, entries, err)
+		} else if _, err := os.Lstat(outside); !test.directory && !os.IsNotExist(err) {
+			t.Fatalf("%s: created through the link: %v", test.link, err)
+		}
+	}
+}

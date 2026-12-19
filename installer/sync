@@ -18,7 +18,9 @@
 # either nothing is pruned) from its lookup until the installer exits; a build removes the other entries only when it
 # can hold that lock exclusively, so never one a running sync uses. The installer gets its program name
 # (LOOMATIC_SYNC_PROG: this script's name), the checkout (LOOMATIC_SYNC_ROOT) and the lock's descriptor
-# (LOOMATIC_SYNC_LOCK_FD, kept from what it runs), and removes them from its environment.
+# (LOOMATIC_SYNC_LOCK_FD, kept from what it runs), and removes them from its environment. It writes through no symbolic
+# link: one at loomatic, installer, installer.lock or the entry's directory in the cache (a link to nothing too) fails
+# with exit 70 before anything is written.
 set -u
 
 fail() {
@@ -157,6 +159,13 @@ case $key in *[!0-9a-f]* | '') key='' ;; esac
 
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/loomatic/installer
 binary=$cache/$key/loomatic-sync
+locks=$cache.lock
+
+# The cache's own paths are written only where they are real: a link there (one to nothing too) would be written
+# through, wherever it points.
+for path in "${cache%/*}" "$cache" "$locks" "$cache/$key"; do
+	! [ -L "$path" ] || fail 70 "$path is a symbolic link: installer/sync never writes through one; remove it"
+done
 
 go_env() {
 	(
@@ -191,8 +200,8 @@ if ! built && ! go_env env GOPROXY=off "$go" mod download >/dev/null 2>&1; then
 fi
 
 mkdir -p -- "$cache" || fail 70 "cannot create $cache"
-locks=$cache.lock
-{ [ -f "$locks" ] && ! [ -L "$locks" ]; } || : >>"$locks" || fail 70 "cannot create $locks"
+# Created only where nothing is (a FIFO there is never opened: the check below refuses it).
+[ -e "$locks" ] || [ -L "$locks" ] || : >>"$locks" || fail 70 "cannot create $locks"
 [ -f "$locks" ] && ! [ -L "$locks" ] && [ -r "$locks" ] || fail 70 "$locks is not a readable file"
 
 if ! built; then
