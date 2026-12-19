@@ -171,8 +171,8 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
   repo-backed `~/.codex` link would otherwise take Rex's writes into the checkout. The `codex`
   component turns that link into a real directory later in the same install, so the next install
   runs the step.
-- `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. The test kit's
-  plugin sets it for the source checks, and so do the tests that install the default components, so no
+- `LOOMATIC_REX_AGENT_SETUP=0` (any value other than unset or `1`) skips the step. The Go test kit
+  (`tests/gokit`, its source settings) sets it for the source checks, and so do the tests that install the default components, so no
   check runs the real Rex CLI.
 - `bootstrap.py install --dry-run` runs `rex skill setup --dry-run`, which writes nothing.
   `bootstrap.py preview` names the step in the component description.

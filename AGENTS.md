@@ -14,7 +14,7 @@ pinned Go; `installer/bootstrap` for a new machine; manifest `installer/manifest
 `installer/checks`), its code `tools/installer` (the runtime probes in `internal/checks`); repository tests and gate scripts: `tests/repo/`; runbooks: `docs/`.
 Go (the port, #303): one module at the root (`go.mod`, `go.sum`; no `vendor/`), shared packages in `internal/`; a
 unit's commands in `tools/<unit>/cmd/<binary>/`, its packages in `tools/<unit>/internal/`, its CI closure in
-`tools/<unit>/unit.toml`; the Go test kit `tests/gokit`.
+`tools/<unit>/unit.toml`; the Go test kit `tests/gokit`; the staged-homes comparison `tests/stagedhomes`.
 The Codex runtime is not vendored.
 
 ## Principles
@@ -30,7 +30,7 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    identified gap and the owner's decision; plain CLIs with JSON or noninteractive flags over MCP servers and plugins.
    Loomatic's code is Go, standard library first; its modules only the owner's approved ones (BurntSushi/toml,
    modernc.org/sqlite, golang.org/x/sys, x/term), pinned in `go.sum` and downloaded once into the module cache (goal,
-   #303: the Python units retire one per stage; tools/gpu's remote scripts stay Python).
+   #303: Loomatic's units and tests are Go since #312; tools/gpu's remote scripts stay Python).
 3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges;
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
    one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance. Rex and Herdr
@@ -66,9 +66,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   `--skip-dependency-install` is the configuration-only sync of the machine's recorded selection (no package
   effect), the one the post-merge runs.
 - `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...` (the Go environment below): the
-  repository-level tests and the configuration tests (Go since #312); `uv run pytest` (`tests/repo` and `tests/testkit`:
-  the Python tests left on the Python test kit); `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's;
-  `uv run ruff check` to lint.
+  repository-level tests and the configuration tests (Go since #312); `node --test pi-packages/<name>/test/test_*.mjs`
+  for a Pi package's. Loomatic runs no Python of its own (#312): no pytest, uv workspace or ruff configuration.
 - `installer/sync verify [--changed [REF]] [--live]`: the installed-runtime probes (`tools/installer/internal/checks`
   and the Node `installer/checks`; with
   `--changed`, only those the changes since REF call for); `--live` adds the probes that contact real servers and
@@ -79,8 +78,10 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   output); `go mod tidy` and `go mod verify` after a `go.mod` change (an approved module only).
 - `semgrep scan --config .semgrep --metrics off --disable-version-check [PATH...]` (where semgrep is installed): the
   repository's own rules on the changed files (the implementation skill's focused checks run it), the whole tree
-  without PATH; it finds nothing, a deliberate site carries a justified `nosemgrep`. After a rule change, `semgrep
-  --test --config .semgrep/loomatic.yml .semgrep/loomatic.py`, and the same for `.semgrep/loomatic.sh` and `.semgrep/loomatic.go`.
+  without PATH; it finds nothing, a deliberate site carries a justified `nosemgrep`. Its Python rules guard only the
+  GPU kits' remote scripts (`paths.include`). After a rule change, `semgrep --test --config .semgrep/loomatic.yml
+  .semgrep/loomatic.py` (the Python rules' fixture; `--test` applies no paths filter), and the same for
+  `.semgrep/loomatic.sh` and `.semgrep/loomatic.go`.
 
 Flags are in each command's `--help`; components, overlays and validation in `docs/bootstrap.md`.
 
@@ -90,25 +91,23 @@ Go (the port's units): standard library first, then only the approved modules (p
 the module cache, never vendored: sqlite's libc would add ~141 MB); the shared `internal/cli` (argparse-compatible
 parsing, exit 2 on a usage error) and `internal/jsonout` (json.dumps-compatible output); an explicit `main` per command
 under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory,
-`internal/`, `tests/gokit` or the repository tests `tests/repo`, `tests/dotfiles` and `tests/pi-testkit`), run by `go
-test` (`_go-unit.yml`) and hermetic through `tests/gokit` (`TestMain` calling `gokit.Main`: a temporary home and the
-scrubbed environment; `gokit.Env`, `gokit.SystemPath` for what a test starts); `gofmt`- and `go vet`-clean. Python,
-while units remain: typed and standard-library-first, `from __future__ import annotations`, `Path`, dataclasses where
-useful, explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case, executable command scripts. Tests run under
-pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked` installs the test kit `tests/testkit` and its
-plugin): the Python tests left sit in `tests/repo` (the staged-homes comparison and the gate-python scan) and
-`tests/testkit/tests`, unittest or pytest style; `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node
---test`, in a clean environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary
-homes, never real user state; a PATH with system directories comes from `gokit.SystemPath` (Go) or
-`gate_python.system_path()` (the Python test kit).
+`internal/`, `tests/gokit`, `tests/stagedhomes` or the repository tests `tests/repo`, `tests/dotfiles` and
+`tests/pi-testkit`), run by `go test` (`_go-unit.yml`) and hermetic through `tests/gokit` (`TestMain` calling
+`gokit.Main`: a temporary home and the scrubbed environment; `gokit.Env`, `gokit.SystemPath` for what a test starts);
+`gofmt`- and `go vet`-clean. `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node --test`, in a clean
+environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary homes, never real
+user state; a PATH with system directories comes from `gokit.SystemPath`. Python is only the GPU kits' remote scripts
+(`tools/gpu/remote`, `tools/gpu/providers/*/remote`: standard library, run by the rented machine's python3, 3.11 at
+least), guarded by the Semgrep Python rules; Python and ruff are otherwise the user's tools (`installer/uv-tools.toml`,
+the nvim and agent-shell components).
 
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
 pull requests target `develop` and run no CI: before their merge, the lane's focused tests, the tests of every unit the
-change reaches (its `unit-<name>.yml` paths), `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`
-and `uv run pytest` on the workstation, and the review. Each plan stage reaches main with one `develop -> main`
+change reaches (its `unit-<name>.yml` paths) and `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`
+on the workstation, and the review. Each plan stage reaches main with one `develop -> main`
 promotion pull request, which needs `installer/sync verify --changed` on the workstation plus CI green on its head
-commit: `pr-gate` (always: ruff, the lock checks, the test kits, the Go module's shared packages and the repository
-tests) and every unit workflow the change reaches (Ubuntu;
+commit: `pr-gate` (always, Go and Node only: the lock check, the test kits, the Go module's shared packages and the
+repository tests) and every unit workflow the change reaches (Ubuntu;
 `.agents/forge.toml`'s `[[expected_jobs]]`); `nightly` runs every unit on macOS and Linux; `installer/sync verify
 --changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report a failed Linux job
 too. Fix Linux issues when observed.

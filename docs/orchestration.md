@@ -130,7 +130,7 @@ gitignored files a `.worktreeinclude` selects (never secrets or virtual environm
 only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn install --immutable` or
 `--frozen-lockfile`, `uv sync --locked`; no lockfile, nothing; two JavaScript lockfiles, refused). It always runs in one
 heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
-`.worktreeinclude`; it runs `npm ci` and `uv sync --locked`.
+`.worktreeinclude`; it runs `npm ci`.
 
 ## 3. Assignment, result file and checkpoints
 
@@ -317,10 +317,10 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
 - **A lane** runs the focused tests of its area, under `lane-heavy`.
 - **A feature pull request** runs no CI. Before its merge: the focused tests, every reached unit's tests (`go test
   ./tools/<unit>/...`; its `unit-<name>.yml` paths say which) and the repository tests (`go test ./tests/repo/...
-  ./tests/dotfiles/... ./tests/pi-testkit/...`, `uv run pytest`), under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
+  ./tests/dotfiles/... ./tests/pi-testkit/...`), under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
   or canceled check stops it); no issue closes, no machine syncs.
-- **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check: ruff, lock checks, repository tests,
-  test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs
+- **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check, Go and Node only: the lock check,
+  repository tests, test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs
   `installer/sync verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; its Herdr probe is
   offline, the server's checks are `verify --live`'s). Its `forge-task finish` closes the stage's issues and runs the
   `[post_merge]` sync on the saved machines (printing the install command where a package list changed; access-only
