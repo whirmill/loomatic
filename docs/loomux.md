@@ -485,16 +485,23 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 | Claude Code | `loomux --as=bg-guard`, a `PreToolUse` hook on `^Bash$` in `~/.claude/settings.json` (claude component) | `run_in_background` is an explicit flag: the hook denies it unless the command is one allowed wait |
 | Codex | none | no explicit background flag (`unified_exec` yields on its own), and a new hook would raise Codex's trust prompt on every machine |
 | Antigravity | none | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
-| Pi | none needed | Pi's `bash` has no background mode: `job_wait` and `lane_wait` are its waits |
+| Pi | none needed | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
 
 `bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It denies
 a Bash call with `tool_input.run_in_background` true unless the command is `lane wait|watch`, `lane send` without a
-`--no-wait` flag (parsed as argparse does, a unique prefix included; the prompt text may mention it), or
-`loomux-job|mux-job|herdr-job wait`. The command word is matched by its base name, after leading `VAR=value`
-assignments, `env` wrappers (`-i`, `-u NAME`) and one optional `cd <dir> &&`; any other chaining (`&&`, `||`, `;`,
-`|`, `&`, a newline), a subshell, a command or process substitution or a here-document is not an allowed wait;
-redirections are. The denial (Claude Code's `permissionDecision: deny`, exit 0) names `loomux-job run <name> --
-<command>`, then `loomux-job wait <name>` in the background, and `loomux-service start`. It fails open: malformed
+`--no-wait` flag (as `internal/cli` reads it: `--no-w` up to `--no-wait`; the shorter `--n`, `--no` and `--no-` are
+ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|mux-job|herdr-job
+wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
+`-u NAME`) and one optional `cd [-L|-P]... [--] [<dir>] &&`. The wait may pipe (`|`, `|&`) only to plain stdin
+filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,
+`--lines`, `--bytes`; never `-f`, `-F`, `--follow` or `--pid`), a bare `cat`, or `cut` with only `-c`/`-f` lists and
+`-d`; none takes a file operand. Comment and blank lines and a line break after `&&` or `|` are layout. Any other
+chaining (`&&`, `||`, `;`, `&`, a newline between two commands), any other pipe, a subshell, a command or process
+substitution (Bash 5.3's `${ cmd; }` and `${|cmd;}` included, quoted or not), a numeric or control escape in `$'...'`
+(`\x`, `\0`-`\7`, `\u`, `\U`, `\c`; `\'` and the letter escapes are read as Bash does) or a here-document is not an
+allowed wait; redirections are (`&>` and `&>>` included). The denial (Claude Code's `permissionDecision: deny`, exit
+0) names `loomux-job run <name> -- <command>`, then `loomux-job wait <name>` in the background, `loomux-service
+start` and the filters a wait may pipe to. It fails open: malformed
 input or an internal error is a diagnostic on stderr and exit 0, never exit 2. Its hook command is a POSIX `sh`
 prefilter that returns without spawning `loomux` when `LOOMUX_BG_GUARD=0` (the user's switch, in Claude Code's own
 environment), outside Rex and Herdr, without the binary, or when the payload asks for no background run. A future

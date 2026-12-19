@@ -1,6 +1,7 @@
 // Package claudecfg is the exact Claude Code source whitelist and the non-destructive native settings plan (the
-// Python's claude_config.py). The settings merge also owns the root notifier's hook groups. A key, rule or hook group
-// the baseline no longer manages stays until the user removes it (docs/cleanup.md).
+// Python's claude_config.py). The settings merge also owns the root notifier's hook groups and the background-launch
+// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`). A key, rule or hook group the baseline no longer manages
+// stays until the user removes it (docs/cleanup.md).
 package claudecfg
 
 import (
