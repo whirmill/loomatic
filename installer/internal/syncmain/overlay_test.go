@@ -54,7 +54,7 @@ func (o *overlayCLI) manifest(text string) { o.write("loomatic-overlay.toml", "f
 func (o *overlayCLI) standard() {
 	o.manifest("[files]\n\"~/.config/loomatic/profile.toml\" = \"profile.toml\"\n" +
 		"\"~/.gitconfig.local\" = \"gitconfig.local\"\n\"~/.ssh/config.local\" = \"ssh-config.local\"\n" +
-		"[machines.box2.files]\n\"~/.config/mux/routing.toml\" = \"box2/routing.toml\"\n" +
+		"[machines.box2.files]\n\"~/.config/loomux/routing.toml\" = \"box2/routing.toml\"\n" +
 		"\"~/.gitconfig.local\" = \"box2/gitconfig.local\"\n" +
 		"[machines.box3.files]\n\"~/.codex/config.local.toml\" = \"box3/codex.toml\"\n")
 	o.write("profile.toml", "[language]\nuser = \"French\"\n")
@@ -146,7 +146,7 @@ func TestCliInstallsRemembersReappliesAndForgetsTheOverlay(t *testing.T) {
 	if got := o.record().Value("overlay"); !py.Equal(got, py.NewObject("path", o.overlay, "machine", "box2")) {
 		t.Errorf("overlay %v", got)
 	}
-	if !strings.Contains(o.read(".claude/CLAUDE.md"), "French") || o.read(".config/mux/routing.toml") != routingText {
+	if !strings.Contains(o.read(".claude/CLAUDE.md"), "French") || o.read(".config/loomux/routing.toml") != routingText {
 		t.Error("the overlay was not applied")
 	}
 	o.contractsAgree()

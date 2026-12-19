@@ -5,16 +5,13 @@ package app
 import (
 	"bytes"
 	"github.com/whirmill/loomatic/installer/internal/fixture"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/installer/internal/py"
 	"github.com/whirmill/loomatic/installer/internal/runner"
 	"github.com/whirmill/loomatic/tests/gokit"
@@ -105,15 +102,14 @@ func TestSyncBackupRepeatAndRuntimePreservation(t *testing.T) {
 	if info, _ := os.Lstat(config); info.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("config.toml is a link")
 	}
-	shebang := "#!" + filepath.Join(home, ".local/lib/loomatic/python3") + "\n"
+	// herdr-service and herdr-job: links to the loomux binary its go sync root builds (#310).
+	if got := string(readFile(t, filepath.Join(home, ".local/bin/loomux"))); got != "fixture go build\n" {
+		t.Fatalf("loomux: %q", got)
+	}
 	for _, name := range []string{"herdr-service", "herdr-job"} {
-		original := string(readFile(t, filepath.Join(repo, "tools/mux/bin", name)))
-		if !strings.HasPrefix(original, "#!/usr/bin/env python3\n") {
-			t.Fatalf("%s's source has no python3 shebang", name)
-		}
 		tool := filepath.Join(home, ".local/bin", name)
-		if got := string(readFile(t, tool)); got != shebang+strings.TrimPrefix(original, "#!/usr/bin/env python3\n") {
-			t.Fatalf("%s: %q", name, got[:min(80, len(got))])
+		if link, err := os.Readlink(tool); err != nil || link != "loomux" {
+			t.Fatalf("%s -> %q %v", name, link, err)
 		}
 		if info, _ := os.Stat(tool); info.Mode()&0o111 == 0 {
 			t.Fatalf("%s is not executable", name)
@@ -146,43 +142,27 @@ func TestSyncBackupRepeatAndRuntimePreservation(t *testing.T) {
 	}
 }
 
-func tree(t *testing.T, root string) map[string]string {
-	out := map[string]string{}
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Type().IsRegular() && !strings.Contains(path, "__pycache__") {
-			relative, _ := filepath.Rel(root, path)
-			out[relative] = string(readFile(t, path))
-		}
-		return nil
-	})
-	return out
-}
-
-func TestLaneRunsTheInstalledMuxEngine(t *testing.T) {
+// test_herdr_bootstrap.py::test_lane_is_a_link_to_the_mux_components_loomux_binary (#310).
+func TestLaneIsALinkToTheMuxComponentsLoomuxBinary(t *testing.T) {
 	repo := fixtureRepo(t)
 	home := tempHome(t)
+	if _, err := fixture.ProvideFakeGo(home, repo); err != nil {
+		t.Fatal(err)
+	}
 	a := newTestApp(t, repo, home, false, nil)
-	recordRuns(a, 0)
-	installComponents(t, a, "herdr", "mux") // lane runs the mux component's engine
-	if info, err := os.Stat(filepath.Join(home, ".local/bin/lane")); err != nil || !info.Mode().IsRegular() {
-		t.Fatal("no ~/.local/bin/lane")
+	a.Runner.Fake = func(command []string, options runner.Options) (runner.Result, error) {
+		runsGo(t, command, options)
+		return runner.Result{}, nil
 	}
-	if !reflect.DeepEqual(tree(t, filepath.Join(home, ".local/lib/mux/mux_lane")),
-		tree(t, filepath.Join(repo, "tools/mux/lib/mux_lane"))) {
-		t.Fatal("the installed mux_lane differs from the repository's")
+	installComponents(t, a, "herdr", "mux") // lane is the mux component's
+	if link, err := os.Readlink(filepath.Join(home, ".local/bin/lane")); err != nil || link != "loomux" {
+		t.Fatalf("lane -> %q %v", link, err)
 	}
-	python := hconfig.BootstrapPython(os.Getenv("PATH"))
-	if python == "" {
-		t.Skip("lane is Python: no python3 3.11+ on PATH")
+	if got := string(readFile(t, filepath.Join(home, ".local/bin/lane"))); got != "fixture go build\n" {
+		t.Fatalf("lane runs %q", got)
 	}
-	// The installed launcher finds the installed package, not the repository's, and writes no bytecode there.
-	output, err := exec.Command(python, filepath.Join(home, ".local/bin/lane"), "help").CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v: %s", err, output)
-	}
-	caches, _ := filepath.Glob(filepath.Join(home, ".local/lib/mux/*/__pycache__"))
-	if len(caches) > 0 {
-		t.Fatalf("bytecode written: %v", caches)
+	if fileExists(filepath.Join(home, ".local/lib/mux")) {
+		t.Fatal("a Python library installed") // no Python library any more (#310)
 	}
 }
 
@@ -214,12 +194,24 @@ func TestPluginsAreSyncedAndLinkedOnlyForTheRealHome(t *testing.T) {
 	for _, name := range []string{"autoname", "laneguard"} {
 		plugin := filepath.Join(home, ".local/share/herdr/plugins", name)
 		plugins = append(plugins, plugin)
-		if !bytes.Equal(readFile(t, filepath.Join(plugin, "herdr-plugin.toml")),
-			readFile(t, filepath.Join(repo, "tools/mux/herdr-plugins", name, "herdr-plugin.toml"))) {
+		manifest := readFile(t, filepath.Join(plugin, "herdr-plugin.toml"))
+		if !bytes.Equal(manifest, readFile(t, filepath.Join(repo, "tools/loomux/herdr-plugins", name, "herdr-plugin.toml"))) {
 			t.Fatalf("%s's manifest differs", name)
 		}
-		if !fileExists(filepath.Join(plugin, name+".py")) {
-			t.Fatalf("%s.py is missing", name)
+		if entries, _ := os.ReadDir(plugin); len(entries) != 1 {
+			t.Fatalf("%s holds more than its manifest: %v", name, entries)
+		}
+		// Each event runs the loomux binary's entry, and nothing while it is not installed (#310).
+		table, err := py.LoadsTOML(string(manifest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range py.Iter(table.Value("events")) {
+			command, _ := py.StringList(py.Dict(event).Value("command"))
+			if len(command) != 3 || command[0] != "/bin/sh" || command[1] != "-c" || !strings.HasPrefix(command[2],
+				`b="$HOME/.local/bin/loomux"; [ -f "$b" ] && [ -x "$b" ] || exit 0; exec "$b" --as=`) {
+				t.Fatalf("%s: %q", name, command)
+			}
 		}
 	}
 	if fileExists(filepath.Join(home, ".local/lib/herdr/herdr_events.py")) {

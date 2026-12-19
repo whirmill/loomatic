@@ -25,8 +25,12 @@ import skill_selection
 from harness.registry import Harness
 from render_contracts import installed_contract
 
-# The lane session hook (mux component, tools/mux/lib/lane_session.py): a Codex or agy lane's own session, recorded
-# for `lane start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
+# The loomux binary (mux component, tools/loomux/cmd/loomux): its entries run the lane session hook
+# (`--as=lane-session`) and the root notifier (`--as=loomux-notify`). The lane session hook records a Codex or agy
+# lane's own session, for `lane start --resume` by hand; its hook commands return at once outside a lane or when it is
+# not installed. Until the binary is built (a home of the Python era without the pinned Go), the same command runs the
+# former Python hook (LANE_SESSION) when that file is there, else nothing: never a missing file.
+LOOMUX = ".local/bin/loomux"
 LANE_SESSION = ".local/lib/mux/lane_session.py"
 # Antigravity's neutral PreToolUse answer: `ask` hands the call to the normal permission flow (no prompt for reads,
 # auto-approved under --dangerously-skip-permissions). A user hook that exits non-zero, times out, or answers invalid
@@ -158,13 +162,15 @@ def hook_python_check(home: Path, on_missing: str) -> str:
     return f"{hook_python_usable(home)} || {{ {on_missing}; }}"
 
 
-# The root notifier (mux component, tools/mux/lib/mux_notify.py, docs/notify.md). Its hook commands return at once in a
-# lane (LOOMATIC_LANE set: LANE_SET), without the notifier installed, or while notify.toml does
-# not say `enabled = true` (one grep, no python3); otherwise the notifier hands the question to a detached sender
-# and returns.
+# The root notifier (mux component: `loomux --as=loomux-notify`, docs/notify.md; until the binary is built, the former
+# Python notifier NOTIFIER when that file is there). Its hook commands return at once in a lane (LOOMATIC_LANE set:
+# LANE_SET), without either installed, or while notify.toml (the loomux one, else for one release the former
+# ~/.config/mux one) does not say `enabled = true` (one grep); otherwise the notifier hands the question to a detached
+# sender and returns.
 NOTIFIER = ".local/lib/mux/mux_notify.py"
 NOTIFY_ON = r"^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true"
-NOTIFY_CONFIG = '"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"'
+NOTIFY_CONFIG = ('{ c="${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml"; [ -f "$c" ] || '
+                 'c="${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"; grep -qE \'' + NOTIFY_ON + '\' "$c"; }')
 
 
 @dataclass(frozen=True)
@@ -174,19 +180,33 @@ class Write:
     mode: int
 
 
+def executable(path: str) -> str:
+    """Shell test: path (single-quoted) is an executable file."""
+    return f"[ -f '{path}' ] && [ -x '{path}' ]"
+
+
+def quoted_paths(home: Path, *relative: str) -> list[str]:
+    """The absolute paths under home a hook command single-quotes; ValueError when one cannot be quoted safely."""
+    paths = [str(home / item) for item in relative]
+    if any("'" in path for path in paths):
+        raise ValueError("Home path cannot be quoted safely for the hook command")
+    return paths
+
+
 def lane_session_command(home: Path, harness: str) -> str:
-    """The lane session hook's command (codex: SessionStart, agy: PreInvocation): outside a lane, without the hook
-    or its interpreter it does nothing (never a refusal: it only records); otherwise it runs the hook, its output
-    and errors discarded. agy's always answers `{}` (Antigravity wants a JSON object on stdout)."""
-    target = str(home / LANE_SESSION)
-    python = str(home / HOOK_PYTHON)
-    if "'" in target or "'" in python:
-        raise ValueError("Home path cannot be quoted safely for the lane session hook command")
-    gate = f"[ -n \"{LANE_SET}\" ] && [ -f '{target}' ] && {hook_python_usable(home)}"
+    """The lane session hook's command (codex: SessionStart, agy: PreInvocation): outside a lane it does nothing
+    (never a refusal: it only records); inside one it runs the loomux binary's hook, else the former Python hook on its
+    interpreter while both are there, else nothing; its output and errors discarded. agy's always answers `{}`
+    (Antigravity wants a JSON object on stdout)."""
+    loomux, former, python = quoted_paths(home, LOOMUX, LANE_SESSION, HOOK_PYTHON)
+    go = f"{executable(loomux)}"
+    py = f"[ -f '{former}' ] && {hook_python_usable(home)}"
     if harness == "agy":
-        return (f"if {gate}; then '{python}' '{target}' agy 2>/dev/null || printf '%s\\n' '{{}}'; "
-                f"else printf '%s\\n' '{{}}'; fi")
-    return f"{gate} || exit 0; '{python}' '{target}' {harness} >/dev/null 2>&1; exit 0"
+        return (f"if [ -n \"{LANE_SET}\" ] && {go}; then '{loomux}' --as=lane-session agy 2>/dev/null || "
+                f"printf '%s\\n' '{{}}'; elif [ -n \"{LANE_SET}\" ] && {py}; then '{python}' '{former}' agy 2>/dev/null || "
+                f"printf '%s\\n' '{{}}'; else printf '%s\\n' '{{}}'; fi")
+    return (f"[ -n \"{LANE_SET}\" ] || exit 0; if {go}; then '{loomux}' --as=lane-session {harness}; elif {py}; then "
+            f"'{python}' '{former}' {harness}; fi >/dev/null 2>&1; exit 0")
 
 
 def lane_session_hooks(home: Path) -> dict[str, dict[str, Any]]:
@@ -195,26 +215,24 @@ def lane_session_hooks(home: Path) -> dict[str, dict[str, Any]]:
                                         "timeout": 10}]}}
 
 
-def notify_gate(target: str) -> str:
-    """The shell test a notify hook passes before it runs python3: a root session (LANE_SET empty), the notifier
-    installed, on."""
-    return (f"[ -z \"{LANE_SET}\" ] && [ -f '{target}' ] && "
-            f"grep -qE '{NOTIFY_ON}' {NOTIFY_CONFIG} 2>/dev/null")
+def notify_gate(loomux: str, former: str) -> str:
+    """The shell test a notify hook passes before it runs the notifier: a root session (LANE_SET empty), the notifier
+    installed (the loomux binary, or the former Python one), on."""
+    return (f"[ -z \"{LANE_SET}\" ] && {{ {executable(loomux)} || [ -f '{former}' ]; }} && "
+            f"{NOTIFY_CONFIG} 2>/dev/null")
 
 
 def notify_command(home: Path, harness: str) -> str:
     """The root notifier's hook command for one harness: the payload on stdin, nothing on stdout, exit 0. agy's
-    answers Antigravity's neutral PreToolUse decision (AGY_PASS) whatever happens. The notifier runs on the recorded
-    interpreter (HOOK_PYTHON: mux_notify.py needs 3.11+, and the python3 first on PATH may be macOS's 3.9), and not
-    at all without it: a notifier is no refusal, so an unusable interpreter only means no notification."""
-    target = str(home / NOTIFIER)
-    python = str(home / HOOK_PYTHON)
-    if "'" in target or "'" in python:
-        raise ValueError("Home path cannot be quoted safely for the notify hook command")
-    run = f"{hook_python_usable(home)} && '{python}' '{target}' hook {harness} >/dev/null 2>&1"
+    answers Antigravity's neutral PreToolUse decision (AGY_PASS) whatever happens. It runs the loomux binary's notifier,
+    else the former Python one on the recorded interpreter (HOOK_PYTHON: it needs 3.11+, and the python3 first on PATH
+    may be macOS's 3.9), else nothing: a notifier is no refusal, so a missing one only means no notification."""
+    loomux, former, python = quoted_paths(home, LOOMUX, NOTIFIER, HOOK_PYTHON)
+    run = (f"if {executable(loomux)}; then '{loomux}' --as=loomux-notify hook {harness}; elif "
+           f"{hook_python_usable(home)}; then '{python}' '{former}' hook {harness}; fi >/dev/null 2>&1")
     if harness == "agy":
-        return f"if {notify_gate(target)}; then {run}; fi; printf '%s\\n' '{AGY_PASS}'"
-    return f"{notify_gate(target)} || exit 0; {run}; exit 0"
+        return f"if {notify_gate(loomux, former)}; then {run}; fi; printf '%s\\n' '{AGY_PASS}'"
+    return f"{notify_gate(loomux, former)} || exit 0; {run}; exit 0"
 
 
 def notify_hooks(home: Path) -> dict[str, dict[str, Any]]:

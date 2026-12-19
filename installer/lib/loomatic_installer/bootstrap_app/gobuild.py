@@ -33,7 +33,7 @@ from typing import Any
 import engram_config
 import package_lists
 import skill_selection
-from bootstrap_manifest import GO_SYNC_ROOT
+from bootstrap_manifest import GO_SYNC_ROOT, go_links
 from go_build import GO_BUILD_FLAGS, GoBuildError, build_go_binary, download_go_modules, go_modules_cached
 from runner import BootstrapError
 
@@ -76,8 +76,10 @@ class GoBuildMixin:
         return config.get("kind") == "sync" and bool(roots) and all(root.get("type") == GO_SYNC_ROOT for root in roots)
 
     def go_commands(self, name: str) -> str:
-        """The names of component name's Go commands on this platform (its go sync roots' targets), for a line."""
-        return ", ".join(Path(root["target"]).name for root in self.go_sync_roots(self.components.get(name, {})))
+        """The names of component name's Go commands on this platform (its go sync roots' targets and their links), for
+        a line."""
+        return ", ".join(Path(path).name for root in self.go_sync_roots(self.components.get(name, {}))
+                         for path in (root["target"], *go_links(root)))
 
     def go_ready(self, name: str) -> bool:
         """Whether component name's Go commands can be built now, decided once per run per component. A dry run
@@ -167,12 +169,43 @@ class GoBuildMixin:
         """The go sync roots of a component whose kind syncs no other sync root (dependencies, a custom kind): each
         command built and installed at its target (sync_go_root)."""
         for root in self.go_sync_roots(config):
-            self.sync_go_root(name, root["source"], Path(root["target"].replace("~", str(self.home))))
+            self.sync_go_root(name, root["source"], self.home_path(root["target"]),
+                              [self.home_path(link) for link in go_links(root)])
 
-    def sync_go_root(self, name: str, source: str, target: Path) -> None:
-        """A go sync root of component name: its command package built and installed at target (install_go_binary)."""
-        self.install_go_binary(name, source, target)
+    def home_path(self, path: str) -> Path:
+        return Path(path.replace("~", str(self.home)))
 
+    def sync_go_root(self, name: str, source: str, target: Path, links: Iterable[Path] = ()) -> None:
+        """A go sync root of component name: its command package built and installed at target (install_go_binary),
+        then each of its links (sync_go_link) once the binary is there; without the pinned Go nothing is built or
+        linked, so a former command at a link path stays and no link ever dangles."""
+        if self.install_go_binary(name, source, target):
+            for link in links:
+                self.sync_go_link(link, target)
+
+    def sync_go_link(self, link: Path, target: Path) -> None:
+        """A managed symlink at link to target's file name (target is in link's directory): another command name of the
+        same binary, which dispatches on its name. A correct link is left as it is; anything else there (a former
+        launcher, a copy, another link) moves to the run's backup and the link is renamed over it, so the path is
+        never absent; a dry run only says so."""
+        if link.is_symlink() and os.readlink(link) == target.name:
+            self.runner.log(f"{link} is current (a link to {target.name})")
+            return
+        if self.runner.dry_run:
+            self.runner.log(f"Would link {link} to {target.name}")
+            return
+        if link.exists() or link.is_symlink():
+            if link.is_dir() and not link.is_symlink():
+                self.backup_path(link)
+            else:
+                self.backup_before_replace(link)
+        self.runner.log(f"Linking {link} to {target.name}")
+        staging = Path(tempfile.mkdtemp(prefix=f".{link.name}.", dir=str(link.parent)))
+        try:
+            (staging / link.name).symlink_to(target.name)
+            os.replace(staging / link.name, link)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
     def install_go_binary(self, component: str, package: str, target: Path) -> bool:
         """Build the command package (repository-relative, tools/<unit>/cmd/<binary>) of component with the pinned Go
         and place it at target as a managed real file; a dry run only says so. It checks go_ready(component) first, so

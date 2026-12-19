@@ -22,6 +22,41 @@ var PackageSources = []string{"brew", "distro", "mise", "uv"}
 // the command's package, tools/<unit>/cmd/<binary>, its target the installed file.
 const GoSyncRoot = "go"
 
+// GoLinks is a go sync root's links (`links`, optional): other command names of the same binary, each a managed
+// symlink beside its target (in the target's directory) to the target's file name.
+func GoLinks(root *py.Object) []string {
+	var out []string
+	for _, link := range py.Iter(py.GetOr(root, "links", []any{})) {
+		out = append(out, py.Str(link))
+	}
+	return out
+}
+
+// validGoLinks is whether links are a go sync root's valid links: a list of distinct paths, each a file name in the
+// target's directory other than the target's own.
+func validGoLinks(links any, target string) bool {
+	items, ok := links.([]any)
+	if !ok || len(items) == 0 {
+		return false
+	}
+	cut := strings.LastIndex(target, "/")
+	directory, own := target[:max(cut, 0)], target[cut+1:]
+	names := map[string]bool{}
+	for _, item := range items {
+		link, ok := item.(string)
+		if !ok || !strings.Contains(link, "/") {
+			return false
+		}
+		at := strings.LastIndex(link, "/")
+		parent, name := link[:at], link[at+1:]
+		if parent != directory || name == "" || name == "." || name == ".." || name == own || names[name] {
+			return false
+		}
+		names[name] = true
+	}
+	return true
+}
+
 // PinnedKey is the install record's key of the machine's pinned selection (--pin-selection).
 const PinnedKey = "pinned_components"
 
@@ -416,7 +451,7 @@ func Validate(manifest *py.Object) []string {
 				"installs only its packages", name))
 		}
 	})
-	allowed := []string{"type", "source", "target", "platform", "platforms"}
+	allowed := []string{"type", "source", "target", "links", "platform", "platforms"}
 	each(func(name string, component *py.Object) {
 		// A go sync root: a component's command package, built into a file under the home. A sync component may have
 		// any sync root; one of another kind (dependencies, a custom kind) only go sync roots, the one kind its own
@@ -442,8 +477,12 @@ func Validate(manifest *py.Object) []string {
 				!strings.HasPrefix(target, "~/") || slices.Contains(strings.Split(target, "/"), "..") ||
 				strings.HasSuffix(target, "/") || extra {
 				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: a go sync root builds source "+
-					"tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than platform or "+
-					"platforms, not %s -> %s", name, py.ReprString(source), py.ReprString(target)))
+					"tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than links, platform "+
+					"or platforms, not %s -> %s", name, py.ReprString(source), py.ReprString(target)))
+			} else if root.Has("links") && !validGoLinks(root.Value("links"), target) {
+				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: the links of the go sync root %s must "+
+					"be a list of distinct other file names in its directory (~/.../<name>)", name,
+					py.ReprString(target)))
 			}
 		}
 	})

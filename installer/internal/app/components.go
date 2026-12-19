@@ -350,7 +350,7 @@ func (a *App) SyncComponentFiles(name string) error {
 			case "file":
 				err = a.SyncFile(source, target, py.Truthy(root.Value("backup")))
 			case manifest.GoSyncRoot:
-				err = a.SyncGoRoot(name, py.Str(root.Value("source")), target)
+				err = a.SyncGoRoot(name, py.Str(root.Value("source")), target, a.homePaths(manifest.GoLinks(root)))
 			default:
 				exclude, _ := py.StringList(py.GetOr(root, "exclude", []any{}))
 				err = a.SyncDirectory(source, target, py.Truthy(root.Value("delete")), exclude)

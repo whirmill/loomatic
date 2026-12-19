@@ -49,11 +49,13 @@ class GoCommandsSkippedTests(unittest.TestCase):
         marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text(f"{name} installed by loomatic bootstrap\n")
 
-    def assert_skipped(self, app: BootstrapApp, output: str, home: Path, name: str, command: Path) -> None:
+    def assert_skipped(self, app: BootstrapApp, output: str, home: Path, name: str, command: Path,
+                       names: str | None = None) -> None:
         lines = [line for line in output.splitlines() if f"{name}: its Go commands" in line]
         self.assertEqual(len(lines), 1, output[-3000:])
-        self.assertTrue(lines[0].startswith(f"[bootstrap] Configuration only: {name}: its Go commands {command.name} "
-                                            "not built: they build with the pinned Go "), lines[0])
+        self.assertTrue(lines[0].startswith(f"[bootstrap] Configuration only: {name}: its Go commands "
+                                            f"{names or command.name} not built: they build with the pinned Go "),
+                        lines[0])
         self.assertTrue(lines[0].endswith(f"installer/sync.py install --yes --components {name}"), lines[0])
         self.assertEqual(command.read_bytes(), FORMER)  # the former command stays in place
         self.assertNotIn(name, app.stopped_components)
@@ -75,12 +77,15 @@ class GoCommandsSkippedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             command = self.former(home, "via-egress")
+            # herdr-service and herdr-job, links to the loomux binary (#310): the former launchers stay too.
+            launchers = [self.former(home, launcher) for launcher in ("herdr-service", "herdr-job")]
             app, output = self.sync(home, ["herdr"])
-            self.assert_skipped(app, output, home, "herdr", command)
+            self.assert_skipped(app, output, home, "herdr", command, "loomux, herdr-service, herdr-job, via-egress")
             self.assertEqual((home / ".config/herdr/config.toml").read_bytes(),
                              (REPO / "dotfiles/herdr/.config/herdr/config.toml").read_bytes())
-            for launcher in ("herdr-service", "herdr-job"):
-                self.assertTrue((home / ".local/bin" / launcher).is_file(), launcher)
+            for launcher in launchers:
+                self.assertEqual(launcher.read_bytes(), FORMER, launcher.name)
+            self.assertFalse((home / ".local/bin/loomux").exists())
             self.assertTrue((home / ".local/state/loomatic/herdr.installed").is_file())
 
     def test_worktrunk_syncs_its_configuration_and_hooks_and_skips_wt_hydrate(self) -> None:
@@ -119,13 +124,15 @@ class GoCommandsSkippedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
             command = self.former(home, "forge-task")
+            # git-ff-default (the post-merge loop's other command there), a link to the loomux binary (#310): the
+            # former Python launcher stays.
+            former_ff = self.former(home, "git-ff-default")
             app, output = self.sync(home, ["git"])
-            self.assert_skipped(app, output, home, "git", command)
+            self.assert_skipped(app, output, home, "git", command, "loomux, git-ff-default, forge-task")
             for source, target in (("dotfiles/git/.gitconfig", ".gitconfig"),
                                    ("tools/helpers/bin/agent-aware-ssh-sign", ".local/bin/agent-aware-ssh-sign")):
                 self.assertEqual((home / target).read_bytes(), (REPO / source).read_bytes(), target)
-            # git-ff-default (the post-merge loop's other command there), on the hook Python's interpreter line.
-            self.assertTrue((home / ".local/bin/git-ff-default").is_file())
+            self.assertEqual(former_ff.read_bytes(), FORMER)
 
     def test_a_home_without_browser_debug_gets_no_skill_without_its_command(self) -> None:
         # No skill without its command: a run that brings browser-debug to a home that did not have it, and cannot build

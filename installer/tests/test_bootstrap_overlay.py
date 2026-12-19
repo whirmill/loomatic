@@ -77,7 +77,7 @@ class OverlayTests(unittest.TestCase):
     def standard(self) -> None:
         self.manifest('[files]\n"~/.config/loomatic/profile.toml" = "profile.toml"\n'
                       '"~/.gitconfig.local" = "gitconfig.local"\n"~/.ssh/config.local" = "ssh-config.local"\n'
-                      '[machines.box2.files]\n"~/.config/mux/routing.toml" = "box2/routing.toml"\n'
+                      '[machines.box2.files]\n"~/.config/loomux/routing.toml" = "box2/routing.toml"\n'
                       '"~/.gitconfig.local" = "box2/gitconfig.local"\n'
                       '[machines.box3.files]\n"~/.codex/config.local.toml" = "box3/codex.toml"\n')
         self.write("profile.toml", PROFILE)
@@ -122,7 +122,7 @@ class OverlayTests(unittest.TestCase):
         chosen = {item.target_name: (item.source.relative_to(self.overlay).as_posix(), item.section)
                   for item in plan.files}
         self.assertEqual(chosen["~/.gitconfig.local"], ("box2/gitconfig.local", "machines.box2.files"))
-        self.assertEqual(chosen["~/.config/mux/routing.toml"], ("box2/routing.toml", "machines.box2.files"))
+        self.assertEqual(chosen["~/.config/loomux/routing.toml"], ("box2/routing.toml", "machines.box2.files"))
         self.assertEqual(chosen["~/.config/loomatic/profile.toml"], ("profile.toml", "files"))
         self.assertNotIn("~/.codex/config.local.toml", chosen)
         # A label matching no machine table fails closed instead of installing only the common [files].
@@ -189,11 +189,24 @@ class OverlayTests(unittest.TestCase):
                 self.manifest(f'[files]\n"~/.config/loomatic/profile.toml" = "{source}"\n')
                 self.refused(reason)
 
+    def test_a_former_mux_target_installs_its_loomux_file_and_never_beside_it(self) -> None:
+        # The loomux rename (#310): an overlay may still name ~/.config/mux/{config,routing}.toml for one release; each
+        # installs the loomux file, and naming a file under both names is refused.
+        for name in ("config", "routing"):
+            with self.subTest(name=name):
+                self.manifest(f'[files]\n"~/.config/mux/{name}.toml" = "{name}.toml"\n')
+                self.write(f"{name}.toml", 'backend = "rex"\n')
+                plan = load_overlay(self.overlay, self.home, env={})
+                self.assertEqual([item.target for item in plan.files], [self.home / f".config/loomux/{name}.toml"])
+                self.manifest(f'[files]\n"~/.config/mux/{name}.toml" = "{name}.toml"\n'
+                              f'"~/.config/loomux/{name}.toml" = "{name}.toml"\n')
+                self.refused(f"~/.config/mux/{name}.toml and ~/.config/loomux/{name}.toml are the same file")
+
     def test_content_its_reader_rejects_is_refused(self) -> None:
         self.manifest('[files]\n"~/.config/loomatic/profile.toml" = "profile.toml"\n')
         self.write("profile.toml", '[language]\nnope = "x"\n')
         self.refused("unknown key language.nope")
-        self.manifest('[files]\n"~/.config/mux/routing.toml" = "routing.toml"\n')
+        self.manifest('[files]\n"~/.config/loomux/routing.toml" = "routing.toml"\n')
         self.write("routing.toml", "[roles\n")
         self.refused("not valid TOML")
         self.manifest('[files]\n"~/.config/direnv/direnv.toml" = "direnv.toml"\n')
@@ -203,7 +216,7 @@ class OverlayTests(unittest.TestCase):
         self.write("mise-config.toml", "[tools\n")
         self.refused("not valid TOML")
         # This machine's backend choice: valid TOML is not enough, `backend` must name rex or herdr.
-        self.manifest('[files]\n"~/.config/mux/config.toml" = "mux-config.toml"\n')
+        self.manifest('[files]\n"~/.config/loomux/config.toml" = "mux-config.toml"\n')
         for text in ("backend = \n", 'backend = "tmux"\n', "other = 1\n", "backend = 1\n"):
             with self.subTest(text=text):
                 self.write("mux-config.toml", text)
@@ -211,11 +224,11 @@ class OverlayTests(unittest.TestCase):
         for backend in ("rex", "herdr"):
             self.write("mux-config.toml", f'# this machine\nbackend = "{backend}"\n')
             self.assertEqual(load_overlay(self.overlay, self.home, env={}).files[0].target,
-                             self.home / ".config/mux/config.toml")
+                             self.home / ".config/loomux/config.toml")
 
     def test_xdg_config_home_moves_the_xdg_targets_inside_the_home_only(self) -> None:
-        targets = {"~/.config/mux/routing.toml": ("routing.toml", ROUTING, "mux/routing.toml"),
-                   "~/.config/mux/config.toml": ("mux-config.toml", MUX_CONFIG, "mux/config.toml"),
+        targets = {"~/.config/loomux/routing.toml": ("routing.toml", ROUTING, "loomux/routing.toml"),
+                   "~/.config/loomux/config.toml": ("mux-config.toml", MUX_CONFIG, "loomux/config.toml"),
                    "~/.config/direnv/direnvrc": ("direnvrc", DIRENVRC, "direnv/direnvrc"),
                    "~/.config/direnv/direnv.toml": ("direnv.toml", DIRENV_TOML, "direnv/direnv.toml"),
                    "~/.config/mise/config.toml": ("mise-config.toml", MISE_CONFIG, "mise/config.toml")}
@@ -254,8 +267,8 @@ class OverlayTests(unittest.TestCase):
         before = (self.home / ".gitconfig.local").stat()
         victim = self.root / "victim"
         victim.write_text("not mine\n")
-        (self.home / ".config/mux").mkdir(parents=True)
-        (self.home / ".config/mux/routing.toml").symlink_to(victim)
+        (self.home / ".config/loomux").mkdir(parents=True)
+        (self.home / ".config/loomux/routing.toml").symlink_to(victim)
         repo = self.single_repo()
         app = self.app(repo=repo)
         with quiet():
@@ -268,7 +281,7 @@ class OverlayTests(unittest.TestCase):
         after = (self.home / ".gitconfig.local").stat()
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
         self.assertIn("unchanged (machines.box2.files)", output)
-        routing = self.home / ".config/mux/routing.toml"
+        routing = self.home / ".config/loomux/routing.toml"
         self.assertFalse(routing.is_symlink())
         self.assertEqual(routing.read_text(), ROUTING)
         self.assertEqual(victim.read_text(), "not mine\n")
@@ -297,7 +310,7 @@ class OverlayTests(unittest.TestCase):
         with quiet():
             app.set_overlay(self.overlay, "box2")
         output = self.install(app)
-        self.assertIn(f"Installing overlay file {self.home / '.config/mux/routing.toml'}", output)
+        self.assertIn(f"Installing overlay file {self.home / '.config/loomux/routing.toml'}", output)
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), [])
 
     def test_a_changed_profile_or_codex_overlay_syncs_the_installed_components_rendering_from_it(self) -> None:
@@ -360,7 +373,7 @@ class OverlayTests(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr + first.stdout[-2000:])
         self.assertEqual(self.record()["overlay"], {"path": str(self.overlay), "machine": "box2"})
         self.assertIn("French", (self.home / ".claude/CLAUDE.md").read_text())
-        self.assertEqual((self.home / ".config/mux/routing.toml").read_text(), ROUTING)
+        self.assertEqual((self.home / ".config/loomux/routing.toml").read_text(), ROUTING)
         self.contracts_agree()
 
         # A later configuration-only sync of the recorded selection (which selects claude itself) reapplies it: a

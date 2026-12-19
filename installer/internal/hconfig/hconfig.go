@@ -26,8 +26,12 @@ import (
 )
 
 const (
-	// LaneSession is the lane session hook (mux component): a Codex or agy lane's own session, recorded for `lane
-	// start --resume` by hand. Its hook commands return at once outside a lane or when it is not installed.
+	// Loomux is the loomux binary (mux component, tools/loomux/cmd/loomux): its entries run the lane session hook
+	// (`--as=lane-session`) and the root notifier (`--as=loomux-notify`). The lane session hook records a Codex or agy
+	// lane's own session, for `lane start --resume` by hand; its hook commands return at once outside a lane or when
+	// it is not installed. Until the binary is built (a home of the Python era without the pinned Go), the same
+	// command runs the former Python hook (LaneSession) when that file is there, else nothing: never a missing file.
+	Loomux      = ".local/bin/loomux"
 	LaneSession = ".local/lib/mux/lane_session.py"
 	// AgyPass is Antigravity's neutral PreToolUse answer: `ask` hands the call to the normal permission flow.
 	AgyPass = `{"decision":"ask"}`
@@ -41,10 +45,12 @@ const (
 	PinnedPythonDir = ".local/share/loomatic/python"
 	// MaxShebang: Linux before 5.1 reads only the first 128 bytes of a script for its #! line.
 	MaxShebang = 127
-	// Notifier is the root notifier (mux component, docs/notify.md).
+	// Notifier is the former Python root notifier (mux component, docs/notify.md), run until the loomux binary is
+	// built; NotifyConfig the gate on notify.toml: the loomux one, else for one release the former ~/.config/mux one.
 	Notifier     = ".local/lib/mux/mux_notify.py"
 	NotifyOn     = `^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true`
-	NotifyConfig = `"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"`
+	NotifyConfig = `{ c="${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml"; [ -f "$c" ] || ` +
+		`c="${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"; grep -qE '` + NotifyOn + `' "$c"; }`
 )
 
 // MinPython is the oldest Python the hooks run on (tomllib).
@@ -265,17 +271,37 @@ func HookPythonCheck(home, onMissing string) string {
 
 // LaneSessionCommand is the lane session hook's command (codex: SessionStart, agy: PreInvocation).
 func LaneSessionCommand(home, kind string) (string, error) {
-	target := filepath.Join(home, LaneSession)
-	python := filepath.Join(home, HookPython)
-	if strings.Contains(target, "'") || strings.Contains(python, "'") {
-		return "", errors.New("Home path cannot be quoted safely for the lane session hook command")
+	paths, err := quotedPaths(home, Loomux, LaneSession, HookPython)
+	if err != nil {
+		return "", err
 	}
-	gate := `[ -n "` + LaneSet + `" ] && [ -f '` + target + `' ] && ` + HookPythonUsable(home)
+	loomux, former, python := paths[0], paths[1], paths[2]
+	goHook := executable(loomux)
+	pyHook := "[ -f '" + former + "' ] && " + HookPythonUsable(home)
+	lane := `[ -n "` + LaneSet + `" ]`
 	if kind == "agy" {
-		return "if " + gate + "; then '" + python + "' '" + target + "' agy 2>/dev/null || printf '%s\\n' '{}'; " +
-			"else printf '%s\\n' '{}'; fi", nil
+		return "if " + lane + " && " + goHook + "; then '" + loomux + "' --as=lane-session agy 2>/dev/null || " +
+			"printf '%s\\n' '{}'; elif " + lane + " && " + pyHook + "; then '" + python + "' '" + former + "' agy " +
+			"2>/dev/null || printf '%s\\n' '{}'; else printf '%s\\n' '{}'; fi", nil
 	}
-	return gate + " || exit 0; '" + python + "' '" + target + "' " + kind + " >/dev/null 2>&1; exit 0", nil
+	return lane + " || exit 0; if " + goHook + "; then '" + loomux + "' --as=lane-session " + kind + "; elif " +
+		pyHook + "; then '" + python + "' '" + former + "' " + kind + "; fi >/dev/null 2>&1; exit 0", nil
+}
+
+// executable is the shell test that path (single-quoted) is an executable file.
+func executable(path string) string { return "[ -f '" + path + "' ] && [ -x '" + path + "' ]" }
+
+// quotedPaths is the absolute paths under home a hook command single-quotes; an error when one cannot be quoted.
+func quotedPaths(home string, relative ...string) ([]string, error) {
+	var out []string
+	for _, item := range relative {
+		path := filepath.Join(home, item)
+		if strings.Contains(path, "'") {
+			return nil, errors.New("Home path cannot be quoted safely for the hook command")
+		}
+		out = append(out, path)
+	}
+	return out, nil
 }
 
 // Hooks is managed hook groups: event -> one matcher group (an *Object with hooks), in order.
@@ -294,24 +320,27 @@ func LaneSessionHooks(home string) (Hooks, error) {
 	return py.NewObject("SessionStart", py.NewObject("hooks", []any{hook(command)})), nil
 }
 
-// NotifyGate is the shell test a notify hook passes before it runs python3.
-func NotifyGate(target string) string {
-	return `[ -z "` + LaneSet + `" ] && [ -f '` + target + `' ] && grep -qE '` + NotifyOn + `' ` + NotifyConfig +
+// NotifyGate is the shell test a notify hook passes before it runs the notifier: a root session, the notifier
+// installed (the loomux binary, or the former Python one), on.
+func NotifyGate(loomux, former string) string {
+	return `[ -z "` + LaneSet + `" ] && { ` + executable(loomux) + ` || [ -f '` + former + `' ]; } && ` + NotifyConfig +
 		" 2>/dev/null"
 }
 
-// NotifyCommand is the root notifier's hook command for one harness.
+// NotifyCommand is the root notifier's hook command for one harness: the loomux binary's notifier, else the former
+// Python one on the recorded interpreter, else nothing.
 func NotifyCommand(home, kind string) (string, error) {
-	target := filepath.Join(home, Notifier)
-	python := filepath.Join(home, HookPython)
-	if strings.Contains(target, "'") || strings.Contains(python, "'") {
-		return "", errors.New("Home path cannot be quoted safely for the notify hook command")
+	paths, err := quotedPaths(home, Loomux, Notifier, HookPython)
+	if err != nil {
+		return "", err
 	}
-	run := HookPythonUsable(home) + " && '" + python + "' '" + target + "' hook " + kind + " >/dev/null 2>&1"
+	loomux, former, python := paths[0], paths[1], paths[2]
+	run := "if " + executable(loomux) + "; then '" + loomux + "' --as=loomux-notify hook " + kind + "; elif " +
+		HookPythonUsable(home) + "; then '" + python + "' '" + former + "' hook " + kind + "; fi >/dev/null 2>&1"
 	if kind == "agy" {
-		return "if " + NotifyGate(target) + "; then " + run + "; fi; printf '%s\\n' '" + AgyPass + "'", nil
+		return "if " + NotifyGate(loomux, former) + "; then " + run + "; fi; printf '%s\\n' '" + AgyPass + "'", nil
 	}
-	return NotifyGate(target) + " || exit 0; " + run + "; exit 0", nil
+	return NotifyGate(loomux, former) + " || exit 0; " + run + "; exit 0", nil
 }
 
 // NotifyHooks is Claude Code's root notifier groups: PreToolUse on AskUserQuestion and Notification on

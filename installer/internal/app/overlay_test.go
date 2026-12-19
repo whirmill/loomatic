@@ -79,7 +79,7 @@ func (f *overlayFixture) manifest(text string) { f.write(OverlayManifest, "forma
 func (f *overlayFixture) standard() {
 	f.manifest("[files]\n\"~/.config/loomatic/profile.toml\" = \"profile.toml\"\n" +
 		"\"~/.gitconfig.local\" = \"gitconfig.local\"\n\"~/.ssh/config.local\" = \"ssh-config.local\"\n" +
-		"[machines.box2.files]\n\"~/.config/mux/routing.toml\" = \"box2/routing.toml\"\n" +
+		"[machines.box2.files]\n\"~/.config/loomux/routing.toml\" = \"box2/routing.toml\"\n" +
 		"\"~/.gitconfig.local\" = \"box2/gitconfig.local\"\n" +
 		"[machines.box3.files]\n\"~/.codex/config.local.toml\" = \"box3/codex.toml\"\n")
 	f.write("profile.toml", profileText)
@@ -168,7 +168,7 @@ func TestCommonFilesAndAMachineSectionThatWinsPerTarget(t *testing.T) {
 		chosen[item.TargetName] = [2]string{relative, item.Section}
 	}
 	for name, want := range map[string][2]string{"~/.gitconfig.local": {"box2/gitconfig.local", "machines.box2.files"},
-		"~/.config/mux/routing.toml":      {"box2/routing.toml", "machines.box2.files"},
+		"~/.config/loomux/routing.toml":      {"box2/routing.toml", "machines.box2.files"},
 		"~/.config/loomatic/profile.toml": {"profile.toml", "files"}} {
 		if chosen[name] != want {
 			t.Errorf("%s: %v, want %v", name, chosen[name], want)
@@ -259,11 +259,27 @@ func TestSourcesMustBePlainFilesInsideTheOverlayWithoutSecrets(t *testing.T) {
 	}
 }
 
+// test_bootstrap_overlay.py::...::test_a_former_mux_target_installs_its_loomux_file_and_never_beside_it (#310).
+func TestAFormerMuxTargetInstallsItsLoomuxFileAndNeverBesideIt(t *testing.T) {
+	f := newOverlayFixture(t)
+	for _, name := range []string{"config", "routing"} {
+		f.manifest("[files]\n\"~/.config/mux/" + name + ".toml\" = \"" + name + ".toml\"\n")
+		f.write(name+".toml", "backend = \"rex\"\n")
+		plan, err := f.load("")
+		if err != nil || len(plan.Files) != 1 || plan.Files[0].Target != filepath.Join(f.home, ".config/loomux", name+".toml") {
+			t.Fatalf("%s: %v %v", name, plan, err)
+		}
+		f.manifest("[files]\n\"~/.config/mux/" + name + ".toml\" = \"" + name + ".toml\"\n\"~/.config/loomux/" + name +
+			".toml\" = \"" + name + ".toml\"\n")
+		f.refused("~/.config/mux/"+name+".toml and ~/.config/loomux/"+name+".toml are the same file", "")
+	}
+}
+
 func TestContentItsReaderRejectsIsRefused(t *testing.T) {
 	f := newOverlayFixture(t)
 	for _, item := range []struct{ target, source, text, reason string }{
 		{"~/.config/loomatic/profile.toml", "profile.toml", "[language]\nnope = \"x\"\n", "unknown key language.nope"},
-		{"~/.config/mux/routing.toml", "routing.toml", "[roles\n", "not valid TOML"},
+		{"~/.config/loomux/routing.toml", "routing.toml", "[roles\n", "not valid TOML"},
 		{"~/.config/direnv/direnv.toml", "direnv.toml", "[global\n", "not valid TOML"},
 		{"~/.config/mise/config.toml", "mise-config.toml", "[tools\n", "not valid TOML"},
 	} {
@@ -272,7 +288,7 @@ func TestContentItsReaderRejectsIsRefused(t *testing.T) {
 		f.refused(regexp.QuoteMeta(item.reason), "")
 	}
 	// This machine's backend choice: valid TOML is not enough, `backend` must name rex or herdr.
-	f.manifest("[files]\n\"~/.config/mux/config.toml\" = \"mux-config.toml\"\n")
+	f.manifest("[files]\n\"~/.config/loomux/config.toml\" = \"mux-config.toml\"\n")
 	for _, text := range []string{"backend = \n", "backend = \"tmux\"\n", "other = 1\n", "backend = 1\n"} {
 		f.write("mux-config.toml", text)
 		reason := `needs backend = "rex" or "herdr"`
@@ -284,7 +300,7 @@ func TestContentItsReaderRejectsIsRefused(t *testing.T) {
 	for _, backend := range []string{"rex", "herdr"} {
 		f.write("mux-config.toml", "# this machine\nbackend = \""+backend+"\"\n")
 		plan, err := f.load("")
-		if err != nil || plan.Files[0].Target != filepath.Join(f.home, ".config/mux/config.toml") {
+		if err != nil || plan.Files[0].Target != filepath.Join(f.home, ".config/loomux/config.toml") {
 			t.Errorf("%s: %v %v", backend, plan, err)
 		}
 	}
@@ -293,8 +309,8 @@ func TestContentItsReaderRejectsIsRefused(t *testing.T) {
 func TestXdgConfigHomeMovesTheXdgTargetsInsideTheHomeOnly(t *testing.T) {
 	f := newOverlayFixture(t)
 	for name, item := range map[string][3]string{
-		"~/.config/mux/routing.toml":   {"routing.toml", routingText, "mux/routing.toml"},
-		"~/.config/mux/config.toml":    {"mux-config.toml", muxConfigText, "mux/config.toml"},
+		"~/.config/loomux/routing.toml":   {"routing.toml", routingText, "loomux/routing.toml"},
+		"~/.config/loomux/config.toml":    {"mux-config.toml", muxConfigText, "loomux/config.toml"},
 		"~/.config/direnv/direnvrc":    {"direnvrc", direnvrcText, "direnv/direnvrc"},
 		"~/.config/direnv/direnv.toml": {"direnv.toml", direnvTOMLText, "direnv/direnv.toml"},
 		"~/.config/mise/config.toml":   {"mise-config.toml", miseConfigText, "mise/config.toml"},
@@ -358,10 +374,10 @@ func TestInstallBacksUpChangesKeepsIdenticalFilesAndNeverFollowsLinks(t *testing
 	before, _ := os.Stat(gitconfig)
 	victim := filepath.Join(f.root, "victim")
 	writeFile(t, victim, []byte("not mine\n"), 0o644)
-	if err := os.MkdirAll(filepath.Join(f.home, ".config/mux"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(f.home, ".config/loomux"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(victim, filepath.Join(f.home, ".config/mux/routing.toml")); err != nil {
+	if err := os.Symlink(victim, filepath.Join(f.home, ".config/loomux/routing.toml")); err != nil {
 		t.Fatal(err)
 	}
 	a := f.app(f.singleRepo(), singleManifest(), false)
@@ -388,7 +404,7 @@ func TestInstallBacksUpChangesKeepsIdenticalFilesAndNeverFollowsLinks(t *testing
 	if !strings.Contains(output, "unchanged (machines.box2.files)") {
 		t.Errorf("output %s", output)
 	}
-	routing := filepath.Join(f.home, ".config/mux/routing.toml")
+	routing := filepath.Join(f.home, ".config/loomux/routing.toml")
 	if info, _ := os.Lstat(routing); info.Mode()&os.ModeSymlink != 0 || string(readFile(t, routing)) != routingText {
 		t.Error("the routing link was followed or not replaced")
 	}
@@ -440,7 +456,7 @@ func TestDryRunShowsThePlanAndWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := f.install(a)
-	if !strings.Contains(output, "Installing overlay file "+filepath.Join(f.home, ".config/mux/routing.toml")) {
+	if !strings.Contains(output, "Installing overlay file "+filepath.Join(f.home, ".config/loomux/routing.toml")) {
 		t.Errorf("output %s", output)
 	}
 	if entries, _ := os.ReadDir(f.home); len(entries) != 0 {

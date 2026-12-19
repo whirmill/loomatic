@@ -24,7 +24,7 @@ from fixture_tree import fixture_repo
 REPO = fixture_repo()  # never the checkout's trees (#228)
 SINGLE = {"components": {"single": {"kind": "sync", "sync_roots": [{"source": "source", "target": "~/.managed",
                                                                      "type": "file"}]}}}
-CONFIG = ".config/mux/config.toml"
+CONFIG = ".config/loomux/config.toml"
 
 
 class MuxBackendInstallTests(unittest.TestCase):
@@ -35,9 +35,7 @@ class MuxBackendInstallTests(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         self.repo = self.root / "repo"
-        (self.repo / "tools/mux/lib").mkdir(parents=True)
-        # The checkout's own `mux backend set` editor, as the bootstrap loads it from repo_root.
-        (self.repo / "tools/mux/lib/mux_dispatch").symlink_to(REPO / "tools/mux/lib/mux_dispatch")
+        self.repo.mkdir()
         (self.repo / "source").write_text("managed\n")
         environment = patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""})
         environment.start()
@@ -73,14 +71,29 @@ class MuxBackendInstallTests(unittest.TestCase):
         self.assertIn("already sets backend", output)
         self.assertNotIn("Writing the mux backend choice", output)
 
+    def test_the_former_config_is_read_and_the_choice_written_to_the_loomux_one(self) -> None:
+        # The loomux rename (#310): while only the former ~/.config/mux/config.toml exists, its keys are read and the
+        # choice goes to the loomux config; the former file is left as it is (loomux reads it no more).
+        former = self.home / ".config/mux/config.toml"
+        former.parent.mkdir(parents=True)
+        former.write_text('# mine\nbackend = "rex"\nother = 1\n')
+        self.assertEqual(configured_mux_backend(self.home), "rex")
+        output = self.install(self.app(), "rex")  # the same choice: still copied to the loomux config
+        self.assertIn(f"Writing the mux backend choice to {self.config}", output)
+        self.assertEqual(self.config.read_text(), '# mine\nbackend = "rex"\nother = 1\n')
+        self.install(self.app(), "herdr")
+        self.assertEqual(self.config.read_text(), '# mine\nbackend = "herdr"\nother = 1\n')
+        self.assertEqual(former.read_text(), '# mine\nbackend = "rex"\nother = 1\n')
+        self.assertEqual(configured_mux_backend(self.home), "herdr")
+
     def test_without_the_flag_nothing_is_written_and_the_next_step_says_how(self) -> None:
         output = self.install(self.app(), None)
         self.assertFalse(self.config.exists())
-        self.assertNotIn("mux backend set", output)  # the single component is not mux
+        self.assertNotIn("loomux backend set", output)  # the single component is not mux
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.app().print_next_steps({"mux"})
-        self.assertIn("mux backend set rex|herdr", output.getvalue())
+        self.assertIn("loomux backend set rex|herdr", output.getvalue())
         self.assertIn("on Linux, Herdr is the local terminal UI and Rex a server", output.getvalue())
         self.assertFalse(self.config.exists())
         self.config.parent.mkdir(parents=True)
@@ -88,7 +101,7 @@ class MuxBackendInstallTests(unittest.TestCase):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.app().print_next_steps({"mux"})
-        self.assertNotIn("mux backend set", output.getvalue())
+        self.assertNotIn("loomux backend set", output.getvalue())
 
     def test_a_dry_run_leaves_the_file_as_it_was(self) -> None:
         self.install(self.app(dry_run=True), "rex")
@@ -109,7 +122,7 @@ class MuxBackendInstallTests(unittest.TestCase):
         self.config.unlink()
         overlay = self.root / "overlay"
         overlay.mkdir()
-        (overlay / OVERLAY_MANIFEST).write_text('format = 1\n[files]\n"~/.config/mux/config.toml" = "mux.toml"\n')
+        (overlay / OVERLAY_MANIFEST).write_text('format = 1\n[files]\n"~/.config/loomux/config.toml" = "mux.toml"\n')
         (overlay / "mux.toml").write_text('backend = "herdr"\n')
         with quiet():
             app.set_overlay(overlay, None)
@@ -120,7 +133,7 @@ class MuxBackendInstallTests(unittest.TestCase):
     def test_xdg_config_home_is_honoured_inside_the_home_only(self) -> None:
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / "xdg")}):
             self.install(self.app(), "herdr")
-            self.assertEqual((self.home / "xdg/mux/config.toml").read_text(), 'backend = "herdr"\n')
+            self.assertEqual((self.home / "xdg/loomux/config.toml").read_text(), 'backend = "herdr"\n')
             self.assertEqual(configured_mux_backend(self.home), "herdr")
         self.assertFalse(self.config.exists())
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "outside")}):
@@ -154,11 +167,11 @@ class MuxBackendCommandLineTests(unittest.TestCase):
         done = self.run_bootstrap("--components", "mux")
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout[-2000:])
         self.assertFalse(config.exists())
-        self.assertIn("mux backend set rex|herdr", done.stdout)
+        self.assertIn("loomux backend set rex|herdr", done.stdout)
         done = self.run_bootstrap("--components", "mux", "--mux-backend", "herdr")
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout[-2000:])
         self.assertEqual(config.read_text(), 'backend = "herdr"\n')
-        self.assertNotIn("mux backend set rex|herdr", done.stdout)
+        self.assertNotIn("loomux backend set rex|herdr", done.stdout)
         # A later --yes run without the flag keeps the choice.
         done = self.run_bootstrap("--components", "mux")
         self.assertEqual((done.returncode, config.read_text()), (0, 'backend = "herdr"\n'), done.stderr)

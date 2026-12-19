@@ -9,7 +9,7 @@ An overlay is a directory (often a private Git repository, never this one) holdi
     "~/.gitconfig.local" = "gitconfig.local"
 
     [machines.box2.files]                # only with --overlay-machine box2; wins over [files] for a target
-    "~/.config/mux/routing.toml" = "box2/routing.toml"
+    "~/.config/loomux/routing.toml" = "box2/routing.toml"
 
     [selection]                          # optional components to install with the defaults
     components = ["posting", "toolkit"]
@@ -34,9 +34,8 @@ dependencies list may name only retired dependency names ([retired.dependencies]
 from __future__ import annotations
 
 import fnmatch
-import importlib.util
 import os
-import sys
+import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -54,16 +53,20 @@ OVERLAY_MANIFEST = "loomatic-overlay.toml"
 OVERLAY_FORMAT = 1
 MAX_SOURCE_BYTES = 1 << 20  # a machine-local config file, not a payload
 PRIVATE_KEY_MARKER = b"PRIVATE KEY-----"
-MUX_BACKENDS = ("rex", "herdr")  # mux_dispatch.core.BACKENDS: the values `backend` in ~/.config/mux/config.toml takes
-MUX_CONFIG = "~/.config/mux/config.toml"
+MUX_BACKENDS = ("rex", "herdr")  # the values `backend` in ~/.config/loomux/config.toml takes (loomux's BACKENDS)
+MUX_CONFIG = "~/.config/loomux/config.toml"
+# The loomux rename (#310): the former ~/.config/mux files, read by loomux for one release while the loomux ones do not
+# exist. An overlay may still name them, for that release: each installs the loomux file (FORMER_TARGETS).
+FORMER_MUX_CONFIG = "~/.config/mux/config.toml"
+FORMER_TARGETS = {FORMER_MUX_CONFIG: MUX_CONFIG, "~/.config/mux/routing.toml": "~/.config/loomux/routing.toml"}
 MUX_BACKEND_SECTION = "--mux-backend"  # the OverlayFile.section of the file install --mux-backend writes
-# What the choice means, shown by the TUI and the install's next steps (docs/mux.md, Backend choice).
+# What the choice means, shown by the TUI and the install's next steps (docs/loomux.md, Backend choice).
 MUX_BACKEND_MEANING = ("this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides) "
                        "and the backend component its default install brings (one backend per machine; the other is "
                        "opt-in, and one the home has stays)")
 MUX_BACKEND_LINUX = "on Linux, Herdr is the local terminal UI and Rex a server you drive from the Rex app or CLI"
 # How a machine told nothing chooses its backend (and so the backend component its default selection installs).
-MUX_BACKEND_CHOICE = ("install --yes --mux-backend rex|herdr (or `mux backend set rex|herdr`, then an install "
+MUX_BACKEND_CHOICE = ("install --yes --mux-backend rex|herdr (or `loomux backend set rex|herdr`, then an install "
                       "brings its component)")
 
 
@@ -85,9 +88,12 @@ class AllowedTarget:
 # an overlay naming either works; one machine may not get both.
 ALLOWED_TARGETS: dict[str, AllowedTarget] = {
     "~/" + PROFILE: AllowedTarget(0o644, "profile", dependents=tuple(CONTRACTS.items())),
-    "~/.config/mux/routing.toml": AllowedTarget(0o644, "toml", xdg_config="mux/routing.toml"),
-    # This machine's multiplexer backend outside a Rex or Herdr session (`mux backend set`, docs/mux.md).
-    "~/.config/mux/config.toml": AllowedTarget(0o644, "mux-config", xdg_config="mux/config.toml"),
+    "~/.config/loomux/routing.toml": AllowedTarget(0o644, "toml", xdg_config="loomux/routing.toml"),
+    # This machine's multiplexer backend outside a Rex or Herdr session (`loomux backend set`, docs/loomux.md).
+    "~/.config/loomux/config.toml": AllowedTarget(0o644, "mux-config", xdg_config="loomux/config.toml"),
+    # Their former names (FORMER_TARGETS), for one release: each installs its loomux file.
+    "~/.config/mux/routing.toml": AllowedTarget(0o644, "toml", xdg_config="loomux/routing.toml"),
+    "~/.config/mux/config.toml": AllowedTarget(0o644, "mux-config", xdg_config="loomux/config.toml"),
     "~/.codex/config.local.toml": AllowedTarget(0o600, "toml", dependents=((CODEX.key, CODEX.settings),)),
     # The Claude Code and Antigravity billing overrides (billing_config, issue #160), read only by their mergers.
     "~/" + billing_config.BILLING_LOCAL: AllowedTarget(0o644, "billing", dependents=tuple(
@@ -255,7 +261,7 @@ def resolve_target(name: str, home: Path, env: Mapping[str, str]) -> Path:
             raise BootstrapError(f"overlay: {name} resolves to {target} through XDG_CONFIG_HOME, outside --home {home}; "
                                  "unset XDG_CONFIG_HOME or point it inside the home")
         return target
-    return home / name[2:]
+    return home / FORMER_TARGETS.get(name, name)[2:]
 
 
 def read_source(root: Path, relative: object, target_name: str) -> tuple[Path, bytes]:
@@ -305,7 +311,7 @@ def check_content(name: str, source: Path, content: bytes) -> None:
             raise BootstrapError(f"overlay: {source} (for {name}) is not valid TOML ({error})") from None
         if check == "mux-config" and data.get("backend") not in MUX_BACKENDS:
             raise BootstrapError(f"overlay: {source} (for {name}) needs backend = \"rex\" or \"herdr\" "
-                                 "(this machine's multiplexer outside a session; docs/mux.md, Backend choice)")
+                                 "(this machine's multiplexer outside a session; docs/loomux.md, Backend choice)")
     elif check == "billing":
         try:
             billing_config.parse_overrides(text)
@@ -415,6 +421,10 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
         if table is not None:
             chosen.update(table)
             origin.update({name: section for name in table})
+    for former, current in FORMER_TARGETS.items():
+        if former in chosen and current in chosen:
+            raise BootstrapError(f"overlay: {former} and {current} are the same file (its former name, read for one "
+                                 f"release): keep {current}")
     files = []
     for name in ALLOWED_TARGETS:  # a stable order, whatever the manifest's
         if name not in chosen:
@@ -437,24 +447,59 @@ def load_overlay(root: Path, home: Path, *, machine: str | None = None,
     return OverlayPlan(root, machine, tuple(files), selection)
 
 
-def mux_dispatch_core(repo_root: Path) -> Any:
-    """tools/mux/lib/mux_dispatch/core.py of this checkout, loaded on its own (no sys.path change): `mux backend set`'s
-    editor, so the bootstrap and the command write the same file the same way."""
-    name = "loomatic_bootstrap_mux_dispatch_core"
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, repo_root / "tools/mux/lib/mux_dispatch/core.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+TOP_LEVEL_BACKEND = re.compile(r"[ \t]*backend[ \t]*=")
+TABLE_HEADER = re.compile(r"[ \t]*\[")
+
+
+class MuxConfigError(Exception):
+    """config_with_backend's refusal."""
+
+
+def config_with_backend(text: str, backend: str, where: Path | str) -> str:
+    """The loomux config text with its top-level `backend` set (`loomux backend set`'s editor, which the loomux binary
+    carries in Go: tools/loomux/internal/dispatch, ConfigWithBackend): the line replaced in place, or a new line before
+    the first table; every other key and comment kept. Refuses (MuxConfigError) a backend outside MUX_BACKENDS, text
+    that is not valid TOML, and a file it cannot edit line by line (the result must parse to the same keys)."""
+    if backend not in MUX_BACKENDS:
+        raise MuxConfigError(f"backend {backend!r} is not one of {', '.join(MUX_BACKENDS)}")
+    try:
+        before = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise MuxConfigError(f"cannot read {where}: {exc}; fix or remove it first") from exc
+    line = f'backend = "{backend}"\n'
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    at = next((index for index, item in enumerate(lines) if TABLE_HEADER.match(item)), len(lines))
+    found = next((index for index, item in enumerate(lines[:at]) if TOP_LEVEL_BACKEND.match(item)), None)
+    if found is None:
+        lines.insert(at, line)
+    else:
+        lines[found] = line
+    updated = "".join(lines)
+    try:
+        after = tomllib.loads(updated)
+    except tomllib.TOMLDecodeError:
+        after = None
+    if after != {**before, "backend": backend}:
+        raise MuxConfigError(f"cannot set backend in {where} line by line: put `backend = \"{backend}\"` there by hand")
+    return updated
+
+
+def mux_config_source(home: Path, env: Mapping[str, str]) -> Path:
+    """The loomux config this home's loomux reads: the loomux one when it exists, else for one release the former
+    ~/.config/mux/config.toml when that exists, else the loomux one (loomux's shared.ConfigFile)."""
+    target = resolve_target(MUX_CONFIG, home, env)
+    former = target.parent.parent / "mux" / target.name
+    if target.exists() or target.is_symlink() or not (former.exists() or former.is_symlink()):
+        return target
+    return former
 
 
 def configured_mux_backend(home: Path, env: Mapping[str, str] | None = None) -> str | None:
     """The backend this home's mux config sets (None when it sets none, or cannot be read: the TUI then offers it)."""
     try:
-        target = resolve_target(MUX_CONFIG, home, os.environ if env is None else env)
+        target = mux_config_source(home, os.environ if env is None else env)
         value = tomllib.loads(target.read_text(encoding="utf-8")).get("backend")
     except (BootstrapError, OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return None
@@ -473,7 +518,7 @@ class OverlayMixin:
         if given in MUX_BACKENDS:
             return given
         for item in self.overlay.files if self.overlay is not None else ():
-            if item.target_name == MUX_CONFIG:
+            if item.target_name in (MUX_CONFIG, FORMER_MUX_CONFIG):
                 try:
                     value = tomllib.loads(item.content.decode("utf-8")).get("backend")
                 except (UnicodeDecodeError, tomllib.TOMLDecodeError):
@@ -531,23 +576,25 @@ class OverlayMixin:
         """Plan `backend = "<backend>"` in this home's mux config: written by apply_overlay (backed up, atomic), other keys kept; nothing when it already says so. Every refusal happens here, before any write."""
         if backend not in MUX_BACKENDS:
             raise BootstrapError(f"--mux-backend {backend!r}: expected one of {', '.join(MUX_BACKENDS)}")
-        if self.overlay is not None and any(item.target_name == MUX_CONFIG for item in self.overlay.files):
+        if self.overlay is not None and any(item.target_name in (MUX_CONFIG, FORMER_MUX_CONFIG)
+                                            for item in self.overlay.files):
             raise BootstrapError(f"--mux-backend and the overlay both write {MUX_CONFIG}: keep one (the overlay's "
                                  "file, or --overlay none)")
         target = resolve_target(MUX_CONFIG, self.home, os.environ)
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise BootstrapError(f"--mux-backend: {target} is a symlink or not a regular file; set backend = "
-                                 f"\"{backend}\" there yourself, or replace it with a file")
+        source = mux_config_source(self.home, os.environ)  # the former config while the loomux one is absent
+        for path in dict.fromkeys((target, source)):
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise BootstrapError(f"--mux-backend: {path} is a symlink or not a regular file; set backend = "
+                                     f"\"{backend}\" there yourself, or replace it with a file")
         try:
-            text = target.read_text(encoding="utf-8") if target.exists() else ""
+            text = source.read_text(encoding="utf-8") if source.exists() else ""
         except (OSError, UnicodeDecodeError) as error:
-            raise BootstrapError(f"--mux-backend: cannot read {target} ({error})") from None
-        core = mux_dispatch_core(self.repo_root)
+            raise BootstrapError(f"--mux-backend: cannot read {source} ({error})") from None
         try:
-            updated = core.config_with_backend(text, backend, target)
-        except core.MuxError as error:
+            updated = config_with_backend(text, backend, source)
+        except MuxConfigError as error:
             raise BootstrapError(f"--mux-backend: {error}") from None
-        if updated == text:
+        if updated == text and source == target:
             self.runner.log(f"Mux backend: {target} already sets backend = \"{backend}\"")
             self.mux_backend_file = None
             return

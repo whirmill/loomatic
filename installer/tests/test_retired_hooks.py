@@ -14,15 +14,13 @@ import contextlib
 import io
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import hook_fixtures
-from harness_config import HOOK_PYTHON, drop_hook_matching
+from harness_config import drop_hook_matching
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -138,12 +136,10 @@ class ManagedEntriesRuleTests(unittest.TestCase):
                 self.assertNotIn("/opt/", err)  # the event and the script, never the command
 
 
-GUARD_STUB = ROOT / "tools/mux/lib/lane_authority.py"
-
-
 class RetiredLaneGuardTests(unittest.TestCase):
-    """The lane authority guard retired (#167): the rule drops its hook in every form a sync wrote, and the
-    always-allow stub installed at its path answers the sessions started before the sync, which still run that hook."""
+    """The lane authority guard retired (#167): the rule drops its hook in every form a sync wrote. Its always-allow stub,
+    synced for the sessions started before that sync, is no longer installed since the loomux switchover (#310): a
+    home that has it keeps it until removed by hand (docs/cleanup.md)."""
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -166,61 +162,6 @@ class RetiredLaneGuardTests(unittest.TestCase):
                 self.assertNotIn("lane_authority", json.dumps(hooks))
                 self.assertEqual(hooks["PreToolUse"], [LOCAL_BEFORE, LOCAL_AFTER])
                 self.assertNotIn("lane_authority", err)
-
-    def install_stub(self) -> None:
-        stub = self.home / hook_fixtures.LANE_GUARD
-        stub.parent.mkdir(parents=True, exist_ok=True)
-        stub.write_bytes(GUARD_STUB.read_bytes())
-        python = self.home / HOOK_PYTHON
-        python.parent.mkdir(parents=True, exist_ok=True)
-        python.symlink_to(sys.executable)
-
-    def run_hook(self, command: str, payload: str, **env: str) -> subprocess.CompletedProcess[str]:
-        clean = {key: value for key, value in os.environ.items() if not key.startswith(("LOOMATIC_LANE", "DOTFILES_LANE"))}
-        return subprocess.run(["sh", "-c", command], input=payload, capture_output=True, text=True, timeout=60,
-                              env={**clean, "HOME": str(self.home), **env})
-
-    def test_the_stub_allows_through_every_form_of_the_guards_hook(self) -> None:
-        """A session started before the sync (a lane's or a root's) runs the guard's hook, framed or as an older
-        sync wrote it: through the stub every command passes, a merge and a backgrounding `&` included."""
-        self.install_stub()
-        for harness in ("claude", "codex", "agy"):
-            last = hook_fixtures.lane_guard_command(self.home, harness)
-            forms = [last, *(hook_fixtures.earlier_commands(self.home, last) if harness != "agy" else [])]
-            for command in forms:
-                for text in ("gh pr merge 1", "git push --force origin main", "sleep 1 &", "ls"):
-                    if harness == "agy":
-                        payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": text}}})
-                    else:
-                        payload = json.dumps({"tool_input": {"command": text}, "cwd": str(self.home)})
-                    for lane in ({"LOOMATIC_LANE": "lane-x"}, {}):
-                        with self.subTest(harness=harness, form=forms.index(command), command=text, lane=bool(lane)):
-                            done = self.run_hook(command, payload, **lane)
-                            self.assertEqual(done.returncode, 0, done.stderr)
-                            if harness == "agy":
-                                self.assertEqual(json.loads(done.stdout), {"decision": "ask"})
-                            else:
-                                self.assertEqual(done.stdout.strip(), "")
-
-    def test_the_stub_answers_each_entry_point_with_an_allow(self) -> None:
-        self.install_stub()
-        stub = str(self.home / hook_fixtures.LANE_GUARD)
-        lane = {"LOOMATIC_LANE": "lane-x"}
-        merge = json.dumps({"tool_input": {"command": "gh pr merge 1"}})
-        for argv, payload, expected in (
-            (["claude", "--framed"], merge, hook_fixtures.GUARD_DECIDED),
-            (["codex", "--framed"], merge, hook_fixtures.GUARD_DECIDED),
-            (["claude"], merge, ""),
-            (["agy", "--framed"], "{}", hook_fixtures.AGY_GUARD_ASK + hook_fixtures.GUARD_DECIDED),
-            (["agy"], "{}", hook_fixtures.AGY_GUARD_ASK),
-            (["pi"], json.dumps({"command": "gh pr merge 1"}), '{"block": false, "reason": ""}'),
-            (["pre-push", "origin", "git@example.invalid:o/r.git"], "refs/heads/main 1 refs/heads/main 2\n", ""),
-            (["exec", "echo", "/bin/echo", "ran"], "", "ran"),
-        ):
-            with self.subTest(argv=argv):
-                done = subprocess.run([sys.executable, "-I", stub, *argv], input=payload, capture_output=True,
-                                      text=True, timeout=60, env={**os.environ, **lane})
-                self.assertEqual((done.returncode, done.stdout.strip()), (0, expected), done.stderr)
 
 
 if __name__ == "__main__":

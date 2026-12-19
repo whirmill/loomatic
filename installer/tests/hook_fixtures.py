@@ -13,8 +13,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from harness_config import (AGY_PASS, HOOK_PYTHON, LANE_SET, NOTIFIER, hook_python_check,
-                            hook_python_missing, hook_python_refusal, hook_python_usable, notify_command, notify_gate)
+from harness_config import (AGY_PASS, HOOK_PYTHON, LANE_SESSION, LANE_SET, NOTIFIER, hook_python_check,
+                            hook_python_missing, hook_python_refusal, hook_python_usable, lane_session_command,
+                            notify_command)
 
 # The command the missing-interpreter line (hook_python_missing) names, as every sync before the scripts/ forwarding
 # stubs retired (stage 8a, #171) wrote it, and as it names it since: frozen, never edit.
@@ -230,11 +231,55 @@ def pre_fail_closed_guard_command(home: Path, harness: str) -> str:
             f"*\\&*) printf '%s\\n' \"$p\" | grep -qE '{LANE_BG_PREFILTER_ERE}' || exit 0; {run};; esac")
 
 
+# The root notifier's and the lane session hook's commands as every sync before the loomux switchover (#310) wrote
+# them: the Python notifier and session hook under ~/.local/lib/mux on the recorded interpreter, notify.toml under
+# ~/.config/mux. Frozen: never edit.
+PRE_LOOMUX_NOTIFY_CONFIG = '"${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"'
+PRE_LOOMUX_NOTIFY_ON = r"^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true"
+
+
+def pre_loomux_notify_gate(target: str) -> str:
+    """harness_config.notify_gate before the loomux switchover, frozen: never edit."""
+    return (f"[ -z \"{LANE_SET}\" ] && [ -f '{target}' ] && "
+            f"grep -qE '{PRE_LOOMUX_NOTIFY_ON}' {PRE_LOOMUX_NOTIFY_CONFIG} 2>/dev/null")
+
+
+def pre_loomux_notify_command(home: Path, harness: str) -> str:
+    """notify_command before the loomux switchover (the Python notifier on HOOK_PYTHON), frozen: never edit."""
+    target = str(home / NOTIFIER)
+    python = str(home / HOOK_PYTHON)
+    run = f"{hook_python_usable(home)} && '{python}' '{target}' hook {harness} >/dev/null 2>&1"
+    if harness == "agy":
+        return f"if {pre_loomux_notify_gate(target)}; then {run}; fi; printf '%s\\n' '{AGY_PASS}'"
+    return f"{pre_loomux_notify_gate(target)} || exit 0; {run}; exit 0"
+
+
+def pre_loomux_lane_session_command(home: Path, harness: str) -> str:
+    """lane_session_command before the loomux switchover (the Python hook on HOOK_PYTHON), frozen: never edit."""
+    target = str(home / LANE_SESSION)
+    python = str(home / HOOK_PYTHON)
+    gate = f"[ -n \"{LANE_SET}\" ] && [ -f '{target}' ] && {hook_python_usable(home)}"
+    if harness == "agy":
+        return (f"if {gate}; then '{python}' '{target}' agy 2>/dev/null || printf '%s\\n' '{{}}'; "
+                f"else printf '%s\\n' '{{}}'; fi")
+    return f"{gate} || exit 0; '{python}' '{target}' {harness} >/dev/null 2>&1; exit 0"
+
+
+def before_loomux(home: Path) -> Callable[[str], str]:
+    """A managed hook command of this home as a sync before the loomux switchover (#310) wrote it: the frozen
+    pre_loomux_* form of the notifier (Claude Code, Antigravity) and the lane session hook (Codex, Antigravity),
+    every other command unchanged."""
+    frozen = {notify_command(home, harness): pre_loomux_notify_command(home, harness) for harness in ("claude", "agy")}
+    frozen.update({lane_session_command(home, harness): pre_loomux_lane_session_command(home, harness)
+                   for harness in ("codex", "agy")})
+    return lambda command: frozen.get(command, command)
+
+
 def pre_fail_closed_notify_command(home: Path, harness: str) -> str:
     """notify_command for Claude Code as a sync before the notifier ran on HOOK_PYTHON wrote it (a bare python3),
     frozen: never edit. Sync matches it by exact command (before_fail_closed) to replace it."""
     target = str(home / NOTIFIER)
-    return f"{notify_gate(target)} || exit 0; python3 '{target}' hook {harness} >/dev/null 2>&1; exit 0"
+    return f"{pre_loomux_notify_gate(target)} || exit 0; python3 '{target}' hook {harness} >/dev/null 2>&1; exit 0"
 
 
 def before_fail_closed(home: Path) -> Callable[[str], str]:
@@ -252,14 +297,14 @@ def earlier_forms(home: Path) -> tuple[Callable[[str], str], ...]:
     machine synced before it has), during the lane's rename
     (dual_lane_command), then, from that form, before the lane guard failed closed (before_fail_closed), before the
     lane's rename (former_lane_command), before the prefilter knew `accept` (before_accept) and before the guard ran
-    isolated (before_isolated). The forms on the interpreter link's path before the rename to Loomatic left the
+    isolated (before_isolated), and before the loomux switchover (before_loomux). The forms on the interpreter link's path before the rename to Loomatic left the
     managed entries rule in stage 8c (#171): docs/cleanup.md names them for removal by hand."""
     before = before_fail_closed(home)
 
     def dual_before(command: str) -> str:
         return dual_lane_command(before(command))
     return (before_8a, dual_lane_command, dual_before, lambda command: former_lane_command(dual_before(command)),
-            before_accept, before_isolated)
+            before_accept, before_isolated, before_loomux(home))
 
 
 def earlier_commands(home: Path, command: str) -> list[str]:

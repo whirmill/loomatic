@@ -5,8 +5,6 @@ from __future__ import annotations
 import contextlib
 import io
 import os
-import subprocess
-import sys
 import tempfile
 import tomllib
 import unittest
@@ -14,7 +12,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import bytecode_snapshot
 from bootstrap import BootstrapApp, load_manifest
 from fixture_tree import fixture_repo, provide_fake_go, runs_go
 
@@ -76,15 +73,15 @@ class HerdrBootstrapTests(unittest.TestCase):
             with patch.object(app.runner, "run", side_effect=lambda command, **kwargs: runs_go(command, **kwargs)
                               or ran.append(command)):
                 self.install(app)
-            self.assertEqual(ran, [])  # No launch/reload/stop, notifications or sound: only via-egress's go build.
+            self.assertEqual(ran, [])  # No launch/reload/stop, notifications or sound: only the go builds.
             self.assertEqual(config.read_bytes(), SOURCE.read_bytes())
             self.assertFalse(config.is_symlink())
-            expected_shebang = b"#!" + os.fsencode(home / ".local/lib/loomatic/python3") + b"\n"
+            # herdr-service and herdr-job: links to the loomux binary its go sync root builds (#310).
+            self.assertEqual((home / ".local/bin/loomux").read_bytes(), b"fixture go build\n")
             for name in ("herdr-service", "herdr-job"):
                 tool = home / ".local/bin" / name
-                source = (REPO / "tools/mux/bin" / name).read_bytes()
-                self.assertTrue(source.startswith(b"#!/usr/bin/env python3\n"), name)
-                self.assertEqual(tool.read_bytes(), expected_shebang + source.removeprefix(b"#!/usr/bin/env python3\n"))
+                self.assertTrue(tool.is_symlink(), name)
+                self.assertEqual(os.readlink(tool), "loomux")
                 self.assertTrue(os.access(tool, os.X_OK))
             # via-egress: its go sync root's build (the stand-in go's output), never a Python launcher.
             egress = home / ".local/bin/via-egress"
@@ -98,26 +95,16 @@ class HerdrBootstrapTests(unittest.TestCase):
             for name, body in protected.items():
                 self.assertEqual((root / name).read_bytes(), body)
 
-    def test_lane_runs_the_installed_mux_engine(self) -> None:
+    def test_lane_is_a_link_to_the_mux_components_loomux_binary(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             home = Path(raw).resolve()
+            provide_fake_go(home, REPO)
             app = self.app(home)
-            with patch.object(app.runner, "run"):
-                self.install(app, ("herdr", "mux"))  # lane runs the mux component's engine
-            self.assertTrue((home / ".local/bin/lane").is_file())
-
-            def tree(root: Path) -> dict[str, bytes]:
-                return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*")
-                        if path.is_file() and "__pycache__" not in path.parts}
-
-            installed = home / ".local/lib/mux/mux_lane"
-            self.assertEqual(tree(installed), tree(REPO / "tools/mux/lib/mux_lane"))
-            # The installed launcher finds the installed package, not the repository's.
-            before = bytecode_snapshot.snapshot(home / ".local/lib/mux")
-            shown = subprocess.run([sys.executable, str(home / ".local/bin/lane"), "help"],
-                                   capture_output=True, text=True, timeout=30)
-            self.assertEqual(shown.returncode, 0, shown.stderr)
-            self.assertEqual(bytecode_snapshot.written(before, home / ".local/lib/mux"), [])
+            with patch.object(app.runner, "run", side_effect=lambda command, **kwargs: runs_go(command, **kwargs)):
+                self.install(app, ("herdr", "mux"))  # lane is the mux component's
+            self.assertEqual(os.readlink(home / ".local/bin/lane"), "loomux")
+            self.assertEqual((home / ".local/bin/lane").read_bytes(), b"fixture go build\n")
+            self.assertFalse((home / ".local/lib/mux").exists())  # no Python library any more (#310)
 
     def test_plugins_are_synced_and_linked_only_for_the_real_home(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -134,10 +121,15 @@ class HerdrBootstrapTests(unittest.TestCase):
                 run.assert_not_called()
             plugins = [home / f".local/share/herdr/plugins/{name}" for name in ("autoname", "laneguard")]
             for plugin in plugins:
-                self.assertEqual((plugin / "herdr-plugin.toml").read_bytes(),
-                                 (REPO / f"tools/mux/herdr-plugins/{plugin.name}/herdr-plugin.toml").read_bytes())
-                self.assertTrue((plugin / f"{plugin.name}.py").is_file())
-            # The event client is the mux component's (~/.local/lib/mux): the herdr component no longer installs it.
+                manifest = (plugin / "herdr-plugin.toml").read_bytes()
+                self.assertEqual(manifest,
+                                 (REPO / f"tools/loomux/herdr-plugins/{plugin.name}/herdr-plugin.toml").read_bytes())
+                self.assertEqual(sorted(path.name for path in plugin.iterdir()), ["herdr-plugin.toml"])
+                # Each event runs the loomux binary's entry, and nothing while it is not installed (#310).
+                for event in tomllib.loads(manifest.decode())["events"]:
+                    self.assertEqual(event["command"][:2], ["/bin/sh", "-c"])
+                    self.assertTrue(event["command"][2].startswith(
+                        'b="$HOME/.local/bin/loomux"; [ -f "$b" ] && [ -x "$b" ] || exit 0; exec "$b" --as='))
             self.assertFalse((home / ".local/lib/herdr/herdr_events.py").exists())
             # Each root is linked (as loomatic.*).
             calls = [["herdr", "plugin", "link", str(plugin)] for plugin in plugins]

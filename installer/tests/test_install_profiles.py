@@ -114,7 +114,8 @@ class AccessOnlyProfileTests(InstallerHome):
         self.assertFalse((self.home / ".ssh").exists())
         self.assertFalse((self.home / ".claude").exists() or (self.home / ".codex").exists()
                          or (self.home / ".pi").exists())
-        self.assertFalse((self.home / ".config/mux").exists() or (self.home / ".config/systemd").exists())
+        self.assertFalse((self.home / ".config/mux").exists() or (self.home / ".config/loomux").exists()
+                         or (self.home / ".config/systemd").exists())
         bins = sorted(path.name for path in (self.home / ".local/bin").iterdir()) if (self.home / ".local/bin").exists() else []
         self.assertEqual(bins, [], "no command goes into ~/.local/bin")
         # No package tool ran (no sudo, package manager, fetch or uv), and nothing was written outside the home: the
