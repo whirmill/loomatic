@@ -11,6 +11,7 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/service"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -46,6 +47,10 @@ func TestTheSmokeCallsOnlyTheReadOnlyPrimitivesAndSaysWhatPassed(t *testing.T) {
 		if name := call[0]; name != "list_panes" && name != "describe" && name != "capture" {
 			t.Errorf("a call that is not read-only: %v", call)
 		}
+	}
+	// It reads as many lines as a --ready poll does: what loomux-service needs of the provider.
+	if !fake.Called("capture", own, service.ReadyLines) {
+		t.Errorf("no capture of %d lines: %v", service.ReadyLines, fake.Calls)
 	}
 }
 
