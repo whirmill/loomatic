@@ -13,7 +13,7 @@ import (
 
 const (
 	pre8aRerun = "rerun python3 scripts/bootstrap.py install --yes --skip-dependency-install"
-	rerun      = "rerun installer/sync install --yes --skip-dependency-install"
+	rerun      = "rerun python3 installer/sync.py install --yes --skip-dependency-install"
 
 	laneGuard               = ".local/lib/mux/lane_authority.py"
 	lanePrefilterCase       = "*push*|*send-pack*|*merge*|*accept*|*forge*task*|*kubectl*|*helm*"

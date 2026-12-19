@@ -23,7 +23,6 @@ import (
 	"github.com/whirmill/loomatic/tools/installer/internal/app"
 	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
 	"github.com/whirmill/loomatic/tools/installer/internal/gobuild"
-	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/manifest"
 	"github.com/whirmill/loomatic/tools/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/tools/installer/internal/platforms"
@@ -1258,13 +1257,7 @@ func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testi
 		t.Run(item.name, func(t *testing.T) {
 			m := newGoMachine(t)
 			readme, marker := filepath.Join(m.home, ".local/share/hello/README"), filepath.Join(m.home, ".local/state/loomatic/gohello.installed")
-			hookPython := filepath.Join(m.home, ".local/lib/loomatic/python3")
 			if had {
-				// The hooks' Python link the first sync records (the Python suite's PATH has its interpreter).
-				python := hostPython(t)
-				saved := hconfig.BootstrapPython
-				t.Cleanup(func() { hconfig.BootstrapPython = saved })
-				hconfig.BootstrapPython = func(string) string { return python }
 				var argv []string
 				if !item.built {
 					argv = []string{"--skip-dependency-install"}
@@ -1279,9 +1272,8 @@ func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testi
 					os.Remove(m.target())
 					writeText(t, m.log, "")
 				}
-				// What the explicit install would write again first (its configuration starts with the hooks' Python link).
-				os.Remove(readme)
-				if err := os.Remove(hookPython); err != nil {
+				// What the explicit install would write again first.
+				if err := os.Remove(readme); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1300,7 +1292,7 @@ func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testi
 			}) {
 				t.Fatalf("mise %q", m.calls(t, "mise "))
 			}
-			if exists(readme) || isSymlink(hookPython) || len(m.calls(t, "go-")) > 0 || exists(m.target()) {
+			if exists(readme) || len(m.calls(t, "go-")) > 0 || exists(m.target()) {
 				t.Fatal("configuration written or a go ran")
 			}
 			after, err := os.ReadFile(record)

@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/bsync"
-	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/picfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/runner"
 	"github.com/whirmill/loomatic/tools/installer/internal/skills"
@@ -293,23 +292,6 @@ func (a *App) CopyDirectoryContents(source, destination string) error {
 	return nil
 }
 
-// InstalledContent is the bytes SyncFile writes at target when they are not the source's own: a Python launcher
-// installed into ~/.local/bin starts on the hooks' interpreter link; nil for a copy.
-func (a *App) InstalledContent(source, target string) []byte {
-	if filepath.Dir(target) != filepath.Join(a.Home, ".local/bin") || !isFile(source) {
-		return nil
-	}
-	content, err := os.ReadFile(source)
-	if err != nil {
-		return nil
-	}
-	installed := hconfig.InstalledLauncher(content, a.Home)
-	if bytes.Equal(installed, content) {
-		return nil
-	}
-	return installed
-}
-
 // FilesMatch reports target already holds what SyncFile installs from source.
 func (a *App) FilesMatch(source, target string) bool {
 	if !exists(target) || isLink(target) || isDir(target) {
@@ -318,9 +300,6 @@ func (a *App) FilesMatch(source, target string) bool {
 	current, err := os.ReadFile(target)
 	if err != nil {
 		return false
-	}
-	if installed := a.InstalledContent(source, target); installed != nil {
-		return bytes.Equal(current, installed)
 	}
 	data, err := os.ReadFile(source)
 	return err == nil && bytes.Equal(current, data)
@@ -352,7 +331,6 @@ func (a *App) SyncFile(source, target string, backup bool) error {
 	if a.Runner.DryRun {
 		return nil
 	}
-	installed := a.InstalledContent(source, target)
 	handle, err := os.CreateTemp(filepath.Dir(target), "tmp")
 	if err != nil {
 		return err
@@ -360,17 +338,8 @@ func (a *App) SyncFile(source, target string, backup bool) error {
 	temp := handle.Name()
 	handle.Close()
 	defer os.Remove(temp)
-	if installed == nil {
-		if err := bsync.Copy2(source, temp); err != nil {
-			return err
-		}
-	} else {
-		if err := os.WriteFile(temp, installed, 0o600); err != nil {
-			return err
-		}
-		if err := bsync.CopyStat(source, temp); err != nil {
-			return err
-		}
+	if err := bsync.Copy2(source, temp); err != nil {
+		return err
 	}
 	// One rename: the old file (or link) stays at target until the new one replaces it.
 	return os.Rename(temp, target)

@@ -109,7 +109,7 @@ func Parse(argv []string, deps Deps) (*Args, int, bool) {
 		"none selects nothing.", "--dependencies")
 	install.Flag(&args.SkipDependencyInstall, "Configuration only: sync the files of the machine's selection "+
 		"(without --components, the pinned selection or the defaults, every installed opt-in component and the "+
-		"remembered overlay's selection) and run no package effect (no package list, pinned CPython or npm ci); "+
+		"remembered overlay's selection) and run no package effect (no package list or npm ci); "+
 		"each skipped one is named with the explicit command that runs it.", "--skip-dependency-install")
 	profileOption := install.String(&profile, "The install profile (installer/profiles/NAME.toml), recorded in the "+
 		"install record so later installs without --profile reapply it (default: the recorded one, else full). "+

@@ -469,35 +469,6 @@ func (a *App) PrintNextSteps(selected []string) {
 	fmt.Fprintf(a.stdout, "\nBootstrap completed.\n\nNext steps:\n%s\n\n", strings.Join(lines, "\n"))
 }
 
-// RecordHookPython points ~/HOOK_PYTHON at the interpreter this run chose.
-func (a *App) RecordHookPython() error {
-	target := a.hooksPython
-	if target == "" {
-		target = hconfig.BootstrapPython(a.Getenv("PATH"))
-	}
-	if target == "" {
-		// The Go installer runs on no Python (the Python one recorded itself): without the pinned CPython and without
-		// a python3 3.11+ on PATH there is nothing to record, and the link stays as it is.
-		a.Runner.Logf("WARNING: no Python %d.%d+ for the hooks and launchers (the pinned CPython is not installed and no "+
-			"python3 %d.%d+ is on PATH): ~/%s is left as it is; an explicit install puts the pinned CPython there: %s",
-			hconfig.MinPython[0], hconfig.MinPython[1], hconfig.MinPython[0], hconfig.MinPython[1], hconfig.HookPython,
-			ExplicitInstall)
-		return nil
-	}
-	if a.Runner.DryRun {
-		a.Runner.Logf("[dry-run] Would record the hooks' Python: ~/%s -> %s", hconfig.HookPython, target)
-		return nil
-	}
-	changed, err := hconfig.RecordHookPython(a.Home, target)
-	if err != nil {
-		return err
-	}
-	if changed {
-		a.Runner.Logf("Recorded the hooks' Python: ~/%s -> %s", hconfig.HookPython, target)
-	}
-	return nil
-}
-
 // ApplyInstall runs one install. A real run holds the home's install lock throughout, and SIGTERM/SIGHUP stop it
 // with 128 + the signal once its cleanups have run (at the next step: a running command is stopped); a dry run takes
 // no lock. A real run that fails or stops once it began writing the configuration says how to recover.
@@ -764,11 +735,7 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	if err := a.checkTerminated(); err != nil {
 		return err
 	}
-	a.hooksPython = a.HooksPythonTarget()
 	a.configurationStarted = true
-	if err := a.unlessSkipped("record_hook_python", a.RecordHookPython); err != nil {
-		return runner.Errorf("Bootstrap could not record the hooks' Python: %s", osErrorText(err))
-	}
 	if err := a.unlessSkipped("apply_overlay", a.ApplyOverlay); err != nil {
 		return err
 	}

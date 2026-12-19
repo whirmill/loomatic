@@ -254,8 +254,6 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	calls := filepath.Join(f.base, "calls.log")
 	old := toolPath(t, filepath.Join(f.base, "old-bin"), "zsh", "sh", "env")
 	path := fakePackageTools(t, filepath.Join(f.base, "fakes"), calls) + ":" + old
-	pinData, _ := os.ReadFile(filepath.Join(f.repo, ".python-version"))
-	pin := strings.TrimSpace(string(pinData))
 	// The recorded hooks' Python: a link the Go installer keeps as it is (no python3 3.11+ on this PATH).
 	python := filepath.Join(f.base, "recorded-python3")
 	os.WriteFile(python, []byte("#!/bin/sh\nexit 0\n"), 0o755)
@@ -417,7 +415,7 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 			skipped = append(skipped, line)
 		}
 	}
-	for _, effect := range []string{"dependency installation", "CPython " + pin, "npm ci", "package lists"} {
+	for _, effect := range []string{"dependency installation", "npm ci", "package lists"} {
 		var named []string
 		for _, line := range skipped {
 			if strings.Contains(line, effect) {
@@ -428,7 +426,7 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 			t.Fatalf("%s: %q", effect, skipped)
 		}
 	}
-	if len(skipped) != 4 {
+	if len(skipped) != 3 {
 		t.Fatalf("skipped %q", skipped)
 	}
 	assertAntidoteFromMise(t, done.stdout)
@@ -470,8 +468,8 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	}
 
 	// An explicit install on the same home still runs the package effects: the package lists' first (the fake mise
-	// links nothing, which stops the run there), and with a smaller selection the pinned CPython through uv and
-	// antidote's mise key.
+	// links nothing, which stops the run there), and with a smaller selection antidote's mise key; never a CPython
+	// (the managed CPython retired, #311).
 	os.Remove(calls)
 	explicit := f.shell(t, home, path, "{self} install --yes")
 	made := func() string { data, _ := os.ReadFile(calls); return string(data) }
@@ -490,7 +488,7 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	}
 	os.Remove(calls)
 	explicit = f.shell(t, home, path, "{self} install --yes --components zsh,git --dependencies none")
-	if !strings.Contains(made(), "uv python install "+pin+" --install-dir "+filepath.Join(home, pinnedPython)) ||
+	if strings.Contains(made(), "uv python install") || exists(pinnedPython) ||
 		!strings.Contains(made(), "mise install --locked go http:antidote") || strings.Contains(made(), "mattmc3/antidote") {
 		t.Fatalf("calls %s: %s", made(), tail(explicit.stdout+explicit.stderr))
 	}

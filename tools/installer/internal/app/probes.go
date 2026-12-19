@@ -51,12 +51,6 @@ func (a *App) Doctor(components []string, probeInstallers bool) *py.Object {
 	checks.Set("supply_chain", py.NewObject().Set("ok", len(manifestIssues) == 0).Set("issues",
 		stringsToAny(manifestIssues)))
 	issues = append(issues, manifestIssues...)
-	if len(selected) > 0 {
-		// The interpreter is checked when it is recorded (after the pinned CPython's install); its place here.
-		if problem := hconfig.HookLinkProblem(a.Home); problem != "" {
-			issues = append(issues, problem)
-		}
-	}
 	for _, name := range a.Components().Keys() {
 		if !selected[name] {
 			continue

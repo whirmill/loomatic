@@ -1,6 +1,6 @@
 // Package app is one install, doctor or listing run for a home (the Python's bootstrap_app package, one file per
 // mixin): the selection, the probes, the files and directories it syncs, the component kinds, the package lists'
-// steps, the Go builds, the overlay, the pinned CPython and the install itself.
+// steps, the Go builds, the overlay and the install itself.
 package app
 
 import (

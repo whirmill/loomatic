@@ -38,8 +38,9 @@ const (
 var (
 	// Uses is the members' runtime code the engine loads.
 	Uses = []string{"tools/gpu", "tools/loomux/herdr-plugins"}
-	// Closure is the rest of what the engine reads: the Python pin, and the test kit's lane markers.
-	Closure = []string{".python-version", "tests/testkit/src"}
+	// Closure is the rest of what the installer reads outside installer/ and Uses: nothing since the managed CPython
+	// (.python-version) and the Python probes (the test kit's lane markers) retired (#311).
+	Closure []string
 	// What the copies leave out: installer/'s own (its tests and caches), the members' (also node_modules).
 	installerIgnore = map[string]bool{"tests": true, "__pycache__": true, ".pytest_cache": true}
 	membersIgnore   = map[string]bool{"tests": true, "__pycache__": true, ".pytest_cache": true, "node_modules": true}

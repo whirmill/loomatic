@@ -53,15 +53,22 @@ func TestGoReadinessForASkillsHarnessesIsDecidedInTheInstall(t *testing.T) {
 
 func TestGoReadinessIsNotAskedBeforeTheDoctorPreflight(t *testing.T) {
 	home, env := readinessHome(t)
-	// A doctor issue: the hooks' Python link is a file.
-	link := filepath.Join(home, ".local/lib/loomatic/python3")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+	// A doctor issue: discord's Go command package holds no Go file.
+	repo, err := fixture.CopyFixtureRepo(filepath.Join(t.TempDir(), "repo"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(link, []byte("not a link\n"), 0o644); err != nil {
-		t.Fatal(err)
+	sources, _ := filepath.Glob(filepath.Join(repo, "tools/discord/cmd/discord-bot/*.go"))
+	if len(sources) == 0 {
+		t.Fatal("the fixture has no discord-bot sources")
 	}
-	result := installDiscord(t, home, env)
+	for _, source := range sources {
+		if err := os.Remove(source); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := runSync(t, repo, env, "install", "--yes", "--skip-dependency-install", "--home", home, "--components",
+		"discord")
 	if result.code == 0 || !strings.Contains(result.stderr, "Bootstrap preflight failed") {
 		t.Fatalf("exit %d: the preflight did not fail\n%s%s", result.code, result.stdout, result.stderr)
 	}

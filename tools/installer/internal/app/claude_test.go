@@ -279,15 +279,8 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 		}
 		return nil
 	})
+	// No interpreter link either: the installer records none since the managed CPython retired (#311).
 	expected := []string{".local/state/loomatic/installed.json"}
-	if python := hconfig.BootstrapPython(os.Getenv("PATH")); python != "" {
-		expected = []string{hconfig.HookPython, ".local/state/loomatic/installed.json"}
-		linked, _ := os.Stat(filepath.Join(home, hconfig.HookPython))
-		interpreter, _ := os.Stat(python)
-		if !os.SameFile(linked, interpreter) {
-			t.Fatal("the hooks' Python is not the fallback interpreter")
-		}
-	}
 	slices.Sort(written)
 	if !reflect.DeepEqual(written, expected) {
 		t.Fatalf("~/.local %v", written)

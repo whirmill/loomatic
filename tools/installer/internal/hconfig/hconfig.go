@@ -1,7 +1,7 @@
 // Package hconfig holds the helpers shared by the harness installers (Claude Code, Antigravity, Engram, Worktrunk,
 // orchestration, Pi): the Python's harness_config.py. A planned file write and the filter keeping the pending ones,
 // the JSON object reader, writer and hook-group merge, the one JSON hook-file step, the contract and skills a harness
-// installs as exact files, the interpreter every managed hook runs on (HookPython), the earlier forms of a managed
+// installs as exact files, the interpreter link of earlier installs (HookPython), the earlier forms of a managed
 // hook's cleanup (DropHookMatching) and safe target checks.
 package hconfig
 
@@ -37,14 +37,10 @@ const (
 	AgyPass = `{"decision":"ask"}`
 	// LaneSet is the one lane marker every managed hook command tests (shell): non-empty inside a lane.
 	LaneSet = "${LOOMATIC_LANE:-}"
-	// HookPython is the Python every managed hook command and extension runs on: a link each install points at a
-	// verified interpreter (the pinned CPython, else a Python 3.11+ found by the installer).
+	// HookPython is the interpreter link earlier installs recorded for the managed hooks (the managed CPython, retired
+	// in #311: no install records it any more, a home keeps the one it has). Only the former loomux Python hooks of
+	// the compatibility release (#310) still run on it, as the fallback of a hook whose loomux binary is missing.
 	HookPython = ".local/lib/loomatic/python3"
-	// PythonPinFile is the repository's one pin (`3.<minor>`), PinnedPythonDir where each install puts it.
-	PythonPinFile   = ".python-version"
-	PinnedPythonDir = ".local/share/loomatic/python"
-	// MaxShebang: Linux before 5.1 reads only the first 128 bytes of a script for its #! line.
-	MaxShebang = 127
 	// Notifier is the former Python root notifier (mux component, docs/notify.md), run until the loomux binary is
 	// built; NotifyConfig the gate on notify.toml: the loomux one, else for one release the former ~/.config/mux one.
 	Notifier     = ".local/lib/mux/mux_notify.py"
@@ -56,9 +52,6 @@ const (
 // MinPython is the oldest Python the hooks run on (tomllib).
 var MinPython = [2]int{3, 11}
 
-// EnvPythonShebang is the first line of a repository launcher that runs on python3 from PATH.
-var EnvPythonShebang = []byte("#!/usr/bin/env python3\n")
-
 // Write is a planned file write.
 type Write struct {
 	Path    string
@@ -66,40 +59,13 @@ type Write struct {
 	Mode    os.FileMode
 }
 
-// LauncherShebang is the first line (with its newline) an installed Python launcher gets: #!<home>/HookPython; nil
-// when that path cannot be one (a relative home, a whitespace or control byte in it, or longer than MaxShebang).
-func LauncherShebang(home string) []byte {
-	if !filepath.IsAbs(home) {
-		return nil
-	}
-	line := []byte("#!" + filepath.Join(home, HookPython))
-	if len(line) > MaxShebang {
-		return nil
-	}
-	for _, b := range line {
-		if b <= 0x20 || b == 0x7f {
-			return nil
-		}
-	}
-	return append(line, '\n')
-}
-
-// InstalledLauncher is a launcher's bytes as installed into <home>/.local/bin: LauncherShebang for
-// EnvPythonShebang; any other file as it is.
-func InstalledLauncher(content []byte, home string) []byte {
-	shebang := LauncherShebang(home)
-	if shebang == nil || !bytes.HasPrefix(content, EnvPythonShebang) {
-		return content
-	}
-	return append(shebang, content[len(EnvPythonShebang):]...)
-}
-
-// HookPythonMissing is the one line a hook prints when the recorded interpreter is unusable.
+// HookPythonMissing is the one line the hooks of earlier installs printed when the recorded interpreter was unusable
+// (frozen: the earlier forms a sync replaces, DropHookMatching; no current hook prints it).
 func HookPythonMissing(home string) string {
 	version := fmt.Sprintf("%d.%d+", MinPython[0], MinPython[1])
 	link := filepath.Join(home, HookPython)
 	return fmt.Sprintf("Loomatic: no Python %s recorded at %s (the interpreter of the managed hooks): rerun "+
-		"installer/sync install --yes --skip-dependency-install from the Loomatic checkout with "+
+		"python3 installer/sync.py install --yes --skip-dependency-install from the Loomatic checkout with "+
 		"Python %s to record it, or restore the link alone: mkdir -p %s && ln -sfn "+
 		"<absolute path of a Python %s> %s", version, link, version, filepath.Dir(link), version, link)
 }
@@ -182,40 +148,6 @@ func parts(path, home string) []string {
 	return strings.Split(relative, string(filepath.Separator))
 }
 
-// HookPythonProblem is why RecordHookPython(home, python) would refuse, read-only (the install's preflight); ""
-// when it would succeed.
-func HookPythonProblem(home, python string) string {
-	target := python
-	if target == "" {
-		target = BootstrapPython(os.Getenv("PATH")) // these take no environment: this process's
-		if target == "" {
-			return fmt.Sprintf("Python %d.%d+ is required to record the hooks' interpreter", MinPython[0], MinPython[1])
-		}
-	}
-	info, err := os.Stat(target)
-	if !filepath.IsAbs(target) || err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
-		return fmt.Sprintf("Cannot record the hooks' interpreter: %s is not an absolute executable file", target)
-	}
-	return HookLinkProblem(home)
-}
-
-// HookLinkProblem is HookPythonProblem's checks of the link's place in the home (a linked or non-directory parent, a
-// file or directory at the link); "" when it can be written.
-func HookLinkProblem(home string) string {
-	link := filepath.Join(home, HookPython)
-	current := home
-	for _, part := range parts(filepath.Dir(link), home) {
-		current = filepath.Join(current, part)
-		if isLink(current) || (exists(current) && !isDir(current)) {
-			return "Hook Python parent must be a real directory; reconcile manually: " + current
-		}
-	}
-	if lexists(link) && !isLink(link) {
-		return "Hook Python path is not a link (a file or directory); reconcile manually: " + link
-	}
-	return ""
-}
-
 // PythonVersion is python's version (sys.version's first word), "" when it does not run.
 func PythonVersion(python string) string {
 	if python == "" {
@@ -226,31 +158,6 @@ func PythonVersion(python string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(output))
-}
-
-// RecordHookPython points <home>/HookPython at python (default BootstrapPython), atomically (a staged link renamed
-// over it); true when the link changed. It refuses what HookPythonProblem names, before writing.
-func RecordHookPython(home, python string) (bool, error) {
-	if problem := HookPythonProblem(home, python); problem != "" {
-		return false, errors.New(problem)
-	}
-	target := python
-	if target == "" {
-		target = BootstrapPython(os.Getenv("PATH")) // these take no environment: this process's
-	}
-	link := filepath.Join(home, HookPython)
-	if current, err := os.Readlink(link); err == nil && current == target {
-		return false, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(link), 0o777); err != nil {
-		return false, err
-	}
-	staged := filepath.Join(filepath.Dir(link), fmt.Sprintf(".%s.%d", filepath.Base(link), os.Getpid()))
-	_ = os.Remove(staged)
-	if err := os.Symlink(target, staged); err != nil {
-		return false, err
-	}
-	return true, os.Rename(staged, link)
 }
 
 // HookPythonRefusal is the shell answer of a hook without its interpreter: HookPythonMissing on stderr, exit 2.

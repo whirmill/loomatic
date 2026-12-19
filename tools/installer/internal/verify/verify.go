@@ -102,7 +102,7 @@ var Runtime = []Entry{
 		engine + "skills/", engine + "checks/claude.go"}, harnessConfig),
 		[]string{"claude-code"}},
 	{"worktrunk", join([]string{"dotfiles/worktrunk/", engine + "worktrunkcfg/",
-		engine + "checks/worktrunk.go", "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/",
+		engine + "checks/worktrunk.go", "tools/helpers/cmd/wt-hydrate/",
 		"tools/helpers/internal/wthydrate/"},
 		harnessConfig), []string{"worktrunk"}},
 	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/loomux/herdr-plugins/",
