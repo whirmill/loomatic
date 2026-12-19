@@ -1,5 +1,5 @@
-// Package setupnvim provisions and verifies the repo-managed Neovim config in an isolated XDG tree (the Python's
-// setup_nvim.py), as `sync.py setup-nvim`.
+// Package setupnvim provisions and verifies the repo-managed Neovim config in an isolated XDG tree, as
+// `installer/sync setup-nvim`.
 package setupnvim
 
 import (
@@ -185,7 +185,7 @@ func resolve(path string) string {
 	return absolute
 }
 
-// Main is `sync.py setup-nvim`.
+// Main is `installer/sync setup-nvim`.
 func Main(argv []string, prog, root, home string, environ []string, stdout, stderr io.Writer) int {
 	parser := cli.New(prog, Description)
 	parser.Stdout, parser.Stderr = stdout, stderr
@@ -208,7 +208,7 @@ func Main(argv []string, prog, root, home string, environ []string, stdout, stde
 	}
 	err := execute(resolve(root), resolve(home), xdgOption.Given(), xdgRoot, live, dryRun, environ, stdout, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "setup_nvim.py: %s\n", py.OSErrorText(err))
+		fmt.Fprintf(stderr, "%s: %s\n", prog, py.OSErrorText(err))
 		return 1
 	}
 	return 0
