@@ -333,6 +333,7 @@ func (p *commandProc) Wait(timeout float64) (int, error) {
 
 func startCommand(path, command string, pgid int, out logFile) (watchdogProc, error) {
 	// [post_merge] is the repository's own command string (.agents/forge.toml), a shell command by design.
+	// nosemgrep: subprocess-shell-true-go
 	shell := exec.Command("zsh", "-f", "-c", command)
 	shell.Dir = path
 	if file, ok := out.(*os.File); ok {

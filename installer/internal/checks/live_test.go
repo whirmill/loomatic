@@ -58,6 +58,8 @@ func TestClaudeLiveAuthAdapterUsesOnlyAuthStatusJSON(t *testing.T) {
 			}
 			for _, secret := range []string{"fixture@example.test", "fixture-org", "fixture-org-id", "fixture-token"} {
 				if strings.Contains(output, secret) {
+					// secret is a fake fixture string the probe must not echo; naming it shows which one leaked.
+					// nosemgrep: secret-value-printed-go
 					t.Fatalf("%q leaked: %s", secret, output)
 				}
 			}
@@ -81,6 +83,8 @@ func TestPiLiveCredentialAdapterIsLocalAndDoesNotRunPi(t *testing.T) {
 	}
 	for _, secret := range []string{"fixture-provider", "credential-secret"} {
 		if strings.Contains(output, secret) {
+			// secret is a fake fixture string the probe must not echo; naming it shows which one leaked.
+			// nosemgrep: secret-value-printed-go
 			t.Fatalf("%q leaked: %s", secret, output)
 		}
 	}
@@ -97,6 +101,8 @@ func TestPiLiveCredentialAdapterUsesPiCodingAgentDirWithoutPrintingIt(t *testing
 	}
 	for _, secret := range []string{"private-agent-dir", "private-provider", "private-token"} {
 		if strings.Contains(output, secret) {
+			// secret is a fake fixture string the probe must not echo; naming it shows which one leaked.
+			// nosemgrep: secret-value-printed-go
 			t.Fatalf("%q leaked: %s", secret, output)
 		}
 	}

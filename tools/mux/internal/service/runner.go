@@ -658,6 +658,8 @@ func (c *Core) legacyRun(name, runToken string, command []string) int {
 	stop, restart := notices.Hints(data)
 	run := intOf(data.Value("exits")) + 1
 	for _, line := range c.Header(data, run, now, stop, restart) {
+		// runToken is the service run's identity (stale runs are told apart by it), not a credential.
+		// nosemgrep: secret-value-printed-go
 		fmt.Fprintf(c.Stdout, "%s %s (%s): %s\n", c.Prog, name, runToken, line)
 	}
 	var mu sync.Mutex
@@ -787,6 +789,8 @@ func (c *Core) legacyExited(name string, code int, respawn bool, runToken string
 	notices := NewNotices(c, name)
 	now := Now()
 	say := func(outcome string) {
+		// runToken is the service run's identity (stale runs are told apart by it), not a credential.
+		// nosemgrep: secret-value-printed-go
 		fmt.Fprintf(c.Stdout, "%s %s (%s): exited with %s; %s\n", c.Prog, name, runToken, ExitText(code), outcome)
 	}
 	if proto != 1 && proto != LegacyProto {
@@ -884,6 +888,8 @@ func (c *Core) legacyExited(name string, code int, respawn bool, runToken string
 		if active {
 			why = "interrupted while it waited to respawn"
 		}
+		// runToken is the service run's identity (stale runs are told apart by it), not a credential.
+		// nosemgrep: secret-value-printed-go
 		fmt.Fprintf(c.Stdout, "%s %s (%s): not run again (%s)\n", c.Prog, name, runToken, why)
 		return 1
 	}

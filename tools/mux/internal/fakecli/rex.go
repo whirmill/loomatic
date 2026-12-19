@@ -394,6 +394,8 @@ func (r *rex) newWindow(state State, argv []string) int {
 		}
 	}
 	if has(options, "--interactive") && os.Getenv("FAKE_REX_SHELL_STARTUP_S") != "" {
+		// The test fake's startup delay: a constant script; the command runs as its arguments, never parsed.
+		// nosemgrep: subprocess-shell-true-go
 		command = append([]string{"/bin/sh", "-c", fmt.Sprintf(`sleep %s; exec "$@"`,
 			os.Getenv("FAKE_REX_SHELL_STARTUP_S")), "sh"}, command...)
 	}
