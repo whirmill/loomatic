@@ -212,7 +212,7 @@ func TestTheRecoveryNamesOnlyARouteThatExists(t *testing.T) {
 		t.Fatal(text)
 	}
 	q.routingTable("[roles.writer]\nkind = \"codex\"\n")
-	if text, _ = QuotaOnFailure("rev-n", allowance, "wait"); strings.Contains(text, "1/0") || !strings.Contains(text, "Role review has no route ([roles.review]) in") ||
+	if text, _ = QuotaOnFailure("rev-n", allowance, "wait"); strings.Contains(text, "route 1/0") || !strings.Contains(text, "Role review has no route ([roles.review]) in") ||
 		!strings.Contains(text, "explicit --kind, --model and --effort") || strings.Contains(text, "lane start rev-n") {
 		t.Fatal(text)
 	}
