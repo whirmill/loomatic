@@ -263,9 +263,13 @@ func TestTheCommandComparesTwoRevisionsInstalls(t *testing.T) {
 
 func TestTheCommandNeedsThePinnedGo(t *testing.T) {
 	repo, environ := fakeRepository(t)
+	// The first go on PATH is another version, so the real go command (whose telemetry writes into the home, even
+	// after it exits, racing the test's cleanup) never runs and the outcome never depends on the machine's Go.
+	other := filepath.Join(gokit.Home(t), "bin")
+	write(t, filepath.Join(other, "go"), "#!/bin/sh\nprintf '/goroot\\ngo1.0\\n/mod\\n/build\\n'\n", 0o755)
 	var stdout bytes.Buffer
-	code := Main(nil, Deps{Root: repo, Environ: gokit.With(environ, "PATH="+gokit.SystemPath()), Run: Run, Stdout: &stdout,
-		Stderr: &stdout})
+	code := Main(nil, Deps{Root: repo, Environ: gokit.With(environ, "PATH="+gokit.SystemPath(other)), Run: Run,
+		Stdout: &stdout, Stderr: &stdout})
 	if code != 2 || !strings.Contains(stdout.String(), "no Go 9.9.9 (installer/mise.toml) on PATH or in the user's mise installs") {
 		t.Fatalf("exit %d\n%s", code, stdout.String())
 	}
