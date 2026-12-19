@@ -8,6 +8,7 @@ package repo
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -608,18 +609,8 @@ func TestPiSettingsWithoutTheKeyStayAsTheyAre(t *testing.T) {
 				t.Errorf("%s %s: %s became null", check[0], check[1], key)
 			}
 		}
-		if !slices.Equal(slices.Sorted(mapKeys(kept)), slices.Sorted(mapKeys(settings))) {
+		if !slices.Equal(slices.Sorted(maps.Keys(kept)), slices.Sorted(maps.Keys(settings))) {
 			t.Errorf("%s %s: keys %v", check[0], check[1], kept)
-		}
-	}
-}
-
-func mapKeys(value map[string]any) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for key := range value {
-			if !yield(key) {
-				return
-			}
 		}
 	}
 }
