@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // allowance is test_lane_fallback.py's ALLOWANCE: Google AI Ultra's monthly allowance with its reset time.
@@ -31,7 +31,7 @@ func TestTheRestartRunsOnTheLaunchersBackendNeverTheClosedRecords(t *testing.T) 
 	rerouteClose = func(CloseArgs) (int, error) { Backend = "rex"; return 0, nil } // what close leaves behind (a Rex record)
 	rerouteStart = func(*parsed, *StartArgs) (int, error) { seen = append(seen, Backend); return 5, nil }
 	Backend = ""
-	record := pyjsonObject(map[string]any{"pane_id": "w1:p2", "role": "review", "cwd": t.TempDir()})
+	record := jsonObject(map[string]any{"pane_id": "w1:p2", "role": "review", "cwd": t.TempDir()})
 	code, err := buildParser().restart("rev-b", record, nil, &StartArgs{}, []string{"start", "rev-b"}, "limit")
 	if err != nil || code != 5 || len(seen) != 1 || seen[0] != "" {
 		t.Errorf("%d %v %q", code, err, seen)
@@ -193,9 +193,9 @@ func TestARestartReservesItsKeptResultNameUnderTheRecordsLock(t *testing.T) {
 	}
 }
 
-// pyjsonObject is a JSON object of fields (its keys sorted).
-func pyjsonObject(fields map[string]any) *pyjson.Object {
-	return pyjson.LoadsObject(pyjson.Dump(fields))
+// jsonObject is a JSON object of fields (its keys sorted).
+func jsonObject(fields map[string]any) *jsonvalue.Object {
+	return jsonvalue.DecodeObject(jsonvalue.Dump(fields))
 }
 
 // A reroute whose restart rolls back at startup leaves no result reservation behind: the kept brief's result name is

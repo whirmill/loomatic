@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/cli"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -23,8 +23,8 @@ import (
 func PauseMarkerPath() string { return filepath.Join(StateDir(), ".remote-pause", "pause.json") }
 
 // unreadablePause is a marker that is there but cannot be read, as a pause: its reason names the problem and the fix.
-func unreadablePause(path, problem string) *pyjson.Object {
-	return pyjson.NewObject("reason", fmt.Sprintf("an unreadable pause marker %s (%s): make it readable, or remove it "+
+func unreadablePause(path, problem string) *jsonvalue.Object {
+	return jsonvalue.NewObject("reason", fmt.Sprintf("an unreadable pause marker %s (%s): make it readable, or remove it "+
 		"with `%s remote resume` (by hand if that cannot)", path, problem, Tool), "unreadable", problem)
 }
 
@@ -45,7 +45,7 @@ var (
 )
 
 // Paused is the pause marker here, or nil when remote starts are not paused. Only a missing marker is no pause.
-func Paused() *pyjson.Object {
+func Paused() *jsonvalue.Object {
 	path := PauseMarkerPath()
 	for range 3 {
 		raw, err := readPauseMarker(path)
@@ -65,14 +65,14 @@ func Paused() *pyjson.Object {
 			}
 			continue // written since the read: read it again
 		}
-		value, err := pyjson.Decode(raw)
+		value, err := jsonvalue.Decode(raw)
 		if err != nil {
 			if strings.TrimSpace(string(raw)) == "" {
 				return unreadablePause(path, "empty")
 			}
 			return unreadablePause(path, "not JSON")
 		}
-		marker, ok := value.(*pyjson.Object)
+		marker, ok := value.(*jsonvalue.Object)
 		if !ok {
 			return unreadablePause(path, "not a pause marker: no time")
 		}
@@ -88,15 +88,15 @@ func Paused() *pyjson.Object {
 func isNotDir(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
 
 // pausedBy is who paused, as the marker records it.
-func pausedBy(marker *pyjson.Object) string {
+func pausedBy(marker *jsonvalue.Object) string {
 	var parts []string
 	if marker.Truthy("lane") {
-		parts = append(parts, "by lane "+pyjson.Str(marker.Value("lane")))
+		parts = append(parts, "by lane "+jsonvalue.Str(marker.Value("lane")))
 	} else if marker.Truthy("pane") {
-		parts = append(parts, "by pane "+pyjson.Str(marker.Value("pane")))
+		parts = append(parts, "by pane "+jsonvalue.Str(marker.Value("pane")))
 	}
 	if marker.Truthy("machine") {
-		parts = append(parts, "on "+pyjson.Str(marker.Value("machine")))
+		parts = append(parts, "on "+jsonvalue.Str(marker.Value("machine")))
 	}
 	if len(parts) == 0 {
 		return "by an unknown caller"
@@ -105,14 +105,14 @@ func pausedBy(marker *pyjson.Object) string {
 }
 
 // DescribePause is one line: since when, by whom and why remote starts are paused.
-func DescribePause(marker *pyjson.Object) string {
+func DescribePause(marker *jsonvalue.Object) string {
 	reason := "no reason given"
 	if marker.Truthy("reason") {
-		reason = pyjson.Str(marker.Value("reason"))
+		reason = jsonvalue.Str(marker.Value("reason"))
 	}
 	since := ""
 	if marker.Truthy("time") {
-		since = " since " + pyjson.Str(marker.Value("time"))
+		since = " since " + jsonvalue.Str(marker.Value("time"))
 	}
 	return fmt.Sprintf("remote starts paused%s %s: %s", since, pausedBy(marker), reason)
 }
@@ -169,7 +169,7 @@ func RemoteMain(argv []string) (int, error) {
 		case asJSON && marker == nil:
 			fmt.Fprintln(stdout, "null")
 		case asJSON:
-			fmt.Fprintln(stdout, pyjson.Dump(marker))
+			fmt.Fprintln(stdout, jsonvalue.Dump(marker))
 		case marker != nil:
 			fmt.Fprintln(stdout, DescribePause(marker))
 		default:
@@ -185,7 +185,7 @@ func RemoteMain(argv []string) (int, error) {
 	stateDir := filepath.Dir(filepath.Dir(path))
 	timeout := lockTimeout()
 	if op == "resume" {
-		var marker *pyjson.Object
+		var marker *jsonvalue.Object
 		err := RecordsLocked(&timeout, false, func() error {
 			marker = pausedNow()
 			if marker != nil {
@@ -220,9 +220,9 @@ func RemoteMain(argv []string) (int, error) {
 	if sub != nil {
 		lane = sub.Name
 	}
-	marker := pyjson.NewObject("reason", strOrNone(text), "machine", ThisMachine(), "pane", strOrNone(CoordinatorPane()),
+	marker := jsonvalue.NewObject("reason", strOrNone(text), "machine", ThisMachine(), "pane", strOrNone(CoordinatorPane()),
 		"lane", lane, "time", time.Now().Format("2006-01-02T15:04:05-07:00"))
-	var before *pyjson.Object
+	var before *jsonvalue.Object
 	err = RecordsLocked(&timeout, true, func() error {
 		before = pausedNow()
 		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {

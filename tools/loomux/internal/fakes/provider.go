@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -290,9 +290,9 @@ func (f *Provider) AddWorkspace(id, label string) {
 
 func (f *Provider) OwnIDs() provider.IDs {
 	if f.Own != "" {
-		return pyjson.NewObject("pane_id", f.Own)
+		return jsonvalue.NewObject("pane_id", f.Own)
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 func (f *Provider) OwnWorkspace() (workspace string, err error) {
@@ -316,7 +316,7 @@ func (f *Provider) ResolveWorkspace(target string) (workspace string, err error)
 		f.call("resolve_workspace", target)
 		var rows []any
 		for _, row := range f.WorkspaceList {
-			rows = append(rows, pyjson.NewObject("workspace_id", row[0], "label", row[1]))
+			rows = append(rows, jsonvalue.NewObject("workspace_id", row[0], "label", row[1]))
 		}
 		workspace, err = provider.PickWorkspace(rows, target, "workspace_id", "fake workspace", "fake workspaces")
 	})
@@ -355,7 +355,7 @@ func (f *Provider) OpenPane(workspace, label, cwd string, argv []string, env []p
 			return
 		}
 		id := f.addOpened(label, workspace, cwd, argv, env)
-		ids = pyjson.NewObject("pane_id", id, "workspace_id", workspace)
+		ids = jsonvalue.NewObject("pane_id", id, "workspace_id", workspace)
 		if f.statePath != "" {
 			err = f.launch(id, cwd, argv, env)
 		}
@@ -386,7 +386,7 @@ func (f *Provider) OpenWorkspace(workspaceLabel, label, cwd string, argv []strin
 		}
 		f.AddWorkspace(workspace, workspaceLabel)
 		id := f.addOpened(label, workspace, cwd, argv, env)
-		ids = pyjson.NewObject("pane_id", id, "workspace_id", workspace)
+		ids = jsonvalue.NewObject("pane_id", id, "workspace_id", workspace)
 		if f.statePath != "" {
 			err = f.launch(id, cwd, argv, env)
 		}
@@ -396,7 +396,7 @@ func (f *Provider) OpenWorkspace(workspaceLabel, label, cwd string, argv []strin
 
 func (f *Provider) Locate(ids provider.IDs, label string) (found provider.IDs, err error) {
 	f.synced(func() {
-		id := pyjson.Str(ids.Value("pane_id"))
+		id := jsonvalue.Str(ids.Value("pane_id"))
 		f.call("locate", ids.Value("pane_id"), label)
 		if pane, ok := f.Panes[id]; ok && pane.Label == label {
 			found = ids.Copy()
@@ -619,8 +619,8 @@ func (f *Provider) ListHosts(float64, shared.Env) shared.HostListing {
 }
 
 func (f *Provider) Where(label string, ids provider.IDs) string {
-	return fmt.Sprintf("pane %s (%s, workspace %s)", label, pyjson.Str(ids.Value("pane_id")),
-		pyjson.Str(ids.Value("workspace_id")))
+	return fmt.Sprintf("pane %s (%s, workspace %s)", label, jsonvalue.Str(ids.Value("pane_id")),
+		jsonvalue.Str(ids.Value("workspace_id")))
 }
 
 func (f *Provider) ReadHint(pane provider.Pane, workspace string) (string, string) {
@@ -639,7 +639,7 @@ func (f *Provider) ChildEnv() ([]provider.KV, error) {
 }
 
 // LanePane is the pane a lane name or pane ID stands for (the record's pane first), nil once it is gone.
-func (f *Provider) LanePane(target string, record *pyjson.Object) *Pane {
+func (f *Provider) LanePane(target string, record *jsonvalue.Object) *Pane {
 	for _, candidate := range []any{record.Value("pane_id"), target} {
 		if text, ok := candidate.(string); ok {
 			if pane, found := f.Panes[text]; found {

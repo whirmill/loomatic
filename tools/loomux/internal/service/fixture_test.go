@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -202,7 +202,7 @@ func (f *runningFake) launched(ids provider.IDs, argv []string) {
 			runToken = argv[index+1]
 		}
 	}
-	pane := pyjson.Str(ids.Value("pane_id"))
+	pane := jsonvalue.Str(ids.Value("pane_id"))
 	go func() {
 		proc := exec.Command("sleep", "60")
 		proc.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -215,7 +215,7 @@ func (f *runningFake) launched(ids provider.IDs, argv []string) {
 		var data Record
 		for time.Now().Before(deadline) {
 			data = f.svc.Store.Read(name)
-			if data != nil && pyjson.Eq(data.Value("token"), runToken) && pyjson.Eq(data.Value("pane_id"), pane) {
+			if data != nil && jsonvalue.Eq(data.Value("token"), runToken) && jsonvalue.Eq(data.Value("pane_id"), pane) {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -225,7 +225,7 @@ func (f *runningFake) launched(ids provider.IDs, argv []string) {
 		ready := false
 		f.do(func() { ready = f.ready })
 		if ready && data != nil && data.Truthy("ready") {
-			f.svc.MarkUp(name, func(record Record) bool { return pyjson.Eq(record.Value("token"), runToken) })
+			f.svc.MarkUp(name, func(record Record) bool { return jsonvalue.Eq(record.Value("token"), runToken) })
 		}
 	}()
 }
@@ -299,7 +299,7 @@ func (f *runningFake) sendKeys(pane string, keys ...string) error {
 	waitGone(proc)
 	for _, name := range f.svc.Store.Names() { // the runner records the stop it was asked for
 		data := f.svc.Store.Read(name)
-		if data != nil && pyjson.Eq(data.Value("pane_id"), pane) && f.svc.Stopping(data) {
+		if data != nil && jsonvalue.Eq(data.Value("pane_id"), pane) && f.svc.Stopping(data) {
 			data.Set("stopped_at", Now())
 			data.Pop("runner_pid")
 			data.Pop("runner_started")
@@ -482,10 +482,10 @@ func contains(t *testing.T, text, part string) {
 	}
 }
 
-func object(pairs ...any) Record { return pyjson.NewObject(pairs...) }
+func object(pairs ...any) Record { return jsonvalue.NewObject(pairs...) }
 
 // same is whether two records are equal as JSON.
-func same(a, b Record) bool { return pyjson.Dump(a) == pyjson.Dump(b) }
+func same(a, b Record) bool { return jsonvalue.Dump(a) == jsonvalue.Dump(b) }
 
 // liveProcess is an unrelated process (its own group) and its start time as the runner records one.
 func liveProcess(t *testing.T) (int, string) {

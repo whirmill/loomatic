@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // watchMarkerPath is where a running watch marks lane: its caller's .meta/watch-<caller>.pid (the first by name).
@@ -28,8 +28,8 @@ func watchMarkerPath(lanes, lane string) string {
 	return filepath.Join(lanes, lane, ".meta", "watch-none.pid")
 }
 
-func (f *rexFixture) cursor(lane string) *pyjson.Object {
-	return pyjson.ReadObject(filepath.Join(f.lanes, lane, ".meta", "cursor-"+rexCaller))
+func (f *rexFixture) cursor(lane string) *jsonvalue.Object {
+	return jsonvalue.ReadObject(filepath.Join(f.lanes, lane, ".meta", "cursor-"+rexCaller))
 }
 
 func fileDigest(t *testing.T, path string) string {
@@ -41,14 +41,29 @@ func fileDigest(t *testing.T, path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func usageRowsOf(lanes, target string) []*pyjson.Object {
-	var rows []*pyjson.Object
+func usageRowsOf(lanes, target string) []*jsonvalue.Object {
+	var rows []*jsonvalue.Object
 	for _, line := range strings.Split(strings.TrimSpace(fileText(lanes+"/events.jsonl")), "\n") {
-		if row := pyjson.LoadsObject(line); row != nil && (target == "" || row.Value("target") == target) {
+		if row := jsonvalue.DecodeObject(line); row != nil && (target == "" || row.Value("target") == target) {
 			rows = append(rows, row)
 		}
 	}
 	return rows
+}
+
+// resultSettled is whether lane wrote result and its multiplexer then reports it settled (idle or done): the fake agent
+// writes its result before it reports done, so a watch that reads the result in between tells it with the lane still
+// working, and the next watch then owes the lane's settle once.
+func (f *rexFixture) resultSettled(lane, result string) bool {
+	if !exists(result) {
+		return false
+	}
+	for _, row := range jsonRows(f.t, f.lane([]string{"status", "--json"}).stdout) {
+		if row["lane"] == lane && (row["state"] == "idle" || row["state"] == "done") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestWatchReportsEveryLaneThatFinishesInTheSameSecond(t *testing.T) {
@@ -106,6 +121,11 @@ func TestAResultAfterTheWatchEndedIsReportedByTheNextOne(t *testing.T) {
 			t.Fatal(sent)
 		}
 	}
+	// lane-x's result is told settled, so the next watch owes lane-x nothing (a result told with the lane still working
+	// would owe its settle: TestRexLiveGapReplayAndRearmMatrix).
+	if !waitUntil(10*time.Second, func() bool { return f.resultSettled("lane-x", results["lane-x"]) }) {
+		t.Fatal("lane-x did not write its result and settle")
+	}
 	first := f.lane([]string{"watch", "lane-x", "lane-y", "--timeout-min", "1", "--foreground"})
 	if !strings.Contains(first.stdout, "Rex lane lane-x") || strings.Contains(first.stdout, "Rex lane lane-y") {
 		t.Fatal(first)
@@ -128,17 +148,7 @@ func TestALaterResultWithTheSameTextIsStillNews(t *testing.T) {
 	if sent := f.lane([]string{"send", "lane-e", "work:0.5:" + second + ":RESULT: done", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	if !waitUntil(10*time.Second, func() bool {
-		if !exists(second) {
-			return false
-		}
-		for _, row := range jsonRows(t, f.lane([]string{"status", "--json"}).stdout) {
-			if row["lane"] == "lane-e" && (row["state"] == "idle" || row["state"] == "done") {
-				return true
-			}
-		}
-		return false
-	}) {
+	if !waitUntil(10*time.Second, func() bool { return f.resultSettled("lane-e", second) }) {
 		t.Fatal("lane-e did not write the second result and settle")
 	}
 	watched := f.lane([]string{"watch", "lane-e", "--timeout-min", "1", "--foreground"})
@@ -175,7 +185,7 @@ func TestRexLiveGapReplayAndRearmMatrix(t *testing.T) {
 	writeScript(t, gate1, "settle")
 	done := second.wait(t, 30*time.Second)
 	if done.code != 0 || !strings.Contains(done.stdout, "Rex lane lane-gap settled:") ||
-		!contains(pyjson.Strings(f.cursor("lane-gap").Value("reported")), "settled") {
+		!contains(jsonvalue.Strings(f.cursor("lane-gap").Value("reported")), "settled") {
 		t.Fatalf("%s %v", done, f.cursor("lane-gap"))
 	}
 	if third := f.lane([]string{"watch", "lane-gap", "--foreground", "--timeout-min", "0.02"}); third.code != 0 ||
@@ -253,9 +263,9 @@ func TestRexWatchReplacementSupersetOneStreamPartialOverlapForeignAndStagedResul
 	if !waitUntil(15*time.Second, func() bool { return exists(watchMarkerPath(f.lanes, "lane-a")) }) {
 		t.Fatal("no marker")
 	}
-	record := pyjson.ReadObject(watchMarkerPath(f.lanes, "lane-a"))
-	if pid, _ := pyjson.Int(record.Value("pid")); pid != int64(w1.command.Process.Pid) ||
-		pyjson.Dump(record.Value("lanes")) != `["lane-a"]` || record.Value("by") != rexCaller {
+	record := jsonvalue.ReadObject(watchMarkerPath(f.lanes, "lane-a"))
+	if pid, _ := jsonvalue.Int(record.Value("pid")); pid != int64(w1.command.Process.Pid) ||
+		jsonvalue.Dump(record.Value("lanes")) != `["lane-a"]` || record.Value("by") != rexCaller {
 		t.Fatalf("marker %v", record)
 	}
 	w2 := f.spawn([]string{"watch", "lane-a", "lane-b", "--foreground", "--timeout-min", "1"})
@@ -264,7 +274,7 @@ func TestRexWatchReplacementSupersetOneStreamPartialOverlapForeignAndStagedResul
 		t.Fatal(done)
 	}
 	if !waitUntil(15*time.Second, func() bool {
-		pid, _ := pyjson.Int(pyjson.ReadObject(watchMarkerPath(f.lanes, "lane-a")).Value("pid"))
+		pid, _ := jsonvalue.Int(jsonvalue.ReadObject(watchMarkerPath(f.lanes, "lane-a")).Value("pid"))
 		return pid == int64(w2.command.Process.Pid)
 	}) {
 		t.Fatal("w2 never marked lane-a")
@@ -305,7 +315,7 @@ func TestRexWatchReplacementSupersetOneStreamPartialOverlapForeignAndStagedResul
 	var delivered []string
 	for _, row := range usageRowsOf(f.lanes, "lane-s") {
 		if row.Value("ev") == "deliver" {
-			delivered = append(delivered, pyjson.Str(row.Value("outcome"))+"/"+pyjson.Str(row.Value("caller")))
+			delivered = append(delivered, jsonvalue.Str(row.Value("outcome"))+"/"+jsonvalue.Str(row.Value("caller")))
 		}
 	}
 	if len(delivered) != 1 || delivered[0] != "result/"+rexCaller {

@@ -261,15 +261,16 @@ find "${XDG_STATE_HOME:-$HOME/.local/state}/lane" -maxdepth 1 -type f -name '*.r
 ```sh
 rm -- "$HOME/.codex/experimental.config.toml" "$HOME/.codex/mcp-census.json" "$HOME/.codex/mcp-census.md"
 rm -r -- "$HOME/.gemini/config/skills/orchestration"   # agy reads orchestration from ~/.agents/skills
-rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/discord-bot
-rm -r -- "$HOME/.local/lib/discord"                    # the former Python CLI's package; discord-bot is Go now
+rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/loomcord
+rm -r -- "$HOME/.local/lib/discord"                    # the former Python CLI's package; loomcord is Go now
 rm -- "$HOME/.ssh/config.macos"                        # move what you still need into ~/.ssh/config.local first
 ```
 
 The discord component's CLI is a Go binary since the Go port's first switchover (#305): the first sync that builds it
 (the explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts it at
-`~/.local/bin/discord-bot` in place of the former Python launcher, which moves into that run's bootstrap backup. The
-launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
+`~/.local/bin/loomcord` (#334) and its former name `~/.local/bin/discord-bot`, a link to it ([former command
+names](#former-command-names)), in place of the former Python launcher, which moves into that run's bootstrap backup.
+The launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
 `rm -r` line above takes it (the whole `~/.local/lib/discord`, which held nothing else).
 
 The helper commands are Go binaries since the helpers' switchover (#308): the first sync that builds them (the
@@ -311,10 +312,11 @@ pinned Go and its modules, and its hook lines run that hook. The former Python C
 `__pycache__`) stays, and nothing runs it once the Go commands are built (until then only the former launchers do: the
 hook lines run the Go hook since the #311 cutover, which names the explicit install while it is not built).
 It holds no memory: the stores are under `~/.local/share/pi-engram-memory` (or `PI_ENGRAM_HOME`), never touched here.
-Remove it once `agent-memory-hook` is installed:
+Remove it once `loomem` (#334) or `agent-memory-hook` is installed:
 
 ```sh
-if [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; then
+if { [ -f "$HOME/.local/bin/loomem" ] && [ -x "$HOME/.local/bin/loomem" ]; } ||
+  { [ -f "$HOME/.local/bin/agent-memory-hook" ] && [ -x "$HOME/.local/bin/agent-memory-hook" ]; }; then
   (cd "$HOME/.local/share/agent-memory" 2>/dev/null &&
     rm -f -- engram_memory.py agent-memory-hook &&
     rm -rf -- engram_app __pycache__) &&
@@ -364,17 +366,18 @@ rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 
 ### The GPU kits' former Python helpers (GPU kit components)
 
-The GPU kits run their Go commands since the gpu switchover (#309): each kit component builds `gpu-provider`,
-`gpu-helper`, `gpu-eval`, `gpu-bench` (vast-llm, azure-llm) and its profiles command into `~/.local/bin` on the first
-sync that has the pinned Go and its modules, and that sync removes the Python helpers an earlier one installed in
+The GPU kits run their Go commands since the gpu switchover (#309): each kit component builds them (`loomgpu` since
+#334; before it `gpu-provider`, `gpu-helper`, `gpu-eval`, `gpu-bench` and the profiles command) into `~/.local/bin` on
+the first sync that has the pinned Go and its modules, and that sync removes the Python helpers an earlier one installed in
 `~/.local/share/<kit>/lib` (`gpu.py`, `gpu_common.py`, `serving.py`, `bench.py`, `hfsize.py` and the provider's
 `*_profiles.py`) while they are what the kit's receipt says. A helper edited by hand stays, and so does the bytecode
-cache (`lib/__pycache__`) a run of the former helpers left; nothing runs them once `gpu-provider` is installed (until
-then the kit stays as the Python era installed it). The remote scripts (`remote/*.py`) are the kit's own and stay.
+cache (`lib/__pycache__`) a run of the former helpers left; nothing runs them once `loomgpu` (or the previous release's
+`gpu-provider`) is installed (until then the kit stays as the Python era installed it). The remote scripts (`remote/*.py`) are the kit's own and stay.
 Remove the caches, and list the edited helpers to compare or remove by hand:
 
 ```sh
-if [ -f "$HOME/.local/bin/gpu-provider" ] && [ -x "$HOME/.local/bin/gpu-provider" ]; then
+if { [ -f "$HOME/.local/bin/loomgpu" ] && [ -x "$HOME/.local/bin/loomgpu" ]; } \
+  || { [ -f "$HOME/.local/bin/gpu-provider" ] && [ -x "$HOME/.local/bin/gpu-provider" ]; }; then
   for kit in colab-llm vast-llm azure-llm; do
     lib="$HOME/.local/share/$kit/lib"
     [ -d "$lib" ] || continue
@@ -502,6 +505,61 @@ promotion that brings this change to main is finished with `--config-from-head`,
 `installer/sync` command rather than main's former `"$py" installer/sync.py ...` (a machine where that ran anyway
 reports a failed post-merge; `installer/sync install --yes --skip-dependency-install` there catches it up). A command
 you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...`.
+
+## Former command names
+
+A renamed command keeps its former names as links to its new binary for one compatibility release (N): a machine on
+the previous release and one on this one interoperate, and scripts, hooks and running sessions that call a former name
+keep working. The manifest marks each such link `former_links` on its go sync root (#334). The release after it (N+1)
+stops installing the link once its condition below holds; no sync ever removes one, so it stays in `~/.local/bin`
+until removed by hand. Each link and the binary it runs:
+
+- `~/.local/bin/mux` → `loomux`, `~/.local/bin/mux-job` → `loomux`, `~/.local/bin/mux-service` → `loomux` (#310):
+  [the loomux switchover](#loomux-switchover-310) says when they go.
+- `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): after the
+  compatibility release, once no script, alias or note of yours runs them (the skill, the contracts and the
+  SessionStart recall name `loomem`; the Pi extension falls back to `agent-memory` only while `loomem` is missing).
+- `~/.local/bin/agent-memory-hook` → `loomem` (#334, the hook): after the compatibility release, and only once
+  `installer/sync verify` reports `Engram hook lines: rewritten` on that machine: a sync rewrites the Claude Code,
+  Codex and Antigravity hook lines to `loomem hook <harness>`, and a line still naming the removed hook would inject no
+  recall, only a line saying it is missing.
+- `~/.local/bin/discord-bot` → `loomcord` (#334, the Discord bot CLI): after the compatibility release, once no
+  script, alias or note of yours runs it (the discord skill and the runbook name `loomcord`).
+- The GPU kits' former commands (#334), each linked only by the kits that built it before:
+  `~/.local/bin/gpu-provider` → `loomgpu`, `~/.local/bin/gpu-helper` → `loomgpu`,
+  `~/.local/bin/gpu-eval` → `loomgpu` (every kit);
+  `~/.local/bin/gpu-bench` → `loomgpu` (vast-llm, azure-llm); `~/.local/bin/vast-profiles` → `loomgpu`,
+  `~/.local/bin/azure-profiles` → `loomgpu` and `~/.local/bin/colab-profiles` → `loomgpu` (their kit): after the
+  compatibility release, once no launcher started before it is still running (its sourced `flow.sh` runs `gpu-helper`
+  by bare name), every kit's files are current (a sync a modified kit file stopped leaves the former launcher and
+  `proxy.sh`, and colab's ProxyCommand refuses SSH without `gpu-helper`), no Pi still runs the previous pi-gpu package
+  (the current one falls back to `gpu-provider` only while `loomgpu` is missing) and no script of yours runs them.
+  The launchers, `proxy.sh` and Pi's `/gpu` run `loomgpu` itself.
+
+Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:
+
+```sh
+# Each line: a former name and its binary; drop the lines whose condition above does not hold yet.
+while read -r name binary; do
+  link="$HOME/.local/bin/$name"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$binary" ]; then rm -- "$link"; fi
+done <<'FORMER'
+mux loomux
+mux-job loomux
+mux-service loomux
+agent-memory loomem
+pi-memory loomem
+agent-memory-hook loomem
+discord-bot loomcord
+gpu-provider loomgpu
+gpu-helper loomgpu
+gpu-bench loomgpu
+gpu-eval loomgpu
+vast-profiles loomgpu
+azure-profiles loomgpu
+colab-profiles loomgpu
+FORMER
+```
 
 ## Settings entries and registrations
 

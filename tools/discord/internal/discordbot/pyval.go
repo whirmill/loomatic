@@ -12,13 +12,13 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/whirmill/loomatic/tools/discord/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // object is a JSON object (a Python dict).
-type object = *pyjson.Object
+type object = *jsonvalue.Object
 
-func newObject(pairs ...any) object { return pyjson.NewObject(pairs...) }
+func newObject(pairs ...any) object { return jsonvalue.NewObject(pairs...) }
 
 func raise(kind, format string, args ...any) {
 	panic(&Unexpected{Kind: kind, Message: fmt.Sprintf(format, args...)})
@@ -33,7 +33,7 @@ func typeName(value any) string {
 		return "bool"
 	case string:
 		return "str"
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return "int"
 		}
@@ -81,7 +81,7 @@ func item(value any, key string) any {
 		if found, ok := v.Get(key); ok {
 			return found
 		}
-		raise("KeyError", "%s", pyjson.Repr(key))
+		raise("KeyError", "%s", jsonvalue.Repr(key))
 	case []any, []string:
 		raise("TypeError", "list indices must be integers or slices, not str")
 	case string:
@@ -92,8 +92,8 @@ func item(value any, key string) any {
 }
 
 // str is Python's str() of a value; repr its repr().
-func str(value any) string  { return pyjson.Str(value) }
-func repr(value any) string { return pyjson.Repr(value) }
+func str(value any) string  { return jsonvalue.Str(value) }
+func repr(value any) string { return jsonvalue.Repr(value) }
 
 // itemStr is str(value[key]).
 func itemStr(value any, key string) string { return str(item(value, key)) }
@@ -116,7 +116,7 @@ func truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0
 	case int:
 		return v != 0
@@ -148,7 +148,7 @@ func asInt(value any) (int64, bool) {
 		return v, true
 	case float64:
 		return int64(v), v == math.Trunc(v)
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return v.Int64()
 		}
@@ -161,7 +161,7 @@ func asInt(value any) (int64, bool) {
 // isNumber reports a Python int, float or bool.
 func isNumber(value any) bool {
 	switch value.(type) {
-	case bool, int, int64, float64, pyjson.Number:
+	case bool, int, int64, float64, jsonvalue.Number:
 		return true
 	}
 	return false
@@ -180,7 +180,7 @@ func asFloat(value any) float64 {
 		return float64(v)
 	case float64:
 		return v
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64()
 	}
 	return math.NaN()
@@ -268,7 +268,7 @@ func pyIntBig(value any) *big.Int {
 		return big.NewInt(number)
 	case float64:
 		return floatInt(v)
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			result, _ := new(big.Int).SetString(string(v), 10)
 			return result
@@ -438,4 +438,4 @@ func objects(value any) []object {
 }
 
 // rawNumber is a Python int as a JSON number.
-func rawNumber(value *big.Int) pyjson.Number { return pyjson.Number(value.String()) }
+func rawNumber(value *big.Int) jsonvalue.Number { return jsonvalue.Number(value.String()) }

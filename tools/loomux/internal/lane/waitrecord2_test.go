@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestTheSharedDefaultCallerReplaysRatherThanLoses(t *testing.T) {
@@ -99,7 +99,7 @@ func addendumWaitsForTheLanesAnswer(t *testing.T, e *engine, pane, path, old str
 		t.Fatal(out)
 	}
 	record, _ := recordOf(e, pane, "")
-	if atSend, _ := record.Value("at_send").(*pyjson.Object); atSend == nil || atSend.Value("digest") != digestOf(t, path) {
+	if atSend, _ := record.Value("at_send").(*jsonvalue.Object); atSend == nil || atSend.Value("digest") != digestOf(t, path) {
 		t.Fatal(record)
 	}
 	e.setAgent(pane, "blocked")
@@ -186,13 +186,13 @@ func TestACursorIsWrittenOnlyWhileTheRecordHoldsTheJudgedSend(t *testing.T) {
 			}
 			fresh := ViewOf(pane, own, nil, true)
 			sameWhere := (fresh.Where == nil) == (old.Where == nil) && (fresh.Where == nil || *fresh.Where == *old.Where)
-			if fresh.Record == nil || (sameWhere && pyjson.Eq(fresh.SendID(), old.SendID()) && pyjson.Eq(fresh.RecordSent(), old.RecordSent())) {
+			if fresh.Record == nil || (sameWhere && jsonvalue.Eq(fresh.SendID(), old.SendID()) && jsonvalue.Eq(fresh.RecordSent(), old.RecordSent())) {
 				t.Fatal("the same send")
 			}
-			advance(fresh, pyjson.NewObject("checkpoints", pyjson.NewObject("log", 7, "lines", 0)))
-			advance(old, pyjson.NewObject("result", strings.Repeat("0", 64), "line", "RESULT: done", "state", "idle"))
+			advance(fresh, jsonvalue.NewObject("checkpoints", jsonvalue.NewObject("log", 7, "lines", 0)))
+			advance(old, jsonvalue.NewObject("result", strings.Repeat("0", 64), "line", "RESULT: done", "state", "idle"))
 			kept, _ := ReadCursor(fresh.Directory, own, fresh.SendID())
-			if checkpoints, _ := kept.Value("checkpoints").(*pyjson.Object); checkpoints == nil || !sameRecord(checkpoints, pyjson.NewObject("log", 7, "lines", 0)) ||
+			if checkpoints, _ := kept.Value("checkpoints").(*jsonvalue.Object); checkpoints == nil || !sameRecord(checkpoints, jsonvalue.NewObject("log", 7, "lines", 0)) ||
 				kept.Has("result") {
 				t.Errorf("%v %v %v: %v", first, then, reuse, kept)
 			}

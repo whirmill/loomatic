@@ -4,8 +4,9 @@
 // release also the former names mux, mux-job and mux-service, which run their loomux command). An internal entry comes
 // as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which is how a runner
 // re-runs this binary, and the hooks (loomux-notify, formerly mux-notify: the notifier's harness hooks and its detached
-// sender; lane-session: the lane session hook; herdr-autoname: the autoname Herdr plugin; lane-runner: the Rex lane
-// runner; herdr_laneguard: the laneguard Herdr plugin; provider-smoke: the runtime probe's read-only provider calls).
+// sender; lane-session: the lane session hook; bg-guard: Claude Code's background-launch guard; herdr-autoname: the
+// autoname Herdr plugin; lane-runner: the Rex lane runner; herdr_laneguard: the laneguard Herdr plugin;
+// provider-smoke: the runtime probe's read-only provider calls).
 // One binary keeps the launchers, runners and hooks one install, one version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
@@ -18,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/autoname"
+	"github.com/whirmill/loomatic/tools/loomux/internal/bgguard"
 	"github.com/whirmill/loomatic/tools/loomux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/loomux/internal/entries"
 	"github.com/whirmill/loomatic/tools/loomux/internal/gitff"
@@ -71,6 +73,8 @@ func run(args []string) int {
 		return notify.Main(argv, notify.Deps{})
 	case lanesession.Entry: // the lane session hook (lane_session.py)
 		return lanesession.Main(argv, lanesession.Deps{})
+	case bgguard.Entry: // Claude Code's background-launch guard (PreToolUse on Bash)
+		return bgguard.Main(argv, bgguard.Deps{})
 	case autoname.Entry: // the autoname Herdr plugin's hook
 		return autoname.Main(autoname.Deps{})
 	case lane.RunnerEntry: // the Rex lane runner a lane's window starts (mux_rex/lane_runner.py)

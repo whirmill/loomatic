@@ -26,9 +26,17 @@ func TestMain(m *testing.M) {
 	}
 	switch os.Getenv(mode) {
 	case "fake-cli":
-		os.Exit(fakeCLI(os.Args[1:]))
+		// The hook re-runs its binary as the memory CLI: --as=loomem first, or this fake refuses (exit 3).
+		if len(os.Args) < 2 || os.Args[1] != As {
+			os.Exit(3)
+		}
+		os.Exit(fakeCLI(os.Args[2:]))
 	case "real-cli":
-		os.Exit(memory.Main(os.Args[1:], memory.Deps{}))
+		args := os.Args[1:]
+		if len(args) > 0 && args[0] == As {
+			args = args[1:]
+		}
+		os.Exit(memory.Main(args, memory.Deps{Prog: "loomem"}))
 	}
 	os.Exit(gokit.Main(m))
 }
@@ -72,14 +80,14 @@ func readAll(file *os.File) (string, error) {
 	return buffer.String(), err
 }
 
-// installCLI makes this test binary ~/.local/bin/agent-memory in the given mode.
+// installCLI makes this test binary ~/.local/bin/loomem, the binary the hook re-runs (Deps.Self), in the given mode.
 func installCLI(t *testing.T, home, as string) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(home, ".local/bin/agent-memory")
+	path := filepath.Join(home, ".local/bin/loomem")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +111,9 @@ func runHook(t *testing.T, home, harness string, payload any, enabled bool, extr
 	}
 	environ := gokit.With(gokit.Env(t), append([]string{"HOME=" + home, "FIXTURE_ENABLED=" + flag}, extra...)...)
 	var stdout bytes.Buffer
-	if code := Main([]string{harness}, Deps{Environ: environ, Stdin: strings.NewReader(body), Stdout: &stdout}); code != 0 {
+	deps := Deps{Self: filepath.Join(home, ".local/bin/loomem"), Environ: environ, Stdin: strings.NewReader(body),
+		Stdout: &stdout}
+	if code := Main([]string{harness}, deps); code != 0 {
 		t.Fatalf("hook exit %d", code)
 	}
 	return stdout.String()
@@ -238,10 +248,11 @@ func TestHookInjectsTheRealCLIContext(t *testing.T) {
 	if context != memory.Protocol+"\n\nNo notes saved yet for this repository." {
 		t.Fatalf("context %q", context)
 	}
-	if !strings.Contains(context, "run `agent-memory search \"<terms>\"`") || strings.Contains(context, "pi-memory") {
+	if !strings.Contains(context, "run `loomem search \"<terms>\"`") || strings.Contains(context, "pi-memory") ||
+		strings.Contains(context, "agent-memory") {
 		t.Fatalf("protocol %q", context)
 	}
-	save := exec.Command(filepath.Join(home, ".local/bin/agent-memory"), "save", "--title", "hook fact", "--topic",
+	save := exec.Command(filepath.Join(home, ".local/bin/loomem"), "save", "--title", "hook fact", "--topic",
 		"hook/fact", "--evidence", "Synthetic request", "--type", "decision", "--confirm")
 	save.Dir, save.Env = work, gokit.With(gokit.Env(t), "HOME="+home, "PI_ENGRAM_HOME="+root)
 	save.Stdin = strings.NewReader("hook marker")

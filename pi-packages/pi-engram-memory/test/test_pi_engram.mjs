@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Hermetic public-contract tests for the thin Pi Engram extension.  The extension
-// must invoke the shared agent-memory installation (~/.local/bin/agent-memory, the
-// engram-memory component's Go command, run as itself), not a second CLI assembled
-// into this package nor an interpreter; pi-memory is the same command under another
-// name, built by the installer (installer/tests/test_engram_bootstrap.py).
+// must invoke the shared loomem installation (~/.local/bin/loomem, the engram-memory
+// component's Go command, run as itself; for one release its former name
+// ~/.local/bin/agent-memory where loomem is not there, #334), not a second CLI
+// assembled into this package nor an interpreter.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -30,11 +30,12 @@ const savedHome = process.env.HOME;
 const base = mkdtempSync(path.join(tmpdir(), "pi-engram-memory-"));
 const home = path.join(base, "home");
 const calls = path.join(base, "calls.jsonl");
-const installedCli = path.join(home, ".local/bin/agent-memory");
+const installedCli = path.join(home, ".local/bin/loomem");
+const formerCli = path.join(home, ".local/bin/agent-memory");
 
-/** A fake installed agent-memory (mode: its file mode): records the path it ran as, its arguments and stdin. */
-function writeFakeCli(mode = 0o755) {
-	mkdirSync(path.dirname(installedCli), { recursive: true });
+/** A fake installed CLI at target (mode: its file mode): records the path it ran as, its arguments and stdin. */
+function writeFakeCli(mode = 0o755, target = installedCli) {
+	mkdirSync(path.dirname(target), { recursive: true });
 	const fake = path.join(base, "fake-agent-memory.mjs");
 	writeFileSync(fake, `
 import { appendFileSync, readFileSync } from "node:fs";
@@ -43,8 +44,8 @@ const stdin = readFileSync(0, "utf8");
 appendFileSync(process.env.PI_ENGRAM_TEST_CALLS, JSON.stringify({ cli, args, stdin }) + "\\n");
 process.stdout.write(JSON.stringify({ enabled: true, context: "Durable notes: fixture" }));
 `);
-	writeFileSync(installedCli, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fake)} "$0" "$@"\n`);
-	chmodSync(installedCli, mode);
+	writeFileSync(target, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fake)} "$0" "$@"\n`);
+	chmodSync(target, mode);
 }
 
 function reset() {
@@ -95,7 +96,7 @@ test.after(() => {
 	rmSync(base, { recursive: true, force: true });
 });
 
-test("the extension resolves and runs the installed agent-memory CLI", async () => {
+test("the extension resolves and runs the installed loomem CLI", async () => {
 	reset();
 	writeFakeCli();
 	const loaded = await loadExtension();
@@ -107,6 +108,26 @@ test("the extension resolves and runs the installed agent-memory CLI", async () 
 		"a successful recall must be injected");
 	const [call] = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse);
 	assert.deepEqual(call, { cli: installedCli, args: ["recall", "--source", "startup"], stdin: "" });
+});
+
+// #334: for one release the former name agent-memory stands in for a loomem that is missing, a directory or not
+// executable (a machine whose sync has not built loomem yet); loomem wins whenever it is usable.
+test("the extension falls back to the former agent-memory CLI only without a usable loomem", async () => {
+	for (const loomem of ["absent", "directory", "not executable", "usable"]) {
+		reset();
+		writeFakeCli(0o755, formerCli);
+		if (loomem === "directory") mkdirSync(installedCli, { recursive: true });
+		if (loomem === "not executable") writeFakeCli(0o644);
+		if (loomem === "usable") writeFakeCli();
+		const loaded = await loadExtension();
+		const subject = instance();
+		loaded.default(subject.pi);
+
+		const event = await recall(subject);
+		assert.equal(event.systemPromptOptions.sections.engram_memory, "Durable notes: fixture", loomem);
+		const ran = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse).map((call) => call.cli);
+		assert.deepEqual(ran, [loomem === "usable" ? installedCli : formerCli], loomem);
+	}
 });
 
 test("the extension never runs the former Python CLI or an interpreter", async () => {
@@ -131,7 +152,7 @@ test("the extension never runs the former Python CLI or an interpreter", async (
 	assert.deepEqual(ctx.notices, [], "no installed CLI: silent");
 });
 
-test("the extension is silent when the installed agent-memory CLI is absent", async () => {
+test("the extension is silent when the installed loomem CLI is absent", async () => {
 	reset();
 	const loaded = await loadExtension();
 	const subject = instance();
@@ -145,7 +166,7 @@ test("the extension is silent when the installed agent-memory CLI is absent", as
 	assert.deepEqual(ctx.notices, [], "a missing installed CLI must not notify");
 });
 
-test("the extension ignores an installed agent-memory CLI directory", async () => {
+test("the extension ignores an installed loomem CLI directory", async () => {
 	reset();
 	mkdirSync(installedCli, { recursive: true });
 	const loaded = await loadExtension();
@@ -160,7 +181,7 @@ test("the extension ignores an installed agent-memory CLI directory", async () =
 	assert.deepEqual(ctx.notices, [], "a CLI directory must not notify");
 });
 
-test("the extension ignores an installed agent-memory CLI that is not executable", async () => {
+test("the extension ignores an installed loomem CLI that is not executable", async () => {
 	reset();
 	writeFakeCli(0o644);
 	const loaded = await loadExtension();

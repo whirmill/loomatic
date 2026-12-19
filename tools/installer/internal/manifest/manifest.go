@@ -32,6 +32,31 @@ func GoLinks(root *py.Object) []string {
 	return out
 }
 
+// FormerLinksKey marks those of a go sync root's links that are former command names, kept for one compatibility
+// release (N) and removed in the next (N+1): `former_links`, a list naming entries of the root's own `links`. A former
+// link installs exactly as any link; the marker only says it goes, and docs/cleanup.md names each one with the
+// condition of its removal (tests/repo). Nothing removes a link automatically.
+const FormerLinksKey = "former_links"
+
+// validFormerLinks is whether former is a go sync root's valid former links: a non-empty list of distinct entries of
+// its links.
+func validFormerLinks(former, links any) bool {
+	items, ok := former.([]any)
+	linked, _ := links.([]any)
+	if !ok || len(items) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		link, ok := item.(string)
+		if !ok || seen[link] || !slices.Contains(linked, any(link)) {
+			return false
+		}
+		seen[link] = true
+	}
+	return true
+}
+
 // validGoLinks is whether links are a go sync root's valid links: a list of distinct paths, each a file name in the
 // target's directory other than the target's own.
 func validGoLinks(links any, target string) bool {
@@ -451,7 +476,7 @@ func Validate(manifest *py.Object) []string {
 				"installs only its packages", name))
 		}
 	})
-	allowed := []string{"type", "source", "target", "links", "platform", "platforms"}
+	allowed := []string{"type", "source", "target", "links", FormerLinksKey, "platform", "platforms"}
 	each(func(name string, component *py.Object) {
 		// A go sync root: a component's command package, built into a file under the home. A sync component may have
 		// any sync root; one of another kind (dependencies, a custom kind) only go sync roots, the one kind its own
@@ -477,11 +502,15 @@ func Validate(manifest *py.Object) []string {
 				!strings.HasPrefix(target, "~/") || slices.Contains(strings.Split(target, "/"), "..") ||
 				strings.HasSuffix(target, "/") || extra {
 				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: a go sync root builds source "+
-					"tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than links, platform "+
-					"or platforms, not %s -> %s", name, py.ReprString(source), py.ReprString(target)))
+					"tools/<unit>/cmd/<binary> into the file target (~/...), with no other key than links, "+
+					"former_links, platform or platforms, not %s -> %s", name, py.ReprString(source), py.ReprString(target)))
 			} else if root.Has("links") && !validGoLinks(root.Value("links"), target) {
 				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: the links of the go sync root %s must "+
 					"be a list of distinct other file names in its directory (~/.../<name>)", name,
+					py.ReprString(target)))
+			} else if root.Has(FormerLinksKey) && !validFormerLinks(root.Value(FormerLinksKey), root.Value("links")) {
+				issues = append(issues, fmt.Sprintf("components.%s.sync_roots: the former_links of the go sync root %s "+
+					"(former names kept for one release) must be a list of distinct entries of its links", name,
 					py.ReprString(target)))
 			}
 		}

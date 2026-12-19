@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // test_start_opens_the_services_workspace_once_records_the_pane_and_refuses_a_duplicate
@@ -39,8 +39,8 @@ func TestStartOpensTheServicesWorkspaceOnceRecordsThePaneAndRefusesADuplicate(t 
 	want(t, []any{record.Value("pane_id"), record.Value("health"), record.Value("backend"),
 		record.Value("session_label")}, []any{pane, "up", "fake", "services"})
 	project, _ := filepath.EvalSymlinks(filepath.Join(root, "project"))
-	want(t, []any{record.Value("cwd"), pyjson.Dump(record.Value("command")), record.Value("ready"),
-		pyjson.Dump(record.Value("timeout_s")), record.Value("respawn")},
+	want(t, []any{record.Value("cwd"), jsonvalue.Dump(record.Value("command")), record.Value("ready"),
+		jsonvalue.Dump(record.Value("timeout_s")), record.Value("respawn")},
 		[]any{project, `["npm", "run", "dev"]`, "Listening", "5", nil})
 	if record.Has("workspace_override") {
 		t.Fatal("pinned")
@@ -98,7 +98,7 @@ func TestAServicesWorkspaceGoneMeanwhileIsOpenedAgain(t *testing.T) {
 	mustStart(t, svc, root, "web", nil, startOptions{})
 	record := svc.Store.Read("web")
 	if record.Str("workspace_id") == "ws9" || fake.workspacesByID()[record.Str("workspace_id")] != "services" {
-		t.Fatal(pyjson.Dump(record))
+		t.Fatal(jsonvalue.Dump(record))
 	}
 	fake.do(func() { fake.failOpen = provider.WorkspaceGone })
 	_, err := start(svc, root, "api", nil, startOptions{workspace: ptr("ws2")})
@@ -162,7 +162,7 @@ func TestNotReadySaysItsLastOutputAndLeavesTheServiceUp(t *testing.T) {
 	}
 	record := svc.Store.Read("api")
 	if record.Value("health") != "starting" || !fake.has(record.Str("pane_id")) {
-		t.Fatal(pyjson.Dump(record))
+		t.Fatal(jsonvalue.Dump(record))
 	}
 	state, _, _ := svc.StateOf("api", record)
 	want(t, state, "running, not ready yet")
@@ -180,7 +180,7 @@ func TestAStartThatIsNotReadyKeepsThePreviousSpecForRestartAndStop(t *testing.T)
 	}
 	for _, then := range []string{"restart", "stop"} {
 		want(t, svc.Stop([]string{"web"}), 0)
-		want(t, pyjson.Dump(svc.Store.Read("web").Value("command")), `["fine"]`)
+		want(t, jsonvalue.Dump(svc.Store.Read("web").Value("command")), `["fine"]`)
 		before := svc.Store.Read("web")
 		fake.do(func() { fake.ready = false })
 		_, err := start(svc, root, "web", []string{"new"}, startOptions{ready: ptr("ready"), timeoutS: 0.3})
@@ -188,24 +188,24 @@ func TestAStartThatIsNotReadyKeepsThePreviousSpecForRestartAndStop(t *testing.T)
 		fake.do(func() { fake.ready = true })
 		record := svc.Store.Read("web")
 		state, _, _ := svc.StateOf("web", record)
-		want(t, []any{pyjson.Dump(record.Value("command")), state}, []any{`["new"]`, "running, not ready yet"})
+		want(t, []any{jsonvalue.Dump(record.Value("command")), state}, []any{`["new"]`, "running, not ready yet"})
 		expected := object()
 		for _, key := range launchSpec {
 			if before.Has(key) && key != "token" {
 				expected.Set(key, before.Value(key))
 			}
 		}
-		want(t, pyjson.Dump(record.Value("retry_spec")), pyjson.Dump(expected))
+		want(t, jsonvalue.Dump(record.Value("retry_spec")), jsonvalue.Dump(expected))
 		if then == "restart" {
 			code, err := svc.Restart("web", nil, nil)
 			want(t, []any{code, err}, []any{0, nil})
 			record = svc.Store.Read("web")
-			want(t, []any{pyjson.Dump(record.Value("command")), record.Value("ready"), record.Value("workspace_id")},
+			want(t, []any{jsonvalue.Dump(record.Value("command")), record.Value("ready"), record.Value("workspace_id")},
 				[]any{`["fine"]`, nil, before.Value("workspace_id")})
 		} else {
 			want(t, svc.Stop([]string{"web"}), 0)
 			record = svc.Store.Read("web")
-			want(t, []any{pyjson.Dump(record.Value("command")), record.Value("workspace_id")},
+			want(t, []any{jsonvalue.Dump(record.Value("command")), record.Value("workspace_id")},
 				[]any{`["fine"]`, before.Value("workspace_id")})
 			if !record.Truthy("stopped_at") {
 				t.Fatal("not stopped")

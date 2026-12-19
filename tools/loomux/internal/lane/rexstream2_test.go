@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
-func objectOf(value map[string]any) *pyjson.Object {
+func objectOf(value map[string]any) *jsonvalue.Object {
 	data, _ := json.Marshal(value)
-	return pyjson.LoadsObject(string(data))
+	return jsonvalue.DecodeObject(string(data))
 }
 
 func (s *rexSpy) awaitSubmitted(before map[string]any, stream provider.EventStream) string {
@@ -68,7 +68,7 @@ func TestARexErrorOnceThePromptIsGoingInIsUnconfirmedAndOneBeforeItIsNotSent(t *
 		}
 	}
 	s.run = run
-	s.answer = func(args []string) (*pyjson.Object, error) {
+	s.answer = func(args []string) (*jsonvalue.Object, error) {
 		s.calls = append(s.calls, args)
 		if lastOf(args) == "program_status" {
 			return nil, rexError("rex block call failed (rex_unresponsive)", 1, "rex_unresponsive")
@@ -120,7 +120,7 @@ func TestAwaitSubmittedLooksEveryFiveSecondsOfSilence(t *testing.T) {
 
 func TestBlockOfHonoursAPassedRecord(t *testing.T) {
 	s := newRexSpy(t)
-	record := pyjson.NewObject("backend", "rex", "pane_id", streamBlock, "kind", "pi")
+	record := jsonvalue.NewObject("backend", "rex", "pane_id", streamBlock, "kind", "pi")
 	if block, found := s.backend.BlockOf(streamBlock, record); block != streamBlock || found != record {
 		t.Fatal(block, found)
 	}
@@ -132,7 +132,7 @@ func TestBlockOfHonoursAPassedRecord(t *testing.T) {
 	if s.globs != 1 {
 		t.Fatal(s.globs)
 	}
-	empty := pyjson.NewObject()
+	empty := jsonvalue.NewObject()
 	if block, found := s.backend.BlockOf(streamBlock, empty); block != streamBlock || found != empty {
 		t.Fatal(block, found)
 	}

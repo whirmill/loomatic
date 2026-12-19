@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const queueQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
@@ -37,7 +37,7 @@ func (a *app) checksVerdict(repo *Repo, number int, allowNone, develop bool) (st
 	}
 	var checks []any
 	if !none {
-		value, err := pyjson.Decode([]byte(out.stdout))
+		value, err := jsonvalue.Decode([]byte(out.stdout))
 		if err != nil {
 			detail := out.stderr
 			if detail == "" {

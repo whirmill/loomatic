@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Offline lifecycle check for the Engram recall/checkpoint extension: real Pi
 // extension loader and pinned Engram core, disposable memory home and Git repos.
-// No network, model calls or user memory. Requires `agent-memory install` once.
+// No network, model calls or user memory. Requires `loomem install` once.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,7 +15,7 @@ import {dropLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 dropLaneMarkers();
 const repo=fileURLToPath(new URL('../../',import.meta.url));
 const installed=path.join(os.homedir(),'.local/share/pi-engram-memory/runtime');
-assert(fs.existsSync(installed),'Install the pinned core once with `agent-memory install`');
+assert(fs.existsSync(installed),'Install the pinned core once with `loomem install`');
 // The real user's pinned Go (installer/mise.toml's, under mise's installs as the installer finds them: MISE_DATA_DIR,
 // else XDG_DATA_HOME's or ~/.local/share's mise) and module cache (as Go finds it: GOMODCACHE, else pkg/mod under
 // GOPATH's first entry or ~/go), used read-only: builds are offline (GOPROXY=off) with a build cache of the check's
@@ -40,21 +40,21 @@ const sdk=resolvePiSdk();
 const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-engram-ext-')));
 // The memory CLI of this checkout (the engram-memory component's Go command), built here and copied into each
 // disposable HOME: run there, never in the real home, and never the real home's installed one.
-const binary=path.join(base,'agent-memory');
+const binary=path.join(base,'loomem');
 const buildCli=()=>{
  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('GO')&&!key.startsWith('CGO_')));
  Object.assign(env,{GOTOOLCHAIN:'local',GOFLAGS:'-mod=readonly',GOWORK:'off',CGO_ENABLED:'0',GOENV:'off',GOPROXY:'off',
   GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')});
- try{execFileSync(user.go,['build','-trimpath','-buildvcs=false','-o',binary,'./tools/engram/cmd/agent-memory'],
+ try{execFileSync(user.go,['build','-trimpath','-buildvcs=false','-o',binary,'./tools/engram/cmd/loomem'],
   {cwd:repo,env,stdio:['ignore','pipe','pipe']});}
- catch(error){throw new Error(`agent-memory did not build from the checkout offline (a module go.sum pins missing from `+
+ catch(error){throw new Error(`loomem did not build from the checkout offline (a module go.sum pins missing from `+
   `${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once\n${error.stderr??error.message}`);}
 };
 // The thin package as committed: the extension runs the CLI the engram-memory component installs at
-// ~/.local/bin/agent-memory, here a disposable HOME's copy of the checkout's.
+// ~/.local/bin/loomem, here a disposable HOME's copy of the checkout's.
 const pkg=path.join(base,'package');
 fs.cpSync(path.join(repo,'pi-packages/pi-engram-memory'),pkg,{recursive:true,filter:s=>!s.includes('node_modules')});
-const installCli=home=>{const target=path.join(home,'.local/bin/agent-memory');
+const installCli=home=>{const target=path.join(home,'.local/bin/loomem');
  fs.mkdirSync(path.dirname(target),{recursive:true});fs.copyFileSync(binary,target);fs.chmodSync(target,0o755);
  return target;};
 const home=path.join(base,'memory');
@@ -116,7 +116,7 @@ try {
  assert.equal(await start(outside),undefined,'outside Git: nothing injected');
  const recall=await start(enabledRepo);
  assert.match(recall,/Engram project memory is active/);
- assert.match(recall,/agent-memory search/);
+ assert.match(recall,/loomem search/);
  assert.match(recall,/Use native compaction \(project:1, pi\/context\)/);
 
  const summary='## Goal\nShip demo.\n\n## Key Decisions\n- Keep it small.\n\n## Next Steps\n1. api_key=supersecretvalue123 run checks\n';
@@ -133,7 +133,7 @@ try {
  // An installed CLI that is not an executable file (a directory, a file without x) is no CLI: silent too.
  for(const unusable of ['directory','no x']){
   const brokenHome=path.join(base,`broken-home-${unusable.replace(' ','-')}`);
-  const target=path.join(brokenHome,'.local/bin/agent-memory');
+  const target=path.join(brokenHome,'.local/bin/loomem');
   if(unusable==='directory')fs.mkdirSync(target,{recursive:true});
   else {installCli(brokenHome);fs.chmodSync(target,0o644);}
   process.env.HOME=brokenHome;

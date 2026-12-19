@@ -19,7 +19,7 @@ const MAX_ARG_CHARS = 56;
 export const SUBCOMMAND_PROGRAMS = new Set(`
 agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
 dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr
-herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomux loomux-job
+herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomem loomux loomux-job
 loomux-service make mamba mise mux mux-job mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl
 packer pacman pdm pi-memory pip pip3 pipx playwright pnpm podman poetry prisma pulumi railway rex ruff rustup
 service snap supabase svn swift systemctl tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite
@@ -103,6 +103,7 @@ const FIXED: Record<string, string> = {
 	grep: "Searching files", find: "Finding files", web_search: "Searching the web", fetch_content: "Fetching content",
 	source_check: "Checking sources", get_search_content: "Reading search results", web_enable: "Enabling web tools",
 	ask_user_question: "Asking user", job_wait: "Arming a job wait",
+	job_run: "Starting a job",
 };
 const FILE_VERBS: Record<string, [string, string]> = {
 	read: ["Reading", "file"], edit: ["Editing", "file"], write: ["Writing", "file"], ls: ["Listing", "directory"],

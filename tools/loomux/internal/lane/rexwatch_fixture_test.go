@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 var watchedLanes = []string{"lane-a", "lane-b", "lane-c"}
@@ -96,7 +96,7 @@ func newRexWatch(t *testing.T) *rexWatch {
 	LauncherBackend, Tool = "rex", "lane"
 	provider.ForgetLooked()
 	saved := []any{rexRunCall, rexJSONCall, rexStreamOf, laneNow, laneSleep, wakerWait}
-	rexJSONCall = func(_ float64, _ bool, args ...string) (*pyjson.Object, error) { return w.answer(args) }
+	rexJSONCall = func(_ float64, _ bool, args ...string) (*jsonvalue.Object, error) { return w.answer(args) }
 	rexRunCall = func(args []string, _ float64, _ bool, _ string, _ []string) (string, error) {
 		w.calls = append(w.calls, args)
 		return "", nil
@@ -112,7 +112,7 @@ func newRexWatch(t *testing.T) *rexWatch {
 	laneNow, laneSleep = w.clock.Now, w.clock.Sleep
 	t.Cleanup(func() {
 		rexRunCall, rexJSONCall = saved[0].(func([]string, float64, bool, string, []string) (string, error)),
-			saved[1].(func(float64, bool, ...string) (*pyjson.Object, error))
+			saved[1].(func(float64, bool, ...string) (*jsonvalue.Object, error))
 		rexStreamOf = saved[2].(func([]string, string) (provider.EventStream, error))
 		laneNow, laneSleep = saved[3].(func() time.Time), saved[4].(func(time.Duration))
 		wakerWait = saved[5].(func(*provider.Waker, time.Duration) bool)
@@ -127,7 +127,7 @@ func newRexWatch(t *testing.T) *rexWatch {
 	return w
 }
 
-func (w *rexWatch) answer(args []string) (*pyjson.Object, error) {
+func (w *rexWatch) answer(args []string) (*jsonvalue.Object, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.calls = append(w.calls, args)
@@ -139,7 +139,7 @@ func (w *rexWatch) answer(args []string) (*pyjson.Object, error) {
 		data = map[string]any{"child": map[string]any{"pid": 10, "name": "python3"}, "foreground": map[string]any{"pid": 11, "name": "pi"}, "last_exit": nil}
 	}
 	raw, _ := json.Marshal(data)
-	return pyjson.LoadsObject(string(raw)), nil
+	return jsonvalue.DecodeObject(string(raw)), nil
 }
 
 // countReads counts every read of a file the watch judges by, by its kind (.json, .lane, result, ...).
@@ -197,7 +197,7 @@ func (w *rexWatch) laneRecord(lane, block string) {
 
 // send writes an assignment record as `send` does (a new send: a new tracker).
 func (w *rexWatch) send(lane string, when float64) {
-	assign(w.t, w.stateDir, lane, when, w.resultOf(lane), "send-"+pyjson.FormatG(when), nil)
+	assign(w.t, w.stateDir, lane, when, w.resultOf(lane), "send-"+jsonvalue.FormatG(when), nil)
 }
 
 // report is an action: the lane's harness reports state (a root report).

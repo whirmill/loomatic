@@ -40,8 +40,9 @@ the pinned Go it changes nothing and exits 69 naming `installer/bootstrap`, whic
 on macOS, `HOMEBREW_NO_ASK=1`; the distribution's package on Linux, named when missing) and the pinned Go (`mise
 install --locked go`), then runs the explicit install with its arguments; it reads `--help`, `--dry-run` (it names
 what it would install) and `--skip-dependency-install` (exit 69 while mise or the pinned Go is missing) before it
-changes anything. The `access-only` profile takes a pure-shell path instead (below, in [Profiles](#profiles)). The
-former entry point `installer/sync.py` is gone: run `installer/sync`.
+changes anything. The `access-only` profile takes a pure-shell path instead (below, in [Profiles](#profiles)), and
+the release binary source needs no Go at a release tag ([Binary source](#binary-source)). The former entry point
+`installer/sync.py` is gone: run `installer/sync`.
 
 ### Configuration-only sync
 
@@ -55,7 +56,7 @@ A dependencies-kind component the home lacks is neither marked, recorded nor ena
 need an explicit install.
 
 The install record, `~/.local/state/loomatic/installed.json`, is the machine's selection: installed components and
-opt-ins, pinned selection, remembered overlay and [profile](#profiles). Every install syncs its whole selection. The
+opt-ins, pinned selection, remembered overlay, [profile](#profiles) and [binary source](#binary-source). Every install syncs its whole selection. The
 first run migrates a record an earlier Loomatic wrote in place, dropping its commit and dependencies (a component
 adopting them, `adopts_dependencies`, is recorded by name).
 
@@ -167,19 +168,23 @@ probes: it is not an isolation boundary.
 
 The Go port (epic #303) installs each unit's commands as it is ported: a component names a
 `[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
-and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it, and no other key
+and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it; `links` names other
+command names of the same binary (managed symlinks beside its target), and `former_links` marks those of them that are
+former names kept for one compatibility release, removed in the next ([former command
+names](cleanup.md#former-command-names); the marker installs nothing differently and removes nothing); no other key
 applies (the manifest check refuses one). A `sync` component's go sync roots sit beside its other sync roots; a
 `dependencies` or custom-kind component may have go sync roots and only them: a dependencies one builds them as its
 only files (on every sync where the home has the component; a configuration-only sync of a home without it builds
 nothing), a custom kind after its own files (`tools/installer/internal/app/gobuild.go`).
 Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
-far: `discord-bot` (`discord`, #305); `wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress`
-(`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
+far: `loomcord` (`discord`, #305 and #334: its former name `discord-bot` linked to it for one release);
+`wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress` (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
 `browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
-#307); `agent-memory`, its `pi-memory` alias (a second go sync root of the same package) and `agent-memory-hook`
-(`engram-memory`, a custom kind: its hook lines run the Go hook and fail closed with one line naming the explicit
-install where it is not built, #306).
+#307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary, its former
+names `agent-memory`, `pi-memory` and `agent-memory-hook` linked to it for one release; its hook lines run `loomem hook
+<harness>`, written once it is built, and fail closed with one line naming the explicit install where it is not built;
+a home whose `agent-memory-hook` is still installed keeps that hook's lines until `loomem` is built).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
@@ -217,6 +222,89 @@ install where it is not built, #306).
   whether or not it can build the commands: their commands do nothing until it is built (#311: a former Python
   version is never kept; `delete = true` moves its files to the run's backup).
 
+### Binary source
+
+Where the Go commands of the [go sync roots](#go-commands) come from (#330): `install --binary-source source|release`,
+recorded in the install record (`binary_source`, written only for `release`) so later installs, the
+configuration-only sync included, reapply it; `--binary-source source` returns to the default and forgets it. The
+`access-only` profile, which builds nothing, refuses the flag (the Go installer and the shell path alike) and drops a
+recorded one. The one place that installs a go sync root's command
+(`InstallGoBinary`, `tools/installer/internal/app/gobuild.go`) takes it from the chosen source, so every component
+whose consequences say its command is built with the pinned Go gets it from the release instead, with no
+per-component setting (`tools/installer/internal/app/release.go`). Every consequence in `installer/manifest.toml` that
+says a command is "built from tools/... with the Go pinned in installer/mise.toml" (or "with the pinned Go") means "or
+installed from the verified release when `binary_source = release`" (the comment above the manifest's first go sync
+root says so once).
+
+- **`source`** (the default, unchanged): built from the checkout with the pinned Go, as [above](#go-commands).
+- **`release`** (opt-in): the [release](#releases) whose tag is exactly the checkout's commit. The checkout must be a
+  release tag's commit: `HEAD` carries one `vX.Y.Z` tag and the Go sources (`go.mod`, `go.sum`, `internal/`, `tools/`,
+  untracked files included) have no local change; a release of another commit is never mixed in. An explicit install
+  then, in its package step:
+  1. checks the tag upstream, without a login: `git ls-remote` of `https://github.com/whirmill/loomatic.git` for
+     `refs/tags/<tag>` and its peeled `^{}` must name the checkout's commit, so a local tag that drifted or was moved
+     never selects another commit's release. That git reads no configuration but its own flags: no inherited `GIT_*`
+     variable (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_DIR`, ...), no system or global file, and it runs
+     from a fresh scratch directory under `GIT_CEILING_DIRECTORIES`, so no repository's `.git/config`
+     (`url.*.insteadOf`, `protocol.file.allow`) can rewrite the url or allow another protocol; no login, no prompt;
+  2. fetches the release's `SHA256SUMS` with `curl -q` (no `~/.curlrc`; HTTPS only, redirects too, at most 30 s and
+     65536 bytes per request, at most 3 redirects, each only to an HTTPS URL on `github.com`,
+     `objects.githubusercontent.com` or `release-assets.githubusercontent.com`; curl follows none itself) and takes this
+     platform's archive line (every line `<sha256>  <file>`, each file once, this platform's present);
+  3. writes a machine-local `mise.toml` and `mise.lock` in a scratch directory (lockfile format 4: the archive's url,
+     `checksum = "sha256:<SHA256SUMS' digest>"` and `provenance = "github-attestations"`; the checkout cannot carry
+     them, since its archives are built after its commit);
+  4. runs `mise install --locked github:whirmill/loomatic` in an environment of its own: every inherited `MISE_*`
+     variable dropped (an inherited `MISE_LOCKFILE=false`, `MISE_URL_REPLACEMENTS` or `MISE_LOCKED_SCOPES` could bypass
+     the lock or rewrite its url) but the cache and state directories, then `MISE_DATA_DIR`, the scratch configuration,
+     `MISE_LOCKED=1`, `MISE_LOCKFILE=true`, `MISE_LOCKED_SCOPES=global`, `MISE_YES=1` and, forced to `true`,
+     `MISE_GITHUB_ATTESTATIONS`, `MISE_GITHUB_GITHUB_ATTESTATIONS`, `MISE_LOCKED_VERIFY_PROVENANCE` and
+     `MISE_PROVENANCE_API_FAILURES_FATAL`. Without `locked_verify_provenance` a locked install trusts the lock's
+     provenance line and checks only the digest (verified with mise 2026.11.8 against a forged archive: installed
+     without it, refused with it); a mise older than 2026.11.8, or one whose `mise settings get` does not answer `true`
+     for each forced setting, is refused before it runs. mise then refuses an archive whose digest is not
+     `SHA256SUMS`', and one whose GitHub artifact attestation it cannot verify or fetch (it asks GitHub's attestation
+     API through its versions host, `mise-versions.jdx.dev`, by default).
+
+  **What the attestation proves:** that the archive was attested for the repository `whirmill/loomatic`, not that
+  `.github/workflows/release.yml` on `refs/heads/main` built it from this commit: the upstream tag check (1) binds the
+  commit, and `gh attestation verify --source-digest` (which needs a GitHub login) binds the workflow and commit too;
+  check a release by hand as in [Releases](#releases). An installed version is kept only when the receipt vouches for
+  this very digest; anything else is reinstalled (`--force`) and verified. The installer then writes the receipt
+  `~/.local/state/loomatic/release-install` (`<tag> <platform> <sha256> <commit> <mise install directory>`) and places
+  each command from the release's `bin/` like a built one (an unchanged file is left as it is, anything else goes to
+  the run's backup). The implied `go` key is not installed: a component that names it itself (`agent-shell`, which
+  every harness implies, and `lsp-extra` for gopls) still installs the pinned Go, so on most machines `release` saves
+  the module download and the builds, not the Go. `--dry-run` names the release it would install for each command.
+- **When the release is not used.** A checkout that is no release tag's commit, a tag the public remote does not have
+  or a remote it cannot reach, an unpublished release (`SHA256SUMS` not found) or one curl cannot reach: the commands
+  are built from the checkout with the pinned Go where it is (one `Binary source release: <why>` line), and without it
+  the explicit install stops before any configuration with exit 69 saying why (it never installs the Go for this). A
+  release that fails a check (the public remote's tag on another commit; `SHA256SUMS` malformed, oversized,
+  redirected off GitHub's hosts or more than 3 times, missing or duplicating this platform's line; a digest or
+  attestation mise refuses; a mise too old or not honoring a forced setting) is refused, exit 1: never installed and
+  never replaced by a local build.
+- **The configuration-only sync** downloads nothing: it takes the commands from the installed release only where the
+  receipt (a regular file of one line, never a link) names the checkout's tag and very commit, this platform and mise's
+  install directory of it (a real directory, never a link); otherwise it builds them with the
+  pinned Go where it is, else skips them with the usual `Configuration only:` line, saying why the release is not used
+  (exit 0, owner decision #308). After a promotion merges, a machine's post-merge sync finds the new merge commit
+  untagged until the release workflow has tagged it and the tag is fetched: until then it builds or skips as above.
+- **Without the pinned Go** (bootstrap without Go): `installer/bootstrap --binary-source release` (or a home whose
+  record names it) at a release tag installs mise, then the release exactly as above (`installer/release-source.sh`,
+  the same checks in shell) instead of the Go, and runs `installer/sync install` with its arguments; `installer/sync`,
+  finding no pinned Go, runs the release's own `loomatic-sync` (built from the same commit) instead of building the
+  installer, but only from the install directory the receipt names for the tag at `HEAD`, its commit and this
+  platform (a real directory with a real executable `loomatic-sync`; another version's, another commit's, another
+  path's or a link is never run, and anything else exits 69 saying why; repeated or trailing slashes on `HOME`,
+  `MISE_DATA_DIR` or `XDG_DATA_HOME` do not matter: the shell writes and compares the directory as Go's
+  `filepath.Clean` does). Its `--dry-run` names what it would install; `--skip-dependency-install` runs only an
+  already verified release, else exits 69. **What still needs Go:** a checkout that is not exactly a release tag's
+  commit (a branch, a later commit, local changes), a release not published yet, `--home` for another home
+  (`installer/bootstrap --home` installs the pinned Go as usual and the wrapper reads a release only for `$HOME`), the components that name the `go` key themselves (`agent-shell`,
+  `lsp-extra`: their mise `go:` tools build with it), and `installer/sync verify`'s provider probes, which build
+  `loomux` from the checkout. A release covers darwin-arm64, linux-amd64 and linux-arm64 only.
+
 ### Pinned selection
 
 A machine that should not carry the defaults (a server without harnesses, a box that only needs zsh, git and the mux
@@ -239,7 +327,8 @@ valid list again or passes `--unpin-selection`.
 
 ### State
 
-State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup runs, install lock). The
+State lives in `~/.local/state/loomatic/` (install record, opt-in markers, backup runs, install lock, the verified
+release's receipt `release-install`). The
 bootstrap's ownership receipts are `.loomatic-managed.json` (`~/.codex/skills/`, the GPU kits under `~/.local/share/`)
 and a local Pi package's `node_modules/.loomatic-lock-sha256`; an overwrite guard takes as its own only a file with the
 managed header ("Managed by loomatic bootstrap" in `~/.codex/config.toml`, "Managed Pi CLI shim by loomatic bootstrap"
@@ -258,13 +347,13 @@ remove them ([cleanup](cleanup.md)).
 
 The root notifier's and the lane session's hook lines run the loomux binary (`~/.local/bin/loomux`) when it is built,
 and else nothing (they only notify or record; #311: never the former Python hooks, [cleanup](cleanup.md)). Engram's hook and the Pi engram extension run the
-Go commands themselves (#306): the hook command fails closed with one line naming the explicit install when
-`agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
+Go command itself (#306, `loomem` since #334): the hook command fails closed with one line naming the explicit
+install when `loomem` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
-names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `discord-bot`, `via-egress`,
-`wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `agent-memory`, `pi-memory`,
-`agent-memory-hook`) or shell scripts, copied byte for byte. Nothing writes bytecode, and the install compiles nothing
-but the Go commands.
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `loomcord` and its former
+name `discord-bot`, a link to it; `via-egress`, `wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem` and its former names
+`agent-memory`, `pi-memory`, `agent-memory-hook`, links to it) or shell scripts, copied byte for byte. Nothing writes
+bytecode, and the install compiles nothing but the Go commands.
 
 ### Legacy cleanup
 
@@ -416,7 +505,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`, `forge-task` (a Go command, [Go commands](#go-commands)); git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
-| `engram-memory` | the `agent-memory` CLI and its hook (Go commands), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
+| `engram-memory` | the `loomem` CLI and its hook (one Go binary; `agent-memory`, `pi-memory` and `agent-memory-hook` link to it for one release), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
 | `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one release, `mux`, `mux-job`, `mux-service` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
@@ -719,6 +808,69 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   sync. A live probe whose command is missing, or whose component the record does not list (or with no record), is
   skipped and never passing; `--changed` selects live probes as it does the others, and they get the same retry.
   Sync `$HOME` first (`install --yes --skip-dependency-install`) so the installed helpers match the tree it checks.
+
+## Releases
+
+`.github/workflows/release.yml` (#330) tags and releases Loomatic's Go binaries when a `develop -> main` promotion
+merges: the owner's ok to the promotion is the release's authority, with no second approval. It runs on every push to
+main and releases only when the pushed commit is the merge commit of a merged `develop -> main` pull request of this
+repository (its `plan` job asks the API; any other push to main, a fork's included, releases nothing). A push rather
+than the pull request's `closed` event, so the tag, the build and the provenance all name `refs/heads/main`. Feature
+pull requests never run it, and it is no pull request check (no `[[expected_jobs]]` entry).
+
+- **Version:** SemVer, pre-1.0, as [v0.1.0](https://github.com/whirmill/loomatic/releases/tag/v0.1.0) set it: from the
+  highest `vX.Y.Z` tag the commit contains, a promotion bumps the minor (a plan stage), one whose title is a
+  Conventional Commit `fix` (`fix: ...`, `fix(scope): ...`) the patch. A commit that already carries a version tag, or
+  a next version tagged elsewhere, stops the run. The notes are GitHub's generated ones (the pull requests merged since
+  the previous tag) after a line naming the promotion.
+- **Build:** native GitHub-hosted runners only, `macos-15` (darwin-arm64), `ubuntu-24.04` (linux-amd64) and
+  `ubuntu-24.04-arm` (linux-arm64); each checks that `go env GOOS`-`GOARCH` is its platform (no emulation, no
+  cross-compiled darwin). The Go pinned in `installer/mise.toml`, with no module or build cache, `go mod download` and
+  `go mod verify`, `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly` and `go build -trimpath -buildvcs=false`, as
+  the installer builds. The archive holds every Go command `installer/manifest.toml` builds (the workflow's `COMMANDS`;
+  `rex-app-settings` on darwin only, as the manifest), the names it links to them (`LINKS`: `lane`, `loomux-job`,
+  `git-ff-default`, ..., `pi-memory`, `agent-memory-hook`) as relative symlinks, and the installer `loomatic-sync`;
+  `tests/repo/release_workflow_test.go` checks both lists against the manifest.
+- **Assets:** `loomatic-<version>-<os>-<arch>.tar.gz` per platform, one top-level directory with `bin/` inside (the
+  layout mise's `github:` backend strips and puts on `PATH`; it picks the asset by OS and architecture and checks it
+  against `SHA256SUMS`, in `sha256sum`'s format, and the asset's attestation); a build provenance attestation per
+  archive (`actions/attest-build-provenance`). Each build leg uploads only its own platform's archive and checksum
+  (exact paths); `attest` and `release` each download every platform's artifact into its own directory and check that
+  they are exactly the three archives of the version, each matching a checksum file that names it alone, before
+  attesting or publishing anything, and `release` publishes only a `SHA256SUMS` byte for byte the one `attest` checked.
+  Check one by hand: `gh attestation verify <archive> -R whirmill/loomatic --source-ref refs/heads/main
+  --source-digest <commit>` and `sha256sum -c` against `SHA256SUMS`.
+- **Permissions and concurrency:** none at the workflow's top; `contents: write` only in the `release` job, `id-token`
+  and `attestations: write` only in `attest`, read scopes elsewhere. One `release` concurrency group: a release in
+  progress is never cancelled and two promotions never race (GitHub keeps one waiting run per group: a third promotion
+  merged while one runs and one waits replaces the waiting one, which then needs a rerun).
+- **Reproducibility:** the archive is a function of the commit and the runner's tar and gzip (fixed modes and mtimes,
+  the commit's time, `umask 022`, owner 0, sorted ustar entries, `gzip -n`). The `reproduce` job rebuilds linux-amd64
+  from the same commit with the build job's own steps (YAML aliases) after the release, downloads the published archive
+  and compares it byte for byte with the rebuild and with `SHA256SUMS`, and verifies the published archive's
+  attestation for that commit (`--source-digest`). By hand, on a linux-amd64 machine with the pinned Go, GNU tar and
+  `yq`:
+
+  ```sh
+  git checkout vX.Y.Z
+  export GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0 PATH="$(mise where go@1.27.5)/bin:$PATH"
+  wf=.github/workflows/release.yml
+  export COMMANDS="$(yq '.env.COMMANDS' "$wf")" LINKS="$(yq '.env.LINKS' "$wf")"
+  export PLATFORM=linux-amd64 VERSION=vX.Y.Z RUNNER_TEMP="$(mktemp -d)"
+  bash -c "$(yq '.jobs.build.steps[2].run' "$wf")" && bash -c "$(yq '.jobs.build.steps[3].run' "$wf")"
+  gh release download vX.Y.Z -R whirmill/loomatic -p SHA256SUMS -p loomatic-vX.Y.Z-linux-amd64.tar.gz -D "$RUNNER_TEMP"
+  cmp "$RUNNER_TEMP/loomatic-vX.Y.Z-linux-amd64.tar.gz" "$RUNNER_TEMP/out/loomatic-vX.Y.Z-linux-amd64.tar.gz"
+  (cd "$RUNNER_TEMP/out" && grep " loomatic-vX.Y.Z-linux-amd64.tar.gz$" ../SHA256SUMS | sha256sum -c -)
+  ```
+
+  A different tar or gzip can change the archive's bytes but not the binaries': compare those (`bin/`) when only the
+  archive differs.
+
+Machines build the binaries from source with the pinned Go by default ([Go commands](#go-commands)); `install
+--binary-source release` installs the release of the checkout's own commit instead, through mise's `github:` backend
+([Binary source](#binary-source)). Only a real release proves the parts the tests fake: the asset layout mise extracts,
+GitHub's redirect host for release downloads, the public remote's tag, and mise's attestation verification of a real
+archive (which binds the repository, not the workflow or the commit).
 
 ## Shell, editor and terminal notes
 

@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/pty"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
@@ -59,7 +59,7 @@ func (r *Runner) record(changes ...any) Record {
 
 // NewRunner is the runner of job name's run token.
 func (c *Core) NewRunner(name, token string, command []string) *Runner {
-	return &Runner{core: c, name: name, token: token, command: command, ids: pyjson.NewObject(),
+	return &Runner{core: c, name: name, token: token, command: command, ids: jsonvalue.NewObject(),
 		summary: Summarize(command)}
 }
 
@@ -135,7 +135,7 @@ func (r *Runner) Run() int {
 	}
 	r.ids = data.Copy().Update(ids)
 	if len(r.command) == 0 {
-		r.command = pyjson.Strings(data.Value("command"))
+		r.command = jsonvalue.Strings(data.Value("command"))
 		r.summary = Summarize(r.command)
 	}
 	if data.Truthy("stopping_at") {
@@ -153,8 +153,8 @@ func (r *Runner) Run() int {
 		r.say(fmt.Sprintf("cannot open its log: %s", shared.OSErrorText(err)))
 		return 1
 	}
-	if lane := data.Value("owner_lane"); pyjson.Truthy(lane) {
-		for key, value := range shared.ServiceLaneEnv(pyjson.NewObject("name", pyjson.Str(lane))) {
+	if lane := data.Value("owner_lane"); jsonvalue.Truthy(lane) {
+		for key, value := range shared.ServiceLaneEnv(jsonvalue.NewObject("name", jsonvalue.Str(lane))) {
 			os.Setenv(key, value)
 		}
 	}
@@ -383,7 +383,7 @@ func (r *Runner) finish(code int, began float64) int {
 		"gone": fmt.Sprintf("its %s was closed (hangup)", r.core.Provider.Place())}[state]
 	cwd := ""
 	if data != nil {
-		cwd = pyjson.Str(data.Value("cwd"))
+		cwd = jsonvalue.Str(data.Value("cwd"))
 	} else {
 		cwd, _ = os.Getwd()
 	}
@@ -415,7 +415,7 @@ func (r *Runner) finish(code int, began float64) int {
 	if mine {
 		r.core.Store.WritePrivate(r.core.Store.PathOf(r.name, ".result"), strings.Join(text, "\n")+"\n")
 		changes := []any{"state", state, "exit_code", int64(code), "ended_at", ended,
-			"duration_s", pyjson.Round(ended-began, 3), "runner_pid", nil}
+			"duration_s", jsonvalue.Round(ended-began, 3), "runner_pid", nil}
 		if state == "stopped" {
 			changes = append(changes, "stopped_at", ended)
 		}

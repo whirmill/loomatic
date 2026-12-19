@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // classBody is what a [...] class may list: letters and digits, or ranges within a-z, A-Z or 0-9.
@@ -319,7 +319,7 @@ func decodePages(text string) ([]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		page, err := pyjson.Decode(bytes.Clone(raw))
+		page, err := jsonvalue.Decode(bytes.Clone(raw))
 		if err != nil {
 			return nil, err
 		}

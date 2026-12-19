@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -67,7 +67,7 @@ func GoneFile(pane string) string {
 // guardRow is (lane, record, its coordinator is on another machine).
 type guardRow struct {
 	lane   string
-	record *pyjson.Object
+	record *jsonvalue.Object
 	mirror bool
 }
 
@@ -85,7 +85,7 @@ func guardRecords() []guardRow {
 func laneFor(pane, label string) *guardRow {
 	rows := guardRecords()
 	for index := range rows {
-		if pyjson.Eq(rows[index].record.Value("pane_id"), pane) {
+		if jsonvalue.Eq(rows[index].record.Value("pane_id"), pane) {
 			return &rows[index]
 		}
 	}
@@ -116,22 +116,22 @@ func WaitArmed(lane string) bool {
 		if err != nil {
 			continue
 		}
-		value, err := pyjson.Loads(string(data))
+		value, err := jsonvalue.DecodeString(string(data))
 		if err != nil {
 			continue
 		}
 		pid := value
-		if object, ok := value.(*pyjson.Object); ok {
+		if object, ok := value.(*jsonvalue.Object); ok {
 			pid = object.Value("pid")
 		}
-		number, ok := pyjson.Int(pid)
+		number, ok := jsonvalue.Int(pid)
 		if flag, isBool := pid.(bool); isBool {
 			number, ok = 0, true
 			if flag {
 				number = 1
 			}
 		}
-		if !ok || pyjson.IsFloat(pid) {
+		if !ok || jsonvalue.IsFloat(pid) {
 			continue
 		}
 		command, _ := psCommand(number)
@@ -146,12 +146,12 @@ func WaitArmed(lane string) bool {
 type guardAssigned struct {
 	directory string
 	where     Instance
-	record    *pyjson.Object
+	record    *jsonvalue.Object
 }
 
 // assignedOf is lane's current assignment record: keyed to the pane instance its start recorded, else to the one the
 // provider names for its recorded pane now; nil when it has none, a stale one or the provider cannot tell.
-func assignedOf(p provider.Provider, lane string, start *pyjson.Object) (found *guardAssigned) {
+func assignedOf(p provider.Provider, lane string, start *jsonvalue.Object) (found *guardAssigned) {
 	pane, _ := start.Value("pane_id").(string)
 	if pane == "" {
 		return nil
@@ -167,7 +167,7 @@ func assignedOf(p provider.Provider, lane string, start *pyjson.Object) (found *
 	if server != "" && instance != "" {
 		backend := "herdr"
 		if start.Truthy("backend") {
-			backend = pyjson.Str(start.Value("backend"))
+			backend = jsonvalue.Str(start.Value("backend"))
 		}
 		where = &Instance{backend, server, pane, instance}
 	} else {
@@ -213,7 +213,7 @@ func freshResult(found *guardAssigned, told ...string) (string, string, string, 
 		return "", "", "", false
 	}
 	for _, field := range told {
-		if pyjson.Eq(found.record.Value(field), digest) {
+		if jsonvalue.Eq(found.record.Value(field), digest) {
 			return "", "", "", false
 		}
 	}
@@ -243,7 +243,7 @@ func deliveredHere(lane, pane string) (delivered bool) {
 	_, isText := kept.Value("result").(string)
 	sent := kept.Value("sent")
 	_, isBool := sent.(bool)
-	_, isNumber := pyjson.Float(sent)
+	_, isNumber := jsonvalue.Float(sent)
 	return kept != nil && isText && isNumber && !isBool
 }
 
@@ -256,7 +256,7 @@ func claimSpell(pane string, lanes []string) (bool, error) {
 	}
 	name := handle.Name()
 	defer os.Remove(name)
-	_, err = handle.WriteString(pyjson.Dump(pyjson.NewObject("time", now(), "lanes", stringsAny(lanes))))
+	_, err = handle.WriteString(jsonvalue.Dump(jsonvalue.NewObject("time", now(), "lanes", stringsAny(lanes))))
 	if closeErr := handle.Close(); err == nil {
 		err = closeErr
 	}
@@ -301,12 +301,12 @@ func (g *Guard) answer(call func(string) (string, error), target string) string 
 
 func (g *Guard) status(pane string) string { return g.answer(g.Provider.AgentState, pane) }
 
-func (g *Guard) laneStatus(lane string, record *pyjson.Object) string {
+func (g *Guard) laneStatus(lane string, record *jsonvalue.Object) string {
 	if state := g.answer(g.Provider.NamedAgentState, lane); state != "" {
 		return state
 	}
 	if record.Truthy("pane_id") {
-		return g.status(pyjson.Str(record.Value("pane_id")))
+		return g.status(jsonvalue.Str(record.Value("pane_id")))
 	}
 	return ""
 }
@@ -319,7 +319,7 @@ func (g *Guard) label(pane string) string {
 func (g *Guard) notify(title, body string) { g.Provider.Notify(title, body, "request", false, true) }
 
 // commands is (where it runs, the read command) as the coordinator types them.
-func (g *Guard) commands(lane string, record *pyjson.Object, mirror bool) (string, string) {
+func (g *Guard) commands(lane string, record *jsonvalue.Object, mirror bool) (string, string) {
 	label, where := "", ""
 	if mirror {
 		label, _ = record.Value("machine_label").(string)
@@ -327,19 +327,19 @@ func (g *Guard) commands(lane string, record *pyjson.Object, mirror bool) (strin
 			label = ""
 		}
 		where = fmt.Sprintf(" on %s (coordinator: %s)", orDefault(label, "this machine"),
-			pyjson.Str(record.Value("coordinator_machine")))
+			jsonvalue.Str(record.Value("coordinator_machine")))
 	}
 	return where, g.Provider.AgentReadHint(lane, label)
 }
 
 // unreadResult tells the user once about a settled lane whose result nobody waits for (recorded as announced).
-func (g *Guard) unreadResult(lane string, record *pyjson.Object, mirror bool) {
+func (g *Guard) unreadResult(lane string, record *jsonvalue.Object, mirror bool) {
 	held := assignedOf(g.Provider, lane, record)
 	line, digest, file, ok := judgeFresh(held, toldDelivered, toldAnnounced)
 	if !ok {
 		return
 	}
-	announced, _ := Announce(held.directory, held.where, pyjson.Str(held.record.Value("send_id")), digest,
+	announced, _ := Announce(held.directory, held.where, jsonvalue.Str(held.record.Value("send_id")), digest,
 		held.record.Value("sent"))
 	if announced == nil {
 		return
@@ -347,7 +347,7 @@ func (g *Guard) unreadResult(lane string, record *pyjson.Object, mirror bool) {
 	where, read := g.commands(lane, record, mirror)
 	g.notify(fmt.Sprintf("Lane %s has a result nobody is waiting for", lane),
 		fmt.Sprintf("%s%s ends with %s and no %s wait is armed. Read it, then %s status on the coordinator's machine; "+
-			"send a follow-up or %s close %s. Pane: %s.", file, where, pyjson.Quote(cut(line, 160)), Tool, Tool, Tool,
+			"send a follow-up or %s close %s. Pane: %s.", file, where, jsonvalue.Quote(cut(line, 160)), Tool, Tool, Tool,
 			lane, read))
 }
 
@@ -387,7 +387,7 @@ func (g *Guard) unwaitedLanes(pane string) []unwaited {
 	rows := append(LaneRecords(".lane"), LaneRecords(".forward")...)
 	for _, row := range rows {
 		record := row.Record
-		if !pyjson.Eq(record.Value("coordinator"), pane) || record.Truthy("coordinator_machine") ||
+		if !jsonvalue.Eq(record.Value("coordinator"), pane) || record.Truthy("coordinator_machine") ||
 			!LaneName.MatchString(row.Lane) || WaitArmed(row.Lane) {
 			continue
 		}
@@ -396,7 +396,7 @@ func (g *Guard) unwaitedLanes(pane string) []unwaited {
 				continue
 			}
 			found = append(found, unwaited{row.Lane, fmt.Sprintf("on %s, state not known here",
-				pyjson.Str(record.Value("machine")))})
+				jsonvalue.Str(record.Value("machine")))})
 			continue
 		}
 		now := g.laneStatus(row.Lane, record)
@@ -458,9 +458,9 @@ func (g *Guard) coordinatorIdle(pane string) {
 func (g *Guard) coordinatorGone(pane string) {
 	var lanes []string
 	for _, row := range append(LaneRecords(".lane"), LaneRecords(".forward")...) {
-		if pyjson.Eq(row.Record.Value("coordinator"), pane) && !row.Record.Truthy("coordinator_machine") {
+		if jsonvalue.Eq(row.Record.Value("coordinator"), pane) && !row.Record.Truthy("coordinator_machine") {
 			if row.Record.Truthy("machine") {
-				lanes = append(lanes, fmt.Sprintf("%s (on %s)", row.Lane, pyjson.Str(row.Record.Value("machine"))))
+				lanes = append(lanes, fmt.Sprintf("%s (on %s)", row.Lane, jsonvalue.Str(row.Record.Value("machine"))))
 			} else {
 				lanes = append(lanes, row.Lane)
 			}
@@ -492,11 +492,11 @@ func (g *Guard) serviceGone(pane string) {
 	// the former mux-service directory too (#310), one record per name, the loomux one winning
 	paths := shared.StateGlob(shared.StateDirs(shared.StateHome(nil), seam.Records...), "*.json")
 	sort.Strings(paths)
-	var data *pyjson.Object
+	var data *jsonvalue.Object
 	var found string
 	for _, path := range paths {
 		record := shared.ReadJSON(path)
-		if record != nil && pyjson.Eq(record.Value(key), pane) && !(record.Truthy("stopped_at") || record.Truthy("gone_at")) {
+		if record != nil && jsonvalue.Eq(record.Value(key), pane) && !(record.Truthy("stopped_at") || record.Truthy("gone_at")) {
 			data, found = record, path
 			break
 		}
@@ -529,7 +529,7 @@ func (g *Guard) serviceGone(pane string) {
 	args := []string{"closed", pane}
 	if data.Truthy("token") {
 		args = append(args, "--name", strings.TrimSuffix(filepath.Base(found), ".json"), "--token",
-			pyjson.Str(data.Value("token")))
+			jsonvalue.Str(data.Value("token")))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ServiceTimeoutS*time.Second)
 	defer cancel()

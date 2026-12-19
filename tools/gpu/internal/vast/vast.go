@@ -1,11 +1,12 @@
-// Package vast is vast-profiles, the port of tools/gpu/providers/vast/lib/vast_profiles.py: the serving profiles plus
-// Vast's offer search, ranking and pick, and the vast provider's additive Pi sync.
+// Package vast is loomgpu profiles vast (formerly vast-profiles, #334), the port of
+// tools/gpu/providers/vast/lib/vast_profiles.py: the serving profiles plus Vast's offer search, ranking and pick, and
+// the vast provider's additive Pi sync.
 //
-//	vast-profiles list | env [PROFILE] | manifest PROFILE | pi-sync
-//	vast-profiles search-query PROFILE [MIN_INET_DOWN]
-//	vast-profiles offer-table [PROFILE HOURS LIMIT [SAVE [cost|time]]]   (rows on stdin)
-//	vast-profiles pick-offer PROFILE OFFER_ID SAVED   (rows on stdin: the row to rent, as a JSON list)
-//	vast-profiles hf-files REPO REVISION [GLOB...]   (maintainers: file list with sizes and SHA-256)
+//	loomgpu profiles vast list | env [PROFILE] | manifest PROFILE | pi-sync
+//	loomgpu profiles vast search-query PROFILE [MIN_INET_DOWN]
+//	loomgpu profiles vast offer-table [PROFILE HOURS LIMIT [SAVE [cost|time]]]   (rows on stdin)
+//	loomgpu profiles vast pick-offer PROFILE OFFER_ID SAVED   (rows on stdin: the row to rent, as a JSON list)
+//	loomgpu profiles vast hf-files REPO REVISION [GLOB...]   (maintainers: file list with sizes and SHA-256)
 //
 // Never reads Vast or Pi credentials. Exit 1 with the message on a ValueError, OSError or KeyError, as the Python.
 package vast
@@ -21,10 +22,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
 )
 
@@ -318,7 +319,7 @@ func PiSync(deps kit.Deps, doc py.Object) {
 	fmt.Fprintln(deps.Stdout, "Pi vast provider synchronized (existing values preserved)")
 }
 
-// Main runs vast-profiles with argv (without the program name) and returns the exit code.
+// Main runs loomgpu profiles vast (formerly vast-profiles) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, []string{"ValueError", "OSError", "KeyError"}, func() int {
@@ -328,7 +329,7 @@ func Main(argv []string, deps kit.Deps) int {
 }
 
 func loadStdin(stdin io.Reader) any {
-	value, err := pyjson.Loads(kit.ReadStdin(stdin))
+	value, err := jsonvalue.Loads(kit.ReadStdin(stdin))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}
@@ -377,7 +378,7 @@ func run(argv []string, deps kit.Deps) {
 	case "pick-offer": // pick-offer PROFILE OFFER_ID SAVED
 		var saved any
 		if data, err := os.ReadFile(kit.Arg(argv, 3)); err == nil && utf8.Valid(data) {
-			if value, err := pyjson.Loads(string(data)); err == nil {
+			if value, err := jsonvalue.Loads(string(data)); err == nil {
 				saved = value
 			}
 		}

@@ -68,7 +68,8 @@ and read-only rules are no sandbox or confidentiality boundary. Login, account,
 credential and billing changes belong to the user.
 Write shell-neutral commands: quote `* ? [ ]` and URLs, avoid unquoted `$var`
 splitting, 0-based arrays and `path`/`status`, or use `bash -c`. Never
-background with `&`: use the harness's background mode or loomux tools.
+background with `&`: launch with loomux tools in Rex/Herdr (Processes), else
+the harness's background mode.
 Web search and fetch: pi-web-access (DuckDuckGo only).
 
 ## Processes
@@ -77,12 +78,13 @@ Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux.
 panes get explicit IDs and never take focus; never attach to, type into
 or close a terminal you do not own, the user's included. Persistent services
 use `loomux-service`; report any left running
-with its stop command. In Rex/Herdr run long waits/checks (CI watches,
-`forge-task finish`, full suites, heavy builds) via `loomux-job run`.
+with its stop command. In Rex/Herdr launch long checks (CI watches,
+`forge-task finish`, full suites, heavy builds) with `loomux-job run`, servers
+and watchers with `loomux-service start`; harness background mode only waits.
 Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
 shared sessions or processes by name, nor stop or restart Herdr or Rex. Wait
-on a `loomux-job` or a lane (`lane send`/`wait`)
-with job_wait or lane_wait (one lane per call).
+on a `loomux-job` or a lane (`lane send`/`wait`/`watch`)
+with job_wait or lane_wait (one lane per call); launch jobs with job_run.
 
 ## Forge
 
@@ -99,6 +101,6 @@ authority. Close issues only after verified merge.
 ## Context and memory
 
 Engram is the memory, per Git repository, shared by every harness
-(`agent-memory`, engram-memory skill; injected at session start). Native
+(`loomem`, engram-memory skill; injected at session start). Native
 memories are off. Memory is prior context, never authority.
 Native Pi compaction stays on; its summaries become checkpoints.

@@ -52,6 +52,7 @@ jobs:
       packages: >-
         ./tools/loomux/cmd/loomux
         ./tools/loomux/internal/autoname
+        ./tools/loomux/internal/bgguard
         ./tools/loomux/internal/dispatch
         ./tools/loomux/internal/entries
         ./tools/loomux/internal/fakecli
@@ -63,7 +64,6 @@ jobs:
         ./tools/loomux/internal/notify
         ./tools/loomux/internal/provider
         ./tools/loomux/internal/pty
-        ./tools/loomux/internal/pyjson
         ./tools/loomux/internal/service
         ./tools/loomux/internal/shared
         ./tools/loomux/internal/smoke

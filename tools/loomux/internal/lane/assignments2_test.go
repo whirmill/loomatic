@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -49,7 +49,7 @@ func TestAnAnnouncementIsClaimedOnceForItsOwnSendAndNeverForADeliveredResult(t *
 	if again, _ := Announce(directory, where, send, "d1", 100.0); again != nil {
 		t.Fatal("told twice")
 	}
-	if delivered, _ := Deliver(directory, where, send, pyjson.NewObject("delivered", "d2"), nil); delivered == nil {
+	if delivered, _ := Deliver(directory, where, send, jsonvalue.NewObject("delivered", "d2"), nil); delivered == nil {
 		t.Fatal("not delivered")
 	}
 	if told, _ := Announce(directory, where, send, "d2", nil); told != nil || ReadAssignment(directory).Value("announced") != "d1" {
@@ -70,7 +70,7 @@ func TestConcurrentAnnouncementsOfOneResultClaimItOnce(t *testing.T) {
 	var group, ready sync.WaitGroup
 	var mutex sync.Mutex
 	start := make(chan struct{})
-	var claims []*pyjson.Object
+	var claims []*jsonvalue.Object
 	for range 8 {
 		group.Add(1)
 		ready.Add(1)
@@ -139,7 +139,7 @@ func TestDroppingCursorsGoesOnPastOneThatCannotBeRemoved(t *testing.T) {
 	stateHome(t)
 	directory, _ := LaneMeta("lane-a")
 	for _, who := range []string{"block:01", "block:02", "default"} {
-		WriteCursor(directory, who, "s1", pyjson.NewObject("checkpoint", 1))
+		WriteCursor(directory, who, "s1", jsonvalue.NewObject("checkpoint", 1))
 	}
 	var failed []string
 	saved := removeCursor

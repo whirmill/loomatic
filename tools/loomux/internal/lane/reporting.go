@@ -8,13 +8,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // treeRow is one start record status may list: (name, record, mirror, coordinator, orphaned).
 type treeRow struct {
 	name        string
-	record      *pyjson.Object
+	record      *jsonvalue.Object
 	mirror      bool
 	coordinator any
 	orphaned    bool
@@ -26,7 +26,7 @@ var ShownSituations = []string{"result", "checkpoint", "failed", "settled", "qui
 // exactInt is a value Python's `type(value) is int` accepts, as an int.
 func exactInt(value any) (int64, bool) {
 	switch number := value.(type) {
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if number.IsInt() {
 			return number.Int64()
 		}
@@ -43,7 +43,7 @@ func exactInt(value any) (int64, bool) {
 // lane, only that lane and the lanes under it.
 func Status(all, asJSON bool) int {
 	here := NewLocalPanes(nil)
-	var own *pyjson.Object
+	var own *jsonvalue.Object
 	if LauncherBackend != "" {
 		own = here.Own(LauncherBackend)
 		here.Live(LauncherBackend)
@@ -60,7 +60,7 @@ func Status(all, asJSON bool) int {
 	if mine != "" {
 		var below []treeRow
 		if sub != nil {
-			below = descendants([]treeRow{{name: sub.Name, record: pyjson.NewObject("pane_id", sub.Pane)}}, records)
+			below = descendants([]treeRow{{name: sub.Name, record: jsonvalue.NewObject("pane_id", sub.Pane)}}, records)
 		}
 		var kept []treeRow
 		for _, row := range records {
@@ -77,21 +77,21 @@ func Status(all, asJSON bool) int {
 		UseRecord(record)
 		coordinator := record.Value("coordinator")
 		orphaned := false
-		if pyjson.Truthy(coordinator) && !row.mirror && !record.Truthy("coordinator_machine") {
+		if jsonvalue.Truthy(coordinator) && !row.mirror && !record.Truthy("coordinator_machine") {
 			alive := here.Alive(coordinator)
 			orphaned = alive != nil && !*alive
 		}
 		if filtered {
 			workspace := record.Value("coordinator_workspace")
-			if !pyjson.Truthy(workspace) {
+			if !jsonvalue.Truthy(workspace) {
 				workspace = nil
 				if !record.Truthy("machine") {
 					workspace = record.Value("workspace_id")
 				}
 			}
-			ours := pyjson.Truthy(coordinator) && pyjson.Eq(here.Own(PaneBackend(coordinator)).Value("pane_id"),
+			ours := jsonvalue.Truthy(coordinator) && jsonvalue.Eq(here.Own(PaneBackend(coordinator)).Value("pane_id"),
 				coordinator)
-			if !ours && !((orphaned || !pyjson.Truthy(coordinator)) && pyjson.Eq(workspace, own.Value("workspace_id"))) {
+			if !ours && !((orphaned || !jsonvalue.Truthy(coordinator)) && jsonvalue.Eq(workspace, own.Value("workspace_id"))) {
 				continue
 			}
 		}
@@ -124,16 +124,16 @@ func Status(all, asJSON bool) int {
 	type paneKey struct{ label, backend string }
 	panes := map[paneKey]map[string]bool{}
 	panesRead := map[paneKey]bool{}
-	heavyReports := map[string]*pyjson.Object{}
+	heavyReports := map[string]*jsonvalue.Object{}
 	heavyRead := map[string]bool{}
 	rows := []any{}
-	var rowObjects []*pyjson.Object
+	var rowObjects []*jsonvalue.Object
 	for _, row := range shown {
 		name, record := row.name, row.record
 		UseRecord(record)
 		label := ""
 		if record.Truthy("machine") {
-			label = pyjson.Str(record.Value("machine"))
+			label = jsonvalue.Str(record.Value("machine"))
 		}
 		backend, _ := CurrentName()
 		key := paneKey{label, backend}
@@ -215,7 +215,7 @@ func Status(all, asJSON bool) int {
 		toldResult, owed := deliveryOwed(assigned.Record.Value("delivered"), fresh, sha, situation, marker)
 		marks := []string{}
 		if row.orphaned {
-			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", pyjson.Str(row.coordinator)))
+			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", jsonvalue.Str(row.coordinator)))
 		}
 		if fresh && !armed && !toldResult {
 			marks = append(marks, "result unread (no wait armed)")
@@ -227,8 +227,8 @@ func Status(all, asJSON bool) int {
 		}
 		heavyRows := []any{}
 		for _, slot := range busySlots(heavyReports[label]) {
-			if pyjson.Truthy(pane) && pyjson.Eq(slot.Value("pane"), pane) {
-				kept := pyjson.NewObject()
+			if jsonvalue.Truthy(pane) && jsonvalue.Eq(slot.Value("pane"), pane) {
+				kept := jsonvalue.NewObject()
 				for _, field := range []string{"slot", "pid", "command", "elapsed_s"} {
 					kept.Set(field, slot.Value(field))
 				}
@@ -246,7 +246,7 @@ func Status(all, asJSON bool) int {
 		if situation != nil {
 			kind = string(situation.Kind)
 		}
-		object := pyjson.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
+		object := jsonvalue.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
 			"kind", record.Value("kind"), "branch", record.Value("branch"), "role", record.Value("role"),
 			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
 			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
@@ -256,7 +256,7 @@ func Status(all, asJSON bool) int {
 		rows = append(rows, object)
 		rowObjects = append(rowObjects, object)
 	}
-	UseRecord(pyjson.NewObject())
+	UseRecord(jsonvalue.NewObject())
 	if !heavyRead[""] {
 		heavyRead[""] = true
 		heavyReports[""] = HeavyReport(false)
@@ -269,11 +269,11 @@ func Status(all, asJSON bool) int {
 			if sub != nil {
 				coordinators[sub.Pane] = true
 			} else {
-				coordinators[pyjson.Str(own.Value("pane_id"))] = true
+				coordinators[jsonvalue.Str(own.Value("pane_id"))] = true
 			}
 			for _, row := range shown {
 				if row.record.Truthy("pane_id") && !row.record.Truthy("machine") {
-					coordinators[pyjson.Str(row.record.Value("pane_id"))] = true
+					coordinators[jsonvalue.Str(row.record.Value("pane_id"))] = true
 				}
 			}
 		}
@@ -293,7 +293,7 @@ func Status(all, asJSON bool) int {
 		mineLine = ownPaneLine(here)
 	}
 	if asJSON {
-		fmt.Fprintln(stdout, pyjson.DumpIndent(rows, 2, false))
+		fmt.Fprintln(stdout, jsonvalue.DumpIndent(rows, 2, false))
 		if mineLine != "" {
 			fmt.Fprintln(stderr, mineLine)
 		}
@@ -310,11 +310,11 @@ func Status(all, asJSON bool) int {
 }
 
 // busySlots are a lane-heavy report's busy slots.
-func busySlots(report *pyjson.Object) []*pyjson.Object {
-	var busy []*pyjson.Object
-	items, _ := pyjson.List(report.Value("slots"))
+func busySlots(report *jsonvalue.Object) []*jsonvalue.Object {
+	var busy []*jsonvalue.Object
+	items, _ := jsonvalue.List(report.Value("slots"))
 	for _, item := range items {
-		if slot, ok := item.(*pyjson.Object); ok && slot.Truthy("busy") {
+		if slot, ok := item.(*jsonvalue.Object); ok && slot.Truthy("busy") {
 			busy = append(busy, slot)
 		}
 	}
@@ -322,8 +322,8 @@ func busySlots(report *pyjson.Object) []*pyjson.Object {
 }
 
 // printStatus is status's text output.
-func printStatus(rows []*pyjson.Object, own *pyjson.Object, all bool, mineLine, note string,
-	heavyReports map[string]*pyjson.Object, warnings []string) {
+func printStatus(rows []*jsonvalue.Object, own *jsonvalue.Object, all bool, mineLine, note string,
+	heavyReports map[string]*jsonvalue.Object, warnings []string) {
 	if mineLine != "" {
 		fmt.Fprintln(stdout, mineLine)
 	}
@@ -333,67 +333,67 @@ func printStatus(rows []*pyjson.Object, own *pyjson.Object, all bool, mineLine, 
 	if len(rows) == 0 {
 		suffix := ""
 		if !all && own != nil {
-			suffix = fmt.Sprintf(" for pane %s (--all: every lane)", pyjson.Str(own.Value("pane_id")))
+			suffix = fmt.Sprintf(" for pane %s (--all: every lane)", jsonvalue.Str(own.Value("pane_id")))
 		}
 		fmt.Fprintln(stdout, "no lanes recorded"+suffix)
 	}
 	for _, row := range rows {
 		where := ""
 		if row.Truthy("machine") {
-			where = "  on " + pyjson.Str(row.Value("machine"))
+			where = "  on " + jsonvalue.Str(row.Value("machine"))
 		}
 		shown := ""
 		if situation, ok := row.Value("situation").(string); ok && contains(ShownSituations, situation) {
 			shown = " (" + situation + ")"
 		}
-		line := fmt.Sprintf("%s  %s%s  %s  %s%s", pyjson.Str(row.Value("lane")), pyjson.Str(row.Value("pane_id")), where,
-			pyjson.Str(row.Value("kind")), pyjson.Str(row.Value("state")), shown)
+		line := fmt.Sprintf("%s  %s%s  %s  %s%s", jsonvalue.Str(row.Value("lane")), jsonvalue.Str(row.Value("pane_id")), where,
+			jsonvalue.Str(row.Value("kind")), jsonvalue.Str(row.Value("state")), shown)
 		if row.Truthy("own_job") {
-			line += ", own job " + pyjson.Str(row.Value("own_job"))
+			line += ", own job " + jsonvalue.Str(row.Value("own_job"))
 		}
 		if row.Truthy("wait_armed") {
 			line += "  wait armed"
 		} else {
 			line += "  wait none"
 		}
-		for _, mark := range pyjson.Strings(row.Value("marks")) {
+		for _, mark := range jsonvalue.Strings(row.Value("marks")) {
 			line += "  [" + mark + "]"
 		}
 		fmt.Fprintln(stdout, line)
-		if row.Truthy("coordinator") && !pyjson.Eq(row.Value("coordinator"), own.Value("pane_id")) {
-			fmt.Fprintln(stdout, "  coordinator: "+pyjson.Str(row.Value("coordinator")))
+		if row.Truthy("coordinator") && !jsonvalue.Eq(row.Value("coordinator"), own.Value("pane_id")) {
+			fmt.Fprintln(stdout, "  coordinator: "+jsonvalue.Str(row.Value("coordinator")))
 		}
 		if row.Truthy("parent") {
-			fmt.Fprintf(stdout, "  parent: %s (depth %s)\n", pyjson.Str(row.Value("parent")), pyjson.Str(row.Value("depth")))
+			fmt.Fprintf(stdout, "  parent: %s (depth %s)\n", jsonvalue.Str(row.Value("parent")), jsonvalue.Str(row.Value("depth")))
 		}
 		if row.Truthy("branch") {
-			fmt.Fprintln(stdout, "  branch: "+pyjson.Str(row.Value("branch")))
+			fmt.Fprintln(stdout, "  branch: "+jsonvalue.Str(row.Value("branch")))
 		}
-		if route, ok := row.Value("route").(*pyjson.Object); ok {
+		if route, ok := row.Value("route").(*jsonvalue.Object); ok {
 			fmt.Fprintln(stdout, "  route: "+RouteText(row.Value("role"), route))
 		}
 		if row.Truthy("result_file") {
-			fmt.Fprintf(stdout, "  result: %s: %s\n", pyjson.Str(row.Value("result_file")), pyjson.Str(row.Value("result")))
+			fmt.Fprintf(stdout, "  result: %s: %s\n", jsonvalue.Str(row.Value("result_file")), jsonvalue.Str(row.Value("result")))
 		}
 		if row.Truthy("owed") {
 			suffix := " (no wait armed)"
 			if row.Truthy("wait_armed") {
 				suffix = ""
 			}
-			fmt.Fprintf(stdout, "  not told yet: %s%s\n", strings.Join(pyjson.Strings(row.Value("owed")), ", "), suffix)
+			fmt.Fprintf(stdout, "  not told yet: %s%s\n", strings.Join(jsonvalue.Strings(row.Value("owed")), ", "), suffix)
 		}
 		last := "(no log)"
 		if row.Truthy("last_event") {
-			last = pyjson.Str(row.Value("last_event"))
+			last = jsonvalue.Str(row.Value("last_event"))
 		}
 		fmt.Fprintln(stdout, "  last: "+last)
-		items, _ := pyjson.List(row.Value("heavy"))
+		items, _ := jsonvalue.List(row.Value("heavy"))
 		for _, item := range items {
-			slot, _ := item.(*pyjson.Object)
-			fmt.Fprintf(stdout, "  heavy: slot %s  pid %s  %ss  %s\n", pyjson.Str(slot.Value("slot")),
-				pyjson.Str(slot.Value("pid")), pyjson.Str(slot.Value("elapsed_s")), pyjson.Str(slot.Value("command")))
+			slot, _ := item.(*jsonvalue.Object)
+			fmt.Fprintf(stdout, "  heavy: slot %s  pid %s  %ss  %s\n", jsonvalue.Str(slot.Value("slot")),
+				jsonvalue.Str(slot.Value("pid")), jsonvalue.Str(slot.Value("elapsed_s")), jsonvalue.Str(slot.Value("command")))
 		}
-		for _, warning := range pyjson.Strings(row.Value("warnings")) {
+		for _, warning := range jsonvalue.Strings(row.Value("warnings")) {
 			fmt.Fprintln(stdout, "  warning: "+warning)
 		}
 	}
@@ -411,13 +411,13 @@ func printStatus(rows []*pyjson.Object, own *pyjson.Object, all bool, mineLine, 
 		if label != "" {
 			on = " on " + label
 		}
-		loads, _ := pyjson.List(report.Value("load"))
+		loads, _ := jsonvalue.List(report.Value("load"))
 		if len(loads) == 0 {
 			panic("lane-heavy report without a load")
 		}
-		load, _ := pyjson.Float(loads[0])
+		load, _ := jsonvalue.Float(loads[0])
 		fmt.Fprintf(stdout, "lane-heavy%s: %d/%s slots busy, load %s on %s cores (lane-heavy status)\n", on,
-			len(busySlots(report)), pyjson.Str(report.Value("max")), pyjson.FormatF(load, 1), pyjson.Str(report.Value("cores")))
+			len(busySlots(report)), jsonvalue.Str(report.Value("max")), jsonvalue.FormatF(load, 1), jsonvalue.Str(report.Value("cores")))
 	}
 	for _, warning := range warnings {
 		fmt.Fprintln(stdout, "warning: "+warning)
@@ -425,7 +425,7 @@ func printStatus(rows []*pyjson.Object, own *pyjson.Object, all bool, mineLine, 
 	var flagged []string
 	for _, row := range rows {
 		if row.Truthy("warnings") {
-			flagged = append(flagged, pyjson.Str(row.Value("lane")))
+			flagged = append(flagged, jsonvalue.Str(row.Value("lane")))
 		}
 	}
 	if len(flagged) > 0 {
@@ -443,10 +443,10 @@ func ownPaneLine(here *LocalPanes) string {
 	if pane == nil {
 		return fmt.Sprintf("own pane: unknown (%s)", orDefault(here.OwnError(LauncherBackend), "no pane found"))
 	}
-	line := "own pane: " + pyjson.Str(pane.Value("pane_id"))
+	line := "own pane: " + jsonvalue.Str(pane.Value("pane_id"))
 	for _, pair := range [][2]string{{"tab", "tab_id"}, {"workspace", "workspace_id"}, {"label", "label"}} {
 		if pane.Truthy(pair[1]) {
-			line += fmt.Sprintf("  %s %s", pair[0], pyjson.Str(pane.Value(pair[1])))
+			line += fmt.Sprintf("  %s %s", pair[0], jsonvalue.Str(pane.Value(pair[1])))
 		}
 	}
 	return line
@@ -526,7 +526,7 @@ func treeOrder(shown []treeRow) []treeRow {
 }
 
 // deliveryOwed is (whether this send's fresh result was given to a caller, what was not given yet).
-func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, marker *pyjson.Object) (bool, []string) {
+func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, marker *jsonvalue.Object) (bool, []string) {
 	given, isText := delivered.(string)
 	toldResult := fresh && sha != "" && isText && sha == given
 	owed := []string{}
@@ -568,15 +568,15 @@ func LaneFlags(lane, state string, armed, fresh bool, resultFile string, sent fl
 
 // LaneSituation is the engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its
 // grace and nothing counts as reported. Its own job, checkpoints and screen are read here.
-func LaneSituation(lane, pane, state, failure string, hasFile bool, result string, marker *pyjson.Object,
+func LaneSituation(lane, pane, state, failure string, hasFile bool, result string, marker *jsonvalue.Object,
 	note string, listing *ProcessListing) Verdict {
 	since := floatOf(marker.Value("time"))
-	spec, _ := marker.Value("checkpoints").(*pyjson.Object)
+	spec, _ := marker.Value("checkpoints").(*jsonvalue.Object)
 	texts := []any{}
 	if spec.Len() > 0 {
 		func() {
 			defer recoverLane()
-			items, _ := pyjson.List(CheckpointNews(spec).Value("texts"))
+			items, _ := jsonvalue.List(CheckpointNews(spec).Value("texts"))
 			texts = orList(items)
 		}()
 	}

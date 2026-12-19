@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -119,7 +119,7 @@ func TestRunOpensALabeledPaneWithOnlyTheRunnerAndRecordsItsIDs(t *testing.T) {
 		filepath.Join(root, "state")})
 	want(t, []any{record.Value("backend"), record.Value("pane_id"), record.Value("workspace_id")},
 		[]any{"fake", pane.PaneID, "ws1"})
-	want(t, pyjson.Strings(record.Value("command")), []string{"sh", "-c", "echo secret=hunter2"})
+	want(t, jsonvalue.Strings(record.Value("command")), []string{"sh", "-c", "echo secret=hunter2"})
 	if record.Has("owner_pane") {
 		t.Fatal("owner_pane recorded without FAKE_PANE_ID")
 	}
@@ -375,6 +375,7 @@ func TestTitlesCarryTheProgramAndOneAllowlistedSubcommand(t *testing.T) {
 		"env -u -- git push":                    "git push",
 		"env -- git push":                       "git push",
 		"env A=1 pnpm test -- --token=x":        "pnpm test",
+		"loomem search secret-terms":            "loomem search", // #334: the memory CLI's subcommand, never its query
 	}
 	for command, expected := range cases {
 		if got := Summarize(strings.Fields(command)); got != expected {

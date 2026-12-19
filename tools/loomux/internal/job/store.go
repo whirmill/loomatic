@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -69,14 +69,14 @@ func (e *Error) Error() string { return e.Message }
 func fail(format string, args ...any) error { return &Error{fmt.Sprintf(format, args...)} }
 
 // Record is a job's record.
-type Record = *pyjson.Object
+type Record = *jsonvalue.Object
 
 // Knob is LOOMUX_JOB_<name> as a number, else its default.
 func Knob(name string) (float64, error) {
 	if value := os.Getenv(KnobPrefix + name); value != "" {
 		number, err := shared.PyFloat(value)
 		if err != nil {
-			return 0, fail("%s%s=%s is not a number", KnobPrefix, name, pyjson.Quote(value))
+			return 0, fail("%s%s=%s is not a number", KnobPrefix, name, jsonvalue.Quote(value))
 		}
 		return number, nil
 	}
@@ -99,7 +99,7 @@ func KnobEnv() []kv {
 	var out []kv
 	for _, name := range knobOrder {
 		if os.Getenv(KnobPrefix+name) != "" {
-			out = append(out, kv{KnobPrefix + name, pyjson.FormatG(knob(name))})
+			out = append(out, kv{KnobPrefix + name, jsonvalue.FormatG(knob(name))})
 		}
 	}
 	return out
@@ -117,7 +117,7 @@ func RunnerEnv() []kv {
 }
 
 // LabelOf is the job's window or tab (and pane) label.
-func LabelOf(name any) string { return "job-" + pyjson.Str(name) }
+func LabelOf(name any) string { return "job-" + jsonvalue.Str(name) }
 
 // Now is time.time().
 func Now() float64 { return float64(time.Now().UnixMicro()) / 1e6 }
@@ -152,7 +152,7 @@ var (
 // PidStarted is when the live process pid started, as `ps -o lstart=` prints it in the C locale and UTC, or "". A
 // start time read is kept StartedCacheS seconds (safe for concurrent callers); "" (ps could not tell) is not kept.
 func PidStarted(pid any) string {
-	number, _ := pyjson.Int(pid)
+	number, _ := jsonvalue.Int(pid)
 	if !shared.PidAlive(pid) {
 		startedMu.Lock()
 		delete(startedCache, number)
@@ -218,7 +218,7 @@ var SubcommandPrograms = map[string]bool{}
 func init() {
 	for _, name := range strings.Fields(`agent-memory apk apt apt-get asdf aws az bazel brew bun cargo cmake colima conda deno direnv dnf docker doctl
 dotnet dpkg engram flatpak fly flyctl forge-task gcloud gh git glab go gradle gsutil hatch hcloud helm herdr
-herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomux loomux-job
+herdr-job herdr-service hg jj journalctl just kubectl kustomize lane launchctl limactl loomem loomux loomux-job
 loomux-service make mamba mise mux mux-job mux-service mvn nerdctl netlify next nix npm nx openssl orb orbctl
 packer pacman pdm pi-memory pip pip3 pipx playwright pnpm podman poetry prisma pulumi railway rex ruff rustup
 service snap supabase svn swift systemctl tailscale terraform tmux tofu turbo uv vagrant vastai vercel vite
@@ -396,12 +396,12 @@ func (s *Store) WritePrivate(path, text string) error {
 
 // WriteRecord writes the record as json.dumps(data, indent=2, sort_keys=True) + "\n".
 func (s *Store) WriteRecord(name string, data Record) error {
-	return s.WritePrivate(s.PathOf(name, ".json"), pyjson.DumpIndent(data, 2, true)+"\n")
+	return s.WritePrivate(s.PathOf(name, ".json"), jsonvalue.DumpIndent(data, 2, true)+"\n")
 }
 
 // WriteNewRecord writes a new job's record under StateDir, whatever directory an earlier run of the name used.
 func (s *Store) WriteNewRecord(name string, data Record) error {
-	return s.WritePrivate(s.NewPath(name, ".json"), pyjson.DumpIndent(data, 2, true)+"\n")
+	return s.WritePrivate(s.NewPath(name, ".json"), jsonvalue.DumpIndent(data, 2, true)+"\n")
 }
 
 // Locked runs fn under the lock of every read-modify-write of the records: the record directory's, then the former
@@ -553,7 +553,7 @@ func StateOf(data Record, identity bool) string {
 // Seconds is a duration as the job's messages say it (12.3 s, 4m05s, 2h07m).
 func Seconds(value float64) string {
 	if value < 60 {
-		return pyjson.FormatF(value, 1) + " s"
+		return jsonvalue.FormatF(value, 1) + " s"
 	}
 	minutes, rest := int(value)/60, int(value)%60
 	if minutes < 60 {
@@ -729,11 +729,11 @@ func LaneLive(lane string) bool {
 // OtherLiveLane is the live lane that owns this record when it is not the caller's ("" for none).
 func OtherLiveLane(data Record) string {
 	lane := data.Value("owner_lane")
-	if !pyjson.Truthy(lane) || pyjson.Eq(lane, shared.LaneVarValue("", nil)) {
+	if !jsonvalue.Truthy(lane) || jsonvalue.Eq(lane, shared.LaneVarValue("", nil)) {
 		return ""
 	}
-	if LaneLive(pyjson.Str(lane)) {
-		return pyjson.Str(lane)
+	if LaneLive(jsonvalue.Str(lane)) {
+		return jsonvalue.Str(lane)
 	}
 	return ""
 }
@@ -748,7 +748,7 @@ func GroupAlive(pgid int) bool {
 func Ago(at, now float64) string {
 	value := max(0, now-at)
 	if value >= 86400 {
-		return pyjson.FormatF(value/86400, 1) + " d"
+		return jsonvalue.FormatF(value/86400, 1) + " d"
 	}
 	return Seconds(value)
 }

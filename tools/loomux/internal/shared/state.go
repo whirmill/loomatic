@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"golang.org/x/sys/unix"
 )
 
@@ -132,7 +132,7 @@ var (
 
 // WriteJSON writes a JSON state record atomically, as json.dumps(data) prints it.
 func WriteJSON(path string, data any, fsync bool) error {
-	return ReplaceFile(path, []byte(pyjson.Dump(data)), fsync, 0o644)
+	return ReplaceFile(path, []byte(jsonvalue.Dump(data)), fsync, 0o644)
 }
 
 // WritePrivate replaces path with data atomically, readable by this user only (0600) from its first byte.
@@ -141,12 +141,12 @@ func WritePrivate(path string, data []byte, fsync bool) error {
 }
 
 // ReadJSON is a JSON state record, nil when it is missing, unreadable or not a JSON object.
-func ReadJSON(path string) *pyjson.Object { return pyjson.ReadObject(path) }
+func ReadJSON(path string) *jsonvalue.Object { return jsonvalue.ReadObject(path) }
 
 // PidAlive is whether a process with this pid exists (one of another user's counts; a reused pid counts too).
 // Anything but a positive int (a bool, a string, a pid beyond the C int range) is no process.
 func PidAlive(pid any) bool {
-	number, ok := pyjson.Int(pid)
+	number, ok := jsonvalue.Int(pid)
 	if !ok || number <= 0 || number > 1<<31-1 {
 		return false
 	}
@@ -207,7 +207,7 @@ func PidIdentity(pid any) (bool, string) {
 	if !PidAlive(pid) {
 		return false, ""
 	}
-	number, _ := pyjson.Int(pid)
+	number, _ := jsonvalue.Int(pid)
 	stdout, _, code, err := runBounded([]string{"ps", "-o", "stat=,lstart=", "-p", strconv.FormatInt(number, 10)},
 		psEnv(true), psTimeout)
 	if err != nil {

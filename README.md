@@ -5,15 +5,18 @@ on which many agents' threads are woven into one piece of work.
 
 Loomatic is three things:
 
-- **an installer** (`installer/`, entry point `installer/sync`: the Go installer `tools/installer`, built with a pinned
-  Go) that syncs versioned sources into `$HOME` as real files and builds its Go commands;
+- **an installer** (`installer/`, its one entry point `installer/sync`, run from the checkout, not from PATH: the Go
+  installer `tools/installer`, built with a pinned Go) that syncs versioned sources into `$HOME` as real files and builds
+  its Go commands;
 - **a suite of products**, each a Go unit under `tools/`: [loomux](tools/loomux/README.md) (the multiplexer layer:
-  lanes, jobs and services on Rex and Herdr), `agent-memory` (one shared Engram memory per repository, `tools/engram`),
-  `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `discord-bot` (`tools/discord`), the GPU
-  kits (Colab, Vast.ai and Azure serving models for Pi, `tools/gpu`) and the helpers (`tools/helpers`: `via-egress`,
-  `wt-hydrate`, `browser-session`, `focused-checks`, ...);
+  lanes, jobs and services on Rex and Herdr), `loomem` (one shared Engram memory per repository, `tools/engram`),
+  `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `loomcord` (the Discord bot CLI,
+  `tools/discord`), the GPU kits (Colab, Vast.ai and Azure serving models for Pi, `tools/gpu`) and the helpers
+  (`tools/helpers`: `via-egress`, `wt-hydrate`, `browser-session`, `focused-checks`, ...);
 - **configuration**: shell, editor, terminal and Git, plus a managed baseline for the Pi, Claude Code, Codex and
   Antigravity CLIs, one root contract rendered for each, and shared skills.
+
+*Loomatic* names the whole suite (`loomux`, `loomem`, `loomgpu`, `loomcord`, `lane`, `forge-task`, helpers); no command claims `loomatic`.
 
 Together they orchestrate AI coding agents as separate root sessions across harnesses. loomux runs on the Rex and Herdr
 terminal multiplexers:

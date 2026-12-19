@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -112,11 +112,11 @@ func rexRun(args []string, timeout float64, keepScope bool, binary string, extra
 }
 
 // RexJSON is one rex call's JSON object.
-func RexJSON(timeout float64, keepScope bool, args ...string) (*pyjson.Object, error) {
+func RexJSON(timeout float64, keepScope bool, args ...string) (*jsonvalue.Object, error) {
 	return rexJSONCall(timeout, keepScope, args...)
 }
 
-func rexJSON(timeout float64, keepScope bool, args ...string) (*pyjson.Object, error) {
+func rexJSON(timeout float64, keepScope bool, args ...string) (*jsonvalue.Object, error) {
 	text, err := RexRun(args, timeout, keepScope, "", nil)
 	if err != nil {
 		return nil, err
@@ -138,8 +138,8 @@ func codexDialog(lines []string) string {
 	return ""
 }
 
-func signInRecord(record *pyjson.Object, kind string) bool {
-	return kind == "agy" && pyjson.Eq(record.Value("state"), "blocked") && pyjson.Eq(record.Value("kind"), "auth")
+func signInRecord(record *jsonvalue.Object, kind string) bool {
+	return kind == "agy" && jsonvalue.Eq(record.Value("state"), "blocked") && jsonvalue.Eq(record.Value("kind"), "auth")
 }
 
 func signingIn(lines []string) bool {
@@ -152,29 +152,29 @@ func signingIn(lines []string) bool {
 	return last != "" && agySigningIn.MatchString(last)
 }
 
-func pidOf(object *pyjson.Object) any { return object.Value("pid") }
+func pidOf(object *jsonvalue.Object) any { return object.Value("pid") }
 
 // goneIn is the runner's shell in front (its harness exited), or no process left and a last exit.
-func goneIn(process *pyjson.Object) bool {
+func goneIn(process *jsonvalue.Object) bool {
 	child, front := process.Object("child"), process.Object("foreground")
-	if !pyjson.Truthy(pidOf(child)) && process.Value("last_exit") != nil {
+	if !jsonvalue.Truthy(pidOf(child)) && process.Value("last_exit") != nil {
 		return true
 	}
 	name, _ := front.Value("name").(string)
-	return pyjson.Truthy(pidOf(child)) && pyjson.Eq(pidOf(child), pidOf(front)) && Shells[name]
+	return jsonvalue.Truthy(pidOf(child)) && jsonvalue.Eq(pidOf(child), pidOf(front)) && Shells[name]
 }
 
 // runnerIn is the block's child no longer a shell: Rex's login shell exec'd the runner.
-func runnerIn(process *pyjson.Object) bool {
+func runnerIn(process *jsonvalue.Object) bool {
 	child := process.Object("child")
 	name, _ := child.Value("name").(string)
-	return pyjson.Truthy(pidOf(child)) && !Shells[name]
+	return jsonvalue.Truthy(pidOf(child)) && !Shells[name]
 }
 
 // runningIn is something other than the runner holding the terminal: the harness.
-func runningIn(process *pyjson.Object) bool {
+func runningIn(process *jsonvalue.Object) bool {
 	child, front := process.Object("child"), process.Object("foreground")
-	return pyjson.Truthy(pidOf(front)) && !pyjson.Eq(pidOf(front), pidOf(child))
+	return jsonvalue.Truthy(pidOf(front)) && !jsonvalue.Eq(pidOf(front), pidOf(child))
 }
 
 // runnerSaid is the runner's own line after its harness exited among lines.
@@ -273,7 +273,7 @@ func (r *RexBackend) Unresponsive() string   { return "rex_unresponsive" }
 func (r *RexBackend) RestoresIdentity() bool { return false }
 
 // OwnPane is the caller's Rex block (REX_BLOCK).
-func (r *RexBackend) OwnPane() (*pyjson.Object, error) {
+func (r *RexBackend) OwnPane() (*jsonvalue.Object, error) {
 	block := os.Getenv("REX_BLOCK")
 	if block == "" {
 		return nil, Fail("cannot find your own Rex block: REX_BLOCK is unset (not in a Rex terminal). Pass " +
@@ -286,10 +286,10 @@ func (r *RexBackend) OwnPane() (*pyjson.Object, error) {
 	}
 	row := info.Object("block")
 	pane := row.Value("block_id")
-	if !pyjson.Truthy(pane) {
+	if !jsonvalue.Truthy(pane) {
 		pane = block
 	}
-	return pyjson.NewObject("pane_id", pane, "tab_id", row.Value("window_id"), "workspace_id",
+	return jsonvalue.NewObject("pane_id", pane, "tab_id", row.Value("window_id"), "workspace_id",
 		info.Value("session_id"), "label", row.Value("label")), nil
 }
 
@@ -303,7 +303,7 @@ func (r *RexBackend) ResolveWorkspace(target string) (string, error) {
 }
 
 // Panes is every block of every session; timeout bounds the listing together.
-func (r *RexBackend) Panes(timeout *float64) ([]*pyjson.Object, error) {
+func (r *RexBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 	var deadline time.Time
 	if timeout != nil {
 		deadline = time.Now().Add(seconds(*timeout))
@@ -326,10 +326,10 @@ func (r *RexBackend) Panes(timeout *float64) ([]*pyjson.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := []*pyjson.Object{}
-	items, _ := pyjson.List(sessions.Value("sessions"))
+	rows := []*jsonvalue.Object{}
+	items, _ := jsonvalue.List(sessions.Value("sessions"))
 	for _, item := range items {
-		session, ok := item.(*pyjson.Object)
+		session, ok := item.(*jsonvalue.Object)
 		if !ok || !session.Truthy("session_id") {
 			continue
 		}
@@ -337,7 +337,7 @@ func (r *RexBackend) Panes(timeout *float64) ([]*pyjson.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		found, err := RexJSON(limit, false, "block", "ls", "-s", pyjson.Str(session.Value("session_id")), "--json",
+		found, err := RexJSON(limit, false, "block", "ls", "-s", jsonvalue.Str(session.Value("session_id")), "--json",
 			"--short=false")
 		if err != nil {
 			if rexStatus(err) == rexNotFound {
@@ -346,36 +346,36 @@ func (r *RexBackend) Panes(timeout *float64) ([]*pyjson.Object, error) {
 			return nil, err
 		}
 		for _, row := range objects(found.Value("blocks")) {
-			rows = append(rows, pyjson.NewObject("pane_id", row.Value("block_id"), "label", row.Value("label")))
+			rows = append(rows, jsonvalue.NewObject("pane_id", row.Value("block_id"), "label", row.Value("label")))
 		}
 	}
 	return rows, nil
 }
 
 // BlockOf is the block a lane name or block ID stands for, with the lane's record (empty when none).
-func (r *RexBackend) BlockOf(target string, record *pyjson.Object) (string, *pyjson.Object) {
+func (r *RexBackend) BlockOf(target string, record *jsonvalue.Object) (string, *jsonvalue.Object) {
 	if strings.HasPrefix(target, "block:") {
 		if record != nil {
 			return target, record
 		}
 		for _, row := range rexLaneRecords(".lane") {
-			if pyjson.Eq(row.Record.Value("pane_id"), target) {
+			if jsonvalue.Eq(row.Record.Value("pane_id"), target) {
 				return target, row.Record
 			}
 		}
-		return target, pyjson.NewObject()
+		return target, jsonvalue.NewObject()
 	}
 	if record.Len() == 0 {
 		record = LaneRecord(target)
 	}
-	if pane, ok := record.Value("pane_id").(string); ok && pyjson.Eq(record.Value("backend"), "rex") {
+	if pane, ok := record.Value("pane_id").(string); ok && jsonvalue.Eq(record.Value("backend"), "rex") {
 		return pane, record
 	}
 	return "", record
 }
 
 // Status is the block's root status record now (one program_status call).
-func (r *RexBackend) Status(block string) (*pyjson.Object, error) {
+func (r *RexBackend) Status(block string) (*jsonvalue.Object, error) {
 	answer, err := RexJSON(0, false, "block", "call", "-b", block, "program_status")
 	if err != nil {
 		return nil, err
@@ -388,7 +388,7 @@ func (r *RexBackend) Status(block string) (*pyjson.Object, error) {
 }
 
 // Process is the block's processes: its child (the runner) and foreground job.
-func (r *RexBackend) Process(block string) (*pyjson.Object, error) {
+func (r *RexBackend) Process(block string) (*jsonvalue.Object, error) {
 	return RexJSON(0, false, "block", "call", "-b", block, "process")
 }
 
@@ -410,7 +410,7 @@ func (r *RexBackend) CaptureLines(block string) []string {
 }
 
 // look is Look with the block's root status record a caller has just read (found; read when !read).
-func (r *RexBackend) look(lane string, record *pyjson.Object, found *pyjson.Object, read bool) Look {
+func (r *RexBackend) look(lane string, record *jsonvalue.Object, found *jsonvalue.Object, read bool) Look {
 	block, record := r.BlockOf(lane, record)
 	if block == "" {
 		return Look{Error: "agent_not_found"}
@@ -457,7 +457,7 @@ func (r *RexBackend) look(lane string, record *pyjson.Object, found *pyjson.Obje
 }
 
 // Look is (block, state, error, note) of the lane's harness now.
-func (r *RexBackend) Look(lane string, restore bool, record *pyjson.Object) Look {
+func (r *RexBackend) Look(lane string, restore bool, record *jsonvalue.Object) Look {
 	return r.look(lane, record, nil, false)
 }
 
@@ -469,7 +469,7 @@ func (r *RexBackend) LookTime(pane string) *float64 {
 	return nil
 }
 
-func (r *RexBackend) RestoreIdentity(string, *pyjson.Object) bool { return false }
+func (r *RexBackend) RestoreIdentity(string, *jsonvalue.Object) bool { return false }
 
 // AgentName is the lane recorded in this block (Rex names no agents).
 func (r *RexBackend) AgentName(pane string) (string, error) { return RecordedLane(pane), nil }
@@ -554,9 +554,9 @@ var (
 )
 
 func (r *RexBackend) paste(block, text string, session any) error {
-	payload := pyjson.NewObject("session_id", session, "block_id", block,
-		"event", pyjson.NewObject("type", "paste", "payload", pyjson.NewObject("text", text)))
-	_, err := pasteRun([]string{"api", "call", "block.event", pyjson.Dump(payload)}, 0, false, "", nil)
+	payload := jsonvalue.NewObject("session_id", session, "block_id", block,
+		"event", jsonvalue.NewObject("type", "paste", "payload", jsonvalue.NewObject("text", text)))
+	_, err := pasteRun([]string{"api", "call", "block.event", jsonvalue.Dump(payload)}, 0, false, "", nil)
 	if err == nil || rexStatus(err) != rexNotFound {
 		return err
 	}
@@ -565,11 +565,11 @@ func (r *RexBackend) paste(block, text string, session any) error {
 		return failure
 	}
 	fresh := info.Value("session_id")
-	if !pyjson.Truthy(fresh) || pyjson.Eq(fresh, session) {
+	if !jsonvalue.Truthy(fresh) || jsonvalue.Eq(fresh, session) {
 		return err
 	}
 	payload.Set("session_id", fresh)
-	_, err = pasteRun([]string{"api", "call", "block.event", pyjson.Dump(payload)}, 0, false, "", nil)
+	_, err = pasteRun([]string{"api", "call", "block.event", jsonvalue.Dump(payload)}, 0, false, "", nil)
 	return err
 }
 
@@ -603,12 +603,12 @@ func (r *RexBackend) Submit(lane, text string) (*string, string, string) {
 	if state == "blocked" {
 		message := fmt.Sprintf("Rex lane %s is waiting on a dialog, nothing was sent. Read the dialog in full.", lane)
 		if note != "" {
-			message += fmt.Sprintf(" It says: %s.", pyjson.Quote(cut(note, 300)))
+			message += fmt.Sprintf(" It says: %s.", jsonvalue.Quote(cut(note, 300)))
 		}
 		return &message, "", ""
 	}
 	session := record.Value("workspace_id")
-	if !pyjson.Truthy(session) {
+	if !jsonvalue.Truthy(session) {
 		info, err := RexJSON(0, false, "block", "inspect", block, "--json")
 		if err != nil {
 			code, _ := muxCode(err)
@@ -648,7 +648,7 @@ func (r *RexBackend) Submit(lane, text string) (*string, string, string) {
 }
 
 // awaitSubmitted is what the submission showed within SubmitS: working, blocked or exited; "" when nothing showed.
-func (r *RexBackend) awaitSubmitted(block string, before *pyjson.Object, stream *provider.EventStream) (string,
+func (r *RexBackend) awaitSubmitted(block string, before *jsonvalue.Object, stream *provider.EventStream) (string,
 	error) {
 	deadline := rexNow().Add(seconds(SubmitS))
 	stamp := before.Value("updated_at")
@@ -667,12 +667,12 @@ func (r *RexBackend) awaitSubmitted(block string, before *pyjson.Object, stream 
 				if mine != nil && parsed != nil {
 					newer = mine.After(parsed.Time)
 				} else {
-					newer = !pyjson.Eq(found.Value("updated_at"), stamp)
+					newer = !jsonvalue.Eq(found.Value("updated_at"), stamp)
 				}
-				if pyjson.Eq(found.Value("state"), "blocked") {
+				if jsonvalue.Eq(found.Value("state"), "blocked") {
 					return "blocked", nil
 				}
-				if pyjson.Eq(found.Value("state"), "working") || newer {
+				if jsonvalue.Eq(found.Value("state"), "working") || newer {
 					return "working", nil
 				}
 			} else {
@@ -760,7 +760,7 @@ func (r *RexBackend) ShellPID(pane string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	pid, ok := pyjson.Int(process.Object("child").Value("pid"))
+	pid, ok := jsonvalue.Int(process.Object("child").Value("pid"))
 	if !ok {
 		return 0, fmt.Errorf("KeyError: 'pid'")
 	}
@@ -777,26 +777,26 @@ func (r *RexBackend) WorkspaceLabel(session string) string {
 		return ""
 	}
 	for _, row := range objects(result.Value("sessions")) {
-		if pyjson.Eq(row.Value("session_id"), session) && row.Truthy("label") {
-			return pyjson.Str(row.Value("label"))
+		if jsonvalue.Eq(row.Value("session_id"), session) && row.Truthy("label") {
+			return jsonvalue.Str(row.Value("label"))
 		}
 	}
 	return ""
 }
 
 // HostSession is this machine's session for a forwarded start: (its ID, nil), or (its label, {"create_session"}).
-func (r *RexBackend) HostSession(label string) (string, *pyjson.Object, error) {
+func (r *RexBackend) HostSession(label string) (string, *jsonvalue.Object, error) {
 	project := orDefault(label, "lanes")
 	result, err := RexJSON(0, false, "ls", "--json")
 	if err != nil {
 		return "", nil, err
 	}
 	for _, row := range objects(result.Value("sessions")) {
-		if pyjson.Eq(row.Value("label"), project) && row.Truthy("session_id") {
-			return pyjson.Str(row.Value("session_id")), nil, nil
+		if jsonvalue.Eq(row.Value("label"), project) && row.Truthy("session_id") {
+			return jsonvalue.Str(row.Value("session_id")), nil, nil
 		}
 	}
-	return project, pyjson.NewObject("create_session", project), nil
+	return project, jsonvalue.NewObject("create_session", project), nil
 }
 
 // withPair is env with key set to value: replaced where it is (a dict's update), else appended.
@@ -812,8 +812,8 @@ func withPair(env [][2]string, key, value string) [][2]string {
 }
 
 // OpenLane is the lane's window (labeled after the lane) running the lane runner.
-func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Object, movedCwd bool, env [][2]string,
-	argv []string, generation string) (*pyjson.Object, error) {
+func (r *RexBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
+	argv []string, generation string) (*jsonvalue.Object, error) {
 	env = withPair(env, shared.LaneVar+"_GENERATION", generation) // {**env, ...}: once, in its place
 	var forward [][2]string
 	constants, marker := os.Getenv(shared.TestConstants), os.Getenv(shared.TestMarker)
@@ -843,8 +843,8 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Objec
 	}
 	command := append(append([]string{"--"}, runnerArgv()...), name, "--generation", generation, "--cwd", cwd, "--")
 	command = append(command, argv...)
-	var opened *pyjson.Object
-	if session := pyjson.Str(created.Value("create_session")); created.Truthy("create_session") {
+	var opened *jsonvalue.Object
+	if session := jsonvalue.Str(created.Value("create_session")); created.Truthy("create_session") {
 		args := append(append([]string{"new", session, "--window", name, "-c", cwd, "--interactive", "--json"},
 			flags...), command...)
 		made, err := RexJSON(0, false, args...)
@@ -852,11 +852,11 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Objec
 			return nil, err
 		}
 		windows := objects(made.Value("initial_windows"))
-		first := pyjson.NewObject()
+		first := jsonvalue.NewObject()
 		if len(windows) > 0 {
 			first = windows[0]
 		}
-		opened = pyjson.NewObject("window_id", first.Value("window_id"), "block_ids", first.Value("block_ids"),
+		opened = jsonvalue.NewObject("window_id", first.Value("window_id"), "block_ids", first.Value("block_ids"),
 			"session_id", made.Value("session_id"))
 	} else {
 		args := append(append([]string{"window", "new", name, "-s", workspace, "-c", cwd, "--focus=false",
@@ -867,14 +867,14 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *pyjson.Objec
 		}
 	}
 	block := ""
-	if ids, _ := pyjson.List(opened.Value("block_ids")); len(ids) > 0 {
-		block = pyjson.Str(ids[0])
+	if ids, _ := jsonvalue.List(opened.Value("block_ids")); len(ids) > 0 {
+		block = jsonvalue.Str(ids[0])
 	}
 	if block == "" {
 		return nil, Fail("rex window new returned no block")
 	}
-	result := pyjson.NewObject("tab", pyjson.NewObject("tab_id", opened.Value("window_id")),
-		"root_pane", pyjson.NewObject("pane_id", block))
+	result := jsonvalue.NewObject("tab", jsonvalue.NewObject("tab_id", opened.Value("window_id")),
+		"root_pane", jsonvalue.NewObject("pane_id", block))
 	if opened.Truthy("session_id") {
 		result.Set("workspace_id", opened.Value("session_id"))
 	}
@@ -901,7 +901,7 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 	var stillDigest string
 	var stillAt time.Time
 	still := false
-	process := pyjson.NewObject()
+	process := jsonvalue.NewObject()
 	var screen []string
 	exitedText := func() string {
 		tailLine := "(empty screen)"
@@ -909,7 +909,7 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 			tailLine = screen[len(screen)-1]
 		}
 		return fmt.Sprintf("%s: its %s exited at startup; its screen ends with %s", name, kind,
-			pyjson.Quote(cut(tailLine, 200)))
+			jsonvalue.Quote(cut(tailLine, 200)))
 	}
 	agentBlockedKind := provider.Has(r, shared.AgentBlockedKind)
 	round := func() (bool, error) {
@@ -927,7 +927,7 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 					return false, err
 				}
 				if again != nil && signInRecord(again, kind) {
-					if pyjson.Eq(again.Value("updated_at"), found.Value("updated_at")) {
+					if jsonvalue.Eq(again.Value("updated_at"), found.Value("updated_at")) {
 						return false, Fail("%s: agy is not signed in (%s) (login_required)", name,
 							provider.StatusNote(again))
 					}
@@ -941,7 +941,7 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 			if state == "blocked" {
 				return false, Fail("%s stopped on a dialog (%s) (agent_not_ready)", name, orDefault(note, "blocked"))
 			}
-			if pyjson.Eq(found.Value("state"), "error") {
+			if jsonvalue.Eq(found.Value("state"), "error") {
 				return false, StartupError(name, orDefault(note, "error"))
 			}
 			if state != "" {
@@ -980,9 +980,9 @@ func (r *RexBackend) StartAgent(name, kind, pane string, env [][2]string, argv [
 				return false, Fail("%s", exitedText())
 			}
 			if signing {
-				return false, Fail("%s: agy was still signing in after %s s (timeout)", name, pyjson.FormatG(readyS))
+				return false, Fail("%s: agy was still signing in after %s s (timeout)", name, jsonvalue.FormatG(readyS))
 			}
-			return false, Fail("%s: not ready within %s s (timeout)", name, pyjson.FormatG(readyS))
+			return false, Fail("%s: not ready within %s s (timeout)", name, jsonvalue.FormatG(readyS))
 		}
 		return false, nil
 	}

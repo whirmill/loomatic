@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // LaneCommand is a plain command on one forwarded lane: its output relayed, its records taken, its exit code.
-func LaneCommand(lane string, record *pyjson.Object, argv []string, files []any, timeout float64) (int, error) {
+func LaneCommand(lane string, record *jsonvalue.Object, argv []string, files []any, timeout float64) (int, error) {
 	command := NewCommand(argv...)
 	if files != nil {
 		command.Files = files
@@ -40,9 +40,9 @@ func LaneCommand(lane string, record *pyjson.Object, argv []string, files []any,
 		applyAnswer(answer)
 	}
 	if answer.Code == 0 && len(argv) > 0 && argv[0] == "brief" {
-		there, ok := answer.Trailer.Object("records").Value(lane).(*pyjson.Object)
-		if ok && pyjson.Eq(there.Value("pane_id"), record.Value("pane_id")) {
-			fields := pyjson.NewObject()
+		there, ok := answer.Trailer.Object("records").Value(lane).(*jsonvalue.Object)
+		if ok && jsonvalue.Eq(there.Value("pane_id"), record.Value("pane_id")) {
+			fields := jsonvalue.NewObject()
 			for _, key := range BriefKeys {
 				if value, has := there.Get(key); has {
 					fields.Set(key, value)
@@ -58,17 +58,17 @@ func LaneCommand(lane string, record *pyjson.Object, argv []string, files []any,
 var BriefKeys = []string{"brief", "brief_result", "brief_writer", "brief_note"}
 
 // BriefFields is the brief fields, well formed; {} for anything else.
-func BriefFields(value any) *pyjson.Object {
-	object, ok := value.(*pyjson.Object)
+func BriefFields(value any) *jsonvalue.Object {
+	object, ok := value.(*jsonvalue.Object)
 	if !ok {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
 	brief, _ := object.Value("brief").(string)
 	result, _ := object.Value("brief_result").(string)
 	if brief == "" || result == "" {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
-	out := pyjson.NewObject("brief", brief, "brief_result", result)
+	out := jsonvalue.NewObject("brief", brief, "brief_result", result)
 	if writes, ok := object.Value("brief_writer").(bool); ok {
 		out.Set("brief_writer", writes)
 	}
@@ -79,7 +79,7 @@ func BriefFields(value any) *pyjson.Object {
 }
 
 // KeepBrief keeps a forwarded lane's brief fields in its pointer here.
-func KeepBrief(lane string, fields *pyjson.Object) {
+func KeepBrief(lane string, fields *jsonvalue.Object) {
 	current := Pointer(lane)
 	if current != nil && fields.Len() > 0 {
 		writeJSON(PointerPath(lane), merge(current, fields))
@@ -87,7 +87,7 @@ func KeepBrief(lane string, fields *pyjson.Object) {
 }
 
 // ForwardBrief is `brief` of a forwarded lane.
-func ForwardBrief(args BriefArgs, record *pyjson.Object) (int, error) {
+func ForwardBrief(args BriefArgs, record *jsonvalue.Object) (int, error) {
 	command := NewCommand("brief", args.Lane)
 	task, err := TextFile(args.Task)
 	if err != nil {
@@ -114,7 +114,7 @@ func ForwardBrief(args BriefArgs, record *pyjson.Object) (int, error) {
 }
 
 // ForwardPut is `put` of a forwarded lane.
-func ForwardPut(lane string, record *pyjson.Object, source, name string) (int, error) {
+func ForwardPut(lane string, record *jsonvalue.Object, source, name string) (int, error) {
 	if name == "" {
 		name = baseName(source)
 	}
@@ -128,7 +128,7 @@ func ForwardPut(lane string, record *pyjson.Object, source, name string) (int, e
 }
 
 // ForwardRead is `read` of a forwarded lane.
-func ForwardRead(lane string, record *pyjson.Object, lines int) (int, error) {
+func ForwardRead(lane string, record *jsonvalue.Object, lines int) (int, error) {
 	argv := []string{"read", lane}
 	if lines != 0 {
 		argv = append(argv, "--lines", fmt.Sprint(lines))
@@ -137,7 +137,7 @@ func ForwardRead(lane string, record *pyjson.Object, lines int) (int, error) {
 }
 
 // ForwardResult is `result` of a forwarded lane.
-func ForwardResultCommand(lane string, record *pyjson.Object, path string, lines int) (int, error) {
+func ForwardResultCommand(lane string, record *jsonvalue.Object, path string, lines int) (int, error) {
 	argv := []string{"result", lane}
 	if path != "" {
 		argv = append(argv, "--file", path)
@@ -146,8 +146,8 @@ func ForwardResultCommand(lane string, record *pyjson.Object, path string, lines
 }
 
 // ForwardClose is `close` of one forwarded lane on its machine: (closed, why not).
-func ForwardClose(name string, record *pyjson.Object, args CloseArgs) (bool, string, error) {
-	argv := []string{"close", name, "--timeout-min", pyjson.FormatG(args.TimeoutMin)}
+func ForwardClose(name string, record *jsonvalue.Object, args CloseArgs) (bool, string, error) {
+	argv := []string{"close", name, "--timeout-min", jsonvalue.FormatG(args.TimeoutMin)}
 	for _, flag := range []struct {
 		name  string
 		given bool
@@ -170,7 +170,7 @@ func ForwardClose(name string, record *pyjson.Object, args CloseArgs) (bool, str
 	if answer.Refused() == "stale" {
 		DropPointer(name, record)
 		return false, fmt.Sprintf("%s: its pointer here was stale (the lane is gone on %s, or the name is another "+
-			"lane's there): dropped, nothing was closed there", name, pyjson.Str(record.Value("machine"))), nil
+			"lane's there): dropped, nothing was closed there", name, jsonvalue.Str(record.Value("machine"))), nil
 	}
 	if answer.Refused() != "" {
 		return false, "", nil
@@ -185,12 +185,12 @@ func ForwardClose(name string, record *pyjson.Object, args CloseArgs) (bool, str
 }
 
 // remoteRowDefaults is a forwarded lane's row when its machine did not list it.
-func remoteRowDefaults(lane string, record *pyjson.Object, state string) *pyjson.Object {
+func remoteRowDefaults(lane string, record *jsonvalue.Object, state string) *jsonvalue.Object {
 	depth := record.Value("depth")
-	if !pyjson.Truthy(depth) {
+	if !jsonvalue.Truthy(depth) {
 		depth = 1
 	}
-	return pyjson.NewObject("lane", lane, "pane_id", record.Value("pane_id"), "kind", record.Value("kind"),
+	return jsonvalue.NewObject("lane", lane, "pane_id", record.Value("pane_id"), "kind", record.Value("kind"),
 		"state", state, "marks", []any{}, "warnings", []any{}, "result", nil, "result_file", nil, "owed", []any{},
 		"jobs", nil, "heavy", []any{}, "depth", depth, "parent", record.Value("parent"), "role", record.Value("role"),
 		"route", nil, "branch", record.Value("branch"), "coordinator", record.Value("coordinator"), "orphaned", false,
@@ -198,11 +198,11 @@ func remoteRowDefaults(lane string, record *pyjson.Object, state string) *pyjson
 }
 
 // StatusRows is the forwarded lanes' rows, one `status --json` per machine; (rows, warnings).
-func StatusRows(coordinators map[string]bool) ([]*pyjson.Object, []string) {
+func StatusRows(coordinators map[string]bool) ([]*jsonvalue.Object, []string) {
 	groups := map[string][]LaneRecordPair{}
 	for _, row := range Pointers() {
 		if coordinators == nil || coordinators[textOf(row.Record.Value("coordinator"))] {
-			label := pyjson.Str(row.Record.Value("machine"))
+			label := jsonvalue.Str(row.Record.Value("machine"))
 			groups[label] = append(groups[label], row)
 		}
 	}
@@ -211,7 +211,7 @@ func StatusRows(coordinators map[string]bool) ([]*pyjson.Object, []string) {
 		labels = append(labels, label)
 	}
 	sort.Strings(labels)
-	var rows []*pyjson.Object
+	var rows []*jsonvalue.Object
 	var warnings []string
 	for _, label := range labels {
 		lanes := groups[label]
@@ -223,7 +223,7 @@ func StatusRows(coordinators map[string]bool) ([]*pyjson.Object, []string) {
 		var found []any
 		answer, err := Call(TargetOf(lanes[0].Record), command, CallOptions{Timeout: ShortS()})
 		if err == nil {
-			value, parseErr := pyjson.Loads(orDefault(answer.Stdout, "[]"))
+			value, parseErr := jsonvalue.DecodeString(orDefault(answer.Stdout, "[]"))
 			if parseErr != nil {
 				err = Fail("%s", jsonErrorText(parseErr))
 			} else {
@@ -234,15 +234,15 @@ func StatusRows(coordinators map[string]bool) ([]*pyjson.Object, []string) {
 			warnings = append(warnings, fmt.Sprintf("on %s: %s", label, errText(err)))
 			found, failed = nil, true
 		}
-		byName := map[string]*pyjson.Object{}
+		byName := map[string]*jsonvalue.Object{}
 		for _, item := range found {
-			if row, ok := item.(*pyjson.Object); ok {
-				byName[pyjson.Str(row.Value("lane"))] = row
+			if row, ok := item.(*jsonvalue.Object); ok {
+				byName[jsonvalue.Str(row.Value("lane"))] = row
 			}
 		}
 		for _, pair := range lanes {
 			row := byName[pair.Lane]
-			if row == nil || !pyjson.Eq(row.Value("pane_id"), pair.Record.Value("pane_id")) {
+			if row == nil || !jsonvalue.Eq(row.Value("pane_id"), pair.Record.Value("pane_id")) {
 				state := "unknown: not listed there (closed, or the name is another lane's: lane close drops the pointer)"
 				if failed {
 					state = fmt.Sprintf("unknown: %s not answering", label)
@@ -250,24 +250,24 @@ func StatusRows(coordinators map[string]bool) ([]*pyjson.Object, []string) {
 				row = remoteRowDefaults(pair.Lane, pair.Record, state)
 			}
 			armed := AnyWait(pair.Lane) != nil || row.Truthy("wait_armed")
-			rows = append(rows, merge(row, pyjson.NewObject("machine", label, "wait_armed", armed)))
+			rows = append(rows, merge(row, jsonvalue.NewObject("machine", label, "wait_armed", armed)))
 		}
 	}
 	return rows, warnings
 }
 
 // CheckedLane is the pointer of a lane name; a LaneError for a conflict or a mirrored record (#220).
-func CheckedLane(lane string) (*pyjson.Object, error) {
+func CheckedLane(lane string) (*jsonvalue.Object, error) {
 	record := Pointer(lane)
 	local := StatePath(lane, ".lane")
 	if record != nil && exists(local) {
 		return nil, Fail("%s: both a lane here and a pointer to %s: close one of them", lane,
-			pyjson.Str(record.Value("machine")))
+			jsonvalue.Str(record.Value("machine")))
 	}
 	if record == nil && LaneName.MatchString(lane) {
 		if mirrored := readJSON(local); mirrored != nil && mirrored.Truthy("machine") {
 			return nil, Fail("%s: started on %s before remote lanes were forwarded (#220): its route is retired; close "+
-				"it there by hand, then remove its record here (%s)", lane, pyjson.Str(mirrored.Value("machine")), local)
+				"it there by hand, then remove its record here (%s)", lane, jsonvalue.Str(mirrored.Value("machine")), local)
 		}
 	}
 	return record, nil
@@ -294,14 +294,14 @@ func LastError(answer *Answer) string {
 }
 
 // ForwardSend is a forwarded send's submission (`send --no-wait` there).
-func ForwardSend(lane, text string, brief, newResult bool, record *pyjson.Object) (*Answer, error) {
+func ForwardSend(lane, text string, brief, newResult bool, record *jsonvalue.Object) (*Answer, error) {
 	command := NewCommand("send", lane)
 	command.Lanes = []string{lane}
 	command.Expect.Set(lane, Expected(record))
 	if brief {
 		command.Argv = append(command.Argv, "--brief")
 	} else {
-		command.Argv = append(command.Argv, "--file", command.File(pyjson.NewObject("name", "prompt.txt", "text",
+		command.Argv = append(command.Argv, "--file", command.File(jsonvalue.NewObject("name", "prompt.txt", "text",
 			text)))
 	}
 	if newResult {
@@ -322,7 +322,7 @@ func ForwardSend(lane, text string, brief, newResult bool, record *pyjson.Object
 type Pending struct {
 	Answer *Answer
 	Lanes  []string
-	Record *pyjson.Object
+	Record *jsonvalue.Object
 	Local  bool
 	Who    string
 }
@@ -360,11 +360,11 @@ func asCaller(who string) []string {
 }
 
 // ForwardWait is a forwarded lane's wait: (its outcome message, its exit code, the records to take once delivered).
-func ForwardWait(lane string, timeoutMin float64, closeOnDone bool, asName *string, record *pyjson.Object) (string,
+func ForwardWait(lane string, timeoutMin float64, closeOnDone bool, asName *string, record *jsonvalue.Object) (string,
 	int, *Pending) {
 	target := TargetOf(record)
 	who := DeliveryCaller(asName)
-	argv := []string{"wait", lane, "--foreground", "--no-detach", "--timeout-min", pyjson.FormatG(timeoutMin)}
+	argv := []string{"wait", lane, "--foreground", "--no-detach", "--timeout-min", jsonvalue.FormatG(timeoutMin)}
 	if closeOnDone {
 		argv = append(argv, "--close-on-done")
 	}
@@ -416,7 +416,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 	type group struct {
 		target Target
 		lanes  []string
-		expect *pyjson.Object
+		expect *jsonvalue.Object
 	}
 	var order []string
 	groups := map[string]*group{}
@@ -424,7 +424,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 		record := fanOutPointer(lane)
 		label := ""
 		if record != nil {
-			label = pyjson.Str(record.Value("machine"))
+			label = jsonvalue.Str(record.Value("machine"))
 		}
 		entry, ok := groups[label]
 		if !ok {
@@ -432,7 +432,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 			if record != nil {
 				target = TargetOf(record)
 			}
-			entry = &group{target, nil, pyjson.NewObject()}
+			entry = &group{target, nil, jsonvalue.NewObject()}
 			groups[label] = entry
 			order = append(order, label)
 		}
@@ -458,7 +458,7 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 		entry := groups[label]
 		go func(label string, entry *group) {
 			argv := append([]string{"watch"}, entry.lanes...)
-			argv = append(argv, "--foreground", "--timeout-min", pyjson.FormatG(minutes))
+			argv = append(argv, "--foreground", "--timeout-min", jsonvalue.FormatG(minutes))
 			command := NewCommand(append(argv, asCaller(Caller)...)...)
 			command.Lanes, command.Expect, command.Held, command.Who = entry.lanes, entry.expect, true, Caller
 			started := func(process *exec.Cmd, stdin io.WriteCloser) {
@@ -545,7 +545,7 @@ collect:
 		if list, ok := kept.([]any); ok {
 			keep := map[string]bool{}
 			for _, lane := range list {
-				keep[pyjson.Str(lane)] = true
+				keep[jsonvalue.Str(lane)] = true
 			}
 			for _, lane := range item.group {
 				if !keep[lane] {
@@ -584,7 +584,7 @@ collect:
 		}
 		if len(names) > 0 {
 			messages = append(messages, fmt.Sprintf("Re-arm: %s watch %s --timeout-min %s", Tool,
-				strings.Join(names, " "), pyjson.FormatG(minutes)))
+				strings.Join(names, " "), jsonvalue.FormatG(minutes)))
 		} else {
 			messages = append(messages, fmt.Sprintf("Re-arm: nothing left to watch (every lane settled or is gone): "+
 				"read the results, then close the accepted lanes (%s close <lane>).", Tool))

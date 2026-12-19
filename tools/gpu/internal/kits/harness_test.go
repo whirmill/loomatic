@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/gputest"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // closedPort is a port on 127.0.0.1 where nothing listens, held for the test: a bound socket that never listens
@@ -76,7 +76,7 @@ func list(value any, path ...any) []any {
 }
 
 // number is a JSON number value as the decoder gives it.
-func number(text string) pyjson.Number { return pyjson.Number(text) }
+func number(text string) jsonvalue.Number { return jsonvalue.Number(text) }
 
 // mutated is the JSON text of doc (decoded afresh from text) after mutate.
 func mutated(t testing.TB, text string, mutate func(doc py.Object)) string {
@@ -218,7 +218,7 @@ func failed(t testing.TB, result gputest.Result) {
 var _ = filepath.Join
 
 // systemPath is the PATH a launcher gets besides the shim: the system directories and sbin (ssh-keygen, sed, awk).
-func systemPath() string { return gokit.SystemPathSbin() }
+func systemPath(front ...string) string { return gokit.SystemPathSbin(front...) }
 
 // realPython is python3 for the remote scripts, which stay Python (they run on the rented machine): the test skips
 // where it is absent.
@@ -239,6 +239,23 @@ func nodeBinary(t testing.TB) string {
 		t.Skip("node runs the Pi extension offline")
 	}
 	return node
+}
+
+// piPath is the PATH of a test that runs the Pi extension with node (#346): the fakes directory first, with a link to
+// node in it, then front, then the system directories. Never node's own directory: on a workstation it is ~/.local/bin,
+// beside the real loomux, loomux-job, mux and mux-job, and gpu-job.ts would run the real loomux (Rex or Herdr and the
+// job store) wherever the fakes have none, instead of failing over to the fake mux and mux-job.
+func piPath(t testing.TB, fakes, node string, front ...string) string {
+	t.Helper()
+	node, err := filepath.Abs(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, fakes)
+	if err := os.Symlink(node, filepath.Join(fakes, "node")); err != nil {
+		t.Fatal(err)
+	}
+	return systemPath(append([]string{fakes}, front...)...)
 }
 
 // raisesWith is whether fn raises the Python exception kind with text in its message.

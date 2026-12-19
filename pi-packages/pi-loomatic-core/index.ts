@@ -4,6 +4,7 @@
  *   settles.
  * - job_wait (everywhere, delegated lanes included): wait on loomux-job background jobs without ending
  *   the turn; each completion arrives as a steer while Pi works, or starts a turn when it is idle.
+ * - job_run (in a Rex or Herdr pane): start a loomux-job job and, by default, arm job_wait's watcher on it.
  * Lost-wake guard: a wake queued while Pi works is dropped when the queue is cleared (Esc, or Alt+Up
  * restoring the queue to the editor, clears custom messages with it), so a wake not yet seen in the
  * conversation (message_end) when the agent settles is sent again.
@@ -21,6 +22,8 @@ import { createWaker } from "./wake.ts";
 // records.
 export const WAIT_EVENT = "mux:lane-wait";
 const JOB_NAME = /^[a-z][a-z0-9-]{0,27}$/;
+// A Rex or Herdr pane, where loomux-job opens its window or tab.
+const inMux = (env = process.env) => Boolean(env.REX_BLOCK) || env.HERDR_ENV === "1";
 
 // The lane engine owns submission, the two-phase wait and replacement, and loomux-job (mux component) the job
 // and its wait; this package only runs them in the foreground and wakes Pi. It runs `lane` (mux component, the
@@ -42,6 +45,33 @@ export default function (pi: ExtensionAPI) {
 	const deliver = waker.deliver;
 	let session = newSession();
 
+	// One `loomux-job wait` child per job in this session's jobWaits, shared by job_wait and job_run: false when the
+	// job is already waited on (nothing new runs).
+	const armJobWait = (name: string, minutes: number): boolean => {
+		const own = session;
+		const jobWaits = own.jobWaits;
+		if (jobWaits.has(name)) return false;
+		const child = spawn(jobCommand(),
+			["wait", name, "--foreground", "--timeout-min", String(minutes)], { stdio: ["ignore", "pipe", "pipe"] });
+		let output = "";
+		let failure = "";
+		child.stdout?.on("data", (chunk) => (output += chunk));
+		child.stderr?.on("data", (chunk) => (failure += chunk));
+		child.on("error", (error) => (failure = error.message));
+		// A wait stopped at shutdown stays silent; any other end, an error included, is the job's news.
+		child.on("close", (code, signal) => {
+			if (session !== own || jobWaits.get(name) !== child) return;
+			jobWaits.delete(name);
+			pi.events.emit(WAIT_EVENT, { active: false, lane: `job-${name}` });
+			const content = code === 0 && output.trim() ? output.trim()
+				: `loomux-job wait ${name} failed (${signal ? `signal ${signal}` : `exit ${code}`})${failure.trim() ? `: ${failure.trim()}` : ""}${output.trim() ? `\n${output.trim()}` : ""}. Check it with loomux-job status ${name}.`;
+			deliver({ customType: "loomux-job", content, deliverAs: "steer" });
+		});
+		jobWaits.set(name, child);
+		pi.events.emit(WAIT_EVENT, { active: true, lane: `job-${name}`, label: `Waiting for job ${name}` });
+		return true;
+	};
+
 	pi.registerTool(defineTool({
 		name: "job_wait",
 		label: "Job wait",
@@ -59,38 +89,58 @@ export default function (pi: ExtensionAPI) {
 			if (bad.length) throw new Error(`not a loomux-job name: ${bad.join(", ")} (lowercase kebab, at most 28 characters)`);
 			const armed: string[] = [];
 			const already: string[] = [];
-			const own = session;
-			const jobWaits = own.jobWaits;
-			for (const name of names) {
-				if (jobWaits.has(name)) {
-					already.push(name);
-					continue;
-				}
-				const child = spawn(jobCommand(),
-					["wait", name, "--foreground", "--timeout-min", String(minutes)], { stdio: ["ignore", "pipe", "pipe"] });
-				let output = "";
-				let failure = "";
-				child.stdout?.on("data", (chunk) => (output += chunk));
-				child.stderr?.on("data", (chunk) => (failure += chunk));
-				child.on("error", (error) => (failure = error.message));
-				// A wait stopped at shutdown stays silent; any other end, an error included, is the job's news.
-				child.on("close", (code, signal) => {
-					if (session !== own || jobWaits.get(name) !== child) return;
-					jobWaits.delete(name);
-					pi.events.emit(WAIT_EVENT, { active: false, lane: `job-${name}` });
-					const content = code === 0 && output.trim() ? output.trim()
-						: `loomux-job wait ${name} failed (${signal ? `signal ${signal}` : `exit ${code}`})${failure.trim() ? `: ${failure.trim()}` : ""}${output.trim() ? `\n${output.trim()}` : ""}. Check it with loomux-job status ${name}.`;
-					deliver({ customType: "loomux-job", content, deliverAs: "steer" });
-				});
-				jobWaits.set(name, child);
-				pi.events.emit(WAIT_EVENT, { active: true, lane: `job-${name}`, label: `Waiting for job ${name}` });
-				armed.push(name);
-			}
+			for (const name of names) (armJobWait(name, minutes) ? armed : already).push(name);
 			const parts = [];
 			if (armed.length) parts.push(`Waiting for ${armed.join(", ")} (up to ${minutes} min each); each outcome arrives as a message.`);
 			if (already.length) parts.push(`Already waiting for ${already.join(", ")}.`);
 			parts.push("Keep working; do not poll.");
 			return { content: [{ type: "text", text: parts.join(" ") }], details: undefined };
+		},
+	}));
+
+	// Pi's model cannot background bash: job_run starts the job (`loomux-job run`, argv only, so a string goes through
+	// `sh -c`) and, unless wait is false, arms job_wait's own watcher on it.
+	pi.registerTool(defineTool({
+		name: "job_run",
+		label: "Job run",
+		description: "Start a long command as a loomux-job job (own unfocused Rex window or Herdr tab) and return at once. With wait (default) its outcome arrives as a message, as with job_wait: keep working, do not poll. Rex/Herdr only.",
+		parameters: Type.Object({
+			name: Type.String({ description: "Job name, lowercase kebab" }),
+			command: Type.Union([Type.String(), Type.Array(Type.String(), { minItems: 1 })], { description: "A string runs via sh -c, an array as argv" }),
+			cwd: Type.Optional(Type.String({ description: "Directory (default: here)" })),
+			wait: Type.Optional(Type.Boolean({ description: "Wait on it (default true)" })),
+		}),
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			waker.use(ctx);
+			if (!inMux()) throw new Error("job_run needs a Rex or Herdr pane (REX_BLOCK or HERDR_ENV=1); run the command with bash instead");
+			const name = params.name;
+			if (!JOB_NAME.test(name)) throw new Error(`not a loomux-job name: ${name} (lowercase kebab, at most 28 characters)`);
+			const command = params.command;
+			const argv = typeof command === "string" ? ["sh", "-c", command] : command;
+			const empty = typeof command === "string" ? !command.trim()
+				: !Array.isArray(command) || !command.length || typeof command[0] !== "string" || !command[0].trim();
+			if (empty) throw new Error("command is empty");
+			const args = ["run", name, ...(params.cwd !== undefined ? ["--cwd", params.cwd] : []), "--", ...argv];
+			const own = session; // a session_shutdown while loomux-job run starts must not arm a wait in the next session
+			const started = await new Promise<{ code: number | null; stopped: string | null; failure: string; output: string }>((resolve) => {
+				const child = spawn(jobCommand(), args, { cwd: ctx?.cwd || process.cwd(), stdio: ["ignore", "pipe", "pipe"], signal });
+				let output = "";
+				let failure = "";
+				child.stdout?.on("data", (chunk) => (output += chunk));
+				child.stderr?.on("data", (chunk) => (output += chunk));
+				child.on("error", (error) => (failure = error.message));
+				child.on("close", (code, stopped) => resolve({ code, stopped, failure, output: output.trim() }));
+			});
+			if (signal?.aborted) throw new Error(`job_run ${name} cancelled; job_wait ${name} or loomux-job status ${name} says whether it started`);
+			if (started.code !== 0) {
+				const how = started.stopped ? `stopped by ${started.stopped}` : `exit ${started.code}`;
+				const said = [started.output, started.failure].filter(Boolean).join("\n");
+				throw new Error(`loomux-job run ${name} failed (${how})${said ? `: ${said}` : ""}`);
+			}
+			const next = params.wait === false ? `Not waited on: job_wait ${name} gets its outcome.`
+				: session !== own ? `Not waited on: the session ended while it started; job_wait ${name} gets its outcome.`
+				: `${armJobWait(name, 60) ? "Waiting for" : "Already waiting for"} ${name} (up to 60 min); its outcome arrives as a message. Keep working; do not poll.`;
+			return { content: [{ type: "text", text: [started.output, next].filter(Boolean).join("\n") }], details: undefined };
 		},
 	}));
 

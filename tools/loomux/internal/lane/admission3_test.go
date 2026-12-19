@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func newRexAdmission(t *testing.T) *rexFixture {
@@ -56,7 +56,7 @@ func TestRexCapRefusesWithoutLeakingAndForceLiftsIt(t *testing.T) {
 	forced := f.lane([]string{"start", "lane-2", "--kind", "claude", "--cwd", f.cwd, "--share-cwd", "--force"}, "FAKE_AGENT_MODE=idle")
 	var rows []string
 	for _, row := range usageRowsOf(f.lanes, "lane-2") {
-		rows = append(rows, pyjson.Dump(row))
+		rows = append(rows, jsonvalue.Dump(row))
 	}
 	if forced.code != 0 || !strings.Contains(forced.stdout, "at the cap, started with --force") || !strings.Contains(strings.ToLower(strings.Join(rows, "\n")), "force") {
 		t.Fatal(forced, rows)
@@ -238,7 +238,7 @@ func TestUnknownLanesAreThisMachinesRecordsOnAMultiplexerNotAsked(t *testing.T) 
 	count, _ := AdmissionCount("new", listing.LocalPanes)
 	_, unknown := UnknownLanes("new", listing)
 	_, unknownSkipping := UnknownLanes("r-1", listing)
-	if count != 1 || pyjson.Dump(unknown) != `{"rex": ["r-1", "r-2"]}` || pyjson.Dump(unknownSkipping) != `{"rex": ["r-2"]}` {
+	if count != 1 || jsonvalue.Dump(unknown) != `{"rex": ["r-1", "r-2"]}` || jsonvalue.Dump(unknownSkipping) != `{"rex": ["r-2"]}` {
 		t.Error(count, unknown, unknownSkipping)
 	}
 }
@@ -247,12 +247,12 @@ func TestAMalformedPanesRowNeverMatchesARecord(t *testing.T) {
 	_, rex, lanes := listingFakes(t)
 	listingRecord(t, lanes, "ghost", nil, map[string]any{"backend": "rex"})
 	listingRecord(t, lanes, "real", "block:07", map[string]any{"backend": "rex"})
-	rows := []*pyjson.Object{pyjson.NewObject("pane_id", nil, "label", "x"), pyjson.NewObject("pane_id", "block:07", "label", "real")}
-	rex.onPanes = func() []*pyjson.Object { return rows }
+	rows := []*jsonvalue.Object{jsonvalue.NewObject("pane_id", nil, "label", "x"), jsonvalue.NewObject("pane_id", "block:07", "label", "real")}
+	rex.onPanes = func() []*jsonvalue.Object { return rows }
 	if count, _ := AdmissionCount("new", NewListing(nil).LocalPanes); count != 1 {
 		t.Fatal(count)
 	}
-	rows = append(rows, pyjson.NewObject("label", "no id"), pyjson.NewObject("pane_id", ""), pyjson.NewObject("pane_id", 7.0))
+	rows = append(rows, jsonvalue.NewObject("label", "no id"), jsonvalue.NewObject("pane_id", ""), jsonvalue.NewObject("pane_id", 7.0))
 	if live := NewListing(nil).Live("rex"); len(live) != 1 || !live["block:07"] {
 		t.Fatal(live)
 	}
@@ -265,12 +265,12 @@ func TestLaneHeavyStatusCountsWithinTheSameBound(t *testing.T) {
 	_, rex, lanes := listingFakes(t)
 	listingRecord(t, lanes, "r-1", rex.AddPane("r-1", ""), map[string]any{"backend": "rex"})
 	rex.ListingS = 1000
-	if fields := ReportFields(); pyjson.Dump(fields) != `{"lanes": 0}` {
-		t.Fatal(pyjson.Dump(fields))
+	if fields := ReportFields(); jsonvalue.Dump(fields) != `{"lanes": 0}` {
+		t.Fatal(jsonvalue.Dump(fields))
 	}
 	rex.ListingS = 0
-	if fields := ReportFields(); pyjson.Dump(fields) != `{"lanes": 1}` {
-		t.Error(pyjson.Dump(fields))
+	if fields := ReportFields(); jsonvalue.Dump(fields) != `{"lanes": 1}` {
+		t.Error(jsonvalue.Dump(fields))
 	}
 }
 

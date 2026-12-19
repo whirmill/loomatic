@@ -9,9 +9,9 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func (h *harness) movePane(from, to string) {
@@ -263,7 +263,7 @@ func TestOpenWorkspaceOpensALabeledWorkspaceWhoseOnePaneRunsTheCommand(t *testin
 			t.Fatal(err)
 		}
 		keys := h.p.IDKeys()
-		workspace, pane := pyjson.Str(ids.Value(keys[len(keys)-1])), h.paneOf(ids)
+		workspace, pane := jsonvalue.Str(ids.Value(keys[len(keys)-1])), h.paneOf(ids)
 		if workspace == h.workspace || workspace == h.otherWS {
 			t.Fatal("not a new workspace", workspace)
 		}

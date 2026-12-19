@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -154,7 +154,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 		if trace != "" {
 			traceLocked(trace, time.Since(asked).Seconds(), 0, where, true)
 		}
-		return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", pyjson.FormatG(*timeout)))
+		return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", jsonvalue.FormatG(*timeout)))
 	}
 	fd, err := syscall.Open(directory, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -189,7 +189,7 @@ func RecordsLocked(timeout *float64, create bool, body func() error) error {
 				if trace != "" {
 					traceLocked(trace, time.Since(asked).Seconds(), 0, where, true)
 				}
-				return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", pyjson.FormatG(*timeout)))
+				return LockBusy(fmt.Sprintf("state lock busy after %s s (not a lane result)", jsonvalue.FormatG(*timeout)))
 			}
 			time.Sleep(seconds(min(step, left)))
 			step = min(step*1.5, 0.05)
@@ -312,9 +312,9 @@ func traceLock(path string, waited, heldS float64, where string, timedOut bool) 
 	if len(args) > 1 && regexp.MustCompile(`^[a-z][a-z-]{0,31}$`).MatchString(args[1]) {
 		words = append(words, args[1])
 	}
-	row := pyjson.NewObject("at", pyjson.Round(float64(time.Now().UnixNano())/1e9, 3), "pid", os.Getpid(),
+	row := jsonvalue.NewObject("at", jsonvalue.Round(float64(time.Now().UnixNano())/1e9, 3), "pid", os.Getpid(),
 		"who", strings.Join(words, " "), "where", where, "thread", "MainThread",
-		"wait_s", pyjson.Round(waited, 4), "hold_s", pyjson.Round(heldS, 4))
+		"wait_s", jsonvalue.Round(waited, 4), "hold_s", jsonvalue.Round(heldS, 4))
 	if timedOut {
 		row.Set("timeout", true)
 	}
@@ -323,7 +323,7 @@ func traceLock(path string, waited, heldS float64, where string, timedOut bool) 
 		return
 	}
 	defer fd.Close()
-	fd.WriteString(pyjson.Dump(row) + "\n")
+	fd.WriteString(jsonvalue.Dump(row) + "\n")
 }
 
 // commandWords is how this process was asked to run (the tool's name, then its arguments), for the lock trace: set by
@@ -380,24 +380,24 @@ func realpath(path string) string {
 }
 
 // StartRecord is start_record: nil means absent; an empty or unreadable start record still reserves the name ({}).
-func StartRecord(lane string) *pyjson.Object {
+func StartRecord(lane string) *jsonvalue.Object {
 	data, err := readFile(StatePath(lane, ".lane"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
-	value, err := pyjson.Loads(string(data))
-	if object, ok := value.(*pyjson.Object); ok && err == nil {
+	value, err := jsonvalue.DecodeString(string(data))
+	if object, ok := value.(*jsonvalue.Object); ok && err == nil {
 		return object
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 // IdentityFields is the optional identity metadata, beyond pane_id.
-func IdentityFields(record *pyjson.Object) *pyjson.Object {
-	out := pyjson.NewObject()
+func IdentityFields(record *jsonvalue.Object) *jsonvalue.Object {
+	out := jsonvalue.NewObject()
 	for _, key := range []string{"generation", "started"} {
 		if value, ok := record.Get(key); ok {
 			out.Set(key, value)
@@ -407,32 +407,32 @@ func IdentityFields(record *pyjson.Object) *pyjson.Object {
 }
 
 // SameIdentity matches the pane plus the strongest available identity; never downgrading either side.
-func SameIdentity(record, expected *pyjson.Object) bool {
+func SameIdentity(record, expected *jsonvalue.Object) bool {
 	if record == nil {
 		return false
 	}
 	pane, ok := record.Value("pane_id").(string)
-	if !ok || pane == "" || !pyjson.Eq(pane, expected.Value("pane_id")) {
+	if !ok || pane == "" || !jsonvalue.Eq(pane, expected.Value("pane_id")) {
 		return false
 	}
 	if record.Has("generation") || expected.Has("generation") {
 		generation, ok := record.Value("generation").(string)
-		return ok && generation != "" && pyjson.Eq(generation, expected.Value("generation"))
+		return ok && generation != "" && jsonvalue.Eq(generation, expected.Value("generation"))
 	}
 	if record.Has("started") || expected.Has("started") {
 		started, other := record.Value("started"), expected.Value("started")
-		_, a := pyjson.Float(started)
-		_, b := pyjson.Float(other)
-		return a && b && pyjson.Eq(started, other)
+		_, a := jsonvalue.Float(started)
+		_, b := jsonvalue.Float(other)
+		return a && b && jsonvalue.Eq(started, other)
 	}
 	return true // oldest mirrors had only a pane ID
 }
 
 // UpdateRecord is update_record: read, change (false leaves the file) and write one JSON record under the lock
 // (TryLocked when bestEffort): the record written, or nil.
-func UpdateRecord(path string, change func(*pyjson.Object) bool, bestEffort bool, timeout *float64) (*pyjson.Object,
+func UpdateRecord(path string, change func(*jsonvalue.Object) bool, bestEffort bool, timeout *float64) (*jsonvalue.Object,
 	error) {
-	var written *pyjson.Object
+	var written *jsonvalue.Object
 	apply := func() error {
 		data := shared.ReadJSON(path)
 		if data == nil || !change(data) {
@@ -461,7 +461,7 @@ func UpdateRecord(path string, change func(*pyjson.Object) bool, bestEffort bool
 func writeJSON(path string, data any) error { return shared.WriteJSON(path, data, true) }
 
 // readJSON is mux_shared.read_json.
-func readJSON(path string) *pyjson.Object {
+func readJSON(path string) *jsonvalue.Object {
 	noteRead(path)
 	return shared.ReadJSON(path)
 }
@@ -491,7 +491,7 @@ func Notify(title, body string) {
 // LaneRecordPair is one lane and its record.
 type LaneRecordPair struct {
 	Lane   string
-	Record *pyjson.Object
+	Record *jsonvalue.Object
 }
 
 // LaneRecords is every start record here (or every record of another kind: ".forward").
@@ -602,22 +602,22 @@ func Digest(path string) string {
 }
 
 // LaneRecord is the lane's start record here; {} without one.
-func LaneRecord(lane string) *pyjson.Object {
+func LaneRecord(lane string) *jsonvalue.Object {
 	if record := readJSON(StatePath(lane, ".lane")); record != nil {
 		return record
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 // UseLaneRecord works on the lane's multiplexer, as its start record names it; it returns the record.
-func UseLaneRecord(lane string) *pyjson.Object {
+func UseLaneRecord(lane string) *jsonvalue.Object {
 	record := LaneRecord(lane)
 	UseRecord(record)
 	return record
 }
 
 // UseRecord works on the multiplexer a start record names; {} or nil for the launcher's.
-func UseRecord(record *pyjson.Object) {
+func UseRecord(record *jsonvalue.Object) {
 	if record.Len() == 0 {
 		Backend = ""
 		return
@@ -649,10 +649,10 @@ func LastLine(path string) string {
 // PutLocal writes data as <lane dir>/<name> on this machine (atomically): its path, and whether it replaced one.
 func PutLocal(lane, name string, data []byte) (string, bool, error) {
 	if !LaneName.MatchString(lane) {
-		return "", false, Fail("put needs a lane name (%s), not %s", LaneNamePattern, pyjson.Quote(lane))
+		return "", false, Fail("put needs a lane name (%s), not %s", LaneNamePattern, jsonvalue.Quote(lane))
 	}
 	if !PutName.MatchString(name) {
-		return "", false, Fail("put: the file name %s must match %s (no directories)", pyjson.Quote(name),
+		return "", false, Fail("put: the file name %s must match %s (no directories)", jsonvalue.Quote(name),
 			PutNamePattern)
 	}
 	if len(data) > PutMax {

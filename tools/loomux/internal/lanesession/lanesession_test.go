@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -128,7 +128,7 @@ func TestTheHookRecordsOnlyTheLanesOwnHarnessAndAgyAlwaysAnswers(t *testing.T) {
 		t.Fatalf("agy printed %q", out)
 	}
 	if written := shared.ReadJSON(a.session()); written == nil || written.Str("harness") != "agy" ||
-		!pyjson.Eq(written.Value("v"), 1) {
+		!jsonvalue.Eq(written.Value("v"), 1) {
 		t.Fatalf("agy record %v", written)
 	}
 	var out strings.Builder

@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -61,7 +61,7 @@ func AdmissionLocked(label string, body func() error) error {
 		}
 		if !time.Now().Before(deadline) {
 			return Fail("lane start admission is busy after %s s (another start holds %s): try again",
-				pyjson.FormatG(wait), path)
+				jsonvalue.FormatG(wait), path)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -82,7 +82,7 @@ func flightHeld(path string) bool {
 // FlightEntry is one running start attempt's entry: (lane, entry).
 type FlightEntry struct {
 	Lane  string
-	Entry *pyjson.Object
+	Entry *jsonvalue.Object
 }
 
 // FlightEntries are the in-flight entries of running start attempts, every machine; sweep (under a lock) removes the
@@ -126,7 +126,7 @@ func InFlight(label, skip string) []FlightEntry {
 		machine = label
 	}
 	for _, row := range FlightEntries(false) {
-		if row.Lane != skip && pyjson.Eq(row.Entry.Value("machine"), machine) && !seen[row.Lane] {
+		if row.Lane != skip && jsonvalue.Eq(row.Entry.Value("machine"), machine) && !seen[row.Lane] {
 			seen[row.Lane] = true
 			found = append(found, row)
 		}
@@ -174,7 +174,7 @@ func Reserve(lane, label string) (*Flight, error) {
 	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
 		return fail(err)
 	}
-	data := pyjson.Dump(pyjson.NewObject("lane", lane, "pid", os.Getpid(), "machine", machine, "t", now()))
+	data := jsonvalue.Dump(jsonvalue.NewObject("lane", lane, "pid", os.Getpid(), "machine", machine, "t", now()))
 	if _, err := syscall.Write(fd, []byte(data)); err != nil {
 		return fail(err)
 	}
@@ -302,20 +302,20 @@ func UnknownLanes(skip string, here *Listing) ([]string, map[string][]string) {
 }
 
 // ReportFields is lane-heavy status's `live` object for this machine; nil when it cannot be counted.
-func ReportFields() (fields *pyjson.Object) {
+func ReportFields() (fields *jsonvalue.Object) {
 	defer func() {
 		if recover() != nil {
 			fields = nil
 		}
 	}()
 	count, _ := AdmissionCount("", NewListing(nil).LocalPanes)
-	return pyjson.NewObject("lanes", count)
+	return jsonvalue.NewObject("lanes", count)
 }
 
 // HeavyLive is lane-heavy's live count (heavy.Deps.Live) in its own process: the lane settings loaded first, as
 // importing mux_lane.admission loads them (CALL_S bounds every listing of the count), then ReportFields; nil when a
 // setting cannot be read (the count is advisory: lane-heavy status never fails on it).
-func HeavyLive() *pyjson.Object {
+func HeavyLive() *jsonvalue.Object {
 	if loadConfig() != nil {
 		return nil
 	}

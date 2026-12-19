@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/internal/cli"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -14,7 +14,7 @@ import (
 func FloatValue(value string) (float64, error) {
 	number, err := shared.PyFloat(value)
 	if err != nil {
-		return 0, fmt.Errorf("invalid float value: %s", pyjson.Quote(value))
+		return 0, fmt.Errorf("invalid float value: %s", jsonvalue.Quote(value))
 	}
 	return number, nil
 }
@@ -106,7 +106,7 @@ func (c *Core) Main(argv []string) (code int) {
 	for _, name := range names {
 		if !Name.MatchString(name) {
 			p.top.PrintError(fmt.Sprintf("%s: a job name is lowercase kebab, at most 28 characters (the %s is "+
-				"job-<name>)", pyjson.Quote(name), c.Provider.Place()))
+				"job-<name>)", jsonvalue.Quote(name), c.Provider.Place()))
 			return cli.ExitUsage
 		}
 	}

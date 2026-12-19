@@ -1,10 +1,11 @@
 package app
 
 // test_gpu_kits.py: the GPU kit components (colab-llm, vast-llm, azure-llm) on the Go commands (#309, the gpu
-// switchover). A kit's go sync roots are built into ~/.local/bin before its files, because the plan renders the kit's
-// Pi models with that gpu-provider (pi-models); the kit installs no Python helper any more, and the former ones go while
-// unmodified. Without the pinned Go a kit is not synced at all (GoOnly): a home of the Python era keeps its working kit
-// as it is, and a fresh home gets none. The fixture pinned Go (fixture.FakePinnedGo) builds a gpu-provider script whose
+// switchover). A kit's go sync root, loomgpu (#334: one binary every kit shares, its former command names this kit's
+// links to it), is built into ~/.local/bin before its files, because the plan renders the kit's Pi models with that
+// loomgpu (provider pi-models); the kit installs no Python helper any more, and the former ones go while unmodified.
+// Without the pinned Go a kit is not synced at all (GoOnly): a home of the Python era keeps its working kit as it is,
+// and a fresh home gets none. The fixture pinned Go (fixture.FakePinnedGo) builds a loomgpu script whose provider
 // pi-models prints a fixture provider.
 
 import (
@@ -26,13 +27,20 @@ import (
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
 )
 
+// gpuKits: each kit and the former command names it links to loomgpu (#334: exactly the Go commands it built before).
 var gpuKits = []struct {
 	kit, provider, port string
-	commands            []string
+	links               []string
 }{
 	{"colab-llm", "colab", "18000", []string{"gpu-provider", "gpu-helper", "gpu-eval", "colab-profiles"}},
 	{"vast-llm", "vast", "18081", []string{"gpu-provider", "gpu-helper", "gpu-bench", "gpu-eval", "vast-profiles"}},
 	{"azure-llm", "azure", "18082", []string{"gpu-provider", "gpu-helper", "gpu-bench", "gpu-eval", "azure-profiles"}},
+}
+
+// gpuLinked reports whether ~/.local/bin/name in home is a link to loomgpu (the installer's relative link).
+func gpuLinked(home, name string) bool {
+	target, err := os.Readlink(filepath.Join(home, ".local/bin", name))
+	return err == nil && target == "loomgpu"
 }
 
 var formerHelpers = []string{"lib/gpu.py", "lib/gpu_common.py", "lib/serving.py", "lib/bench.py", "lib/vast_profiles.py"}
@@ -119,9 +127,20 @@ func TestEachKitBuildsItsGoCommandsFirstThenSyncsItsFilesAndTheRenderedPiModels(
 			if err != nil {
 				t.Fatalf("%v\n%s", err, a.out)
 			}
-			for _, command := range item.commands {
-				if !fileExists(filepath.Join(home, ".local/bin", command)) {
-					t.Errorf("%s not built", command)
+			if info, err := os.Lstat(filepath.Join(home, ".local/bin/loomgpu")); err != nil || !info.Mode().IsRegular() {
+				t.Errorf("loomgpu not built as a real file: %v", err)
+			}
+			for _, name := range item.links {
+				if !gpuLinked(home, name) {
+					t.Errorf("%s is not a link to loomgpu", name)
+				}
+			}
+			// Only its own former names: no other kit's.
+			for _, other := range gpuKits {
+				for _, name := range other.links {
+					if !slices.Contains(item.links, name) && lexists(filepath.Join(home, ".local/bin", name)) {
+						t.Errorf("%s installed %s (%s's)", item.kit, name, other.kit)
+					}
 				}
 			}
 			code := filepath.Join(home, ".local/share", item.kit)
@@ -161,27 +180,33 @@ func TestEachKitBuildsItsGoCommandsFirstThenSyncsItsFilesAndTheRenderedPiModels(
 }
 
 // PR #326 review #4: preview names the commands a kit builds into ~/.local/bin, and a conflicting file there moves to
-// the run's backup (installGoBinary).
+// the run's backup (installGoBinary). #334: one go sync root, loomgpu, with the kit's former names as its links, every
+// one of them marked former (kept for one release).
 func TestTheManifestListsEachKitsGoCommandsAsTargetsAndBackupTargets(t *testing.T) {
 	manifest := loadManifest(t, fixtureRepo(t))
 	for _, item := range gpuKits {
 		component := py.Dict(py.Dict(manifest.Value("components")).Value(item.kit))
-		var roots []string
+		var roots, links, former []string
 		for _, root := range py.Iter(component.Value("sync_roots")) {
 			if value := py.Dict(root); py.Str(value.Value("type")) == "go" {
-				roots = append(roots, py.Str(value.Value("target")))
+				roots = append(roots, py.Str(value.Value("source"))+" -> "+py.Str(value.Value("target")))
+				links, _ = py.StringList(value.Value("links"))
+				former, _ = py.StringList(value.Value("former_links"))
 			}
 		}
-		var want []string
-		for _, command := range item.commands {
-			want = append(want, "~/.local/bin/"+command)
-		}
-		if !reflect.DeepEqual(roots, want) {
+		if want := []string{"tools/gpu/cmd/loomgpu -> ~/.local/bin/loomgpu"}; !reflect.DeepEqual(roots, want) {
 			t.Errorf("%s: roots %q", item.kit, roots)
+		}
+		var want []string
+		for _, name := range item.links {
+			want = append(want, "~/.local/bin/"+name)
+		}
+		if !reflect.DeepEqual(links, want) || !reflect.DeepEqual(former, want) {
+			t.Errorf("%s: links %q, former_links %q", item.kit, links, former)
 		}
 		targets, _ := py.StringList(component.Value("targets"))
 		backups, _ := py.StringList(component.Value("backup_targets"))
-		for _, target := range roots {
+		for _, target := range append([]string{"~/.local/bin/loomgpu"}, want...) {
 			if !slices.Contains(targets, target) || !slices.Contains(backups, target) {
 				t.Errorf("%s: %s is not a target and a backup target", item.kit, target)
 			}
@@ -204,8 +229,8 @@ func TestTheFormerKitsPythonHelpersGoWhileUnmodifiedOnceItsGoCommandsBuild(t *te
 			t.Errorf("%s: kept %v", name, kept)
 		}
 	}
-	if !fileExists(filepath.Join(home, ".local/bin/vast-profiles")) {
-		t.Error("vast-profiles not built")
+	if !fileExists(filepath.Join(home, ".local/bin/loomgpu")) || !gpuLinked(home, "vast-profiles") {
+		t.Error("loomgpu not built or vast-profiles not linked")
 	}
 }
 
@@ -237,7 +262,7 @@ func TestWithoutThePinnedGoAPythonEraKitStaysAsItIsAndRecorded(t *testing.T) {
 		}
 	}
 	for name := range after {
-		if strings.HasPrefix(name, ".local/bin/gpu-") || strings.HasPrefix(name, ".pi/") {
+		if strings.HasPrefix(name, ".local/bin/gpu-") || name == ".local/bin/loomgpu" || strings.HasPrefix(name, ".pi/") {
 			t.Errorf("%s written", name)
 		}
 	}
@@ -278,8 +303,8 @@ func TestARefusedPiModelsStopsTheKitBeforeAnyOfItsFiles(t *testing.T) {
 	if !errors.As(err, &bootstrap) || err.Error() != "Invalid VAST_LLM_PORT" {
 		t.Fatalf("error %v", err)
 	}
-	if !fileExists(filepath.Join(home, ".local/bin/gpu-provider")) { // its Go commands came first
-		t.Error("gpu-provider not built")
+	if !fileExists(filepath.Join(home, ".local/bin/loomgpu")) { // its Go commands came first
+		t.Error("loomgpu not built")
 	}
 	for _, path := range []string{".local/share/vast-llm", ".pi/agent/models.json"} {
 		if fileExists(filepath.Join(home, path)) {
@@ -295,12 +320,15 @@ func TestADryRunNamesTheGoBuildsAndThePiModelsAndWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, a.out)
 	}
-	for _, command := range gpuKits[2].commands {
-		if !strings.Contains(a.out.String(), "Would build "+home+"/.local/bin/"+command+" from ./tools/gpu/cmd/"+command) {
-			t.Errorf("no build line for %s", command)
+	if !strings.Contains(a.out.String(), "Would build "+home+"/.local/bin/loomgpu from ./tools/gpu/cmd/loomgpu") {
+		t.Errorf("no build line for loomgpu\n%s", a.out)
+	}
+	for _, name := range gpuKits[2].links {
+		if !strings.Contains(a.out.String(), "Would link "+home+"/.local/bin/"+name+" to loomgpu") {
+			t.Errorf("no link line for %s", name)
 		}
 	}
-	if !strings.Contains(a.out.String(), "Would render the azure provider's Pi models with "+home+"/.local/bin/gpu-provider pi-models and merge them into "+home+"/.pi/agent/models.json") {
+	if !strings.Contains(a.out.String(), "Would render the azure provider's Pi models with "+home+"/.local/bin/loomgpu provider pi-models and merge them into "+home+"/.pi/agent/models.json") {
 		t.Errorf("no Pi models line\n%s", a.out)
 	}
 	if files := homeTree(t, home); len(files) != 0 {
@@ -397,7 +425,7 @@ func pythonEraPackage(t *testing.T, home string) {
 }
 
 // PR #326 review #2 kept a Python-era kit's pi-gpu package until the kit built its Go commands; the #311 cutover drops
-// that Python fallback: a Pi sync installs the current pi-gpu package (it runs ~/.local/bin/gpu-provider, which fails
+// that Python fallback: a Pi sync installs the current pi-gpu package (it runs ~/.local/bin/loomgpu, which fails
 // naming the explicit install until the kit builds it), with or without the kit in the run, and leaves the kit's own
 // files as they are (never deleted).
 func TestAPiSyncReplacesAPythonEraKitsPiGPUPackage(t *testing.T) {
@@ -476,5 +504,79 @@ func TestColabTheInstallRecordMapsTheFormerName(t *testing.T) {
 	data, _ := os.ReadFile(record)
 	if err := json.Unmarshal(data, &written); err != nil || !slices.Equal(written.Components, []string{"colab-llm", "git", "zsh"}) {
 		t.Fatalf("components %v (%v)", written.Components, err)
+	}
+}
+
+// #334: every kit installs the same loomgpu, so a sync of all three builds it once (the others find it placed earlier
+// in the run) and links each kit's former names, the shared ones once; a second sync changes nothing in their files;
+// and a kit dropped from the selection (removed by hand, docs/cleanup.md) leaves loomgpu and every link the other
+// kits name in place, current.
+func TestTheKitsShareOneLoomgpuBuiltOncePerRunAndKeepItWhenOneKitGoes(t *testing.T) {
+	gpuKitEnv(t)
+	home := tempHome(t)
+	if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+		t.Fatal(err)
+	}
+	loomgpu := filepath.Join(home, ".local/bin/loomgpu")
+	a, err := syncKits(t, home, false, "colab-llm", "vast-llm", "azure-llm")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	out := a.out.String()
+	if got := strings.Count(out, "Installing "+loomgpu+" built from ./tools/gpu/cmd/loomgpu"); got != 1 {
+		t.Errorf("loomgpu installed %d times\n%s", got, out)
+	}
+	if got := strings.Count(out, loomgpu+" is current (placed earlier in this run)"); got != 2 {
+		t.Errorf("loomgpu reused %d times\n%s", got, out)
+	}
+	for _, item := range gpuKits {
+		for _, name := range item.links {
+			if !gpuLinked(home, name) {
+				t.Errorf("%s: %s is not a link to loomgpu", item.kit, name)
+			}
+		}
+	}
+	bin := func() map[string]string {
+		tree := homeTree(t, home)
+		kept := map[string]string{}
+		for name, content := range tree {
+			if strings.HasPrefix(name, ".local/bin/") || strings.HasPrefix(name, ".local/share/") && strings.Contains(name, "-llm/") {
+				kept[name] = content
+			}
+		}
+		return kept
+	}
+	before := bin()
+	a, err = syncKits(t, home, false, "colab-llm", "vast-llm", "azure-llm")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	if after := bin(); !reflect.DeepEqual(before, after) {
+		t.Errorf("a second sync changed the kits' files")
+	}
+	out = a.out.String()
+	if strings.Contains(out, "Installing "+loomgpu) || strings.Contains(out, "Linking ") {
+		t.Errorf("a second sync replaced loomgpu or a link\n%s", out)
+	}
+	// colab-llm removed by hand (its launcher, code and marker; its record entry dropped), the others synced again.
+	for _, path := range []string{".local/share/colab-llm", ".local/bin/colab-llm", ".local/state/loomatic/colab-llm.installed"} {
+		if err := os.RemoveAll(filepath.Join(home, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(home, ".local/state/loomatic/installed.json"),
+		[]byte(`{"format": 1, "components": ["azure-llm", "vast-llm"]}`), 0o644)
+	if a, err = syncKits(t, home, false, "vast-llm", "azure-llm"); err != nil {
+		t.Fatalf("%v\n%s", err, a.out)
+	}
+	if info, err := os.Lstat(loomgpu); err != nil || !info.Mode().IsRegular() || strings.Contains(a.out.String(), "Installing "+loomgpu) {
+		t.Errorf("loomgpu not kept as it was: %v\n%s", err, a.out)
+	}
+	for _, item := range gpuKits[1:] {
+		for _, name := range item.links {
+			if !gpuLinked(home, name) {
+				t.Errorf("%s: %s is not a link to loomgpu once colab-llm went", item.kit, name)
+			}
+		}
 	}
 }

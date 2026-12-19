@@ -2,7 +2,7 @@
 
 The Antigravity CLI (`agy`, Google) is the fourth root harness, beside Pi, Claude
 Code and Codex. Like them it is a **default** component (`antigravity`) on every
-platform, so a plain `bootstrap.py install` installs and syncs it; signing in with
+platform, so a plain `installer/sync install` installs and syncs it; signing in with
 a Google account stays the user's step. The tested CLI is **1.5.28**.
 
 ## Account and models
@@ -167,15 +167,16 @@ the guard reads the command from any `CommandLine`/`command` key.
 ### Engram
 
 The `loomatic-engram` group runs
-`~/.local/bin/agent-memory-hook antigravity` at `SessionStart`, the Go hook the
-`engram-memory` component builds (#306); where it is not built the command prints one
+`~/.local/bin/loomem hook antigravity` at `SessionStart`, the Go hook the
+`engram-memory` component builds (#306, `loomem` since #334; while `loomem` is not built and the previous release's
+`agent-memory-hook` is, the group keeps running that hook); where it is not built the command prints one
 line naming `installer/sync install --yes --components engram-memory` on stderr and
 returns it as an injected system message, exit 0 (agy expects a JSON object on every
 exit and memory never blocks a session). Antigravity sends no event
 name or cwd, so the hook takes the first `workspacePaths` entry, returns the
 recall as an injected system message (`injectSteps`) and prints `{}` when memory
 is off or anything fails. Checkpoints are manual, as in Codex:
-`agent-memory checkpoint`.
+`loomem checkpoint`.
 
 ## Root sessions without permission prompts
 

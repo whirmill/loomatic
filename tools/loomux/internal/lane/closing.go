@@ -10,14 +10,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/job"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // IsChild is whether a start record is a lane of coordinator lane subName (whose pane is subPane) of this machine.
-func IsChild(subName string, subPane any, record *pyjson.Object) bool {
-	return subName != "" && pyjson.Eq(record.Value("parent"), subName) &&
-		pyjson.Eq(record.Value("coordinator"), subPane) && !record.Truthy("parent_machine")
+func IsChild(subName string, subPane any, record *jsonvalue.Object) bool {
+	return subName != "" && jsonvalue.Eq(record.Value("parent"), subName) &&
+		jsonvalue.Eq(record.Value("coordinator"), subPane) && !record.Truthy("parent_machine")
 }
 
 // Children is the lanes coordinator lane subName started and still owns: here, then its pointers.
@@ -29,8 +29,8 @@ func Children(subName string, subPane any) []LaneRecordPair {
 		}
 	}
 	for _, row := range Pointers() {
-		if subName != "" && pyjson.Eq(row.Record.Value("parent"), subName) &&
-			pyjson.Eq(row.Record.Value("coordinator"), subPane) {
+		if subName != "" && jsonvalue.Eq(row.Record.Value("parent"), subName) &&
+			jsonvalue.Eq(row.Record.Value("coordinator"), subPane) {
 			out = append(out, row)
 		}
 	}
@@ -44,7 +44,7 @@ type closeResult struct {
 }
 
 // recordChanged checks the pinned start record (under the lock); nil when it is unchanged.
-func recordChanged(name string, snapshot *pyjson.Object) *closeResult {
+func recordChanged(name string, snapshot *jsonvalue.Object) *closeResult {
 	current := StartRecord(name)
 	if current == nil {
 		return &closeResult{true, name + ": its start record is already gone; no further release performed"}
@@ -56,7 +56,7 @@ func recordChanged(name string, snapshot *pyjson.Object) *closeResult {
 }
 
 // lockedChange is recordChanged under records_locked.
-func lockedChange(name string, snapshot *pyjson.Object) (*closeResult, error) {
+func lockedChange(name string, snapshot *jsonvalue.Object) (*closeResult, error) {
 	var changed *closeResult
 	err := RecordsLocked(nil, true, func() error {
 		changed = recordChanged(name, snapshot)
@@ -105,7 +105,7 @@ func waitToClose(name, recorded string, timeoutMS int, force bool) error {
 	if found != "" {
 		target = name
 	}
-	minutes := pyjson.FormatG(float64(timeoutMS) / 60_000)
+	minutes := jsonvalue.FormatG(float64(timeoutMS) / 60_000)
 	if status == "working" {
 		state, failure, err := WaitState(target, SettledUntil, timeoutMS)
 		if err != nil {
@@ -121,7 +121,7 @@ func waitToClose(name, recorded string, timeoutMS int, force bool) error {
 		}
 	}
 	if status == "unknown" {
-		left := int(pyjson.RoundInt(float64(time.Until(deadline)) / float64(time.Millisecond)))
+		left := int(jsonvalue.RoundInt(float64(time.Until(deadline)) / float64(time.Millisecond)))
 		failure := "timeout"
 		if left > 0 {
 			var err error
@@ -168,8 +168,8 @@ func closePane(name, recorded string, check func() error, force bool) (string, e
 	if found == "" && !panes[pane] {
 		var labeled []string
 		for _, row := range rows {
-			if pyjson.Eq(row.Value("label"), name) {
-				labeled = append(labeled, pyjson.Str(row.Value("pane_id")))
+			if jsonvalue.Eq(row.Value("label"), name) {
+				labeled = append(labeled, jsonvalue.Str(row.Value("pane_id")))
 			}
 		}
 		if len(labeled) > 0 {
@@ -213,11 +213,11 @@ func closePane(name, recorded string, check func() error, force bool) (string, e
 }
 
 // CloseLane closes the lane using one snapshot: (closed, message).
-func CloseLane(name string, snapshot *pyjson.Object, force bool) (bool, string, error) {
+func CloseLane(name string, snapshot *jsonvalue.Object, force bool) (bool, string, error) {
 	return closeLaneWait(name, snapshot, 0, force)
 }
 
-func closeLaneWait(name string, snapshot *pyjson.Object, waitMin float64, force bool) (bool, string, error) {
+func closeLaneWait(name string, snapshot *jsonvalue.Object, waitMin float64, force bool) (bool, string, error) {
 	if snapshot == nil {
 		return false, fmt.Sprintf("%s: not started by %s start; close it yourself only if your task created it", name,
 			Tool), nil
@@ -227,7 +227,7 @@ func closeLaneWait(name string, snapshot *pyjson.Object, waitMin float64, force 
 	}
 	if snapshot.Truthy("machine") {
 		return false, fmt.Sprintf("%s: started on %s before remote lanes were forwarded (#220): close it there by "+
-			"hand, then remove its record here (%s)", name, pyjson.Str(snapshot.Value("machine")),
+			"hand, then remove its record here (%s)", name, jsonvalue.Str(snapshot.Value("machine")),
 			StatePath(name, ".lane")), nil
 	}
 	if changed, err := lockedChange(name, snapshot); err != nil || changed != nil {
@@ -237,8 +237,8 @@ func closeLaneWait(name string, snapshot *pyjson.Object, waitMin float64, force 
 		return changed.Closed, changed.Message, nil
 	}
 	UseRecord(snapshot)
-	recorded := pyjson.Str(snapshot.Value("pane_id"))
-	timeoutMS := int(pyjson.RoundInt(waitMin * 60_000))
+	recorded := jsonvalue.Str(snapshot.Value("pane_id"))
+	timeoutMS := int(jsonvalue.RoundInt(waitMin * 60_000))
 	check := func() error {
 		changed, err := lockedChange(name, snapshot)
 		if err != nil {
@@ -289,20 +289,20 @@ func closeLaneWait(name string, snapshot *pyjson.Object, waitMin float64, force 
 }
 
 // jobsNote is the close message's tail: the running loomux-jobs of this lane instance here.
-func jobsNote(name string, snapshot *pyjson.Object) string {
+func jobsNote(name string, snapshot *jsonvalue.Object) string {
 	rows, err := JobRows()
 	if err != nil {
 		return fmt.Sprintf("; its loomux-jobs could not be listed (%s): loomux-job status", errText(err))
 	}
 	generation := snapshot.Value("generation")
-	var running []*pyjson.Object
+	var running []*jsonvalue.Object
 	for _, row := range rows {
 		state, _ := row.Value("state").(string)
-		if !pyjson.Eq(row.Value("owner_lane"), name) || contains(jobFinal, state) {
+		if !jsonvalue.Eq(row.Value("owner_lane"), name) || contains(jobFinal, state) {
 			continue
 		}
-		if pyjson.Truthy(generation) && row.Truthy("owner_generation") &&
-			!pyjson.Eq(row.Value("owner_generation"), generation) {
+		if jsonvalue.Truthy(generation) && row.Truthy("owner_generation") &&
+			!jsonvalue.Eq(row.Value("owner_generation"), generation) {
 			continue
 		}
 		running = append(running, row)
@@ -312,13 +312,13 @@ func jobsNote(name string, snapshot *pyjson.Object) string {
 	}
 	var parts []string
 	for _, row := range running {
-		part := fmt.Sprintf("%s (%s %s", pyjson.Str(row.Value("name")), pyjson.Str(row.Value("state")),
+		part := fmt.Sprintf("%s (%s %s", jsonvalue.Str(row.Value("name")), jsonvalue.Str(row.Value("state")),
 			job.Seconds(floatOf(row.Value("duration_s"))))
 		if row.Truthy("summary") {
-			part += ", " + pyjson.Str(row.Value("summary"))
+			part += ", " + jsonvalue.Str(row.Value("summary"))
 		}
-		part += fmt.Sprintf("; stop: LOOMUX_BACKEND=%s loomux-job stop %s)", pyjson.Str(row.Value("backend")),
-			pyjson.Str(row.Value("name")))
+		part += fmt.Sprintf("; stop: LOOMUX_BACKEND=%s loomux-job stop %s)", jsonvalue.Str(row.Value("backend")),
+			jsonvalue.Str(row.Value("name")))
 		parts = append(parts, part)
 	}
 	plural := "s"
@@ -343,7 +343,7 @@ func strerrorOf(err error) string {
 }
 
 // finishClose releases the lane under the records lock: its directory goes to the archive.
-func finishClose(name string, snapshot *pyjson.Object, pane string, closed, released, absent bool, failure,
+func finishClose(name string, snapshot *jsonvalue.Object, pane string, closed, released, absent bool, failure,
 	note string, forced bool) (bool, string, error) {
 	var changed *closeResult
 	err := RecordsLocked(nil, true, func() error {
@@ -415,11 +415,11 @@ type CloseArgs struct {
 }
 
 // Cascade closes a coordinator lane's own lanes before it: nil when it has none; a result that stops its close.
-func Cascade(name string, snapshot *pyjson.Object, cascade bool) (*closeResult, error) {
+func Cascade(name string, snapshot *jsonvalue.Object, cascade bool) (*closeResult, error) {
 	return cascadeWith(name, snapshot, CloseArgs{Cascade: cascade}, map[string]bool{})
 }
 
-func cascadeWith(name string, snapshot *pyjson.Object, args CloseArgs, above map[string]bool) (*closeResult, error) {
+func cascadeWith(name string, snapshot *jsonvalue.Object, args CloseArgs, above map[string]bool) (*closeResult, error) {
 	if snapshot.Len() == 0 || snapshot.Truthy("machine") {
 		return nil, nil
 	}
@@ -450,7 +450,7 @@ func cascadeWith(name string, snapshot *pyjson.Object, args CloseArgs, above map
 		lane, record := row.Lane, row.Record
 		if record.Truthy("forwarded") && Forwarded != nil {
 			fmt.Fprintf(stdout, "%s: runs on %s, started from %s: a forwarded close goes one hop: close it on %s (%s "+
-				"close %s), then %s\n", lane, pyjson.Str(record.Value("machine")), ThisMachine(), ThisMachine(), Tool,
+				"close %s), then %s\n", lane, jsonvalue.Str(record.Value("machine")), ThisMachine(), ThisMachine(), Tool,
 				lane, name)
 			failed = append(failed, lane)
 			continue
@@ -488,7 +488,7 @@ func cascadeWith(name string, snapshot *pyjson.Object, args CloseArgs, above map
 }
 
 // closeOne is `cascade(...) or close_lane(...)`.
-func closeOne(name string, snapshot *pyjson.Object, args CloseArgs, above map[string]bool) (bool, string, error) {
+func closeOne(name string, snapshot *jsonvalue.Object, args CloseArgs, above map[string]bool) (bool, string, error) {
 	stopped, err := cascadeWith(name, snapshot, args, above)
 	if err != nil {
 		return false, "", err

@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // declared is the values of kinds.go's constants of the named type.
@@ -78,7 +78,7 @@ func TestEverySubmittedIsListedAndSubmissionConfirmedCoversItAndTheEmptyOne(t *t
 		t.Fatalf("SubmittedAll %v, declared %v", listed, members)
 	}
 	for _, member := range append(members, "") {
-		if panics(func() { SubmissionConfirmed(pyjson.NewObject("submitted", member)) }) {
+		if panics(func() { SubmissionConfirmed(jsonvalue.NewObject("submitted", member)) }) {
 			t.Errorf("SubmissionConfirmed does not cover %q", member)
 		}
 	}

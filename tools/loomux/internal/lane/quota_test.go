@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const (
@@ -57,7 +57,7 @@ func (q *quotaFixture) record(lane string, fields map[string]any) {
 }
 
 // failed is a lane of this kind on this backend failed on line: the outcome text and its route's marker.
-func (q *quotaFixture) failed(kind, backend, line, model string) (string, *pyjson.Object) {
+func (q *quotaFixture) failed(kind, backend, line, model string) (string, *jsonvalue.Object) {
 	lane := "lane-" + kind + "-" + backend
 	fields := map[string]any{"kind": kind, "backend": backend, "model": nil}
 	if model != "" {
@@ -176,7 +176,7 @@ func TestAScreenBannerSetsItsMarkerWithItsSourceAndExactLine(t *testing.T) {
 	q.record("rev-g", map[string]any{"kind": "agy", "model": "gemini-4-neon-high", "backend": "herdr", "role": "review"})
 	text, fields := QuotaOnFailure("rev-g", quotaAgy, "watch")
 	marker := ActiveMarker("agy", "gemini-4-neon-high", nil)
-	quota, _ := fields.Value("quota").(*pyjson.Object)
+	quota, _ := fields.Value("quota").(*jsonvalue.Object)
 	if marker == nil || marker.Value("origin") != "screen" || marker.Value("cls") != "window" || marker.Value("source") != "watch" ||
 		marker.Value("line") != quotaAgy || math.Abs(floatOf(marker.Value("until"))-(float64(time.Now().Unix())+125_165)) > 60 ||
 		!strings.Contains(text, "QUOTA: agy/gemini-4-neon-high reports Antigravity individual quota; marker set until") ||
@@ -204,7 +204,7 @@ func TestACreditMarkerHoldsUntilCleared(t *testing.T) {
 	marker := ActiveMarker("pi", "openrouter/google/gemini-4-neon", &later)
 	if !strings.Contains(text, "QUOTA: pi/openrouter/google/gemini-4-neon reports out of credits (402); marker set until cleared (no "+
 		"reset time given: credit, held until cleared, from its structured error)") || !strings.Contains(text,
-		"skips that route in its role's chain until it is cleared") || fields.Value("quota").(*pyjson.Object).Value("until") != nil ||
+		"skips that route in its role's chain until it is cleared") || fields.Value("quota").(*jsonvalue.Object).Value("until") != nil ||
 		marker == nil || marker.Value("until") != nil || !strings.Contains(q.listing(), "pi/openrouter/google/gemini-4-neon  until cleared  set by wait") {
 		t.Errorf("%q %v", text, marker)
 	}
@@ -226,7 +226,7 @@ func TestAThrottleOrAnotherLanesTextSetsNone(t *testing.T) {
 }
 
 // screenFailure is a Claude lane on Herdr settled on this screen: its harness error line, then its marker.
-func (q *quotaFixture) screenFailure(lane string, lines []string) (string, *pyjson.Object) {
+func (q *quotaFixture) screenFailure(lane string, lines []string) (string, *jsonvalue.Object) {
 	q.record(lane, map[string]any{"kind": "claude", "backend": "herdr"})
 	var collapsed []string
 	for _, line := range lines {
@@ -263,7 +263,7 @@ func TestKnownResidualAClaudeToolResultsFirstLineAfterItsGlyphSetsAMarker(t *tes
 	text, fields := q.screenFailure("lane-tool", []string{"● Bash(cat notes.txt)", "  ⎿  You've hit your usage limit", "● Done.",
 		"────────", "> ", "────────"})
 	if !strings.Contains(text, "QUOTA: claude reports Claude usage limit; marker set until") ||
-		fields.Value("quota").(*pyjson.Object).Value("key") != "claude" ||
+		fields.Value("quota").(*jsonvalue.Object).Value("key") != "claude" ||
 		ActiveMarker("claude", "", nil).Value("line") != "⎿ You've hit your usage limit" {
 		t.Error(text)
 	}

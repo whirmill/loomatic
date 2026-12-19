@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/job"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -35,7 +35,7 @@ func runText(argv []string, timeout time.Duration, env []string) (int, string, s
 	err := command.Run()
 	if ctx.Err() != nil {
 		return -1, out.String(), errOut.String(), fmt.Errorf("Command '%s' timed out after %s seconds",
-			pyjson.Repr(argv), pyjson.FormatG(timeout.Seconds()))
+			jsonvalue.Repr(argv), jsonvalue.FormatG(timeout.Seconds()))
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -117,7 +117,7 @@ func FreshMain(cwd string, busy [][2]string, ownPane string) string {
 		return fmt.Sprintf("fresh main: git-ff-default failed (%s)", osErrorText(err))
 	}
 	if timedOut {
-		return fmt.Sprintf("fresh main: git-ff-default timed out after %s s", pyjson.FormatG(FreshMainS))
+		return fmt.Sprintf("fresh main: git-ff-default timed out after %s s", jsonvalue.FormatG(FreshMainS))
 	}
 	var lines []string
 	for _, line := range splitLines(out) {
@@ -138,7 +138,7 @@ func LaneFreshMain(cwd, exclude, ownPane string) string {
 	var busy [][2]string
 	for _, row := range LaneRecords(".lane") {
 		if row.Lane != exclude && !row.Record.Truthy("machine") && row.Record.Truthy("cwd") {
-			busy = append(busy, [2]string{row.Lane, pyjson.Str(row.Record.Value("cwd"))})
+			busy = append(busy, [2]string{row.Lane, jsonvalue.Str(row.Record.Value("cwd"))})
 		}
 	}
 	return FreshMain(cwd, busy, ownPane)
@@ -159,7 +159,7 @@ func OriginBranch(repo, branch string) (bool, string) {
 	case err != nil:
 		errOut, code = osErrorText(err), -1
 	case timedOut:
-		errOut, code = fmt.Sprintf("timed out after %s s", pyjson.FormatG(originFetchS)), -1
+		errOut, code = fmt.Sprintf("timed out after %s s", jsonvalue.FormatG(originFetchS)), -1
 	}
 	if code == 0 {
 		return true, ""
@@ -189,12 +189,12 @@ func UpstreamOf(repo, branch string) string {
 }
 
 // MakeWorktree is the Worktrunk worktree of branch in the repository at repo, on this machine.
-func MakeWorktree(repo, branch string, base *string) (*pyjson.Object, error) {
+func MakeWorktree(repo, branch string, base *string) (*jsonvalue.Object, error) {
 	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") {
-		return nil, Fail("--wt-branch %s is no branch name this accepts (%s)", pyjson.Quote(branch), BranchNamePattern)
+		return nil, Fail("--wt-branch %s is no branch name this accepts (%s)", jsonvalue.Quote(branch), BranchNamePattern)
 	}
 	if base != nil && (!BranchName.MatchString(*base) || strings.Contains(*base, "..")) {
-		return nil, Fail("--base %s is no ref this accepts (%s)", pyjson.Quote(*base), BranchNamePattern)
+		return nil, Fail("--base %s is no ref this accepts (%s)", jsonvalue.Quote(*base), BranchNamePattern)
 	}
 	tool, err := exec.LookPath("wt")
 	if err != nil {
@@ -229,33 +229,33 @@ func MakeWorktree(repo, branch string, base *string) (*pyjson.Object, error) {
 	if err != nil {
 		return nil, Fail("wt switch %s in %s: %s", branch, repo, osErrorText(err))
 	}
-	payload := pyjson.LoadsObject(orDefault(out, "{}"))
+	payload := jsonvalue.DecodeObject(orDefault(out, "{}"))
 	if payload == nil || !payload.Truthy("path") {
 		detail := tail(collapseSpaces(orDefault(errOut, out)), 300)
 		return nil, Fail("wt switch %s in %s failed (exit %d): %s", branch, repo, code, orDefault(detail, "no result"))
 	}
 	action := payload.Value("action")
-	if !pyjson.Truthy(action) {
+	if !jsonvalue.Truthy(action) {
 		action = "created"
 		if existing {
 			action = "existing"
 		}
 	}
 	resultBranch := payload.Value("branch")
-	if !pyjson.Truthy(resultBranch) {
+	if !jsonvalue.Truthy(resultBranch) {
 		resultBranch = branch
 	}
 	baseOut := payload.Value("base_branch")
-	if !pyjson.Truthy(baseOut) {
+	if !jsonvalue.Truthy(baseOut) {
 		baseOut = payload.Value("from_remote")
 	}
-	if !pyjson.Truthy(baseOut) {
+	if !jsonvalue.Truthy(baseOut) {
 		baseOut = nil
 		if tracked {
 			baseOut = "origin/" + branch
 		}
 	}
-	result := pyjson.NewObject("path", payload.Value("path"), "action", action, "branch", resultBranch,
+	result := jsonvalue.NewObject("path", payload.Value("path"), "action", action, "branch", resultBranch,
 		"base", baseOut, "base_ignored", base != nil && *base != "" && existing, "upstream", UpstreamOf(repo, branch))
 	if note != "" {
 		result.Set("note", note)
@@ -268,8 +268,8 @@ var JobBackends = []string{"rex", "herdr"}
 
 // JobRows is every job of this machine as `loomux-job status --json` reports it, both backends, each row with its
 // "backend"; a backend with no record is not asked. A LaneError when one cannot answer.
-func JobRows() ([]*pyjson.Object, error) {
-	var rows []*pyjson.Object
+func JobRows() ([]*jsonvalue.Object, error) {
+	var rows []*jsonvalue.Object
 	for _, backend := range JobBackends {
 		// the former mux-job directory too (#310): a job started before the switch holds its worktree as well
 		if len(shared.StateGlob(shared.StateDirs(stateHomeOf(), "loomux-job", backend), "*.json")) == 0 {
@@ -282,23 +282,23 @@ func JobRows() ([]*pyjson.Object, error) {
 		var found []any
 		ok := false
 		if code == 0 {
-			payload, err := pyjson.Loads(stdoutText)
+			payload, err := jsonvalue.DecodeString(stdoutText)
 			if err != nil {
 				return nil, Fail("loomux-job status (%s) failed: %s", backend, errText(err))
 			}
-			object, isObject := payload.(*pyjson.Object)
+			object, isObject := payload.(*jsonvalue.Object)
 			if !isObject {
-				return nil, Fail("loomux-job status (%s) failed: '%s' object has no attribute 'get'", backend, pyjson.TypeName(payload))
+				return nil, Fail("loomux-job status (%s) failed: '%s' object has no attribute 'get'", backend, jsonvalue.TypeName(payload))
 			}
-			found, ok = pyjson.List(object.Value("jobs"))
+			found, ok = jsonvalue.List(object.Value("jobs"))
 		}
 		if !ok {
 			detail := tail(collapseSpaces(orDefault(stderrText, stdoutText)), 200)
 			return nil, Fail("loomux-job status (%s) failed (exit %d): %s", backend, code, orDefault(detail, "no answer"))
 		}
 		for _, item := range found {
-			if row, ok := item.(*pyjson.Object); ok && row.Truthy("name") {
-				rows = append(rows, merge(row, pyjson.NewObject("backend", backend)))
+			if row, ok := item.(*jsonvalue.Object); ok && row.Truthy("name") {
+				rows = append(rows, merge(row, jsonvalue.NewObject("backend", backend)))
 			}
 		}
 	}
@@ -324,12 +324,12 @@ func stateHomeOf() string {
 }
 
 // RunningJobs is JobRows that are not finished.
-func RunningJobs() ([]*pyjson.Object, error) {
+func RunningJobs() ([]*jsonvalue.Object, error) {
 	rows, err := JobRows()
 	if err != nil {
 		return nil, err
 	}
-	var out []*pyjson.Object
+	var out []*jsonvalue.Object
 	for _, row := range rows {
 		if state, _ := row.Value("state").(string); !contains(jobFinal, state) {
 			out = append(out, row)
@@ -374,10 +374,10 @@ func CwdTaken(name, cwd string, down []string) (string, error) {
 	}
 	for _, row := range jobs {
 		if Within(row.Value("cwd"), cwd) {
-			backend := pyjson.Str(row.Value("backend"))
+			backend := jsonvalue.Str(row.Value("backend"))
 			return fmt.Sprintf("loomux-job %s (%s, %s in %s; stop: LOOMUX_BACKEND=%s loomux-job stop %s)",
-				pyjson.Str(row.Value("name")), backend, pyjson.Str(row.Value("state")), pyjson.Str(row.Value("cwd")),
-				backend, pyjson.Str(row.Value("name"))), nil
+				jsonvalue.Str(row.Value("name")), backend, jsonvalue.Str(row.Value("state")), jsonvalue.Str(row.Value("cwd")),
+				backend, jsonvalue.Str(row.Value("name"))), nil
 		}
 	}
 	return "", nil

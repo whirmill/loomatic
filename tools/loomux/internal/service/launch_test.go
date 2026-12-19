@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -106,7 +106,7 @@ func TestAClosedHookForTheOldPaneDuringALaunchLeavesTheNewRecord(t *testing.T) {
 	mustStart(t, svc, root, "web", nil, startOptions{})
 	record := svc.Store.Read("web")
 	if record.Value("token") == "old1" || record.Has("gone_at") || !fake.has(record.Str("pane_id")) {
-		t.Fatal(pyjson.Dump(record))
+		t.Fatal(jsonvalue.Dump(record))
 	}
 	want(t, []int{len(fake.notices()), len(fake.sidebar())}, []int{0, 0})
 }
@@ -120,9 +120,9 @@ func TestTheLaneAServiceRunsFor(t *testing.T) {
 		mustStart(t, svc, root, name, []string{"true"}, startOptions{lane: guard})
 		return svc.Store.Read(name)
 	}
-	want(t, pyjson.Dump(begin("api", object("name", "lane-x")).Value("lane")), `{"name": "lane-x"}`)
+	want(t, jsonvalue.Dump(begin("api", object("name", "lane-x")).Value("lane")), `{"name": "lane-x"}`)
 	os.Setenv("LOOMATIC_LANE", "lane-y")
-	want(t, pyjson.Dump(begin("db", object("name", "other")).Value("lane")), `{"name": "lane-y"}`)
+	want(t, jsonvalue.Dump(begin("db", object("name", "other")).Value("lane")), `{"name": "lane-y"}`)
 	os.Unsetenv("LOOMATIC_LANE")
 	if begin("web", nil).Has("lane") {
 		t.Fatal("a coordinator's service has a lane")
@@ -132,7 +132,7 @@ func TestTheLaneAServiceRunsFor(t *testing.T) {
 		for key, value := range marks {
 			os.Setenv(key, value)
 		}
-		want(t, pyjson.Dump(begin(fmt.Sprintf("un%d", index), nil).Value("lane")), `{"name": "(unnamed)"}`)
+		want(t, jsonvalue.Dump(begin(fmt.Sprintf("un%d", index), nil).Value("lane")), `{"name": "(unnamed)"}`)
 		for key := range marks {
 			os.Unsetenv(key)
 		}
@@ -147,7 +147,7 @@ func TestRestartStopsItAndStartsAgainWithTheRecordedSpecLaneAndPin(t *testing.T)
 	mustStart(t, svc, root, "tunnel", []string{"ssh", "-N", "box"}, startOptions{ready: ptr("forward"),
 		respawn: float64(30), workspace: ptr("other")})
 	first := svc.Store.Read("tunnel")
-	want(t, pyjson.Dump(first.Value("lane")), `{"name": "lane-x"}`)
+	want(t, jsonvalue.Dump(first.Value("lane")), `{"name": "lane-x"}`)
 	os.Unsetenv("LOOMATIC_LANE")
 	code, err := svc.Restart("tunnel", nil, nil)
 	want(t, []any{code, err}, []any{0, nil})
@@ -157,15 +157,15 @@ func TestRestartStopsItAndStartsAgainWithTheRecordedSpecLaneAndPin(t *testing.T)
 	}
 	for _, key := range []string{"cwd", "command", "ready", "timeout_s", "respawn", "workspace_id",
 		"workspace_override", "lane"} {
-		want(t, pyjson.Dump(second.Value(key)), pyjson.Dump(first.Value(key)))
+		want(t, jsonvalue.Dump(second.Value(key)), jsonvalue.Dump(first.Value(key)))
 	}
 	os.Setenv("LOOMATIC_LANE", "lane-y")
 	code, err = svc.Restart("tunnel", ptr("services"), nil)
 	want(t, []any{code, err}, []any{0, nil})
 	third := svc.Store.Read("tunnel")
-	want(t, pyjson.Dump(third.Value("lane")), `{"name": "lane-y"}`)
+	want(t, jsonvalue.Dump(third.Value("lane")), `{"name": "lane-y"}`)
 	if third.Has("workspace_override") || fake.workspacesByID()[third.Str("workspace_id")] != "services" {
-		t.Fatal(pyjson.Dump(third))
+		t.Fatal(jsonvalue.Dump(third))
 	}
 	_, err = svc.Restart("ghost", nil, nil)
 	refused(t, err, "ghost was not started by loomux-service; start it with loomux-service start")
@@ -200,6 +200,6 @@ func TestAServiceFromACallersWorkspaceRestartsIntoServices(t *testing.T) {
 	want(t, []any{code, err}, []any{0, nil})
 	record := svc.Store.Read("web")
 	if fake.workspacesByID()[record.Str("workspace_id")] != "services" || record.Has("workspace_override") {
-		t.Fatal(pyjson.Dump(record))
+		t.Fatal(jsonvalue.Dump(record))
 	}
 }

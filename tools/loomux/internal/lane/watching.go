@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // WatchName is how a watch's messages begin: "Herdr watch" or "Rex watch" for `lane` on Herdr or Rex, "lane watch"
@@ -25,16 +25,16 @@ func WatchName() string {
 
 // WatchSpec is what a watch judges a lane by: its assignment record as this caller sees it (view nil: no send, no
 // result file).
-func WatchSpec(lane string, view *View) *pyjson.Object {
-	marker := pyjson.NewObject("time", 0.0)
+func WatchSpec(lane string, view *View) *jsonvalue.Object {
+	marker := jsonvalue.NewObject("time", 0.0)
 	file := ""
 	if view != nil {
 		marker = view.Marker()
 		file = view.ResultPath()
 	}
-	spec, _ := marker.Value("checkpoints").(*pyjson.Object)
-	delivered, _ := marker.Value("delivered").(*pyjson.Object)
-	kept := pyjson.NewObject()
+	spec, _ := marker.Value("checkpoints").(*jsonvalue.Object)
+	delivered, _ := marker.Value("delivered").(*jsonvalue.Object)
+	kept := jsonvalue.NewObject()
 	for _, key := range []string{"time", "assigned", "answered", "at_send"} {
 		if marker.Has(key) {
 			kept.Set(key, marker.Value(key))
@@ -46,9 +46,9 @@ func WatchSpec(lane string, view *View) *pyjson.Object {
 	kept.Set("reported", sortedStrings(ReportedOf(marker)))
 	checkpoints := any(spec)
 	if spec == nil {
-		checkpoints = pyjson.NewObject("lane", lane, "file", nil, "pattern", CheckpointPat, "log", 0, "lines", 0)
+		checkpoints = jsonvalue.NewObject("lane", lane, "file", nil, "pattern", CheckpointPat, "log", 0, "lines", 0)
 	}
-	return pyjson.NewObject("lane", lane, "file", strOrNone(file), "marker", kept,
+	return jsonvalue.NewObject("lane", lane, "file", strOrNone(file), "marker", kept,
 		"result_unsettled", ResultUnsettledOf(marker), "checkpoints", checkpoints, "baseline", spec == nil,
 		"notice", true)
 }
@@ -56,26 +56,26 @@ func WatchSpec(lane string, view *View) *pyjson.Object {
 // SpecTracker is a watch's tracker of one lane on this machine: a result delivered before is complete, not news, and
 // an idle lane is owed nothing before its first send; with no baseline from a send, the checkpoints there now are
 // the baseline.
-func SpecTracker(spec *pyjson.Object) (*Tracker, error) {
-	given, _ := spec.Value("marker").(*pyjson.Object)
-	marker := pyjson.NewObject("time", 0.0)
+func SpecTracker(spec *jsonvalue.Object) (*Tracker, error) {
+	given, _ := spec.Value("marker").(*jsonvalue.Object)
+	marker := jsonvalue.NewObject("time", 0.0)
 	if given.Len() > 0 {
 		marker = given.Copy()
 	}
 	marker.Set("checkpoints", spec.Value("checkpoints"))
 	var unsettled bool
 	if spec.Has("result_unsettled") {
-		unsettled = pyjson.Truthy(spec.Value("result_unsettled"))
+		unsettled = jsonvalue.Truthy(spec.Value("result_unsettled"))
 	} else {
 		unsettled = ResultUnsettledOf(marker)
 	}
 	path := ""
 	if spec.Truthy("file") {
-		path = expandUser(pyjson.Str(spec.Value("file")))
+		path = expandUser(jsonvalue.Str(spec.Value("file")))
 	}
-	options := TrackerOptions{NotOwed: !pyjson.Truthy(given.Value("time")), Notice: spec.Truthy("notice"),
+	options := TrackerOptions{NotOwed: !jsonvalue.Truthy(given.Value("time")), Notice: spec.Truthy("notice"),
 		ResultUnsettled: &unsettled, QuietS: numberOf(spec.Value("quiet_s")), IdleS: numberOf(spec.Value("idle_s"))}
-	tracker, err := NewTracker(pyjson.Str(spec.Value("lane")), path, marker, options)
+	tracker, err := NewTracker(jsonvalue.Str(spec.Value("lane")), path, marker, options)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func numberOf(value any) *float64 {
 	if _, isBool := value.(bool); isBool || value == nil {
 		return nil
 	}
-	number, ok := pyjson.Float(value)
+	number, ok := jsonvalue.Float(value)
 	if !ok {
 		return nil
 	}
@@ -235,7 +235,7 @@ func unique(items []string) []string {
 func (w *Watch) groups() []string {
 	var local []string
 	for _, lane := range w.Lanes {
-		record := pyjson.NewObject()
+		record := jsonvalue.NewObject()
 		if exists(StatePath(lane, ".lane")) {
 			record = LaneRecord(lane)
 		}
@@ -251,7 +251,7 @@ func (w *Watch) groups() []string {
 			if !w.dropped[lane] {
 				w.dropped[lane] = true
 				w.notes = append(w.notes, fmt.Sprintf("%s: started on %s before forwarding (#220): watch it there; "+
-					"dropped", lane, pyjson.Str(record.Value("machine"))))
+					"dropped", lane, jsonvalue.Str(record.Value("machine"))))
 			}
 			continue
 		}
@@ -287,17 +287,17 @@ func (w *Watch) localEvents(found []Found) []watchEvent {
 	for _, item := range found {
 		tracker, verdict := item.Tracker, item.Verdict
 		news := tracker.News
-		var counts *pyjson.Object
+		var counts *jsonvalue.Object
 		if (verdict.Kind == OutcomeCheckpoint || verdict.Kind == OutcomeResult) && tracker.Spec != nil {
-			logs, _ := pyjson.Int(news.Value("log"))
-			lines, _ := pyjson.Int(news.Value("lines"))
+			logs, _ := jsonvalue.Int(news.Value("log"))
+			lines, _ := jsonvalue.Int(news.Value("lines"))
 			counts = tracker.Spec.Copy().Set("log", logs).Set("lines", lines)
 		}
 		var job *watchJob
 		if verdict.Job != nil {
 			job = &watchJob{verdict.Job.String(), verdict.Job.AgeS, tracker.IdleS(laneNow())}
 		}
-		texts, _ := pyjson.List(news.Value("texts"))
+		texts, _ := jsonvalue.List(news.Value("texts"))
 		events = append(events, w.event(tracker.Lane, "", tracker.Path, tracker.Marker, verdict, tracker.State,
 			orList(texts), job, copySet(tracker.Reported), counts, news.Value("kinds"), news.Value("checkpoint_t")))
 	}
@@ -312,10 +312,10 @@ type watchJob struct {
 }
 
 // event is what the caller reads about one lane's outcome, staged for its record and cursor.
-func (w *Watch) event(lane, label, file string, marker *pyjson.Object, verdict Verdict, state string, texts []any,
-	job *watchJob, reported map[string]bool, checkpoints *pyjson.Object, kinds, checkpointT any) watchEvent {
+func (w *Watch) event(lane, label, file string, marker *jsonvalue.Object, verdict Verdict, state string, texts []any,
+	job *watchJob, reported map[string]bool, checkpoints *jsonvalue.Object, kinds, checkpointT any) watchEvent {
 	kind, message := w.message(lane, label, file, verdict, state, texts, job)
-	spent := pyjson.NewObject()
+	spent := jsonvalue.NewObject()
 	if kind == "failed" {
 		more, fields := QuotaOnFailure(lane, verdict.Detail, "watch")
 		message += more
@@ -328,13 +328,13 @@ func (w *Watch) event(lane, label, file string, marker *pyjson.Object, verdict V
 	}
 	w.Lines[lane] = message
 	w.told = append(w.told, told{lane, kind, state, summaryLine(lane, label, kind, verdict, state)})
-	fields := pyjson.NewObject("via", "watch", "state", strOrNone(state), "machine", strOrNone(label),
+	fields := jsonvalue.NewObject("via", "watch", "state", strOrNone(state), "machine", strOrNone(label),
 		"reported", nilSet(reported), "checkpoints", nilObject(checkpoints))
 	if kind == "checkpoint" {
 		var given []any
 		if items, ok := kinds.([]any); ok {
 			for _, item := range items {
-				given = append(given, pyjson.Str(item))
+				given = append(given, jsonvalue.Str(item))
 			}
 		}
 		fields.Set("kinds", orNilList(given)).Set("checkpoint_t", Epoch(checkpointT))
@@ -394,7 +394,7 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 	switch verdict.Kind {
 	case OutcomeResult:
 		message := fmt.Sprintf("%s lane %s: %s%s ends with %s (lane %s). %s", mux, lane, orDefault(file, "."), where,
-			pyjson.Quote(cut(verdict.Detail, 160)), unknown, ResultStep(lane, verdict.Detail, false))
+			jsonvalue.Quote(cut(verdict.Detail, 160)), unknown, ResultStep(lane, verdict.Detail, false))
 		if len(texts) > 0 {
 			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
 		}
@@ -405,7 +405,7 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 	case OutcomeBlocked:
 		dialog := ""
 		if verdict.Detail != "" && verdict.Detail != "blocked" {
-			dialog = fmt.Sprintf(" The dialog says: %s.", pyjson.Quote(cut(verdict.Detail, 300)))
+			dialog = fmt.Sprintf(" The dialog says: %s.", jsonvalue.Quote(cut(verdict.Detail, 300)))
 		}
 		return kind, fmt.Sprintf("%s lane %s%s is blocked (a dialog or question):%s read it in full (%s read %s): "+
 			"%s. It ends every watch until then.", mux, lane, where, dialog, tool, lane, DialogRule)
@@ -419,7 +419,7 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 		}
 		return kind, fmt.Sprintf("%s lane %s%s settled on a harness error%s: %s. Read its pane first (%s read %s); "+
 			"fix the cause or report it, then send again.", mux, lane, where, before,
-			pyjson.Quote(cut(verdict.Detail, 200)), tool, lane)
+			jsonvalue.Quote(cut(verdict.Detail, 200)), tool, lane)
 	case OutcomeIdleOnJob:
 		text, age, idle := "None", 0.0, 0.0
 		if job != nil {
@@ -448,11 +448,11 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 	}
 	tail := ""
 	if verdict.Detail != "" {
-		tail = "; its screen ends with " + pyjson.Quote(cut(verdict.Detail, 200))
+		tail = "; its screen ends with " + jsonvalue.Quote(cut(verdict.Detail, 200))
 	}
 	return kind, fmt.Sprintf("%s lane %s%s has been %s for %s min without a RESULT: line in %s and without a "+
 		"background job of its own%s: read its pane (%s read %s).", mux, lane, where, orDefault(state, "None"),
-		pyjson.FormatG(IdleGraceS/60), orDefault(file, "None"), tail, tool, lane)
+		jsonvalue.FormatG(IdleGraceS/60), orDefault(file, "None"), tail, tool, lane)
 }
 
 // signature is what changes when a lane is started, closed or sent to: its records' stats (nothing is read).
@@ -533,7 +533,7 @@ func (w *Watch) rounds() (string, int, error) {
 			for _, lane := range local {
 				name, _ := LaneBackendName(lane)
 				Log(StatePath(lane, ".log"), fmt.Sprintf("watch: no %s events (%s); polling every %s s",
-					Named(name).Label(), unavailable, pyjson.FormatG(WatchPollS)))
+					Named(name).Label(), unavailable, jsonvalue.FormatG(WatchPollS)))
 			}
 		}
 		if why == "the lane pane kept moving" {
@@ -565,7 +565,7 @@ func summaryLine(lane, label, kind string, verdict Verdict, state string) string
 	unknown := orDefault(state, "unknown")
 	switch kind {
 	case "result":
-		return fmt.Sprintf("%s%s: result %s (lane %s): %s result %s", lane, where, pyjson.Quote(cut(verdict.Detail, 120)),
+		return fmt.Sprintf("%s%s: result %s (lane %s): %s result %s", lane, where, jsonvalue.Quote(cut(verdict.Detail, 120)),
 			unknown, Tool, lane)
 	case "checkpoint":
 		return fmt.Sprintf("%s%s: checkpoint (still %s)", lane, where, unknown)
@@ -576,7 +576,7 @@ func summaryLine(lane, label, kind string, verdict Verdict, state string) string
 		}
 		return fmt.Sprintf("%s%s: %s: %s read %s", lane, where, shown, Tool, lane)
 	case "failed":
-		return fmt.Sprintf("%s%s: failed %s: %s read %s", lane, where, pyjson.Quote(cut(verdict.Detail, 80)), Tool, lane)
+		return fmt.Sprintf("%s%s: failed %s: %s read %s", lane, where, jsonvalue.Quote(cut(verdict.Detail, 80)), Tool, lane)
 	case "gone":
 		return fmt.Sprintf("%s%s: gone: %s close %s", lane, where, Tool, lane)
 	}
@@ -620,7 +620,7 @@ func (w *Watch) ended(events []watchEvent) (string, int) {
 	}
 	if len(others) > 0 {
 		text += fmt.Sprintf("\nRe-arm: %s watch %s --timeout-min %s", Tool, strings.Join(others, " "),
-			pyjson.FormatG(w.Minutes))
+			jsonvalue.FormatG(w.Minutes))
 	} else {
 		text += fmt.Sprintf("\nRe-arm: nothing left to watch (every lane settled or is gone): read the results, then "+
 			"close the accepted lanes (%s close <lane>).", Tool)
@@ -646,7 +646,7 @@ func (w *Watch) timedOut() (string, int) {
 		}
 	}
 	return fmt.Sprintf("%s: no event from %s in %s min%s. Inspect them (%s status), then re-arm or report.", WatchName(),
-		strings.Join(lanes, ", "), pyjson.FormatG(w.Minutes), tail, Tool), 0
+		strings.Join(lanes, ", "), jsonvalue.FormatG(w.Minutes), tail, Tool), 0
 }
 
 // stringsAny is a []string as JSON list items.
@@ -745,7 +745,7 @@ func WatchMain(args *WatchArgs) (int, error) {
 	owner := WatchOwner(args.Thread)
 	foreign := map[string]bool{}
 	if resumed := DetachedState(); resumed != nil { // the detached copy: the original surveyed and replaced
-		for _, lane := range pyjson.Strings(resumed.Value("foreign")) {
+		for _, lane := range jsonvalue.Strings(resumed.Value("foreign")) {
 			foreign[lane] = true
 		}
 		if _, _, err := Detach(nil); err != nil {
@@ -825,13 +825,13 @@ func WatchMain(args *WatchArgs) (int, error) {
 			}
 		}
 		if !args.Foreground {
-			detached, _, err := Detach(pyjson.NewObject("foreign", stringsAny(sortedKeys(foreign))))
+			detached, _, err := Detach(jsonvalue.NewObject("foreign", stringsAny(sortedKeys(foreign))))
 			if err != nil {
 				return 0, err
 			}
 			if !detached {
 				fmt.Fprintf(stdout, "armed: %s watch %s wakes Codex thread %s within %s min; log %s.\n", Tool,
-					strings.Join(lanes, " "), args.Thread, pyjson.FormatG(args.TimeoutMin), logPath)
+					strings.Join(lanes, " "), args.Thread, jsonvalue.FormatG(args.TimeoutMin), logPath)
 				return 0, nil
 			}
 		}
@@ -856,7 +856,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	release := func() {
 		for _, pidFile := range pidFiles {
 			if record := readJSON(pidFile); record != nil {
-				if pid, ok := pyjson.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
+				if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
 					if _, isBool := record.Value("pid").(bool); !isBool {
 						os.Remove(pidFile)
 					}
@@ -891,7 +891,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		if os.MkdirAll(filepath.Dir(pidFile), 0o777) != nil {
 			continue
 		}
-		record := pyjson.NewObject("pid", os.Getpid(), "lane", lane, "lanes", stringsAny(lanes))
+		record := jsonvalue.NewObject("pid", os.Getpid(), "lane", lane, "lanes", stringsAny(lanes))
 		if owner != "" {
 			record.Set("by", owner)
 		}
@@ -899,7 +899,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 			continue
 		}
 		Log(StatePath(lane, ".log"), fmt.Sprintf("watch armed lanes=%s timeout=%smin pid=%d", strings.Join(lanes, ","),
-			pyjson.FormatG(args.TimeoutMin), os.Getpid()))
+			jsonvalue.FormatG(args.TimeoutMin), os.Getpid()))
 	}
 	for _, lane := range lanes { // armed: a lane closed from now on by another process is never written into again
 		ArmLive(lane)

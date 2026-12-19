@@ -131,16 +131,16 @@ func TestRecallOutputMatchesPinnedBaselineAcrossSources(t *testing.T) {
 	p.saveNote(repo, "Sequential git calls dominate startup", "git/batching", "Batch rev-parse queries into one call.\nExtra detail line.", "discovery", "")
 	p.saveNote(repo, "Keep recall concise", "prefs/output", "Prefer single-line summaries.", "preference", "personal")
 	p.invoke(repo, "## Goal\nCut recall latency on session start.\n## Progress\nMeasured sequential git calls.\nNext step is batching rev-parse.", true, "checkpoint")
-	notes := "Durable notes, newest first (3 of 3; `agent-memory read <ref>` for full text):\n" +
+	notes := "Durable notes, newest first (3 of 3; `loomem read <ref>` for full text):\n" +
 		"- [discovery] Sequential git calls dominate startup (project:2, git/batching): Batch rev-parse queries into one call.\n" +
 		"- [decision] Use SQLite read-only path (project:1, arch/storage): Recall reads metadata straight from SQLite.\n" +
 		"- [preference] Keep recall concise (personal:1, prefs/output): Prefer single-line summaries."
 	pointer := "Last checkpoint for this branch (project:3, fixture-002): Cut recall latency on session start.\n" +
-		"Full text: `agent-memory read project:3`.\n"
+		"Full text: `loomem read project:3`.\n"
 	for _, test := range []struct{ source, text string }{
 		{"startup", pointer + "\n" + notes},
 		{"resume", pointer + "Measured sequential git calls.\nNext step is batching rev-parse.\n\n" + notes},
-		{"compact", "Last checkpoint for this branch (project:3, fixture-002)\nFull text: `agent-memory read project:3`.\n\n" + notes},
+		{"compact", "Last checkpoint for this branch (project:3, fixture-002)\nFull text: `loomem read project:3`.\n\n" + notes},
 	} {
 		want := m{"enabled": true, "repository": "repo-main", "branch": "main", "notes": 3.0, "checkpoint": true,
 			"sync_warning": nil, "memory_is_authority": false, "text": test.text, "context": Protocol + "\n\n" + test.text}

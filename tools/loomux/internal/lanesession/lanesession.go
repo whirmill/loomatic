@@ -20,7 +20,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -47,9 +47,9 @@ type Deps struct {
 }
 
 // laneRecord is the lane's start record on this machine with this generation; nil when there is none.
-func laneRecord(lane, generation string, env shared.Env) *pyjson.Object {
+func laneRecord(lane, generation string, env shared.Env) *jsonvalue.Object {
 	data := shared.ReadJSON(shared.LaneFile(lane, ".lane", env))
-	if data == nil || !pyjson.Eq(data.Value("generation"), generation) {
+	if data == nil || !jsonvalue.Eq(data.Value("generation"), generation) {
 		return nil
 	}
 	return data
@@ -58,7 +58,7 @@ func laneRecord(lane, generation string, env shared.Env) *pyjson.Object {
 // sessionOf is the session this harness reports, when it is the lane's own harness and a safe argv word.
 func sessionOf(harness string, payload any, env shared.Env) string {
 	field := fields[harness]
-	object, ok := payload.(*pyjson.Object)
+	object, ok := payload.(*jsonvalue.Object)
 	if !ok {
 		return ""
 	}
@@ -84,7 +84,7 @@ func record(harness, raw string, env shared.Env, now time.Time) (string, error) 
 	var payload any
 	if pyStrip(raw) != "" {
 		var err error
-		if payload, err = pyjson.Loads(raw); err != nil {
+		if payload, err = jsonvalue.DecodeString(raw); err != nil {
 			return "", nil
 		}
 	}
@@ -93,10 +93,10 @@ func record(harness, raw string, env shared.Env, now time.Time) (string, error) 
 		return "", nil
 	}
 	data := laneRecord(lane, generation, env)
-	if data == nil || !pyjson.Eq(data.Value("kind"), harness) {
+	if data == nil || !jsonvalue.Eq(data.Value("kind"), harness) {
 		return "", nil
 	}
-	cwd, _ := payload.(*pyjson.Object).Value("cwd").(string)
+	cwd, _ := payload.(*jsonvalue.Object).Value("cwd").(string)
 	if cwd == "" {
 		var err error
 		if cwd, err = os.Getwd(); err != nil {
@@ -107,10 +107,10 @@ func record(harness, raw string, env shared.Env, now time.Time) (string, error) 
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return "", err
 	}
-	entry := pyjson.NewObject().Set("v", version).Set("harness", harness).Set("session", session).Set("cwd", cwd).
+	entry := jsonvalue.NewObject().Set("v", version).Set("harness", harness).Set("session", session).Set("cwd", cwd).
 		Set("generation", generation).Set("pane_id", data.Value("pane_id")).
 		Set("at", float64(now.UnixNano())/1e9)
-	return path, shared.WritePrivate(path, []byte(pyjson.Dump(entry)), true)
+	return path, shared.WritePrivate(path, []byte(jsonvalue.Dump(entry)), true)
 }
 
 // Main is lane_session.py's main: argv is the harness alone (codex or agy); anything else records nothing.

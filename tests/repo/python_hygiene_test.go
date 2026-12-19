@@ -100,6 +100,7 @@ func TestAnInstallWritesNoBytecodeIntoTheCheckout(t *testing.T) {
 	if !isFile(filepath.Join(home, ".local/state/loomatic/installed.json")) {
 		t.Fatal("the install did not run")
 	}
+	gokit.NoGoTelemetry(t, home) // its builds ran the pinned Go with HOME there (#340)
 	if caches := bytecodeCaches(t, checkout); len(caches) > 0 {
 		t.Errorf("the install wrote bytecode into the checkout: %s", strings.Join(caches, ", "))
 	}

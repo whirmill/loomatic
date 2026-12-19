@@ -11,7 +11,7 @@ import (
 	"unicode"
 
 	"github.com/BurntSushi/toml"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -92,8 +92,8 @@ func (r Route) Shown() string {
 }
 
 // Fields is the route's non-empty fields.
-func (r Route) Fields() *pyjson.Object {
-	out := pyjson.NewObject()
+func (r Route) Fields() *jsonvalue.Object {
+	out := jsonvalue.NewObject()
 	for _, pair := range [][2]string{{"kind", r.Kind}, {"model", r.Model}, {"effort", r.Effort}} {
 		if pair[1] != "" {
 			out.Set(pair[0], pair[1])
@@ -112,7 +112,7 @@ func effortRank(effort string) (int, bool) {
 	return rank, ok
 }
 
-func sortedObjectKeys(object *pyjson.Object, known []string) []string {
+func sortedObjectKeys(object *jsonvalue.Object, known []string) []string {
 	var out []string
 	for _, key := range object.Keys() {
 		if !contains(known, key) {
@@ -133,7 +133,7 @@ func knownKinds() string {
 }
 
 // checkedRoute is one route's keys and values, each checked.
-func checkedRoute(where, role string, entry *pyjson.Object, keys []string, maxEffort string) (Route, error) {
+func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, maxEffort string) (Route, error) {
 	if unknown := sortedObjectKeys(entry, keys); len(unknown) > 0 {
 		return Route{}, Fail("%s: unknown key(s) %s; a route has kind, model and effort, a role's fallbacks are "+
 			"further entries of its chain, [[roles.<role>.routes]], never an alternative or a nested route", where,
@@ -189,7 +189,7 @@ func trimBracket(where string) string { return where[:len(where)-1] }
 
 // checkedEntry is one role's chain.
 func checkedEntry(where, role string, value any, maxEffort string) ([]Route, error) {
-	entry, ok := value.(*pyjson.Object)
+	entry, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return nil, Fail("%s must be a table", where)
 	}
@@ -201,7 +201,7 @@ func checkedEntry(where, role string, value any, maxEffort string) ([]Route, err
 		items, isList := entry.Value(routesKey).([]any)
 		okItems := isList && len(items) > 0
 		for _, item := range items {
-			if _, isObject := item.(*pyjson.Object); !isObject {
+			if _, isObject := item.(*jsonvalue.Object); !isObject {
 				okItems = false
 			}
 		}
@@ -214,7 +214,7 @@ func checkedEntry(where, role string, value any, maxEffort string) ([]Route, err
 		var chain []Route
 		for number, item := range items {
 			route, err := checkedRoute(fmt.Sprintf("%s.routes] entry %d", trimBracket(where), number+1), role,
-				item.(*pyjson.Object), routeFields, maxEffort)
+				item.(*jsonvalue.Object), routeFields, maxEffort)
 			if err != nil {
 				return nil, err
 			}
@@ -236,7 +236,7 @@ func checkedEntry(where, role string, value any, maxEffort string) ([]Route, err
 		return []Route{route}, nil
 	}
 	fallbackWhere := trimBracket(where) + ".fallback]"
-	fallback, ok := entry.Value(fallbackKey).(*pyjson.Object)
+	fallback, ok := entry.Value(fallbackKey).(*jsonvalue.Object)
 	if !ok {
 		return nil, Fail("%s must be a table, [roles.<role>.fallback] (one route, never a list; a chain is "+
 			"[[roles.<role>.routes]])", fallbackWhere)
@@ -264,7 +264,7 @@ func checkedFallbacks(where, role string, chain []Route, billing Billing, legacy
 		}
 		if pi == nil {
 			return Fail("%s: a pi fallback is <provider>/<model> (no space), so its billing can be checked: %s", at,
-				pyjson.Quote(route.Model))
+				jsonvalue.Quote(route.Model))
 		}
 		if MeteredRoute(route.Kind, pi) && !billing.lists(Listed{role, pi.Provider, pi.Model}) {
 			return Fail("%s: metered route pi %s/%s (provider %s is no subscription: billed per use) is a fallback a "+
@@ -281,7 +281,7 @@ func hasSpace(text string) bool { return strings.IndexFunc(text, unicode.IsSpace
 // checkedBilling is [billing], checked.
 func checkedBilling(path string, value any) (Billing, error) {
 	where := path + ": [billing]"
-	entry, ok := value.(*pyjson.Object)
+	entry, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return Billing{}, Fail("%s must be a table", where)
 	}
@@ -295,7 +295,7 @@ func checkedBilling(path string, value any) (Billing, error) {
 	}
 	if text, isText := metered.(string); !isText || !contains(MeteredModes, text) {
 		return Billing{}, Fail("%s: metered must be one of %s, not %s", where, strings.Join(MeteredModes, ", "),
-			pyjson.Repr(metered))
+			jsonvalue.Repr(metered))
 	}
 	maxEffort := any(DefaultMaxEffort)
 	if entry.Has("max_effort") {
@@ -304,7 +304,7 @@ func checkedBilling(path string, value any) (Billing, error) {
 	text, isText := maxEffort.(string)
 	if _, known := effortRank(text); !isText || !known {
 		return Billing{}, Fail("%s: max_effort must be one of %s, not %s", where, strings.Join(EffortOrder, ", "),
-			pyjson.Repr(maxEffort))
+			jsonvalue.Repr(maxEffort))
 	}
 	listed := any([]any{})
 	if entry.Has("listed") {
@@ -316,7 +316,7 @@ func checkedBilling(path string, value any) (Billing, error) {
 	}
 	var routes []Listed
 	for _, item := range items {
-		object, isObject := item.(*pyjson.Object)
+		object, isObject := item.(*jsonvalue.Object)
 		good := isObject && object.Len() == 3
 		for _, key := range listedKeys {
 			value, isValue := object.Value(key).(string)
@@ -363,7 +363,7 @@ func ReadTable(path string) (Chains, Billing, error) {
 		return Chains{}, Billing{}, Fail("%s: unknown top-level key(s) %s; routes go in [roles.<role>], the billing "+
 			"settings in [billing]", path, strings.Join(extra, ", "))
 	}
-	billingValue := any(pyjson.NewObject())
+	billingValue := any(jsonvalue.NewObject())
 	if data.Has(billingKey) {
 		billingValue = data.Value(billingKey)
 	}
@@ -371,11 +371,11 @@ func ReadTable(path string) (Chains, Billing, error) {
 	if err != nil {
 		return Chains{}, Billing{}, err
 	}
-	rolesValue := any(pyjson.NewObject())
+	rolesValue := any(jsonvalue.NewObject())
 	if data.Has("roles") {
 		rolesValue = data.Value("roles")
 	}
-	roles, ok := rolesValue.(*pyjson.Object)
+	roles, ok := rolesValue.(*jsonvalue.Object)
 	if !ok {
 		return Chains{}, Billing{}, Fail("%s: `roles` must be tables, [roles.<role>]", path)
 	}
@@ -397,7 +397,7 @@ func ReadTable(path string) (Chains, Billing, error) {
 		}
 		chains.Order = append(chains.Order, role)
 		chains.Of[role] = chain
-		object, _ := entry.(*pyjson.Object)
+		object, _ := entry.(*jsonvalue.Object)
 		legacy := object != nil && !object.Has(routesKey) && object.Has(fallbackKey)
 		if err := checkedFallbacks(where, role, chain, billing, legacy); err != nil {
 			return Chains{}, Billing{}, err
@@ -425,7 +425,7 @@ func LoadBilling(path string) (Billing, error) {
 }
 
 // readTOML is tomllib.loads: the document as ordered objects (tables in the document's order).
-func readTOML(path string) (*pyjson.Object, error) {
+func readTOML(path string) (*jsonvalue.Object, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s", osErrorText(err))
@@ -442,7 +442,7 @@ func readTOML(path string) (*pyjson.Object, error) {
 			order[name] = index
 		}
 	}
-	return tomlValue(data, "", order).(*pyjson.Object), nil
+	return tomlValue(data, "", order).(*jsonvalue.Object), nil
 }
 
 func tomlValue(value any, path string, order map[string]int) any {
@@ -468,7 +468,7 @@ func tomlValue(value any, path string, order map[string]int) any {
 			}
 			return keys[a] < keys[b]
 		})
-		out := pyjson.NewObject()
+		out := jsonvalue.NewObject()
 		for _, key := range keys {
 			child := key
 			if path != "" {

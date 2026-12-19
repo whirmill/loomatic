@@ -19,6 +19,7 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/tools/installer/internal/checks"
+	"github.com/whirmill/loomatic/tools/installer/internal/engramcfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/paths"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -33,6 +34,9 @@ const (
 	CIRefusal = 3
 	engine    = "tools/installer/internal/" // the installer's packages
 	checksDir = "installer/checks/"
+	// jsonValues is the shared JSON values package (internal/jsonvalue) that replaced loomux's and engram's own pyjson
+	// copies: it calls for the checks they did.
+	jsonValues = "internal/jsonvalue/"
 	// Description is the command's description.
 	Description = "`installer/sync verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
 		"(stage 15)."
@@ -54,13 +58,13 @@ type Deps struct {
 var (
 	harnessConfig = []string{engine + "hconfig/", engine + "harness/"}
 	// laneEngine is the lane engine `lane` runs and the packages it imports, with the one binary's entry (#310).
-	laneEngine = loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "pyjson", "shared")
+	laneEngine = append(loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "shared"), jsonValues)
 	// muxJob is loomux-job, which Pi's job_wait runs: the dispatcher, the job and service cores, the runners and the
 	// providers they use.
-	muxJob = loomuxPackages("dispatch", "job", "service", "entries", "provider", "pty", "pyjson", "shared")
+	muxJob = append(loomuxPackages("dispatch", "job", "service", "entries", "provider", "pty", "shared"), jsonValues)
 	// mux is the mux component's sources both backends' checks cover: not gitff, the fakes or the documentation.
 	mux = append(loomuxPackages("autoname", "dispatch", "entries", "heavy", "job", "lane", "lanesession", "notify",
-		"provider", "pty", "pyjson", "service", "shared", "smoke"), "skills/orchestration/")
+		"provider", "pty", "service", "shared", "smoke"), jsonValues, "skills/orchestration/")
 )
 
 // loomuxPackages is the loomux binary's entry (tools/loomux/cmd/loomux/), then the unit's packages named
@@ -91,7 +95,7 @@ type Entry struct {
 // Runtime is the runtime probes in order.
 var Runtime = []Entry{
 	{"pi", join([]string{"dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/",
-		"tools/engram/internal/memory/", "tools/engram/internal/hook/", "tools/engram/internal/pyjson/"},
+		"tools/engram/internal/memory/", "tools/engram/internal/hook/", jsonValues},
 		laneEngine, muxJob,
 		[]string{checksDir + "check_pi_", engine + "picfg/", engine + "skills/",
 			"tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run"},
@@ -675,6 +679,36 @@ func Summary(passed, skipped []string, finished bool, failed string) string {
 	return Prefix + "passed (no runtime check selected)"
 }
 
+// EngramHookLines is the report on the Engram hook lines of home (#334), one line each: the hook files that still run
+// agent-memory-hook (the Go hook before `loomem hook <harness>`, or the Python hook of that name; a sync rewrites
+// them) and those it could not read or parse (not checked); else, where the install record lists the engram-memory
+// component, that ~/.local/bin/loomem is not built, or that the lines are rewritten: only then is the condition for
+// removing the agent-memory-hook link met (docs/cleanup.md). None when there is nothing to report.
+func EngramHookLines(home string) []string {
+	check := engramcfg.FormerHookEntries(home)
+	var out []string
+	if len(check.Former) > 0 {
+		out = append(out, Prefix+"Engram hook lines still running agent-memory-hook: "+strings.Join(check.Former, ", ")+
+			" (installer/sync install --yes --skip-dependency-install rewrites them to `loomem hook <harness>` once "+
+			"loomem is built); keep the agent-memory-hook link until none does (docs/cleanup.md)")
+	}
+	if len(check.Unchecked) > 0 {
+		out = append(out, Prefix+"Engram hook lines not checked: "+strings.Join(check.Unchecked, ", ")+" (unreadable "+
+			"or not valid JSON); keep the agent-memory-hook link until they are checked (docs/cleanup.md)")
+	}
+	if len(out) > 0 || !HomeComponents(home)[engramcfg.Component] {
+		return out
+	}
+	if !engramcfg.LoomemBuilt(home) {
+		return []string{Prefix + "Engram hook lines run `loomem hook <harness>`, but " +
+			filepath.Join(home, engramcfg.HookTarget) + " is not an executable file (installer/sync install --yes " +
+			"--components " + engramcfg.Component + " builds it): they inject no recall until then; keep the " +
+			"agent-memory-hook link (docs/cleanup.md)"}
+	}
+	return []string{Prefix + "Engram hook lines: rewritten, none runs agent-memory-hook (they run " +
+		"`loomem hook <harness>`)"}
+}
+
 // Main is `installer/sync verify [--changed [REF]] [--no-retry] [--live]`.
 func Main(argv []string, prog string, deps Deps) int {
 	parser := cli.New(prog, Description)
@@ -712,6 +746,9 @@ func Main(argv []string, prog string, deps Deps) int {
 	ref := "" // an empty REF, as Python's falsy one, selects every probe
 	if changedOption.Given() {
 		ref = changed
+	}
+	for _, line := range EngramHookLines(deps.Home) {
+		fmt.Fprintln(deps.Stdout, line)
 	}
 	retries := &Retries{Enabled: !noRetry}
 	r := &runner{deps: deps, env: ProbeEnvironment(deps.Environ), retries: retries, out: deps.Stdout, err: deps.Stderr}

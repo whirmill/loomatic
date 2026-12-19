@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -25,7 +25,7 @@ import (
 func recordWriterMain() int {
 	pad := strings.Repeat("x", 400_000)
 	for n := 1; n < 300; n++ {
-		if err := writeJSON(os.Args[1], pyjson.NewObject("pane_id", "w1:p1", "allow", []any{"merge"}, "pad", pad, "n", n)); err != nil {
+		if err := writeJSON(os.Args[1], jsonvalue.NewObject("pane_id", "w1:p1", "allow", []any{"merge"}, "pad", pad, "n", n)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -61,7 +61,7 @@ func TestAReaderNeverSeesAPartialRecord(t *testing.T) {
 	record := directory + "/lane-r/.meta/lane.json"
 	os.MkdirAll(filepath.Dir(record), 0o755)
 	pad := strings.Repeat("x", 400_000)
-	writeJSON(record, pyjson.NewObject("pane_id", "w1:p1", "allow", []any{"merge"}, "pad", pad, "n", 0))
+	writeJSON(record, jsonvalue.NewObject("pane_id", "w1:p1", "allow", []any{"merge"}, "pad", pad, "n", 0))
 	self, _ := os.Executable()
 	writer := exec.Command(self, record)
 	writer.Env = append(os.Environ(), laneFakeEnv+"=record-writer")
@@ -81,13 +81,13 @@ func TestAReaderNeverSeesAPartialRecord(t *testing.T) {
 			finished = true
 		default:
 		}
-		data := pyjson.ReadObject(record)
+		data := jsonvalue.ReadObject(record)
 		if data == nil || data.Value("pad") != pad {
 			t.Fatal("a partial record")
 		}
 		reads++
 	}
-	if floatOf(pyjson.ReadObject(record).Value("n")) != 299 || dirNames(filepath.Dir(record)) != "lane.json" {
+	if floatOf(jsonvalue.ReadObject(record).Value("n")) != 299 || dirNames(filepath.Dir(record)) != "lane.json" {
 		t.Error(dirNames(filepath.Dir(record)))
 	}
 }
@@ -96,22 +96,22 @@ func TestAFailedWriteKeepsTheOldRecordAndNoTemporary(t *testing.T) {
 	directory := stateDirFixture(t)
 	record := directory + "/lane-f/.meta/lane.json"
 	os.MkdirAll(filepath.Dir(record), 0o755)
-	writeJSON(record, pyjson.NewObject("pane_id", "w1:p1", "allow", []any{}))
+	writeJSON(record, jsonvalue.NewObject("pane_id", "w1:p1", "allow", []any{}))
 	if info, _ := os.Stat(record); info.Mode().Perm() != 0o644 {
 		t.Fatal(info.Mode())
 	}
 	savedSync, savedRename := shared.Fsync, shared.Rename
 	t.Cleanup(func() { shared.Fsync, shared.Rename = savedSync, savedRename })
 	shared.Fsync = func(*os.File) error { return errors.New("disk full") }
-	if err := writeJSON(record, pyjson.NewObject("pane_id", "w1:p1", "allow", []any{"merge"})); err == nil {
+	if err := writeJSON(record, jsonvalue.NewObject("pane_id", "w1:p1", "allow", []any{"merge"})); err == nil {
 		t.Fatal("the write never flushed: no error")
 	}
 	shared.Fsync = savedSync
-	if pyjson.Dump(pyjson.ReadObject(record)) != `{"pane_id": "w1:p1", "allow": []}` || dirNames(filepath.Dir(record)) != "lane.json" {
+	if jsonvalue.Dump(jsonvalue.ReadObject(record)) != `{"pane_id": "w1:p1", "allow": []}` || dirNames(filepath.Dir(record)) != "lane.json" {
 		t.Fatal(fileText(record), dirNames(filepath.Dir(record)))
 	}
 	shared.Rename = func(string, string) error { return errors.New("read-only") }
-	if _, err := UpdateRecord(record, func(data *pyjson.Object) bool { data.Set("allow", []any{"merge"}); return true }, false,
+	if _, err := UpdateRecord(record, func(data *jsonvalue.Object) bool { data.Set("allow", []any{"merge"}); return true }, false,
 		nil); err == nil {
 		t.Fatal("no error")
 	}
@@ -133,7 +133,7 @@ func TestUpdateRecordSkipsARecordBeingCreatedOrGone(t *testing.T) {
 	record := directory + "/lane-e/.meta/lane.json"
 	os.MkdirAll(filepath.Dir(record), 0o755)
 	os.WriteFile(record, nil, 0o644)
-	change := func(data *pyjson.Object) bool { data.Set("brief", "b"); return true }
+	change := func(data *jsonvalue.Object) bool { data.Set("brief", "b"); return true }
 	if written, _ := UpdateRecord(record, change, false, nil); written != nil || fileText(record) != "" {
 		t.Fatal(written)
 	}
@@ -164,11 +164,11 @@ func TestTheLaneRecordsArePutOnDiskBeforeTheirReplace(t *testing.T) {
 	}{
 		{"assignment record", func() error { _, err := Rotate(directory, where, "lane-a", "/r.md", ""); return err }},
 		{"cursor", func() error {
-			_, err := WriteCursor(directory, "block:01", "s1", pyjson.NewObject("checkpoint", 1))
+			_, err := WriteCursor(directory, "block:01", "s1", jsonvalue.NewObject("checkpoint", 1))
 			return err
 		}},
 		{"put", func() error { _, _, err := PutLocal("lane-a", "note.txt", []byte("x")); return err }},
-		{"state record", func() error { return writeJSON(directory+"/lane.json", pyjson.NewObject("pane_id", "w1:p1")) }},
+		{"state record", func() error { return writeJSON(directory+"/lane.json", jsonvalue.NewObject("pane_id", "w1:p1")) }},
 	} {
 		before := flushed
 		if err := test.write(); err != nil || flushed == before {

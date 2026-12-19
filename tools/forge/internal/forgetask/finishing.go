@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // loomux-job's backends and its finished states (loomux's job FINAL): forge never imports loomux.
@@ -112,7 +112,7 @@ func (a *app) jobHolding(path string) (string, error) {
 		var rows []any
 		valid := false
 		if code == 0 {
-			if data, decodeErr := pyjson.Decode([]byte(stdout)); decodeErr == nil {
+			if data, decodeErr := jsonvalue.Decode([]byte(stdout)); decodeErr == nil {
 				if document, ok := data.(object); ok {
 					rows, valid = get(document, "jobs").([]any)
 				}

@@ -20,7 +20,7 @@ installer/sync install --yes --packages pi,agent-shell,mux,herdr,orchestration  
 installer/sync install --yes --packages pi,orchestration --skip-dependency-install
 go test ./tools/installer/internal/app -run 'Pi|Orchestration|Engram'  # the installer's (Go env: AGENTS.md)
 go test -count=1 -run 'TestLocalPackages|TestNoRegistry|TestRenderDependencies|TestCoreRegisters|TestGPUKits|TestNativeDelegation|TestMemoryIsSkillOnly' ./tests/repo
-go test ./tools/engram/...  # agent-memory and its hook (Go env: AGENTS.md)
+go test ./tools/engram/...  # loomem, the memory CLI and its hook (Go env: AGENTS.md)
 go test ./tools/helpers/internal/browsersession  # the browser-debug session helper (Go env: AGENTS.md)
 installer/sync check check_agent_shell_tools.py
 node pi-packages/pi-loomatic-core/test/test_pi_rex_status.mjs  # one of the pi-packages/*/test/*.mjs package tests
@@ -145,7 +145,7 @@ clipboard as before.
   or newer (Pi is pinned to 1.9.1); an older Pi keeps every web tool available.
   A local `toolActivation` value is replaced on the next sync, like other managed
   top-level keys; changing the default is a repository change.
-- Local engram-memory: project recall/checkpoints over the shared `agent-memory` CLI (the `engram-memory` component).
+- Local engram-memory: project recall/checkpoints over the shared `loomem` CLI (the `engram-memory` component).
 - Local loomatic-core `rex-status.ts`: adds Pi's background waits to its OSC 7501 Program Status in Rex
   (TUI mode with a TTY stdout when `REX_BLOCK` is set or `PI_PROGRAM_STATUS=1`; off when
   `PI_PROGRAM_STATUS=0` or in RPC/JSON/print modes). Pi's built-in `ProgramStatusReporter` owns
@@ -161,7 +161,7 @@ clipboard as before.
   extension (`index.ts`) to the entry's filter (dropping the per-kit `colab/index.ts`, `vast/index.ts` and
   `azure/index.ts` of before #227); a Pi sync keeps the filter. `/gpu` offers only the providers whose kits are
   installed (a one-kit home offers exactly its own), and holds no provider logic: it runs what the kits' provider
-  interface (`~/.local/bin/gpu-provider`, which every kit component builds) plans, its billing guards included
+  interface (`~/.local/bin/loomgpu provider`, #334, which every kit component builds) plans, its billing guards included
   ([Colab](colab-llm.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
 
 ### GPU kit jobs
@@ -270,7 +270,14 @@ same package's `job_wait` tool: start the job with `loomux-job run <name> -- <co
 (an unfocused Rex window or Herdr tab, [loomux-job](loomux.md#loomux-job)), then call
 `job_wait {"jobs": ["<name>"]}`. It returns at once and does not end the turn;
 each job's outcome (its result file, or the timeout) arrives as a steer while Pi
-works, or starts a turn when Pi is idle. Plan long commands as jobs. Esc (and Alt+Up)
+works, or starts a turn when Pi is idle. Plan long commands as jobs. In a Rex or
+Herdr pane (`REX_BLOCK`, or `HERDR_ENV=1`; refused elsewhere) the `job_run` tool
+does both in one call, since Pi's model cannot background `bash` itself:
+`job_run {"name": "<name>", "command": "<shell command>"}` runs
+`loomux-job run <name> -- sh -c <command>` (an array `command` passes as argv
+verbatim; `cwd` adds `--cwd`) from the session's directory and, unless `"wait": false`,
+arms the same wait as `job_wait` (60 min), so a later `job_wait` on it changes nothing.
+A failed `loomux-job run` (a name already running, say) is the tool's error, with no wait. Esc (and Alt+Up)
 clears Pi's queue, custom messages included: a `lane_wait` or `job_wait` wake
 queued then is lost (Pi 1.8.0 to 1.9.1), so the package re-sends any wake not yet in the
 conversation when the agent settles. Steering is Enter (soft steer) and Esc, then

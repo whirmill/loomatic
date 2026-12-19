@@ -209,7 +209,7 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
    ```
 
    The first interactive shell clones antidote's plugins (git 2.29 or newer) and is slower.
-4. Run `agent-memory install` once for the Engram core.
+4. Run `loomem install` once for the Engram core.
 
 ## Validation
 

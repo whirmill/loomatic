@@ -1,9 +1,10 @@
 package app
 
-// test_engram_bootstrap.py: the engram-memory component's skill copies, its Go commands (agent-memory, its pi-memory
-// alias and agent-memory-hook, the component's go sync roots, #306) and its idempotent hook merge; a home of an
-// earlier sync gets its Python hook lines replaced by exactly one Go line; without the pinned Go the skill and hooks
-// still sync and a hook line never runs a missing file. HookCommandTests: the hook command through sh.
+// test_engram_bootstrap.py: the engram-memory component's skill copies, its Go command (loomem, #334, its former names
+// agent-memory, pi-memory and agent-memory-hook linked to it for one release; three Go commands since #306) and its
+// idempotent hook merge; a home of an earlier sync gets its Python or agent-memory-hook lines replaced by exactly one
+// `loomem hook` line; without the pinned Go the skill and hooks still sync and a hook line never runs a missing file.
+// HookCommandTests: the hook command through sh.
 
 import (
 	"errors"
@@ -23,7 +24,10 @@ import (
 	"github.com/whirmill/loomatic/tools/installer/internal/runner"
 )
 
-var engramCommands = []string{"agent-memory", "pi-memory", "agent-memory-hook"}
+// engramCommands are the component's command names: loomem, then its former names, links to it (engramLinks).
+var engramCommands = []string{"loomem", "agent-memory", "pi-memory", "agent-memory-hook"}
+
+var engramLinks = engramCommands[1:]
 
 const formerEngramLauncher = "#!/bin/sh\n# the former agent-memory launcher (Python)\n"
 
@@ -101,11 +105,19 @@ func TestEngramComponentIsDefaultAndDeclaresItsGoCommands(t *testing.T) {
 		roots = append(roots, [3]string{py.Str(value.Value("type")), py.Str(value.Value("source")),
 			py.Str(value.Value("target"))})
 	}
-	if !reflect.DeepEqual(roots, [][3]string{
-		{"go", "tools/engram/cmd/agent-memory", "~/.local/bin/agent-memory"},
-		{"go", "tools/engram/cmd/agent-memory", "~/.local/bin/pi-memory"},
-		{"go", "tools/engram/cmd/agent-memory-hook", "~/.local/bin/agent-memory-hook"}}) {
+	if !reflect.DeepEqual(roots, [][3]string{{"go", "tools/engram/cmd/loomem", "~/.local/bin/loomem"}}) {
 		t.Fatalf("roots %q", roots)
+	}
+	// Its former names are links to loomem, each marked a former name (#334: removed after one release).
+	root := py.Dict(py.Iter(component.Value("sync_roots"))[0])
+	links, _ := py.StringList(root.Value("links"))
+	former, _ := py.StringList(root.Value("former_links"))
+	var want []string
+	for _, name := range engramLinks {
+		want = append(want, "~/.local/bin/"+name)
+	}
+	if !reflect.DeepEqual(links, want) || !reflect.DeepEqual(former, want) {
+		t.Fatalf("links %q, former %q", links, former)
 	}
 	targets, _ := py.StringList(component.Value("targets"))
 	backups, _ := py.StringList(component.Value("backup_targets"))
@@ -147,15 +159,17 @@ func TestEngramComponentInstallsThePiSkillAndBuildsPiMemoryFromTheOneCLI(t *test
 	if string(readFile(t, skill)) != string(readFile(t, filepath.Join(fixtureRepo(t), engramcfg.SkillSource))) {
 		t.Fatal("the Pi skill differs")
 	}
-	if !reflect.DeepEqual(built, map[string]string{"agent-memory": "./tools/engram/cmd/agent-memory",
-		"pi-memory": "./tools/engram/cmd/agent-memory", "agent-memory-hook": "./tools/engram/cmd/agent-memory-hook"}) {
+	if !reflect.DeepEqual(built, map[string]string{"loomem": "./tools/engram/cmd/loomem"}) {
 		t.Fatalf("built %q", built)
 	}
-	for _, name := range engramCommands {
-		path := filepath.Join(home, ".local/bin", name)
-		if info, err := os.Stat(path); err != nil || string(readFile(t, path)) != "fixture go build\n" ||
-			info.Mode().Perm() != 0o755 {
-			t.Fatalf("%s: %v", name, err)
+	loomem := filepath.Join(home, ".local/bin/loomem")
+	if info, err := os.Lstat(loomem); err != nil || !info.Mode().IsRegular() ||
+		string(readFile(t, loomem)) != "fixture go build\n" || info.Mode().Perm() != 0o755 {
+		t.Fatalf("loomem: %v", err)
+	}
+	for _, name := range engramLinks {
+		if link, err := os.Readlink(filepath.Join(home, ".local/bin", name)); err != nil || link != "loomem" {
+			t.Fatalf("%s -> %q %v", name, link, err)
 		}
 	}
 	if fileExists(filepath.Join(home, ".local/share/agent-memory")) {
@@ -228,10 +242,11 @@ func TestEngramAFreshHomeGetsTheGoHookLines(t *testing.T) {
 		"claude:PostCompact": {claude}, "codex:SessionStart": {codex}}) {
 		t.Fatalf("hooks %q", got)
 	}
-	hook := filepath.Join(home, ".local/bin/agent-memory-hook")
+	hook := filepath.Join(home, ".local/bin/loomem")
 	for kind, command := range map[string]string{"claude": claude, "codex": codex} {
 		if !strings.HasPrefix(command, "[ -f '"+hook+"' ] && [ -x '"+hook+"' ] || { ") ||
-			!strings.HasSuffix(command, "; }; '"+hook+"' "+kind) || strings.Contains(command, hconfig.HookPython) ||
+			!strings.HasSuffix(command, "; }; '"+hook+"' hook "+kind) || strings.Contains(command, hconfig.HookPython) ||
+			strings.Contains(command, engramcfg.GoHookTarget) ||
 			strings.Contains(command, engramcfg.FormerHookTarget) {
 			t.Fatalf("%s: %s", kind, command)
 		}
@@ -377,7 +392,7 @@ func TestEngramWithoutThePinnedGoTheSkillAndHooksSyncAndAFormerCommandStays(t *t
 		}
 	}
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: engram-memory: its Go commands "+
-		"agent-memory, pi-memory, agent-memory-hook not built: ") ||
+		"loomem, agent-memory, pi-memory, agent-memory-hook not built: ") ||
 		!strings.HasSuffix(lines[0], "installer/sync install --yes --components engram-memory") {
 		t.Fatalf("lines %q\n%s", lines, a.out)
 	}
@@ -386,8 +401,10 @@ func TestEngramWithoutThePinnedGoTheSkillAndHooksSyncAndAFormerCommandStays(t *t
 			t.Fatalf("%s replaced", name)
 		}
 	}
-	if fileExists(filepath.Join(home, ".local/bin/agent-memory-hook")) {
-		t.Fatal("a hook appeared")
+	for _, name := range []string{"loomem", "agent-memory-hook"} {
+		if fileExists(filepath.Join(home, ".local/bin", name)) {
+			t.Fatalf("%s appeared", name)
+		}
 	}
 	if string(readFile(t, filepath.Join(home, ".claude/skills/engram-memory/SKILL.md"))) !=
 		string(readFile(t, filepath.Join(fixtureRepo(t), engramcfg.SkillSource))) {
@@ -523,7 +540,7 @@ func runHookCommand(t *testing.T, home, command string) (int, string, string) {
 
 func putEngramHook(t *testing.T, home string) string {
 	hook := filepath.Join(home, engramcfg.HookTarget)
-	writeFile(t, hook, []byte("#!/bin/sh\nprintf 'hook ran on %s\\n' \"$1\"\n"), 0o755)
+	writeFile(t, hook, []byte("#!/bin/sh\nprintf 'ran with %s\\n' \"$*\"\n"), 0o755)
 	return hook
 }
 
@@ -542,7 +559,7 @@ func TestTheEngramHookFailsClosedWithoutTheInstalledHook(t *testing.T) {
 	}
 	putEngramHook(t, home)
 	if code, stdout, stderr := runHookCommand(t, home, engramCommand(t, home, "claude")); code != 0 ||
-		strings.TrimSpace(stdout) != "hook ran on claude" {
+		strings.TrimSpace(stdout) != "ran with hook claude" {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
 }
@@ -559,7 +576,8 @@ func TestTheAntigravityEngramHookAnswersJSONWithoutTheInstalledHook(t *testing.T
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
 	putEngramHook(t, home)
-	if code, stdout, _ := runHookCommand(t, home, command); code != 0 || strings.TrimSpace(stdout) != "hook ran on antigravity" {
+	if code, stdout, _ := runHookCommand(t, home, command); code != 0 ||
+		strings.TrimSpace(stdout) != "ran with hook antigravity" {
 		t.Fatalf("%d %q", code, stdout)
 	}
 }
@@ -604,6 +622,215 @@ func TestAnEngramHomeThatCannotBeQuotedIsRefused(t *testing.T) {
 	for _, kind := range []string{"claude", "codex", "antigravity"} {
 		if _, err := engramcfg.HookCommand("/tmp/it's", kind); err == nil {
 			t.Fatal(kind)
+		}
+	}
+}
+
+// formerGoHookLine is a hook line as the syncs from #306 to #334 wrote it, frozen: the Go agent-memory-hook.
+func formerGoHookLine(home, kind string) string {
+	hook := filepath.Join(home, ".local/bin/agent-memory-hook")
+	missing := "Loomatic: no agent-memory-hook at " + hook + " (a Go command of the engram-memory component, built " +
+		"with the pinned Go): run installer/sync install --yes --components engram-memory from the Loomatic checkout"
+	answer := "printf '%s\\n' '" + missing + "' >&2; exit 2"
+	if kind == "antigravity" {
+		answer = "printf '%s\\n' '" + missing + "' >&2; printf '%s\\n' '{\"injectSteps\": [{\"systemMessage\": " +
+			"{\"systemMessage\": \"" + missing + "\"}}]}'; exit 0"
+	}
+	return "[ -f '" + hook + "' ] && [ -x '" + hook + "' ] || { " + answer + "; }; '" + hook + "' " + kind
+}
+
+// #334: a home whose hook lines run agent-memory-hook (the Go hook before loomem) gets exactly one `loomem hook
+// <harness>` line in each hook file, Antigravity's included, its other hooks kept; FormerHookEntries (what
+// installer/sync verify reports) names the files still running agent-memory-hook before the sync, none after.
+func TestEngramAgentMemoryHookLinesBecomeExactlyOneLoomemHookLine(t *testing.T) {
+	home := tempHome(t)
+	claude, codex := seedEngram(t, home)
+	group := func(command, matcher string) *py.Object {
+		hooks := []any{py.NewObject("type", "command", "command", command, "timeout", int64(30))}
+		if matcher == "" {
+			return py.NewObject("hooks", hooks)
+		}
+		return py.NewObject("matcher", matcher, "hooks", hooks)
+	}
+	matcher := "^(startup|resume|clear|compact)$"
+	writeFile(t, claude, dumps(py.NewObject("theme", "dark", "hooks", py.NewObject(
+		"SessionStart", []any{py.NewObject("hooks", []any{herdrHook}), group(formerGoHookLine(home, "claude"), matcher)},
+		"PostCompact", []any{group(formerGoHookLine(home, "claude"), "")}))), 0o644)
+	writeFile(t, codex, dumps(py.NewObject("hooks", py.NewObject("SessionStart",
+		[]any{group(formerGoHookLine(home, "codex"), "")}))), 0o644)
+	antigravity := filepath.Join(home, ".gemini/config/hooks.json")
+	writeFile(t, antigravity, dumps(py.NewObject("local", py.NewObject("SessionStart", []any{herdrHook}),
+		"loomatic-engram", py.NewObject("SessionStart", []any{py.NewObject("type", "command", "command",
+			formerGoHookLine(home, "antigravity"), "timeout", int64(30))}))), 0o644)
+	if got := engramcfg.FormerHookEntries(home); len(got.Unchecked) != 0 ||
+		!reflect.DeepEqual(got.Former, []string{"Claude Code", "Codex", "Antigravity"}) {
+		t.Fatalf("before: %q", got)
+	}
+	if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestApp(t, fixtureRepo(t), home, false, nil)
+	if err := a.ApplyInstall([]string{"engram-memory", "antigravity"}, true); err != nil {
+		t.Fatalf("%v\n%s%s", err, a.out, a.err)
+	}
+	loomem := engramCommand(t, home, "claude")
+	if got := engramHookLines(t, home); !reflect.DeepEqual(got, map[string][]string{
+		"claude:SessionStart": {py.Str(herdrHook.Value("command")), loomem}, "claude:PostCompact": {loomem},
+		"codex:SessionStart": {engramCommand(t, home, "codex")}}) {
+		t.Fatalf("hooks %q", got)
+	}
+	hooks := py.Dict(readJSON(t, antigravity))
+	if got := py.Iter(py.Get(hooks.Value("loomatic-engram"), "SessionStart")); len(got) != 1 ||
+		py.Str(py.Dict(got[0]).Value("command")) != engramCommand(t, home, "antigravity") ||
+		!reflect.DeepEqual(hooks.Value("local"), py.NewObject("SessionStart", []any{herdrHook})) {
+		t.Fatalf("antigravity hooks %s", dumps(hooks))
+	}
+	if got := engramcfg.FormerHookEntries(home); len(got.Former)+len(got.Unchecked) != 0 {
+		t.Fatalf("after: %q", got)
+	}
+	if writes, err := engramcfg.Plan(fixtureRepo(t), home, false); err != nil || len(writes) != 0 {
+		t.Fatalf("a second sync changes %v %v", writes, err)
+	}
+}
+
+// seedFormerGoHome lays out a home of the previous release (#306 to #334): agent-memory, pi-memory and
+// agent-memory-hook as executable files, and Claude Code, Codex and Antigravity hook lines running agent-memory-hook
+// beside a local hook; it returns the three hook files' paths.
+func seedFormerGoHome(t *testing.T, home string) []string {
+	t.Helper()
+	for _, name := range engramLinks {
+		writeFile(t, filepath.Join(home, ".local/bin", name), []byte("#!/bin/sh\n# the previous release's "+name+"\n"), 0o755)
+	}
+	claude, codex := seedEngram(t, home)
+	group := func(command, matcher string) *py.Object {
+		hooks := []any{py.NewObject("type", "command", "command", command, "timeout", int64(30))}
+		if matcher == "" {
+			return py.NewObject("hooks", hooks)
+		}
+		return py.NewObject("matcher", matcher, "hooks", hooks)
+	}
+	matcher := "^(startup|resume|clear|compact)$"
+	writeFile(t, claude, dumps(py.NewObject("theme", "dark", "hooks", py.NewObject(
+		"SessionStart", []any{py.NewObject("hooks", []any{herdrHook}), group(formerGoHookLine(home, "claude"), matcher)},
+		"PostCompact", []any{group(formerGoHookLine(home, "claude"), "")}))), 0o644)
+	writeFile(t, codex, dumps(py.NewObject("hooks", py.NewObject("SessionStart",
+		[]any{group(formerGoHookLine(home, "codex"), "")}))), 0o644)
+	antigravity := filepath.Join(home, ".gemini/config/hooks.json")
+	writeFile(t, antigravity, dumps(py.NewObject("local", py.NewObject("SessionStart", []any{herdrHook}),
+		"loomatic-engram", py.NewObject("SessionStart", []any{py.NewObject("type", "command", "command",
+			formerGoHookLine(home, "antigravity"), "timeout", int64(30))}))), 0o644)
+	// The mode a sync writes them with: a file a sync keeps is then byte for byte the same.
+	for _, path := range []string{claude, codex, antigravity} {
+		if err := os.Chmod(path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []string{claude, codex, antigravity}
+}
+
+// #334 (no regression without the pinned Go): on a home of the previous release, a sync that cannot build loomem
+// keeps the hook lines running agent-memory-hook, the previous release's working hook, in Claude Code, Codex and
+// Antigravity (verify keeps reporting them); the first sync that builds loomem rewrites them to `loomem hook`. A dry
+// run with the pinned Go plans that rewrite.
+func TestEngramWithoutLoomemAHomeOfThePreviousReleaseKeepsItsAgentMemoryHookLines(t *testing.T) {
+	home := tempHome(t)
+	files := seedFormerGoHome(t, home)
+	for _, kind := range []string{"claude", "codex", "antigravity"} {
+		if got, err := engramcfg.FormerGoHookCommand(home, kind); err != nil || got != formerGoHookLine(home, kind) {
+			t.Fatalf("%s: FormerGoHookCommand %q is not the frozen line", kind, got)
+		}
+	}
+	former := func() map[string][]string {
+		claude, codex := formerGoHookLine(home, "claude"), formerGoHookLine(home, "codex")
+		return map[string][]string{"claude:SessionStart": {py.Str(herdrHook.Value("command")), claude},
+			"claude:PostCompact": {claude}, "codex:SessionStart": {codex}}
+	}
+	before := map[string]string{}
+	for _, path := range files {
+		before[path] = string(readFile(t, path))
+	}
+	dry, err := installEngram(t, home, true, false)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, dry.out)
+	}
+	if !strings.Contains(dry.out.String(), "Syncing managed Engram file "+files[0]) {
+		t.Fatalf("the dry run plans no rewrite:\n%s", dry.out)
+	}
+	a := newTestApp(t, fixtureRepo(t), home, false, nil)
+	if err := a.ApplyInstall([]string{"engram-memory", "antigravity"}, true); err != nil {
+		t.Fatalf("%v\n%s%s", err, a.out, a.err)
+	}
+	for _, path := range files[:2] { // Antigravity's file also takes its other managed groups: its Engram group below
+		if string(readFile(t, path)) != before[path] {
+			t.Fatalf("%s changed without loomem", path)
+		}
+	}
+	if fileExists(filepath.Join(home, ".local/bin/loomem")) {
+		t.Fatal("loomem built without the pinned Go")
+	}
+	if got := engramHookLines(t, home); !reflect.DeepEqual(got, former()) {
+		t.Fatalf("hooks %q", got)
+	}
+	engram := py.Iter(py.Get(py.Dict(readJSON(t, files[2])).Value("loomatic-engram"), "SessionStart"))
+	if len(engram) != 1 || py.Str(py.Dict(engram[0]).Value("command")) != formerGoHookLine(home, "antigravity") {
+		t.Fatalf("antigravity %s", py.Repr(engram))
+	}
+	if got := engramcfg.FormerHookEntries(home); !reflect.DeepEqual(got.Former,
+		[]string{"Claude Code", "Codex", "Antigravity"}) {
+		t.Fatalf("verify's check %+v", got)
+	}
+	if _, err := fixture.ProvideFakeGo(home, fixtureRepo(t)); err != nil {
+		t.Fatal(err)
+	}
+	a = newTestApp(t, fixtureRepo(t), home, false, nil)
+	if err := a.ApplyInstall([]string{"engram-memory", "antigravity"}, true); err != nil {
+		t.Fatalf("%v\n%s%s", err, a.out, a.err)
+	}
+	loomem := engramCommand(t, home, "claude")
+	if got := engramHookLines(t, home); !reflect.DeepEqual(got, map[string][]string{
+		"claude:SessionStart": {py.Str(herdrHook.Value("command")), loomem}, "claude:PostCompact": {loomem},
+		"codex:SessionStart": {engramCommand(t, home, "codex")}}) {
+		t.Fatalf("hooks with loomem %q", got)
+	}
+	if got := engramcfg.FormerHookEntries(home); len(got.Former)+len(got.Unchecked) != 0 {
+		t.Fatalf("verify's check with loomem %+v", got)
+	}
+}
+
+// #334: the engram component builds loomem before it writes its hook lines, so a failed build leaves the hook files
+// as they were (no line pointing at a loomem that is not there) and builds or links nothing: on a home of the previous
+// release, and on a home without agent-memory-hook, whose lines would otherwise become the loomem ones.
+func TestEngramAFailedLoomemBuildLeavesTheHookLinesAsTheyWere(t *testing.T) {
+	for _, previous := range []bool{true, false} {
+		home := tempHome(t)
+		files := []string{filepath.Join(home, ".claude/settings.json"), filepath.Join(home, ".codex/hooks.json")}
+		if previous {
+			seedFormerGoHome(t, home)
+		} else {
+			seedEngram(t, home)
+		}
+		goPath, err := fixture.ProvideFakeGo(home, fixtureRepo(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, goPath, []byte("#!/bin/sh\n[ \"$1\" = mod ] && exit 0\necho 'build failed' >&2\nexit 1\n"), 0o755)
+		before := map[string]string{}
+		for _, path := range files {
+			before[path] = string(readFile(t, path))
+		}
+		if _, err := installEngram(t, home, false, false); err == nil || !strings.Contains(err.Error(), "go build") {
+			t.Fatalf("previous %v: a failed build: %v", previous, err)
+		}
+		for path, text := range before {
+			if string(readFile(t, path)) != text {
+				t.Fatalf("previous %v: %s changed", previous, path)
+			}
+		}
+		if fileExists(filepath.Join(home, ".local/bin/loomem")) {
+			t.Fatalf("previous %v: loomem installed", previous)
+		}
+		if link, err := os.Readlink(filepath.Join(home, ".local/bin/agent-memory-hook")); err == nil {
+			t.Fatalf("previous %v: agent-memory-hook linked to %s", previous, link)
 		}
 	}
 }

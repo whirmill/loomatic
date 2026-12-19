@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestTheCoordinatorPaneIsFoundFromEitherLauncher(t *testing.T) {
@@ -363,8 +363,8 @@ func TestMovedBlockEventNotFoundInspectsAndRetries(t *testing.T) {
 			pastes = append(pastes, index)
 		}
 	}
-	if len(pastes) != 2 || pyjson.LoadsObject(calls[pastes[0]][3]).Value("session_id") != rexSession ||
-		pyjson.LoadsObject(calls[pastes[1]][3]).Value("session_id") != other ||
+	if len(pastes) != 2 || jsonvalue.DecodeObject(calls[pastes[0]][3]).Value("session_id") != rexSession ||
+		jsonvalue.DecodeObject(calls[pastes[1]][3]).Value("session_id") != other ||
 		!containsCall(calls[pastes[0]+1:pastes[1]], []string{"block", "inspect", block, "--json"}) {
 		t.Fatalf("calls %v", calls)
 	}

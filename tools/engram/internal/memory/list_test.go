@@ -1,6 +1,6 @@
 package memory
 
-// tools/engram/tests/test_engram_list.py: `agent-memory list`, black box over the fixture core.
+// tools/engram/tests/test_engram_list.py: `loomem list`, black box over the fixture core.
 
 import (
 	"encoding/json"

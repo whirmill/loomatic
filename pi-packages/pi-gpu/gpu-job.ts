@@ -4,7 +4,7 @@
  * kit's private log, a JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until
  * the launcher's exit marker or loomux-job's final state. Where only the former names are installed (a home the loomux
  * switchover, #310, has not reached), it runs mux-job and mux. Not an extension (pi-gpu's package.json does not list it): the
- * extension imports it by relative path; each provider's spec comes from the provider interface (gpu-provider
+ * extension imports it by relative path; each provider's spec comes from the provider interface (loomgpu provider
  * describe).
  * Zero npm dependencies; no network, launcher or loomux call at import.
  */

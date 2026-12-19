@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/discord/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // int() of a non-finite float raises as Python's does (OverflowError for infinity, ValueError for NaN), an
@@ -14,8 +14,8 @@ func TestIntOfANonFiniteFloatRaisesLikePython(t *testing.T) {
 		value any
 		want  Unexpected
 	}{
-		{pyjson.Number("1e400"), Unexpected{"OverflowError", "cannot convert float infinity to integer"}},
-		{pyjson.Number("-1e400"), Unexpected{"OverflowError", "cannot convert float infinity to integer"}},
+		{jsonvalue.Number("1e400"), Unexpected{"OverflowError", "cannot convert float infinity to integer"}},
+		{jsonvalue.Number("-1e400"), Unexpected{"OverflowError", "cannot convert float infinity to integer"}},
 		{math.Inf(1), Unexpected{"OverflowError", "cannot convert float infinity to integer"}},
 		{math.NaN(), Unexpected{"ValueError", "cannot convert float NaN to integer"}},
 	}
@@ -28,7 +28,7 @@ func TestIntOfANonFiniteFloatRaisesLikePython(t *testing.T) {
 			pyIntBig(c.value)
 		}()
 	}
-	equal(t, pyIntBig(pyjson.Number("-2.9")).String(), "-2")
+	equal(t, pyIntBig(jsonvalue.Number("-2.9")).String(), "-2")
 }
 
 // A role whose permissions are 1e400 in the API's JSON: exit 1 with Python's OverflowError line, no Go stack trace.

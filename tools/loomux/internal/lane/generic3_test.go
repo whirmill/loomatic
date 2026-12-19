@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestGenericASendWhosePaneInstanceTheProviderCannotTellIsRefused(t *testing.T) {
@@ -98,7 +98,7 @@ func TestGenericCloseStillRefusesABarePane(t *testing.T) {
 		code, out, errs := e.run("close", pane)
 		after, _ := e.assignment(pane, "")
 		if record == nil || code != 1 || out != pane+": not started by lane start; close it yourself only if your task created it\n" ||
-			e.table(pane) == nil || e.called("close_lane", pane) || pyjson.Dump(after) != pyjson.Dump(record) {
+			e.table(pane) == nil || e.called("close_lane", pane) || jsonvalue.Dump(after) != jsonvalue.Dump(record) {
 			t.Errorf("%d %q %s", code, out, errs)
 		}
 	})

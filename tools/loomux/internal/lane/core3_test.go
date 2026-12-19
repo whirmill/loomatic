@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // checkpoint appends what `lane checkpoint` appends.
 func (f *herdrCLIFixture) checkpoint(lane, text string) {
 	path := f.state + "/lane/" + lane + "/.meta/checkpoints"
 	os.MkdirAll(filepath.Dir(path), 0o755)
-	appendLine(path, pyjson.Dump(pyjson.NewObject("time", "2026-11-26T18:36:00+0100", "pane", "w1:p1", "text", text)))
+	appendLine(path, jsonvalue.Dump(jsonvalue.NewObject("time", "2026-11-26T18:36:00+0100", "pane", "w1:p1", "text", text)))
 }
 
 func (f *herdrCLIFixture) armed(lane string) bool { return strings.Contains(f.log(lane), "armed") }
@@ -54,9 +54,9 @@ func TestACheckpointEndsTheWaitWithoutSettlingAndCountsOnce(t *testing.T) {
 	}
 	path := f.recordPath("lane-k")
 	record := f.record("lane-k")
-	cursor := pyjson.ReadObject(filepath.Join(filepath.Dir(path), "cursor-w9:p9"))
+	cursor := jsonvalue.ReadObject(filepath.Join(filepath.Dir(path), "cursor-w9:p9"))
 	digest := fileDigest(t, result)
-	if log, _ := pyjson.Int(pyjson.Get(cursor.Value("checkpoints"), "log")); log != 5 || cursor.Value("kind") != "result" ||
+	if log, _ := jsonvalue.Int(jsonvalue.Get(cursor.Value("checkpoints"), "log")); log != 5 || cursor.Value("kind") != "result" ||
 		cursor.Value("result") != digest || cursor.Value("line") != "RESULT: done" || record["delivered"] != digest {
 		t.Errorf("cursor %v record %v", cursor, record)
 	}
@@ -65,8 +65,8 @@ func TestACheckpointEndsTheWaitWithoutSettlingAndCountsOnce(t *testing.T) {
 	for _, row := range usageRowsOf(f.state+"/lane", "") {
 		switch row.Value("ev") {
 		case "deliver":
-			told = append(told, pyjson.Str(row.Value("outcome"))+"/"+pyjson.Str(row.Value("caller"))+"/"+
-				pyjson.Str(row.Value("send_id")))
+			told = append(told, jsonvalue.Str(row.Value("outcome"))+"/"+jsonvalue.Str(row.Value("caller"))+"/"+
+				jsonvalue.Str(row.Value("send_id")))
 		case "arm":
 			arms++
 		}

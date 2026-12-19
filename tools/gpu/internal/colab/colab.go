@@ -1,7 +1,8 @@
-// Package colab is colab-profiles, the port of tools/gpu/providers/colab/lib/colab_profiles.py: colab-llm's profiles
-// (rendering, its Pi provider) and the job cancellation; never opens auth.json.
+// Package colab is loomgpu profiles colab (formerly colab-profiles, #334), the port of
+// tools/gpu/providers/colab/lib/colab_profiles.py: colab-llm's profiles (rendering, its Pi provider) and the job
+// cancellation; never opens auth.json.
 //
-//	colab-profiles list | env [PROFILE] | pi-sync | cancel-job SESSION
+//	loomgpu profiles colab list | env [PROFILE] | pi-sync | cancel-job SESSION
 //
 // The profiles are the user's ~/.config/colab-llm/profiles.json. Exit 1 with the message on a ValueError or OSError.
 package colab
@@ -264,7 +265,7 @@ func quoted(value any) string {
 	return py.Quote(text)
 }
 
-// Main runs colab-profiles with argv (without the program name) and returns the exit code.
+// Main runs loomgpu profiles colab (formerly colab-profiles) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, []string{"ValueError", "OSError"}, func() int {

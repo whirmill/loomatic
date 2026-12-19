@@ -17,7 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/engram/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // LockWait is how long a command waits for the root lock before "Memory is busy".
@@ -133,7 +133,7 @@ func decodeJSON(data []byte) (any, error) {
 	if !utf8.Valid(data) {
 		return nil, pyErrorf("UnicodeDecodeError", "invalid UTF-8")
 	}
-	value, err := pyjson.Decode(data)
+	value, err := jsonvalue.Decode(data)
 	if err != nil {
 		return nil, pyError("JSONDecodeError", err)
 	}
@@ -142,21 +142,21 @@ func decodeJSON(data []byte) (any, error) {
 
 // dumpsIndent is json.dumps(value, indent=2, ensure_ascii=False).
 func dumpsIndent(value any) string {
-	text, err := pyjson.Dumps(value, jsonout.Options{Indent: 2, UTF8: true})
+	text, err := jsonvalue.Dumps(value, jsonout.Options{Indent: 2, UTF8: true})
 	if err != nil {
 		panic(err)
 	}
 	return text
 }
 
-// pyjsonIndentASCII is json.dumps(value, indent=2).
-func pyjsonIndentASCII(value any) (string, error) {
-	return pyjson.Dumps(value, jsonout.Options{Indent: 2})
+// dumpsIndentASCII is json.dumps(value, indent=2).
+func dumpsIndentASCII(value any) (string, error) {
+	return jsonvalue.Dumps(value, jsonout.Options{Indent: 2})
 }
 
 // dumps is json.dumps(value) (ensure_ascii, ", " and ": ").
 func dumps(value any) string {
-	text, err := pyjson.Dumps(value, jsonout.Options{})
+	text, err := jsonvalue.Dumps(value, jsonout.Options{})
 	if err != nil {
 		panic(err)
 	}

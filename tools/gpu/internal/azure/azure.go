@@ -1,12 +1,14 @@
-// Package azure is azure-profiles, the port of tools/gpu/providers/azure/lib/azure_profiles.py: the Azure profiles
-// (each names a validated vast-llm serving profile and the VM sizes that run it), the pinned subscription, the public
-// Retail Prices, cloud-init and the additive Pi provider. Nothing here calls Azure with credentials: the az outputs
-// the launcher fetches arrive on stdin.
+// Package azure is loomgpu profiles azure (formerly azure-profiles, #334), the port of
+// tools/gpu/providers/azure/lib/azure_profiles.py: the Azure profiles (each names a validated vast-llm serving profile
+// and the VM sizes that run it), the pinned subscription, the public Retail Prices, cloud-init and the additive Pi
+// provider. Nothing here calls Azure with credentials: the az outputs the launcher fetches arrive on stdin.
 //
-//	azure-profiles list | env PROFILE [SIZE] | manifest PROFILE | pi-sync | rg-name PROFILE | config | check-account
-//	azure-profiles offers [PROFILE] [HOURS] [REGION] | price PROFILE SIZE spot|regular [REGION] | setup-minutes
-//	azure-profiles cloud-init | sku-check SIZE REGION | quota-check SIZE spot|regular | leftovers GROUP | vm-state
-//	azure-profiles guard-time EPOCH
+//	loomgpu profiles azure list | env PROFILE [SIZE] | manifest PROFILE | pi-sync | rg-name PROFILE | config
+//	loomgpu profiles azure check-account
+//	loomgpu profiles azure offers [PROFILE] [HOURS] [REGION] | price PROFILE SIZE spot|regular [REGION] | setup-minutes
+//	loomgpu profiles azure cloud-init | sku-check SIZE REGION | quota-check SIZE spot|regular | leftovers GROUP
+//	loomgpu profiles azure vm-state
+//	loomgpu profiles azure guard-time EPOCH
 //
 // Exit 1 with the message on a ValueError, OSError, KeyError or IndexError; leftovers exits 3 when something is left.
 package azure
@@ -24,10 +26,10 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
 	"github.com/whirmill/loomatic/tools/gpu/internal/vast"
 )
@@ -402,7 +404,7 @@ func FetchItems(deps kit.Deps, pricesURL, query string, pages int) []any {
 			valueError("azure-llm: the Retail Prices API pointed to another host for its next page")
 		}
 		data := kit.URLOpen(deps.Client, address, 30*time.Second)
-		page, err := pyjson.Loads(string(data))
+		page, err := jsonvalue.Loads(string(data))
 		if err != nil {
 			py.Raise("JSONDecodeError", "%s", err)
 		}
@@ -812,7 +814,7 @@ func PiSync(deps kit.Deps, doc py.Object) {
 	fmt.Fprintln(deps.Stdout, "Pi azure provider synchronized (existing values preserved)")
 }
 
-// Main runs azure-profiles with argv (without the program name) and returns the exit code.
+// Main runs loomgpu profiles azure (formerly azure-profiles) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, []string{"ValueError", "OSError", "KeyError", "IndexError"}, func() int {
@@ -821,7 +823,7 @@ func Main(argv []string, deps kit.Deps) int {
 }
 
 func loadStdin(deps kit.Deps) any {
-	value, err := pyjson.Loads(kit.ReadStdin(deps.Stdin))
+	value, err := jsonvalue.Loads(kit.ReadStdin(deps.Stdin))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}

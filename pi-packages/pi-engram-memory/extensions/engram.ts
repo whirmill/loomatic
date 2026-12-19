@@ -1,9 +1,10 @@
 /**
  * Engram recall and compaction checkpoints over the shared Engram CLI the
- * engram-memory component installs (~/.local/bin/agent-memory, a Go command). No
- * tools: the model uses the `agent-memory` CLI through bash. Active in every Git
+ * engram-memory component installs (~/.local/bin/loomem, a Go command; for one
+ * release its former name ~/.local/bin/agent-memory where loomem is not there). No
+ * tools: the model uses the `loomem` CLI through bash. Active in every Git
  * repository once the core is installed; silent without that CLI, outside Git and
- * in repositories disabled with `agent-memory disable`.
+ * in repositories disabled with `loomem disable`.
  */
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
@@ -11,9 +12,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-// The one installed Engram CLI (engram-memory component; pi-memory is the same command under another name). Run as
-// itself: no interpreter.
-const CLI_REL = ".local/bin/agent-memory";
+// The installed Engram CLI (engram-memory component), the first executable of these: loomem, then for one release
+// (#334) its former name agent-memory, which a machine on the previous release still has. Run as itself: no
+// interpreter.
+const CLI_RELS = [".local/bin/loomem", ".local/bin/agent-memory"];
 const TIMEOUT = 20_000;
 
 /** An executable regular file: a missing or dangling link, a directory or a file without x is unusable. */
@@ -39,8 +41,8 @@ export default function engram(pi: ExtensionAPI): void {
 	/** The installed CLI, or undefined without the engram-memory component (or not executable): memory is then off,
 	 * silently. */
 	function installedCli(): string | undefined {
-		const cli = join(process.env.HOME || homedir(), CLI_REL);
-		return executable(cli) ? cli : undefined;
+		const home = process.env.HOME || homedir();
+		return CLI_RELS.map((relative) => join(home, relative)).find(executable);
 	}
 
 	// Summaries go through stdin, never argv. Bounded by a timeout; no retries.
@@ -48,14 +50,14 @@ export default function engram(pi: ExtensionAPI): void {
 		return new Promise((resolve, reject) => {
 			const child = spawn(command, args, { cwd: ctx.cwd, stdio: ["pipe", "pipe", "pipe"] });
 			let out = "", err = "";
-			const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error("agent-memory timed out")); }, TIMEOUT);
+			const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error("loomem timed out")); }, TIMEOUT);
 			child.stdout.on("data", (chunk) => { out += chunk; });
 			child.stderr.on("data", (chunk) => { err += chunk; });
 			child.on("error", (error) => { clearTimeout(timer); reject(error); });
 			child.on("close", (code) => {
 				clearTimeout(timer);
-				if (code !== 0) return reject(new Error((err || "agent-memory failed").trim().slice(0, 300)));
-				try { resolve(JSON.parse(out)); } catch { reject(new Error("agent-memory returned invalid JSON")); }
+				if (code !== 0) return reject(new Error((err || "loomem failed").trim().slice(0, 300)));
+				try { resolve(JSON.parse(out)); } catch { reject(new Error("loomem returned invalid JSON")); }
 			});
 			child.stdin.end(input ?? "");
 		});

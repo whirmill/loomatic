@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -60,7 +60,7 @@ func splitLines(text string) []string { return shared.SplitLines(text) }
 func replaceInvalid(data []byte) string { return strings.ToValidUTF8(string(data), "�") }
 
 // reprAny is repr(value).
-func reprAny(value any) string { return pyjson.Repr(value) }
+func reprAny(value any) string { return jsonvalue.Repr(value) }
 
 // strOrNone is a string field of a record, nil (None) when it is "".
 func strOrNone(text string) any {
@@ -96,7 +96,7 @@ func contains(list []string, value string) bool {
 
 // floatOf is float(value or 0) of a record's number (0 for anything else).
 func floatOf(value any) float64 {
-	number, _ := pyjson.Float(value)
+	number, _ := jsonvalue.Float(value)
 	return number
 }
 

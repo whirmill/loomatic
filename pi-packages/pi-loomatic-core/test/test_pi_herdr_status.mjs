@@ -60,12 +60,14 @@ function setup(env = HERDR_ENV) {
     ["bash", { command: "redis-cli -a hunter2 ping" }, "Running redis-cli"],
     ["bash", { command: "docker login -p hunter2 registry" }, "Running docker login"],
     ["bash", { command: "timeout 30 make check" }, "Running make check"],
+    ["bash", { command: "loomem search \"secret terms\"" }, "Running loomem search"],
     ["bash", { command: "# comment\nnice -n 5 python3 bench.py" }, "Running python3"],
     ["web_search", { query: "secret thing" }, "Searching the web"],
     ["lane_wait", { lane: "herdr-parity", prompt: "go" }, "Sending to lane herdr-parity"],
     ["lane_wait", { lane: "herdr-parity", brief: true }, "Sending to lane herdr-parity"],
     ["lane_wait", { lane: "herdr-parity" }, "Waiting for lane herdr-parity"],
     ["job_wait", { jobs: ["build"] }, "Arming a job wait"],
+    ["job_run", { name: "build", command: "TOKEN=hunter2 make release" }, "Starting a job"],
     ["some_mcp_tool", { token: "x" }, "Running some mcp tool"],
   ];
   for (const [tool, args, expected] of cases) {

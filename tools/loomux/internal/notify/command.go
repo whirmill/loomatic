@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/internal/cli"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/term"
 )
@@ -76,13 +76,13 @@ func Main(argv []string, d Deps) int {
 		if raw == "" {
 			raw = "{}"
 		}
-		value, err := pyjson.Loads(raw)
+		value, err := jsonvalue.DecodeString(raw)
 		if err != nil {
 			return 1
 		}
-		job, ok := value.(*pyjson.Object)
+		job, ok := value.(*jsonvalue.Object)
 		if !ok {
-			job = pyjson.NewObject()
+			job = jsonvalue.NewObject()
 		}
 		return deliver(job, d.Env)
 	}
@@ -125,9 +125,9 @@ func hook(harness, raw string, d Deps) int {
 		logError("notify is on but its config is incomplete: loomux notify status", env)
 		return 0
 	}
-	var payload any = pyjson.NewObject()
+	var payload any = jsonvalue.NewObject()
 	if strip(raw) != "" {
-		if payload, err = pyjson.Loads(raw); err != nil {
+		if payload, err = jsonvalue.DecodeString(raw); err != nil {
 			return 0
 		}
 	}
@@ -151,7 +151,7 @@ func hook(harness, raw string, d Deps) int {
 			panic(err) // os.getcwd() raises too: main logs it once
 		}
 	}
-	sendJob(pyjson.NewObject().Set("harness", found.harness).Set("body", found.body).Set("cwd", cwd).
+	sendJob(jsonvalue.NewObject().Set("harness", found.harness).Set("body", found.body).Set("cwd", cwd).
 		Set("kind", found.kind).Set("block", block).Set("herdr_pane", herdrPane), d)
 	return 0
 }
@@ -163,7 +163,7 @@ func masked(topic string) string {
 	return "…"
 }
 
-func statusReport(config Config, env shared.Env) *pyjson.Object {
+func statusReport(config Config, env shared.Env) *jsonvalue.Object {
 	found := "not found"
 	if config.TokenEnv != "" && token(config, env) != "" {
 		found = "found"
@@ -178,7 +178,7 @@ func statusReport(config Config, env shared.Env) *pyjson.Object {
 			problems = append(problems, problem)
 		}
 	}
-	report := pyjson.NewObject().Set("enabled", config.Enabled).Set("config", configPath(env)).
+	report := jsonvalue.NewObject().Set("enabled", config.Enabled).Set("config", configPath(env)).
 		Set("server_host", config.host()).Set("topic", topic).Set("token_env", config.TokenEnv).Set("token", found).
 		Set("priority", config.Priority).Set("problems", problems)
 	if data, err := os.ReadFile(shared.StateFile(stateDirs(env), "last-error")); err == nil {
@@ -268,7 +268,7 @@ func Command(argv []string, d Deps) int {
 	case "status":
 		report := statusReport(config, env)
 		if asJSON {
-			fmt.Fprintln(stdout, pyjson.Dump(report))
+			fmt.Fprintln(stdout, jsonvalue.Dump(report))
 			return 0
 		}
 		state := "off"

@@ -114,6 +114,7 @@ func TestTheWrapperBuildsTheInstallerOnceThenReusesIt(t *testing.T) {
 	if first.code != 0 || !strings.HasPrefix(first.stdout, "Components\n") {
 		t.Fatalf("list: %d\n%s\n%s", first.code, first.stdout, first.stderr)
 	}
+	gokit.NoGoTelemetry(t, h.home) // the build ran the pinned Go with HOME there (#340)
 	entries := cacheEntries(t, h.cache)
 	if len(entries) != 1 || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(entries[0]) {
 		t.Fatalf("cache entries %v", entries)

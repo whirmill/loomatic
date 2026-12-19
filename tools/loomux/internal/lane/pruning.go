@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -346,7 +346,7 @@ func Prune(days float64, limit *int, boundS *float64, dryRun bool) (*Pruned, err
 			entry.Prunable = true
 			entry.Reason = "archived " + time.Unix(0, int64(entry.Archived*1e9)).Format("2006-01-02")
 		default:
-			entry.Reason = fmt.Sprintf("archived within %s days", pyjson.FormatG(days))
+			entry.Reason = fmt.Sprintf("archived within %s days", jsonvalue.FormatG(days))
 		}
 	}
 	result := &Pruned{Entries: found}
@@ -435,7 +435,7 @@ func AfterClose() string {
 		if len(done.Removed) == 1 {
 			plural = ""
 		}
-		tail += fmt.Sprintf("; pruned %d archive%s older than %s days", len(done.Removed), plural, pyjson.FormatG(days))
+		tail += fmt.Sprintf("; pruned %d archive%s older than %s days", len(done.Removed), plural, jsonvalue.FormatG(days))
 	}
 	if len(done.Failed) > 0 {
 		var parts []string
@@ -471,14 +471,14 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 	if asJSON {
 		rows := []any{}
 		for _, entry := range done.Entries {
-			row := pyjson.NewObject("name", entry.Name, "path", entry.Path, "archived", entry.Archived, "prunable",
+			row := jsonvalue.NewObject("name", entry.Name, "path", entry.Path, "archived", entry.Archived, "prunable",
 				entry.Prunable, "reason", entry.Reason, "removed", gone[entry.Name] && !dryRun)
 			if why, ok := failed[entry.Name]; ok {
 				row.Set("failure", why)
 			}
 			rows = append(rows, row)
 		}
-		fmt.Fprintln(stdout, pyjson.DumpIndent(pyjson.NewObject("archive", ArchiveDir(), "days", days, "dry_run",
+		fmt.Fprintln(stdout, jsonvalue.DumpIndent(jsonvalue.NewObject("archive", ArchiveDir(), "days", days, "dry_run",
 			dryRun, "archives", rows), 2, false))
 		return
 	}
@@ -504,7 +504,7 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 		plural = ""
 	}
 	fmt.Fprintf(stdout, "%d archive%s in %s; %s: %d (archived more than %s days ago)\n", len(done.Entries), plural,
-		ArchiveDir(), verb, len(removed), pyjson.FormatG(days))
+		ArchiveDir(), verb, len(removed), jsonvalue.FormatG(days))
 }
 
 // PruneMain is `lane prune`.

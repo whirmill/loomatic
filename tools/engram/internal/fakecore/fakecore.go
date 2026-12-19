@@ -5,7 +5,7 @@
 // "fixture" speaks save, import, delete, export, search, context and obsidian-export over its SQLite file (stamps
 // fixture-NNN; data/fail-delete makes delete fail, data/skip-import makes import report success and write nothing,
 // data/other-project makes an empty export name another project).
-// "sync" speaks the save/export/import/sync subset agent-memory's sync uses, as core 3.4.0 does: chunks of sessions,
+// "sync" speaks the save/export/import/sync subset loomem's sync uses, as core 3.4.0 does: chunks of sessions,
 // observations, prompts and mutations, a manifest, tombstones exported once by chunk presence, the export rule by
 // sync id or by a second-precision time later than the newest chunk. "failing-import" writes the first row of an
 // import, then exits 3; "partial-import" writes only the first row and reports success.
@@ -29,7 +29,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/engram/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Variable names the variant a run is.
@@ -82,14 +82,14 @@ func (c *core) exec(query string, args ...any) {
 }
 
 // rows runs a query and returns its rows as ordered objects of their columns.
-func (c *core) rows(query string, args ...any) []*pyjson.Object {
+func (c *core) rows(query string, args ...any) []*jsonvalue.Object {
 	result, err := c.db.Query(query, args...)
 	if err != nil {
 		panic(err)
 	}
 	defer result.Close()
 	columns, _ := result.Columns()
-	var out []*pyjson.Object
+	var out []*jsonvalue.Object
 	for result.Next() {
 		values := make([]any, len(columns))
 		pointers := make([]any, len(columns))
@@ -99,7 +99,7 @@ func (c *core) rows(query string, args ...any) []*pyjson.Object {
 		if err := result.Scan(pointers...); err != nil {
 			panic(err)
 		}
-		row := pyjson.NewObject()
+		row := jsonvalue.NewObject()
 		for index, name := range columns {
 			value := values[index]
 			if data, ok := value.([]byte); ok {
@@ -130,7 +130,7 @@ func randomHex(n int) string {
 	return hex.EncodeToString(data)[:n]
 }
 
-func get(row *pyjson.Object, key string) any {
+func get(row *jsonvalue.Object, key string) any {
 	value, _ := row.Get(key)
 	return value
 }
@@ -144,7 +144,7 @@ func number(value any) int64 {
 		return int64(v)
 	case float64:
 		return int64(v)
-	case pyjson.Number:
+	case jsonvalue.Number:
 		n, _ := v.Int64()
 		return n
 	}
@@ -152,7 +152,7 @@ func number(value any) int64 {
 }
 
 func text(value any) any {
-	if n, ok := value.(pyjson.Number); ok {
+	if n, ok := value.(jsonvalue.Number); ok {
 		if v, isInt := n.Int64(); isInt && n.IsInt() {
 			return v
 		}
@@ -162,23 +162,23 @@ func text(value any) any {
 }
 
 func dumps(value any, indent int) string {
-	out, err := pyjson.Dumps(value, jsonout.Options{Indent: indent})
+	out, err := jsonvalue.Dumps(value, jsonout.Options{Indent: indent})
 	if err != nil {
 		panic(err)
 	}
 	return out
 }
 
-func load(path string) *pyjson.Object {
+func load(path string) *jsonvalue.Object {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		panic(err)
 	}
-	value, err := pyjson.Decode(data)
+	value, err := jsonvalue.Decode(data)
 	if err != nil {
 		panic(err)
 	}
-	return value.(*pyjson.Object)
+	return value.(*jsonvalue.Object)
 }
 
 func list(value any) []any {
@@ -266,7 +266,7 @@ func (c *core) fixture() {
 			return
 		}
 		for _, item := range list(get(load(c.args[1]), "observations")) {
-			row := item.(*pyjson.Object)
+			row := item.(*jsonvalue.Object)
 			c.exec("INSERT INTO observations(project,scope,type,title,content,topic_key,revision_count,updated_at,sync_id) "+
 				"VALUES(?,?,?,?,?,?,?,?,?)", text(get(row, "project")), text(get(row, "scope")), text(get(row, "type")),
 				text(get(row, "title")), text(get(row, "content")), text(get(row, "topic_key")),
@@ -297,7 +297,7 @@ func (c *core) fixture() {
 		for index, row := range rows {
 			items[index] = row
 		}
-		if err := os.WriteFile(c.args[1], []byte(dumps(pyjson.NewObject("observations", items), 0)), 0o644); err != nil {
+		if err := os.WriteFile(c.args[1], []byte(dumps(jsonvalue.NewObject("observations", items), 0)), 0o644); err != nil {
 			panic(err)
 		}
 		fmt.Fprintln(c.stdout, "Exported")
@@ -347,7 +347,7 @@ func norm(value any) string {
 }
 
 // upsert imports a row by its sync id, keeping a revision that is not older.
-func (c *core) upsert(row *pyjson.Object) {
+func (c *core) upsert(row *jsonvalue.Object) {
 	var id, revision any
 	err := c.db.QueryRow("SELECT id, revision_count FROM observations WHERE sync_id=?", text(get(row, "sync_id"))).Scan(&id, &revision)
 	found := err == nil
@@ -367,12 +367,12 @@ func (c *core) upsert(row *pyjson.Object) {
 		text(get(row, "deleted_at")), text(get(row, "sync_id")))
 }
 
-func (c *core) apply(mutation *pyjson.Object) {
+func (c *core) apply(mutation *jsonvalue.Object) {
 	if fmt.Sprint(get(mutation, "entity")) != "observation" || fmt.Sprint(get(mutation, "op")) != "delete" {
 		return
 	}
-	payload, _ := pyjson.Decode([]byte(get(mutation, "payload").(string)))
-	if hard, _ := get(payload.(*pyjson.Object), "hard_delete").(bool); hard {
+	payload, _ := jsonvalue.Decode([]byte(get(mutation, "payload").(string)))
+	if hard, _ := get(payload.(*jsonvalue.Object), "hard_delete").(bool); hard {
 		c.exec("DELETE FROM observations WHERE sync_id=?", text(get(mutation, "entity_key")))
 		return
 	}
@@ -380,7 +380,7 @@ func (c *core) apply(mutation *pyjson.Object) {
 		text(get(mutation, "entity_key")))
 }
 
-func readChunk(id string) *pyjson.Object {
+func readChunk(id string) *jsonvalue.Object {
 	data, err := os.ReadFile(filepath.Join(".engram/chunks", id+".jsonl.gz"))
 	if err != nil {
 		panic(err)
@@ -393,11 +393,11 @@ func readChunk(id string) *pyjson.Object {
 	if err != nil {
 		panic(err)
 	}
-	value, err := pyjson.Decode(raw)
+	value, err := jsonvalue.Decode(raw)
 	if err != nil {
 		panic(err)
 	}
-	return value.(*pyjson.Object)
+	return value.(*jsonvalue.Object)
 }
 
 // sync is the Python suites' SYNC_CORE (and its failing and partial import variants).
@@ -448,7 +448,7 @@ func (c *core) sync(variant string) {
 		if items == nil {
 			items = []any{}
 		}
-		document := pyjson.NewObject("version", 1, "observations", items, "sessions", []any{}, "prompts", []any{})
+		document := jsonvalue.NewObject("version", 1, "observations", items, "sessions", []any{}, "prompts", []any{})
 		if err := os.WriteFile(c.args[1], []byte(dumps(document, 0)), 0o644); err != nil {
 			panic(err)
 		}
@@ -457,29 +457,29 @@ func (c *core) sync(variant string) {
 		rows := list(get(load(c.args[1]), "observations"))
 		switch variant {
 		case "failing-import":
-			c.upsert(rows[0].(*pyjson.Object))
+			c.upsert(rows[0].(*jsonvalue.Object))
 			c.exit(3)
 		case "partial-import":
-			c.upsert(rows[0].(*pyjson.Object))
+			c.upsert(rows[0].(*jsonvalue.Object))
 		default:
 			for _, item := range rows {
-				c.upsert(item.(*pyjson.Object))
+				c.upsert(item.(*jsonvalue.Object))
 			}
 		}
 		fmt.Fprintln(c.stdout, "Imported")
 	case c.args[0] == "sync" && c.has("--import"):
 		manifest := load(".engram/manifest.json")
 		for _, item := range list(get(manifest, "chunks")) {
-			id := fmt.Sprint(get(item.(*pyjson.Object), "id"))
+			id := fmt.Sprint(get(item.(*jsonvalue.Object), "id"))
 			if c.scalar("SELECT 1 FROM imported WHERE chunk=?", id) != nil {
 				continue
 			}
 			data := readChunk(id)
 			for _, row := range list(get(data, "observations")) {
-				c.upsert(row.(*pyjson.Object))
+				c.upsert(row.(*jsonvalue.Object))
 			}
 			for _, mutation := range list(get(data, "mutations")) {
-				c.apply(mutation.(*pyjson.Object))
+				c.apply(mutation.(*jsonvalue.Object))
 			}
 			c.exec("INSERT INTO imported VALUES(?)", id)
 		}
@@ -496,20 +496,20 @@ func (c *core) export() {
 	project := c.option("--project", "")
 	all := c.has("--all")
 	path := ".engram/manifest.json"
-	manifest := pyjson.NewObject("version", 2, "chunks", []any{})
+	manifest := jsonvalue.NewObject("version", 2, "chunks", []any{})
 	if _, err := os.Stat(path); err == nil {
 		manifest = load(path)
 	}
 	held, deleted := map[string]bool{}, map[string]bool{}
 	cutoff := ""
 	for _, item := range list(get(manifest, "chunks")) {
-		entry := item.(*pyjson.Object)
+		entry := item.(*jsonvalue.Object)
 		data := readChunk(fmt.Sprint(get(entry, "id")))
 		for _, row := range list(get(data, "observations")) {
-			held[fmt.Sprint(get(row.(*pyjson.Object), "sync_id"))] = true
+			held[fmt.Sprint(get(row.(*jsonvalue.Object), "sync_id"))] = true
 		}
 		for _, mutation := range list(get(data, "mutations")) {
-			deleted[fmt.Sprint(get(mutation.(*pyjson.Object), "entity_key"))] = true
+			deleted[fmt.Sprint(get(mutation.(*jsonvalue.Object), "entity_key"))] = true
 		}
 		if created := norm(get(entry, "created_at")); created > cutoff {
 			cutoff = created
@@ -528,9 +528,9 @@ func (c *core) export() {
 	for _, tomb := range c.rows("SELECT * FROM tombstones") {
 		id := fmt.Sprint(get(tomb, "sync_id"))
 		if (all || fmt.Sprint(get(tomb, "project")) == project) && !deleted[id] {
-			payload := dumps(pyjson.NewObject("sync_id", get(tomb, "sync_id"), "project", get(tomb, "project"),
+			payload := dumps(jsonvalue.NewObject("sync_id", get(tomb, "sync_id"), "project", get(tomb, "project"),
 				"deleted", true, "hard_delete", true), 0)
-			mutations = append(mutations, pyjson.NewObject("entity", "observation", "entity_key", get(tomb, "sync_id"),
+			mutations = append(mutations, jsonvalue.NewObject("entity", "observation", "entity_key", get(tomb, "sync_id"),
 				"op", "delete", "project", get(tomb, "project"), "occurred_at", get(tomb, "deleted_at"), "payload", payload))
 		}
 	}
@@ -550,14 +550,14 @@ func (c *core) export() {
 	}
 	var buffer bytes.Buffer
 	writer := gzip.NewWriter(&buffer)
-	writer.Write([]byte(dumps(pyjson.NewObject("sessions", nil, "observations", rows, "prompts", nil, "mutations", mutations), 0)))
+	writer.Write([]byte(dumps(jsonvalue.NewObject("sessions", nil, "observations", rows, "prompts", nil, "mutations", mutations), 0)))
 	writer.Close()
 	if err := os.WriteFile(filepath.Join(".engram/chunks", chunk+".jsonl.gz"), buffer.Bytes(), 0o644); err != nil {
 		panic(err)
 	}
 	host, _ := os.Hostname()
 	stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")
-	manifest.Set("chunks", append(list(get(manifest, "chunks")), pyjson.NewObject("id", chunk, "created_by", host,
+	manifest.Set("chunks", append(list(get(manifest, "chunks")), jsonvalue.NewObject("id", chunk, "created_by", host,
 		"created_at", stamp, "memories", len(rows))))
 	if err := os.WriteFile(path, []byte(dumps(manifest, 2)), 0o644); err != nil {
 		panic(err)
@@ -566,7 +566,7 @@ func (c *core) export() {
 	fmt.Fprintln(c.stdout, "Created chunk "+chunk)
 }
 
-// Install makes root a memory home (as agent-memory's initialize does) whose verified core is script, for the pin
+// Install makes root a memory home (as loomem's initialize does) whose verified core is script, for the pin
 // memory.Pin names: the receipt records the script's hash.
 func Install(root string, script []byte, version, platform, sha string) error {
 	if _, err := os.Stat(root); err != nil {
@@ -591,7 +591,7 @@ func Install(root string, script []byte, version, platform, sha string) error {
 		return err
 	}
 	sum := sha256.Sum256(script)
-	receipt := pyjson.NewObject("version", version, "platform", platform, "archive_sha256", sha,
+	receipt := jsonvalue.NewObject("version", version, "platform", platform, "archive_sha256", sha,
 		"binary_sha256", hex.EncodeToString(sum[:]))
 	return os.WriteFile(filepath.Join(directory, "receipt.json"), []byte(dumps(receipt, 2)+"\n"), 0o600)
 }

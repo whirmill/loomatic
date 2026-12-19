@@ -13,7 +13,7 @@ Each opt-in bootstrap component installs a copy in its kit, which its Go profile
 Adding a model: list its files at a pinned revision with
 
 ```bash
-vast-profiles hf-files ORG/REPO <40-hex revision> [GLOB...]   # or: go run ./tools/gpu/cmd/vast-profiles hf-files ...
+loomgpu profiles vast hf-files ORG/REPO <40-hex revision> [GLOB...]   # or: go run ./tools/gpu/cmd/loomgpu profiles vast hf-files ...
 ```
 
 (Hub SHA-256 for LFS files; small files are downloaded and hashed), add the entry here with its `pi` block,

@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -35,13 +35,13 @@ func rstrip(text string) string { return strings.TrimRightFunc(text, isPySpace) 
 
 // text is str(value or "").
 func text(value any) string {
-	if !pyjson.Truthy(value) {
+	if !jsonvalue.Truthy(value) {
 		return ""
 	}
 	if s, ok := value.(string); ok {
 		return s
 	}
-	return pyjson.Str(value)
+	return jsonvalue.Str(value)
 }
 
 func clean(value any, limit int) string {
@@ -63,7 +63,7 @@ func bounded(lines []string, limit int) string {
 }
 
 // pick is the first of names among mapping's keys, matched without case.
-func pick(mapping *pyjson.Object, names ...string) any {
+func pick(mapping *jsonvalue.Object, names ...string) any {
 	folded := map[string]any{}
 	for _, key := range mapping.Keys() {
 		folded[strings.ToLower(key)] = mapping.Value(key)
@@ -77,7 +77,7 @@ func pick(mapping *pyjson.Object, names ...string) any {
 }
 
 func optionText(option any) string {
-	if object, ok := option.(*pyjson.Object); ok {
+	if object, ok := option.(*jsonvalue.Object); ok {
 		return clean(pick(object, "label", "text", "title", "value"), maxLine)
 	}
 	return clean(option, maxLine)
@@ -85,20 +85,20 @@ func optionText(option any) string {
 
 // questionsText is the question(s) and their options of a question tool's arguments; "" when none is found.
 func questionsText(arguments any) string {
-	object, ok := arguments.(*pyjson.Object)
+	object, ok := arguments.(*jsonvalue.Object)
 	if !ok {
 		return ""
 	}
 	entries, ok := pick(object, "questions").([]any)
 	if !ok {
 		entries = nil
-		if pyjson.Truthy(pick(object, "question")) {
+		if jsonvalue.Truthy(pick(object, "question")) {
 			entries = []any{object}
 		}
 	}
 	var lines []string
 	for _, entry := range entries[:min(4, len(entries))] {
-		item, ok := entry.(*pyjson.Object)
+		item, ok := entry.(*jsonvalue.Object)
 		if !ok {
 			if s, ok := entry.(string); ok && strip(s) != "" {
 				lines = append(lines, "", clean(s, maxLine))
@@ -156,7 +156,7 @@ type ask struct {
 
 // extract is the question in a harness payload; nil when the event is not one to forward.
 func extract(harness string, payload any) *ask {
-	object, ok := payload.(*pyjson.Object)
+	object, ok := payload.(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
@@ -188,7 +188,7 @@ func extract(harness string, payload any) *ask {
 			return nil
 		}
 		message := object.Value("last-assistant-message")
-		if !pyjson.Truthy(message) {
+		if !jsonvalue.Truthy(message) {
 			message = object.Value("last_assistant_message")
 		}
 		body := ""
@@ -201,7 +201,7 @@ func extract(harness string, payload any) *ask {
 		return &ask{harness, body, cwd, "question"}
 	case "pi":
 		arguments := any(object)
-		if input, ok := object.Value("input").(*pyjson.Object); ok {
+		if input, ok := object.Value("input").(*jsonvalue.Object); ok {
 			arguments = input
 		}
 		body := questionsText(arguments)
@@ -210,9 +210,9 @@ func extract(harness string, payload any) *ask {
 		}
 		return &ask{harness, body, cwd, "question"}
 	case "agy":
-		call, ok := object.Value("toolCall").(*pyjson.Object)
+		call, ok := object.Value("toolCall").(*jsonvalue.Object)
 		if !ok {
-			call = pyjson.NewObject()
+			call = jsonvalue.NewObject()
 		}
 		name := text(call.Value("name"))
 		lowered := strings.ToLower(name)
@@ -221,12 +221,12 @@ func extract(harness string, payload any) *ask {
 		}
 		if cwd == "" {
 			if paths, ok := object.Value("workspacePaths").([]any); ok && len(paths) > 0 {
-				cwd = pyjson.Str(paths[0])
+				cwd = jsonvalue.Str(paths[0])
 			}
 		}
 		arguments := call.Value("args")
 		if s, ok := arguments.(string); ok {
-			if decoded, err := pyjson.Loads(s); err == nil {
+			if decoded, err := jsonvalue.DecodeString(s); err == nil {
 				arguments = decoded
 			}
 		}

@@ -1128,15 +1128,13 @@ func TestAzureDownDeletesTheGroupAndReadsBackNothingIsLeft(t *testing.T) {
 	}
 }
 
-// PR #326 review #1: whatever the caller's PATH (system directories only), the launcher finds its Go commands in
+// PR #326 review #1: whatever the caller's PATH (system directories only), the launcher finds its Go binary loomgpu in
 // ~/.local/bin, so down checks the pinned subscription, deletes the group and reads back that nothing is left.
 func TestAzureDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
 	c := newAzure(t)
 	c.record()
 	group := c.state()["id"]
-	for _, name := range []string{"gpu-helper", "gpu-bench", "azure-profiles"} {
-		installedCommand(t, c.home, name)
-	}
+	installedCommand(t, c.home, "loomgpu")
 	c.env = withEnv(c.env, "PATH="+systemPath())
 	result := c.kit("down", "--yes")
 	ok(t, result)
@@ -1149,42 +1147,40 @@ func TestAzureDownFindsTheInstalledCommandsWithASystemPathOnly(t *testing.T) {
 	}
 }
 
-// A missing Go command stops the launcher loudly before anything runs, and each subcommand checks exactly the ones it
-// runs (PR #326 re-review #2): up creates nothing without gpu-helper or azure-profiles but never needs gpu-bench; down
-// keeps the record without azure-profiles (the pinned subscription, the leftover check) and deletes with it alone
-// (gpu-helper and gpu-bench missing).
+// A missing Go binary stops the launcher loudly before anything runs (PR #326 re-review #2; one binary since #334):
+// up creates nothing without loomgpu, and down keeps the record without it (loomgpu profiles azure: the pinned
+// subscription, the leftover check), then deletes with it. The former command names alone are not loomgpu.
 func TestAzureWithoutItsGoCommandsStopsBeforeCreatingAndKeepsTheRecord(t *testing.T) {
 	c := newAzure(t)
 	c.initKey()
 	c.env = withEnv(c.env, "PATH="+systemPath())
+	for _, name := range []string{"gpu-helper", "gpu-bench", "azure-profiles"} {
+		installedCommand(t, c.home, name)
+	}
 	result := c.up(nil)
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper azure-profiles (not on PATH")
+	contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	contains(t, result.Stderr, "install --yes --components azure-llm")
-	installedCommand(t, c.home, "gpu-helper")
-	result = c.up(nil)
-	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: azure-profiles (not on PATH")
 	if c.log("az.log") != "" {
 		t.Errorf("az ran: %s", c.log("az.log"))
 	}
-	installedCommand(t, c.home, "azure-profiles")
-	ok(t, c.up(nil)) // gpu-bench is not up's
+	installedCommand(t, c.home, "loomgpu")
+	ok(t, c.up(nil))
 	if len(c.azCalls("vm create")) != 1 {
 		t.Errorf("vm create calls %v", c.azCalls("vm create"))
 	}
 	group := c.state()["id"]
-	uninstalledCommand(t, c.home, "azure-profiles")
-	installedCommand(t, c.home, "gpu-bench")
+	uninstalledCommand(t, c.home, "loomgpu")
 	result = c.kit("down", "--yes")
 	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: azure-profiles (not on PATH")
+	contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	if len(c.azCalls("group delete")) != 0 || c.state()["id"] != group {
 		t.Errorf("deleted %v, state %v", c.azCalls("group delete"), c.state())
 	}
-	installedCommand(t, c.home, "azure-profiles")
-	uninstalledCommand(t, c.home, "gpu-helper")
-	uninstalledCommand(t, c.home, "gpu-bench")
+	installedCommand(t, c.home, "loomgpu")
+	for _, name := range []string{"gpu-helper", "gpu-bench", "azure-profiles"} {
+		uninstalledCommand(t, c.home, name)
+	}
 	result = c.kit("down", "--yes")
 	ok(t, result)
 	lacks(t, result.Stderr, "command not found")
@@ -1196,25 +1192,18 @@ func TestAzureWithoutItsGoCommandsStopsBeforeCreatingAndKeepsTheRecord(t *testin
 	}
 }
 
-// The read-only and running-session subcommands check only what they run (PR #326 re-review #2): status, offers and
-// allow-ip azure-profiles, idle gpu-helper, extend both, bench gpu-bench and azure-profiles; tunnel, logs and ssh none.
+// The read-only and running-session subcommands check loomgpu only where they run it (PR #326 re-review #2): status,
+// offers and allow-ip (loomgpu profiles azure), idle (loomgpu helper), extend (both) and bench (loomgpu bench); tunnel,
+// logs and ssh none.
 func TestAzureReadOnlyAndSessionSubcommandsCheckOnlyTheirGoCommands(t *testing.T) {
 	c := newAzure(t)
 	c.record()
 	c.env = withEnv(c.env, "PATH="+systemPath())
-	for _, check := range []struct {
-		args    []string
-		missing string
-	}{
-		{[]string{"status"}, "azure-profiles"},
-		{[]string{"offers", "qwen4-heretic-fp8-1m-pro6000", "3"}, "azure-profiles"},
-		{[]string{"idle", "0"}, "gpu-helper"},
-		{[]string{"extend", "1", "--yes"}, "gpu-helper azure-profiles"},
-		{[]string{"bench"}, "gpu-bench azure-profiles"},
-	} {
-		result := c.kit(check.args...)
+	for _, args := range [][]string{{"status"}, {"offers", "qwen4-heretic-fp8-1m-pro6000", "3"}, {"idle", "0"},
+		{"extend", "1", "--yes"}, {"bench"}} {
+		result := c.kit(args...)
 		failed(t, result)
-		contains(t, result.Stderr, "missing the kit's Go commands: "+check.missing+" (not on PATH")
+		contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	}
 	if c.log("az.log") != "" {
 		t.Errorf("az ran: %s", c.log("az.log"))
@@ -1222,13 +1211,11 @@ func TestAzureReadOnlyAndSessionSubcommandsCheckOnlyTheirGoCommands(t *testing.T
 	logs := c.kit("logs", "5")
 	ok(t, logs)
 	lacks(t, logs.Stderr, "missing the kit's Go commands")
-	installedCommand(t, c.home, "azure-profiles")
+	installedCommand(t, c.home, "loomgpu")
 	result := c.kit("status")
 	ok(t, result)
 	contains(t, result.Stdout, "session "+azureSessionID)
 	ok(t, c.kit("offers", "qwen4-heretic-fp8-1m-pro6000", "3"))
-	uninstalledCommand(t, c.home, "azure-profiles")
-	installedCommand(t, c.home, "gpu-helper")
 	ok(t, c.kit("idle", "0"))
 	if c.state()["idle"] != "0" {
 		t.Errorf("idle %q", c.state()["idle"])
@@ -1696,7 +1683,7 @@ func TestAzureComponentInstallIsFileOnlyIdempotentAndSeedsAnEmptyPin(t *testing.
 	ok(t, result)
 	contains(t, result.Stdout, "qwen4-heretic-fp8-1m-pro6000")
 	ok(t, runLauncher(t, []string{"HOME=" + h.home, "PATH=" + systemPath(), "GPU_KIT_DIR=" + code}, "",
-		filepath.Join(shim, "azure-profiles"), "manifest", "qwen4-heretic-q8-1m-a100"))
+		filepath.Join(shim, "loomgpu"), "profiles", "azure", "manifest", "qwen4-heretic-q8-1m-a100"))
 }
 
 // TestAzureComponentDefaultPiSyncKeepsTheAzurePackageEnabled drove the Python engine's Pi sync until #311; the
@@ -1770,6 +1757,7 @@ process.exit(0);
 type piAzureCase struct {
 	t                                      *testing.T
 	node, root, home, fakes, calls, driver string
+	path                                   string
 }
 
 func newPiAzure(t *testing.T) *piAzureCase {
@@ -1780,18 +1768,19 @@ func newPiAzure(t *testing.T) *piAzureCase {
 	gputest.Executable(t, filepath.Join(c.home, ".local/bin/azure-llm"), fakeAzureLauncher)
 	gputest.Executable(t, filepath.Join(c.fakes, "mux"), fakeMux)
 	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), fakeMuxJobBusy)
-	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/gpu-provider.
+	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/loomgpu.
 	code := filepath.Join(c.home, ".local/share/azure-llm")
 	gputest.Executable(t, filepath.Join(code, "azure-llm"), "#!/bin/sh\nexit 0\n")
 	gputest.Write(t, filepath.Join(code, ".loomatic-managed.json"), "{}")
-	installedCommand(t, c.home, "gpu-provider")
+	installedCommand(t, c.home, "loomgpu")
 	gputest.Write(t, c.driver, piAzureDriver)
+	c.path = piPath(t, c.fakes, node, shimDir(t, root))
 	return c
 }
 
 func (c *piAzureCase) runExtension(command, rc string, extra ...string) py.Object {
 	c.t.Helper()
-	env := append([]string{"HOME=" + c.home, "PATH=" + c.fakes + ":" + shimDir(c.t, c.root) + ":" + filepath.Dir(c.node) + ":" + systemPath(),
+	env := append([]string{"HOME=" + c.home, "PATH=" + c.path,
 		"AZURE_LLM_PROFILES=" + filepath.Join(azureKit, "profiles.json"), "AZURE_LLM_VAST_PROFILES=" + filepath.Join(vastKit, "profiles.json"),
 		"AZURE_LLM_FAKE_RC=" + rc, "AZURE_LLM_FAKE_LOG=" + c.calls, "FAKE_MUX_DIR=" + filepath.Join(c.root, "mux")}, extra...)
 	result := gputest.Run(c.t, env, "", "", 90*time.Second, c.node, c.driver, piGPUIndex, command)

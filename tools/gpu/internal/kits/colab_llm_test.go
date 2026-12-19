@@ -630,7 +630,7 @@ func TestColabCancelJobPrefersLoomuxJob(t *testing.T) {
 	c.fake("loomux-job", fmt.Sprintf(`echo "loomux-job $LOOMUX_BACKEND $*" >>%s`, shellQuote(calls)))
 	gputest.Write(t, record, `{"run": "colab-llm-llm-1-2", "job": "colab-llm", "backend": "rex", "command": "up", "args": ["up", "test-t4"]}`)
 	ok(t, gputest.Run(t, c.environ("GPU_KIT_DIR="+filepath.Join(c.home, ".local/share/colab-llm")), "", "",
-		30*time.Second, filepath.Join(c.shim, "colab-profiles"), "cancel-job", "llm"))
+		30*time.Second, filepath.Join(c.shim, "loomgpu"), "profiles", "colab", "cancel-job", "llm"))
 	if got := py.SplitLines(gputest.Read(t, calls)); !reflect.DeepEqual(got, []string{"loomux-job rex stop colab-llm"}) {
 		t.Errorf("calls %v", got)
 	}
@@ -650,8 +650,8 @@ func TestColabCancelJobStopsTheRecordedMuxJobOnItsBackend(t *testing.T) {
 	calls := filepath.Join(c.root, "mux-calls")
 	code := filepath.Join(c.home, ".local/share/colab-llm")
 	run := func() gputest.Result {
-		return gputest.Run(t, c.environ("GPU_KIT_DIR="+code), "", "", 30*time.Second, filepath.Join(c.shim, "colab-profiles"),
-			"cancel-job", "llm")
+		return gputest.Run(t, c.environ("GPU_KIT_DIR="+code), "", "", 30*time.Second, filepath.Join(c.shim, "loomgpu"),
+			"profiles", "colab", "cancel-job", "llm")
 	}
 	cancelJob := func(rc int, said string) gputest.Result {
 		c.fake("mux-job", fmt.Sprintf(`echo "$MUX_BACKEND $*" >>%s; %s exit %d`, shellQuote(calls), said, rc))
@@ -847,9 +847,10 @@ func TestColabARepositoryTargetUnderASymlinkedRootIsRefusedAsTheRepository(t *te
 	}
 }
 
-// PR #326 re-review #1: without gpu-helper, start (and up) allocates nothing, even over an existing local record that
-// the missing helper cannot read, status and the proxy say gpu-helper is missing, and stop still stops the VM with no
-// Go command at all (colab-profiles only cancels recorded retries).
+// PR #326 re-review #1 (one binary since #334): without loomgpu, start (and up) allocates nothing, even over an
+// existing local record that the missing helper cannot read, status and the proxy say loomgpu is missing, and stop
+// still stops the VM with no Go command at all (loomgpu profiles colab only cancels recorded retries). The former
+// command names alone are not loomgpu.
 func TestColabWithoutItsGoCommandsAllocatesNothingAndStopStillStops(t *testing.T) {
 	c := newColab(t)
 	c.install(false, "colab-llm")
@@ -861,54 +862,41 @@ func TestColabWithoutItsGoCommandsAllocatesNothingAndStopStillStops(t *testing.T
 	c.fake("ssh", fmt.Sprintf(`printf "ssh %%s\n" "$*" >> %s; exit 0`, shellQuote(calls)))
 	c.fake("scp", fmt.Sprintf(`printf "scp %%s\n" "$*" >> %s; exit 0`, shellQuote(calls)))
 	minimal := []string{"COLAB_BIN=" + fakeColab, "PATH=" + systemPath()}
+	if path := filepath.Join(c.home, ".local/bin/loomgpu"); gputest.Exists(path) {
+		t.Fatalf("the install wrote %s: the test needs it missing", path)
+	}
 	for _, name := range []string{"gpu-helper", "colab-profiles"} {
-		path := filepath.Join(c.home, ".local/bin", name)
-		if gputest.Exists(path) {
-			t.Fatalf("the install wrote %s: the test needs it missing", path)
-		}
+		installedCommand(t, c.home, name)
 	}
-	for _, check := range []struct {
-		args    []string
-		missing string
-	}{
-		{[]string{"start", "T4"}, "gpu-helper colab-profiles"},
-		{[]string{"up", "test-t4"}, "gpu-helper colab-profiles"},
-		{[]string{"status"}, "gpu-helper"},
-		{[]string{"profiles"}, "colab-profiles"},
-	} {
-		result := c.runCLI(minimal, check.args...)
+	for _, args := range [][]string{{"start", "T4"}, {"up", "test-t4"}, {"status"}, {"profiles"}} {
+		result := c.runCLI(minimal, args...)
 		failed(t, result)
-		contains(t, result.Stderr, "missing the kit's Go commands: "+check.missing+" (not on PATH")
+		contains(t, result.Stderr, "missing the kit's Go commands: loomgpu (not on PATH")
 	}
-	installedCommand(t, c.home, "colab-profiles")
-	result := c.runCLI(minimal, "start", "T4")
-	failed(t, result)
-	contains(t, result.Stderr, "missing the kit's Go commands: gpu-helper (not on PATH")
 	if gputest.Exists(calls) {
-		t.Errorf("colab or ssh ran without gpu-helper: %s", gputest.Read(t, calls))
+		t.Errorf("colab or ssh ran without loomgpu: %s", gputest.Read(t, calls))
 	}
 	proxy := filepath.Join(c.home, ".local/share/colab-llm/lib/proxy.sh")
-	result = gputest.Run(t, c.environ(minimal...), "", "", 10*time.Second, proxy, "llm")
+	result := gputest.Run(t, c.environ(minimal...), "", "", 10*time.Second, proxy, "llm")
 	failed(t, result)
-	contains(t, result.Stderr, "gpu-helper is missing")
+	contains(t, result.Stderr, "loomgpu is missing")
 	if gputest.Exists(calls) {
-		t.Errorf("the proxy ran colab without gpu-helper: %s", gputest.Read(t, calls))
+		t.Errorf("the proxy ran colab without loomgpu: %s", gputest.Read(t, calls))
 	}
-	uninstalledCommand(t, c.home, "colab-profiles")
 	result = c.runCLI(minimal, "stop")
 	ok(t, result)
-	contains(t, result.Stdout, "colab-profiles is missing: recorded allocation retries were not cancelled")
+	contains(t, result.Stdout, "loomgpu is missing: recorded allocation retries were not cancelled")
 	if got := py.SplitLines(gputest.Read(t, calls)); len(got) == 0 || got[0] != "stop -s llm" {
 		t.Errorf("calls %v", got)
 	}
 	_ = os.Remove(calls)
-	installedCommand(t, c.home, "gpu-helper")
+	installedCommand(t, c.home, "loomgpu")
 	result = c.runCLI(minimal, "status")
 	ok(t, result)
 	contains(t, result.Stdout, "tunnel: not reachable on 18000")
 }
 
-// A gpu-helper that answers neither yes (0) nor no (1) about the local record (exit 2: broken) stops start before
+// A loomgpu helper that answers neither yes (0) nor no (1) about the local record (exit 2: broken) stops start before
 // `colab new`, which would overwrite the record of a live, billed VM.
 func TestColabAnUnansweredLocalRecordCheckAllocatesNothing(t *testing.T) {
 	c := newColab(t)
@@ -916,11 +904,11 @@ func TestColabAnUnansweredLocalRecordCheckAllocatesNothing(t *testing.T) {
 	c.kitKey()
 	calls := filepath.Join(c.root, "calls")
 	fakeColab := c.fake("colab", fmt.Sprintf(`printf "%%s\n" "$*" >> %s; exit 0`, shellQuote(calls)))
-	c.fake("gpu-helper", "exit 2")
-	installedCommand(t, c.home, "colab-profiles")
+	// loomgpu itself, except its helper's answer.
+	c.fake("loomgpu", `[ "$1" = helper ] && exit 2; exec `+shellQuote(filepath.Join(c.shim, "loomgpu"))+` "$@"`)
 	result := c.runCLI([]string{"COLAB_BIN=" + fakeColab, "PATH=" + systemPath()}, "start", "T4")
 	failed(t, result)
-	contains(t, result.Stderr, "gpu-helper could not check the local session record (exit 2): nothing was allocated")
+	contains(t, result.Stderr, "loomgpu helper could not check the local session record (exit 2): nothing was allocated")
 	if got := py.SplitLines(gputest.Read(t, calls)); !reflect.DeepEqual(got, []string{"sessions"}) {
 		t.Errorf("calls %v", got)
 	}

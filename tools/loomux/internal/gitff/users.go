@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -82,7 +82,7 @@ func (r *run) rexJSON(tool string, args ...string) (int, any, error) {
 	if done.code != 0 {
 		return done.code, nil, nil
 	}
-	value, err := pyjson.Loads(done.stdout)
+	value, err := jsonvalue.DecodeString(done.stdout)
 	if err != nil {
 		return 0, nil, nil
 	}
@@ -92,7 +92,7 @@ func (r *run) rexJSON(tool string, args ...string) (int, any, error) {
 // rexPath is the local path in a terminal's pwd result ({"pwd": a file:// URL (OSC 7) or a plain path, ...}, or a
 // bare string); "" when the terminal has not reported one.
 func rexPath(value any) string {
-	if object, ok := value.(*pyjson.Object); ok {
+	if object, ok := value.(*jsonvalue.Object); ok {
 		value = nil
 		for _, key := range []string{"pwd", "cwd", "url", "path"} {
 			if text, ok := object.Value(key).(string); ok {
@@ -129,7 +129,7 @@ func (r *run) rexBlocks(tool string) ([]block, string, error) {
 	}
 	var sessions []any
 	listed := false
-	if object, ok := listing.(*pyjson.Object); ok {
+	if object, ok := listing.(*jsonvalue.Object); ok {
 		sessions, listed = object.Value("sessions").([]any)
 	}
 	if status != 0 || !listed {
@@ -142,7 +142,7 @@ func (r *run) rexBlocks(tool string) ([]block, string, error) {
 	var found []block
 	for _, session := range sessions {
 		sid := ""
-		if object, ok := session.(*pyjson.Object); ok {
+		if object, ok := session.(*jsonvalue.Object); ok {
 			sid, _ = object.Value("session_id").(string)
 		}
 		if sid == "" {
@@ -156,7 +156,7 @@ func (r *run) rexBlocks(tool string) ([]block, string, error) {
 			continue // the session closed meanwhile
 		}
 		rows, ok := blocks.([]any)
-		if object, isObject := blocks.(*pyjson.Object); isObject {
+		if object, isObject := blocks.(*jsonvalue.Object); isObject {
 			rows, ok = object.Value("blocks").([]any)
 		}
 		if status != 0 || !ok {
@@ -167,7 +167,7 @@ func (r *run) rexBlocks(tool string) ([]block, string, error) {
 			return found, "rex block ls " + why, nil
 		}
 		for _, item := range rows {
-			row, ok := item.(*pyjson.Object)
+			row, ok := item.(*jsonvalue.Object)
 			if !ok {
 				continue
 			}
@@ -185,7 +185,7 @@ func (r *run) rexBlocks(tool string) ([]block, string, error) {
 			if status != 0 {
 				continue // closed meanwhile (exit 3), or no answer for this block
 			}
-			found = append(found, block{id, pyjson.Str(or(row.Value("label"), "")), rexPath(pwd)})
+			found = append(found, block{id, jsonvalue.Str(or(row.Value("label"), "")), rexPath(pwd)})
 		}
 	}
 	return found, "", nil
@@ -193,7 +193,7 @@ func (r *run) rexBlocks(tool string) ([]block, string, error) {
 
 // or is Python's `a or b`.
 func or(a, b any) any {
-	if pyjson.Truthy(a) {
+	if jsonvalue.Truthy(a) {
 		return a
 	}
 	return b
@@ -205,7 +205,7 @@ func or(a, b any) any {
 type users struct {
 	run         *run
 	panesAsked  bool
-	panes       []*pyjson.Object // nil with panesDown: Herdr did not answer
+	panes       []*jsonvalue.Object // nil with panesDown: Herdr did not answer
 	panesDown   bool
 	blocksAsked bool
 	blocks      []block
@@ -235,7 +235,7 @@ func (u *users) rexBlocks() []block {
 // caller's own block, or a block Rex answered without); note "" for a live block, " (Rex did not answer)" when Rex
 // did not answer about it (holding is the safe side).
 func (u *users) rexHolds(id any, ownBlock string) (string, bool) {
-	bare := strings.TrimPrefix(pyjson.Str(or(id, "")), "block:")
+	bare := strings.TrimPrefix(jsonvalue.Str(or(id, "")), "block:")
 	if ownBlock != "" && bare == ownBlock {
 		return "", false
 	}
@@ -253,7 +253,7 @@ func (u *users) rexHolds(id any, ownBlock string) (string, bool) {
 }
 
 // herdrPanes is Herdr's panes here; none without Herdr or a running server; down when it did not answer.
-func (u *users) herdrPanes() ([]*pyjson.Object, bool) {
+func (u *users) herdrPanes() ([]*jsonvalue.Object, bool) {
 	if !u.panesAsked {
 		u.panesAsked = true
 		u.panes, u.panesDown = u.listPanes()
@@ -261,7 +261,7 @@ func (u *users) herdrPanes() ([]*pyjson.Object, bool) {
 	return u.panes, u.panesDown
 }
 
-func (u *users) listPanes() ([]*pyjson.Object, bool) {
+func (u *users) listPanes() ([]*jsonvalue.Object, bool) {
 	tool := shared.LookPath("herdr")
 	if tool == "" {
 		return nil, false
@@ -281,29 +281,29 @@ func (u *users) listPanes() ([]*pyjson.Object, bool) {
 	if raw == "" {
 		raw = "{}"
 	}
-	value, err := pyjson.Loads(raw)
+	value, err := jsonvalue.DecodeString(raw)
 	if err != nil {
 		return nil, true
 	}
-	payload, ok := value.(*pyjson.Object)
+	payload, ok := value.(*jsonvalue.Object)
 	if !ok {
 		panic(crash{"AttributeError"}) // payload.get on a JSON that is not an object: Python's traceback
 	}
-	failure, ok := or(payload.Value("error"), pyjson.NewObject()).(*pyjson.Object)
+	failure, ok := or(payload.Value("error"), jsonvalue.NewObject()).(*jsonvalue.Object)
 	if !ok {
 		panic(crash{"AttributeError"}) // .get on an error that is not an object
 	}
 	if failure.Value("code") == "server_not_running" {
 		return nil, false
 	}
-	found, ok := payload.Value("result").(*pyjson.Object)
+	found, ok := payload.Value("result").(*jsonvalue.Object)
 	if done.code != 0 || !ok {
 		return nil, true
 	}
-	var rows []*pyjson.Object
+	var rows []*jsonvalue.Object
 	list, _ := or(found.Value("panes"), []any{}).([]any)
 	for _, item := range list {
-		if row, ok := item.(*pyjson.Object); ok {
+		if row, ok := item.(*jsonvalue.Object); ok {
 			rows = append(rows, row)
 		}
 	}
@@ -316,7 +316,7 @@ type crash struct{ name string }
 // contains is `value in values` with Python's equality.
 func contains(values []any, value any) bool {
 	for _, item := range values {
-		if pyjson.Eq(item, value) {
+		if jsonvalue.Eq(item, value) {
 			return true
 		}
 	}
@@ -362,16 +362,16 @@ func (u *users) of(top, ownPane string) []string {
 			if err != nil || !utf8.Valid(raw) {
 				continue
 			}
-			value, err := pyjson.Loads(string(raw))
+			value, err := jsonvalue.DecodeString(string(raw))
 			if err != nil {
 				continue
 			}
-			data, ok := value.(*pyjson.Object)
-			if !ok || (pyjson.Truthy(data.Value("machine")) && kind.kind == "lane") {
+			data, ok := value.(*jsonvalue.Object)
+			if !ok || (jsonvalue.Truthy(data.Value("machine")) && kind.kind == "lane") {
 				continue // a remote lane's cwd is a path on its own machine
 			}
 			if stopped := data.Value("stopped_at"); kind.kind == "service" && isNumber(stopped) {
-				if number, _ := pyjson.Float(stopped); number > 0 {
+				if number, _ := jsonvalue.Float(stopped); number > 0 {
 					continue // only a saved launch spec; any actual pane is checked independently below
 				}
 			}
@@ -385,12 +385,12 @@ func (u *users) of(top, ownPane string) []string {
 				}
 				if note, held := u.rexHolds(id, ownBlock); held {
 					who = append(who, kind.kind+" "+stem+note)
-					named = append(named, strings.TrimPrefix(pyjson.Str(or(id, "")), "block:"))
+					named = append(named, strings.TrimPrefix(jsonvalue.Str(or(id, "")), "block:"))
 				}
 				continue
 			}
 			pane := data.Value("pane_id")
-			if ownPane != "" && pyjson.Eq(pane, ownPane) {
+			if ownPane != "" && jsonvalue.Eq(pane, ownPane) {
 				continue // the caller itself
 			}
 			if !down && !contains(liveIDs, pane) && !contains(labels, fmt.Sprintf(kind.label, stem)) {
@@ -406,13 +406,13 @@ func (u *users) of(top, ownPane string) []string {
 	}
 	for _, row := range panes {
 		pane := row.Value("pane_id")
-		if contains(named, pane) || (ownPane != "" && pyjson.Eq(pane, ownPane)) {
+		if contains(named, pane) || (ownPane != "" && jsonvalue.Eq(pane, ownPane)) {
 			continue
 		}
 		if inside(row.Value("cwd"), top) || inside(row.Value("foreground_cwd"), top) {
-			entry := "pane " + pyjson.Str(pane)
-			if label := row.Value("label"); pyjson.Truthy(label) {
-				entry += " (" + pyjson.Str(label) + ")"
+			entry := "pane " + jsonvalue.Str(pane)
+			if label := row.Value("label"); jsonvalue.Truthy(label) {
+				entry += " (" + jsonvalue.Str(label) + ")"
 			}
 			who = append(who, entry)
 		}
@@ -435,7 +435,7 @@ func (u *users) of(top, ownPane string) []string {
 
 // isNumber is type(value) in (int, float): a JSON number, never a bool.
 func isNumber(value any) bool {
-	_, ok := value.(pyjson.Number)
+	_, ok := value.(jsonvalue.Number)
 	return ok
 }
 

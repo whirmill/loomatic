@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func stampAt(seconds float64) *provider.Stamp {
@@ -70,13 +70,13 @@ func TestIdleOnAnInstanceFilteredMuxJobSuppressesSettle(t *testing.T) {
 		e.lane("lane-j", "idle")
 		e.run("send", "lane-j", "task", "--no-wait")
 		e.setAgent(e.fake.NamedAgent("lane-j"), "idle")
-		rows := []*pyjson.Object{
-			pyjson.NewObject("name", "old", "owner_lane", "lane-j", "owner_generation", "gen-earlier", "state", "running"),
-			pyjson.NewObject("name", "theirs", "owner_lane", "lane-k", "owner_generation", "gen-lane-k", "state", "running"),
-			pyjson.NewObject("name", "tests", "owner_lane", "lane-j", "owner_generation", "gen-lane-j", "state", "running", "duration_s", 90.0)}
+		rows := []*jsonvalue.Object{
+			jsonvalue.NewObject("name", "old", "owner_lane", "lane-j", "owner_generation", "gen-earlier", "state", "running"),
+			jsonvalue.NewObject("name", "theirs", "owner_lane", "lane-k", "owner_generation", "gen-lane-k", "state", "running"),
+			jsonvalue.NewObject("name", "tests", "owner_lane", "lane-j", "owner_generation", "gen-lane-j", "state", "running", "duration_s", 90.0)}
 		savedRows, savedJob := muxJobRows, trackerJob
 		t.Cleanup(func() { muxJobRows, trackerJob = savedRows, savedJob })
-		muxJobRows = func() ([]*pyjson.Object, error) { return rows, nil }
+		muxJobRows = func() ([]*jsonvalue.Object, error) { return rows, nil }
 		trackerJob = func(lane, pane string, since float64) *Job { return OwnMuxJob(lane, pane, since) } // own_job: none
 		if code, out, errs := e.run("wait", "lane-j", "--foreground", "--timeout-min", "0.005"); code != 0 || !strings.Contains(out, "wait timed out") ||
 			!strings.Contains(fileText(e.statePath("lane-j", ".log")), "own background job pid 0 (loomux-job, tests)") {
@@ -95,18 +95,18 @@ func TestAQuotaFailureIsKeptForRerouteInTheAssignmentRecord(t *testing.T) {
 		e.run("send", "lane-q", "task", "--no-wait")
 		e.setAgent(pane, "idle")
 		e.table(pane).Note = strPtr("usage limit reached")
-		spent := pyjson.NewObject("key", "claude/model-a", "until", nil, "how", "test", "class", "quota", "origin", "screen")
+		spent := jsonvalue.NewObject("key", "claude/model-a", "until", nil, "how", "test", "class", "quota", "origin", "screen")
 		saved := waitQuotaOnFailure
 		t.Cleanup(func() { waitQuotaOnFailure = saved })
-		waitQuotaOnFailure = func(string, any, string) (string, *pyjson.Object) {
-			return " QUOTA: claude/model-a.", pyjson.NewObject("quota", spent)
+		waitQuotaOnFailure = func(string, any, string) (string, *jsonvalue.Object) {
+			return " QUOTA: claude/model-a.", jsonvalue.NewObject("quota", spent)
 		}
 		if code, out, errs := e.run("wait", "lane-q", "--foreground", "--timeout-min", "0.02"); code != 0 || !strings.Contains(out, "settled on a harness error") {
 			t.Fatal(out, errs)
 		}
 		record, _ := recordOf(e, pane, "lane-q")
-		failure, _ := record.Value("failure").(*pyjson.Object)
-		if failure == nil || !sameRecord(failure.Value("quota").(*pyjson.Object), spent) || failure.Value("line") != "usage limit reached" ||
+		failure, _ := record.Value("failure").(*jsonvalue.Object)
+		if failure == nil || !sameRecord(failure.Value("quota").(*jsonvalue.Object), spent) || failure.Value("line") != "usage limit reached" ||
 			QuotaFailure("lane-q", nil).Value("line") != "usage limit reached" {
 			t.Fatal(record)
 		}

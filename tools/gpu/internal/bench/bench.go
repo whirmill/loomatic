@@ -1,8 +1,8 @@
-// Package bench is gpu-bench, the port of tools/gpu/lib/bench.py: the profile checks against the running instance's
-// OpenAI-compatible endpoint (the tunnel).
+// Package bench is loomgpu bench (formerly gpu-bench, #334), the port of tools/gpu/lib/bench.py: the profile checks
+// against the running instance's OpenAI-compatible endpoint (the tunnel).
 //
-//	gpu-bench --url URL --model SERVED --out DIR [--kit KIT] [--profile P] [--runtime R] [--runtime-kind K]
-//	          [--instance ID] [--dph PRICE] [--snapshot FILE] [--snapshot-note TEXT] [--prefill FILE...] [--json]
+//	loomgpu bench --url URL --model SERVED --out DIR [--kit KIT] [--profile P] [--runtime R] [--runtime-kind K]
+//	              [--instance ID] [--dph PRICE] [--snapshot FILE] [--snapshot-note TEXT] [--prefill FILE...] [--json]
 //
 // Tests: a short reasoning answer (correctness, first token, tok/s), decode with thinking off, one tool call, and
 // prefill of a long prompt, cold then cached. Token counts and speeds come from the server when it reports them
@@ -36,10 +36,10 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // Schema is the report's schema version.
@@ -324,7 +324,7 @@ func loadJSON(data []byte) any {
 	if !utf8Valid(data) {
 		py.Raise("UnicodeDecodeError", "'utf-8' codec can't decode the response")
 	}
-	value, err := pyjson.Loads(string(data))
+	value, err := jsonvalue.Loads(string(data))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}
@@ -370,7 +370,7 @@ func (e *Endpoint) stream(body py.Object) streamResult {
 				if payload == "[DONE]" {
 					break
 				}
-				value, decodeErr := pyjson.Loads(payload)
+				value, decodeErr := jsonvalue.Loads(payload)
 				if decodeErr != nil {
 					py.Raise("JSONDecodeError", "%s", decodeErr)
 				}
@@ -506,7 +506,7 @@ func testToolCall(api *Endpoint, model string) py.Object {
 			if !ok {
 				py.Raise("TypeError", "the JSON object must be str, bytes or bytearray, not %s", py.TypeName(arguments))
 			}
-			if value, err := pyjson.Loads(text); err == nil {
+			if value, err := jsonvalue.Loads(text); err == nil {
 				test.Set("arguments", value)
 			} else {
 				test.Set("arguments", py.Get(function, "arguments"))
@@ -877,7 +877,7 @@ func parse(argv []string, stdout, stderr io.Writer) (*Args, int, bool) {
 
 var dphPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
-// Main runs gpu-bench with argv (without the program name) and returns the exit code.
+// Main runs loomgpu bench (formerly gpu-bench) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, nil, func() int { return run(argv, deps) })

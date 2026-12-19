@@ -303,6 +303,7 @@ func manifestLaunchers(t *testing.T) manifestBin {
 						t.Errorf("%s: a link outside ~/.local/bin: %s", name, link)
 					}
 					found.goLinks[strings.TrimPrefix(link, localBin)] = strings.TrimPrefix(target, localBin)
+					goTargets = append(goTargets, link) // a name of the Go command, no launcher
 				}
 				installs = true
 			}
@@ -349,15 +350,20 @@ func TestThePinnedGoReachesATestHomeWithItsModuleCache(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Errorf("an offline build with the home's Go: %v\n%s", err, output)
 	}
+	gokit.NoGoTelemetry(t, os.Getenv("HOME")) // the run's home, which gokit.Main removes (#340)
 }
 
 func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t *testing.T) {
 	manifest := manifestLaunchers(t)
+	if manifest.goLinks["discord-bot"] != "loomcord" { // its former name, a link for one release (#334)
+		t.Errorf("discord-bot links to %q", manifest.goLinks["discord-bot"])
+	}
 	if manifest.goLinks["lane"] != "loomux" {
 		t.Errorf("lane links to %q", manifest.goLinks["lane"])
 	}
-	// discord-bot and the helpers are Go commands since their switchovers, never a Python launcher again.
-	helpers := []string{"discord-bot", "via-egress", "wt-hydrate", "focused-checks", "browser-session"}
+	// loomcord (discord-bot before #334) and the helpers are Go commands since their switchovers, never a Python
+	// launcher again.
+	helpers := []string{"loomcord", "via-egress", "wt-hydrate", "focused-checks", "browser-session"}
 	if runtime.GOOS == "darwin" {
 		helpers = append(helpers, "rex-app-settings")
 	}
@@ -382,6 +388,7 @@ func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t
 	if result.code != 0 {
 		t.Fatalf("install: exit %d:\n%s%s", result.code, tail(result.stdout, 3000), tail(result.stderr, 3000))
 	}
+	gokit.NoGoTelemetry(t, home) // its builds ran the pinned Go with HOME there (#340)
 	// Every Python launcher went with its unit's Go port: a launcher left is a shell script, which keeps every byte
 	// of its repository copy and runs no Python (the hooks' Python, the managed CPython, is no longer installed: #311).
 	if len(manifest.launchers) == 0 {

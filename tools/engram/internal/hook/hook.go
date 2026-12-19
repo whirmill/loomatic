@@ -1,12 +1,13 @@
-// Package hook is agent-memory-hook, Engram recall and compaction checkpoints for the Claude Code, Codex and
-// Antigravity hooks (the port of tools/engram/hooks/agent-memory-hook).
+// Package hook is `loomem hook <harness>` (formerly agent-memory-hook, still a name of loomem for one release), Engram
+// recall and compaction checkpoints for the Claude Code, Codex and Antigravity hooks (the port of
+// tools/engram/hooks/agent-memory-hook).
 //
 // SessionStart injects the memory protocol plus a bounded recall (the branch checkpoint by reference, with an excerpt
 // only on a resume) as additionalContext. PostCompact (Claude Code) saves compact_summary as the branch checkpoint.
 // Antigravity (argument `antigravity`) registers the hook for SessionStart only, sends no event name or cwd
 // (workspacePaths instead), takes the context as an injected system message and expects a JSON object on every exit.
 // Silent outside Git, before install, when memory is disabled or on any failure: a memory problem never blocks the
-// session. The memory CLI is the installed agent-memory, ~/.local/bin/agent-memory.
+// session. The memory CLI is this same binary, re-run as `loomem` (--as=loomem) with the 20 s timeout of one run.
 package hook
 
 import (
@@ -22,7 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/engram/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Timeout bounds one CLI run.
@@ -32,38 +33,44 @@ var sources = []string{"startup", "resume", "clear", "compact", "fork"}
 
 // Deps are one run's seams; the zero value is the real process.
 type Deps struct {
+	Self           string    // the loomem binary the hook re-runs as the memory CLI (os.Executable(), links resolved)
 	Environ        []string  // the environment the CLI inherits (os.Environ())
 	Stdin          io.Reader // the hook payload (os.Stdin)
 	Stdout, Stderr io.Writer // os.Stdout, os.Stderr
 }
 
-type object = *pyjson.Object
+type object = *jsonvalue.Object
 
 func get(o object, key string) any {
 	value, _ := o.Get(key)
 	return value
 }
 
-// cliPath is the installed memory CLI under HOME.
-func cliPath(environ []string) string {
-	home := ""
-	for _, entry := range environ {
-		if key, value, _ := strings.Cut(entry, "="); key == "HOME" {
-			home = value
-		}
+// As is the first argument with which the hook re-runs its binary as the memory CLI, whatever name it was run by (a
+// former name's link included: agent-memory-hook would run the hook again).
+const As = "--as=loomem"
+
+// self is the binary the hook re-runs: deps.Self, else this executable with its links resolved.
+func self(deps Deps) string {
+	if deps.Self != "" {
+		return deps.Self
 	}
-	if home == "" {
-		home, _ = os.UserHomeDir()
+	path, err := os.Executable()
+	if err != nil {
+		return ""
 	}
-	return filepath.Join(home, ".local/bin/agent-memory")
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }
 
 // cli runs the memory CLI; its JSON object, nil on a failure or any other output (err: it could not run at all, or
 // timed out).
-func cli(environ []string, args []string, cwd *string, stdin string) (object, error) {
+func cli(binary string, environ []string, args []string, cwd *string, stdin string) (object, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), Timeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, cliPath(environ), args...)
+	command := exec.CommandContext(ctx, binary, append([]string{As}, args...)...)
 	command.Env = environ
 	if cwd != nil {
 		command.Dir = *cwd
@@ -86,7 +93,7 @@ func cli(environ []string, args []string, cwd *string, stdin string) (object, er
 	if err != nil {
 		return nil, err
 	}
-	value, err := pyjson.Decode(stdout.Bytes())
+	value, err := jsonvalue.Decode(stdout.Bytes())
 	if err != nil {
 		return nil, nil
 	}
@@ -102,7 +109,7 @@ func truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0
 	case []any:
 		return len(v) > 0
@@ -122,12 +129,12 @@ func isSpace(r rune) bool {
 }
 
 // handle is the hook's JSON reply, or nil for silence.
-func handle(environ []string, harness string, payload any) (any, error) {
+func handle(binary string, environ []string, harness string, payload any) (any, error) {
 	data, ok := payload.(object)
 	if !ok {
 		return nil, nil
 	}
-	if info, err := os.Stat(cliPath(environ)); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(binary); binary == "" || err != nil || !info.Mode().IsRegular() {
 		return nil, nil
 	}
 	var event any
@@ -156,7 +163,7 @@ func handle(environ []string, harness string, payload any) (any, error) {
 				}
 			}
 		}
-		recall, err := cli(environ, []string{"recall", "--source", source}, cwd, "")
+		recall, err := cli(binary, environ, []string{"recall", "--source", source}, cwd, "")
 		if err != nil || recall == nil || !truthy(get(recall, "enabled")) {
 			return nil, err
 		}
@@ -165,18 +172,18 @@ func handle(environ []string, harness string, payload any) (any, error) {
 			return nil, nil
 		}
 		if harness == "antigravity" {
-			return pyjson.NewObject("injectSteps", []any{pyjson.NewObject("systemMessage",
-				pyjson.NewObject("systemMessage", context))}), nil
+			return jsonvalue.NewObject("injectSteps", []any{jsonvalue.NewObject("systemMessage",
+				jsonvalue.NewObject("systemMessage", context))}), nil
 		}
-		return pyjson.NewObject("hookSpecificOutput", pyjson.NewObject("hookEventName", "SessionStart",
+		return jsonvalue.NewObject("hookSpecificOutput", jsonvalue.NewObject("hookEventName", "SessionStart",
 			"additionalContext", context)), nil
 	case "PostCompact":
 		summary := ""
 		if value := get(data, "compact_summary"); truthy(value) {
-			summary = strings.TrimFunc(pyjson.Str(value), isSpace)
+			summary = strings.TrimFunc(jsonvalue.Str(value), isSpace)
 		}
 		if summary != "" {
-			_, err := cli(environ, []string{"checkpoint"}, cwd, summary)
+			_, err := cli(binary, environ, []string{"checkpoint"}, cwd, summary)
 			return nil, err
 		}
 	}
@@ -201,17 +208,17 @@ func Main(argv []string, deps Deps) int {
 	}
 	var payload any
 	if data, err := io.ReadAll(stdin); err == nil && utf8.Valid(data) {
-		payload, _ = pyjson.Decode(data)
+		payload, _ = jsonvalue.Decode(data)
 	}
-	reply, err := handle(environ, harness, payload)
+	reply, err := handle(self(deps), environ, harness, payload)
 	if err != nil {
 		reply = nil
 	}
 	if reply == nil && harness == "antigravity" {
-		reply = pyjson.NewObject()
+		reply = jsonvalue.NewObject()
 	}
 	if reply != nil {
-		text, _ := pyjson.Dumps(reply, jsonout.Options{})
+		text, _ := jsonvalue.Dumps(reply, jsonout.Options{})
 		io.WriteString(stdout, text+"\n")
 	}
 	return 0

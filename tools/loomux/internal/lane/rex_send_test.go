@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestPasteSkipsDuplicateCallWhenInspectReturnsSameOrEmptySession(t *testing.T) {
@@ -24,8 +24,8 @@ func TestPasteSkipsDuplicateCallWhenInspectReturnsSameOrEmptySession(t *testing.
 			calls++
 			return "", rexError("not found", rexNotFound, "")
 		}
-		pasteJSON = func(float64, bool, ...string) (*pyjson.Object, error) {
-			return pyjson.NewObject("session_id", inspected), nil
+		pasteJSON = func(float64, bool, ...string) (*jsonvalue.Object, error) {
+			return jsonvalue.NewObject("session_id", inspected), nil
 		}
 		err := (&RexBackend{}).paste("block:01", "hello", rexSession)
 		if rexStatus(err) != rexNotFound || calls != 1 {
@@ -45,14 +45,14 @@ func TestPasteRetriesOnceWhenInspectReturnsDifferentSession(t *testing.T) {
 		}
 		return "", nil
 	}
-	pasteJSON = func(float64, bool, ...string) (*pyjson.Object, error) {
-		return pyjson.NewObject("session_id", "session:02-moved"), nil
+	pasteJSON = func(float64, bool, ...string) (*jsonvalue.Object, error) {
+		return jsonvalue.NewObject("session_id", "session:02-moved"), nil
 	}
 	if err := (&RexBackend{}).paste("block:01", "hello", rexSession); err != nil || len(payloads) != 2 {
 		t.Fatalf("%v %v", err, payloads)
 	}
-	if pyjson.LoadsObject(payloads[0]).Value("session_id") != rexSession ||
-		pyjson.LoadsObject(payloads[1]).Value("session_id") != "session:02-moved" {
+	if jsonvalue.DecodeObject(payloads[0]).Value("session_id") != rexSession ||
+		jsonvalue.DecodeObject(payloads[1]).Value("session_id") != "session:02-moved" {
 		t.Errorf("payloads %v", payloads)
 	}
 }
@@ -188,7 +188,7 @@ func TestSendAsksProgramStatusOnceWithNoLookBeforeItAndTheSessionFromTheRecord(t
 		t.Errorf("inspects %v", calls)
 	}
 	paste := callsWhere(calls, func(c []string) bool { return prefixed(c, "api", "call", "block.event") })
-	if len(paste) != 1 || pyjson.LoadsObject(paste[0][3]).Value("session_id") != record["workspace_id"] {
+	if len(paste) != 1 || jsonvalue.DecodeObject(paste[0][3]).Value("session_id") != record["workspace_id"] {
 		t.Errorf("paste %v", paste)
 	}
 	if keys := callsWhere(calls, func(c []string) bool { return c[0] == "send-key" }); !reflect.DeepEqual(keys,

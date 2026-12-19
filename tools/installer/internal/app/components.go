@@ -38,6 +38,9 @@ type CustomKind struct {
 	Preflight bool
 	Skills    bool
 	Contract  bool // renders a root contract: doctor checks the profile first
+	// GoFirst builds the component's go sync roots before its own files, once its preflight plan passed: files that run
+	// a Go command are written only once the command is built (a failed build leaves them as they were).
+	GoFirst bool
 	// plan is a managed kind's planner.
 	plan func(a *App, preflight bool) ([]hconfig.Write, error)
 	// notes is a managed kind's billing notes.
@@ -64,9 +67,11 @@ var CustomKinds = map[string]*CustomKind{
 			}
 			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional)
 		}, notes: antigravitycfg.BillingNotes},
+	// Engram builds loomem before writing its hook lines (GoFirst), which then run it, or keep the previous release's
+	// hook while loomem is not built (a dry run plans the lines of the build it would do).
 	"sync_engram": {Installer: "tools/installer/internal/engramcfg", Style: "managed", Label: "Engram", Preflight: true,
-		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
-			return engramcfg.Plan(a.RepoRoot, a.Home, preflight)
+		GoFirst: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
+			return engramcfg.PlanFor(a.RepoRoot, a.Home, preflight, a.Runner.DryRun)
 		}},
 	"sync_worktrunk": {Installer: "tools/installer/internal/worktrunkcfg", Style: "managed", Label: "Worktrunk", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
@@ -381,7 +386,16 @@ func (a *App) SyncComponentFiles(name string) error {
 	}
 	if custom, ok := CustomKinds[kind]; ok {
 		if custom.Style == "kit" {
-			// A GPU kit's Go commands first: its plan renders the Pi models with the gpu-provider they install.
+			// A GPU kit's Go commands first: its plan renders the Pi models with the loomgpu they install.
+			if err := a.SyncGoRoots(name, config); err != nil {
+				return err
+			}
+			return a.SyncCustomComponent(custom, name)
+		}
+		if custom.GoFirst {
+			if _, err := custom.plan(a, true); err != nil {
+				return asBootstrap(err)
+			}
 			if err := a.SyncGoRoots(name, config); err != nil {
 				return err
 			}
@@ -396,10 +410,10 @@ func (a *App) SyncComponentFiles(name string) error {
 	return runner.Errorf("Unsupported component kind for %s: %s", name, kind)
 }
 
-// GPUModels renders a kit's Pi models on a sync with the gpu-provider its go sync roots installed (a variable for
+// GPUModels renders a kit's Pi models on a sync with the loomgpu its go sync root installed (a variable for
 // tests).
 var GPUModels = func(a *App) gpukit.ModelsFunc {
-	return gpukit.GoModels(filepath.Join(a.Home, ".local/bin/gpu-provider"), a.env())
+	return gpukit.GoModels(filepath.Join(a.Home, ".local/bin/loomgpu"), a.env())
 }
 
 func (a *App) gpuSpec() (*gpukit.Spec, error) { return gpukit.LoadSpec(a.RepoRoot) }
@@ -456,8 +470,8 @@ func (a *App) SyncCustomComponent(custom *CustomKind, name string) error {
 		if err != nil {
 			return asBootstrap(err)
 		}
-		a.Runner.Logf("Would render the %s provider's Pi models with %s pi-models and merge them into %s",
-			py.Str(entry.Value("provider")), filepath.Join(a.Home, ".local/bin/gpu-provider"),
+		a.Runner.Logf("Would render the %s provider's Pi models with %s provider pi-models and merge them into %s",
+			py.Str(entry.Value("provider")), filepath.Join(a.Home, ".local/bin/loomgpu"),
 			filepath.Join(agent, "models.json"))
 	} else {
 		models = GPUModels(a)

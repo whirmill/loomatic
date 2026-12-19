@@ -22,10 +22,10 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // Schema is the report's schema version.
@@ -165,11 +165,11 @@ func ParsePiJSONStream(raw string) *Parsed {
 		if py.Strip(line) == "" {
 			continue
 		}
-		value, err := pyjson.Loads(line)
+		value, err := jsonvalue.Loads(line)
 		if err != nil {
 			parsed.ParseErrors++
 			message := err.Error()
-			var decodeError *pyjson.DecodeError
+			var decodeError *jsonvalue.DecodeError
 			if errors.As(err, &decodeError) {
 				message = decodeError.Msg
 			}
@@ -1042,7 +1042,7 @@ func buildParser(a *Args) *cli.Parser {
 	return p
 }
 
-// Main runs gpu-eval with argv (without the program name) and returns the exit code.
+// Main runs loomgpu eval (formerly gpu-eval) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	return kit.Run(deps.Stderr, nil, func() int { return run(argv, deps) })
@@ -1096,5 +1096,5 @@ func run(argv []string, deps kit.Deps) int {
 }
 
 // progName is the program name in the usage (argparse's prog was the script's name, run_eval.py; the command's is
-// gpu-eval).
-var progName = "gpu-eval"
+// loomgpu eval, formerly gpu-eval, #334).
+var progName = "loomgpu eval"

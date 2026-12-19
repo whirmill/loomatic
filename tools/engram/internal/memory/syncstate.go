@@ -299,7 +299,7 @@ func (a *app) syncWarning(root string, repo *Repo) (string, error) {
 	}
 	if pending != nil {
 		return "Notes rekeyed into this project's memory on this machine are not pushed yet; other machines lack " +
-			"them until a sync succeeds here. Run `agent-memory sync` to push them and see any error.", nil
+			"them until a sync succeeds here. Run `loomem sync` to push them and see any error.", nil
 	}
 	state, err := readSyncState(root, origin)
 	if err != nil || state == nil {
@@ -307,7 +307,7 @@ func (a *app) syncWarning(root string, repo *Repo) (string, error) {
 	}
 	if !syncOK(state) {
 		return fmt.Sprintf("Engram memory sync for this project failed at %s (%s); memory from other machines may be "+
-			"missing. Run `agent-memory sync` to retry and see the error.", str(get(state, "time")), failure(state)), nil
+			"missing. Run `loomem sync` to retry and see the error.", str(get(state, "time")), failure(state)), nil
 	}
 	stamp := get(state, "last_ok")
 	if !truthy(stamp) {
@@ -322,7 +322,7 @@ func (a *app) syncWarning(root string, repo *Repo) (string, error) {
 	}
 	if a.now().Sub(last).Hours() > SyncStaleHours {
 		return fmt.Sprintf("Engram memory sync for this project last succeeded %s, over %d h ago; a background sync "+
-			"starts with this session, `agent-memory sync` runs one now.", str(stamp), SyncStaleHours), nil
+			"starts with this session, `loomem sync` runs one now.", str(stamp), SyncStaleHours), nil
 	}
 	return "", nil
 }
@@ -344,5 +344,5 @@ func (a *app) personalSyncWarning(root string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("Engram personal memory sync failed at %s (%s); personal notes from other machines may be "+
-		"missing. Run `agent-memory sync` to retry and see the error.", str(get(state, "time")), failure(state)), nil
+		"missing. Run `loomem sync` to retry and see the error.", str(get(state, "time")), failure(state)), nil
 }

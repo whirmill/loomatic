@@ -171,17 +171,17 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 	if !py.Equal(groups.Value("herdr"), herdrGroup) {
 		t.Fatal("the herdr group changed")
 	}
-	// The Go hook the engram-memory component builds (#306), never a Python one; without it (a sync that could not
-	// build it) the line naming the explicit install on stderr and as an injected message, exit 0 (agy expects JSON
-	// on every exit; memory never blocks).
-	memoryHook := filepath.Join(home, ".local/bin/agent-memory-hook")
-	missing := "Loomatic: no agent-memory-hook at " + memoryHook + " (a Go command of the engram-memory component, built " +
+	// The Go hook the engram-memory component builds (#306; `loomem hook`, #334), never a Python one; without it (a
+	// sync that could not build it) the line naming the explicit install on stderr and as an injected message, exit 0
+	// (agy expects JSON on every exit; memory never blocks).
+	memoryHook := filepath.Join(home, ".local/bin/loomem")
+	missing := "Loomatic: no loomem at " + memoryHook + " (the Go command of the engram-memory component, built " +
 		"with the pinned Go): run installer/sync install --yes --components engram-memory from the Loomatic " +
 		"checkout"
 	reply := py.MustDumps(py.NewObject("injectSteps", []any{py.NewObject("systemMessage",
 		py.NewObject("systemMessage", missing))}), py.DumpOptions{})
 	command := "[ -f '" + memoryHook + "' ] && [ -x '" + memoryHook + "' ] || { printf '%s\\n' '" + missing + "' >&2; " +
-		"printf '%s\\n' '" + reply + "'; exit 0; }; '" + memoryHook + "' antigravity"
+		"printf '%s\\n' '" + reply + "'; exit 0; }; '" + memoryHook + "' hook antigravity"
 	engram := py.Dict(groups.Value(antigravitycfg.EngramGroup)).Value("SessionStart")
 	if !py.Equal(engram, []any{py.NewObject("type", "command", "timeout", int64(30), "command", command)}) {
 		t.Fatalf("engram %s", py.Repr(engram))

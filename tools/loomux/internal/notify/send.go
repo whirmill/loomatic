@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -29,9 +29,9 @@ func post(config Config, m message, env shared.Env) error {
 	for index, tag := range m.tags {
 		tags[index] = tag
 	}
-	payload := pyjson.NewObject().Set("topic", config.Topic).Set("title", m.title).Set("message", m.body).
+	payload := jsonvalue.NewObject().Set("topic", config.Topic).Set("title", m.title).Set("message", m.body).
 		Set("tags", tags).Set("priority", priority)
-	request, err := http.NewRequest(http.MethodPost, config.Server+"/", bytes.NewReader([]byte(pyjson.Dump(payload))))
+	request, err := http.NewRequest(http.MethodPost, config.Server+"/", bytes.NewReader([]byte(jsonvalue.Dump(payload))))
 	if err != nil {
 		return &Error{fmt.Sprintf("%s unreachable: ValueError", config.host())}
 	}
@@ -120,7 +120,7 @@ func logError(text string, env shared.Env) {
 }
 
 // deliver is the sender's work: compose, post, log a failure once. It never panics.
-func deliver(job *pyjson.Object, env shared.Env) (code int) {
+func deliver(job *jsonvalue.Object, env shared.Env) (code int) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logError(panicName(recovered), env)
@@ -135,12 +135,12 @@ func deliver(job *pyjson.Object, env shared.Env) (code int) {
 		harness := text(job.Value("harness_label"))
 		if harness == "" {
 			name := job.Value("harness")
-			label, known := harnesses[pyjson.Str(name)]
+			label, known := harnesses[jsonvalue.Str(name)]
 			switch {
 			case known:
 				harness = label
-			case pyjson.Truthy(name):
-				harness = pyjson.Str(name)
+			case jsonvalue.Truthy(name):
+				harness = jsonvalue.Str(name)
 			default:
 				harness = "?"
 			}
@@ -151,7 +151,7 @@ func deliver(job *pyjson.Object, env shared.Env) (code int) {
 		}
 		var where *[2]string
 		if pair, ok := job.Value("where").([]any); ok && len(pair) == 2 {
-			where = &[2]string{pyjson.Str(pair[0]), pyjson.Str(pair[1])}
+			where = &[2]string{jsonvalue.Str(pair[0]), jsonvalue.Str(pair[1])}
 		}
 		kind := text(job.Value("kind"))
 		if kind == "" {
@@ -183,7 +183,7 @@ func panicName(recovered any) string {
 
 // sendJob hands the job to a detached sender (its own session, stdio closed: this binary again as
 // `--as=loomux-notify send`) and returns at once; LOOMUX_NOTIFY_SYNC=1 sends in this process instead (tests).
-func sendJob(job *pyjson.Object, d Deps) {
+func sendJob(job *jsonvalue.Object, d Deps) {
 	env := d.Env
 	if env.Get("LOOMUX_NOTIFY_SYNC") == "1" {
 		deliver(job, env)
@@ -213,7 +213,7 @@ func sendJob(job *pyjson.Object, d Deps) {
 		logError("cannot start the sender: "+osErrorName(err), env)
 		return
 	}
-	pipe.Write([]byte(pyjson.Dump(job))) // bounded text: well under a pipe's buffer
+	pipe.Write([]byte(jsonvalue.Dump(job))) // bounded text: well under a pipe's buffer
 	pipe.Close()
 	command.Process.Release()
 }

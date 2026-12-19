@@ -11,7 +11,7 @@ import (
 	"syscall"
 
 	"github.com/whirmill/loomatic/internal/cli"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -41,7 +41,7 @@ func RetiredRemote(rest []string) bool {
 func floatValue(text string) (float64, error) {
 	number, err := shared.PyFloat(text)
 	if err != nil {
-		return 0, fmt.Errorf("invalid float value: %s", pyjson.Quote(text))
+		return 0, fmt.Errorf("invalid float value: %s", jsonvalue.Quote(text))
 	}
 	return number, nil
 }
@@ -241,7 +241,7 @@ func buildParser() *parsed {
 	p.days = PruneDays
 	pruner := p.command("prune", "remove this machine's archives of closed lanes older than N days", true)
 	cli.Func(pruner, &p.days, floatValue, fmt.Sprintf("remove the archives closed more than N days ago (default %s)",
-		pyjson.FormatG(PruneDays)), "--days").Metavar("N")
+		jsonvalue.FormatG(PruneDays)), "--days").Metavar("N")
 	pruner.Flag(&p.dryRun, "only list each archive and whether it would go", "--dry-run")
 	pruner.Flag(&p.asJSON, "print the rows as JSON", "--json")
 

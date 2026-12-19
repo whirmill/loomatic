@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // stateLockHolder holds the lane state directory's lock (flock on the directory, as the engine takes it) until released.
@@ -60,8 +60,8 @@ func (f *rexFixture) sentRecord(name string) map[string]any {
 	return record
 }
 
-func (f *rexFixture) deliveries(name string) []*pyjson.Object {
-	var rows []*pyjson.Object
+func (f *rexFixture) deliveries(name string) []*jsonvalue.Object {
+	var rows []*jsonvalue.Object
 	for _, row := range usageRowsOf(f.lanes, name) {
 		if row.Value("ev") == "deliver" {
 			rows = append(rows, row)
@@ -171,7 +171,7 @@ func TestRexThirtySecondLockHolderSendWaitWatchExitPromptlyAndTheNextWaitGivesIt
 		t.Fatal(again)
 	}
 	for _, name := range []string{"lane-ra", "lane-rb2"} {
-		if !pyjson.Truthy(f.sentRecord(name)["delivered"]) || len(f.deliveries(name)) != 1 {
+		if !jsonvalue.Truthy(f.sentRecord(name)["delivered"]) || len(f.deliveries(name)) != 1 {
 			t.Errorf("%s: %v", name, f.deliveries(name))
 		}
 	}
@@ -193,7 +193,7 @@ func TestRexWatchOnThreeLanesWritesEachRecordOnce(t *testing.T) {
 	}
 	writes := 0
 	for _, line := range strings.Split(strings.TrimSpace(fileText(trace)), "\n") {
-		if where := pyjson.Str(pyjson.LoadsObject(line).Value("where")); strings.HasPrefix(strings.ToLower(where),
+		if where := jsonvalue.Str(jsonvalue.DecodeObject(line).Value("where")); strings.HasPrefix(strings.ToLower(where),
 			"assignments.deliver") {
 			writes++
 		}
@@ -203,7 +203,7 @@ func TestRexWatchOnThreeLanesWritesEachRecordOnce(t *testing.T) {
 	}
 	for _, name := range lanes {
 		rows := f.deliveries(name)
-		if !pyjson.Truthy(f.sentRecord(name)["delivered"]) || len(rows) != 1 || rows[0].Value("outcome") != "result" {
+		if !jsonvalue.Truthy(f.sentRecord(name)["delivered"]) || len(rows) != 1 || rows[0].Value("outcome") != "result" {
 			t.Errorf("%s: %v", name, rows)
 		}
 	}
@@ -242,7 +242,7 @@ func TestRexSigtermMidFlushWaitAndWatchPreservesDeliveredAndNoEndedStopped(t *te
 		if err != nil {
 			t.Fatalf("%s: %v\n%s%s%s", mode, err, line, rest, errOut.String())
 		}
-		if !waitUntil(15*time.Second, func() bool { return pyjson.Truthy(f.sentRecord(name)["delivered"]) }) {
+		if !waitUntil(15*time.Second, func() bool { return jsonvalue.Truthy(f.sentRecord(name)["delivered"]) }) {
 			t.Fatalf("%s: delivered missing after a SIGTERM while writing it\n%s%s%s\nlog:\n%s\nrecord %v", mode, line, rest,
 				errOut.String(), fileText(f.lanes+"/"+name+"/.meta/log"), f.sentRecord(name))
 		}
@@ -337,7 +337,7 @@ func TestRexSigtermStorm20IterationsZeroOrphansAndNoLostDelivered(t *testing.T) 
 		proc.command.Process.Signal(syscall.SIGTERM)
 		done := proc.wait(t, 15*time.Second)
 		if strings.Contains(done.stdout, "RESULT: done") {
-			if !waitUntil(10*time.Second, func() bool { return pyjson.Truthy(f.sentRecord("lane-storm")["delivered"]) }) {
+			if !waitUntil(10*time.Second, func() bool { return jsonvalue.Truthy(f.sentRecord("lane-storm")["delivered"]) }) {
 				t.Fatalf("iteration %d: printed RESULT: done but lost its delivered entry", index)
 			}
 			found := false

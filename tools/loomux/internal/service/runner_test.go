@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -81,8 +81,8 @@ func TestTheRunnerPrintsAHeaderAndAnExitLineAndLeavesALoginShell(t *testing.T) {
 		"stop: loomux-service stop once",
 		"exited with code 3; not run again (no --respawn; start it again: loomux-service restart once)"})
 	record := svc.Store.Read("once")
-	want(t, []string{pyjson.Str(record.Object("exit").Value("code")), record.Str("health"),
-		pyjson.Str(record.Value("shell_pid"))}, []string{"3", "down", fmt.Sprint(os.Getpid())})
+	want(t, []string{jsonvalue.Str(record.Object("exit").Value("code")), record.Str("health"),
+		jsonvalue.Str(record.Value("shell_pid"))}, []string{"3", "down", fmt.Sprint(os.Getpid())})
 	if record.Has("runner_pid") || record.Has("runner_started") {
 		t.Fatal("the runner is still recorded")
 	}
@@ -103,7 +103,7 @@ func TestTheRunnerFinishesInOneLockBeforeTheShell(t *testing.T) {
 	}
 	svc.NewRunner("race", runToken, []string{"true"}).finish(0)
 	want(t, entered, 1)
-	want(t, pyjson.Str(seen.Value("shell_pid")), fmt.Sprint(os.Getpid()))
+	want(t, jsonvalue.Str(seen.Value("shell_pid")), fmt.Sprint(os.Getpid()))
 	if seen.Has("runner_pid") || RunnerAlive(seen) {
 		t.Fatal("the runner is still recorded")
 	}
@@ -129,7 +129,7 @@ func TestAStoppedRunnerEndsQuietlyWithoutAShell(t *testing.T) {
 			want(t, svc.NewRunner("web", runToken, []string{"true"}).finish(0), 0)
 			record := svc.Store.Read("web")
 			if !record.Truthy("stopped_at") || record.Has("runner_pid") || record.Has("shell_pid") {
-				t.Fatal(pyjson.Dump(record))
+				t.Fatal(jsonvalue.Dump(record))
 			}
 			want(t, []int{len(*seen), len(fake.notices())}, []int{0, 0})
 			want(t, order, []string{"clear:false"})
@@ -239,10 +239,10 @@ func TestRespawnBacksOffTellsOnceAndNeverGivesUp(t *testing.T) {
 			runRunner(svc, "tunnel", runToken, "sh", "-c", script)
 			record := svc.Store.Read("tunnel")
 			text, _ := os.ReadFile(runs)
-			fastExits, _ := pyjson.Int(record.Value("fast_exits"))
+			fastExits, _ := jsonvalue.Int(record.Value("fast_exits"))
 			want(t, len(strings.Split(strings.TrimSpace(string(text)), "\n")), 6)
-			if fastExits < 5 || pyjson.Dump(record.Value("delay")) != "0.4" || record.Has("gave_up") {
-				t.Fatal(pyjson.Dump(record))
+			if fastExits < 5 || jsonvalue.Dump(record.Value("delay")) != "0.4" || record.Has("gave_up") {
+				t.Fatal(jsonvalue.Dump(record))
 			}
 			stdout, _ := out.take()
 			contains(t, stdout, "exited with code 255; runs again in 0.1 s (Ctrl-C stops it for good)")

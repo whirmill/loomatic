@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // guardFake is the fake provider with the members a test patches: its name, ID keys, child environment and agent
@@ -122,8 +122,8 @@ func (s *guardScene) record(name, suffix string, record map[string]any) {
 	writeJSONFile(s.t, s.file(name, suffix), record)
 }
 
-func (s *guardScene) start(lane string) *pyjson.Object {
-	return pyjson.ReadObject(filepath.Join(s.lanes, lane, ".meta", "lane.json"))
+func (s *guardScene) start(lane string) *jsonvalue.Object {
+	return jsonvalue.ReadObject(filepath.Join(s.lanes, lane, ".meta", "lane.json"))
 }
 
 // assign is `lane send`'s snapshot of a send to lane (rotating: a new assignment), keyed to the pane instance its
@@ -166,9 +166,9 @@ func (s *guardScene) deliver(lane, path string) {
 	s.t.Helper()
 	directory, _ := LaneMeta(lane)
 	record := ReadAssignment(directory)
-	where := Instance{pyjson.Str(record.Value("provider")), pyjson.Str(record.Value("server")), pyjson.Str(record.Value("pane")),
-		pyjson.Str(record.Value("instance"))}
-	if written, err := Deliver(directory, where, pyjson.Str(record.Value("send_id")), pyjson.NewObject("delivered", digestOf(s.t, path)), nil); written == nil {
+	where := Instance{jsonvalue.Str(record.Value("provider")), jsonvalue.Str(record.Value("server")), jsonvalue.Str(record.Value("pane")),
+		jsonvalue.Str(record.Value("instance"))}
+	if written, err := Deliver(directory, where, jsonvalue.Str(record.Value("send_id")), jsonvalue.NewObject("delivered", digestOf(s.t, path)), nil); written == nil {
 		s.t.Fatal("not delivered", err)
 	}
 }

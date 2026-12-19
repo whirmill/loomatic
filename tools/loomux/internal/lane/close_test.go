@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func (l *lifecycle) cwdArgs(kind string, extra ...string) []string {
@@ -100,7 +100,7 @@ func TestStartBeginsALanesHistoryAndCloseEndsIt(t *testing.T) {
 	}
 	archived := directory + "/.archive/lane-h-" + generation + "/.meta/lane.json"
 	l.start("lane-h", l.cwdArgs("claude"))
-	if l.record("lane-h")["generation"] == generation || pyjson.ReadObject(archived).Value("generation") != generation {
+	if l.record("lane-h")["generation"] == generation || jsonvalue.ReadObject(archived).Value("generation") != generation {
 		t.Error("the generation or its archive")
 	}
 }
@@ -144,7 +144,7 @@ func TestCloseArchivesAndPrunesSynchronouslyWithinItsBound(t *testing.T) {
 	archived := l.lanes() + "/.archive/lane-h-" + generation
 	if _, err := os.Lstat(lane); closed.code != 0 || !strings.Contains(closed.stdout,
 		"lane-h: pane w1:p2 closed and released; pruned 2 archives older than 14 days") || err == nil ||
-		fileText(archived+"/brief.md") != "the brief" || pyjson.ReadObject(archived+"/.meta/lane.json").Value("generation") != generation ||
+		fileText(archived+"/brief.md") != "the brief" || jsonvalue.ReadObject(archived+"/.meta/lane.json").Value("generation") != generation ||
 		!strings.Contains(fileText(archived+"/.meta/log"), "closed pane w1:p2") ||
 		!reflect.DeepEqual(l.archives(), []string{"lane-h-" + generation, "new-d-g4", "old-c-g3"}) ||
 		exists(l.lanes()+"/.auto-prune") {

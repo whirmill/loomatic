@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func (l *lifecycle) started(name string, extra ...string) string {
@@ -21,8 +21,8 @@ func (l *lifecycle) started(name string, extra ...string) string {
 	return l.pane(name)["pane_id"].(string)
 }
 
-func (l *lifecycle) assigned(lane string) *pyjson.Object {
-	return pyjson.ReadObject(l.lanes() + "/" + lane + "/.meta/assignment.json")
+func (l *lifecycle) assigned(lane string) *jsonvalue.Object {
+	return jsonvalue.ReadObject(l.lanes() + "/" + lane + "/.meta/assignment.json")
 }
 
 // newTask is `send <lane> <text> --no-wait --new-result`: the result file the assignment names now.

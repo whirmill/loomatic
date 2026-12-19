@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // SettledStates are the agent states a lane settles in.
@@ -115,8 +115,8 @@ func Judge(look Observation) Verdict {
 }
 
 // ResultUnsettledOf is whether this send's delivered result was told while the lane was still unsettled.
-func ResultUnsettledOf(marker *pyjson.Object) bool {
-	delivered, ok := marker.Value("delivered").(*pyjson.Object)
+func ResultUnsettledOf(marker *jsonvalue.Object) bool {
+	delivered, ok := marker.Value("delivered").(*jsonvalue.Object)
 	if !ok {
 		return false
 	}
@@ -125,10 +125,10 @@ func ResultUnsettledOf(marker *pyjson.Object) bool {
 }
 
 // ReportedOf is the once-per-send outcomes already reported for this send.
-func ReportedOf(marker *pyjson.Object) map[string]bool {
+func ReportedOf(marker *jsonvalue.Object) map[string]bool {
 	kinds := map[string]bool{}
-	items, _ := pyjson.List(marker.Value("reported"))
-	if !pyjson.Truthy(marker.Value("reported")) {
+	items, _ := jsonvalue.List(marker.Value("reported"))
+	if !jsonvalue.Truthy(marker.Value("reported")) {
 		items = nil
 	}
 	for _, kind := range items {
@@ -166,10 +166,10 @@ var (
 type Tracker struct {
 	Lane            string
 	Path            string // the result file ("" for none)
-	Marker          *pyjson.Object
+	Marker          *jsonvalue.Object
 	Backend         string
 	Note            string
-	Spec            *pyjson.Object
+	Spec            *jsonvalue.Object
 	Since           float64
 	Owed            bool
 	ResultUnsettled bool
@@ -188,7 +188,7 @@ type Tracker struct {
 	job             *Job
 	jobRead         bool
 	noted           string
-	News            *pyjson.Object
+	News            *jsonvalue.Object
 	Fresh           bool
 	Sighted         bool
 	judgedFiles     []fileStat
@@ -204,14 +204,14 @@ type TrackerOptions struct {
 }
 
 // NewTracker follows lane with its result file path and marker.
-func NewTracker(lane, path string, marker *pyjson.Object, options TrackerOptions) (*Tracker, error) {
+func NewTracker(lane, path string, marker *jsonvalue.Object, options TrackerOptions) (*Tracker, error) {
 	backend, err := LaneBackendName(lane)
 	if err != nil {
 		return nil, err
 	}
 	t := &Tracker{Lane: lane, Path: path, Marker: marker, Backend: backend, Owed: !options.NotOwed,
 		NoticeOn: options.Notice, seedQuiet: options.QuietS, seedIdle: options.IdleS, Fresh: true}
-	if spec, ok := marker.Value("checkpoints").(*pyjson.Object); ok && (spec.Truthy("lane") || spec.Truthy("file")) {
+	if spec, ok := marker.Value("checkpoints").(*jsonvalue.Object); ok && (spec.Truthy("lane") || spec.Truthy("file")) {
 		t.Spec = spec
 	}
 	t.Since = floatOf(marker.Value("time"))
@@ -336,10 +336,10 @@ func (t *Tracker) FilesStat() []fileStat {
 		paths = append(paths, t.Path)
 	}
 	if t.Spec != nil && t.Spec.Truthy("lane") {
-		paths = append(paths, StatePath(pyjson.Str(t.Spec.Value("lane")), ".checkpoints"))
+		paths = append(paths, StatePath(jsonvalue.Str(t.Spec.Value("lane")), ".checkpoints"))
 	}
 	if t.Spec != nil && t.Spec.Truthy("file") {
-		paths = append(paths, expandUser(pyjson.Str(t.Spec.Value("file"))))
+		paths = append(paths, expandUser(jsonvalue.Str(t.Spec.Value("file"))))
 	}
 	var rows []fileStat
 	for _, path := range paths {
@@ -437,15 +437,15 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 			result = ""
 		}
 		if result != "" {
-			prior, ok := t.Marker.Value("delivered").(*pyjson.Object)
-			delivered = ok && prior.Truthy("sha256") && pyjson.Eq(sha, prior.Value("sha256"))
+			prior, ok := t.Marker.Value("delivered").(*jsonvalue.Object)
+			delivered = ok && prior.Truthy("sha256") && jsonvalue.Eq(sha, prior.Value("sha256"))
 		}
 	}
 	t.News = nil
 	if t.Spec != nil {
 		t.News = CheckpointNews(t.Spec)
 	}
-	texts, _ := pyjson.List(t.News.Value("texts"))
+	texts, _ := jsonvalue.List(t.News.Value("texts"))
 	look := Observation{State: t.State, Error: t.Error, HasFile: t.Path != "", Result: result, Delivered: delivered,
 		Checkpoints: texts, Owed: t.Owed, QuietS: t.QuietS(now), Reported: copySet(t.Reported), Screen: t.Screen,
 		Job: t.Job, GraceS: IdleGraceS, IdleS: t.IdleS(now), Notice: t.NoticeOn, NoticeS: JobNoticeS,

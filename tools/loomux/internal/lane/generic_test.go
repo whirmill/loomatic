@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func (e *engine) work() string {
@@ -190,7 +190,7 @@ func TestGenericSendForegroundSubmitsAndWaitsForTheAgentToSettle(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
-		e.fake.onLook = func(lane string, restore bool, record *pyjson.Object) Look {
+		e.fake.onLook = func(lane string, restore bool, record *jsonvalue.Object) Look {
 			if deref(e.table(pane).Agent) != "idle" {
 				time.Sleep(20 * time.Millisecond)
 				os.WriteFile(e.result("lane-a"), []byte("answered\nRESULT: done\n"), 0o644)

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"golang.org/x/sys/unix"
 )
 
@@ -48,7 +48,7 @@ func TestAJobOfTheFormerStateDirectoryStaysListedWaitableAndStoppableBesideNewOn
 	contains(t, r.wait("ended"), "  old output\nRESULT: done")
 	stopped := r.cli([]string{"stop", "before"})
 	want(t, stopped.code, 0)
-	if state := pyjson.Str(readRecordAt(former, "before").Value("state")); state != "stopped" {
+	if state := jsonvalue.Str(readRecordAt(former, "before").Value("state")); state != "stopped" {
 		t.Fatalf("the former record is updated where it is: %q", state)
 	}
 	if _, err := os.Stat(filepath.Join(r.dir, "before.json")); err == nil {
@@ -146,7 +146,7 @@ func TestARunningCopyUnderTheFormerDirectoryIsStoppedAndNeverReplacedOrCleanedAw
 		t.Fatalf("a run replaced a running former copy: %s", refused.stdout)
 	}
 	contains(t, refused.stderr, "dup is still running")
-	if state := pyjson.Str(readRecordAt(former, "dup").Value("state")); state != "running" {
+	if state := jsonvalue.Str(readRecordAt(former, "dup").Value("state")); state != "running" {
 		t.Fatalf("the running former record is kept: %q", state)
 	}
 	kept := r.cli([]string{"clean", "dup"})
@@ -160,7 +160,7 @@ func TestARunningCopyUnderTheFormerDirectoryIsStoppedAndNeverReplacedOrCleanedAw
 	contains(t, stopped.stdout, "dup: stopped (exit 143); pane closed")
 	// this runner records under loomux-job, so the former record ends as its runner's death leaves it
 	stoppedCopy := readRecordAt(former, "dup")
-	pgid, _ := pyjson.Int(stoppedCopy.Value("job_pgid"))
+	pgid, _ := jsonvalue.Int(stoppedCopy.Value("job_pgid"))
 	if state := StateOf(stoppedCopy, true); !Final[state] || pgid == 0 || GroupAlive(int(pgid)) {
 		t.Fatalf("stop reaches the running former copy: %q, group %d", state, pgid)
 	}
@@ -203,7 +203,7 @@ type locateFails struct {
 }
 
 func (p locateFails) Locate(ids provider.IDs, label string) (provider.IDs, error) {
-	if pyjson.Str(ids.Value("pane_id")) == p.pane {
+	if jsonvalue.Str(ids.Value("pane_id")) == p.pane {
 		return nil, errors.New("fake locate failed")
 	}
 	return p.Provider.Locate(ids, label)
@@ -250,7 +250,7 @@ func (p *locateFailsAfterClose) ClosePane(id string) error {
 }
 
 func (p *locateFailsAfterClose) Locate(ids provider.IDs, label string) (provider.IDs, error) {
-	if p.closed[pyjson.Str(ids.Value("pane_id"))] {
+	if p.closed[jsonvalue.Str(ids.Value("pane_id"))] {
 		return nil, errors.New("fake locate failed")
 	}
 	return p.Provider.Locate(ids, label)
@@ -307,14 +307,14 @@ func TestEveryRecordChangeHoldsTheFormerDirectorysLockToo(t *testing.T) {
 	}
 }
 
-func readRecordAt(directory, name string) *pyjson.Object {
+func readRecordAt(directory, name string) *jsonvalue.Object {
 	data, err := os.ReadFile(filepath.Join(directory, name+".json"))
 	if err != nil {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
-	value, err := pyjson.Loads(string(data))
-	if object, ok := value.(*pyjson.Object); err == nil && ok {
+	value, err := jsonvalue.DecodeString(string(data))
+	if object, ok := value.(*jsonvalue.Object); err == nil && ok {
 		return object
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -25,7 +25,7 @@ func rowsOf(calls [][]string, words ...string) [][]string {
 }
 
 func idsOf(t *testing.T, text string) provider.IDs {
-	ids := pyjson.LoadsObject(text)
+	ids := jsonvalue.DecodeObject(text)
 	if ids == nil {
 		t.Fatal("bad ids", text)
 	}
@@ -87,7 +87,7 @@ func TestOpenWorkspaceIsEachProvidersOwnSessionOrWorkspace(t *testing.T) {
 		}
 		want(t, rowsOf(calls, "workspace", "create"), [][]string{{"workspace", "create", "--label", "services", "--cwd",
 			h.base, "--no-focus"}})
-		workspace := pyjson.Str(ids.Value("workspace_id"))
+		workspace := jsonvalue.Str(ids.Value("workspace_id"))
 		created := rowsOf(calls, "tab", "create")
 		if len(created) == 0 || !reflect.DeepEqual(created[0][:4], []string{"tab", "create", "--workspace", workspace}) {
 			t.Fatal(created)
@@ -121,7 +121,7 @@ func TestAMovedHerdrPaneIsFoundByItsLabelAndShellAndAReusedIDIsNotThePrograms(t 
 	h := newHarness(t, "herdr")
 	ids := h.open("", "m1", "")
 	pane := h.paneOf(ids)
-	shell, _ := pyjson.Int(ids.Value("pane_pid"))
+	shell, _ := jsonvalue.Int(ids.Value("pane_pid"))
 	move := func(id, tab, workspace string, alias bool) {
 		h.edit(func(state map[string]any) {
 			panes := state["panes"].(map[string]any)
@@ -151,7 +151,7 @@ func TestAMovedHerdrPaneIsFoundByItsLabelAndShellAndAReusedIDIsNotThePrograms(t 
 	expected.Set("pane_id", "w1:p9")
 	expected.Set("tab_id", "w1:t9")
 	expected.Set("workspace_id", "w1")
-	want(t, pyjson.Dump(locate()), pyjson.Dump(expected))
+	want(t, jsonvalue.Dump(locate()), jsonvalue.Dump(expected))
 	h.p.SidebarStatus(ids, "job-probe", "loomatic:mux-job", "working", "x: sh running", provider.StatusOptions{})
 	metadata := h.load()["metadata"].([]any)
 	want(t, metadata[len(metadata)-1].([]any)[:2], []any{"w1:p9", "--source"})

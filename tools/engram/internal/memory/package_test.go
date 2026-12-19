@@ -134,8 +134,9 @@ func TestRecallContextIsProtocolPlusDigestOrEmptyFallback(t *testing.T) {
 	p.installFixture()
 	empty := p.invoke(p.a, "", true, "recall")
 	if strings.Split(Protocol, "\n")[0] != "Engram project memory is active here (rules: skill `engram-memory`)." ||
-		!contains(Protocol, "run `agent-memory search \"<terms>\"`", "save it to project scope without being asked.",
-			"- Verify the paths, commands and state a note names before relying on it.") || strings.Contains(Protocol, "pi-memory") {
+		!contains(Protocol, "run `loomem search \"<terms>\"`", "save it to project scope without being asked.",
+			"- Verify the paths, commands and state a note names before relying on it.") || strings.Contains(Protocol, "pi-memory") ||
+		strings.Contains(Protocol, "agent-memory") {
 		t.Fatalf("protocol: %s", Protocol)
 	}
 	if empty["notes"] != 0.0 || empty["text"] != "" || empty["context"] != Protocol+"\n\nNo notes saved yet for this repository." ||
@@ -150,16 +151,17 @@ func TestRecallContextIsProtocolPlusDigestOrEmptyFallback(t *testing.T) {
 	}
 }
 
-// test_errors_name_the_agent_memory_command
-func TestErrorsNameTheAgentMemoryCommand(t *testing.T) {
+// test_errors_name_the_agent_memory_command, the command loomem since #334 (no former name)
+func TestErrorsNameTheLoomemCommand(t *testing.T) {
 	p := newPkg(t)
-	if message := errorOf(p.invoke(p.a, "", false, "search", "x")); !strings.Contains(message, "`agent-memory install`") {
+	if message := errorOf(p.invoke(p.a, "", false, "search", "x")); !strings.Contains(message, "`loomem install`") {
 		t.Fatalf("not installed: %q", message)
 	}
 	p.installFixture()
 	p.invoke(p.a, "", true, "disable", "--confirm")
 	message := errorOf(p.invoke(p.a, "", false, "search", "x"))
-	if !strings.Contains(message, "`agent-memory enable --confirm`") || strings.Contains(message, "pi-memory") {
+	if !strings.Contains(message, "`loomem enable --confirm`") || strings.Contains(message, "pi-memory") ||
+		strings.Contains(message, "agent-memory") {
 		t.Fatalf("disabled: %q", message)
 	}
 }

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // lockHolderMain is the Python tests' holders: "reentrant" (the lock taken twice, a record change under each,
@@ -24,8 +24,8 @@ func lockHolderMain() int {
 	resetCtx()
 	loadConfig()
 	appended := func(path, event string) {
-		UpdateRecord(path, func(data *pyjson.Object) bool {
-			events, _ := pyjson.List(data.Value("events"))
+		UpdateRecord(path, func(data *jsonvalue.Object) bool {
+			events, _ := jsonvalue.List(data.Value("events"))
 			data.Set("events", append(events, event))
 			return true
 		}, false, nil)
@@ -72,17 +72,17 @@ func startHolder(t *testing.T, mode string, args []string, extra ...string) (*ex
 func TestTheLockIsReentrantAndStillExcludesOtherProcesses(t *testing.T) {
 	directory := stateDirFixture(t, "HERDR_PANE_ID=w1:p1")
 	record := directory + "/lane-l.lane"
-	writeJSON(record, pyjson.NewObject("events", []any{}))
+	writeJSON(record, jsonvalue.NewObject("events", []any{}))
 	holder, _, _ := startHolder(t, "reentrant", []string{record})
-	UpdateRecord(record, func(data *pyjson.Object) bool {
-		events, _ := pyjson.List(data.Value("events"))
+	UpdateRecord(record, func(data *jsonvalue.Object) bool {
+		events, _ := jsonvalue.List(data.Value("events"))
 		data.Set("events", append(events, "start"))
 		return true
 	}, false, nil)
 	if err := holder.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if got := pyjson.Dump(pyjson.ReadObject(record).Value("events")); got != `["send", "close", "start"]` {
+	if got := jsonvalue.Dump(jsonvalue.ReadObject(record).Value("events")); got != `["send", "close", "start"]` {
 		t.Error(got)
 	}
 }
@@ -91,9 +91,9 @@ func TestTheLockTraceRecordsWaitsAndHoldsOnlyWhenAsked(t *testing.T) {
 	directory := stateDirFixture(t, "HERDR_PANE_ID=w1:p1")
 	record := directory + "/lane-l.lane"
 	trace := filepath.Dir(directory) + "/lock trace.jsonl"
-	writeJSON(record, pyjson.NewObject("events", []any{}))
-	start := func(data *pyjson.Object) bool {
-		events, _ := pyjson.List(data.Value("events"))
+	writeJSON(record, jsonvalue.NewObject("events", []any{}))
+	start := func(data *jsonvalue.Object) bool {
+		events, _ := jsonvalue.List(data.Value("events"))
 		data.Set("events", append(events, "start"))
 		return true
 	}
@@ -113,8 +113,8 @@ func TestTheLockTraceRecordsWaitsAndHoldsOnlyWhenAsked(t *testing.T) {
 		once.Do(func() { asked = true; stdin.Close() })
 		return saved(fd, how)
 	}
-	UpdateRecord(record, func(data *pyjson.Object) bool {
-		events, _ := pyjson.List(data.Value("events"))
+	UpdateRecord(record, func(data *jsonvalue.Object) bool {
+		events, _ := jsonvalue.List(data.Value("events"))
 		data.Set("events", append(events, "send"))
 		return true
 	}, false, nil)

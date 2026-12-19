@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "UNLICENSED",
-  "description": "Local Pi GPU kits: one /gpu <provider> command (Colab, vast.ai, Azure GPU VMs) over the installed kits, on the gpu-provider command, and its loomux-job runner",
+  "description": "Local Pi GPU kits: one /gpu <provider> command (Colab, vast.ai, Azure GPU VMs) over the installed kits, on the loomgpu provider command, and its loomux-job runner",
   "keywords": [
     "pi-package"
   ],

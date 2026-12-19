@@ -52,6 +52,9 @@ func (a *App) MiseGo() (string, error) {
 type goState struct {
 	downloaded bool
 	cached     *bool
+	// installed is the go targets this run placed, each with its package (InstallGoBinary): a command several
+	// components install (the GPU kits' loomgpu, #334) is built once per run.
+	installed map[string]string
 }
 
 func (a *App) goState() *goState { return &a.goModules }
@@ -80,9 +83,9 @@ func (a *App) PrefetchGoModules() error {
 }
 
 // GoOnly reports component name cannot sync without its Go commands on this platform: a sync component whose every
-// sync root is a go one (discord), or a GPU kit (sync_gpu_kit, #309: its plan renders the Pi models with its
-// gpu-provider and its launchers run its Go commands, so its files alone would replace a working kit of the Python era
-// with one that cannot run). Without its Go it is stopped whole (GoReady): an existing install stays as it is.
+// sync root is a go one (discord), or a GPU kit (sync_gpu_kit, #309: its plan renders the Pi models with its loomgpu
+// provider and its launchers run its Go commands, so its files alone would replace a working kit of the Python era with
+// one that cannot run). Without its Go it is stopped whole (GoReady): an existing install stays as it is.
 func (a *App) GoOnly(name string) bool {
 	config, ok := a.Components().Value(name).(*py.Object)
 	if !ok {
@@ -180,6 +183,9 @@ func (a *App) goReadyNow(name string) (bool, error) {
 	if a.Runner.DryRun {
 		return true, nil
 	}
+	if a.ReleaseBin() != "" {
+		return true, nil // the verified release of the checkout's commit provides them (release.go)
+	}
 	goPath, err := a.MiseGo()
 	if err != nil {
 		return false, err
@@ -188,10 +194,14 @@ func (a *App) goReadyNow(name string) (bool, error) {
 		return a.GoModulesReady(name, goPath), nil
 	}
 	version := filepath.Base(filepath.Dir(filepath.Dir(goPath)))
+	release := a.releaseWhy()
 	if a.SkipDependencyInstall {
 		builds := "they build"
 		if a.GoOnly(name) {
 			builds = "its Go commands build"
+		}
+		if release != "" {
+			builds = "the binary source is release, but " + release + ", and " + builds
 		}
 		a.Runner.Log(a.goSkippedLine(name, fmt.Sprintf("%s with the pinned Go %s (installer/mise.toml), which is not "+
 			"at %s; an explicit install puts it there: %s --components %s", builds, version, goPath, ExplicitInstall,
@@ -206,6 +216,14 @@ func (a *App) goReadyNow(name string) (bool, error) {
 				a.goCommands(name))
 		}
 		return false, nil
+	}
+	if release != "" {
+		// The release source never installs the Go itself: a checkout that is no release's builds with a Go already
+		// there, or stops here.
+		return false, &Unavailable{fmt.Sprintf("binary source release: %s, and %s's Go commands then build from the "+
+			"checkout with the pinned Go %s, which is not at %s: check out a release tag (git checkout vX.Y.Z), or "+
+			"install with --binary-source source (the pinned Go is installed and builds them)", release, name, version,
+			goPath)}
 	}
 	return false, runner.Errorf("%s's Go commands need the pinned Go %s at %s: %s --components %s installs it (mise "+
 		"install --locked)", name, version, goPath, ExplicitInstall, name)
@@ -323,20 +341,51 @@ func (a *App) SyncGoLink(link, target string) error {
 	return os.Rename(placed, link)
 }
 
-// InstallGoBinary builds the command package of component with the pinned Go and places it at target as a managed
-// real file; false when the component is stopped (nothing built).
+// InstallGoBinary places the command package of component at target as a managed real file: the verified release's
+// command with the release binary source (ReleaseBin), else one built with the pinned Go; false when the component is
+// stopped (nothing built). A target this run already placed from the same package (another component's go sync root:
+// the GPU kits share loomgpu) is current: built once per run.
 func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	ready, err := a.GoReady(component)
 	if err != nil || !ready {
 		return false, err
 	}
+	if previous, ok := a.goState().installed[target]; ok && previous == pkg {
+		if a.Runner.DryRun {
+			a.Runner.Logf("Would leave %s as this run places it above", target)
+		} else {
+			a.Runner.Logf("%s is current (placed earlier in this run)", target)
+		}
+		return true, nil
+	}
+	installed, err := a.installGoBinary(pkg, target)
+	if err == nil && installed {
+		state := a.goState()
+		if state.installed == nil {
+			state.installed = map[string]string{}
+		}
+		state.installed[target] = pkg
+	}
+	return installed, err
+}
+
+func (a *App) installGoBinary(pkg, target string) (bool, error) {
+	bin := a.ReleaseBin()
 	goPath, err := a.MiseGo()
-	if err != nil {
+	if err != nil && bin == "" {
 		return false, err
 	}
+	origin := "built from ./" + pkg
+	if bin != "" {
+		origin = "from the release " + a.release.tag + " (" + filepath.Base(pkg) + ")"
+	}
 	if a.Runner.DryRun {
-		a.Runner.Logf("Would build %s from ./%s with the pinned Go %s (go build %s)", target, pkg, goPath,
-			strings.Join(gobuild.BuildFlags, " "))
+		if bin != "" {
+			a.Runner.Logf("Would install %s %s", target, origin)
+		} else {
+			a.Runner.Logf("Would build %s from ./%s with the pinned Go %s (go build %s)", target, pkg, goPath,
+				strings.Join(gobuild.BuildFlags, " "))
+		}
 		return true, nil
 	}
 	if err := a.MaterializeRepoBackedTargetPath(target); err != nil {
@@ -345,19 +394,26 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	if err := a.EnsureDirectory(filepath.Dir(target)); err != nil {
 		return false, err
 	}
-	staging, err := os.MkdirTemp("", "bootstrap-go-")
-	if err != nil {
-		return false, err
-	}
-	defer os.RemoveAll(staging)
-	built, err := gobuild.BuildBinary(goPath, a.RepoRoot, pkg, filepath.Join(staging, filepath.Base(target)),
-		a.env(), a.Runner.Run)
-	if err != nil {
-		var buildError *gobuild.Error
-		if as(err, &buildError) {
-			return false, runner.Errorf("%s", buildError.Message)
+	var built string
+	if bin != "" {
+		if built, err = a.releaseCommand(bin, pkg); err != nil {
+			return false, err
 		}
-		return false, err
+	} else {
+		staging, err := os.MkdirTemp("", "bootstrap-go-")
+		if err != nil {
+			return false, err
+		}
+		defer os.RemoveAll(staging)
+		built, err = gobuild.BuildBinary(goPath, a.RepoRoot, pkg, filepath.Join(staging, filepath.Base(target)),
+			a.env(), a.Runner.Run)
+		if err != nil {
+			var buildError *gobuild.Error
+			if as(err, &buildError) {
+				return false, runner.Errorf("%s", buildError.Message)
+			}
+			return false, err
+		}
 	}
 	builtData, err := os.ReadFile(built)
 	if err != nil {
@@ -365,7 +421,7 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 	}
 	if current, err := os.ReadFile(target); err == nil && isFile(target) && !isLink(target) &&
 		bytes.Equal(current, builtData) && executableAccess(target) {
-		a.Runner.Logf("%s is current (built from ./%s)", target, pkg)
+		a.Runner.Logf("%s is current (%s)", target, origin)
 		return true, nil
 	}
 	if lexists(target) {
@@ -378,7 +434,7 @@ func (a *App) InstallGoBinary(component, pkg, target string) (bool, error) {
 			return false, err
 		}
 	}
-	a.Runner.Logf("Installing %s built from ./%s", target, pkg)
+	a.Runner.Logf("Installing %s %s", target, origin)
 	handle, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".")
 	if err != nil {
 		return false, err

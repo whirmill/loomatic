@@ -4,8 +4,8 @@
 
 Loomatic is an installer, a suite of products and configuration. The installer: a Go unit (`tools/installer`, built and run by
 `installer/sync`) that syncs the configuration into `$HOME` and builds the products; the products: Go units under `tools/`
-(`loomux`, the multiplexer layer: `lane`, `loomux-job`, `loomux-service`; `engram`: `agent-memory`; `forge`:
-`forge-task`; `discord`: `discord-bot`; `gpu`: the GPU kits; `helpers`); the configuration: trees in
+(`loomux`, the multiplexer layer: `lane`, `loomux-job`, `loomux-service`; `engram`: `loomem`; `forge`:
+`forge-task`; `discord`: `loomcord`; `gpu`: the GPU kits; `helpers`); the configuration: trees in
 `dotfiles/<tool>/`. `docs/repository-map.md` maps every directory and concern. Shared method skills: `skills/` (selected for every
 harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 `installer/sync render-contracts --write`; never edit the rendered `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`
@@ -89,8 +89,8 @@ Flags are in each command's `--help`; components, overlays and validation in `do
 
 Go (the port's units): standard library first, then only the approved modules (pinned in `go.sum`, downloaded once into
 the module cache, never vendored: sqlite's libc would add ~141 MB); the shared `internal/cli` (argparse-compatible
-parsing, exit 2 on a usage error) and `internal/jsonout` (json.dumps-compatible output); an explicit `main` per command
-under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory,
+parsing, exit 2 on a usage error), `internal/jsonout` (json.dumps-compatible output) and `internal/jsonvalue` (JSON
+values as json.loads returns them, with Python's str()/repr()); an explicit `main` per command under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory,
 `internal/`, `tests/gokit`, `tests/stagedhomes` or the repository tests `tests/repo`, `tests/dotfiles` and
 `tests/pi-testkit`), run by `go test` (`_go-unit.yml`) and hermetic through `tests/gokit` (`TestMain` calling
 `gokit.Main`: a temporary home and the scrubbed environment; `gokit.Env`, `gokit.SystemPath` for what a test starts);

@@ -12,8 +12,8 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/heavy"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -39,7 +39,7 @@ func Submit(lane, text string) (*string, string, string, error) {
 }
 
 // LaneLook is (pane, state, error, note) of the lane's agent now.
-func LaneLook(lane string, restore bool, record *pyjson.Object) (Look, error) {
+func LaneLook(lane string, restore bool, record *jsonvalue.Object) (Look, error) {
 	backend, err := CurrentBackend()
 	if err != nil {
 		return Look{}, err
@@ -60,7 +60,7 @@ func LookTime(pane string) *float64 {
 }
 
 // OwnPane is the caller's own pane: {pane_id, tab_id, workspace_id, label}, or a LaneError with the recovery.
-func OwnPane() (*pyjson.Object, error) {
+func OwnPane() (*jsonvalue.Object, error) {
 	backend, err := CurrentBackend()
 	if err != nil {
 		return nil, err
@@ -241,7 +241,7 @@ func CallerLane(here *LocalPanes) string {
 			continue
 		}
 		for _, row := range local {
-			if pyjson.Eq(row.Record.Value("pane_id"), own.Value("pane_id")) && pyjson.Eq(own.Value("label"), row.Lane) {
+			if jsonvalue.Eq(row.Record.Value("pane_id"), own.Value("pane_id")) && jsonvalue.Eq(own.Value("label"), row.Lane) {
 				return row.Lane
 			}
 		}
@@ -260,7 +260,7 @@ type SubLane struct {
 
 // RoleRecord is lane's start record on this machine: (record, its coordinator is on another machine, "") or (nil,
 // false, why not).
-func RoleRecord(lane string) (*pyjson.Object, bool, string) {
+func RoleRecord(lane string) (*jsonvalue.Object, bool, string) {
 	data, err := os.ReadFile(StatePath(lane, ".lane"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, "it has no record here"
@@ -268,11 +268,11 @@ func RoleRecord(lane string) (*pyjson.Object, bool, string) {
 	if err != nil {
 		return nil, false, "its start record is unreadable"
 	}
-	value, err := pyjson.Loads(string(data))
+	value, err := jsonvalue.DecodeString(string(data))
 	if err != nil {
 		return nil, false, "its start record is unreadable"
 	}
-	start, ok := value.(*pyjson.Object)
+	start, ok := value.(*jsonvalue.Object)
 	if !ok {
 		if value == nil {
 			return nil, false, "it has no record here"
@@ -280,7 +280,7 @@ func RoleRecord(lane string) (*pyjson.Object, bool, string) {
 		return nil, false, "its start record is unreadable"
 	}
 	if start.Truthy("machine") {
-		return nil, false, fmt.Sprintf("it runs on %s (mirrored there before #220)", pyjson.Str(start.Value("machine")))
+		return nil, false, fmt.Sprintf("it runs on %s (mirrored there before #220)", jsonvalue.Str(start.Value("machine")))
 	}
 	return start, start.Truthy("coordinator_machine"), ""
 }
@@ -299,12 +299,12 @@ func CoordinatorLane(lane string) (*SubLane, string) {
 		return nil, why
 	}
 	depth := record.Value("depth")
-	if !pyjson.Eq(record.Value("role"), "coordinator") || record.Value("orchestrate") != true {
+	if !jsonvalue.Eq(record.Value("role"), "coordinator") || record.Value("orchestrate") != true {
 		return nil, "it is not a coordinator lane"
 	}
-	number, ok := pyjson.Int(depth)
+	number, ok := jsonvalue.Int(depth)
 	if !ok || number < 1 {
-		return nil, fmt.Sprintf("its record has depth %s, not a whole number >= 1", pyjson.Repr(depth))
+		return nil, fmt.Sprintf("its record has depth %s, not a whole number >= 1", jsonvalue.Repr(depth))
 	}
 	pane, _ := record.Value("pane_id").(string)
 	if pane == "" {
@@ -345,17 +345,17 @@ func LaneScreen(name string) []string {
 
 // ProjectWorkspace is the lane machine's workspace for the coordinator's project: its ID, and the created root
 // pane (nil when it existed).
-func ProjectWorkspace(label, cwd, lane string) (string, *pyjson.Object, error) {
+func ProjectWorkspace(label, cwd, lane string) (string, *jsonvalue.Object, error) {
 	h := HerdrBackendOf()
 	result, err := h.HerdrJSON(nil, "workspace", "list")
 	if err != nil {
 		return "", nil, err
 	}
-	rows, _ := pyjson.List(result.Value("workspaces"))
+	rows, _ := jsonvalue.List(result.Value("workspaces"))
 	if label != "" {
 		for _, item := range rows {
-			if row, ok := item.(*pyjson.Object); ok && pyjson.Eq(row.Value("label"), label) {
-				return pyjson.Str(row.Value("workspace_id")), nil, nil
+			if row, ok := item.(*jsonvalue.Object); ok && jsonvalue.Eq(row.Value("label"), label) {
+				return jsonvalue.Str(row.Value("workspace_id")), nil, nil
 			}
 		}
 		args := []string{"workspace", "create", "--label", label, "--cwd", cwd}
@@ -366,17 +366,17 @@ func ProjectWorkspace(label, cwd, lane string) (string, *pyjson.Object, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		return pyjson.Str(created.Object("workspace").Value("workspace_id")),
-			pyjson.NewObject("tab", created.Value("tab"), "root_pane", created.Value("root_pane")), nil
+		return jsonvalue.Str(created.Object("workspace").Value("workspace_id")),
+			jsonvalue.NewObject("tab", created.Value("tab"), "root_pane", created.Value("root_pane")), nil
 	}
 	if len(rows) == 0 {
 		return "", nil, Fail("the Herdr server on this machine has no workspace; pass --workspace")
 	}
-	var best *pyjson.Object
+	var best *jsonvalue.Object
 	bestNumber := 0.0
 	for _, item := range rows {
-		row, _ := item.(*pyjson.Object)
-		number, _ := pyjson.Float(row.Value("number"))
+		row, _ := item.(*jsonvalue.Object)
+		number, _ := jsonvalue.Float(row.Value("number"))
 		if !row.Truthy("number") {
 			number = 0
 		}
@@ -384,14 +384,14 @@ func ProjectWorkspace(label, cwd, lane string) (string, *pyjson.Object, error) {
 			best, bestNumber = row, number
 		}
 	}
-	return pyjson.Str(best.Value("workspace_id")), nil, nil
+	return jsonvalue.Str(best.Value("workspace_id")), nil, nil
 }
 
 // HeavyBin is a lane-heavy whose `status --json` stands in for the in-process report (tests only).
 const HeavyBin = ""
 
 // HeavyReport is the slot, load and lane-budget report; nil when it fails. live adds this machine's live count.
-func HeavyReport(live bool) *pyjson.Object {
+func HeavyReport(live bool) *jsonvalue.Object {
 	if override := shared.ConstantString("mux_lane.api.HEAVY_BIN", HeavyBin); override != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -399,13 +399,13 @@ func HeavyReport(live bool) *pyjson.Object {
 		if err != nil {
 			return nil
 		}
-		return pyjson.LoadsObject(string(output))
+		return jsonvalue.DecodeObject(string(output))
 	}
-	var counter func() *pyjson.Object
+	var counter func() *jsonvalue.Object
 	if live {
 		counter = ReportFields
 	}
-	var report *pyjson.Object
+	var report *jsonvalue.Object
 	func() {
 		defer func() {
 			if recover() != nil {
@@ -433,7 +433,7 @@ func ScreenText(lane string, lines int) (*string, string, error) {
 // RecordedLane is the lane whose start record here names this pane.
 func RecordedLane(pane string) string {
 	for _, row := range LaneRecords(".lane") {
-		if pyjson.Eq(row.Record.Value("pane_id"), pane) {
+		if jsonvalue.Eq(row.Record.Value("pane_id"), pane) {
 			return row.Lane
 		}
 	}

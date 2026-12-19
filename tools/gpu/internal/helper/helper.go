@@ -1,16 +1,19 @@
-// Package helper is gpu-helper: the Go side of the inline `python3 -I -c` snippets the GPU kits' launchers ran on
-// Loomatic's machines (tools/gpu/lib/flow.sh, providers/vast/vast-llm, providers/colab/colab-llm and lib/proxy.sh)
-// and of providers/colab/lib/hfsize.py. Each subcommand prints what its snippet printed and exits as it did.
+// Package helper is loomgpu helper (formerly gpu-helper, #334): the Go side of the inline `python3 -I -c` snippets the
+// GPU kits' launchers ran on Loomatic's machines (tools/gpu/lib/flow.sh, providers/vast/vast-llm,
+// providers/colab/colab-llm and lib/proxy.sh) and of providers/colab/lib/hfsize.py. Each subcommand prints what its
+// snippet printed and exits as it did.
 //
-//	gpu-helper json EXPR            flow.sh's json(): one of the launchers' expressions over the JSON on stdin (d)
-//	gpu-helper at EPOCH             flow.sh's at(): the local time as HH:MM DD/MM
-//	gpu-helper session-known S FILE colab-llm's and proxy.sh's record check: exit 0 when S is a key of FILE's object
-//	gpu-helper tunnel-models        colab-llm status: "[colab-llm] tunnel ok: ID ctx N" per model of /v1/models (stdin)
-//	gpu-helper vast-listed ID       vast-llm's listed(): yes or no from `vastai show instances --raw` (stdin), exit 2
-//	                                when it is no list
-//	gpu-helper vast-labeled LABEL   vast-llm's create_failed(): the IDs of the instances labeled LABEL (stdin), exit 2
-//	                                when it is no list
-//	gpu-helper hf-size REPO [GLOB...]  hfsize.py: the repo's download size in bytes (0 when unknown)
+//	loomgpu helper json EXPR             flow.sh's json(): one of the launchers' expressions over the JSON on stdin (d)
+//	loomgpu helper at EPOCH              flow.sh's at(): the local time as HH:MM DD/MM
+//	loomgpu helper session-known S FILE  colab-llm's and proxy.sh's record check: exit 0 when S is a key of FILE's
+//	                                     object
+//	loomgpu helper tunnel-models         colab-llm status: "[colab-llm] tunnel ok: ID ctx N" per model of /v1/models
+//	                                     (stdin)
+//	loomgpu helper vast-listed ID        vast-llm's listed(): yes or no from `vastai show instances --raw` (stdin),
+//	                                     exit 2 when it is no list
+//	loomgpu helper vast-labeled LABEL    vast-llm's create_failed(): the IDs of the instances labeled LABEL (stdin),
+//	                                     exit 2 when it is no list
+//	loomgpu helper hf-size REPO [GLOB...]  hfsize.py: the repo's download size in bytes (0 when unknown)
 //
 // json accepts exactly the expressions the launchers pass (a fixed table, not a Python evaluator): any other exits 2.
 // An exception the snippet would have raised prints its traceback's last line and exits 1.
@@ -25,13 +28,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 func loadStdin(deps kit.Deps) any {
-	value, err := pyjson.Loads(kit.ReadStdin(deps.Stdin))
+	value, err := jsonvalue.Loads(kit.ReadStdin(deps.Stdin))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}
@@ -119,18 +122,18 @@ func emit(deps kit.Deps, values ...any) {
 	fmt.Fprintln(deps.Stdout, strings.Join(texts, " "))
 }
 
-// Main runs gpu-helper with argv (without the program name) and returns the exit code.
+// Main runs loomgpu helper (formerly gpu-helper) with argv (without the program name): its exit code.
 func Main(argv []string, deps kit.Deps) int {
 	deps = deps.Fill()
 	if len(argv) == 0 {
-		fmt.Fprintln(deps.Stderr, "usage: gpu-helper json EXPR | at EPOCH | session-known SESSION FILE | tunnel-models | "+
+		fmt.Fprintln(deps.Stderr, "usage: loomgpu helper json EXPR | at EPOCH | session-known SESSION FILE | tunnel-models | "+
 			"vast-listed ID | vast-labeled LABEL | hf-size REPO [GLOB...]")
 		return 2
 	}
 	command, args := argv[0], argv[1:]
 	if command == "json" {
 		if len(args) != 1 || Expressions[args[0]] == nil {
-			fmt.Fprintf(deps.Stderr, "gpu-helper: unsupported json expression: %s\n", strings.Join(args, " "))
+			fmt.Fprintf(deps.Stderr, "loomgpu helper: unsupported json expression: %s\n", strings.Join(args, " "))
 			return 2
 		}
 	}
@@ -153,7 +156,7 @@ func run(command string, args []string, deps kit.Deps) int {
 		if err != nil {
 			py.Raise("FileNotFoundError", "%s", err)
 		}
-		value, err := pyjson.Loads(string(data))
+		value, err := jsonvalue.Loads(string(data))
 		if err != nil {
 			py.Raise("JSONDecodeError", "%s", err)
 		}
@@ -196,7 +199,7 @@ func run(command string, args []string, deps kit.Deps) int {
 	case "hf-size":
 		fmt.Fprintln(deps.Stdout, HFSize(deps, HFBase, kit.Arg(args, 0), args[1:]))
 	default:
-		fmt.Fprintf(deps.Stderr, "gpu-helper: unknown command %s\n", command)
+		fmt.Fprintf(deps.Stderr, "loomgpu helper: unknown command %s\n", command)
 		return 2
 	}
 	return 0
@@ -217,7 +220,7 @@ func HFSize(deps kit.Deps, base, repo string, globs []string) (total string) {
 		}
 	}()
 	data := kit.URLOpen(deps.Client, base+"/api/models/"+repo+"?blobs=true", 20*time.Second)
-	value, err := pyjson.Loads(string(data))
+	value, err := jsonvalue.Loads(string(data))
 	if err != nil {
 		return "0"
 	}

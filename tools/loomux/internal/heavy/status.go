@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -26,7 +26,7 @@ type Deps struct {
 	Stdout, Stderr io.Writer
 	// Live is this machine's live lane count for status ({"lanes": N}; nil result: cannot count); nil: the lane
 	// engine is not here.
-	Live func() *pyjson.Object
+	Live func() *jsonvalue.Object
 	// Sampler stands in for the CPU sample (busy percentage or nil, why not).
 	Sampler func(window float64) (*float64, string)
 	// Provider is the provider a queued notice goes through (nil: provider.New).
@@ -154,7 +154,7 @@ func cpuSample(window float64) (*float64, string) {
 	return nil, "no CPU sampler on " + runtime.GOOS
 }
 
-func (d Deps) cpuFields(report *pyjson.Object) {
+func (d Deps) cpuFields(report *jsonvalue.Object) {
 	window := math.Max(0, shared.ConstantFloat("mux_heavy.CPU_SAMPLE_S", cpuSampleS))
 	var busy *float64
 	why := "sampling off"
@@ -171,7 +171,7 @@ func (d Deps) cpuFields(report *pyjson.Object) {
 	if busy == nil {
 		report.Set("cpu_busy_pct", nil)
 	} else {
-		report.Set("cpu_busy_pct", pyjson.Round(*busy, 1))
+		report.Set("cpu_busy_pct", jsonvalue.Round(*busy, 1))
 	}
 	report.Set("cpu_sample_s", window)
 	if why != "" {
@@ -180,10 +180,10 @@ func (d Deps) cpuFields(report *pyjson.Object) {
 }
 
 func percent(value float64) string {
-	return strings.TrimRight(strings.TrimRight(pyjson.FormatF(value, 1), "0"), ".")
+	return strings.TrimRight(strings.TrimRight(jsonvalue.FormatF(value, 1), "0"), ".")
 }
 
-func objects(rows []*pyjson.Object) []any {
+func objects(rows []*jsonvalue.Object) []any {
 	out := make([]any, len(rows))
 	for index, row := range rows {
 		out[index] = row
@@ -193,11 +193,11 @@ func objects(rows []*pyjson.Object) []any {
 
 // StatusReport is the in-process slot, waiter, load and lane-budget report; live adds the live count (nil: none), cpu
 // the measured CPU use.
-func StatusReport(live func() *pyjson.Object, cpu bool) (*pyjson.Object, error) {
+func StatusReport(live func() *jsonvalue.Object, cpu bool) (*jsonvalue.Object, error) {
 	return Deps{Live: live}.statusReport(live != nil, cpu)
 }
 
-func (d Deps) statusReport(live, cpu bool) (*pyjson.Object, error) {
+func (d Deps) statusReport(live, cpu bool) (*jsonvalue.Object, error) {
 	directory, err := slotDir(false)
 	if err != nil {
 		return nil, err
@@ -214,9 +214,9 @@ func (d Deps) statusReport(live, cpu bool) (*pyjson.Object, error) {
 	}
 	load := loadAverage()
 	budget, budgetSource, note := LaneBudgetInfo()
-	report := pyjson.NewObject("dir", directory, "dir_source", source, "max", int64(total), "slots", objects(rows),
+	report := jsonvalue.NewObject("dir", directory, "dir_source", source, "max", int64(total), "slots", objects(rows),
 		"waiting", objects(queue), "stale_waiting", objects(stale),
-		"load", []any{pyjson.Round(load[0], 2), pyjson.Round(load[1], 2), pyjson.Round(load[2], 2)},
+		"load", []any{jsonvalue.Round(load[0], 2), jsonvalue.Round(load[1], 2), jsonvalue.Round(load[2], 2)},
 		"cores", int64(Cores()), "lane_budget", int64(budget), "lane_budget_source", budgetSource)
 	if note != "" {
 		report.Set("lane_budget_note", note)
@@ -243,20 +243,20 @@ func (d Deps) status(asJSON bool) error {
 		return err
 	}
 	if asJSON {
-		fmt.Fprintln(d.Stdout, pyjson.DumpIndent(report, 2, false))
+		fmt.Fprintln(d.Stdout, jsonvalue.DumpIndent(report, 2, false))
 		return nil
 	}
 	say := func(format string, args ...any) { fmt.Fprintf(d.Stdout, format+"\n", args...) }
-	rows, _ := pyjson.List(report.Value("slots"))
-	queue, _ := pyjson.List(report.Value("waiting"))
-	stale, _ := pyjson.List(report.Value("stale_waiting"))
+	rows, _ := jsonvalue.List(report.Value("slots"))
+	queue, _ := jsonvalue.List(report.Value("waiting"))
+	stale, _ := jsonvalue.List(report.Value("stale_waiting"))
 	busy := 0
 	for _, row := range rows {
-		if row.(*pyjson.Object).Truthy("busy") {
+		if row.(*jsonvalue.Object).Truthy("busy") {
 			busy++
 		}
 	}
-	say("slots: %d/%s busy", busy, pyjson.Str(report.Value("max")))
+	say("slots: %d/%s busy", busy, jsonvalue.Str(report.Value("max")))
 	source := report.Str("dir_source")
 	where := "default; TMPDIR is ignored"
 	if source != "default" {
@@ -264,7 +264,7 @@ func (d Deps) status(asJSON bool) error {
 	}
 	say("dir: %s (%s)", report.Str("dir"), where)
 	for _, item := range rows {
-		row := item.(*pyjson.Object)
+		row := item.(*jsonvalue.Object)
 		state := "free"
 		if row.Truthy("busy") {
 			state = holderLine(row)
@@ -272,33 +272,33 @@ func (d Deps) status(asJSON bool) error {
 		if row.Truthy("stale") {
 			pid := "?"
 			if row.Has("pid") {
-				pid = pyjson.Str(row.Value("pid"))
+				pid = jsonvalue.Str(row.Value("pid"))
 			}
 			state = fmt.Sprintf("free (stale record of exited pid %s; its next holder replaces it)", pid)
 		}
-		say("  slot %s  %s", pyjson.Str(row.Value("slot")), state)
+		say("  slot %s  %s", jsonvalue.Str(row.Value("slot")), state)
 	}
 	if len(queue) > 0 {
 		say("waiting: %d", len(queue))
 		for _, row := range queue {
-			say("  %s", holderLine(row.(*pyjson.Object)))
+			say("  %s", holderLine(row.(*jsonvalue.Object)))
 		}
 	}
 	if len(stale) > 0 {
 		say("stale: %d waiting marker(s) of exited processes (the next lane-heavy run removes them)", len(stale))
 	}
-	load, _ := pyjson.List(report.Value("load"))
+	load, _ := jsonvalue.List(report.Value("load"))
 	origin := "cores / 1.5"
 	if report.Str("lane_budget_source") == laneBudgetSource {
 		origin = "from " + laneBudgetSource
 	}
-	f := func(value any) string { number, _ := pyjson.Float(value); return pyjson.FormatF(number, 1) }
+	f := func(value any) string { number, _ := jsonvalue.Float(value); return jsonvalue.FormatF(number, 1) }
 	say("load: %s %s %s (1/5/15 min) on %s cores; setup budget about %s lanes (%s)", f(load[0]), f(load[1]),
-		f(load[2]), pyjson.Str(report.Value("cores")), pyjson.Str(report.Value("lane_budget")), origin)
-	measured := fmt.Sprintf("not sampled (%s)", pyjson.Str(report.Value("cpu_note")))
-	if value, ok := pyjson.Float(report.Value("cpu_busy_pct")); ok {
-		window, _ := pyjson.Float(report.Value("cpu_sample_s"))
-		measured = fmt.Sprintf("%s%% busy (%s s sample)", percent(value), pyjson.FormatG(window))
+		f(load[2]), jsonvalue.Str(report.Value("cores")), jsonvalue.Str(report.Value("lane_budget")), origin)
+	measured := fmt.Sprintf("not sampled (%s)", jsonvalue.Str(report.Value("cpu_note")))
+	if value, ok := jsonvalue.Float(report.Value("cpu_busy_pct")); ok {
+		window, _ := jsonvalue.Float(report.Value("cpu_sample_s"))
+		measured = fmt.Sprintf("%s%% busy (%s s sample)", percent(value), jsonvalue.FormatG(window))
 	}
 	say("cpu: %s (shown only: lane start does not read the load or the CPU)", measured)
 	if report.Has("lane_budget_note") {
@@ -306,7 +306,7 @@ func (d Deps) status(asJSON bool) error {
 	}
 	if counted := report.Object("live"); counted != nil {
 		say("live: %s lane(s), starts in flight included, against the lane budget %s (lane start's cap; --force "+
-			"lifts it)", pyjson.Str(counted.Value("lanes")), pyjson.Str(report.Value("lane_budget")))
+			"lifts it)", jsonvalue.Str(counted.Value("lanes")), jsonvalue.Str(report.Value("lane_budget")))
 	} else {
 		say("live: not counted (the lane engine is unavailable here; a multiplexer that cannot be asked counts no " +
 			"live pane)")

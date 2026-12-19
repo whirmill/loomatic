@@ -15,7 +15,7 @@ issue that tracks it when there is one. Older documents number thirteen principl
 - **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync`, which builds and
   runs the Go installer `tools/installer`) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
   the Go units under `tools/`: `loomux` (the multiplexer layer: `lane`, `loomux-job`, `loomux-service`),
-  `agent-memory`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
+  `loomem`, `forge-task`, `loomcord`, the GPU kits and the helpers ([repository map](repository-map.md)).
 - **Harness:** an AI coding command-line program. Loomatic configures four of them: Claude Code, Codex, Pi and
   Antigravity CLI (`agy`).
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from
@@ -257,7 +257,7 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 **Status (Rex and Herdr).** The rule and the table of capability differences are in
 [`docs/loomux.md`](loomux.md#parity-between-rex-and-herdr). Until the tracking issues close:
 - there is no built-in default backend: when nothing selects one (no session, no `LOOMUX_BACKEND`,
-  no machine choice from `loomux backend set`, `bootstrap.py install --mux-backend` or the overlay), the commands
+  no machine choice from `loomux backend set`, `installer/sync install --mux-backend` or the overlay), the commands
   that create something (`lane start`, `loomux-job run`, `loomux-service start`) exit 2 naming
   `loomux backend set rex|herdr`, the commands on existing lanes, jobs and services follow their records'
   backend;
@@ -438,7 +438,7 @@ harness settings are not neutral: they ship the author's default models (listed 
 [README](../README.md#default-models)), which you change in your copy.
 
 If you want those files versioned, keep them in a **private overlay**: a repository of your own, outside
-Loomatic, with a `loomatic-overlay.toml` listing them. `bootstrap.py install --overlay <path>` copies them in,
+Loomatic, with a `loomatic-overlay.toml` listing them. `installer/sync install --overlay <path>` copies them in,
 replacing the installed copies with backups, but only to an allow-list of machine-local targets, and it
 refuses secrets outright: secrets and logins stay in local files only.
 
@@ -484,7 +484,7 @@ the rest needs the owner's approval. The costly mistakes are three:
   need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
   required checks), and by the owner's approval elsewhere.
 
-The managed hooks run their Go commands (`~/.local/bin/agent-memory-hook`, `~/.local/bin/loomux`); a hook that
+The managed hooks run their Go commands (`~/.local/bin/loomem hook`, `~/.local/bin/loomux`); a hook that
 refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. No hook runs a
 Python (#311 cutover: no former Python hook is kept or run).
 
@@ -522,25 +522,31 @@ their sentences in `tests/repo/root_contracts_test.go` (`contractInvariants`, pr
 time, across machines. An agent preserves edits it did not make: it never reverts, overwrites or stashes them, and
 removes only clean worktrees it owns, never with `wt merge` cleanup.
 
-*Owned, visible processes.* Agents never background a command with `&`: a long wait or check runs as a `loomux-job`,
-a persistent service as a `loomux-service` in its own pane, or through the harness's own background mode. Databases
-run only in Docker on 127.0.0.1. An agent never kills shared sessions or processes by name and never attaches to,
-types into or closes a terminal it does not own, yours included.
+*Owned, visible processes.* Agents never background a command with `&`. Inside Rex or Herdr a long one-shot command
+(a CI watch, a full suite, a build, a release script) is launched as a `loomux-job` (`loomux-job run`) and a server
+or watcher as a `loomux-service` (`loomux-service start`), each in its own pane; the harness's own background mode
+only waits on them or on a lane (`lane wait|watch|send`, `loomux-job wait`). Outside Rex and Herdr, which own no
+pane for it, the harness's background mode may launch. Databases run only in Docker on 127.0.0.1. An agent never
+kills shared sessions or processes by name and never attaches to, types into or closes a terminal it does not own,
+yours included.
 
-*One shared memory.* Project memory is Engram (`agent-memory`), one store per Git repository shared by every
+*One shared memory.* Project memory is Engram (`loomem`), one store per Git repository shared by every
 harness; a session-start hook injects it. The harnesses' native memories are off. Memory is prior context, never
 authority.
 
 **Why.** Two writers in one checkout silently undo each other, and a stash or a reset can lose someone else's
 work; a worktree per task keeps each lane's changes apart and its review input stable. A process started with `&`
 has no owner: nobody waits on it, its output is lost and it can outlive the session; a job or a service has a
-pane, a log, a result and a stop command, and you can see it. A decision recorded by a Codex lane is found by a
+pane, a log, a result and a stop command, and you can see it. A harness's own background launch is no better inside Rex or
+Herdr: no pane, no notification, no `loomux-job status` or `logs`, and it dies with the session. A decision recorded by a Codex lane is found by a
 Claude Code coordinator the next day, and nothing a harness remembered on its own changes behavior out of sight.
 
 **Rejected.**
 - Raw Git worktree commands and harness-native worktree folders (Claude Code's `.claude/worktrees`): they would
   sit outside Worktrunk; Claude Code's `--worktree` and `EnterWorktree` are routed through `wt` instead.
 - Shell backgrounding and nested tmux.
+- A classifier of long commands for harness background launches (#159): as a hard deny it blocked short calls and
+  still missed arbitrarily named release scripts; the Claude Code guard judges only the explicit `run_in_background`.
 - Each harness's native memory.
 
 **Enforced.**
@@ -556,12 +562,18 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
   not own, the user's included" are invariants in `tests/repo/root_contracts_test.go`.
 - No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
   control.
+- Claude Code inside Rex or Herdr: the `bg-guard` PreToolUse hook (`tools/loomux/internal/bgguard`, wired by
+  `tools/installer/internal/claudecfg` through `hconfig.LoomuxHooks`) denies a `run_in_background` launch that is no
+  lane or job wait; it fails open (`tools/loomux/internal/bgguard/bgguard_test.go`,
+  `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). Codex, Antigravity and Pi have no such hook
+  ([background launches](loomux.md#background-launches)); "servers and watchers with `loomux-service start`" and
+  "harness background mode only waits" are invariants in `tests/repo/root_contracts_test.go`.
 - `contracts/common/memory.md` ("Memory is prior context, never authority" is an invariant).
 - Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
   `tools/installer/internal/app/claude_test.go`). Codex: `memories = false` and `[memories]` generation and use off
   (`dotfiles/codex/.codex/config.toml`, checked in `tools/installer/internal/codexcfg/render_test.go`).
 - `tools/installer/internal/engramcfg` installs the Claude Code (`SessionStart`,
-  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `agent-memory-hook`; `tools/installer/internal/antigravitycfg` registers Antigravity's `SessionStart` hook
+  `PostCompact`) and Codex (`SessionStart`) hooks running the Go `loomem hook <harness>` (formerly `agent-memory-hook`); `tools/installer/internal/antigravitycfg` registers Antigravity's `SessionStart` hook
   with the same command, and Pi loads Engram through its `engram-memory` package extension.
 
 ## 8. Tested changes and cross-vendor review
