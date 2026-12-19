@@ -219,6 +219,7 @@ class SyncEntrySourcesTests(unittest.TestCase):
         "installer/tests/test_sync_entry.py": "",
         "tests/repo/compare_staged_homes.py": "",
         "tests/repo/test_installer_sources.py": "",  # this table
+        "tests/repo/installer_sources_test.go": "",  # its Go port's copy of this table (#312)
     }
 
     def test_nothing_runs_the_removed_forwarding_stubs(self) -> None:
