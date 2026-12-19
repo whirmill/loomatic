@@ -131,8 +131,10 @@ var Live = []struct {
 	{"rex", [][]string{{"check_provider_smoke.py", "--provider", "rex", "--write"}}},
 }
 
-// livePaths: the provider smoke (and the loomux binary it builds from the checkout) is checks/provider.go.
-var livePaths = map[string][]string{"claude": {engine + "checks/live.go"}, "rex": {engine + "checks/provider.go"}}
+// livePaths: the Claude auth and Pi credential probes are checks/live.go; the provider smoke (and the loomux binary it
+// builds from the checkout) is checks/provider.go.
+var livePaths = map[string][]string{"claude": {engine + "checks/live.go"}, "pi": {engine + "checks/live.go"},
+	"rex": {engine + "checks/provider.go"}}
 
 // Backends is the multiplexer backends' probes.
 var Backends = []string{"rex", "herdr"}

@@ -438,6 +438,15 @@ func TestTheProviderSmokesCheckoutLoomuxCallsForItsRuntimeAndLiveProbes(t *testi
 	}
 }
 
+// checks/live.go holds the Claude auth and the Pi credential probes: a change to it alone calls for both live probes
+// (#331 review: the Python's installer/checks/check_pi_ prefix selected pi).
+func TestTheLiveProbesFileCallsForClaudeAndPi(t *testing.T) {
+	path := "tools/installer/internal/checks/live.go"
+	if got := Selected(&Changes{Paths: []string{path}}, LiveTable()); !slices.Equal(got, []string{"pi", "claude"}) {
+		t.Errorf("live: %v", got)
+	}
+}
+
 // fable-b #14: substring matching must not select rex/herdr for unrelated words containing them.
 func TestSelectedUsesWordBoundariesForManifestDiff(t *testing.T) {
 	for diff, want := range map[string][]string{"+package = 'rexml'\n+description = 'superherdr'\n": nil,
