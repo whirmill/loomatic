@@ -1,8 +1,10 @@
 package app
 
-// The install lock's refusals and bounds (#331 N6): a directory between the home and the lock that is no real
-// directory is refused before anything is opened, every retry is paused and bounded by the timeout, and a SIGTERM or
-// SIGHUP ends the wait. Each call runs under its own hard bound, so a regression fails instead of wedging the suite.
+// The install lock's refusals and bounds (#331 N6 and its re-review): a directory between the home and the lock that
+// is no real directory, or a lock path that is no regular file, is refused before anything is opened (the latter after
+// the open too, never locked nor removed), every retry is paused and bounded by the timeout, a directory recreated
+// after a retry is released once, and a SIGTERM or SIGHUP ends the wait. Each call runs under its own hard bound, so a
+// regression fails instead of wedging the suite.
 
 import (
 	"errors"
@@ -249,5 +251,183 @@ func TestTerminatingSignalEndsTheLockWait(t *testing.T) {
 			t.Fatalf("%s: the stopped install wrote the configuration", name)
 		}
 		held.lock.Release()
+	}
+}
+
+// lockEntries lists what the lock's directory holds.
+func lockEntries(t *testing.T, home string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(home, paths.State))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+// irregularLocks are what a lock path may hold that is no lock a run holds, each with its refusal; the kind is what
+// must still be there afterwards.
+var irregularLocks = []struct {
+	name, want string
+	kind       os.FileMode
+	make       func(t *testing.T, at, outside string)
+}{
+	{"fifo", "is not a regular file: remove it", os.ModeNamedPipe, func(t *testing.T, at, _ string) {
+		if err := syscall.Mkfifo(at, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{"directory", "is not a regular file: remove it", os.ModeDir, func(t *testing.T, at, _ string) {
+		if err := os.Mkdir(at, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}},
+	{"symbolic link", "is a symbolic link: the install lock is never taken through one; remove it", os.ModeSymlink,
+		func(t *testing.T, at, outside string) {
+			symlink(t, filepath.Join(outside, "missing"), at)
+		}},
+}
+
+// checkIrregularLockRefused checks a clean refusal naming the lock path, the entry still there and nothing written.
+func checkIrregularLockRefused(t *testing.T, outcome lockOutcome, home, outside, want string, kind os.FileMode) {
+	t.Helper()
+	at := filepath.Join(home, InstallLock)
+	if outcome.lock != nil {
+		outcome.lock.Release()
+	}
+	if !asError(outcome.err, new(*bootstrapError)) || outcome.err.Error() != at+" "+want {
+		t.Fatalf("got %#v (%v), want the refusal %q naming %s", outcome.err, outcome.err, want, at)
+	}
+	if outcome.elapsed > 2*time.Second {
+		t.Fatalf("the refusal took %s", outcome.elapsed)
+	}
+	info, err := os.Lstat(at)
+	if err != nil || info.Mode().Type() != kind {
+		t.Fatalf("the refused lock path was changed: %v, %v", info, err)
+	}
+	if names := lockEntries(t, home); len(names) != 1 || names[0] != paths.InstallLockName {
+		t.Fatalf("the refused lock wrote %v", names)
+	}
+	if lexists(filepath.Join(outside, "missing")) {
+		t.Fatal("the refused lock created the link's target")
+	}
+}
+
+func TestInstallLockRefusesALockPathThatIsNoRegularFile(t *testing.T) {
+	for _, c := range irregularLocks {
+		t.Run(c.name, func(t *testing.T) {
+			root := tempHome(t)
+			home, outside := filepath.Join(root, "home"), filepath.Join(root, "outside")
+			os.MkdirAll(filepath.Join(home, paths.State), 0o777)
+			os.MkdirAll(outside, 0o777)
+			c.make(t, filepath.Join(home, InstallLock), outside)
+			open := lockOpen
+			t.Cleanup(func() { lockOpen = open })
+			opened := 0
+			lockOpen = func(path string, mode int, perm uint32) (int, error) { opened++; return open(path, mode, perm) }
+			checkIrregularLockRefused(t, acquireBounded(t, home, 300), home, outside, c.want, c.kind)
+			if opened > 0 {
+				t.Fatalf("the %s at the lock path was opened before its refusal", c.name)
+			}
+		})
+	}
+}
+
+// A non-regular file that wins the race between the check and the open is refused too: never flocked nor removed.
+func TestInstallLockRefusesANoRegularFileThatWinsTheRaceToTheOpen(t *testing.T) {
+	for _, c := range irregularLocks {
+		t.Run(c.name, func(t *testing.T) {
+			open := lockOpen
+			t.Cleanup(func() { lockOpen = open })
+			root := tempHome(t)
+			home, outside := filepath.Join(root, "home"), filepath.Join(root, "outside")
+			os.MkdirAll(filepath.Join(home, paths.State), 0o777)
+			os.MkdirAll(outside, 0o777)
+			flags := 0
+			lockOpen = func(path string, mode int, perm uint32) (int, error) {
+				flags = mode
+				if !lexists(path) {
+					c.make(t, path, outside)
+				}
+				return open(path, mode, perm)
+			}
+			checkIrregularLockRefused(t, acquireBounded(t, home, 300), home, outside, c.want, c.kind)
+			if flags&syscall.O_NONBLOCK == 0 || flags&syscall.O_NOFOLLOW == 0 {
+				t.Fatalf("the lock was opened with flags %#x, not O_NONBLOCK|O_NOFOLLOW", flags)
+			}
+		})
+	}
+}
+
+// A directory of the lock's path that a concurrent holder created and removed between the check and the creation is
+// no link to nothing: the attempt is retried, paused and bounded.
+func TestInstallLockRetriesADirectoryThatVanishedBeforeItsCreation(t *testing.T) {
+	mkdir := lockMkdir
+	t.Cleanup(func() { lockMkdir = mkdir })
+	home := filepath.Join(tempHome(t), "home")
+	os.MkdirAll(home, 0o777)
+	calls := 0
+	lockMkdir = func(path string, perm os.FileMode) error {
+		calls++
+		if calls == 1 {
+			return &os.PathError{Op: "mkdir", Path: path, Err: syscall.EEXIST} // created, then released meanwhile
+		}
+		return mkdir(path, perm)
+	}
+	outcome := acquireBounded(t, home, 5)
+	if outcome.err != nil {
+		t.Fatalf("got %v, want the lock after a retry", outcome.err)
+	}
+	outcome.lock.Release()
+	if calls < 2 {
+		t.Fatalf("%d creations: the vanished directory was not retried", calls)
+	}
+
+	calls = 0
+	lockMkdir = func(path string, _ os.FileMode) error {
+		calls++
+		return &os.PathError{Op: "mkdir", Path: path, Err: syscall.EEXIST}
+	}
+	outcome = acquireBounded(t, home, 0.3)
+	if !asError(outcome.err, new(*bootstrapError)) ||
+		!strings.Contains(outcome.err.Error(), "A directory of the install lock kept disappearing") ||
+		!strings.Contains(outcome.err.Error(), "gave up after 0.3s") {
+		t.Fatalf("got %v", outcome.err)
+	}
+	if calls < 2 || calls > 40 {
+		t.Fatalf("%d attempts in 0.3s: the retry does not pause", calls)
+	}
+}
+
+// A directory recreated after a retry is listed once, so Release removes every empty directory it created.
+func TestInstallLockReleaseRemovesADirectoryRecreatedAfterARetry(t *testing.T) {
+	open := lockOpen
+	t.Cleanup(func() { lockOpen = open })
+	home := filepath.Join(tempHome(t), "home")
+	os.MkdirAll(home, 0o777)
+	calls := 0
+	lockOpen = func(path string, mode int, perm uint32) (int, error) {
+		calls++
+		if calls == 1 { // a releasing holder removed the directory it had created
+			if err := os.Remove(filepath.Dir(path)); err != nil {
+				t.Error(err)
+			}
+			return -1, syscall.ENOENT
+		}
+		return open(path, mode, perm)
+	}
+	outcome := acquireBounded(t, home, 5)
+	if outcome.err != nil {
+		t.Fatal(outcome.err)
+	}
+	if calls != 2 {
+		t.Fatalf("%d opens, want 2", calls)
+	}
+	outcome.lock.Release()
+	if lexists(filepath.Join(home, ".local")) {
+		t.Fatalf("Release left the directories it created: %s", filepath.Join(home, ".local"))
 	}
 }

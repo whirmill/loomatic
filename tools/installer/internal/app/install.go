@@ -69,9 +69,10 @@ type HeldLock struct {
 // unlinked the inode just locked: brief, never a spin.
 const lockRetryPause = 25 * time.Millisecond
 
-// lockOpen and lockStillAtPath are the lock's open and its check that the locked inode is still the one at the path
-// (seams for the bounded-retry tests).
+// lockMkdir, lockOpen and lockStillAtPath are the creation of a directory on the lock's path, the lock's open and its
+// check that the locked inode is still the one at the path (seams for the bounded-retry and race tests).
 var (
+	lockMkdir       = os.Mkdir
 	lockOpen        = syscall.Open
 	lockStillAtPath = func(fd int, path string) bool {
 		var held, current syscall.Stat_t
@@ -79,6 +80,36 @@ var (
 			held.Ino == current.Ino
 	}
 )
+
+// lockFlags open the lock file: never through a link, and never blocking, even on a FIFO that won a race to the path.
+const lockFlags = syscall.O_RDWR | syscall.O_CREAT | syscall.O_NOFOLLOW | syscall.O_CLOEXEC | syscall.O_NONBLOCK
+
+// refuseLinkedLock and refuseIrregularLock refuse a lock path that is no regular file, as the access-only shell path
+// does: a symbolic link (to anything) or a directory, a FIFO, a socket, a device is no lock a run holds, so it is
+// never opened, locked or removed.
+func refuseLinkedLock(path string) error {
+	return runner.Errorf("%s is a symbolic link: the install lock is never taken through one; remove it", path)
+}
+
+func refuseIrregularLock(path string) error {
+	return runner.Errorf("%s is not a regular file: remove it", path)
+}
+
+// refuseLockFile refuses an existing lock path that is a symbolic link or no regular file; an absent one is created.
+func refuseLockFile(path string) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&os.ModeSymlink != 0:
+		return refuseLinkedLock(path)
+	case !info.Mode().IsRegular():
+		return refuseIrregularLock(path)
+	}
+	return nil
+}
 
 // AcquireInstallLock is AcquireInstallLockUntil with no termination check.
 func AcquireInstallLock(home string, log func(string), timeout float64) (*HeldLock, error) {
@@ -118,7 +149,9 @@ func refuseLockAncestors(home, path string) error {
 // second install waits up to timeout seconds, saying so, then fails. The holder unlinks the file before releasing it,
 // and a waiter keeps only a lock on the inode still at the path, so no two runs ever hold it at once. Every retry is
 // bounded by the timeout and paused, a directory between the home and the lock that is no real directory is refused
-// before anything is created or opened, and a non-nil error from stopped (a received SIGTERM or SIGHUP) ends the wait.
+// before anything is created or opened, a lock path that is no regular file is refused before it is opened (and after,
+// should one win a race to the path: never locked nor removed), and a non-nil error from stopped (a received SIGTERM
+// or SIGHUP) ends the wait.
 func AcquireInstallLockUntil(home string, log func(string), timeout float64, stopped func() error) (*HeldLock, error) {
 	path := filepath.Join(home, InstallLock)
 	deadline := time.Now().Add(time.Duration(timeout * float64(time.Second)))
@@ -134,6 +167,7 @@ func AcquireInstallLockUntil(home string, log func(string), timeout float64, sto
 		time.Sleep(min(pause, remaining))
 		return nil
 	}
+attempt:
 	for {
 		if stopped != nil {
 			if err := stopped(); err != nil {
@@ -155,20 +189,34 @@ func AcquireInstallLockUntil(home string, log func(string), timeout float64, sto
 			if exists(directory) {
 				continue
 			}
-			if err := os.Mkdir(directory, 0o777); err != nil {
+			if err := lockMkdir(directory, 0o777); err != nil {
 				if errors.Is(err, os.ErrExist) && exists(directory) {
 					continue // created meanwhile
 				}
-				if errors.Is(err, os.ErrExist) {
+				if errors.Is(err, os.ErrExist) && isLink(directory) {
 					// The home or a directory above it is a link to nothing (those below it were refused).
 					return nil, runner.Errorf("%s is a symbolic link to nothing: the install lock %s cannot be created "+
 						"under it; create what it points to", directory, path)
 				}
+				if errors.Is(err, os.ErrExist) {
+					// Created and removed meanwhile (a concurrent holder released the lock): take the path again.
+					if err := retry(lockRetryPause, "A directory of the install lock kept disappearing"); err != nil {
+						return nil, err
+					}
+					continue attempt
+				}
 				return nil, err
 			}
-			created = append(created, directory)
+			// Recreated after a retry, it is listed once: Release removes the empty directories up to the first
+			// it cannot remove.
+			if !slices.Contains(created, directory) {
+				created = append(created, directory)
+			}
 		}
-		fd, err := lockOpen(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600)
+		if err := refuseLockFile(path); err != nil {
+			return nil, err
+		}
+		fd, err := lockOpen(path, lockFlags, 0o600)
 		if errors.Is(err, syscall.ENOENT) {
 			// A releasing holder removed a directory it had created: recreate it.
 			if err := retry(lockRetryPause, "A directory of the install lock kept disappearing"); err != nil {
@@ -176,8 +224,22 @@ func AcquireInstallLockUntil(home string, log func(string), timeout float64, sto
 			}
 			continue
 		}
-		if err != nil {
+		switch {
+		case errors.Is(err, syscall.ELOOP): // a link won a race to the path
+			return nil, refuseLinkedLock(path)
+		case errors.Is(err, syscall.EISDIR): // a directory did
+			return nil, refuseIrregularLock(path)
+		case err != nil:
 			return nil, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		var opened syscall.Stat_t
+		if err := syscall.Fstat(fd, &opened); err != nil {
+			syscall.Close(fd)
+			return nil, &os.PathError{Op: "fstat", Path: path, Err: err}
+		}
+		if uint32(opened.Mode)&syscall.S_IFMT != syscall.S_IFREG {
+			syscall.Close(fd) // a FIFO, socket or device won a race to the path: never locked nor removed
+			return nil, refuseIrregularLock(path)
 		}
 		if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			syscall.Close(fd)
