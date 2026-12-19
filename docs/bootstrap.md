@@ -31,7 +31,8 @@ of the former `sync.py`; no command at all (or only `--`) is `install`, as the i
 needs mise's Go: the components' Go commands build with it alone, so with only a `go` on `PATH` an install changes
 nothing and exits 69 like a machine without Go (never a sync that switches hooks to commands it could not build).
 Every run holds a shared `flock` on `~/.cache/loomatic/installer.lock` (`flock(1)` or `perl`) until the installer
-exits, and a build removes the other builds only while it can hold that lock exclusively, so syncs of different
+exits (it writes through no symbolic link there: one at `loomatic`, `installer`, `installer.lock` or an entry's
+directory fails with exit 70 before anything is written), and a build removes the other builds only while it can hold that lock exclusively, so syncs of different
 checkouts at once never remove a build another one runs; a broken entry (a directory or an empty file) is rebuilt. The
 build is offline (`GOPROXY=off`) from the module cache; only an explicit install (`install` without
 `--skip-dependency-install`, `--dry-run` or `--help`) downloads a module `go.sum` pins that the cache lacks. Without
@@ -78,7 +79,9 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
   no `--profile`) runs `installer/bootstrap`'s pure-shell path (owner, #311): no mise, Go or download; the same files,
   backups, record and manual steps as the Go installer (`tools/installer/internal/syncmain`'s comparison test), `--yes`,
   `--profile` and `--skip-dependency-install` (a no-op there) only (not `--home`: it installs into `$HOME`), the
-  home's install lock held as the Go installer holds it, and a symbolic link at any path it would write or on the way
+  home's install lock held as the Go installer holds it (with `perl`, else `flock(1)` with GNU `stat` and `/dev/fd`;
+  without them, or with a directory or an unopenable file at the lock's path, it fails before waiting or writing), and
+  a symbolic link at any path it would write or on the way
   there from the home (a link to nothing too; the state, backup and lock paths included) refused before it writes
   anything, rather than reconciled, so it never writes outside the home.
   `forge-task finish` skips the machine, with that reason (`[post_merge.skip]`): update it by hand (`git pull`, then
