@@ -3,17 +3,18 @@ package repo
 // The port of test_ci_paths.py (#312): the per-unit CI's path filters (stage 7f, #174): each unit workflow runs exactly
 // when a change reaches its closure.
 //
-// A unit's closure comes from the manifests: its own directory; the `reads` of its declaration (a Python member's
-// [tool.loomatic], a Node package's "loomatic", a Go unit's tools/<unit>/unit.toml); the runtime code of every member
-// it depends on (its dev group's workspace members and its `uses`, each with its own `uses` in turn); the files its
-// workflow installs from (.python-version, pyproject.toml, uv.lock; package.json, package-lock.json; a Go unit's
-// go.mod, go.sum, internal/ and tests/gokit) and the workflow files, without a pattern another one covers. A Python or
-// Node unit whose `uses` reach a Go unit gets go.mod, go.sum and internal/ and the `go` input. Each unit workflow's
-// on.pull_request.paths (read by a narrow reader of the one canonical block form, failing on any other), that closure
-// and the unit's [[expected_jobs]] entry of .agents/forge.toml must be equal. The workflows run every test of their
-// unit, pr-gate always runs (the Go repository tests included: tests/repo, tests/dotfiles and tests/pi-testkit in its
-// Go step), a change to a doc no unit reads runs no unit, no pull request workflow names macOS, and nightly.yml runs
-// every unit on Ubuntu and macOS (go-core: the shared packages, the Go test kit and the Go repository tests, on both).
+// A unit is a Go unit (tools/<unit>/unit.toml) or a Node package (pi-packages/<name>); Loomatic has no Python unit
+// since #312 (a pyproject.toml at the root or in a tools/ directory fails the check). A unit's closure comes from the
+// manifests: its own directory; the `reads` of its declaration (a Node package's "loomatic", a Go unit's unit.toml);
+// the runtime code of every unit it uses (its `uses`, each with its own `uses` in turn); the files its workflow
+// installs from (package.json, package-lock.json; a Go unit's go.mod, go.sum, internal/ and tests/gokit) and the
+// workflow files, without a pattern another one covers. A Node unit whose `uses` reach a Go unit gets go.mod, go.sum
+// and internal/ and the `go` input. Each unit workflow's on.pull_request.paths (read by a narrow reader of the one
+// canonical block form, failing on any other), that closure and the unit's [[expected_jobs]] entry of
+// .agents/forge.toml must be equal. The workflows run every test of their unit, pr-gate always runs Go and Node only
+// (the Go repository tests included: tests/repo, tests/dotfiles and tests/pi-testkit in its Go step), a change to a doc
+// no unit reads runs no unit, no pull request workflow names macOS, and nightly.yml runs every unit on Ubuntu and
+// macOS (go-core: the shared packages, the Go test kit and the Go repository tests, on both); no workflow runs Python.
 
 import (
 	"encoding/json"
@@ -28,17 +29,31 @@ import (
 )
 
 var (
-	ciPythonFiles = []string{".python-version", "pyproject.toml", "uv.lock"}
-	ciNodeFiles   = []string{"package.json", "package-lock.json"}
-	ciGoFiles     = []string{"go.mod", "go.sum", "internal", "tests/gokit"} // the module, its shared packages, the kit
-	// What a Python or Node unit running a Go unit's command builds it from: the module and its shared packages.
+	ciNodeFiles = []string{"package.json", "package-lock.json"}
+	ciGoFiles   = []string{"go.mod", "go.sum", "internal", "tests/gokit"} // the module, its shared packages, the kit
+	// What a Node unit running a Go unit's command builds it from: the module and its shared packages.
 	ciGoBuildFiles = []string{"go.mod", "go.sum", "internal"}
-	// nightly's job for the shared packages, the Go test kit and the Go repository tests, on Ubuntu and macOS.
+	// nightly's job for the shared packages, the Go test kit, the staged-homes comparison and the Go repository tests,
+	// on Ubuntu and macOS.
 	goCoreJob      = "go-core"
-	goCorePackages = []string{"./internal/...", "./tests/gokit/...", "./tests/repo/...", "./tests/dotfiles/...",
-		"./tests/pi-testkit/..."}
-	ciReusable = map[string]string{"python": "_python-unit.yml", "node": "_node-unit.yml", "go": "_go-unit.yml"}
+	goCorePackages = []string{"./internal/...", "./tests/gokit/...", "./tests/stagedhomes/...", "./tests/repo/...",
+		"./tests/dotfiles/...", "./tests/pi-testkit/..."}
+	ciReusable = map[string]string{"node": "_node-unit.yml", "go": "_go-unit.yml"}
+	// ciPythonTools are the Python toolchain's words no workflow step runs any more (#312): Loomatic runs no Python.
+	ciPythonTools = regexp.MustCompile(`(?i)\b(?:python3?|pytest|ruff|uv|uvx)\b|setup-uv|setup-python`)
 )
+
+// pythonSteps is the lines of a workflow outside its comments and its paths items (a user tool's file, such as
+// installer/uv-tools.toml, may be one) that name the Python toolchain.
+func pythonSteps(text string) []string {
+	var found []string
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") && !ciPathItem.MatchString(line) && ciPythonTools.MatchString(line) {
+			found = append(found, strings.TrimSpace(line))
+		}
+	}
+	return found
+}
 
 type ciUnit struct {
 	name, kind, directory string
@@ -58,14 +73,15 @@ func (r ciRepo) toml(relative string) map[string]any {
 
 func (r ciRepo) relative(path string) string { return rel(r.t, r.root, path) }
 
-// pythonMembers is the workspace members by short name (their directory's name).
-func (r ciRepo) pythonMembers() map[string]string {
-	found := map[string]string{}
-	for _, pattern := range stringList(r.t, table(r.toml("pyproject.toml"), "tool", "uv", "workspace")["members"]) {
-		for _, path := range glob(r.t, r.root, pattern+"/pyproject.toml") {
-			found[filepath.Base(filepath.Dir(path))] = filepath.Dir(path)
+// pythonProjects is the Python project files at the root and in the tools/ directories: none since #312.
+func (r ciRepo) pythonProjects() []string {
+	var found []string
+	for _, pattern := range []string{"pyproject.toml", "uv.lock", "tools/*/pyproject.toml"} {
+		for _, path := range glob(r.t, r.root, pattern) {
+			found = append(found, r.relative(path))
 		}
 	}
+	slices.Sort(found)
 	return found
 }
 
@@ -78,71 +94,19 @@ func (r ciRepo) goUnits() map[string]string {
 	return found
 }
 
-// members is every member a unit may use: the Python workspace members and the Go units, one kind per unit.
-func (r ciRepo) members() (map[string]string, error) {
-	python, gounits := r.pythonMembers(), r.goUnits()
-	var both []string
-	for name := range python {
-		if _, ok := gounits[name]; ok {
-			both = append(both, name)
-		}
-	}
-	if len(both) > 0 {
-		slices.Sort(both)
-		return nil, fmt.Errorf("a unit is either a Python workspace member or a Go unit (unit.toml), not both: %v", both)
-	}
-	found := maps.Clone(python)
-	maps.Copy(found, gounits)
-	return found, nil
-}
+// members is every member a unit may use: the Go units (a Node package uses Go units only).
+func (r ciRepo) members() map[string]string { return r.goUnits() }
 
-// declaration is a member's [tool.loomatic] table (pyproject.toml) or its unit.toml (a Go unit).
+// declaration is a Go unit's unit.toml.
 func (r ciRepo) declaration(path string) map[string]any {
-	if isFile(filepath.Join(path, "unit.toml")) {
-		return r.toml(r.relative(filepath.Join(path, "unit.toml")))
-	}
-	return table(r.toml(r.relative(filepath.Join(path, "pyproject.toml"))), "tool", "loomatic")
-}
-
-// workspaceDevDeps is the short names of the workspace members in a pyproject's dev group.
-func workspaceDevDeps(t *testing.T, project map[string]any, names map[string]string) []string {
-	sources := table(project, "tool", "uv", "sources")
-	var found []string
-	dev, _ := table(project, "dependency-groups")["dev"].([]any)
-	for _, item := range dev {
-		name, ok := item.(string)
-		if ok && table(sources, name)["workspace"] == true {
-			found = append(found, names[name])
-		}
-	}
-	return found
-}
-
-func (r ciRepo) projectNames(python map[string]string) map[string]string {
-	names := map[string]string{}
-	for short, path := range python {
-		names[table(r.toml(r.relative(filepath.Join(path, "pyproject.toml"))), "project")["name"].(string)] = short
-	}
-	return names
+	return r.toml(r.relative(filepath.Join(path, "unit.toml")))
 }
 
 func (r ciRepo) units() (map[string]ciUnit, error) {
-	python := r.pythonMembers()
-	if _, err := r.members(); err != nil {
-		return nil, err
+	if projects := r.pythonProjects(); len(projects) > 0 {
+		return nil, fmt.Errorf("Loomatic has no Python unit since #312 (a unit is a Go unit or a Node package): %v", projects)
 	}
-	names := r.projectNames(python)
 	found := map[string]ciUnit{}
-	for short, path := range python {
-		if short == "testkit" { // a kit, run by pr-gate
-			continue
-		}
-		project := r.toml(r.relative(filepath.Join(path, "pyproject.toml")))
-		loomatic := table(project, "tool", "loomatic")
-		relative := r.relative(path)
-		found[short] = ciUnit{short, "python", relative, []string{relative},
-			append(workspaceDevDeps(r.t, project, names), stringList(r.t, loomatic["uses"])...), stringList(r.t, loomatic["reads"])}
-	}
 	for short, path := range r.goUnits() {
 		declared := r.toml(r.relative(filepath.Join(path, "unit.toml")))
 		for key := range declared {
@@ -210,16 +174,8 @@ func (r ciRepo) runtime(short string, members map[string]string, seen map[string
 	return found
 }
 
-func (r ciRepo) mustMembers() map[string]string {
-	members, err := r.members()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return members
-}
-
 func (r ciRepo) reaches(unit ciUnit, directories map[string]string) bool {
-	members := r.mustMembers()
+	members := r.members()
 	targets := map[string]bool{}
 	for _, path := range directories {
 		targets[r.relative(path)] = true
@@ -237,10 +193,7 @@ func (r ciRepo) reaches(unit ciUnit, directories map[string]string) bool {
 // reachesGo is whether a unit's `uses` (and theirs, in turn) reach a Go unit: it runs a Go command.
 func (r ciRepo) reachesGo(unit ciUnit) bool { return r.reaches(unit, r.goUnits()) }
 
-// reachesPython is whether a unit's `uses` reach a Python member: it runs a Python CLI.
-func (r ciRepo) reachesPython(unit ciUnit) bool { return r.reaches(unit, r.pythonMembers()) }
-
-// goInputProblems: a Python or Node unit whose `uses` reach a Go unit needs `go: true` on every job of its workflow.
+// goInputProblems: a Node unit whose `uses` reach a Go unit needs `go: true` on every job of its workflow.
 func (r ciRepo) goInputProblems(unit ciUnit, called []ciJob) []string {
 	if unit.kind == "go" || !r.reachesGo(unit) {
 		return nil
@@ -263,13 +216,6 @@ func (r ciRepo) hasFiles(unit ciUnit, keep func(path string) bool) bool {
 	return false
 }
 
-func (r ciRepo) hasPythonTests(unit ciUnit) bool {
-	return r.hasFiles(unit, func(path string) bool {
-		base := filepath.Base(path)
-		return strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py")
-	})
-}
-
 func (r ciRepo) hasNodeTests(unit ciUnit) bool {
 	return r.hasFiles(unit, func(path string) bool {
 		base := filepath.Base(path)
@@ -277,24 +223,16 @@ func (r ciRepo) hasNodeTests(unit ciUnit) bool {
 	})
 }
 
-// rootDevDeps is the root dev group's workspace members (the engine and the test kit).
-func (r ciRepo) rootDevDeps() []string {
-	return workspaceDevDeps(r.t, r.toml("pyproject.toml"), r.projectNames(r.pythonMembers()))
-}
-
 func (r ciRepo) closure(unit ciUnit) []string {
-	members := r.mustMembers()
+	members := r.members()
 	paths := map[string]bool{r.pattern(unit.directory): true}
 	for _, read := range unit.reads {
 		paths[r.pattern(read)] = true
 	}
-	addRuntime := func(dep string) {
+	for _, dep := range unit.deps {
 		for directory := range r.runtime(dep, members, map[string]bool{}) {
 			paths[r.pattern(directory)] = true
 		}
-	}
-	for _, dep := range unit.deps {
-		addRuntime(dep)
 	}
 	if unit.kind != "go" && r.reachesGo(unit) {
 		for _, item := range ciGoBuildFiles {
@@ -302,11 +240,6 @@ func (r ciRepo) closure(unit ciUnit) []string {
 		}
 	}
 	switch unit.kind {
-	case "python":
-		for _, item := range ciPythonFiles {
-			paths[item] = true
-		}
-		paths[".github/workflows/_python-unit.yml"] = true
 	case "go":
 		for _, item := range ciGoFiles {
 			paths[r.pattern(item)] = true
@@ -317,17 +250,6 @@ func (r ciRepo) closure(unit ciUnit) []string {
 			paths[item] = true
 		}
 		paths[".github/workflows/_node-unit.yml"] = true
-		if r.reachesPython(unit) {
-			paths[".python-version"] = true
-		}
-		if r.hasPythonTests(unit) {
-			for _, item := range ciPythonFiles {
-				paths[item] = true
-			}
-			for _, dep := range r.rootDevDeps() {
-				addRuntime(dep)
-			}
-		}
 	}
 	paths[".github/workflows/unit-"+unit.name+".yml"] = true
 	var found []string
@@ -349,13 +271,10 @@ func (r ciRepo) closure(unit ciUnit) []string {
 var (
 	nodeDocRead = regexp.MustCompile(`(?:join|resolve)\(\s*root\s*,\s*["'](docs(?:/[^"']*)?)["']`)
 	goDocRead   = regexp.MustCompile(`(?:RepoPath\(\s*\w+\s*,\s*|Join\(\s*(?:\w*[Rr]oot|[A-Z][A-Z0-9_]*)\s*,\s*|ReadFile\(\s*)"(docs(?:/[^"]*)?)"`)
-	// A Python path join of an upper-case module constant with a "docs" string (the Python's ast rule, read as text:
-	// NAME / "docs...").
-	pythonDocRead = regexp.MustCompile(`\b([A-Z][A-Z0-9_]*)\s*/\s*["'](docs(?:/[^"']*)?)["']`)
 )
 
-// docReads is the repository docs a unit's code and suites read in place (every .py, .mjs and .go under its
-// directory).
+// docReads is the repository docs a unit's code and suites read in place (every .mjs and .go under its directory;
+// the GPU kits' remote Python runs on a rented machine and reads no repository doc).
 func (r ciRepo) docReads(unit ciUnit) map[string]bool {
 	found := map[string]bool{}
 	for _, path := range walkFiles(r.t, filepath.Join(r.root, unit.directory), nil) {
@@ -365,8 +284,6 @@ func (r ciRepo) docReads(unit ciUnit) map[string]bool {
 		var pattern *regexp.Regexp
 		group := 1
 		switch filepath.Ext(path) {
-		case ".py":
-			pattern, group = pythonDocRead, 2
 		case ".mjs":
 			pattern = nodeDocRead
 		case ".go":
@@ -551,12 +468,12 @@ func ciMatches(path string, patterns []string) bool {
 
 func checkoutCI(t *testing.T) ciRepo { return ciRepo{t, repoRoot(t)} }
 
-func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
+func TestTheElevenUnitsAndSixteenWorkflowFiles(t *testing.T) {
 	r := checkoutCI(t)
 	// The dotfiles' configuration tests (tests/dotfiles) are Go since #312, no unit of their own: pr-gate's Go step
 	// runs them on every pull request, nightly's go-core on Ubuntu and macOS (goCorePackages).
-	if _, found := table(r.toml("pyproject.toml"), "tool", "loomatic")["dotfiles"]; found || !slices.Contains(goCorePackages, "./tests/dotfiles/...") {
-		t.Error("the dotfiles' configuration tests: a unit of their own again, or not in go-core")
+	if !slices.Contains(goCorePackages, "./tests/dotfiles/...") {
+		t.Error("the dotfiles' configuration tests are not in go-core")
 	}
 	units := slices.Sorted(maps.Keys(r.mustUnits()))
 	want := []string{"discord", "engram", "forge", "gpu", "helpers", "installer", "loomux",
@@ -565,13 +482,46 @@ func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 		t.Errorf("units: %v", units)
 	}
 	files := names(t, filepath.Join(r.root, ".github/workflows"))
-	expected := []string{"_python-unit.yml", "_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "nightly.yml", "nightly-rerun.yml"}
+	// No _python-unit.yml since #312: no unit runs Python.
+	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "nightly.yml", "nightly-rerun.yml"}
 	for _, name := range want {
 		expected = append(expected, "unit-"+name+".yml")
 	}
 	slices.Sort(expected)
-	if !slices.Equal(files, expected) || len(files) != 17 {
+	if !slices.Equal(files, expected) || len(files) != 16 {
 		t.Errorf("workflow files: %v", files)
+	}
+}
+
+func TestNoWorkflowRunsPython(t *testing.T) {
+	// #312: Loomatic runs no Python; its CI sets up none and runs no pytest, ruff or uv (the GPU kits' remote scripts
+	// run on the rented machine; Semgrep's Python rules read them as text).
+	for _, file := range names(t, filepath.Join(repoRoot(t), ".github/workflows")) {
+		if steps := pythonSteps(workflow(t, file)); len(steps) > 0 {
+			t.Errorf("%s runs Python: %q", file, steps)
+		}
+	}
+}
+
+func TestThePythonStepFinderSeesTheToolchain(t *testing.T) {
+	text := "# uv run --locked pytest: a comment\n      - \"installer/uv-tools.toml\"\n      - uses: astral-sh/setup-uv@x\n" +
+		"        run: uv sync --locked\n        run: uv run --locked ruff check\n        run: python3 --version\n" +
+		"        run: node --test\n        python-tests: true\n"
+	want := []string{"- uses: astral-sh/setup-uv@x", "run: uv sync --locked", "run: uv run --locked ruff check",
+		"run: python3 --version", "python-tests: true"}
+	if got := pythonSteps(text); !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestAPythonProjectIsNoUnit(t *testing.T) {
+	// A pyproject.toml (or uv.lock) at the root or in a tools/ directory would bring back a Python unit: refused.
+	for _, file := range []string{"pyproject.toml", "uv.lock", "tools/forge/pyproject.toml"} {
+		r := syntheticRepo(t)
+		writeFile(t, filepath.Join(r.root, file), "[project]\nname = \"x\"\n")
+		if _, err := r.units(); err == nil || !strings.Contains(err.Error(), "no Python unit") || !strings.Contains(err.Error(), file) {
+			t.Errorf("%s: %v", file, err)
+		}
 	}
 }
 
@@ -661,29 +611,6 @@ func TestTheUnitWorkflowRunsEveryTestOfItsUnitOnUbuntuForReadyPullRequests(t *te
 			t.Errorf("%s: %v", file, problems)
 		}
 		switch unit.kind {
-		case "python":
-			var run []string
-			for _, job := range called {
-				run = append(run, strings.Fields(job.inputs["pytest-paths"])...)
-			}
-			var tests []string
-			for _, root := range unit.tests {
-				for _, path := range walkFiles(t, filepath.Join(r.root, root), nil) {
-					if base := filepath.Base(path); strings.HasPrefix(base, "test_") && strings.HasSuffix(base, ".py") {
-						tests = append(tests, path)
-					}
-				}
-			}
-			if len(tests) == 0 {
-				t.Errorf("%s: no test", file)
-			}
-			for _, path := range tests {
-				if !slices.ContainsFunc(run, func(directory string) bool {
-					return strings.HasPrefix(path, filepath.Join(r.root, directory)+"/") || path == filepath.Join(r.root, directory)
-				}) {
-					t.Errorf("%s runs no pytest path over %s", file, r.relative(path))
-				}
-			}
 		case "go":
 			var shards [][]string
 			var all []string
@@ -706,10 +633,8 @@ func TestTheUnitWorkflowRunsEveryTestOfItsUnitOnUbuntuForReadyPullRequests(t *te
 			if job.inputs["package"] != unit.directory {
 				t.Errorf("%s: package %s", file, job.inputs["package"])
 			}
-			if (job.inputs["node-tests"] == "true") != r.hasNodeTests(unit) ||
-				(job.inputs["python-tests"] == "true") != r.hasPythonTests(unit) ||
-				(job.inputs["python"] == "true") != r.reachesPython(unit) {
-				t.Errorf("%s: node-tests, python-tests or python do not follow the package", file)
+			if (job.inputs["node-tests"] == "true") != r.hasNodeTests(unit) {
+				t.Errorf("%s: node-tests does not follow the package", file)
 			}
 		}
 	}
@@ -794,8 +719,8 @@ func TestPRGateAlwaysRunsOnReadyPullRequestsIntoMain(t *testing.T) {
 	if checks := stringList(t, tomlMap(t, ".agents/forge.toml")["required_checks"]); !slices.Equal(checks, []string{"pr-gate"}) {
 		t.Errorf("required_checks: %v", checks)
 	}
-	for _, step := range []string{"uv run --locked ruff check", "uv lock --check", "npm ci --dry-run",
-		"uv run --locked pytest tests/repo tests/testkit -n auto", "node --test",
+	// Go and Node only (#312): no Python step (TestNoWorkflowRunsPython).
+	for _, step := range []string{"npm ci --dry-run", "node --test tests/pi-testkit/test_*.mjs",
 		// The Go step: the modules go.sum pins downloaded and verified, then the whole module and the Go repository
 		// tests (zsh for tests/dotfiles').
 		"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`,
@@ -895,10 +820,8 @@ func TestLoomuxRunsShardedByGoPackageTheSameInNightlyWithARaceJob(t *testing.T) 
 // nodeChecks is a Node job's packages, each with the checks it runs: its line's words and the job-wide flags.
 func nodeChecks(t *testing.T, job ciJob) map[string][]string {
 	var wide []string
-	for _, flag := range []string{"node-tests", "python-tests"} {
-		if job.inputs[flag] == "true" {
-			wide = append(wide, flag)
-		}
+	if job.inputs["node-tests"] == "true" {
+		wide = append(wide, "node-tests")
 	}
 	found := map[string][]string{}
 	for _, line := range strings.Split(job.inputs["package"], "\n") {
@@ -908,7 +831,7 @@ func nodeChecks(t *testing.T, job ciJob) map[string][]string {
 		}
 		checks := slices.Clone(wide)
 		for _, word := range fields[1:] {
-			if word != "node-tests" && word != "python-tests" {
+			if word != "node-tests" {
 				t.Fatalf("%s: %q", job.id, line)
 			}
 			checks = append(checks, word)
@@ -921,7 +844,7 @@ func nodeChecks(t *testing.T, job ciJob) map[string][]string {
 
 var spawnsPythonPattern = regexp.MustCompile(`\b(?:execFileSync|execFile|spawnSync|spawn)\(\s*["']python3["']`)
 
-// spawnsPython is whether a Node package's tests run python3 themselves.
+// spawnsPython is whether a Node package's tests run python3 themselves: none may (#312), no workflow sets one up.
 func spawnsPython(t *testing.T, pkg string) bool {
 	for _, path := range walkFiles(t, filepath.Join(repoRoot(t), pkg), nil) {
 		base := filepath.Base(path)
@@ -950,8 +873,8 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 			on[runner] = append(on[runner], job)
 		}
 	}
-	// macOS runners are scarce (stage 17, #240): verify as its own job, the rest in two, the Go units in one and
-	// go-core; no ruff.
+	// macOS runners are scarce (stage 17, #240): verify as its own job, the Node packages in one, the Go units in one
+	// and go-core.
 	goUnits := map[string]ciUnit{}
 	for name, unit := range units {
 		if unit.kind == "go" {
@@ -963,7 +886,7 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 		macos = append(macos, job.id)
 	}
 	slices.Sort(macos)
-	want := []string{"verify", "python-units-macos", "node-units-macos", goCoreJob}
+	want := []string{"verify", "node-units-macos", goCoreJob}
 	if len(goUnits) > 0 {
 		want = append(want, "go-units-macos")
 	}
@@ -974,57 +897,7 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 	if problems := r.goJobsFollowTheDesign(goUnits, on); len(problems) > 0 {
 		t.Errorf("%v", problems)
 	}
-	ruff := slices.IndexFunc(called, func(job ciJob) bool { return job.id == "ruff" })
-	if ruff < 0 || !slices.Equal(jobOSes(t, called[ruff]), []string{"ubuntu-latest"}) {
-		t.Error("ruff runs on Ubuntu only")
-	}
-	roots := map[string][]string{}
-	for name, unit := range units {
-		if unit.kind == "python" {
-			roots[name] = unit.tests
-		}
-	}
-	unitsOf := func(paths []string) map[string]bool {
-		found := map[string]bool{}
-		for name, tests := range roots {
-			for _, root := range tests {
-				for _, path := range paths {
-					if within(root, path) || within(path, root) {
-						found[name] = true
-					}
-				}
-			}
-		}
-		return found
-	}
 	for runner, runs := range on {
-		var invocations [][]string
-		for _, job := range runs {
-			for _, line := range strings.Split(job.inputs["pytest-paths"], "\n") {
-				if fields := strings.Fields(line); len(fields) > 0 || line != "" {
-					invocations = append(invocations, fields)
-				}
-			}
-		}
-		for _, paths := range invocations {
-			if len(unitsOf(paths)) > 1 {
-				t.Errorf("%s: %v runs several units in one invocation", runner, paths)
-			}
-		}
-		for name := range roots {
-			if !slices.ContainsFunc(invocations, func(paths []string) bool {
-				found := unitsOf(paths)
-				return len(found) == 1 && found[name]
-			}) {
-				t.Errorf("%s: no invocation of %s", runner, name)
-			}
-		}
-		if !slices.ContainsFunc(invocations, func(paths []string) bool {
-			// The Python tests left on the Python test kit (tests/pi-testkit's Python side is Go since #312).
-			return slices.Equal(paths, []string{"tests/repo", "tests/testkit"})
-		}) {
-			t.Errorf("%s: no repository suites' invocation", runner)
-		}
 		packages := map[string]bool{}
 		for _, job := range runs {
 			if _, ok := job.inputs["package"]; ok {
@@ -1046,21 +919,15 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 				continue
 			}
 			for pkg := range nodeChecks(t, job) {
-				if spawnsPython(t, pkg) && job.inputs["python"] != "true" {
-					t.Errorf("%s: %s runs python3 without the pinned one", job.id, pkg)
+				if spawnsPython(t, pkg) {
+					t.Errorf("%s: %s runs python3, which no workflow sets up (#312)", job.id, pkg)
 				}
 			}
 		}
 	}
-	if !spawnsPython(t, "tests/pi-testkit") {
-		t.Error("tests/pi-testkit's tests no longer run python3: update this check")
-	}
 	// Ubuntu: one job per unit, as the pull request workflows run them.
 	ubuntuChecks := map[string][]string{}
 	for _, job := range on["ubuntu-latest"] {
-		if paths, ok := job.inputs["pytest-paths"]; ok && (strings.Contains(paths, "\n") || len(unitsOf(strings.Fields(paths))) > 1) {
-			t.Errorf("%s: more than one unit", job.id)
-		}
 		if _, ok := job.inputs["package"]; ok {
 			checks := nodeChecks(t, job)
 			if len(checks) != 1 {
@@ -1070,12 +937,9 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 		}
 	}
 	// macOS: the same checks per package as its Ubuntu job, and the job's timeout the sum of its parts'.
-	var pythonGroup, nodeGroup ciJob
+	var nodeGroup ciJob
 	for _, job := range on["macos-latest"] {
-		switch job.id {
-		case "python-units-macos":
-			pythonGroup = job
-		case "node-units-macos":
+		if job.id == "node-units-macos" {
 			nodeGroup = job
 		}
 	}
@@ -1083,20 +947,10 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 	if !maps.EqualFunc(nodeGroupChecks, ubuntuChecks, slices.Equal) {
 		t.Errorf("node-units-macos checks %v, Ubuntu's %v", nodeGroupChecks, ubuntuChecks)
 	}
-	if slices.ContainsFunc(on["ubuntu-latest"], func(job ciJob) bool {
-		_, isNode := job.inputs["package"]
-		return isNode && job.inputs["python"] == "true"
-	}) && nodeGroup.inputs["python"] != "true" {
-		t.Error("node-units-macos lacks python")
-	}
-	lines := strings.Split(pythonGroup.inputs["pytest-paths"], "\n")
-	if minutes, _ := strconv.Atoi(pythonGroup.inputs["timeout-minutes"]); minutes != len(lines)*reusableTimeout(t, "_python-unit.yml") {
-		t.Error("python-units-macos: its timeout is not the sum of its parts'")
-	}
 	if minutes, _ := strconv.Atoi(nodeGroup.inputs["timeout-minutes"]); minutes != len(nodeGroupChecks)*reusableTimeout(t, "_node-unit.yml") {
 		t.Error("node-units-macos: its timeout is not the sum of its parts'")
 	}
-	// No Python test left runs zsh: tests/dotfiles' configuration tests are Go since #312 (go-core, with zsh).
+	// tests/dotfiles' configuration tests are Go since #312 (go-core, with zsh).
 	if goCore := slices.IndexFunc(on["macos-latest"], func(job ciJob) bool { return job.id == goCoreJob }); goCore < 0 ||
 		on["macos-latest"][goCore].inputs["zsh"] != "true" {
 		t.Error("go-core on macOS lacks zsh")
@@ -1108,8 +962,9 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInSixJobs(t *testing.T)
 		}
 	}
 	joined := strings.Join(steps, "\n")
-	if !strings.Contains(joined, "installer/sync verify") || strings.Contains(joined, "sync.py") || !strings.Contains(joined, "uv run --locked ruff check") {
-		t.Error("nightly does not verify or lint")
+	// No ruff job since #312 (Loomatic lints no Python of its own; TestNoWorkflowRunsPython).
+	if !strings.Contains(joined, "installer/sync verify") || strings.Contains(joined, "sync.py") {
+		t.Error("nightly does not verify")
 	}
 }
 
@@ -1236,9 +1091,6 @@ func TestNightlySetsUpWhatEachUnitWorkflowSetsUp(t *testing.T) {
 				continue
 			}
 			key := "package"
-			if unit.kind == "python" {
-				key = "pytest-paths"
-			}
 			var twins []ciJob
 			for _, other := range ubuntu {
 				if value, ok := other.inputs[key]; ok && value == job.inputs[key] {
@@ -1257,14 +1109,13 @@ func TestNightlySetsUpWhatEachUnitWorkflowSetsUp(t *testing.T) {
 	}
 }
 
-// syntheticRepo is a repository with one Go unit (demo) using a Go unit (other) that uses a Python member (mux),
-// beside a Python unit (forge) using mux: the go kind's closure.
+// syntheticRepo is a repository with one Go unit (demo) using a Go unit (other) that uses a third Go unit (mux): the
+// go kind's closure, through `uses` in turn.
 func syntheticRepo(t *testing.T) ciRepo {
 	root := t.TempDir()
 	for relative, content := range map[string]string{
-		"pyproject.toml":                        "[tool.uv.workspace]\nmembers = [\"tools/mux\", \"tools/forge\"]\n",
-		"tools/mux/pyproject.toml":              "[project]\nname = \"loomatic-mux\"\n[tool.loomatic]\nuses = []\n",
-		"tools/forge/pyproject.toml":            "[project]\nname = \"loomatic-forge\"\n[tool.loomatic]\nuses = [\"mux\"]\n",
+		"tools/mux/unit.toml":                   "uses = []\nreads = []\n",
+		"tools/mux/cmd/mux/main.go":             "package main\n\nfunc main() {}\n",
 		"tools/demo/unit.toml":                  "uses = [\"other\"]\nreads = [\"docs/demo.md\"]\n",
 		"tools/demo/cmd/demo/main.go":           "package main\n\nfunc main() {}\n",
 		"tools/demo/internal/core/core_test.go": "package core\n",
@@ -1300,7 +1151,7 @@ func TestTheNightlyGoDesignOnASyntheticUnit(t *testing.T) {
 	r := syntheticRepo(t)
 	goUnits := map[string]ciUnit{}
 	for name, unit := range r.mustUnits() {
-		if unit.kind == "go" {
+		if unit.kind == "go" && name != "mux" { // the design on demo and other (mux: their used unit)
 			goUnits[name] = unit
 		}
 	}
@@ -1362,7 +1213,7 @@ func TestNightlyRunsTheSharedGoPackagesTheTestKitAndTheRepositoryTestsOnUbuntuAn
 	synthetic := syntheticRepo(t)
 	syntheticUnits := map[string]ciUnit{}
 	for name, unit := range synthetic.mustUnits() {
-		if unit.kind == "go" {
+		if unit.kind == "go" && name != "mux" { // demo and other (mux: their used unit)
 			syntheticUnits[name] = unit
 		}
 	}
@@ -1464,9 +1315,6 @@ func TestTheClosuresFollowTheDeclarations(t *testing.T) {
 	closures := map[string][]string{}
 	for name, unit := range units {
 		closures[name] = r.closure(unit)
-		if (unit.kind == "python" || r.hasPythonTests(unit)) && !slices.Contains(closures[name], "tests/testkit/**") {
-			t.Errorf("%s: no tests/testkit/**", name)
-		}
 		if unit.kind == "go" {
 			for _, item := range []string{"go.mod", "go.sum", "internal/**", "tests/gokit/**"} {
 				if !slices.Contains(closures[name], item) {
@@ -1478,10 +1326,6 @@ func TestTheClosuresFollowTheDeclarations(t *testing.T) {
 	has := func(name, item string) bool { return slices.Contains(closures[name], item) }
 	if !has("forge", "tools/loomux/**") || !has("pi-gpu", "tools/loomux/**") {
 		t.Error("pi-gpu or forge lost a closure path")
-	}
-	// pi-gpu's Python-driven tests are loomux's Go tests since #312: the Python test kit no longer reaches it.
-	if has("pi-gpu", "tests/testkit/**") || has("pi-gpu", "uv.lock") {
-		t.Error("pi-gpu's closure has the Python test kit's files")
 	}
 	// loomux reads the installer manifest in place, not the engine.
 	if !has("loomux", "installer/manifest.toml") || has("loomux", "installer/**") || has("discord", "installer/**") {
@@ -1545,63 +1389,30 @@ func TestAGoUnitDeclaresItsClosureInUnitToml(t *testing.T) {
 	}
 	expectProblems(t, r.closure(demo), ".github/workflows/_go-unit.yml", ".github/workflows/unit-demo.yml", "docs/demo.md",
 		"go.mod", "go.sum", "internal/**", "tests/gokit/**", "tools/demo/**", "tools/mux/**", "tools/other/**")
-	// A Python unit using a member keeps the Python closure, without the Go module's files.
-	if units["forge"].kind != "python" {
-		t.Error("forge is no Python unit")
-	}
-	expectProblems(t, r.closure(units["forge"]), ".github/workflows/_python-unit.yml", ".github/workflows/unit-forge.yml",
-		".python-version", "pyproject.toml", "tools/forge/**", "tools/mux/**", "uv.lock")
 }
 
-func TestAPythonUnitUsingAGoUnitReachesItsDirectory(t *testing.T) {
-	// A unit switched to go stays a member the others' `uses` name: its directory is in their closures.
-	r := syntheticRepo(t)
-	writeFile(t, filepath.Join(r.root, "tools/forge/pyproject.toml"), "[project]\nname = \"loomatic-forge\"\n[tool.loomatic]\nuses = [\"demo\"]\n")
-	closure := r.closure(r.mustUnits()["forge"])
-	for _, item := range []string{"tools/demo/**", "tools/other/**", "tools/mux/**"} {
-		if !slices.Contains(closure, item) {
-			t.Errorf("forge's closure lacks %s", item)
-		}
-	}
-}
-
-func TestAPythonOrNodeUnitUsingAGoUnitBuildsFromTheGoModule(t *testing.T) {
+func TestANodeUnitUsingAGoUnitBuildsFromTheGoModule(t *testing.T) {
 	// It runs the Go command, which is built from go.mod, go.sum and the shared packages: a change to them runs its
-	// workflow, whose jobs set up the pinned Go and the modules (the `go` input).
+	// workflow, whose jobs set up the pinned Go and the modules (the `go` input); the used unit's directory, and those
+	// it uses in turn, are in its closure.
 	r := syntheticRepo(t)
-	writeFile(t, filepath.Join(r.root, "tools/forge/pyproject.toml"), "[project]\nname = \"loomatic-forge\"\n[tool.loomatic]\nuses = [\"demo\"]\n")
 	writeFile(t, filepath.Join(r.root, "pi-packages/pi-demo/package.json"), "{\"loomatic\": {\"uses\": [\"other\"]}}\n")
+	writeFile(t, filepath.Join(r.root, "pi-packages/pi-plain/package.json"), "{\"loomatic\": {\"uses\": []}}\n")
 	units := r.mustUnits()
-	forge, node, mux := units["forge"], units["pi-demo"], units["mux"]
-	contains := func(closure []string, items ...string) bool {
-		return !slices.ContainsFunc(items, func(item string) bool { return !slices.Contains(closure, item) })
-	}
-	if !contains(r.closure(forge), "go.mod", "go.sum", "internal/**") || slices.Contains(r.closure(forge), "tests/gokit/**") {
-		t.Errorf("forge: %v", r.closure(forge))
-	}
-	if !contains(r.closure(node), "go.mod", "go.sum", "internal/**", ".python-version") { // other uses mux
-		t.Errorf("pi-demo: %v", r.closure(node))
-	}
-	if !r.reachesGo(forge) || !r.reachesGo(node) || r.reachesGo(mux) {
+	node, plain := units["pi-demo"], units["pi-plain"]
+	expectProblems(t, r.closure(node), ".github/workflows/_node-unit.yml", ".github/workflows/unit-pi-demo.yml", "go.mod",
+		"go.sum", "internal/**", "package-lock.json", "package.json", "pi-packages/pi-demo/**", "tools/mux/**", "tools/other/**")
+	if !r.reachesGo(node) || r.reachesGo(plain) {
 		t.Error("reachesGo")
 	}
-	called := "./.github/workflows/_python-unit.yml"
-	expectProblems(t, r.goInputProblems(forge, []ciJob{{id: "forge", uses: called, inputs: map[string]string{"go": "true"}}}))
-	expectProblems(t, r.goInputProblems(forge, []ciJob{{id: "forge", uses: called, inputs: map[string]string{}}}),
-		"forge forge: its uses reach a Go unit, so it needs `go: true`")
-	// A unit using only Python members keeps its closure and needs no go input.
-	if slices.ContainsFunc(r.closure(mux), func(item string) bool { return item == "go.mod" || item == "go.sum" || item == "internal/**" }) {
-		t.Errorf("mux: %v", r.closure(mux))
-	}
-	expectProblems(t, r.goInputProblems(mux, []ciJob{{id: "mux", uses: called, inputs: map[string]string{}}}))
-}
-
-func TestAUnitIsPythonOrGoNeverBoth(t *testing.T) {
-	r := syntheticRepo(t)
-	writeFile(t, filepath.Join(r.root, "tools/mux/unit.toml"), "uses = []\n")
-	if _, err := r.units(); err == nil || !strings.Contains(err.Error(), "not both") {
-		t.Errorf("got %v", err)
-	}
+	called := "./.github/workflows/_node-unit.yml"
+	expectProblems(t, r.goInputProblems(node, []ciJob{{id: "pi-demo", uses: called, inputs: map[string]string{"go": "true"}}}))
+	expectProblems(t, r.goInputProblems(node, []ciJob{{id: "pi-demo", uses: called, inputs: map[string]string{}}}),
+		"pi-demo pi-demo: its uses reach a Go unit, so it needs `go: true`")
+	// A Node unit using no Go unit keeps the Node closure and needs no go input.
+	expectProblems(t, r.closure(plain), ".github/workflows/_node-unit.yml", ".github/workflows/unit-pi-plain.yml",
+		"package-lock.json", "package.json", "pi-packages/pi-plain/**")
+	expectProblems(t, r.goInputProblems(plain, []ciJob{{id: "pi-plain", uses: called, inputs: map[string]string{}}}))
 }
 
 func TestAGoUnitDeclaresOnlyUsesAndReads(t *testing.T) {

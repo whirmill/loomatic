@@ -236,11 +236,16 @@ func TestJavaScriptAndUvBothInstall(t *testing.T) {
 	}
 }
 
-// Loomatic's own root: npm ci (the npm workspace) then uv sync --locked (the uv workspace, with the test kit); no
-// .worktreeinclude, so neither node_modules nor .venv is ever copied (both are recreated).
-func TestThisRepositoryInstallsBothWorkspacesAndCopiesNeither(t *testing.T) {
+// Loomatic's own root: npm ci (the npm workspace; its uv workspace retired with Loomatic's Python, #312); no
+// .worktreeinclude, so node_modules is never copied (it is recreated).
+func TestThisRepositoryInstallsItsNpmWorkspaceAndCopiesNothing(t *testing.T) {
 	f := setUp(t)
-	for _, name := range []string{"package.json", "package-lock.json", "pyproject.toml", "uv.lock"} {
+	for _, name := range []string{"pyproject.toml", "uv.lock"} {
+		if _, err := os.Stat(filepath.Join(repo, name)); err == nil {
+			t.Fatalf("the repository root has a %s: wt-hydrate would run uv sync there", name)
+		}
+	}
+	for _, name := range []string{"package.json", "package-lock.json"} {
 		data, err := os.ReadFile(filepath.Join(repo, name))
 		if err != nil {
 			t.Fatalf("the repository root has no %s: %v", name, err)
@@ -255,7 +260,7 @@ func TestThisRepositoryInstallsBothWorkspacesAndCopiesNeither(t *testing.T) {
 	for _, row := range f.calls("") {
 		got = append(got, row["tool"].(string)+" "+row["argv"].(string))
 	}
-	if done.code != 0 || strings.Join(got, ",") != "npm ci,uv sync --locked" {
+	if done.code != 0 || strings.Join(got, ",") != "npm ci" {
 		t.Errorf("%+v, calls %q", done, got)
 	}
 }

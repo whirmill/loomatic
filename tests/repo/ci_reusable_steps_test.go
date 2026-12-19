@@ -1,11 +1,11 @@
 package repo
 
 // The port of test_ci_reusable_steps.py (#312): the reusable unit workflows' multi-unit steps (stage 17, #240): the
-// macOS nightly runs several units in one job. _python-unit.yml's Tests step runs one pytest invocation per line of
-// `pytest-paths`; _node-unit.yml's Manifest, Node tests and Python tests steps take one package per line of `package`,
-// with its own `node-tests`/`python-tests` words. Every line runs even when an earlier one failed, and the step fails
-// if any did. Each step's `run:` script is run as GitHub runs it (`bash --noprofile --norc -eo pipefail`) against fake
-// uv, node and npm that log their arguments and fail for a path named `broken`.
+// macOS nightly runs several units in one job. _node-unit.yml's Manifest and Node tests steps take one package per line
+// of `package`, with its own `node-tests` word (#312: the Python steps and _python-unit.yml retired). Every line runs
+// even when an earlier one failed, and the step fails if any did. Each step's `run:` script is run as GitHub runs it
+// (`bash --noprofile --norc -eo pipefail`) against fake node and npm that log their arguments and fail for a path named
+// `broken`.
 
 import (
 	"os"
@@ -64,7 +64,7 @@ func stepScript(t *testing.T, file, step string) string {
 func runStep(t *testing.T, dir, file, step string, env ...string) (int, []string, string) {
 	t.Helper()
 	bin := filepath.Join(dir, "bin")
-	for _, name := range []string{"uv", "node", "npm"} {
+	for _, name := range []string{"node", "npm"} {
 		writeFile(t, filepath.Join(bin, name), fakeStepTool)
 		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
 			t.Fatal(err)
@@ -95,32 +95,12 @@ func runStep(t *testing.T, dir, file, step string, env ...string) (int, []string
 	return code, calls, string(output)
 }
 
-func TestPythonTestsRunOneInvocationPerLineAndFailIfAnyDid(t *testing.T) {
-	lines := "tools/engram\ntools/broken\n\ntests/repo tests/testkit tests/pi-testkit\n"
-	code, calls, output := runStep(t, t.TempDir(), "_python-unit.yml", "Tests", "PYTEST_PATHS="+lines)
-	flags := "-n auto --dist=worksteal -ra"
-	want := []string{"uv run --locked pytest tools/engram " + flags, "uv run --locked pytest tools/broken " + flags,
-		"uv run --locked pytest tests/repo tests/testkit tests/pi-testkit " + flags}
-	if !slices.Equal(calls, want) || code != 1 || !strings.Contains(output, "::error title=pytest failed (exit 3)::tools/broken") {
-		t.Errorf("exit %d, calls %q: %s", code, calls, output)
-	}
-}
-
-func TestPythonTestsKeepAOneLineValueOneInvocation(t *testing.T) {
-	// The pull request workflows' values and a folded (>-) shard list: one line, one invocation.
-	paths := "tools/mux/tests/lane/test_lane_close.py tools/mux/tests/lane/test_lane_watch.py"
-	code, calls, output := runStep(t, t.TempDir(), "_python-unit.yml", "Tests", "PYTEST_PATHS="+paths)
-	if code != 0 || !slices.Equal(calls, []string{"uv run --locked pytest " + paths + " -n auto --dist=worksteal -ra"}) {
-		t.Errorf("exit %d, calls %q: %s", code, calls, output)
-	}
-}
-
-const stepPackages = "pi-packages/broken node-tests\npi-packages/plain\npi-packages/kit python-tests\ntests/kit node-tests\n"
+const stepPackages = "pi-packages/broken node-tests\npi-packages/plain\npi-packages/kit\ntests/kit node-tests\n"
 
 func stepPackageTree(t *testing.T) string {
 	dir := t.TempDir()
 	for _, file := range []string{"pi-packages/broken/test_a.mjs", "pi-packages/plain/test_b.mjs", "tests/kit/test_c.mjs",
-		"pi-packages/kit/test/test_d.py"} {
+		"pi-packages/kit/index.ts"} {
 		writeFile(t, filepath.Join(dir, file), "")
 	}
 	return dir
@@ -128,7 +108,7 @@ func stepPackageTree(t *testing.T) string {
 
 func TestNodeTestsRunEachPackageItsLineNamesAndFailIfAnyDid(t *testing.T) {
 	code, calls, output := runStep(t, stepPackageTree(t), "_node-unit.yml", "Node tests", "PACKAGES="+stepPackages, "NODE_TESTS=false")
-	// pi-packages/plain has tests but no node-tests word, pi-packages/kit only python-tests.
+	// pi-packages/plain has tests but no node-tests word, nor pi-packages/kit (which has none).
 	if !slices.Equal(calls, []string{"node --test pi-packages/broken/test_a.mjs", "node --test tests/kit/test_c.mjs"}) || code != 1 {
 		t.Errorf("exit %d, calls %q: %s", code, calls, output)
 	}
@@ -148,21 +128,10 @@ func TestNodeTestsFailOnANamedPackageWithoutTests(t *testing.T) {
 	}
 }
 
-func TestPythonTestsAndManifestsRunPerPackageLine(t *testing.T) {
-	dir := stepPackageTree(t)
-	code, calls, output := runStep(t, dir, "_node-unit.yml", "Python tests", "PACKAGES="+stepPackages, "PYTHON_TESTS=false")
-	if code != 0 || !slices.Equal(calls, []string{"uv run --locked pytest pi-packages/kit -n auto -ra"}) {
-		t.Errorf("exit %d, calls %q: %s", code, calls, output)
-	}
+func TestManifestsRunPerPackageLine(t *testing.T) {
 	// A failing package does not stop the next one, and the step fails.
-	code, calls, output = runStep(t, dir, "_node-unit.yml", "Python tests",
-		"PACKAGES=pi-packages/broken python-tests\n"+stepPackages, "PYTHON_TESTS=false")
-	want := []string{"uv run --locked pytest pi-packages/broken -n auto -ra", "uv run --locked pytest pi-packages/kit -n auto -ra"}
-	if !slices.Equal(calls, want) || code != 1 || !strings.Contains(output, "::error title=python tests failed (exit 3)::pi-packages/broken") {
-		t.Errorf("exit %d, calls %q: %s", code, calls, output)
-	}
-	code, calls, output = runStep(t, dir, "_node-unit.yml", "Manifest", "PACKAGES="+stepPackages)
-	want = []string{"npm pack --dry-run --workspace pi-packages/broken", "npm pack --dry-run --workspace pi-packages/plain",
+	code, calls, output := runStep(t, stepPackageTree(t), "_node-unit.yml", "Manifest", "PACKAGES="+stepPackages)
+	want := []string{"npm pack --dry-run --workspace pi-packages/broken", "npm pack --dry-run --workspace pi-packages/plain",
 		"npm pack --dry-run --workspace pi-packages/kit"}
 	if !slices.Equal(calls, want) || code != 1 {
 		t.Errorf("exit %d, calls %q: %s", code, calls, output)
@@ -191,7 +160,7 @@ func workflowSteps(t *testing.T, file string) []workflowStep {
 
 func TestAStepThatRunsAfterAFailureStillNeedsTheSetup(t *testing.T) {
 	// `!cancelled()` replaces the implicit success(), so such a step also runs after a setup step failed: it must
-	// require the workspace step's success or that of a step which does, as Node tests and Python tests do.
+	// require the workspace step's success or that of a step which does, as Node tests does.
 	var reusable []string
 	for _, path := range glob(t, repoRoot(t), ".github/workflows/_*.yml") {
 		reusable = append(reusable, filepath.Base(path))
@@ -217,7 +186,7 @@ func TestAStepThatRunsAfterAFailureStillNeedsTheSetup(t *testing.T) {
 			if !ok {
 				t.Errorf("%s: %s runs without its setup: %s", file, step.line, step.condition)
 			}
-			if file == "_node-unit.yml" && step.line == "- name: Install the dev group" {
+			if file == "_node-unit.yml" && step.line == "- name: Node tests" {
 				checked = true
 			}
 			if step.id != "" {
@@ -226,6 +195,6 @@ func TestAStepThatRunsAfterAFailureStillNeedsTheSetup(t *testing.T) {
 		}
 	}
 	if !checked {
-		t.Error("_node-unit.yml's Install the dev group is not checked")
+		t.Error("_node-unit.yml's Node tests is not checked")
 	}
 }

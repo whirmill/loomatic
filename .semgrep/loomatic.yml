@@ -6,9 +6,14 @@
 #   semgrep --test --config .semgrep/loomatic.yml .semgrep/loomatic.go
 # A deliberate site carries "# nosemgrep: <rule-id>" ("// nosemgrep: <rule-id>" in Go) with its reason on the line
 # before.
+# The Python rules (languages: [python]) guard the one Python Loomatic keeps, the GPU kits' remote scripts (owner,
+# #309/#312): each is scoped to them by paths.include; `semgrep --test` applies no paths filter, so loomatic.py stays
+# their fixture where it is.
 rules:
   - id: subprocess-shell-true
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: subprocess with shell=True runs a string through /bin/sh; pass an argv list, or justify a trusted command string with a nosemgrep comment.
     patterns:
@@ -16,6 +21,8 @@ rules:
       - pattern-not: subprocess.$F(..., shell=False, ...)
   - id: os-system-or-popen
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: os.system and os.popen go through the shell and lose the exit status; use subprocess.run with an argv list.
     pattern-either:
@@ -23,6 +30,8 @@ rules:
       - pattern: os.popen(...)
   - id: yaml-unsafe-load
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: A YAML load without a safe loader can build arbitrary objects; use yaml.safe_load or yaml.safe_load_all.
     pattern-either:
@@ -50,6 +59,8 @@ rules:
       exclude: ["*.md", "*.txt"]
   - id: secret-value-printed
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: WARNING
     message: A value named as a secret is printed or logged; report its presence or a masked form.
     patterns:
@@ -96,6 +107,7 @@ rules:
               metavariable: $A
               regex: ^["'](?:-[a-zA-Z]*f[a-zA-Z]*|--force)["']$
     paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
       exclude: ["**/tests/**"]
   - id: pipe-to-shell
     languages: [generic]
@@ -107,6 +119,8 @@ rules:
       exclude: ["*.md", "*.txt"]
   - id: tls-verify-disabled
     languages: [python]
+    paths:
+      include: ["/tools/gpu/remote/**", "/tools/gpu/providers/*/remote/**"]
     severity: ERROR
     message: TLS verification disabled; keep the default context and fix the trust store instead.
     pattern-either:

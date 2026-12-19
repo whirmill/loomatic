@@ -1,13 +1,12 @@
 # nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on demand:
-# the repository tests and test kits (the Python ones left on the Python test kit; the Go ones, tests/dotfiles'
-# configuration tests too, in go-core) and each Node unit, through the same reusable workflows the pull request
-# workflows call, with macOS's Homebrew bash, coreutils and `timeout` link for the kits' flows; ruff (Ubuntu); and
-# `installer/sync verify` on a fixture home. It catches drift in runner images and upstream tools, and the macOS parity
-# the pull request workflows (Ubuntu only) do not run. Ubuntu runs one job per unit; macOS, whose hosted runners are
-# scarce (stage 17, #240: jobs not acquired after multiple attempts), runs verify as its own job, the Python tests left
-# in one job and the Node packages in one job, each job's timeout the sum of its parts'; the Go module's shared packages
-# and test kit run on both (go-core), and the Go units one job each on Ubuntu (go-<unit>; loomux in its two shards and
-# its lane package under -race too) and together on macOS (go-units-macos).
+# the repository tests and test kits (Go since #312, tests/dotfiles' configuration tests too, in go-core) and each
+# Node unit, through the same reusable workflows the pull request workflows call; and `installer/sync verify` on a
+# fixture home. No Python: Loomatic runs none (#312). It catches drift in runner images and upstream tools, and the
+# macOS parity the pull request workflows (Ubuntu only) do not run. Ubuntu runs one job per unit; macOS, whose hosted
+# runners are scarce (stage 17, #240: jobs not acquired after multiple attempts), runs verify as its own job and the
+# Node packages in one job, each job's timeout the sum of its parts'; the Go module's shared packages and test kit run
+# on both (go-core), and the Go units one job each on Ubuntu (go-<unit>; loomux in its two shards and its lane package
+# under -race too) and together on macOS (go-units-macos).
 # nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
 # No secret, login or model call.
 name: nightly
@@ -25,18 +24,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # macOS: the Python tests left (the repository's, on the Python test kit, and the kit's own) in one job, one pytest
-  # invocation (line) per unit as its own Ubuntu job runs it; every line runs and the job fails if any did. Timeout: the
-  # units' 45 minutes each.
-  python-units-macos:
-    name: python-units (macos-latest)
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: |
-        tests/repo tests/testkit
-      os: macos-latest
-      timeout-minutes: 45
-
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
   # minutes each.
   node-units-macos:
@@ -50,20 +37,8 @@ jobs:
         pi-packages/pi-render node-tests
         tests/pi-testkit node-tests
       os: macos-latest
-      python: true
       go: true
       timeout-minutes: 150
-
-  repo:
-    name: repo (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    uses: ./.github/workflows/_python-unit.yml
-    with:
-      pytest-paths: "tests/repo tests/testkit"
-      os: ${{ matrix.os }}
 
   pi-engram-memory:
     name: pi-engram-memory (${{ matrix.os }})
@@ -125,11 +100,11 @@ jobs:
       package: "tests/pi-testkit"
       os: ${{ matrix.os }}
       node-tests: true
-      python: true
 
   # The Go module's shared packages, the Go test kit and the Go repository tests (internal/, tests/gokit; the Go port,
-  # #303; tests/repo, tests/dotfiles, tests/pi-testkit, #312) on Ubuntu and macOS: pr-gate runs them on Ubuntu only, and their platform code (x/term, the pure-Go sqlite driver, the kit's
-  # temporary directories) needs macOS too. Each Go unit's packages run in its go-<unit> job and in go-units-macos.
+  # #303; tests/stagedhomes, tests/repo, tests/dotfiles, tests/pi-testkit, #312) on Ubuntu and macOS: pr-gate runs
+  # them on Ubuntu only, and their platform code (x/term, the pure-Go sqlite driver, the kit's temporary directories)
+  # needs macOS too. Each Go unit's packages run in its go-<unit> job and in go-units-macos.
   go-core:
     name: go-core (${{ matrix.os }})
     strategy:
@@ -138,7 +113,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     uses: ./.github/workflows/_go-unit.yml
     with:
-      packages: "./internal/... ./tests/gokit/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/..."
+      packages: "./internal/... ./tests/gokit/... ./tests/stagedhomes/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/..."
       os: ${{ matrix.os }}
       # The Go repository tests (#312): tests/dotfiles' run zsh, tests/pi-testkit's run node.
       zsh: true
@@ -288,33 +263,6 @@ jobs:
       node: true
       test-timeout: "25m"
       timeout-minutes: 210
-
-  # The lint pr-gate runs on every pull request, here on Ubuntu only: ruff's findings do not depend on the platform (the
-  # uv.lock pin), and macOS runners are scarce (stage 17, #240).
-  ruff:
-    name: ruff (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.9" # installer/manifest.toml [dependencies.uv]
-          enable-cache: false
-      - name: Install the pinned Python (.python-version) as python3
-        run: |
-          uv python install --default
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Install the dev group
-        run: uv sync --locked
-      - name: Lint
-        run: uv run --locked ruff check --output-format github
 
   verify:
     name: verify (${{ matrix.os }})

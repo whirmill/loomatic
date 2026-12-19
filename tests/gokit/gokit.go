@@ -1,18 +1,17 @@
-// Package gokit is what every Go test suite of the repository shares, the Go twin of tests/testkit (the Python
-// suites' kit) while both exist: a hermetic environment, a temporary home and a PATH with only the system
-// directories.
+// Package gokit is what every Go test suite of the repository shares (the one test kit since #312 retired the Python
+// one, tests/testkit): a hermetic environment, a temporary home and a PATH with only the system directories.
 //
 // Every Go test package opts in (tests/repo/go_module_test.go checks it) with a TestMain:
 //
 //	func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
 //
 // Main scrubs the process environment (Scrub: no lane markers, no XDG base directories, no lane-heavy variable, no
-// multiplexer session or harness home of the caller, no test constants, no credential; the source settings set) and points HOME at
-// a temporary directory for the package's run, removed at its end (LOOMATIC_TEST_HOME names it, LANE_HEAVY_DIR is
-// inside it); Go's build and module caches stay the caller's (GOCACHE, GOMODCACHE: a go build a test starts finds the
-// modules offline), as tests/testkit keeps uv's cache. A test that needs a home of its own takes Home(t); a process it starts gets Env(t) (immutable, safe
-// with t.Parallel()), its PATH built with SystemPath, and Constants for the test constants seam. ReadTOML reads a
-// TOML file with github.com/BurntSushi/toml.
+// multiplexer session or harness home of the caller, no test constants, no credential; the source settings set) and
+// points HOME at a temporary directory for the package's run, removed at its end (LOOMATIC_TEST_HOME names it,
+// LANE_HEAVY_DIR is inside it); Go's build and module caches stay the caller's (GOCACHE, GOMODCACHE: a go build a test
+// starts finds the modules offline). A test that needs a home of its own takes Home(t); a process it starts gets
+// Env(t) (immutable, safe with t.Parallel()), its PATH built with SystemPath, and Constants for the test constants
+// seam. ReadTOML reads a TOML file with github.com/BurntSushi/toml.
 package gokit
 
 import (
@@ -30,13 +29,12 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// TestHome names the run's temporary HOME, as tests/testkit's plugin does (LOOMATIC_TEST_HOME): the test constants
-// seam reads TestConstants only while it is set.
+// TestHome names the run's temporary HOME (LOOMATIC_TEST_HOME): the test constants seam reads TestConstants only
+// while it is set.
 const TestHome = "LOOMATIC_TEST_HOME"
 
-// TestConstants is the test constants seam (tests/testkit's constants.TEST_CONSTANTS): a JSON object of
-// "<module>.<CONSTANT>" overrides, never a setting. A caller's never reaches a test (Scrub drops it); Constants sets
-// a test's own.
+// TestConstants is the test constants seam: a JSON object of "<module>.<CONSTANT>" overrides, never a setting. A
+// caller's never reaches a test (Scrub drops it); Constants sets a test's own.
 const TestConstants = "LOOMATIC_TEST_CONSTANTS"
 
 // HeavyPrefix starts every lane-heavy variable (loomux's heavy package): a caller's never reaches a test.
@@ -49,7 +47,7 @@ var (
 )
 
 // CallerVariables are the caller's multiplexer session and harness homes and the test constants: never inherited
-// (tests/testkit's environment.CALLER_VARIABLES and LOOMATIC_TEST_CONSTANTS).
+// (LOOMATIC_TEST_CONSTANTS among them).
 var CallerVariables = []string{
 	"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
 	"REX_APP", "LOOMUX_BACKEND", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
@@ -81,8 +79,8 @@ func isSecretVariable(key string) bool {
 // real home.
 var XDGVariables = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}
 
-// SourceSettings are set for every test (tests/testkit's environment.source_environment): no bytecode, no global
-// Git config, no Rex or Herdr agent setup, no terminal notice.
+// SourceSettings are set for every test: no bytecode (the GPU kits' remote scripts some tests run with python3 leave
+// no __pycache__ in the checkout), no global Git config, no Rex or Herdr agent setup, no terminal notice.
 var SourceSettings = map[string]string{
 	"PYTHONDONTWRITEBYTECODE":    "1",
 	"GIT_CONFIG_GLOBAL":          "/dev/null",
@@ -116,8 +114,8 @@ func split(entry string) (string, string) {
 }
 
 // WithoutLaneMarkers returns environ (KEY=VALUE entries) without the lane variables, the PATH entries of a lane's
-// shim directory and the lane guard's Git config pairs (GIT_CONFIG_KEY_n/VALUE_n, the others renumbered):
-// tests/testkit's lane_markers.without_lane_markers.
+// shim directory and the lane guard's Git config pairs (GIT_CONFIG_KEY_n/VALUE_n, the others renumbered), as
+// tests/pi-testkit's lane_markers.mjs does (TestGoAndNodeLaneMarkersAgree).
 func WithoutLaneMarkers(environ []string) []string {
 	env := map[string]string{}
 	var order []string
@@ -264,8 +262,7 @@ func sortedKeys(values map[string]string) []string {
 }
 
 // SystemPath returns a PATH of the given directories, then only the system ones (/usr/bin, /bin): what a test that
-// starts fakes passes, never the caller's PATH (tests/testkit's gate_python.system_path, without its Python links:
-// a Go suite starts no Python of its own).
+// starts fakes passes, never the caller's PATH.
 func SystemPath(front ...string) string {
 	return strings.Join(append(append([]string{}, front...), SystemDirs...), string(os.PathListSeparator))
 }
@@ -300,8 +297,8 @@ func Env(t testing.TB, extra ...string) []string {
 }
 
 // Constants returns environ with overrides ("<module>.<CONSTANT>": value) set through the test constants seam: on
-// top of those environ's TestConstants already sets, and with the test marker (environ's, else this process's), as
-// tests/testkit's constants.constants does. Its JSON has sorted keys.
+// top of those environ's TestConstants already sets, and with the test marker (environ's, else this process's). Its JSON
+// has sorted keys.
 func Constants(environ []string, overrides map[string]any) ([]string, error) {
 	merged := map[string]any{}
 	if current, ok := Lookup(environ, TestConstants); ok && current != "" {

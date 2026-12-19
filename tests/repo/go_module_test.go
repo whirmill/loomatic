@@ -2,8 +2,8 @@ package repo
 
 // The port of test_go_module.py (#312): the Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the
 // approved dependencies, offline builds. The Go of installer/mise.toml is the one CI sets up (actions/setup-go, pinned
-// by commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml and, behind their `go` input,
-// _python-unit.yml and _node-unit.yml); go.mod's `go` directive is the pin's language version; it requires directly
+// by commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml and, behind its `go` input,
+// _node-unit.yml); go.mod's `go` directive is the pin's language version; it requires directly
 // only the dependencies the owner approved, go.sum pins every one, no Loomatic Go file imports another module, none is
 // vendored, every Go command of the workflows runs offline, and every Go test package runs under the Go test kit.
 
@@ -24,7 +24,7 @@ var (
 	setupGo        = regexp.MustCompile(`(?m)^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$`)
 	setupGoVersion = regexp.MustCompile(`(?m)^\s+go-version: "([^"]+)" # installer/mise\.toml go$`)
 	goEnvSettings  = []string{"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`}
-	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "nightly.yml", "_python-unit.yml", "_node-unit.yml", "nightly-rerun.yml"}
+	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "nightly.yml", "_node-unit.yml", "nightly-rerun.yml"}
 	// approvedModules are the owner's approved dependencies (principle 2): a new one is a new owner decision.
 	approvedModules = []string{"github.com/BurntSushi/toml", "golang.org/x/sys", "golang.org/x/term", "modernc.org/sqlite"}
 )
@@ -111,11 +111,11 @@ func TestTheWorkflowsPinTheSameSetupGo(t *testing.T) {
 	}
 }
 
-func TestThePythonAndNodeUnitsSetUpGoBehindTheirGoInput(t *testing.T) {
-	// Their suites that build or run a Go command ask for it (`go: true`); the others install no Go.
+func TestTheNodeUnitSetsUpGoBehindItsGoInput(t *testing.T) {
+	// Its suites that build or run a Go command ask for it (`go: true`); the others install no Go.
 	input := regexp.MustCompile(`(?m)^      go:\n        description: .+\n        required: false\n        type: boolean\n        default: false$`)
 	step := regexp.MustCompile(`(?m)^      - if: \$\{\{ inputs\.go \}\}\n        uses: actions/setup-go@`)
-	for _, file := range []string{"_python-unit.yml", "_node-unit.yml"} {
+	for _, file := range []string{"_node-unit.yml"} {
 		text := workflow(t, file)
 		if !input.MatchString(text) || !step.MatchString(text) {
 			t.Errorf("%s: no setup-go behind its go input", file)

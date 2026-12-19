@@ -22,13 +22,11 @@ on:
       - "internal/**"
       - "package-lock.json"
       - "package.json"
-      - "pyproject.toml"
       - "skills/browser-debug/**"
       - "tests/gokit/**"
       - "tools/helpers/**"
       - "tools/installer/internal/checks/browser.go"
       - "tools/loomux/**"
-      - "uv.lock"
 
 permissions:
   contents: read
