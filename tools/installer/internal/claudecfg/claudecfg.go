@@ -149,12 +149,13 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 	if err != nil {
 		return nil, err
 	}
-	notify, err := hconfig.NotifyHooks(home)
+	loomux, err := hconfig.LoomuxHooks(home)
 	if err != nil {
 		return nil, err
 	}
-	// Every earlier sync's form of the notifier goes (replaced, never doubled).
-	merged, err = hconfig.WithHooks(merged, notify, "Claude", home, []string{filepath.Join(home, hconfig.Notifier), filepath.Join(home, hconfig.Loomux)},
+	// Every earlier sync's form of the notifier and the guard goes (replaced, never doubled), in one call: a second
+	// call would drop the first one's loomux hook (DropHookMatching keeps only the commands it is given).
+	merged, err = hconfig.WithHooks(merged, loomux, "Claude", home, []string{filepath.Join(home, hconfig.Notifier), filepath.Join(home, hconfig.Loomux)},
 		"~/"+harness.Claude.Hooks+" hooks")
 	if err != nil {
 		return nil, err

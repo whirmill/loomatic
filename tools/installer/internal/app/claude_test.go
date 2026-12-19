@@ -214,9 +214,15 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	guard, err := hconfig.BgGuardCommand(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guardGroup := py.NewObject("matcher", "^Bash$", "hooks", []any{py.NewObject("type", "command", "command", guard,
+		"timeout", int64(10))})
 	baseline := claudeBaseline(t, repo)
 	want := merged(t, custom, baseline).Set("hooks", py.NewObject("Stop", py.Dict(custom.Value("hooks")).Value("Stop"),
-		"PreToolUse", []any{notify.Value("PreToolUse")}, "Notification", []any{notify.Value("Notification")}))
+		"PreToolUse", []any{notify.Value("PreToolUse"), guardGroup}, "Notification", []any{notify.Value("Notification")}))
 	if !py.Equal(first, want) {
 		t.Fatalf("settings %s", py.Repr(first))
 	}
@@ -225,6 +231,9 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 		!strings.Contains(py.Str(py.Dict(py.Iter(py.Dict(notify.Value("PreToolUse")).Value("hooks"))[0]).Value("command")),
 			"'"+home+"/.local/bin/loomux' --as=loomux-notify hook claude >/dev/null 2>&1; exit 0") {
 		t.Fatal(py.Repr(notify))
+	}
+	if !strings.Contains(guard, "'"+home+"/.local/bin/loomux' --as=bg-guard; exit 0") {
+		t.Fatal(guard)
 	}
 	permissions := py.Dict(first.Value("permissions"))
 	if !py.Equal(permissions.Value("allow"), []any{"Bash(git status *)", "Bash(gh pr merge *)"}) ||
