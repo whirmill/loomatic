@@ -6,11 +6,14 @@
 // notification; the harness's background mode only waits on them.
 //
 // Only explicit background intent is judged, never the command's likely duration (a classifier of long commands was
-// retired in #159). The command is parsed as shell words: the command word by its base name, after leading VAR=value
-// assignments, `env` wrappers and one optional `cd [-L|-P]... [--] [<dir>] &&`; the wait may pipe (`|`, `|&`) only to
-// plain stdin filters (`tail`/`head` with counts, `cat`, `cut -c|-f|-d`, no file operand). Comment and blank lines
-// and a line break after `&&` or `|` are layout; any other chaining (a newline between two commands included), a
-// substitution (Bash 5.3's `${ cmd; }` too), a numeric escape in `$'...'` or a here-document is not an allowed wait.
+// retired in #159). The guard models no shell expansion: an allowed wait is a plain command line, made only of words
+// it reads with certainty (unquoted letters, digits and `_./:=,@%+-`, a word-leading `~`; '...' holding anything;
+// "..." holding no `$`, backtick, `\` or `!`); any other byte outside single quotes (`$`, `\`, a backtick, a brace,
+// bracket, glob, parenthesis, `!`, a mid-word `#` or `~`) is not a wait. The command word is matched by its base name,
+// after leading VAR=value assignments, `env` wrappers and one optional `cd [-L|-P]... [--] [<dir>] &&`; the wait may
+// pipe (`|`, `|&`) only to plain stdin filters (`tail`/`head` with counts, `cat`, `cut -c|-f|-d`, no file operand, no
+// redirection). Comment and blank lines and a line break after `&&` or `|` are layout; any other chaining (a newline
+// between two commands included) or a here-document is not an allowed wait.
 // It fails open: malformed input or an internal error is a diagnostic on stderr and exit 0,
 // never exit 2 (which Claude Code would read as a block). LOOMUX_BG_GUARD=0 turns it off.
 package bgguard
@@ -40,7 +43,8 @@ const maxPayload = 4 << 20
 const Reason = "Inside Rex/Herdr, launch long work with `loomux-job run <name> -- <command>` (then `loomux-job wait " +
 	"<name>` with run_in_background) and servers or watchers with `loomux-service start`; run_in_background is only " +
 	"for `lane wait|watch|send` and `loomux-job wait`, piped at most to `tail`/`head` (counts only), `cat` or `cut " +
-	"-c|-f|-d` without a file."
+	"-c|-f|-d` without a file or redirection. A wait must be a plain command line: no `$`, backslashes, globs or " +
+	"braces outside single quotes."
 
 // Deps are the hook's seams; the zero value is the process's own.
 type Deps struct {
@@ -129,7 +133,8 @@ func Decide(data []byte) (bool, error) {
 var jobCommands = map[string]bool{"loomux-job": true, "mux-job": true, "herdr-job": true}
 
 // AllowedWait is whether command is one allowed wait: `lane wait|watch`, `lane send` without --no-wait, or a job
-// command's `wait`, after an optional cd prefix and piped only to plain filters.
+// command's `wait`, after an optional cd prefix and piped only to plain filters without a redirection, every word one
+// lex reads with certainty.
 func AllowedWait(command string) bool {
 	tokens, ok := lex(command)
 	if !ok {
@@ -140,53 +145,75 @@ func AllowedWait(command string) bool {
 		return false
 	}
 	for _, filter := range segments[1:] {
-		if !plainFilter(filter) {
+		if filter.redirected || !plainFilter(filter.words) {
 			return false
 		}
 	}
-	return wait(segments[0])
+	return wait(segments[0].words)
 }
 
 // withoutCd is tokens without a leading `cd [-L|-P]... [--] [<dir>] &&` (as is without one).
 func withoutCd(tokens []token) []token {
-	word := func(i int) bool { return i < len(tokens) && !tokens[i].op }
-	if !word(0) || tokens[0].text != "cd" {
-		return tokens
-	}
-	i := 1
-	for word(i) && (tokens[i].text == "-L" || tokens[i].text == "-P") {
-		i++
-	}
-	ended := word(i) && tokens[i].text == "--"
-	if ended {
-		i++
-	}
-	if word(i) && (ended || tokens[i].text == "-" || !strings.HasPrefix(tokens[i].text, "-")) {
-		i++
-	}
-	if i+1 < len(tokens) && tokens[i].op && tokens[i].text == "&&" {
-		return tokens[i+1:]
+	var words []string
+	for k, item := range tokens {
+		switch {
+		case item.redir:
+		case !item.op:
+			words = append(words, item.text)
+		case item.text == "&&" && cdPrefix(words):
+			return tokens[k+1:]
+		default:
+			return tokens
+		}
 	}
 	return tokens
 }
 
-// pipeline is tokens' words split on `|` and `|&`; nil for any other operator or an empty segment.
-func pipeline(tokens []token) [][]string {
-	segments := [][]string{nil}
+// cdPrefix is whether words are `cd [-L|-P]... [--] [<dir>]`.
+func cdPrefix(words []string) bool {
+	if len(words) == 0 || words[0] != "cd" {
+		return false
+	}
+	i := 1
+	for i < len(words) && (words[i] == "-L" || words[i] == "-P") {
+		i++
+	}
+	ended := i < len(words) && words[i] == "--"
+	if ended {
+		i++
+	}
+	if i < len(words) && (ended || words[i] == "-" || !strings.HasPrefix(words[i], "-")) {
+		i++
+	}
+	return i == len(words)
+}
+
+// segment is one command of a pipeline: its words and whether it carries a redirection.
+type segment struct {
+	words      []string
+	redirected bool
+}
+
+// pipeline is tokens split on `|` and `|&`; nil for any other operator or an empty segment.
+func pipeline(tokens []token) []segment {
+	segments := []segment{{}}
 	for _, item := range tokens {
+		last := &segments[len(segments)-1]
 		switch {
+		case item.redir:
+			last.redirected = true
 		case item.op && (item.text == "|" || item.text == "|&"):
-			if len(segments[len(segments)-1]) == 0 {
+			if len(last.words) == 0 {
 				return nil
 			}
-			segments = append(segments, nil)
+			segments = append(segments, segment{})
 		case item.op:
 			return nil
 		default:
-			segments[len(segments)-1] = append(segments[len(segments)-1], item.text)
+			last.words = append(last.words, item.text)
 		}
 	}
-	if len(segments[len(segments)-1]) == 0 {
+	if len(segments[len(segments)-1].words) == 0 {
 		return nil
 	}
 	return segments
@@ -316,34 +343,34 @@ func unwrap(words []string) []string {
 	}
 }
 
-// token is a shell word or an operator (&&, ||, ;, |, |&, &, (, ), a newline between two commands as ;).
+// token is a shell word, an operator (&&, ||, ;, |, |&, &, a newline between two commands as ;) or a redirection.
 type token struct {
-	text string
-	op   bool
+	text  string
+	op    bool
+	redir bool // a redirection (its target dropped)
 }
 
 // continued are the operators after which a newline continues the command.
 var continued = map[string]bool{"&&": true, "||": true, "|": true, "|&": true}
 
-// ansiEscapes are the `$'...'` escapes lex decodes; a numeric or control one (\0-7, \x, \u, \U, \c) is not followed,
-// any other keeps its backslash, as Bash does.
-var ansiEscapes = map[byte]byte{'a': '\a', 'b': '\b', 'e': 0x1b, 'E': 0x1b, 'f': '\f', 'n': '\n', 'r': '\r',
-	't': '\t', 'v': '\v', '\\': '\\', '\'': '\'', '"': '"', '?': '?'}
-
-// funsub is whether s, just after a `$`, opens Bash 5.3's in-shell command substitution: `${` and a blank, a newline
-// or `|`.
-func funsub(s string) bool {
-	return len(s) >= 2 && s[0] == '{' && strings.IndexByte(" \t\n|", s[1]) >= 0
+// plain is whether c may stand unquoted anywhere in a word: it means only itself to Bash and zsh. A `~` may also
+// start a word (tilde expansion); mid-word it is zsh's EXTENDED_GLOB exclusion, and a mid-word `#` its repetition.
+func plain(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("_./:=,@%+-", c) >= 0
 }
 
-// lex splits command into shell words and operators, quotes removed and redirections dropped; not ok for what it does
-// not follow (an unterminated quote, a command or process substitution, a numeric escape in `$'...'`, a
-// here-document). Comment and blank lines and a newline after &&, ||, | or |& are layout, not a separator.
+// lex splits command into shell words, operators and redirections, quotes removed and redirection targets dropped;
+// not ok unless every word is one the guard reads with certainty (#332): unquoted only plain bytes (a word-leading
+// `~`), blanks, newlines, comments, the operators and redirections; '...' holding anything; "..." holding no `$`,
+// backtick, `\` or `!`. Any `$`, `\`, backtick, brace, bracket, glob, parenthesis or `!` outside single quotes, a
+// here-document, an unterminated quote or any other byte is not followed. Comment and blank lines and a newline after
+// &&, ||, | or |& are layout, not a separator.
 func lex(command string) ([]token, bool) {
 	var (
 		out     []token
 		word    strings.Builder
 		inWord  bool
+		quoted  bool // the word holds a quote (so it is no IO number)
 		dropped bool // the next word is a redirection's target
 		newline bool // a newline since the last token
 	)
@@ -363,11 +390,14 @@ func lex(command string) ([]token, bool) {
 			}
 		}
 		word.Reset()
-		inWord = false
+		inWord, quoted = false, false
 	}
 	for i := 0; i < len(command); i++ {
 		c := command[i]
 		switch {
+		case plain(c) || c == '~' && !inWord:
+			word.WriteByte(c)
+			inWord = true
 		case c == ' ' || c == '\t':
 			flush()
 		case c == '\n':
@@ -376,112 +406,59 @@ func lex(command string) ([]token, bool) {
 				return nil, false // a redirection without its target
 			}
 			newline = true
-		case c == '#' && !inWord:
+		case c == '#' && !inWord: // a comment, up to the line's end
 			for i < len(command) && command[i] != '\n' {
 				i++
 			}
 			i--
-		case c == '\\':
-			if i+1 < len(command) {
-				i++
-				if command[i] != '\n' {
-					word.WriteByte(command[i])
-					inWord = true
-				}
-			}
-		case c == '\'':
-			end := strings.IndexByte(command[i+1:], '\'')
+		case c == '\'' || c == '"':
+			end := strings.IndexByte(command[i+1:], c)
 			if end < 0 {
 				return nil, false
 			}
-			word.WriteString(command[i+1 : i+1+end])
-			inWord = true
+			text := command[i+1 : i+1+end]
+			if c == '"' && strings.ContainsAny(text, "$`\\!") {
+				return nil, false // an expansion, an escape or a history reference
+			}
+			word.WriteString(text)
+			inWord, quoted = true, true
 			i += end + 1
-		case c == '"':
-			i++
-			for ; i < len(command) && command[i] != '"'; i++ {
-				switch command[i] {
-				case '`':
-					return nil, false
-				case '$':
-					if i+1 < len(command) && command[i+1] == '(' || funsub(command[i+1:]) {
-						return nil, false
-					}
-				case '\\':
-					if i+1 < len(command) && strings.IndexByte("$`\"\\\n", command[i+1]) >= 0 {
-						i++
-						if command[i] == '\n' {
-							continue
-						}
-					}
-				}
-				word.WriteByte(command[i])
-			}
-			if i >= len(command) {
-				return nil, false
-			}
-			inWord = true
-		case c == '`' || (c == '$' && i+1 < len(command) && command[i+1] == '(') || (c == '$' && funsub(command[i+1:])):
-			return nil, false
-		case c == '$' && i+1 < len(command) && command[i+1] == '"':
-			// $"..." (a translated string) is its double-quoted text: the next byte opens it
-		case c == '$' && i+1 < len(command) && command[i+1] == '\'':
-			// $'...' (ANSI-C quoting): \' does not close it
-			for i += 2; i < len(command) && command[i] != '\''; i++ {
-				if command[i] == '\\' {
-					if i++; i >= len(command) {
-						return nil, false
-					}
-					if strings.IndexByte("01234567xuUc", command[i]) >= 0 {
-						return nil, false // a numeric or control escape spells what we do not follow
-					}
-					if decoded, known := ansiEscapes[command[i]]; known {
-						word.WriteByte(decoded)
-						continue
-					}
-					word.WriteByte('\\')
-				}
-				word.WriteByte(command[i])
-			}
-			if i >= len(command) {
-				return nil, false
-			}
-			inWord = true
 		case c == '<' || c == '>' || (c == '&' && i+1 < len(command) && command[i+1] == '>'):
-			if inWord && strings.Trim(word.String(), "0123456789") == "" {
+			if inWord && !quoted && strings.Trim(word.String(), "0123456789") == "" {
 				word.Reset() // an IO number
 				inWord = false
 			}
 			flush()
+			if dropped {
+				return nil, false // a redirection without its target
+			}
 			separate() // a redirection on its own line is a command
 			if c == '&' {
 				i, c = i+1, '>' // &> and &>> are > and >> of both streams
 			}
 			rest := command[i+1:]
-			if c == '<' && (strings.HasPrefix(rest, "<") || strings.HasPrefix(rest, "(")) ||
-				c == '>' && strings.HasPrefix(rest, "(") {
-				return nil, false // a here-document or a process substitution
+			if c == '<' && strings.HasPrefix(rest, "<") {
+				return nil, false // a here-document or a here-string
 			}
 			if len(rest) > 0 && strings.IndexByte("<>&|", rest[0]) >= 0 {
 				i++
 			}
+			out = append(out, token{text: string(c), redir: true})
 			dropped = true
-		case strings.IndexByte(";&|()", c) >= 0:
+		case c == ';' || c == '&' || c == '|':
 			flush()
 			if dropped {
 				return nil, false // a redirection without its target
 			}
 			text := string(c)
-			if i+1 < len(command) && ((c == '&' || c == '|' || c == ';') && command[i+1] == c ||
-				c == '|' && command[i+1] == '&') {
+			if i+1 < len(command) && (command[i+1] == c || c == '|' && command[i+1] == '&') {
 				text += string(command[i+1])
 				i++
 			}
 			separate()
 			out = append(out, token{text: text, op: true})
-		default:
-			word.WriteByte(c)
-			inWord = true
+		default: // $ \ ` { } [ ] * ? ( ) ! ^ a mid-word # or ~, any other byte
+			return nil, false
 		}
 	}
 	flush()
