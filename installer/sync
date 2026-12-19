@@ -16,7 +16,8 @@
 # The release binary source (#330; --binary-source release, or the install record names it, and no --home): without
 # the pinned Go it runs the release's own loomatic-sync instead of building one, only from the verified install of the
 # release whose tag is exactly this checkout's commit (installer/release-source.sh: the receipt the verified install
-# wrote names that tag, this platform and mise's install directory of it); anything else exits 69 as above, saying why.
+# wrote names that tag, that commit, this platform and mise's install directory of it); anything else exits 69 as above,
+# saying why.
 #
 # The cache: ${XDG_CACHE_HOME:-~/.cache}/loomatic/installer/<hash>/loomatic-sync, one directory per source hash, each
 # binary placed by a rename. Every run holds a shared flock(2) on installer.lock beside it (flock(1) or perl; without

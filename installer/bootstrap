@@ -12,10 +12,12 @@
 #
 # The release binary source (#330; --binary-source release, or the install record names it) needs no Go: when the
 # pinned Go is missing it installs mise, then, instead of the Go, the release whose tag is exactly this checkout's
-# commit (installer/release-source.sh: its SHA256SUMS fetched, a machine-local mise.lock, `mise install --locked
-# github:whirmill/loomatic` with the attestation verified, the receipt), and runs installer/sync install, which runs
-# that release's loomatic-sync. A checkout that is no release tag's commit, or a release that is not published, exits
-# 69 saying why; a release that fails a check (SHA256SUMS, the attestation, a mise older than 2026.11.8) exits 1.
+# commit (installer/release-source.sh: the public remote's tag checked against the commit, its SHA256SUMS fetched, a
+# machine-local mise.lock, `mise install --locked github:whirmill/loomatic` with no inherited MISE_* setting and the
+# attestation verified at install time, the receipt), and runs installer/sync install, which runs that release's
+# loomatic-sync. A checkout that is no release tag's commit, or a release that is not published, exits 69 saying why;
+# a release that fails a check (the remote tag, SHA256SUMS, the attestation, a mise older than 2026.11.8 or not
+# honoring the forced settings) exits 1. With --home (another home) it installs the pinned Go as usual.
 #
 # The access-only profile (installer/profiles/access-only.toml; --profile access-only, or a home whose install record
 # names it and no --profile) takes a pure-shell path instead: no mise, no Go, no download. It syncs the zsh and
