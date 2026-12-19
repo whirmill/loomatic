@@ -19,8 +19,8 @@ const (
 	rexShim       = ".local/bin/rex"
 	rexRecord     = ".local/state/loomatic/installed.json"
 	rexLoomux     = ".local/bin/loomux"
-	rexSync       = "python3 installer/sync.py install --yes --skip-dependency-install"
-	rexInstallApp = "python3 installer/sync.py install --yes --components rex"
+	rexSync       = "installer/sync install --yes --skip-dependency-install"
+	rexInstallApp = "installer/sync install --yes --components rex"
 	rexTimeout    = 30 * time.Second
 )
 
@@ -135,7 +135,7 @@ func checkRexVersion(binary string, deps Deps, warnings *[]string) (string, erro
 	}
 	if version != pin {
 		if deps.goos() == "linux" {
-			return "", checkErrorf("rex %s is not the pinned rex %s: reinstall the pin (python3 installer/sync.py "+
+			return "", checkErrorf("rex %s is not the pinned rex %s: reinstall the pin (installer/sync "+
 				"install --yes --components rex)", version, pin)
 		}
 		*warnings = append(*warnings, fmt.Sprintf("Rex.app reports rex %s, the Linux pin is %s: move the pin with it "+
@@ -327,7 +327,7 @@ func RexRuntime(_ []string, deps Deps) int {
 	binary := deps.which("rex")
 	if binary == "" {
 		fmt.Fprintln(deps.Stderr, "[check_rex_runtime] rex is not on PATH; install the rex component, its CLI shim and "+
-			"Rex.app from the rex-app cask (python3 installer/sync.py install --yes --components rex)")
+			"Rex.app from the rex-app cask (installer/sync install --yes --components rex)")
 		return 1
 	}
 	var warnings []string

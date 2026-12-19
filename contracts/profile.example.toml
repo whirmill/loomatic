@@ -1,13 +1,13 @@
-# User profile for the root contracts (installer/sync.py render-contracts).
+# User profile for the root contracts (installer/sync render-contracts).
 #
 # Copy to ~/.config/loomatic/profile.toml (machine-local, never committed) and keep only the values you
 # change: a missing file, table or key takes the default shown here. The bootstrap renders
 # ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.pi/agent/AGENTS.md and ~/.gemini/GEMINI.md from contracts/
 # with this profile; the committed copies in the repository are the render without one.
 # After editing it, re-render the installed contracts:
-#   python3 installer/sync.py install --yes --skip-dependency-install --components claude,codex,pi,antigravity
+#   installer/sync install --yes --skip-dependency-install --components claude,codex,pi,antigravity
 # (list only the harnesses you installed) and check them:
-#   python3 installer/sync.py render-contracts --installed
+#   installer/sync render-contracts --installed
 # An unknown table or key, or an empty value, is refused before anything is written.
 
 [language]

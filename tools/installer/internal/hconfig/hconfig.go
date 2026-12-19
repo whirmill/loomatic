@@ -99,7 +99,7 @@ func HookPythonMissing(home string) string {
 	version := fmt.Sprintf("%d.%d+", MinPython[0], MinPython[1])
 	link := filepath.Join(home, HookPython)
 	return fmt.Sprintf("Loomatic: no Python %s recorded at %s (the interpreter of the managed hooks): rerun "+
-		"python3 installer/sync.py install --yes --skip-dependency-install from the Loomatic checkout with "+
+		"installer/sync install --yes --skip-dependency-install from the Loomatic checkout with "+
 		"Python %s to record it, or restore the link alone: mkdir -p %s && ln -sfn "+
 		"<absolute path of a Python %s> %s", version, link, version, filepath.Dir(link), version, link)
 }

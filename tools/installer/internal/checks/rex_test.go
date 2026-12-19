@@ -342,7 +342,7 @@ func TestMissingRexFails(t *testing.T) {
 	code := RexRuntime(nil, Deps{Root: repo, Stdout: &stdout, Stderr: &stderr,
 		Environ: withEnv(os.Environ(), map[string]string{"HOME": base, "PATH": base})})
 	expectRex(t, rexRun{code, stdout.String(), stderr.String(), nil}, 1, "rex is not on PATH",
-		"Rex.app from the rex-app cask (python3 installer/sync.py install --yes --components rex)")
+		"Rex.app from the rex-app cask (installer/sync install --yes --components rex)")
 }
 
 func TestTheShimWithoutRexAppIsAMissingRexCLI(t *testing.T) {

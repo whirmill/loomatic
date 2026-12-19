@@ -179,7 +179,7 @@ func TestTheConfigurationOnlySyncKeepsTheFormerInstallWhereGoCannotBuild(t *test
 				}
 			}
 			if len(lines) != 1 || !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: discord not synced: ") ||
-				!strings.HasSuffix(lines[0], "installer/sync.py install --yes --components discord") {
+				!strings.HasSuffix(lines[0], "installer/sync install --yes --components discord") {
 				t.Fatalf("lines %q: %s", lines, tail(output))
 			}
 			var mods []string

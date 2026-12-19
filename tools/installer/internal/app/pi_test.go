@@ -705,7 +705,7 @@ func TestSkippedDependenciesSyncLocalPackageFilesAndReportTheNpmStep(t *testing.
 	}
 	if !slices.ContainsFunc(runnerLogs(a.out.String()), func(line string) bool {
 		return strings.HasPrefix(line, "Configuration only: skipped npm ci for local Pi packages (pi-render)") &&
-			strings.Contains(line, "installer/sync.py install --yes --components pi")
+			strings.Contains(line, "installer/sync install --yes --components pi")
 	}) {
 		t.Errorf("logs %s", a.out)
 	}

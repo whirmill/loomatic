@@ -630,7 +630,7 @@ func TestAMissingOrWrongLinkNamesTheExplicitInstall(t *testing.T) {
 		line := named[0]
 		if !strings.Contains(line, "antidote (~/.local/share/antidote) "+item.problem) ||
 			!strings.Contains(line, "an explicit install installs http:antidote 2.4.0 from mise and links it there") ||
-			!strings.HasSuffix(line, ": installer/sync.py install --yes") ||
+			!strings.HasSuffix(line, ": installer/sync install --yes") ||
 			!strings.Contains(line, "the managed zsh loads no plugins until then") {
 			t.Errorf("%s: %s", item.name, line)
 		}

@@ -32,7 +32,7 @@ import (
 
 // CustomKind is a component kind that syncs more than its sync_roots.
 type CustomKind struct {
-	Installer string // the module that renders its files (named as the Python's, for doctor)
+	Installer string // the package that renders its files
 	Style     string // codex, pi, managed or kit
 	Label     string
 	Preflight bool
@@ -46,9 +46,9 @@ type CustomKind struct {
 
 // CustomKinds is the custom kinds by manifest kind.
 var CustomKinds = map[string]*CustomKind{
-	"sync_codex": {Installer: "render_codex_config.py", Style: "codex"},
-	"sync_pi":    {Installer: "pi_config.py", Style: "pi"},
-	"sync_claude": {Installer: "claude_config.py", Style: "managed", Label: "Claude", Skills: true,
+	"sync_codex": {Installer: "tools/installer/internal/codexcfg", Style: "codex"},
+	"sync_pi":    {Installer: "tools/installer/internal/picfg", Style: "pi"},
+	"sync_claude": {Installer: "tools/installer/internal/claudecfg", Style: "managed", Label: "Claude", Skills: true,
 		plan: func(a *App, _ bool) ([]hconfig.Write, error) {
 			optional, err := a.OptionalSkills()
 			if err != nil {
@@ -56,7 +56,7 @@ var CustomKinds = map[string]*CustomKind{
 			}
 			return claudecfg.Plan(a.RepoRoot, a.Home, optional, a.Lookup)
 		}, notes: claudecfg.BillingNotes},
-	"sync_antigravity": {Installer: "antigravity_config.py", Style: "managed", Label: "Antigravity", Preflight: true,
+	"sync_antigravity": {Installer: "tools/installer/internal/antigravitycfg", Style: "managed", Label: "Antigravity", Preflight: true,
 		Skills: true, Contract: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
 			optional, err := a.OptionalSkills()
 			if err != nil {
@@ -68,7 +68,7 @@ var CustomKinds = map[string]*CustomKind{
 			}
 			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional, keep)
 		}, notes: antigravitycfg.BillingNotes},
-	"sync_engram": {Installer: "engram_config.py", Style: "managed", Label: "Engram", Preflight: true,
+	"sync_engram": {Installer: "tools/installer/internal/engramcfg", Style: "managed", Label: "Engram", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
 			keep, err := a.keepFormerEngramHookOnSync(preflight)
 			if err != nil {
@@ -76,15 +76,15 @@ var CustomKinds = map[string]*CustomKind{
 			}
 			return engramcfg.Plan(a.RepoRoot, a.Home, preflight, keep)
 		}},
-	"sync_worktrunk": {Installer: "worktrunk_config.py", Style: "managed", Label: "Worktrunk", Preflight: true,
+	"sync_worktrunk": {Installer: "tools/installer/internal/worktrunkcfg", Style: "managed", Label: "Worktrunk", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
 			return worktrunkcfg.Plan(a.RepoRoot, a.Home, preflight)
 		}},
-	"sync_orchestration": {Installer: "orchestration_config.py", Style: "managed", Label: "Orchestration",
+	"sync_orchestration": {Installer: "tools/installer/internal/orchestrationcfg", Style: "managed", Label: "Orchestration",
 		Preflight: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
 			return orchestrationcfg.Plan(a.RepoRoot, a.Home, preflight)
 		}},
-	"sync_gpu_kit": {Installer: "gpu_install.py", Style: "kit", Label: "GPU kit"},
+	"sync_gpu_kit": {Installer: "tools/installer/internal/gpukit", Style: "kit", Label: "GPU kit"},
 }
 
 // RetireUnselectedSkills retires the harness's exact managed copy of an optional skill whose component is not

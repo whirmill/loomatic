@@ -321,7 +321,7 @@ func TestAFailedInstallKeepsTheBackupsOfTheUnmanagedPathsItRemoved(t *testing.T)
 		t.Fatal("the later component never ran")
 	}
 	if !strings.Contains(a.out.String(), "[bootstrap] The install did not finish: the files it already synced were not "+
-		"rolled back; the replaced files are backed up in "+a.BackupDir+"; fix the error and rerun installer/sync.py install\n") {
+		"rolled back; the replaced files are backed up in "+a.BackupDir+"; fix the error and rerun installer/sync install\n") {
 		t.Fatal(a.out.String())
 	}
 	backedUp := filepath.Join(a.BackupDir, ".config/editor")

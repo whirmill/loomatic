@@ -1,7 +1,7 @@
 package syncmain
 
 // The command-line suites' harness: the test binary re-executes itself as the installer (LOOMATIC_SYNC_TEST_MAIN=1),
-// the Go counterpart of the Python suites' `python3 installer/sync.py ...` subprocesses, on the fixture repository.
+// the Go counterpart of the Python suites' `installer/sync ...` subprocesses, on the fixture repository.
 
 import (
 	"bytes"

@@ -349,7 +349,7 @@ func TestTerminatingSignalStopsTheInstallAndCleansUp(t *testing.T) {
 		}
 		backup := filepath.Join(home, paths.State, paths.Backups, backups[0].Name())
 		recovery := "[bootstrap] The install did not finish: the files it already synced were not rolled back; the " +
-			"replaced files are backed up in " + backup + "; fix the error and rerun installer/sync.py install\n"
+			"replaced files are backed up in " + backup + "; fix the error and rerun installer/sync install\n"
 		if !strings.Contains(stdout.String(), "[bootstrap] Install stopped by "+name+"\n"+recovery) {
 			t.Fatalf("%s: no recovery line in %q", name, stdout.String())
 		}

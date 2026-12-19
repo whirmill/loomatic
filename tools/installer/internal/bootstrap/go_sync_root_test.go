@@ -177,7 +177,7 @@ func linuxPacman() platforms.Platform {
 }
 
 // install runs `install --yes --home H --components C --dependencies none ARGV...`; a refusal or an OS error is
-// exit 1 with its line, as installer/sync.py reports it.
+// exit 1 with its line, as installer/sync reports it.
 func (m *goMachine) install(t *testing.T, components string, argv []string, extra ...string) (int, string) {
 	t.Helper()
 	if components == "" {
@@ -338,7 +338,7 @@ func TestTheConfigurationOnlySyncWithoutThePinnedGoSkipsOnlyTheGoCommandsWithOne
 	goPath := filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go")
 	if !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not built: they " +
 		"build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " + goPath + "; an explicit install " +
-		"puts it there: installer/sync.py install --yes --components gohello"}) {
+		"puts it there: installer/sync install --yes --components gohello"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
 	if readText(t, filepath.Join(m.home, ".local/share/hello/README")) != "hello\n" ||
@@ -364,7 +364,7 @@ func TestTheConfigurationOnlySyncWithoutTheModulesInTheCacheSkipsOnlyTheGoComman
 	lines := goLines(output, "gohello", "Go")
 	if code != 0 || !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not " +
 		"built: the Go modules go.sum pins are not all in the module cache, and this sync downloads nothing; an explicit " +
-		"install downloads them: installer/sync.py install --yes --components gohello"}) {
+		"install downloads them: installer/sync install --yes --components gohello"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
 	// The former build stays; the component's file syncs again.
@@ -649,7 +649,7 @@ func TestACustomKindsGoCommandCannotSkipTheReadinessCheck(t *testing.T) {
 	if !reflect.DeepEqual(results, []bool{false, false}) || len(stopped) != 0 ||
 		!reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not built: the Go " +
 			"modules go.sum pins are not all in the module cache, and this sync downloads nothing; an explicit install " +
-			"downloads them: installer/sync.py install --yes --components gohello"}) {
+			"downloads them: installer/sync install --yes --components gohello"}) {
 		t.Fatalf("%v %v %q", results, stopped, lines)
 	}
 	os.RemoveAll(filepath.Join(m.root, "mise/mise_data_dir/installs/go"))
@@ -658,7 +658,7 @@ func TestACustomKindsGoCommandCannotSkipTheReadinessCheck(t *testing.T) {
 		!reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: gohello: its Go commands hello not built: they " +
 			"build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
 			filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it there: " +
-			"installer/sync.py install --yes --components gohello"}) {
+			"installer/sync install --yes --components gohello"}) {
 		t.Fatalf("%v %v %q", results, stopped, lines)
 	}
 	if len(m.calls(t, "go-args ")) != builds || len(m.calls(t, "path-go")) > 0 || exists(m.target()) {
@@ -773,7 +773,7 @@ func TestWorktrunksWtHydrateIsItsGoSyncRootsBuildAndTheFormerLauncherMovesToTheB
 	if lines := goLines(output, "worktrunk", "not built"); !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: " +
 		"worktrunk: its Go commands wt-hydrate not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), " +
 		"which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install " +
-		"puts it there: installer/sync.py install --yes --components worktrunk"}) {
+		"puts it there: installer/sync install --yes --components worktrunk"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
 	if readText(t, hydrate) != former || !isRegularFile(config) || !slices.Contains(m.recorded(t), "worktrunk") {
@@ -828,7 +828,7 @@ func TestTheGitComponentsForgeTaskIsItsGoSyncRootsBuildAndItsOtherFilesSyncWitho
 		"git: its Go commands loomux, git-ff-default, forge-task not built: they build with the pinned Go " + m.pin +
 		" (installer/mise.toml), " +
 		"which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install " +
-		"puts it there: installer/sync.py install --yes --components git"}) {
+		"puts it there: installer/sync install --yes --components git"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
 	if readText(t, forge) != former || !slices.Contains(m.recorded(t), "git") ||
@@ -926,7 +926,7 @@ func TestAGoSyncRootsLinksAreManagedSymlinksMadeOnlyOnceItsBinaryIsBuilt(t *test
 	if !reflect.DeepEqual(skipped, []string{"[bootstrap] Configuration only: golinked: its Go commands hello, hi, hey " +
 		"not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
 		filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it there: " +
-		"installer/sync.py install --yes --components golinked"}) {
+		"installer/sync install --yes --components golinked"}) {
 		t.Fatalf("%q", skipped)
 	}
 	// Its other files sync (like the mux component's): only the binary and its links wait for the Go.
@@ -1079,7 +1079,7 @@ func TestTheEngramComponentsCommandsAreItsGoSyncRootsBuildsAndTheFormerLaunchers
 		"[bootstrap] Configuration only: engram-memory: its Go commands agent-memory, pi-memory, agent-memory-hook " +
 			"not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), which is not at " +
 			filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install puts it " +
-			"there: installer/sync.py install --yes --components engram-memory"}) {
+			"there: installer/sync install --yes --components engram-memory"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
 	}
 	for name, text := range former {
@@ -1291,7 +1291,7 @@ func TestAnExplicitInstallWithoutThePinnedGoFailsBeforeAnyConfiguration(t *testi
 			code, output := m.install(t, "", nil)
 			goPath := filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go")
 			if code != 1 || !strings.Contains(output, "bootstrap error: gohello's Go commands need the pinned Go "+m.pin+" at "+goPath+
-				": installer/sync.py install --yes --components gohello installs it (mise install --locked)") ||
+				": installer/sync install --yes --components gohello installs it (mise install --locked)") ||
 				strings.Contains(output, "The install did not finish") {
 				t.Fatal(tail(output))
 			}

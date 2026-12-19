@@ -224,7 +224,7 @@ func TestWithoutThePinnedGoAPythonEraKitStaysAsItIsAndRecorded(t *testing.T) {
 		}
 	}
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: vast-llm not synced: its Go commands build with the pinned Go ") ||
-		!strings.HasSuffix(lines[0], "installer/sync.py install --yes --components vast-llm") {
+		!strings.HasSuffix(lines[0], "installer/sync install --yes --components vast-llm") {
 		t.Fatalf("lines %q\n%s", lines, a.out)
 	}
 	after := homeTree(t, home)
@@ -415,7 +415,7 @@ func TestAPiSyncKeepsAPythonEraKitsPiGPUPackageUntilTheKitBuildsItsGoCommands(t 
 			}
 		}
 		want := "[bootstrap] Keeping the installed Pi package " + pkg + ": a GPU kit still runs on its Python-era helpers " +
-			"(vast-llm); installer/sync.py install --yes --components vast-llm builds its Go commands and replaces the package"
+			"(vast-llm); installer/sync install --yes --components vast-llm builds its Go commands and replaces the package"
 		if !strings.Contains(a.out.String(), want) {
 			t.Errorf("%v: no keeping line\n%s", components, a.out)
 		}

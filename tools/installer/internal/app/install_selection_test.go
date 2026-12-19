@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/manifest"
 	"github.com/whirmill/loomatic/tools/installer/internal/platforms"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -385,12 +386,9 @@ func TestTheCustomKindRegistryCoversTheManifest(t *testing.T) {
 		t.Fatalf("kinds %v, registry %v", kinds, registered)
 	}
 	for kind, custom := range CustomKinds {
-		installer := custom.Installer
-		if !strings.Contains(installer, "/") {
-			installer = "installer/lib/loomatic_installer/" + installer
-		}
-		if !fileExists(filepath.Join(repo, installer)) {
-			t.Fatalf("%s: no %s", kind, installer)
+		// The renderer is an installer package of the checkout (the fixture repository has no Go installer).
+		if info, err := os.Stat(gokit.RepoPath(t, custom.Installer)); err != nil || !info.IsDir() {
+			t.Fatalf("%s: no package %s", kind, custom.Installer)
 		}
 		if !slices.Contains([]string{"codex", "pi", "managed", "kit"}, custom.Style) {
 			t.Fatalf("%s: style %s", kind, custom.Style)

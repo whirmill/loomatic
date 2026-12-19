@@ -31,7 +31,7 @@ const (
 	Flaky     = Prefix + "FLAKY "
 	FlakyEnd  = " (failed once, passed on retry)"
 	CIRefusal = 3
-	engine    = "installer/lib/loomatic_installer/"
+	engine    = "tools/installer/internal/" // the installer's packages
 	checksDir = "installer/checks/"
 	// Description is the command's description.
 	Description = "`sync.py verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
@@ -54,7 +54,7 @@ type Deps struct {
 }
 
 var (
-	harnessConfig = []string{engine + "harness_config.py", engine + "harness/"}
+	harnessConfig = []string{engine + "hconfig/", engine + "harness/"}
 	// laneEngine is the lane engine `lane` runs and the packages it imports, with the one binary's entry (#310).
 	laneEngine = loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "pyjson", "shared")
 	// muxJob is loomux-job, which Pi's job_wait runs: the dispatcher, the job and service cores, the runners and the
@@ -95,31 +95,30 @@ var Runtime = []Entry{
 	{"pi", join([]string{"dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/",
 		"tools/engram/internal/memory/", "tools/engram/internal/hook/", "tools/engram/internal/pyjson/"},
 		laneEngine, muxJob,
-		[]string{checksDir + "check_pi_", engine + "pi_config.py", engine + "skill_selection.py",
+		[]string{checksDir + "check_pi_", engine + "picfg/", engine + "skills/",
 			"tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run"},
 		harnessConfig), []string{"pi-coding-agent"}},
-	{"claude", join([]string{"dotfiles/claude/", "skills/", "contracts/", engine + "claude_config.py",
-		engine + "skill_selection.py", checksDir + "check_claude_runtime.py"}, harnessConfig),
+	{"claude", join([]string{"dotfiles/claude/", "skills/", "contracts/", engine + "claudecfg/",
+		engine + "skills/", engine + "checks/claude.go"}, harnessConfig),
 		[]string{"claude-code"}},
-	{"worktrunk", join([]string{"dotfiles/worktrunk/", engine + "worktrunk_config.py",
-		checksDir + "check_worktrunk_runtime.py", "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/",
+	{"worktrunk", join([]string{"dotfiles/worktrunk/", engine + "worktrunkcfg/",
+		engine + "checks/worktrunk.go", "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/",
 		"tools/helpers/internal/wthydrate/"},
 		harnessConfig), []string{"worktrunk"}},
 	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/loomux/herdr-plugins/",
 		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py",
 		checksDir + "checkout_loomux.py"},
 		harnessConfig), []string{"herdr"}},
-	{"antigravity", join([]string{"dotfiles/antigravity/", "skills/", engine + "antigravity_config.py",
-		engine + "skill_selection.py", checksDir + "check_antigravity_runtime.py"}, harnessConfig),
+	{"antigravity", join([]string{"dotfiles/antigravity/", "skills/", engine + "antigravitycfg/",
+		engine + "skills/", engine + "checks/antigravity.go"}, harnessConfig),
 		[]string{"antigravity", "antigravity-cli"}},
 	{"rex", join([]string{"dotfiles/rex/"}, mux, []string{"tools/helpers/bin/rex", "tools/helpers/cmd/rex-app-settings/",
-		"tools/helpers/internal/rexappsettings/", engine + "rex_", checksDir + "check_rex_runtime.py"}, harnessConfig), []string{"rex"}},
+		"tools/helpers/internal/rexappsettings/", engine + "rexagents/", engine + "checks/rex.go"}, harnessConfig), []string{"rex"}},
 }
 
 // LiveOnly is the components with a live probe only.
 var LiveOnly = []Entry{{"codex", join([]string{"dotfiles/codex/", "skills/", "contracts/",
-	engine + "codex_source_inventory.py", engine + "render_codex_config.py", engine + "skill_selection.py",
-	engine + "bootstrap_app/codex.py", "tests/repo/check_codex_", "tests/repo/codex_prompt_skills.py",
+	engine + "codexinv/", engine + "codexcfg/", engine + "skills/", engine + "app/codex.go", "tests/repo/check_codex_", "tests/repo/codex_prompt_skills.py",
 	checksDir + "check_codex_", checksDir + "codex_live.py"}, harnessConfig), []string{"codex"}}}
 
 // Live is component -> its live probes, in order.
@@ -136,7 +135,7 @@ var Live = []struct {
 }
 
 // livePaths: check_provider_smoke.py imports checkout_loomux.py (the loomux binary built from the checkout).
-var livePaths = map[string][]string{"claude": {checksDir + "check_claude_auth.py"},
+var livePaths = map[string][]string{"claude": {engine + "checks/live.go"},
 	"rex": {checksDir + "check_provider_smoke.py", checksDir + "checkout_loomux.py"}}
 
 // Backends is the multiplexer backends' probes.

@@ -424,7 +424,7 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 				named = append(named, line)
 			}
 		}
-		if len(named) != 1 || !strings.Contains(named[0], "installer/sync.py ") {
+		if len(named) != 1 || !strings.Contains(named[0], "installer/sync ") {
 			t.Fatalf("%s: %q", effect, skipped)
 		}
 	}
@@ -531,7 +531,7 @@ func assertAntidoteFromMise(t *testing.T, stdout string) {
 		}
 	}
 	if len(named) != 1 || !strings.Contains(named[0], "antidote (~/.local/share/antidote) is missing; an explicit install "+
-		"installs http:antidote 2.4.0 from mise and links it there") || !strings.HasSuffix(named[0], ": installer/sync.py install --yes") ||
+		"installs http:antidote 2.4.0 from mise and links it there") || !strings.HasSuffix(named[0], ": installer/sync install --yes") ||
 		strings.Contains(stdout, "Manual step: antidote") {
 		t.Fatalf("antidote lines %q", named)
 	}

@@ -464,7 +464,7 @@ func TestConfigurationOnlyInstallKeepsTheLinkAndNeverInstallsThePin(t *testing.T
 			named = append(named, line)
 		}
 	}
-	if len(named) != 1 || !strings.Contains(named[0], "an explicit install puts it there: installer/sync.py install --yes") || warningWord.MatchString(result.output) {
+	if len(named) != 1 || !strings.Contains(named[0], "an explicit install puts it there: installer/sync install --yes") || warningWord.MatchString(result.output) {
 		t.Errorf("named %q: %s", named, tail(result.output))
 	}
 }

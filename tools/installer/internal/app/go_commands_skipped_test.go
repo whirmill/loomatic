@@ -71,7 +71,7 @@ func expectGoCommandsSkipped(t *testing.T, a *testApp, home, name, command strin
 	}
 	if !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: "+name+": its Go commands "+listed+
 		" not built: they build with the pinned Go ") ||
-		!strings.HasSuffix(lines[0], "installer/sync.py install --yes --components "+name) {
+		!strings.HasSuffix(lines[0], "installer/sync install --yes --components "+name) {
 		t.Fatalf("line %q", lines[0])
 	}
 	if string(readFile(t, command)) != formerCommand { // the former command stays in place

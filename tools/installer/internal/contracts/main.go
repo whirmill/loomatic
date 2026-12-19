@@ -74,7 +74,7 @@ func Main(argv []string, prog, root, home string, stdout, stderr io.Writer) int 
 			return valueError(err)
 		}
 		if len(drift) > 0 {
-			fmt.Fprintf(stderr, "differ from the profile's render, run installer/sync.py install: %s\n",
+			fmt.Fprintf(stderr, "differ from the profile's render, run installer/sync install: %s\n",
 				strings.Join(drift, ", "))
 			return 1
 		}
@@ -117,7 +117,7 @@ func Main(argv []string, prog, root, home string, stdout, stderr io.Writer) int 
 		}
 	}
 	if len(stale) > 0 {
-		fmt.Fprintf(stderr, "stale, edit contracts/ and run python3 installer/sync.py render-contracts --write: %s\n",
+		fmt.Fprintf(stderr, "stale, edit contracts/ and run installer/sync render-contracts --write: %s\n",
 			strings.Join(stale, ", "))
 		return 1
 	}

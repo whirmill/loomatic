@@ -19,7 +19,7 @@ import (
 
 const (
 	antigravityKey  = "http:antigravity-cli"
-	antigravitySync = "python3 installer/sync.py install --yes --packages antigravity --skip-dependency-install"
+	antigravitySync = "installer/sync install --yes --packages antigravity --skip-dependency-install"
 )
 
 // ManagedAgy is where mise installs agy at the pin.

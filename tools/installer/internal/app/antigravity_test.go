@@ -176,7 +176,7 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 	// on every exit; memory never blocks).
 	memoryHook := filepath.Join(home, ".local/bin/agent-memory-hook")
 	missing := "Loomatic: no agent-memory-hook at " + memoryHook + " (a Go command of the engram-memory component, built " +
-		"with the pinned Go): run python3 installer/sync.py install --yes --components engram-memory from the Loomatic " +
+		"with the pinned Go): run installer/sync install --yes --components engram-memory from the Loomatic " +
 		"checkout"
 	reply := py.MustDumps(py.NewObject("injectSteps", []any{py.NewObject("systemMessage",
 		py.NewObject("systemMessage", missing))}), py.DumpOptions{})

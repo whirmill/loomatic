@@ -247,7 +247,7 @@ func RetiredDependencyNotice(name string, carriers []string, where, instead, noC
 	}
 	listed := noun + " " + strings.Join(carriers, ", ")
 	named := strings.Join(carriers, ", ")
-	command := "installer/sync.py install --yes --components " + strings.Join(carriers, ",")
+	command := "installer/sync install --yes --components " + strings.Join(carriers, ",")
 	moved := fmt.Sprintf("%s: %s is no longer a dependency: the package lists install it with the %s "+
 		"(docs/package-sources.md, \"Package sources\")", where, quoted, listed)
 	if ignored != "" {

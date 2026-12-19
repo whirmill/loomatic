@@ -125,7 +125,7 @@ func (m *stepMachine) env(home string) []string {
 }
 
 // run runs argv as the installer's main on platform with the environment of home ("": the machine's) and extra
-// entries; a failed install is exit 1 with its line, as installer/sync.py reports it.
+// entries; a failed install is exit 1 with its line, as installer/sync reports it.
 func (m *stepMachine) run(platform platforms.Platform, argv []string, home string, extra ...string) (int, string) {
 	m.t.Helper()
 	var out bytes.Buffer
@@ -1093,7 +1093,7 @@ func TestMiseInLocalBinOffPathSatisfiesTheDistroEntry(t *testing.T) {
 	}
 }
 
-// rerun runs the command the PENDING line prints (`cd <repo> && python3 installer/sync.py ...`) as printed.
+// rerun runs the command the PENDING line prints (`cd <repo> && installer/sync ...`) as printed.
 func (m *stepMachine) rerun(platform platforms.Platform, output string) (int, string) {
 	m.t.Helper()
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -1101,10 +1101,10 @@ func (m *stepMachine) rerun(platform platforms.Platform, output string) (int, st
 	_, command, _ := strings.Cut(line, "Then rerun: ")
 	directory, sync, _ := strings.Cut(command, " && ")
 	argv := strings.Fields(sync)
-	if directory != "cd "+m.repo || len(argv) < 2 || argv[0] != "python3" || argv[1] != "installer/sync.py" {
+	if directory != "cd "+m.repo || len(argv) < 1 || argv[0] != "installer/sync" {
 		m.t.Fatalf("pending line %q", line)
 	}
-	return m.run(platform, argv[2:], "")
+	return m.run(platform, argv[1:], "")
 }
 
 func (m *stepMachine) lastLine(output string) string {
@@ -1132,7 +1132,7 @@ func TestAMissingDistroPackageIsNamedWithItsCommandAndTheRunIsPending(t *testing
 	// lazydocker and posting are no defaults: the rerun names them (and the run's own --dependencies). posting waits
 	// too: its uv comes from mise on Linux (F12).
 	if got := m.lastLine(output); got != "[bootstrap] PENDING (distro packages the installer never installs, it runs no sudo): "+
-		"sudo pacman -S --needed mise; everything else is synced. Then rerun: cd "+m.repo+" && python3 installer/sync.py install "+
+		"sudo pacman -S --needed mise; everything else is synced. Then rerun: cd "+m.repo+" && installer/sync install "+
 		"--yes --components lazydocker,posting --dependencies none" {
 		t.Errorf("pending line %q", got)
 	}
@@ -1170,7 +1170,7 @@ func TestAFreshLinuxHomeWithoutMiseAndUvIsPendingNotFailed(t *testing.T) {
 		t.Errorf("%s", tail(output))
 	}
 	if got := m.lastLine(output); got != "[bootstrap] PENDING (distro packages the installer never installs, it runs no sudo): "+
-		"sudo pacman -S --needed mise; everything else is synced. Then rerun: cd "+m.repo+" && python3 installer/sync.py install "+
+		"sudo pacman -S --needed mise; everything else is synced. Then rerun: cd "+m.repo+" && installer/sync install "+
 		"--yes --components agent-shell,posting --dependencies none" {
 		t.Errorf("pending line %q", got)
 	}
@@ -1436,7 +1436,7 @@ func TestGitAndZshComeFromTheDistroCheckOnLinuxAndWaitPending(t *testing.T) {
 			pending = append(pending, line)
 		}
 	}
-	if len(pending) != 1 || !strings.HasSuffix(pending[0], "Then rerun: cd "+m.repo+" && python3 installer/sync.py install --yes") {
+	if len(pending) != 1 || !strings.HasSuffix(pending[0], "Then rerun: cd "+m.repo+" && installer/sync install --yes") {
 		t.Errorf("pending %v", pending)
 	}
 	if !slices.Contains(m.recorded(), "git") || slices.Contains(m.recorded(), "zsh") || m.record().Has("dependencies") {
@@ -1572,7 +1572,7 @@ func TestModesThatAddNoComponentNameTheInstallCommandForRetiredNames(t *testing.
 		}
 		want := "[bootstrap] Deprecated: --dependencies: '" + item.name + "' is no longer a dependency: the package lists install it with the " +
 			noun + " " + strings.Join(item.carriers, ", ") + " (docs/package-sources.md, \"Package sources\"); " + phrase +
-			", so nothing is selected for it; install it with installer/sync.py install --yes --components " + strings.Join(item.carriers, ",")
+			", so nothing is selected for it; install it with installer/sync install --yes --components " + strings.Join(item.carriers, ",")
 		if got := strings.Split(strings.TrimRight(m.errs.String(), "\n"), "\n"); !slices.Equal(got, []string{want}) || strings.Contains(output, "also installing") {
 			t.Errorf("%s: %q", item.name, got)
 		}
@@ -1600,7 +1600,7 @@ func TestTheConfigurationOnlySyncRunsNoPackageStep(t *testing.T) {
 	want := "[bootstrap] Configuration only: package lists skipped (brew bundle, the distro-package check, mise install --locked, uv tool " +
 		"install: mise, base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, github:herdrdev/herdr, go, aqua:kubernetes/kubernetes/kubectl, " +
 		"aqua:helm/helm, aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, aqua:jesseduffield/lazydocker, " +
-		keys + ", http:rex, harlequin, azure-cli, ruff, posting); an explicit install runs them: installer/sync.py install --yes"
+		keys + ", http:rex, harlequin, azure-cli, ruff, posting); an explicit install runs them: installer/sync install --yes"
 	if !slices.Equal(skipped, []string{want}) {
 		t.Errorf("skipped %q", skipped)
 	}
@@ -1627,7 +1627,7 @@ func TestTheConfigurationOnlySyncAddsNoImpliedComponentTheHomeLacks(t *testing.T
 	marker := filepath.Join(m.home, ".local/state/loomatic/agent-shell.installed")
 	output := m.ok(m.install(linuxPacman(), "claude", "--skip-dependency-install"))
 	if readText(t, m.log) != "" || strings.Contains(output, "also installing") || !strings.Contains(output, "[bootstrap] Configuration only: "+
-		"implied components not installed: agent-shell; an explicit install adds them: installer/sync.py install --yes") ||
+		"implied components not installed: agent-shell; an explicit install adds them: installer/sync install --yes") ||
 		lexists(marker) || slices.Contains(m.recorded(), "agent-shell") || !slices.Contains(m.recorded(), "claude") {
 		t.Errorf("%s", tail(output))
 	}
@@ -1806,7 +1806,7 @@ func TestTheNvmNoticeNamesNoRemovalTheShimsStillNeed(t *testing.T) {
 		}
 		if run == "post-merge" {
 			if len(notices) != 1 || !strings.Contains(notices[0], "~/.local/bin/pi and ~/.local/bin/playwright-cli still run on ~/.nvm, ") ||
-				!strings.Contains(notices[0], "(installer/sync.py install --yes --components pi,browser-debug); that install names how to remove them") {
+				!strings.Contains(notices[0], "(installer/sync install --yes --components pi,browser-debug); that install names how to remove them") {
 				t.Errorf("notices %q", notices)
 			}
 		} else if len(notices) != 0 {
@@ -1849,7 +1849,7 @@ func TestOneCommandOnTheFormerCopiesGetsASingularVerb(t *testing.T) {
 	os.Remove(filepath.Join(m.home, ".local/bin/playwright-cli"))
 	found := nvmNotices(m.ok(m.install(linuxPacman(), "pi", "--skip-dependency-install")))
 	if len(found) != 1 || !strings.Contains(found[0], ", but ~/.local/bin/pi still runs on ~/.nvm, ") ||
-		!strings.Contains(found[0], "keep them until an explicit install moves it onto mise's Node (installer/sync.py install --yes "+
+		!strings.Contains(found[0], "keep them until an explicit install moves it onto mise's Node (installer/sync install --yes "+
 			"--components pi); that install names how to remove them") {
 		t.Errorf("notices %q", found)
 	}
@@ -1888,7 +1888,7 @@ func TestAConfigurationOnlySyncNamesTheInstallBeforeTheRemoval(t *testing.T) {
 	if len(found) != 1 {
 		t.Fatalf("notices %q", found)
 	}
-	install, removal := strings.Index(found[0], "installer/sync.py install --yes"), strings.Index(found[0], "rm -rf ~/.nvm")
+	install, removal := strings.Index(found[0], "installer/sync install --yes"), strings.Index(found[0], "rm -rf ~/.nvm")
 	if !(install >= 0 && install < removal) {
 		t.Errorf("notice %q", found[0])
 	}

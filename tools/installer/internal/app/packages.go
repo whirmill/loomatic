@@ -308,7 +308,7 @@ func (a *App) ReportPendingPackages() error {
 	if !a.IsOwnHome() {
 		home = " --home " + runner.Quote(a.Home)
 	}
-	rerun := "cd " + runner.Quote(a.RepoRoot) + " && python3 installer/sync.py install --yes" + home
+	rerun := "cd " + runner.Quote(a.RepoRoot) + " && installer/sync install --yes" + home
 	base, err := a.BaseComponents(nil)
 	if err != nil {
 		return err

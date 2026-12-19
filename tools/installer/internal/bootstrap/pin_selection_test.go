@@ -309,7 +309,7 @@ func TestConfigurationOnlySyncUsesPinnedSelectionAndAnExplicitInstallItsPackages
 	f.install(t, "", "--components", "zsh,git,mux,nvim", "--pin-selection").ok(t)
 	f.write(t, "dotfiles/claude/.claude/CLAUDE.md", "# updated\n")
 	f.write(t, "tools/mux/bin/lane", "#!/bin/sh\necho mux\n")
-	f.write(t, "installer/lib/loomatic_installer/bootstrap_sync.py", "# changed\n")
+	f.write(t, "tools/installer/internal/bsync/bsync.go", "# changed\n")
 	f.commit(t, "claude, mux and installer core")
 	pinned := []string{"zsh", "git", "mux", "nvim"}
 	if run := f.install(t, "", "--skip-dependency-install").ok(t); !sameSet(run.synced, pinned) || len(run.packaged) > 0 {

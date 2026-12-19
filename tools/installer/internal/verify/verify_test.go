@@ -414,20 +414,20 @@ func TestTheMovedPiConfigurationCallsForThePiRuntimeChecks(t *testing.T) {
 	}
 }
 
-// The installer's engine left scripts/ for installer/lib/loomatic_installer and its runtime probes for
-// installer/checks (#174); each still calls for the checks its former path did, the entry point, the manifest's path
-// alone and the moved tests for none.
+// The installer is Go (tools/installer, #311) and its Go probes are in its checks package; each of its packages
+// still calls for the checks its Python module did (the Python's test of the scripts/ -> installer/ move), the entry
+// point, the forwarding stub and the installer's tests for none.
 func TestAMovedInstallerSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
-	e := "installer/lib/loomatic_installer/"
-	expectSelected(t, []string{"claude"}, e+"claude_config.py", "installer/checks/check_claude_runtime.py")
-	expectSelected(t, []string{"pi"}, e+"pi_config.py", "installer/checks/check_pi_packages.mjs")
-	expectSelected(t, []string{"worktrunk"}, e+"worktrunk_config.py", "installer/checks/check_worktrunk_runtime.py")
-	expectSelected(t, []string{"antigravity"}, e+"antigravity_config.py", "installer/checks/check_antigravity_runtime.py")
-	expectSelected(t, []string{"rex"}, e+"rex_agents.py", "installer/checks/check_rex_runtime.py")
-	expectSelected(t, harnessChecks, e+"skill_selection.py")
-	expectSelected(t, []string{"pi", "claude", "worktrunk", "herdr", "antigravity", "rex"}, e+"harness_config.py")
+	e := "tools/installer/internal/"
+	expectSelected(t, []string{"claude"}, e+"claudecfg/claudecfg.go", e+"checks/claude.go")
+	expectSelected(t, []string{"pi"}, e+"picfg/picfg.go", "installer/checks/check_pi_packages.mjs")
+	expectSelected(t, []string{"worktrunk"}, e+"worktrunkcfg/worktrunkcfg.go", e+"checks/worktrunk.go")
+	expectSelected(t, []string{"antigravity"}, e+"antigravitycfg/antigravitycfg.go", e+"checks/antigravity.go")
+	expectSelected(t, []string{"rex"}, e+"rexagents/rexagents.go", e+"checks/rex.go")
+	expectSelected(t, harnessChecks, e+"skills/skills.go")
+	expectSelected(t, []string{"pi", "claude", "worktrunk", "herdr", "antigravity", "rex"}, e+"hconfig/hconfig.go")
 	expectSelected(t, []string{"herdr"}, "installer/checks/check_provider_smoke.py")
-	expectSelected(t, nil, "installer/sync.py", "installer/tests/test_sync_entry.py", "installer/pyproject.toml")
+	expectSelected(t, nil, "installer/sync", "installer/sync.py", e+"app/app_test.go", "tools/installer/unit.toml")
 }
 
 // test_the_provider_smokes_checkout_loomux_calls_for_its_runtime_and_live_probes: check_provider_smoke.py imports
@@ -453,10 +453,10 @@ func TestSelectedUsesWordBoundariesForManifestDiff(t *testing.T) {
 // carbon-b F12: harness_config.py is imported by harness installers and must trigger runtime checks; the harness
 // package (the registry, #239) is imported by every harness installer, as harness_config.py is.
 func TestSelectedIncludesHarnessConfigAndRegistryRuntimeChecks(t *testing.T) {
-	if got := selected([]string{"installer/lib/loomatic_installer/harness_config.py"}, ""); !superset(got, "claude", "antigravity", "worktrunk") {
+	if got := selected([]string{"tools/installer/internal/hconfig/hconfig.go"}, ""); !superset(got, "claude", "antigravity", "worktrunk") {
 		t.Errorf("harness_config: %v", got)
 	}
-	if got := selected([]string{"installer/lib/loomatic_installer/harness/registry.py"}, ""); !superset(got,
+	if got := selected([]string{"tools/installer/internal/harness/registry.go"}, ""); !superset(got,
 		"pi", "claude", "worktrunk", "herdr", "antigravity", "rex") {
 		t.Errorf("registry: %v", got)
 	}

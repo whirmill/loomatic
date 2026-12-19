@@ -11,7 +11,6 @@ ruff = "2026-12-11T00:00:00Z"
 [manifest]
 members = [
     "loomatic",
-    "loomatic-installer",
     "loomatic-testkit",
 ]
 
@@ -49,7 +48,6 @@ source = { virtual = "." }
 
 [package.dev-dependencies]
 dev = [
-    { name = "loomatic-installer" },
     { name = "loomatic-testkit" },
     { name = "pytest" },
     { name = "pytest-xdist" },
@@ -60,27 +58,11 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "loomatic-installer", editable = "installer" },
     { name = "loomatic-testkit", editable = "tests/testkit" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "ruff", specifier = "==0.17.7" },
 ]
-
-[[package]]
-name = "loomatic-installer"
-version = "0"
-source = { editable = "installer" }
-
-[package.dev-dependencies]
-dev = [
-    { name = "loomatic-testkit" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [{ name = "loomatic-testkit", editable = "tests/testkit" }]
 
 [[package]]
 name = "loomatic-testkit"

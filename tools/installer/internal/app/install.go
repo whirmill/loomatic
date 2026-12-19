@@ -558,7 +558,7 @@ func (a *App) RecoveryNote() {
 		backups = "; the replaced files are backed up in " + a.BackupDir
 	}
 	a.Runner.Logf("The install did not finish: the files it already synced were not rolled back%s; fix the error and "+
-		"rerun installer/sync.py install", backups)
+		"rerun installer/sync install", backups)
 }
 
 // resetRunState scopes the decisions and outcomes of one install to it: a reused App carries none into the next run.

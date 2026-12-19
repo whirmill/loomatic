@@ -26,7 +26,7 @@ import (
 const Description = "Provision and verify the repo-managed Neovim config in an isolated XDG tree."
 
 // InstallCommand installs the toolchain.
-const InstallCommand = "python3 installer/sync.py install --yes --components nvim"
+const InstallCommand = "installer/sync install --yes --components nvim"
 
 // Tool is a toolchain entry: the executables any one of which provides it, and its minimum version.
 type Tool struct {

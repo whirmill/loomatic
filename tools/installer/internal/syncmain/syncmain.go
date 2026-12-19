@@ -1,4 +1,4 @@
-// Package syncmain is Loomatic's installer command line (the Python's installer/sync.py): install, preview, doctor
+// Package syncmain is Loomatic's installer command line (run by installer/sync): install, preview, doctor
 // and list (the bootstrap package), render-contracts, verify, and check NAME (one Go runtime probe).
 package syncmain
 
@@ -69,7 +69,7 @@ func Main(argv []string, prog string, deps Deps) (code int) {
 	}
 	deps.Bootstrap.App.Stdout, deps.Bootstrap.App.Stderr = stdout, stderr
 	if prog == "" {
-		prog = "sync.py"
+		prog = "sync"
 	}
 	deps.Bootstrap.Prog = prog
 	root := deps.Bootstrap.Root

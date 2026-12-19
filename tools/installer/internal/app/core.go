@@ -56,7 +56,7 @@ const (
 	InstallRecord = paths.InstallRecord
 	// ConfigurationOnly starts the line a configuration-only run prints for each package effect it skips.
 	ConfigurationOnly = "Configuration only:"
-	ExplicitInstall   = "installer/sync.py install --yes"
+	ExplicitInstall   = "installer/sync install --yes"
 )
 
 // FirstSynced is synced before every other component: the lane engine and the lane authority guard live in mux.

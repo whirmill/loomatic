@@ -88,7 +88,7 @@ func optional(target **string) *string {
 func Parse(argv []string, deps Deps) (*Args, int, bool) {
 	prog := deps.Prog
 	if prog == "" {
-		prog = "sync.py"
+		prog = "sync"
 	}
 	args := &Args{Format: "text", Kind: "all"}
 	isPreview := (len(argv) > 0 && argv[0] == "preview") || (len(argv) > 1 && argv[0] == "--" && argv[1] == "preview")

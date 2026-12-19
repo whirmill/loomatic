@@ -378,7 +378,7 @@ func TestEngramWithoutThePinnedGoTheSkillAndHooksSyncAndAFormerCommandStays(t *t
 	}
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "[bootstrap] Configuration only: engram-memory: its Go commands "+
 		"agent-memory, pi-memory, agent-memory-hook not built: ") ||
-		!strings.HasSuffix(lines[0], "installer/sync.py install --yes --components engram-memory") {
+		!strings.HasSuffix(lines[0], "installer/sync install --yes --components engram-memory") {
 		t.Fatalf("lines %q\n%s", lines, a.out)
 	}
 	for _, name := range []string{"agent-memory", "pi-memory"} {
@@ -610,7 +610,7 @@ func TestTheEngramFailClosedLineNamesTheExplicitInstallOfTheComponent(t *testing
 	home := tempHome(t)
 	missing := engramcfg.HookMissing(home)
 	if !strings.Contains(missing, filepath.Join(home, engramcfg.HookTarget)) ||
-		!strings.Contains(missing, "python3 installer/sync.py install --yes --components engram-memory") ||
+		!strings.Contains(missing, "installer/sync install --yes --components engram-memory") ||
 		strings.Contains(missing, "'") {
 		t.Fatal(missing)
 	}

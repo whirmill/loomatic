@@ -52,7 +52,7 @@ var (
 // file).
 func HookMissing(home string) string {
 	return "Loomatic: no agent-memory-hook at " + filepath.Join(home, HookTarget) + " (a Go command of the " +
-		Component + " component, built with the pinned Go): run python3 installer/sync.py install --yes --components " +
+		Component + " component, built with the pinned Go): run installer/sync install --yes --components " +
 		Component + " from the Loomatic checkout"
 }
 
