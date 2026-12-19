@@ -191,13 +191,19 @@ func TestTheGuardPrefilterSpawnsLoomuxOnlyForABackgroundCallInRexOrHerdr(t *test
 		}
 	}
 	// Without a usable binary: nothing, exit 0.
-	for name, prepare := range map[string]func() error{"not executable": func() error { return os.Chmod(loomux, 0o600) },
-		"missing": func() error { return os.Remove(loomux) }} {
-		if err := prepare(); err != nil {
+	// In this order: "missing" removes the binary "not executable" changes (a map would run them in any order).
+	for _, step := range []struct {
+		name    string
+		prepare func() error
+	}{
+		{"not executable", func() error { return os.Chmod(loomux, 0o600) }},
+		{"missing", func() error { return os.Remove(loomux) }},
+	} {
+		if err := step.prepare(); err != nil {
 			t.Fatal(err)
 		}
 		if code, stdout, stderr := runGuard(t, command, background, "REX_BLOCK=b"); code != 0 || stdout != "" || stderr != "" {
-			t.Errorf("%s: %d %q %q", name, code, stdout, stderr)
+			t.Errorf("%s: %d %q %q", step.name, code, stdout, stderr)
 		}
 	}
 }
