@@ -147,7 +147,7 @@ func Main(argv []string, prog string, deps Deps) (code int) {
 	return report(err, stderr)
 }
 
-// report prints a run's error as sync.py does; its exit status.
+// report prints a run's error as the former Python installer did; its exit status.
 func report(err error, stderr io.Writer) int {
 	var aborted *bootstrap.SelectionAborted
 	var failure *runner.BootstrapError

@@ -106,8 +106,8 @@ holds), `golang.org/x/sys` and `golang.org/x/term`, with their transitive module
 its libc alone would add about 141 MB to the repository): an explicit install and CI download them, the
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
 `GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
-Go now (the last, loomux, #310), and so is the installer (#311: `installer/sync.py` is a forwarding stub for one
-release); the repository's Python tests (`tests/repo`, `tests/dotfiles`, the test kit) are the Python left. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
+Go now (the last, loomux, #310), and so is the installer (#311: no Python entry point or fallback is left); the
+repository's Python tests (`tests/repo`, `tests/dotfiles`, the test kit) are the Python left. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
 rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or

@@ -56,10 +56,13 @@ def install(source: Path, home: Path, components: str | None) -> tuple[int, str]
     """bootstrap.py install of SOURCE into HOME (also its HOME); (exit code, output)."""
     home.mkdir(parents=True)
     env = hermetic_env(source_environment(os.environ)) | {"HOME": str(home)}
-    # installer/sync.py since #174; scripts/bootstrap.py before (its forwarding stub retired in stage 8a).
-    entry = source / "installer/sync.py" if (source / "installer/sync.py").is_file() else source / "scripts/bootstrap.py"
-    command = [sys.executable, str(entry), "install", "--yes", "--skip-dependency-install",
-               "--home", str(home)]
+    # installer/sync since #311 (the Go installer's wrapper); installer/sync.py from #174; scripts/bootstrap.py before.
+    if (source / "installer/sync").is_file() and not (source / "installer/sync.py").is_file():
+        entry = [str(source / "installer/sync")]
+    else:
+        python = source / "installer/sync.py"
+        entry = [sys.executable, str(python if python.is_file() else source / "scripts/bootstrap.py")]
+    command = [*entry, "install", "--yes", "--skip-dependency-install", "--home", str(home)]
     if components:
         command += ["--components", components]
     done = subprocess.run(command, cwd=source, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

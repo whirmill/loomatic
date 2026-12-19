@@ -1,9 +1,6 @@
-// Package checks is the installed-runtime probes of installer/checks that are Loomatic's own Python (the Go port's
-// check_claude_auth.py, check_pi_credentials.py, check_claude_runtime.py, check_rex_runtime.py,
-// check_worktrunk_runtime.py, check_antigravity_runtime.py and check_agent_shell_tools.py). Each keeps its Python
-// script's name, which `sync.py check NAME` runs and verify reports. The probes that import another unit's Python
-// (check_provider_smoke.py and check_herdr_runtime.py, the mux library; the Codex adapters, tests/repo's CLIs) stay
-// Python until their unit's port: verify runs them with python3.
+// Package checks is the installed-runtime probes (the Go port of installer/checks' former Python probes, #311). Each
+// keeps its former script's name (check_claude_runtime.py, ...) as its probe name, which `installer/sync check NAME`
+// runs and verify reports; no probe runs a Python.
 package checks
 
 import (

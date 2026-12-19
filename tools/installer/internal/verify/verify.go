@@ -35,7 +35,7 @@ const (
 	checksDir = "installer/checks/"
 	codexCLIs = "tests/repo/" // the Codex live diagnostics' CLIs
 	// Description is the command's description.
-	Description = "`sync.py verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
+	Description = "`installer/sync verify`: the installed-runtime probes of installer/checks (7f), with --live the live ones " +
 		"(stage 15)."
 )
 
@@ -708,7 +708,7 @@ func Summary(passed, skipped []string, finished bool, failed string) string {
 	return Prefix + "passed (no runtime check selected)"
 }
 
-// Main is `sync.py verify [--changed [REF]] [--no-retry] [--live]`.
+// Main is `installer/sync verify [--changed [REF]] [--no-retry] [--live]`.
 func Main(argv []string, prog string, deps Deps) int {
 	parser := cli.New(prog, Description)
 	parser.Stdout, parser.Stderr = deps.Stdout, deps.Stderr

@@ -32,8 +32,7 @@ earlier builds there) and runs it with the same arguments, every command, flag, 
 Go it changes nothing and exits 69 naming `installer/bootstrap`, which installs mise (`brew install mise` on macOS;
 the distribution's package on Linux, named when missing) and the pinned Go (`mise install --locked go`), then runs
 the explicit install with its arguments. The `access-only` profile takes a pure-shell path instead (below, in
-[Profiles](#profiles)). `installer/sync.py` is a forwarding stub for one release ([cleanup](cleanup.md)): any `python3`
-runs it, and it runs `installer/sync`.
+[Profiles](#profiles)). The former entry point `installer/sync.py` is gone: run `installer/sync`.
 
 ### Configuration-only sync
 

@@ -1,6 +1,6 @@
 // Command loomatic-sync is Loomatic's installer: install, preview, doctor, list, render-contracts, verify,
 // setup-nvim and check NAME. installer/sync (the entry point) builds it with the pinned Go and runs it with
-// LOOMATIC_SYNC_PROG (the program name its usage shows: sync, or sync.py through the forwarding stub) and
+// LOOMATIC_SYNC_PROG (the program name its usage shows: sync) and
 // LOOMATIC_SYNC_ROOT (the checkout), both removed from the environment before anything runs.
 package main
 

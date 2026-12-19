@@ -18,7 +18,7 @@ import (
 const Description = "Render the root contracts from contracts/ (shared fragments + one template per harness) and a " +
 	"user profile."
 
-// Main is `sync.py render-contracts`: check (or with --write regenerate) the committed contracts, print one render,
+// Main is `installer/sync render-contracts`: check (or with --write regenerate) the committed contracts, print one render,
 // or check the installed ones under a home. root: the checkout; home: the --home default.
 func Main(argv []string, prog, root, home string, stdout, stderr io.Writer) int {
 	parser := cli.New(prog, Description)

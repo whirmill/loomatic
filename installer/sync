@@ -12,8 +12,8 @@
 # explicit install). A failed build exits 70.
 #
 # The cache: ${XDG_CACHE_HOME:-~/.cache}/loomatic/installer/<hash>/loomatic-sync; a build replaces the other entries.
-# The installer gets its program name (LOOMATIC_SYNC_PROG: this script's name, or sync.py through the forwarding stub)
-# and the checkout (LOOMATIC_SYNC_ROOT), and removes both from its environment.
+# The installer gets its program name (LOOMATIC_SYNC_PROG: this script's name) and the checkout (LOOMATIC_SYNC_ROOT),
+# and removes both from its environment.
 set -u
 
 fail() {
@@ -152,7 +152,7 @@ if ! [ -f "$binary" ] || ! [ -x "$binary" ]; then
 	done
 fi
 
-LOOMATIC_SYNC_PROG=${LOOMATIC_SYNC_PROG:-${0##*/}}
+LOOMATIC_SYNC_PROG=${0##*/}
 LOOMATIC_SYNC_ROOT=$root
 export LOOMATIC_SYNC_PROG LOOMATIC_SYNC_ROOT
 exec "$binary" "$@"

@@ -47,7 +47,7 @@ windows, and `x` for diagnostics.
 From the repository root, refresh managed files without package installation:
 
 ```sh
-python3 installer/sync.py install --yes --skip-dependency-install
+installer/sync install --yes --skip-dependency-install
 ```
 
 For a complete isolated setup, including plugins, missing Mason tools, parsers,
@@ -84,7 +84,7 @@ where the bootstrap has not installed it. The opt-in servers have none, so Mason
 never downloads them: `rust_analyzer`, `gopls`, `terraformls` (`.tf` files get
 the `terraform` filetype here), `postgres_lsp` (projects with a
 `postgres-language-server.jsonc`) and `tailwindcss`. Install them with
-`python3 installer/sync.py install --yes --components lsp-extra` (all but
+`installer/sync install --yes --components lsp-extra` (all but
 rust-analyzer; gopls needs Go); `:checkhealth loomatic` lists the installed and
 missing ones. rust-analyzer is a manual step: rustup's `rust-analyzer` proxy
 counts as installed even without the component, so run

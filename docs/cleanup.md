@@ -487,9 +487,12 @@ it installs needs one. On each machine, once every one of its syncs runs the Go 
 - The installer's builds, `~/.cache/loomatic/installer/<source hash>/`: `installer/sync` keeps the current one and
   removes the others itself; the whole directory may go at any time (the next run builds again, offline).
 
-The code kept for one release, removed in the next: `installer/sync.py`, the forwarding stub a post-merge
-configuration of an earlier release (`python3 installer/sync.py ...`) still runs; `forge-task finish` reads the merged
-head's `[post_merge]`, which already names `installer/sync`.
+`installer/sync.py`, the former entry point, is gone with the cutover (no forwarding stub), and nothing in the
+repository runs it. `forge-task finish` reads `[post_merge]` from the default branch as it was before the merge: the
+promotion that brings this change to main is finished with `--config-from-head`, so its post-merge runs the new
+`installer/sync` command rather than main's former `"$py" installer/sync.py ...` (a machine where that ran anyway
+reports a failed post-merge; `installer/sync install --yes --skip-dependency-install` there catches it up). A command
+you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...`.
 
 ## Settings entries and registrations
 
