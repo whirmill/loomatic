@@ -80,6 +80,9 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q zsh
+          # The runner image leaves some zsh function directories group-writable, so compinit refuses them
+          # ("insecure directories"): tighten what compaudit lists (tests/dotfiles' TestSingleCompinit).
+          zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
 
       # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
       # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,
