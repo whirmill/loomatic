@@ -118,6 +118,7 @@ process.exit(0);
 type oneKitCase struct {
 	t                         *testing.T
 	node, root, fakes, driver string
+	path                      string
 }
 
 type oneKitNotice struct{ Message, Level string }
@@ -134,6 +135,7 @@ func newOneKit(t *testing.T) *oneKitCase {
 	gputest.Executable(t, filepath.Join(c.fakes, "mux"), oneKitMux)
 	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), oneKitMuxJob)
 	gputest.Write(t, c.driver, oneKitDriver)
+	c.path = piPath(t, c.fakes, node)
 	return c
 }
 
@@ -148,7 +150,7 @@ func (c *oneKitCase) install(home, component string) {
 
 func (c *oneKitCase) drive(home, provider, mode string, words []string, extra ...string) oneKitOutput {
 	c.t.Helper()
-	env := append([]string{"HOME=" + home, "PATH=" + c.fakes + ":" + filepath.Dir(c.node) + ":" + systemPath(),
+	env := append([]string{"HOME=" + home, "PATH=" + c.path,
 		"COLAB_LLM_SESSION=llm", "FAKE_MUX_DIR=" + filepath.Join(c.root, "mux", provider)}, extra...)
 	argv := append([]string{c.node, c.driver, filepath.Join(home, ".pi/agent/packages/pi-gpu/index.ts"), provider, mode}, words...)
 	result := gputest.Run(c.t, env, "", "", 60*time.Second, argv...)

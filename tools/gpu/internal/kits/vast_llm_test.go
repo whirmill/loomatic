@@ -2851,7 +2851,7 @@ process.exit(0);
 type piVastCase struct {
 	t                              *testing.T
 	node, root, home, state, fakes string
-	profiles, driver               string
+	profiles, driver, path         string
 }
 
 func newPiVast(t *testing.T) *piVastCase {
@@ -2872,6 +2872,7 @@ func newPiVast(t *testing.T) *piVastCase {
 	installedCommand(t, c.home, "gpu-provider")
 	c.driver = filepath.Join(root, "drive-vast.mjs")
 	gputest.Write(t, c.driver, piVastDriver)
+	c.path = piPath(t, c.fakes, node, shimDir(t, root))
 	return c
 }
 
@@ -2887,7 +2888,7 @@ func (c *piVastCase) jobRecord(command, log, served string) {
 
 func (c *piVastCase) runExtension(mode, command, rc string) py.Object {
 	c.t.Helper()
-	env := []string{"HOME=" + c.home, "PATH=" + c.fakes + ":" + shimDir(c.t, c.root) + ":" + filepath.Dir(c.node) + ":" + systemPath(),
+	env := []string{"HOME=" + c.home, "PATH=" + c.path,
 		"VAST_LLM_PROFILES=" + c.profiles, "VAST_LLM_FAKE_RC=" + rc, "FAKE_MUX_DIR=" + filepath.Join(c.root, "mux")}
 	result := gputest.Run(c.t, env, "", "", 90*time.Second, c.node, c.driver, piGPUIndex, mode, command)
 	if result.Code != 0 {

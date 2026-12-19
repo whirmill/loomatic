@@ -1770,6 +1770,7 @@ process.exit(0);
 type piAzureCase struct {
 	t                                      *testing.T
 	node, root, home, fakes, calls, driver string
+	path                                   string
 }
 
 func newPiAzure(t *testing.T) *piAzureCase {
@@ -1786,12 +1787,13 @@ func newPiAzure(t *testing.T) *piAzureCase {
 	gputest.Write(t, filepath.Join(code, ".loomatic-managed.json"), "{}")
 	installedCommand(t, c.home, "gpu-provider")
 	gputest.Write(t, c.driver, piAzureDriver)
+	c.path = piPath(t, c.fakes, node, shimDir(t, root))
 	return c
 }
 
 func (c *piAzureCase) runExtension(command, rc string, extra ...string) py.Object {
 	c.t.Helper()
-	env := append([]string{"HOME=" + c.home, "PATH=" + c.fakes + ":" + shimDir(c.t, c.root) + ":" + filepath.Dir(c.node) + ":" + systemPath(),
+	env := append([]string{"HOME=" + c.home, "PATH=" + c.path,
 		"AZURE_LLM_PROFILES=" + filepath.Join(azureKit, "profiles.json"), "AZURE_LLM_VAST_PROFILES=" + filepath.Join(vastKit, "profiles.json"),
 		"AZURE_LLM_FAKE_RC=" + rc, "AZURE_LLM_FAKE_LOG=" + c.calls, "FAKE_MUX_DIR=" + filepath.Join(c.root, "mux")}, extra...)
 	result := gputest.Run(c.t, env, "", "", 90*time.Second, c.node, c.driver, piGPUIndex, command)
