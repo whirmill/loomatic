@@ -171,7 +171,7 @@ func TestTheAntidoteCheckReadsABoundedHeadAndNeverBlocks(t *testing.T) {
 	}
 }
 
-// docs/package-sources.md carries the same command (tests/repo/test_bootstrap_docs.py).
+// docs/package-sources.md carries the same command (tests/repo/bootstrap_docs_test.go).
 func TestTheNamedCommandChecksOutAntidoteAtItsPinnedCommit(t *testing.T) {
 	want := "git init -q ~/.antidote && git -C ~/.antidote fetch -q --depth 1 https://github.com/mattmc3/antidote.git " +
 		pinnedAntidote + " && git -C ~/.antidote -c advice.detachedHead=false checkout -q --detach " + pinnedAntidote

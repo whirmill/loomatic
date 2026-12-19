@@ -396,7 +396,7 @@ func TestAMovedDotfilesTreeCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
 	expectSelected(t, []string{"antigravity"}, "dotfiles/antigravity/.gemini/antigravity-cli/settings.json")
 	expectSelected(t, []string{"rex"}, "dotfiles/rex/.config/rex/init.lua")
 	expectSelected(t, nil, "dotfiles/zsh/.zshrc", "dotfiles/codex/.codex/config.toml", "dotfiles/nvim/.config/nvim/init.lua",
-		"tests/dotfiles/test_zsh_startup.py")
+		"tests/dotfiles/zsh_startup_test.go")
 }
 
 // The Pi configuration left pi/ for dotfiles/pi, its provenance and project resources for skills/ (#174); each still

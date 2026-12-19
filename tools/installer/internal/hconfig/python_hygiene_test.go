@@ -1,9 +1,10 @@
 package hconfig_test
 
-// test_python_hygiene.py: a sync replaces the hook commands every earlier form wrote with exactly one managed group
-// per event (python_hygiene_upgrade_test.go). Hermetic: temporary homes, on the fixture repository. Its tests of the
-// interpreter link every install recorded (~/.local/lib/loomatic/python3) retired with the managed CPython (#311): no
-// install records or checks the link any more, and a home keeps the one it has (docs/cleanup.md).
+// The former installer/tests/test_python_hygiene.py: a sync replaces the hook commands every earlier form wrote with
+// exactly one managed group per event (python_hygiene_upgrade_test.go). Hermetic: temporary homes, on the fixture
+// repository. Its tests of the interpreter link every install recorded (~/.local/lib/loomatic/python3) retired with the
+// managed CPython (#311): no install records or checks the link any more, and a home keeps the one it has
+// (docs/cleanup.md).
 
 import (
 	"bytes"

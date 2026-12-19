@@ -683,11 +683,11 @@ func TestExpectedJobsGlobMatcherFollowsGitHubPathsSyntax(t *testing.T) {
 	}
 }
 
-// The repository's own [[expected_jobs]] table (tests/repo/test_ci_paths.py's forge check, ported with the Python
+// The repository's own [[expected_jobs]] table (tests/repo/ci_paths_test.go's forge check, ported with the Python
 // forge-task's removal, #307): finish's parser accepts it, one entry per unit workflow, and its GitHub `paths` matcher
-// selects, for every tracked file, exactly what the closure semantics select (tests/repo/test_ci_paths.py's `matches`:
-// a "dir/**" pattern is the prefix "dir/", any other the path itself); test_ci_paths.py keeps each entry's paths equal to its
-// unit's closure, so finish requires a unit workflow exactly when a change reaches that unit.
+// selects, for every tracked file, exactly what the closure semantics select (tests/repo/ci_paths_test.go's
+// `ciMatches`: a "dir/**" pattern is the prefix "dir/", any other the path itself); ci_paths_test.go keeps each entry's
+// paths equal to its unit's closure, so finish requires a unit workflow exactly when a change reaches that unit.
 func TestTheRepositorysExpectedJobsMatchEachTrackedFileAsTheClosuresDo(t *testing.T) {
 	root := repoRoot(t)
 	text, err := os.ReadFile(filepath.Join(root, ".agents/forge.toml"))

@@ -104,7 +104,7 @@ whenever the lockfile or cutoff changes. Without `node_modules` (for example aft
 
 This package keeps its own `package-lock.json` for that installed `npm ci`; the repository's root
 `package-lock.json` (the npm workspace of `pi-packages/*`) locks the same versions, which
-`tests/repo/test_pi_render_lock.py` checks. To change a pin, in this order: edit `package.json`; regenerate
+`tests/repo/pi_render_lock_test.go` checks. To change a pin, in this order: edit `package.json`; regenerate
 this package's lockfile here, outside the workspace, with `npm install --workspaces=false --package-lock-only
 --ignore-scripts --no-audit --no-fund --before <cutoff>`; then the root lock, with the same command at the
 repository root without `--workspaces=false`; and move `components.pi.npm_before` in `config/bootstrap.toml` to the

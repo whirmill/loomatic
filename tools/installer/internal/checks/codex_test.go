@@ -1,9 +1,10 @@
 package checks
 
-// tests/repo's test_codex_agents.py, test_codex_skills.py, test_codex_plugins.py and test_codex_skill_prompt_parser.py,
-// one to one (#311 cutover: the diagnostics they tested are Go now), and the runtime halves' tests on a fake codex.
-// Hermetic: their sources are the fixture repository's baseline and synthesized trees; the real repository's are
-// tests/repo/test_codex_sources.py's (the source halves through `installer/sync check`), outside this unit's closure.
+// tests/repo's former test_codex_agents.py, test_codex_skills.py, test_codex_plugins.py and
+// test_codex_skill_prompt_parser.py, one to one (#311 cutover: the diagnostics they tested are Go now), and the runtime
+// halves' tests on a fake codex. Hermetic: their sources are the fixture repository's baseline and synthesized trees;
+// the real repository's are tests/repo/codex_sources_test.go's (the source halves through `installer/sync check`),
+// outside this unit's closure.
 
 import (
 	"bytes"
@@ -295,7 +296,7 @@ func TestAvailableSkillsParser(t *testing.T) {
 	if !ImplicitInvocationAllowed(skill) {
 		t.Fatal("only the policy block decides implicit invocation")
 	}
-	// The real skill's policy: tests/repo/test_installer_sources.py; the fixture's carries it too.
+	// The real skill's policy: tests/repo/installer_sources_test.go; the fixture's carries it too.
 	if ImplicitInvocationAllowed(filepath.Join(fixtureRoot(t), "skills/finish-pr")) {
 		t.Fatal("finish-pr must stay explicit-only in Codex")
 	}

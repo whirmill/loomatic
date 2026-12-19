@@ -1,8 +1,8 @@
 package syncmain
 
 // The harness components install the root contracts rendered with the home's profile, and a bad profile stops the
-// install before any write (#311: ported from tests/repo/test_root_contracts.py, which drove the Python engine's
-// BootstrapApp; on the fixture repository, or the checkout with LOOMATIC_INSTALLER_TREES=checkout).
+// install before any write (#311: ported from the former tests/repo/test_root_contracts.py, which drove the Python
+// engine's BootstrapApp; on the fixture repository, or the checkout with LOOMATIC_INSTALLER_TREES=checkout).
 
 import (
 	"io/fs"
@@ -19,7 +19,7 @@ import (
 const bilingualProfile = "[language]\nuser = \"French\"\nlane = \"English\"\n\n[runtime]\n" +
 	"claude = \"example-model/medium\"\npi = \"example-provider/example-model / medium\"\n"
 
-// test_root_contracts.py::test_bootstrap_installs_the_render_with_the_home_profile
+// The former test_root_contracts.py::test_bootstrap_installs_the_render_with_the_home_profile
 func TestTheInstallRendersTheContractsWithTheHomesProfile(t *testing.T) {
 	for _, profile := range []string{"", bilingualProfile} {
 		f := newEntryFixture(t)
@@ -70,7 +70,7 @@ func TestTheInstallRendersTheContractsWithTheHomesProfile(t *testing.T) {
 	}
 }
 
-// test_root_contracts.py::test_a_bad_profile_stops_the_install_before_any_write
+// The former test_root_contracts.py::test_a_bad_profile_stops_the_install_before_any_write
 func TestABadProfileStopsTheInstallBeforeAnyWrite(t *testing.T) {
 	f := newEntryFixture(t)
 	writeTestFile(t, contracts.HomeProfilePath(f.home), "[language]\nreply = 'x'\n")

@@ -1,6 +1,6 @@
 package shared
 
-// NormalizeRemote: the cases of tests/repo/test_origin_normalization.py's EXPECTED ("" where the former Python
+// NormalizeRemote: the cases of tests/repo/origin_normalization_test.go's expectedOrigins ("" where the former Python
 // mux_shared.normalize_remote gave None), plus the edge forms Engram's and forge-task's tables hold. That test checks
 // this table, Engram's and forge-task's hold the same results: the lane engine, agent-memory and forge-task match an
 // origin alike (before the loomux switchover, #310, it ran mux_shared's Python copy).
