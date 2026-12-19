@@ -1,6 +1,7 @@
-# Lane routing table for `lane start <name> --role <role>` (tools/mux/lib/mux_lane/routing.py).
+# Lane routing table for `lane start <name> --role <role>` (tools/loomux/internal/lane/routing.go).
 #
-# Copy to ${XDG_CONFIG_HOME:-~/.config}/mux/routing.toml (machine-local, never committed) and set the
+# Copy to ${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml (machine-local, never committed; the former mux/routing.toml
+# is read for one release while that one is absent) and set the
 # harness, model and effort you want for each role. `lane start --role R` then passes them as
 # --kind, --model and --effort and prints the route it used.
 #
@@ -15,7 +16,7 @@
 #   an invalid model) stops the start, and a running lane is never restarted on another route. --route N takes
 #   entry N as it is; --no-fallback, explicit --model/--effort and --resume pin entry 1. `lane route` shows it.
 # - A fallback entry (2 and later) on pi is <provider>/<model>; a metered one (a Pi provider outside
-#   PI_SUBSCRIPTIONS in tools/mux/lib/mux_lane/routing.py) must be in [[billing.listed]] for its role, else the
+#   PISubscriptions in tools/loomux/internal/lane/routing.go) must be in [[billing.listed]] for its role, else the
 #   table is refused: the listing is your consent to that route being taken by itself.
 # - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
 # - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.

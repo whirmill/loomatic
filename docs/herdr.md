@@ -25,7 +25,7 @@ The baseline is this repository's default set of Herdr preferences (change them 
 - Onboarding completed.
 - Pi's sidebar entry (`[ui.sidebar.agents.rows_by_agent] pi`) keeps Herdr's default rows and adds a dim
   third row, the `$activity` token that the loomatic-core package's `herdr-status.ts` reports: what Pi
-  is doing and the waits it runs (the Herdr side of Rex's tab tooltip; [parity](mux.md#parity-between-rex-and-herdr)).
+  is doing and the waits it runs (the Herdr side of Rex's tab tooltip; [parity](loomux.md#parity-between-rex-and-herdr)).
   Other agents keep the default rows.
 
 No sound setting is managed: sound remains at its native default (off). Keys, pane
@@ -58,20 +58,19 @@ herdr notification show "Herdr test" --body "Notification and sound check" --sou
 ## Root-only orchestration
 
 Pi, Claude Code, Codex and Antigravity use separate roots through Herdr or Rex (peers, chosen per
-machine, [mux](mux.md#backend-choice)) for all delegation,
+machine, [loomux](loomux.md#backend-choice)) for all delegation,
 not native subagents. The common orchestration component installs one
 canonical skill into native discovery paths. Worktrunk places writers; Herdr
 coordinates terminals; the coordinator owns authority, questions and acceptance.
 See [root-session policy, migration and limits](orchestration.md). This
 adds no scheduler, implicit paid calls or automatic permission handling.
 
-The lane engine is the mux component's `lane` (in-process on Herdr and Rex;
-`tools/mux/lib/mux_lane`, installed in `~/.local/lib/mux`). The Herdr library the
-engine, `herdr-service` and `herdr-job` import (`herdr_shared`, `herdr_events`) is
-the mux component's too (`tools/mux/lib`, installed in `~/.local/lib/mux`). The former
-copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
-`herdr_events.py`) and the former guard shim in
-`~/.local/lib/herdr` are removed by hand ([cleanup.md](cleanup.md)).
+The lane engine is the mux component's `lane` (in-process on Herdr and Rex: the loomux binary,
+`tools/loomux/internal/lane`). The Herdr library the engine, `herdr-service` and `herdr-job` use is in the same binary
+(`tools/loomux/internal/provider`), and `herdr-service` and `herdr-job` are the herdr component's names of it (links to
+`~/.local/bin/loomux`). The former copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
+`herdr_events.py`), the former guard shim in `~/.local/lib/herdr` and, after the loomux release, the mux Python in
+`~/.local/lib/mux` are removed by hand ([cleanup.md](cleanup.md)).
 
 The herdr component also installs two Herdr plugins: `autoname`
 ([naming](#naming-every-root-session)) and `laneguard`
@@ -81,7 +80,7 @@ and the optional `via-egress` helper ([borrowed network egress](orchestration.md
 ### Naming every root session
 
 Every agent pane inside Herdr gets a name without the model doing anything. The `loomatic.autoname` plugin
-(`tools/mux/herdr-plugins/autoname`, linked with `herdr plugin link`) names an unnamed pane on each
+(`tools/loomux/herdr-plugins/autoname`, linked with `herdr plugin link`) names an unnamed pane on each
 `pane.agent_status_changed` event after the task: the task branch slug when the pane's cwd is a worktree on a
 non-default branch (`feat/x` becomes `feat-x`), else a slug of the session title Claude Code and Codex give the terminal
 ("Review the bootstrap tests" becomes `review-the-bootstrap-tests`, Codex's ` | <dir>` suffix dropped). It names the tab
@@ -144,10 +143,10 @@ routine configuration: it stops the server and its processes.
 
 ## Background jobs
 
-`herdr-job` (herdr component, `~/.local/bin`) is `mux-job`'s Herdr backend: a one-shot job (a build, a
+`herdr-job` (herdr component, `~/.local/bin`) is `loomux-job`'s Herdr backend: a one-shot job (a build, a
 test suite, a CI watch) in its own owned tab `job-<name>`, without focus, with a Herdr notification when
-it ends. `mux-job` in a Herdr pane runs it. See [mux-job](mux.md#mux-job) and
-[mux-job on Herdr](mux.md#mux-job-on-herdr).
+it ends. `loomux-job` in a Herdr pane runs it. See [loomux-job](loomux.md#loomux-job) and
+[loomux-job on Herdr](loomux.md#loomux-job-on-herdr).
 
 ## Persistent services
 
@@ -179,8 +178,8 @@ ignores Ctrl-C is reported and left alone. A successful stop keeps the launch
 spec in `~/.local/state/herdr-service/` but no pane binding; repeating stop is
 harmless. Only verified service panes are signalled or closed. `herdr-service`
 never splits panes or kills by name. Its whole lifecycle and its runner are the
-mux component's service core (`mux_service.core` and `mux_service.runner`, in
-`~/.local/lib/mux`), the same as `mux-service` on Rex, over the Herdr provider.
+mux component's service core (`tools/loomux/internal/service`, in the loomux binary), the same as `loomux-service` on
+Rex, over the Herdr provider.
 
 A service that exits on its own is reported at once. `start` opens the tab
 with the Herdr provider, whose shell execs the runner (`herdr-service run
@@ -198,7 +197,7 @@ A pane started by an older herdr-service runs the line it typed into the
 pane's zsh, `{ herdr-service run <name> --token T -- <command> } always
 { herdr-service exited <name> $? --token T --proto 2 }` (in a `while` loop with
 `--respawn`): its `run`, `exited` and `shell` calls keep working after the
-upgrade (`mux_service.runner`'s hooks of an older pane, recognised by the shell
+upgrade (the service runner's hooks of an older pane, recognised by the shell
 identity its record keeps), and so do `stop`, `list`, `restart` and the
 laneguard hook on it, until it is restarted.
 
@@ -217,8 +216,8 @@ the service was up. `list` shows `exited (..., interrupted by hand
 (Ctrl-C))`. Ctrl-C during a respawn delay ends the loop the same way.
 
 `--respawn SECONDS` runs the command again after each exit, and never gives up:
-after a run that lasted `MUX_SERVICE_FAST_S` (60 s) it waits SECONDS, after
-quicker exits the wait doubles from SECONDS up to `MUX_SERVICE_BACKOFF_MAX_S`
+after a run that lasted `LOOMUX_SERVICE_FAST_S` (60 s) it waits SECONDS, after
+quicker exits the wait doubles from SECONDS up to `LOOMUX_SERVICE_BACKOFF_MAX_S`
 (300 s), and `list` shows `down, respawn in N s`. Notifications come on
 transitions only: one when the service goes down (the first exit after it was
 up, or after a run of 60 s or more), one when it is back up (its `--ready` line
@@ -294,36 +293,36 @@ python3 installer/sync.py install --yes --components herdr-app --dependencies no
 An explicit install writes `~/.local/state/loomatic/herdr-app.installed` (nothing with
 `--skip-dependency-install`), so the post-merge configuration-only sync keeps the component where it is installed.
 Rex.app comes from its `rex-app` cask with `--adopt` too, but with the `rex` component (a machine's backend)
-([rex.md](rex.md#install), [same result, different mechanism](mux.md#same-result-different-mechanism)).
+([rex.md](rex.md#install), [same result, different mechanism](loomux.md#same-result-different-mechanism)).
 Hermetic tests: `installer/tests/test_package_lists.py`.
 
 ## Verification
 
 Run them with `uv run --locked pytest <files>`. `installer/tests/test_herdr_bootstrap.py`
 covers preferences, the native keys, backup, dry-run and runtime preservation without
-a live server or sound; `tools/mux/tests/lane/test_lane_core.py` and
-`tools/mux/tests/lane/test_lane_*.py` cover `lane`; `installer/tests/test_orchestration.py`
-the orchestration skill and the Codex lane hooks; `tools/mux/tests/tools/test_herdr_autoname.py`
-and `tools/mux/tests/tools/test_mux_herdr_provider.py` the two plugins (laneguard's hook end to end, its handler in
-`tools/mux/tests/lane/test_lane_guard.py`) and `herdr-service` on the panes an older one started (the generic service
-in `tools/mux/tests/tools/test_mux_service_generic.py`); `tools/mux/tests/tools/test_mux_job_generic.py` `herdr-job`'s
-core and `tools/mux/tests/tools/test_mux_provider_contract.py` the Herdr provider's primitives; `installer/tests/test_herdr_agent_setup.py` the agent-integration step; and
-`tools/mux/tests/lane/test_lane_heavy.py` the heavy-command slots, waits and the Spotlight
-check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
+a live server or sound; `tools/loomux/internal/lane`'s tests cover `lane`; `installer/tests/test_orchestration.py`
+the orchestration skill and the Codex lane hooks; `tools/loomux/internal/autoname` and
+`tools/loomux/internal/lane/laneguard_test.go` the two plugins (their manifests' commands run loomux, or nothing without
+it; laneguard's handler in `guard*_test.go`) and `herdr-service` on the panes an older one started (the generic service
+in `tools/loomux/internal/service`); `tools/loomux/internal/job` `herdr-job`'s core and
+`tools/loomux/internal/provider/contract_*_test.go` the Herdr provider's primitives;
+`installer/tests/test_herdr_agent_setup.py` the agent-integration step; and `tools/loomux/internal/heavy` the
+heavy-command slots, waits and the Spotlight check. After a Herdr bump, `python3 installer/checks/check_provider_smoke.py --provider herdr` (the Herdr
 provider's live smoke, #211; `installer/sync.py verify --live` runs it with `--write`, bare `verify` only its offline
 part, `check_herdr_runtime.py`: CLI help, config check and installed helpers, no server) checks the
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, the plugins, agy lanes, the machine, status and
 config commands), plus the event subscriptions lane uses on the socket, and that
-`herdr config check` passes on the managed config and the installed mux and herdr
-helper modules match the repository (a drift is a warning); it mutates nothing.
+`herdr config check` passes on the managed config and the loomux binary is installed with the herdr component's links
+to it (`herdr-service`, `herdr-job`); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a
 Rex-only machine; it never starts a server), with the Herdr provider's read-only primitives there.
 `installer/tests/test_check_provider_smoke.py` covers the three cases and the offline check with a fake herdr and
 socket; the provider
-contract suite (`tools/mux/tests/tools/test_mux_provider_contract.py`) what each primitive does.
+contract suite (`tools/loomux/internal/provider/contract_*_test.go`) what each primitive does, and its provider calls
+run in a loomux built from the checkout (`loomux --as=provider-smoke`).
 `herdr config check` checks the installed parser. Real OS notification permission, audibility and a restart/
 restore cycle require human validation; no live restart is part of setup.
 

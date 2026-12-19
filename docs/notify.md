@@ -1,4 +1,4 @@
-# Root notifications (mux notify)
+# Root notifications (loomux notify)
 
 When a root session (a coordinator, or any root that never delegated) asks you a
 question, the root notifier can send it to an [ntfy](https://docs.ntfy.sh/) topic,
@@ -9,19 +9,21 @@ app, or with an SSH client (for example Termius) on the machine running Herdr.
 ntfy only notifies: answering from the notification is out of scope. Configure an
 ntfy server and client that you control; any ntfy server works.
 
-The notifier is `~/.local/lib/mux/mux_notify.py` (mux component,
-source `tools/mux/lib/mux_notify.py`); its commands are `mux notify ...`.
+The notifier is the loomux binary's (`~/.local/bin/loomux`, mux component, source
+`tools/loomux/internal/notify`); its commands are `loomux notify ...`, and the harness hooks run
+`loomux --as=loomux-notify hook <harness>` (on a home not yet synced with the pinned Go, the former Python notifier
+`~/.local/lib/mux/mux_notify.py` where it is, else nothing).
 
 ## Switch on and off
 
 ```sh
-mux notify on --server https://ntfy.example.org --topic my-roots   # first time; later just: mux notify on
-mux notify test      # one test message now, waiting for the server's answer
-mux notify status    # on/off, server host, topic (masked), token found or not, last error (--json too)
-mux notify off       # keeps the settings
+loomux notify on --server https://ntfy.example.org --topic my-roots   # first time; later just: loomux notify on
+loomux notify test      # one test message now, waiting for the server's answer
+loomux notify status    # on/off, server host, topic (masked), token found or not, last error (--json too)
+loomux notify off       # keeps the settings
 ```
 
-It is off by default and per machine: nothing is sent until `mux notify on`
+It is off by default and per machine: nothing is sent until `loomux notify on`
 writes `enabled = true`. `on`, `off` and `test` refuse to run in a lane
 (`LOOMATIC_LANE` or another variable lane start sets, a former lane's `DOTFILES_LANE*`, or a lane record naming
 the caller's pane); `status` works anywhere. `test` works while off, to try a new
@@ -29,8 +31,9 @@ server.
 
 ## Configuration
 
-`${XDG_CONFIG_HOME:-~/.config}/mux/notify.toml`, machine-local (mode 600, never
-committed), written by `mux notify on` and editable by hand:
+`${XDG_CONFIG_HOME:-~/.config}/loomux/notify.toml` (for one release the former `mux/notify.toml` while the loomux one is
+absent), machine-local (mode 600, never
+committed), written by `loomux notify on` and editable by hand:
 
 | Key | Meaning |
 |---|---|
@@ -67,7 +70,7 @@ Every hook returns at once in a lane, without the notifier installed, or while
 off (a shell test and one `grep`, no Python). Otherwise it hands the message to
 a detached sender and returns: the harness never waits on the network. The sender
 posts once with a 5 s timeout; a failure is written to
-`${XDG_STATE_HOME:-~/.local/state}/mux-notify/errors.log` once per distinct error
+`${XDG_STATE_HOME:-~/.local/state}/loomux-notify/errors.log` (the former `mux-notify/` where only that exists) once per distinct error
 (until a send succeeds) and never shown in the session. A `notify` set in
 `~/.codex/config.local.toml` replaces Codex's. The hooks start the notifier on
 the interpreter the bootstrap records for every managed hook
@@ -82,7 +85,7 @@ Only the hooks above send. A prompt no hook covers reaches you through the
 multiplexer's own notifications (Rex's Program Activity, Herdr's in-app toasts),
 not through ntfy. The Rex fallback that once sent a generic "is waiting for you"
 for such a prompt ran in the retired Rex lane guard and is gone with it
-([capability differences](mux.md#capability-differences)); a `fallback_s` key left in an
+([capability differences](loomux.md#capability-differences)); a `fallback_s` key left in an
 older `notify.toml` is ignored and dropped on the next save.
 
 ## Privacy
@@ -90,11 +93,11 @@ older `notify.toml` is ignored and dropped on the next save.
 The question text leaves the machine for the server you configured, and through
 it any client subscribed to the topic. Use your own server with access control and
 a token; on a public server, treat the topic as a password. The notifier sends
-nothing else, stores no message, and `mux notify status` shows the server's host only.
+nothing else, stores no message, and `loomux notify status` shows the server's host only.
 
 ## Checks
 
-`tools/mux/tests/tools/test_mux_notify.py` (the command, each harness's hook as installed, lanes
+`tools/loomux/internal/notify`'s tests (the command, each harness's hook as installed, lanes
 silent, the detached sender, errors once, text bound),
 and `pi-packages/pi-loomatic-core/test/test_pi_root_notify.mjs` (Pi's bridge), both against a fake ntfy
 server on 127.0.0.1 with a temporary home.

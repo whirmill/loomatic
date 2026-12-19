@@ -45,7 +45,7 @@ To re-measure, compare instruction file sizes, the description sums
 ## Herdr upstream request: program status for non-agent panes
 
 Drafted for Herdr, not filed (filing is the user's); it would close the `program-status` row of
-[mux.md's capability table](mux.md#capability-differences):
+[loomux.md's capability table](loomux.md#capability-differences):
 
 > **Program status for non-agent panes and child tasks.** Herdr shows lifecycle state only for panes it
 > knows as agents (`pane.report_agent` accepts only the integration agent IDs; an unknown `agent` is

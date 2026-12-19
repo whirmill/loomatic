@@ -135,6 +135,49 @@ class CleanupDocTests(unittest.TestCase):
         self.assertEqual(sorted(path.name for path in share.iterdir()), ["mine.txt"])
         self.assertTrue(hook.is_file() and store.is_file())
 
+    def test_the_former_mux_python_goes_once_loomux_is_installed_and_lane_links_to_it(self) -> None:
+        # #310: mux's Python library goes, and its directories once empty, only where the loomux binary is installed
+        # and `lane` is its link (no launcher or hook still runs the Python); a file someone added there stays.
+        script = block('lib="$HOME/.local/lib/mux"')
+        lib = self.home / ".local/lib/mux"
+        former = ("mux_shared.py", "lane_authority.py", "lane_session.py", "mux_notify.py", "mux_lane/__init__.py",
+                  "mux_lane/engine.py", "mux_lane/__pycache__/engine.cpython-314.pyc", "__pycache__/mux_shared.cpython-314.pyc")
+
+        def lay_out() -> None:
+            for relative in former:
+                (lib / relative).parent.mkdir(parents=True, exist_ok=True)
+                (lib / relative).write_text("x\n", encoding="utf-8")
+
+        lay_out()
+        bin_dir = self.home / ".local/bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "lane").write_text("#!/usr/bin/env python3\n# the former lane\n", encoding="utf-8")
+        (bin_dir / "lane").chmod(0o755)
+        loomux = bin_dir / "loomux"
+        loomux.write_text("binary\n", encoding="utf-8")
+        loomux.chmod(0o755)
+        # loomux built but `lane` still the former launcher (a sync that never linked it): nothing goes.
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all((lib / relative).is_file() for relative in former))
+        (bin_dir / "lane").unlink()
+        (bin_dir / "lane").symlink_to("loomux")
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(lib.exists())
+        lay_out()
+        (lib / "mux_lane/mine.txt").write_text("x\n", encoding="utf-8")
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([path.relative_to(lib).as_posix() for path in lib.rglob("*")], ["mux_lane", "mux_lane/mine.txt"])
+        self.assertTrue(loomux.is_file())
+        # Without the binary (a Go-less sync): nothing goes.
+        lay_out()
+        loomux.unlink()
+        result = self.run_sh(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all((lib / relative).is_file() for relative in former))
+
     def write_json(self, relative: str, value: object) -> Path:
         path = self.home / relative
         path.parent.mkdir(parents=True, exist_ok=True)

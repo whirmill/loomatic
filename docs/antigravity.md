@@ -183,7 +183,7 @@ agy has no setting like Claude Code's `defaultMode: bypassPermissions`: `/config
 `accept-edits`, `auto` (still prompts on irreversible actions) and `plan`, and only the
 `--dangerously-skip-permissions` flag skips every tool prompt (it still blocks agy's system command denylist).
 So the managed `~/.zshrc` defines an `agy` function in interactive shells that runs the real `agy` with that flag
-first, the same access lanes get (`tools/mux/lib/mux_lane/config.py` `ACCESS`): `agy`, `agy --model X` and
+first, the same access lanes get (`tools/loomux/internal/lane/config.go` `Access`): `agy`, `agy --model X` and
 `agy models` are typed as before. It adds nothing when the flag is already given, inside a lane
 (`LOOMATIC_LANE` set: the lane passes its own flags) or with `LOOMATIC_AGY_PROMPTS=1`; `command agy`
 bypasses it; non-interactive shells and scripts are unaffected (issue #76).
@@ -200,8 +200,8 @@ without it agy holds Enter until the turn ends. The cross-harness rule is in
 [orchestration](orchestration.md#steering-a-busy-harness).
 
 Long one-shot jobs (builds, full test suites, CI waits) run in a job window (a
-Herdr tab on Herdr) with `mux-job run <name> -- <command>` ([mux-job](mux.md#mux-job)); agy waits on
-one with `run_command` `mux-job wait <name> --foreground` and a short
+Herdr tab on Herdr) with `loomux-job run <name> -- <command>` ([loomux-job](loomux.md#loomux-job)); agy waits on
+one with `run_command` `loomux-job wait <name> --foreground` and a short
 `WaitMsBeforeAsync` (500 ms): agy moves the wait to the background and wakes
 the agent with its output when the job ends. `run_command`'s own async mode
 (and Ctrl+B on a running command) stays for short or unplanned waits.
@@ -286,8 +286,8 @@ where this applies, and how to opt out:
 
 ```sh
 python3 installer/checks/check_antigravity_runtime.py
-uv run --locked pytest installer/tests/test_antigravity_bootstrap.py installer/tests/test_engram_bootstrap.py \
-  tools/mux/tests/lane/test_lane_core.py tools/mux/tests/lane/test_lane_*.py
+uv run --locked pytest installer/tests/test_antigravity_bootstrap.py installer/tests/test_engram_bootstrap.py
+go test ./tools/loomux/internal/lane  # the lane engine (Go env: AGENTS.md)
 go test ./tools/helpers/internal/scripts -run Sign  # the signer (Go env: AGENTS.md)
 python3 installer/sync.py render-contracts
 ```

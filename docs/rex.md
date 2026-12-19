@@ -3,12 +3,12 @@
 [Rex](https://www.superlogical.com/rex) (superlogical) is a native terminal app
 with a persistent multiplexer server, built-in Tailscale and an iOS app. Rex
 and Herdr are peers in code; each machine installs and runs the one it chooses, the other being an opt-in component
-([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine), [backend choice](mux.md#backend-choice)). The `rex` component manages Rex's config and puts the CLI on PATH.
+([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine), [backend choice](loomux.md#backend-choice)). The `rex` component manages Rex's config and puts the CLI on PATH.
 Root-session orchestration runs through Rex or Herdr
 ([policy](orchestration.md)) with the backend-neutral `lane`, `lane-heavy`,
-`mux-service`, `mux-job` and `mux` commands ([mux](mux.md)). They run on the
+`loomux-service`, `loomux-job` and `loomux` commands ([loomux](loomux.md)). They run on the
 multiplexer of the pane they start in and, elsewhere, on the machine's choice
-(`mux backend set rex|herdr`); the `herdr-*` names stay their Herdr aliases.
+(`loomux backend set rex|herdr`); the `herdr-*` names stay their Herdr aliases.
 
 ## Install
 
@@ -193,15 +193,15 @@ rex skill setup --agent claude --agent codex --agent pi --session-naming=false -
 server (every call passes `--autostart=false`) and changes nothing: the `rex`
 command resolves and `rex version` reports a version, the Linux pin's (another
 one fails on Linux and warns on macOS, where Rex.app updates itself: move the
-pin); `rex <command> --help` still lists every flag the mux helpers pass (for
+pin); `rex <command> --help` still lists every flag the loomux helpers pass (for
 example `--env` and `--keep-open` on `new` and `window new`); the managed
-`~/.config/rex/init.lua` passes `rex config check`; `~/.local/lib/mux/mux_rex`
-(the Rex backends and `client.py`, the Rex CLI client they share) and
-`~/.local/lib/mux/mux_job` match `tools/mux/lib`, and the other shared `tools/mux/lib`
-modules are a warning when missing or different; and `rex skill status` reports
+`~/.config/rex/init.lua` passes `rex config check`; `~/.local/bin/loomux` (the mux
+component's one binary, its Rex backends and Rex CLI client included) is an executable file and the mux component's
+command names (`lane`, `lane-heavy`, `loomux-job`, `loomux-service`, `mux`, `mux-job`, `mux-service`) link to it,
+where the install record lists the mux component; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,
-is a warning. `installer/sync.py verify --changed` runs it for changes under `dotfiles/rex/`, `tools/mux/`'s launchers and modules,
+is a warning. `installer/sync.py verify --changed` runs it for changes under `dotfiles/rex/`, `tools/loomux/`'s binary and packages,
 `scripts/rex_*` and the check itself, and reports it as skipped without `rex`
 on PATH. Tests: `installer/tests/test_check_rex_runtime.py` (a
 fake rex).
@@ -241,7 +241,7 @@ reads the screen only while nothing reports (Claude's trust dialog, a Codex star
 Pi's root state in Rex's tab tooltip is Pi's own report; its running waits are child records from
 `loomatic-core`'s `rex-status.ts` (which writes no root reports), which the Rex lane backend ignores. On Herdr,
 `herdr-status.ts` reports the waits and the running tool as pane metadata
-([parity](mux.md#parity-between-rex-and-herdr)).
+([parity](loomux.md#parity-between-rex-and-herdr)).
 
 ## Terminology
 
@@ -256,6 +256,6 @@ Pi's root state in Rex's tab tooltip is Pi's own report; its running waits are c
 try them). `forge-task finish` reads
 them before the Herdr machines and drive a host over its `ssh://` endpoint
 (`rex hosts add LABEL ssh://user@host`). See
-[the saved machine list](mux.md#forge-task-and-the-saved-machines).
+[the saved machine list](loomux.md#forge-task-and-the-saved-machines).
 
 Closing Rex.app leaves the server and its sessions running.

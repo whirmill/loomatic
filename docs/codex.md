@@ -158,7 +158,7 @@ not used for repository work. The `worktrunk` component adds activity-marker
 hooks to `~/.codex/hooks.json`; Codex asks once to trust them. The
 `orchestration` component keeps every other hook there (the retired lane authority guard's PreToolUse group is
 removed by hand: [cleanup.md](cleanup.md); [lane authority](orchestration.md#1-the-model)). It adds a
-SessionStart hook running the lane session hook (`tools/mux/lib/lane_session.py`):
+SessionStart hook running the lane session hook (`loomux --as=lane-session`, `tools/loomux/internal/lanesession`):
 inside a lane it writes the lane's own Codex session (`session_id`, the one
 Herdr's integration reads too) to `<state dir>/<lane>/.meta/session` (0600), the
 lane's session, which Codex writes to no Rex resume record; outside

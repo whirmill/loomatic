@@ -23,7 +23,7 @@ guard at the deadline) ends the charges. Paid commands: `up` and `extend`; all t
   (`uvx` runs the official CLI `vastai==1.8.3` in an isolated environment, without installing it); the kit's Go
   commands need the pinned Go and its modules, which the explicit install below puts in place (every machine with the
   agent toolbelt has them).
-- For the `/gpu vast` jobs in Pi, `mux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
+- For the `/gpu vast` jobs in Pi, `loomux-job` (the default `mux` component) and a chosen backend, Rex or Herdr
   ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)); the terminal launcher does not need it. tmux is no longer
   used: a tmux installed earlier stays, remove it yourself if nothing else needs it.
 - A Vast.ai account with credit. The API key goes, like the other providers' keys, in
@@ -57,7 +57,7 @@ PATH, and stops before anything runs (`down` included) when one is missing. Then
 flow and its billing guards, `tools/gpu/lib`, and the instance scripts of `tools/gpu/remote`) to
 `~/.local/share/vast-llm`, puts `vast-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the
 `./packages/pi-gpu` entry's `extensions` filter: `/gpu`, which offers the providers whose kits are installed; the
-package comes with `gpu-job.ts`, its mux-job runner) and adds the `vast` provider to
+package comes with `gpu-job.ts`, its loomux-job runner) and adds the `vast` provider to
 `models.json` without touching the others; it also copies the model catalog (`catalog.json`) and, when
 `settings.json` has an `enabledModels` list, appends `vast/*` to it. From the checkout, `tools/gpu/providers/vast/vast-llm` works too (same
 commands, `pi-sync` for the provider; the Go commands on PATH). Installed files edited by hand are not overwritten.
@@ -379,7 +379,7 @@ With the package enabled (after `/reload` in an open session):
 | Command | What it does |
 |---|---|
 | `/gpu vast profiles`, `/gpu vast offers [profile] [--fast]` | current profiles and offers (read-only); `--fast` sorts by time until the model is ready (`--by time`) |
-| `/gpu vast up <profile> <offer> <hours>` | **paid**, asks for confirmation: rents and prepares in the mux-job `vast-llm`, which survives Pi; when it is up Pi switches to `vast/<model>` |
+| `/gpu vast up <profile> <offer> <hours>` | **paid**, asks for confirmation: rents and prepares in the loomux-job `vast-llm`, which survives Pi; when it is up Pi switches to `vast/<model>` |
 | `/gpu vast status`, `/gpu vast log`, `/gpu vast server` | instance state, job log, tail of the `llama-server` log |
 | `/gpu vast prepare`, `/gpu vast tunnel` | resumes the steps after an error; reopens the tunnel |
 | `/gpu vast extend <hours>` | **paid**, asks for confirmation: moves the deadline |
@@ -387,12 +387,12 @@ With the package enabled (after `/reload` in an open session):
 | `/gpu vast down` | asks for confirmation, interrupts a start in progress and destroys the instance |
 | `/gpu vast bench [file...]` | read-only: `vast-llm bench` on the instance in a job (the files go to the prefill); at the end the summary shows as a notification |
 
-Jobs run as the mux-job `vast-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no mux backend chosen,
-`/gpu vast up`, `prepare` and `bench` refuse and name `mux backend set rex|herdr`. A job's environment is an
+Jobs run as the loomux-job `vast-llm` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)): with no loomux backend chosen,
+`/gpu vast up`, `prepare` and `bench` refuse and name `loomux backend set rex|herdr`. A job's environment is an
 allowlist of Pi's: `PATH`, `HOME`, the locale and XDG directories, `PI_CODING_AGENT_DIR` and `VAST_LLM_*`.
 `VAST_API_KEY` is not passed (the `vastai` CLI reads the key file), nor is any other exported variable.
-The job window shows the launcher's output live. Inspect a job with `mux-job status vast-llm`,
-`mux-job log vast-llm` or `/gpu vast log`.
+The job window shows the launcher's output live. Inspect a job with `loomux-job status vast-llm`,
+`loomux-job log vast-llm` or `/gpu vast log`.
 
 The package adds no tool for the model and does not call Vast when Pi starts.
 

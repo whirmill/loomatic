@@ -109,7 +109,7 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   other path but the hooks' interpreter), keeping every other hook, matcher and the order; a form you edited stays
   and is reported.
 - Root notifier groups (`hooks.PreToolUse` on `AskUserQuestion`, `hooks.Notification` on
-  `permission_prompt`): after `mux notify on` a root session's question or permission prompt
+  `permission_prompt`): after `loomux notify on` a root session's question or permission prompt
   goes to the machine-local ntfy server; in a lane or while off they return at once
   ([root notifier](notify.md)).
 - No custom subagent profiles. The native Agent tool is denied by default,
