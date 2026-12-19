@@ -84,7 +84,7 @@ var CustomKinds = map[string]*CustomKind{
 		Preflight: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
 			return orchestrationcfg.Plan(a.RepoRoot, a.Home, preflight)
 		}},
-	"sync_gpu_kit": {Installer: "tools/gpu/install/gpu_install.py", Style: "kit", Label: "GPU kit"},
+	"sync_gpu_kit": {Installer: "gpu_install.py", Style: "kit", Label: "GPU kit"},
 }
 
 // RetireUnselectedSkills retires the harness's exact managed copy of an optional skill whose component is not
@@ -388,6 +388,13 @@ func (a *App) SyncComponentFiles(name string) error {
 		return a.WriteInstalledMarker(name, config)
 	}
 	if custom, ok := CustomKinds[kind]; ok {
+		if custom.Style == "kit" {
+			// A GPU kit's Go commands first: its plan renders the Pi models with the gpu-provider they install.
+			if err := a.SyncGoRoots(name, config); err != nil {
+				return err
+			}
+			return a.SyncCustomComponent(custom, name)
+		}
 		if err := a.SyncCustomComponent(custom, name); err != nil {
 			return err
 		}
@@ -397,8 +404,11 @@ func (a *App) SyncComponentFiles(name string) error {
 	return runner.Errorf("Unsupported component kind for %s: %s", name, kind)
 }
 
-// GPUModels renders a kit's Pi models (a variable for tests).
-var GPUModels = func(a *App) gpukit.ModelsFunc { return gpukit.DefaultModels(a.env()) }
+// GPUModels renders a kit's Pi models on a sync with the gpu-provider its go sync roots installed (a variable for
+// tests).
+var GPUModels = func(a *App) gpukit.ModelsFunc {
+	return gpukit.GoModels(filepath.Join(a.Home, ".local/bin/gpu-provider"), a.env())
+}
 
 func (a *App) gpuSpec() (*gpukit.Spec, error) { return gpukit.LoadSpec(a.RepoRoot) }
 
@@ -443,7 +453,24 @@ func (a *App) SyncCustomComponent(custom *CustomKind, name string) error {
 	if err != nil {
 		return err
 	}
-	writes, err := spec.Plan(a.RepoRoot, a.Home, name, a.env(), GPUModels(a))
+	var models gpukit.ModelsFunc
+	if a.Runner.DryRun {
+		// Nothing is built on a dry run: the plan leaves the Pi models out and says what the sync renders.
+		entry, err := spec.Kit(name)
+		if err != nil {
+			return asBootstrap(err)
+		}
+		agent, err := gpukit.AgentDir(a.Home, a.Lookup)
+		if err != nil {
+			return asBootstrap(err)
+		}
+		a.Runner.Logf("Would render the %s provider's Pi models with %s pi-models and merge them into %s",
+			py.Str(entry.Value("provider")), filepath.Join(a.Home, ".local/bin/gpu-provider"),
+			filepath.Join(agent, "models.json"))
+	} else {
+		models = GPUModels(a)
+	}
+	writes, err := spec.Plan(a.RepoRoot, a.Home, name, a.env(), models)
 	if err != nil {
 		return asBootstrap(err)
 	}
@@ -511,7 +538,7 @@ func (a *App) CustomComponentProblems(custom *CustomKind, name string) []string 
 		if custom.Style == "kit" {
 			var spec *gpukit.Spec
 			if spec, err = a.gpuSpec(); err == nil {
-				_, err = spec.Plan(a.RepoRoot, a.Home, name, a.env(), GPUModels(a))
+				_, err = spec.Plan(a.RepoRoot, a.Home, name, a.env(), nil) // the Pi models: the sync's
 			}
 		} else {
 			_, err = custom.plan(a, custom.Preflight)

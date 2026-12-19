@@ -114,7 +114,7 @@ class PackageManifestTests(unittest.TestCase):
         for moved in ("setInterval", '"mux-job"', "env -i", "MUX_BACKEND", "function active(", "tmux"):
             self.assertNotIn(moved, index, f"the extension duplicates the runner's {moved}")
         # No TypeScript port of the provider logic (D20, #227): the providers, their commands, arguments, guards and
-        # launchers are the Python provider interface's (tools/gpu/lib/gpu.py), which the extension only asks.
+        # launchers are the provider interface's (gpu-provider, tools/gpu/cmd), which the extension only asks.
         for provider_logic in ("colab", "vast", "azure", "--hours", "--yes", "offers", "profiles.json", "T4"):
             self.assertFalse(provider_logic in index.split("*/", 1)[1], f"index.ts holds provider logic: {provider_logic}")
         self.assertIn('"describe"', index)

@@ -456,10 +456,9 @@ class CheckoutBytecodeTests(Base):
     never on the checkout itself."""
 
     # One quick test of each suite whose guard watches a checkout directory, with the directory it watches.
-    GUARDED = (("tools/gpu/providers/colab/lib", "tools/gpu/tests/test_colab_llm.py", "ColabTests.test_opt_in_only"),
-               ("tools/gpu/providers/vast/lib", "tools/gpu/tests/test_vast_llm.py",
-                "VastLlmTests.test_repository_profiles_are_valid_and_consistent"),
-               ("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_launchers.py",
+    # (The GPU kits' guards are Go since #309: tools/gpu/internal/kits pycacheSnapshot/checkNoBytecode compare the
+    # remote scripts' caches before and after each test.)
+    GUARDED = (("tools/mux/lib/mux_rex", "tools/mux/tests/tools/test_mux_launchers.py",
                 "MuxLaunchersTest.test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode"),
                ("tools/mux/lib", "tools/mux/tests/tools/test_mux_launchers.py",
                 "MuxLaunchersTest.test_mux_service_on_rex_runs_the_rex_backend_and_writes_no_bytecode"))

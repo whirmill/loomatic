@@ -26,10 +26,15 @@ type Deps struct {
 	Stderr  io.Writer
 	Now     func() time.Time
 	Client  *http.Client
-	// Kit is the provider kit's directory (the Python module's KIT: the installed ~/.local/share/<kit>, or a
-	// checkout's tools/gpu/providers/<provider>); empty: the installed one.
+	// Kit is the provider kit's directory (the installed ~/.local/share/<kit>, or a checkout's
+	// tools/gpu/providers/<provider>): the launcher names its own in KitDirVariable; empty: the installed one.
 	Kit string
 }
+
+// KitDirVariable is the environment variable a kit's launcher sets to its own directory for the profile commands it
+// runs (vast-profiles, azure-profiles, colab-profiles), as the Python helpers found theirs beside their own file: a
+// launcher run from the checkout reads the checkout's profiles, an installed one its kit's.
+const KitDirVariable = "GPU_KIT_DIR"
 
 // Fill returns d with every unset seam set to the real one.
 func (d Deps) Fill() Deps {
@@ -50,6 +55,13 @@ func (d Deps) Fill() Deps {
 	}
 	if d.Client == nil {
 		d.Client = &http.Client{}
+	}
+	if d.Kit == "" {
+		for _, item := range d.Environ {
+			if value, ok := strings.CutPrefix(item, KitDirVariable+"="); ok {
+				d.Kit = value
+			}
+		}
 	}
 	return d
 }

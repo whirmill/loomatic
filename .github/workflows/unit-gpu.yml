@@ -1,8 +1,11 @@
-# unit-gpu: the GPU kits (tools/gpu); zsh for the kit flow that sources the shell configuration.
+# unit-gpu: the GPU kits (tools/gpu: gpu-provider, gpu-helper, gpu-bench, gpu-eval and the profiles commands, the bash
+# launchers and the remote scripts), a Go unit (the Go port, #303/#309); zsh for the kit flow that sources the shell
+# configuration.
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
-# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
-# members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
-# .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts run nothing.
+# tests/repo/test_ci_paths.py keeps equal to the closure its manifests declare (the unit's directory, its `reads` in
+# tools/gpu/unit.toml, the members it depends on, the Go module's files, its shared packages and the Go test kit) and
+# to the unit's [[expected_jobs]] entry of .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts
+# run nothing.
 name: unit-gpu
 
 on:
@@ -10,17 +13,17 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - ".github/workflows/_python-unit.yml"
+      - ".github/workflows/_go-unit.yml"
       - ".github/workflows/unit-gpu.yml"
-      - ".python-version"
       - "dotfiles/pi/**"
+      - "go.mod"
+      - "go.sum"
       - "installer/**"
+      - "internal/**"
       - "pi-packages/pi-gpu/**"
-      - "pyproject.toml"
-      - "tests/testkit/**"
+      - "tests/gokit/**"
       - "tools/gpu/**"
       - "tools/mux/**"
-      - "uv.lock"
 
 permissions:
   contents: read
@@ -33,7 +36,7 @@ jobs:
   gpu:
     name: gpu
     if: ${{ github.event.pull_request.draft == false }}
-    uses: ./.github/workflows/_python-unit.yml
+    uses: ./.github/workflows/_go-unit.yml
     with:
-      pytest-paths: "tools/gpu"
+      packages: "./tools/gpu/..."
       zsh: true

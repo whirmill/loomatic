@@ -363,6 +363,30 @@ rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 (cd "$HOME/.pi/agent/packages/pi-engram-memory" && rm -r -- cli skills)
 ```
 
+### The GPU kits' former Python helpers (GPU kit components)
+
+The GPU kits run their Go commands since the gpu switchover (#309): each kit component builds `gpu-provider`,
+`gpu-helper`, `gpu-eval`, `gpu-bench` (vast-llm, azure-llm) and its profiles command into `~/.local/bin` on the first
+sync that has the pinned Go and its modules, and that sync removes the Python helpers an earlier one installed in
+`~/.local/share/<kit>/lib` (`gpu.py`, `gpu_common.py`, `serving.py`, `bench.py`, `hfsize.py` and the provider's
+`*_profiles.py`) while they are what the kit's receipt says. A helper edited by hand stays, and so does the bytecode
+cache (`lib/__pycache__`) a run of the former helpers left; nothing runs them once `gpu-provider` is installed (until
+then the kit stays as the Python era installed it). The remote scripts (`remote/*.py`) are the kit's own and stay.
+Remove the caches, and list the edited helpers to compare or remove by hand:
+
+```sh
+if [ -f "$HOME/.local/bin/gpu-provider" ] && [ -x "$HOME/.local/bin/gpu-provider" ]; then
+  for kit in colab-llm vast-llm azure-llm; do
+    lib="$HOME/.local/share/$kit/lib"
+    [ -d "$lib" ] || continue
+    rm -rf -- "$lib/__pycache__"
+    for left in gpu.py gpu_common.py serving.py bench.py hfsize.py colab_profiles.py vast_profiles.py azure_profiles.py; do
+      if [ -f "$lib/$left" ]; then echo "edited by hand, kept: $lib/$left"; fi
+    done
+  done
+fi
+```
+
 ### The hooks' former interpreter link
 
 The link earlier syncs kept at the path before the rename (the hooks run on `~/.local/lib/loomatic/python3`), removed

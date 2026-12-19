@@ -69,10 +69,15 @@ class GoBuildMixin:
         self._go_modules_downloaded = True
 
     def go_only(self, name: str) -> bool:
-        """Whether component name is nothing but its Go commands on this platform: a sync component whose every sync
-        root is a go one (discord). Without its Go it has nothing to sync, so it is stopped whole (go_ready)."""
+        """Whether component name cannot sync without its Go commands on this platform: a sync component whose every
+        sync root is a go one (discord), or a GPU kit (sync_gpu_kit, #309: its plan renders the Pi models with its
+        gpu-provider and its launchers run its Go commands, so its files alone would replace a working kit of the
+        Python era with one that cannot run). Without its Go it is stopped whole (go_ready): an existing install stays
+        as it is."""
         config = self.components.get(name, {})
         roots = self.sync_roots_for_platform(config)
+        if config.get("kind") == "sync_gpu_kit":
+            return bool(self.go_sync_roots(config))
         return config.get("kind") == "sync" and bool(roots) and all(root.get("type") == GO_SYNC_ROOT for root in roots)
 
     def go_commands(self, name: str) -> str:

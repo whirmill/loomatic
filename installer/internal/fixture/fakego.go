@@ -10,16 +10,29 @@ import (
 // FakePinnedGo stands in for the pinned Go of a test home (ProvideFakeGo): `go mod download` succeeds (every module
 // "cached") and `go build ... -o OUT PACKAGE` writes OUT; nothing is compiled. For the suites that install a
 // component with a go sync root (discord) for something else than its build (its skill, its marker); the build's
-// tests are bootstrap/go_sync_root_test.go's (the Python's installer/tests/fixture_tree.py FAKE_PINNED_GO).
+// tests are bootstrap/go_sync_root_test.go's (the Python's installer/tests/fixture_tree.py FAKE_PINNED_GO). The GPU
+// kits' gpu-provider (#309) is a script whose `pi-models KIT REPO HOME PORT` prints a fixture provider
+// (FIXTURE_PI_MODELS_REFUSAL: its refusal), so a kit syncs.
 const FakePinnedGo = `#!/bin/sh
 [ "$1" = mod ] && exit 0
 out=""
+for arg in "$@"; do package="$arg"; done
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then out="$2"; shift; fi
   shift
 done
 [ -n "$out" ] || exit 2
-printf 'fixture go build\n' > "$out"
+case "$package" in
+  */gpu-provider) cat > "$out" <<'PROVIDER'
+#!/bin/sh
+# The fixture gpu-provider: pi-models KIT REPO HOME PORT prints a provider (FIXTURE_PI_MODELS_REFUSAL: refused).
+[ "$1" = pi-models ] || { echo "fixture gpu-provider: $*" >&2; exit 2; }
+if [ -n "${FIXTURE_PI_MODELS_REFUSAL:-}" ]; then echo "ValueError: $FIXTURE_PI_MODELS_REFUSAL" >&2; exit 1; fi
+printf '{"baseUrl": "http://127.0.0.1:%s/v1", "api": "openai-completions", "apiKey": "%s", "models": [{"id": "fixture-%s", "contextWindow": 4096}]}\n' "$5" "$2" "$2"
+PROVIDER
+  ;;
+  *) printf 'fixture go build\n' > "$out" ;;
+esac
 `
 
 // ProvideFakeGo writes FakePinnedGo where the installer resolves repo's pinned Go (installer/mise.toml) for home, a

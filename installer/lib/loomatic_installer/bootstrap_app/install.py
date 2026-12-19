@@ -416,9 +416,13 @@ class InstallMixin:
         # preflight and the sync see them under the new names; a refusal stops the run before anything is installed or
         # written.
         for name in self.kit_components(selected_components):
+            # A configuration-only sync that cannot build the kit's Go commands leaves the kit as it is (go_only).
+            if skip_dependency_install and self.go_only(name) and not self.go_ready(name):
+                continue
             CUSTOM_KINDS[self.components[name]["kind"]].module.migrate(self.home, name, dry_run=self.runner.dry_run,
                                                                        log=self.runner.log)
-        report = self.doctor(components=selected_components, probe_installers=False)
+        # A kit stopped above (stopped_components) is left as it is: the preflight neither plans nor refuses it.
+        report = self.doctor(components=selected_components - self.stopped_components, probe_installers=False)
         if report["issues"]:
             raise BootstrapError("Bootstrap preflight failed: " + "; ".join(report["issues"]))
         if "codex" in selected_components:

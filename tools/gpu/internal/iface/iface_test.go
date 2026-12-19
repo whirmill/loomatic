@@ -26,6 +26,7 @@ import (
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/bench"
+	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/eval"
 	"github.com/whirmill/loomatic/tools/gpu/internal/gputest"
 	"github.com/whirmill/loomatic/tools/gpu/internal/install"
@@ -41,7 +42,7 @@ var profilesPaths = map[string]string{
 	"azure": gputest.Path("tools/gpu/providers/azure/profiles.json"),
 }
 
-// home is a temporary home with the given kits installed as /gpu sees them (their lib/gpu.py and profiles).
+// home is a temporary home with the given kits installed as /gpu sees them (their launcher, receipt and profiles).
 type home struct {
 	t    *testing.T
 	path string
@@ -56,7 +57,8 @@ func newHome(t *testing.T, providers ...string) *home {
 	}
 	for _, name := range providers {
 		code := filepath.Join(path, ".local/share", Lookup(name).Kit)
-		gputest.Copy(t, gputest.Path("tools/gpu/lib/gpu.py"), filepath.Join(code, "lib/gpu.py"))
+		kitName := Lookup(name).Kit
+		gputest.Copy(t, gputest.Path("tools/gpu/providers/"+name+"/"+kitName), filepath.Join(code, kitName))
 		gputest.Write(t, filepath.Join(code, install.ReceiptName), "{}\n") // the installer's ownership receipt
 		if name == "colab" {
 			gputest.Copy(t, profilesPaths["colab"], filepath.Join(path, ".config/colab-llm/profiles.json"))
@@ -87,7 +89,7 @@ func (h *home) mustPlan(provider string, words ...string) Action {
 	return action
 }
 
-// cli runs gpu-provider ARGS in the home (its working directory), as `python3 -I lib/gpu.py ARGS` ran.
+// cli runs gpu-provider ARGS in the home (its working directory).
 func (h *home) cli(args ...string) gputest.Result {
 	var stdout, stderr bytes.Buffer
 	deps := kit.Deps{Environ: []string{"PATH=" + gokit.SystemPath(), "HOME=" + h.path}, Stdout: &stdout,
@@ -305,7 +307,7 @@ func TestAOneKitHomeOffersExactlyItsProvider(t *testing.T) {
 }
 
 func TestAKitDirectoryWithoutItsReceiptIsNotOffered(t *testing.T) {
-	// The same ownership rule as Pi's index.ts member(): a lib/gpu.py the installer did not record is never run.
+	// The same ownership rule as Pi's index.ts: a kit directory the installer did not record is never offered.
 	h := newHome(t, "colab", "vast")
 	if err := os.Remove(filepath.Join(h.path, ".local/share/vast-llm", install.ReceiptName)); err != nil {
 		t.Fatal(err)
@@ -452,7 +454,7 @@ func TestEveryKitIsAProviderAndEverySourceExists(t *testing.T) {
 		for _, file := range spec.Files(name) {
 			files[file.Name] = file
 		}
-		for _, required := range []string{"lib/gpu.py", "lib/flow.sh", "lib/gpu_common.py", "catalog.json", name} {
+		for _, required := range []string{"lib/flow.sh", "catalog.json", name} {
 			if _, ok := files[required]; !ok {
 				t.Errorf("%s installs no %s", name, required)
 			}
@@ -565,8 +567,8 @@ func TestRetiredFilesGoOnlyWhileUnmodifiedAndTheFilterMovesToTheOneExtension(t *
 	if got := gputest.Read(t, filepath.Join(pkg, "colab/index.ts")); got != "edited by hand\n" { // modified: kept
 		t.Errorf("edited extension %q", got)
 	}
-	if !gputest.IsFile(filepath.Join(code, "lib/bench.py")) {
-		t.Errorf("lib/bench.py not installed")
+	if !gputest.IsFile(filepath.Join(code, "lib/flow.sh")) {
+		t.Errorf("lib/flow.sh not installed")
 	}
 	packages := py.Get(gputest.LoadFile(t, settings), "packages")
 	if !py.Eq(packages, []any{py.NewObject("source", "./packages/pi-gpu", "extensions", []any{"index.ts"})}) {
@@ -588,7 +590,7 @@ func layoutFiles(t *testing.T, root string) []string {
 		if err != nil {
 			return err
 		}
-		if entry.Type().IsRegular() && slices.Contains([]string{"", ".py", ".sh"}, filepath.Ext(path)) &&
+		if entry.Type().IsRegular() && slices.Contains([]string{"", ".py", ".sh", ".go"}, filepath.Ext(path)) &&
 			!strings.Contains(path, "__pycache__") {
 			out = append(out, path)
 		}
@@ -624,7 +626,8 @@ func TestNoProviderReachesIntoAnother(t *testing.T) {
 func TestTheGenericLayerAndEvalImportNoProvider(t *testing.T) {
 	pattern := regexp.MustCompile(`providers/|\b(colab|vast|azure)_profiles\b|\bvast_bench\b`)
 	var files []string
-	for _, dir := range []string{"lib", "remote", "eval"} {
+	// The eval is Go since #309 (tools/gpu/internal/eval, gpu-eval): its code names no provider either.
+	for _, dir := range []string{"lib", "remote", "internal/eval"} {
 		files = append(files, layoutFiles(t, filepath.Join(gputest.GPU(), dir))...)
 	}
 	for _, path := range files {
@@ -687,6 +690,92 @@ func TestTheBenchKitIsPerCall(t *testing.T) {
 		_, stdout, _ := benchRun(append(kitArgs, "--help")...)
 		if !strings.Contains(stdout, "usage: azure-llm bench") {
 			t.Errorf("%v --help: %q", kitArgs, stdout)
+		}
+	}
+}
+
+// PiModelsTests (#309): the installers render a kit's Pi provider with `gpu-provider pi-models KIT REPO HOME PORT`,
+// the one implementation the launchers' pi-sync shares; a refused profile, port or kit fails (exit 1), printing nothing.
+
+func TestPiModelsPrintsEachKitsProviderFromTheCheckout(t *testing.T) {
+	h := newHome(t)
+	repo := gputest.Repo()
+	for _, kit := range install.LoadSpec(install.SpecPath(repo)).Kits {
+		result := h.cli("pi-models", kit.Name, repo, h.path, kit.Port[1])
+		if result.Code != 0 || result.Stderr != "" {
+			t.Fatalf("%s: exit %d: %s", kit.Name, result.Code, result.Stderr)
+		}
+		want := common.Dumps(install.PiModels(kit.Models, repo, h.path, kit.Port[1])) + "\n"
+		if result.Stdout != want {
+			t.Errorf("%s: printed %q, want %q", kit.Name, result.Stdout, want)
+		}
+		provider := gputest.Object(t, result.Stdout)
+		if base := py.Str(py.Get(provider, "baseUrl")); base != "http://127.0.0.1:"+kit.Port[1]+"/v1" {
+			t.Errorf("%s: baseUrl %s", kit.Name, base)
+		}
+		if len(py.List(py.Get(provider, "models"))) == 0 {
+			t.Errorf("%s: no models", kit.Name)
+		}
+	}
+}
+
+func TestPiModelsRefusesABadPortAnUnknownKitAndAnInvalidProfile(t *testing.T) {
+	h := newHome(t)
+	repo := gputest.Repo()
+	for _, args := range [][]string{{"vast-llm", repo, h.path, "0"}, {"colab-llm", repo, h.path, "x"},
+		{"nope-llm", repo, h.path, "18000"}} {
+		result := h.cli(append([]string{"pi-models"}, args...)...)
+		if result.Code != 1 || result.Stdout != "" || !strings.HasPrefix(result.Stderr, "ValueError: ") {
+			t.Errorf("pi-models %v: exit %d, stdout %q, stderr %q", args, result.Code, result.Stdout, result.Stderr)
+		}
+	}
+	// The colab provider renders the user's profiles once seeded: one the launcher would reject is refused.
+	gputest.Write(t, filepath.Join(h.path, ".config/colab-llm/profiles.json"), `{"profiles": {"bad": {}}}`)
+	if result := h.cli("pi-models", "colab-llm", repo, h.path, "18000"); result.Code != 1 || result.Stdout != "" {
+		t.Errorf("an invalid colab profile: exit %d, stdout %q", result.Code, result.Stdout)
+	}
+	if result := h.cli("pi-models", "vast-llm", repo, h.path); result.Code != 2 || !strings.Contains(result.Stderr, "pi-models KIT REPO HOME PORT") {
+		t.Errorf("a short pi-models: exit %d, stderr %q", result.Code, result.Stderr)
+	}
+}
+
+func TestDescribeNamesNoPythonMember(t *testing.T) {
+	h := newHome(t, "colab", "vast", "azure")
+	for _, item := range py.Get(gputest.Object(t, h.cli("describe").Stdout), "providers").([]any) {
+		if _, ok := item.(py.Object).Get("python"); ok {
+			t.Errorf("%s: describe names a Python member", py.Str(py.Get(item, "name")))
+		}
+	}
+	// A kit directory with its receipt but without its launcher is not offered.
+	if err := os.Remove(filepath.Join(h.path, ".local/share/vast-llm/vast-llm")); err != nil {
+		t.Fatal(err)
+	}
+	if names := describedNames(t, h); !reflect.DeepEqual(names, []string{"colab", "azure"}) {
+		t.Errorf("described %v", names)
+	}
+}
+
+func TestTheFormerKitsPythonHelpersGoWhileUnmodified(t *testing.T) {
+	homePath := gputest.Root(t)
+	code := filepath.Join(homePath, ".local/share/vast-llm")
+	former := map[string]string{"lib/gpu.py": "gpu\n", "lib/gpu_common.py": "common\n", "lib/serving.py": "serving\n",
+		"lib/bench.py": "bench\n", "lib/vast_profiles.py": "edited by hand\n"}
+	hashes := py.NewObject()
+	for name, content := range former {
+		gputest.Write(t, filepath.Join(code, name), content)
+		installed := content
+		if name == "lib/vast_profiles.py" {
+			installed = "as installed\n"
+		}
+		sum := sha256.Sum256([]byte(installed))
+		hashes.Set("code/"+name, hex.EncodeToString(sum[:]))
+	}
+	gputest.JSON(t, filepath.Join(code, ".loomatic-managed.json"), py.NewObject("files", hashes))
+	planner := install.NewPlanner(gputest.Repo(), homePath, map[string]string{"PI_CODING_AGENT_DIR": "", "VAST_API_KEY": ""})
+	planner.Apply(planner.Plan("vast-llm"), "vast-llm")
+	for name := range former {
+		if kept := gputest.Exists(filepath.Join(code, name)); kept != (name == "lib/vast_profiles.py") {
+			t.Errorf("%s: kept %v", name, kept)
 		}
 	}
 }

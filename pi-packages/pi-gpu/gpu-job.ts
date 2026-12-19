@@ -3,8 +3,8 @@
  * command runs as a `mux-job` (Rex or Herdr, docs/mux.md) under one fixed name per kit, its output goes to the kit's
  * private log, a JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until the
  * launcher's exit marker or mux-job's final state. Not an extension (pi-gpu's package.json does not list it): the
- * extension imports it by relative path; each provider's spec comes from the Python provider interface
- * (tools/gpu/lib/gpu.py describe).
+ * extension imports it by relative path; each provider's spec comes from the provider interface (gpu-provider
+ * describe).
  * Zero npm dependencies; no network, launcher or mux call at import.
  */
 import { execFile } from "node:child_process";

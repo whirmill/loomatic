@@ -177,6 +177,16 @@ func (s diffSide) checkedLauncherDigest(t *testing.T, kitDirectory, text string)
 // recordPath is the install record, relative to the home.
 const recordPath = ".local/state/loomatic/installed.json"
 
+// pythonEraGPUKit is a vast-llm kit of the Python era: its record, marker, receipt (naming a launcher since edited by
+// hand), its lib/gpu.py helper and its pi-gpu package.
+var pythonEraGPUKit = map[string]string{recordPath: `{"format": 1, "components": ["vast-llm"]}`,
+	".local/state/loomatic/vast-llm.installed":     "vast-llm installed by loomatic bootstrap\n",
+	".local/share/vast-llm/.loomatic-managed.json": `{"files": {"code/vast-llm": "` + strings.Repeat("0", 64) + `"}}`,
+	".local/share/vast-llm/vast-llm":               "#!/usr/bin/env bash\n# edited by hand\n",
+	".local/share/vast-llm/lib/gpu.py":             "# the former helper\n",
+	".pi/agent/packages/pi-gpu/index.ts":           "// the Python-era pi-gpu index.ts\n",
+	".pi/agent/packages/pi-gpu/package.json":       "{}\n"}
+
 type diffCase struct {
 	code int
 	args []string
@@ -303,6 +313,25 @@ func TestDifferentialAgainstThePythonInstaller(t *testing.T) {
 					`"python3 '{home}/.local/share/agent-memory/agent-memory-hook' antigravity", "timeout": 30}]}}`},
 			twice: true},
 		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "engram-memory", "--format", "text"}},
+		// #309: a GPU kit is stopped whole without the pinned Go (its plan renders the Pi models with its gpu-provider):
+		// a Python-era kit (record, marker, receipt and a helper) stays as it is and recorded, twice; a former colab-qwen
+		// kit's directories are not moved; the doctor checks a kit without its Go commands; a dry run names the builds and the Pi models.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "vast-llm"},
+			seed: map[string]string{recordPath: `{"format": 1, "components": ["vast-llm"]}`,
+				".local/state/loomatic/vast-llm.installed":     "vast-llm installed by loomatic bootstrap\n",
+				".local/share/vast-llm/.loomatic-managed.json": `{"files": {}}`,
+				".local/share/vast-llm/lib/vast_profiles.py":   "# the former helper\n"}, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "colab-llm"},
+			seed: map[string]string{".local/state/colab-qwen/ssh/id_ed25519": "not-a-key-test-fixture",
+				".local/share/colab-qwen/colab-qwen": "#!/bin/sh\n"}},
+		{code: 0, args: []string{"doctor", "--home", "{home}", "--components", "vast-llm,azure-llm,colab-llm", "--format", "text"}},
+		{code: 0, args: []string{"install", "--yes", "--dry-run", "--home", "{home}", "--components", "azure-llm,vast-llm"}},
+		// PR #326 review #2 and #3: beside a Python-era kit (its lib/gpu.py, a launcher edited by hand) without the
+		// pinned Go, Pi keeps the kit's pi-gpu package and the preflight leaves the stopped kit alone; Pi alone too.
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "pi,vast-llm"},
+			seed: pythonEraGPUKit, twice: true},
+		{code: 0, args: []string{"install", "--yes", "--skip-dependency-install", "--home", "{home}", "--components", "pi"},
+			seed: pythonEraGPUKit},
 	}
 	// Every component: its preview, its explicit install's plan, and its configuration-only install.
 	data, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))
