@@ -898,6 +898,8 @@ type = "go"
 source = "tools/hello/cmd/hello"
 target = "~/.local/bin/hello"
 links = ["~/.local/bin/hi", "~/.local/bin/hey"]
+# hey: a former name kept for one release (#334), linked exactly as hi.
+former_links = ["~/.local/bin/hey"]
 
 [[components.golinked.sync_roots]]
 type = "file"
@@ -1008,6 +1010,45 @@ func TestAGoSyncRootsLinksMustBeOtherNamesInItsTargetsDirectory(t *testing.T) {
 		}) {
 			t.Fatalf("%s accepted", py.Repr(links))
 		}
+	}
+}
+
+// A go sync root's former_links (#334: former command names kept for one compatibility release, removed in the next)
+// name entries of its own links; anything else is refused, and the marker is accepted only on links it has.
+func TestAGoSyncRootsFormerLinksMustBeEntriesOfItsLinks(t *testing.T) {
+	m := newGoMachine(t)
+	issues := func(root *py.Object) []string {
+		manifestData := m.manifest(t)
+		component := py.Dict(py.Dict(manifestData.Value("components")).Value("gohello"))
+		component.Set("sync_roots", []any{root})
+		var found []string
+		for _, issue := range manifest.Validate(manifestData) {
+			if strings.Contains(issue, "'~/.local/bin/hello'") {
+				found = append(found, issue)
+			}
+		}
+		return found
+	}
+	root := func(links, former any) *py.Object {
+		value := py.NewObject("type", "go", "source", "tools/hello/cmd/hello", "target", "~/.local/bin/hello")
+		if links != nil {
+			value.Set("links", links)
+		}
+		return value.Set(manifest.FormerLinksKey, former)
+	}
+	links := []any{"~/.local/bin/hi", "~/.local/bin/hey"}
+	if found := issues(root(links, []any{"~/.local/bin/hey"})); len(found) != 0 {
+		t.Fatalf("a former link refused: %q", found)
+	}
+	for _, former := range []any{[]any{}, "~/.local/bin/hey", []any{"~/.local/bin/ho"}, []any{"~/.local/bin/hello"},
+		[]any{"~/.local/bin/hey", "~/.local/bin/hey"}, []any{"hey"}, []any{int64(1)}} {
+		if found := issues(root(links, former)); len(found) != 1 ||
+			!strings.Contains(found[0], "the former_links of the go sync root '~/.local/bin/hello'") {
+			t.Fatalf("%s: %q", py.Repr(former), found)
+		}
+	}
+	if found := issues(root(nil, []any{"~/.local/bin/hey"})); len(found) != 1 {
+		t.Fatalf("former links without links: %q", found)
 	}
 }
 

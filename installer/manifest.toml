@@ -341,12 +341,14 @@ backup_targets = ["~/.local/bin/loomux", "~/.local/bin/lane", "~/.local/bin/lane
 
 # loomux, one Go multi-call binary (the Go port, #310): the go sync root builds it with the pinned Go (docs/bootstrap.md,
 # go sync roots) and links its other command names to it; without that Go nothing is built or linked (the former
-# commands stay). The former names mux, mux-job and mux-service are links for one release (docs/cleanup.md).
+# commands stay). The former names mux, mux-job and mux-service are links for one release (docs/cleanup.md), marked
+# former_links (#334: kept for one compatibility release, removed in the next; nothing removes them automatically).
 [[components.mux.sync_roots]]
 type = "go"
 source = "tools/loomux/cmd/loomux"
 target = "~/.local/bin/loomux"
 links = ["~/.local/bin/lane", "~/.local/bin/lane-heavy", "~/.local/bin/loomux-job", "~/.local/bin/loomux-service", "~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
+former_links = ["~/.local/bin/mux", "~/.local/bin/mux-job", "~/.local/bin/mux-service"]
 
 [components.orchestration]
 kind = "sync_orchestration"

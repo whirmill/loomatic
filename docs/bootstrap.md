@@ -167,7 +167,10 @@ probes: it is not an isolation boundary.
 
 The Go port (epic #303) installs each unit's commands as it is ported: a component names a
 `[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
-and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it, and no other key
+and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it; `links` names other
+command names of the same binary (managed symlinks beside its target), and `former_links` marks those of them that are
+former names kept for one compatibility release, removed in the next ([former command
+names](cleanup.md#former-command-names); the marker installs nothing differently and removes nothing); no other key
 applies (the manifest check refuses one). A `sync` component's go sync roots sit beside its other sync roots; a
 `dependencies` or custom-kind component may have go sync roots and only them: a dependencies one builds them as its
 only files (on every sync where the home has the component; a configuration-only sync of a home without it builds

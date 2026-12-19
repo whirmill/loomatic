@@ -503,6 +503,31 @@ promotion that brings this change to main is finished with `--config-from-head`,
 reports a failed post-merge; `installer/sync install --yes --skip-dependency-install` there catches it up). A command
 you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...`.
 
+## Former command names
+
+A renamed command keeps its former names as links to its new binary for one compatibility release (N): a machine on
+the previous release and one on this one interoperate, and scripts, hooks and running sessions that call a former name
+keep working. The manifest marks each such link `former_links` on its go sync root (#334). The release after it (N+1)
+stops installing the link once its condition below holds; no sync ever removes one, so it stays in `~/.local/bin`
+until removed by hand. Each link and the binary it runs:
+
+- `~/.local/bin/mux` → `loomux`, `~/.local/bin/mux-job` → `loomux`, `~/.local/bin/mux-service` → `loomux` (#310):
+  [the loomux switchover](#loomux-switchover-310) says when they go.
+
+Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:
+
+```sh
+# Each line: a former name and its binary; drop the lines whose condition above does not hold yet.
+while read -r name binary; do
+  link="$HOME/.local/bin/$name"
+  if [ -L "$link" ] && [ "$(readlink "$link")" = "$binary" ]; then rm -- "$link"; fi
+done <<'FORMER'
+mux loomux
+mux-job loomux
+mux-service loomux
+FORMER
+```
+
 ## Settings entries and registrations
 
 ### Claude Code (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`)
