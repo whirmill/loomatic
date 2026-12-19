@@ -720,6 +720,59 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   skipped and never passing; `--changed` selects live probes as it does the others, and they get the same retry.
   Sync `$HOME` first (`install --yes --skip-dependency-install`) so the installed helpers match the tree it checks.
 
+## Releases
+
+`.github/workflows/release.yml` (#330) tags and releases Loomatic's Go binaries when a `develop -> main` promotion
+merges: the owner's ok to the promotion is the release's authority, with no second approval. It runs on every push to
+main and releases only when the pushed commit is the merge commit of a merged `develop -> main` pull request of this
+repository (its `plan` job asks the API; any other push to main, a fork's included, releases nothing). A push rather
+than the pull request's `closed` event, so the tag, the build and the provenance all name `refs/heads/main`. Feature
+pull requests never run it, and it is no pull request check (no `[[expected_jobs]]` entry).
+
+- **Version:** SemVer, pre-1.0, as [v0.1.0](https://github.com/whirmill/loomatic/releases/tag/v0.1.0) set it: from the
+  highest `vX.Y.Z` tag the commit contains, a promotion bumps the minor (a plan stage), one whose title is a
+  Conventional Commit `fix` (`fix: ...`, `fix(scope): ...`) the patch. A commit that already carries a version tag, or
+  a next version tagged elsewhere, stops the run. The notes are GitHub's generated ones (the pull requests merged since
+  the previous tag) after a line naming the promotion.
+- **Build:** native GitHub-hosted runners only, `macos-15` (darwin-arm64), `ubuntu-24.04` (linux-amd64) and
+  `ubuntu-24.04-arm` (linux-arm64); each checks that `go env GOOS`-`GOARCH` is its platform (no emulation, no
+  cross-compiled darwin). The Go pinned in `installer/mise.toml`, with no module or build cache, `go mod download` and
+  `go mod verify`, `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly` and `go build -trimpath -buildvcs=false`, as
+  the installer builds. The archive holds every Go command `installer/manifest.toml` builds (the workflow's `COMMANDS`;
+  `rex-app-settings` on darwin only, as the manifest), the names it links to them (`LINKS`: `lane`, `loomux-job`,
+  `git-ff-default`, ..., `pi-memory`) as relative symlinks, and the installer `loomatic-sync`;
+  `tests/repo/release_workflow_test.go` checks both lists against the manifest.
+- **Assets:** `loomatic-<version>-<os>-<arch>.tar.gz` per platform, one top-level directory with `bin/` inside (the
+  layout mise's `github:` backend strips and puts on `PATH`; it picks the asset by OS and architecture and checks it
+  against `SHA256SUMS`, in `sha256sum`'s format, and the asset's attestation); a build provenance attestation per
+  archive (`actions/attest-build-provenance`). Check one by hand: `gh attestation verify <archive> -R whirmill/loomatic
+  --source-ref refs/heads/main` and `sha256sum -c` against `SHA256SUMS`.
+- **Permissions and concurrency:** none at the workflow's top; `contents: write` only in the `release` job, `id-token`
+  and `attestations: write` only in `attest`, read scopes elsewhere. One `release` concurrency group: a release in
+  progress is never cancelled and two promotions never race (GitHub keeps one waiting run per group: a third promotion
+  merged while one runs and one waits replaces the waiting one, which then needs a rerun).
+- **Reproducibility:** the archive is a function of the commit and the runner's tar and gzip (fixed modes and mtimes,
+  the commit's time, owner 0, sorted ustar entries, `gzip -n`). The `reproduce` job rebuilds linux-amd64 from the same
+  commit with the build job's own steps (YAML aliases) after the release, and compares it with the release's
+  `SHA256SUMS` and attestation. By hand, on a linux-amd64 machine with the pinned Go, GNU tar and `yq`:
+
+  ```sh
+  git checkout vX.Y.Z
+  export GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0 PATH="$(mise where go@1.27.5)/bin:$PATH"
+  wf=.github/workflows/release.yml
+  export COMMANDS="$(yq '.env.COMMANDS' "$wf")" LINKS="$(yq '.env.LINKS' "$wf")"
+  export PLATFORM=linux-amd64 VERSION=vX.Y.Z RUNNER_TEMP="$(mktemp -d)"
+  bash -c "$(yq '.jobs.build.steps[2].run' "$wf")" && bash -c "$(yq '.jobs.build.steps[3].run' "$wf")"
+  gh release download vX.Y.Z -R whirmill/loomatic -p SHA256SUMS -D "$RUNNER_TEMP"
+  (cd "$RUNNER_TEMP/out" && grep " loomatic-vX.Y.Z-linux-amd64.tar.gz$" ../SHA256SUMS | sha256sum -c -)
+  ```
+
+  A different tar or gzip can change the archive's bytes but not the binaries': compare those (`bin/`) when only the
+  archive differs.
+
+Machines still build the binaries from source with the pinned Go ([Go commands](#go-commands)); installing a release
+instead (`release`, opt-in, through mise's `github:` backend) is the installer's part of #330, not done yet.
+
 ## Shell, editor and terminal notes
 
 Moved to [shell-and-editor.md](shell-and-editor.md): zsh startup, the agent tool shell, antidote and compinit, direnv,

@@ -1,0 +1,337 @@
+# release: tag and release Loomatic's Go binaries when a develop -> main promotion merges (issue #330, part 1;
+# docs/bootstrap.md, "Releases"). The owner's ok to a promotion also authorizes its release: no second approval.
+#
+# Trigger: a push to main, released only when the pushed commit is the merge commit of a merged develop -> main pull
+# request of this repository (the plan job asks the API); any other push to main releases nothing. A push, not the
+# pull request's `closed` event, so the tag, the build and the provenance all name refs/heads/main and the commit on
+# it (a pull_request run's ref is refs/pull/<n>/merge). Feature pull requests into develop never run it.
+#
+# Version: SemVer, pre-1.0, from the highest vX.Y.Z tag the commit contains (v0.1.0 first): a promotion bumps the
+# minor (a plan stage), one whose title is a Conventional Commit `fix` (`fix: ...`, `fix(scope): ...`) the patch.
+# Release notes: GitHub's generated notes, the pull requests merged since that tag, after a line naming the promotion.
+#
+# Build: native GitHub-hosted runners only (darwin-arm64, linux-amd64, linux-arm64; no emulation, no cross-compiled
+# darwin), the Go pinned in installer/mise.toml without any cache (a release never builds from a restored module or
+# build cache), the modules downloaded and checked against go.sum, every Go command installer/manifest.toml builds
+# (COMMANDS) and the names it links to them (LINKS), plus the installer loomatic-sync; tests/repo/release_workflow_test.go
+# checks both lists against the manifest. Assets: one loomatic-<version>-<os>-<arch>.tar.gz per platform (one
+# top-level directory with bin/ inside, the layout mise's github: backend strips and puts on PATH), SHA256SUMS in
+# sha256sum's format, and a build provenance attestation of each archive. The archive is reproducible: fixed modes and
+# mtimes (the commit's time), numeric owner 0, sorted ustar entries, gzip -n; the reproduce job rebuilds linux-amd64
+# from the same commit with the same steps (YAML aliases of the build's) and compares it with the release's SHA256SUMS
+# and attestation.
+#
+# Permissions: none at the top; per job only what it needs (contents: write only in release, id-token and
+# attestations: write only in attest). One release at a time (the concurrency group, never cancelling one in
+# progress).
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  GOWORK: "off"
+  CGO_ENABLED: "0"
+  # The archive's commands: `<name> <package> [<goos>]`, one per line (a <goos> builds it only there, the manifest's
+  # platform). The installer/manifest.toml go sync roots' packages, each built once under its package's name.
+  COMMANDS: |
+    agent-memory tools/engram/cmd/agent-memory
+    agent-memory-hook tools/engram/cmd/agent-memory-hook
+    azure-profiles tools/gpu/cmd/azure-profiles
+    browser-session tools/helpers/cmd/browser-session
+    colab-profiles tools/gpu/cmd/colab-profiles
+    discord-bot tools/discord/cmd/discord-bot
+    focused-checks tools/helpers/cmd/focused-checks
+    forge-task tools/forge/cmd/forge-task
+    gpu-bench tools/gpu/cmd/gpu-bench
+    gpu-eval tools/gpu/cmd/gpu-eval
+    gpu-helper tools/gpu/cmd/gpu-helper
+    gpu-provider tools/gpu/cmd/gpu-provider
+    loomatic-sync tools/installer/cmd/loomatic-sync
+    loomux tools/loomux/cmd/loomux
+    rex-app-settings tools/helpers/cmd/rex-app-settings darwin
+    vast-profiles tools/gpu/cmd/vast-profiles
+    via-egress tools/helpers/cmd/via-egress
+    wt-hydrate tools/helpers/cmd/wt-hydrate
+  # The archive's links: `<name> <command>`, a relative symlink in bin/: the manifest's links and every go sync root
+  # whose target is not its package's name (pi-memory, a second build of agent-memory).
+  LINKS: |
+    git-ff-default loomux
+    herdr-job loomux
+    herdr-service loomux
+    lane loomux
+    lane-heavy loomux
+    loomux-job loomux
+    loomux-service loomux
+    mux loomux
+    mux-job loomux
+    mux-service loomux
+    pi-memory agent-memory
+
+jobs:
+  plan:
+    name: plan
+    # Never on a fork's main.
+    if: ${{ github.repository == 'whirmill/loomatic' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+      promotion: ${{ steps.plan.outputs.promotion }}
+    steps:
+      # The whole history with its tags: the previous version is the highest one the commit contains.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Plan the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # The merged develop -> main pull request of this repository whose merge commit this push is, if any.
+          promotion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" | jq -c --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" \
+            '[.[] | select(.merged_at != null and .merge_commit_sha == $sha and .base.ref == "main"
+              and .head.ref == "develop" and .head.repo.full_name == $repo)] | first // empty')"
+          if [ -z "$promotion" ]; then
+            echo "::notice::$SHA is not the merge of a develop -> main promotion: no release"
+            echo "release=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          number="$(jq -r .number <<<"$promotion")"
+          title="$(jq -r .title <<<"$promotion")"
+          if git tag --points-at "$SHA" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::$SHA already carries a version tag: one release per promotion"
+            exit 1
+          fi
+          previous="$(git tag --list --merged "$SHA" --sort=-v:refname 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed -n 1p)"
+          if [ -z "$previous" ]; then
+            echo "::error::no vX.Y.Z tag in $SHA's history to version from"
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<<"${previous#v}"
+          if grep -Eq '^fix(\([^)]*\))?!?: ' <<<"$title"; then
+            version="v$major.$minor.$((patch + 1))"
+          else
+            version="v$major.$((minor + 1)).0"
+          fi
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "::error::$version exists already"
+            exit 1
+          fi
+          echo "::notice::promotion #$number: $version (previous $previous)"
+          {
+            echo "release=true"
+            echo "version=$version"
+            echo "previous=$previous"
+            echo "promotion=$number"
+          } >>"$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.platform }})
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: darwin-arm64
+            runner: macos-15
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - &setup-go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5" # installer/mise.toml go
+          # No module or build cache: a release builds only from what go.sum pins, downloaded now.
+          cache: false
+
+      - &modules
+        name: Download and verify the modules
+        run: |
+          go mod download
+          go mod verify
+
+      - &package
+        name: Build and package
+        run: |
+          set -euo pipefail
+          # Native only: the runner's own platform, never a cross-compiled or emulated one.
+          native="$(go env GOOS)-$(go env GOARCH)"
+          if [ "$native" != "$PLATFORM" ]; then
+            echo "::error::this runner builds $native, not $PLATFORM"
+            exit 1
+          fi
+          name="loomatic-$VERSION-$PLATFORM"
+          stage="$RUNNER_TEMP/stage"
+          out="$RUNNER_TEMP/out"
+          rm -rf "$stage" "$out"
+          mkdir -p "$stage/$name/bin" "$out"
+          goos="${PLATFORM%-*}"
+          while read -r command package only; do
+            if [ -z "$command" ] || { [ -n "$only" ] && [ "$only" != "$goos" ]; }; then
+              continue
+            fi
+            go build -trimpath -buildvcs=false -o "$stage/$name/bin/$command" "./$package"
+          done <<<"$COMMANDS"
+          while read -r link command; do
+            if [ -n "$link" ]; then
+              ln -s "$command" "$stage/$name/bin/$link"
+            fi
+          done <<<"$LINKS"
+          # Reproducible: modes and mtimes fixed (the commit's time), sorted entries, owner 0, ustar, gzip -n.
+          find "$stage/$name" -type d -exec chmod 0755 {} +
+          find "$stage/$name" -type f -exec chmod 0755 {} +
+          stamp="$(TZ=UTC0 git log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd HEAD)"
+          find "$stage/$name" -exec env TZ=UTC0 touch -h -t "$stamp" {} +
+          (cd "$stage" && find "$name" -print | LC_ALL=C sort) >"$RUNNER_TEMP/entries"
+          case "$(tar --version 2>/dev/null)" in
+            *"GNU tar"*)
+              tar --format=ustar --no-recursion --owner=0 --group=0 --numeric-owner \
+                -C "$stage" -T "$RUNNER_TEMP/entries" -cf "$RUNNER_TEMP/$name.tar" ;;
+            *)
+              COPYFILE_DISABLE=1 tar --format=ustar --no-recursion --uid 0 --gid 0 --uname "" --gname "" \
+                --no-xattrs --no-acls --no-fflags --no-mac-metadata \
+                -C "$stage" -T "$RUNNER_TEMP/entries" -cf "$RUNNER_TEMP/$name.tar" ;;
+          esac
+          gzip -n -9 -c "$RUNNER_TEMP/$name.tar" >"$out/$name.tar.gz"
+          cd "$out"
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$name.tar.gz" >"$name.tar.gz.sha256"
+          else
+            shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256"
+          fi
+          cat "$name.tar.gz.sha256"
+          tar -tvzf "$name.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/out/loomatic-*.tar.gz
+            ${{ runner.temp }}/out/loomatic-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  attest:
+    name: attest
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: archives
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: archives/loomatic-*.tar.gz
+
+  release:
+    name: release
+    needs: [plan, attest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: archives
+
+      - name: Check the archives and write SHA256SUMS
+        working-directory: archives
+        run: |
+          set -euo pipefail
+          sha256sum -c loomatic-*.tar.gz.sha256
+          cat loomatic-*.tar.gz.sha256 | LC_ALL=C sort -k 2 >SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          PROMOTION: ${{ needs.plan.outputs.promotion }}
+        run: |
+          set -euo pipefail
+          gh release create "$VERSION" --target "$SHA" --title "Loomatic $VERSION" \
+            --notes "Promotion #$PROMOTION. Binaries for darwin-arm64, linux-amd64 and linux-arm64 with SHA256SUMS and build provenance attestations (gh attestation verify <archive> -R $GH_REPO)." \
+            --generate-notes --notes-start-tag "$PREVIOUS" \
+            archives/loomatic-*.tar.gz archives/SHA256SUMS
+
+  reproduce:
+    name: reproduce (linux-amd64)
+    needs: [plan, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    env:
+      PLATFORM: linux-amd64
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - *checkout
+      - *setup-go
+      - *modules
+      - *package
+
+      - name: Compare with the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="loomatic-$VERSION-$PLATFORM.tar.gz"
+          gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$RUNNER_TEMP/release"
+          published="$(awk -v name="$name" '$2 == name { print $1 }' "$RUNNER_TEMP/release/SHA256SUMS")"
+          rebuilt="$(sha256sum "$RUNNER_TEMP/out/$name" | cut -d ' ' -f 1)"
+          echo "published $published, rebuilt $rebuilt"
+          if [ -z "$published" ] || [ "$published" != "$rebuilt" ]; then
+            echo "::error::the rebuilt $name is not the release's"
+            exit 1
+          fi
+          gh attestation verify "$RUNNER_TEMP/out/$name" -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/heads/main --deny-self-hosted-runners
