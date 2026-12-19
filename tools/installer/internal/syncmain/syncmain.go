@@ -26,6 +26,9 @@ const (
 	Verify          = "verify"
 	Check           = "check"
 	SetupNvim       = "setup-nvim"
+	// ProgVariable and RootVariable are what installer/sync hands the binary: its program name and the checkout.
+	ProgVariable = "LOOMATIC_SYNC_PROG"
+	RootVariable = "LOOMATIC_SYNC_ROOT"
 )
 
 // Deps is what a run reads from its process.
