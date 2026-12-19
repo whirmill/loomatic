@@ -138,7 +138,7 @@ func Parse(argv []string, deps Deps) (*Args, int, bool) {
 		"backend component its default selection installs (one backend per machine; the other is opt-in, and a "+
 		"backend the home has stays). Without it, the remembered overlay's mux config, else the existing file, "+
 		"says which; with none, the interactive selector asks, and --yes installs no backend and says how to "+
-		"choose. On Linux, Herdr is the local terminal UI and Rex a server. Same file as `mux backend set` "+
+		"choose. On Linux, Herdr is the local terminal UI and Rex a server. Same file as `loomux backend set` "+
 		"(docs/loomux.md, Backend choice).", "--mux-backend").Choices(app.MuxBackends...)
 
 	doctor := parser.Command("doctor", "Validate manifest and platform state.")
