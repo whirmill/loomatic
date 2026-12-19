@@ -103,6 +103,7 @@ const FIXED: Record<string, string> = {
 	grep: "Searching files", find: "Finding files", web_search: "Searching the web", fetch_content: "Fetching content",
 	source_check: "Checking sources", get_search_content: "Reading search results", web_enable: "Enabling web tools",
 	ask_user_question: "Asking user", job_wait: "Arming a job wait",
+	job_run: "Starting a job",
 };
 const FILE_VERBS: Record<string, [string, string]> = {
 	read: ["Reading", "file"], edit: ["Editing", "file"], write: ["Writing", "file"], ls: ["Listing", "directory"],
