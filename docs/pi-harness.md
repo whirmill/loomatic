@@ -270,7 +270,14 @@ same package's `job_wait` tool: start the job with `loomux-job run <name> -- <co
 (an unfocused Rex window or Herdr tab, [loomux-job](loomux.md#loomux-job)), then call
 `job_wait {"jobs": ["<name>"]}`. It returns at once and does not end the turn;
 each job's outcome (its result file, or the timeout) arrives as a steer while Pi
-works, or starts a turn when Pi is idle. Plan long commands as jobs. Esc (and Alt+Up)
+works, or starts a turn when Pi is idle. Plan long commands as jobs. In a Rex or
+Herdr pane (`REX_BLOCK`, or `HERDR_ENV=1`; refused elsewhere) the `job_run` tool
+does both in one call, since Pi's model cannot background `bash` itself:
+`job_run {"name": "<name>", "command": "<shell command>"}` runs
+`loomux-job run <name> -- sh -c <command>` (an array `command` passes as argv
+verbatim; `cwd` adds `--cwd`) from the session's directory and, unless `"wait": false`,
+arms the same wait as `job_wait` (60 min), so a later `job_wait` on it changes nothing.
+A failed `loomux-job run` (a name already running, say) is the tool's error, with no wait. Esc (and Alt+Up)
 clears Pi's queue, custom messages included: a `lane_wait` or `job_wait` wake
 queued then is lost (Pi 1.8.0 to 1.9.1), so the package re-sends any wake not yet in the
 conversation when the agent settles. Steering is Enter (soft steer) and Esc, then

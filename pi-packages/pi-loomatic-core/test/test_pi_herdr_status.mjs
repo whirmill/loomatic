@@ -66,6 +66,7 @@ function setup(env = HERDR_ENV) {
     ["lane_wait", { lane: "herdr-parity", brief: true }, "Sending to lane herdr-parity"],
     ["lane_wait", { lane: "herdr-parity" }, "Waiting for lane herdr-parity"],
     ["job_wait", { jobs: ["build"] }, "Arming a job wait"],
+    ["job_run", { name: "build", command: "TOKEN=hunter2 make release" }, "Starting a job"],
     ["some_mcp_tool", { token: "x" }, "Running some mcp tool"],
   ];
   for (const [tool, args, expected] of cases) {

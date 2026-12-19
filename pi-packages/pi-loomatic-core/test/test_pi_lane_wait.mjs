@@ -46,6 +46,7 @@ export const Type = {
 	String: (options) => ({ type: "string", ...(options ?? {}) }),
 	Number: (options) => ({ type: "number", ...(options ?? {}) }),
 	Boolean: (options) => ({ type: "boolean", ...(options ?? {}) }),
+	Union: (anyOf, options) => ({ anyOf, ...(options ?? {}) }),
 	Optional: (schema) => ({ optional: true, schema }),
 };`;
 const agentStub = `export const defineTool = (tool) => tool;`;
@@ -624,7 +625,7 @@ try {
 	// 7. The lane_wait surface (its brief/new_result options aside) and dedup/re-arm behavior otherwise unchanged.
 	await runCase("7. plain lane_wait surface and behavior otherwise unchanged", async ({ ctrlDir, track }) => {
 		const inst = track();
-		assert.deepEqual([...inst.tools.keys()].sort(), ["job_wait", "lane_wait"], "no new tool registered");
+		assert.deepEqual([...inst.tools.keys()].sort(), ["job_run", "job_wait", "lane_wait"], "no other tool registered");
 		assert.deepEqual(
 			Object.keys(inst.tools.get("lane_wait").parameters).sort(),
 			["brief", "lane", "new_result", "prompt", "timeout_minutes"],
@@ -636,7 +637,7 @@ try {
 		process.env.LOOMATIC_LANE = "lane-worker";
 		try {
 			const laneInst = track();
-			assert.deepEqual([...laneInst.tools.keys()], ["job_wait", "lane_wait"], "a delegated lane registers both");
+			assert.deepEqual([...laneInst.tools.keys()], ["job_wait", "job_run", "lane_wait"], "a delegated lane registers all three");
 		} finally {
 			if (prevLane === undefined) delete process.env.LOOMATIC_LANE;
 			else process.env.LOOMATIC_LANE = prevLane;
