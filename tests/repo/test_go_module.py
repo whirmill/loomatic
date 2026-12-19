@@ -198,3 +198,23 @@ def test_the_requirements_reader_reads_both_forms() -> None:
     assert requirements("require (\n\ta v1 // indirect\n\tb v2\n)\n") == {"a": "v1", "b": "v2"}
     assert requirements("require (\n\ta v1 // indirect\n\tb v2\n)\n", indirect=True) == {"a": "v1"}
     assert requirements("require (\n\ta v1 // indirect\n\tb v2\n)\n", indirect=False) == {"b": "v2"}
+
+
+# The Python a Go unit may still track: the scripts the GPU kits push to a rented GPU machine and run there (owner,
+# #309: tools/gpu/remote and the providers' remote guards stay Python); nothing of a Go unit runs Python on Loomatic's
+# machines.
+GO_UNIT_PYTHON = {
+    "tools/gpu/providers/azure/remote/azure_guard.py",
+    "tools/gpu/providers/vast/remote/guard.py",
+    "tools/gpu/remote/fetch.py",
+    "tools/gpu/remote/watch.py",
+}
+
+
+def test_a_go_unit_tracks_no_python_but_the_gpu_kits_remote_scripts() -> None:
+    units = sorted(path.parent.relative_to(ROOT).as_posix() for path in (ROOT / "tools").glob("*/unit.toml"))
+    assert "tools/gpu" in units, units
+    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                              "--", *units], capture_output=True, check=True).stdout.decode().split("\0")
+    python = {name for name in tracked if name.endswith(".py") and (ROOT / name).exists()}
+    assert python == GO_UNIT_PYTHON

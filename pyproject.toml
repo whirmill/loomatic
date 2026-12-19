@@ -32,7 +32,7 @@ exclude-newer-package = { ruff = "2026-12-11T00:00:00Z" }
 members = ["installer", "tools/*", "tests/testkit"]
 # The units ported to Go (the Go port, #303: a tools/<unit>/unit.toml, no pyproject.toml), each excluded by its
 # switchover: uv refuses a member glob match without a pyproject.toml.
-exclude = ["tools/discord", "tools/engram", "tools/forge", "tools/helpers"]
+exclude = ["tools/discord", "tools/engram", "tools/forge", "tools/gpu", "tools/helpers"]
 
 [tool.uv.sources]
 # `uv sync --locked` installs the test kit (and its pytest plugin) with the dev group: no --all-packages.

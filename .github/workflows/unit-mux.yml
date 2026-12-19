@@ -19,7 +19,10 @@ on:
       - "docs/mux.md"
       - "docs/orchestration.md"
       - "dotfiles/codex/**"
+      - "go.mod"
+      - "go.sum"
       - "installer/**"
+      - "internal/**"
       - "pi-packages/pi-loomatic-core/**"
       - "pyproject.toml"
       - "skills/orchestration/**"
@@ -50,6 +53,8 @@ jobs:
         tools/mux/tests/lane/test_lane_sub_coordinator_tree.py
         tools/mux/tests/lane/test_lane_watch_wakes.py
       zsh: true
+      # The pinned Go: the installer its suites run builds the GPU kits' Go commands (#309).
+      go: true
 
   mux-lane-b:
     name: mux-lane-b
@@ -92,6 +97,8 @@ jobs:
         tools/mux/tests/lane/test_lane_wait_record.py
         tools/mux/tests/lane/test_lane_watch.py
       zsh: true
+      # The pinned Go: the installer its suites run builds the GPU kits' Go commands (#309).
+      go: true
 
   mux-tools:
     name: mux-tools
@@ -101,3 +108,5 @@ jobs:
       pytest-paths: "tools/mux/tests/tools"
       zsh: true
       basedpyright: true
+      # The pinned Go: the installer its suites run builds the GPU kits' Go commands (#309).
+      go: true

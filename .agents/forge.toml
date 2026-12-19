@@ -43,7 +43,10 @@ paths = [
     ".github/workflows/unit-dotfiles.yml",
     ".python-version",
     "dotfiles/**",
+    "go.mod",
+    "go.sum",
     "installer/**",
+    "internal/**",
     "pyproject.toml",
     "tests/dotfiles/**",
     "tests/testkit/**",
@@ -84,19 +87,19 @@ paths = [
 
 [[expected_jobs]]
 workflow = ".github/workflows/unit-gpu.yml"
-jobs = ["gpu / pytest"]
+jobs = ["gpu / go"]
 paths = [
-    ".github/workflows/_python-unit.yml",
+    ".github/workflows/_go-unit.yml",
     ".github/workflows/unit-gpu.yml",
-    ".python-version",
     "dotfiles/pi/**",
+    "go.mod",
+    "go.sum",
     "installer/**",
+    "internal/**",
     "pi-packages/pi-gpu/**",
-    "pyproject.toml",
-    "tests/testkit/**",
+    "tests/gokit/**",
     "tools/gpu/**",
     "tools/mux/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]
@@ -129,7 +132,10 @@ paths = [
     ".github/workflows/_python-unit.yml",
     ".github/workflows/unit-installer.yml",
     ".python-version",
+    "go.mod",
+    "go.sum",
     "installer/**",
+    "internal/**",
     "pyproject.toml",
     "tests/testkit/**",
     "tools/gpu/**",
@@ -147,7 +153,10 @@ paths = [
     "docs/mux.md",
     "docs/orchestration.md",
     "dotfiles/codex/**",
+    "go.mod",
+    "go.sum",
     "installer/**",
+    "internal/**",
     "pi-packages/pi-loomatic-core/**",
     "pyproject.toml",
     "skills/orchestration/**",
