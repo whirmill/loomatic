@@ -1,0 +1,850 @@
+package repo
+
+// The release workflow (.github/workflows/release.yml, issue #330 part 1; docs/bootstrap.md, "Releases"): it runs only
+// on a push to main and releases only the merge of a develop -> main promotion, versioned from the previous vX.Y.Z tag
+// (minor, or patch for a `fix` title); it builds every Go command installer/manifest.toml builds, and their links, plus
+// the installer, natively on darwin-arm64, linux-amd64 and linux-arm64, into archives mise's github: backend can pick,
+// with SHA256SUMS and build provenance; each job holds only its permissions, releases never race, and a reproduce job
+// rebuilds one platform with the build's own steps and compares it with the release.
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/whirmill/loomatic/tests/gokit"
+)
+
+const releaseFile = "release.yml"
+
+// blockScalar is the lines of the literal block `<indent><key>: |` of text, dedented by its indent plus two spaces.
+func blockScalar(t *testing.T, text, indent, key string) []string {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	start := slices.Index(lines, indent+key+": |")
+	if start < 0 {
+		t.Fatalf("no %q block", indent+key+": |")
+	}
+	inner := indent + "  "
+	var found []string
+	for _, line := range lines[start+1:] {
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, inner) {
+			break
+		}
+		found = append(found, strings.TrimPrefix(line, inner))
+	}
+	for len(found) > 0 && strings.TrimSpace(found[len(found)-1]) == "" {
+		found = found[:len(found)-1]
+	}
+	return found
+}
+
+// releaseJobs is release.yml's jobs: id -> its lines (`  <id>:` up to the next job).
+func releaseJobs(t *testing.T, text string) map[string]string {
+	t.Helper()
+	_, body, ok := strings.Cut(text, "\njobs:\n")
+	if !ok {
+		t.Fatal("no jobs:")
+	}
+	header := regexp.MustCompile(`^  ([a-z][a-z0-9-]*):$`)
+	jobs := map[string]string{}
+	current := ""
+	for _, line := range strings.Split(body, "\n") {
+		if match := header.FindStringSubmatch(line); match != nil {
+			current = match[1]
+		}
+		if current != "" {
+			jobs[current] += line + "\n"
+		}
+	}
+	return jobs
+}
+
+// jobPermissions is a job's `    permissions:` entries (`<scope>: <level>`), nil without the block.
+func jobPermissions(job string) []string {
+	_, rest, ok := strings.Cut(job, "\n    permissions:\n")
+	if !ok {
+		return nil
+	}
+	var found []string
+	for _, line := range strings.Split(rest, "\n") {
+		if !strings.HasPrefix(line, "      ") {
+			break
+		}
+		found = append(found, strings.TrimSpace(line))
+	}
+	slices.Sort(found)
+	return found
+}
+
+// manifestGoRoots is every go sync root of installer/manifest.toml: (source package, target path, platform).
+func manifestGoRoots(t *testing.T) [][3]string {
+	t.Helper()
+	var found [][3]string
+	var links [][3]string
+	for _, component := range table(tomlMap(t, "installer/manifest.toml"), "components") {
+		config, _ := component.(map[string]any)
+		roots, _ := config["sync_roots"].([]map[string]any)
+		for _, root := range roots {
+			if root["type"] != "go" {
+				continue
+			}
+			source, _ := root["source"].(string)
+			target, _ := root["target"].(string)
+			platform, _ := root["platform"].(string)
+			found = append(found, [3]string{source, target, platform})
+			for _, link := range stringList(t, root["links"]) {
+				links = append(links, [3]string{source, link, platform})
+			}
+		}
+	}
+	if len(found) == 0 {
+		t.Fatal("installer/manifest.toml has no go sync root")
+	}
+	return append(found, links...)
+}
+
+func TestTheReleaseArchiveCarriesEveryGoCommandOfTheManifestAndItsLinks(t *testing.T) {
+	text := workflow(t, releaseFile)
+	// The manifest's go sync roots, the installer beside them: a command per package (its directory's name, with its
+	// platform when the manifest builds it on one only), a link for every other name the manifest installs.
+	commands := map[string]string{"loomatic-sync": "loomatic-sync tools/installer/cmd/loomatic-sync"}
+	links := map[string]string{}
+	for _, root := range manifestGoRoots(t) {
+		source, target, platform := root[0], root[1], root[2]
+		command := path.Base(source)
+		line := command + " " + source
+		if platform != "" {
+			line += " " + platform
+		}
+		if previous, ok := commands[command]; ok && previous != line {
+			t.Errorf("%s: built as %q and %q", command, previous, line)
+		}
+		commands[command] = line
+		if !strings.HasPrefix(target, "~/.local/bin/") {
+			t.Errorf("%s: a go target outside ~/.local/bin: %s", source, target)
+		}
+		if name := path.Base(target); name != command {
+			links[name] = name + " " + command
+		}
+	}
+	want := slices.Sorted(func(yield func(string) bool) {
+		for _, line := range commands {
+			if !yield(line) {
+				return
+			}
+		}
+	})
+	if got := blockScalar(t, text, "  ", "COMMANDS"); !slices.Equal(got, want) {
+		t.Errorf("release.yml COMMANDS:\n%s\nthe manifest's:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	wantLinks := slices.Sorted(func(yield func(string) bool) {
+		for _, line := range links {
+			if !yield(line) {
+				return
+			}
+		}
+	})
+	if got := blockScalar(t, text, "  ", "LINKS"); !slices.Equal(got, wantLinks) {
+		t.Errorf("release.yml LINKS:\n%s\nthe manifest's:\n%s", strings.Join(got, "\n"), strings.Join(wantLinks, "\n"))
+	}
+	for _, line := range want {
+		if pkg := strings.Fields(line)[1]; !isFile(filepath.Join(repoRoot(t), pkg, "main.go")) {
+			t.Errorf("%s has no main.go", pkg)
+		}
+	}
+}
+
+func TestTheReleaseRunsOnlyOnPushesToMainForThisRepository(t *testing.T) {
+	text := workflow(t, releaseFile)
+	if !strings.Contains(text, "\non:\n  push:\n    branches: [main]\n\npermissions: {}\n") {
+		t.Error("release.yml: not `on: push: branches: [main]` alone, with no top-level permission")
+	}
+	var code []string // the workflow without its comment lines
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			code = append(code, line)
+		}
+	}
+	joined := strings.Join(code, "\n")
+	for _, other := range []string{"pull_request", "workflow_dispatch", "workflow_run", "schedule:", "tags:", "branches-ignore"} {
+		if strings.Contains(joined, other) {
+			t.Errorf("release.yml names %s", other)
+		}
+	}
+	if strings.Count(joined, "branches:") != 1 {
+		t.Error("release.yml: a second branches filter")
+	}
+	plan := releaseJobs(t, text)["plan"]
+	if !strings.Contains(plan, "    if: ${{ github.repository == 'whirmill/loomatic' }}\n") {
+		t.Error("plan: runs on a fork's main")
+	}
+}
+
+func TestTheReleaseJobsHoldOnlyTheirPermissions(t *testing.T) {
+	jobs := releaseJobs(t, workflow(t, releaseFile))
+	want := map[string][]string{
+		"plan":      {"contents: read", "pull-requests: read"},
+		"build":     {"contents: read"},
+		"attest":    {"attestations: write", "id-token: write"},
+		"release":   {"contents: write"},
+		"reproduce": {"attestations: read", "contents: read"},
+	}
+	if ids := slices.Sorted(func(yield func(string) bool) {
+		for id := range jobs {
+			if !yield(id) {
+				return
+			}
+		}
+	}); !slices.Equal(ids, []string{"attest", "build", "plan", "release", "reproduce"}) {
+		t.Fatalf("release.yml jobs: %v", ids)
+	}
+	for id, permissions := range want {
+		if got := jobPermissions(jobs[id]); !slices.Equal(got, permissions) {
+			t.Errorf("%s: permissions %v, want %v", id, got, permissions)
+		}
+	}
+}
+
+func TestTheReleaseBuildsNativelyOnThreePlatformsWithoutACache(t *testing.T) {
+	text := workflow(t, releaseFile)
+	build := releaseJobs(t, text)["build"]
+	matrix := "        include:\n" +
+		"          - platform: darwin-arm64\n            runner: macos-15\n" +
+		"          - platform: linux-amd64\n            runner: ubuntu-24.04\n" +
+		"          - platform: linux-arm64\n            runner: ubuntu-24.04-arm\n" +
+		"    runs-on: ${{ matrix.runner }}\n"
+	if !strings.Contains(build, matrix) {
+		t.Error("build: not the three native platforms")
+	}
+	for _, needed := range []string{
+		`native="$(go env GOOS)-$(go env GOARCH)"`, `if [ "$native" != "$PLATFORM" ]; then`,
+		"          go mod download\n          go mod verify\n",
+		`go build -trimpath -buildvcs=false -o "$stage/$name/bin/$command" "./$package"`,
+		"          cache: false\n",
+	} {
+		if !strings.Contains(build, needed) {
+			t.Errorf("build: no %q", needed)
+		}
+	}
+	for _, banned := range []string{"GOOS:", "GOARCH:", "GOOS=", "GOARCH=", "cache: true", "actions/cache"} {
+		if strings.Contains(build, banned) {
+			t.Errorf("build: %s", banned)
+		}
+	}
+	for _, banned := range []string{"qemu", "binfmt", "--platform"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("release.yml: %s (no emulation)", banned)
+		}
+	}
+}
+
+func TestTheReleaseAssetsAreWhatMisesGithubBackendPicks(t *testing.T) {
+	text := workflow(t, releaseFile)
+	jobs := releaseJobs(t, text)
+	// One top-level directory named for the repository, the version and the platform, bin/ inside, as .tar.gz.
+	for _, needed := range []string{
+		`name="loomatic-$VERSION-$PLATFORM"`, `mkdir -p "$stage/$name/bin" "$out"`,
+		`ln -s "$command" "$stage/$name/bin/$link"`,
+		`gzip -n -9 -c "$RUNNER_TEMP/$name.tar" >"$out/$name.tar.gz"`,
+		`--format=ustar --no-recursion --owner=0 --group=0 --numeric-owner`,
+		`find "$stage/$name" -exec env TZ=UTC0 touch -h -t "$stamp" {} +`,
+	} {
+		if !strings.Contains(jobs["build"], needed) {
+			t.Errorf("build: no %q", needed)
+		}
+	}
+	if !strings.Contains(jobs["attest"], "          LC_ALL=C sort -k 2 -o SHA256SUMS SHA256SUMS\n") ||
+		!strings.Contains(jobs["release"], "    steps:\n      - *download\n      - *check\n") ||
+		!strings.Contains(jobs["release"], `            "archives/archive-darwin-arm64/loomatic-$VERSION-darwin-arm64.tar.gz" \`+"\n"+
+			`            "archives/archive-linux-amd64/loomatic-$VERSION-linux-amd64.tar.gz" \`+"\n"+
+			`            "archives/archive-linux-arm64/loomatic-$VERSION-linux-arm64.tar.gz" \`+"\n"+
+			"            SHA256SUMS\n") {
+		t.Error("release: not the three platforms' archives and SHA256SUMS")
+	}
+	if !regexp.MustCompile(`(?m)^      - uses: actions/attest-build-provenance@[0-9a-f]{40} # v\d+\.\d+\.\d+\n        with:\n          subject-path: \|\n` +
+		`            archives/archive-darwin-arm64/loomatic-\$\{\{ needs\.plan\.outputs\.version \}\}-darwin-arm64\.tar\.gz\n` +
+		`            archives/archive-linux-amd64/loomatic-\$\{\{ needs\.plan\.outputs\.version \}\}-linux-amd64\.tar\.gz\n` +
+		`            archives/archive-linux-arm64/loomatic-\$\{\{ needs\.plan\.outputs\.version \}\}-linux-arm64\.tar\.gz\n\n`).MatchString(jobs["attest"]) {
+		t.Error("attest: no build provenance of the three platforms' archives")
+	}
+	if !strings.Contains(jobs["release"], `--generate-notes --notes-start-tag "$PREVIOUS"`) {
+		t.Error("release: notes not from the pull requests since the previous tag")
+	}
+}
+
+func TestEveryReleaseActionIsPinnedByCommitSHAWithItsTag(t *testing.T) {
+	uses := regexp.MustCompile(`(?m)^\s+(?:- )?uses: (.+)$`)
+	pinned := regexp.MustCompile(`^[a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$`)
+	found := uses.FindAllStringSubmatch(workflow(t, releaseFile), -1)
+	if len(found) == 0 {
+		t.Fatal("release.yml uses no action")
+	}
+	for _, match := range found {
+		if !pinned.MatchString(match[1]) {
+			t.Errorf("release.yml: %s", match[1])
+		}
+	}
+	// The same checkout as the other workflows, at every site.
+	checkout := regexp.MustCompile(`uses: (actions/checkout@[0-9a-f]{40} # v[0-9.]+)`)
+	theirs := checkout.FindStringSubmatch(workflow(t, "pr-gate.yml"))
+	mine := checkout.FindAllStringSubmatch(workflow(t, releaseFile), -1)
+	if theirs == nil || len(mine) == 0 {
+		t.Fatal("no actions/checkout in release.yml or pr-gate.yml")
+	}
+	for _, site := range mine {
+		if site[1] != theirs[1] {
+			t.Errorf("release.yml's checkout %s is not pr-gate.yml's %s", site[1], theirs[1])
+		}
+	}
+}
+
+func TestReleasesNeverRaceAndTheReproduceJobRebuildsWithTheBuildsSteps(t *testing.T) {
+	text := workflow(t, releaseFile)
+	if !strings.Contains(text, "\nconcurrency:\n  group: release\n  cancel-in-progress: false\n") {
+		t.Error("release.yml: no release concurrency group that keeps a release in progress")
+	}
+	jobs := releaseJobs(t, text)
+	for _, anchor := range []string{"checkout", "setup-go", "modules", "package"} {
+		if !strings.Contains(jobs["build"], "      - &"+anchor+"\n") {
+			t.Errorf("build: no &%s step", anchor)
+		}
+	}
+	reproduce := jobs["reproduce"]
+	if !strings.Contains(reproduce, "    steps:\n      - *checkout\n      - *setup-go\n      - *modules\n      - *package\n") ||
+		!strings.Contains(reproduce, "      PLATFORM: linux-amd64\n") {
+		t.Error("reproduce: not the build's steps for linux-amd64")
+	}
+	// The comparison itself: TestTheReproduceJobChecksThePublishedArchive.
+	for _, needed := range []string{
+		`gh release download "$VERSION" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p "$name"`,
+		`--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"`,
+		`--source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners`,
+	} {
+		if !strings.Contains(reproduce, needed) {
+			t.Errorf("reproduce: no %q", needed)
+		}
+	}
+	if !strings.Contains(reproduce, "    needs: [plan, release]\n") {
+		t.Error("reproduce: not after the release")
+	}
+}
+
+// planRun runs the plan step of release.yml against a fixture repository whose HEAD is the pushed commit, with a gh
+// that prints pulls (the API's commits/<sha>/pulls, one page, `{{SHA}}` replaced). It returns the step's outputs and
+// its error.
+func planRun(t *testing.T, pulls string, tags map[string]string, tagHead string) (map[string]string, error) {
+	t.Helper()
+	return planRunPages(t, []string{pulls}, tags, tagHead)
+}
+
+// planRunPages is planRun with the API's pages: gh prints the first alone, all of them as one array with --paginate
+// --slurp, as the real one does.
+func planRunPages(t *testing.T, pages []string, tags map[string]string, tagHead string) (map[string]string, error) {
+	t.Helper()
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Fatal("no jq: the plan step needs it (GitHub's runners have it)")
+	}
+	script := strings.Join(blockScalar(t, releaseJobs(t, workflow(t, releaseFile))["plan"], "        ", "run"), "\n")
+	home := gokit.Home(t)
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo, bin := filepath.Join(home, "repo"), filepath.Join(home, "bin")
+	for _, dir := range []string{repo, bin} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := gokit.Env(t, "HOME="+home, "PATH="+gokit.SystemPath(bin), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t",
+		"GIT_COMMITTER_EMAIL=t@example.invalid")
+	git := func(args ...string) string {
+		command := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		command.Env = env
+		out, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main")
+	commits := map[string]string{}
+	for _, name := range []string{"base", "side", "head"} {
+		if name == "side" {
+			git("checkout", "-q", "-b", "side")
+		}
+		if name == "head" {
+			git("checkout", "-q", "main")
+		}
+		git("commit", "-q", "--allow-empty", "-m", name)
+		commits[name] = git("rev-parse", "HEAD")
+	}
+	for tag, commit := range tags {
+		git("tag", tag, commits[commit])
+	}
+	sha := commits["head"]
+	if tagHead != "" {
+		git("tag", tagHead, sha)
+	}
+	firstFile, allFile := filepath.Join(home, "first.json"), filepath.Join(home, "all.json")
+	writeFile(t, firstFile, strings.ReplaceAll(pages[0], "{{SHA}}", sha))
+	writeFile(t, allFile, strings.ReplaceAll("["+strings.Join(pages, ",")+"]", "{{SHA}}", sha))
+	writeFile(t, filepath.Join(bin, "gh"), "#!/bin/sh\n[ \"$1 $2\" = \"api repos/whirmill/loomatic/commits/"+sha+"/pulls\" ] || exit 9\nshift 2\n"+
+		"[ \"$*\" = '--paginate --slurp' ] && exec cat '"+allFile+"'\n[ $# -eq 0 ] || exit 9\nexec cat '"+firstFile+"'\n")
+	if err := os.Chmod(filepath.Join(bin, "gh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(jq, filepath.Join(bin, "jq")); err != nil {
+		t.Fatal(err)
+	}
+	outputs := filepath.Join(home, "outputs")
+	writeFile(t, outputs, "")
+	command := exec.Command("bash", "-c", script)
+	command.Dir = repo
+	command.Env = append(env, "GITHUB_REPOSITORY=whirmill/loomatic", "GITHUB_OUTPUT="+outputs, "GH_TOKEN=none", "SHA="+sha)
+	out, runErr := command.CombinedOutput()
+	found := map[string]string{}
+	for _, line := range strings.Split(readFile(t, outputs), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			found[key] = value
+		}
+	}
+	if runErr != nil {
+		t.Logf("plan output:\n%s", out)
+	}
+	return found, runErr
+}
+
+func pull(number, title, head, base, repo, sha string) string {
+	return `{"number": ` + number + `, "title": "` + title + `", "merged_at": "2026-12-19T00:00:00Z", "merge_commit_sha": "` +
+		sha + `", "base": {"ref": "` + base + `"}, "head": {"ref": "` + head + `", "repo": {"full_name": "` + repo + `"}}}`
+}
+
+func TestThePlanVersionsAPromotionFromThePreviousTag(t *testing.T) {
+	// v0.10.0 on main, v0.9.0 before it by version order, v0.99.0 only on a branch the commit does not contain.
+	tags := map[string]string{"v0.1.0": "base", "v0.10.0": "base", "v0.9.0": "base", "v0.99.0": "side", "nightly": "base"}
+	cases := []struct {
+		name, pulls, release, version string
+	}{
+		{"a promotion bumps the minor", "[" + pull("336", "Promote develop to main: the Go port", "develop", "main", "whirmill/loomatic", "{{SHA}}") + "]", "true", "v0.11.0"},
+		{"a fix promotion bumps the patch", "[" + pull("340", "fix(installer): a release fix", "develop", "main", "whirmill/loomatic", "{{SHA}}") + "]", "true", "v0.10.1"},
+		{"a breaking fix is still a patch", "[" + pull("341", "fix!: drop a flag", "develop", "main", "whirmill/loomatic", "{{SHA}}") + "]", "true", "v0.10.1"},
+		{"a title that only starts with fix bumps the minor", "[" + pull("342", "fixtures and docs", "develop", "main", "whirmill/loomatic", "{{SHA}}") + "]", "true", "v0.11.0"},
+		{"a feature branch merged into main releases nothing", "[" + pull("343", "feat: x", "feat/x", "main", "whirmill/loomatic", "{{SHA}}") + "]", "false", ""},
+		{"a merge into develop releases nothing", "[" + pull("344", "feat: x", "develop", "develop", "whirmill/loomatic", "{{SHA}}") + "]", "false", ""},
+		{"a fork's develop releases nothing", "[" + pull("345", "Promote", "develop", "main", "someone/loomatic", "{{SHA}}") + "]", "false", ""},
+		{"another commit's promotion releases nothing", "[" + pull("346", "Promote", "develop", "main", "whirmill/loomatic", "0123456789abcdef0123456789abcdef01234567") + "]", "false", ""},
+		{"a push without a pull request releases nothing", "[]", "false", ""},
+		// An open pull request carries a merge_commit_sha too: its test merge.
+		{"an unmerged promotion releases nothing", "[" + strings.Replace(pull("347", "Promote", "develop", "main", "whirmill/loomatic", "{{SHA}}"),
+			`"merged_at": "2026-12-19T00:00:00Z"`, `"merged_at": null`, 1) + "]", "false", ""},
+		{"a promotion from a deleted head repository releases nothing", "[" + strings.Replace(pull("348", "Promote", "develop", "main", "whirmill/loomatic", "{{SHA}}"),
+			`"repo": {"full_name": "whirmill/loomatic"}`, `"repo": null`, 1) + "]", "false", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			outputs, err := planRun(t, c.pulls, tags, "")
+			if err != nil {
+				t.Fatalf("plan failed: %v", err)
+			}
+			if outputs["release"] != c.release || outputs["version"] != c.version {
+				t.Errorf("outputs %v, want release=%s version=%s", outputs, c.release, c.version)
+			}
+			if c.release == "true" && outputs["previous"] != "v0.10.0" {
+				t.Errorf("previous %q, want v0.10.0", outputs["previous"])
+			}
+		})
+	}
+}
+
+func TestThePlanFindsThePromotionOnAnyPage(t *testing.T) {
+	other := pull("350", "feat: later", "feat/x", "develop", "whirmill/loomatic", "0123456789abcdef0123456789abcdef01234567")
+	promotion := pull("336", "Promote develop to main", "develop", "main", "whirmill/loomatic", "{{SHA}}")
+	outputs, err := planRunPages(t, []string{"[" + other + "]", "[" + promotion + "]"}, map[string]string{"v0.1.0": "base"}, "")
+	if err != nil {
+		t.Fatalf("plan failed: %v", err)
+	}
+	if outputs["release"] != "true" || outputs["version"] != "v0.2.0" || outputs["promotion"] != "336" {
+		t.Errorf("a promotion on the second page: outputs %v, want release=true version=v0.2.0 promotion=336", outputs)
+	}
+}
+
+func TestThePlanReadsTheVersionInBase10(t *testing.T) {
+	// A hand-made tag with leading zeros: octal in shell arithmetic, where 08 and 09 are errors.
+	tags := map[string]string{"v0.08.09": "base"} // alone: git's version sort reads leading zeros as a fraction
+	for title, want := range map[string]string{"Promote develop to main": "v0.9.0", "fix: a release fix": "v0.8.10"} {
+		outputs, err := planRun(t, "["+pull("336", title, "develop", "main", "whirmill/loomatic", "{{SHA}}")+"]", tags, "")
+		if err != nil {
+			t.Errorf("%s: plan failed: %v", title, err)
+			continue
+		}
+		if outputs["version"] != want || outputs["previous"] != "v0.08.09" {
+			t.Errorf("%s: outputs %v, want version=%s previous=v0.08.09", title, outputs, want)
+		}
+	}
+}
+
+func TestThePlanRefusesASecondReleaseOfACommitOrAMissingPreviousTag(t *testing.T) {
+	promotion := "[" + pull("336", "Promote", "develop", "main", "whirmill/loomatic", "{{SHA}}") + "]"
+	if outputs, err := planRun(t, promotion, map[string]string{"v0.1.0": "base"}, "v0.2.0"); err == nil || outputs["release"] != "" {
+		t.Errorf("an already tagged commit: %v, %v", outputs, err)
+	}
+	if outputs, err := planRun(t, promotion, map[string]string{"v0.1.0": "side"}, ""); err == nil || outputs["release"] != "" {
+		t.Errorf("no previous tag in the history: %v, %v", outputs, err)
+	}
+	if outputs, err := planRun(t, promotion, map[string]string{"v0.1.0": "base", "v0.2.0": "side"}, ""); err == nil || outputs["release"] != "" {
+		t.Errorf("the next version tagged elsewhere: %v, %v", outputs, err)
+	}
+}
+
+// releaseStepScript is the run script of the step that follows marker in job.
+func releaseStepScript(t *testing.T, job, marker string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(job, marker)
+	if !ok {
+		t.Fatalf("no step %q", marker)
+	}
+	return strings.Join(blockScalar(t, after, "        ", "run"), "\n")
+}
+
+// scriptHome is a new owner-only temporary home for a release script.
+func scriptHome(t *testing.T) string {
+	t.Helper()
+	home := gokit.Home(t)
+	if err := os.Chmod(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// runScript runs script with bash in dir, with env, under a timeout; it returns the output and the error.
+func runScript(t *testing.T, dir string, env []string, script string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, "bash", "-c", script)
+	command.Dir = dir
+	command.Env = env
+	out, err := command.CombinedOutput()
+	return string(out), err
+}
+
+// writeExecutable writes an owner-only executable script.
+func writeExecutable(t *testing.T, path, text string) {
+	t.Helper()
+	writeFile(t, path, text)
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+var releasePlatforms = []string{"darwin-arm64", "linux-amd64", "linux-arm64"}
+
+// sha256Line is sha256sum's line for content named name.
+func sha256Line(content, name string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:]) + "  " + name + "\n"
+}
+
+func TestTheReleaseKeepsEachPlatformsArtifactApartAndChecksItBeforeAttesting(t *testing.T) {
+	text := workflow(t, releaseFile)
+	jobs := releaseJobs(t, text)
+	version := "${{ needs.plan.outputs.version }}"
+	upload := "          name: archive-${{ matrix.platform }}\n          path: |\n" +
+		"            ${{ runner.temp }}/out/loomatic-" + version + "-${{ matrix.platform }}.tar.gz\n" +
+		"            ${{ runner.temp }}/out/loomatic-" + version + "-${{ matrix.platform }}.tar.gz.sha256\n" +
+		"          if-no-files-found: error\n"
+	if !strings.Contains(jobs["build"], upload) {
+		t.Error("build: does not upload exactly its platform's archive and checksum")
+	}
+	if strings.Contains(text, "merge-multiple") {
+		t.Error("release.yml: merge-multiple puts every platform's files in one directory")
+	}
+	attest := jobs["attest"]
+	if !regexp.MustCompile(`      - &download\n        uses: actions/download-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+\n        with:\n          pattern: archive-\*\n          path: archives\n\n`).MatchString(attest) {
+		t.Error("attest: not every platform's artifact in its own directory under archives/")
+	}
+	download, check, provenance := strings.Index(attest, "      - &download\n"), strings.Index(attest, "      - &check\n"), strings.Index(attest, "uses: actions/attest-build-provenance@")
+	if strings.Count(attest, "\n      - ") != 3 || download < 0 || check < download || provenance < check {
+		t.Error("attest: not download, check, then attest")
+	}
+	for _, needed := range []string{"    needs: [plan, build]\n", "    outputs:\n      sums: ${{ steps.check.outputs.sums }}\n", "        id: check\n"} {
+		if !strings.Contains(attest, needed) {
+			t.Errorf("attest: no %q", needed)
+		}
+	}
+	release := jobs["release"]
+	compare, create := strings.Index(release, "      - name: Check SHA256SUMS is the attested one\n"), strings.Index(release, "      - name: Create the tag and the release\n")
+	if !strings.Contains(release, "    steps:\n      - *download\n      - *check\n") || compare < 0 || create < compare ||
+		!strings.Contains(release, "          ATTESTED: ${{ needs.attest.outputs.sums }}\n") || !strings.Contains(release, "    needs: [plan, attest]\n") {
+		t.Error("release: not attest's download and check, then the attested SHA256SUMS, then the release")
+	}
+}
+
+// checkRun runs the attest and release check step in a directory holding every platform's artifact as download-artifact
+// lays them out (archives/archive-<platform>/), after change. It returns the directory, the step's outputs and error.
+func checkRun(t *testing.T, change func(t *testing.T, dir string)) (string, map[string]string, error) {
+	t.Helper()
+	script := releaseStepScript(t, releaseJobs(t, workflow(t, releaseFile))["attest"], "      - &check\n")
+	home := scriptHome(t)
+	dir := filepath.Join(home, "work")
+	for _, platform := range releasePlatforms {
+		name := "loomatic-v0.2.0-" + platform + ".tar.gz"
+		writeFile(t, filepath.Join(dir, "archives", "archive-"+platform, name), "archive "+platform)
+		writeFile(t, filepath.Join(dir, "archives", "archive-"+platform, name+".sha256"), sha256Line("archive "+platform, name))
+	}
+	if change != nil {
+		change(t, dir)
+	}
+	outputs := filepath.Join(home, "outputs")
+	writeFile(t, outputs, "")
+	out, err := runScript(t, dir, gokit.Env(t, "PATH="+gokit.SystemPathSbin(), "VERSION=v0.2.0", "GITHUB_OUTPUT="+outputs), script)
+	if err != nil {
+		t.Logf("check output:\n%s", out)
+	}
+	found := map[string]string{}
+	for _, line := range strings.Split(readFile(t, outputs), "\n") {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			found[key] = value
+		}
+	}
+	return dir, found, err
+}
+
+func TestTheReleaseChecksExactlyTheThreePlatformsArchivesBeforeAttestingOrPublishing(t *testing.T) {
+	dir, outputs, err := checkRun(t, nil)
+	if err != nil {
+		t.Fatalf("the three platforms' archives: %v", err)
+	}
+	want := ""
+	for _, platform := range releasePlatforms {
+		want += sha256Line("archive "+platform, "loomatic-v0.2.0-"+platform+".tar.gz")
+	}
+	sums := readFile(t, filepath.Join(dir, "SHA256SUMS"))
+	if sums != want {
+		t.Errorf("SHA256SUMS:\n%s\nwant:\n%s", sums, want)
+	}
+	if digest := sha256.Sum256([]byte(sums)); outputs["sums"] != hex.EncodeToString(digest[:]) {
+		t.Errorf("sums output %q, not SHA256SUMS's digest", outputs["sums"])
+	}
+	archive := func(dir, platform, version string) string {
+		return filepath.Join(dir, "archives", "archive-"+platform, "loomatic-"+version+"-"+platform+".tar.gz")
+	}
+	refused := map[string]func(t *testing.T, dir string){
+		"a platform missing": func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Join(dir, "archives", "archive-linux-arm64")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a leg carrying another platform's archive": func(t *testing.T, dir string) {
+			name := "loomatic-v0.2.0-linux-arm64.tar.gz"
+			writeFile(t, filepath.Join(dir, "archives", "archive-darwin-arm64", name), "planted")
+			writeFile(t, filepath.Join(dir, "archives", "archive-darwin-arm64", name+".sha256"), sha256Line("planted", name))
+		},
+		"every artifact merged into one directory": func(t *testing.T, dir string) {
+			for _, platform := range releasePlatforms {
+				for _, suffix := range []string{"", ".sha256"} {
+					from := archive(dir, platform, "v0.2.0") + suffix
+					if err := os.Rename(from, filepath.Join(dir, "archives", filepath.Base(from))); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Remove(filepath.Join(dir, "archives", "archive-"+platform)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+		"another version's archive": func(t *testing.T, dir string) {
+			for _, suffix := range []string{"", ".sha256"} {
+				if err := os.Rename(archive(dir, "linux-amd64", "v0.2.0")+suffix, archive(dir, "linux-amd64", "v0.1.0")+suffix); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+		"an archive that does not match its checksum": func(t *testing.T, dir string) {
+			writeFile(t, archive(dir, "linux-arm64", "v0.2.0"), "corrupted")
+		},
+		// sha256sum -c alone would check the other platform's archive and pass.
+		"a checksum file naming another platform's archive": func(t *testing.T, dir string) {
+			writeFile(t, archive(dir, "darwin-arm64", "v0.2.0"), "corrupted")
+			writeFile(t, archive(dir, "darwin-arm64", "v0.2.0")+".sha256",
+				sha256Line("archive linux-amd64", "../archive-linux-amd64/loomatic-v0.2.0-linux-amd64.tar.gz"))
+		},
+		// A second, binary-mode line (no double space) carries its own valid digest: without the length check the
+		// line test and sha256sum -c pass and the extra line reaches the published SHA256SUMS.
+		"a checksum file of two lines": func(t *testing.T, dir string) {
+			name := "loomatic-v0.2.0-linux-amd64.tar.gz"
+			empty := sha256.Sum256(nil) // /dev/null's digest: a line sha256sum -c accepts
+			first := hex.EncodeToString(empty[:]) + " */dev/null\n"
+			writeFile(t, archive(dir, "linux-amd64", "v0.2.0")+".sha256", first+sha256Line("archive linux-amd64", name))
+		},
+		// The listing and sha256sum -c alone would follow it.
+		"a symlink in place of an archive": func(t *testing.T, dir string) {
+			elsewhere := filepath.Join(dir, "elsewhere")
+			writeFile(t, elsewhere, "archive linux-arm64")
+			if err := os.Remove(archive(dir, "linux-arm64", "v0.2.0")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(elsewhere, archive(dir, "linux-arm64", "v0.2.0")); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, change := range refused {
+		t.Run(name, func(t *testing.T) {
+			if _, outputs, err := checkRun(t, change); err == nil || outputs["sums"] != "" {
+				t.Errorf("accepted: outputs %v", outputs)
+			}
+		})
+	}
+}
+
+func TestTheReleasePublishesOnlyTheAttestedSHA256SUMS(t *testing.T) {
+	script := releaseStepScript(t, releaseJobs(t, workflow(t, releaseFile))["release"], "      - name: Check SHA256SUMS is the attested one\n")
+	home := scriptHome(t)
+	sums := sha256Line("archive linux-amd64", "loomatic-v0.2.0-linux-amd64.tar.gz")
+	writeFile(t, filepath.Join(home, "SHA256SUMS"), sums)
+	digest := sha256.Sum256([]byte(sums))
+	other := sha256.Sum256([]byte("other"))
+	for attested, accepted := range map[string]bool{hex.EncodeToString(digest[:]): true, hex.EncodeToString(other[:]): false, "": false} {
+		out, err := runScript(t, home, gokit.Env(t, "PATH="+gokit.SystemPathSbin(), "ATTESTED="+attested), script)
+		if (err == nil) != accepted {
+			t.Errorf("attested %q: error %v, want accepted=%v\n%s", attested, err, accepted, out)
+		}
+	}
+}
+
+func TestTheReproduceJobChecksThePublishedArchive(t *testing.T) {
+	script := releaseStepScript(t, releaseJobs(t, workflow(t, releaseFile))["reproduce"], "      - name: Compare with the release\n")
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	name := "loomatic-v0.2.0-linux-amd64.tar.gz"
+	cases := []struct {
+		name, published, listed string
+		accepted                bool
+	}{
+		{"the published archive is the rebuild", "rebuilt", "rebuilt", true},
+		{"a published archive that is not the rebuild, SHA256SUMS listing the rebuild", "tampered", "rebuilt", false},
+		{"SHA256SUMS listing another archive", "rebuilt", "tampered", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := scriptHome(t)
+			temp, server, bin := filepath.Join(home, "temp"), filepath.Join(home, "server"), filepath.Join(home, "bin")
+			writeFile(t, filepath.Join(temp, "out", name), "rebuilt")
+			writeFile(t, filepath.Join(server, name), c.published)
+			writeFile(t, filepath.Join(server, "SHA256SUMS"), sha256Line(c.listed, name)+sha256Line("x", "loomatic-v0.2.0-linux-arm64.tar.gz"))
+			verified := filepath.Join(home, "verified")
+			// gh: release download copies the requested assets into -D, attestation verify records its arguments.
+			writeExecutable(t, filepath.Join(bin, "gh"), "#!/bin/sh\nset -e\ncase \"$1 $2\" in\n"+
+				"'release download')\n  [ \"$3 $4 $5\" = 'v0.2.0 -R whirmill/loomatic' ] || exit 9\n  shift 5\n  dir= assets=\n"+
+				"  while [ $# -gt 0 ]; do case \"$1\" in -D) dir=$2; shift ;; -p) assets=\"$assets $2\"; shift ;; *) exit 9 ;; esac; shift; done\n"+
+				"  mkdir -p \"$dir\"\n  for asset in $assets; do cp '"+server+"'/\"$asset\" \"$dir/$asset\"; done ;;\n"+
+				"'attestation verify') printf '%s\\n' \"$@\" >'"+verified+"' ;;\n*) exit 9 ;;\nesac\n")
+			out, err := runScript(t, home, gokit.Env(t, "PATH="+gokit.SystemPathSbin(bin), "VERSION=v0.2.0", "PLATFORM=linux-amd64",
+				"RUNNER_TEMP="+temp, "GITHUB_REPOSITORY=whirmill/loomatic", "GITHUB_SHA="+sha, "GH_TOKEN=none"), script)
+			if (err == nil) != c.accepted {
+				t.Fatalf("error %v, want accepted=%v\n%s", err, c.accepted, out)
+			}
+			if !c.accepted {
+				if isFile(verified) {
+					t.Error("verified an attestation after a failed comparison")
+				}
+				return
+			}
+			want := []string{"attestation", "verify", filepath.Join(temp, "release", name), "-R", "whirmill/loomatic",
+				"--signer-workflow", "whirmill/loomatic/.github/workflows/release.yml", "--source-ref", "refs/heads/main",
+				"--source-digest", sha, "--deny-self-hosted-runners"}
+			if got := strings.Split(strings.TrimSuffix(readFile(t, verified), "\n"), "\n"); !slices.Equal(got, want) {
+				t.Errorf("gh %v, want gh %v", got, want)
+			}
+		})
+	}
+}
+
+func TestThePackageIsTheSameArchiveWhateverTheUmask(t *testing.T) {
+	text := workflow(t, releaseFile)
+	script := releaseStepScript(t, releaseJobs(t, text)["build"], "      - &package\n")
+	home := scriptHome(t)
+	repo, bin := filepath.Join(home, "repo"), filepath.Join(home, "bin")
+	env := gokit.Env(t, "HOME="+home, "PATH="+gokit.SystemPathSbin(bin), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid",
+		"GIT_AUTHOR_DATE=2026-12-19T12:00:00Z", "GIT_COMMITTER_DATE=2026-12-19T12:00:00Z",
+		"PLATFORM=linux-amd64", "VERSION=v0.2.0",
+		"COMMANDS="+strings.Join(blockScalar(t, text, "  ", "COMMANDS"), "\n"), "LINKS="+strings.Join(blockScalar(t, text, "  ", "LINKS"), "\n"))
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "release"}} {
+		command := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		command.Env = env
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	// A go that answers linux-amd64 and builds a file naming its command: never the machine's go.
+	writeExecutable(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1 $2\" in\n'env GOOS') echo linux ;;\n'env GOARCH') echo amd64 ;;\n"+
+		"'build -trimpath') [ \"$3 $4\" = '-buildvcs=false -o' ] || exit 9; printf 'binary %s\\n' \"${5##*/}\" >\"$5\" ;;\n*) exit 9 ;;\nesac\n")
+	archives := map[string][]byte{}
+	for _, umask := range []string{"022", "077"} {
+		temp := filepath.Join(home, "temp-"+umask)
+		if err := os.Mkdir(temp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runScript(t, repo, append(env, "RUNNER_TEMP="+temp), "umask "+umask+"\n"+script)
+		if err != nil {
+			t.Fatalf("umask %s: %v\n%s", umask, err, out)
+		}
+		data, err := os.ReadFile(filepath.Join(temp, "out", "loomatic-v0.2.0-linux-amd64.tar.gz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		archives[umask] = data
+	}
+	if !bytes.Equal(archives["022"], archives["077"]) {
+		t.Errorf("the archive under umask 077 is not the one under 022:\n%s\n%s", tarListing(t, archives["022"]), tarListing(t, archives["077"]))
+	}
+	for _, entry := range strings.Split(tarListing(t, archives["077"]), "\n") {
+		if mode := strings.Fields(entry)[1]; mode != "755" && !strings.HasPrefix(entry, "symlink ") {
+			t.Errorf("umask 077: %s", entry)
+		}
+	}
+}
+
+// tarListing is one line per entry of a .tar.gz: type, permission bits (octal), owner, name and link target.
+func tarListing(t *testing.T, data []byte) string {
+	t.Helper()
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := tar.NewReader(gz)
+	var lines []string
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind := map[byte]string{tar.TypeReg: "file", tar.TypeDir: "dir", tar.TypeSymlink: "symlink"}[header.Typeflag]
+		lines = append(lines, fmt.Sprintf("%s %o %d:%d %s %s", kind, header.Mode&0o777, header.Uid, header.Gid, header.Name, header.Linkname))
+	}
+	return strings.Join(lines, "\n")
+}

@@ -454,7 +454,7 @@ func ciMatches(path string, patterns []string) bool {
 
 func checkoutCI(t *testing.T) ciRepo { return ciRepo{t, repoRoot(t)} }
 
-func TestTheElevenUnitsAndSixteenWorkflowFiles(t *testing.T) {
+func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 	r := checkoutCI(t)
 	// The dotfiles' configuration tests (tests/dotfiles) are Go since #312, no unit of their own: pr-gate's Go step
 	// runs them on every pull request, nightly's go-core on Ubuntu and macOS (goCorePackages).
@@ -468,13 +468,14 @@ func TestTheElevenUnitsAndSixteenWorkflowFiles(t *testing.T) {
 		t.Errorf("units: %v", units)
 	}
 	files := names(t, filepath.Join(r.root, ".github/workflows"))
-	// No _python-unit.yml since #312: no unit runs Python.
-	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "nightly.yml", "nightly-rerun.yml"}
+	// No _python-unit.yml since #312: no unit runs Python. release.yml (#330) runs on pushes to main only, no pull request
+	// check: no [[expected_jobs]] entry.
+	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "nightly.yml", "nightly-rerun.yml", "release.yml"}
 	for _, name := range want {
 		expected = append(expected, "unit-"+name+".yml")
 	}
 	slices.Sort(expected)
-	if !slices.Equal(files, expected) || len(files) != 16 {
+	if !slices.Equal(files, expected) || len(files) != 17 {
 		t.Errorf("workflow files: %v", files)
 	}
 }

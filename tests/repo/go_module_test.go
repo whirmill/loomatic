@@ -2,7 +2,8 @@ package repo
 
 // The port of test_go_module.py (#312): the Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the
 // approved dependencies, offline builds. The Go of installer/mise.toml is the one CI sets up (actions/setup-go, pinned
-// by commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml and, behind its `go` input,
+// by commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml, release.yml (aliased in its
+// reproduce job; no cache: a release builds from freshly downloaded modules only) and, behind its `go` input,
 // _node-unit.yml); go.mod's `go` directive is the pin's language version; it requires directly
 // only the dependencies the owner approved, go.sum pins every one, no Loomatic Go file imports another module, none is
 // vendored, every Go command of the workflows runs offline, and every Go test package runs under the Go test kit.
@@ -24,7 +25,7 @@ var (
 	setupGo        = regexp.MustCompile(`(?m)^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$`)
 	setupGoVersion = regexp.MustCompile(`(?m)^\s+go-version: "([^"]+)" # installer/mise\.toml go$`)
 	goEnvSettings  = []string{"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`}
-	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "nightly.yml", "_node-unit.yml", "nightly-rerun.yml"}
+	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "nightly.yml", "_node-unit.yml", "nightly-rerun.yml", "release.yml"}
 	// approvedModules are the owner's approved dependencies (principle 2): a new one is a new owner decision.
 	approvedModules = []string{"github.com/BurntSushi/toml", "golang.org/x/sys", "golang.org/x/term", "modernc.org/sqlite"}
 )
@@ -87,8 +88,13 @@ func TestCISetsUpThePinnedGoByCommitSHA(t *testing.T) {
 		if versions := setupGoVersion.FindAllStringSubmatch(text, -1); len(versions) != 1 || versions[0][1] != pinnedGo(t) {
 			t.Errorf("%s: setup-go's go-version is installer/mise.toml's go", file)
 		}
-		// The module and build caches keyed on go.sum (the modules are downloaded, not committed).
-		if !strings.Contains(text, "          cache: true\n          cache-dependency-path: go.sum\n") {
+		if file == "release.yml" {
+			// A release restores no module or build cache: it builds from what go.sum pins, downloaded and verified.
+			if !strings.Contains(text, "          cache: false\n") || strings.Contains(text, "cache: true") {
+				t.Errorf("%s: a release builds without a cache", file)
+			}
+		} else if !strings.Contains(text, "          cache: true\n          cache-dependency-path: go.sum\n") {
+			// The module and build caches keyed on go.sum (the modules are downloaded, not committed).
 			t.Errorf("%s: no cache keyed on go.sum", file)
 		}
 		for _, banned := range []string{"GOPROXY", "GOSUMDB", "-mod=vendor"} {
@@ -150,7 +156,7 @@ func TestTheNightlyVerifyJobExposesThePinnedGoWhereTheInstallerResolvesIt(t *tes
 }
 
 func TestTheGoCommandsOfCIRunOffline(t *testing.T) {
-	for _, file := range []string{"_go-unit.yml", "pr-gate.yml", "nightly-rerun.yml"} {
+	for _, file := range []string{"_go-unit.yml", "pr-gate.yml", "nightly-rerun.yml", "release.yml"} {
 		text := workflow(t, file)
 		for _, setting := range goEnvSettings {
 			if !strings.Contains(text, setting) {
