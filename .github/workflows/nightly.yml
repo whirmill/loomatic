@@ -163,8 +163,8 @@ jobs:
       node-tests: true
       python: true
 
-  # The Go module's shared packages and the Go test kit (internal/, tests/gokit; the Go port, #303) on Ubuntu and
-  # macOS: pr-gate runs them on Ubuntu only, and their platform code (x/term, the pure-Go sqlite driver, the kit's
+  # The Go module's shared packages, the Go test kit and the Go repository tests (internal/, tests/gokit; the Go port,
+  # #303; tests/repo, tests/dotfiles, tests/pi-testkit, #312) on Ubuntu and macOS: pr-gate runs them on Ubuntu only, and their platform code (x/term, the pure-Go sqlite driver, the kit's
   # temporary directories) needs macOS too. Each Go unit's packages run in its go-<unit> job and in go-units-macos.
   go-core:
     name: go-core (${{ matrix.os }})
@@ -174,8 +174,11 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     uses: ./.github/workflows/_go-unit.yml
     with:
-      packages: "./internal/... ./tests/gokit/..."
+      packages: "./internal/... ./tests/gokit/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/..."
       os: ${{ matrix.os }}
+      # The Go repository tests (#312): tests/dotfiles' run zsh, tests/pi-testkit's run node.
+      zsh: true
+      node: true
 
   # The Go units (the Go port, #303): on Ubuntu one job each, as its pull request workflow runs it.
   go-discord:

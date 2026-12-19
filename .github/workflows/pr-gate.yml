@@ -2,7 +2,7 @@
 # always runs. Ruff, the lock checks (uv.lock and package-lock.json), the repository tests and the test kits' own
 # (tests/repo: the root contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI path
 # closures of tests/repo/test_ci_paths.py; tests/testkit; tests/pi-testkit's Python and Node tests) and the Go step
-# (go mod download and verify, gofmt, go vet, the shared packages and tests/gokit). Each unit's suites run in its unit-<name>.yml workflow when a change
+# (go mod download and verify, gofmt, go vet, the shared packages, tests/gokit and the Go repository tests). Each unit's suites run in its unit-<name>.yml workflow when a change
 # reaches the unit (all of them on a promotion pull request, which changes everything); forge-task finish requires those
 # through .agents/forge.toml's [[expected_jobs]]. The job name `pr-gate` is the check the main ruleset and
 # .agents/forge.toml's required_checks require: keep it. Feature pull requests target `develop` and run no CI
@@ -97,9 +97,16 @@ jobs:
       - name: Node test kit
         run: node --test tests/pi-testkit/test_*.mjs
 
+      # zsh, for the Go repository tests of tests/dotfiles (the Ubuntu image has none).
+      - name: Install zsh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q zsh
+
       # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
       # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,
-      # go vet, the shared packages' and the Go test kit's own tests (each unit's run in its unit-<name>.yml).
+      # go vet, the shared packages', the Go test kit's and the Go repository tests (tests/repo, tests/dotfiles,
+      # tests/pi-testkit: the Go twins of the Python repository suites, #312); each unit's run in its unit-<name>.yml.
       - name: Go
         env:
           GOTOOLCHAIN: local
@@ -114,4 +121,4 @@ jobs:
           fi
           go build ./...
           go vet ./...
-          go test -count=1 ./internal/... ./tests/gokit/...
+          go test -count=1 ./internal/... ./tests/gokit/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...

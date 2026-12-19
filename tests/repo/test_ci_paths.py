@@ -11,7 +11,8 @@ the shared packages internal/, the Go test kit tests/gokit) and _go-unit.yml in 
 Node unit whose `uses` reach a Go unit (it runs the Go command) gets go.mod, go.sum and internal/ in its closure and
 the `go` input of its workflow's jobs (the pinned Go and the modules). nightly.yml runs each Go unit on Ubuntu in a
 job of its own and every Go unit on macOS in one go-units-macos job, whose timeout is the sum of its units'
-(_go-unit.yml's default each), and the shared packages and the Go test kit on both in go-core.
+(_go-unit.yml's default each), and the shared packages, the Go test kit and the Go repository tests (tests/repo,
+tests/dotfiles, tests/pi-testkit, #312) on both in go-core, as pr-gate's Go step runs them.
 Each unit workflow's `on.pull_request.paths` (read by a narrow reader of the one canonical block form the workflows
 use, failing on any other form; no YAML dependency), that closure and the unit's [[expected_jobs]] entry of
 .agents/forge.toml (forge-task finish's expected-jobs check) must be equal, and every unit workflow has an entry. The
@@ -42,8 +43,9 @@ NODE_FILES = ("package.json", "package-lock.json")
 GO_FILES = ("go.mod", "go.sum", "internal", "tests/gokit")  # the module, its shared packages, the kit
 # What a Python or Node unit running a Go unit's command builds it from: the module and its shared packages.
 GO_BUILD_FILES = ("go.mod", "go.sum", "internal")
-# nightly's job for the shared packages and the Go test kit, on Ubuntu and macOS.
-GO_CORE_JOB, GO_CORE_PACKAGES = "go-core", ["./internal/...", "./tests/gokit/..."]
+# nightly's job for the shared packages, the Go test kit and the Go repository tests (#312), on Ubuntu and macOS.
+GO_CORE_JOB, GO_CORE_PACKAGES = "go-core", ["./internal/...", "./tests/gokit/...", "./tests/repo/...",
+                                            "./tests/dotfiles/...", "./tests/pi-testkit/..."]
 PYTHON_UNIT, NODE_UNIT, GO_UNIT = "_python-unit.yml", "_node-unit.yml", "_go-unit.yml"
 REUSABLE = {"python": PYTHON_UNIT, "node": NODE_UNIT, "go": GO_UNIT}
 GO_UNIT_FILE = "unit.toml"  # tools/<unit>/unit.toml: a Go unit's `uses` and `reads`
@@ -454,7 +456,8 @@ def test_pr_gate_always_runs_on_ready_pull_requests_into_main() -> None:
                  # The Go step: the modules go.sum pins downloaded and verified, then the whole module.
                  "GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", 'GOWORK: "off"', 'CGO_ENABLED: "0"',
                  "go mod download", "go mod verify",
-                 "gofmt -l", "go build ./...", "go vet ./...", "go test -count=1 ./internal/... ./tests/gokit/..."):
+                 "gofmt -l", "go build ./...", "go vet ./...", f"go test -count=1 {' '.join(GO_CORE_PACKAGES)}",
+                 "sudo apt-get install -y -q zsh"):
         assert step in text, step
     # The modules are not vendored (#304): nothing writes vendor/.
     steps = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
@@ -710,13 +713,13 @@ def test_nightly_runs_the_shared_go_packages_and_the_test_kit_on_ubuntu_and_maco
     macos = [Job("go-units-macos", uses=called, inputs={"packages": "./tools/demo/... ./tools/other/...",
                                                         "timeout-minutes": str(2 * timeout)})]
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": ubuntu, "macos-latest": macos}, root) == [
-        "go-core: one job on ubuntu-latest running ./internal/... ./tests/gokit/...",
-        "go-core: one job on macos-latest running ./internal/... ./tests/gokit/..."]
+        f"go-core: one job on ubuntu-latest running {' '.join(GO_CORE_PACKAGES)}",
+        f"go-core: one job on macos-latest running {' '.join(GO_CORE_PACKAGES)}"]
     partial = Job(GO_CORE_JOB, uses=called, inputs={"packages": "./internal/..."})
     assert go_jobs_follow_the_design(go_units, {"ubuntu-latest": [*ubuntu, partial], "macos-latest": [*macos, partial]},
                                      root) == [
-        "go-core: one job on ubuntu-latest running ./internal/... ./tests/gokit/...",
-        "go-core: one job on macos-latest running ./internal/... ./tests/gokit/..."]
+        f"go-core: one job on ubuntu-latest running {' '.join(GO_CORE_PACKAGES)}",
+        f"go-core: one job on macos-latest running {' '.join(GO_CORE_PACKAGES)}"]
 
 
 def test_the_doc_read_finder_sees_a_go_suites_reads(tmp_path: Path) -> None:
