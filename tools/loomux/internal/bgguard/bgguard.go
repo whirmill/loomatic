@@ -324,8 +324,11 @@ func unwrap(words []string) []string {
 	options:
 		for len(words) > 0 && strings.HasPrefix(words[0], "-") {
 			switch arg := words[0]; {
-			case arg == "-i" || arg == "--ignore-environment" || arg == "-":
+			case arg == "-i" || arg == "--ignore-environment":
 				words = words[1:]
+			case arg == "-": // GNU env ends its options at a lone -; BSD env goes on: take the stricter
+				words = words[1:]
+				break options
 			case arg == "-u" || arg == "--unset":
 				if len(words) < 2 {
 					return nil
@@ -371,6 +374,7 @@ func lex(command string) ([]token, bool) {
 		word    strings.Builder
 		inWord  bool
 		quoted  bool // the word holds a quote (so it is no IO number)
+		named   bool // a quote came before the word's first = (so it is no assignment, but a command name)
 		dropped bool // the next word is a redirection's target
 		newline bool // a newline since the last token
 	)
@@ -386,11 +390,15 @@ func lex(command string) ([]token, bool) {
 				dropped = false
 			} else {
 				separate()
-				out = append(out, token{text: word.String()})
+				text := word.String()
+				if named && assignment.MatchString(text) {
+					text = "'" + text // 'X=1' lane ... runs a command named X=1: never an assignment
+				}
+				out = append(out, token{text: text})
 			}
 		}
 		word.Reset()
-		inWord, quoted = false, false
+		inWord, quoted, named = false, false, false
 	}
 	for i := 0; i < len(command); i++ {
 		c := command[i]
@@ -420,31 +428,26 @@ func lex(command string) ([]token, bool) {
 			if c == '"' && strings.ContainsAny(text, "$`\\!") {
 				return nil, false // an expansion, an escape or a history reference
 			}
+			if !strings.Contains(word.String(), "=") {
+				named = true
+			}
 			word.WriteString(text)
 			inWord, quoted = true, true
 			i += end + 1
-		case c == '<' || c == '>' || (c == '&' && i+1 < len(command) && command[i+1] == '>'):
-			if inWord && !quoted && strings.Trim(word.String(), "0123456789") == "" {
-				word.Reset() // an IO number
-				inWord = false
-			}
-			flush()
-			if dropped {
-				return nil, false // a redirection without its target
-			}
-			separate() // a redirection on its own line is a command
-			if c == '&' {
-				i, c = i+1, '>' // &> and &>> are > and >> of both streams
-			}
+		case c == '<' || c == '>':
+			// The one redirection a wait needs is 2>&1. Any other (an input, a file, &>, an IO number other than
+			// a bare 2, zsh's <m-n> range globs) is not read: the command is no plain wait.
 			rest := command[i+1:]
-			if c == '<' && strings.HasPrefix(rest, "<") {
-				return nil, false // a here-document or a here-string
+			if c != '>' || !inWord || quoted || word.String() != "2" || !strings.HasPrefix(rest, "&1") ||
+				len(rest) > 2 && strings.IndexByte(" \t\n|", rest[2]) < 0 {
+				return nil, false
 			}
-			if len(rest) > 0 && strings.IndexByte("<>&|", rest[0]) >= 0 {
-				i++
-			}
-			out = append(out, token{text: string(c), redir: true})
-			dropped = true
+			word.Reset()
+			inWord = false
+			flush()
+			separate()
+			out = append(out, token{text: ">", redir: true}) // a filter still takes none
+			i += 2                                           // past &1: 2>&1 only joins stderr to the wait's output
 		case c == ';' || c == '&' || c == '|':
 			flush()
 			if dropped {

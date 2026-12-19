@@ -33,7 +33,7 @@ func TestAllowedWaitIsOnlyALaneOrJobWait(t *testing.T) {
 		"cd /work && lane wait demo":                        true,
 		`cd "/my work" && X=1 loomux-job wait build`:        true,
 		"lane wait demo 2>&1":                               true,
-		"lane wait demo >/tmp/out 2>/dev/null":              true,
+		"lane wait demo >/tmp/out 2>/dev/null":              false,
 		"lane wait demo # re-arm":                           true,
 		"lane wait demo\n":                                  true,
 		// --no-wait as a real flag (argparse also takes a unique prefix), and launches
@@ -191,8 +191,8 @@ func TestAllowedWaitFollowsTheReviewedShellForms(t *testing.T) {
 		{"cd /work &&", false},
 		{"cd &&", false},
 		// 6. &> and &>> are redirections of both streams; --n, --no and --no- are ambiguous in lane send (exit 2)
-		{"lane wait demo &>/tmp/out", true},
-		{"lane wait demo &>>/tmp/out", true},
+		{"lane wait demo &>/tmp/out", false},  // only 2>&1 is read (round 4)
+		{"lane wait demo &>>/tmp/out", false}, // only 2>&1 is read (round 4)
 		{"lane wait demo &>(make)", false},
 		{"lane send demo --n", false},
 		{"lane send demo --no-", false},
@@ -231,7 +231,7 @@ func TestAllowedWaitIsAPlainCommandLine(t *testing.T) {
 		{`lane send x 'it'"'"'s ok'`, true},
 		{"lane send x 'é ✓'", true},
 		{"lane wait x # $(make) `make` ${x} \\ { } * ? !", true},
-		{"lane wait x 2>&1 >/dev/null </dev/null", true},
+		{"lane wait x 2>&1 >/dev/null </dev/null", false}, // only 2>&1 is read (round 4)
 		{"lane wait x | cut -d '' -f 1", true},
 		// expansions, escapes, globs and braces outside single quotes
 		{`lane send x "prompt with $HOME"`, false},
@@ -321,10 +321,10 @@ func TestAllowedWaitAnswersEveryReviewedCommand(t *testing.T) {
 		{"PATH=/tmp lane wait x", true}, // accepted limit, likewise
 		{"env -- FOO=bar lane wait x", true},
 		{"lane wait demo 2>&1", true},
-		{"lane wait demo >&-", true},
-		{"lane wait demo &>>file", true},
-		{"lane wait demo >out2>&1", true},
-		{"lane wait demo 123>file", true},
+		{"lane wait demo >&-", false},      // only 2>&1 is read (round 4)
+		{"lane wait demo &>>file", false},  // only 2>&1 is read (round 4)
+		{"lane wait demo >out2>&1", false}, // only 2>&1 is read (round 4)
+		{"lane wait demo 123>file", false}, // only 2>&1 is read (round 4)
 		{"lane wait demo > >(make)", false},
 		{"lane wait demo <<<x", false},
 		{"lane send demo --file /dev/stdin <<EOF", false},
@@ -415,7 +415,7 @@ func TestAllowedWaitAnswersEveryReviewedCommand(t *testing.T) {
 		{"cd -e /tmp/w && lane wait demo", false},
 		{"cd -- && lane wait demo", true},
 		{"cd - && lane wait demo", true},
-		{"cd /tmp/w >/dev/null && lane wait demo", true},
+		{"cd /tmp/w >/dev/null && lane wait demo", false}, // only 2>&1 is read (round 4)
 		// round 2, supported: --no-w escapes and $'...' edge cases
 		{`lane send demo \--no-w`, false},
 		{`lane send demo --\no-w`, false},
@@ -565,3 +565,44 @@ func TestTheHookFailsOpen(t *testing.T) {
 type panicking struct{}
 
 func (panicking) Read([]byte) (int, error) { panic("boom") }
+
+// Round 4 (the third re-review of #345): only 2>&1 is read as a redirection, so zsh's <m-n> range globs, &> after a
+// digit word and multi-digit or overflowing IO numbers never pass as a wait.
+func TestOnlyTwoToOneIsARedirectionOfAWait(t *testing.T) {
+	for command, want := range map[string]bool{
+		"<1-10>/make lane wait x":                                        false,
+		"<->/make lane wait x":                                           false,
+		"<1-10>/make cd /tmp && lane wait x":                             false,
+		"<1-10>>out lane wait x":                                         false,
+		"lane send demo <1-10> --no-wait":                                false,
+		"lane send demo <-> --no-wait":                                   false,
+		"0&>/dev/null lane wait x":                                       false,
+		"10>/dev/null lane wait x":                                       false,
+		"2147483648>/dev/null lane wait x":                               false,
+		"lane wait x 2>&12":                                              false,
+		"lane wait x 2>&1x":                                              false,
+		"lane wait x '2'>&1":                                             false,
+		"lane wait x | tail -5 2>&1":                                     false,
+		"lane wait x 2>&1":                                               true,
+		"lane wait x --timeout-min 900 2>&1":                             true,
+		"mux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260": true,
+		"loomux-job wait name --timeout 5700 2>&1 | tail -3":             true,
+		"lane watch a b c --timeout-min 900 2>&1|tail -5":                true,
+		// Finding 3a: GNU env ends its options at a lone -.
+		"env - -u FOO lane wait x": false,
+		"env - -i lane wait x":     false,
+		"env - -- lane wait x":     false,
+		"env - FOO=1 lane wait x":  true,
+		// Finding 3b: a quote before the = makes the word a command name, not an assignment.
+		"'X=1' lane wait x":    false,
+		"\"X=1\" lane wait x":  false,
+		"X'='1 lane wait x":    false,
+		"''X=1 lane wait x":    false,
+		"X='1' lane wait x":    true,
+		"LANE_X=1 lane wait x": true,
+	} {
+		if got := AllowedWait(command); got != want {
+			t.Errorf("AllowedWait(%q) = %v, want %v", command, got, want)
+		}
+	}
+}

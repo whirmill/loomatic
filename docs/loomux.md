@@ -496,7 +496,7 @@ wait`. The command word is matched by its base name, after leading `VAR=value` a
 filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,
 `--lines`, `--bytes`; never `-f`, `-F`, `--follow` or `--pid`), a bare `cat`, or `cut` with only `-c`/`-f` lists and
 `-d`; none takes a file operand or a redirection (`| tail -5 >/tmp/last` and `| tail -5 </dev/null` are denied). The
-wait itself may redirect (`2>&1`, `>file`, `&>` and `&>>` included). Comment and blank lines and a line break after
+wait itself may redirect only with `2>&1` (any other `<` or `>`, an IO number or zsh's `<m-n>` range glob makes it no plain wait). Comment and blank lines and a line break after
 `&&` or `|` are layout. Any other chaining (`&&`, `||`, `;`, `&`, a newline between two commands), any other pipe or a
 here-document or here-string is not an allowed wait.
 
@@ -508,7 +508,7 @@ so the closing quote is the next `'` and a newline there separates nothing). `".
 backtick, `\` and `!`. Any `$`, `\`, backtick, `{`, `}`, `[`, `]`, `*`, `?`, `(`, `)`, `!` or other byte outside single
 quotes is not a wait, so `$'...'` and `$"..."` are not decoded, `\<newline>` does not continue a line and `${X}`,
 `$[...]`, brace expansion and globs never reach a wait. A mid-word `#` or `~` is denied too: zsh's `EXTENDED_GLOB`
-reads them as glob operators. A quoted digit word before a redirection (`"3">x`) is an argument, not an IO number.
+reads them as glob operators. A word with a quote before its first `=` (`'X=1' lane wait x`) is a command name, not an assignment, and a lone `-` ends `env`'s options (GNU env's rule).
 This replaces an earlier lexer that modelled Bash's quoting and expansions, which the reviews of #345 kept
 desynchronizing (`$$'...'`, `\<newline>` inside two-byte constructs, nested quotes in `"${X:-"..."}"`).
 
