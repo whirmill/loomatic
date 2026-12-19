@@ -76,9 +76,8 @@ The herdr component also installs two Herdr plugins: `autoname`
 ([naming](#naming-every-root-session)) and `laneguard`
 ([lanes nobody waits on](orchestration.md#lane-on-herdr)),
 and the optional `via-egress` helper ([borrowed network egress](orchestration.md#borrowed-network-egress)).
-Both plugins run `~/.local/bin/loomux`: while a sync cannot build it (no pinned Go), a plugin directory the home has
-stays as it is, so a mux-era plugin (its Python script and manifest) keeps working until a sync with Go replaces it
-([runs_go](bootstrap.md#go-commands)).
+Both plugins run `~/.local/bin/loomux`, and nothing while it is not built; every sync installs their current files,
+a mux-era plugin's Python script moving to the run's backup (#311: never kept).
 
 ### Naming every root session
 

@@ -62,19 +62,11 @@ var CustomKinds = map[string]*CustomKind{
 			if err != nil {
 				return nil, err
 			}
-			keep, err := a.keepFormerEngramHookOnSync(preflight)
-			if err != nil {
-				return nil, err
-			}
-			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional, keep)
+			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional)
 		}, notes: antigravitycfg.BillingNotes},
 	"sync_engram": {Installer: "tools/installer/internal/engramcfg", Style: "managed", Label: "Engram", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
-			keep, err := a.keepFormerEngramHookOnSync(preflight)
-			if err != nil {
-				return nil, err
-			}
-			return engramcfg.Plan(a.RepoRoot, a.Home, preflight, keep)
+			return engramcfg.Plan(a.RepoRoot, a.Home, preflight)
 		}},
 	"sync_worktrunk": {Installer: "tools/installer/internal/worktrunkcfg", Style: "managed", Label: "Worktrunk", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
@@ -352,10 +344,6 @@ func (a *App) SyncComponentFiles(name string) error {
 			case manifest.GoSyncRoot:
 				err = a.SyncGoRoot(name, py.Str(root.Value("source")), target, a.homePaths(manifest.GoLinks(root)))
 			default:
-				if keep, kerr := a.keepForGo(name, root, target); kerr != nil || keep {
-					err = kerr
-					break
-				}
 				exclude, _ := py.StringList(py.GetOr(root, "exclude", []any{}))
 				err = a.SyncDirectory(source, target, py.Truthy(root.Value("delete")), exclude)
 			}
@@ -620,22 +608,4 @@ func (a *App) CheckPiComponent() error {
 		}
 	}
 	return nil
-}
-
-// keepForGo reports a runs_go dir sync root's target stays as it is: its files run component name's Go commands
-// (Herdr's plugins, #310), which this run cannot build, and the home has it (its former files keep working, as a former
-// command does); the first run that builds them replaces it.
-func (a *App) keepForGo(name string, root *py.Object, target string) (bool, error) {
-	if !py.Truthy(root.Value("runs_go")) {
-		return false, nil
-	}
-	if _, err := os.Lstat(target); err != nil {
-		return false, nil
-	}
-	ready, err := a.GoReady(name)
-	if err != nil || ready {
-		return false, err
-	}
-	a.Runner.Logf("%s stays as it is: its files run %s, not built", target, a.goCommands(name))
-	return true, nil
 }

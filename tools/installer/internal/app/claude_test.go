@@ -223,7 +223,7 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	if !py.Equal(py.Dict(notify.Value("PreToolUse")).Value("matcher"), "^AskUserQuestion$") ||
 		!py.Equal(py.Dict(notify.Value("Notification")).Value("matcher"), "permission_prompt") ||
 		!strings.Contains(py.Str(py.Dict(py.Iter(py.Dict(notify.Value("PreToolUse")).Value("hooks"))[0]).Value("command")),
-			"'"+home+"/.local/lib/mux/mux_notify.py' hook claude") {
+			"'"+home+"/.local/bin/loomux' --as=loomux-notify hook claude >/dev/null 2>&1; exit 0") {
 		t.Fatal(py.Repr(notify))
 	}
 	permissions := py.Dict(first.Value("permissions"))

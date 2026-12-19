@@ -442,22 +442,19 @@ type = "go"
 source = "tools/helpers/cmd/via-egress"
 target = "~/.local/bin/via-egress"
 
-# The plugins run ~/.local/bin/loomux (runs_go, #310): while a sync cannot build it, a plugin directory the home has
-# stays as it is, so a former plugin (its Python script and manifest) keeps working; the first sync that builds it
-# replaces them.
+# The plugins run ~/.local/bin/loomux, and nothing while it is not built (#310; a former plugin's Python script and
+# manifest are replaced, never kept, #311 cutover).
 [[components.herdr.sync_roots]]
 source = "tools/loomux/herdr-plugins/autoname"
 target = "~/.local/share/herdr/plugins/autoname"
 type = "dir"
 delete = true
-runs_go = true
 
 [[components.herdr.sync_roots]]
 source = "tools/loomux/herdr-plugins/laneguard"
 target = "~/.local/share/herdr/plugins/laneguard"
 type = "dir"
 delete = true
-runs_go = true
 
 [components.herdr-app]
 kind = "dependencies"

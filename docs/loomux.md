@@ -520,8 +520,8 @@ ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 refusal, Rex
 backends' capabilities and seams, the former names read for one release) and `smoke`.
 
 Without the pinned Go the component builds nothing and links nothing (#308): a machine keeps what an earlier sync
-installed, the former Python launchers and `~/.local/lib/mux` included, until a sync with Go replaces them; a hook line
-runs loomux when it is there, else the former Python notifier when that is, else nothing. A Rex-only machine needs only
+installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
+with Go replaces them; a hook line runs loomux when it is there, else nothing (never the former Python notifier, #311). A Rex-only machine needs only
 this component: the Herdr provider is in the same binary. Tests: each package's `*_test.go`, run by `unit-loomux.yml`
 (the lane package in one job, the others in another) and nightly (with the lane package under `-race`).
 

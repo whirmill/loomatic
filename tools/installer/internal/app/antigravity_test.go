@@ -221,7 +221,7 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 		t.Fatal("settings mode or credentials")
 	}
 	before := mtimes(t, home)
-	if writes, err := antigravitycfg.Plan(repo, home, false, nil, false); err != nil || len(writes) > 0 {
+	if writes, err := antigravitycfg.Plan(repo, home, false, nil); err != nil || len(writes) > 0 {
 		t.Fatalf("plans %v, %v", writes, err)
 	}
 	installAntigravity(t, newTestApp(t, repo, home, false, nil), true)

@@ -2,7 +2,8 @@ package hconfig_test
 
 // test_harness_lane_marker.py: the managed harness hooks read the lane marker, LOOMATIC_LANE, never the former
 // DOTFILES_LANE (the lane session hook records in a lane only, the root notifier runs for a root session only). Run
-// end to end through sh, with a python3 spy as the recorded interpreter and the python3 on PATH.
+// end to end through sh, with a loomux spy as the binary and, to show that no hook runs it (#311 cutover), the former
+// Python hooks beside a python3 spy as the recorded interpreter and the python3 on PATH.
 
 import (
 	"os"
@@ -26,31 +27,25 @@ var (
 )
 
 type laneFixture struct {
-	base, home, spyDir, log string
+	base, home, spyDir, pythonLog, loomuxLog, loomux string
+}
+
+func write(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newLaneFixture(t *testing.T) *laneFixture {
-	python := hconfig.BootstrapPython(os.Getenv("PATH"))
-	if python == "" {
-		t.Skip("the hooks run Python: no python3 3.11+ on PATH")
-	}
 	base, _ := filepath.EvalSymlinks(t.TempDir())
-	f := &laneFixture{base, filepath.Join(base, "home"), filepath.Join(base, "spy-bin"), filepath.Join(base, "python-spy.log")}
-	for _, directory := range []string{f.home, f.spyDir} {
-		if err := os.MkdirAll(directory, 0o777); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f := &laneFixture{base: base, home: filepath.Join(base, "home"), spyDir: filepath.Join(base, "spy-bin"),
+		pythonLog: filepath.Join(base, "python-spy.log"), loomuxLog: filepath.Join(base, "loomux.log")}
 	spy := filepath.Join(f.spyDir, "python3")
-	write := func(path, text string, mode os.FileMode) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(spy, "#!/bin/sh\necho \"$*\" >> '"+f.log+"'\nexec '"+python+"' \"$@\"\n", 0o755)
+	write(t, spy, "#!/bin/sh\necho \"$*\" >> '"+f.pythonLog+"'\nprintf '{}\\n'\n", 0o755)
 	link := filepath.Join(f.home, hconfig.HookPython)
 	if err := os.MkdirAll(filepath.Dir(link), 0o777); err != nil {
 		t.Fatal(err)
@@ -58,16 +53,20 @@ func newLaneFixture(t *testing.T) *laneFixture {
 	if err := os.Symlink(spy, link); err != nil {
 		t.Fatal(err)
 	}
-	for _, relative := range []string{hconfig.LaneSession, hconfig.Notifier} { // stubs: they only show they ran
-		write(filepath.Join(f.home, relative), "import sys\nsys.stdin.read()\nprint('{}')\n", 0o644)
+	for _, relative := range []string{hconfig.LaneSession, hconfig.Notifier} { // the former Python hooks of a home
+		write(t, filepath.Join(f.home, relative), "import sys\nsys.stdin.read()\nprint('{}')\n", 0o644)
 	}
-	write(filepath.Join(base, "config/mux/notify.toml"), "enabled = true\n", 0o644)
+	f.loomux = filepath.Join(f.home, hconfig.Loomux)
+	write(t, f.loomux, "#!/bin/sh\necho \"$*\" >> '"+f.loomuxLog+"'\ncat >/dev/null\nprintf '{}\\n'\n", 0o755)
+	write(t, filepath.Join(base, "config/mux/notify.toml"), "enabled = true\n", 0o644)
 	return f
 }
 
-// run is (stdout, whether python3 ran) of a hook command run as its harness runs it.
-func (f *laneFixture) run(t *testing.T, argv []string, names []string) (string, bool) {
-	_ = os.Remove(f.log)
+// run is (stdout, whether python3 ran, the loomux spy's arguments) of a hook command run as its harness runs it.
+func (f *laneFixture) run(t *testing.T, argv []string, names []string) (string, bool, string) {
+	t.Helper()
+	_ = os.Remove(f.pythonLog)
+	_ = os.Remove(f.loomuxLog)
 	var env []string
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
@@ -89,8 +88,9 @@ func (f *laneFixture) run(t *testing.T, argv []string, names []string) (string, 
 	if err := command.Run(); err != nil {
 		t.Fatalf("%v: %s", err, stderr.String())
 	}
-	_, err := os.Stat(f.log)
-	return stdout.String(), err == nil
+	_, err := os.Stat(f.pythonLog)
+	loomux, _ := os.ReadFile(f.loomuxLog)
+	return stdout.String(), err == nil, strings.TrimSpace(string(loomux))
 }
 
 func cases() map[string][]string {
@@ -104,6 +104,31 @@ func cases() map[string][]string {
 	return all
 }
 
+// notifyCommands is each harness's root notifier command line: Codex's from the fixture's config.toml (with a turn as
+// its argument), Claude Code's and Antigravity's the managed hook lines.
+func notifyCommands(t *testing.T, home string) map[string][]string {
+	t.Helper()
+	repo, err := fixture.FixtureRepo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(repo, "dotfiles/codex/.codex/config.toml"))
+	table, err := py.LoadsTOML(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notify, _ := py.StringList(table.Value("notify"))
+	commands := map[string][]string{"codex": append(notify, `{"type": "agent-turn-complete"}`)}
+	for _, harness := range []string{"claude", "agy"} {
+		command, err := hconfig.NotifyCommand(home, harness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands[harness] = []string{"sh", "-c", command}
+	}
+	return commands
+}
+
 func TestTheLaneSessionHookRecordsInALaneOnly(t *testing.T) {
 	f := newLaneFixture(t)
 	for _, harness := range []string{"codex", "agy"} {
@@ -113,9 +138,13 @@ func TestTheLaneSessionHookRecordsInALaneOnly(t *testing.T) {
 		}
 		for label, names := range cases() {
 			t.Run(harness+"/"+label, func(t *testing.T) {
-				stdout, ran := f.run(t, []string{"sh", "-c", command}, names)
-				if _, lane := lanes[label]; ran != lane {
-					t.Fatalf("python3 ran: %v, want %v", ran, lane)
+				stdout, python, loomux := f.run(t, []string{"sh", "-c", command}, names)
+				want := ""
+				if _, lane := lanes[label]; lane {
+					want = "--as=lane-session " + harness
+				}
+				if python || loomux != want {
+					t.Fatalf("loomux ran %q (want %q), python3 %v", loomux, want, python)
 				}
 				if harness == "agy" && strings.TrimSpace(stdout) != "{}" {
 					t.Fatalf("stdout %q", stdout)
@@ -127,116 +156,69 @@ func TestTheLaneSessionHookRecordsInALaneOnly(t *testing.T) {
 
 func TestTheRootNotifierRunsForARootSessionOnly(t *testing.T) {
 	f := newLaneFixture(t)
-	repo, err := fixture.FixtureRepo()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(filepath.Join(repo, "dotfiles/codex/.codex/config.toml"))
-	table, err := py.LoadsTOML(string(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	notify, _ := py.StringList(table.Value("notify"))
-	commands := map[string][]string{"codex": append(notify, `{"type": "agent-turn-complete"}`)}
-	for _, harness := range []string{"claude", "agy"} {
-		command, err := hconfig.NotifyCommand(f.home, harness)
-		if err != nil {
-			t.Fatal(err)
-		}
-		commands[harness] = []string{"sh", "-c", command}
-	}
-	for harness, command := range commands {
+	for harness, command := range notifyCommands(t, f.home) {
 		for label, names := range cases() {
 			t.Run(harness+"/"+label, func(t *testing.T) {
-				_, ran := f.run(t, command, names)
-				if _, root := roots[label]; ran != root {
-					t.Fatalf("the notifier runs in a root session only: ran %v", ran)
+				_, python, loomux := f.run(t, command, names)
+				want := ""
+				if _, root := roots[label]; root {
+					want = "--as=loomux-notify hook " + harness
+					if harness == "codex" {
+						want += ` {"type": "agent-turn-complete"}`
+					}
+				}
+				if python || loomux != want {
+					t.Fatalf("the notifier runs loomux in a root session only: ran %q (want %q), python3 %v", loomux,
+						want, python)
 				}
 			})
 		}
 	}
 }
 
-// With the loomux binary installed (#310) the hooks run it (its notifier and lane session entries) and never the former
-// Python; the loomux notify.toml wins over the former one; a loomux that is no executable file falls back to the Python
-// (test_harness_lane_marker.py's test_the_loomux_binary_runs_the_hooks_before_the_former_python).
-func TestTheLoomuxBinaryRunsTheHooksBeforeTheFormerPython(t *testing.T) {
+// The loomux notify.toml, once there, decides over the former one (the loomux compatibility, #310); without an
+// executable loomux binary no hook runs anything, never the former Python hooks on the recorded interpreter or on a
+// python3 on PATH (#311 cutover), and Antigravity's hooks still answer.
+func TestTheHooksNeverRunTheFormerPython(t *testing.T) {
 	f := newLaneFixture(t)
-	repo, err := fixture.FixtureRepo()
-	if err != nil {
-		t.Fatal(err)
-	}
-	logPath := filepath.Join(f.base, "loomux.log")
-	binary := filepath.Join(f.home, hconfig.Loomux)
-	if err := os.MkdirAll(filepath.Dir(binary), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho \"$*\" >> '"+logPath+"'\ncat >/dev/null\nprintf '{}\\n'\n"),
-		0o755); err != nil {
-		t.Fatal(err)
-	}
-	ran := func() []string {
-		data, _ := os.ReadFile(logPath)
-		_ = os.Remove(logPath)
-		return strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(data)), "\n", " | "))
-	}
-	data, _ := os.ReadFile(filepath.Join(repo, "dotfiles/codex/.codex/config.toml"))
-	table, err := py.LoadsTOML(string(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	notify, _ := py.StringList(table.Value("notify"))
-	commands := map[string][]string{"codex": append(notify, `{"type": "agent-turn-complete"}`)}
-	for _, harness := range []string{"claude", "agy"} {
-		command, err := hconfig.NotifyCommand(f.home, harness)
-		if err != nil {
-			t.Fatal(err)
-		}
-		commands[harness] = []string{"sh", "-c", command}
-	}
-	for harness, command := range commands {
-		if _, python := f.run(t, command, nil); python || strings.Join(ran(), " ") != "--as=loomux-notify hook "+harness+
-			map[bool]string{true: ` {"type": "agent-turn-complete"}`, false: ""}[harness == "codex"] {
-			t.Errorf("%s: the notifier did not run loomux alone (python3 %v)", harness, python)
-		}
-		if _, python := f.run(t, command, lanes["LOOMATIC_LANE"]); python || len(ran()) != 0 {
-			t.Errorf("%s: a notifier ran in a lane", harness)
-		}
-	}
-	for _, harness := range []string{"codex", "agy"} {
-		command, err := hconfig.LaneSessionCommand(f.home, harness)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stdout, python := f.run(t, []string{"sh", "-c", command}, lanes["LOOMATIC_LANE"])
-		if got := strings.Join(ran(), " "); python || got != "--as=lane-session "+harness ||
-			(harness == "agy" && strings.TrimSpace(stdout) != "{}") {
-			t.Errorf("%s: the lane session hook ran %q, python3 %v, stdout %q", harness, got, python, stdout)
-		}
-	}
-	// The loomux notify.toml, once there, decides: off here, though the former one says on.
+	commands := notifyCommands(t, f.home)
 	config := filepath.Join(f.base, "config/loomux/notify.toml")
-	if err := os.MkdirAll(filepath.Dir(config), 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(config, []byte("enabled = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	write(t, config, "enabled = false\n", 0o644)
 	for harness, command := range commands {
-		if _, python := f.run(t, command, nil); python || len(ran()) != 0 {
+		if _, python, loomux := f.run(t, command, nil); python || loomux != "" {
 			t.Errorf("%s: the former notify.toml decided beside the loomux one", harness)
 		}
 	}
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
-	// A loomux that is no executable file: the former Python runs.
-	if err := os.Chmod(binary, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for harness, command := range commands {
-		if _, python := f.run(t, command, nil); !python || len(ran()) != 0 {
-			t.Errorf("%s: without an executable loomux the former notifier did not run", harness)
+	for _, state := range []string{"not executable", "missing"} {
+		if state == "missing" {
+			if err := os.Remove(f.loomux); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Chmod(f.loomux, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for harness, command := range commands {
+			stdout, python, loomux := f.run(t, command, nil)
+			if python || loomux != "" {
+				t.Errorf("%s, loomux %s: the notifier ran %q, python3 %v", harness, state, loomux, python)
+			}
+			if harness == "agy" && strings.TrimSpace(stdout) != hconfig.AgyPass {
+				t.Errorf("agy, loomux %s: stdout %q", state, stdout)
+			}
+		}
+		for _, harness := range []string{"codex", "agy"} {
+			command, err := hconfig.LaneSessionCommand(f.home, harness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, python, loomux := f.run(t, []string{"sh", "-c", command}, lanes["LOOMATIC_LANE"])
+			if python || loomux != "" || (harness == "agy" && strings.TrimSpace(stdout) != "{}") {
+				t.Errorf("%s, loomux %s: the lane session hook ran %q, python3 %v, stdout %q", harness, state, loomux,
+					python, stdout)
+			}
 		}
 	}
 }

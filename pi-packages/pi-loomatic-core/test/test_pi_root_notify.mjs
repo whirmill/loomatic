@@ -3,10 +3,9 @@
 // question to the mux component's notifier (`~/.local/bin/loomux --as=loomux-notify hook pi`, a recording fake here:
 // the notifier itself is tools/loomux/internal/notify's, tested there), a Pi lane (LOOMATIC_LANE) spawns nothing,
 // nothing is spawned while notify is off, and the tool_call handler returns at once (it never blocks the question).
-// notify.toml is the loomux one, else for one release the former ~/.config/mux one. Until the loomux binary is built,
-// the former Python notifier runs on the recorded interpreter (~/.local/lib/loomatic/python3), never a python3 on
-// PATH: without either nothing is spawned. It also holds the helpers moved from the retired lane-authority.ts (#167):
-// defaultPython, usablePython, inLane.
+// notify.toml is the loomux one, else for one release the former ~/.config/mux one. Without the loomux binary nothing
+// is spawned, never the former Python notifier (#311). It also holds the helpers moved from the retired
+// lane-authority.ts (#167): usableExecutable (formerly usablePython), inLane.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync,
 	writeFileSync } from "node:fs";
@@ -16,8 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const mod = await import(`${root}/pi-packages/pi-loomatic-core/root-notify.ts`);
-const { default: register, configPath, defaultPython, inLane, notifyQuestion, shouldNotify, usablePython,
-	QUESTION_TOOL } = mod;
+const { default: register, configPath, inLane, notifyQuestion, shouldNotify, usableExecutable, QUESTION_TOOL } = mod;
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-root-notify-"));
 const home = path.join(base, "home");
@@ -97,28 +95,22 @@ try {
 		{ DOTFILES_LANE_SHIMS: "/tmp/fake-shims" }]) {
 		assert.equal(inLane(lane), true, JSON.stringify(lane));
 	}
-	// defaultPython is the recorded link, whatever the former one (~/.local/lib/dotfiles/python3) is; usablePython
-	// takes an executable regular file only (a missing path, a directory, a dangling link or a file without x is not).
-	const recordedPython = path.join(home, ".local/lib/loomatic/python3");
-	const legacyPython = path.join(home, ".local/lib/dotfiles/python3");
-	mkdirSync(path.dirname(legacyPython), { recursive: true });
-	writeFileSync(legacyPython, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-	assert.equal(defaultPython({ HOME: home }), recordedPython, "the recorded link, whatever the former one is");
-	writeFileSync(recordedPython, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-	assert.equal(usablePython(recordedPython), true);
-	rmSync(recordedPython);
-	const probe = path.join(base, "python-probe");
-	assert.equal(usablePython(probe), false, "a missing interpreter");
+	// usableExecutable takes an executable regular file only (a missing path, a directory, a dangling link or a file
+	// without x is not).
+	const probe = path.join(base, "loomux-probe");
+	writeFileSync(probe, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	assert.equal(usableExecutable(probe), true);
+	rmSync(probe);
+	assert.equal(usableExecutable(probe), false, "a missing file");
 	mkdirSync(probe);
-	assert.equal(usablePython(probe), false, "a directory");
+	assert.equal(usableExecutable(probe), false, "a directory");
 	rmSync(probe, { recursive: true });
-	symlinkSync(path.join(base, "no-such-python"), probe);
-	assert.equal(usablePython(probe), false, "a dangling link");
+	symlinkSync(path.join(base, "no-such-loomux"), probe);
+	assert.equal(usableExecutable(probe), false, "a dangling link");
 	unlinkSync(probe);
 	writeFileSync(probe, "#!/bin/sh\nexit 0\n", { mode: 0o644 });
-	assert.equal(usablePython(probe), false, "a file without x");
+	assert.equal(usableExecutable(probe), false, "a file without x");
 	rmSync(probe);
-	unlinkSync(legacyPython);
 
 	// A root: the question goes to the loomux notifier, as the hook's payload on stdin.
 	assert.equal(notifyQuestion(ask, base, { env: env() }), true);
@@ -126,18 +118,18 @@ try {
 	assert.deepEqual(runs().map((run) => run.args), [["loomux", "--as=loomux-notify", "hook", "pi"]]);
 	assert.deepEqual(runs()[0].stdin, { input: ask, cwd: base });
 
-	// Without the loomux binary (a home of the Python era): the former Python notifier on the recorded interpreter,
-	// never a python3 on PATH; without that interpreter, nothing.
+	// Without the loomux binary (a home of the Python era): nothing, even with the former Python notifier and the
+	// recorded interpreter there (#311: no Python fallback).
 	clear();
 	unlinkSync(loomux);
 	writeFileSync(former, "# the former notifier\n");
-	assert.equal(notifyQuestion(ask, base, { env: env() }), false, "no recorded interpreter: nothing spawned");
 	writeFileSync(python, recorder("python"), { mode: 0o755 });
-	assert.equal(notifyQuestion(ask, base, { env: env() }), true);
-	await until(() => runs().length === 1);
-	assert.deepEqual(runs().map((run) => run.args), [["python", former, "hook", "pi"]]);
+	assert.equal(shouldNotify(env()), false, "no loomux: off");
+	assert.equal(notifyQuestion(ask, base, { env: env() }), false, "no loomux: nothing spawned");
+	await settle();
+	assert.equal(runs().length, 0, "the former Python notifier never runs");
 	unlinkSync(former);
-	assert.equal(notifyQuestion(ask, base, { env: env() }), false, "neither notifier: nothing spawned");
+	unlinkSync(python);
 	writeFileSync(loomux, recorder("loomux"), { mode: 0o755 });
 	clear();
 
@@ -170,7 +162,7 @@ try {
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
 		Object.assign(process.env, saved);
 	}
-	console.log(JSON.stringify({ status: "PASS", rootHandedOver: true, formerFallback: true, laneSilent: true,
+	console.log(JSON.stringify({ status: "PASS", rootHandedOver: true, noPythonFallback: true, laneSilent: true,
 		offSilent: true }));
 } finally {
 	rmSync(base, { recursive: true, force: true });

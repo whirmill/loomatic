@@ -296,9 +296,8 @@ Herdr tab), or stops a job
 
 The lane authority guard's `lane-authority.ts` is retired (#167;
 [lane authority](orchestration.md#1-the-model)): an installed copy is removed by hand ([cleanup.md](cleanup.md)).
-The root notifier (`root-notify.ts`) runs the loomux binary (else, until a sync with the pinned Go builds it, the
-former Python notifier on an earlier install's `~/.local/lib/loomatic/python3`), and sends nothing without either; a
-lane registers `lane_wait` too.
+The root notifier (`root-notify.ts`) runs the loomux binary, and sends nothing without it (#311: never the former
+Python notifier); a lane registers `lane_wait` too.
 
 Use task-owned Rex or Herdr panes with explicit IDs and --no-focus; no nested
 tmux. Shared project service sessions remain shared, not task-owned.

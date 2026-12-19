@@ -482,9 +482,8 @@ the rest needs the owner's approval. The costly mistakes are three:
   required checks), and by the owner's approval elsewhere.
 
 The managed hooks run their Go commands (`~/.local/bin/agent-memory-hook`, `~/.local/bin/loomux`); a hook that
-refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. For one release
-a former Python hook a Go-less sync kept runs on the Python an earlier install recorded (`~/.local/lib/loomatic/python3`;
-none is recorded since #311), never on the first `python3` on PATH.
+refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. No hook runs a
+Python (#311 cutover: no former Python hook is kept or run).
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
 

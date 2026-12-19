@@ -29,8 +29,8 @@ const (
 	// Loomux is the loomux binary (mux component, tools/loomux/cmd/loomux): its entries run the lane session hook
 	// (`--as=lane-session`) and the root notifier (`--as=loomux-notify`). The lane session hook records a Codex or agy
 	// lane's own session, for `lane start --resume` by hand; its hook commands return at once outside a lane or when
-	// it is not installed. Until the binary is built (a home of the Python era without the pinned Go), the same
-	// command runs the former Python hook (LaneSession) when that file is there, else nothing: never a missing file.
+	// it is not installed (nothing runs: never a missing file, never the former Python hook, #311 cutover).
+	// LaneSession is that former Python hook, named only to recognize an earlier sync's hook lines (replaced).
 	Loomux      = ".local/bin/loomux"
 	LaneSession = ".local/lib/mux/lane_session.py"
 	// AgyPass is Antigravity's neutral PreToolUse answer: `ask` hands the call to the normal permission flow.
@@ -38,11 +38,12 @@ const (
 	// LaneSet is the one lane marker every managed hook command tests (shell): non-empty inside a lane.
 	LaneSet = "${LOOMATIC_LANE:-}"
 	// HookPython is the interpreter link earlier installs recorded for the managed hooks (the managed CPython, retired
-	// in #311: no install records it any more, a home keeps the one it has). Only the former loomux Python hooks of
-	// the compatibility release (#310) still run on it, as the fallback of a hook whose loomux binary is missing.
+	// in #311: no install records it, and no hook runs it since the cutover; a home keeps the one it has,
+	// docs/cleanup.md). Named only to recognize an earlier sync's hook lines.
 	HookPython = ".local/lib/loomatic/python3"
-	// Notifier is the former Python root notifier (mux component, docs/notify.md), run until the loomux binary is
-	// built; NotifyConfig the gate on notify.toml: the loomux one, else for one release the former ~/.config/mux one.
+	// Notifier is the former Python root notifier, named only to recognize an earlier sync's hook lines (no hook runs
+	// it since the #311 cutover); NotifyConfig the gate on notify.toml: the loomux one, else for one release the former
+	// ~/.config/mux one (the loomux compatibility, #310).
 	Notifier     = ".local/lib/mux/mux_notify.py"
 	NotifyOn     = `^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true`
 	NotifyConfig = `{ c="${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml"; [ -f "$c" ] || ` +
@@ -178,21 +179,19 @@ func HookPythonCheck(home, onMissing string) string {
 
 // LaneSessionCommand is the lane session hook's command (codex: SessionStart, agy: PreInvocation).
 func LaneSessionCommand(home, kind string) (string, error) {
-	paths, err := quotedPaths(home, Loomux, LaneSession, HookPython)
+	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
 		return "", err
 	}
-	loomux, former, python := paths[0], paths[1], paths[2]
+	loomux := paths[0]
 	goHook := executable(loomux)
-	pyHook := "[ -f '" + former + "' ] && " + HookPythonUsable(home)
 	lane := `[ -n "` + LaneSet + `" ]`
 	if kind == "agy" {
 		return "if " + lane + " && " + goHook + "; then '" + loomux + "' --as=lane-session agy 2>/dev/null || " +
-			"printf '%s\\n' '{}'; elif " + lane + " && " + pyHook + "; then '" + python + "' '" + former + "' agy " +
-			"2>/dev/null || printf '%s\\n' '{}'; else printf '%s\\n' '{}'; fi", nil
+			"printf '%s\\n' '{}'; else printf '%s\\n' '{}'; fi", nil
 	}
-	return lane + " || exit 0; if " + goHook + "; then '" + loomux + "' --as=lane-session " + kind + "; elif " +
-		pyHook + "; then '" + python + "' '" + former + "' " + kind + "; fi >/dev/null 2>&1; exit 0", nil
+	return lane + " || exit 0; if " + goHook + "; then '" + loomux + "' --as=lane-session " + kind +
+		"; fi >/dev/null 2>&1; exit 0", nil
 }
 
 // executable is the shell test that path (single-quoted) is an executable file.
@@ -227,27 +226,24 @@ func LaneSessionHooks(home string) (Hooks, error) {
 	return py.NewObject("SessionStart", py.NewObject("hooks", []any{hook(command)})), nil
 }
 
-// NotifyGate is the shell test a notify hook passes before it runs the notifier: a root session, the notifier
-// installed (the loomux binary, or the former Python one), on.
-func NotifyGate(loomux, former string) string {
-	return `[ -z "` + LaneSet + `" ] && { ` + executable(loomux) + ` || [ -f '` + former + `' ]; } && ` + NotifyConfig +
-		" 2>/dev/null"
+// NotifyGate is the shell test a notify hook passes before it runs the notifier: a root session, the loomux binary
+// installed, on.
+func NotifyGate(loomux string) string {
+	return `[ -z "` + LaneSet + `" ] && ` + executable(loomux) + ` && ` + NotifyConfig + " 2>/dev/null"
 }
 
-// NotifyCommand is the root notifier's hook command for one harness: the loomux binary's notifier, else the former
-// Python one on the recorded interpreter, else nothing.
+// NotifyCommand is the root notifier's hook command for one harness: the loomux binary's notifier, else nothing.
 func NotifyCommand(home, kind string) (string, error) {
-	paths, err := quotedPaths(home, Loomux, Notifier, HookPython)
+	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
 		return "", err
 	}
-	loomux, former, python := paths[0], paths[1], paths[2]
-	run := "if " + executable(loomux) + "; then '" + loomux + "' --as=loomux-notify hook " + kind + "; elif " +
-		HookPythonUsable(home) + "; then '" + python + "' '" + former + "' hook " + kind + "; fi >/dev/null 2>&1"
+	loomux := paths[0]
+	run := "'" + loomux + "' --as=loomux-notify hook " + kind + " >/dev/null 2>&1"
 	if kind == "agy" {
-		return "if " + NotifyGate(loomux, former) + "; then " + run + "; fi; printf '%s\\n' '" + AgyPass + "'", nil
+		return "if " + NotifyGate(loomux) + "; then " + run + "; fi; printf '%s\\n' '" + AgyPass + "'", nil
 	}
-	return NotifyGate(loomux, former) + " || exit 0; " + run + "; exit 0", nil
+	return NotifyGate(loomux) + " || exit 0; " + run + "; exit 0", nil
 }
 
 // NotifyHooks is Claude Code's root notifier groups: PreToolUse on AskUserQuestion and Notification on

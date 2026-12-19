@@ -87,47 +87,8 @@ func rglobFiles(root string) []string {
 	return files
 }
 
-// FormerGPUKits is the GPU kits this home still runs on their Python-era helpers (#309): a kit's code directory with
-// its receipt and its former lib/gpu.py, while ~/.local/bin/gpu-provider (the Go command the pi-gpu extension now
-// runs) is missing. Their pi-gpu package stays (KeepFormerGPUPackage).
-func (a *App) FormerGPUKits() []string {
-	if isFile(filepath.Join(a.Home, ".local/bin/gpu-provider")) {
-		return nil
-	}
-	var kits []string
-	for _, name := range a.Components().Keys() {
-		code := filepath.Join(a.Home, ".local/share", name)
-		if py.Equal(a.Component(name).Value("kind"), "sync_gpu_kit") && isFile(filepath.Join(code, paths.ReceiptName)) &&
-			isFile(filepath.Join(code, "lib/gpu.py")) {
-			kits = append(kits, name)
-		}
-	}
-	return kits
-}
-
-// KeepFormerGPUPackage is the installed pi-gpu package directory when this Pi sync keeps it as it is ("" otherwise):
-// its index.ts is installed and a GPU kit still runs on its Python-era helpers (FormerGPUKits). The new index.ts runs
-// ~/.local/bin/gpu-provider, which only the kit's component builds (after Pi, or never without the pinned Go):
-// replacing it now would leave /gpu without a kit (stop and down included) on a working kit. The kit's component
-// replaces it, with its receipt, once it builds the kit's Go commands; any later Pi sync then syncs it again.
-func (a *App) KeepFormerGPUPackage() string {
-	pkg := filepath.Join(a.Home, ".pi/agent/packages", filepath.Base(picfg.GPUPackage))
-	if !isFile(filepath.Join(pkg, "index.ts")) {
-		return ""
-	}
-	kits := a.FormerGPUKits()
-	if len(kits) == 0 {
-		return ""
-	}
-	a.Runner.Log("Keeping the installed Pi package " + pkg + ": a GPU kit still runs on its Python-era helpers (" +
-		strings.Join(kits, ", ") + "); " + ExplicitInstall + " --components " + kits[0] +
-		" builds its Go commands and replaces the package")
-	return pkg
-}
-
 // SyncPiComponent syncs Pi's files, merges its settings and synchronizes its API keys.
 func (a *App) SyncPiComponent() error {
-	kept := a.KeepFormerGPUPackage()
 	optional, err := a.OptionalSkills()
 	if err != nil {
 		return err
@@ -137,9 +98,6 @@ func (a *App) SyncPiComponent() error {
 		return err
 	}
 	for _, root := range roots {
-		if kept != "" && (root.Target == kept || strings.HasPrefix(root.Target, kept+string(filepath.Separator))) {
-			continue
-		}
 		switch {
 		case root.Directory:
 			if isDir(root.Target) && !a.PathResolvesWithinRepo(root.Target) {

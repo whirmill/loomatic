@@ -461,9 +461,7 @@ fi
 The code that reads the former names, removed in that release: `shared.AdoptLegacyEnv` and the former paths of
 `shared.StateDirs` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
 `cmd/loomux/main.go`, the remote call's former names (`internal/service`), the `mux`, `mux-job` and `mux-service` links
-of `installer/manifest.toml`, the overlay's former targets (both installers), the hook lines' former Python notifier
-and lane session fallbacks (both installers, `dotfiles/codex/.codex/config.toml`, pi-loomatic-core's `root-notify.ts`),
-and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
+of `installer/manifest.toml`, the overlay's former targets, and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
 sources `loomatic:mux-job` and `loomatic:mux-service` stay: they are names Rex shows, not commands.
 
 ## Installer switchover (#311)
@@ -473,15 +471,24 @@ The installer became Go (`tools/installer`, built and run by `installer/sync`). 
 it installs needs one. On each machine, once every one of its syncs runs the Go installer:
 
 - The managed CPython and its link, which no install updates any more: `~/.local/share/loomatic/python` and
-  `~/.local/lib/loomatic/python3`. The only readers left are the loomux compatibility fallbacks of the hook lines
-  (the former Python notifier and lane session hook, run only while `~/.local/bin/loomux` is not built), removed with
-  the loomux compatibility release (above); once `~/.local/bin/loomux` exists, nothing runs them:
+  `~/.local/lib/loomatic/python3`. Nothing runs them since the cutover (the hook lines, Codex's `notify` and Pi's
+  root notifier run loomux or nothing; the user's Python is mise's `python`, [bootstrap](bootstrap.md)):
 
   ```sh
-  if [ -x "$HOME/.local/bin/loomux" ]; then
-    rm -- "$HOME/.local/lib/loomatic/python3" 2>/dev/null; rmdir -- "$HOME/.local/lib/loomatic" 2>/dev/null
-    rm -r -- "$HOME/.local/share/loomatic/python"
-  fi
+  rm -- "$HOME/.local/lib/loomatic/python3" 2>/dev/null; rmdir -- "$HOME/.local/lib/loomatic" 2>/dev/null
+  rm -r -- "$HOME/.local/share/loomatic/python"
+  ```
+
+- The Python era's files the cutover replaced or no longer runs, never deleted by an install: the former Python hooks
+  and notifier (`~/.local/lib/mux/`, `~/.local/share/agent-memory/agent-memory-hook` and the former CLI beside it),
+  the mux-era Python launchers a sync without the pinned Go left in `~/.local/bin` (`lane`, `mux-job`, `mux`,
+  `herdr-job`, `git-ff-default` while they are files, not links to `loomux`), a Herdr plugin's former Python script
+  (moved to a run's backup when the plugin syncs), and a GPU kit's Python-era helpers (`~/.local/share/<kit>/lib/*.py`)
+  until its next sync with the pinned Go replaces the kit. Remove them once `~/.local/bin/loomux` and the components'
+  Go commands exist:
+
+  ```sh
+  [ -x "$HOME/.local/bin/loomux" ] && rm -r -- "$HOME/.local/lib/mux"
   ```
 
 - The installer's builds, `~/.cache/loomatic/installer/<source hash>/`: `installer/sync` keeps the current one and

@@ -113,22 +113,18 @@ func ManagedHooks(home string) (*py.Object, error) {
 // shlexQuote is Python's shlex.quote.
 func shlexQuote(text string) string { return hconfig.ShlexQuote(text) }
 
-// MergeHooks is current with the managed groups set over it; keepFormerHook (engramcfg.Plan's): an Engram group running
-// the former Python hook stays as it is.
-func MergeHooks(current *py.Object, home string, keepFormerHook bool) (*py.Object, error) {
+// MergeHooks is current with the managed groups set over it (an Engram group running the former Python hook included:
+// replaced, #311 cutover).
+func MergeHooks(current *py.Object, home string) (*py.Object, error) {
 	managed, err := ManagedHooks(home)
 	if err != nil {
 		return nil, err
 	}
-	if keepFormerHook && engramcfg.RunsFormerHook(current.Value(EngramGroup), home) {
-		managed.Delete(EngramGroup)
-	}
 	return py.DeepCopy(current).(*py.Object).Update(managed), nil
 }
 
-// Plan is the pending writes; preflight checks every target and both JSON files, and writes nothing. keepFormerHook:
-// MergeHooks'.
-func Plan(repo, home string, preflight bool, optional *skills.Optional, keepFormerHook bool) ([]hconfig.Write, error) {
+// Plan is the pending writes; preflight checks every target and both JSON files, and writes nothing.
+func Plan(repo, home string, preflight bool, optional *skills.Optional) ([]hconfig.Write, error) {
 	pairs, err := SourceFiles(repo, home, optional)
 	if err != nil {
 		return nil, err
@@ -167,7 +163,7 @@ func Plan(repo, home string, preflight bool, optional *skills.Optional, keepForm
 	if err != nil {
 		return nil, err
 	}
-	mergedHooks, err := MergeHooks(currentHooks, home, keepFormerHook)
+	mergedHooks, err := MergeHooks(currentHooks, home)
 	if err != nil {
 		return nil, err
 	}

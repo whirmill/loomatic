@@ -65,7 +65,7 @@ func (f *billingFixture) claudeSettings(t *testing.T) *py.Object {
 }
 
 func (f *billingFixture) agySettings(t *testing.T) *py.Object {
-	writes, err := antigravitycfg.Plan(f.repo, f.home, false, nil, false)
+	writes, err := antigravitycfg.Plan(f.repo, f.home, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestANonBillingKeyOrValueIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), item.words) || strings.Contains(err.Error(), "opaque-fixture") {
 			t.Fatalf("%q: claude got %v", item.text, err)
 		}
-		if _, err := antigravitycfg.Plan(f.repo, f.home, false, nil, false); err == nil || !strings.Contains(err.Error(), item.words) {
+		if _, err := antigravitycfg.Plan(f.repo, f.home, false, nil); err == nil || !strings.Contains(err.Error(), item.words) {
 			t.Fatalf("%q: antigravity got %v", item.text, err)
 		}
 		if fileExists(filepath.Join(f.home, ".claude/settings.json")) {

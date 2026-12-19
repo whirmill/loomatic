@@ -193,12 +193,9 @@ install where it is not built, #306).
   component pending, and any other explicit install without the Go, or whose download fails, fails before any
   configuration is written (in its package step for the download), also for a component the home already has. `install_go_binary` makes this check itself, so a custom kind's command cannot skip it. `--dry-run`
   builds nothing and says what it would build.
-- **Files that run a Go command.** A `dir` sync root marked `runs_go = true` (only on a component with a go sync root:
-  Herdr's plugins, whose manifests run `~/.local/bin/loomux`, #310) is left as the home has it while the run cannot
-  build the component's Go commands, with one `<target> stays as it is: its files run <list>, not built` line: a
-  former version of its files (a plugin's Python script and the manifest that runs it) keeps working, as a former
-  command does. A home without it gets it; the first run that builds the commands syncs it as usual (`delete = true`
-  then moves the former files to the run's backup).
+- **Files that run a Go command** (Herdr's plugins, whose manifests run `~/.local/bin/loomux`) sync on every run,
+  whether or not it can build the commands: their commands do nothing until it is built (#311: a former Python
+  version is never kept; `delete = true` moves its files to the run's backup).
 
 ### Pinned selection
 
@@ -240,8 +237,7 @@ link (`~/.local/lib/loomatic/python3`) are neither installed nor updated; an ear
 remove them ([cleanup](cleanup.md)).
 
 The root notifier's and the lane session's hook lines run the loomux binary (`~/.local/bin/loomux`) when it is built,
-else, on a home not yet synced with the pinned Go, the former Python hook on an earlier install's link, never on the
-`python3` first on `PATH`, and else nothing (they only notify or record: [renamed from mux](loomux.md#renamed-from-mux)). Engram's hook and the Pi engram extension run the
+and else nothing (they only notify or record; #311: never the former Python hooks, [cleanup](cleanup.md)). Engram's hook and the Pi engram extension run the
 Go commands themselves (#306): the hook command fails closed with one line naming the explicit install when
 `agent-memory-hook` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
