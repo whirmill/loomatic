@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -29,9 +30,10 @@ const (
 	codexSkillsPrefix  = "[check_codex_skills] "
 	codexDir           = "dotfiles/codex/.codex"
 	codexConfigPath    = codexDir + "/config.toml"
-	// codexTimeout bounds each codex command (the Python CLIs waited without one).
-	codexTimeout = 5 * time.Minute
 )
+
+// codexTimeout bounds each codex command (the Python CLIs waited without one); a variable for the tests.
+var codexTimeout = 5 * time.Minute
 
 // codexProblems is a diagnostic's failure: its messages, each printed with the diagnostic's prefix.
 type codexProblems []string
@@ -64,7 +66,7 @@ func codexFailed(done result) bool { return done.TimedOut || done.Err != nil || 
 func codexDetail(done result) string {
 	switch {
 	case done.TimedOut:
-		return fmt.Sprintf("timed out after %d seconds", int(codexTimeout.Seconds()))
+		return fmt.Sprintf("timed out after %s seconds", strconv.FormatFloat(codexTimeout.Seconds(), 'f', -1, 64))
 	case done.Err != nil:
 		return done.Err.Error()
 	}

@@ -109,12 +109,17 @@ type result struct {
 	Err            error // it could not start
 }
 
+// outputWait is how long run waits for a timed-out command's output to close once it is killed: a descendant still
+// holding it (a helper the command started) never keeps the probe waiting past it.
+var outputWait = 5 * time.Second
+
 // run runs a command with a timeout, stdin from /dev/null.
 func run(argv []string, env []string, dir string, timeout time.Duration) result {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	command.Env, command.Dir = env, dir
+	command.WaitDelay = outputWait
 	var stdout, stderr strings.Builder
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err := command.Run()

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
@@ -651,6 +652,30 @@ func TestTheAgentsDiagnosticRunsTheRuntimeModelsOnTheCodexItIsGiven(t *testing.T
 	stdout.Reset()
 	if code := Probes["check_codex_agents.py"]([]string{"--runtime-models", "--codex-bin", bin}, deps); code != 1 ||
 		stderr.String() != "[check_codex_agents] codex debug models failed: not logged in\n" {
+		t.Fatalf("%d %q", code, stderr.String())
+	}
+}
+
+// A codex command that does not finish in codexTimeout fails the diagnostic with that, without waiting for a helper it
+// started that still holds its output (#331 review: the Go port added the bound).
+func TestACodexCommandPastItsTimeoutFailsTheDiagnostic(t *testing.T) {
+	savedTimeout, savedWait := codexTimeout, outputWait
+	codexTimeout, outputWait = 200*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { codexTimeout, outputWait = savedTimeout, savedWait })
+	bin := filepath.Join(gokit.Home(t), "codex")
+	writeText(t, bin, "#!/bin/sh\nsleep 6 &\nsleep 6\n")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	deps := Deps{Root: syntheticRepo(t), Stdout: &stdout, Stderr: &stderr,
+		Environ: []string{"PATH=" + gokit.SystemPath()}}
+	started := time.Now()
+	code := Probes["check_codex_agents.py"]([]string{"--runtime-models", "--codex-bin", bin}, deps)
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
+		t.Fatalf("waited %s for the command's helper", elapsed)
+	}
+	if code != 1 || stderr.String() != "[check_codex_agents] codex debug models failed: timed out after 0.2 seconds\n" {
 		t.Fatalf("%d %q", code, stderr.String())
 	}
 }
