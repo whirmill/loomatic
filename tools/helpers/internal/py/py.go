@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/whirmill/loomatic/tools/helpers/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // isSpace is str.isspace() of one character: Unicode White_Space plus the separators \x1c-\x1f.
@@ -166,7 +166,7 @@ func Strerror(err error) string {
 // OSError is str() of the OSError Python raises for err on path: "[Errno 2] No such file or directory: 'path'".
 func OSError(err error, path string) string {
 	if errno, ok := Errno(err); ok {
-		return fmt.Sprintf("[Errno %d] %s: %s", int(errno), Strerror(err), pyjson.Repr(path))
+		return fmt.Sprintf("[Errno %d] %s: %s", int(errno), Strerror(err), jsonvalue.Repr(path))
 	}
 	return err.Error()
 }
@@ -247,7 +247,7 @@ func TypeName(value any) string {
 		return "bool"
 	case string:
 		return "str"
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if v.IsInt() {
 			return "int"
 		}
@@ -258,7 +258,7 @@ func TypeName(value any) string {
 		return "float"
 	case []any, []string:
 		return "list"
-	case *pyjson.Object:
+	case *jsonvalue.Object:
 		return "dict"
 	}
 	return fmt.Sprintf("%T", value)
@@ -273,7 +273,7 @@ func Truthy(value any) bool {
 		return v
 	case string:
 		return v != ""
-	case pyjson.Number:
+	case jsonvalue.Number:
 		return v.Float64() != 0
 	case int:
 		return v != 0
@@ -285,7 +285,7 @@ func Truthy(value any) bool {
 		return len(v) > 0
 	case []string:
 		return len(v) > 0
-	case *pyjson.Object:
+	case *jsonvalue.Object:
 		return v.Len() > 0
 	}
 	return true
@@ -300,8 +300,8 @@ func Or(value, fallback any) any {
 }
 
 // Dict is value as a dict; another type raises what calling .get on it would.
-func Dict(value any) *pyjson.Object {
-	if o, ok := value.(*pyjson.Object); ok && o != nil {
+func Dict(value any) *jsonvalue.Object {
+	if o, ok := value.(*jsonvalue.Object); ok && o != nil {
 		return o
 	}
 	Raise("AttributeError", "'%s' object has no attribute 'get'", TypeName(value))
@@ -324,10 +324,10 @@ func GetOr(value any, key string, fallback any) any {
 }
 
 // Str is Python's str() of a JSON value.
-func Str(value any) string { return pyjson.Str(value) }
+func Str(value any) string { return jsonvalue.Str(value) }
 
 // Repr is Python's repr() of a JSON value.
-func Repr(value any) string { return pyjson.Repr(value) }
+func Repr(value any) string { return jsonvalue.Repr(value) }
 
 // utf8Fault is the first UTF-8 error at or after from, as CPython's decoder finds it: its start, how many bytes the
 // error covers (the lead and the valid continuation bytes after it) and its reason; start is -1 when there is none.

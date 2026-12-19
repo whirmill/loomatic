@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const (
@@ -327,7 +327,7 @@ func (a *app) skippedByRecord(target string, skip *MachineSkip) (string, error) 
 	if len(res.stdout) > skipReadBytes || strings.ContainsRune(res.stdout, '�') {
 		return "", nil
 	}
-	data, decodeErr := pyjson.Decode([]byte(res.stdout))
+	data, decodeErr := jsonvalue.Decode([]byte(res.stdout))
 	if decodeErr != nil {
 		return "", nil
 	}

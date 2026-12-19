@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // toml is a policy written as TOML, parsed as the policy reader parses it.
@@ -26,7 +26,7 @@ func parsePolicy(t *testing.T, text string) object {
 }
 
 // obj builds an ordered object from key, value pairs.
-func obj(pairs ...any) object { return pyjson.NewObject(pairs...) }
+func obj(pairs ...any) object { return jsonvalue.NewObject(pairs...) }
 
 // makeRepoErr is makeRepo's Stop message for data ("" when it passes).
 func makeRepoErr(t *testing.T, data object) string {

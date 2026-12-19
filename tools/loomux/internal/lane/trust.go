@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -34,10 +34,10 @@ var Harnesses = map[string]Harness{
 var SessionTrust = []string{"agy", "codex"}
 
 // AgySession is agy's --settings base: its Default agent mode.
-var AgySession = pyjson.NewObject("agentMode", "")
+var AgySession = jsonvalue.NewObject("agentMode", "")
 
 // claudeProjects is the projects table of this machine's Claude config, nil when unreadable.
-func claudeProjects() (*pyjson.Object, bool) {
+func claudeProjects() (*jsonvalue.Object, bool) {
 	config := filepath.Join(userHome(), ".claude.json")
 	if home := os.Getenv("CLAUDE_CONFIG_DIR"); home != "" {
 		config = filepath.Join(expandUser(home), ".claude.json")
@@ -46,15 +46,15 @@ func claudeProjects() (*pyjson.Object, bool) {
 	if err != nil {
 		return nil, false
 	}
-	value, err := pyjson.Decode(data)
+	value, err := jsonvalue.Decode(data)
 	if err != nil {
 		return nil, false
 	}
-	root, ok := value.(*pyjson.Object)
+	root, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return nil, false // AttributeError: .get on a non-object
 	}
-	projects, ok := root.Value("projects").(*pyjson.Object)
+	projects, ok := root.Value("projects").(*jsonvalue.Object)
 	return projects, ok
 }
 
@@ -66,7 +66,7 @@ func trustedKeys(each func(key, origin string) bool) {
 		return
 	}
 	for _, key := range projects.Keys() {
-		project, ok := projects.Value(key).(*pyjson.Object)
+		project, ok := projects.Value(key).(*jsonvalue.Object)
 		if !ok || project.Value("hasTrustDialogAccepted") != true {
 			continue
 		}
@@ -95,8 +95,8 @@ func ClaudeTrustedCheckout(origin string) string {
 
 // TrustedOrigins is each normalized origin this machine's Claude trusts, with the checkout that carries it (the
 // coordinator's same-origin trust decision for a lane it forwards).
-func TrustedOrigins() *pyjson.Object {
-	found := pyjson.NewObject()
+func TrustedOrigins() *jsonvalue.Object {
+	found := jsonvalue.NewObject()
 	trustedKeys(func(key, origin string) bool {
 		if origin != "" && !found.Has(origin) {
 			found.Set(origin, key)
@@ -112,9 +112,9 @@ func forwardedTrust() (map[string]string, string, bool) {
 		return nil, "", false
 	}
 	origins := map[string]string{}
-	if given, ok := Forwarded.Start.Value("trust").(*pyjson.Object); ok {
+	if given, ok := Forwarded.Start.Value("trust").(*jsonvalue.Object); ok {
 		for _, key := range given.Keys() {
-			origins[key] = pyjson.Str(given.Value(key))
+			origins[key] = jsonvalue.Str(given.Value(key))
 		}
 	}
 	return origins, Forwarded.Machine(), true
@@ -252,7 +252,7 @@ func AgySessionSettings(trustedPaths []string) string {
 
 // compactJSON is json.dumps(value, separators=(",", ":")).
 func compactJSON(value any) string {
-	text, err := pyjson.Dumps(value, jsonout.Options{Compact: true})
+	text, err := jsonvalue.Dumps(value, jsonout.Options{Compact: true})
 	if err != nil {
 		panic(err)
 	}
@@ -282,7 +282,7 @@ func AgySeed(cwd string) ([]string, string) { return SessionTrustOf("agy", cwd) 
 func CodexSessionOverride(paths []string) string {
 	entries := make([]string, len(paths))
 	for index, path := range paths {
-		quoted, err := pyjson.Dumps(path, jsonout.Options{UTF8: true})
+		quoted, err := jsonvalue.Dumps(path, jsonout.Options{UTF8: true})
 		if err != nil {
 			panic(err)
 		}

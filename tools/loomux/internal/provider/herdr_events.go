@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -51,7 +51,7 @@ type readResult struct {
 }
 
 // Subscribe subscribes to subscriptions on path ("": SocketPath).
-func Subscribe(subscriptions []*pyjson.Object, path string, connectTimeout float64) (*Subscription, error) {
+func Subscribe(subscriptions []*jsonvalue.Object, path string, connectTimeout float64) (*Subscription, error) {
 	if path == "" {
 		path = SocketPath()
 	}
@@ -67,10 +67,10 @@ func Subscribe(subscriptions []*pyjson.Object, path string, connectTimeout float
 	for index, item := range subscriptions {
 		items[index] = item
 	}
-	request := pyjson.NewObject("id", fmt.Sprintf("herdr-events-%d", os.Getpid()), "method", "events.subscribe",
-		"params", pyjson.NewObject("subscriptions", items))
+	request := jsonvalue.NewObject("id", fmt.Sprintf("herdr-events-%d", os.Getpid()), "method", "events.subscribe",
+		"params", jsonvalue.NewObject("subscriptions", items))
 	conn.SetWriteDeadline(time.Now().Add(seconds(connectTimeout)))
-	if _, err := conn.Write([]byte(pyjson.Dump(request) + "\n")); err != nil {
+	if _, err := conn.Write([]byte(jsonvalue.Dump(request) + "\n")); err != nil {
 		subscription.Close()
 		return nil, &ErrEventsUnavailable{"events.subscribe: " + socketError(err)}
 	}
@@ -79,14 +79,14 @@ func Subscribe(subscriptions []*pyjson.Object, path string, connectTimeout float
 		subscription.Close()
 		return nil, &ErrEventsUnavailable{"events.subscribe: " + err.Error()}
 	}
-	result, _ := pyjson.Get(answer, "result").(*pyjson.Object)
+	result, _ := jsonvalue.Get(answer, "result").(*jsonvalue.Object)
 	if answer == nil || result.Value("type") != "subscription_started" {
 		subscription.Close()
-		code := pyjson.Get(pyjson.Get(answer, "error"), "code")
-		if !pyjson.Truthy(code) {
+		code := jsonvalue.Get(jsonvalue.Get(answer, "error"), "code")
+		if !jsonvalue.Truthy(code) {
 			code = "no answer"
 		}
-		return nil, &ErrEventsUnavailable{fmt.Sprintf("events.subscribe refused (%s)", pyjson.Str(code))}
+		return nil, &ErrEventsUnavailable{fmt.Sprintf("events.subscribe refused (%s)", jsonvalue.Str(code))}
 	}
 	return subscription, nil
 }
@@ -119,7 +119,7 @@ func (s *Subscription) Close() {
 func (s *Subscription) WakeOn(waker *Waker) { s.waker = waker }
 
 // read is the next message, or nil when timeout seconds pass without one (or the waker is set).
-func (s *Subscription) read(timeout float64) (*pyjson.Object, error) {
+func (s *Subscription) read(timeout float64) (*jsonvalue.Object, error) {
 	deadline := time.Now().Add(seconds(timeout))
 	for bytes.IndexByte(s.buffer, '\n') < 0 {
 		left := time.Until(deadline)
@@ -141,13 +141,13 @@ func (s *Subscription) read(timeout float64) (*pyjson.Object, error) {
 	index := bytes.IndexByte(s.buffer, '\n')
 	line := s.buffer[:index]
 	s.buffer = append([]byte{}, s.buffer[index+1:]...)
-	value, err := pyjson.Decode(line)
+	value, err := jsonvalue.Decode(line)
 	if err != nil {
 		return nil, err
 	}
-	object, _ := value.(*pyjson.Object)
+	object, _ := value.(*jsonvalue.Object)
 	if object == nil {
-		object = pyjson.NewObject()
+		object = jsonvalue.NewObject()
 	}
 	return object, nil
 }
@@ -196,7 +196,7 @@ func (s *Subscription) chunk(left time.Duration) ([]byte, error, bool) {
 }
 
 // Next is the next event as {"event": name, "data": {...}}, or nil at the timeout.
-func (s *Subscription) Next(timeout float64) (*pyjson.Object, error) {
+func (s *Subscription) Next(timeout float64) (*jsonvalue.Object, error) {
 	deadline := time.Now().Add(seconds(max(0, timeout)))
 	for {
 		message, err := s.read(max(0, time.Until(deadline).Seconds()))
@@ -210,17 +210,17 @@ func (s *Subscription) Next(timeout float64) (*pyjson.Object, error) {
 }
 
 // PaneOf is the pane an event is about (pane.updated nests it under data.pane).
-func PaneOf(event *pyjson.Object) string {
+func PaneOf(event *jsonvalue.Object) string {
 	data := event.Value("data")
-	if !pyjson.Truthy(data) {
+	if !jsonvalue.Truthy(data) {
 		return ""
 	}
-	if pane := pyjson.Get(data, "pane_id"); pyjson.Truthy(pane) {
-		return pyjson.Str(pane)
+	if pane := jsonvalue.Get(data, "pane_id"); jsonvalue.Truthy(pane) {
+		return jsonvalue.Str(pane)
 	}
-	nested := pyjson.Get(data, "pane")
-	if pane := pyjson.Get(nested, "pane_id"); pyjson.Truthy(pane) {
-		return pyjson.Str(pane)
+	nested := jsonvalue.Get(data, "pane")
+	if pane := jsonvalue.Get(nested, "pane_id"); jsonvalue.Truthy(pane) {
+		return jsonvalue.Str(pane)
 	}
 	return ""
 }

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func newWatchDelivery(t *testing.T) *herdrWatchWake {
@@ -38,14 +38,14 @@ func (w *herdrWatchWake) cursorOf(lane, who string) map[string]any {
 }
 
 func (w *herdrWatchWake) delivered(lane string) any {
-	return pyjson.ReadObject(w.dir + "/" + lane + "/.meta/assignment.json").Value("delivered")
+	return jsonvalue.ReadObject(w.dir + "/" + lane + "/.meta/assignment.json").Value("delivered")
 }
 
 func TestJudgeAndTrackerDeliveredStatePrecedence(t *testing.T) {
 	t.Setenv("LANE_IDLE_GRACE_S", "300")
 	loadConfig()
 	t.Cleanup(func() { loadConfig() })
-	unsettled := func(text string) bool { return ResultUnsettledOf(pyjson.LoadsObject(text)) }
+	unsettled := func(text string) bool { return ResultUnsettledOf(jsonvalue.DecodeObject(text)) }
 	if unsettled(`{}`) || unsettled(`{"delivered": {"line": "RESULT: done"}}`) || unsettled(`{"delivered": {"line": "RESULT: done", "state": "idle"}}`) ||
 		unsettled(`{"delivered": {"line": "RESULT: done", "state": "done"}}`) || !unsettled(`{"delivered": {"line": "RESULT: done", "state": "working"}}`) {
 		t.Fatal("ResultUnsettledOf")

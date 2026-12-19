@@ -15,7 +15,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -71,7 +71,7 @@ func StatusOf(err error) int {
 }
 
 // IDs is a pane's recorded IDs (the provider's id keys, Herdr's pane_pid), a record's fields.
-type IDs = *pyjson.Object
+type IDs = *jsonvalue.Object
 
 // Pane is one row of ListPanes: the pane, its label, its window or tab and workspace ("" for none; Label nil for a
 // pane without one).
@@ -224,17 +224,17 @@ func OwnWorkspaceTerminal(name string, env shared.Env) string {
 // PickWorkspace is ResolveWorkspace's rule over a listing's rows: the row whose key is target, else the one row
 // labeled target; an error naming what and listing for none or several.
 func PickWorkspace(rows any, target, key, what, listing string) (string, error) {
-	items, _ := pyjson.List(rows)
-	var found []*pyjson.Object
+	items, _ := jsonvalue.List(rows)
+	var found []*jsonvalue.Object
 	for _, item := range items {
-		row, ok := item.(*pyjson.Object)
+		row, ok := item.(*jsonvalue.Object)
 		if ok {
 			if id, ok := row.Value(key).(string); ok && id != "" {
 				found = append(found, row)
 			}
 		}
 	}
-	var matches []*pyjson.Object
+	var matches []*jsonvalue.Object
 	for _, row := range found {
 		if row.Value(key) == target {
 			matches = append(matches, row)
@@ -255,10 +255,10 @@ func PickWorkspace(rows any, target, key, what, listing string) (string, error) 
 		for _, row := range matches[:min(5, len(matches))] {
 			ids = append(ids, row.Value(key).(string))
 		}
-		return "", Fail("--workspace %s labels more than one %s (%s): pass its ID", pyjson.Quote(target), what,
+		return "", Fail("--workspace %s labels more than one %s (%s): pass its ID", jsonvalue.Quote(target), what,
 			strings.Join(ids, ", "))
 	}
-	return "", Fail("no %s %s (an ID or a label: %s)", what, pyjson.Quote(target), listing)
+	return "", Fail("no %s %s (an ID or a label: %s)", what, jsonvalue.Quote(target), listing)
 }
 
 // Terminal is a provider whose terminal this process runs in, with that terminal's IDs.
@@ -272,10 +272,10 @@ type Terminal struct {
 func Terminals(env shared.Env) []Terminal {
 	var found []Terminal
 	if env.Get("REX_BLOCK") != "" && env.Get("HERDR_ENV") != "1" {
-		found = append(found, Terminal{"rex", pyjson.NewObject("block_id", env.Get("REX_BLOCK"))})
+		found = append(found, Terminal{"rex", jsonvalue.NewObject("block_id", env.Get("REX_BLOCK"))})
 	}
 	if env.Get("HERDR_PANE_ID") != "" && env.Get("HERDR_SOCKET_PATH") != "" {
-		found = append(found, Terminal{"herdr", pyjson.NewObject("pane_id", env.Get("HERDR_PANE_ID"))})
+		found = append(found, Terminal{"herdr", jsonvalue.NewObject("pane_id", env.Get("HERDR_PANE_ID"))})
 	}
 	return found
 }
@@ -288,7 +288,7 @@ func New(name, tool string) Provider {
 	case "herdr":
 		return NewHerdr(tool)
 	}
-	panic(fmt.Sprintf("KeyError: %s", pyjson.Quote(name)))
+	panic(fmt.Sprintf("KeyError: %s", jsonvalue.Quote(name)))
 }
 
 // stdout is where a provider writes its own terminal's escape sequences (the runner's stdout).

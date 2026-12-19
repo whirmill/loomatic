@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/pty"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 var osc7501 = regexp.MustCompile("\x1b\\]7501;([^\x1b\x07]*)(?:\x1b\\\\|\x07)")
@@ -124,9 +124,9 @@ func TestSidebarStatusShowsAProgramsStateBesideItsPane(t *testing.T) {
 	each(t, real, func(t *testing.T, h *harness) {
 		if h.name == "rex" {
 			out := captured(func() {
-				h.p.SidebarStatus(pyjson.NewObject(), "job-x", "loomatic:mux-job", "working", "x: sh running",
+				h.p.SidebarStatus(jsonvalue.NewObject(), "job-x", "loomatic:mux-job", "working", "x: sh running",
 					provider.StatusOptions{Title: "job-x: sh running"})
-				h.p.SidebarStatus(pyjson.NewObject(), "job-x", "loomatic:mux-job", "clear", "", provider.StatusOptions{})
+				h.p.SidebarStatus(jsonvalue.NewObject(), "job-x", "loomatic:mux-job", "clear", "", provider.StatusOptions{})
 			})
 			var rows [][]string
 			var records []map[string]string
@@ -142,7 +142,7 @@ func TestSidebarStatusShowsAProgramsStateBesideItsPane(t *testing.T) {
 		ids := h.open("job-x", "m1", "")
 		h.p.SidebarStatus(ids, "job-x", "loomatic:mux-job", "working", "x: sh running",
 			provider.StatusOptions{Title: "job-x: sh running"})
-		caller := pyjson.NewObject("pane_id", herdrCaller)
+		caller := jsonvalue.NewObject("pane_id", herdrCaller)
 		h.p.SidebarStatus(caller, "", "lane-heavy", "working", "queued",
 			provider.StatusOptions{Record: "lane-heavy-1", Badge: "heavy: queued"})
 		h.p.SidebarStatus(caller, "", "lane-heavy", "clear", "", provider.StatusOptions{Record: "lane-heavy-1"})
@@ -158,7 +158,7 @@ func TestSidebarStatusShowsAProgramsStateBesideItsPane(t *testing.T) {
 func TestSidebarStatusChildRecordGoesToTheRexCallersTerminal(t *testing.T) {
 	h := newHarness(t, "rex")
 	read := terminal(t)
-	caller := pyjson.NewObject("block_id", rexCaller)
+	caller := jsonvalue.NewObject("block_id", rexCaller)
 	h.p.SidebarStatus(caller, "", "lane-heavy", "working", "queued",
 		provider.StatusOptions{Record: "lane-heavy-7", Badge: "heavy: queued"})
 	found := osc7501.FindStringSubmatch(read(5 * time.Second))
@@ -179,13 +179,13 @@ func TestSidebarStatusChildRecordGoesToTheRexCallersTerminal(t *testing.T) {
 func TestSidebarStatusNeverFailsItsCaller(t *testing.T) {
 	each(t, every, func(t *testing.T, h *harness) {
 		key := h.p.IDKeys()[0]
-		h.p.SidebarStatus(pyjson.NewObject(key, h.gonePane), "", "lane-heavy", "working", "queued",
+		h.p.SidebarStatus(jsonvalue.NewObject(key, h.gonePane), "", "lane-heavy", "working", "queued",
 			provider.StatusOptions{Record: "r1", Badge: "b"})
-		h.p.SidebarStatus(pyjson.NewObject(key, h.gonePane, "pane_pid", int64(1)), "job-x", "loomatic:mux-job",
+		h.p.SidebarStatus(jsonvalue.NewObject(key, h.gonePane, "pane_pid", int64(1)), "job-x", "loomatic:mux-job",
 			"clear", "", provider.StatusOptions{})
 		t.Setenv("LOOMUX_JOB_HERDR", filepath.Join(h.base, "no-such-herdr"))
 		t.Setenv("LOOMUX_JOB_REX", filepath.Join(h.base, "no-such-rex"))
-		h.p.SidebarStatus(pyjson.NewObject(key, h.caller), "", "lane-heavy", "working", "queued",
+		h.p.SidebarStatus(jsonvalue.NewObject(key, h.caller), "", "lane-heavy", "working", "queued",
 			provider.StatusOptions{Record: "r1", Badge: "b"})
 	})
 }
@@ -221,7 +221,7 @@ func TestWhereNamesThePlaceTheLabelAndEveryID(t *testing.T) {
 			t.Fatal(text)
 		}
 		for _, key := range h.p.IDKeys() {
-			if !strings.Contains(text, pyjson.Str(ids.Value(key))) {
+			if !strings.Contains(text, jsonvalue.Str(ids.Value(key))) {
 				t.Fatalf("%s not in %q", key, text)
 			}
 		}

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func TestDegradedModeOpensNoStreamPerRound(t *testing.T) {
@@ -162,10 +162,10 @@ func TestAWatchAcrossThreeSendsKeepsOneLiveRexStreamWokenByItsLines(t *testing.T
 func TestStartAgentAsksOneProcessAndOneCapturePerRound(t *testing.T) {
 	w := newRexWatch(t)
 	block := watchedBlocks["lane-a"]
-	rexJSONCall = func(_ float64, _ bool, args ...string) (*pyjson.Object, error) {
+	rexJSONCall = func(_ float64, _ bool, args ...string) (*jsonvalue.Object, error) {
 		if lastOf(args) == "program_status" {
 			w.calls = append(w.calls, args)
-			return pyjson.LoadsObject(`{"records": []}`), nil
+			return jsonvalue.DecodeObject(`{"records": []}`), nil
 		}
 		return w.answer(args)
 	}

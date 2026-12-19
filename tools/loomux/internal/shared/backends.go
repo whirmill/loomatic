@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // BackendNames are the backends, in no preferred order (alphabetical; neither is a default).
@@ -188,14 +188,14 @@ type Host struct {
 }
 
 // Object is the host as `loomux hosts --json` prints it (dataclasses.asdict).
-func (h Host) Object() *pyjson.Object {
+func (h Host) Object() *jsonvalue.Object {
 	optional := func(value *string) any {
 		if value == nil {
 			return nil
 		}
 		return *value
 	}
-	return pyjson.NewObject("backend", h.Backend, "name", h.Name, "id", optional(h.ID), "enabled", h.Enabled,
+	return jsonvalue.NewObject("backend", h.Backend, "name", h.Name, "id", optional(h.ID), "enabled", h.Enabled,
 		"ssh_target", optional(h.SSHTarget), "unusable", optional(h.Unusable))
 }
 
@@ -338,7 +338,7 @@ func HostListingJSON(argv []string, backend, command string, timeout float64, en
 		return fail("missing", argv[0]+" not found")
 	case errors.Is(err, ErrTimeout):
 		return fail("failed", fmt.Sprintf("cannot list the saved %ss: %s timed out after %s s", kind, command,
-			pyjson.FormatG(timeout)))
+			jsonvalue.FormatG(timeout)))
 	case errors.As(err, &tooLarge):
 		return fail("failed", fmt.Sprintf("%s failed: %v", command, err))
 	default:
@@ -360,7 +360,7 @@ func HostListingJSON(argv []string, backend, command string, timeout float64, en
 	if len(bytes.TrimSpace(stdout)) == 0 {
 		return empty, nil
 	}
-	value, err := pyjson.Decode(stdout)
+	value, err := jsonvalue.Decode(stdout)
 	if err != nil {
 		return fail("failed", command+" failed: its output is not JSON")
 	}

@@ -18,8 +18,8 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/internal/cli"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/helpers/internal/py"
-	"github.com/whirmill/loomatic/tools/helpers/internal/pyjson"
 )
 
 // Description is the command's help description.
@@ -56,7 +56,7 @@ type Gh func(args []string) (string, error)
 func conclusion(job any) any {
 	value := py.Get(job, "conclusion")
 	switch value.(type) {
-	case []any, *pyjson.Object:
+	case []any, *jsonvalue.Object:
 		py.Raise("TypeError", "unhashable type: '%s'", py.TypeName(value))
 	}
 	return value
@@ -82,7 +82,7 @@ func iterate(value any) []any {
 			return nil
 		}
 		py.Raise("AttributeError", "'str' object has no attribute 'get'")
-	case *pyjson.Object:
+	case *jsonvalue.Object:
 		if v.Len() == 0 {
 			return nil
 		}
@@ -152,7 +152,7 @@ func Decide(attempt int64, jobs []any, annotations map[string][]any) Decision {
 }
 
 func decode(text string) any {
-	value, err := pyjson.Decode([]byte(text))
+	value, err := jsonvalue.Decode([]byte(text))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%v", err)
 	}
@@ -167,7 +167,7 @@ func pyInt(value any) int64 {
 			return 1
 		}
 		return 0
-	case pyjson.Number:
+	case jsonvalue.Number:
 		if number, ok := v.Int64(); ok {
 			return number
 		}
@@ -204,7 +204,7 @@ func attemptJobs(gh Gh, repo string, runID int, attempt int) ([]any, error) {
 		data := decode(text)
 		batch := iterate(py.GetOr(data, "jobs", []any{}))
 		jobs = append(jobs, batch...)
-		if len(batch) < Page || int64(len(jobs)) >= pyInt(py.GetOr(data, "total_count", pyjson.Number("0"))) {
+		if len(batch) < Page || int64(len(jobs)) >= pyInt(py.GetOr(data, "total_count", jsonvalue.Number("0"))) {
 			return jobs, nil
 		}
 	}

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestAWorkerLaneCannotPauseOrResume(t *testing.T) {
@@ -219,7 +219,7 @@ func (f *forward) inProcess() {
 func (f *forward) racing(op string, words ...string) (*spawned, string) {
 	var other *spawned
 	real := pausedNow
-	pausedNow = func() *pyjson.Object {
+	pausedNow = func() *jsonvalue.Object {
 		found := real()
 		if other == nil {
 			other = spawnProgram(f.t, f.laneBin, append([]string{"remote"}, words...), os.Environ(), false)
@@ -279,7 +279,7 @@ func TestAMarkerRemovedOrWrittenWhileItIsReadIsNeverAnUnreadableOne(t *testing.T
 		return saved(path)
 	}
 	if found := Paused(); found != nil {
-		t.Fatal(pyjson.Dump(found))
+		t.Fatal(jsonvalue.Dump(found))
 	}
 	written := `{"reason": "just now", "time": "2026-12-16T21:00:00+01:00"}`
 	readPauseMarker = func(path string) ([]byte, error) {
@@ -289,8 +289,8 @@ func TestAMarkerRemovedOrWrittenWhileItIsReadIsNeverAnUnreadableOne(t *testing.T
 		}
 		return saved(path)
 	}
-	if found := Paused(); pyjson.Dump(found) != written {
-		t.Error(pyjson.Dump(found))
+	if found := Paused(); jsonvalue.Dump(found) != written {
+		t.Error(jsonvalue.Dump(found))
 	}
 }
 

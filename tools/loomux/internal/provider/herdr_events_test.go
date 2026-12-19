@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // fakeHerdrServer accepts subscriptions, records them and pushes events to every subscriber.
@@ -115,7 +115,9 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-func paneExited() []*pyjson.Object { return []*pyjson.Object{pyjson.NewObject("type", "pane.exited")} }
+func paneExited() []*jsonvalue.Object {
+	return []*jsonvalue.Object{jsonvalue.NewObject("type", "pane.exited")}
+}
 
 // test_subscribe_then_events_and_timeouts
 func TestSubscribeThenEventsAndTimeouts(t *testing.T) {
@@ -138,8 +140,8 @@ func TestSubscribeThenEventsAndTimeouts(t *testing.T) {
 	if err != nil || event.Str("event") != "pane_exited" || PaneOf(event) != "w1:p2" {
 		t.Fatalf("%v %v", event, err)
 	}
-	updated, _ := pyjson.Loads(`{"event": "pane_updated", "data": {"pane": {"pane_id": "w1:p3"}}}`)
-	if got := PaneOf(updated.(*pyjson.Object)); got != "w1:p3" {
+	updated, _ := jsonvalue.DecodeString(`{"event": "pane_updated", "data": {"pane": {"pane_id": "w1:p3"}}}`)
+	if got := PaneOf(updated.(*jsonvalue.Object)); got != "w1:p3" {
 		t.Fatalf("pane_of %q", got)
 	}
 }

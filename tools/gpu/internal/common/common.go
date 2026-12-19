@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // ValueError raises a ValueError with the Python's message.
@@ -110,7 +110,7 @@ func ReadObject(path string) py.Object {
 	data, err := os.ReadFile(path)
 	var value any
 	if err == nil && utf8.Valid(data) {
-		value, err = pyjson.Loads(string(data))
+		value, err = jsonvalue.Loads(string(data))
 	} else if err == nil {
 		err = errors.New("invalid UTF-8")
 	}
@@ -444,7 +444,7 @@ func ConfigurationLock(environ map[string]string, roots []string) (release func(
 
 // DumpsIndent is json.dumps(value, indent=2) + "\n" (ASCII-escaped, as the Python wrote models.json).
 func DumpsIndent(value any) []byte {
-	text, err := pyjson.Dumps(value, jsonOptions(2))
+	text, err := jsonvalue.Dumps(value, jsonOptions(2))
 	if err != nil {
 		panic(err)
 	}

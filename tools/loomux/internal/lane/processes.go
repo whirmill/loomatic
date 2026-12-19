@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -32,7 +32,7 @@ func Wake(lane, thread, message, path, title string) string {
 		CodexQueueTimeoutS, false)
 	switch {
 	case errors.Is(err, errCallTimedOut):
-		Log(path, fmt.Sprintf("codex queue timed out after %s s", pyjson.FormatG(CodexQueueTimeoutS)))
+		Log(path, fmt.Sprintf("codex queue timed out after %s s", jsonvalue.FormatG(CodexQueueTimeoutS)))
 	case err != nil:
 		Log(path, "codex queue failed: "+startErrorText(err, "codex"))
 	default:
@@ -74,21 +74,21 @@ func psCommand(pid int64) (string, bool) {
 }
 
 // runningRecord is a pid marker's record: {"pid": int, ...}; nil when it is none.
-func runningRecord(raw string) *pyjson.Object {
-	value, err := pyjson.Loads(raw)
+func runningRecord(raw string) *jsonvalue.Object {
+	value, err := jsonvalue.DecodeString(raw)
 	if err != nil {
 		return nil
 	}
-	if number, ok := pyjson.Int(value); ok {
+	if number, ok := jsonvalue.Int(value); ok {
 		if _, isBool := value.(bool); !isBool {
-			return pyjson.NewObject("pid", number)
+			return jsonvalue.NewObject("pid", number)
 		}
 	}
-	record, ok := value.(*pyjson.Object)
+	record, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
-	if _, ok := pyjson.Int(record.Value("pid")); !ok {
+	if _, ok := jsonvalue.Int(record.Value("pid")); !ok {
 		return nil
 	}
 	if _, isBool := record.Value("pid").(bool); isBool {
@@ -126,14 +126,14 @@ func RunningWait(pidPath, lane string) *Running {
 	if record == nil {
 		return nil
 	}
-	pid, _ := pyjson.Int(record.Value("pid"))
+	pid, _ := jsonvalue.Int(record.Value("pid"))
 	command, ok := psCommand(pid)
 	if !ok {
 		return nil
 	}
 	target := lane
 	if record.Truthy("lane") {
-		target = pyjson.Str(record.Value("lane"))
+		target = jsonvalue.Str(record.Value("lane"))
 	}
 	if WaitsOn(command, target) {
 		return &Running{pid, record.Value("until_file")}
@@ -179,18 +179,18 @@ func RunningWatch(pidPath, lane string) *RunningWatchInfo {
 		return nil
 	}
 	raw := string(data)
-	value, err := pyjson.Loads(raw)
-	record, ok := value.(*pyjson.Object)
+	value, err := jsonvalue.DecodeString(raw)
+	record, ok := value.(*jsonvalue.Object)
 	if err != nil || !ok {
 		return nil
 	}
-	pid, ok := pyjson.Int(record.Value("pid"))
+	pid, ok := jsonvalue.Int(record.Value("pid"))
 	if _, isBool := record.Value("pid").(bool); !ok || isBool {
 		return nil
 	}
 	target := lane
 	if record.Truthy("lane") {
-		target = pyjson.Str(record.Value("lane"))
+		target = jsonvalue.Str(record.Value("lane"))
 	}
 	command, ok := psCommand(pid)
 	if !ok {
@@ -198,7 +198,7 @@ func RunningWatch(pidPath, lane string) *RunningWatchInfo {
 	}
 	if WaitsOn(command, target) {
 		var lanes []string
-		items, _ := pyjson.List(record.Value("lanes"))
+		items, _ := jsonvalue.List(record.Value("lanes"))
 		for _, item := range items {
 			if text, ok := item.(string); ok && text != "" {
 				lanes = append(lanes, text)
@@ -252,7 +252,7 @@ func ReplaceWatch(oldPID int, oldLanes []string, by string, waitS float64, marke
 	}
 	for _, marker := range markers {
 		if os.MkdirAll(filepath.Dir(marker), 0o777) == nil {
-			writeJSON(marker, pyjson.NewObject("pid", oldPID, "by", by))
+			writeJSON(marker, jsonvalue.NewObject("pid", oldPID, "by", by))
 		}
 	}
 	pgid, err := sysGetpgid(oldPID)
@@ -288,10 +288,10 @@ func WatchReplacedBy(lanes []string, markers []string) string {
 		if record == nil {
 			continue
 		}
-		if pid, ok := pyjson.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
+		if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
 			os.Remove(marker)
 			if found == "" && record.Truthy("by") {
-				found = pyjson.Str(record.Value("by"))
+				found = jsonvalue.Str(record.Value("by"))
 			}
 		}
 	}
@@ -308,7 +308,7 @@ func ReplaceRunning(pidPath string, running *Running, by string) (*int64, error)
 	if err := os.MkdirAll(filepath.Dir(replaced), 0o777); err != nil {
 		return nil, err
 	}
-	if err := writeJSON(replaced, pyjson.NewObject("pid", pid, "by", by)); err != nil {
+	if err := writeJSON(replaced, jsonvalue.NewObject("pid", pid, "by", by)); err != nil {
 		return nil, err
 	}
 	pgid, err := sysGetpgid(int(pid))
@@ -327,10 +327,10 @@ func ReplaceRunning(pidPath string, running *Running, by string) (*int64, error)
 func StoppedMessage(lane, pidPath string) string {
 	replaced := ReplacedMarker(pidPath)
 	record := readJSON(replaced)
-	if pid, ok := pyjson.Int(record.Value("pid")); record != nil && ok && pid == int64(os.Getpid()) {
+	if pid, ok := jsonvalue.Int(record.Value("pid")); record != nil && ok && pid == int64(os.Getpid()) {
 		os.Remove(replaced)
 		return fmt.Sprintf("%s lane %s: replaced by a newer `%s`, which carries on (exit %d: not an event, ignore it).",
-			MuxLabel(), lane, pyjson.Str(record.Value("by")), ReplacedExit)
+			MuxLabel(), lane, jsonvalue.Str(record.Value("by")), ReplacedExit)
 	}
 	return fmt.Sprintf("%s lane %s: this wait was stopped. Not a lane result: re-arm with %s if the lane still works.",
 		MuxLabel(), lane, RearmCommand(lane))
@@ -350,14 +350,14 @@ const detachedEnv = "LOOMATIC_LANE_DETACHED"
 // its own (shared.Detach) with state: the JSON the original hands over (what its submission left: the note, the
 // result file), so the copy resumes at the wait and never sends again. On Rex the caller's terminal is remembered
 // first.
-func Detach(state *pyjson.Object) (bool, *pyjson.Object, error) {
+func Detach(state *jsonvalue.Object) (bool, *jsonvalue.Object, error) {
 	if os.Getenv(shared.DetachedEnv) == "1" {
 		raw := os.Getenv(detachedEnv)
 		os.Unsetenv(detachedEnv)
 		detached, err := sharedDetach(false)
-		return detached, pyjson.LoadsObject(raw), err
+		return detached, jsonvalue.DecodeObject(raw), err
 	}
-	os.Setenv(detachedEnv, pyjson.Dump(state))
+	os.Setenv(detachedEnv, jsonvalue.Dump(state))
 	defer os.Unsetenv(detachedEnv)
 	name, _ := CurrentName()
 	detached, err := sharedDetach(name == "rex")
@@ -369,7 +369,7 @@ var sharedDetach = shared.Detach
 
 // DetachedState is the state the original handed this detached copy (nil in any other process): read before any
 // side effect, so the copy skips the submission.
-func DetachedState() *pyjson.Object {
+func DetachedState() *jsonvalue.Object {
 	if os.Getenv(shared.DetachedEnv) != "1" {
 		return nil
 	}
@@ -377,5 +377,5 @@ func DetachedState() *pyjson.Object {
 	if !ok {
 		return nil
 	}
-	return pyjson.LoadsObject(raw)
+	return jsonvalue.DecodeObject(raw)
 }

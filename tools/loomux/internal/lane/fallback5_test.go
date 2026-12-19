@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const quotaKey = "pi/google-ai-ultra/gemini-4-neon"
@@ -72,7 +72,7 @@ func TestAWaitOnAQuotaErrorSetsTheMarkerAndTheNextRoleStartSkipsIt(t *testing.T)
 	var outcomes []string
 	for _, row := range usageRowsOf(f.lanes, "rev-p") {
 		if row.Value("ev") == "deliver" {
-			outcomes = append(outcomes, pyjson.Str(row.Value("outcome")))
+			outcomes = append(outcomes, jsonvalue.Str(row.Value("outcome")))
 		}
 	}
 	if failure["quota"].(map[string]any)["key"] != quotaKey || strings.Join(outcomes, ",") != "failed" {

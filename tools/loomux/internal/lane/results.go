@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 var fenceLine = regexp.MustCompile("^(```|~~~)\\S*$")
@@ -50,13 +50,13 @@ func LineOf(text string) string {
 }
 
 // BeforeSend is whether the result file's content sha is no result of the marker's send.
-func BeforeSend(marker *pyjson.Object, sha string) bool {
-	return sha != "" && (pyjson.Eq(sha, marker.Value("at_send")) || pyjson.Eq(sha, marker.Value("answered")))
+func BeforeSend(marker *jsonvalue.Object, sha string) bool {
+	return sha != "" && (jsonvalue.Eq(sha, marker.Value("at_send")) || jsonvalue.Eq(sha, marker.Value("answered")))
 }
 
 // LaneResult is the result file, here where the lane runs: its final RESULT: line (and text).
-func LaneResult(path string, withText bool) *pyjson.Object {
-	result := pyjson.NewObject("file", path, "exists", exists(path), "line", strOrNone(ResultLineOf(path)))
+func LaneResult(path string, withText bool) *jsonvalue.Object {
+	result := jsonvalue.NewObject("file", path, "exists", exists(path), "line", strOrNone(ResultLineOf(path)))
 	if withText {
 		if text := ResultText(path); text != nil {
 			result.Set("text", *text)
@@ -100,29 +100,29 @@ func ResultStep(lane, line string, closeOnDone bool) string {
 }
 
 // RouteOf is a start record's or start event's `route`; a legacy `fallback` read as entry 2 of 2; nil for entry 1.
-func RouteOf(record *pyjson.Object) *pyjson.Object {
-	if route, ok := record.Value("route").(*pyjson.Object); ok {
+func RouteOf(record *jsonvalue.Object) *jsonvalue.Object {
+	if route, ok := record.Value("route").(*jsonvalue.Object); ok {
 		return route
 	}
-	legacy, ok := record.Value("fallback").(*pyjson.Object)
+	legacy, ok := record.Value("fallback").(*jsonvalue.Object)
 	if !ok {
 		return nil
 	}
-	primary, ok := legacy.Value("primary").(*pyjson.Object)
+	primary, ok := legacy.Value("primary").(*jsonvalue.Object)
 	if !ok {
-		primary = pyjson.NewObject()
+		primary = jsonvalue.NewObject()
 	}
 	reason := orDefault(legacy.Str("reason"), "?")
 	if reason == "--fallback" {
-		return pyjson.NewObject("index", 2, "of", 2, "skipped", []any{}, "by", reason)
+		return jsonvalue.NewObject("index", 2, "of", 2, "skipped", []any{}, "by", reason)
 	}
-	return pyjson.NewObject("index", 2, "of", 2, "skipped",
-		[]any{pyjson.NewObject("route", primary, "reason", reason)})
+	return jsonvalue.NewObject("index", 2, "of", 2, "skipped",
+		[]any{jsonvalue.NewObject("route", primary, "reason", reason)})
 }
 
 // RouteText is a record's route, as status and result say it.
-func RouteText(role any, route *pyjson.Object) string {
-	var skipped []*pyjson.Object
+func RouteText(role any, route *jsonvalue.Object) string {
+	var skipped []*jsonvalue.Object
 	for _, item := range objects(route.Value("skipped")) {
 		skipped = append(skipped, item)
 	}
@@ -131,10 +131,10 @@ func RouteText(role any, route *pyjson.Object) string {
 		var parts []string
 		for _, item := range skipped {
 			var values []string
-			if entry, ok := item.Value("route").(*pyjson.Object); ok {
+			if entry, ok := item.Value("route").(*jsonvalue.Object); ok {
 				for _, key := range entry.Keys() {
-					if value := entry.Value(key); pyjson.Truthy(value) {
-						values = append(values, pyjson.Str(value))
+					if value := entry.Value(key); jsonvalue.Truthy(value) {
+						values = append(values, jsonvalue.Str(value))
 					}
 				}
 			}
@@ -145,14 +145,14 @@ func RouteText(role any, route *pyjson.Object) string {
 	}
 	index, of := "?", "?"
 	if value, ok := route.Get("index"); ok {
-		index = pyjson.Str(value)
+		index = jsonvalue.Str(value)
 	}
 	if value, ok := route.Get("of"); ok {
-		of = pyjson.Str(value)
+		of = jsonvalue.Str(value)
 	}
 	roleText := "?"
-	if pyjson.Truthy(role) {
-		roleText = pyjson.Str(role)
+	if jsonvalue.Truthy(role) {
+		roleText = jsonvalue.Str(role)
 	}
 	return fmt.Sprintf("FALLBACK of role %s: route %s/%s, %s", roleText, index, of, how)
 }
@@ -178,7 +178,7 @@ func ArchivedNote(lane, path string) string {
 // ShowResult is `lane result`: the lane's result file read on its machine.
 func ShowResult(lane, path string, lines int) error {
 	record := UseLaneRecord(lane)
-	var start *pyjson.Object
+	var start *jsonvalue.Object
 	if record.Len() > 0 {
 		start = record
 	}
@@ -198,7 +198,7 @@ func ShowResult(lane, path string, lines int) error {
 	seen := LaneResult(path, true)
 	where := ""
 	if record.Truthy("coordinator_machine") && record.Truthy("machine_label") {
-		where = " on " + pyjson.Str(record.Value("machine_label"))
+		where = " on " + jsonvalue.Str(record.Value("machine_label"))
 	}
 	line := textOf(seen.Value("line"))
 	header := "in progress: no final RESULT: line yet"
@@ -206,7 +206,7 @@ func ShowResult(lane, path string, lines int) error {
 	case !seen.Truthy("exists"):
 		header = "missing (not written yet)"
 	case line != "":
-		header = "complete: ends with " + pyjson.Quote(cut(line, 160))
+		header = "complete: ends with " + jsonvalue.Quote(cut(line, 160))
 	}
 	fmt.Fprintf(stdout, "%s%s: %s\n", path, where, header)
 	if route := RouteOf(record); route != nil {

@@ -19,7 +19,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -135,7 +135,7 @@ func (p plugin) run(timeout time.Duration, argv ...string) (string, int, error) 
 
 // herdr is a Herdr call's result object (empty when it failed or has none); stop when it cannot run, times out or
 // prints what is not JSON.
-func (p plugin) herdr(args ...any) (*pyjson.Object, error) {
+func (p plugin) herdr(args ...any) (*jsonvalue.Object, error) {
 	binary := p.env.Get("HERDR_BIN_PATH")
 	if binary == "" {
 		binary = "herdr"
@@ -153,18 +153,18 @@ func (p plugin) herdr(args ...any) (*pyjson.Object, error) {
 		return nil, err
 	}
 	if code != 0 || strings.TrimSpace(out) == "" {
-		return pyjson.NewObject(), nil
+		return jsonvalue.NewObject(), nil
 	}
-	value, err := pyjson.Loads(out)
+	value, err := jsonvalue.DecodeString(out)
 	if err != nil {
 		return nil, stop
 	}
-	if object, ok := value.(*pyjson.Object); ok {
-		if found, ok := object.Value("result").(*pyjson.Object); ok {
+	if object, ok := value.(*jsonvalue.Object); ok {
+		if found, ok := object.Value("result").(*jsonvalue.Object); ok {
 			return found, nil
 		}
 	}
-	return pyjson.NewObject(), nil
+	return jsonvalue.NewObject(), nil
 }
 
 func (p plugin) branchName(cwd string) string {
@@ -237,7 +237,7 @@ func Main(d Deps) int {
 
 // get is mapping.get(key) of a value that must be a dict (AttributeError otherwise).
 func get(value any, key string) (any, error) {
-	object, ok := value.(*pyjson.Object)
+	object, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return nil, crash{"AttributeError"}
 	}
@@ -246,7 +246,7 @@ func get(value any, key string) (any, error) {
 
 // or is Python's `a or b`.
 func or(a, b any) any {
-	if pyjson.Truthy(a) {
+	if jsonvalue.Truthy(a) {
 		return a
 	}
 	return b
@@ -257,7 +257,7 @@ func (p plugin) main() error {
 	if raw == "" {
 		raw = "{}"
 	}
-	event, err := pyjson.Loads(raw)
+	event, err := jsonvalue.DecodeString(raw)
 	if err != nil {
 		return stop
 	}
@@ -265,7 +265,7 @@ func (p plugin) main() error {
 	if err != nil {
 		return err
 	}
-	paneID, err := get(or(data, pyjson.NewObject()), "pane_id")
+	paneID, err := get(or(data, jsonvalue.NewObject()), "pane_id")
 	if err != nil {
 		return err
 	}
@@ -273,19 +273,19 @@ func (p plugin) main() error {
 	if !ok {
 		return stop // KeyError
 	}
-	if !pyjson.Truthy(paneID) {
+	if !jsonvalue.Truthy(paneID) {
 		return nil
 	}
 	answer, err := p.herdr("pane", "get", paneID)
 	if err != nil {
 		return err
 	}
-	pane := or(answer.Value("pane"), pyjson.NewObject())
+	pane := or(answer.Value("pane"), jsonvalue.NewObject())
 	agent, err := get(pane, "agent")
-	if err != nil || !pyjson.Truthy(agent) {
+	if err != nil || !jsonvalue.Truthy(agent) {
 		return err
 	}
-	object := pane.(*pyjson.Object)
+	object := pane.(*jsonvalue.Object)
 	id, ok := paneID.(string)
 	if !ok {
 		return crash{"TypeError"} // "pane-" + a non-str
@@ -296,7 +296,7 @@ func (p plugin) main() error {
 		return err
 	}
 	label := object.Value("label")
-	if pyjson.Truthy(label) && !pyjson.Eq(label, ours) {
+	if jsonvalue.Truthy(label) && !jsonvalue.Eq(label, ours) {
 		return nil // named by someone else
 	}
 	cwd, ok := or(or(object.Value("foreground_cwd"), object.Value("cwd")), "").(string)
@@ -311,7 +311,7 @@ func (p plugin) main() error {
 		}
 		name = titleName(title, cwd)
 	}
-	if name == "" || pyjson.Eq(name, label) {
+	if name == "" || jsonvalue.Eq(name, label) {
 		return nil
 	}
 	if os.MkdirAll(state, 0o777) != nil {
@@ -328,27 +328,27 @@ func (p plugin) main() error {
 	if err != nil {
 		return err
 	}
-	var tab *pyjson.Object
+	var tab *jsonvalue.Object
 	if list, ok := or(tabs.Value("tabs"), []any{}).([]any); ok {
 		for _, item := range list {
 			value, err := get(item, "tab_id")
 			if err != nil {
 				return err
 			}
-			if pyjson.Eq(value, tabID) {
-				tab = item.(*pyjson.Object)
+			if jsonvalue.Eq(value, tabID) {
+				tab = item.(*jsonvalue.Object)
 				break
 			}
 		}
 	}
-	tabRecord := "tab-" + unsafeRecord.ReplaceAllString(pyjson.Str(tabID), "_")
+	tabRecord := "tab-" + unsafeRecord.ReplaceAllString(jsonvalue.Str(tabID), "_")
 	tabOurs, err := recorded(state, tabRecord)
 	if err != nil {
 		return err
 	}
 	// Herdr numbers unnamed tabs; any other label is a name someone chose.
-	if tab != nil && tab.Len() > 0 && (digits(pyjson.Str(or(tab.Value("label"), ""))) ||
-		pyjson.Eq(tab.Value("label"), tabOurs)) {
+	if tab != nil && tab.Len() > 0 && (digits(jsonvalue.Str(or(tab.Value("label"), ""))) ||
+		jsonvalue.Eq(tab.Value("label"), tabOurs)) {
 		if _, err := p.herdr("tab", "rename", tabID, name); err != nil {
 			return err
 		}

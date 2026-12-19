@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 type chainStart struct {
@@ -73,7 +73,7 @@ func TestAFailedPrimaryLoginWalksOnSaysSoAndRecordsItEverywhere(t *testing.T) {
 		!strings.Contains(skip["reason"].(string), "login check failed") {
 		t.Fatal(skip)
 	}
-	var starts []*pyjson.Object
+	var starts []*jsonvalue.Object
 	for _, row := range usageRowsOf(c.lanes(), "rev-a") {
 		if row.Value("ev") == "start" {
 			starts = append(starts, row)
@@ -207,7 +207,7 @@ func TestRouteNTakesThatEntryAsItIsWithoutCheckingTheOthers(t *testing.T) {
 	result := c.roleStart("rev-f", []string{"--route", "2"})
 	route := c.record("rev-f")["route"].(map[string]any)
 	if result.code != 0 || !strings.Contains(result.stdout, "FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / gemini-4-neon-high: --route 2") ||
-		strings.Contains(fileText(c.calls), "pi auth check") || pyjson.Dump(route) != `{"by": "--route 2", "index": 2, "of": 2, "skipped": []}` {
+		strings.Contains(fileText(c.calls), "pi auth check") || jsonvalue.Dump(route) != `{"by": "--route 2", "index": 2, "of": 2, "skipped": []}` {
 		t.Fatal(result, route)
 	}
 	if c.mark([]string{"mark", "agy/gemini-4-neon-high", "--hours", "1"}).code != 0 {

@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -58,7 +58,7 @@ func ConfigPath(env shared.Env) string { return shared.ConfigFile(env, "config.t
 func SelectBackend(env shared.Env) (*Selection, error) {
 	if explicit := strings.TrimSpace(env.Get("LOOMUX_BACKEND")); explicit != "" {
 		if !isBackend(explicit) {
-			return nil, fail(2, "LOOMUX_BACKEND=%s is not one of rex, herdr", pyjson.Quote(explicit))
+			return nil, fail(2, "LOOMUX_BACKEND=%s is not one of rex, herdr", jsonvalue.Quote(explicit))
 		}
 		return &Selection{explicit, "LOOMUX_BACKEND"}, nil
 	}
@@ -85,7 +85,7 @@ func SelectBackend(env shared.Env) (*Selection, error) {
 		return nil, nil
 	}
 	if !isBackend(value) {
-		return nil, fail(2, "%s: backend = %s is not one of rex, herdr", path, pyjson.Repr(tomlValue(value)))
+		return nil, fail(2, "%s: backend = %s is not one of rex, herdr", path, jsonvalue.Repr(tomlValue(value)))
 	}
 	return &Selection{value.(string), path}, nil
 }
@@ -114,7 +114,7 @@ var (
 // not valid TOML, and a file it cannot edit line by line (the result must parse to the same keys).
 func ConfigWithBackend(text, backend, where string) (string, error) {
 	if !isBackend(backend) {
-		return "", fail(2, "backend %s is not one of rex, herdr", pyjson.Quote(backend))
+		return "", fail(2, "backend %s is not one of rex, herdr", jsonvalue.Quote(backend))
 	}
 	before := map[string]any{}
 	if _, err := toml.Decode(text, &before); err != nil {
@@ -189,7 +189,7 @@ func writeConfig(path, text string) error {
 // config (a former mux/config.toml is copied there with the choice, and left as it is).
 func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	if !isBackend(backend) {
-		return fail(2, "backend %s is not one of rex, herdr (usage: %s)", pyjson.Quote(backend), SetHint)
+		return fail(2, "backend %s is not one of rex, herdr (usage: %s)", jsonvalue.Quote(backend), SetHint)
 	}
 	path, target := ConfigPath(env), shared.ConfigWriteFile(env, "config.toml")
 	if info, err := os.Lstat(path); err == nil {

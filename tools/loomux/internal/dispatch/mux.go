@@ -7,8 +7,8 @@ import (
 	"sync"
 
 	"github.com/whirmill/loomatic/internal/cli"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -58,12 +58,12 @@ func (d Deps) muxCommand(argv []string, env shared.Env) (int, error) {
 	}
 	switch {
 	case len(argv) == 2:
-		document := pyjson.NewObject("backend", nil, "reason", nil, "config", ConfigPath(env))
+		document := jsonvalue.NewObject("backend", nil, "reason", nil, "config", ConfigPath(env))
 		if selection != nil {
 			document.Set("backend", selection.Backend)
 			document.Set("reason", selection.Reason)
 		}
-		fmt.Fprintln(d.Stdout, pyjson.Dump(document))
+		fmt.Fprintln(d.Stdout, jsonvalue.Dump(document))
 	case selection == nil:
 		fmt.Fprintf(d.Stdout, "none (%s)\n", NoChoice(env))
 	default:
@@ -90,8 +90,8 @@ func positive(value string) (float64, error) {
 		seconds = 0
 	}
 	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || !(seconds > 0 && seconds <= maxTimeoutS) {
-		return 0, fmt.Errorf("not a positive number of seconds up to %s: %s", pyjson.FormatG(maxTimeoutS),
-			pyjson.Quote(value))
+		return 0, fmt.Errorf("not a positive number of seconds up to %s: %s", jsonvalue.FormatG(maxTimeoutS),
+			jsonvalue.Quote(value))
 	}
 	return seconds, nil
 }
@@ -110,7 +110,7 @@ func (d Deps) hosts(argv []string, env shared.Env) int {
 	parser.Stdout, parser.Stderr = d.Stdout, d.Stderr
 	parser.Flag(&asJSON, "print the registry as JSON (schema 1)", "--json")
 	cli.Func(parser, &timeout, positive, fmt.Sprintf("bound each backend's listing (default %s)",
-		pyjson.FormatG(defaultTimeoutS)), "--timeout").Metavar("SECONDS")
+		jsonvalue.FormatG(defaultTimeoutS)), "--timeout").Metavar("SECONDS")
 	if code, ok := parser.Run(argv); !ok {
 		return code
 	}
@@ -138,7 +138,7 @@ func (d Deps) hosts(argv []string, env shared.Env) int {
 		fmt.Fprintf(d.Stderr, "loomux hosts: %s\n", line)
 	}
 	if asJSON {
-		fmt.Fprintln(d.Stdout, pyjson.DumpIndent(document(backend, listings), 2, false))
+		fmt.Fprintln(d.Stdout, jsonvalue.DumpIndent(document(backend, listings), 2, false))
 	} else {
 		fmt.Fprintln(d.Stdout, strings.Join(table(listings), "\n"))
 	}
@@ -152,11 +152,11 @@ func optional(value *string) any {
 	return *value
 }
 
-func document(backend string, listings []shared.HostListing) *pyjson.Object {
-	byBackend := pyjson.NewObject()
+func document(backend string, listings []shared.HostListing) *jsonvalue.Object {
+	byBackend := jsonvalue.NewObject()
 	var hosts []any
 	for _, listing := range listings {
-		byBackend.Set(listing.Backend, pyjson.NewObject("command", listing.Command, "status", listing.Status,
+		byBackend.Set(listing.Backend, jsonvalue.NewObject("command", listing.Command, "status", listing.Status,
 			"error", optional(listing.Error)))
 		for _, host := range listing.Hosts {
 			hosts = append(hosts, host.Object())
@@ -169,7 +169,7 @@ func document(backend string, listings []shared.HostListing) *pyjson.Object {
 	if backend != "" {
 		chosen = backend
 	}
-	return pyjson.NewObject("schema", int64(hostsSchema), "backend", chosen, "listings", byBackend, "hosts", hosts)
+	return jsonvalue.NewObject("schema", int64(hostsSchema), "backend", chosen, "listings", byBackend, "hosts", hosts)
 }
 
 func exitStatus(backend string, listings []shared.HostListing) int {
@@ -201,9 +201,9 @@ func problems(backend string, listings []shared.HostListing) []string {
 				chosen = " (this machine's backend)"
 			}
 			lines = append(lines, fmt.Sprintf("%s: not installed%s: %s", listing.Command, chosen,
-				pyjson.Str(optional(listing.Error))))
+				jsonvalue.Str(optional(listing.Error))))
 		case "failed":
-			lines = append(lines, fmt.Sprintf("%s: %s", listing.Command, pyjson.Str(optional(listing.Error))))
+			lines = append(lines, fmt.Sprintf("%s: %s", listing.Command, jsonvalue.Str(optional(listing.Error))))
 		}
 		all = all && listing.Status == "missing"
 	}

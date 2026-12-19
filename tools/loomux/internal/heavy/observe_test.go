@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // inProcess sets the fixture's slot settings in this process's environment, a caller's LANE_HEAVY_* left out.
@@ -74,13 +74,13 @@ func TestHeavyReportRunsInProcess(t *testing.T) {
 		report.Value("lane_budget_source"), report.Value("spotlight")},
 		[]any{h.dir, 3, 7, "LANE_HEAVY_LANE_BUDGET", nil})
 	if report.Has("live") || report.Has("cpu_busy_pct") {
-		t.Fatal("live or cpu fields not asked for", pyjson.Dump(report))
+		t.Fatal("live or cpu fields not asked for", jsonvalue.Dump(report))
 	}
-	counted, err := StatusReport(func() *pyjson.Object { return pyjson.NewObject("lanes", int64(2)) }, false)
+	counted, err := StatusReport(func() *jsonvalue.Object { return jsonvalue.NewObject("lanes", int64(2)) }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want(t, pyjson.Dump(counted.Value("live")), `{"lanes": 2}`)
+	want(t, jsonvalue.Dump(counted.Value("live")), `{"lanes": 2}`)
 }
 
 // test_a_slot_record_with_an_out_of_range_pid_is_not_busy
@@ -89,7 +89,7 @@ func TestASlotRecordWithAnOutOfRangePidIsNotBusy(t *testing.T) {
 	os.MkdirAll(h.dir, 0o700)
 	os.WriteFile(filepath.Join(h.dir, "slot-1.json"),
 		[]byte(`{"pid": 1000000000000000000000000000000, "command": "x", "started": 0}`), 0o644)
-	big, _ := pyjson.Loads("1000000000000000000000000000000")
+	big, _ := jsonvalue.DecodeString("1000000000000000000000000000000")
 	if alive(big) {
 		t.Fatal("alive")
 	}
@@ -98,7 +98,7 @@ func TestASlotRecordWithAnOutOfRangePidIsNotBusy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want(t, pyjson.Dump(report.Value("slots").([]any)[0].(*pyjson.Object).Value("busy")), "false")
+	want(t, jsonvalue.Dump(report.Value("slots").([]any)[0].(*jsonvalue.Object).Value("busy")), "false")
 	done := h.run([]string{"status", "--json"})
 	want(t, done.code, 0)
 	want(t, rows(h.status(), "slots")[0]["busy"], false)

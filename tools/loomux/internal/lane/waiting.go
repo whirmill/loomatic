@@ -8,16 +8,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // SubmissionConfirmed is whether the wait may skip the ResumeMS pre-wait for work.
-func SubmissionConfirmed(marker *pyjson.Object) bool {
+func SubmissionConfirmed(marker *jsonvalue.Object) bool {
 	submitted := SubmittedOf(marker.Value("submitted"))
 	switch submitted {
 	case SubmittedWorking, SubmittedBlocked, SubmittedExited:
 		kind := ""
-		if last, ok := marker.Value("last").(*pyjson.Object); ok {
+		if last, ok := marker.Value("last").(*jsonvalue.Object); ok {
 			kind = textOf(last.Value("kind"))
 		}
 		return orDefault(kind, string(submitted)) != string(SubmittedBlocked)
@@ -42,7 +42,7 @@ func (a WaitAnswer) detailText() string { return textOf(a.Detail) }
 func OutcomeAnswer(tracker *Tracker, verdict Verdict) WaitAnswer {
 	switch verdict.Kind {
 	case OutcomeCheckpoint:
-		return WaitAnswer{"checkpoint", merge(tracker.News, pyjson.NewObject("state", orDefault(verdict.Detail,
+		return WaitAnswer{"checkpoint", merge(tracker.News, jsonvalue.NewObject("state", orDefault(verdict.Detail,
 			"unknown")))}
 	case OutcomeGone:
 		return WaitAnswer{"", "pane_gone"}
@@ -56,7 +56,7 @@ func OutcomeAnswer(tracker *Tracker, verdict Verdict) WaitAnswer {
 			if value := tracker.IdleS(time.Now()); value != nil {
 				idle = *value
 			}
-			return WaitAnswer{"job", pyjson.NewObject("job", verdict.Job.String(), "age_s", verdict.Job.AgeS,
+			return WaitAnswer{"job", jsonvalue.NewObject("job", verdict.Job.String(), "age_s", verdict.Job.AgeS,
 				"idle_s", idle, "state", orDefault(verdict.Detail, "idle"))}
 		}
 		return WaitAnswer{string(verdict.Kind), nil}
@@ -83,10 +83,10 @@ func sortedKeys(set map[string]bool) []string {
 	return out
 }
 
-func noticeOf(marker *pyjson.Object) bool { return marker.Truthy("notice") }
+func noticeOf(marker *jsonvalue.Object) bool { return marker.Truthy("notice") }
 
 // eventFileWait is FileWait on the multiplexer's event stream.
-func eventFileWait(lane, path string, marker *pyjson.Object, deadline time.Time, alive func() bool) (WaitAnswer,
+func eventFileWait(lane, path string, marker *jsonvalue.Object, deadline time.Time, alive func() bool) (WaitAnswer,
 	error) {
 	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
 	if err != nil {
@@ -108,7 +108,7 @@ func eventFileWait(lane, path string, marker *pyjson.Object, deadline time.Time,
 
 // FileWait waits until the result file is complete ("result") or the lane is blocked (without a file: until it
 // settles); a newer checkpoint ends it too.
-func FileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+func FileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
 	Reported, ReportedKnown = nil, false
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
 	mux, err := CurrentBackend()
@@ -144,7 +144,7 @@ func FileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive fun
 		if verdict.Ends {
 			return OutcomeAnswer(tracker, verdict), nil
 		}
-		left := int(pyjson.RoundInt(float64(time.Until(deadline)) / float64(time.Millisecond)))
+		left := int(jsonvalue.RoundInt(float64(time.Until(deadline)) / float64(time.Millisecond)))
 		if left <= 0 {
 			return WaitAnswer{"", "timeout"}, nil
 		}
@@ -172,16 +172,16 @@ func nilIfEmpty(text string) any {
 }
 
 // tell is what this wait tells its caller about the lane's send (written once it has it).
-func tell(view *View, kind string, fields *pyjson.Object) {
-	Stage(view, kind, merge(pyjson.NewObject("via", "wait"), fields))
+func tell(view *View, kind string, fields *jsonvalue.Object) {
+	Stage(view, kind, merge(jsonvalue.NewObject("via", "wait"), fields))
 }
 
 // Finished is the result line there: let the lane finish its turn, then report (and close).
-func Finished(view *View, lane, path string, marker *pyjson.Object, note string, closeOnDone bool,
-	reported map[string]bool, snapshot *pyjson.Object, seen *pyjson.Object) (string, error) {
+func Finished(view *View, lane, path string, marker *jsonvalue.Object, note string, closeOnDone bool,
+	reported map[string]bool, snapshot *jsonvalue.Object, seen *jsonvalue.Object) (string, error) {
 	if seen == nil {
 		line, sha := ReadResult(path)
-		seen = pyjson.NewObject("line", strOrNone(line), "sha256", strOrNone(sha))
+		seen = jsonvalue.NewObject("line", strOrNone(line), "sha256", strOrNone(sha))
 	}
 	state, failure, err := waitingState(lane, SettledUntil, SettleMS)
 	if err != nil {
@@ -213,16 +213,16 @@ func Finished(view *View, lane, path string, marker *pyjson.Object, note string,
 	if view.DeliveredElsewhere(sha) {
 		again = " (already delivered before: given again)"
 	}
-	message := fmt.Sprintf("%s lane %s: %s ends with %s%s.%s%s %s", MuxLabel(), lane, path, pyjson.Quote(cut(line,
+	message := fmt.Sprintf("%s lane %s: %s ends with %s%s.%s%s %s", MuxLabel(), lane, path, jsonvalue.Quote(cut(line,
 		160)), again, after, note, ResultStep(lane, line, closeOnDone))
-	var counts *pyjson.Object
+	var counts *jsonvalue.Object
 	var texts []any
-	if spec, ok := marker.Value("checkpoints").(*pyjson.Object); ok && spec.Len() > 0 {
+	if spec, ok := marker.Value("checkpoints").(*jsonvalue.Object); ok && spec.Len() > 0 {
 		news := CheckpointNews(spec)
-		if items, _ := pyjson.List(news.Value("texts")); len(items) > 0 {
+		if items, _ := jsonvalue.List(news.Value("texts")); len(items) > 0 {
 			texts = items
 			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
-			counts = merge(spec, pyjson.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
+			counts = merge(spec, jsonvalue.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
 		}
 	}
 	var settled any
@@ -231,7 +231,7 @@ func Finished(view *View, lane, path string, marker *pyjson.Object, note string,
 	} else if failure == "timeout" {
 		settled = "working"
 	}
-	fields := pyjson.NewObject("line", line, "sha256", strOrNone(sha), "file", path, "state", settled,
+	fields := jsonvalue.NewObject("line", line, "sha256", strOrNone(sha), "file", path, "state", settled,
 		"checkpoints", nilObject(counts), "reported", nilSet(reported))
 	tell(view, "result", fields)
 	if closeOnDone {
@@ -255,7 +255,7 @@ func Finished(view *View, lane, path string, marker *pyjson.Object, note string,
 
 // closeOnDoneLane closes the lane (a coordinator lane with live lanes of its own is left open, as close without
 // --cascade leaves it).
-func closeOnDoneLane(lane string, snapshot *pyjson.Object) (string, error) {
+func closeOnDoneLane(lane string, snapshot *jsonvalue.Object) (string, error) {
 	cascaded, err := Cascade(lane, snapshot, false)
 	if err != nil {
 		return "", err
@@ -275,7 +275,7 @@ func orZero(value any) any {
 }
 
 // nilObject is an object field: nil (None) for a nil object.
-func nilObject(object *pyjson.Object) any {
+func nilObject(object *jsonvalue.Object) any {
 	if object == nil {
 		return nil
 	}
@@ -291,7 +291,7 @@ func nilSet(set map[string]bool) any {
 }
 
 // WaitMessage is the wait's outcome; a lane machine that cannot be reached is reported, the lane untouched.
-func WaitMessage(lane string, minutes float64, note string, closeOnDone, checkpoints bool, snapshot *pyjson.Object,
+func WaitMessage(lane string, minutes float64, note string, closeOnDone, checkpoints bool, snapshot *jsonvalue.Object,
 	view *View) string {
 	message, err := LaneWaitMessage(lane, minutes, note, closeOnDone, checkpoints, snapshot, view)
 	if err != nil {
@@ -307,8 +307,8 @@ func WaitMessage(lane string, minutes float64, note string, closeOnDone, checkpo
 
 // LaneWaitMessage lets the lane resume, runs the bounded wait and describes its outcome.
 func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, checkpoints bool,
-	snapshot *pyjson.Object, view *View) (string, error) {
-	timeout := int(pyjson.RoundInt(minutes * 60_000))
+	snapshot *jsonvalue.Object, view *View) (string, error) {
+	timeout := int(jsonvalue.RoundInt(minutes * 60_000))
 	rearm := RearmCommand(lane)
 	if view == nil {
 		view = ViewOf(lane, DeliveryCaller(nil), snapshot, true)
@@ -322,14 +322,14 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 		marker.Delete("checkpoints")
 	}
 	marker.Set("notice", true)
-	prior, _ := marker.Value("delivered").(*pyjson.Object)
-	unread := func() *pyjson.Object {
+	prior, _ := marker.Value("delivered").(*jsonvalue.Object)
+	unread := func() *jsonvalue.Object {
 		if resultFile == "" {
 			return nil
 		}
 		line, sha := ReadResult(resultFile)
-		if line != "" && !BeforeSend(marker, sha) && !pyjson.Eq(sha, prior.Value("sha256")) {
-			return pyjson.NewObject("line", line, "sha256", sha)
+		if line != "" && !BeforeSend(marker, sha) && !jsonvalue.Eq(sha, prior.Value("sha256")) {
+			return jsonvalue.NewObject("line", line, "sha256", sha)
 		}
 		return nil
 	}
@@ -351,9 +351,9 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	if resumed == "working" {
 		kept := []any{}
 		previous := map[string]bool{}
-		items, _ := pyjson.List(marker.Value("reported"))
+		items, _ := jsonvalue.List(marker.Value("reported"))
 		for _, item := range items {
-			previous[pyjson.Str(item)] = true
+			previous[jsonvalue.Str(item)] = true
 		}
 		for _, kind := range sortedKeys(previous) {
 			if !Once[Outcome(kind)] {
@@ -381,10 +381,10 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 			if state == "result" {
 				return Finished(view, lane, resultFile, marker, note, closeOnDone, reported, snapshot, nil)
 			}
-			if found, ok := failure.(*pyjson.Object); state == "checkpoint" && ok {
-				texts, _ := pyjson.List(found.Value("texts"))
-				tell(view, "checkpoint", pyjson.NewObject("texts", orList(texts), "state", found.Value("state"),
-					"checkpoints", merge(spec, pyjson.NewObject("log", orZero(found.Value("log")), "lines",
+			if found, ok := failure.(*jsonvalue.Object); state == "checkpoint" && ok {
+				texts, _ := jsonvalue.List(found.Value("texts"))
+				tell(view, "checkpoint", jsonvalue.NewObject("texts", orList(texts), "state", found.Value("state"),
+					"checkpoints", merge(spec, jsonvalue.NewObject("log", orZero(found.Value("log")), "lines",
 						orZero(found.Value("lines")))), "reported", nilSet(reported), "kinds", found.Value("kinds")))
 				return CheckpointMessage(lane, found, note), nil
 			}
@@ -395,32 +395,32 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 			}
 			state, failure = settled, nilIfEmpty(why)
 		}
-		told := pyjson.NewObject("reported", nilSet(reported))
+		told := jsonvalue.NewObject("reported", nilSet(reported))
 		detail := textOf(failure)
 		switch {
 		case state == "failed":
 			spent, fields := waitQuotaOnFailure(lane, failure, "wait")
-			tell(view, "failed", merge(pyjson.NewObject("line", failure), told, fields))
+			tell(view, "failed", merge(jsonvalue.NewObject("line", failure), told, fields))
 			before := ""
 			if resultFile != "" {
 				before = fmt.Sprintf(" before %s ended with a RESULT: line", resultFile)
 			}
 			return fmt.Sprintf("%s lane %s settled on a harness error%s: %s.%s Read its pane first (%s read %s): if "+
 				"it only waits on its own job, re-arm with %s; otherwise fix the cause or report it, then send again.%s",
-				MuxLabel(), lane, before, pyjson.Quote(cut(detail, 200)), note, Tool, lane, rearm, spent), nil
+				MuxLabel(), lane, before, jsonvalue.Quote(cut(detail, 200)), note, Tool, lane, rearm, spent), nil
 		case state == "job":
-			if found, ok := failure.(*pyjson.Object); ok {
-				tell(view, "job", merge(pyjson.NewObject("job", found.Value("job"), "age_s", found.Value("age_s"),
+			if found, ok := failure.(*jsonvalue.Object); ok {
+				tell(view, "job", merge(jsonvalue.NewObject("job", found.Value("job"), "age_s", found.Value("age_s"),
 					"idle_s", found.Value("idle_s"), "state", found.Value("state")), told))
 				Checkpointed, Notice = true, true
 				return JobMessage(lane, resultFile, found, note, rearm), nil
 			}
 		case state == "quiet":
-			tell(view, "quiet", merge(pyjson.NewObject("line", failure), told))
+			tell(view, "quiet", merge(jsonvalue.NewObject("line", failure), told))
 			return fmt.Sprintf("%s lane %s has been idle for %s min without a RESULT: line in %s and without a "+
 				"background job of its own; its screen ends with %s.%s Read its pane (%s read %s): if it still waits "+
 				"on a job of its own, re-arm with %s; otherwise answer or report.", MuxLabel(), lane,
-				pyjson.FormatG(IdleGraceS/60), orDefault(resultFile, "None"), pyjson.Quote(cut(detail, 200)), note, Tool,
+				jsonvalue.FormatG(IdleGraceS/60), orDefault(resultFile, "None"), jsonvalue.Quote(cut(detail, 200)), note, Tool,
 				lane, rearm), nil
 		}
 		if state != "" {
@@ -428,14 +428,14 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 				dialog := ""
 				fields := told.Copy()
 				if detail != "" {
-					dialog = fmt.Sprintf(" The dialog says: %s.", pyjson.Quote(cut(detail, 300)))
+					dialog = fmt.Sprintf(" The dialog says: %s.", jsonvalue.Quote(cut(detail, 300)))
 					fields.Set("dialog", cut(detail, 300))
 				}
 				tell(view, "blocked", fields)
 				return fmt.Sprintf("%s lane %s settled: blocked.%s%s Read the dialog in full (%s read %s): %s. Then "+
 					"re-arm with %s.", MuxLabel(), lane, dialog, note, Tool, lane, DialogRule, rearm), nil
 			}
-			tell(view, "settled", merge(pyjson.NewObject("state", state), told))
+			tell(view, "settled", merge(jsonvalue.NewObject("state", state), told))
 			return fmt.Sprintf("%s lane %s settled: %s.%s %s", MuxLabel(), lane, state, note,
 				strings.ReplaceAll(ToolWords(ReadResultHint), "{lane}", lane)), nil
 		}
@@ -445,7 +445,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 		if seen := unread(); seen != nil {
 			return Finished(view, lane, resultFile, marker, note, closeOnDone, nil, snapshot, seen)
 		}
-		tell(view, "gone", pyjson.NewObject())
+		tell(view, "gone", jsonvalue.NewObject())
 	}
 	backend, _ := CurrentBackend()
 	unresponsive := "\x00"
@@ -455,7 +455,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	switch {
 	case errorText == "timeout":
 		return fmt.Sprintf("%s lane %s: the %s-minute wait timed out.%s Inspect the lane, then re-arm with %s or "+
-			"report; never drop it.", MuxLabel(), lane, pyjson.FormatG(minutes), note, rearm), nil
+			"report; never drop it.", MuxLabel(), lane, jsonvalue.FormatG(minutes), note, rearm), nil
 	case errorText == "coordinator_gone":
 		return fmt.Sprintf("%s lane %s: the waiting coordinator went away.%s", MuxLabel(), lane, note), nil
 	case errorText != "" && strings.HasPrefix(errorText, unresponsive):
@@ -472,7 +472,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	}
 	shown := "None"
 	if failure != nil {
-		shown = pyjson.Str(failure)
+		shown = jsonvalue.Str(failure)
 	}
 	return fmt.Sprintf("%s lane %s: the wait failed (%s).%s Inspect the lane and its pane.", MuxLabel(), lane, shown,
 		note), nil
@@ -486,7 +486,7 @@ func orList(items []any) []any {
 }
 
 // JobMessage is the job notice: idle past JobNoticeS on its own background job, not settled (exit 4).
-func JobMessage(lane, resultFile string, found *pyjson.Object, note, rearm string) string {
+func JobMessage(lane, resultFile string, found *jsonvalue.Object, note, rearm string) string {
 	missing := "without settling"
 	if resultFile != "" {
 		missing = "without a RESULT: line in " + resultFile
@@ -494,8 +494,8 @@ func JobMessage(lane, resultFile string, found *pyjson.Object, note, rearm strin
 	return fmt.Sprintf("%s lane %s: JOB NOTICE: %s for %s min on its own background job %s, running %s min, %s.%s Not "+
 		"settled, reported once per send: read its pane (%s read %s); if it still needs that job, re-arm with %s; if "+
 		"it waits on nothing (a stray watcher or dev server), answer or tell it to stop the job.", MuxLabel(), lane,
-		orDefault(found.Str("state"), "idle"), pyjson.FormatF(floatOf(found.Value("idle_s"))/60, 0),
-		pyjson.Str(found.Value("job")), pyjson.FormatF(floatOf(found.Value("age_s"))/60, 0), missing, note, Tool, lane,
+		orDefault(found.Str("state"), "idle"), jsonvalue.FormatF(floatOf(found.Value("idle_s"))/60, 0),
+		jsonvalue.Str(found.Value("job")), jsonvalue.FormatF(floatOf(found.Value("age_s"))/60, 0), missing, note, Tool, lane,
 		rearm)
 }
 
@@ -511,7 +511,7 @@ func waitingState(target string, until []string, timeoutMS int) (string, string,
 	return WaitState(target, until, timeoutMS)
 }
 
-func waitingFileWait(lane, path string, marker *pyjson.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+func waitingFileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
 	if waitTrace != nil {
 		waitTrace("file_wait", nil)
 	}

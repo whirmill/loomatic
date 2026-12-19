@@ -7,8 +7,8 @@
 // json.dumps, LoadsTOML tomllib.loads (tables in document order), Repr repr(), Str str(), Equal ==, Truthy bool(),
 // DeepCopy copy.deepcopy.
 //
-// The helpers come from the discord pilot (tools/discord/internal/pyjson, pyval), extended for the installer: an
-// own JSON reader (json.loads' NaN, Infinity and duplicate keys), sort_keys and the TOML reader.
+// The helpers come from the discord pilot (its pyjson, now internal/jsonvalue, and pyval), extended for the installer:
+// an own JSON reader (json.loads' NaN, Infinity and duplicate keys), sort_keys and the TOML reader.
 package py
 
 import (

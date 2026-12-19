@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const (
@@ -218,7 +218,7 @@ func TestRerouteClosesRestartsOnTheNextRouteAndResendsTheBrief(t *testing.T) {
 	if !strings.Contains(prompt, "Read and follow "+before["brief"].(string)+". Write your whole result to "+before["brief_result"].(string)+";") ||
 		!strings.Contains(prompt, "The previous lane rev-r stopped on its route's quota or credit limit (agy/gemini-4-neon-high: ⚠ Individual quota reached.") ||
 		!strings.Contains(prompt, "run `git status` first") || !strings.Contains(done.stdout, "next: arm a wait on it: lane wait rev-r (Claude Code") ||
-		pyjson.ReadObject(r.lanes()+"/rev-r/.meta/assignment.json").Value("result_path") != before["brief_result"] {
+		jsonvalue.ReadObject(r.lanes()+"/rev-r/.meta/assignment.json").Value("result_path") != before["brief_result"] {
 		t.Fatal(prompt)
 	}
 	again := r.reroute([]string{"rev-r", "--reason", "again"})

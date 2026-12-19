@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -60,7 +60,7 @@ func parseISO(text string) (time.Time, error) {
 			return stamp, nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("Invalid isoformat string: %s", pyjson.Quote(text))
+	return time.Time{}, fmt.Errorf("Invalid isoformat string: %s", jsonvalue.Quote(text))
 }
 
 // logged is one checkpoint of a lane's log.
@@ -84,9 +84,9 @@ func LoggedCheckpoints(lane string) []logged {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		entry := pyjson.LoadsObject(line)
+		entry := jsonvalue.DecodeObject(line)
 		if entry != nil && entry.Has("text") {
-			out = append(out, logged{pyjson.Str(entry.Value("text")), CheckpointKind(entry.Value("kind")),
+			out = append(out, logged{jsonvalue.Str(entry.Value("text")), CheckpointKind(entry.Value("kind")),
 				CheckpointTime(entry.Value("time"))})
 		} else {
 			out = append(out, logged{strings.TrimSpace(line), Summary, nil})
@@ -96,16 +96,16 @@ func LoggedCheckpoints(lane string) []logged {
 }
 
 // CheckpointCounts is the baseline: how many checkpoints there are now.
-func CheckpointCounts(spec *pyjson.Object) *pyjson.Object {
-	return pyjson.NewObject("log", len(LoggedCheckpoints(textOf(spec.Value("lane")))), "lines", 0)
+func CheckpointCounts(spec *jsonvalue.Object) *jsonvalue.Object {
+	return jsonvalue.NewObject("log", len(LoggedCheckpoints(textOf(spec.Value("lane")))), "lines", 0)
 }
 
 // CheckpointNews is the counts now and the checkpoints recorded after the baseline in spec.
-func CheckpointNews(spec *pyjson.Object) *pyjson.Object {
+func CheckpointNews(spec *jsonvalue.Object) *jsonvalue.Object {
 	all := LoggedCheckpoints(textOf(spec.Value("lane")))
 	base := 0
-	if pyjson.Truthy(spec.Value("log")) {
-		number, _ := pyjson.Float(spec.Value("log"))
+	if jsonvalue.Truthy(spec.Value("log")) {
+		number, _ := jsonvalue.Float(spec.Value("log"))
 		base = int(number)
 	}
 	fresh := all[min(max(base, 0), len(all)):]
@@ -125,21 +125,21 @@ func CheckpointNews(spec *pyjson.Object) *pyjson.Object {
 	if earliest != nil {
 		at = *earliest
 	}
-	return pyjson.NewObject("log", len(all), "lines", 0, "texts", texts, "kinds", kinds, "checkpoint_t", at)
+	return jsonvalue.NewObject("log", len(all), "lines", 0, "texts", texts, "kinds", kinds, "checkpoint_t", at)
 }
 
 // CheckpointText is the texts joined for an outcome.
 func CheckpointText(texts []any) string {
 	var parts []string
 	for _, text := range texts {
-		parts = append(parts, cut(collapseSpaces(pyjson.Str(text)), 500))
+		parts = append(parts, cut(collapseSpaces(jsonvalue.Str(text)), 500))
 	}
 	return orDefault(cut(strings.Join(parts, " | "), 1500), "(empty)")
 }
 
 // CheckpointSpec is what this wait watches for checkpoints, with its baseline; nil for a lane with no name, or when
 // watched is false.
-func CheckpointSpec(lane string, marker *pyjson.Object, fresh, watched bool) *pyjson.Object {
+func CheckpointSpec(lane string, marker *jsonvalue.Object, fresh, watched bool) *jsonvalue.Object {
 	if !watched {
 		return nil
 	}
@@ -152,12 +152,12 @@ func CheckpointSpec(lane string, marker *pyjson.Object, fresh, watched bool) *py
 	if name == "" {
 		return nil
 	}
-	spec := pyjson.NewObject("lane", name, "file", nil, "pattern", CheckpointPat)
-	old, ok := marker.Value("checkpoints").(*pyjson.Object)
+	spec := jsonvalue.NewObject("lane", name, "file", nil, "pattern", CheckpointPat)
+	old, ok := marker.Value("checkpoints").(*jsonvalue.Object)
 	if !fresh && ok {
 		same := true
 		for _, key := range []string{"lane", "file", "pattern"} {
-			if !pyjson.Eq(old.Value(key), spec.Value(key)) {
+			if !jsonvalue.Eq(old.Value(key), spec.Value(key)) {
 				same = false
 			}
 		}
@@ -166,16 +166,16 @@ func CheckpointSpec(lane string, marker *pyjson.Object, fresh, watched bool) *py
 		}
 	}
 	counts := CheckpointCounts(spec)
-	number, _ := pyjson.Int(counts.Value("log"))
-	lines, _ := pyjson.Int(counts.Value("lines"))
+	number, _ := jsonvalue.Int(counts.Value("log"))
+	lines, _ := jsonvalue.Int(counts.Value("lines"))
 	spec.Set("log", int(number)).Set("lines", int(lines))
 	return spec
 }
 
 // CheckpointMessage is the outcome of a checkpoint that ended the wait.
-func CheckpointMessage(lane string, found *pyjson.Object, note string) string {
+func CheckpointMessage(lane string, found *jsonvalue.Object, note string) string {
 	Checkpointed = true
-	texts, _ := pyjson.List(found.Value("texts"))
+	texts, _ := jsonvalue.List(found.Value("texts"))
 	return fmt.Sprintf("%s lane %s: CHECKPOINT %s (still %s); re-arm: %s.%s The lane keeps working: act on the "+
 		"checkpoint, then re-arm.", MuxLabel(), lane, CheckpointText(texts), orDefault(found.Str("state"), "unknown"),
 		RearmCommand(lane), note)
@@ -209,7 +209,7 @@ func RecordCheckpoint(text, kind string) error {
 		return Fail("not run from a %s pane this machine's %s knows (%s=%s): only a lane records checkpoints, in its "+
 			"own pane", MuxLabel(), MuxLabel(), paneEnv, orDefault(OwnPaneEnv(), "(unset)"))
 	}
-	pane := pyjson.Str(own.Value("pane_id"))
+	pane := jsonvalue.Str(own.Value("pane_id"))
 	name := ""
 	if backend, err := CurrentBackend(); err == nil {
 		name, _ = backend.AgentName(pane)
@@ -229,9 +229,9 @@ func RecordCheckpoint(text, kind string) error {
 	if err != nil {
 		return err
 	}
-	row := pyjson.NewObject("time", time.Now().Format("2006-01-02T15:04:05-0700"), "pane", pane, "kind", kind,
+	row := jsonvalue.NewObject("time", time.Now().Format("2006-01-02T15:04:05-0700"), "pane", pane, "kind", kind,
 		"text", text)
-	_, err = file.WriteString(pyjson.Dump(row) + "\n")
+	_, err = file.WriteString(jsonvalue.Dump(row) + "\n")
 	file.Close()
 	if err != nil {
 		return err

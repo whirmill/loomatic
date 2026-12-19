@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const codexResult = "findings\nRESULT: done\n"
@@ -43,7 +43,7 @@ func (e *engine) finishedPane() (string, string) {
 }
 
 // recordAndCursor is the pane's assignment record and the coordinator's cursor for its send.
-func (e *engine) recordAndCursor(pane string) (*pyjson.Object, *pyjson.Object) {
+func (e *engine) recordAndCursor(pane string) (*jsonvalue.Object, *jsonvalue.Object) {
 	record, directory := e.assignment(pane, "")
 	if record == nil {
 		e.t.Fatal("no record")
@@ -53,8 +53,8 @@ func (e *engine) recordAndCursor(pane string) (*pyjson.Object, *pyjson.Object) {
 }
 
 // usageOf is the usage rows of one event.
-func (e *engine) usageOf(ev string) []*pyjson.Object {
-	var out []*pyjson.Object
+func (e *engine) usageOf(ev string) []*jsonvalue.Object {
+	var out []*jsonvalue.Object
 	for _, row := range usageRowsOf(e.base+"/state/lane", "") {
 		if row.Value("ev") == ev {
 			out = append(out, row)
@@ -122,7 +122,7 @@ func detachedWatch(t *testing.T) {
 func (e *engine) keyedLane(lane string) (string, Instance, string) {
 	pane := e.lane(lane, "idle")
 	where := e.where(pane)
-	e.updateStart(lane, func(data *pyjson.Object) { data.Set("server", where.Server); data.Set("instance", where.Instance) })
+	e.updateStart(lane, func(data *jsonvalue.Object) { data.Set("server", where.Server); data.Set("instance", where.Instance) })
 	if code, out, errs := e.run("send", lane, "task", "--no-wait", "--new-result"); code != 0 {
 		e.t.Fatal(out, errs)
 	}
@@ -193,10 +193,10 @@ func TestAWatchOverMachinesWhoseCodexWakeFallsBackAnnouncesItsLocalResults(t *te
 		anyForwarded = func([]string) bool { return true }
 		fanOutWatch = func(lanes []string, minutes float64) (string, int, []*Pending) {
 			found := ViewOf("lane-m", e.fake.Own, nil, false)
-			row := exported(&staged{View: found, Kind: "result", Fields: pyjson.NewObject("sha256", sha(path), "line",
+			row := exported(&staged{View: found, Kind: "result", Fields: jsonvalue.NewObject("sha256", sha(path), "line",
 				"RESULT: done", "state", "idle", "file", path)})
 			answer := &Answer{Code: 0, Stdout: "Lane lane-m: " + path + " ends with 'RESULT: done'.\n",
-				Trailer: pyjson.NewObject("deliveries", []any{row})}
+				Trailer: jsonvalue.NewObject("deliveries", []any{row})}
 			return answer.Stdout, 0, []*Pending{{Answer: answer, Lanes: []string{"lane-m"}, Local: true, Who: e.fake.Own}}
 		}
 		code, out, errs := e.run("watch", "lane-m", "far-b", "--thread", "t-4", "--timeout-min", "0.05")

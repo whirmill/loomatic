@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // Repo is the checkout's root (the directory of go.mod).
@@ -104,7 +104,7 @@ func IsFile(path string) bool {
 // Loads decodes Python-compatible JSON (ordered objects, Python numbers), failing the test on an error.
 func Loads(t testing.TB, text string) any {
 	t.Helper()
-	value, err := pyjson.Loads(text)
+	value, err := jsonvalue.Loads(text)
 	if err != nil {
 		t.Fatalf("invalid JSON (%v): %q", err, text)
 	}
@@ -127,7 +127,7 @@ func Object(t testing.TB, text string) py.Object {
 // Dumps is json.dumps(value) (", " and ": ", ASCII-escaped, a py.Object's key order kept).
 func Dumps(t testing.TB, value any) string {
 	t.Helper()
-	text, err := pyjson.Dumps(value, jsonout.Options{})
+	text, err := jsonvalue.Dumps(value, jsonout.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestAnAgentGetStoppedByAReplacementIsTheWaitStopped(t *testing.T) {
@@ -220,7 +220,7 @@ func TestDetachedWaitOutlivesTheCaller(t *testing.T) {
 	waitFor15(func() bool { return len(f.waitPids()) > 0 })
 	waits := map[int64]bool{}
 	for _, path := range f.waitPids() {
-		pid, _ := pyjson.Int(pyjson.ReadObject(path).Value("pid"))
+		pid, _ := jsonvalue.Int(jsonvalue.ReadObject(path).Value("pid"))
 		waits[pid] = true
 	}
 	holding := len(waits) > 0

@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -53,14 +53,14 @@ type Target struct {
 type Answer struct {
 	Code    int
 	Stdout  string
-	Trailer *pyjson.Object
+	Trailer *jsonvalue.Object
 	Stderr  string
 }
 
 // Refused is the trailer's error ("" for none).
 func (a *Answer) Refused() string {
 	if a.Trailer != nil && a.Trailer.Truthy("error") {
-		return pyjson.Str(a.Trailer.Value("error"))
+		return jsonvalue.Str(a.Trailer.Value("error"))
 	}
 	return ""
 }
@@ -101,7 +101,7 @@ func Resolve(machine string) (Target, error) {
 		}
 		kind := shared.HostKinds[backend]
 		if found == nil {
-			problems = append([]string{fmt.Sprintf("no %s %s (%s)", kind, pyjson.Quote(machine), listing.Command)},
+			problems = append([]string{fmt.Sprintf("no %s %s (%s)", kind, jsonvalue.Quote(machine), listing.Command)},
 				problems...)
 			continue
 		}
@@ -117,7 +117,7 @@ func Resolve(machine string) (Target, error) {
 	}
 	what := strings.Join(problems, "; ")
 	if what == "" {
-		what = "no saved machine " + pyjson.Quote(machine)
+		what = "no saved machine " + jsonvalue.Quote(machine)
 	}
 	return Target{}, Fail("%s (loomux hosts): saving one is the user's: rex server install --label %s ssh://USER@HOST, "+
 		"or herdr machine add", what, machine)
@@ -134,7 +134,7 @@ func derefOr(value *string, fallback string) string {
 func PointerPath(lane string) string { return StatePath(lane, pointerKind) }
 
 // Pointer is the lane's pointer here: it runs on another machine; nil for any other name.
-func Pointer(lane string) *pyjson.Object {
+func Pointer(lane string) *jsonvalue.Object {
 	if !LaneName.MatchString(lane) {
 		return nil
 	}
@@ -157,13 +157,13 @@ func Pointers() []LaneRecordPair {
 }
 
 // TargetOf is the target a pointer names.
-func TargetOf(record *pyjson.Object) Target {
-	return Target{pyjson.Str(record.Value("machine")), record.Str("backend"), record.Str("target"), false}
+func TargetOf(record *jsonvalue.Object) Target {
+	return Target{jsonvalue.Str(record.Value("machine")), record.Str("backend"), record.Str("target"), false}
 }
 
 // Expected is the instance a pointer binds: its block and start identity there.
-func Expected(record *pyjson.Object) *pyjson.Object {
-	out := pyjson.NewObject()
+func Expected(record *jsonvalue.Object) *jsonvalue.Object {
+	out := jsonvalue.NewObject()
 	for _, key := range []string{"pane_id", "generation", "started"} {
 		if value, ok := record.Get(key); ok {
 			out.Set(key, value)
@@ -173,10 +173,10 @@ func Expected(record *pyjson.Object) *pyjson.Object {
 }
 
 // WritePointer writes the lane's pointer here.
-func WritePointer(lane string, target Target, identity *pyjson.Object, coordinator string) error {
-	data := merge(identity, pyjson.NewObject("machine", target.Label, "backend", strOrNone(target.Backend),
+func WritePointer(lane string, target Target, identity *jsonvalue.Object, coordinator string) error {
+	data := merge(identity, jsonvalue.NewObject("machine", target.Label, "backend", strOrNone(target.Backend),
 		"target", strOrNone(target.SSHTarget), "coordinator", strOrNone(coordinator), "forwarded",
-		pyjson.Round(now(), 3)))
+		jsonvalue.Round(now(), 3)))
 	path := PointerPath(lane)
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err
@@ -185,9 +185,9 @@ func WritePointer(lane string, target Target, identity *pyjson.Object, coordinat
 }
 
 // DropPointer removes the lane's pointer (only the instance record names, when given) and the cursors kept here.
-func DropPointer(lane string, record *pyjson.Object) bool {
+func DropPointer(lane string, record *jsonvalue.Object) bool {
 	current := Pointer(lane)
-	if current == nil || (record != nil && !pyjson.Eq(Expected(current), Expected(record))) {
+	if current == nil || (record != nil && !jsonvalue.Eq(Expected(current), Expected(record))) {
 		return false
 	}
 	os.Remove(PointerPath(lane))
@@ -196,8 +196,8 @@ func DropPointer(lane string, record *pyjson.Object) bool {
 }
 
 // cursorOf is who's cursor of lane kept here, as a forwarded command carries it.
-func cursorOf(lane, who string) *pyjson.Object {
-	data := pyjson.NewObject("who", who)
+func cursorOf(lane, who string) *jsonvalue.Object {
+	data := jsonvalue.NewObject("who", who)
 	if who != DefaultCaller {
 		if meta, err := LaneMeta(lane); err == nil {
 			if path, err := CursorPath(meta, who); err == nil {
@@ -214,10 +214,10 @@ func cursorOf(lane, who string) *pyjson.Object {
 func applyAnswer(answer *Answer) { applyQuota(answer.Trailer) }
 
 // applyQuota keeps here the quota markers a forwarded command set there.
-func applyQuota(trailer *pyjson.Object) {
-	items, _ := pyjson.List(trailer.Value("quota"))
+func applyQuota(trailer *jsonvalue.Object) {
+	items, _ := jsonvalue.List(trailer.Value("quota"))
 	for _, item := range items {
-		marker, ok := item.(*pyjson.Object)
+		marker, ok := item.(*jsonvalue.Object)
 		if !ok {
 			continue
 		}
@@ -237,28 +237,28 @@ type Command struct {
 	Argv    []string
 	Files   []any
 	Lanes   []string
-	Expect  *pyjson.Object
-	Cursors *pyjson.Object
-	Start   *pyjson.Object
+	Expect  *jsonvalue.Object
+	Cursors *jsonvalue.Object
+	Start   *jsonvalue.Object
 	Held    bool
-	Caller  *pyjson.Object
+	Caller  *jsonvalue.Object
 	Who     string
 }
 
 // NewCommand is Command(argv) with its defaults.
 func NewCommand(argv ...string) *Command {
-	return &Command{Argv: argv, Files: []any{}, Expect: pyjson.NewObject(), Cursors: pyjson.NewObject(),
-		Start: pyjson.NewObject(), Caller: pyjson.NewObject(), Who: DefaultCaller}
+	return &Command{Argv: argv, Files: []any{}, Expect: jsonvalue.NewObject(), Cursors: jsonvalue.NewObject(),
+		Start: jsonvalue.NewObject(), Caller: jsonvalue.NewObject(), Who: DefaultCaller}
 }
 
 // File adds a file to the envelope: the word that stands for it.
-func (c *Command) File(item *pyjson.Object) string {
+func (c *Command) File(item *jsonvalue.Object) string {
 	c.Files = append(c.Files, item)
 	return fmt.Sprintf("%s%d", FileMark, len(c.Files)-1)
 }
 
 // TextFile is a local text file argument for the envelope.
-func TextFile(path string) (*pyjson.Object, error) {
+func TextFile(path string) (*jsonvalue.Object, error) {
 	data, err := os.ReadFile(expandUser(path))
 	if err != nil {
 		return nil, Fail("%s: %s", path, osErrorText(err))
@@ -270,11 +270,11 @@ func TextFile(path string) (*pyjson.Object, error) {
 	if !utf8Valid(text) {
 		return nil, Fail("%s: 'utf-8' codec can't decode bytes: invalid start byte", path)
 	}
-	return pyjson.NewObject("name", filepath.Base(path), "text", text), nil
+	return jsonvalue.NewObject("name", filepath.Base(path), "text", text), nil
 }
 
 // BinaryFile is put's source for the envelope.
-func BinaryFile(path, name string) (*pyjson.Object, error) {
+func BinaryFile(path, name string) (*jsonvalue.Object, error) {
 	data, err := os.ReadFile(expandUser(path))
 	if err != nil {
 		return nil, Fail("put: %s: %s", path, osErrorText(err))
@@ -282,25 +282,25 @@ func BinaryFile(path, name string) (*pyjson.Object, error) {
 	if len(data) > PutMax {
 		return nil, Fail("put: %d bytes is above the %d-byte bound", len(data), PutMax)
 	}
-	return pyjson.NewObject("name", name, "b64", base64.StdEncoding.EncodeToString(data)), nil
+	return jsonvalue.NewObject("name", name, "b64", base64.StdEncoding.EncodeToString(data)), nil
 }
 
 // callerObject is who forwards: this machine, the coordinator pane and the lane it runs in.
-func callerObject() *pyjson.Object {
+func callerObject() *jsonvalue.Object {
 	pane := CoordinatorPane()
 	if Sub != nil {
 		pane = Sub.Pane
 	}
-	data := pyjson.NewObject("machine", ThisMachine(), "pane", strOrNone(pane))
+	data := jsonvalue.NewObject("machine", ThisMachine(), "pane", strOrNone(pane))
 	if Sub != nil {
 		data.Set("lane", Sub.Name)
 	}
 	return data
 }
 
-func envelopeOf(command *Command, target Target, nonce string) *pyjson.Object {
-	data := pyjson.NewObject("interface", ForwardInterface(), "nonce", nonce, "argv", command.Argv, "backend",
-		strOrNone(target.Backend), "caller", merge(callerObject(), pyjson.NewObject("target", target.Label),
+func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object {
+	data := jsonvalue.NewObject("interface", ForwardInterface(), "nonce", nonce, "argv", command.Argv, "backend",
+		strOrNone(target.Backend), "caller", merge(callerObject(), jsonvalue.NewObject("target", target.Label),
 			command.Caller), "files", command.Files, "cursors", command.Cursors, "expect", command.Expect,
 		"start", command.Start, "held", command.Held)
 	if target.Local {
@@ -364,7 +364,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		}
 	}
 	nonce := tokenHex(16)
-	text, err := pyjson.Dumps(envelopeOf(command, target, nonce), jsonout.Options{UTF8: true})
+	text, err := jsonvalue.Dumps(envelopeOf(command, target, nonce), jsonout.Options{UTF8: true})
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +400,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	}
 	Current.Add(process)
 	var out, errOut strings.Builder
-	var trailer *pyjson.Object
+	var trailer *jsonvalue.Object
 	var mu sync.Mutex
 	var readers sync.WaitGroup
 	readers.Add(2)
@@ -412,13 +412,13 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 			if raw != "" {
 				raw = replaceInvalid([]byte(raw))
 				if strings.HasPrefix(raw, Trailer) {
-					data := pyjson.LoadsObject(raw[len(Trailer):])
+					data := jsonvalue.DecodeObject(raw[len(Trailer):])
 					mu.Lock()
-					if data != nil && pyjson.Eq(data.Value("nonce"), nonce) {
+					if data != nil && jsonvalue.Eq(data.Value("nonce"), nonce) {
 						trailer = data
 					} else if data != nil && !data.Has("nonce") && (data.Value("error") == "interface" ||
 						data.Value("error") == "envelope") {
-						kept := pyjson.NewObject()
+						kept := jsonvalue.NewObject()
 						for _, key := range []string{"interface", "error", "theirs", "message"} {
 							if value, ok := data.Get(key); ok {
 								kept.Set(key, value)
@@ -488,7 +488,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	Current.Remove(process)
 	if timedOut {
 		return nil, Fail("%s %s on %s did not finish within %s s (stopped here; it may have stopped there too)", Tool,
-			command.Argv[0], target.Label, pyjson.FormatG(options.Timeout))
+			command.Argv[0], target.Label, jsonvalue.FormatG(options.Timeout))
 	}
 	code := provider.ExitCode(process.ProcessState)
 	stoppedWith(code)
@@ -501,12 +501,12 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	if answer.Refused() == "interface" {
 		theirs := answer.Trailer.Value("theirs")
 		lower := "this machine"
-		if number, ok := pyjson.Int(theirs); ok && number < int64(ForwardInterface()) {
+		if number, ok := jsonvalue.Int(theirs); ok && number < int64(ForwardInterface()) {
 			lower = target.Label
 		}
 		return nil, Fail("%s speaks forwarding interface %s, this machine %d: sync the mux component on %s "+
 			"(installer/sync install --yes --skip-dependency-install there); nothing was done there", target.Label,
-			pyjson.Str(theirs), ForwardInterface(), lower)
+			jsonvalue.Str(theirs), ForwardInterface(), lower)
 	}
 	return answer, nil
 }

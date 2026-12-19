@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/heavy"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -26,10 +26,10 @@ type StartArgs struct {
 	Name, Cwd, Workspace, Machine, WtBranch string
 	Base                                    *string
 	Force, ShareCwd                         bool
-	RouteTaken                              *pyjson.Object
-	KeepBrief                               *pyjson.Object
+	RouteTaken                              *jsonvalue.Object
+	KeepBrief                               *jsonvalue.Object
 	Announce                                func()
-	AdmissionEvent                          *pyjson.Object
+	AdmissionEvent                          *jsonvalue.Object
 	AdmissionDown                           []string
 }
 
@@ -99,7 +99,7 @@ func LoginRemedy(kind string, overSSH bool, platform string) string {
 }
 
 // JSONAnswer is a login check's JSON object: its whole stdout, else its last line; nil otherwise.
-func JSONAnswer(stdout string) *pyjson.Object {
+func JSONAnswer(stdout string) *jsonvalue.Object {
 	stripped := pyStrip(stdout)
 	lines := splitLines(stripped)
 	last := ""
@@ -107,8 +107,8 @@ func JSONAnswer(stdout string) *pyjson.Object {
 		last = lines[len(lines)-1]
 	}
 	for _, text := range []string{stripped, last} {
-		if value, err := pyjson.Loads(text); err == nil {
-			if object, ok := value.(*pyjson.Object); ok {
+		if value, err := jsonvalue.DecodeString(text); err == nil {
+			if object, ok := value.(*jsonvalue.Object); ok {
 				return object
 			}
 		}
@@ -124,7 +124,7 @@ func LoggedOut(kind string, code int, stdout, text string) bool {
 	switch kind {
 	case "pi":
 		answer := JSONAnswer(stdout)
-		return code == 1 && answer != nil && (pyjson.Eq(answer.Value("status"), "not_ready") ||
+		return code == 1 && answer != nil && (jsonvalue.Eq(answer.Value("status"), "not_ready") ||
 			answer.Value("loggedIn") == false)
 	case "claude":
 		answer := JSONAnswer(stdout)
@@ -144,7 +144,7 @@ func Preflight(kind, model string, overSSH bool) (string, error) {
 		"codex": {"codex", "login", "status"}, "pi": {"pi", "auth", "check", "--model", model, "--json", "--no-refresh"}}
 	command, ok := commands[kind]
 	if !ok {
-		panic("KeyError: " + pyjson.Quote(kind))
+		panic("KeyError: " + jsonvalue.Quote(kind))
 	}
 	if kind == "pi" && model == "" {
 		return "login not checked: Pi needs --model for `pi auth check`", nil
@@ -194,9 +194,9 @@ func absPath(path string) string {
 }
 
 // MarkerText is why a quota marker skips a route.
-func MarkerText(marker *pyjson.Object) string {
-	return fmt.Sprintf("quota marker %s until %s (%s quota clear %s lifts it)", pyjson.Str(marker.Value("key")),
-		UntilText(marker.Value("until"), nil), Tool, pyjson.Str(marker.Value("key")))
+func MarkerText(marker *jsonvalue.Object) string {
+	return fmt.Sprintf("quota marker %s until %s (%s quota clear %s lifts it)", jsonvalue.Str(marker.Value("key")),
+		UntilText(marker.Value("until"), nil), Tool, jsonvalue.Str(marker.Value("key")))
 }
 
 // skip is one entry a walk skipped, with why.
@@ -215,15 +215,15 @@ func skippedText(skipped []skip) string {
 
 // TakenRecord is the record's `route`: the entry taken (1-based), the chain's length and every skip; nil for entry 1
 // unskipped.
-func TakenRecord(plan *RoutePlan, index int, skipped []skip) *pyjson.Object {
+func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 	if index == 0 && len(skipped) == 0 {
 		return nil
 	}
 	items := []any{}
 	for _, item := range skipped {
-		items = append(items, pyjson.NewObject("route", item.route.Fields(), "reason", cut(collapseSpaces(item.why), 300)))
+		items = append(items, jsonvalue.NewObject("route", item.route.Fields(), "reason", cut(collapseSpaces(item.why), 300)))
 	}
-	record := pyjson.NewObject("index", index+1, "of", len(plan.Routes), "skipped", items)
+	record := jsonvalue.NewObject("index", index+1, "of", len(plan.Routes), "skipped", items)
 	if plan.Mode == "pinned" {
 		record.Set("by", plan.OffReason)
 	}
@@ -284,7 +284,7 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		route := plan.Routes[index]
 		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
 			fmt.Fprintf(stdout, "warning: quota marker %s until %s names this route; starting it anyway (%s)\n",
-				pyjson.Str(marker.Value("key")), UntilText(marker.Value("until"), nil), orDefault(plan.OffReason, "None"))
+				jsonvalue.Str(marker.Value("key")), UntilText(marker.Value("until"), nil), orDefault(plan.OffReason, "None"))
 		}
 		Take(&args.RoleArgs, route)
 		args.RouteTaken = TakenRecord(plan, index, nil)
@@ -379,14 +379,14 @@ func ExistingLane(name string) string {
 	if record != nil {
 		where := ""
 		if record.Truthy("machine") {
-			where = " on " + pyjson.Str(record.Value("machine"))
+			where = " on " + jsonvalue.Str(record.Value("machine"))
 		}
 		pane, coordinator := "?", "?"
 		if record.Truthy("pane_id") {
-			pane = pyjson.Str(record.Value("pane_id"))
+			pane = jsonvalue.Str(record.Value("pane_id"))
 		}
 		if record.Truthy("coordinator") {
-			coordinator = pyjson.Str(record.Value("coordinator"))
+			coordinator = jsonvalue.Str(record.Value("coordinator"))
 		}
 		return fmt.Sprintf("a lane named %s is already recorded (pane %s%s, coordinator %s): pick another name "+
 			"(%s-2, or a -<kind> suffix), or release it first with %s close %s when it is done", name, pane, where,
@@ -413,7 +413,7 @@ func NamedAgentPane(name string) string {
 // passed with --force); Refused: why it is refused, with the live lanes there its hint looks at.
 type Admission struct {
 	Line    string
-	Event   *pyjson.Object
+	Event   *jsonvalue.Object
 	Refused string
 	Live    []LaneRecordPair
 	Down    []string
@@ -421,7 +421,7 @@ type Admission struct {
 
 // AdmissionCheck is the cap, under AdmissionLocked when it starts a lane: this machine's lanes against lane-heavy's
 // lane budget, refused at it unless --force. report: this machine's lane-heavy report (nil: the budget read here).
-func AdmissionCheck(name string, force bool, report *pyjson.Object) Admission {
+func AdmissionCheck(name string, force bool, report *jsonvalue.Object) Admission {
 	budget, budgetOK := exactInt(report.Value("lane_budget"))
 	origin := report.Value("lane_budget_source")
 	if _, isBool := report.Value("lane_budget").(bool); isBool || !budgetOK || budget < 1 {
@@ -429,7 +429,7 @@ func AdmissionCheck(name string, force bool, report *pyjson.Object) Admission {
 		budget, origin = int64(value), source
 	}
 	source := ""
-	if pyjson.Eq(origin, "LANE_HEAVY_LANE_BUDGET") {
+	if jsonvalue.Eq(origin, "LANE_HEAVY_LANE_BUDGET") {
 		source = " from LANE_HEAVY_LANE_BUDGET"
 	}
 	here := NewListing(nil)
@@ -474,7 +474,7 @@ func AdmissionCheck(name string, force bool, report *pyjson.Object) Admission {
 		return Admission{Line: line, Refused: refused, Live: live, Down: down}
 	}
 	return Admission{Line: fmt.Sprintf("%s; %s, started with --force", line, forced),
-		Event: pyjson.NewObject("budget", budget, "over", []any{over}, "live", pyjson.NewObject("lanes", lanes),
+		Event: jsonvalue.NewObject("budget", budget, "over", []any{over}, "live", jsonvalue.NewObject("lanes", lanes),
 			"forced", "--force"), Down: down}
 }
 
@@ -511,13 +511,13 @@ func AdmissionRefusal(verdict Admission) error {
 			file := view.ResultPath()
 			found := ""
 			if file != "" {
-				found = pyjson.Str(LaneResult(file, false).Value("line"))
+				found = jsonvalue.Str(LaneResult(file, false).Value("line"))
 				if LaneResult(file, false).Value("line") == nil {
 					found = ""
 				}
 			}
 			if found != "" {
-				result = ", " + pyjson.Quote(cut(found, 60))
+				result = ", " + jsonvalue.Quote(cut(found, 60))
 			} else {
 				result = ", no RESULT: line"
 			}
@@ -534,7 +534,7 @@ func AdmissionRefusal(verdict Admission) error {
 }
 
 // CapCheck is AdmissionCheck's line to print; its refusal's error.
-func CapCheck(name string, force bool, report *pyjson.Object) (string, error) {
+func CapCheck(name string, force bool, report *jsonvalue.Object) (string, error) {
 	verdict := AdmissionCheck(name, force, report)
 	if verdict.Refused != "" {
 		return "", AdmissionRefusal(verdict)
@@ -544,10 +544,10 @@ func CapCheck(name string, force bool, report *pyjson.Object) (string, error) {
 
 // LaneDepth are the new lane's depth fields: one deeper than its coordinator (a coordinator lane, its `parent`, or a
 // root); `orchestrate` only with role coordinator.
-func LaneDepth(role string) *pyjson.Object {
-	fields := pyjson.NewObject("depth", 1)
+func LaneDepth(role string) *jsonvalue.Object {
+	fields := jsonvalue.NewObject("depth", 1)
 	if Sub != nil {
-		fields = pyjson.NewObject("depth", Sub.Depth+1, "parent", Sub.Name)
+		fields = jsonvalue.NewObject("depth", Sub.Depth+1, "parent", Sub.Name)
 	}
 	if role == "coordinator" {
 		fields.Set("orchestrate", true)
@@ -598,7 +598,7 @@ func Start(args *StartArgs) (int, error) {
 		}
 	}
 	envelope := Forwarded
-	var own *pyjson.Object
+	var own *jsonvalue.Object
 	if envelope == nil {
 		if found, err := OwnPane(); err == nil {
 			own = found
@@ -628,7 +628,7 @@ func Start(args *StartArgs) (int, error) {
 					}
 					own = found
 				}
-				args.Workspace = pyjson.Str(own.Value("workspace_id"))
+				args.Workspace = jsonvalue.Str(own.Value("workspace_id"))
 			}
 			if own != nil {
 				coordinator = own.Value("pane_id")
@@ -764,7 +764,7 @@ type harnessUp struct{ pane, tab, cwd, trust, resume string }
 func startHarness(args *StartArgs, record string, reservation int, cwd string, coordinator,
 	coordinatorWorkspace any) (up harnessUp, failure error) {
 	pane, tab := "", ""
-	var data *pyjson.Object
+	var data *jsonvalue.Object
 	started := false
 	envelope := Forwarded
 	var releaseClaims []func()
@@ -804,7 +804,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			say()
 		}
 		if started && data != nil {
-			UpdateRecord(record, func(current *pyjson.Object) bool {
+			UpdateRecord(record, func(current *jsonvalue.Object) bool {
 				if !SameIdentity(current, data) {
 					return false
 				}
@@ -813,7 +813,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 				// with the ownership check, so a start rolled back or superseded, or a close that archived the lane
 				// meanwhile, leaves no reservation behind (re-review #2 of PR #323).
 				if data.Truthy("brief_result") {
-					ReserveResult(args.Name, pyjson.Str(data.Value("brief_result")))
+					ReserveResult(args.Name, jsonvalue.Str(data.Value("brief_result")))
 				}
 				return true
 			}, false, nil)
@@ -828,7 +828,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		return up, err
 	}
 	workspace := args.Workspace
-	var created *pyjson.Object
+	var created *jsonvalue.Object
 	if envelope != nil && args.Workspace == "" {
 		label, _ := envelope.Caller.Value("session").(string)
 		if rex, ok := mux.(*RexBackend); ok {
@@ -840,7 +840,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 				return up, err
 			}
 			if created != nil {
-				pane = pyjson.Str(created.Object("root_pane").Value("pane_id"))
+				pane = jsonvalue.Str(created.Object("root_pane").Value("pane_id"))
 			}
 		}
 	}
@@ -857,28 +857,28 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		if !tree.Truthy("path") {
 			why := "no answer"
 			if tree.Truthy("error") {
-				why = pyjson.Str(tree.Value("error"))
+				why = jsonvalue.Str(tree.Value("error"))
 			}
 			return up, Fail("worktree for %s: %s", args.WtBranch, why)
 		}
-		cwd = pyjson.Str(tree.Value("path"))
-		line := fmt.Sprintf("worktree: %s %s at %s", pyjson.Str(tree.Value("action")), pyjson.Str(tree.Value("branch")), cwd)
+		cwd = jsonvalue.Str(tree.Value("path"))
+		line := fmt.Sprintf("worktree: %s %s at %s", jsonvalue.Str(tree.Value("action")), jsonvalue.Str(tree.Value("branch")), cwd)
 		if tree.Truthy("base") {
-			line += " from " + pyjson.Str(tree.Value("base"))
+			line += " from " + jsonvalue.Str(tree.Value("base"))
 		}
 		if tree.Truthy("base_ignored") {
 			line += " (the branch exists: --base ignored)"
 		}
 		if tree.Has("upstream") {
 			if tree.Truthy("upstream") {
-				line += ", tracking " + pyjson.Str(tree.Value("upstream"))
+				line += ", tracking " + jsonvalue.Str(tree.Value("upstream"))
 			} else {
 				line += ", no upstream"
 			}
 		}
 		fmt.Fprintln(stdout, line)
 		if tree.Truthy("note") {
-			fmt.Fprintln(stdout, "warning: "+pyjson.Str(tree.Value("note")))
+			fmt.Fprintln(stdout, "warning: "+jsonvalue.Str(tree.Value("note")))
 		}
 	}
 	if !args.ShareCwd {
@@ -945,10 +945,10 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if err != nil {
 		return up, err
 	}
-	pane = pyjson.Str(opened.Object("root_pane").Value("pane_id"))
-	tab = pyjson.Str(opened.Object("tab").Value("tab_id"))
+	pane = jsonvalue.Str(opened.Object("root_pane").Value("pane_id"))
+	tab = jsonvalue.Str(opened.Object("tab").Value("tab_id"))
 	if opened.Truthy("workspace_id") {
-		workspace = pyjson.Str(opened.Value("workspace_id"))
+		workspace = jsonvalue.Str(opened.Value("workspace_id"))
 	}
 	data = startData(args, mux, pane, tab, workspace, cwd, coordinator, coordinatorWorkspace, generation, window,
 		resume, envelope)
@@ -986,8 +986,8 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 
 // startData is the lane's start record.
 func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd string, coordinator, coordinatorWorkspace any,
-	generation, window, resume string, envelope *Envelope) *pyjson.Object {
-	data := pyjson.NewObject("pane_id", pane, "tab_id", tab, "workspace_id", strOrNone(workspace), "kind", args.Kind,
+	generation, window, resume string, envelope *Envelope) *jsonvalue.Object {
+	data := jsonvalue.NewObject("pane_id", pane, "tab_id", tab, "workspace_id", strOrNone(workspace), "kind", args.Kind,
 		"cwd", cwd, "coordinator", coordinator, "coordinator_workspace", coordinatorWorkspace, "started", now(),
 		"generation", generation)
 	data.Update(PaneIdentity(mux, pane))
@@ -1039,15 +1039,15 @@ func startedLine(args *StartArgs, tab, pane string, envelope *Envelope, resume s
 		line += " resumed its session"
 	}
 	if taken := args.RouteTaken; taken.Len() > 0 {
-		line += fmt.Sprintf(" on route %s/%s of role %s", pyjson.Str(taken.Value("index")), pyjson.Str(taken.Value("of")),
+		line += fmt.Sprintf(" on route %s/%s of role %s", jsonvalue.Str(taken.Value("index")), jsonvalue.Str(taken.Value("of")),
 			orDefault(args.Role, "None"))
-		items, _ := pyjson.List(taken.Value("skipped"))
+		items, _ := jsonvalue.List(taken.Value("skipped"))
 		for _, item := range items {
-			route := pyjson.Get(item, "route")
+			route := jsonvalue.Get(item, "route")
 			var values []string
-			if object, ok := route.(*pyjson.Object); ok {
+			if object, ok := route.(*jsonvalue.Object); ok {
 				for _, key := range object.Keys() {
-					values = append(values, pyjson.Str(object.Value(key)))
+					values = append(values, jsonvalue.Str(object.Value(key)))
 				}
 			}
 			line += ", skipped " + strings.Join(values, "/")
@@ -1129,14 +1129,14 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if args.Workspace == "" {
 		if own, err := OwnPane(); err == nil {
 			if mux, err := CurrentBackend(); err == nil {
-				session = mux.WorkspaceLabel(pyjson.Str(own.Value("workspace_id")))
+				session = mux.WorkspaceLabel(jsonvalue.Str(own.Value("workspace_id")))
 			}
 		} else if !isLane(err) {
 			return 0, err
 		}
 	}
 	plan := args.RoutePlan
-	var origins *pyjson.Object
+	var origins *jsonvalue.Object
 	var started *Answer
 	attempts := 0
 	attempt := func(_ *StartArgs) (CheckAnswer, error) {
@@ -1146,7 +1146,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 				return CheckAnswer{}, Fail("%s", reason)
 			}
 		}
-		trust := pyjson.NewObject()
+		trust := jsonvalue.NewObject()
 		if args.Kind == "claude" || args.Kind == "agy" || args.Kind == "codex" {
 			if origins == nil {
 				origins = TrustedOrigins()
@@ -1171,7 +1171,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if args.ShareCwd {
 			argv = append(argv, "--share-cwd")
 		}
-		route := pyjson.NewObject("role", strOrNone(args.Role), "trust", trust)
+		route := jsonvalue.NewObject("role", strOrNone(args.Role), "trust", trust)
 		route.Update(ParentRoute())
 		route.Set("taken", nilObject(args.RouteTaken))
 		explicit := []any{}
@@ -1188,7 +1188,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		command := NewCommand(argv...)
 		command.Lanes, command.Start = []string{args.Name}, route
 		if session != "" {
-			command.Caller = pyjson.NewObject("session", session)
+			command.Caller = jsonvalue.NewObject("session", session)
 		}
 		answer, err := Call(target, command, CallOptions{Timeout: ShortS(), Relay: true})
 		if err != nil {
@@ -1217,12 +1217,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if _, err := RoutedCheck(args, attempt, nil); err != nil {
 		return 0, err
 	}
-	identity, _ := started.Trailer.Object("records").Value(args.Name).(*pyjson.Object)
+	identity, _ := started.Trailer.Object("records").Value(args.Name).(*jsonvalue.Object)
 	applyAnswer(started)
 	if identity == nil || !identity.Truthy("pane_id") {
 		return 0, Fail("%s: %s reported no record of the lane it started: read it there", args.Name, target.Label)
 	}
-	coordinator := pyjson.Str(identity.Value("coordinator"))
+	coordinator := jsonvalue.Str(identity.Value("coordinator"))
 	if !identity.Truthy("coordinator") {
 		coordinator = CoordinatorPane()
 	}
@@ -1248,12 +1248,12 @@ func nonEmpty(value string, given bool) *string {
 
 // ParentRoute is a forwarded start's parent: the coordinator lane it runs in, with its machine, start identity and
 // depth; empty for a root's start.
-func ParentRoute() *pyjson.Object {
+func ParentRoute() *jsonvalue.Object {
 	if Sub == nil {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
 	record := StartRecord(Sub.Name)
-	return pyjson.NewObject("parent", pyjson.NewObject("name", Sub.Name, "machine", ThisMachine(), "depth", Sub.Depth,
+	return jsonvalue.NewObject("parent", jsonvalue.NewObject("name", Sub.Name, "machine", ThisMachine(), "depth", Sub.Depth,
 		"generation", record.Value("generation")))
 }
 
@@ -1266,7 +1266,7 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		text, ok := role.(string)
 		if !ok || !contains(Roles, text) {
 			return Fail("the forwarded start names an unknown role %s (known: %s); nothing was started here",
-				pyjson.Repr(role), strings.Join(Roles, ", "))
+				jsonvalue.Repr(role), strings.Join(Roles, ", "))
 		}
 	}
 	args.Role, _ = role.(string)
@@ -1278,10 +1278,10 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	if parent != nil {
 		Sub = parent
 	}
-	if taken, ok := route.Value("taken").(*pyjson.Object); ok {
+	if taken, ok := route.Value("taken").(*jsonvalue.Object); ok {
 		args.RouteTaken = taken
-	} else if from, ok := route.Value("fallback_from").(*pyjson.Object); ok {
-		args.RouteTaken = RouteOf(pyjson.NewObject("fallback", from))
+	} else if from, ok := route.Value("fallback_from").(*jsonvalue.Object); ok {
+		args.RouteTaken = RouteOf(jsonvalue.NewObject("fallback", from))
 	}
 	if kept := BriefFields(route.Value("brief")); kept.Len() > 0 {
 		args.KeepBrief = kept
@@ -1290,9 +1290,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	}
 	if args.Role != "" {
 		var explicit []string
-		items, _ := pyjson.List(route.Value("explicit"))
+		items, _ := jsonvalue.List(route.Value("explicit"))
 		for _, item := range items {
-			explicit = append(explicit, pyjson.Str(item))
+			explicit = append(explicit, jsonvalue.Str(item))
 		}
 		args.BillingPlan = &BillingPlan{Path: TablePath(), Routed: route.Value("routed") == true, Explicit: explicit}
 	}

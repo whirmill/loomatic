@@ -6,7 +6,7 @@ connection open: every command is one or a few REST API v10 calls, and `wait`
 polls.
 
 Source: `tools/discord`, a Go unit (the Go port, #303/#305): the command `cmd/discord-bot`, its packages in `internal/`
-(standard library Go and the repository's shared `internal/cli` and `internal/jsonout`). Skill:
+(standard library Go and the repository's shared `internal/cli`, `internal/jsonout` and `internal/jsonvalue`). Skill:
 `skills/discord/SKILL.md`, an optional skill of `skills/selection.toml`: Claude Code, Codex, Pi and Antigravity get it
 only where this component is installed.
 Test: `go test ./tools/discord/...` (hermetic through `tests/gokit`, a fake Discord on loopback HTTP); the install:

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -152,7 +152,7 @@ func TestOnTheMachineTheHintsNameItAndAForwardedLaneIsKept(t *testing.T) {
 		_, stderr := out.take()
 		t.Fatal(stderr)
 	}
-	want(t, pyjson.Dump(svc.Store.Read("web").Value("lane")), `{"name": "lane-x"}`)
+	want(t, jsonvalue.Dump(svc.Store.Read("web").Value("lane")), `{"name": "lane-x"}`)
 	want(t, svc.Stop([]string{"web"}), 0)
 	out.take()
 	svc.List()

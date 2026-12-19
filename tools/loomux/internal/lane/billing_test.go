@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 const billingListed = "\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n"
@@ -200,7 +200,7 @@ func TestAListedMeteredEntryIsTakenByTheWalkAndReportedWithItsBilling(t *testing
 	route := record["route"].(map[string]any)
 	skipped := anyList(route["skipped"])
 	if record["kind"] != "pi" || record["model"] != "openrouter-alt/vendor/model-a" || route["index"] != 2.0 || route["of"] != 2.0 ||
-		len(skipped) != 1 || pyjson.Dump(skipped[0].(map[string]any)["route"]) != `{"kind": "agy", "model": "gemini-4-neon-high"}` {
+		len(skipped) != 1 || jsonvalue.Dump(skipped[0].(map[string]any)["route"]) != `{"kind": "agy", "model": "gemini-4-neon-high"}` {
 		t.Errorf("%v", record)
 	}
 }

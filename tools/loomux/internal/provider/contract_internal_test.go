@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -35,7 +35,7 @@ func TestHerdrIdentityNeverTakesABoolForAPid(t *testing.T) {
 		recorded string
 		owned    bool
 	}{{`{"pane_pid": true}`, false}, {`{"pane_pid": 1}`, true}} {
-		owned, err := p.owned(pyjson.LoadsObject(c.recorded), "w1:p2", "job-x", "job-x")
+		owned, err := p.owned(jsonvalue.DecodeObject(c.recorded), "w1:p2", "job-x", "job-x")
 		if err != nil || owned != c.owned {
 			t.Fatalf("%s: owned %v (%v)", c.recorded, owned, err)
 		}
@@ -93,7 +93,7 @@ func TestRexAgentStateIsTheLatestRootRecordWhateverItsStampsForm(t *testing.T) {
 		for _, index := range indexes {
 			parts = append(parts, records[index])
 		}
-		found := RootStatus(pyjson.LoadsObject(`{"records": [` + strings.Join(parts, ", ") + `]}`))
+		found := RootStatus(jsonvalue.DecodeObject(`{"records": [` + strings.Join(parts, ", ") + `]}`))
 		if found == nil {
 			return ""
 		}
@@ -107,9 +107,9 @@ func TestRexAgentStateIsTheLatestRootRecordWhateverItsStampsForm(t *testing.T) {
 			t.Fatalf("%v: %q, want %q", c.indexes, got, c.state)
 		}
 	}
-	objects := make([]*pyjson.Object, 4)
+	objects := make([]*jsonvalue.Object, 4)
 	for index := range objects {
-		objects[index] = pyjson.LoadsObject(records[index])
+		objects[index] = jsonvalue.DecodeObject(records[index])
 	}
 	order := []int{3, 2, 0, 1} // unreadable first, then by time
 	for index := 0; index+1 < len(order); index++ {

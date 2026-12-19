@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // recordSignals records the replacements' kills instead of sending them; every pid but 0 is in group.
@@ -46,7 +46,7 @@ func TestAReplacementSignalsTheWaitBeforeItsGroup(t *testing.T) {
 		t.Fatal(replaced, err)
 	}
 	if fmt.Sprint(*sent) != "[kill 4243 15 killpg 4242 15]" || fileText(ReplacedMarker(pidPath)) == "" ||
-		!sameRecord(pyjson.ReadObject(ReplacedMarker(pidPath)), pyjson.NewObject("pid", 4243, "by", "lane wait")) {
+		!sameRecord(jsonvalue.ReadObject(ReplacedMarker(pidPath)), jsonvalue.NewObject("pid", 4243, "by", "lane wait")) {
 		t.Error(*sent, fileText(ReplacedMarker(pidPath)))
 	}
 }
@@ -55,7 +55,7 @@ func TestAWatchReplacementSignalsTheWatchBeforeItsGroup(t *testing.T) {
 	sent := recordSignals(t, 4242)
 	replaced := ReplaceWatch(4243, []string{"lane-o"}, "lane watch lane-o", 0, nil)
 	if replaced == nil || *replaced != 4243 || fmt.Sprint(*sent) != "[kill 4243 15 killpg 4242 15]" ||
-		!sameRecord(pyjson.ReadObject(StatePath("lane-o", ".watch.replaced")), pyjson.NewObject("pid", 4243, "by", "lane watch lane-o")) {
+		!sameRecord(jsonvalue.ReadObject(StatePath("lane-o", ".watch.replaced")), jsonvalue.NewObject("pid", 4243, "by", "lane watch lane-o")) {
 		t.Error(replaced, *sent, fileText(StatePath("lane-o", ".watch.replaced")))
 	}
 }

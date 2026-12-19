@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 const (
@@ -28,14 +28,14 @@ const (
 func launcher(tool string, argv []string) int {
 	printer := func(name string) func([]string) int {
 		return func(args []string) int {
-			fmt.Printf("%s %s\n", name, pyjson.Repr(anys(args)))
+			fmt.Printf("%s %s\n", name, jsonvalue.Repr(anys(args)))
 			return 0
 		}
 	}
 	return Main(tool, argv, Deps{Here: os.Getenv(launcherHere), RexJob: printer("rex job"),
 		RexService: printer("rex service"), Heavy: printer("lane-heavy"), Notify: printer("notify"),
 		Lane: func(args []string, backend string) int {
-			fmt.Printf("lane %s backend=%s\n", pyjson.Repr(anys(args)), backend)
+			fmt.Printf("lane %s backend=%s\n", jsonvalue.Repr(anys(args)), backend)
 			return 0
 		}})
 }

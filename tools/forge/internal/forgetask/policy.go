@@ -12,7 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // parseTOML is tomllib.loads: tables as ordered objects (keys in the document's order), arrays as []any, integers as
@@ -37,7 +37,7 @@ func parseTOML(text string) (object, error) {
 }
 
 func tomlTable(table map[string]any, path string, order map[string][]string) object {
-	out := pyjson.NewObject()
+	out := jsonvalue.NewObject()
 	var keys []string
 	for _, key := range order[path] {
 		if _, ok := table[key]; ok && !slices.Contains(keys, key) {
@@ -144,10 +144,10 @@ func changedKeys(a, b object) []string {
 		yTable, yIs := y.(object)
 		if xIs && (yIs || y == nil) || yIs && x == nil {
 			if !xIs || !truthy(x) {
-				xTable = pyjson.NewObject()
+				xTable = jsonvalue.NewObject()
 			}
 			if !yIs || !truthy(y) {
-				yTable = pyjson.NewObject()
+				yTable = jsonvalue.NewObject()
 			}
 			for _, sub := range sortedUnion(xTable, yTable) {
 				if !pyEq(get(xTable, sub), get(yTable, sub)) {
@@ -362,14 +362,14 @@ func (a *app) loadRepo(slug string) (*Repo, error) {
 	source := where
 	if data == nil {
 		source = fmt.Sprintf("defaults (no %s on %s)", configPath, where)
-		data = pyjson.NewObject()
+		data = jsonvalue.NewObject()
 	}
 	repo, err := a.makeRepo(data, slug, top, ref, source)
 	if err != nil {
 		return nil, err
 	}
 	var changed []string
-	local := pyjson.NewObject()
+	local := jsonvalue.NewObject()
 	path := filepath.Join(top, configPath)
 	readable := true
 	if info, statErr := os.Stat(path); statErr == nil && info.Mode().IsRegular() {
@@ -441,7 +441,7 @@ func (a *app) headConfig(repo *Repo, pr any, head, slug string) (*Repo, error) {
 	source := fmt.Sprintf("%s@%s (PR head, --config-from-head)", itemStr(pr, "headRefName"), cut(head, 12))
 	if data == nil {
 		source = fmt.Sprintf("defaults (the PR head %s removes %s; --config-from-head)", cut(head, 12), configPath)
-		data = pyjson.NewObject()
+		data = jsonvalue.NewObject()
 	}
 	updated, err := a.makeRepo(data, slug, repo.Top, repo.BaseRef, source)
 	if err != nil {

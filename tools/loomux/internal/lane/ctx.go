@@ -9,7 +9,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // runningCalls is ctx.CURRENT: the running multiplexer and ssh calls, stopped with this wait (provider.Running).
@@ -67,10 +67,10 @@ var (
 	Backend         string // the lane being worked on's multiplexer ("" means the launcher's)
 	LauncherBackend string // the launcher's ("" for none chosen)
 	Tool            = "lane"
-	Sub             *SubLane       // the coordinator lane a start runs in
-	Forwarded       *Envelope      // a command another machine forwarded here
-	Overlay         string         // a forwarded command's scratch directory ("" for none)
-	ForwardResult   *pyjson.Object // what a forwarded command adds to its trailer, else nil
+	Sub             *SubLane          // the coordinator lane a start runs in
+	Forwarded       *Envelope         // a command another machine forwarded here
+	Overlay         string            // a forwarded command's scratch directory ("" for none)
+	ForwardResult   *jsonvalue.Object // what a forwarded command adds to its trailer, else nil
 	AtStop          []func()
 	ArchivedDirs    = map[string]string{}  // lane directory -> its archive (pruning.archive), per call
 	Live            = map[string]*fileID{} // lane directory -> its identity at arm (nil: it had none)
@@ -223,10 +223,10 @@ var raiseStop = func(sig syscall.Signal) {
 }
 
 func namesThisProcess(marker string) bool {
-	record := pyjson.ReadObject(marker)
+	record := jsonvalue.ReadObject(marker)
 	if record == nil {
 		return false
 	}
-	pid, ok := pyjson.Int(record.Value("pid"))
+	pid, ok := jsonvalue.Int(record.Value("pid"))
 	return ok && pid == int64(os.Getpid())
 }

@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func errorsAs(err error, target any) bool { return errors.As(err, target) }
@@ -30,7 +30,7 @@ func (p *parsed) dispatch(command string) (int, error) {
 		if !RetiredRemote(p.rest) {
 			return RemoteMain(p.rest)
 		}
-		fmt.Fprintln(stdout, pyjson.Dump(pyjson.NewObject("error", "protocol", "protocol", RetiredProtocol)))
+		fmt.Fprintln(stdout, jsonvalue.Dump(jsonvalue.NewObject("error", "protocol", "protocol", RetiredProtocol)))
 		return 0, nil
 	}
 	if (command == "read" || command == "result" || command == "put" || command == "brief") && Forwarded == nil {
@@ -157,7 +157,7 @@ func (e *exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
 const cliExitUsage = 2
 
 // forwardLaneCommand is read, result, put or brief of a lane another machine runs: the same checks, then forwarded.
-func (p *parsed) forwardLaneCommand(command string, record *pyjson.Object) (int, error) {
+func (p *parsed) forwardLaneCommand(command string, record *jsonvalue.Object) (int, error) {
 	switch command {
 	case "read":
 		if p.linesOpt.Given() && p.lines <= 0 {

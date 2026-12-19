@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 // inProcess is the suite's engine(): this test's state directory and caller in this process, the fake Herdr on
@@ -36,7 +36,7 @@ func inProcess(t *testing.T) *herdrWatchWake {
 	t.Cleanup(func() {
 		ownGroup, commitDelivery = saved[0].(func()), saved[1].(func(bool, bool))
 		watchLanes = saved[2].(func([]string, float64) (string, int, error))
-		waitMessage = saved[3].(func(string, float64, string, bool, bool, *pyjson.Object, *View) string)
+		waitMessage = saved[3].(func(string, float64, string, bool, bool, *jsonvalue.Object, *View) string)
 		stopExit = saved[4].(func(int))
 		resetCtx()
 	})
@@ -131,7 +131,7 @@ func TestAWaitNeverWritesIntoALaneAnotherProcessClosedMeanwhile(t *testing.T) {
 	for _, reopen := range []bool{false, true} {
 		lane := map[bool]string{false: "lane-c", true: "lane-r"}[reopen]
 		w.watchLane(lane, w.base+"/"+lane+".md", "working")
-		waitMessage = func(string, float64, string, bool, bool, *pyjson.Object, *View) string {
+		waitMessage = func(string, float64, string, bool, bool, *jsonvalue.Object, *View) string {
 			w.closedElsewhere(lane, reopen)
 			return "late wait outcome"
 		}
@@ -152,7 +152,7 @@ func TestAWaitAfterOneThisProcessArchivedWritesIntoTheLaneReopenedSince(t *testi
 		t.Fatal(err)
 	}
 	w.watchLane("lane-x", "", "working")
-	waitMessage = func(string, float64, string, bool, bool, *pyjson.Object, *View) string {
+	waitMessage = func(string, float64, string, bool, bool, *jsonvalue.Object, *View) string {
 		return "the reopened lane's outcome"
 	}
 	if code := w.runHere(nil, "wait", "lane-x", "--foreground", "--timeout-min", "0.1"); code != 0 {
@@ -171,7 +171,7 @@ func TestAWaitStoppedAfterItsCloseOnDoneArchivedTheLaneStopsInTheArchive(t *test
 	w := inProcess(t)
 	w.watchLane("lane-s", w.base+"/lane-s.md", "idle")
 	var archives []string
-	waitMessage = func(string, float64, string, bool, bool, *pyjson.Object, *View) string {
+	waitMessage = func(string, float64, string, bool, bool, *jsonvalue.Object, *View) string {
 		archived, _ := archive(t, "lane-s", "stopped")
 		archives = append(archives, archived)
 		stopMu.Lock()

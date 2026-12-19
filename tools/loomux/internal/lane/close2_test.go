@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func inode(t *testing.T, path string) uint64 {
@@ -236,7 +236,7 @@ func TestCloseWaitFollowsANamedPaneThroughALayoutMove(t *testing.T) {
 	l.start("lane-r", l.cwdArgs("claude"), "FAKE_STATUS=working")
 	done := l.lane([]string{"close", "lane-r", "--wait"}, "FAKE_SETTLE=move")
 	if done.code != 0 || strings.Join(l.callsOf("pane close"), "|") != "herdr pane close w2:p4" || len(l.archives()) != 1 ||
-		pyjson.ReadObject(l.lanes()+"/.archive/"+l.archives()[0]+"/.meta/lane.json").Value("pane_id") != "w1:p2" {
+		jsonvalue.ReadObject(l.lanes()+"/.archive/"+l.archives()[0]+"/.meta/lane.json").Value("pane_id") != "w1:p2" {
 		t.Error(done)
 	}
 }

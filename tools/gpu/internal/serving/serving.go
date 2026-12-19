@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 var (
@@ -589,7 +589,7 @@ func fetch(client *http.Client, url string) []byte {
 }
 
 func fetchJSON(client *http.Client, url string) any {
-	value, err := pyjson.Loads(string(fetch(client, url)))
+	value, err := jsonvalue.Loads(string(fetch(client, url)))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -129,10 +129,10 @@ func isDigitsText(text string) bool {
 
 // FindHost is the host of `rex hosts --json`'s hosts labeled label (labels ignore case) and its first usable
 // ssh:// endpoint's target ("" without one); nil when none.
-func FindHost(rows any, label string) (*pyjson.Object, string) {
-	items, _ := pyjson.List(rows)
+func FindHost(rows any, label string) (*jsonvalue.Object, string) {
+	items, _ := jsonvalue.List(rows)
 	for _, item := range items {
-		row, ok := item.(*pyjson.Object)
+		row, ok := item.(*jsonvalue.Object)
 		if !ok {
 			continue
 		}
@@ -143,7 +143,7 @@ func FindHost(rows any, label string) (*pyjson.Object, string) {
 		if strings.ToLower(host.Str("label")) != strings.ToLower(label) {
 			continue
 		}
-		endpoints, _ := pyjson.List(host.Value("endpoints"))
+		endpoints, _ := jsonvalue.List(host.Value("endpoints"))
 		for _, endpoint := range endpoints {
 			if text, ok := endpoint.(string); ok {
 				if target := SSHTarget(text); target != "" {
@@ -231,8 +231,8 @@ type ErrCallTimeout struct {
 }
 
 func (e *ErrCallTimeout) Error() string {
-	return fmt.Sprintf("Command '%s' timed out after %s seconds", pyjson.Repr(e.Argv),
-		pyjson.FloatRepr(e.Seconds))
+	return fmt.Sprintf("Command '%s' timed out after %s seconds", jsonvalue.Repr(e.Argv),
+		jsonvalue.FloatRepr(e.Seconds))
 }
 
 // Running holds the calls a stop signal must end with their caller (the lane's ctx.CURRENT); nil for none.
@@ -313,18 +313,18 @@ func ExitCode(state *os.ProcessState) int {
 
 // ParseObject is a rex call's JSON output as an object (an empty one for empty output or a non-object); fail for
 // output that is not JSON.
-func ParseObject(text string, fail func() error) (*pyjson.Object, error) {
+func ParseObject(text string, fail func() error) (*jsonvalue.Object, error) {
 	if text == "" {
 		text = "{}"
 	}
-	value, err := pyjson.Loads(text)
+	value, err := jsonvalue.DecodeString(text)
 	if err != nil {
 		return nil, fail()
 	}
-	if object, ok := value.(*pyjson.Object); ok {
+	if object, ok := value.(*jsonvalue.Object); ok {
 		return object, nil
 	}
-	return pyjson.NewObject(), nil
+	return jsonvalue.NewObject(), nil
 }
 
 // RexClient is a tool's rex CLI: the variables that name it (the first set wins) and the hint when none is found.

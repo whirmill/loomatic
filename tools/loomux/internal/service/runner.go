@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -66,7 +66,7 @@ func (n *Notices) report(state, msg string) {
 	if n.status {
 		out.Lock()
 		defer out.Unlock()
-		n.provider.SidebarStatus(pyjson.NewObject(), "", Source, state, msg, provider.StatusOptions{})
+		n.provider.SidebarStatus(jsonvalue.NewObject(), "", Source, state, msg, provider.StatusOptions{})
 	}
 }
 
@@ -130,7 +130,7 @@ func (n *Notices) Exited(data Record, code int, now float64, interrupted, again 
 				n.name, when, code, said, restart))
 		case again:
 			msg := fmt.Sprintf("%s is down: exit code %d at %s (exit %s); restarting in %s s.%s Stop it: %s", n.name,
-				code, when, pyjson.Str(data.Value("exits")), pyjson.FormatG(delay), said, stop)
+				code, when, jsonvalue.Str(data.Value("exits")), jsonvalue.FormatG(delay), said, stop)
 			n.report("error", msg)
 			n.alert(msg)
 		default:
@@ -154,13 +154,13 @@ func (n *Notices) Exited(data Record, code int, now float64, interrupted, again 
 		n.tell(fmt.Sprintf("Service %s interrupted by hand", n.name), fmt.Sprintf("Ctrl-C at %s (exit code %d); not "+
 			"restarted.%s Restart: %s", when, code, said, restart))
 	case again:
-		n.tell(fmt.Sprintf("Service %s is down; restarting in %s s", n.name, pyjson.FormatG(delay)),
+		n.tell(fmt.Sprintf("Service %s is down; restarting in %s s", n.name, jsonvalue.FormatG(delay)),
 			fmt.Sprintf("Exit code %d at %s (exit %s).%s It keeps respawning (backoff up to %s s) and tells once it is "+
-				"back up. Stop it: %s", code, when, pyjson.Str(data.Value("exits")), said,
-				pyjson.FormatG(n.core.BackoffCap(data)), stop))
+				"back up. Stop it: %s", code, when, jsonvalue.Str(data.Value("exits")), said,
+				jsonvalue.FormatG(n.core.BackoffCap(data)), stop))
 	default:
 		n.tell(fmt.Sprintf("Service %s exited", n.name), fmt.Sprintf("Exit code %d at %s; %s %s is idle.%s Restart: %s",
-			code, when, n.provider.PaneNoun(), pyjson.Str(pane), said, restart))
+			code, when, n.provider.PaneNoun(), jsonvalue.Str(pane), said, restart))
 	}
 }
 
@@ -181,7 +181,7 @@ func (n *Notices) Gone(data Record, pane any, at float64) {
 		return
 	}
 	n.tell(fmt.Sprintf("Service %s: its pane closed", n.name), fmt.Sprintf("Pane %s closed while the service ran "+
-		"(closed by hand, or its shell ended). Restart: %s", pyjson.Str(pane), restart))
+		"(closed by hand, or its shell ended). Restart: %s", jsonvalue.Str(pane), restart))
 }
 
 func (n *Notices) stopped() { n.report("clear", "") }
@@ -215,7 +215,7 @@ func (e *event) wait(timeout float64) bool {
 func watchUp(core *Core, name, runToken string, output func(int) string, data Record, marker string, done *event) {
 	var pattern *regexp.Regexp
 	if marker != "" && data.Truthy("ready") {
-		pattern, _ = CompileReady(pyjson.Str(data.Value("ready")))
+		pattern, _ = CompileReady(jsonvalue.Str(data.Value("ready")))
 	}
 	if pattern == nil || marker == "" {
 		if !done.wait(Knob("FAST_S")) {
@@ -311,10 +311,10 @@ func (r *Runner) say(text string) {
 func (r *Runner) pane() any {
 	data := r.core.Store.Read(r.name)
 	if data != nil && data.Truthy(r.core.paneKey) {
-		return pyjson.Str(data.Value(r.core.paneKey))
+		return jsonvalue.Str(data.Value(r.core.paneKey))
 	}
 	if r.ids != nil && r.ids.Truthy(r.core.paneKey) {
-		return pyjson.Str(r.ids.Value(r.core.paneKey))
+		return jsonvalue.Str(r.ids.Value(r.core.paneKey))
 	}
 	return nil
 }
@@ -323,13 +323,13 @@ func (r *Runner) pane() any {
 func (r *Runner) output(lines int) string {
 	data := r.core.Store.Read(r.name)
 	if data == nil {
-		data = pyjson.NewObject()
+		data = jsonvalue.NewObject()
 	}
 	found, err := r.core.WhereNow(r.name, data)
 	if err != nil || found == nil {
 		return ""
 	}
-	return r.core.Tail(pyjson.Str(found.Value(r.core.paneKey)), lines)
+	return r.core.Tail(jsonvalue.Str(found.Value(r.core.paneKey)), lines)
 }
 
 // forward tells the running child signum (child.poll() is None: os.Process.Signal refuses a reaped child itself;
@@ -408,7 +408,7 @@ func (r *Runner) Run() int {
 	var data Record
 	r.core.Store.Locked(func() error { // only a run still current: never a stopped or gone one that kept its token
 		current := r.core.Store.Read(r.name)
-		if current != nil && pyjson.Eq(current.Value("token"), r.token) && !current.Truthy("stopped_at") &&
+		if current != nil && jsonvalue.Eq(current.Value("token"), r.token) && !current.Truthy("stopped_at") &&
 			!current.Truthy("gone_at") {
 			data, _ = r.core.Store.update(r.name, r.token, changes...)
 		}
@@ -439,7 +439,7 @@ func (r *Runner) Run() int {
 			break
 		}
 		r.say(fmt.Sprintf("exited with %s; runs again in %s s (Ctrl-C stops it for good)", ExitText(code),
-			pyjson.FormatG(delay)))
+			jsonvalue.FormatG(delay)))
 		if !r.pause(delay) {
 			if !r.hungUp.Load() {
 				latest := r.core.Store.Read(r.name)
@@ -504,11 +504,11 @@ func (r *Runner) exited(code int, interrupted bool) (bool, float64, string) {
 	now := Now()
 	before := r.core.Store.Read(r.name)
 	if before == nil {
-		before = pyjson.NewObject()
+		before = jsonvalue.NewObject()
 	}
 	was := "up"
 	if before.Truthy("health") {
-		was = pyjson.Str(before.Value("health"))
+		was = jsonvalue.Str(before.Value("health"))
 	}
 	runStart := now
 	if before.Truthy("run_started_at") {
@@ -525,7 +525,7 @@ func (r *Runner) exited(code int, interrupted bool) (bool, float64, string) {
 	var quiet string
 	r.core.Store.Locked(func() error {
 		data = r.core.Store.Read(r.name)
-		if data == nil || !pyjson.Eq(data.Value("token"), r.token) || r.core.Stopping(data) {
+		if data == nil || !jsonvalue.Eq(data.Value("token"), r.token) || r.core.Stopping(data) {
 			quiet = "no longer its record"
 			if data != nil && r.core.Stopping(data) {
 				quiet = "stopped by " + r.core.Prog + " stop"
@@ -565,7 +565,7 @@ func (r *Runner) pause(delay float64) bool {
 	}
 	r.core.Store.Locked(func() error {
 		data := r.core.Store.Read(r.name)
-		if data == nil || !pyjson.Eq(data.Value("token"), r.token) {
+		if data == nil || !jsonvalue.Eq(data.Value("token"), r.token) {
 			return nil
 		}
 		data.Pop("next_run_at")
@@ -589,7 +589,7 @@ func (r *Runner) finish(code int) int {
 	var data Record
 	r.core.Store.Locked(func() error {
 		data = r.core.Store.Read(r.name)
-		mine := data != nil && pyjson.Eq(data.Value("token"), r.token)
+		mine := data != nil && jsonvalue.Eq(data.Value("token"), r.token)
 		wasStopping = mine && r.core.Stopping(data)
 		if !mine || wasStopping {
 			return nil
@@ -617,7 +617,7 @@ func (r *Runner) finish(code int) int {
 		r.notices.stopped()
 		r.core.Store.Locked(func() error {
 			current := r.core.Store.Read(r.name)
-			if current != nil && pyjson.Eq(current.Value("token"), r.token) {
+			if current != nil && jsonvalue.Eq(current.Value("token"), r.token) {
 				current.Set("stopped_at", Now())
 				current.Pop("runner_pid")
 				current.Pop("runner_started")
@@ -713,13 +713,13 @@ func (c *Core) legacyRun(name, runToken string, command []string) int {
 		output := func(lines int) string {
 			record := c.Store.Read(name)
 			if record == nil {
-				record = pyjson.NewObject()
+				record = jsonvalue.NewObject()
 			}
 			found, err := c.WhereNow(name, record)
 			if err != nil || found == nil {
 				return ""
 			}
-			return c.Tail(pyjson.Str(found.Value(c.paneKey)), lines)
+			return c.Tail(jsonvalue.Str(found.Value(c.paneKey)), lines)
 		}
 		go watchUp(c, name, runToken, output, data.Copy(), marker, done)
 	}
@@ -802,7 +802,7 @@ func (c *Core) legacyExited(name string, code int, respawn bool, runToken string
 			if !c.ActiveToken(current, runToken) {
 				return nil
 			}
-			current.Set("exit", pyjson.NewObject("code", int64(code), "at", now))
+			current.Set("exit", jsonvalue.NewObject("code", int64(code), "at", now))
 			current.Set("health", "down")
 			data = current
 			return c.Store.Write(name, current)
@@ -846,7 +846,7 @@ func (c *Core) legacyExited(name string, code int, respawn bool, runToken string
 		found, err := c.WhereNow(name, data)
 		said := ""
 		if err == nil && found != nil {
-			said = LastLine(c.Tail(pyjson.Str(found.Value(c.paneKey)), 40), runToken)
+			said = LastLine(c.Tail(jsonvalue.Str(found.Value(c.paneKey)), 40), runToken)
 		}
 		if !c.ActiveToken(c.Store.Read(name), runToken) {
 			return 1
@@ -861,7 +861,7 @@ func (c *Core) legacyExited(name string, code int, respawn bool, runToken string
 		say("not run again (" + why + ")")
 		return 1
 	}
-	say(fmt.Sprintf("runs again in %s s (Ctrl-C stops it for good)", pyjson.FormatG(outcome.Delay)))
+	say(fmt.Sprintf("runs again in %s s (Ctrl-C stops it for good)", jsonvalue.FormatG(outcome.Delay)))
 	if proto < 2 {
 		if c.ActiveToken(c.Store.Read(name), runToken) {
 			return 0

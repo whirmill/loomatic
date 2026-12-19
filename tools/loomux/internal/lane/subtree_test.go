@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func joined(groups ...[]string) []string {
@@ -244,7 +244,7 @@ func TestCloseOnDoneNeverOrphansLiveChildren(t *testing.T) {
 	marker := s.lanesDir + "/sub-b/.meta/assignment.json"
 	os.Remove(s.calls)
 	s.nameResult("sub-b", resultB)
-	named := floatOf(pyjson.ReadObject(marker).Value("sent"))
+	named := floatOf(jsonvalue.ReadObject(marker).Value("sent"))
 	stop := make(chan struct{})
 	var group sync.WaitGroup
 	group.Add(1)
@@ -256,7 +256,7 @@ func TestCloseOnDoneNeverOrphansLiveChildren(t *testing.T) {
 				return
 			case <-time.After(20 * time.Millisecond):
 			}
-			record := pyjson.ReadObject(marker)
+			record := jsonvalue.ReadObject(marker)
 			if record == nil {
 				continue
 			}
@@ -314,7 +314,7 @@ func TestAdmissionCountsLiveSubWithChildrenOnce(t *testing.T) {
 	}
 	resetCtx()
 	loadConfig()
-	if fields := ReportFields(); pyjson.Dump(fields) != `{"lanes": 2}` {
-		t.Errorf("admission.count() double-counted live sub-coordinator: %s", pyjson.Dump(fields))
+	if fields := ReportFields(); jsonvalue.Dump(fields) != `{"lanes": 2}` {
+		t.Errorf("admission.count() double-counted live sub-coordinator: %s", jsonvalue.Dump(fields))
 	}
 }

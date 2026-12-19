@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // test_each_harness_root_delivers_and_each_lane_sends_nothing
@@ -162,14 +162,14 @@ func TestAFailureIsLoggedOnceAndClearedByASuccess(t *testing.T) {
 
 // test_text_is_bounded_and_names_rex_and_project
 func TestTextIsBoundedAndNamesRexAndProject(t *testing.T) {
-	long, _ := pyjson.Loads(`{"questions": [{"question": "` + strings.Repeat("Q", 2000) + `?", "options": ["a", "b"]}]}`)
+	long, _ := jsonvalue.DecodeString(`{"questions": [{"question": "` + strings.Repeat("Q", 2000) + `?", "options": ["a", "b"]}]}`)
 	if text := questionsText(long); len([]rune(text)) > maxBody {
 		t.Fatalf("%d characters", len([]rune(text)))
 	}
 	// Beyond the Python case (each line is cut at maxLine, so one question never reaches maxBody): four questions of
 	// six long options exceed it, and the body is cut to maxBody with an ellipsis.
 	option := `"` + strings.Repeat("o", 250) + `"`
-	many, _ := pyjson.Loads(`{"questions": [` + strings.Repeat(`{"question": "Q?", "options": [`+
+	many, _ := jsonvalue.DecodeString(`{"questions": [` + strings.Repeat(`{"question": "Q?", "options": [`+
 		strings.Repeat(option+`, `, 5)+option+`]},`, 3) + `{"question": "last?"}]}`)
 	if text := []rune(questionsText(many)); len(text) != maxBody || text[len(text)-1] != '…' {
 		t.Fatalf("an over-long body: %d characters, ends %q", len(text), string(text[len(text)-1]))

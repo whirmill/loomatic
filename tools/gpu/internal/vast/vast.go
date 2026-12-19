@@ -21,10 +21,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/gpu/internal/common"
 	"github.com/whirmill/loomatic/tools/gpu/internal/kit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/gpu/internal/serving"
 )
 
@@ -328,7 +328,7 @@ func Main(argv []string, deps kit.Deps) int {
 }
 
 func loadStdin(stdin io.Reader) any {
-	value, err := pyjson.Loads(kit.ReadStdin(stdin))
+	value, err := jsonvalue.Loads(kit.ReadStdin(stdin))
 	if err != nil {
 		py.Raise("JSONDecodeError", "%s", err)
 	}
@@ -377,7 +377,7 @@ func run(argv []string, deps kit.Deps) {
 	case "pick-offer": // pick-offer PROFILE OFFER_ID SAVED
 		var saved any
 		if data, err := os.ReadFile(kit.Arg(argv, 3)); err == nil && utf8.Valid(data) {
-			if value, err := pyjson.Loads(string(data)); err == nil {
+			if value, err := jsonvalue.Loads(string(data)); err == nil {
 				saved = value
 			}
 		}

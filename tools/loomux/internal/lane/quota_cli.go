@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -36,7 +36,7 @@ func unrouted(role string) bool {
 }
 
 // Recovery is the one command that restarts a failed lane on its role's chain (`lane reroute`), with what it does.
-func Recovery(lane string, record *pyjson.Object) string {
+func Recovery(lane string, record *jsonvalue.Object) string {
 	role := record.Str("role")
 	manual := "Never restarted automatically: close it and start the work on another route yourself, or wait for " +
 		"the reset."
@@ -51,7 +51,7 @@ func Recovery(lane string, record *pyjson.Object) string {
 	taken := RouteOf(record)
 	index := 1
 	if taken != nil {
-		if number, ok := pyjson.Int(taken.Value("index")); ok {
+		if number, ok := jsonvalue.Int(taken.Value("index")); ok {
 			if _, isBool := taken.Value("index").(bool); !isBool {
 				index = int(number)
 			}
@@ -68,7 +68,7 @@ func Recovery(lane string, record *pyjson.Object) string {
 	}
 	of, ofKnown := length, unreadable == ""
 	if !ofKnown && taken != nil {
-		if number, ok := pyjson.Int(taken.Value("of")); ok {
+		if number, ok := jsonvalue.Int(taken.Value("of")); ok {
 			of, ofKnown = int(number), true
 		}
 	}
@@ -87,7 +87,7 @@ func Recovery(lane string, record *pyjson.Object) string {
 	}
 	start := []string{Tool, "start", lane, "--role", role, "--cwd", orDefault(record.Str("cwd"), "<cwd>")}
 	if record.Truthy("branch") {
-		start = append(start, "--wt-branch", pyjson.Str(record.Value("branch")))
+		start = append(start, "--wt-branch", jsonvalue.Str(record.Value("branch")))
 	}
 	machine := record.Str("machine")
 	if machine == "" && record.Truthy("coordinator_machine") {
@@ -98,8 +98,8 @@ func Recovery(lane string, record *pyjson.Object) string {
 	}
 	send := fmt.Sprintf("has no brief to resend (none from %s brief): send its prompt again yourself", Tool)
 	if record.Truthy("brief") && record.Truthy("brief_result") {
-		send = fmt.Sprintf("resends its existing brief (%s, result %s)", pyjson.Str(record.Value("brief")),
-			pyjson.Str(record.Value("brief_result")))
+		send = fmt.Sprintf("resends its existing brief (%s, result %s)", jsonvalue.Str(record.Value("brief")),
+			jsonvalue.Str(record.Value("brief_result")))
 	}
 	return fmt.Sprintf("%s Recovery, never automatic: %s reroute %s (it closes %s, runs %s walking the chain from "+
 		"route %d on, and %s).", note, Tool, lane, lane, shared.Join(start), index+1, send)
@@ -107,26 +107,26 @@ func Recovery(lane string, record *pyjson.Object) string {
 
 // QuotaOnFailure is a wait or watch told that lane failed with detail: the route's marker when that error is a quota
 // error of its harness. (text added to the outcome, fields for its event)
-func QuotaOnFailure(lane string, detail any, via string) (string, *pyjson.Object) {
+func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Object) {
 	record := StartRecord(lane)
 	text, ok := detail.(string)
 	if !ok {
-		return "", pyjson.NewObject()
+		return "", jsonvalue.NewObject()
 	}
 	source := SourceOf(record, text)
 	if source == "" {
-		return "", pyjson.NewObject()
+		return "", jsonvalue.NewObject()
 	}
-	kind := pyjson.Str(record.Value("kind"))
+	kind := jsonvalue.Str(record.Value("kind"))
 	found := Classify(kind, source, text)
 	if found == nil || found.Class == Throttle {
-		return "", pyjson.NewObject()
+		return "", jsonvalue.NewObject()
 	}
 	model := textOf(record.Value("model"))
 	if kind == "pi" && !record.Truthy("model") {
 		return fmt.Sprintf(" QUOTA: %s reports %s; no marker set: the lane recorded no --model, so no route of a role "+
 				"names it (%s quota mark <role|key> sets one by hand).", kind, found.Label, Tool) + Recovery(lane, record),
-			pyjson.NewObject("quota", pyjson.NewObject("key", nil, "error", "no model recorded"))
+			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", nil, "error", "no model recorded"))
 	}
 	at := now()
 	until, how := Expiry(text, at, found.Class)
@@ -136,19 +136,19 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *pyjson.Object
 	if err != nil {
 		return fmt.Sprintf(" QUOTA: %s reports %s, but its marker could not be written (%s): set it with %s quota "+
 				"mark %s.", key, found.Label, osErrorText(err), Tool, key) + Recovery(lane, record),
-			pyjson.NewObject("quota", pyjson.NewObject("key", key, "error", osErrorText(err)))
+			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", key, "error", osErrorText(err)))
 	}
 	then := "until then"
 	var untilValue any
 	if until == nil {
 		then = "until it is cleared"
 	} else {
-		untilValue = pyjson.Round(*until, 3)
+		untilValue = jsonvalue.Round(*until, 3)
 	}
 	return fmt.Sprintf(" QUOTA: %s reports %s; marker set until %s (%s, from its %s error): a %s start --role skips "+
 			"that route in its role's chain %s (%s quota clear %s lifts it).", key, found.Label, UntilText(untilOrNil(until),
 			&at), how, found.Source, Tool, then, Tool, key) + Recovery(lane, record),
-		pyjson.NewObject("quota", pyjson.NewObject("key", key, "until", untilValue, "how", how, "class", found.Class,
+		jsonvalue.NewObject("quota", jsonvalue.NewObject("key", key, "until", untilValue, "how", how, "class", found.Class,
 			"origin", found.Source))
 }
 
@@ -162,7 +162,7 @@ func untilOrNil(until *float64) any {
 // QuotaOnStartup is a start's harness that came up on detail: its route's marker when that is a quota error; the
 // skip a chain walk records, "" for any other error.
 func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
-	record := pyjson.NewObject("kind", kind)
+	record := jsonvalue.NewObject("kind", kind)
 	if backend != "" {
 		record.Set("backend", backend)
 	}
@@ -242,12 +242,12 @@ func (a QuotaArgs) timed() []string {
 func untilArg(text string, at float64) (float64, error) {
 	moment, err := parseISO(text)
 	if err != nil {
-		return 0, Fail("--until %s is no ISO time (2026-12-18T09:30, with an optional +01:00)", pyjson.Quote(text))
+		return 0, Fail("--until %s is no ISO time (2026-12-18T09:30, with an optional +01:00)", jsonvalue.Quote(text))
 	}
 	until := float64(moment.UnixNano()) / 1e9
-	if left := float64(pyjson.RoundInt(until - at)); left < QuotaMinS || left > QuotaMaxS {
-		return 0, Fail("--until must be between %s min and %s days from now", pyjson.FormatG(QuotaMinS/60),
-			pyjson.FormatG(QuotaMaxS/86_400))
+	if left := float64(jsonvalue.RoundInt(until - at)); left < QuotaMinS || left > QuotaMaxS {
+		return 0, Fail("--until must be between %s min and %s days from now", jsonvalue.FormatG(QuotaMinS/60),
+			jsonvalue.FormatG(QuotaMaxS/86_400))
 	}
 	return until, nil
 }
@@ -272,14 +272,14 @@ func markUntil(args QuotaArgs, at float64) (*float64, string, error) {
 	if args.Hours != nil {
 		hours = *args.Hours
 	}
-	if math.IsInf(hours, 0) || math.IsNaN(hours) || float64(pyjson.RoundInt(hours*3600)) < QuotaMinS ||
-		float64(pyjson.RoundInt(hours*3600)) > QuotaMaxS {
+	if math.IsInf(hours, 0) || math.IsNaN(hours) || float64(jsonvalue.RoundInt(hours*3600)) < QuotaMinS ||
+		float64(jsonvalue.RoundInt(hours*3600)) > QuotaMaxS {
 		return nil, "", Fail("--hours must be between %s (%s min) and %s (%s days)",
-			pythonG(QuotaMinS/3600, 4), pyjson.FormatG(QuotaMinS/60), pyjson.FormatG(QuotaMaxS/3600),
-			pyjson.FormatG(QuotaMaxS/86_400))
+			pythonG(QuotaMinS/3600, 4), jsonvalue.FormatG(QuotaMinS/60), jsonvalue.FormatG(QuotaMaxS/3600),
+			jsonvalue.FormatG(QuotaMaxS/86_400))
 	}
 	until := at + hours*3600
-	return &until, pyjson.FormatG(hours) + " h by hand", nil
+	return &until, jsonvalue.FormatG(hours) + " h by hand", nil
 }
 
 // pythonG is format(value, ".Ng").
@@ -305,9 +305,9 @@ func QuotaMain(args QuotaArgs) error {
 		if args.JSON {
 			out := []any{}
 			for _, row := range rows {
-				out = append(out, merge(row, pyjson.NewObject("expired", expiredMarker(row, at))))
+				out = append(out, merge(row, jsonvalue.NewObject("expired", expiredMarker(row, at))))
 			}
-			fmt.Fprintln(stdout, pyjson.DumpIndent(out, 2, false))
+			fmt.Fprintln(stdout, jsonvalue.DumpIndent(out, 2, false))
 			return nil
 		}
 		if len(rows) == 0 {
@@ -320,28 +320,28 @@ func QuotaMain(args QuotaArgs) error {
 			}
 			origin := orDefault(row.Str("source"), "?")
 			if row.Truthy("lane") {
-				origin += " on lane " + pyjson.Str(row.Value("lane"))
+				origin += " on lane " + jsonvalue.Str(row.Value("lane"))
 			}
 			if row.Truthy("machine") {
-				origin += " (" + pyjson.Str(row.Value("machine")) + ")"
+				origin += " (" + jsonvalue.Str(row.Value("machine")) + ")"
 			}
 			if row.Truthy("origin") {
-				origin += ", from its " + pyjson.Str(row.Value("origin")) + " error"
+				origin += ", from its " + jsonvalue.Str(row.Value("origin")) + " error"
 			}
 			if row.Truthy("cls") {
-				origin += " (" + pyjson.Str(row.Value("cls")) + ")"
+				origin += " (" + jsonvalue.Str(row.Value("cls")) + ")"
 			}
 			how := ""
 			if row.Truthy("how") {
-				how = ": " + pyjson.Str(row.Value("how"))
+				how = ": " + jsonvalue.Str(row.Value("how"))
 			}
-			fmt.Fprintf(stdout, "%s  %s  set by %s%s\n", pyjson.Str(row.Value("key")), state, origin, how)
+			fmt.Fprintf(stdout, "%s  %s  set by %s%s\n", jsonvalue.Str(row.Value("key")), state, origin, how)
 			if row.Truthy("line") || row.Truthy("error") {
 				line := row.Value("line")
-				if !pyjson.Truthy(line) {
+				if !jsonvalue.Truthy(line) {
 					line = row.Value("error")
 				}
-				fmt.Fprintf(stdout, "  line: %s\n", pyjson.Str(line))
+				fmt.Fprintf(stdout, "  line: %s\n", jsonvalue.Str(line))
 			}
 		}
 		return nil
@@ -367,8 +367,8 @@ func QuotaMain(args QuotaArgs) error {
 			then = "until it is cleared"
 		}
 		fmt.Fprintf(stdout, "%s: marked out of quota until %s: %s start --role skips that route in its role's chain "+
-			"%s (%s quota clear %s)\n", pyjson.Str(data.Value("key")), UntilText(data.Value("until"), &at), Tool, then,
-			Tool, pyjson.Str(data.Value("key")))
+			"%s (%s quota clear %s)\n", jsonvalue.Str(data.Value("key")), UntilText(data.Value("until"), &at), Tool, then,
+			Tool, jsonvalue.Str(data.Value("key")))
 		return nil
 	}
 	if len(timed) > 0 {
@@ -391,7 +391,7 @@ func QuotaMain(args QuotaArgs) error {
 	}
 	rows := Markers()
 	for _, row := range rows {
-		os.Remove(pyjson.Str(row.Value("path")))
+		os.Remove(jsonvalue.Str(row.Value("path")))
 	}
 	if len(rows) > 0 {
 		fmt.Fprintf(stdout, "cleared %d quota marker(s)\n", len(rows))

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // ArgError is a command line the command refuses as argparse's parser.error would: usage, then the message, exit 2.
@@ -80,7 +80,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 	if err != nil {
 		return 0, argError("%s", errText(err))
 	}
-	var remote *pyjson.Object
+	var remote *jsonvalue.Object
 	if Forwarded == nil && LaneName.MatchString(args.Lane) {
 		if remote, err = CheckedLane(args.Lane); err != nil {
 			return 0, err
@@ -110,7 +110,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 				return 0, argError("--brief: no brief for %s (%s brief writes it)", args.Lane, Tool)
 			}
 			text := Kickoff(record)
-			args.Text, resultPath = &text, pyjson.Str(record.Value("brief_result"))
+			args.Text, resultPath = &text, jsonvalue.Str(record.Value("brief_result"))
 		}
 		if args.TextFile != nil {
 			data, err := os.ReadFile(expandUser(*args.TextFile))
@@ -202,7 +202,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 		}
 	}
 	if args.Command == "send" && remote != nil {
-		machine := pyjson.Str(remote.Value("machine"))
+		machine := jsonvalue.Str(remote.Value("machine"))
 		submitted, err := ForwardSend(args.Lane, derefOr(args.Text, ""), args.Brief, args.NewResult, remote)
 		if err != nil {
 			return 0, err
@@ -262,7 +262,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 	}
 	// thread: the copy re-runs this argv, which may name none (CODEX_THREAD_ID resolved it here; the Python's forked
 	// child kept it in memory).
-	state := pyjson.NewObject("note", note, "result", resultPath, "snapshot", snapshot, "thread", args.Thread)
+	state := jsonvalue.NewObject("note", note, "result", resultPath, "snapshot", snapshot, "thread", args.Thread)
 	if args.Foreground {
 		ownGroup()
 	} else if !args.NoDetach {
@@ -272,7 +272,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 		}
 		if !detached {
 			fmt.Fprintf(stdout, "armed: %s %s %s wakes Codex thread %s within %s min; log %s.%s\n", Tool, args.Command,
-				args.Lane, args.Thread, pyjson.FormatG(args.TimeoutMin), path, note)
+				args.Lane, args.Thread, jsonvalue.FormatG(args.TimeoutMin), path, note)
 			return 0, nil
 		}
 	}
@@ -280,10 +280,10 @@ func SendOrWait(args *SendArgs) (int, error) {
 }
 
 // submitSend is a local send's submission: (exit code, whether the command ends here).
-func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *pyjson.Object, resultPath, path string,
+func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue.Object, resultPath, path string,
 	note *string, running *Running, noWait, checkpoints bool) (int, bool, error) {
 	sent := now()
-	marker := pyjson.NewObject("time", sent)
+	marker := jsonvalue.NewObject("time", sent)
 	spec, err := checkpointSpecChecked(args.Lane, marker, checkpoints)
 	if err != nil {
 		printTo(args.Foreground, fmt.Sprintf("%s lane %s: %s; nothing was sent.", MuxLabel(), args.Lane, errText(err)))
@@ -330,9 +330,9 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *pyjson.Ob
 		sentID = plan.Snapshot.Value("send_id")
 	}
 	if id, ok := sentID.(string); ok && ForwardResult != nil && failure == nil {
-		ids, _ := ForwardResult.Value("send_ids").(*pyjson.Object)
+		ids, _ := ForwardResult.Value("send_ids").(*jsonvalue.Object)
 		if ids == nil {
-			ids = pyjson.NewObject()
+			ids = jsonvalue.NewObject()
 			ForwardResult.Set("send_ids", ids)
 		}
 		ids.Set(args.Lane, id)
@@ -364,7 +364,7 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *pyjson.Ob
 }
 
 // checkpointSpecChecked is checkpoint_spec(..., fresh=True, watched=checkpoints), its LaneError returned.
-func checkpointSpecChecked(lane string, marker *pyjson.Object, watched bool) (spec *pyjson.Object, err error) {
+func checkpointSpecChecked(lane string, marker *jsonvalue.Object, watched bool) (spec *jsonvalue.Object, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if laneErr, ok := recovered.(*LaneError); ok {
@@ -385,13 +385,13 @@ func backendName() any {
 }
 
 // armAndWait is the detached copy's part: the wait the original armed, never a second submission.
-func armAndWait(args *SendArgs, who string, remote, state *pyjson.Object) (int, error) {
+func armAndWait(args *SendArgs, who string, remote, state *jsonvalue.Object) (int, error) {
 	if args.Thread == "" {
 		args.Thread = state.Str("thread")
 	}
-	snapshot, _ := state.Value("snapshot").(*pyjson.Object)
+	snapshot, _ := state.Value("snapshot").(*jsonvalue.Object)
 	if snapshot == nil {
-		snapshot = pyjson.NewObject()
+		snapshot = jsonvalue.NewObject()
 	}
 	UseRecord(snapshot)
 	view := &View{Target: args.Lane, Who: who}
@@ -417,12 +417,12 @@ var (
 )
 
 // waitArmed arms the wait (its pid marker, its stop handler), waits and delivers the outcome.
-func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, snapshot *pyjson.Object, note,
+func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View, snapshot *jsonvalue.Object, note,
 	resultPath, pidPath, path string, checkpoints bool) (int, error) {
 	releasePid := func() {
 		marker := Moved(pidPath)
 		if data := readJSON(marker); data != nil {
-			if pid, ok := pyjson.Int(data.Value("pid")); ok && pid == int64(os.Getpid()) {
+			if pid, ok := jsonvalue.Int(data.Value("pid")); ok && pid == int64(os.Getpid()) {
 				os.Remove(marker)
 			}
 		}
@@ -445,14 +445,14 @@ func waitArmed(args *SendArgs, who string, remote *pyjson.Object, view *View, sn
 	ReplacedMarkers = []string{ReplacedMarker(pidPath)}
 	restore := installStop(stopped)
 	os.MkdirAll(filepath.Dir(pidPath), 0o777)
-	writeJSON(pidPath, pyjson.NewObject("pid", os.Getpid(), "lane", args.Lane))
+	writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
 	ArmLive(args.Lane)
 	if remote == nil {
 		view = Reread(view)
 		UsageRecord("arm", "target", args.Lane, "send_id", view.SendID(), "caller", who, "backend", backendName(),
 			"kind", snapshot.Value("kind"))
 	}
-	line := fmt.Sprintf("armed lane=%s timeout=%smin pid=%d", args.Lane, pyjson.FormatG(args.TimeoutMin), os.Getpid())
+	line := fmt.Sprintf("armed lane=%s timeout=%smin pid=%d", args.Lane, jsonvalue.FormatG(args.TimeoutMin), os.Getpid())
 	if !args.Foreground {
 		line += " thread=" + args.Thread
 	}

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -25,8 +25,8 @@ type View struct {
 	Who       string
 	Directory string    // "" for no record kept
 	Where     *Instance // nil for no record kept
-	Record    *pyjson.Object
-	Cursor    *pyjson.Object
+	Record    *jsonvalue.Object
+	Cursor    *jsonvalue.Object
 	Error     string // why the provider could not tell the target's pane instance
 }
 
@@ -51,40 +51,40 @@ func (v *View) ResultPath() string {
 
 // CurrentCursor is whether the caller's cursor was written for the record's last send.
 func (v *View) CurrentCursor() bool {
-	return v.Who != DefaultCaller && v.Cursor.Len() > 0 && pyjson.Eq(v.Cursor.Value("sent"), v.RecordSent())
+	return v.Who != DefaultCaller && v.Cursor.Len() > 0 && jsonvalue.Eq(v.Cursor.Value("sent"), v.RecordSent())
 }
 
 // RecordSent is the record's sent as a float (nil when it keeps none).
 func (v *View) RecordSent() any {
 	sent := v.Record.Value("sent")
-	if number, ok := pyjson.Float(sent); ok {
+	if number, ok := jsonvalue.Float(sent); ok {
 		return number
 	}
 	return nil
 }
 
 // Marker is what the engine judges by, in the send marker's shape.
-func (v *View) Marker() *pyjson.Object {
+func (v *View) Marker() *jsonvalue.Object {
 	if !v.Assigned() {
-		return pyjson.NewObject("time", 0.0)
+		return jsonvalue.NewObject("time", 0.0)
 	}
 	record, cursor := v.Record, v.Cursor
 	current := v.CurrentCursor()
-	marker := pyjson.NewObject("time", v.Sent(), "send", record.Value("send_id"), "submitted",
+	marker := jsonvalue.NewObject("time", v.Sent(), "send", record.Value("send_id"), "submitted",
 		record.Value("submitted"), "assigned", true)
 	var spec any
 	if current {
 		spec = cursor.Value("checkpoints")
 	}
-	if _, ok := spec.(*pyjson.Object); !ok {
+	if _, ok := spec.(*jsonvalue.Object); !ok {
 		spec = record.Value("checkpoints")
 	}
-	if object, ok := spec.(*pyjson.Object); ok {
+	if object, ok := spec.(*jsonvalue.Object); ok {
 		marker.Set("checkpoints", object)
 	}
 	if current {
 		reported := []any{}
-		items, _ := pyjson.List(cursor.Value("reported"))
+		items, _ := jsonvalue.List(cursor.Value("reported"))
 		for _, kind := range items {
 			if text, ok := kind.(string); ok {
 				reported = append(reported, text)
@@ -92,7 +92,7 @@ func (v *View) Marker() *pyjson.Object {
 		}
 		marker.Set("reported", reported)
 		if kind, ok := cursor.Value("kind").(string); ok {
-			marker.Set("last", pyjson.NewObject("kind", kind))
+			marker.Set("last", jsonvalue.NewObject("kind", kind))
 		}
 	}
 	var answered any
@@ -100,7 +100,7 @@ func (v *View) Marker() *pyjson.Object {
 		answered = cursor.Value("answered")
 	} else {
 		answered = cursor.Value("result")
-		if !pyjson.Truthy(answered) {
+		if !jsonvalue.Truthy(answered) {
 			answered = cursor.Value("answered")
 		}
 	}
@@ -111,7 +111,7 @@ func (v *View) Marker() *pyjson.Object {
 		marker.Set("at_send", at)
 	}
 	if result, ok := cursor.Value("result").(string); current && ok {
-		marker.Set("delivered", pyjson.NewObject("sha256", result, "line", cursor.Value("line"), "state",
+		marker.Set("delivered", jsonvalue.NewObject("sha256", result, "line", cursor.Value("line"), "state",
 			cursor.Value("state")))
 	}
 	return marker
@@ -119,8 +119,8 @@ func (v *View) Marker() *pyjson.Object {
 
 // DeliveredElsewhere is whether this result was delivered before, though this caller's cursor does not hold it.
 func (v *View) DeliveredElsewhere(sha string) bool {
-	return sha != "" && pyjson.Eq(v.Record.Value("delivered"), sha) &&
-		!(v.CurrentCursor() && pyjson.Eq(v.Cursor.Value("result"), sha))
+	return sha != "" && jsonvalue.Eq(v.Record.Value("delivered"), sha) &&
+		!(v.CurrentCursor() && jsonvalue.Eq(v.Cursor.Value("result"), sha))
 }
 
 // PidPath is where this caller's armed wait on the target keeps its pid.
@@ -135,19 +135,19 @@ func (v *View) PidPath() (string, error) {
 func ForwardedHere() bool { return Forwarded != nil && !Forwarded.Local }
 
 // ShippedCursor is who's cursor of target for the send sendID, as the forwarded command's envelope carries it.
-func ShippedCursor(target, who string, sendID any) *pyjson.Object {
+func ShippedCursor(target, who string, sendID any) *jsonvalue.Object {
 	if Forwarded == nil || sendID == nil {
-		return pyjson.NewObject()
+		return jsonvalue.NewObject()
 	}
-	entry, ok := Forwarded.Cursors.Value(target).(*pyjson.Object)
-	if !ok || !pyjson.Eq(entry.Value("who"), who) {
-		return pyjson.NewObject()
+	entry, ok := Forwarded.Cursors.Value(target).(*jsonvalue.Object)
+	if !ok || !jsonvalue.Eq(entry.Value("who"), who) {
+		return jsonvalue.NewObject()
 	}
-	data, ok := entry.Value("cursor").(*pyjson.Object)
-	if ok && pyjson.Eq(data.Value("send_id"), sendID) {
+	data, ok := entry.Value("cursor").(*jsonvalue.Object)
+	if ok && jsonvalue.Eq(data.Value("send_id"), sendID) {
 		return data.Copy()
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 // CallerEnv is the environment assignments.caller reads ({} for a command forwarded here, nil for the process's).
@@ -168,12 +168,12 @@ func DeliveryCaller(asName *string) string {
 }
 
 // ViewOf is target's assignment as who sees it now (ask false: never asks the provider).
-func ViewOf(target, who string, start *pyjson.Object, ask bool) *View {
+func ViewOf(target, who string, start *jsonvalue.Object, ask bool) *View {
 	if start == nil && LaneName.MatchString(target) {
 		start = StartRecord(target)
 	}
 	if !ask && !(start.Len() > 0 && start.Truthy("server") && start.Truthy("instance")) {
-		return &View{Target: target, Who: who, Cursor: pyjson.NewObject()}
+		return &View{Target: target, Who: who, Cursor: jsonvalue.NewObject()}
 	}
 	var directory string
 	var where *Instance
@@ -188,12 +188,12 @@ func ViewOf(target, who string, start *pyjson.Object, ask bool) *View {
 		return failure
 	})
 	if err != nil {
-		return &View{Target: target, Who: who, Cursor: pyjson.NewObject(), Error: errText(err)}
+		return &View{Target: target, Who: who, Cursor: jsonvalue.NewObject(), Error: errText(err)}
 	}
 	if where == nil {
-		return &View{Target: target, Who: who, Cursor: pyjson.NewObject()}
+		return &View{Target: target, Who: who, Cursor: jsonvalue.NewObject()}
 	}
-	return Reread(&View{Target: target, Who: who, Directory: directory, Where: where, Cursor: pyjson.NewObject()})
+	return Reread(&View{Target: target, Who: who, Directory: directory, Where: where, Cursor: jsonvalue.NewObject()})
 }
 
 // Reread is the same target's record and the caller's cursor read again.
@@ -202,7 +202,7 @@ func Reread(found *View) *View {
 		return found
 	}
 	record := CurrentAssignment(found.Directory, *found.Where)
-	cursor := pyjson.NewObject()
+	cursor := jsonvalue.NewObject()
 	if record != nil && found.Who != DefaultCaller {
 		if ForwardedHere() {
 			cursor = ShippedCursor(found.Target, found.Who, record.Value("send_id"))
@@ -215,7 +215,7 @@ func Reread(found *View) *View {
 }
 
 // SentTime is when the target was last sent to (0 without a record; no provider call).
-func SentTime(target string, start *pyjson.Object) float64 {
+func SentTime(target string, start *jsonvalue.Object) float64 {
 	return ViewOf(target, DefaultCaller, start, false).Sent()
 }
 
@@ -232,11 +232,11 @@ func RecordFile(target string) string {
 type staged struct {
 	View   *View
 	Kind   string
-	Fields *pyjson.Object
+	Fields *jsonvalue.Object
 }
 
 // Stage keeps what this outcome delivers until it was printed (Commit).
-func Stage(found *View, kind string, fields *pyjson.Object) {
+func Stage(found *View, kind string, fields *jsonvalue.Object) {
 	if found.Assigned() {
 		Delivery = append(Delivery, &staged{found, kind, fields})
 	}
@@ -279,9 +279,9 @@ func DeliveryRead(found *View, sha, line, file string) bool {
 	if !found.Assigned() {
 		return false
 	}
-	fields := pyjson.NewObject("sha256", sha, "line", line, "file", file, "via", "result")
+	fields := jsonvalue.NewObject("sha256", sha, "line", line, "file", file, "via", "result")
 	if writeRecord(&staged{found, "read", fields}) {
-		advance(found, cursorFields("read", pyjson.NewObject("sha256", sha, "line", line)))
+		advance(found, cursorFields("read", jsonvalue.NewObject("sha256", sha, "line", line)))
 		return true
 	}
 	return false
@@ -290,9 +290,9 @@ func DeliveryRead(found *View, sha, line, file string) bool {
 // written are the staged fields write reads; a child sends only these.
 var written = []string{"sha256", "line", "state", "checkpoints", "reported", "quota", "via", "file", "kinds"}
 
-func exported(item *staged) *pyjson.Object {
+func exported(item *staged) *jsonvalue.Object {
 	found := item.View
-	fields := pyjson.NewObject()
+	fields := jsonvalue.NewObject()
 	for _, key := range written {
 		if value := item.Fields.Value(key); value != nil {
 			fields.Set(key, value)
@@ -303,10 +303,10 @@ func exported(item *staged) *pyjson.Object {
 	}
 	var where any
 	if found.Where != nil {
-		where = pyjson.NewObject("provider", found.Where.Provider, "server", found.Where.Server, "pane",
+		where = jsonvalue.NewObject("provider", found.Where.Provider, "server", found.Where.Server, "pane",
 			found.Where.Pane, "instance", found.Where.Instance)
 	}
-	return pyjson.NewObject("target", found.Target, "who", found.Who, "send_id", found.SendID(), "sent",
+	return jsonvalue.NewObject("target", found.Target, "who", found.Who, "send_id", found.SendID(), "sent",
 		found.RecordSent(), "where", where, "kind", item.Kind, "fields", fields)
 }
 
@@ -319,9 +319,9 @@ func sortedStrings(value any) []any {
 			texts = append(texts, key)
 		}
 	default:
-		items, _ := pyjson.List(value)
+		items, _ := jsonvalue.List(value)
 		for _, item := range items {
-			texts = append(texts, pyjson.Str(item))
+			texts = append(texts, jsonvalue.Str(item))
 		}
 	}
 	sort.Strings(texts)
@@ -334,15 +334,15 @@ func sortedStrings(value any) []any {
 
 // Apply writes the outcomes a watch's local child delivered, once this process printed them.
 func Apply(rows any, announced bool) {
-	items, _ := pyjson.List(rows)
+	items, _ := jsonvalue.List(rows)
 	for _, item := range items {
 		func() {
 			defer func() { recover() }() // a malformed row: TypeError, KeyError
-			row := item.(*pyjson.Object)
-			w := row.Value("where").(*pyjson.Object)
+			row := item.(*jsonvalue.Object)
+			w := row.Value("where").(*jsonvalue.Object)
 			where := &Instance{w.Value("provider").(string), w.Value("server").(string), w.Value("pane").(string),
 				w.Value("instance").(string)}
-			target, who := pyjson.Str(row.Value("target")), pyjson.Str(row.Value("who"))
+			target, who := jsonvalue.Str(row.Value("target")), jsonvalue.Str(row.Value("who"))
 			var directory string
 			if LaneName.MatchString(target) && StartRecord(target).Len() > 0 {
 				var err error
@@ -355,12 +355,12 @@ func Apply(rows any, announced bool) {
 			if !row.Has("send_id") || !row.Has("sent") {
 				return
 			}
-			record := pyjson.NewObject("send_id", pyjson.Str(row.Value("send_id")), "sent", row.Value("sent"))
-			fields, ok := row.Value("fields").(*pyjson.Object)
+			record := jsonvalue.NewObject("send_id", jsonvalue.Str(row.Value("send_id")), "sent", row.Value("sent"))
+			fields, ok := row.Value("fields").(*jsonvalue.Object)
 			if !ok {
-				fields = pyjson.NewObject()
+				fields = jsonvalue.NewObject()
 			}
-			kept := pyjson.NewObject()
+			kept := jsonvalue.NewObject()
 			for _, key := range written {
 				if fields.Has(key) {
 					kept.Set(key, fields.Value(key))
@@ -371,8 +371,8 @@ func Apply(rows any, announced bool) {
 				return
 			}
 			found := &View{Target: target, Who: callerOf, Directory: directory, Where: where, Record: record,
-				Cursor: pyjson.NewObject()}
-			entry := &staged{found, pyjson.Str(row.Value("kind")), kept}
+				Cursor: jsonvalue.NewObject()}
+			entry := &staged{found, jsonvalue.Str(row.Value("kind")), kept}
 			if announced {
 				announceStaged(entry)
 			} else {
@@ -389,16 +389,16 @@ func writeStaged(item *staged) {
 }
 
 // cursorFields is what a delivered outcome of kind sets in its caller's cursor.
-func cursorFields(kind string, fields *pyjson.Object) *pyjson.Object {
-	cursor := pyjson.NewObject("kind", kind)
+func cursorFields(kind string, fields *jsonvalue.Object) *jsonvalue.Object {
+	cursor := jsonvalue.NewObject("kind", kind)
 	sha := fields.Value("sha256")
-	if Delivers[kind] && pyjson.Truthy(sha) {
+	if Delivers[kind] && jsonvalue.Truthy(sha) {
 		cursor.Set("result", sha).Set("line", fields.Value("line"))
 		if kind == "result" {
 			cursor.Set("state", fields.Value("state"))
 		}
 	}
-	if checkpoints, ok := fields.Value("checkpoints").(*pyjson.Object); ok {
+	if checkpoints, ok := fields.Value("checkpoints").(*jsonvalue.Object); ok {
 		cursor.Set("checkpoints", checkpoints)
 	}
 	if reported := fields.Value("reported"); reported != nil {
@@ -413,13 +413,13 @@ func writeRecord(item *staged) bool {
 	if found.Directory == "" || found.Where == nil || found.SendID() == nil {
 		return false
 	}
-	change := pyjson.NewObject()
+	change := jsonvalue.NewObject()
 	sha := fields.Value("sha256")
-	if Delivers[kind] && pyjson.Truthy(sha) {
+	if Delivers[kind] && jsonvalue.Truthy(sha) {
 		change.Set("delivered", sha)
 	}
 	if kind == "failed" {
-		change.Set("failure", pyjson.NewObject("line", fields.Value("line"), "quota", fields.Value("quota"),
+		change.Set("failure", jsonvalue.NewObject("line", fields.Value("line"), "quota", fields.Value("quota"),
 			"via", fields.Value("via"), "at", now()))
 	} else if FinalKinds[kind] {
 		change.Set("failure", nil)
@@ -432,16 +432,16 @@ func writeRecord(item *staged) bool {
 	var latency any
 	if file, ok := fields.Value("file").(string); Delivers[kind] && ok {
 		if info, err := os.Stat(file); err == nil {
-			latency = pyjson.Round(max(0, now()-float64(info.ModTime().UnixNano())/1e9), 3)
+			latency = jsonvalue.Round(max(0, now()-float64(info.ModTime().UnixNano())/1e9), 3)
 		}
 	}
-	kinds, _ := pyjson.List(fields.Value("kinds"))
+	kinds, _ := jsonvalue.List(fields.Value("kinds"))
 	var harness, checkpointKind, resultSHA any
 	if LaneName.MatchString(found.Target) {
 		harness = StartRecord(found.Target).Value("kind")
 	}
 	if kind == "checkpoint" && len(kinds) > 0 {
-		checkpointKind = pyjson.Str(kinds[0])
+		checkpointKind = jsonvalue.Str(kinds[0])
 	}
 	if Delivers[kind] {
 		resultSHA = sha
@@ -454,11 +454,11 @@ func writeRecord(item *staged) bool {
 
 func announceStaged(item *staged) {
 	found, sha := item.View, item.Fields.Value("sha256")
-	if item.Kind != "result" || !pyjson.Truthy(sha) || found.Directory == "" || found.Where == nil ||
+	if item.Kind != "result" || !jsonvalue.Truthy(sha) || found.Directory == "" || found.Where == nil ||
 		found.SendID() == nil {
 		return
 	}
-	record, err := Announce(found.Directory, *found.Where, found.sendIDText(), pyjson.Str(sha), found.RecordSent())
+	record, err := Announce(found.Directory, *found.Where, found.sendIDText(), jsonvalue.Str(sha), found.RecordSent())
 	if err != nil || record == nil {
 		return
 	}
@@ -471,27 +471,27 @@ func announceStaged(item *staged) {
 }
 
 // assignmentPart is what a cursor of an earlier send keeps across an addendum: the result it was given.
-func assignmentPart(kept *pyjson.Object) *pyjson.Object {
+func assignmentPart(kept *jsonvalue.Object) *jsonvalue.Object {
 	answered := kept.Value("result")
-	if !pyjson.Truthy(answered) {
+	if !jsonvalue.Truthy(answered) {
 		answered = kept.Value("answered")
 	}
 	if text, ok := answered.(string); ok && text != "" {
-		return pyjson.NewObject("answered", text)
+		return jsonvalue.NewObject("answered", text)
 	}
-	return pyjson.NewObject()
+	return jsonvalue.NewObject()
 }
 
 // mergedCursor is a cursor's fields after a delivery: the checkpoint counts never move back.
-func mergedCursor(kept, fields *pyjson.Object) *pyjson.Object {
+func mergedCursor(kept, fields *jsonvalue.Object) *jsonvalue.Object {
 	out := merge(kept, fields)
-	old, okOld := kept.Value("checkpoints").(*pyjson.Object)
-	fresh, okNew := fields.Value("checkpoints").(*pyjson.Object)
+	old, okOld := kept.Value("checkpoints").(*jsonvalue.Object)
+	fresh, okNew := fields.Value("checkpoints").(*jsonvalue.Object)
 	if okOld && okNew {
 		joined := merge(old, fresh)
 		for _, key := range old.Keys() {
-			a, aInt := pyjson.Int(old.Value(key))
-			b, bInt := pyjson.Int(fresh.Value(key))
+			a, aInt := jsonvalue.Int(old.Value(key))
+			b, bInt := jsonvalue.Int(fresh.Value(key))
 			_, aBool := old.Value(key).(bool)
 			_, bBool := fresh.Value(key).(bool)
 			if aInt && bInt && !aBool && !bBool {
@@ -504,8 +504,8 @@ func mergedCursor(kept, fields *pyjson.Object) *pyjson.Object {
 }
 
 // withoutMeta is a cursor without its caller, send_id and updated.
-func withoutMeta(held *pyjson.Object) *pyjson.Object {
-	kept := pyjson.NewObject()
+func withoutMeta(held *jsonvalue.Object) *jsonvalue.Object {
+	kept := jsonvalue.NewObject()
 	for _, key := range held.Keys() {
 		if key != "caller" && key != "send_id" && key != "updated" {
 			kept.Set(key, held.Value(key))
@@ -515,7 +515,7 @@ func withoutMeta(held *pyjson.Object) *pyjson.Object {
 }
 
 // advance is the caller's cursor after a delivery; whether it wrote.
-func advance(found *View, fields *pyjson.Object) bool {
+func advance(found *View, fields *jsonvalue.Object) bool {
 	if found.Directory == "" || found.Where == nil || found.SendID() == nil || found.Who == DefaultCaller {
 		return false
 	}
@@ -524,7 +524,7 @@ func advance(found *View, fields *pyjson.Object) bool {
 	timeout := lockTimeout()
 	RecordsLocked(&timeout, true, func() error {
 		record := CurrentAssignment(found.Directory, *found.Where)
-		if record == nil || !pyjson.Eq(record.Value("send_id"), found.SendID()) || !pyjson.Eq(record.Value("sent"), sent) {
+		if record == nil || !jsonvalue.Eq(record.Value("send_id"), found.SendID()) || !jsonvalue.Eq(record.Value("sent"), sent) {
 			return nil
 		}
 		held, err := ReadCursor(found.Directory, found.Who, found.SendID())
@@ -532,11 +532,11 @@ func advance(found *View, fields *pyjson.Object) bool {
 			return err
 		}
 		kept := withoutMeta(held)
-		if !pyjson.Eq(kept.Value("sent"), sent) {
+		if !jsonvalue.Eq(kept.Value("sent"), sent) {
 			kept = assignmentPart(kept)
 		}
 		if _, err := WriteCursor(found.Directory, found.Who, found.SendID(),
-			merge(mergedCursor(kept, fields), pyjson.NewObject("sent", sent))); err != nil {
+			merge(mergedCursor(kept, fields), jsonvalue.NewObject("sent", sent))); err != nil {
 			return err
 		}
 		wrote = true
@@ -551,32 +551,32 @@ func KeepCursors(rows any, who string, lanes []string) int {
 		return 0
 	}
 	count := 0
-	items, _ := pyjson.List(rows)
+	items, _ := jsonvalue.List(rows)
 	for _, item := range items {
-		row, ok := item.(*pyjson.Object)
+		row, ok := item.(*jsonvalue.Object)
 		if !ok {
 			continue
 		}
-		target := pyjson.Str(row.Value("target"))
+		target := jsonvalue.Str(row.Value("target"))
 		sendID, ok := row.Value("send_id").(string)
 		sent := row.Value("sent")
 		_, sentIsBool := sent.(bool)
-		_, sentIsNumber := pyjson.Float(sent)
-		if !contains(lanes, target) || !pyjson.Eq(row.Value("who"), who) || !ok || sendID == "" || !sentIsNumber ||
+		_, sentIsNumber := jsonvalue.Float(sent)
+		if !contains(lanes, target) || !jsonvalue.Eq(row.Value("who"), who) || !ok || sendID == "" || !sentIsNumber ||
 			sentIsBool || !row.Has("fields") || !row.Has("kind") {
 			continue
 		}
-		fields, ok := row.Value("fields").(*pyjson.Object)
+		fields, ok := row.Value("fields").(*jsonvalue.Object)
 		if !ok {
-			fields = pyjson.NewObject()
+			fields = jsonvalue.NewObject()
 		}
-		kept := pyjson.NewObject()
+		kept := jsonvalue.NewObject()
 		for _, key := range written {
 			if fields.Has(key) {
 				kept.Set(key, fields.Value(key))
 			}
 		}
-		cursor := cursorFields(pyjson.Str(row.Value("kind")), kept)
+		cursor := cursorFields(jsonvalue.Str(row.Value("kind")), kept)
 		directory, err := LaneMeta(target)
 		if err != nil {
 			continue
@@ -589,21 +589,21 @@ func KeepCursors(rows any, who string, lanes []string) int {
 			}
 			held := readJSON(path)
 			if held == nil {
-				held = pyjson.NewObject()
+				held = jsonvalue.NewObject()
 			}
-			if previous, ok := pyjson.Float(held.Value("sent")); ok {
+			if previous, ok := jsonvalue.Float(held.Value("sent")); ok {
 				if _, isBool := held.Value("sent").(bool); !isBool && previous > floatOf(sent) {
 					return nil
 				}
 			}
 			keptHeld := withoutMeta(held)
-			if !pyjson.Eq(held.Value("send_id"), sendID) {
-				keptHeld = pyjson.NewObject()
-			} else if !pyjson.Eq(keptHeld.Value("sent"), sent) {
+			if !jsonvalue.Eq(held.Value("send_id"), sendID) {
+				keptHeld = jsonvalue.NewObject()
+			} else if !jsonvalue.Eq(keptHeld.Value("sent"), sent) {
 				keptHeld = assignmentPart(keptHeld)
 			}
 			if _, err := WriteCursor(directory, who, sendID,
-				merge(mergedCursor(keptHeld, cursor), pyjson.NewObject("sent", sent))); err != nil {
+				merge(mergedCursor(keptHeld, cursor), jsonvalue.NewObject("sent", sent))); err != nil {
 				return err
 			}
 			count++
@@ -624,7 +624,7 @@ func DropStaleCursors(lane, sendID string) {
 	RecordsLocked(&timeout, true, func() error {
 		type keep struct {
 			who    string
-			fields *pyjson.Object
+			fields *jsonvalue.Object
 		}
 		var kept []keep
 		if sendID != "" {
@@ -632,7 +632,7 @@ func DropStaleCursors(lane, sendID string) {
 			sort.Strings(found)
 			for _, path := range found {
 				held := readJSON(path)
-				if held != nil && pyjson.Eq(held.Value("send_id"), sendID) {
+				if held != nil && jsonvalue.Eq(held.Value("send_id"), sendID) {
 					if who, ok := held.Value("caller").(string); ok {
 						kept = append(kept, keep{who, assignmentPart(held)})
 					}

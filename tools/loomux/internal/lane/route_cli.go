@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // Survey is one role's chain as `lane route` shows it.
-func Survey(role string, chain []Route, billing Billing, path string) *pyjson.Object {
+func Survey(role string, chain []Route, billing Billing, path string) *jsonvalue.Object {
 	rows := []any{}
 	takeNow, stops := 0, ""
 	walk := len(chain) > 1
@@ -21,7 +21,7 @@ func Survey(role string, chain []Route, billing Billing, path string) *pyjson.Ob
 		switch {
 		case marker != nil && walk:
 			why = "skipped: quota marker until " + UntilText(marker.Value("until"), nil)
-		case pyjson.Eq(bill.Value("verdict"), "refused"):
+		case jsonvalue.Eq(bill.Value("verdict"), "refused"):
 			why = "stops the start: billing refused"
 		case marker != nil:
 			why = "marked, but the role's only route: a start takes it anyway, with a warning"
@@ -30,7 +30,7 @@ func Survey(role string, chain []Route, billing Billing, path string) *pyjson.Ob
 		}
 		var markerField any
 		if marker != nil {
-			kept := pyjson.NewObject()
+			kept := jsonvalue.NewObject()
 			for _, key := range []string{"key", "until", "source", "origin", "cls", "how"} {
 				if value, ok := marker.Get(key); ok {
 					kept.Set(key, value)
@@ -38,12 +38,12 @@ func Survey(role string, chain []Route, billing Billing, path string) *pyjson.Ob
 			}
 			markerField = kept
 		}
-		rows = append(rows, merge(pyjson.NewObject("index", index+1), route.Fields(), pyjson.NewObject(
+		rows = append(rows, merge(jsonvalue.NewObject("index", index+1), route.Fields(), jsonvalue.NewObject(
 			"billing", bill, "marker", markerField, "eligible", why == "eligible" || strings.HasPrefix(why, "marked"),
 			"why", why)))
 		if takeNow == 0 && stops == "" && !(marker != nil && walk) {
-			if pyjson.Eq(bill.Value("verdict"), "refused") {
-				stops = fmt.Sprintf("entry %d is refused by billing: %s", index+1, pyjson.Str(bill.Value("detail")))
+			if jsonvalue.Eq(bill.Value("verdict"), "refused") {
+				stops = fmt.Sprintf("entry %d is refused by billing: %s", index+1, jsonvalue.Str(bill.Value("detail")))
 			} else {
 				takeNow = index + 1
 			}
@@ -56,7 +56,7 @@ func Survey(role string, chain []Route, billing Billing, path string) *pyjson.Ob
 	if takeNow != 0 {
 		next = takeNow
 	}
-	return pyjson.NewObject("role", role, "path", path, "metered", billing.Metered, "routes", rows, "next", next,
+	return jsonvalue.NewObject("role", role, "path", path, "metered", billing.Metered, "routes", rows, "next", next,
 		"stops", strOrNone(stops))
 }
 
@@ -94,27 +94,27 @@ func RouteMain(role string, asJSON bool) error {
 		views = append(views, Survey(name, chains.Get(name), billing, path))
 	}
 	if asJSON {
-		fmt.Fprintln(stdout, pyjson.DumpIndent(views, 2, false))
+		fmt.Fprintln(stdout, jsonvalue.DumpIndent(views, 2, false))
 		return nil
 	}
 	if len(views) == 0 {
 		fmt.Fprintf(stdout, "no roles in %s\n", path)
 	}
 	for _, item := range views {
-		view := item.(*pyjson.Object)
-		fmt.Fprintf(stdout, "role %s (%s; metered = \"%s\"):\n", pyjson.Str(view.Value("role")),
-			pyjson.Str(view.Value("path")), pyjson.Str(view.Value("metered")))
+		view := item.(*jsonvalue.Object)
+		fmt.Fprintf(stdout, "role %s (%s; metered = \"%s\"):\n", jsonvalue.Str(view.Value("role")),
+			jsonvalue.Str(view.Value("path")), jsonvalue.Str(view.Value("metered")))
 		for _, rowItem := range view.Value("routes").([]any) {
-			row := rowItem.(*pyjson.Object)
+			row := rowItem.(*jsonvalue.Object)
 			var values []string
 			for _, key := range routeFields {
 				if row.Truthy(key) {
-					values = append(values, pyjson.Str(row.Value(key)))
+					values = append(values, jsonvalue.Str(row.Value(key)))
 				}
 			}
 			bill := row.Object("billing")
 			billed := ""
-			switch pyjson.Str(bill.Value("verdict")) {
+			switch jsonvalue.Str(bill.Value("verdict")) {
 			case "subscription":
 				billed = "subscription"
 			case "allowed":
@@ -123,21 +123,21 @@ func RouteMain(role string, asJSON bool) error {
 				if bill.Truthy("metered") {
 					billed = "metered, "
 				}
-				billed += "refused: " + pyjson.Str(bill.Value("detail"))
+				billed += "refused: " + jsonvalue.Str(bill.Value("detail"))
 			}
 			mark := ""
-			if pyjson.Eq(row.Value("index"), view.Value("next")) {
+			if jsonvalue.Eq(row.Value("index"), view.Value("next")) {
 				mark = " <- next"
 			}
-			fmt.Fprintf(stdout, "  %s. %s  [%s]  %s%s\n", pyjson.Str(row.Value("index")), strings.Join(values, " / "),
-				billed, pyjson.Str(row.Value("why")), mark)
+			fmt.Fprintf(stdout, "  %s. %s  [%s]  %s%s\n", jsonvalue.Str(row.Value("index")), strings.Join(values, " / "),
+				billed, jsonvalue.Str(row.Value("why")), mark)
 		}
 		if view.Truthy("next") {
 			fmt.Fprintf(stdout, "  a start --role %s now takes entry %s (its login checked then)\n",
-				pyjson.Str(view.Value("role")), pyjson.Str(view.Value("next")))
+				jsonvalue.Str(view.Value("role")), jsonvalue.Str(view.Value("next")))
 		} else {
-			fmt.Fprintf(stdout, "  a start --role %s now stops: %s\n", pyjson.Str(view.Value("role")),
-				pyjson.Str(view.Value("stops")))
+			fmt.Fprintf(stdout, "  a start --role %s now stops: %s\n", jsonvalue.Str(view.Value("role")),
+				jsonvalue.Str(view.Value("stops")))
 		}
 	}
 	return nil

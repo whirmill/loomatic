@@ -25,7 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/forge/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const (
@@ -210,7 +210,7 @@ func (a *app) registry(environ []string) (object, string) {
 	}
 	var data any
 	if utf8.Valid(stdout) {
-		data, err = pyjson.Decode(stdout)
+		data, err = jsonvalue.Decode(stdout)
 	} else {
 		err = errors.New("not UTF-8")
 	}
@@ -259,7 +259,7 @@ func usableTarget(target any) string {
 
 // dumps is json.dumps(value) (ensure_ascii, Python's separators).
 func dumps(value any) string {
-	data, err := pyjson.Dumps(value, jsonout.Options{})
+	data, err := jsonvalue.Dumps(value, jsonout.Options{})
 	if err != nil {
 		return repr(value)
 	}

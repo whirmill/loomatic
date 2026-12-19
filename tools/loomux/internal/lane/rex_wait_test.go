@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestResumeArgvForEachHarnessAndInvalidSessions(t *testing.T) {
@@ -92,7 +92,7 @@ func TestStartResumeUsesOnlyTheRecordedHarnessArguments(t *testing.T) {
 	}
 	starts := 0
 	for _, line := range strings.Split(strings.TrimSpace(fileText(f.lanes+"/events.jsonl")), "\n") {
-		row := pyjson.LoadsObject(line)
+		row := jsonvalue.DecodeObject(line)
 		if row.Value("target") == "lane-claude" && row.Value("ev") == "start" {
 			starts++
 		}
@@ -150,8 +150,8 @@ func TestSendPastesThenPressesEnterAndTheWaitReportsTheResult(t *testing.T) {
 			break
 		}
 	}
-	event := pyjson.LoadsObject(calls[paste][3]).Value("event")
-	if pyjson.Dump(event) != pyjson.Dump(pyjson.NewObject("type", "paste", "payload", pyjson.NewObject("text", prompt))) ||
+	event := jsonvalue.DecodeObject(calls[paste][3]).Value("event")
+	if jsonvalue.Dump(event) != jsonvalue.Dump(jsonvalue.NewObject("type", "paste", "payload", jsonvalue.NewObject("text", prompt))) ||
 		!reflect.DeepEqual(calls[paste+1], []string{"send-key", "-b", block, "enter"}) ||
 		len(callsWhere(calls, func(c []string) bool { return prefixed(c, "events") })) == 0 {
 		t.Errorf("calls %v", calls)
@@ -202,7 +202,7 @@ func TestAMultiLinePromptIsOnePasteThenOneEnter(t *testing.T) {
 			pastes = append(pastes, index)
 		}
 	}
-	if len(pastes) != 1 || pyjson.Str(pyjson.Get(pyjson.Get(pyjson.LoadsObject(calls[pastes[0]][3]).Value("event"), "payload"),
+	if len(pastes) != 1 || jsonvalue.Str(jsonvalue.Get(jsonvalue.Get(jsonvalue.DecodeObject(calls[pastes[0]][3]).Value("event"), "payload"),
 		"text")) != text {
 		t.Fatalf("pastes %v", calls)
 	}
@@ -311,8 +311,8 @@ func TestAReplacementByTheSameCallerExits5AndAnotherCallersDoesNot(t *testing.T)
 		t.Fatal("another caller's wait replaced this one")
 	}
 	for caller, proc := range map[string]*spawned{rexCaller: first, "block:99-other": other} {
-		marker := pyjson.ReadObject(meta + "/wait-" + caller + ".pid")
-		if pid, _ := pyjson.Int(marker.Value("pid")); pid != int64(proc.command.Process.Pid) {
+		marker := jsonvalue.ReadObject(meta + "/wait-" + caller + ".pid")
+		if pid, _ := jsonvalue.Int(marker.Value("pid")); pid != int64(proc.command.Process.Pid) {
 			t.Errorf("%s: marker %v", caller, marker)
 		}
 	}

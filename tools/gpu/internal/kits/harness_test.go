@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/gpu/internal/gputest"
 	"github.com/whirmill/loomatic/tools/gpu/internal/py"
-	"github.com/whirmill/loomatic/tools/gpu/internal/pyjson"
 )
 
 // closedPort is a port on 127.0.0.1 where nothing listens, held for the test: a bound socket that never listens
@@ -76,7 +76,7 @@ func list(value any, path ...any) []any {
 }
 
 // number is a JSON number value as the decoder gives it.
-func number(text string) pyjson.Number { return pyjson.Number(text) }
+func number(text string) jsonvalue.Number { return jsonvalue.Number(text) }
 
 // mutated is the JSON text of doc (decoded afresh from text) after mutate.
 func mutated(t testing.TB, text string, mutate func(doc py.Object)) string {

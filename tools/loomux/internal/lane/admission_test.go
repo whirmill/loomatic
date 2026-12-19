@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakecli"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 type admission struct{ *lifecycle }
@@ -183,7 +183,7 @@ func TestAForcedStartRowRecordsForcedAndItsCaller(t *testing.T) {
 		for _, row := range usageRowsOf(a.lanes(), lane) {
 			if row.Value("ev") == "start" {
 				decoded := map[string]any{}
-				json.Unmarshal([]byte(pyjson.Dump(row)), &decoded)
+				json.Unmarshal([]byte(jsonvalue.Dump(row)), &decoded)
 				found = append(found, decoded)
 			}
 		}

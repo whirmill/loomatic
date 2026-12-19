@@ -355,7 +355,7 @@ func TestForgeTaskIsTheGitComponentsCommandAndCallsForNoHarnessCheck(t *testing.
 // fake core of the tests and the bench for none.
 func TestAMovedEngramSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
 	expectSelected(t, []string{"pi"}, "tools/engram/cmd/agent-memory/main.go", "tools/engram/cmd/agent-memory-hook/main.go",
-		"tools/engram/internal/memory/store.go", "tools/engram/internal/hook/hook.go", "tools/engram/internal/pyjson/pyjson.go")
+		"tools/engram/internal/memory/store.go", "tools/engram/internal/hook/hook.go")
 	expectSelected(t, harnessChecks, "skills/engram-memory/SKILL.md")
 	expectSelected(t, nil, "tools/engram/internal/fakecore/fakecore.go", "tools/engram/unit.toml",
 		"tools/engram/bench/measure_engram_recall.py")
@@ -385,6 +385,13 @@ func TestALoomuxSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
 	expectSelected(t, nil, "tools/loomux/internal/gitff/users.go", "tools/loomux/internal/fakes/provider.go",
 		"tools/loomux/internal/fakecli/main.go", "tools/loomux/routing.example.toml", "tools/loomux/README.md",
 		"tools/loomux/unit.toml")
+}
+
+// loomux's and engram's pyjson copies became the shared package internal/jsonvalue: a change to it calls for the
+// checks a change to either copy did (Pi's for both, both backends' for loomux's).
+func TestTheSharedJSONValuesPackageCallsForTheChecksOfTheCopiesItReplaced(t *testing.T) {
+	expectSelected(t, []string{"pi", "herdr", "rex"}, "internal/jsonvalue/jsonvalue.go", "internal/jsonvalue/ops.go",
+		"internal/jsonvalue/loads.go")
 }
 
 // The configuration trees left claude/, worktrunk/, herdr/, antigravity/ and rex/ for dotfiles/<tool> (#174); each

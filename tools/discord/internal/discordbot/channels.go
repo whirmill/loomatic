@@ -13,7 +13,7 @@ import (
 	"syscall"
 
 	"github.com/whirmill/loomatic/internal/jsonout"
-	"github.com/whirmill/loomatic/tools/discord/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func (a *App) cmdChannelCreate() error {
@@ -346,7 +346,7 @@ func (a *App) cmdLayout() error {
 	}
 	layout := newObject("guild", newObject("id", item(g, "id"), "name", item(g, "name")), "top", topEntries,
 		"categories", categoryEntries)
-	text, err := pyjson.Dumps(layout, jsonout.Options{Indent: 2, UTF8: true})
+	text, err := jsonvalue.Dumps(layout, jsonout.Options{Indent: 2, UTF8: true})
 	if err != nil {
 		return err
 	}
@@ -384,7 +384,7 @@ func (a *App) readLayout() (any, error) {
 			return nil, usageError(fmt.Sprintf("cannot read the layout %s: %s", a.args.File, err))
 		}
 	}
-	layout, err := pyjson.Decode(data)
+	layout, err := jsonvalue.Decode(data)
 	if err != nil {
 		return nil, usageError(fmt.Sprintf("cannot read the layout %s: %s", a.args.File, err))
 	}
@@ -505,7 +505,7 @@ func (a *App) cmdLayoutApply() error {
 		_, isDict := entry.(object)
 		_, isString := entry.(string)
 		if !isDict && !isString {
-			text, _ := pyjson.Dumps(entry, jsonout.Options{})
+			text, _ := jsonvalue.Dumps(entry, jsonout.Options{})
 			return usageError("a category entry is an object or a name: " + pySlice(text, 80))
 		}
 		category, err := resolve(entry, true)

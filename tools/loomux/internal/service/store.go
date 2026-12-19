@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/sys/unix"
 )
@@ -46,7 +46,7 @@ const ReadyLines = 200
 var debugLine = regexp.MustCompile(`(?i)^\s*(?:debug\d*:|\[?debug\]?[\s:]|DEBUG\b|\[DEBUG\])`)
 
 // Record is a service's record.
-type Record = *pyjson.Object
+type Record = *jsonvalue.Object
 
 // Error is shown to the user as `<prog> <action>: <message>`.
 type Error struct{ Message string }
@@ -75,7 +75,7 @@ func unixTime(at float64) time.Time {
 func Now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 // number is a JSON number of a record (never a boolean).
-func number(value any) (float64, bool) { return pyjson.Float(value) }
+func number(value any) (float64, bool) { return jsonvalue.Float(value) }
 
 // Records and locks ---------------------------------------------------------------------------------------------
 
@@ -164,9 +164,9 @@ func (s *Store) Read(name string) Record { return shared.ReadJSON(s.Path(name)) 
 // Dumps renders a record as the store writes it.
 func (s *Store) Dumps(data Record) string {
 	if s.Pretty {
-		return pyjson.DumpIndent(data, 2, true) + "\n"
+		return jsonvalue.DumpIndent(data, 2, true) + "\n"
 	}
-	return pyjson.Dump(data)
+	return jsonvalue.Dump(data)
 }
 
 // Write replaces name's record where it is.
@@ -262,7 +262,7 @@ func apply(data Record, changes ...any) {
 // update applies changes to this token's record (in the lock's holder); nil when it is not this token's.
 func (s *Store) update(name, token string, changes ...any) (Record, error) {
 	data := s.Read(name)
-	if data == nil || !pyjson.Eq(data.Value("token"), token) {
+	if data == nil || !jsonvalue.Eq(data.Value("token"), token) {
 		return nil, nil
 	}
 	apply(data, changes...)
@@ -377,7 +377,7 @@ func LastExit(data Record) string {
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("last exit code %s at %s", pyjson.Str(code), Clock(at))
+	return fmt.Sprintf("last exit code %s at %s", jsonvalue.Str(code), Clock(at))
 }
 
 // BusyState is a service whose command (or its respawn wait) holds the pane: down and waiting, or running.
@@ -389,8 +389,8 @@ func BusyState(data Record, startingNote bool) string {
 			delay = int64(0)
 		}
 		value, _ := number(delay)
-		return fmt.Sprintf("down, respawn in %s s (backoff %s s; %s)", pyjson.FormatF(next-Now(), 0),
-			pyjson.FormatG(value), code)
+		return fmt.Sprintf("down, respawn in %s s (backoff %s s; %s)", jsonvalue.FormatF(next-Now(), 0),
+			jsonvalue.FormatG(value), code)
 	}
 	state := "running"
 	if data.Value("health") == "down" {
@@ -400,7 +400,7 @@ func BusyState(data Record, startingNote bool) string {
 	}
 	if data.Truthy("respawn") {
 		respawn, _ := number(data.Value("respawn"))
-		state += fmt.Sprintf(" (respawn after %s s", pyjson.FormatG(respawn))
+		state += fmt.Sprintf(" (respawn after %s s", jsonvalue.FormatG(respawn))
 		if code != "" {
 			state += "; " + code
 		}
@@ -413,7 +413,7 @@ func BusyState(data Record, startingNote bool) string {
 func IdleState(data Record) string {
 	detail := "shell idle"
 	if code, at, ok := lastExitOf(data); ok {
-		detail = fmt.Sprintf("code %s at %s, shell idle", pyjson.Str(code), Clock(at))
+		detail = fmt.Sprintf("code %s at %s, shell idle", jsonvalue.Str(code), Clock(at))
 	}
 	if data.Value("health") == "interrupted" {
 		detail += ", interrupted by hand (Ctrl-C)"
@@ -507,7 +507,7 @@ func RunnerAlive(data Record) bool {
 	if data.Truthy("shell_pid") {
 		return false
 	}
-	pid, ok := pyjson.Int(data.Value("runner_pid"))
+	pid, ok := jsonvalue.Int(data.Value("runner_pid"))
 	if !ok || pid <= 0 {
 		return false
 	}
@@ -517,7 +517,7 @@ func RunnerAlive(data Record) bool {
 	}
 	recorded := data.Value("runner_started")
 	currentAt, currentOK := shared.ParseLstart(current)
-	if pyjson.Truthy(recorded) && current != "" {
+	if jsonvalue.Truthy(recorded) && current != "" {
 		recordedAt, recordedOK := shared.ParseLstart(recorded)
 		if currentOK && recordedOK {
 			drift := currentAt - recordedAt
@@ -526,9 +526,9 @@ func RunnerAlive(data Record) bool {
 			}
 			return drift <= LstartToleranceS
 		}
-		return pyjson.Eq(recorded, current)
+		return jsonvalue.Eq(recorded, current)
 	}
-	if !pyjson.Truthy(recorded) && currentOK {
+	if !jsonvalue.Truthy(recorded) && currentOK {
 		if at, ok := recordTimestamp(data); ok && float64(currentAt) > at+LstartToleranceS {
 			return false
 		}
@@ -547,7 +547,7 @@ func LaunchSpecOf(data Record) Record {
 // StoppedRecord is a stopped record: the launch specification of data, its token, the stop time.
 func StoppedRecord(data Record) Record {
 	spec := LaunchSpecOf(data)
-	kept := pyjson.NewObject()
+	kept := jsonvalue.NewObject()
 	for _, key := range launchSpec {
 		if spec.Has(key) {
 			kept.Set(key, spec.Value(key))

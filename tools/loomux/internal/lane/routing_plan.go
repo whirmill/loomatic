@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // RoutePlan is what --role resolved to, before anything is checked.
@@ -336,7 +336,7 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 }
 
 // BillingVerdict is `lane route`'s billing verdict of one chain entry.
-func BillingVerdict(role string, route Route, billing Billing, path string) *pyjson.Object {
+func BillingVerdict(role string, route Route, billing Billing, path string) *jsonvalue.Object {
 	args := &RoleArgs{Kind: route.Kind, Model: route.Model, Effort: route.Effort, Role: role,
 		RoutePlan: &RoutePlan{Path: path, Routed: true}}
 	var pi *PiRoute
@@ -345,11 +345,11 @@ func BillingVerdict(role string, route Route, billing Billing, path string) *pyj
 	}
 	line, err := CheckBilling(args, &billing)
 	if err != nil {
-		return pyjson.NewObject("metered", MeteredRoute(route.Kind, pi), "verdict", "refused", "detail", errText(err))
+		return jsonvalue.NewObject("metered", MeteredRoute(route.Kind, pi), "verdict", "refused", "detail", errText(err))
 	}
 	verdict := "subscription"
 	if line != "" {
 		verdict = "allowed"
 	}
-	return pyjson.NewObject("metered", line != "", "verdict", verdict, "detail", strOrNone(line))
+	return jsonvalue.NewObject("metered", line != "", "verdict", verdict, "detail", strOrNone(line))
 }

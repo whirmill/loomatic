@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/whirmill/loomatic/internal/cli"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -16,7 +16,7 @@ import (
 func FloatValue(value string) (float64, error) {
 	number, err := shared.PyFloat(value)
 	if err != nil {
-		return 0, fmt.Errorf("invalid float value: %s", pyjson.Quote(value))
+		return 0, fmt.Errorf("invalid float value: %s", jsonvalue.Quote(value))
 	}
 	return number, nil
 }
@@ -133,7 +133,7 @@ func (c *Core) Main(argv []string) (code int) {
 	if action == "exited" {
 		value, err := strconv.Atoi(strings.TrimSpace(p.code))
 		if err != nil {
-			p.exited.PrintError(fmt.Sprintf("argument code: invalid int value: %s", pyjson.Quote(p.code)))
+			p.exited.PrintError(fmt.Sprintf("argument code: invalid int value: %s", jsonvalue.Quote(p.code)))
 			return cli.ExitUsage
 		}
 		exitCode = value
@@ -178,7 +178,7 @@ func (c *Core) Main(argv []string) (code int) {
 	}()
 	var given Record
 	if p.laneGuardOption != nil && (p.laneGuardOption.Given() || (p.restartGuard != nil && p.restartGuard.Given())) {
-		given = pyjson.NewObject("name", p.laneGuard)
+		given = jsonvalue.NewObject("name", p.laneGuard)
 	}
 	var workspace *string
 	if (action == "start" && p.workspaceOption.Given()) || (action == "restart" && p.restartWorkspace.Given()) {
@@ -228,7 +228,7 @@ func (c *Core) Main(argv []string) (code int) {
 		if lane == "" {
 			lane = shared.UnnamedLane
 		}
-		return c.laneShell(pyjson.NewObject("name", lane), nil)
+		return c.laneShell(jsonvalue.NewObject("name", lane), nil)
 	default:
 		err = fail("no %s on %s", action, c.Provider.Name())
 	}

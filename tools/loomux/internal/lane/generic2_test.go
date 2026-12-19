@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
 )
 
 func (e *engine) editor(label string) string {
@@ -72,12 +72,12 @@ func TestGenericASendWithAFreshResultFileRotates(t *testing.T) {
 			t.Fatalf("%v", first)
 		}
 		where := e.where(pane)
-		UpdateAssignment(directory, where, func(record *pyjson.Object) {
+		UpdateAssignment(directory, where, func(record *jsonvalue.Object) {
 			record.Set("announced", "a1")
 			record.Set("delivered", "d1")
-			record.Set("failure", pyjson.NewObject("q", 1))
+			record.Set("failure", jsonvalue.NewObject("q", 1))
 		}, "")
-		WriteCursor(directory, "block:01", first.Value("send_id"), pyjson.NewObject("checkpoint", 2))
+		WriteCursor(directory, "block:01", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 2))
 		if code, out, errs := e.run("send", "bare-a", "task 2", "--no-wait", "--new-result"); code != 0 {
 			t.Fatal(out, errs)
 		}
@@ -111,7 +111,7 @@ func TestGenericASendWithAFreshResultFileRotates(t *testing.T) {
 func (e *engine) briefed(lane, result string) string {
 	brief := e.base + "/brief.md"
 	os.WriteFile(brief, []byte("# Assignment\n"), 0o644)
-	e.updateStart(lane, func(data *pyjson.Object) { data.Set("brief", brief); data.Set("brief_result", result) })
+	e.updateStart(lane, func(data *jsonvalue.Object) { data.Set("brief", brief); data.Set("brief_result", result) })
 	return brief
 }
 
@@ -131,7 +131,7 @@ func TestGenericBriefIsConsumedOnce(t *testing.T) {
 		code, out, errs := e.run("send", "lane-a", "--brief", "--no-wait")
 		again, _ := e.assignment(pane, "lane-a")
 		if code != 2 || !strings.Contains(errs, fmt.Sprintf("--brief: the brief was sent already (send %s, result %s)",
-			first.Value("send_id"), result)) || len(e.table(pane).Prompts) != 1 || pyjson.Dump(again) != pyjson.Dump(first) {
+			first.Value("send_id"), result)) || len(e.table(pane).Prompts) != 1 || jsonvalue.Dump(again) != jsonvalue.Dump(first) {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
 	})
@@ -172,7 +172,7 @@ func TestGenericAnAlreadyUsedResultPathIsRefused(t *testing.T) {
 		code, out, errs := e.run("send", "lane-a", "--brief", "--no-wait")
 		kept, _ := e.assignment(pane, "lane-a")
 		if code != 2 || !strings.Contains(errs, used+" is already used") || !strings.Contains(errs, "send --new-result") ||
-			firstParts(e.table(pane).Prompts) != "task 1|task 2" || pyjson.Dump(kept) != pyjson.Dump(current) {
+			firstParts(e.table(pane).Prompts) != "task 1|task 2" || jsonvalue.Dump(kept) != jsonvalue.Dump(current) {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
 	})
@@ -184,11 +184,11 @@ func TestGenericAnAddendumKeepsTheAssignment(t *testing.T) {
 		e.run("send", "bare-a", "task", "--no-wait", "--new-result")
 		first, directory := e.assignment(pane, "")
 		path := first.Value("result_path").(string)
-		UpdateAssignment(directory, e.where(pane), func(record *pyjson.Object) {
+		UpdateAssignment(directory, e.where(pane), func(record *jsonvalue.Object) {
 			record.Set("announced", "a1")
 			record.Set("delivered", "d1")
 		}, "")
-		WriteCursor(directory, "block:01", first.Value("send_id"), pyjson.NewObject("checkpoint", 3))
+		WriteCursor(directory, "block:01", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 3))
 		os.WriteFile(path, []byte("partial\n"), 0o644)
 		for range 2 {
 			e.idle(pane)
@@ -214,9 +214,9 @@ func TestGenericAnUnsentPromptKeepsThePriorAssignment(t *testing.T) {
 		pane := e.bare("bare-a", "idle")
 		e.run("send", "bare-a", "task 1", "--no-wait", "--new-result")
 		first, directory := e.assignment(pane, "")
-		WriteCursor(directory, "block:01", first.Value("send_id"), pyjson.NewObject("checkpoint", 1))
+		WriteCursor(directory, "block:01", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 1))
 		e.table(pane).Agent, e.table(pane).Note = strPtr("blocked"), strPtr("trust this folder?")
-		var seen []*pyjson.Object
+		var seen []*jsonvalue.Object
 		e.fake.onSubmit = func(lane, text string) (*string, string, string) {
 			if record, _ := e.assignment(pane, ""); record != nil {
 				seen = append(seen, record)
@@ -231,7 +231,7 @@ func TestGenericAnUnsentPromptKeepsThePriorAssignment(t *testing.T) {
 		}
 		kept, _ := e.assignment(pane, "")
 		for _, key := range []string{"send_id", "result_path", "sent", "submitted"} {
-			if !pyjson.Eq(kept.Value(key), first.Value(key)) {
+			if !jsonvalue.Eq(kept.Value(key), first.Value(key)) {
 				t.Errorf("%s: %v != %v", key, kept.Value(key), first.Value(key))
 			}
 		}
@@ -262,7 +262,7 @@ func TestGenericASubmissionFailingOnceInputMayHaveEnteredKeepsTheNewAssignment(t
 		pane := e.bare("bare-a", "idle")
 		e.run("send", "bare-a", "task 1", "--no-wait", "--new-result")
 		first, directory := e.assignment(pane, "")
-		WriteCursor(directory, "block:01", first.Value("send_id"), pyjson.NewObject("checkpoint", 1))
+		WriteCursor(directory, "block:01", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 1))
 		e.idle(pane)
 		e.fake.onSubmit = func(lane, text string) (*string, string, string) {
 			e.fake.submit(lane, text)

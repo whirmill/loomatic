@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/loomux/internal/pyjson"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
@@ -34,7 +34,7 @@ func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
 		})
 		waited("the pre-wait", func(pane, path string) {
 			_, directory := recordOf(e, pane, "")
-			UpdateAssignment(directory, e.where(pane), func(data *pyjson.Object) { data.Set("submitted", "unconfirmed") }, "")
+			UpdateAssignment(directory, e.where(pane), func(data *jsonvalue.Object) { data.Set("submitted", "unconfirmed") }, "")
 			fake.onWaitState = func(target string, until []string, timeoutMS int) (string, string) {
 				if strings.Join(until, ",") == "working" {
 					wroteThenExited(pane, path)
@@ -93,8 +93,8 @@ func TestAnUnnamedBarePaneWithNoResultFileIsJudgedByTheEngine(t *testing.T) {
 		e.setAgent(pane, "idle")
 		savedRows, savedJob := muxJobRows, trackerJob
 		t.Cleanup(func() { muxJobRows, trackerJob = savedRows, savedJob })
-		muxJobRows = func() ([]*pyjson.Object, error) {
-			return []*pyjson.Object{pyjson.NewObject("name", "build", "owner_pane", pane, "state", "running", "duration_s", 5.0)}, nil
+		muxJobRows = func() ([]*jsonvalue.Object, error) {
+			return []*jsonvalue.Object{jsonvalue.NewObject("name", "build", "owner_pane", pane, "state", "running", "duration_s", 5.0)}, nil
 		}
 		trackerJob = func(lane, target string, since float64) *Job { return OwnMuxJob(lane, target, since) }
 		if code, out, errs := e.run("wait", pane, "--foreground", "--timeout-min", "0.005"); code != 0 || !strings.Contains(out, "wait timed out") {
@@ -107,9 +107,9 @@ func TestABarePaneNamedLikeALaneFiltersMuxJobsByItsPane(t *testing.T) {
 	stateDirFixture(t)
 	saved := muxJobRows
 	t.Cleanup(func() { muxJobRows = saved })
-	muxJobRows = func() ([]*pyjson.Object, error) {
-		return []*pyjson.Object{pyjson.NewObject("name", "theirs", "owner_lane", "editor", "owner_generation", "g1", "state", "running"),
-			pyjson.NewObject("name", "mine", "owner_pane", "ws1:p9", "state", "running", "duration_s", 3.0)}, nil
+	muxJobRows = func() ([]*jsonvalue.Object, error) {
+		return []*jsonvalue.Object{jsonvalue.NewObject("name", "theirs", "owner_lane", "editor", "owner_generation", "g1", "state", "running"),
+			jsonvalue.NewObject("name", "mine", "owner_pane", "ws1:p9", "state", "running", "duration_s", 3.0)}, nil
 	}
 	if found := OwnMuxJob("editor", "ws1:p9", 1.0); found == nil || found.Command != "mine" {
 		t.Error(found)
@@ -118,10 +118,10 @@ func TestABarePaneNamedLikeALaneFiltersMuxJobsByItsPane(t *testing.T) {
 
 func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLanes(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
-		remote := pyjson.NewObject("machine", "box2", "backend", "herdr", "target", "box2")
+		remote := jsonvalue.NewObject("machine", "box2", "backend", "herdr", "target", "box2")
 		savedPointer, savedCall := fanOutPointer, fanOutCall
 		t.Cleanup(func() { fanOutPointer, fanOutCall = savedPointer, savedCall })
-		fanOutPointer = func(lane string) *pyjson.Object {
+		fanOutPointer = func(lane string) *jsonvalue.Object {
 			if strings.HasPrefix(lane, "far") {
 				return remote
 			}
@@ -143,17 +143,17 @@ func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLan
 			}
 			return rearms
 		}
-		told := &Answer{Code: 4, Stdout: "CHECKPOINT here-a\nRe-arm: lane watch here-a --timeout-min 1\n", Trailer: pyjson.NewObject("rearm", []any{"here-a"})}
-		older := &Answer{Code: 4, Stdout: "CHECKPOINT far-b\nRe-arm: lane watch far-b --timeout-min 1\n", Trailer: pyjson.NewObject()}
+		told := &Answer{Code: 4, Stdout: "CHECKPOINT here-a\nRe-arm: lane watch here-a --timeout-min 1\n", Trailer: jsonvalue.NewObject("rearm", []any{"here-a"})}
+		older := &Answer{Code: 4, Stdout: "CHECKPOINT far-b\nRe-arm: lane watch far-b --timeout-min 1\n", Trailer: jsonvalue.NewObject()}
 		if got := watched(map[string]*Answer{"here-a": told, "far-b": older}); strings.Join(got, "|") !=
 			"Re-arm: lane watch here-a --timeout-min 1|Re-arm: lane watch far-b --timeout-min 1" {
 			t.Fatal(got)
 		}
-		newer := &Answer{Code: 4, Stdout: "CHECKPOINT far-b\nRe-arm: lane watch far-b --timeout-min 1\n", Trailer: pyjson.NewObject("rearm", []any{"far-b"})}
+		newer := &Answer{Code: 4, Stdout: "CHECKPOINT far-b\nRe-arm: lane watch far-b --timeout-min 1\n", Trailer: jsonvalue.NewObject("rearm", []any{"far-b"})}
 		if got := watched(map[string]*Answer{"here-a": told, "far-b": newer}); strings.Join(got, "|") != "Re-arm: lane watch here-a far-b --timeout-min 1" {
 			t.Fatal(got)
 		}
-		refused := &Answer{Code: 3, Trailer: pyjson.NewObject("error", "stale", "message", "far-b: not the lane started")}
+		refused := &Answer{Code: 3, Trailer: jsonvalue.NewObject("error", "stale", "message", "far-b: not the lane started")}
 		local := &Answer{Code: 0}
 		fanOutCall = func(target Target, command *Command, _ CallOptions) (*Answer, error) {
 			if target.Local {
@@ -196,16 +196,16 @@ func TestAWatchOnALaneOfAnotherMachineIsToldItsReplacementApartFromAWait(t *test
 		var seen [][]string
 		saved := []any{watchPointer, anyForwarded, fanOutWatch, watchCheckedLane}
 		t.Cleanup(func() {
-			watchPointer, anyForwarded = saved[0].(func(string) *pyjson.Object), saved[1].(func([]string) bool)
-			fanOutWatch, watchCheckedLane = saved[2].(func([]string, float64) (string, int, []*Pending)), saved[3].(func(string) (*pyjson.Object, error))
+			watchPointer, anyForwarded = saved[0].(func(string) *jsonvalue.Object), saved[1].(func([]string) bool)
+			fanOutWatch, watchCheckedLane = saved[2].(func([]string, float64) (string, int, []*Pending)), saved[3].(func(string) (*jsonvalue.Object, error))
 		})
-		watchPointer = func(string) *pyjson.Object { return pyjson.NewObject("machine", "box2") }
+		watchPointer = func(string) *jsonvalue.Object { return jsonvalue.NewObject("machine", "box2") }
 		anyForwarded = func([]string) bool { return true }
 		fanOutWatch = func([]string, float64) (string, int, []*Pending) {
 			seen = append(seen, append([]string(nil), ReplacedMarkers...))
 			return "lane watch: no event", 0, nil
 		}
-		watchCheckedLane = func(string) (*pyjson.Object, error) { return nil, nil }
+		watchCheckedLane = func(string) (*jsonvalue.Object, error) { return nil, nil }
 		if code, out, errs := e.run("watch", "far-a", "--foreground", "--timeout-min", "0.01"); code != 0 {
 			t.Fatal(out, errs)
 		}
@@ -221,12 +221,12 @@ func TestALateCommitOfTheSameCallerNeverMovesItsCheckpointCountsBack(t *testing.
 		pane, _ := task(t, e, "bare-a")
 		Backend = e.name // as Main chooses it (task's record read reset the context)
 		found := ViewOf(pane, e.fake.Own, nil, true)
-		if !advance(found, pyjson.NewObject("checkpoints", pyjson.NewObject("log", 2, "lines", 0))) ||
-			!advance(found, pyjson.NewObject("checkpoints", pyjson.NewObject("log", 1, "lines", 0))) {
+		if !advance(found, jsonvalue.NewObject("checkpoints", jsonvalue.NewObject("log", 2, "lines", 0))) ||
+			!advance(found, jsonvalue.NewObject("checkpoints", jsonvalue.NewObject("log", 1, "lines", 0))) {
 			t.Fatal("not advanced")
 		}
 		kept, _ := ReadCursor(found.Directory, e.fake.Own, found.SendID())
-		if checkpoints, _ := kept.Value("checkpoints").(*pyjson.Object); checkpoints == nil || !sameRecord(checkpoints, pyjson.NewObject("log", 2, "lines", 0)) {
+		if checkpoints, _ := kept.Value("checkpoints").(*jsonvalue.Object); checkpoints == nil || !sameRecord(checkpoints, jsonvalue.NewObject("log", 2, "lines", 0)) {
 			t.Error(kept)
 		}
 	})
