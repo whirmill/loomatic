@@ -60,7 +60,7 @@ var CallerVariables = []string{
 // often exports them from ~/.config/zsh/secrets.zsh) never reaches a test, which could otherwise send a real one to a
 // fake or print it. Scrub also drops any other *_TOKEN or *_API_KEY variable (isSecretVariable).
 var SecretVariables = []string{
-	"DISCORD_BOT_TOKEN",                         // tools/discord (discord-bot)
+	"DISCORD_BOT_TOKEN",                         // tools/discord (loomcord)
 	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", // installer billing_config.py, pi_config.py
 	"OPENROUTER_API_KEY", "OPENROUTER_ALT_API_KEY", "ZAI_API_KEY", // installer pi_config.py (Pi providers)
 	"OPENAI_API_KEY",                    // tools/engram (never forwarded)

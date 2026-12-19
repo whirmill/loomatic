@@ -58,9 +58,9 @@ func TestGoReadinessIsNotAskedBeforeTheDoctorPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources, _ := filepath.Glob(filepath.Join(repo, "tools/discord/cmd/discord-bot/*.go"))
+	sources, _ := filepath.Glob(filepath.Join(repo, "tools/discord/cmd/loomcord/*.go"))
 	if len(sources) == 0 {
-		t.Fatal("the fixture has no discord-bot sources")
+		t.Fatal("the fixture has no loomcord sources")
 	}
 	for _, source := range sources {
 		if err := os.Remove(source); err != nil {

@@ -15,7 +15,7 @@ issue that tracks it when there is one. Older documents number thirteen principl
 - **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync`, which builds and
   runs the Go installer `tools/installer`) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
   the Go units under `tools/`: `loomux` (the multiplexer layer: `lane`, `loomux-job`, `loomux-service`),
-  `loomem`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
+  `loomem`, `forge-task`, `loomcord`, the GPU kits and the helpers ([repository map](repository-map.md)).
 - **Harness:** an AI coding command-line program. Loomatic configures four of them: Claude Code, Codex, Pi and
   Antigravity CLI (`agy`).
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from

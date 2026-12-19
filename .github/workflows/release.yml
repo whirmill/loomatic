@@ -51,7 +51,6 @@ env:
     azure-profiles tools/gpu/cmd/azure-profiles
     browser-session tools/helpers/cmd/browser-session
     colab-profiles tools/gpu/cmd/colab-profiles
-    discord-bot tools/discord/cmd/discord-bot
     focused-checks tools/helpers/cmd/focused-checks
     forge-task tools/forge/cmd/forge-task
     gpu-bench tools/gpu/cmd/gpu-bench
@@ -59,6 +58,7 @@ env:
     gpu-helper tools/gpu/cmd/gpu-helper
     gpu-provider tools/gpu/cmd/gpu-provider
     loomatic-sync tools/installer/cmd/loomatic-sync
+    loomcord tools/discord/cmd/loomcord
     loomem tools/engram/cmd/loomem
     loomux tools/loomux/cmd/loomux
     rex-app-settings tools/helpers/cmd/rex-app-settings darwin
@@ -70,6 +70,7 @@ env:
   LINKS: |
     agent-memory loomem
     agent-memory-hook loomem
+    discord-bot loomcord
     git-ff-default loomux
     herdr-job loomux
     herdr-service loomux

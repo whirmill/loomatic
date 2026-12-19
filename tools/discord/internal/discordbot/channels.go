@@ -405,7 +405,7 @@ func (a *App) cmdLayoutApply() error {
 	}
 	if !isObject {
 		return usageError("a layout is an object with a 'categories' list (and an optional 'top' list); " +
-			"start from: discord-bot layout --guild <server> > layout.json")
+			"start from: loomcord layout --guild <server> > layout.json")
 	}
 	guildEntry := get(file, "guild")
 	if !truthy(guildEntry) {

@@ -142,7 +142,7 @@ func (a *App) cmdWebhookCreate() error {
 	if hookURL := get(hook, "url"); truthy(hookURL) {
 		lines = append(lines, "url: "+str(hookURL))
 	} else {
-		lines = append(lines, "url hidden; discord-bot webhooks --show-url prints it")
+		lines = append(lines, "url hidden; loomcord webhooks --show-url prints it")
 	}
 	a.emit(hook, lines...)
 	return nil
