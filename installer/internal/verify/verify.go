@@ -181,10 +181,11 @@ func FlakySummary(flaky []string) []string {
 	return out
 }
 
-// ProbeEnvironment is the probes' environment.
+// ProbeEnvironment is the probes' environment (the notice under loomux's name and its former one, read for one release,
+// #310).
 func ProbeEnvironment(environ []string) []string {
 	return append(slices.Clone(environ), "PYTHONDONTWRITEBYTECODE=1", "GIT_CONFIG_GLOBAL=/dev/null",
-		"LOOMATIC_REX_AGENT_SETUP=0", "LOOMATIC_HERDR_AGENT_SETUP=0", "MUX_NOTICE_TTY=none")
+		"LOOMATIC_REX_AGENT_SETUP=0", "LOOMATIC_HERDR_AGENT_SETUP=0", "LOOMUX_NOTICE_TTY=none", "MUX_NOTICE_TTY=none")
 }
 
 // CheckName is a probe's label: its script's file name (the whole command without one).

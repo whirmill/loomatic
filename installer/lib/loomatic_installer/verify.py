@@ -69,10 +69,11 @@ def flaky_summary(flaky: list[str]) -> list[str]:
 
 def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
     """The probes' environment: no bytecode, no global Git config, no Rex or Herdr agent setup, no terminal notice
-    (the test kit's loomatic_testkit.environment.source_environment, which the installer's tests compare)."""
+    (the test kit's loomatic_testkit.environment.source_environment, which the installer's tests compare; the notice
+    under loomux's name and its former one, read for one release, #310)."""
     return dict(environ) | {"PYTHONDONTWRITEBYTECODE": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
                             "LOOMATIC_REX_AGENT_SETUP": "0", "LOOMATIC_HERDR_AGENT_SETUP": "0",
-                            "MUX_NOTICE_TTY": "none"}
+                            "LOOMUX_NOTICE_TTY": "none", "MUX_NOTICE_TTY": "none"}
 
 
 def check_name(command: list[str]) -> str:
