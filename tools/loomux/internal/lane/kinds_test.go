@@ -66,7 +66,9 @@ func TestEveryOutcomeIsListedAndAnsweredAndAnOtherOnePanics(t *testing.T) {
 	}
 }
 
-func TestEverySubmittedIsListedAndConfirmedAndAnOtherOnePanics(t *testing.T) {
+// Every declared Submitted is in SubmittedAll, and SubmissionConfirmed covers each and the empty one (an unknown string
+// reads as empty, SubmittedOf), so a new constant it misses fails here.
+func TestEverySubmittedIsListedAndSubmissionConfirmedCoversItAndTheEmptyOne(t *testing.T) {
 	members := declared(t, "Submitted")
 	var listed []string
 	for _, submitted := range SubmittedAll {
