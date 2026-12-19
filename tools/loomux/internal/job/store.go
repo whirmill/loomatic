@@ -310,8 +310,14 @@ func indexOf(list []string, value string) int {
 
 // Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/loomux-job/<provider>/ (0700), and the
 // former mux-job/<provider>/ read beside it for one release (#310): a job started before the switch stays listed,
-// waitable and stoppable, its record updated where it is; a new job is always written under loomux-job.
-type Store struct{ Backend string }
+// waitable and stoppable, its record updated where it is; a new job is always written under loomux-job. A name recorded
+// under both is one job, loomux-job's; the former copy behind it is still checked, stopped and closed with it and its
+// files go with the job's, so it never comes back as the job.
+type Store struct {
+	Backend string
+	// pinned, when set, is the one directory of this view's records (a copy of Copies).
+	pinned string
+}
 
 // Dirs are the record directories: the loomux one (written) first, then the former one.
 func (s *Store) Dirs() []string {
@@ -323,8 +329,37 @@ func (s *Store) StateDir() string { return s.Dirs()[0] }
 
 // DirOf is the directory of name's record: where its record is (the loomux one winning), else StateDir.
 func (s *Store) DirOf(name string) string {
+	if s.pinned != "" {
+		return s.pinned
+	}
 	return filepath.Dir(shared.StateFile(s.Dirs(), name+".json"))
 }
+
+// Copies are views of name's records, one per record directory holding <name>.json, the loomux one (the job) first.
+func (s *Store) Copies(name string) []*Store {
+	var copies []*Store
+	for _, directory := range s.Dirs() {
+		if _, err := os.Lstat(filepath.Join(directory, name+".json")); err == nil {
+			copies = append(copies, &Store{Backend: s.Backend, pinned: directory})
+		}
+	}
+	return copies
+}
+
+// Shadowed are name's former records hidden behind the one that wins (#310), in directory order.
+func (s *Store) Shadowed(name string) []Record {
+	var records []Record
+	copies := s.Copies(name)
+	for index := 1; index < len(copies); index++ {
+		if data := copies[index].ReadRecord(name); data != nil {
+			records = append(records, data)
+		}
+	}
+	return records
+}
+
+// NewPath is <name><suffix> where a new job is written: always under StateDir.
+func (s *Store) NewPath(name, suffix string) string { return filepath.Join(s.StateDir(), name+suffix) }
 
 // PrivateDir is the record directory, made 0700.
 func (s *Store) PrivateDir() (string, error) {
@@ -362,6 +397,11 @@ func (s *Store) WritePrivate(path, text string) error {
 // WriteRecord writes the record as json.dumps(data, indent=2, sort_keys=True) + "\n".
 func (s *Store) WriteRecord(name string, data Record) error {
 	return s.WritePrivate(s.PathOf(name, ".json"), pyjson.DumpIndent(data, 2, true)+"\n")
+}
+
+// WriteNewRecord writes a new job's record under StateDir, whatever directory an earlier run of the name used.
+func (s *Store) WriteNewRecord(name string, data Record) error {
+	return s.WritePrivate(s.NewPath(name, ".json"), pyjson.DumpIndent(data, 2, true)+"\n")
 }
 
 // Locked runs fn under the lock of every read-modify-write of the records: the record directory's, then the former
@@ -426,15 +466,23 @@ func apply(data Record, changes ...any) {
 	}
 }
 
-// RemoveFiles removes the job's files: the names removed.
+// RemoveFiles removes the job's files from every record directory (a former copy goes with the job, never coming back
+// as it): the names removed, once each.
 func (s *Store) RemoveFiles(name string) []string {
 	var removed []string
-	directory := s.DirOf(name)
-	for _, suffix := range []string{".log", ".log.1", ".result", ".json"} {
-		path := filepath.Join(directory, name+suffix)
-		if _, err := os.Lstat(path); err == nil {
-			if os.Remove(path) == nil {
-				removed = append(removed, filepath.Base(path))
+	seen := map[string]bool{}
+	directories := s.Dirs()
+	if s.pinned != "" {
+		directories = []string{s.pinned}
+	}
+	for _, directory := range directories {
+		for _, suffix := range []string{".log", ".log.1", ".result", ".json"} {
+			path := filepath.Join(directory, name+suffix)
+			if _, err := os.Lstat(path); err == nil {
+				if os.Remove(path) == nil && !seen[name+suffix] {
+					seen[name+suffix] = true
+					removed = append(removed, name+suffix)
+				}
 			}
 		}
 	}

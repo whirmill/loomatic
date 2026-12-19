@@ -36,7 +36,7 @@ type Core struct {
 
 // New is the core over p.
 func New(p provider.Provider, doc string, runnerArgv []string) *Core {
-	return &Core{Provider: p, Doc: doc, RunnerArgv: runnerArgv, Store: &Store{p.Name()}, Stdout: os.Stdout,
+	return &Core{Provider: p, Doc: doc, RunnerArgv: runnerArgv, Store: &Store{Backend: p.Name()}, Stdout: os.Stdout,
 		Stderr: os.Stderr}
 }
 
@@ -77,6 +77,29 @@ func (c *Core) Close(data Record) {
 	if err == nil && found != nil {
 		c.Provider.ClosePane(found.Str(c.Provider.IDKeys()[0]))
 	}
+}
+
+// liveCopy is the first of records still running (not final, its window not gone), nil for none.
+func (c *Core) liveCopy(records []Record) Record {
+	for _, data := range records {
+		if !Final[StateOf(data, true)] && !c.WindowGone(data) {
+			return data
+		}
+	}
+	return nil
+}
+
+// closeCopies closes the open panes of records (a job's former copies): the first still open after, nil for none.
+func (c *Core) closeCopies(records []Record) Record {
+	for _, data := range records {
+		if open, err := c.IsOpen(data); err == nil && open {
+			c.Close(data)
+			if open, err := c.IsOpen(data); err == nil && open {
+				return data
+			}
+		}
+	}
+	return nil
 }
 
 // Where is the job's pane in words.
@@ -268,7 +291,12 @@ func (c *Core) Run(args RunArgs) error {
 	c.AutoPrune()
 	var data Record
 	err = c.Store.Locked(func() error {
+		// every copy of the name: the job's record, then a former one hidden behind it (#310)
+		var olds []Record
 		if old := c.Store.ReadRecord(name); old != nil {
+			olds = append(olds, old)
+		}
+		for _, old := range append(olds, c.Store.Shadowed(name)...) {
 			state := StateOf(old, true)
 			if !Final[state] && !c.WindowGone(old) {
 				return fail("%s is still %s (%s); wait for it (%s wait %s) or stop it (%s stop %s)", name, state,
@@ -289,10 +317,12 @@ func (c *Core) Run(args RunArgs) error {
 			}
 			if open {
 				c.Close(old)
-				replaced = fmt.Sprintf(" (closed the %s of its previous run, %s)", c.Provider.Place(), state)
+				if replaced == "" {
+					replaced = fmt.Sprintf(" (closed the %s of its previous run, %s)", c.Provider.Place(), state)
+				}
 			}
-			c.Store.RemoveFiles(name)
 		}
+		c.Store.RemoveFiles(name)
 		refusal, err := c.Stray(workspace, name)
 		if err != nil {
 			return err
@@ -306,13 +336,13 @@ func (c *Core) Run(args RunArgs) error {
 		}
 		data = pyjson.NewObject("backend", c.Provider.Name(), "name", name, "token", token, "cwd", cwd,
 			"command", command, "summary", summary, "keep_open", args.KeepOpen, "notify", args.Notify,
-			"created_at", Now(), "state", "starting", "log", c.Store.PathOf(name, ".log"),
-			"result", c.Store.PathOf(name, ".result"))
+			"created_at", Now(), "state", "starting", "log", c.Store.NewPath(name, ".log"),
+			"result", c.Store.NewPath(name, ".result"))
 		apply(data, c.OwnerFields()...)
-		if err := c.Store.WriteRecord(name, data); err != nil {
+		if err := c.Store.WriteNewRecord(name, data); err != nil {
 			return err
 		}
-		log, err := OpenLog(c.Store.PathOf(name, ".log"), knob("LOG_MAX_BYTES"))
+		log, err := OpenLog(c.Store.NewPath(name, ".log"), knob("LOG_MAX_BYTES"))
 		if err != nil {
 			return err
 		}
@@ -752,106 +782,129 @@ func orEmpty(data Record) Record {
 	return data
 }
 
-// Stop kills the jobs' process groups and closes their panes.
+// Stop kills the jobs' process groups and closes their panes: every copy of a name still running, the job's (the
+// loomux record) and a former one hidden behind it (#310).
 func (c *Core) Stop(names []string) (int, error) {
 	failed := 0
 	for _, name := range names {
-		var data Record
-		err := c.Store.Locked(func() error {
-			data = c.Store.ReadRecord(name)
-			if data != nil && !Final[StateOf(data, true)] {
-				data.Set("stopping_at", Now())
-				return c.Store.WriteRecord(name, data)
-			}
-			return nil
-		})
+		copies := c.Store.Copies(name)
+		code, err := c.stopOne(name)
 		if err != nil {
 			return failed, err
 		}
-		if data == nil {
-			c.say("%s: no such job", name)
-			failed = 1
-			continue
-		}
-		state := StateOf(data, true)
-		if Final[state] {
-			c.say("%s: already %s; nothing to stop (%s clean %s closes its %s)", name, state, Prog, name,
-				c.Provider.Place())
-			continue
-		}
-		pgid, _ := pyjson.Int(data.Value("job_pgid"))
-		if pyjson.Truthy(data.Value("job_pgid")) {
-			c.EndGroup(name, int(pgid))
-		}
-		target := data.Copy().Update(orEmpty(c.Store.ReadRecord(name)))
-		if c.Handle(target) != "" {
-			c.Close(target)
-		}
-		deadline := Monotonic() + knob("STOP_RECORD_S")
-		for Monotonic() < deadline {
-			current := orEmpty(c.Store.ReadRecord(name))
-			if Final[StateOf(current, true)] || !current.Truthy("runner_pid") {
-				break
+		failed = max(failed, code)
+		for index := 1; index < len(copies); index++ {
+			if data := copies[index].ReadRecord(name); data == nil || Final[StateOf(data, true)] {
+				continue
 			}
-			sleep(0.1)
-		}
-		now := orEmpty(c.Store.ReadRecord(name))
-		late, _ := pyjson.Int(now.Value("job_pgid"))
-		if !pyjson.Truthy(data.Value("job_pgid")) && pyjson.Truthy(now.Value("job_pgid")) &&
-			pyjson.Eq(now.Value("token"), data.Value("token")) && GroupAlive(int(late)) {
-			c.EndGroup(name, int(late))
-		}
-		err = c.Store.Locked(func() error {
-			latest := c.Store.ReadRecord(name)
-			if latest == nil || !pyjson.Eq(latest.Value("token"), data.Value("token")) ||
-				Final[StateOf(latest, true)] {
-				return nil
-			}
-			ended := Now()
-			started := latest.Value("started_at")
-			if !pyjson.Truthy(started) {
-				started = latest.Value("created_at")
-			}
-			begun, ok := pyjson.Float(started)
-			if !pyjson.Truthy(started) || !ok {
-				begun = ended
-			}
-			apply(latest, "state", "stopped", "exit_code", int64(143), "ended_at", ended, "stopped_at", ended,
-				"duration_s", pyjson.Round(ended-begun, 3), "runner_pid", nil)
-			if err := c.Store.WriteRecord(name, latest); err != nil {
-				return err
-			}
-			return c.Store.WritePrivate(c.Store.PathOf(name, ".result"), fmt.Sprintf("%s %s: stopped by %s stop "+
-				"before it recorded an end (%s)\nRESULT: BLOCKED exit 143\n", Prog, name, Prog,
-				pyjson.Str(latest.Value("summary"))))
-		})
-		if err != nil {
-			return failed, err
-		}
-		latest := orEmpty(c.Store.ReadRecord(name))
-		still := false
-		if c.Handle(target) != "" {
-			open, err := c.IsOpen(target)
+			view := *c
+			view.Store = copies[index]
+			code, err := view.stopOne(name)
 			if err != nil {
 				return failed, err
 			}
-			still = open
-		}
-		code := "143"
-		if value := latest.Value("exit_code"); value != nil {
-			code = pyjson.Str(value)
-		}
-		where := "closed"
-		if still {
-			where = "still open: " + c.Handle(target)
-		}
-		c.say("%s: stopped (exit %s); %s %s; log %s", name, code, c.Provider.Place(), where,
-			c.Store.PathOf(name, ".log"))
-		if still {
-			failed = 1
+			failed = max(failed, code)
 		}
 	}
 	return failed, nil
+}
+
+// stopOne stops name's job of c.Store: 1 when it is not there or its pane stays open.
+func (c *Core) stopOne(name string) (int, error) {
+	var data Record
+	err := c.Store.Locked(func() error {
+		data = c.Store.ReadRecord(name)
+		if data != nil && !Final[StateOf(data, true)] {
+			data.Set("stopping_at", Now())
+			return c.Store.WriteRecord(name, data)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if data == nil {
+		c.say("%s: no such job", name)
+		return 1, nil
+	}
+	state := StateOf(data, true)
+	if Final[state] {
+		c.say("%s: already %s; nothing to stop (%s clean %s closes its %s)", name, state, Prog, name,
+			c.Provider.Place())
+		return 0, nil
+	}
+	pgid, _ := pyjson.Int(data.Value("job_pgid"))
+	if pyjson.Truthy(data.Value("job_pgid")) {
+		c.EndGroup(name, int(pgid))
+	}
+	target := data.Copy().Update(orEmpty(c.Store.ReadRecord(name)))
+	if c.Handle(target) != "" {
+		c.Close(target)
+	}
+	deadline := Monotonic() + knob("STOP_RECORD_S")
+	for Monotonic() < deadline {
+		current := orEmpty(c.Store.ReadRecord(name))
+		if Final[StateOf(current, true)] || !current.Truthy("runner_pid") {
+			break
+		}
+		sleep(0.1)
+	}
+	now := orEmpty(c.Store.ReadRecord(name))
+	late, _ := pyjson.Int(now.Value("job_pgid"))
+	if !pyjson.Truthy(data.Value("job_pgid")) && pyjson.Truthy(now.Value("job_pgid")) &&
+		pyjson.Eq(now.Value("token"), data.Value("token")) && GroupAlive(int(late)) {
+		c.EndGroup(name, int(late))
+	}
+	err = c.Store.Locked(func() error {
+		latest := c.Store.ReadRecord(name)
+		if latest == nil || !pyjson.Eq(latest.Value("token"), data.Value("token")) ||
+			Final[StateOf(latest, true)] {
+			return nil
+		}
+		ended := Now()
+		started := latest.Value("started_at")
+		if !pyjson.Truthy(started) {
+			started = latest.Value("created_at")
+		}
+		begun, ok := pyjson.Float(started)
+		if !pyjson.Truthy(started) || !ok {
+			begun = ended
+		}
+		apply(latest, "state", "stopped", "exit_code", int64(143), "ended_at", ended, "stopped_at", ended,
+			"duration_s", pyjson.Round(ended-begun, 3), "runner_pid", nil)
+		if err := c.Store.WriteRecord(name, latest); err != nil {
+			return err
+		}
+		return c.Store.WritePrivate(c.Store.PathOf(name, ".result"), fmt.Sprintf("%s %s: stopped by %s stop "+
+			"before it recorded an end (%s)\nRESULT: BLOCKED exit 143\n", Prog, name, Prog,
+			pyjson.Str(latest.Value("summary"))))
+	})
+	if err != nil {
+		return 0, err
+	}
+	latest := orEmpty(c.Store.ReadRecord(name))
+	still := false
+	if c.Handle(target) != "" {
+		open, err := c.IsOpen(target)
+		if err != nil {
+			return 0, err
+		}
+		still = open
+	}
+	code := "143"
+	if value := latest.Value("exit_code"); value != nil {
+		code = pyjson.Str(value)
+	}
+	where := "closed"
+	if still {
+		where = "still open: " + c.Handle(target)
+	}
+	c.say("%s: stopped (exit %s); %s %s; log %s", name, code, c.Provider.Place(), where,
+		c.Store.PathOf(name, ".log"))
+	if still {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 // Clean closes finished jobs' panes and removes their files (inside a lane a bare clean: only its own).
@@ -883,9 +936,10 @@ func (c *Core) Clean(names []string, keepFiles bool) (int, error) {
 			continue
 		}
 		state := StateOf(data, true)
-		if !Final[state] && !c.WindowGone(data) {
+		shadowed := c.Store.Shadowed(name)
+		if live := c.liveCopy(append([]Record{data}, shadowed...)); live != nil {
 			if len(names) > 0 {
-				c.say("%s: still %s; stop it first (%s stop %s)", name, state, Prog, name)
+				c.say("%s: still %s; stop it first (%s stop %s)", name, StateOf(live, true), Prog, name)
 				failed = 1
 			}
 			continue
@@ -903,6 +957,11 @@ func (c *Core) Clean(names []string, keepFiles bool) (int, error) {
 		}
 		if open {
 			c.say("%s: %s is still open", name, c.Where(data))
+			failed = 1
+			continue
+		}
+		if still := c.closeCopies(shadowed); still != nil {
+			c.say("%s: %s is still open", name, c.Where(still))
 			failed = 1
 			continue
 		}
@@ -966,6 +1025,9 @@ func (c *Core) Prune(dryRun, auto bool) error {
 				continue
 			}
 			state = "gone"
+		}
+		if c.liveCopy(c.Store.Shadowed(name)) != nil {
+			continue
 		}
 		endedValue := data.Value("ended_at")
 		if !pyjson.Truthy(endedValue) {
@@ -1054,6 +1116,12 @@ func (c *Core) Prune(dryRun, auto bool) error {
 				}
 				continue
 			}
+		}
+		if still := c.closeCopies(c.Store.Shadowed(item.row.name)); still != nil {
+			if !auto {
+				c.say("%s; %s is still open: kept", what, c.Where(still))
+			}
+			continue
 		}
 		var removed []string
 		c.Store.Locked(func() error {

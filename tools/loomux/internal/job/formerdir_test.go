@@ -80,6 +80,94 @@ func TestAJobOfTheFormerStateDirectoryStaysListedWaitableAndStoppableBesideNewOn
 	}
 }
 
+func TestANameUnderBothDirectoriesIsCleanedPrunedAndRunAgainWithEveryCopy(t *testing.T) {
+	r := newRuns(t)
+	former := filepath.Join(r.home, "state/mux-job/fake")
+	duplicate := func(name, state string, age float64) {
+		r.fabricate(name, state, age, "summary", "loomux record")
+		os.MkdirAll(former, 0o700)
+		os.WriteFile(filepath.Join(former, name+".json"), []byte(`{"backend": "fake", "name": "`+name+`", `+
+			`"state": "failed", "token": "t-former", "summary": "former record"}`), 0o600)
+		os.WriteFile(filepath.Join(former, name+".log"), []byte("former output\n"), 0o600)
+	}
+	gone := func(name string) {
+		t.Helper()
+		for _, directory := range []string{r.dir, former} {
+			for _, suffix := range []string{".json", ".log", ".result"} {
+				if _, err := os.Lstat(filepath.Join(directory, name+suffix)); err == nil {
+					t.Fatalf("%s%s is left under %s", name, suffix, directory)
+				}
+			}
+		}
+	}
+	// clean removes every copy: the former one never comes back as the job
+	duplicate("cleaned", "done", 5)
+	cleaned := r.cli([]string{"clean", "cleaned"})
+	want(t, cleaned.code, 0)
+	contains(t, cleaned.stdout, "cleaned: done; no pane; removed cleaned.log, cleaned.json")
+	gone("cleaned")
+	want(t, len(r.names()), 0)
+	// prune too
+	duplicate("pruned", "done", 3*86400)
+	want(t, r.cli([]string{"prune"}).code, 0)
+	gone("pruned")
+	want(t, len(r.names()), 0)
+	// a finished name run again: the new run under loomux-job only, no copy left under the former directory
+	duplicate("again", "done", 5)
+	r.runJob("again", []string{"sh", "-c", "echo fresh"}, nil)
+	contains(t, r.wait("again"), "  fresh\nRESULT: done")
+	for _, suffix := range []string{".json", ".log", ".result"} {
+		if _, err := os.Stat(filepath.Join(r.dir, "again"+suffix)); err != nil {
+			t.Fatalf("the new run's %s is under loomux-job: %v", suffix, err)
+		}
+		if _, err := os.Lstat(filepath.Join(former, "again"+suffix)); err == nil {
+			t.Fatalf("the former directory holds again%s after a new run", suffix)
+		}
+	}
+	want(t, r.names(), []string{"again"})
+}
+
+func TestARunningCopyUnderTheFormerDirectoryIsStoppedAndNeverReplacedOrCleanedAway(t *testing.T) {
+	r := newRuns(t)
+	former := filepath.Join(r.home, "state/mux-job/fake")
+	r.runJob("dup", []string{"sh", "-c", "sleep 600"}, nil)
+	r.started("dup")
+	os.MkdirAll(filepath.Dir(former), 0o755)
+	if err := os.Rename(r.dir, former); err != nil {
+		t.Fatal(err)
+	}
+	// a finished loomux record of the same name hides the running former one
+	r.fabricate("dup", "done", 5, "summary", "loomux record")
+	refused := r.cli([]string{"run", "dup", "--cwd", r.cwd, "--", "sh", "-c", "echo new"})
+	if refused.code == 0 {
+		t.Fatalf("a run replaced a running former copy: %s", refused.stdout)
+	}
+	contains(t, refused.stderr, "dup is still running")
+	if state := pyjson.Str(readRecordAt(former, "dup").Value("state")); state != "running" {
+		t.Fatalf("the running former record is kept: %q", state)
+	}
+	kept := r.cli([]string{"clean", "dup"})
+	want(t, kept.code, 1)
+	contains(t, kept.stdout, "dup: still running; stop it first")
+	if _, err := os.Stat(filepath.Join(former, "dup.json")); err != nil {
+		t.Fatalf("clean removed a running former copy: %v", err)
+	}
+	stopped := r.cli([]string{"stop", "dup"})
+	want(t, stopped.code, 0)
+	contains(t, stopped.stdout, "dup: stopped (exit 143); pane closed")
+	// this runner records under loomux-job, so the former record ends as its runner's death leaves it
+	stoppedCopy := readRecordAt(former, "dup")
+	pgid, _ := pyjson.Int(stoppedCopy.Value("job_pgid"))
+	if state := StateOf(stoppedCopy, true); !Final[state] || pgid == 0 || GroupAlive(int(pgid)) {
+		t.Fatalf("stop reaches the running former copy: %q, group %d", state, pgid)
+	}
+	want(t, r.cli([]string{"clean", "dup"}).code, 0)
+	if _, err := os.Lstat(filepath.Join(former, "dup.json")); err == nil {
+		t.Fatal("clean left the stopped former copy")
+	}
+	want(t, len(r.names()), 0)
+}
+
 func TestEveryRecordChangeHoldsTheFormerDirectorysLockToo(t *testing.T) {
 	home(t)
 	store := &Store{Backend: "fake"}
