@@ -25,16 +25,16 @@ for a pull request or make the change.
 
 ## Running the gate
 
-The installer and the products are Go (`go test`, the pinned Go of `installer/mise.toml`); the remaining Python tests
-run under pytest (`pyproject.toml`'s `dev` group, `uv.lock`). They pin behaviour of newer releases: run them on
+The installer, the products and the repository-level tests are Go (`go test`, the pinned Go of `installer/mise.toml`);
+the remaining Python tests (the Python test kit's) run under pytest (`pyproject.toml`'s `dev` group, `uv.lock`). They pin behaviour of newer releases: run them on
 Python 3.15 (`.python-version`) with a recent SQLite (uv's managed CPython has both, as in CI), with Node 24, a current Git and zsh
 installed:
 
 ```sh
 go test ./tools/<unit>/...                    # a Go unit's tests (installer, loomux ...), in temporary homes
-uv run pytest tests/dotfiles -n auto          # a Python unit's tests, in temporary homes
-uv run pytest <unit>/tests/<test_file>.py     # one focused test file (-k, ::Class::test as usual)
-uv run pytest tests/repo -n auto              # the repository-level tests and source checks
+go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...  # the repository-level and configuration tests
+go test -run 'TestName' ./tests/repo          # one focused test (-run takes a regular expression)
+uv run pytest                                 # the Python tests left (tests/repo, tests/testkit)
 node --test pi-packages/<name>/test/test_*.mjs  # a Pi package's hermetic tests
 uv run ruff check                             # lint (pyproject.toml [tool.ruff])
 installer/sync verify --changed    # on an installed workstation: the runtime probes your change needs
@@ -42,7 +42,8 @@ installer/sync verify --changed    # on an installed workstation: the runtime pr
 
 The tests never install dependencies, log in or call a model. New tests go in their unit (`*_test.go` beside a Go
 unit's package, `pi-packages/<name>/test` for a Pi package's `test_*.mjs`) or under `tests/` (`tests/repo` for a
-repository-level check), hermetic (a temporary home, never your real one), unittest or pytest style.
+repository-level check, `tests/dotfiles` for a configuration behavior test: Go, through `tests/gokit`), hermetic (a
+temporary home, never your real one).
 Feature pull requests target `develop` and run no CI: the focused tests, the tests of each unit the change reaches,
 `tests/repo` and the review gate them. A `develop -> main` promotion pull request (one per plan stage) runs `pr-gate`
 (Ubuntu: ruff, the lock checks and the repository tests) and each unit workflow its change reaches once it is ready

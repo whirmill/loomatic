@@ -19,7 +19,7 @@ root CLI sessions through [Rex or Herdr orchestration](orchestration.md).
 installer/sync install --yes --packages pi,agent-shell,mux,herdr,orchestration   # wt with pi's package lists
 installer/sync install --yes --packages pi,orchestration --skip-dependency-install
 go test ./tools/installer/internal/app -run 'Pi|Orchestration|Engram'  # the installer's (Go env: AGENTS.md)
-uv run pytest tests/repo/test_pi_package_manifests.py
+go test -count=1 -run 'TestLocalPackages|TestNoRegistry|TestRenderDependencies|TestCoreRegisters|TestGPUKits|TestNativeDelegation|TestMemoryIsSkillOnly' ./tests/repo
 go test ./tools/engram/...  # agent-memory and its hook (Go env: AGENTS.md)
 go test ./tools/helpers/internal/browsersession  # the browser-debug session helper (Go env: AGENTS.md)
 installer/sync check check_agent_shell_tools.py

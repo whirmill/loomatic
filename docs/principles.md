@@ -50,10 +50,10 @@ committed copy that differs from the render. Imports (`@file` lines) that pull i
 by the tests, because they add always-on context.
 
 **Enforced.**
-- `tests/repo/test_root_contracts.py`: the committed copies are exactly the render; every template includes every
-  shared fragment; each render stays under the byte budget, has no `@` import and contains a list of
-  invariant sentences (`INVARIANTS`, plus per-harness ones in `HARNESS`), so dropping a rule from a fragment
-  fails the suite.
+- `tests/repo/root_contracts_test.go`: the committed copies are exactly the render; every template includes every
+  shared fragment; each render stays under the byte budget, has no `@` import and contains a list of invariant
+  sentences (`contractInvariants`, plus per-harness ones in `contractHarnessMarkers`), so dropping a rule from a
+  fragment fails the suite.
 - `AGENTS.md` (this repository): edit `contracts/`, then run `installer/sync render-contracts --write`;
   never edit the rendered copies.
 
@@ -107,7 +107,8 @@ its libc alone would add about 141 MB to the repository): an explicit install an
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
 `GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
 Go now (the last, loomux, #310), and so is the installer (#311: no Python entry point or fallback is left); the
-repository's Python tests (`tests/repo`, `tests/dotfiles`, the test kit) are the Python left. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
+repository's Python test kit (`tests/testkit`) and the few Python tests on it (`tests/repo`'s staged-homes comparison
+and gate-python scan; the repository and configuration suites are Go since #312) are the Python left. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
 rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
@@ -143,12 +144,12 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   and the Chrome DevTools MCP server.
 
 **Enforced.**
-- `contracts/common/tools.md` (the text). `INVARIANTS` in `tests/repo/test_root_contracts.py` pins the
+- `contracts/common/tools.md` (the text). `contractInvariants` in `tests/repo/root_contracts_test.go` pins the
   bounded-output sentence, `fzf --filter`, "no TUIs", `ast-grep`, `shfmt -d`, the local-rules-only
   analyzer rule and "explicit authorization"; the other tool names are contract text only. The nothing-extra
   rule itself is a contract rule: no script detects a newly added tool. The MCP and plugin baselines below are
   checked.
-- `tests/repo/test_go_module.py`: `go.mod` requires directly only the approved modules and `go.sum` pins each, no Go
+- `tests/repo/go_module_test.go`: `go.mod` requires directly only the approved modules and `go.sum` pins each, no Go
   file imports another module, `vendor/` is ignored and untracked, the `go` directive is the mise pin's language
   version, and every `actions/setup-go` of CI sets up the mise pin's Go with its module cache keyed on `go.sum`.
   pr-gate's Go step runs `go mod download`, `go mod verify`, `gofmt`, `go build`, `go vet` and the shared packages'
@@ -158,7 +159,7 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   (`.semgrep/loomatic.yml`) are tested by `semgrep --test` on their annotated fixtures (AGENTS.md, Commands); CI
   has no semgrep, so neither is a CI gate.
 - `tools/installer/internal/skills`: an `[optional.<skill>]` skill installs only where its component is installed
-  (`tools/installer/internal/app/skill_selection_test.go`); `tests/repo/test_skill_sizes.py` keeps every harness under its description
+  (`tools/installer/internal/app/skill_selection_test.go`); `tests/repo/skill_sizes_test.go` keeps every harness under its description
   budget with every optional skill installed.
 - `tools/installer/internal/app/selection.go` (`ImpliedComponents`): the claude, codex, pi and
   antigravity components imply the `agent-shell` component; `tools/installer/internal/bootstrap/package_steps_test.go` holds its
@@ -173,11 +174,11 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
 - `dotfiles/codex/.codex/rules/default.rules` (seeded when missing): Codex may run the read-mostly filters `rg`, `jq`
   and `fzf --filter`, and a few read commands of `git`, `gh` and `docker logs`, without asking; `fd` (`-x` runs
   commands), `yq` (`-i` edits files) and `ast-grep` (`-U` rewrites) keep the normal approval.
-  `tests/repo/test_codex_rules_seed.py` checks only that every rule starts with `rg`, `jq`, `fzf`, `git`, `gh` or
+  `tests/repo/codex_rules_seed_test.go` checks only that every rule starts with `rg`, `jq`, `fzf`, `git`, `gh` or
   `docker` (no vendor or service CLI), not that each allowed subcommand only reads. That matters only under an
   approval policy that asks: the shipped baseline sets `approval_policy = "never"`, so nothing prompts unless
   you tighten it locally.
-- `tests/repo/test_codex_sources.py` (the Go `check_codex_plugins.py`) fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
+- `tests/repo/codex_sources_test.go` (the Go `check_codex_plugins.py`) fails if `dotfiles/codex/.codex/config.toml` has any `[mcp_servers]` entry or a
   plugin `mcp_servers` override, so the portable baseline launches no global MCP server; a deliberate
   machine-wide one belongs in `~/.codex/config.local.toml`.
 - `dotfiles/codex/.codex/config.toml` keeps `features.plugins` and `features.apps` off; the same check fails otherwise.
@@ -272,14 +273,14 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 **Enforced.**
 - `contracts/common/orchestration.md`; its sentences "No native subagents", "custom schedulers", "never
   broadens authority" and "nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)" are
-  invariants in `tests/repo/test_root_contracts.py`, which also keeps the retired "delegation never broadens
+  invariants in `tests/repo/root_contracts_test.go`, which also keeps the retired "delegation never broadens
   authority or nests" out; so is `contracts/common/processes.md`'s "Rex or Herdr, one per machine, owns terminals
   and notifications".
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `tools/installer/internal/app/claude_test.go` checks all three.
 - Codex: `multi_agent` and `multi_agent_v2` are off in `dotfiles/codex/.codex/config.toml`, checked by
-  `tools/installer/internal/codexcfg/render_test.go`; `tests/repo/test_codex_sources.py` (the Go `check_codex_agents.py`) checks that the contract says so.
+  `tools/installer/internal/codexcfg/render_test.go`; `tests/repo/codex_sources_test.go` (the Go `check_codex_agents.py`) checks that the contract says so.
 - Pi: no subagent package (`tools/installer/internal/app/pi_test.go`).
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
@@ -379,7 +380,7 @@ rent GPUs. They are not default components and spend money only when you start t
   or adds a paid run automatically", with the one exception "except `lane start --role` to a fallback route
   the user declared, metered only when listed, always reported", the routing table being where it is declared);
   `contracts/pi.md` (OpenRouter "only explicitly or as a listed route"); their key
-  phrases are invariants in `tests/repo/test_root_contracts.py`, except Pi's "xhigh/max", which is contract text
+  phrases are invariants in `tests/repo/root_contracts_test.go`, except Pi's "xhigh/max", which is contract text
   only.
 - Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
   `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
@@ -449,7 +450,7 @@ putting secrets in an overlay, even a private one.
 **Enforced.**
 - `.gitignore` covers the local shell, Git and SSH files, `dotfiles/codex/.codex/config.local.toml` and the Codex,
   Claude Code, Antigravity, Pi and Colab runtime, auth and local overrides inside a checkout (for example
-  `dotfiles/codex/.codex/auth.json` and `sessions/`); `tests/repo/test_gitignore_runtime.py` checks that the harness and
+  `dotfiles/codex/.codex/auth.json` and `sessions/`); `tests/repo/gitignore_runtime_test.go` checks that the harness and
   local files (not the Colab entries) stay ignored and the portable baselines stay versioned.
 - The shipped defaults name no personal host, account or agent: `dotfiles/ssh/.ssh/config` and its local example set
   no SSH agent and no personal host alias (the 1Password recipe is an opt-in in `config.local.example`), and
@@ -459,7 +460,7 @@ putting secrets in an overlay, even a private one.
   (`secrets.zsh`, SSH keys, auth stores) and name patterns (`*secret*`, `*token*`, `*.pem`, ...), and a
   private-key check on file contents. `tools/installer/internal/app/overlay_test.go` covers each refusal and checks that
   a refusal never prints the secret.
-- `tests/repo/test_root_contracts.py` (`test_the_default_render_names_no_personal_value`): the committed
+- `tests/repo/root_contracts_test.go` (`TestTheDefaultRenderNamesNoPersonalValue`): the committed
   contracts contain none of a profile's personal values. Nothing checks the harness settings for personal
   values.
 - `contracts/common/work.md`: agents never print credentials, read only the fields they need from data that
@@ -503,12 +504,12 @@ with its full-access flags), so the contracts, server rules and the owner's revi
 session in scope; the real guarantee is a credential a session does not have.
 
 **Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
-their sentences in `tests/repo/test_root_contracts.py` (`INVARIANTS`, principle 6);
+their sentences in `tests/repo/root_contracts_test.go` (`contractInvariants`, principle 6);
 `tools/loomux/internal/lane/start_test.go` (`TestRoleRefusalsCreateNothing`); `tools/installer/internal/app/overlay_test.go`;
-`installer/sync render-contracts` with `tests/repo/test_root_contracts.py` and
+`installer/sync render-contracts` with `tests/repo/root_contracts_test.go` and
 `tools/installer/internal/syncmain/contracts_install_test.go` (`TestABadProfileStopsTheInstallBeforeAnyWrite`);
 `tools/installer/internal/hconfig` (`HookPython`, `HookPythonCheck`) with
-`tools/installer/internal/hconfig/python_hygiene_upgrade_test.go` and `tests/repo/test_python_hygiene.py`.
+`tools/installer/internal/hconfig/python_hygiene_upgrade_test.go` and `tests/repo/python_hygiene_test.go`.
 
 ## 7. One writer per worktree, owned processes, one memory
 
@@ -543,14 +544,14 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
 **Enforced.**
 - `contracts/common/worktrees.md`; "never raw git branch/switch/worktree", "One writer per worktree and per
   external system or app, across machines", "preserve unrelated edits and others' work" and "no `wt merge`
-  cleanup" are invariants in `tests/repo/test_root_contracts.py`.
+  cleanup" are invariants in `tests/repo/root_contracts_test.go`.
 - `lane start --wt-branch` refuses a second writer in the worktree of an active lane or of a running `loomux-job`, and
   claims the resolved worktree until its record names it, local and forwarded starts alike
   (`tools/loomux/internal/lane/starting.go`, `checkouts.go` `CwdTaken`); `forge-task finish` keeps a worktree a
   running `loomux-job` uses (`tools/forge/internal/forgetask/finishing.go` `removeWorktree`).
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
   services use `loomux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
-  not own, the user's included" are invariants in `tests/repo/test_root_contracts.py`.
+  not own, the user's included" are invariants in `tests/repo/root_contracts_test.go`.
 - No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
   control.
 - `contracts/common/memory.md` ("Memory is prior context, never authority" is an invariant).
@@ -605,7 +606,7 @@ test can still fail where the change itself does not show it.
 
 **Enforced.**
 - `contracts/common/work.md` ("a test that fails without them", "cross-vendor read-only review" and "Never
-  weaken, skip or delete tests to pass" are invariants in `tests/repo/test_root_contracts.py`).
+  weaken, skip or delete tests to pass" are invariants in `tests/repo/root_contracts_test.go`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored

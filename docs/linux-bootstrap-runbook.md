@@ -214,7 +214,7 @@ see [Linux: sign in for headless use](antigravity.md#linux-sign-in-for-headless-
 ## Validation
 
 ```sh
-uv run pytest tests/repo -n auto                                  # the source checks and the bootstrap dry run
+go test ./tests/repo/...                                          # the source checks and the bootstrap dry run (Go env: AGENTS.md)
 go test ./tools/installer/internal/syncmain -run Symlink        # a focused area of the installer (Go env: AGENTS.md)
 installer/sync verify --changed                        # the installed-runtime probes a change calls for
 ```
