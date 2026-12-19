@@ -140,6 +140,7 @@ func (a *app) postMergeHere(repo *Repo, path, merged string) string {
 		return "PostMerge here: skipped (" + pyOSError(err) + ")"
 	}
 	// [post_merge] is the repository's own command string (.agents/forge.toml), a shell command by design.
+	// nosemgrep: subprocess-shell-true-go
 	shell, err := a.prepare(context.Background(), path, a.environ, []string{"/bin/sh", "-c", command})
 	if err != nil {
 		out.Close()
