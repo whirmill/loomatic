@@ -238,8 +238,11 @@ root says so once).
   untracked files included) have no local change; a release of another commit is never mixed in. An explicit install
   then, in its package step:
   1. checks the tag upstream, without a login: `git ls-remote` of `https://github.com/whirmill/loomatic.git` for
-     `refs/tags/<tag>` and its peeled `^{}` (no user or system git configuration, so no url rewrite; no prompt) must
-     name the checkout's commit, so a local tag that drifted or was moved never selects another commit's release;
+     `refs/tags/<tag>` and its peeled `^{}` must name the checkout's commit, so a local tag that drifted or was moved
+     never selects another commit's release. That git reads no configuration but its own flags: no inherited `GIT_*`
+     variable (`GIT_CONFIG_COUNT`, `GIT_CONFIG_PARAMETERS`, `GIT_DIR`, ...), no system or global file, and it runs
+     from a fresh scratch directory under `GIT_CEILING_DIRECTORIES`, so no repository's `.git/config`
+     (`url.*.insteadOf`, `protocol.file.allow`) can rewrite the url or allow another protocol; no login, no prompt;
   2. fetches the release's `SHA256SUMS` with `curl -q` (no `~/.curlrc`; HTTPS only, redirects too, at most 30 s and
      65536 bytes per request, at most 3 redirects, each only to an HTTPS URL on `github.com`,
      `objects.githubusercontent.com` or `release-assets.githubusercontent.com`; curl follows none itself) and takes this
@@ -289,8 +292,9 @@ root says so once).
   finding no pinned Go, runs the release's own `loomatic-sync` (built from the same commit) instead of building the
   installer, but only from the install directory the receipt names for the tag at `HEAD`, its commit and this
   platform (a real directory with a real executable `loomatic-sync`; another version's, another commit's, another
-  path's or a link is never run, and anything else exits 69 saying why; trailing slashes on `HOME`, `MISE_DATA_DIR` or
-  `XDG_DATA_HOME` do not matter). Its `--dry-run` names what it would install; `--skip-dependency-install` runs only an
+  path's or a link is never run, and anything else exits 69 saying why; repeated or trailing slashes on `HOME`,
+  `MISE_DATA_DIR` or `XDG_DATA_HOME` do not matter: the shell writes and compares the directory as Go's
+  `filepath.Clean` does). Its `--dry-run` names what it would install; `--skip-dependency-install` runs only an
   already verified release, else exits 69. **What still needs Go:** a checkout that is not exactly a release tag's
   commit (a branch, a later commit, local changes), a release not published yet, `--home` for another home
   (`installer/bootstrap --home` installs the pinned Go as usual and the wrapper reads a release only for `$HOME`), the components that name the `go` key themselves (`agent-shell`,
