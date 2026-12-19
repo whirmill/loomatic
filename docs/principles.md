@@ -12,6 +12,10 @@ issue that tracks it when there is one. Older documents number thirteen principl
 
 ## A few words first
 
+- **Loomatic:** an installer, a suite of products and configuration. The installer (`installer/sync.py`, Python with
+  its Go port beside it) syncs the configuration (the trees in `dotfiles/`) into your home and builds the products,
+  the Go units under `tools/`: `loomux` (the multiplexer layer: `lane`, `loomux-job`, `loomux-service`),
+  `agent-memory`, `forge-task`, `discord-bot`, the GPU kits and the helpers ([repository map](repository-map.md)).
 - **Harness:** an AI coding command-line program. Loomatic configures four of them: Claude Code, Codex, Pi and
   Antigravity CLI (`agy`).
 - **Root contract:** the instruction file a harness always loads at start. Loomatic renders four of them from
@@ -101,9 +105,9 @@ holds), `golang.org/x/sys` and `golang.org/x/term`, with their transitive module
 `go.sum`, verified by the Go checksum database, and downloaded once into the module cache, never vendored (sqlite and
 its libc alone would add about 141 MB to the repository): an explicit install and CI download them, the
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
-`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): until its last stage,
-the units are still Python (typed, standard-library-first, uv-locked), each retiring when its Go port reaches parity,
-one unit per stage. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
+`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
+Go now (the last, loomux, #310); the installer is still Python (typed, standard-library-first, uv-locked) beside its
+Go port, which replaces it once at parity. One exception stays Python by the owner's decision: the remote scripts of `tools/gpu` that run on
 rented GPU machines (`tools/gpu/remote/*.py`, the providers' remote guards).
 
 *Plain CLIs over MCP servers and plugins.* For a service, agents use its own command-line client with JSON or
@@ -477,8 +481,10 @@ the rest needs the owner's approval. The costly mistakes are three:
   need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
   required checks), and by the owner's approval elsewhere.
 
-The managed hooks run on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`), never on the first
-`python3` on PATH; a hook that refuses (Engram's) refuses when that Python is missing, with one line naming the fix.
+The managed hooks run their Go commands (`~/.local/bin/agent-memory-hook`, `~/.local/bin/loomux`); a hook that
+refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. For one release
+a former Python hook a Go-less sync kept runs on the Python the bootstrap recorded (`~/.local/lib/loomatic/python3`),
+never on the first `python3` on PATH.
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
 

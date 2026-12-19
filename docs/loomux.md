@@ -29,11 +29,19 @@ release the former names keep working, so lanes, jobs and services started befor
 
 - `mux`, `mux-job` and `mux-service` are links to the loomux binary that run their loomux command.
 - A former `MUX_<NAME>` variable is read where `LOOMUX_<NAME>` is unset (the binary adopts it at start).
-- A former file is read, and written, where the loomux one does not exist: `~/.config/mux/config.toml` and
-  `notify.toml`, and the state directories `mux-job/`, `mux-service/` and `mux-notify/`. Nothing is moved or deleted;
-  the loomux path is used once it exists.
-- A call to another machine's `loomux-service` (`--machine`) runs `mux-service` there with `MUX_BACKEND` and
-  `MUX_SERVICE_MACHINE`, which a machine of either release understands.
+- A former configuration file (`~/.config/mux/config.toml`, `notify.toml`, `routing.toml`) is read where its
+  `~/.config/loomux/` one does not exist; a change (`loomux backend set`, `loomux notify on|off`) is always written to
+  the `~/.config/loomux/` file, leaving the former one as it is (no longer read once the loomux one exists). An overlay
+  or `--mux-backend` writes the `~/.config/loomux/` file too, also on a machine a Go-less sync left on mux's Python,
+  which reads only `~/.config/mux/`: there the change applies once a sync with the pinned Go installs loomux.
+- The former state directories `mux-job/`, `mux-service/` and `mux-notify/` are read beside the loomux ones: a job or
+  service started before the switch stays listed, waitable and stoppable after new ones are recorded, its record
+  updated where it is (under the locks of both directories, so a runner of either release can share it); a new job
+  or service is always recorded under `loomux-*`, and starting again a finished one of the former directory moves its
+  name there. A name recorded under both is the loomux one's. Nothing needs moving by hand.
+- A call to another machine's `loomux-service` (`--machine`) runs `mux-service` there with both `LOOMUX_BACKEND` and
+  `MUX_BACKEND`, `LOOMUX_SERVICE_MACHINE` and `MUX_SERVICE_MACHINE`: a machine not yet synced reads the former names,
+  a synced one the loomux names, which win over any its login shell exports.
 - Rex's Program Status source names (`loomatic:mux-job`, `loomatic:mux-service`) are unchanged, so a record a former
   runner wrote and one a loomux runner writes are the same program to Rex.
 

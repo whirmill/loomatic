@@ -20,7 +20,7 @@ The `ghostty` and `tmux` components (and the Linux `ghostty-font` dependency) ar
 terminals. A removed component never syncs again; its last managed `~/.tmux.conf`, Ghostty config and
 `ghostty.installed` marker are removed by hand, and so is the GPU kits' former shared runner
 `~/.pi/agent/packages/pi-gpu-common/tmux-job.ts`: the kits (`colab-llm`, `vast-llm`, `azure-llm`), tmux's last users,
-run their Pi jobs with `mux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
+run their Pi jobs with `loomux-job` ([GPU kit jobs](pi-harness.md#gpu-kit-jobs)). Ghostty.app, an installed CaskaydiaCove
 font and a `tmux` binary (Homebrew, distribution package) are never uninstalled: remove tmux yourself if nothing else
 needs it. Each install writes the install record without the component and dependency names the manifest no longer has.
 
@@ -49,7 +49,7 @@ needs it. Each install writes the install record without the component and depen
 - `gh-dash` (opt-in, GitHub dashboard): use `gh pr list`, `gh pr status` and `gh issue list`. Its config,
   `gh-dash-diff-pager`, marker and pinned release are removed by hand; gh-dash's own state and cache, and a Homebrew
   `gh-dash` or `gh` extension, stay.
-- `lnav-jless` (opt-in, lnav and jless): `mux-job log` and `tail -F` follow the mux-job logs, and `jq` (the
+- `lnav-jless` (opt-in, lnav and jless): `loomux-job log` and `tail -F` follow the loomux-job logs, and `jq` (the
   `agent-shell` toolbelt) reads JSON. Its marker and pinned releases are removed by hand; lnav's own configuration and
   state (`~/.config/lnav`, `~/.lnav`) and a Homebrew or distro lnav or jless stay.
 
@@ -444,18 +444,22 @@ fi
 ```
 
 - The former configuration, `~/.config/mux/` (`config.toml`, `notify.toml`, `routing.toml`): loomux reads each file
-  there only while its `~/.config/loomux/` one is absent, and writes there too. Move each one to `~/.config/loomux/`
+  there only while its `~/.config/loomux/` one is absent; a change is always written to the `~/.config/loomux/` file,
+  leaving the former one as it is. Move each one to `~/.config/loomux/`
   (the overlay names the loomux path: an overlay of yours that still names `~/.config/mux/...` installs the loomux file
   this release and is refused after it).
-- The former state, under `${XDG_STATE_HOME:-~/.local/state}`: `mux-job/`, `mux-service/` and `mux-notify/` are used
-  while their `loomux-*` directory is absent. Once nothing recorded there runs, move each to its `loomux-*` name, or
-  remove it; `mux-ssh/` and `/tmp/mux-ssh-<uid>` (SSH master sockets, which expire on their own) can go at once.
+- The former state, under `${XDG_STATE_HOME:-~/.local/state}`: `mux-job/`, `mux-service/` and `mux-notify/` are read
+  beside their `loomux-*` directories, so a job or service started before the switch stays listed, waitable and
+  stoppable; new ones are recorded under `loomux-*` (starting again a finished one moves its name there), and nothing
+  needs moving. Once nothing recorded there runs (`loomux-job status`, `loomux-service list`), remove each former
+  directory (`loomux-job clean` and `prune` remove its finished jobs too); `mux-ssh/` and `/tmp/mux-ssh-<uid>` (SSH
+  master sockets, which expire on their own) can go at once.
 - A former `MUX_<NAME>` variable in your shell configuration or scripts: rename it `LOOMUX_<NAME>`.
 - After the compatibility release, the links `~/.local/bin/mux`, `mux-job` and `mux-service` (no longer installed
   then), and the former Python launchers a Go-less sync kept in `~/.local/bin` if a sync with Go never replaced them.
 
 The code that reads the former names, removed in that release: `shared.AdoptLegacyEnv` and the former paths of
-`shared.StatePath` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
+`shared.StateDirs` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
 `cmd/loomux/main.go`, the remote call's former names (`internal/service`), the `mux`, `mux-job` and `mux-service` links
 of `installer/manifest.toml`, the overlay's former targets (both installers), the hook lines' former Python notifier
 and lane session fallbacks (both installers, `dotfiles/codex/.codex/config.toml`, pi-loomatic-core's `root-notify.ts`),
