@@ -36,6 +36,8 @@ var contractInvariants = []string{
 	"explicit authorization", "connectors grant no external write",
 	"close a terminal you do not own, the user's included", "Persistent services use `loomux-service`",
 	"Never kill shared sessions or processes by name",
+	// launches vs waits inside Rex/Herdr (principle 7, #332)
+	"servers and watchers with `loomux-service start`", "harness background mode only waits",
 	// fail closed where a mistake is costly (principle 6): billing settings, secrets, irreversible forge actions
 	"Login, account, credential and billing changes belong to the user", "Never expose credentials",
 	"force, reset or branch deletion need separate authority",
@@ -49,11 +51,12 @@ var contractInvariants = []string{
 
 var contractHarnessMarkers = map[string][]string{
 	"claude": {"denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",
-		"automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background"},
+		"automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background",
+		"a hook denies any other background launch"},
 	"codex": {"multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
 		"agent-memory checkpoint", "codex queue", "`loomux-job wait --foreground`"},
 	"pi": {"No subagent packages", "ask_user_question", "automatic model/provider fallback",
-		"OpenRouter only explicitly or as a listed route", "job_wait", "lane_wait"},
+		"OpenRouter only explicitly or as a listed route", "job_wait", "lane_wait", "launch jobs with job_run"},
 	"antigravity": {"Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
 		"automatic model/provider fallback", "invoke_subagent", "ask_question",
 		"Do not change your own permission mode.", "agent-memory checkpoint", "`--foreground`"},

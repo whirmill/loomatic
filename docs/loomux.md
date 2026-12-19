@@ -472,6 +472,45 @@ Tests: `tools/loomux/internal/job`'s, for every provider, in process against the
 running fake of `tools/loomux/internal/fakes`; the shared watcher's cases in `internal/shared/watch_test.go`; Rex's and
 Herdr's own forms in the provider contract suite.
 
+### Background launches
+
+Inside Rex or Herdr the launch is `loomux-job run` (one-shot work) or `loomux-service start` (servers and watchers);
+a harness's own background mode only hosts the waits above and lane waits (`lane wait|watch|send`). A harness
+background launch has no pane, no notification and no `loomux-job status`/`logs`, and dies with the session. Only
+explicit background intent is judged, never a command's likely duration: the classifier of long commands was retired
+in [#159](https://github.com/whirmill/loomatic/issues/159).
+
+| Harness | Guard against a background launch | Why |
+|---|---|---|
+| Claude Code | `loomux --as=bg-guard`, a `PreToolUse` hook on `^Bash$` in `~/.claude/settings.json` (claude component) | `run_in_background` is an explicit flag: the hook denies it unless the command is one allowed wait |
+| Codex | none | no explicit background flag (`unified_exec` yields on its own), and a new hook would raise Codex's trust prompt on every machine |
+| Antigravity | none | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
+| Pi | none needed | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
+
+`bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It denies
+a Bash call with `tool_input.run_in_background` true unless the command is `lane wait|watch`, `lane send` without a
+`--no-wait` flag (as `internal/cli` reads it: `--no-w` up to `--no-wait`; the shorter `--n`, `--no` and `--no-` are
+ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|mux-job|herdr-job
+wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
+`-u NAME`) and one optional `cd [-L|-P]... [--] [<dir>] &&`. The wait may pipe (`|`, `|&`) only to plain stdin
+filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,
+`--lines`, `--bytes`; never `-f`, `-F`, `--follow` or `--pid`), a bare `cat`, or `cut` with only `-c`/`-f` lists and
+`-d`; none takes a file operand. Comment and blank lines and a line break after `&&` or `|` are layout. Any other
+chaining (`&&`, `||`, `;`, `&`, a newline between two commands), any other pipe, a subshell, a command or process
+substitution (Bash 5.3's `${ cmd; }` and `${|cmd;}` included, quoted or not), a numeric or control escape in `$'...'`
+(`\x`, `\0`-`\7`, `\u`, `\U`, `\c`; `\'` and the letter escapes are read as Bash does) or a here-document is not an
+allowed wait; redirections are (`&>` and `&>>` included). The denial (Claude Code's `permissionDecision: deny`, exit
+0) names `loomux-job run <name> -- <command>`, then `loomux-job wait <name>` in the background, `loomux-service
+start` and the filters a wait may pipe to. It fails open: malformed
+input or an internal error is a diagnostic on stderr and exit 0, never exit 2. Its hook command is a POSIX `sh`
+prefilter that returns without spawning `loomux` when `LOOMUX_BG_GUARD=0` (the user's switch, in Claude Code's own
+environment), outside Rex and Herdr, without the binary, or when the payload asks for no background run. A future
+Claude Code that renames `run_in_background` makes the guard a silent no-op: check the field on a pin bump.
+
+Tests: `tools/loomux/internal/bgguard`'s decision table and fail-open cases, `tools/loomux/cmd/loomux/bg_guard_test.go`
+(the binary's entry) and `tools/installer/internal/hconfig/bg_guard_hooks_test.go` (the prefilter, the merge of several
+matcher groups per event, the notifier and the guard across syncs).
+
 ### loomux-job on Herdr
 
 `loomux-job` in a Herdr pane (or with `LOOMUX_BACKEND=herdr`) runs `herdr-job` (the herdr component's name of the loomux
@@ -509,15 +548,17 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 The binary's name picks the command (a link keeps it), and an internal entry comes as a first argument
 `--as=<entry>`: the job and service runners (`rex-job`, `herdr-job`, `rex-service`, `herdr-service`), the hooks
 (`loomux-notify`: the [root notifier](notify.md)'s harness hooks and its sender; `lane-session`: a lane's own Codex or
-agy session; `lane-runner`: the Rex lane runner; the Herdr plugins' entries) and `provider-smoke` (the runtime probe's
+agy session; `bg-guard`: Claude Code's background-launch guard; `lane-runner`: the Rex lane runner; the Herdr
+plugins' entries) and `provider-smoke` (the runtime probe's
 read-only provider calls). Its packages: `dispatch` (the backend choice and `loomux hosts`, the
 [machine registry](#machine-registry)), `provider` (the Rex and Herdr providers, the one Rex CLI client: which `rex` to
 run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, bounded tracked calls and the event
 stream; the Herdr library), `job` and `service` (the backend-neutral cores), `entries` (their Rex and Herdr runners),
-`lane` (the lane engine, with its Herdr and Rex backends), `lanesession`, `heavy` (the `lane-heavy` slot limiter),
-`notify`, `gitff` (`git-ff-default`), `autoname`, `shared` (atomic state files, SSH to a saved machine and its
-ControlMaster policy, a remote's `host/owner/repo` key, the exit-69 refusal, Rex notices on the caller's terminal, the
-backends' capabilities and seams, the former names read for one release) and `smoke`.
+`lane` (the lane engine, with its Herdr and Rex backends), `lanesession`, `bgguard` (Claude Code's
+[background-launch guard](#background-launches)), `heavy` (the `lane-heavy` slot limiter), `notify`, `gitff`
+(`git-ff-default`), `autoname`, `shared` (atomic state files, SSH to a saved machine and its ControlMaster policy, a
+remote's `host/owner/repo` key, the exit-69 refusal, Rex notices on the caller's terminal, the backends' capabilities
+and seams, the former names read for one release) and `smoke`.
 
 Without the pinned Go the component builds nothing and links nothing (#308): a machine keeps what an earlier sync
 installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
