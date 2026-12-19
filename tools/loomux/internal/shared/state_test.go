@@ -91,10 +91,12 @@ func TestLockHeldIsTheLivenessOfTheFlockHolder(t *testing.T) {
 	if LockHeld(ticket) {
 		t.Fatal("held without a holder")
 	}
-	holder := exec.Command("/bin/sh", "-c", `exec 9<"$1"; flock -x 9 2>/dev/null || exit 3; echo held; sleep 60`,
+	// The holder is one process: `exec sleep` keeps fd 9 (and its flock) in the process the test kills; a plain
+	// `sleep` child would inherit fd 9 and keep the lock alive after its shell died (seen on Ubuntu's dash).
+	holder := exec.Command("/bin/sh", "-c", `exec 9<"$1"; flock -x 9 2>/dev/null || exit 3; echo held; exec sleep 60`,
 		"sh", ticket)
 	if _, err := exec.LookPath("flock"); err != nil {
-		// macOS has no flock(1): hold it from Python's fcntl if there, else from perl.
+		// macOS has no flock(1): hold it from perl.
 		holder = exec.Command("perl", "-e", `use Fcntl qw(:flock); open(my $f, "<", $ARGV[0]) or die; `+
 			`flock($f, LOCK_EX) or die; $|=1; print "held\n"; sleep 60`, ticket)
 	}

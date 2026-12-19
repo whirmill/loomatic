@@ -29,6 +29,19 @@ func rowsByLane(t *testing.T, text string) map[string]map[string]any {
 	return rows
 }
 
+// untilIdle waits until status (a `status --json` run) shows lane idle: a lane sent a prompt works ~200 ms in the
+// fake agent, and a close --cascade right after refuses it as still working on a slow or busy machine (CI's runner).
+func untilIdle(t *testing.T, lane string, status func() laneRun) {
+	t.Helper()
+	var last laneRun
+	if !waitUntil(20*time.Second, func() bool {
+		last = status()
+		return last.code == 0 && rowsByLane(t, last.stdout)[lane]["state"] == "idle"
+	}) {
+		t.Fatalf("%s never idle: %v", lane, last)
+	}
+}
+
 func TestThirdLevelAndDepth2OrchestrationRefusedFailClosed(t *testing.T) {
 	s := newHerdrSub(t)
 	_, subEnv := s.startSub("sub-a", nil)
@@ -163,6 +176,7 @@ func TestSubCrossMuxStartPinsCoordinatorAndSubtreeOwnership(t *testing.T) {
 		!exists(s.lanesDir+"/sub-a/.meta/lane.json") || !exists(s.lanesDir+"/child-rex/.meta/lane.json") {
 		t.Fatal(refused)
 	}
+	untilIdle(t, "child-rex", func() laneRun { return s.lane([]string{"status", "--json"}, rexEnv...) })
 	if cascaded := s.lane([]string{"close", "sub-a", "--cascade"}, rexEnv...); cascaded.code != 0 {
 		t.Fatal(cascaded)
 	}

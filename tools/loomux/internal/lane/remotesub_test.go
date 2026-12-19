@@ -107,6 +107,7 @@ func TestLocalHerdrSubStartingRemoteRexChildPinsCoordinator(t *testing.T) {
 		!exists(r.lanes+"/child-rem-rex/.meta/forward.json") {
 		t.Fatal(refused)
 	}
+	untilIdle(t, "child-rem-rex", func() laneRun { return inPane([]string{"status", "--json"}, "LOOMUX_BACKEND=herdr") })
 	cascaded := r.lane([]string{"close", "sub-h", "--cascade"}, herdrRoot...)
 	if cascaded.code != 0 || exists(r.lanes+"/sub-h/.meta/lane.json") {
 		t.Fatal(cascaded)
