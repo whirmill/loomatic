@@ -96,7 +96,7 @@ identical binary environment over time is not guaranteed.
 | Path | Responsibility |
 |---|---|
 | `~/.local/share/colab-llm/` | Managed code, isolated SSH configuration, `*.example.*` copies and `catalog.json` (the model catalog every GPU kit shares) and the generic layer's `lib/` (the shared flow); a receipt with the hashes of the managed files only |
-| `~/.local/bin/{gpu-provider,gpu-helper,gpu-eval,colab-profiles}` | The kit's Go commands (#309), built from the checkout with the pinned Go: the provider interface `/gpu` runs, the launcher's helpers and the profiles; without the pinned Go a configuration-only sync leaves the kit as it is |
+| `~/.local/bin/{gpu-provider,gpu-helper,gpu-eval,colab-profiles}` | The kit's Go commands (#309), built from the checkout with the pinned Go: the provider interface `/gpu` runs, the launcher's helpers and the profiles; without the pinned Go a configuration-only sync leaves the kit (and a Pi sync its pi-gpu package) as it is |
 | `~/.local/bin/colab-llm` | A real launcher to the installed code; no symlink into a download folder or the repository |
 | `~/.config/colab-llm/profiles.json` | Personal profiles, seeded only when absent. A profile can name a catalog model (`"model": "<key>"`, see [llm-catalog](../tools/gpu/catalog/README.md)): repository, pinned revision and Pi metadata come from there, and the download uses that revision; profiles with `repo` and `pi` written out in full stay valid |
 | `~/.config/colab-llm/system-append.md[.off]` | Personal candor prompt, seeded only when absent; `.off` stays disabled across updates |

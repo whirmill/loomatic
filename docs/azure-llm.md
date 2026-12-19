@@ -55,8 +55,10 @@ azure-llm profiles
 ```
 
 The component first builds its Go commands into `~/.local/bin` (`gpu-provider`, which also renders the kit's Pi models,
-`gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles`; without the pinned Go a configuration-only sync leaves the
-kit as it is, with one line naming the explicit install). Then (its entry of the one install spec,
+`gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles`, which `azure-llm` runs from `~/.local/bin` whatever the
+caller's PATH and stops before anything runs, `down` included, when one is missing; without the pinned Go a
+configuration-only sync leaves the kit, and a Pi sync its pi-gpu package, as it is, with one line naming the explicit
+install). Then (its entry of the one install spec,
 `tools/gpu/install/kits.toml`) it copies the launcher, profiles, the serving profiles and the generic layer's files to
 `~/.local/share/azure-llm` (it works without the `vast-llm`
 component), puts `azure-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the `./packages/pi-gpu`

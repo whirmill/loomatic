@@ -51,7 +51,8 @@ vast-llm profiles
 
 The component first builds the kit's Go commands with the pinned Go into `~/.local/bin`: `gpu-provider` (the provider
 interface Pi calls, which also renders the kit's Pi models), `gpu-helper`, `gpu-bench`, `gpu-eval` and `vast-profiles`
-(the serving profiles and their validation); `vast-llm` runs them by name. Then (its entry of the one install spec,
+(the serving profiles and their validation); `vast-llm` runs them by name from `~/.local/bin`, whatever the caller's
+PATH, and stops before anything runs (`down` included) when one is missing. Then (its entry of the one install spec,
 `tools/gpu/install/kits.toml`) it copies the launcher, profiles, Vast's guard and the GPU kits' generic layer (the shared
 flow and its billing guards, `tools/gpu/lib`, and the instance scripts of `tools/gpu/remote`) to
 `~/.local/share/vast-llm`, puts `vast-llm` in `~/.local/bin`, enables pi-gpu's one extension (`index.ts` in the
@@ -61,7 +62,7 @@ package comes with `gpu-job.ts`, its mux-job runner) and adds the `vast` provide
 `settings.json` has an `enabledModels` list, appends `vast/*` to it. From the checkout, `tools/gpu/providers/vast/vast-llm` works too (same
 commands, `pi-sync` for the provider; the Go commands on PATH). Installed files edited by hand are not overwritten.
 Without the pinned Go a configuration-only sync leaves the kit as it is, with one line naming the explicit install (a
-kit installed before #309 keeps running its Python helpers until then); the first sync with the Go commands removes
+kit installed before #309 keeps running its Python helpers until then, and a Pi sync keeps its pi-gpu package); the first sync with the Go commands removes
 those helpers while unmodified ([cleanup](cleanup.md#the-gpu-kits-former-python-helpers-gpu-kit-components)).
 
 ## 2. Models, profiles and costs
