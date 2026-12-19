@@ -143,7 +143,9 @@ func (a *App) gitOutput(args ...string) (string, bool) {
 		return "", false
 	}
 	cmd := exec.CommandContext(ctx, git, append([]string{"-C", a.RepoRoot}, args...)...)
-	cmd.Env = append(a.env(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	// The checkout's own repository, never one an inherited GIT_DIR or GIT_WORK_TREE (a git hook's) names.
+	cmd.Env = append(withoutEnv(a.env(), func(name string) bool { return slices.Contains(repositoryVariables, name) }),
+		"GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if cmd.Run() != nil {
@@ -187,21 +189,51 @@ func (a *App) CheckoutRelease() (string, string, string) {
 	return tags[0], commit, ""
 }
 
-// RemoteTagCommit checks the public remote's tag against commit: git ls-remote of ReleaseRemote (no login, no prompt,
-// no user or system git configuration, so no url rewrite), the tag's commit (its peeled ^{} line for an annotated
-// one). Unreachable, or a tag the remote does not have, is unavailable; another commit is refused.
+// repositoryVariables point git at another repository or work tree than the one it is run on.
+var repositoryVariables = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"}
+
+// withoutEnv is environ without the KEY=VALUE entries whose key drop reports.
+func withoutEnv(environ []string, drop func(string) bool) []string {
+	var out []string
+	for _, entry := range environ {
+		if name, _, ok := cut(entry); ok && !drop(name) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// RemoteTagCommit checks the public remote's tag against commit: git ls-remote of ReleaseRemote, the tag's commit (its
+// peeled ^{} line for an annotated one). Unreachable, or a tag the remote does not have, is unavailable; another commit
+// is refused. Isolated from every configuration that could rewrite the url or allow another protocol: no inherited
+// GIT_* variable (GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS, GIT_DIR, GIT_SSL_NO_VERIFY, ...), no system or global
+// configuration, and run from a fresh scratch directory under GIT_CEILING_DIRECTORIES, so no repository's .git/config
+// (url.*.insteadOf, protocol.file.allow) is read; no login and no prompt.
 func (a *App) RemoteTagCommit(tag, commit string) error {
 	git := a.Which("git")
 	if git == "" {
 		return &fetchError{message: "git is missing, so the public remote's " + tag + " cannot be checked"}
+	}
+	directory, err := os.MkdirTemp("", "loomatic-remote-tag-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	scratch := resolvedDir(directory)
+	work := filepath.Join(scratch, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, (ReleaseFetchSeconds+5)*time.Second)
 	defer cancel()
 	ref := "refs/tags/" + tag
 	cmd := exec.CommandContext(ctx, git, "-c", "credential.helper=", "-c", "protocol.allow=never", "-c",
 		"protocol.https.allow=always", "ls-remote", "--tags", "--", ReleaseRemote, ref, ref+"^{}")
-	cmd.Env = append(a.env(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull, "LC_ALL=C", "GIT_HTTP_LOW_SPEED_LIMIT=1",
+	cmd.Dir = work
+	cmd.Env = append(withoutEnv(a.env(), func(name string) bool { return strings.HasPrefix(name, "GIT_") }),
+		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CEILING_DIRECTORIES="+scratch, "LC_ALL=C", "GIT_HTTP_LOW_SPEED_LIMIT=1",
 		"GIT_HTTP_LOW_SPEED_TIME="+strconv.Itoa(ReleaseFetchSeconds))
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -423,12 +455,7 @@ func (a *App) receiptVouches(tag, commit string) string {
 // MISE_LOCKFILE=false, MISE_URL_REPLACEMENTS or MISE_LOCKED_SCOPES could bypass the lock or its urls).
 func (a *App) releaseMiseEnv(scratch, config string) []string {
 	data := a.MiseDataEnv()
-	var env []string
-	for _, entry := range a.env() {
-		if name, _, ok := cut(entry); ok && !strings.HasPrefix(name, "MISE_") {
-			env = append(env, entry)
-		}
-	}
+	env := withoutEnv(a.env(), func(name string) bool { return strings.HasPrefix(name, "MISE_") })
 	env = append(env, "MISE_DATA_DIR="+filepath.Dir(a.MiseInstalls(data)))
 	for _, name := range []string{"MISE_CACHE_DIR", "MISE_STATE_DIR"} {
 		if value := py.Text(data.Value(name)); value != "" {

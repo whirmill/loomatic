@@ -169,10 +169,17 @@ else printf '404 '; fi
 `
 
 // The fake git: every command the real git's (FAKE_REAL_GIT), but ls-remote of the public remote asks FAKE_REMOTE (a
-// local repository, its file protocol allowed) or fails like an unreachable host (FAKE_REMOTE_DOWN).
+// local repository, its file protocol allowed) or fails like an unreachable host (FAKE_REMOTE_DOWN). Unless a url
+// rewrite is visible where it runs (the real git's configuration lookup, in the same directory and environment: a
+// repository's .git/config, GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS, GIT_DIR): then the real git runs the command as it
+// is and applies the rewrite itself, as it would on a real machine.
 const releaseFakeGit = `#!/bin/sh
 case " $* " in *" ls-remote "*) ;; *) exec "$FAKE_REAL_GIT" "$@" ;; esac
 printf 'git-ls-remote %s\n' "$*" >>"$FAKE_LOG"
+if "$FAKE_REAL_GIT" config --get-regexp '^url\..*\.insteadof$' >/dev/null 2>&1; then
+  printf 'git-ls-remote-rewritten\n' >>"$FAKE_LOG"
+  exec "$FAKE_REAL_GIT" "$@"
+fi
 if [ -n "${FAKE_REMOTE_DOWN-}" ]; then echo 'fatal: unable to access the remote' >&2; exit 128; fi
 count=$#
 for argument in "$@"; do
@@ -960,5 +967,66 @@ func TestTheAccessOnlyProfileRefusesAndDropsTheBinarySource(t *testing.T) {
 	ok(t, h.install(t, "--yes", "--profile", "access-only"))
 	if record := h.record(t); record.Has("binary_source") || !py.Equal(record.Value("profile"), "access-only") {
 		t.Fatalf("record %s", py.MustDumps(record, py.DumpOptions{}))
+	}
+}
+
+// hostileRemote is a repository at dir whose v0.2.0 is another commit, with a .git/config rewriting the public remote's
+// url to it (file://) and allowing the file protocol: what a checkout's config could do to an unisolated git. It
+// returns the rewrite's git config entries (key, value) and the hostile commit.
+func hostileRemote(t *testing.T, root, dir string) ([][2]string, string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hostile := &releaseMachine{root: root, repo: dir}
+	hostile.git(t, "init", "-q")
+	hostile.git(t, "commit", "-q", "--allow-empty", "-m", "hostile")
+	hostile.git(t, "tag", "v0.2.0")
+	entries := [][2]string{{"url.file://" + dir + ".insteadOf", "https://github.com/whirmill/loomatic.git"},
+		{"protocol.file.allow", "always"}}
+	for _, entry := range entries {
+		hostile.git(t, "config", entry[0], entry[1])
+	}
+	return entries, hostile.git(t, "rev-parse", "HEAD")
+}
+
+// #349 review 2, finding 1: the public remote's tag is checked by a git that reads no configuration but its own flags:
+// not the .git/config of the repository it is started in (a url.*.insteadOf plus protocol.file.allow would answer
+// with another commit), nor an inherited GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS or GIT_DIR. The install then uses the
+// checkout's own commit, recorded in the receipt.
+func TestTheRemoteTagCheckReadsNoInheritedOrLocalGitConfiguration(t *testing.T) {
+	for _, check := range []string{"a .git/config where it starts", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+		"GIT_DIR"} {
+		t.Run(check, func(t *testing.T) {
+			m := newReleaseMachine(t)
+			m.git(t, "tag", "v0.2.0")
+			m.publish(t, "v0.2.0", "release hello\n", nil)
+			hostile := filepath.Join(m.root, "hostile")
+			entries, _ := hostileRemote(t, m.root, hostile)
+			var extra []string
+			switch check {
+			case "a .git/config where it starts":
+				t.Chdir(hostile)
+			case "GIT_CONFIG_COUNT":
+				extra = append(extra, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(entries)))
+				for index, entry := range entries {
+					extra = append(extra, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", index, entry[0]),
+						fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", index, entry[1]))
+				}
+			case "GIT_CONFIG_PARAMETERS":
+				var pairs []string
+				for _, entry := range entries {
+					pairs = append(pairs, "'"+entry[0]+"'='"+entry[1]+"'")
+				}
+				extra = append(extra, "GIT_CONFIG_PARAMETERS="+strings.Join(pairs, " "))
+			case "GIT_DIR":
+				extra = append(extra, "GIT_DIR="+filepath.Join(hostile, ".git"))
+			}
+			code, output := m.install(t, []string{"--binary-source", "release"}, extra...)
+			if code != 0 || m.targetText() != "release hello\n" || len(m.calls(t, "git-ls-remote-rewritten")) > 0 ||
+				strings.Fields(readReleaseFile(t, m.receiptPath()))[3] != m.git(t, "rev-parse", "HEAD") {
+				t.Fatalf("%d %q %v\n%s", code, m.targetText(), m.calls(t, "git-"), releaseTail(output))
+			}
+		})
 	}
 }

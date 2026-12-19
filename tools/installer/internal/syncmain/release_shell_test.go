@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -31,6 +32,7 @@ const releaseFakeSync = "#!/bin/sh\nprintf 'release-sync %s | root=%s prog=%s\\n
 
 type releaseShell struct {
 	base, checkout, home, data, log, releases string
+	cwd                                       string // where the scripts start ("": a new empty directory)
 	env                                       []string
 }
 
@@ -162,7 +164,13 @@ func (s *releaseShell) publishSync(t *testing.T, tag, digest, sync string) strin
 // install places a release's loomatic-sync where mise installs tag's version, and a receipt line (nothing when "").
 func (s *releaseShell) install(t *testing.T, tag, receipt string) string {
 	t.Helper()
-	dir := filepath.Join(s.data, "installs/github-whirmill-loomatic", strings.TrimPrefix(tag, "v"))
+	return s.installAt(t, s.data, tag, receipt)
+}
+
+// installAt is install with mise's data directory data.
+func (s *releaseShell) installAt(t *testing.T, data, tag, receipt string) string {
+	t.Helper()
+	dir := filepath.Join(data, "installs/github-whirmill-loomatic", strings.TrimPrefix(tag, "v"))
 	writeReleaseFile(t, filepath.Join(dir, "bin/loomatic-sync"), releaseFakeSync)
 	if err := os.Chmod(filepath.Join(dir, "bin/loomatic-sync"), 0o755); err != nil {
 		t.Fatal(err)
@@ -182,7 +190,10 @@ func (s *releaseShell) recordRelease(t *testing.T) {
 func (s *releaseShell) run(t *testing.T, script string, args ...string) (syncResult, string) {
 	t.Helper()
 	command := exec.Command("/bin/sh", append([]string{filepath.Join(s.checkout, "installer", script)}, args...)...)
-	command.Env, command.Dir = s.env, t.TempDir()
+	command.Env, command.Dir = s.env, s.cwd
+	if s.cwd == "" {
+		command.Dir = t.TempDir()
+	}
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err := command.Run()
@@ -265,6 +276,25 @@ func TestTheWrapperRunsOnlyTheVerifiedReleaseInstallerOfTheTagAtHEAD(t *testing.
 			dir := s.install(t, "v0.2.0", "")
 			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
 			writeReleaseFile(t, filepath.Join(s.checkout, "tools/hello/extra.go"), "package hello\n")
+		}, false},
+		{"a linked version directory", func(t *testing.T, s *releaseShell) {
+			dir := s.install(t, "v0.2.0", "")
+			s.install(t, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
+			if err := os.Rename(dir, dir+".real"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(dir+".real", dir); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"a linked receipt", func(t *testing.T, s *releaseShell) {
+			dir := s.install(t, "v0.2.0", "")
+			copied := filepath.Join(s.base, "receipt-copy")
+			writeReleaseFile(t, copied, "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir+"\n")
+			receipt := filepath.Join(s.home, ".local/state/loomatic/release-install")
+			if err := os.Symlink(copied, receipt); err != nil {
+				t.Fatal(err)
+			}
 		}, false},
 		{"the source binary source", func(t *testing.T, s *releaseShell) {
 			dir := s.install(t, "v0.2.0", "")
@@ -542,6 +572,108 @@ func TestTheReleaseShellPathsMatchTheReceiptExactly(t *testing.T) {
 		s := newReleaseShell(t)
 		result, log := s.run(t, "bootstrap", "--profile", "access-only", "--binary-source", "release", "--yes")
 		if result.code != 2 || !strings.Contains(result.stderr, "not --binary-source") || log != "" {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+}
+
+// withoutKeys is environ without the entries of keys.
+func withoutKeys(environ []string, keys ...string) []string {
+	var out []string
+	for _, entry := range environ {
+		name, _, _ := strings.Cut(entry, "=")
+		if !slices.Contains(keys, name) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// #349 review 2, finding 1 on the shell side: bootstrap's check of the public remote's tag reads no .git/config of the
+// directory it starts in and no inherited GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS or GIT_DIR: the install takes the
+// checkout's own commit, and installer/sync then runs its release.
+func TestBootstrapsRemoteTagCheckReadsNoInheritedOrLocalGitConfiguration(t *testing.T) {
+	for _, check := range []string{"a .git/config where it starts", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS",
+		"GIT_DIR"} {
+		t.Run(check, func(t *testing.T) {
+			s := newReleaseShell(t)
+			s.git(t, "tag", "v0.2.0")
+			s.publish(t, "v0.2.0", "")
+			hostile := filepath.Join(s.base, "hostile")
+			entries, _ := hostileRemote(t, s.base, hostile)
+			switch check {
+			case "a .git/config where it starts":
+				s.cwd = hostile
+			case "GIT_CONFIG_COUNT":
+				extra := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(entries))}
+				for index, entry := range entries {
+					extra = append(extra, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", index, entry[0]),
+						fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", index, entry[1]))
+				}
+				s.env = gokit.With(s.env, extra...)
+			case "GIT_CONFIG_PARAMETERS":
+				var pairs []string
+				for _, entry := range entries {
+					pairs = append(pairs, "'"+entry[0]+"'='"+entry[1]+"'")
+				}
+				s.env = gokit.With(s.env, "GIT_CONFIG_PARAMETERS="+strings.Join(pairs, " "))
+			case "GIT_DIR":
+				s.env = gokit.With(s.env, "GIT_DIR="+filepath.Join(hostile, ".git"))
+			}
+			result, log := s.run(t, "bootstrap", "--binary-source", "release", "--yes")
+			receipt := filepath.Join(s.home, ".local/state/loomatic/release-install")
+			if result.code != 0 || strings.Contains(log, "git-ls-remote-rewritten") ||
+				!strings.Contains(log, "release-sync install") || !releaseExists(receipt) ||
+				strings.Fields(readReleaseFile(t, receipt))[3] != s.git(t, "rev-parse", "HEAD") {
+				t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+			}
+		})
+	}
+}
+
+// #349 review 2, finding 2: with MISE_DATA_DIR unset, mise's data directory comes from XDG_DATA_HOME or HOME, and a
+// trailing slash there leaves a repeated slash inside the path; the shell writes and reads the receipt's directory as
+// Go's filepath.Clean does, so bootstrap's receipt, installer/sync and the Go installer agree.
+func TestRepeatedSlashesInMisesDataDirectoryMatchTheReceipt(t *testing.T) {
+	platform := releaseShellPlatform(t)
+	digest := strings.Repeat("ab", 32)
+	t.Run("XDG_DATA_HOME with a trailing slash", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.recordRelease(t)
+		xdg := filepath.Join(s.base, "xdg")
+		dir := s.installAt(t, filepath.Join(xdg, "mise"), "v0.2.0", "")
+		s.installAt(t, filepath.Join(xdg, "mise"), "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+
+			s.git(t, "rev-parse", "HEAD")+" "+dir)
+		s.env = append(withoutKeys(s.env, "MISE_DATA_DIR", "XDG_DATA_HOME"), "XDG_DATA_HOME="+xdg+"/")
+		result, log := s.run(t, "sync", "install", "--yes", "--skip-dependency-install")
+		if result.code != 0 || !strings.Contains(log, "release-sync install") {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+	t.Run("HOME with a trailing slash, no XDG_DATA_HOME", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.recordRelease(t)
+		data := filepath.Join(s.home, ".local/share/mise")
+		dir := s.installAt(t, data, "v0.2.0", "")
+		s.installAt(t, data, "v0.2.0", "v0.2.0 "+platform+" "+digest+" "+s.git(t, "rev-parse", "HEAD")+" "+dir)
+		s.env = append(withoutKeys(s.env, "MISE_DATA_DIR", "XDG_DATA_HOME", "HOME"), "HOME="+s.home+"/")
+		result, log := s.run(t, "sync", "install", "--yes", "--skip-dependency-install")
+		if result.code != 0 || !strings.Contains(log, "release-sync install") {
+			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
+		}
+	})
+	t.Run("bootstrap then installer/sync, HOME with a trailing slash", func(t *testing.T) {
+		s := newReleaseShell(t)
+		s.git(t, "tag", "v0.2.0")
+		s.publish(t, "v0.2.0", "")
+		s.env = append(withoutKeys(s.env, "MISE_DATA_DIR", "XDG_DATA_HOME", "HOME"), "HOME="+s.home+"/")
+		result, log := s.run(t, "bootstrap", "--binary-source", "release", "--yes")
+		want := filepath.Join(s.home, ".local/share/mise/installs/github-whirmill-loomatic/0.2.0")
+		if result.code != 0 || !strings.Contains(log, "release-sync install") ||
+			!strings.HasSuffix(readReleaseFile(t, filepath.Join(s.home, ".local/state/loomatic/release-install")),
+				" "+want+"\n") {
 			t.Fatalf("%d %q\n%s", result.code, log, result.stderr)
 		}
 	})

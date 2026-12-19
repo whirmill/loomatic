@@ -32,15 +32,25 @@ release_sums_limit=65536
 release_settings='MISE_GITHUB_ATTESTATIONS:github_attestations MISE_GITHUB_GITHUB_ATTESTATIONS:github.github_attestations
 MISE_LOCKED_VERIFY_PROVENANCE:locked_verify_provenance MISE_PROVENANCE_API_FAILURES_FATAL:provenance_api_failures_fatal'
 
-# release_strip PATH: PATH without trailing slashes (/ stays /).
+# release_strip PATH: PATH with repeated slashes collapsed and no trailing one (/ stays /), as Go's filepath.Clean
+# writes it (installer paths have no . or .. segment).
 release_strip() {
-	release_stripped=$(printf '%s\n' "$1" | sed 's#//*$##')
+	release_stripped=$(printf '%s\n' "$1" | sed 's#//*#/#g; s#/$##')
 	[ -n "$release_stripped" ] || release_stripped=/
+}
+
+# release_git ARGUMENTS...: git on the repository its -C names, never one an inherited GIT_DIR or GIT_WORK_TREE (a git
+# hook's) names.
+release_git() {
+	(
+		unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_NAMESPACE
+		git "$@"
+	)
 }
 
 release_check_tag() {
 	release_tag=''
-	release_commit=$(git -C "$1" rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null) || release_commit=''
+	release_commit=$(release_git -C "$1" rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null) || release_commit=''
 	case $release_commit in
 	*[!0-9a-f]* | '') release_commit='' ;;
 	esac
@@ -49,7 +59,7 @@ release_check_tag() {
 		return 1
 	fi
 	release_short=$(printf '%s\n' "$release_commit" | cut -c1-12)
-	release_tags=$(git -C "$1" tag --points-at HEAD 2>/dev/null |
+	release_tags=$(release_git -C "$1" tag --points-at HEAD 2>/dev/null |
 		LC_ALL=C grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')
 	case $release_tags in
 	'')
@@ -62,7 +72,7 @@ release_check_tag() {
 		return 1
 		;;
 	esac
-	if ! release_changes=$(GIT_OPTIONAL_LOCKS=0 git -C "$1" status --porcelain --untracked-files=all -- go.mod go.sum \
+	if ! release_changes=$(GIT_OPTIONAL_LOCKS=0 release_git -C "$1" status --porcelain --untracked-files=all -- go.mod go.sum \
 		internal tools 2>/dev/null); then
 		release_why="git status failed in $1"
 		return 1
@@ -120,18 +130,30 @@ release_verified() {
 	release_bin=$release_dir/bin
 }
 
-# release_remote_tag: the public remote's release_tag names release_commit (status 1: unreachable or no such tag,
-# 2: another commit).
+# release_remote_tag SCRATCH: the public remote's release_tag names release_commit (status 1: unreachable or no such
+# tag, 2: another commit). Isolated from every configuration that could rewrite the url or allow another protocol: no
+# inherited GIT_* variable (GIT_CONFIG_COUNT, GIT_CONFIG_PARAMETERS, GIT_DIR, ...), no system or global configuration,
+# run from a fresh directory in SCRATCH under GIT_CEILING_DIRECTORIES (no repository's .git/config is read).
 release_remote_tag() {
 	command -v git >/dev/null 2>&1 || {
 		release_why="git is missing, so the public remote's $release_tag cannot be checked"
 		return 1
 	}
 	release_ref=refs/tags/$release_tag
-	if ! release_listed=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' GIT_CONFIG_NOSYSTEM=1 \
-		GIT_CONFIG_GLOBAL=/dev/null LC_ALL=C GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=30 \
-		git -c credential.helper= -c protocol.allow=never -c protocol.https.allow=always ls-remote --tags -- \
-		"$release_remote" "$release_ref" "$release_ref^{}" 2>/dev/null); then
+	mkdir -p -- "$1/git/work" || {
+		release_why="cannot create $1/git/work"
+		return 1
+	}
+	if ! release_listed=$(
+		for release_name in $(env | LC_ALL=C sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*$/\1/p'); do
+			unset "$release_name" 2>/dev/null
+		done
+		cd "$1/git/work" &&
+			GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS='' GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+				GIT_CEILING_DIRECTORIES=$1/git LC_ALL=C GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=30 \
+				git -c credential.helper= -c protocol.allow=never -c protocol.https.allow=always ls-remote --tags -- \
+				"$release_remote" "$release_ref" "$release_ref^{}" 2>/dev/null
+	); then
 		release_why="the public remote $release_remote cannot be reached (git ls-remote)"
 		return 1
 	fi
@@ -282,7 +304,7 @@ release_install_in() {
 		release_why="cannot resolve $release_scratch"
 		return 1
 	}
-	release_remote_tag || {
+	release_remote_tag "$release_resolved" || {
 		release_fetched=$?
 		[ "$release_fetched" -eq 2 ] || release_why="the release $release_tag cannot be had: $release_why"
 		return "$release_fetched"
