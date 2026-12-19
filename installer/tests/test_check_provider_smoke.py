@@ -5,11 +5,12 @@
 --provider herdr, against a fake herdr and a fake Herdr socket: inside Herdr as before, outside Herdr (a Rex pane)
 through the server `herdr status server --json` finds running, with the Herdr provider's read-only primitives there,
 or the CLI help only when none runs; it never starts or stops a server; the Herdr provider's input commands pinned to
-their usage. Offline, in a temporary HOME: `herdr config check` on the managed config.toml, the installed Herdr helpers
-(mux_herdr, mux_job, mux_provider, herdr_shared, herdr_events) against the repository (stale fails), the shared
-tools/mux/lib modules (stale warns). --provider rex, against a fake rex: the Rex provider's read-only primitives through
-the server whoami reaches, or a pass that says none is. --write against fake launchers: closed on a failure too, and a
-ready pattern that never matches the typed command."""
+their usage. Offline, in a temporary HOME: `herdr config check` on the managed config.toml, the installed loomux
+binary and the herdr component's links to it (#310). --provider rex, against a fake rex: the Rex provider's read-only
+primitives through the server whoami reaches, or a pass that says none is. The provider calls and --write's commands
+run in a fake loomux (LOOMATIC_CHECK_LOOMUX; the real one's provider calls are tools/loomux/internal/smoke's tests):
+the probe hands it the right workspace and pane, closes what --write opened on a failure too, and gives a ready
+pattern that never matches the typed command."""
 from __future__ import annotations
 
 import contextlib
@@ -64,6 +65,43 @@ PANE = {"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/ho
 TAB = {"tab_id": "w1:t1", "label": "1", "workspace_id": "w1"}
 PLUGINS = {"result": {"plugins": [{"plugin_id": "loomatic.autoname", "enabled": True},
                                   {"plugin_id": "loomatic.laneguard", "enabled": True}]}}
+# The loomux binary the probe runs (LOOMATIC_CHECK_LOOMUX), multi-call as the real one: its provider smoke says what it
+# was given; loomux-job and loomux-service, as --write runs them, log each call (FAKE_TOOLS_LOG) and the call named in
+# FAKE_TOOLS_FAIL ("loomux-job wait") exits 1.
+FAKE_LOOMUX = r"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+tool, args = Path(sys.argv[0]).name, sys.argv[1:]
+if args[:1] == ["--as=provider-smoke"]:
+    print(f"{args[1]} provider primitives (fake: {' '.join(args[2:]) or 'no pane'})")
+    sys.exit(int(os.environ.get("FAKE_SMOKE_EXIT", "0")))
+with open(os.environ["FAKE_TOOLS_LOG"], "a") as log:
+    log.write(json.dumps({"argv": [tool, *args], "backend": os.environ.get("LOOMUX_BACKEND")}) + "\n")
+if f"{tool} {args[0]}" == os.environ.get("FAKE_TOOLS_FAIL"):
+    sys.exit(1)
+if tool == "loomux-job" and args[0] == "wait":
+    print(f"{args[1]}-job\nRESULT: done")
+elif tool == "loomux-job" and args[0] == "status":
+    print(json.dumps({"jobs": [{"state": "done"}]}))
+elif tool == "loomux-service" and args[0] == "list":
+    print(os.environ["FAKE_TOOLS_TAG"])
+"""
+
+
+def fake_loomux(directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    binary = directory / "loomux"
+    binary.write_text(FAKE_LOOMUX)
+    binary.chmod(0o755)
+    return binary
+
+
+def install_loomux(home: Path) -> Path:
+    """A home as the mux and herdr components install loomux: the binary and the herdr component's links."""
+    binary = fake_loomux(home / ".local/bin")
+    for name in ("herdr-service", "herdr-job"):
+        (binary.parent / name).symlink_to("loomux")
+    return binary
 
 
 class FakeServer:
@@ -124,13 +162,8 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.home = self.dir / "home"
         (self.home / ".config/herdr").mkdir(parents=True)
         shutil.copy(ROOT / "dotfiles/herdr/.config/herdr/config.toml", self.home / ".config/herdr/config.toml")
-        (self.home / ".local/lib/mux").mkdir(parents=True)
-        for entry in sorted((ROOT / "tools/mux/lib").iterdir()):
-            if entry.is_dir() and entry.name != "__pycache__":
-                shutil.copytree(entry, self.home / ".local/lib/mux" / entry.name,
-                                ignore=shutil.ignore_patterns("__pycache__"))
-            elif entry.suffix == ".py":
-                shutil.copy(entry, self.home / ".local/lib/mux" / entry.name)
+        self.installed = install_loomux(self.home)
+        self.loomux = fake_loomux(self.dir / "checkout-loomux")
 
     def answer(self, name: str, data: dict) -> None:
         (self.dir / f"{name}.json").write_text(json.dumps(data))
@@ -146,7 +179,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         base = {key: value for key, value in os.environ.items()
                 if key not in ("HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID")}
         base.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_HERDR_DIR=str(self.dir), HOME=str(self.home),
-                    FAKE_HERDR_PIN=PIN, PYTHONDONTWRITEBYTECODE="1", **env)
+                    FAKE_HERDR_PIN=PIN, PYTHONDONTWRITEBYTECODE="1", LOOMATIC_CHECK_LOOMUX=str(self.loomux), **env)
         return subprocess.run([sys.executable, str(CHECK), "--provider", "herdr"], capture_output=True, text=True,
                               env=base, timeout=60)
 
@@ -176,10 +209,8 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         line = result.stdout
         self.assertIn(f"outside Herdr, through the running server ({PIN})", line)
         self.assertIn("pane list label, pane list agent_session not checked (no row has one)", line)
-        self.assertIn("herdr provider primitives list_hosts (1), list_panes (1), describe (work / coord), "
-                      "capture (200 lines)", line)
-        # The read a --ready poll makes (mux_service.core.READY_LINES), live: a --lines bound Herdr refuses fails here.
-        self.assertIn("pane read w1:p1 --source recent --lines 200", self.calls())
+        # The provider calls run in this checkout's loomux, on the first pane's workspace and that pane.
+        self.assertIn("herdr provider primitives (fake: w1 w1:p1)", line)
         self.assertIn("events.subscribe", line)
         self.assertIn("autoname plugin linked without warnings", line)
         # The status's socket (no HERDR_SOCKET_PATH outside Herdr), its first pane: no current pane is asked for.
@@ -195,7 +226,8 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         # --version and --help and runs `herdr config check`; the server and its socket are verify --live's.
         result = self.run_check_offline(HERDR_ENV="1", HERDR_SOCKET_PATH=str(self.socket))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"[check_herdr_runtime] herdr {PIN}: CLI help; herdr config check; installed helpers match", result.stdout)
+        self.assertIn(f"[check_herdr_runtime] herdr {PIN}: CLI help; herdr config check; installed helpers: "
+                      f"{self.installed} and its links herdr-service, herdr-job", result.stdout)
         self.assertEqual([call for call in self.calls() if not call.endswith("--help")], ["--version", "config check"])
         self.assertEqual(self.server.calls, [])
 
@@ -256,7 +288,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.status(running=False)
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("; herdr config check; installed helpers match (5 own,", result.stdout)
+        self.assertIn("; herdr config check; installed helpers: ", result.stdout)
         self.assertIn("config check", self.calls())
         (self.dir / "config_check.json").unlink()  # the fake exits 2: issues found
         result = self.run_check()
@@ -274,39 +306,29 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         self.assertEqual(self.calls().count("config check"), 3)
         self.assert_never_starts_or_stops_a_server()
 
-    def test_stale_herdr_helpers_fail_and_stale_shared_modules_warn(self) -> None:
+    def test_a_missing_loomux_binary_or_a_link_elsewhere_fails(self) -> None:
         self.status(running=False)
-        for target, stale in ((".local/lib/mux/mux_herdr/job.py", "tools/mux/lib/mux_herdr in job.py"),
-                              (".local/lib/mux/mux_job/core.py", "tools/mux/lib/mux_job in core.py"),
-                              (".local/lib/mux/mux_provider.py", "tools/mux/lib/mux_provider.py in mux_provider.py"),
-                              (".local/lib/mux/herdr_events.py", "tools/mux/lib/herdr_events.py in herdr_events.py")):
-            with self.subTest(target=target):
-                path = self.home / target
-                kept = path.read_bytes()
-                path.write_text("# stale\n")
-                result = self.run_check()
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(f"differs from {stale}; sync it", result.stderr)
-                path.write_bytes(kept)
-        shutil.rmtree(self.home / ".local/lib/mux/mux_herdr")
+        link = self.home / ".local/bin/herdr-job"
+        link.unlink()
+        link.symlink_to("/elsewhere/herdr-job")
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("mux_herdr is missing: install the mux and herdr components", result.stderr)
-        shutil.copytree(ROOT / "tools/mux/lib/mux_herdr", self.home / ".local/lib/mux/mux_herdr",
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        # Shared modules warn; the other backend's package is check_rex_runtime.py's.
-        (self.home / ".local/lib/mux/mux_lane/state.py").write_text("# stale\n")
-        shutil.rmtree(self.home / ".local/lib/mux/mux_rex")
+        self.assertIn(f"{link} is not a link to loomux: install the herdr component", result.stderr)
+        link.unlink()
+        link.write_text("#!/usr/bin/env python3\n# the former launcher\n")
         result = self.run_check()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("mux_lane differs from tools/mux/lib/mux_lane in state.py; sync it", result.stderr)
-        self.assertNotIn("mux_rex", result.stderr)
-        self.assertIn("passed with 1 warning", result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{link} is not a link to loomux", result.stderr)
+        self.installed.unlink()
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{self.installed} is missing or not an executable file: install the mux component",
+                      result.stderr)
 
     def test_a_home_whose_install_record_has_no_mux_component_skips_the_installed_helpers(self) -> None:
-        # One backend per machine (#239): a profile without lanes or mux tools has no ~/.local/lib/mux to check.
+        # One backend per machine (#239): a profile without lanes or mux tools has no loomux to check.
         self.status(running=False)
-        shutil.rmtree(self.home / ".local/lib/mux")
+        shutil.rmtree(self.home / ".local/bin")
         record = self.home / ".local/state/loomatic/installed.json"
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(json.dumps({"format": 1, "profile": "access-only", "components": ["bash-login", "zsh"]}))
@@ -317,7 +339,7 @@ class HerdrRuntimeCheckTests(unittest.TestCase):
         record.write_text(json.dumps({"format": 1, "components": ["herdr", "mux"]}))
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("is missing: install the mux and herdr components", result.stderr)
+        self.assertIn("is missing or not an executable file: install the mux component", result.stderr)
 
     def test_a_plugin_not_linked_is_reported_beside_a_linked_one(self) -> None:
         # The former-id check (dotfiles.*) left in stage 8c (#171): docs/cleanup.md names the unlink command.
@@ -377,14 +399,15 @@ class RexProviderSmokeTests(unittest.TestCase):
         (self.dir / "bin/rex").write_text(FAKE_REX)
         (self.dir / "bin/rex").chmod(0o755)
         self.log = self.dir / "calls.log"
+        self.loomux = fake_loomux(self.dir / "checkout-loomux")
 
     def run_check(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         # Bytecode allowed, as on a workstation: the check itself must not write any into the tree.
         base = {key: value for key, value in os.environ.items()
-                if key not in ("REX_BLOCK", "REX_SESSION", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID",
+                if key not in ("REX_BLOCK", "REX_SESSION", "LOOMUX_JOB_REX", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID",
                                "PYTHONDONTWRITEBYTECODE")}
         base.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_REX_LOG=str(self.log), HOME=str(self.dir),
-                    **env)
+                    LOOMATIC_CHECK_LOOMUX=str(self.loomux), **env)
         return subprocess.run([sys.executable, str(CHECK), *args], capture_output=True, text=True, env=base,
                               timeout=60)
 
@@ -395,16 +418,15 @@ class RexProviderSmokeTests(unittest.TestCase):
         self.assertTrue(all("--autostart=false" in line for line in self.log.read_text().splitlines()))
 
     def test_in_a_rex_terminal_it_runs_the_read_only_primitives(self) -> None:
-        # Bytecode another process left in the tree is not this check's: only a cache it would add counts.
-        caches = set((ROOT / "tools/mux/lib").rglob("*.pyc"))
         result = self.run_check("--provider", "rex", FAKE_REX_UP="1", REX_BLOCK="block:01")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rex: rex provider primitives list_hosts (1), list_panes (1), describe (work / coord), "
-                      "capture (200 lines) passed", result.stdout)
+        # In this checkout's loomux, on the session rex whoami names and this block.
+        self.assertIn("rex: rex provider primitives (fake: session:01 block:01) passed", result.stdout)
         commands = [line.split(" ", 1)[1] for line in self.log.read_text().splitlines()]
         self.assertFalse([line for line in commands if " new" in line or " close" in line], commands)
-        # It imports the repository's providers without writing their bytecode into the tree.
-        self.assertEqual(set((ROOT / "tools/mux/lib").rglob("*.pyc")) - caches, set())
+        result = self.run_check("--provider", "rex", FAKE_REX_UP="1", FAKE_SMOKE_EXIT="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("rex provider primitives (fake: no pane)", result.stderr)
 
     def test_the_provider_is_required(self) -> None:
         result = self.run_check()
@@ -455,25 +477,6 @@ class ProviderWriteTerminalGuardTests(unittest.TestCase):
         write.assert_called_once_with("rex")
 
 
-# mux-job and mux-service as --write runs them (check.TOOLS): each call logged with the bytecode setting it got; the
-# call named in FAKE_TOOLS_FAIL ("mux-job wait") exits 1.
-FAKE_TOOL = r"""#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-tool, args = Path(sys.argv[0]).name, sys.argv[1:]
-with open(os.environ["FAKE_TOOLS_LOG"], "a") as log:
-    log.write(json.dumps({"argv": [tool, *args], "bytecode": os.environ.get("PYTHONDONTWRITEBYTECODE")}) + "\n")
-if f"{tool} {args[0]}" == os.environ.get("FAKE_TOOLS_FAIL"):
-    sys.exit(1)
-if tool == "mux-job" and args[0] == "wait":
-    print(f"{args[1]}-job\nRESULT: done")
-elif tool == "mux-job" and args[0] == "status":
-    print(json.dumps({"jobs": [{"state": "done"}]}))
-elif tool == "mux-service" and args[0] == "list":
-    print(os.environ["FAKE_TOOLS_TAG"])
-"""
-
-
 class WriteSmokeTests(unittest.TestCase):
     """--write against fake launchers, in process, on the Rex provider (its own session from the fake rex)."""
 
@@ -484,32 +487,31 @@ class WriteSmokeTests(unittest.TestCase):
         (self.dir / "bin").mkdir()
         (self.dir / "bin/rex").write_text(FAKE_REX)
         (self.dir / "bin/rex").chmod(0o755)
-        (self.dir / "tools").mkdir()
-        for name in ("mux-job", "mux-service"):
-            (self.dir / "tools" / name).write_text(FAKE_TOOL)
+        self.loomux = fake_loomux(self.dir / "checkout-loomux")
         self.log = self.dir / "tools.jsonl"
 
     def write(self, **env: str) -> list[dict]:
         keep = {key: value for key, value in os.environ.items()
-                if key not in ("REX_BLOCK", "REX_SESSION", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID",
+                if key not in ("REX_BLOCK", "REX_SESSION", "LOOMUX_JOB_REX", "MUX_JOB_REX", "HERDR_ENV", "HERDR_PANE_ID",
                                "PYTHONDONTWRITEBYTECODE")}
         keep.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", FAKE_REX_LOG=str(self.dir / "rex.log"),
                     FAKE_REX_UP="1", REX_BLOCK="block:01", FAKE_TOOLS_LOG=str(self.log),
-                    FAKE_TOOLS_TAG=f"smoke-{os.getpid()}", **env)
-        with mock.patch.dict(os.environ, keep, clear=True), mock.patch.object(check, "TOOLS", self.dir / "tools"):
+                    FAKE_TOOLS_TAG=f"smoke-{os.getpid()}", LOOMATIC_CHECK_LOOMUX=str(self.loomux), **env)
+        with mock.patch.dict(os.environ, keep, clear=True):
             self.line = check.write_smoke("rex")
         return self.calls()
 
     def calls(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
-    def test_it_runs_job_and_service_without_bytecode_and_a_ready_pattern_off_the_command_line(self) -> None:
+    def test_it_runs_job_and_service_on_its_provider_and_a_ready_pattern_off_the_command_line(self) -> None:
         tag = f"smoke-{os.getpid()}"
         calls = self.write()
         self.assertEqual([row["argv"][:2] for row in calls],
-                         [["mux-job", "run"], ["mux-job", "wait"], ["mux-job", "status"], ["mux-job", "clean"],
-                          ["mux-service", "start"], ["mux-service", "list"], ["mux-service", "stop"]])
-        self.assertEqual({row["bytecode"] for row in calls}, {"1"})
+                         [["loomux-job", "run"], ["loomux-job", "wait"], ["loomux-job", "status"],
+                          ["loomux-job", "clean"], ["loomux-service", "start"], ["loomux-service", "list"],
+                          ["loomux-service", "stop"]])
+        self.assertEqual({row["backend"] for row in calls}, {"rex"})
         start = calls[4]["argv"]
         ready, command = start[start.index("--ready") + 1], start[start.index("--") + 1:]
         self.assertIn("session:01", start)  # its own session, from rex whoami
@@ -522,19 +524,19 @@ class WriteSmokeTests(unittest.TestCase):
 
     def test_a_failed_service_step_still_stops_the_service_it_started(self) -> None:
         with self.assertRaises(SystemExit):
-            self.write(FAKE_TOOLS_FAIL="mux-service list")
+            self.write(FAKE_TOOLS_FAIL="loomux-service list")
         argv = [row["argv"] for row in self.calls()]
         tag = f"smoke-{os.getpid()}"
-        self.assertEqual(argv[-1], ["mux-service", "stop", tag])
-        self.assertNotIn(["mux-job", "stop", tag], argv)  # the job was cleaned already: nothing of it to close
+        self.assertEqual(argv[-1], ["loomux-service", "stop", tag])
+        self.assertNotIn(["loomux-job", "stop", tag], argv)  # the job was cleaned already: nothing of it to close
 
     def test_a_failed_job_step_stops_and_cleans_the_job_and_starts_no_service(self) -> None:
         with self.assertRaises(SystemExit):
-            self.write(FAKE_TOOLS_FAIL="mux-job wait")
+            self.write(FAKE_TOOLS_FAIL="loomux-job wait")
         argv = [row["argv"] for row in self.calls()]
         tag = f"smoke-{os.getpid()}"
-        self.assertEqual(argv[-2:], [["mux-job", "stop", tag], ["mux-job", "clean", tag]])
-        self.assertFalse([row for row in argv if row[0] == "mux-service"])
+        self.assertEqual(argv[-2:], [["loomux-job", "stop", tag], ["loomux-job", "clean", tag]])
+        self.assertFalse([row for row in argv if row[0] == "loomux-service"])
 
 
 if __name__ == "__main__":

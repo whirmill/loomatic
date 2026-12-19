@@ -5,19 +5,17 @@ It checks, in this home ($HOME):
 - the `rex` command resolves (the rex component's ~/.local/bin/rex shim, or $REX_BIN_DIR/rex inside Rex)
   and `rex version --json` reports a version, the Linux pin's (installer/mise.toml's http:rex): a different one fails on
   Linux (the pinned binary drifted) and warns on macOS (Rex.app updated itself: move the pin);
-- `rex <command> --help` still lists every flag the mux helpers pass (CLI below), offline;
+- `rex <command> --help` still lists every flag the loomux helpers pass (CLI below), offline;
 - the managed ~/.config/rex/init.lua passes `rex config check` (this rex binary loads the file; no server);
-- ~/.local/lib/mux/mux_rex (the mux component's Rex backends) and mux_job (mux-job's core, which the Rex backend
-  imports) are installed and match tools/mux/lib; the other shared tools/mux/lib modules the Rex backends run with
-  (mux_service, mux_lane, mux_dispatch, ...) are a warning when missing or different (check_provider_smoke.py
-  judges mux_herdr). Skipped where the home's install record lists no mux component (the access-only profile's
-  manual Rex: no lane or mux tool there, #239);
+- ~/.local/bin/loomux (the mux component's one binary, its Rex backends included, #310) is an executable file and
+  the mux component's command names (LINKS) link to it. Skipped where the home's install record lists no mux
+  component (the access-only profile's manual Rex: no lane or loomux tool there, #239);
 - `rex skill status --json` reports Rex's skill and hook as current for Claude Code, Codex and Pi when
   detected: a warning only, since approving Codex's hook trust is the user's.
 
 Every rex call passes --autostart=false and a timeout, and none changes anything. A drifted shim or
 init.lua (installed copy differs from the repository) is a warning: `bootstrap.py install` syncs them.
-`installer/sync.py verify --changed` runs it for changes under dotfiles/rex/, tools/mux/ and installer/lib/loomatic_installer/rex_*, and reports it as
+`installer/sync.py verify --changed` runs it for changes under dotfiles/rex/, tools/loomux/ and installer/lib/loomatic_installer/rex_*, and reports it as
 skipped when rex is not on PATH, or when it is only the managed shim finding no Rex CLI (a Mac without Rex.app:
 missing_rex_cli). Run by hand there, it still fails with that remedy.
 """
@@ -35,17 +33,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 INIT_SOURCE = ROOT / "dotfiles/rex/.config/rex/init.lua"
 SHIM_SOURCE = ROOT / "tools/helpers/bin/rex"
-MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
 INIT = ".config/rex/init.lua"
 INSTALL_RECORD = ".local/state/loomatic/installed.json"  # loomatic_paths.INSTALL_RECORD (this probe runs standalone)
 SHIM = ".local/bin/rex"
-MUX_LIB = ".local/lib/mux"
-# The tools/mux/lib entries this check fails on when missing or stale (the Rex backends, the mux-job core and the
-# provider interface they import); every other tools/mux/lib entry but the other backend's is shared, and a stale one
-# is a warning.
-OWN = ("mux_rex", "mux_job", "mux_provider.py")
-OTHER_BACKEND = ("mux_herdr",)
-
+LOOMUX = ".local/bin/loomux"
+# The mux component's names of the loomux binary (installer/manifest.toml's links), each a link to it.
+LINKS = ("lane", "lane-heavy", "loomux-job", "loomux-service", "mux", "mux-job", "mux-service")
 
 def mise_pin(key: str, repo: Path = ROOT) -> str:
     """key's version in repo's installer/mise.toml: a plain "x.y.z" entry, or a table's version (a key with options,
@@ -56,7 +49,8 @@ def mise_pin(key: str, repo: Path = ROOT) -> str:
 
 # The Linux pin: the rex component installs installer/mise.toml's http:rex there (macOS has Rex.app).
 PIN = mise_pin("http:rex")
-# command -> flags the mux helpers (mux_rex, the Rex lane backend, rex_agents) pass; each must stay in its --help.
+# command -> flags the loomux helpers (its Rex provider, the Rex lane backend) and rex_agents pass; each must stay in its
+# --help.
 CLI = {
     ("ls",): ("--json", "--short"),
     ("new",): ("--window", "-c", "--env", "--interactive", "--keep-open", "--json"),
@@ -110,12 +104,6 @@ def parse(result: subprocess.CompletedProcess[str], what: str) -> dict:
     if not isinstance(value, dict):
         raise CheckError(f"{what} printed {type(value).__name__}, not an object")
     return value
-
-
-def python_files(root: Path) -> dict[str, bytes]:
-    """The package's files by relative path, without bytecode caches."""
-    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*"))
-            if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
 
 
 def missing_rex_cli(binary: str | None = None) -> str | None:
@@ -183,36 +171,9 @@ def check_config(binary: str, home: Path, warnings: list[str]) -> str:
     return f"{report.get('bindings', 0)} bindings, {len(report.get('actions') or [])} actions"
 
 
-def installed_files(path: Path) -> dict[str, bytes] | None:
-    """A tools/mux/lib entry's files (a package's by relative path, a module's under ""); None when it is missing."""
-    if path.is_dir():
-        return python_files(path)
-    return {"": path.read_bytes()} if path.is_file() else None
-
-
-def check_shared(home: Path, warnings: list[str]) -> int:
-    """The shared tools/mux/lib entries, a warning each when missing or different; how many match."""
-    matched = 0
-    for source in sorted(MUX_LIB_SOURCE.iterdir()):
-        if source.name in (*OWN, *OTHER_BACKEND, "__pycache__") or not (source.is_dir() or source.suffix == ".py"):
-            continue
-        installed = installed_files(home / MUX_LIB / source.name)
-        expected = installed_files(source)
-        if installed is None:
-            warnings.append(f"{home / MUX_LIB / source.name} is missing: install the mux component ({SYNC})")
-        elif installed != expected:
-            stale = sorted(name or source.name for name in installed.keys() | (expected or {}).keys()
-                           if installed.get(name) != (expected or {}).get(name))
-            warnings.append(f"{home / MUX_LIB / source.name} differs from tools/mux/lib/{source.name} in "
-                            f"{', '.join(stale)}; sync it ({SYNC})")
-        else:
-            matched += 1
-    return matched
-
-
 def mux_component_absent(home: Path) -> bool:
     """Whether the home's install record exists and lists no mux component (an access-only home, whose Rex is a manual
-    step): its ~/.local/lib/mux checks do not apply. No readable record: they do, as before."""
+    step): its loomux checks do not apply. No readable record: they do, as before."""
     try:
         record = json.loads((home / INSTALL_RECORD).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -220,22 +181,18 @@ def mux_component_absent(home: Path) -> bool:
     return isinstance(record, dict) and record.get("format") == 1 and "mux" not in (record.get("components") or [])
 
 
-def check_mux_rex(home: Path, warnings: list[str]) -> str:
+def check_loomux(home: Path) -> str:
+    """The loomux binary is installed and the mux component's command names link to it (else fail)."""
     if mux_component_absent(home):
         return f"skipped: the install record ({INSTALL_RECORD}) lists no mux component"
-    count = 0
-    for package in OWN:
-        installed = home / MUX_LIB / package
-        target = installed_files(installed)
-        if target is None:
-            raise CheckError(f"{installed} is missing: install the mux component ({SYNC})")
-        source = installed_files(MUX_LIB_SOURCE / package) or {}
-        stale = sorted(name or package for name in source.keys() | target.keys() if source.get(name) != target.get(name))
-        if stale:
-            raise CheckError(f"{installed} differs from tools/mux/lib/{package} in {', '.join(stale)}; "
-                             f"sync it ({SYNC})")
-        count += len(source)
-    return f"{count} files match; {check_shared(home, warnings)} shared tools/mux/lib entries match"
+    binary = home / LOOMUX
+    if not (binary.is_file() and not binary.is_symlink() and os.access(binary, os.X_OK)):
+        raise CheckError(f"{binary} is missing or not an executable file: install the mux component ({SYNC})")
+    for name in LINKS:
+        link = binary.parent / name
+        if not link.is_symlink() or os.readlink(link) != binary.name:
+            raise CheckError(f"{link} is not a link to {binary.name}: install the mux component ({SYNC})")
+    return f"{binary} and its {len(LINKS)} command names"
 
 
 def check_skill(binary: str, warnings: list[str]) -> dict[str, str]:
@@ -279,7 +236,7 @@ def main() -> int:
         warnings.append(f"{shim} differs from tools/helpers/bin/rex; sync it ({SYNC})")  # also when Rex's own bin dir comes first
     try:
         results = {"rex": binary, "version": check_version(binary, warnings), "cli": check_cli(binary),
-                   "init.lua": check_config(binary, home, warnings), "mux_rex": check_mux_rex(home, warnings),
+                   "init.lua": check_config(binary, home, warnings), "loomux": check_loomux(home),
                    "skill": check_skill(binary, warnings)}
     except CheckError as error:
         print(f"[check_rex_runtime] {error}", file=sys.stderr)

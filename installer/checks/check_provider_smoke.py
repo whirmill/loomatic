@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""The live smoke of each mux provider (mux_provider.Provider: Rex, Herdr) against the real multiplexer (#211).
+"""The live smoke of each loomux provider (Rex, Herdr) against the real multiplexer (#211).
 
   check_provider_smoke.py --provider herdr|rex [--write]
 
 It never starts, stops or restarts a server, and without --write it changes nothing. It contacts the running
 server, so only `installer/sync.py verify --live` runs it (with --write, for each backend this home has, stage 15);
 bare verify runs check_herdr_runtime.py, its offline part (herdr_offline: CLI help, config, installed helpers). The
-provider contract suite (tools/mux/tests/tools/test_mux_provider_contract.py) holds what each primitive does against
-the fakes.
+provider contract suite (tools/loomux/internal/provider, contract_*_test.go) holds what each primitive does against
+the fakes. The provider calls run in the loomux binary of this checkout (`loomux --as=provider-smoke`), built with
+the real user's pinned Go and module cache, read-only (checkout_loomux.py): never the home's installed one.
 
 --provider herdr. After every Herdr bump: the helpers call only the CLI commands, flags and JSON fields listed here
 (git-ff-default reads pane list's cwds too), and lane the event subscriptions below (herdr_events; pane.updated and pane.output_matched are the client's documented events, which
@@ -15,23 +16,22 @@ herdr-service waited on before its generic runner, #211). It reads `--help`, the
 event subscription on the Herdr server: inside Herdr its own (the current pane), outside Herdr (a Rex pane, a plain
 terminal) the one `herdr status server --json` finds running (HERDR_SOCKET_PATH, else ~/.config/herdr/herdr.sock; its
 first pane), and the Herdr provider's read-only primitives there (list_hosts, list_panes, describe and capture of that
-pane: capture reads mux_service's READY_LINES, as each --ready poll does). With no server running
+pane: capture reads loomux-service's ready lines, as each --ready poll does). With no server running
 outside Herdr, the expected state on a Rex-only machine, it checks the CLI help only and says so in its line.
 Offline, in this home ($HOME), as check_rex_runtime.py does for Rex: `herdr config check` passes on the managed
 ~/.config/herdr/config.toml (a copy that differs from the repository's is a warning: bootstrap.py install syncs it);
-~/.local/lib/mux/mux_herdr (the Herdr provider and mux-job's entry), mux_job (mux-job's core) and the Herdr library
-(herdr_shared.py and herdr_events.py, beside them) and the provider interface (mux_provider.py) are installed and
-match the repository; the other shared tools/mux/lib modules (mux_service, mux_lane, mux_dispatch, ...) are a warning
-when missing or different (check_rex_runtime.py judges mux_rex). Those installed-helper checks are skipped where the
-home's install record lists no mux component (a profile without lanes or mux tools, #239).
+the loomux binary (~/.local/bin/loomux, the mux component's) is installed and herdr-service and herdr-job link to it
+(the herdr component's names of it, #310). Those installed-helper checks are skipped where the home's install record
+lists no mux component (a profile without lanes or mux tools, #239).
 
 --provider rex. The Rex provider's read-only primitives against the server `rex whoami` reaches (never autostarted):
 list_hosts, and in a Rex terminal own_workspace, list_panes, describe and capture of its own block; with no server reachable
 it says so and passes (check_rex_runtime.py is Rex's offline check).
 
---write (either provider, by hand or through `verify --live`; bare verify never runs this program). From this tree's launchers, on that provider (MUX_BACKEND),
-in a scratch state directory: `mux-job run`, `wait --foreground`, `status --json` and `clean` of a job that echoes a
-marker, then `mux-service start` (--ready on its marker), `list` and `stop` of a service, both in the caller's own
+--write (either provider, by hand or through `verify --live`; bare verify never runs this program). With this
+checkout's loomux binary, on that provider (LOOMUX_BACKEND),
+in a scratch state directory: `loomux-job run`, `wait --foreground`, `status --json` and `clean` of a job that echoes a
+marker, then `loomux-service start` (--ready on its marker), `list` and `stop` of a service, both in the caller's own
 session or workspace (it must run in a Rex terminal or a Herdr pane). Everything it opens it closes, on a failure too:
 it stops and cleans its own job and service (the scratch state holds only them). The service's ready pattern is its
 own output, never in its command line (Herdr's recent output holds the typed command too).
@@ -45,12 +45,13 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.dont_write_bytecode = True  # it imports the repository's providers: no __pycache__ in the tree
+sys.dont_write_bytecode = True  # it imports checkout_loomux beside it: no __pycache__ in the tree
 
 
 def mise_pin(key: str, repo: Path = ROOT) -> str:
@@ -102,7 +103,7 @@ CLI = {
 }
 # command -> its usage line as the Herdr provider passes its arguments (positional, in this order), pinned to the
 # --help of the pinned herdr: HerdrProvider.send_text, send_keys and capture (`pane read <PANE_ID> --source recent
-# --lines N`; herdr 0.9.5 documents no upper bound for --lines, so mux-service's --ready poll asks for READY_LINES and
+# --lines N`; herdr 0.9.5 documents no upper bound for --lines, so loomux-service's --ready poll asks for its ready lines and
 # the live part below reads that many).
 USAGE = {("pane", "send-text"): "Usage: herdr pane send-text <PANE_ID> <TEXT>",
          ("pane", "send-keys"): "Usage: herdr pane send-keys <PANE_ID> <KEY>...",
@@ -120,33 +121,29 @@ OPTIONAL = ("label", "agent_session")
 SYNC = "python3 installer/sync.py install --yes --skip-dependency-install"
 CONFIG = ".config/herdr/config.toml"
 CONFIG_SOURCE = ROOT / "dotfiles/herdr/.config/herdr/config.toml"
-MUX_LIB_SOURCE = ROOT / "tools/mux/lib"
-# Installed (home-relative) -> repository source this check fails on when missing or stale: the Herdr backends, the
-# mux-job core they import, the provider interface both import (mux_provider.py) and the Herdr helpers' own library.
-# Every other tools/mux/lib entry but the other backend's is shared, and a stale one is a warning.
-OWN = {".local/lib/mux/mux_herdr": "tools/mux/lib/mux_herdr", ".local/lib/mux/mux_job": "tools/mux/lib/mux_job",
-       ".local/lib/mux/mux_provider.py": "tools/mux/lib/mux_provider.py",
-       ".local/lib/mux/herdr_shared.py": "tools/mux/lib/herdr_shared.py",
-       ".local/lib/mux/herdr_events.py": "tools/mux/lib/herdr_events.py"}
-OTHER_BACKEND = ("mux_rex",)
-
+# The loomux binary (the mux component's) and the herdr component's names of it, links to it (#310).
+LOOMUX = ".local/bin/loomux"
+HERDR_LINKS = (".local/bin/herdr-service", ".local/bin/herdr-job")
 
 def fail(message: str) -> None:
     print(f"[check_provider_smoke] {message}", file=sys.stderr)
     raise SystemExit(1)
 
 
+def own_workspace_terminal(name: str, environ: Mapping[str, str]) -> str | None:
+    """The environment ID NAME's own_workspace requires, if this process has one (loomux's providers read the same):
+    HERDR_PANE_ID for Herdr, REX_BLOCK for Rex. A Herdr pane also takes precedence over an inherited Rex block."""
+    return environ.get({"herdr": "HERDR_PANE_ID", "rex": "REX_BLOCK"}[name]) or None
+
+
 def provider_write_terminal_reason(name: str, environ: Mapping[str, str] | None = None) -> str | None:
     """Why NAME's --write smoke cannot use this terminal (None when it can).
 
-    The providers share ``own_workspace_terminal()`` with their ``own_workspace()`` methods. A Herdr pane nested in
-    a Rex terminal inherits REX_BLOCK, so its Herdr identity wins. The verifier imports this predicate before
-    dispatching --write, and this direct check applies the same boundary before it opens its scratch job and service.
+    A Herdr pane nested in a Rex terminal inherits REX_BLOCK, so its Herdr identity wins. The verifier imports this
+    predicate before dispatching --write, and this direct check applies the same boundary before it opens its scratch
+    job and service.
     """
     env = os.environ if environ is None else environ
-    sys.path.insert(0, str(MUX_LIB_SOURCE))
-    from mux_provider import own_workspace_terminal
-
     herdr = own_workspace_terminal("herdr", env)
     if name == "herdr":
         return None if herdr else "not in a Herdr pane (HERDR_PANE_ID is unset)"
@@ -190,18 +187,6 @@ def subscribe(path: str, pane: str) -> None:
         fail(f"events.subscribe answered {answer}")
 
 
-def files(path: Path) -> dict[str, bytes] | None:
-    """A package's files by relative path (no bytecode caches), a module's under ""; None when it is missing."""
-    if path.is_dir():
-        return {item.relative_to(path).as_posix(): item.read_bytes() for item in sorted(path.rglob("*"))
-                if item.is_file() and "__pycache__" not in item.parts and item.suffix != ".pyc"}
-    return {"": path.read_bytes()} if path.is_file() else None
-
-
-def differing(installed: dict[str, bytes], source: dict[str, bytes], name: str) -> list[str]:
-    return sorted(item or name for item in installed.keys() | source.keys() if installed.get(item) != source.get(item))
-
-
 INSTALL_RECORD = ".local/state/loomatic/installed.json"  # loomatic_paths.INSTALL_RECORD (this probe runs standalone)
 
 
@@ -216,32 +201,18 @@ def mux_component_absent(home: Path) -> bool:
 
 
 def check_installed(home: Path, warnings: list[str]) -> str:
-    """The Herdr helpers' installed copies: the own ones must match (else fail), the shared ones should (warning);
-    skipped where the install record lists no mux component."""
+    """The Herdr helpers installed: the loomux binary and the herdr component's links to it (else fail); skipped
+    where the install record lists no mux component."""
     if mux_component_absent(home):
         return f"installed helpers skipped: the install record ({INSTALL_RECORD}) lists no mux component"
-    for target, source in OWN.items():
-        installed, expected = files(home / target), files(ROOT / source) or {}
-        if installed is None:
-            fail(f"{home / target} is missing: install the mux and herdr components ({SYNC})")
-        if installed != expected:
-            fail(f"{home / target} differs from {source} in {', '.join(differing(installed, expected, Path(source).name))}; "
-                 f"sync it ({SYNC})")
-    matched = 0
-    for source in sorted(MUX_LIB_SOURCE.iterdir()):
-        target = home / ".local/lib/mux" / source.name
-        if (f".local/lib/mux/{source.name}" in OWN or source.name in (*OTHER_BACKEND, "__pycache__")
-                or not (source.is_dir() or source.suffix == ".py")):
-            continue
-        installed, expected = files(target), files(source) or {}
-        if installed is None:
-            warnings.append(f"{target} is missing: install the mux component ({SYNC})")
-        elif installed != expected:
-            warnings.append(f"{target} differs from tools/mux/lib/{source.name} in "
-                            f"{', '.join(differing(installed, expected, source.name))}; sync it ({SYNC})")
-        else:
-            matched += 1
-    return f"installed helpers match ({len(OWN)} own, {matched} shared tools/mux/lib entries)"
+    binary = home / LOOMUX
+    if not (binary.is_file() and not binary.is_symlink() and os.access(binary, os.X_OK)):
+        fail(f"{binary} is missing or not an executable file: install the mux component ({SYNC})")
+    for link in HERDR_LINKS:
+        path = home / link
+        if not path.is_symlink() or os.readlink(path) != binary.name:
+            fail(f"{path} is not a link to {binary.name}: install the herdr component ({SYNC})")
+    return f"installed helpers: {binary} and its links {', '.join(Path(link).name for link in HERDR_LINKS)}"
 
 
 def check_config(home: Path, warnings: list[str]) -> str:
@@ -362,29 +333,43 @@ def herdr_smoke() -> tuple[list[str], list[str]]:
     return [f"herdr {pinned}: {checked[0]}", *checked[1:]], warnings
 
 
-def provider_primitives(name: str, workspace: object, own: str | None = None) -> str:
-    """The provider's read-only primitives on the live server: list_hosts, list_panes of `workspace`, describe and
-    capture of `own` (this process's pane; capture of READY_LINES lines, the most a --ready poll reads)."""
-    sys.path.insert(0, str(MUX_LIB_SOURCE))
-    import mux_provider
-    from mux_service.core import READY_LINES
+# The loomux binaries this run built (removed at its end), each in a scratch directory of its own.
+_BUILT: list[Path] = []
+# A prebuilt loomux binary to use instead of building one (its directory gets the command-name links): the tests' fake.
+GIVEN = "LOOMATIC_CHECK_LOOMUX"
 
-    provider = mux_provider.provider(name, "mux-job")
-    listing = provider.list_hosts(timeout=30)
-    if listing.status != "listed":
-        fail(f"the {name} provider's list_hosts: {listing.command} {listing.status} ({listing.error})")
-    done = [f"list_hosts ({len(listing.hosts)})"]
-    if workspace:
+
+def checkout_loomux() -> Path:
+    """This checkout's loomux binary, built once per run in a scratch directory (checkout_loomux.build_loomux)."""
+    if given := os.environ.get(GIVEN):
+        return Path(given)
+    if not _BUILT:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from checkout_loomux import LoomuxBuildError, build_loomux
+
+        directory = Path(tempfile.mkdtemp(prefix="provider-smoke-bin-"))
         try:
-            done.append(f"list_panes ({len(provider.list_panes(str(workspace)))})")
-            if own:
-                where = provider.describe(own)
-                done.append(f"describe ({' / '.join(part for part in where if part) or 'unnamed'})")
-                provider.capture(own, READY_LINES)
-                done.append(f"capture ({READY_LINES} lines)")
-        except mux_provider.ProviderError as error:
-            fail(f"the {name} provider: {error}")
-    return f"{name} provider primitives {', '.join(done)}"
+            _BUILT.append(build_loomux(directory))
+        except LoomuxBuildError as error:
+            shutil.rmtree(directory, ignore_errors=True)
+            fail(str(error))
+    return _BUILT[0]
+
+
+def provider_primitives(name: str, workspace: object, own: str | None = None) -> str:
+    """The provider's read-only primitives on the live server, in this checkout's loomux (`--as=provider-smoke`):
+    list_hosts, list_panes of `workspace`, describe and capture of `own` (this process's pane; capture of the ready
+    lines a --ready poll reads)."""
+    argv = [str(checkout_loomux()), "--as=provider-smoke", name]
+    if workspace:
+        argv += [str(workspace), *([own] if own else [])]
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=180, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        fail(f"loomux --as=provider-smoke {name}: {error}")
+    if done.returncode != 0:
+        fail((done.stderr or done.stdout).strip()[:400] or f"loomux --as=provider-smoke exited {done.returncode}")
+    return done.stdout.strip()
 
 
 def rex_smoke() -> tuple[list[str], list[str]]:
@@ -408,31 +393,36 @@ def rex_smoke() -> tuple[list[str], list[str]]:
     return [f"rex: {provider_primitives('rex', session if block else None, block)}"], []
 
 
-TOOLS = ROOT / "tools/mux/bin"  # the launchers --write runs
-
-
 def write_smoke(name: str) -> str:
-    """mux-job and mux-service from this tree's launchers on provider `name`, in a scratch state directory; on any
+    """loomux-job and loomux-service of this checkout's loomux on provider `name`, in a scratch state directory; on any
     failure its own job and service are stopped and cleaned before it fails."""
-    import tempfile
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from checkout_loomux import link_names
 
-    sys.path.insert(0, str(MUX_LIB_SOURCE))
-    import mux_provider
-
-    provider = mux_provider.provider(name, "mux-job")
-    try:
-        workspace = provider.own_workspace()
-    except mux_provider.ProviderError as error:
-        fail(f"--write runs in a {mux_provider.LABELS[name]} terminal: {error}")
+    workspace = own_workspace_terminal(name, os.environ)
+    if name == "herdr" and workspace:
+        try:
+            workspace = json.loads(run("pane", "current", "--current"))["result"]["pane"]["workspace_id"]
+        except (KeyError, TypeError, ValueError):
+            fail("--write runs in a Herdr pane: herdr pane current named no workspace")
+    elif name == "rex" and workspace:
+        whoami = subprocess.run(["rex", "--autostart=false", "--timeout=5s", "whoami", "--json"], capture_output=True,
+                                text=True, timeout=15, stdin=subprocess.DEVNULL)
+        try:
+            workspace = json.loads(whoami.stdout or "{}").get("session_id")
+        except ValueError:
+            workspace = None
+    if not workspace:
+        fail(f"--write runs in a {name.title()} terminal: {provider_write_terminal_reason(name) or 'no workspace'}")
+    tools = link_names(checkout_loomux(), "loomux-job", "loomux-service", "herdr-job", "herdr-service")
     with tempfile.TemporaryDirectory(prefix="provider-smoke-") as raw:
-        env = {**os.environ, "MUX_BACKEND": name, "XDG_STATE_HOME": raw, "MUX_JOB_AUTO_PRUNE": "0",
-               "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {**os.environ, "LOOMUX_BACKEND": name, "XDG_STATE_HOME": raw, "LOOMUX_JOB_AUTO_PRUNE": "0"}
         tag = f"smoke-{os.getpid()}"
         opened: list[str] = []  # what to close on the way out: "job", "service" (only this run's, in its scratch state)
 
         def call(*args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
-            return subprocess.run([sys.executable, *(str(TOOLS / args[0]), *args[1:])], capture_output=True,
-                                  text=True, env=env, timeout=timeout, stdin=subprocess.DEVNULL, cwd=raw)
+            return subprocess.run([str(tools / args[0]), *args[1:]], capture_output=True, text=True, env=env,
+                                  timeout=timeout, stdin=subprocess.DEVNULL, cwd=raw)
 
         def tool(*args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
             try:
@@ -445,36 +435,37 @@ def write_smoke(name: str) -> str:
 
         try:
             opened.append("job")
-            tool("mux-job", "run", tag, "--workspace", workspace, "--", "sh", "-c", f"echo {tag}-job")
-            waited = tool("mux-job", "wait", tag, "--foreground", "--timeout-min", "2", timeout=180).stdout
+            tool("loomux-job", "run", tag, "--workspace", str(workspace), "--", "sh", "-c", f"echo {tag}-job")
+            waited = tool("loomux-job", "wait", tag, "--foreground", "--timeout-min", "2", timeout=180).stdout
             if "RESULT: done" not in waited or f"{tag}-job" not in waited:
-                fail(f"mux-job wait {tag}: {waited.strip()[-300:]}")
-            state = json.loads(tool("mux-job", "status", tag, "--json").stdout)["jobs"][0]["state"]
+                fail(f"loomux-job wait {tag}: {waited.strip()[-300:]}")
+            state = json.loads(tool("loomux-job", "status", tag, "--json").stdout)["jobs"][0]["state"]
             if state != "done":
-                fail(f"mux-job status {tag}: {state}")
-            tool("mux-job", "clean", tag)
+                fail(f"loomux-job status {tag}: {state}")
+            tool("loomux-job", "clean", tag)
             opened.remove("job")
             # The marker is printed from two words: the typed command line (in Herdr's recent output too) never
             # holds it, so the ready pattern matches the program's output only.
             opened.append("service")
-            tool("mux-service", "start", tag, "--cwd", raw, "--ready", f"{tag}-up", "--timeout-s", "60",
-                 "--workspace", workspace, "--", "sh", "-c", f"printf '%s-up\\n' {tag}; exec sleep 600",
+            tool("loomux-service", "start", tag, "--cwd", raw, "--ready", f"{tag}-up", "--timeout-s", "60",
+                 "--workspace", str(workspace), "--", "sh", "-c", f"printf '%s-up\\n' {tag}; exec sleep 600",
                  timeout=120)
-            listed = tool("mux-service", "list").stdout
+            listed = tool("loomux-service", "list").stdout
             if tag not in listed:
-                fail(f"mux-service list does not show {tag}: {listed.strip()[:300]}")
-            tool("mux-service", "stop", tag, timeout=120)
+                fail(f"loomux-service list does not show {tag}: {listed.strip()[:300]}")
+            tool("loomux-service", "stop", tag, timeout=120)
             opened.remove("service")
         finally:
             for kind in reversed(opened):  # best effort: the failure being reported is the one that matters
-                steps = (("mux-job", "stop", tag), ("mux-job", "clean", tag)) if kind == "job" else (
-                    ("mux-service", "stop", tag),)
+                steps = (("loomux-job", "stop", tag), ("loomux-job", "clean", tag)) if kind == "job" else (
+                    ("loomux-service", "stop", tag),)
                 for step in steps:
                     try:
                         call(*step, timeout=120)
                     except (OSError, subprocess.SubprocessError):
                         pass
-    return f"{name}: mux-job run, wait, status, clean and mux-service start, list, stop in a scratch state directory"
+    return (f"{name}: loomux-job run, wait, status, clean and loomux-service start, list, stop in a scratch state "
+            "directory")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -482,13 +473,22 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(prog="check_provider_smoke.py", description=__doc__.split("\n\n")[0])
     parser.add_argument("--provider", choices=("herdr", "rex"), required=True)
-    parser.add_argument("--write", action="store_true", help="also run mux-job and mux-service (opens and closes them)")
+    parser.add_argument("--write", action="store_true",
+                        help="also run loomux-job and loomux-service (opens and closes them)")
     args = parser.parse_args(argv)
-    checked, warnings = herdr_smoke() if args.provider == "herdr" else rex_smoke()
-    if args.write:
-        if reason := provider_write_terminal_reason(args.provider):
-            fail(f"--write runs in a {args.provider.title()} terminal: {reason}")
-        checked.append(write_smoke(args.provider))
+    try:
+        return run_checks(args.provider, args.write)
+    finally:
+        for binary in _BUILT:
+            shutil.rmtree(binary.parent, ignore_errors=True)
+
+
+def run_checks(provider: str, write: bool) -> int:
+    checked, warnings = herdr_smoke() if provider == "herdr" else rex_smoke()
+    if write:
+        if reason := provider_write_terminal_reason(provider):
+            fail(f"--write runs in a {provider.title()} terminal: {reason}")
+        checked.append(write_smoke(provider))
     for warning in warnings:
         print(f"[check_provider_smoke] warning: {warning}", file=sys.stderr)
     print(f"[check_provider_smoke] {'; '.join(checked)} passed"

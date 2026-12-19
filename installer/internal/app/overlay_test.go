@@ -168,7 +168,7 @@ func TestCommonFilesAndAMachineSectionThatWinsPerTarget(t *testing.T) {
 		chosen[item.TargetName] = [2]string{relative, item.Section}
 	}
 	for name, want := range map[string][2]string{"~/.gitconfig.local": {"box2/gitconfig.local", "machines.box2.files"},
-		"~/.config/loomux/routing.toml":      {"box2/routing.toml", "machines.box2.files"},
+		"~/.config/loomux/routing.toml":   {"box2/routing.toml", "machines.box2.files"},
 		"~/.config/loomatic/profile.toml": {"profile.toml", "files"}} {
 		if chosen[name] != want {
 			t.Errorf("%s: %v, want %v", name, chosen[name], want)
@@ -309,11 +309,11 @@ func TestContentItsReaderRejectsIsRefused(t *testing.T) {
 func TestXdgConfigHomeMovesTheXdgTargetsInsideTheHomeOnly(t *testing.T) {
 	f := newOverlayFixture(t)
 	for name, item := range map[string][3]string{
-		"~/.config/loomux/routing.toml":   {"routing.toml", routingText, "loomux/routing.toml"},
-		"~/.config/loomux/config.toml":    {"mux-config.toml", muxConfigText, "loomux/config.toml"},
-		"~/.config/direnv/direnvrc":    {"direnvrc", direnvrcText, "direnv/direnvrc"},
-		"~/.config/direnv/direnv.toml": {"direnv.toml", direnvTOMLText, "direnv/direnv.toml"},
-		"~/.config/mise/config.toml":   {"mise-config.toml", miseConfigText, "mise/config.toml"},
+		"~/.config/loomux/routing.toml": {"routing.toml", routingText, "loomux/routing.toml"},
+		"~/.config/loomux/config.toml":  {"mux-config.toml", muxConfigText, "loomux/config.toml"},
+		"~/.config/direnv/direnvrc":     {"direnvrc", direnvrcText, "direnv/direnvrc"},
+		"~/.config/direnv/direnv.toml":  {"direnv.toml", direnvTOMLText, "direnv/direnv.toml"},
+		"~/.config/mise/config.toml":    {"mise-config.toml", miseConfigText, "mise/config.toml"},
 	} {
 		f.manifest("[files]\n\"" + name + "\" = \"" + item[0] + "\"\n")
 		f.write(item[0], item[1])

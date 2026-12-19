@@ -300,15 +300,16 @@ func TestRuntimeSelection(t *testing.T) {
 			t.Errorf("%v %q: %v, want %v", item.paths, item.diff, got, item.want)
 		}
 	}
-	// A shared mux module or launcher calls for both backends' checks, as a backend's own package does for its own.
-	for _, shared := range []string{"tools/mux/lib/mux_dispatch/core.py", "tools/mux/lib/mux_provider.py",
-		"tools/mux/lib/mux_notify.py", "tools/mux/bin/mux", "tools/mux/lib/mux_lane/state.py"} {
+	// A loomux package or its binary's entry calls for both backends' checks, a backend's own provider for its own.
+	for _, shared := range []string{"tools/loomux/internal/dispatch/dispatch.go",
+		"tools/loomux/internal/provider/provider.go", "tools/loomux/internal/notify/notify.go",
+		"tools/loomux/cmd/loomux/main.go", "tools/loomux/internal/lane/state.go"} {
 		if !superset(selected([]string{shared}, ""), "herdr", "rex") {
 			t.Errorf("%s", shared)
 		}
 	}
-	if !slices.Contains(selected([]string{"tools/mux/lib/mux_herdr/job.py"}, ""), "herdr") ||
-		!slices.Contains(selected([]string{"tools/mux/lib/mux_rex/job.py"}, ""), "rex") {
+	if !slices.Contains(selected([]string{"tools/loomux/internal/provider/herdr.go"}, ""), "herdr") ||
+		!slices.Contains(selected([]string{"tools/loomux/internal/provider/rex.go"}, ""), "rex") {
 		t.Error("a backend's own package")
 	}
 	if got := RuntimeSummary("main", nil, nil); got != "[verify] No runtime checks selected for paths changed since main" {
@@ -370,21 +371,23 @@ func TestAMovedPiPackageCallsForThePiRuntimeChecks(t *testing.T) {
 		"pi-packages/pi-engram-memory/extensions/engram.ts")
 }
 
-// The mux launchers, modules and Herdr plugins left mux/ and herdr/ for tools/mux, the orchestration skill for
-// skills/orchestration (#174); each still calls for the checks its former path did, git-ff-default, the example
-// routing table, the member's pyproject and its tests for none.
-func TestAMovedMuxSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
-	expectSelected(t, []string{"pi", "herdr", "rex"}, "tools/mux/bin/lane", "tools/mux/bin/lane-heavy",
-		"tools/mux/bin/mux-job", "tools/mux/lib/mux_lane/state.py", "tools/mux/lib/mux_job/core.py")
-	expectSelected(t, []string{"herdr", "rex"}, "tools/mux/bin/mux", "tools/mux/bin/mux-service",
-		"tools/mux/lib/mux_notify.py", "tools/mux/lib/mux_rex/provider.py")
-	expectSelected(t, []string{"pi", "herdr"}, "tools/mux/bin/herdr-job")
-	expectSelected(t, []string{"herdr"}, "tools/mux/bin/herdr-service", "tools/mux/herdr-plugins/laneguard/laneguard.py",
-		"tools/mux/herdr-plugins/autoname/autoname.py")
+// tools/mux became the Go unit tools/loomux (#310): the binary's entry and the packages lane and loomux-job import call
+// for Pi's check too, the other packages for both backends', the Herdr plugins for Herdr's; git-ff-default's package,
+// the provider fakes, the example routing table and the unit's documentation for none
+// (test_verify.py::test_a_loomux_source_calls_for_the_runtime_checks_that_cover_it).
+func TestALoomuxSourceCallsForTheRuntimeChecksThatCoverIt(t *testing.T) {
+	expectSelected(t, []string{"pi", "herdr", "rex"}, "tools/loomux/cmd/loomux/main.go",
+		"tools/loomux/internal/lane/state.go", "tools/loomux/internal/job/core.go",
+		"tools/loomux/internal/dispatch/dispatch.go", "tools/loomux/internal/entries/herdr_job.go",
+		"tools/loomux/internal/shared/rename.go")
+	expectSelected(t, []string{"herdr", "rex"}, "tools/loomux/internal/notify/notify.go",
+		"tools/loomux/internal/smoke/smoke.go", "tools/loomux/internal/autoname/autoname.go")
+	expectSelected(t, []string{"herdr"}, "tools/loomux/herdr-plugins/laneguard/herdr-plugin.toml",
+		"tools/loomux/herdr-plugins/autoname/herdr-plugin.toml")
 	expectSelected(t, []string{"pi", "claude", "herdr", "antigravity", "rex"}, "skills/orchestration/SKILL.md")
-	expectSelected(t, nil, "tools/mux/bin/git-ff-default", "tools/mux/routing.example.toml", "tools/mux/pyproject.toml",
-		"tools/mux/tests/conftest.py", "tools/mux/tests/fakes/fake_rex_hygiene.py", "tools/mux/tests/check_lane_types.py",
-		"tools/mux/tests/lane/test_lane_core.py")
+	expectSelected(t, nil, "tools/loomux/internal/gitff/users.go", "tools/loomux/internal/fakes/provider.go",
+		"tools/loomux/internal/fakecli/main.go", "tools/loomux/routing.example.toml", "tools/loomux/README.md",
+		"tools/loomux/unit.toml")
 }
 
 // The configuration trees left claude/, worktrunk/, herdr/, antigravity/ and rex/ for dotfiles/<tool> (#174); each

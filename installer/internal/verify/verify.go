@@ -55,14 +55,25 @@ type Deps struct {
 
 var (
 	harnessConfig = []string{engine + "harness_config.py", engine + "harness/"}
-	laneEngine    = []string{"tools/mux/lib/mux_lane/", "tools/mux/lib/mux_shared.py", "tools/mux/lib/lane_session.py",
-		"tools/mux/lib/mux_heavy.py", "tools/mux/lib/mux_rex/client.py", "tools/mux/lib/herdr_shared.py",
-		"tools/mux/lib/herdr_events.py"}
-	muxJob = []string{"tools/mux/bin/mux-job", "tools/mux/lib/mux_dispatch/", "tools/mux/lib/mux_job/",
-		"tools/mux/lib/mux_rex/job.py", "tools/mux/lib/mux_rex/service.py", "tools/mux/lib/mux_rex/client.py",
-		"tools/mux/lib/mux_service/", "tools/mux/lib/mux_herdr/", "tools/mux/bin/herdr-job"}
-	mux = []string{"tools/mux/bin/lane", "tools/mux/bin/mux", "tools/mux/lib/", "skills/orchestration/"}
+	// laneEngine is the lane engine `lane` runs and the packages it imports, with the one binary's entry (#310).
+	laneEngine = loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "pyjson", "shared")
+	// muxJob is loomux-job, which Pi's job_wait runs: the dispatcher, the job and service cores, the runners and the
+	// providers they use.
+	muxJob = loomuxPackages("dispatch", "job", "service", "entries", "provider", "pty", "pyjson", "shared")
+	// mux is the mux component's sources both backends' checks cover: not gitff, the fakes or the documentation.
+	mux = append(loomuxPackages("autoname", "dispatch", "entries", "heavy", "job", "lane", "lanesession", "notify",
+		"provider", "pty", "pyjson", "service", "shared", "smoke"), "skills/orchestration/")
 )
+
+// loomuxPackages is the loomux binary's entry (tools/loomux/cmd/loomux/), then the unit's packages named
+// (tools/loomux/internal/<name>/).
+func loomuxPackages(names ...string) []string {
+	out := []string{"tools/loomux/cmd/loomux/"}
+	for _, name := range names {
+		out = append(out, "tools/loomux/internal/"+name+"/")
+	}
+	return out
+}
 
 func join(parts ...[]string) []string {
 	var out []string
@@ -82,8 +93,8 @@ type Entry struct {
 // Runtime is the runtime probes in order.
 var Runtime = []Entry{
 	{"pi", join([]string{"dotfiles/pi/", "pi-packages/", "skills/", "contracts/", "tools/engram/cmd/",
-		"tools/engram/internal/memory/", "tools/engram/internal/hook/", "tools/engram/internal/pyjson/",
-		"tools/mux/bin/lane"}, laneEngine, muxJob,
+		"tools/engram/internal/memory/", "tools/engram/internal/hook/", "tools/engram/internal/pyjson/"},
+		laneEngine, muxJob,
 		[]string{checksDir + "check_pi_", engine + "pi_config.py", engine + "skill_selection.py",
 			"tests/pi-testkit/pi_sdk.mjs", "tests/pi-testkit/lane_markers.mjs", "tools/helpers/bin/safe-run"},
 		harnessConfig), []string{"pi-coding-agent"}},
@@ -94,7 +105,7 @@ var Runtime = []Entry{
 		checksDir + "check_worktrunk_runtime.py", "tests/testkit/src/lane_markers.py", "tools/helpers/cmd/wt-hydrate/",
 		"tools/helpers/internal/wthydrate/"},
 		harnessConfig), []string{"worktrunk"}},
-	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/mux/bin/herdr-", "tools/mux/herdr-plugins/",
+	{"herdr", join([]string{"dotfiles/herdr/"}, mux, []string{"tools/loomux/herdr-plugins/",
 		"tools/helpers/cmd/via-egress/", "tools/helpers/internal/viaegress/", checksDir + "check_herdr_runtime.py", checksDir + "check_provider_smoke.py"},
 		harnessConfig), []string{"herdr"}},
 	{"antigravity", join([]string{"dotfiles/antigravity/", "skills/", engine + "antigravity_config.py",
@@ -500,7 +511,7 @@ func (r *runner) providerTerminalReason(name string) string {
 		python = hconfig.BootstrapPython(path)
 	}
 	if python == "" {
-		return "python3 3.11+ is not on PATH (check_provider_smoke.py stays Python until the mux unit's Go port)"
+		return "python3 3.11+ is not on PATH (check_provider_smoke.py, the live provider probe, stays Python)"
 	}
 	code := "import os, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1])\n" +
 		"from check_provider_smoke import provider_write_terminal_reason as reason\n" +

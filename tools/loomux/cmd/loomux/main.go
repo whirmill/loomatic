@@ -5,8 +5,8 @@
 // as a first argument --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which is how a runner
 // re-runs this binary, and the hooks (loomux-notify, formerly mux-notify: the notifier's harness hooks and its detached
 // sender; lane-session: the lane session hook; herdr-autoname: the autoname Herdr plugin; lane-runner: the Rex lane
-// runner; herdr_laneguard: the laneguard Herdr plugin). One binary keeps the launchers, runners and hooks one install,
-// one version.
+// runner; herdr_laneguard: the laneguard Herdr plugin; provider-smoke: the runtime probe's read-only provider calls).
+// One binary keeps the launchers, runners and hooks one install, one version.
 //
 // Managed by loomatic (mux component); local edits are overwritten on sync.
 package main
@@ -26,6 +26,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/lanesession"
 	"github.com/whirmill/loomatic/tools/loomux/internal/notify"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
+	"github.com/whirmill/loomatic/tools/loomux/internal/smoke"
 )
 
 func main() {
@@ -76,6 +77,8 @@ func run(args []string) int {
 		return lane.RunnerMain(argv)
 	case lane.LaneguardEntry: // the laneguard Herdr plugin's hook
 		return lane.LaneguardMain()
+	case smoke.Entry: // the provider smoke's read-only half (installer/checks/check_provider_smoke.py)
+		return smoke.Main(argv, smoke.Deps{Stdout: os.Stdout, Stderr: os.Stderr})
 	}
 	fmt.Fprintf(os.Stderr, "loomux: unknown command name %q (expected loomux, loomux-job, loomux-service, lane, "+
 		"lane-heavy, herdr-job, herdr-service or git-ff-default)\n", name)
