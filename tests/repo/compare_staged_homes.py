@@ -5,12 +5,17 @@
 
 Each restructuring pull request of stage 7 moves sources and must leave every installed home unchanged. This proves
 it: each revision (default origin/main and HEAD) in turn is exported with `git archive` (committed files only) into
-one temporary source directory and installed with `bootstrap.py install --yes --skip-dependency-install --home <one
-temporary home>` in the test kit's hermetic environment (no Rex or Herdr agent setup, no global Git config, no lane
-markers), the home also its HOME; then both are moved aside, so both revisions install from and into the same paths
-(an installed file that names or hashes its path compares equal). The two homes are compared file by file: the kind
-(file, link, directory), the executable bit and the content, a link's target, with the source and home paths read as
-placeholders. The install record (installed.json, which names the run) and the per-run backups are left out. Network is used as a real install uses it (verified downloads, uv's CPython for the hooks).
+one temporary source directory and installed with `installer/sync install --yes --skip-dependency-install --home <one
+temporary home>` (installer/sync.py or scripts/bootstrap.py for a revision before #311) in the test kit's hermetic
+environment (no Rex or Herdr agent setup, no global Git config, no lane markers), the home also its HOME;
+installer/sync gets the test kit's pinned Go (go_installer.wrapper_env: mise's layout, the user's module and build
+caches, offline), so both revisions build the installer and the Go commands from those caches. Then both are moved
+aside, so both revisions install from and into the same paths (an installed file that names or hashes its path
+compares equal). The two homes are compared file by file: the kind (file, link, directory), the executable bit and the
+content, a link's target, with the source and home paths read as placeholders. The install record (installed.json,
+which names the run), the per-run backups and installer/sync's build cache (its binary is keyed by its sources) and
+the go command's telemetry counters are left out. Run it with `uv run --locked python` (the test kit needs pytest);
+without the pinned Go an installer/sync revision cannot install (exit 2).
 
 Prints each difference (`only in base`, `only in head`, `differs`) and a summary line. Exit: 0 the homes are equal,
 1 they differ, 2 usage or an install failed (its log is printed).
@@ -35,8 +40,11 @@ sys.path.append(str(ROOT / "tests/testkit/src"))
 
 from loomatic_testkit.environment import hermetic_env, source_environment  # noqa: E402
 
-# Run-specific, never compared: the install record names the run; backups are per run.
-IGNORED = (".local/state/loomatic/installed.json", ".local/state/loomatic/backups")
+# Run-specific, never compared: the install record names the run; backups are per run; installer/sync's build cache
+# (and its lock) is keyed by the installer's sources; the go command's local telemetry counts its runs (Go's user
+# configuration directory: macOS's, else XDG's default).
+IGNORED = (".local/state/loomatic/installed.json", ".local/state/loomatic/backups", ".cache/loomatic/installer",
+           "Library/Application Support/go/telemetry", ".config/go/telemetry")
 SRC, HOME = b"<SRC>", b"<HOME>"
 SIDES = ("base", "head")
 
@@ -52,13 +60,26 @@ def export(ref: str, destination: Path) -> None:
         tar.extractall(destination, filter="data")
 
 
+def wrapper_env(env: dict[str, str]) -> dict[str, str]:
+    """env for installer/sync: the test kit's (the pinned Go in mise's layout, the user's Go caches)."""
+    try:
+        from loomatic_testkit import go_installer
+    except ImportError as error:
+        raise SystemExit(f"compare_staged_homes: {error}: run it with uv run --locked python") from None
+    if go_installer.pinned_go() is None:
+        raise SystemExit(f"compare_staged_homes: no Go {go_installer.GO_PIN} (installer/mise.toml) on PATH or in the "
+                         "user's mise installs: installer/sync cannot build the installer")
+    return go_installer.wrapper_env(env)
+
+
 def install(source: Path, home: Path, components: str | None) -> tuple[int, str]:
-    """bootstrap.py install of SOURCE into HOME (also its HOME); (exit code, output)."""
+    """installer/sync install of SOURCE into HOME (also its HOME); (exit code, output)."""
     home.mkdir(parents=True)
     env = hermetic_env(source_environment(os.environ)) | {"HOME": str(home)}
     # installer/sync since #311 (the Go installer's wrapper); installer/sync.py from #174; scripts/bootstrap.py before.
     if (source / "installer/sync").is_file() and not (source / "installer/sync.py").is_file():
         entry = [str(source / "installer/sync")]
+        env = wrapper_env(env)
     else:
         python = source / "installer/sync.py"
         entry = [sys.executable, str(python if python.is_file() else source / "scripts/bootstrap.py")]
