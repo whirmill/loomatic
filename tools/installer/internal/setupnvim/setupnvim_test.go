@@ -1,10 +1,11 @@
 package setupnvim
 
-// The setup-nvim unit tests, ported from tests/dotfiles/test_nvim_bootstrap.py (#311: they imported the Python engine's
-// setup_nvim.py and bootstrap.py, now gone): the version comparison the toolchain check uses, the headless command
-// sequence and the isolated XDG tree, the commands run in their own processes and stop at the first failure, and the
-// toolchain's minimums agree with the health check, the nvim component's package lists and the pins. The command line
-// (the toolchain check on PATH) is tested through installer/sync there.
+// The setup-nvim unit tests, ported from the former tests/dotfiles/test_nvim_bootstrap.py (#311: they imported the
+// Python engine's setup_nvim.py and bootstrap.py, now gone): the version comparison the toolchain check uses, the
+// headless command sequence and the isolated XDG tree, the commands run in their own processes and stop at the first
+// failure, and the toolchain's minimums agree with the health check, the nvim component's package lists and the pins.
+// The command line (the toolchain check on PATH) is tests/dotfiles/nvim_bootstrap_test.go's, through the installer's
+// command.
 
 import (
 	"bytes"

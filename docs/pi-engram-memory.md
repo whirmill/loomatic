@@ -195,7 +195,7 @@ agent-memory status
 ```sh
 go test ./tools/engram/...
 go test ./tools/installer/internal/app -run Engram   # the component's install (Go env: AGENTS.md)
-uv run --locked pytest tests/repo/test_engram_component.py
+go test -count=1 -run 'TestEngramComponentIsDefaultAndSourcesExist|TestOneEngramSkillSourceForEveryHarness' ./tests/repo
 node --test pi-packages/pi-engram-memory/test/test_*.mjs
 node installer/checks/check_pi_engram_extension.mjs
 node installer/checks/check_pi_packages.mjs

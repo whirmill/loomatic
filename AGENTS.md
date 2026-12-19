@@ -65,9 +65,10 @@ A principle marked as a goal there is not fully true in the code yet: do not des
   the pinned Go): install or refresh into `$HOME`;
   `--skip-dependency-install` is the configuration-only sync of the machine's recorded selection (no package
   effect), the one the post-merge runs.
-- `uv run pytest tests/dotfiles` (`-n auto` for the whole unit): a Python unit's tests, with its own configuration;
-  `uv run pytest tests/repo` (or bare `uv run pytest`: `tests/repo` and `tests/testkit`) for the repository-level
-  tests; `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's; `uv run ruff check` to lint.
+- `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...` (the Go environment below): the
+  repository-level tests and the configuration tests (Go since #312); `uv run pytest` (`tests/repo` and `tests/testkit`:
+  the Python tests left on the Python test kit); `node --test pi-packages/<name>/test/test_*.mjs` for a Pi package's;
+  `uv run ruff check` to lint.
 - `installer/sync verify [--changed [REF]] [--live]`: the installed-runtime probes (`tools/installer/internal/checks`
   and the Node `installer/checks`; with
   `--changed`, only those the changes since REF call for); `--live` adds the probes that contact real servers and
@@ -85,30 +86,32 @@ Flags are in each command's `--help`; components, overlays and validation in `do
 
 ## Coding style and tests
 
-Go (the port's units): standard library first, then only the approved modules (pinned in `go.sum`, downloaded once
-into the module cache, never vendored: sqlite's libc would add ~141 MB); the shared `internal/cli` (argparse-compatible
+Go (the port's units): standard library first, then only the approved modules (pinned in `go.sum`, downloaded once into
+the module cache, never vendored: sqlite's libc would add ~141 MB); the shared `internal/cli` (argparse-compatible
 parsing, exit 2 on a usage error) and `internal/jsonout` (json.dumps-compatible output); an explicit `main` per command
-under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory, `internal/` or
-`tests/gokit`), run by `go test` (`_go-unit.yml`) and hermetic through `tests/gokit` (`TestMain` calling `gokit.Main`:
-a temporary home and the scrubbed environment; `gokit.Env`, `gokit.SystemPath` for what a test starts);
-`gofmt`- and `go vet`-clean. Python, while units remain: typed and standard-library-first, `from __future__ import
-annotations`, `Path`, dataclasses where useful, explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case,
-executable command scripts. Tests run under pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked`
-installs the test kit `tests/testkit` and its plugin), each unit with
-its own `[tool.pytest.ini_options]`: every test file sits in its unit
-(`pi-packages/<name>/test`) or under `tests/` (`tests/repo`, the repository-level tests; `tests/dotfiles`; the kits),
-unittest or pytest style; `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node --test`, in a clean
-environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary homes, never real user
-state; a PATH with system directories comes from `gate_python.system_path()` (the test kit).
+under `cmd/`, the logic in `internal/` packages; table tests beside their package (`*_test.go`: a unit's directory,
+`internal/`, `tests/gokit` or the repository tests `tests/repo`, `tests/dotfiles` and `tests/pi-testkit`), run by `go
+test` (`_go-unit.yml`) and hermetic through `tests/gokit` (`TestMain` calling `gokit.Main`: a temporary home and the
+scrubbed environment; `gokit.Env`, `gokit.SystemPath` for what a test starts); `gofmt`- and `go vet`-clean. Python,
+while units remain: typed and standard-library-first, `from __future__ import annotations`, `Path`, dataclasses where
+useful, explicit `main()`, `tomllib`/`json` over ad hoc parsing, snake_case, executable command scripts. Tests run under
+pytest (root `pyproject.toml`, a uv workspace whose `uv sync --locked` installs the test kit `tests/testkit` and its
+plugin): the Python tests left sit in `tests/repo` (the staged-homes comparison and the gate-python scan) and
+`tests/testkit/tests`, unittest or pytest style; `test_*.mjs` (Pi packages and `tests/pi-testkit`) run with `node
+--test`, in a clean environment (CI's: a pane's multiplexer variables leak into them). Keep them hermetic: temporary
+homes, never real user state; a PATH with system directories comes from `gokit.SystemPath` (Go) or
+`gate_python.system_path()` (the Python test kit).
 
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
 pull requests target `develop` and run no CI: before their merge, the lane's focused tests, the tests of every unit the
-change reaches (its `unit-<name>.yml` paths) and `uv run pytest tests/repo` on the workstation, and the review. Each
-plan stage reaches main with one `develop -> main` promotion pull request, which needs `installer/sync verify
---changed` on the workstation plus CI green on its head commit: `pr-gate` (always: ruff, the lock checks, `tests/repo`
-and the test kits) and every unit workflow the change reaches (Ubuntu; `.agents/forge.toml`'s `[[expected_jobs]]`);
-`nightly` runs every unit on macOS and Linux; `installer/sync verify --changed` runs on main after a promotion.
-Pending, skipped or failed CI is never passing; report a failed Linux job too. Fix Linux issues when observed.
+change reaches (its `unit-<name>.yml` paths), `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`
+and `uv run pytest` on the workstation, and the review. Each plan stage reaches main with one `develop -> main`
+promotion pull request, which needs `installer/sync verify --changed` on the workstation plus CI green on its head
+commit: `pr-gate` (always: ruff, the lock checks, the test kits, the Go module's shared packages and the repository
+tests) and every unit workflow the change reaches (Ubuntu;
+`.agents/forge.toml`'s `[[expected_jobs]]`); `nightly` runs every unit on macOS and Linux; `installer/sync verify
+--changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report a failed Linux job
+too. Fix Linux issues when observed.
 
 ## Commits and pull requests
 

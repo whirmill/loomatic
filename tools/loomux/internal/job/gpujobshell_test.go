@@ -1,6 +1,6 @@
 package job
 
-// pi-packages/pi-gpu/test/test_gpu_job_shell.py's "mux-job runner" case (its pipe case stays there): the GPU kits'
+// pi-gpu's former test_gpu_job_shell.py's "mux-job runner" case (its pipe cases: gpujobpipe_test.go): the GPU kits'
 // job shell (pi-gpu's gpu-job.ts SCRIPT, as Pi passes it to `bash -c`) under this runner's terminal (execute: a
 // pseudo-terminal, its output to the window and to the plain log), as loomux-job runs a kit's job. The window shows
 // the launcher's output live, the kit log keeps it with one exit marker, nothing of the environment snapshot shows,

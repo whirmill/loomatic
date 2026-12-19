@@ -1,7 +1,7 @@
 # forge: forge-task (cmd/forge-task, its packages in internal/), the issue, pull request and finish command of the
 # forge-pr-workflow skill, a Go unit of the port (#303, #307), built by the bootstrap's git component with the pinned Go
 # and installed once into ~/.local/bin; its hidden __post-merge-watchdog is the remote post-merge watchdog finish runs
-# through each saved machine's own forge-task. Its CI closure (tests/repo/test_ci_paths.py, the unit workflow's paths)
+# through each saved machine's own forge-task. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths)
 # is this directory, the Go module's files and these declarations.
 # Runtime couplings to other Loomatic CLIs: finish lists the saved machines with `loomux hosts --json` (the machine
 # registry) and fast-forwards them through git-ff-default (tools/loomux); its tests use fakes of both.

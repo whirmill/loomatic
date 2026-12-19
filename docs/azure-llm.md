@@ -297,6 +297,6 @@ catalog), `VAST_LLM_BENCH_TIMEOUT` (the benchmark, every kit's), and for Pi's `/
 go test ./tools/gpu/internal/kits -run 'TestAzure'  # fake az, ssh, and scp, local fake Retail API, IMDS, and ARM; temporary HOME
 go test ./tools/gpu/internal/iface      # the generic layer and its billing guards
 go test ./tools/gpu/internal/kits -run 'TestContract|TestOneKit'  # the provider contract, a one-kit home
-uv run pytest pi-packages/pi-gpu/test            # the Pi job runner on loomux-job's
+go test ./tools/loomux/internal/job -run 'GPUJob|Window|Snapshot|LateWriter|AnswersBefore|FormerMux|NeitherInstalled'  # the Pi job runner
 node installer/checks/check_gpu_kits.mjs         # /gpu with Pi's loader in one-kit homes; needs the pinned Pi SDK installed
 ```

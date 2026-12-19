@@ -1,7 +1,7 @@
 package hconfig_test
 
-// test_python_hygiene.py (UpgradeTests): a sync replaces the hook commands every earlier form wrote with exactly one
-// managed group per event, beside local groups; a second sync changes nothing.
+// The former installer/tests/test_python_hygiene.py (UpgradeTests): a sync replaces the hook commands every earlier
+// form wrote with exactly one managed group per event, beside local groups; a second sync changes nothing.
 
 import (
 	"crypto/sha256"

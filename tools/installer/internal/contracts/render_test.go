@@ -1,8 +1,8 @@
 package contracts
 
-// The render's and the profile's mechanics on temporary sources (#311: ported from tests/repo/test_root_contracts.py,
-// which imported the Python engine's render_contracts; its checks of the real contracts stay there, through
-// `installer/sync render-contracts`).
+// The render's and the profile's mechanics on temporary sources (#311: ported from the former
+// tests/repo/test_root_contracts.py, which imported the Python engine's render_contracts; the checks of the real
+// contracts are tests/repo/root_contracts_test.go's, through `installer/sync render-contracts`).
 
 import (
 	"os"
@@ -21,7 +21,7 @@ func writeText(t *testing.T, path, text string) {
 	}
 }
 
-// test_root_contracts.py::test_a_bad_profile_is_refused
+// The former test_root_contracts.py::test_a_bad_profile_is_refused
 func TestABadProfileIsRefused(t *testing.T) {
 	for _, item := range []struct{ text, words string }{
 		{"[colour]\nx = 'y'\n", "unknown table [colour]"},
@@ -39,7 +39,8 @@ func TestABadProfileIsRefused(t *testing.T) {
 	}
 }
 
-// test_root_contracts.py::test_profile_defaults_partial_values_and_the_example (the defaults and a partial profile)
+// The former test_root_contracts.py::test_profile_defaults_partial_values_and_the_example (the defaults and a partial
+// profile)
 func TestAPartialProfileKeepsTheOtherDefaults(t *testing.T) {
 	empty, err := ParseProfile("", "profile")
 	if err != nil || !profilesEqual(empty, Defaults) {
@@ -52,7 +53,7 @@ func TestAPartialProfileKeepsTheOtherDefaults(t *testing.T) {
 	}
 }
 
-// test_root_contracts.py::test_an_unknown_profile_value_in_a_template_fails
+// The former test_root_contracts.py::test_an_unknown_profile_value_in_a_template_fails
 func TestAnUnknownProfileValueInATemplateFails(t *testing.T) {
 	source := t.TempDir()
 	writeText(t, filepath.Join(source, "x.md"), "# X\nreply in {{language.reply}}\n")
@@ -61,7 +62,7 @@ func TestAnUnknownProfileValueInATemplateFails(t *testing.T) {
 	}
 }
 
-// test_root_contracts.py::test_an_unknown_include_fails
+// The former test_root_contracts.py::test_an_unknown_include_fails
 func TestAnUnknownIncludeFails(t *testing.T) {
 	source := t.TempDir()
 	writeText(t, filepath.Join(source, "x.md"), "# X\n{{common/missing.md}}\n")
@@ -70,7 +71,7 @@ func TestAnUnknownIncludeFails(t *testing.T) {
 	}
 }
 
-// The bilingual blocks and values follow the profile: what test_root_contracts.py's budget checks rely on.
+// The bilingual blocks and values follow the profile: what tests/repo/root_contracts_test.go's budget checks rely on.
 func TestTheRenderFollowsTheProfile(t *testing.T) {
 	source := t.TempDir()
 	writeText(t, filepath.Join(source, "x.md"), "# X\n{{common/a.md}}\n{{if bilingual}}two: {{language.user}}\n"+

@@ -10,7 +10,7 @@ on:
     inputs:
       pytest-paths:
         description: >-
-          The pytest paths, space-separated (tools/<unit>, installer, tests/dotfiles, ...): one
+          The pytest paths, space-separated (tests/repo tests/testkit, ...): one
           pytest invocation per line, each with the configuration of its paths' unit; every line runs, and the job
           fails if any did
         required: true

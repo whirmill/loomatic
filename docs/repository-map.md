@@ -29,7 +29,7 @@ runbook where one exists.
 | `tools/forge/` | `forge-task`, the `forge-pr-workflow` skill's issue, pull request and finish command, a Go unit: `cmd/forge-task`, its packages in `internal/` (the hidden remote post-merge watchdog in `watchdog.go`, [loomux](loomux.md#forge-task-and-the-saved-machines)), its CI closure in `unit.toml`, built by the `git` component with the pinned Go and called by name |
 | `tools/discord/` | the optional `discord-bot` CLI, a Go unit: `cmd/discord-bot`, its packages in `internal/`, its CI closure in `unit.toml`, built by the `discord` component with the pinned Go ([discord](discord.md)) |
 | `docs/` | runbooks and notes ([index](../README.md#documentation)) |
-| `tests/` | the repository tests (`tests/repo`), the configuration tests (`tests/dotfiles`, with `nvim_runtime_smoke.lua`, which `installer/sync setup-nvim` runs, and `detached.py`, which runs their shells and Neovim detached from the gate's terminal) and the test kits (`tests/testkit`, `tests/pi-testkit`); layout in AGENTS.md, "Coding style and tests" |
+| `tests/` | the repository tests (`tests/repo`), the configuration tests (`tests/dotfiles`, with `nvim_runtime_smoke.lua`, which `installer/sync setup-nvim` runs, and `runDetached`, which runs their shells and Neovim detached from the gate's terminal; Go since #312) and the test kits (`tests/testkit`, `tests/pi-testkit`); layout in AGENTS.md, "Coding style and tests" |
 | `.github/workflows/` | CI: `pr-gate` (with a Go step), one `unit-<name>` per unit (a Python unit's through `_python-unit.yml`, a Go unit's through `_go-unit.yml`), `nightly`, and `nightly-rerun`, which reruns a nightly's jobs no runner acquired, once, through the Go `nightly-rerun` (`tools/helpers/cmd/nightly-rerun`) ([validation](bootstrap.md#validation)) |
 | `.agents/forge.toml` | this repository's `forge-task` settings: owning remote, required checks, expected jobs, `[post_merge]` |
 | `.semgrep/`, `.semgrepignore` | the repository's own Semgrep rules and their test fixtures (AGENTS.md, "Commands") |
@@ -85,7 +85,7 @@ An install never removes a file, settings entry or plugin link it no longer mana
 | Root-only orchestration | `skills/orchestration/SKILL.md`, harness instructions, [orchestration](orchestration.md) |
 | Codex model, features, plugins | `dotfiles/codex/.codex/config.toml` |
 | Method skills | `skills/`, selected for every harness by `skills/selection.toml` (`tools/installer/internal/skills`; a file may come from a tool's sources under `tools/`, though none does since `forge-task` became the `git` component's Go command; an optional skill follows its component: `discord`, `browser-debug`, `semgrep`, `api-probes` with `posting`) |
-| Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `tests/repo/test_third_party.py` |
+| Third-party licences | `THIRD_PARTY_NOTICES.md`, checked by `tests/repo/third_party_test.go` |
 | Pi packages | `dotfiles/pi/.pi/agent/settings.json`; `pi-packages/`; tool rendering in `pi-packages/pi-render`; Rex OSC 7501 status in `pi-packages/pi-loomatic-core/rex-status.ts` |
 | Claude settings | `dotfiles/claude/.claude/settings.json` |
 | Memory | `tools/engram/`, `skills/engram-memory/`, the Pi package `pi-packages/pi-engram-memory` |
@@ -99,6 +99,6 @@ ones this home's sync installs).
 ## Validation
 
 The commands are in [AGENTS.md](../AGENTS.md#commands), the details in [validation](bootstrap.md#validation); focused
-checks per area are in the harness runbooks. One exception to `node --test` for a Pi package: `pi-packages/pi-gpu/test`
-holds a Python test (its job runner on loomux-job's), run with `uv run pytest pi-packages/pi-gpu/test`; its one-kit-home
-checks are Go, with the kits' (`go test ./tools/gpu/internal/kits`).
+checks per area are in the harness runbooks. `pi-packages/pi-gpu` has no `node --test`: its job runner on loomux-job's is
+tested with loomux (`go test ./tools/loomux/internal/job`, `gpujobpipe_test.go` and `gpujobshell_test.go`), its
+one-kit-home checks with the kits (`go test ./tools/gpu/internal/kits`).

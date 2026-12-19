@@ -105,7 +105,7 @@ CI runs the hermetic gate on GitHub-hosted runners; run the workstation gate, wi
 installed-runtime checks, on the machine you bootstrapped:
 
 ```sh
-uv run pytest tests/repo -n auto            # the source checks and the bootstrap dry run
+go test ./tests/repo/...                    # the source checks and the bootstrap dry run (Go env: AGENTS.md)
 installer/sync verify --changed   # the installed-runtime probes a change calls for
 ```
 

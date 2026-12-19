@@ -576,7 +576,7 @@ skills of `skills/`; Engram is the only memory ([shared Engram memory](pi-engram
 Other shared pieces: [Herdr preferences](herdr.md), [browser tools and process
 lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each harness once, in
 `tools/installer/internal/harness/registry.go`; loomux keeps its own lane-kind tables (Go), which
-`tests/repo/test_harness_parity.py` keeps agreeing with it.
+`tests/repo/harness_parity_test.go` keeps agreeing with it.
 
 | Harness | Default model set in | Runbook |
 |---|---|---|
@@ -671,9 +671,9 @@ Details, setup and troubleshooting: [GitHub keys](github-keys.md).
 ## Validation
 
 The commands are in [AGENTS.md](../AGENTS.md#commands) and [CONTRIBUTING](../CONTRIBUTING.md#running-the-gate): a unit's
-tests (`go test ./tools/<unit>/...` for a Go unit, the installer's included; `uv run pytest tests/dotfiles`, `-n auto`
-for the whole unit), the repository tests
-(`uv run pytest tests/repo`; bare `uv run pytest` adds `tests/testkit`), a Pi package's `node --test`, `uv run ruff
+tests (`go test ./tools/<unit>/...`, the installer's included), the repository and configuration tests (`go test
+./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`; `uv run pytest` for the Python ones left, `tests/repo`
+and `tests/testkit`), a Pi package's `node --test`, `uv run ruff
 check`, and `installer/sync verify [--changed [REF]]`, the installed-runtime probes. Run the focused tests of
 the area you changed; the runbooks list them. How pull requests are gated (feature pull requests into `develop` on the
 workstation, a `develop -> main` promotion with CI green and `verify --changed`): [the develop
@@ -682,19 +682,19 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
 - Go: `go mod download`, then `go build ./... && go vet ./... && go test ./...` and `gofmt -l` with
   `GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOWORK=off CGO_ENABLED=0` (AGENTS.md,
   "Commands"); the Go test kit `tests/gokit` (its package comment), the Go pin
-  and module checks `tests/repo/test_go_module.py`.
+  and module checks `tests/repo/go_module_test.go`.
 - Test layout and hermetic tests: AGENTS.md, "Coding style and tests"; the test kit's pytest plugin (the hermetic
   environment and temporary `HOME`), `tests/testkit/src/loomatic_testkit/plugin.py`; `system_path()` and
   `check_gate_python.py`, `tests/testkit/src/gate_python.py`.
 - The installer's suites (Go, `tools/installer`) install from a fixture repository, never the checkout's trees:
   `tools/installer/internal/fixture` (its `testdata/tree`); pr-gate reruns the assertions about the real trees
-  (`tests/repo/test_installer_real_trees.py`). A guard about secrets, privacy, machine-local data or neutrality always
+  (`tests/repo/installer_cli_test.go`). A guard about secrets, privacy, machine-local data or neutrality always
   reads the real files.
 - A restructuring that must leave installed homes unchanged proves it with `python3 tests/repo/compare_staged_homes.py
   --base <base> [--head HEAD]` (exit 0 equal, 1 different, 2 an install failed; usage in its docstring).
 - CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_python-unit.yml`,
   `_node-unit.yml` and `_go-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`).
-  `tests/repo/test_ci_paths.py` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
+  `tests/repo/ci_paths_test.go` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
   `tools/<unit>/unit.toml`, with the Go module's files; its `reads` include the docs its suites compare)
   and to `.agents/forge.toml`'s `[[expected_jobs]]`; a change to any other doc runs only `pr-gate`. The workflows have
   read-only permissions (`nightly-rerun.yml` adds `actions: write` and `checks: read`), use no secrets and no

@@ -265,7 +265,7 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 ## Verification
 
 ```sh
-uv run pytest tests/repo/test_codex_sources.py  # the repository's sources, through the Go probes
+go test -count=1 -run TestTheRepositoryCodexSourcesHold ./tests/repo  # the repository's sources, through the Go probes
 go test ./tools/installer/internal/checks/ -run 'Codex|Skill|Plugin'  # the diagnostics' logic, on fixtures
 go test ./tools/installer/internal/codexcfg/ ./tools/installer/internal/app/ -run 'Codex'  # the render, the integrity
 installer/sync check check_codex_agents.py
@@ -274,7 +274,7 @@ installer/sync check check_codex_plugins.py
 ```
 
 The three diagnostics are Go probes of the installer (`tools/installer/internal/checks/codex.go`, #311: formerly
-`tests/repo`'s Python CLIs). `tests/repo/test_codex_sources.py` runs their source halves on the repository in pr-gate;
+`tests/repo`'s Python CLIs). `tests/repo/codex_sources_test.go` runs their source halves on the repository in pr-gate;
 the installed runtime is theirs alone: `installer/sync verify --live` runs them (the agents one with
 `--runtime-models`) where the install record selects the codex component and `codex` is on `PATH`, never under CI
 ([Validation](bootstrap.md#validation)). Each repeats the source checks first, and

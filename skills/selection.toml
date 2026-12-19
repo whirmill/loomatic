@@ -4,7 +4,7 @@
 # A file given as { path = ..., source = "tools/..." } comes from a tool's sources (the skill assembly, #174): every
 # harness installs it at path inside the skill, Codex in the skill's assembled directory. No skill uses it since the Go
 # port: a skill's command is a component's go sync root, installed once and called by name (forge-task, #307).
-# No provider integration belongs here (tests/repo/test_external_model_policy.py).
+# No provider integration belongs here (tests/repo/external_model_policy_test.go).
 [skills]
 implementation = ["SKILL.md"]
 exploration = ["SKILL.md"]

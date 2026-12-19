@@ -315,9 +315,9 @@ Feature pull requests target `develop` (`develop = "develop"` in `.agents/forge.
 origin/develop`); each plan stage reaches `main` with one `develop -> main` promotion pull request. Each check runs once:
 
 - **A lane** runs the focused tests of its area, under `lane-heavy`.
-- **A feature pull request** runs no CI. Before its merge: the focused tests, every reached unit's tests (`uv run pytest
-  tools/<unit> -n auto`, `installer`, `tests/dotfiles`; its `unit-<name>.yml` paths say which) and `uv run pytest
-  tests/repo`, under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
+- **A feature pull request** runs no CI. Before its merge: the focused tests, every reached unit's tests (`go test
+  ./tools/<unit>/...`; its `unit-<name>.yml` paths say which) and the repository tests (`go test ./tests/repo/...
+  ./tests/dotfiles/... ./tests/pi-testkit/...`, `uv run pytest`), under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
   or canceled check stops it); no issue closes, no machine syncs.
 - **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check: ruff, lock checks, repository tests,
   test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs

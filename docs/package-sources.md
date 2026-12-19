@@ -128,7 +128,7 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   it). Its pin
   is the Go of CI too: `actions/setup-go` in `.github/workflows/_go-unit.yml`, `pr-gate.yml`, `nightly.yml` (whose
   verify job also links it as `installs/go/<version>` of the fixture home), `_python-unit.yml` and `_node-unit.yml`
-  names the same version (`tests/repo/test_go_module.py`), and `go.mod`'s `go` directive is its language version. To
+  names the same version (`tests/repo/go_module_test.go`), and `go.mod`'s `go` directive is its language version. To
   move it, change the key, run `mise lock go` (format 4, never `--upgrade`) and update those five workflows and, for
   a new minor, `go.mod`.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.

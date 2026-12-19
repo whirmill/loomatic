@@ -349,7 +349,7 @@ applies, and how to opt out: [agent tool shell](shell-and-editor.md#agent-tool-s
 ```sh
 go test ./tools/installer/internal/app -run 'Claude|Herdr'   # the installer's (Go env: AGENTS.md)
 installer/sync check check_claude_runtime.py   # the installed pinned claude, no model call
-uv run pytest tests/repo -n auto
+go test ./tests/repo/...   # the source checks (Go env: AGENTS.md)
 claude --version
 claude doctor
 herdr config check

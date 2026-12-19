@@ -17,26 +17,13 @@ def test_every_member_test_root_is_scanned() -> None:
     # Every tools/<unit> is Go since #310 (no tools/*/tests left): the Pi packages' Python-driven tests are the members'.
     roots = [root for root in (*sorted(ROOT.glob(check_gate_python.MEMBER_TESTS)),
                                *sorted(ROOT.glob(check_gate_python.PACKAGE_TESTS))) if any(root.rglob("test_*.py"))]
-    roots.append(ROOT / "tests/repo")
-    assert len(roots) > 1
+    # The Python test roots left since tests/repo's, tests/dotfiles', tests/pi-testkit's and pi-gpu's suites became Go
+    # (#312): tests/repo's and the test kit's own.
+    roots += [ROOT / "tests/repo", ROOT / "tests/testkit/tests"]
     for root in roots:
         tests = set(root.rglob("test_*.py"))
         assert tests, root
         assert tests <= scanned, sorted(path.relative_to(ROOT).as_posix() for path in tests - scanned)
-
-
-def test_the_moved_configuration_tests_are_scanned() -> None:
-    # The zsh, config precedence and Neovim suites left scripts/ for tests/dotfiles (#174): still scanned there.
-    tests = set((ROOT / "tests/dotfiles").glob("test_*.py"))
-    assert ROOT / "tests/dotfiles/test_zsh_agent_shell.py" in tests
-    assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
-
-
-def test_the_pi_packages_python_tests_are_scanned() -> None:
-    # pi-gpu's job-shell and one-kit-home suites (pi-packages/pi-gpu/test, #174) start launchers and fakes too.
-    tests = set(ROOT.glob("pi-packages/*/test/test_*.py"))
-    assert ROOT / "pi-packages/pi-gpu/test/test_gpu_job_shell.py" in tests
-    assert tests <= set(check_gate_python.scanned()), sorted(path.name for path in tests)
 
 
 def test_the_shared_helpers_are_scanned_where_they_are() -> None:

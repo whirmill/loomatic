@@ -19,7 +19,7 @@ required_checks = ["pr-gate"]
 # tools/forge/internal/forgetask/jobs.go): for each entry (`workflow`, its file) whose `paths` (GitHub `paths`
 # patterns) a changed file of the pull request matches, every one of its `jobs` (as the runs' jobs API names them:
 # the calling job's name / the reusable workflow's job) must have succeeded on the head commit. Each entry equals its
-# unit workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/test_ci_paths.py); the
+# unit workflow's on.pull_request.paths and the closure its manifests declare (tests/repo/ci_paths_test.go); the
 # loomux shards are separate jobs. A docs-only pull request matches none.
 
 [[expected_jobs]]
@@ -33,27 +33,6 @@ paths = [
     "internal/**",
     "tests/gokit/**",
     "tools/discord/**",
-]
-
-[[expected_jobs]]
-workflow = ".github/workflows/unit-dotfiles.yml"
-jobs = ["dotfiles / pytest"]
-paths = [
-    ".github/workflows/_python-unit.yml",
-    ".github/workflows/unit-dotfiles.yml",
-    ".python-version",
-    "dotfiles/**",
-    "go.mod",
-    "go.sum",
-    "installer/**",
-    "internal/**",
-    "pyproject.toml",
-    "tests/dotfiles/**",
-    "tests/testkit/**",
-    "tools/gpu/**",
-    "tools/installer/**",
-    "tools/loomux/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]
@@ -178,17 +157,13 @@ jobs = ["pi-gpu / node"]
 paths = [
     ".github/workflows/_node-unit.yml",
     ".github/workflows/unit-pi-gpu.yml",
-    ".python-version",
     "go.mod",
     "go.sum",
     "internal/**",
     "package-lock.json",
     "package.json",
     "pi-packages/pi-gpu/**",
-    "pyproject.toml",
-    "tests/testkit/**",
     "tools/loomux/**",
-    "uv.lock",
 ]
 
 [[expected_jobs]]

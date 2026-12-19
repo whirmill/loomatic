@@ -40,28 +40,16 @@ loomatic-testkit = { workspace = true }
 
 [tool.pytest.ini_options]
 minversion = "9.0"
-# The root suites (pr-gate): the repository-level tests and the test kit's own. Each unit runs its own tests with its
-# own configuration (`uv run pytest tools/<unit>`; the unit-*.yml workflows); the paths without one use
-# this one (`uv run pytest tests/dotfiles`, `tests/pi-testkit`, `pi-packages/pi-gpu/test`). No pythonpath: the test
-# kit's modules come from the workspace's editable installs (the dev group), a test's own directory from
-# pytest's prepend import mode.
+# The root suites (pr-gate): the Python tests left in tests/repo (the staged-homes comparison and the gate-python scan;
+# every other repository, dotfiles and Pi test kit suite is Go since #312) and the test kit's own. No pythonpath: the
+# test kit's modules come from the workspace's editable installs (the dev group), a test's own directory from pytest's
+# prepend import mode.
 testpaths = ["tests/repo", "tests/testkit"]
-# The unittest suites and the pytest-style tests; the source gates run as tests (test_codex_*.py and the rest), and the
-# check_codex_*.py CLIs stay only for installed-runtime inspection. The hermetic environment comes from the test kit's plugin (tests/testkit, loaded by its pytest11 entry
-# point).
+# The unittest suites and the pytest-style tests. The hermetic environment comes from the test kit's plugin
+# (tests/testkit, loaded by its pytest11 entry point).
 python_files = ["test_*.py"]
 addopts = ["-ra", "--strict-markers", "--strict-config", "-p", "no:legacypath"]
 xfail_strict = true
-
-[tool.loomatic.dotfiles]
-# The dotfiles unit (unit-dotfiles.yml): the configuration behavior tests of tests/dotfiles, on this configuration and the
-# dev group (the test kit). Its declarations, as each workspace member's [tool.loomatic] (tests/repo/test_ci_paths.py):
-# uses, the Loomatic CLIs its suites and configuration run (the installer, Go since #311, installs the trees they check;
-# the zsh startup runs git-ff-default, a loomux command); reads, what its suites read in place (the configuration trees
-# under dotfiles/, the installer's manifest and pins).
-tests = "tests/dotfiles"
-uses = ["installer", "loomux"]
-reads = ["dotfiles", "installer"]
 
 [tool.ruff]
 # `uv run ruff check` (the dev group pins the bootstrap's ruff, installer/uv-tools.toml [tools.ruff]). Lint only:

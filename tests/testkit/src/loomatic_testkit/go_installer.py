@@ -4,7 +4,7 @@ pinned_go() finds the machine's Go at installer/mise.toml's pin (the go on PATH,
 install under the user's real home: the test kit's HOME is a temporary one) with that user's module and build caches;
 go_env() is the environment a go command runs in (offline from the module cache, the pinned toolchain only, the
 caches kept). installer() builds tools/installer/cmd/loomatic-sync once per session and run() runs it as installer/sync
-does (LOOMATIC_SYNC_ROOT, LOOMATIC_SYNC_PROG). (skills/selection.toml: tests/repo/skill_sources.py.) Without the pinned Go, a test that needs
+does (LOOMATIC_SYNC_ROOT, LOOMATIC_SYNC_PROG). (skills/selection.toml: tests/repo/skill_sources_test.go.) Without the pinned Go, a test that needs
 the installer is skipped (never passing).
 """
 from __future__ import annotations
