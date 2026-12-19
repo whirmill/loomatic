@@ -503,7 +503,9 @@ func splitURL(destination string) (scheme, path, fragment string) {
 	return scheme, path, fragment
 }
 
-func isASCIILetter(char byte) bool { return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') }
+func isASCIILetter(char byte) bool {
+	return (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z')
+}
 
 // destinationError is why a link destination in source (under root) is broken, or "".
 func destinationError(t testing.TB, root, source, destination string) string {
