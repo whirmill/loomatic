@@ -231,12 +231,11 @@ merged = "Done"
 # no package effect: no package list or npm ci, each named with the explicit install command that runs it; #171,
 # 8.1; antidote is a manual step on every run). Bounded, never fatal. installer/sync (#311) builds the Go installer
 # with the pinned Go offline from the module cache, or reuses its build, and runs it; a machine without the pinned Go
-# fails the sync with one line naming installer/bootstrap. finish reads this command from the merged head, which every
-# fast-forwarded checkout has; an earlier release's command (`"$py" installer/sync.py ...`) keeps working for one
-# release through the forwarding stub installer/sync.py (docs/cleanup.md). On each saved machine it runs under
-# that machine's own forge-task (its hidden post-merge watchdog, #307; the git component installs it, and this sync
-# rebuilds it), or the legacy Python watchdog where forge-task is not installed yet (docs/loomux.md, forge-task and the
-# saved machines).
+# fails the sync with one line naming installer/bootstrap. finish reads this command from the default branch (the PR
+# that changes it is finished with --config-from-head; the former installer/sync.py is gone, docs/cleanup.md). On each
+# saved machine it runs under that machine's own forge-task (its hidden post-merge watchdog, #307; the git component
+# installs it, and this sync rebuilds it); a machine without it is reported, not synced (docs/loomux.md, forge-task
+# and the saved machines).
 [post_merge]
 command = "installer/sync install --yes --skip-dependency-install"
 timeout = 900

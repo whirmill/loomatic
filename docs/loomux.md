@@ -282,9 +282,9 @@ machine's backend first (with none chosen, neither comes first):
   the watchdog runs the command under `zsh -f -c` in the first checkout at the merge, in the process group of an
   anchor it never reaps before the last signal, its output only in `~/.cache/forge-task/post-merge-<sha12>.log` (mode
   0600), and at the monotonic deadline sends the group SIGTERM, then SIGKILL after the grace, confirming the stop
-  with `ps`. A machine without forge-task (exit 127) or with one lacking the subcommand (exit 2) gets the legacy
-  Python watchdog on a second connection, its line starting `post-merge via the legacy Python watchdog (...)`, until
-  stages 7+8 of the Go port retire it and skip such a machine instead; a target that does not speak the protocol is
+  with `ps`. A machine without forge-task (exit 127) or with one lacking the subcommand (exit 2) runs nothing:
+  its line says `post-merge not run (forge-task not installed there | forge-task there has no watchdog: an explicit
+  install of the git component there installs it)` (#311: the legacy Python watchdog is gone); a target that does not speak the protocol is
   `post-merge skipped (target forge-task does not speak watchdog protocol 1; ...)`. Code and protocol:
   `tools/forge/internal/forgetask/watchdog.go`.
 - `--machine` names a saved machine of the backend that runs the command: a Herdr machine for `lane start --machine` and
