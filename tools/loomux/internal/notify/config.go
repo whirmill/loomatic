@@ -44,17 +44,7 @@ func (e *Error) Error() string { return e.Message }
 
 func configPath(env shared.Env) string { return shared.ConfigFile(env, "notify.toml") }
 
-// configWritePath is where `loomux notify on|off` writes notify.toml: the loomux config directory, whichever file
-// configPath read (a former mux/notify.toml is left as it is).
-func configWritePath(env shared.Env) string { return shared.ConfigWriteFile(env, "notify.toml") }
-
 func stateDir(env shared.Env) string { return shared.StateDir(env, "notify") }
-
-// stateDirs are the notify state directories: loomux-notify (written) and the former mux-notify, read beside it for
-// one release (#310).
-func stateDirs(env shared.Env) []string {
-	return shared.StateDirs(shared.StateHome(env), shared.StatePrefix+"notify")
-}
 
 // Config is notify.toml.
 type Config struct {

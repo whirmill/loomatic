@@ -181,7 +181,7 @@ func statusReport(config Config, env shared.Env) *jsonvalue.Object {
 	report := jsonvalue.NewObject().Set("enabled", config.Enabled).Set("config", configPath(env)).
 		Set("server_host", config.host()).Set("topic", topic).Set("token_env", config.TokenEnv).Set("token", found).
 		Set("priority", config.Priority).Set("problems", problems)
-	if data, err := os.ReadFile(shared.StateFile(stateDirs(env), "last-error")); err == nil {
+	if data, err := os.ReadFile(filepath.Join(stateDir(env), "last-error")); err == nil {
 		report.Set("last_error", strip(string(data)))
 	}
 	return report
@@ -239,7 +239,7 @@ func Command(argv []string, d Deps) int {
 			fmt.Fprintf(stderr, "%s: not switched on: %s\n", prog, strings.Join(problems, "; "))
 			return 2
 		}
-		if err := saveConfig(config, configWritePath(env)); err != nil {
+		if err := saveConfig(config, configPath(env)); err != nil {
 			return crash(stderr, err)
 		}
 		if scheme, host := splitURL(config.Server); scheme == "http" && host != "127.0.0.1" && host != "localhost" &&
@@ -260,7 +260,7 @@ func Command(argv []string, d Deps) int {
 			return 0
 		}
 		config.Enabled = false
-		if err := saveConfig(config, configWritePath(env)); err != nil {
+		if err := saveConfig(config, configPath(env)); err != nil {
 			return crash(stderr, err)
 		}
 		fmt.Fprintf(stdout, "%s: off\n", prog)
@@ -288,7 +288,7 @@ func Command(argv []string, d Deps) int {
 		}
 		if last := report.Str("last_error"); last != "" {
 			fmt.Fprintf(stdout, "%s: last error: %s (log: %s)\n", prog, last,
-				filepath.Join(filepath.Dir(shared.StateFile(stateDirs(env), "last-error")), "errors.log"))
+				filepath.Join(stateDir(env), "errors.log"))
 		}
 		return 0
 	}

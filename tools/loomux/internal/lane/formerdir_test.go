@@ -1,8 +1,8 @@
 package lane
 
-// The loomux rename's state directories (#310): a job or service recorded under the former mux-job or mux-service
-// (started before the switch) still holds its worktree and still has its gone pane passed on, beside records under the
-// loomux directories.
+// The loomux rename's state directories after its compatibility release (#310, v0.2.0): a job or service recorded
+// under the former mux-job or mux-service no longer holds a worktree nor has its gone pane passed on; the records
+// under the loomux directories do.
 
 import (
 	"os"
@@ -12,7 +12,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 )
 
-func TestJobRowsAsksABackendWhoseOnlyRecordsAreUnderTheFormerDirectory(t *testing.T) {
+func TestJobRowsAsksNoBackendWhoseOnlyRecordsAreUnderTheFormerDirectory(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
 	os.MkdirAll(state+"/loomux-job/herdr", 0o755)
@@ -25,13 +25,12 @@ func TestJobRowsAsksABackendWhoseOnlyRecordsAreUnderTheFormerDirectory(t *testin
 		asked = append(asked, backend)
 		return 0, `{"jobs": [{"name": "build", "state": "running", "cwd": "/x"}]}`, "", nil
 	}
-	rows, err := JobRows()
-	if err != nil || len(rows) != 1 || strings.Join(asked, ",") != "herdr" {
+	if rows, err := JobRows(); err != nil || len(rows) != 0 || len(asked) != 0 {
 		t.Fatal(rows, err, asked)
 	}
 }
 
-func TestAGoneServicePaneOfTheFormerRexDirectoryGoesToLoomuxServiceClosed(t *testing.T) {
+func TestAGoneServicePaneOfTheFormerRexDirectoryIsNotPassedOn(t *testing.T) {
 	s := newGuardScene(t)
 	keys := []string{"block_id", "window_id", "session_id"}
 	s.fake.name, s.fake.idKeys = "rex", keys
@@ -43,8 +42,11 @@ func TestAGoneServicePaneOfTheFormerRexDirectoryGoesToLoomuxServiceClosed(t *tes
 	writeJSONFile(t, s.state+"/loomux-service/rex/web.json", map[string]any{"block_id": "w1:p2", "token": "new"})
 	os.MkdirAll(s.state+"/mux-service/rex", 0o755)
 	writeJSONFile(t, s.state+"/mux-service/rex/tunnel.json", map[string]any{"block_id": "w1:p6", "token": "generation"})
-	called := "closed w1:p6 --name tunnel --token generation LOOMUX_BACKEND=rex PATH=" + s.base + "/cli-bin"
-	if told := s.fire("w1:p6", "", "pane.exited"); len(told) != 0 || strings.Join(s.servicesCalled(), "|") != called {
-		t.Fatalf("%v %q", told, s.servicesCalled())
+	if told := s.fire("w1:p6", "", "pane.exited"); len(told) != 0 || len(s.servicesCalled()) != 0 {
+		t.Fatalf("the former record's pane: %v %q", told, s.servicesCalled())
+	}
+	called := "closed w1:p2 --name web --token new LOOMUX_BACKEND=rex PATH=" + s.base + "/cli-bin"
+	if told := s.fire("w1:p2", "", "pane.exited"); len(told) != 0 || strings.Join(s.servicesCalled(), "|") != called {
+		t.Fatalf("the loomux record's pane: %v %q", told, s.servicesCalled())
 	}
 }

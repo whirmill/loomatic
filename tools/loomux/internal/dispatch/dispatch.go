@@ -102,8 +102,7 @@ func stateHome(env shared.Env) string {
 	return filepath.Join(home, ".local/state")
 }
 
-// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories, the loomux one and
-// the former one read beside it (#310).
+// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories (shared.StateDirs).
 func recordsIn(dirs []string) string {
 	for _, place := range dirs {
 		matches, _ := filepath.Glob(filepath.Join(shared.GlobEscape(place), "*.json"))

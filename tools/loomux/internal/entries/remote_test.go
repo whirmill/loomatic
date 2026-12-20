@@ -172,21 +172,26 @@ func exists(path string) bool {
 
 // #334: the Herdr entry's --machine call names the backend (RemoteBackend: LOOMUX_BACKEND=herdr), which the next
 // release's loomux-service needs there, and for this compatibility release still runs herdr-service, the one command
-// a machine on the previous release has.
-func TestHerdrRemoteCallSendsHerdrServiceWithTheBackend(t *testing.T) {
+// a machine on the previous release has. The Rex entry's runs loomux-service itself (#310's compatibility release,
+// v0.2.0, installs it); neither sends a former MUX_* name.
+func TestRemoteCallsSendTheirCommandAndTheLoomuxNamesOnly(t *testing.T) {
 	if !Service("herdr").Entry.RemoteBackend {
 		t.Error("the Herdr service entry does not send its backend to a machine")
 	}
 	r := newRemote(t)
 	for _, tool := range []string{"lane", "loomux-service", "mux-service", "herdr-service"} {
 		executable(t, filepath.Join(r.cli, tool), "#!/bin/sh\necho \""+tool+" $* backend=${LOOMUX_BACKEND:-} "+
-			"former=${MUX_BACKEND:-}\" >> "+shared.Quote(r.marker)+"\nprintf '{\"ok\":true}\\n'\n")
+			"machine=${LOOMUX_SERVICE_MACHINE:-} former=${MUX_BACKEND:-}${MUX_SERVICE_MACHINE:-}\" >> "+
+			shared.Quote(r.marker)+"\nprintf '{\"ok\":true}\\n'\n")
 	}
-	if code, text := r.run("herdr", true, true, false); code != 0 {
-		t.Fatalf("list --machine: %d %q", code, text)
-	}
-	data, _ := os.ReadFile(r.marker)
-	if got := string(data); got != "herdr-service list backend=herdr former=herdr\n" {
-		t.Fatalf("the machine ran %q", got)
+	for backend, ran := range map[string]string{"herdr": "herdr-service list backend=herdr", "rex": "loomux-service list"} {
+		os.Remove(r.marker)
+		if code, text := r.run(backend, true, true, false); code != 0 {
+			t.Fatalf("%s list --machine: %d %q", backend, code, text)
+		}
+		data, _ := os.ReadFile(r.marker)
+		if got := string(data); !strings.HasPrefix(got, ran+" ") || !strings.HasSuffix(got, " former=\n") {
+			t.Fatalf("%s: the machine ran %q", backend, got)
+		}
 	}
 }

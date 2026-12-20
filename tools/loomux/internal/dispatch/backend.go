@@ -49,8 +49,7 @@ func isBackend(value any) bool {
 	return ok && (text == "rex" || text == "herdr")
 }
 
-// ConfigPath is this machine's loomux config: ${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml, else for one release
-// the former mux/config.toml while only that one exists (shared.ConfigFile).
+// ConfigPath is this machine's loomux config: ${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml.
 func ConfigPath(env shared.Env) string { return shared.ConfigFile(env, "config.toml") }
 
 // SelectBackend is the first of LOOMUX_BACKEND, a Herdr pane, a Rex terminal, the config file; nil when none chooses
@@ -185,13 +184,12 @@ func writeConfig(path, text string) error {
 	return shared.ReplaceFile(path, []byte(text), true, mode)
 }
 
-// SetBackend is `loomux backend set`: this machine's choice, read from ConfigPath(env) and written to the loomux
-// config (a former mux/config.toml is copied there with the choice, and left as it is).
+// SetBackend is `loomux backend set`: this machine's choice, written to ConfigPath(env).
 func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	if !isBackend(backend) {
 		return fail(2, "backend %s is not one of rex, herdr (usage: %s)", jsonvalue.Quote(backend), SetHint)
 	}
-	path, target := ConfigPath(env), shared.ConfigWriteFile(env, "config.toml")
+	path := ConfigPath(env)
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return fail(2, "%s is a symlink: set backend = \"%s\" in the file it points to, or replace the link with "+
@@ -213,19 +211,19 @@ func SetBackend(backend string, env shared.Env, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if updated == text && path == target {
+	if updated == text {
 		fmt.Fprintf(out, "backend = \"%s\" already in %s\n", backend, path)
 	} else {
-		if err := writeConfig(target, updated); err != nil {
-			return fail(2, "cannot write %s: %s", target, shared.OSErrorText(err))
+		if err := writeConfig(path, updated); err != nil {
+			return fail(2, "cannot write %s: %s", path, shared.OSErrorText(err))
 		}
-		fmt.Fprintf(out, "backend = \"%s\" written to %s\n", backend, target)
+		fmt.Fprintf(out, "backend = \"%s\" written to %s\n", backend, path)
 	}
 	selection, err := SelectBackend(env)
 	if err != nil {
 		return err
 	}
-	if selection != nil && selection.Reason != target {
+	if selection != nil && selection.Reason != path {
 		fmt.Fprintf(out, "here %s still wins (%s); this machine's choice applies outside a Rex or Herdr session and "+
 			"without LOOMUX_BACKEND\n", selection.Backend, selection.Reason)
 	}

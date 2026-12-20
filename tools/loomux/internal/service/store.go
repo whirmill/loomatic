@@ -79,8 +79,8 @@ func number(value any) (float64, bool) { return jsonvalue.Float(value) }
 
 // Records and locks ---------------------------------------------------------------------------------------------
 
-// fileLock is an exclusive flock on one file of the record directory, and of the former record directory where it
-// exists (#310: the one a service started before the switch locks), exclusive across the process's goroutines too
+// fileLock is an exclusive flock on one file of each record directory (shared.StateDirs: the one record directory
+// since the release after #310's compatibility one), exclusive across the process's goroutines too
 // (a runner's readiness watcher writes the record). Not re-entrant: a caller holding it never takes it again.
 type fileLock struct {
 	mu       sync.Mutex
@@ -114,8 +114,8 @@ func (l *fileLock) with(fn func() error) error {
 	return fn()
 }
 
-// lockDirs are the directories a lock is taken in, in order: the record directory (made), then each former one that
-// exists.
+// lockDirs are the directories a lock is taken in, in order: the record directory (made), then each other record
+// directory that exists (none since the former mux-service one is no longer read).
 func lockDirs(dirs []string) ([]string, error) {
 	if err := os.MkdirAll(dirs[0], 0o777); err != nil {
 		return nil, err
@@ -130,9 +130,8 @@ func lockDirs(dirs []string) ([]string, error) {
 }
 
 // Store is a backend's service records: ${XDG_STATE_HOME:-~/.local/state}/<parts...>/<name>.json, written as
-// json.dumps renders them (indented and sorted, or on one line in insertion order), atomically. Under loomux-service,
-// the former mux-service directory is read beside it for one release (#310): a service started before the switch
-// stays listed and stoppable, its record updated where it is; a new start writes its record under loomux-service.
+// json.dumps renders them (indented and sorted, or on one line in insertion order), atomically. The former
+// mux-service directory v0.2.0 read beside loomux-service (#310) is no longer read (docs/cleanup.md).
 type Store struct {
 	Parts  []string
 	Pretty bool
@@ -149,13 +148,13 @@ func NewStore(pretty bool, parts ...string) *Store {
 	return s
 }
 
-// Dirs are the record directories: the one a new record is written in first, then the former one.
+// Dirs are the record directories (shared.StateDirs), the one a new record is written in first.
 func (s *Store) Dirs() []string { return shared.StateDirs(shared.StateHome(nil), s.Parts...) }
 
 // Dir is the record directory a new record is written in.
 func (s *Store) Dir() string { return s.Dirs()[0] }
 
-// Path is name's record: where it is (the loomux one winning), else in Dir.
+// Path is name's record: in the first record directory holding it, else in Dir.
 func (s *Store) Path(name string) string { return shared.StateFile(s.Dirs(), name+".json") }
 
 // Read is name's record (nil when there is none, or it is not a JSON object).
@@ -178,8 +177,8 @@ func (s *Store) Write(name string, data Record) error {
 	return shared.ReplaceFile(path, []byte(s.Dumps(data)), true, 0o644)
 }
 
-// WriteNew writes a new start's record in Dir, removing a former directory's record of the name it replaces (under
-// the record lock).
+// WriteNew writes a new start's record in Dir, removing another record directory's record of the name it replaces
+// (under the record lock).
 func (s *Store) WriteNew(name string, data Record) error {
 	if err := os.MkdirAll(s.Dir(), 0o777); err != nil {
 		return err
@@ -193,7 +192,7 @@ func (s *Store) WriteNew(name string, data Record) error {
 	return nil
 }
 
-// Names are the recorded services of both record directories, once each, sorted.
+// Names are the recorded services of the record directories, once each, sorted.
 func (s *Store) Names() []string {
 	var names []string
 	for _, path := range shared.StateGlob(s.Dirs(), "*.json") {

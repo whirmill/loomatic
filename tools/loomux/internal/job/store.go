@@ -308,18 +308,17 @@ func indexOf(list []string, value string) int {
 	return -1
 }
 
-// Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/loomux-job/<provider>/ (0700), and the
-// former mux-job/<provider>/ read beside it for one release (#310): a job started before the switch stays listed,
-// waitable and stoppable, its record updated where it is; a new job is always written under loomux-job. A name recorded
-// under both is one job, loomux-job's; the former copy behind it is still checked, stopped and closed with it and its
-// files go with the job's, so it never comes back as the job.
+// Store is a provider's records and files: ${XDG_STATE_HOME:-~/.local/state}/loomux-job/<provider>/ (0700). The former
+// mux-job/<provider>/ v0.2.0 read beside it (#310) is no longer read (docs/cleanup.md); the copies below stay general
+// over shared.StateDirs: a name recorded in more than one record directory is one job, the first directory's, the
+// copies behind it checked, stopped and closed with it and their files gone with the job's.
 type Store struct {
 	Backend string
 	// pinned, when set, is the one directory of this view's records (a copy of Copies).
 	pinned string
 }
 
-// Dirs are the record directories: the loomux one (written) first, then the former one.
+// Dirs are the record directories (shared.StateDirs), the one a new job is written in first.
 func (s *Store) Dirs() []string {
 	return shared.StateDirs(shared.StateHome(nil), "loomux-job", s.Backend)
 }
@@ -327,7 +326,7 @@ func (s *Store) Dirs() []string {
 // StateDir is the record directory a new job is written in.
 func (s *Store) StateDir() string { return s.Dirs()[0] }
 
-// DirOf is the directory of name's record: where its record is (the loomux one winning), else StateDir.
+// DirOf is the directory of name's record: where its record is (the first directory winning), else StateDir.
 func (s *Store) DirOf(name string) string {
 	if s.pinned != "" {
 		return s.pinned
@@ -335,7 +334,7 @@ func (s *Store) DirOf(name string) string {
 	return filepath.Dir(shared.StateFile(s.Dirs(), name+".json"))
 }
 
-// Copies are views of name's records, one per record directory holding <name>.json, the loomux one (the job) first.
+// Copies are views of name's records, one per record directory holding <name>.json, the first one (the job) first.
 func (s *Store) Copies(name string) []*Store {
 	var copies []*Store
 	for _, directory := range s.Dirs() {
@@ -346,7 +345,7 @@ func (s *Store) Copies(name string) []*Store {
 	return copies
 }
 
-// Shadowed are name's former records hidden behind the one that wins (#310), in directory order.
+// Shadowed are name's records hidden behind the one that wins, in directory order.
 func (s *Store) Shadowed(name string) []Record {
 	var records []Record
 	copies := s.Copies(name)
@@ -404,8 +403,8 @@ func (s *Store) WriteNewRecord(name string, data Record) error {
 	return s.WritePrivate(s.NewPath(name, ".json"), jsonvalue.DumpIndent(data, 2, true)+"\n")
 }
 
-// Locked runs fn under the lock of every read-modify-write of the records: the record directory's, then the former
-// directory's where it exists (the one a job started before the switch updates its record under).
+// Locked runs fn under the lock of every read-modify-write of the records: the record directory's, then each other
+// record directory's that exists.
 func (s *Store) Locked(fn func() error) error {
 	directory, err := s.PrivateDir()
 	if err != nil {
@@ -473,8 +472,8 @@ func apply(data Record, changes ...any) {
 	}
 }
 
-// RemoveFiles removes the job's files from every record directory (a former copy goes with the job, never coming back
-// as it): the names removed, once each.
+// RemoveFiles removes the job's files from every record directory (a copy goes with the job, never coming back as
+// it): the names removed, once each.
 func (s *Store) RemoveFiles(name string) []string {
 	var removed []string
 	seen := map[string]bool{}
@@ -496,7 +495,7 @@ func (s *Store) RemoveFiles(name string) []string {
 	return removed
 }
 
-// AllNames is every recorded job of both record directories, once each, sorted.
+// AllNames is every recorded job of the record directories, once each, sorted.
 func (s *Store) AllNames() []string {
 	var names []string
 	for _, path := range shared.StateGlob(s.Dirs(), "*.json") {

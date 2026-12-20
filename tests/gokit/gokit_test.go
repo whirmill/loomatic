@@ -23,7 +23,7 @@ func TestScrub(t *testing.T) {
 		{
 			name: "drops the caller's multiplexer session, harness homes and test constants",
 			environ: []string{"REX_BLOCK=block:1", "REX_SESSION=s", "REX_SERVER=unix:///x", "REX_BIN_DIR=/x",
-				"REX_APP=/x", "HERDR_ENV=1", "HERDR_SOCKET_PATH=/x", "HERDR_PANE_ID=p", "LOOMUX_BACKEND=rex", "MUX_BACKEND=rex",
+				"REX_APP=/x", "HERDR_ENV=1", "HERDR_SOCKET_PATH=/x", "HERDR_PANE_ID=p", "LOOMUX_BACKEND=rex",
 				"CODEX_HOME=/x", "CLAUDE_CONFIG_DIR=/x", "PI_CODING_AGENT_DIR=/x", "PI_ENGRAM_HOME=/x",
 				"LOOMATIC_TEST_CONSTANTS={}", "KEEP=1"},
 			absent: CallerVariables,
@@ -50,7 +50,7 @@ func TestScrub(t *testing.T) {
 		},
 		{
 			name:    "sets the source settings over the caller's",
-			environ: []string{"GIT_CONFIG_GLOBAL=/home/me/.gitconfig", "LOOMUX_NOTICE_TTY=/dev/tty", "MUX_NOTICE_TTY=/dev/tty"},
+			environ: []string{"GIT_CONFIG_GLOBAL=/home/me/.gitconfig", "LOOMUX_NOTICE_TTY=/dev/tty"},
 			want:    SourceSettings,
 		},
 		{

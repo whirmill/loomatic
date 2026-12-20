@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 const childMarker = "LOOMUX_CMD_TEST_CHILD"
@@ -25,16 +24,12 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	if os.Getenv(childMarker) == "1" {
-		shared.AdoptLegacyEnv() // as main does
 		os.Exit(run(os.Args))
 	}
 	os.Exit(gokit.Main(m))
 }
 
 var launcherNames = []string{"lane", "lane-heavy", "loomux-service", "loomux-job", "loomux", "git-ff-default"}
-
-// formerLaunchers are the names the binary keeps for one release (#310), each running its loomux command.
-var formerLaunchers = map[string]string{"mux": "loomux", "mux-job": "loomux-job", "mux-service": "loomux-service"}
 
 type launchers struct {
 	t                     *testing.T
