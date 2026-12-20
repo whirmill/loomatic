@@ -215,3 +215,69 @@ func TestTheGuardCommandIsAManagedLoomuxInvocation(t *testing.T) {
 		t.Fatalf("%q: %s", command, got)
 	}
 }
+
+// #370: the guard also judges a foreground call that runs a harness non-interactively, so the prefilter spawns loomux
+// for a payload naming a harness as a word (a blank, a JSON-escaped quote or backslash after it), not for a `.claude/`
+// path or another word holding the name.
+func TestTheGuardPrefilterSpawnsLoomuxForAForegroundCallNamingAHarness(t *testing.T) {
+	home, err := os.MkdirTemp("", "bg-guard-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	if home, err = filepath.EvalSymlinks(home); err != nil || os.Chmod(home, 0o700) != nil {
+		t.Fatal(err)
+	}
+	loomux := filepath.Join(home, hconfig.Loomux)
+	executable(t, loomux, fakeLoomux)
+	command := must(hconfig.BgGuardCommand(home))
+	foreground := func(command string) string {
+		return `{"transcript_path":"/h/.claude/projects/x.jsonl","cwd":"/w/claude-tools","tool_name":"Bash",` +
+			`"tool_input":{"command":"` + command + `","run_in_background":false}}`
+	}
+	for _, item := range []struct {
+		name, payload string
+		env           []string
+		spawned       bool
+	}{
+		{"codex exec", foreground("codex exec --sandbox read-only x"), []string{"REX_BLOCK=b"}, true},
+		{"claude -p in Herdr", foreground("claude -p x"), []string{"HERDR_ENV=1"}, true},
+		{"agy, quoted", foreground(`\"agy\" --print x`), []string{"REX_BLOCK=b"}, true},
+		{"pi at the end", foreground("cd /w && pi"), []string{"REX_BLOCK=b"}, true},
+		{"codex after a newline", foreground(`make\ncodex\texec x`), []string{"REX_BLOCK=b"}, true},
+		{"no harness word", foreground("ls ~/.claude/ /w/claude-tools; pip install x"), []string{"REX_BLOCK=b"}, false},
+		{"outside", foreground("codex exec x"), nil, false},
+		{"switched off", foreground("codex exec x"), []string{"REX_BLOCK=b", "LOOMUX_BG_GUARD=0"}, false},
+	} {
+		os.Remove(loomux + ".log")
+		code, stdout, stderr := runGuard(t, command, item.payload, item.env...)
+		_, err := os.Stat(loomux + ".log")
+		if code != 0 || stderr != "" || (err == nil) != item.spawned || (stdout == "DENY\n") != item.spawned {
+			t.Errorf("%s: exit %d stdout %q stderr %q spawned %v", item.name, code, stdout, stderr, err == nil)
+		}
+	}
+}
+
+// The guard's earlier form (#332's, background calls only) is dropped by a sync and the current one added after the
+// user's groups (as for a settings.json synced before the guard), never doubled.
+func TestASyncReplacesTheBackgroundOnlyGuardForm(t *testing.T) {
+	h := newHygiene(t)
+	home := h.home
+	loomux := filepath.Join(home, hconfig.Loomux)
+	earlier := `[ "${LOOMUX_BG_GUARD:-}" != 0 ] && { [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` +
+		`[ -f '` + loomux + `' ] && [ -x '` + loomux + `' ] || exit 0; i=$(cat); case $i in ` +
+		`*'"run_in_background"'*true*) ;; *) exit 0;; esac; printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`
+	notify := firstCommand(must(hconfig.NotifyHooks(home)), "PreToolUse")
+	guard := must(hconfig.BgGuardCommand(home))
+	if guard == earlier {
+		t.Fatal("the guard command did not change")
+	}
+	settings := filepath.Join(home, ".claude/settings.json")
+	writeJSON(t, settings, py.NewObject("hooks", py.NewObject("PreToolUse", []any{
+		commandGroup("^AskUserQuestion$", notify), commandGroup("^Bash$", earlier), bashLocal()})))
+	syncTwice(t, home, "claude")
+	want := [][]string{{"^AskUserQuestion$", notify}, {"^Bash$", "local-hook"}, {"^Bash$", guard}}
+	if got := matcherGroups(t, settings, "PreToolUse"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("PreToolUse %q", got)
+	}
+}
