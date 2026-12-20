@@ -34,6 +34,16 @@ type fakeLane struct {
 	opened         func(*fakes.Pane)               // fields every pane OpenLane adds gets
 	onWaitState    func(target string, until []string, timeoutMS int) (string, string)
 	onPanes        func() []*jsonvalue.Object // Panes' rows, as a test writes them (malformed ones included)
+	onEvents       func(panes []string) (provider.EventStream, error)
+}
+
+// Events is the fake's event stream, or the test's stand-in.
+func (f *fakeLane) Events(panes []string) (provider.EventStream, error) {
+	if f.onEvents != nil {
+		f.record("events", strings.Join(panes, ","))
+		return f.onEvents(panes)
+	}
+	return f.Provider.Events(panes)
 }
 
 func (f *fakeLane) ServerID() (string, error) {

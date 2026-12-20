@@ -23,6 +23,10 @@ type Held struct {
 	panes       []string
 	Opened      int
 	woken       bool
+	// Paths are files beyond the trackers' own whose change wakes the follow (a watch's records); wake watches
+	// them and the trackers' files across rounds (CloseFiles stops it).
+	Paths []string
+	wake  *fileWake
 }
 
 // Get is the stream about panes, and whether it is new.
@@ -152,6 +156,8 @@ func followOn(mux LaneBackend, trackers []*Tracker, deadline time.Time, options 
 			break
 		}
 	}
+	wake, waker, done := followWake(trackers, options.Held)
+	defer done()
 	reconnects := 0
 	for range 5*max(1, len(trackers)) + Reconnects {
 		for _, tracker := range trackers {
@@ -172,7 +178,7 @@ func followOn(mux LaneBackend, trackers []*Tracker, deadline time.Time, options 
 			panes = append(panes, pane)
 		}
 		sort.Strings(panes)
-		found, why, done, err := followRound(mux, trackers, panes, deadline, options, files)
+		found, why, ended, err := followRound(mux, trackers, panes, deadline, options, files, wake, waker)
 		if err != nil {
 			if drop, ok := err.(*dropped); ok {
 				reconnects++
@@ -183,7 +189,7 @@ func followOn(mux LaneBackend, trackers []*Tracker, deadline time.Time, options 
 			}
 			return nil, "", err
 		}
-		if done {
+		if ended {
 			return found, why, nil
 		}
 	}
@@ -199,9 +205,11 @@ func ahead(tracker *Tracker) ([]Found, string) {
 	return nil, tracker.Error
 }
 
-// followRound is one subscription's round: its outcome (done), or not done when a lane's pane moved.
+// followRound is one subscription's round: its outcome (done), or not done when a lane's pane moved. A file wake
+// (wake, setting waker) judges the lanes at once when their files change, an acceleration only: the file and tick
+// backstops stay as they are without it.
 func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline time.Time, options FollowOptions,
-	files float64) ([]Found, string, bool, error) {
+	files float64, wake *fileWake, waker *provider.Waker) ([]Found, string, bool, error) {
 	var events provider.EventStream
 	fresh := true
 	var err error
@@ -211,6 +219,9 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 			return nil, "", false, err
 		}
 		defer events.Close()
+		if wake != nil {
+			events.WakeOn(waker)
+		}
 	} else {
 		events, fresh, err = options.Held.Get(mux, panes)
 		if err != nil {
@@ -244,6 +255,13 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 		}
 	}
 	for !moved {
+		if wake.take() { // taken before judging: a change from here on wakes the next Next
+			for _, tracker := range trackers {
+				// a sighting, not fresh: the wake does not say whose file changed, so each lane is judged only
+				// when its files' stats moved (one lane's write reads no other lane's files)
+				tracker.Sighted = true
+			}
+		}
 		now := laneNow()
 		if now.Sub(judged).Seconds() >= files {
 			judged = now

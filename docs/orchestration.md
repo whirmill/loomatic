@@ -230,8 +230,15 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 - **Job notice:** an idle lane on its own job without a result is reported after `LANE_JOB_NOTICE_S` (exit 4, the lane
   untouched).
 - Failed, settled, quiet and the job notice come once per send per caller, so a re-armed wait waits for the next change.
-  The result file is re-read on each state change and every `LANE_FILE_BACKSTOP_S`; a dropped stream is resubscribed,
-  then polled.
+  The result file and the checkpoints are judged on each state change, at once when either file changes (a file event,
+  below), and every `LANE_FILE_BACKSTOP_S`; a dropped stream is resubscribed, then polled.
+- **File events:** on the event bus a wait or watch also watches each lane's result file and checkpoints (a watch also
+  each lane's start and assignment records and its directory) with `shared.FileWatcher` (kqueue on macOS, inotify on
+  Linux), the same on Rex and Herdr: a checkpoint, a result written mid-work, or a send to or close of a watched lane
+  is seen at once (a lane writing continuously wakes it at most about every 0.1 s). File events only accelerate: the
+  ticks stay as backstops, unchanged (checkpoints every 15 s, a watch's records every 10 s, the result file every
+  `LANE_FILE_BACKSTOP_S`), for a file in a directory not yet made, a rewrite that leaves the file's size and time as
+  they were, or a watcher that is only the stat poll or breaks.
 
 ### Watching several lanes
 

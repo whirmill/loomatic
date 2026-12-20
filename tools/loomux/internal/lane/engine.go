@@ -331,6 +331,15 @@ func (t *Tracker) Due() *time.Time {
 
 // FilesStat is the stats of the files it is judged by.
 func (t *Tracker) FilesStat() []fileStat {
+	var rows []fileStat
+	for _, path := range t.FilePaths() {
+		rows = append(rows, statOf(path))
+	}
+	return rows
+}
+
+// FilePaths are the files it is judged by: its result file, its checkpoints log and the checkpoints' own file.
+func (t *Tracker) FilePaths() []string {
 	var paths []string
 	if t.Path != "" {
 		paths = append(paths, t.Path)
@@ -341,11 +350,7 @@ func (t *Tracker) FilesStat() []fileStat {
 	if t.Spec != nil && t.Spec.Truthy("file") {
 		paths = append(paths, expandUser(jsonvalue.Str(t.Spec.Value("file"))))
 	}
-	var rows []fileStat
-	for _, path := range paths {
-		rows = append(rows, statOf(path))
-	}
-	return rows
+	return paths
 }
 
 func sameStats(a, b []fileStat) bool {
