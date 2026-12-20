@@ -221,19 +221,33 @@ func NotifyHooks(home string) (Hooks, error) {
 		"Notification", py.NewObject("matcher", "permission_prompt", "hooks", []any{hook(command)})), nil
 }
 
-// BgGuardCommand is Claude Code's background-launch guard (PreToolUse on Bash, #332): a POSIX sh prefilter returns
-// at once, spawning nothing, when LOOMUX_BG_GUARD=0, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the
-// loomux binary, or when the payload asks for no background run; otherwise `loomux --as=bg-guard` judges it on the
-// payload and prints a denial. It always exits 0: a failing guard never blocks a call.
+// guardHarnesses are the harness names whose mention as a word makes the guard's prefilter spawn loomux for a
+// foreground call too (#370): after a character that is no letter, digit, `_`, `.` or `-` (or after a JSON `\n` or
+// `\t`), and before a blank, a quote, a backslash (a JSON escape) or a redirection; so a `.claude/` path, a word ending
+// in the name (`my-api`, `typescript-claude`) or `claude-tools` spawns nothing.
+var guardHarnesses = []string{"codex", "claude", "agy", "pi"}
+
+// guardBefore and guardAfter are the prefilter's word boundaries around a harness name (sh case pattern classes).
+const guardBefore, guardAfter = `[!a-zA-Z0-9_.-]`, `[\ \"\'\\\<\>]`
+
+// BgGuardCommand is Claude Code's background-launch guard (PreToolUse on Bash, #332, #370): a POSIX sh prefilter
+// returns at once, spawning nothing, when LOOMUX_BG_GUARD=0, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1),
+// without the loomux binary, or when the payload neither asks for a background run nor names a harness as a word;
+// otherwise `loomux --as=bg-guard` judges it on the payload and prints a denial. It always exits 0: a failing guard
+// never blocks a call.
 func BgGuardCommand(home string) (string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
 		return "", err
 	}
 	loomux := paths[0]
+	patterns := []string{`*'"run_in_background"'*true*`}
+	for _, name := range guardHarnesses {
+		patterns = append(patterns, `*`+guardBefore+name+guardAfter+`*`, `*\\[nt]`+name+guardAfter+`*`)
+	}
 	return `[ "${LOOMUX_BG_GUARD:-}" != 0 ] && { [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` +
-		executable(loomux) + ` || exit 0; i=$(cat); case $i in *'"run_in_background"'*true*) ;; *) exit 0;; esac; ` +
-		`printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
+		executable(loomux) + ` || exit 0; i=$(cat); case $i in ` + strings.Join(patterns, "|") +
+		`) ;; *) exit 0;; esac; printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
 }
 
 // LoomuxHooks is Claude Code's loomux groups, owned together so that no sync of one drops the other (DropHookMatching

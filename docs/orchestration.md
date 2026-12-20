@@ -19,6 +19,13 @@ syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backen
   subagent profile.
 - **The coordinator** owns authority, questions, verification and integration. A root session is a scoped assignment,
   not permission to start a backlog. Lanes never delegate, except a [coordinator lane](#8-coordinators).
+- **Delegation is a lane** ([#370](https://github.com/whirmill/loomatic/issues/370)). A root delegates or reviews only
+  by `lane start --role`: running another harness non-interactively (`codex exec|e|review`, `claude -p|--print|--bg`,
+  `agy -p|--print|--prompt`, `pi -p|--print|--mode json|rpc`), directly or as a `loomux-job`, skips the role's route,
+  the brief, the result file and the model-line check, and has put reviews on models unfit for review. A project
+  command that says otherwise (a `.claude/commands/*.md` running `codex exec`) changes nothing; a run the user asks for
+  is no delegation. Inside Rex or Herdr Claude Code's `bg-guard` hook denies such a command, naming `lane start <name>
+  --role review` ([background launches](loomux.md#background-launches)).
 - **Authority is the brief.** The contract, the coordinator's review and the server's rules (rulesets, required checks)
   are the controls; the strongest guarantee is a credential the lane does not have (logins and credentials are the
   user's). Production data writes need explicit authority from the user, the brief or the project, and a read-only
@@ -312,7 +319,8 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   command and the failing assertion in the PR; the reviewer or coordinator audits it.
 - **Never weakened:** no test is weakened, skipped or deleted to make a change pass; disputes go to the coordinator.
 - **Cross-vendor review:** a behavioral or risky change gets one read-only reviewer of another vendor (route `review` to
-  another vendor than `writer`; review the `review` vendor's own work with explicit flags of another). It runs
+  another vendor than `writer`; review the `review` vendor's own work with `--route N`, another vendor's entry of the
+  review chain), started by `lane start --role review`, never with a harness or model chosen by hand. It runs
   `--read-only` in its own [pinned worktree](#the-worktree), reading the diff, tests and acceptance criteria, never the
   writer's transcript. Pure deletions and mechanical moves: the coordinator. A metered route needs the user's decision.
 
@@ -341,7 +349,8 @@ Pending, skipped or failed CI is never passing.
 ## 7. Routing and spend
 
 Which harness, model and effort a lane runs is the user's choice: each machine's routing table maps roles to routes,
-so briefs, skills and contracts name roles, never models. Explicit choices win; nothing switches model, provider or
+so briefs, skills and contracts name roles, never models. Explicit choices win, except a review's harness and model,
+which only its chain chooses; nothing switches model, provider or
 harness by itself except a new start walking a chain the user declared, always reported
 ([principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)).
 
@@ -350,7 +359,13 @@ harness by itself except a new start walking a chain the user declared, always r
 `${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml`, machine-local; copy [`routing.example.toml`](../tools/loomux/routing.example.toml).
 Per role one `[roles.<role>]` route (`kind`: `agy`, `claude`, `codex` or `pi`; optional `model`, `effort`) or a chain
 `[[roles.<role>.routes]]` of 1 to 6 distinct routes. `--role` passes the route and prints `role <role>: <kind> / <model>
-/ <effort>`; explicit `--model`/`--effort` win and pin entry 1, an explicit `--kind` must be the role's. `lane route
+/ <effort>`; explicit `--model`/`--effort` win and pin entry 1, an explicit `--kind` must be the role's. A `review`
+start takes an explicit `--kind` or `--model` only as a route of its chain (a later entry's: `--route N`) or a
+`[[billing.listed]]` review model, and that one only as `--kind pi --model <listed review model>`: it starts that model
+alone whenever the chain has a Pi route, whatever route 1's kind (its effort that Pi route's; an added `--effort` is an
+explicit override, which `metered = "listed"` refuses), metered and reported, under the billing checks (`metered`,
+`max_effort`). A bare `--model <listed review model>` is refused naming `--kind pi --model`, a chain without a Pi route
+refuses both forms, and anything else is refused too, each naming `lane route review` (#370). `lane route
 [<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now. Refused before
 anything is created: an unknown role, a missing table or entry, an unknown key, a bad chain, a `pi` route without a
 model, an unlisted metered fallback, an effort above `max_effort`. Roles without a route start with explicit flags.
@@ -459,7 +474,10 @@ effort = "high"
   (`route`) in the start record, `status` and `result`. With `--machine` the walk runs here, each entry checked there.
   The former `[roles.<role>.fallback]` is read as a chain of two, with a deprecation warning.
 - **Flags.** `--route N` takes entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume` pin entry
-  1; `--route` and `--no-fallback` need `--role` and exclude each other and `--resume`; `--fallback` is retired.
+  1; `--route` and `--no-fallback` need `--role` and exclude each other and `--resume`; `--fallback` is retired. For
+  `review`, an explicit `--kind`/`--model` off the chain is refused unless it is `--kind pi --model <listed review
+  model>` with a Pi route in the chain (a bare `--model <listed>` is refused naming that form): a review's harness and
+  model are never chosen by hand (the owner's decision, #370; other roles keep their explicit flags).
 - **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
   set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
   Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
@@ -627,8 +645,8 @@ auto-yield rescues a slow one); (2) **`loomux-job`** for long one-shot jobs (bui
 downloads): `loomux-job run <name> -- <command>` returns at once, waited on per harness like a lane ([loomux-job](loomux.md#loomux-job)),
 taking no lane budget; (3) **`loomux-service`** for servers and watchers ([loomux-service](loomux.md#rex-service),
 [on Herdr](herdr.md#persistent-services)), Docker for databases. Native background tasks host only these waits: inside Rex or
-Herdr Claude Code's `bg-guard` hook denies any other background launch
-([background launches](loomux.md#background-launches)). **Never background a command with `&`.**
+Herdr Claude Code's `bg-guard` hook denies any other background launch, and a harness run non-interactively in the
+foreground or background alike ([background launches](loomux.md#background-launches)). **Never background a command with `&`.**
 
 ## 11. Settings and state
 

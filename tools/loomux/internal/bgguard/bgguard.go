@@ -1,6 +1,7 @@
 // Package bgguard is Claude Code's background-launch guard (#332): a PreToolUse hook on Bash, run as `loomux
 // --as=bg-guard` with the hook payload (JSON) on stdin. Inside Rex or Herdr (REX_BLOCK set, or HERDR_ENV=1; lanes
-// included) it denies a Bash call whose tool_input.run_in_background is true unless its command is an allowed wait:
+// included) it denies a Bash call that runs a harness non-interactively, foreground or background (the headless check,
+// #370, headless.go), and a Bash call whose tool_input.run_in_background is true unless its command is an allowed wait:
 // `lane wait|watch`, `lane send` without a --no-wait flag, or `loomux-job wait`. Launches go through
 // `loomux-job run` (one-shot work) or `loomux-service start` (servers and watchers), which own a pane, a log and a
 // notification; the harness's background mode only waits on them.
@@ -79,16 +80,16 @@ func Main(_ []string, d Deps) (code int) {
 		fmt.Fprintln(stderr, "loomux bg-guard: unreadable or oversized payload, call allowed")
 		return 0
 	}
-	deny, err := Decide(data)
+	reason, err := Decide(data)
 	if err != nil {
 		fmt.Fprintf(stderr, "loomux bg-guard: %v, call allowed\n", err)
 		return 0
 	}
-	if deny {
+	if reason != "" {
 		encoder := json.NewEncoder(stdout) // one line; the reason's <name> kept as is
 		encoder.SetEscapeHTML(false)
 		encoder.Encode(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PreToolUse",
-			"permissionDecision": "deny", "permissionDecisionReason": Reason}})
+			"permissionDecision": "deny", "permissionDecisionReason": reason}})
 	}
 	return 0
 }
@@ -101,32 +102,40 @@ func Active(env shared.Env) bool {
 	return env.Get("REX_BLOCK") != "" || env.Get("HERDR_ENV") == "1"
 }
 
-// Decide is whether a PreToolUse payload is a background launch to deny; an error for malformed input.
-func Decide(data []byte) (bool, error) {
+// Decide is the deny reason for a PreToolUse payload, "" to allow it; an error for malformed input. A call that runs a
+// harness non-interactively is denied with HeadlessReason, foreground or background (#370); a background launch that
+// is no allowed wait with Reason.
+func Decide(data []byte) (string, error) {
 	var payload struct {
 		ToolName  *string         `json:"tool_name"`
 		ToolInput json.RawMessage `json:"tool_input"`
 	}
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return false, fmt.Errorf("malformed payload JSON")
+		return "", fmt.Errorf("malformed payload JSON")
 	}
 	if payload.ToolName != nil && *payload.ToolName != "Bash" {
-		return false, nil
+		return "", nil
 	}
 	var input struct {
 		Command    *string `json:"command"`
 		Background any     `json:"run_in_background"`
 	}
 	if len(payload.ToolInput) == 0 || json.Unmarshal(payload.ToolInput, &input) != nil {
-		return false, fmt.Errorf("malformed tool_input")
+		return "", fmt.Errorf("malformed tool_input")
+	}
+	if input.Command != nil && Headless(*input.Command) != "" {
+		return HeadlessReason, nil
 	}
 	if input.Background != true && input.Background != "true" {
-		return false, nil
+		return "", nil
 	}
 	if input.Command == nil {
-		return false, fmt.Errorf("tool_input.command missing")
+		return "", fmt.Errorf("tool_input.command missing")
 	}
-	return !AllowedWait(*input.Command), nil
+	if AllowedWait(*input.Command) {
+		return "", nil
+	}
+	return Reason, nil
 }
 
 // jobCommands are the job commands whose `wait` is an allowed background wait (loomux-service has no wait): the

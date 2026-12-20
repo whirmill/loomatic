@@ -492,7 +492,8 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 | Antigravity | none | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
 | Pi | none needed | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
 
-`bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It denies
+`bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It
+first denies a non-interactive harness run, foreground or background ([below](#non-interactive-harness-runs)); then it denies
 a Bash call with `tool_input.run_in_background` true unless the command is `lane wait|watch`, `lane send` without a
 `--no-wait` flag (as `internal/cli` reads it: `--no-w` up to `--no-wait`; the shorter `--n`, `--no` and `--no-` are
 ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
@@ -521,12 +522,49 @@ The denial (Claude Code's `permissionDecision: deny`, exit 0) names `loomux-job 
 command line rule. It fails open: malformed input or an internal error is a diagnostic on stderr and exit 0, never
 exit 2. Its hook command is a POSIX `sh`
 prefilter that returns without spawning `loomux` when `LOOMUX_BG_GUARD=0` (the user's switch, in Claude Code's own
-environment), outside Rex and Herdr, without the binary, or when the payload asks for no background run. A future
-Claude Code that renames `run_in_background` makes the guard a silent no-op: check the field on a pin bump.
+environment), outside Rex and Herdr, without the binary, or when the payload neither asks for a background run nor
+names a harness as a word: `codex`, `claude`, `agy` or `pi` after a character that is no letter, digit, `_`, `.` or `-`
+(or a JSON `\n`/`\t`) and before a blank, a quote, a backslash (a JSON escape) or a redirection; a `.claude/` path,
+`my-api` or `claude-tools` does not count, nor a name the shell assembles (`c\odex`, `co''dex`, `$H`), which is left to
+the contract. A future Claude Code that renames `run_in_background` makes the
+background check a silent no-op: check the field on a pin bump.
 
-Tests: `tools/loomux/internal/bgguard`'s decision table and fail-open cases, `tools/loomux/cmd/loomux/bg_guard_test.go`
-(the binary's entry) and `tools/installer/internal/hconfig/bg_guard_hooks_test.go` (the prefilter, the merge of several
-matcher groups per event, the notifier and the guard across syncs).
+#### Non-interactive harness runs
+
+A root delegates and reviews only by `lane start --role` ([#370](https://github.com/whirmill/loomatic/issues/370),
+[delegation is a lane](orchestration.md#1-the-model)). The same `bg-guard` entry and hook line judge every Bash call,
+foreground or background, before the wait allow-list: one hook per harness, one payload read, and a background
+`codex exec` gets the lane advice, never the `loomux-job run` one (which once steered a root to `loomux-job run ...
+-- codex exec`). It denies, with a message naming `lane start <name> --role review` and no job command, a command that
+runs these forms (each harness's `--help`: codex-cli 0.177, Claude Code 2.1, agy 1.5.28, pi 1.9):
+
+| Harness | Denied | Allowed |
+|---|---|---|
+| `codex` | the subcommand `exec`, its alias `e`, `review` (after the global options, values skipped) | a bare or prompted start, `resume`, `login`, `logout`, `help`, any other subcommand |
+| `claude` | `-p`, `--print`, a `-cp` cluster, `--bg`, `--background` | a start, `--continue`, `auth`, `mcp` and the other subcommands (as the first word after the name, never an option's value; so for agy and pi) |
+| `agy` | `-p`, `--print`, `--prompt` (one or two dashes, `=value` but `=false`) | a start, `-i`/`--prompt-interactive`, `login` and the other subcommands |
+| `pi` | `-p`, `--print`, `--mode json`, `--mode rpc` | a start, `--mode text`, `auth` and the other subcommands |
+
+`-h`, `--help`, `-help`, `-v`, `-V`, `--version` allow any of them; words after `--` are a prompt. The command word is
+matched by base name in every simple command the reader finds: chained, piped or on its own line; inside `$(...)`,
+backticks, `(...)`, `{ ...; }`, `<(...)`, an `if`/`while` body; after `VAR=value`, `!`, `env` (`-i`, `-u`, `-C`, `-P`,
+`-S` split; its `VAR=value` even with an expansion), `command` (not `-v`/`-V`), `exec`, `nohup`, `nice`, `time`,
+`timeout`, `gtimeout`; and as the command of `loomux-job
+run ... --`, `loomux-service start ... --`, `lane-heavy`, or a `sh`/`bash`/`zsh`/`dash`/`ksh` `-c` string. Here-document
+bodies and comments are data; a word in another command's arguments (`grep "codex exec" file`) is not a run.
+
+Unlike the wait allow-list it reads leniently and denies only what it reads with certainty: the command word and the
+words that select the mode hold no expansion, glob or brace (`"$(cat brief)"` as a prompt is fine; `$H exec` or
+`codex "$SUB"` is not read). Anything else is allowed: it fails open, as on malformed input, since failing closed would
+deny every command holding a `$`. It stops a confused root, not a hostile one; `xargs`, `sudo`, `script`, a script file
+or a here-document fed to a shell are not followed. The lane engine's own starts never pass through it. Codex,
+Antigravity and Pi have no such hook (the table above); there the contract is the control. A run the user asks for,
+they type themselves, in their own shell.
+
+Tests: `tools/loomux/internal/bgguard`'s decision tables (`bgguard_test.go`, `headless_test.go`) and fail-open cases,
+`tools/loomux/cmd/loomux/bg_guard_test.go` (the binary's entry) and `tools/installer/internal/hconfig/bg_guard_hooks_test.go`
+(the prefilter, foreground harness payloads included, the merge of several matcher groups per event, the notifier and
+the guard across syncs, the replacement of the background-only form).
 
 ### loomux-job on Herdr
 

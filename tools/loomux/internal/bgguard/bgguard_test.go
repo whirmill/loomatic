@@ -488,7 +488,7 @@ func TestDecideJudgesOnlyExplicitBackgroundCalls(t *testing.T) {
 		{"no command", `{"tool_name":"Bash","tool_input":{"run_in_background":true}}`, false, true},
 	} {
 		deny, err := Decide([]byte(item.payload))
-		if deny != item.deny || (err != nil) != item.err {
+		if (deny != "") != item.deny || (err != nil) != item.err {
 			t.Errorf("%s: deny %v err %v", item.name, deny, err)
 		}
 	}

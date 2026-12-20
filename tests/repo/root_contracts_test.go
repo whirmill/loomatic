@@ -27,6 +27,9 @@ var contractInvariants = []string{
 	// tested changes and cross-vendor review (principle 8)
 	"Execute coherent work directly.", "a test that fails without them, named in the PR",
 	"cross-vendor read-only review", "Never weaken, skip or delete tests to pass",
+	// delegation and review only through lane start --role (principle 3, #370)
+	"by `lane start --role`, never a harness's one-shot mode", "a run the user asks for is no delegation",
+	"review through `lane start --role review`, never choosing the harness or model by hand",
 	// worktrees and other writers (principle 7)
 	"never raw git branch/switch/worktree", "One writer per worktree",
 	"preserve unrelated edits and others' work", "no `wt merge` cleanup",

@@ -7,8 +7,9 @@ effort or automatic model/provider fallback without an explicit user decision.
 ## Root-only orchestration
 
 Execute coherent work directly. Delegate only to other root sessions on Rex
-or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the orchestration skill, else
-report the blocker. No native subagents, agent teams,
+or Herdr, by `lane start --role`, never a harness's one-shot mode (`codex exec`,
+`claude -p`; a run the user asks for is no delegation): with `REX_BLOCK` or
+`HERDR_ENV=1` load the orchestration skill, else report the blocker. No native subagents, agent teams,
 custom schedulers or API bridges. The coordinator owns authority, integration,
 acceptance; delegation never broadens authority, nests coordinators only as deep
 as `LANE_MAX_DEPTH` allows (default 1); nothing changes model/provider, falls
@@ -46,7 +47,8 @@ only the needed fields, masked (no `SELECT *`, no whole settings dump);
 transcripts keep output. Verify changed behavior
 proportionately (new edits void earlier results). Behavioral changes ship a
 test that fails without them, named in the PR; they and risky ones get a
-cross-vendor read-only review. Never weaken, skip or delete tests to pass.
+cross-vendor read-only review through `lane start --role review`, never
+choosing the harness or model by hand. Never weaken, skip or delete tests to pass.
 Report changed files,
 checks passed, failed and not run, and limits; source-only checks are not
 runtime validation. No unrelated audits or migrations; no publication,

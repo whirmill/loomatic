@@ -87,8 +87,13 @@ func TestBillingListedThereButNotHereStartsWithTheRouteResolvedHere(t *testing.T
 
 func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 	f := newForward(t)
-	f.tables(forwardRoutes+forwardListed, forwardRoutes+forwardListed)
 	for _, extra := range [][]string{{"--kind", "pi", "--model", "openrouter/vendor/model-a"}, {"--role", "review", "--model", "openrouter/vendor/model-a"}} {
+		// Not listed here, so the review's bare --model of route 1's model is no listed review model here (#370 review:
+		// a listed one is refused here, naming --kind pi --model) and reaches the billing check there.
+		f.tables(forwardRoutes+forwardDenied, forwardRoutes+forwardListed)
+		if extra[0] == "--kind" {
+			f.tables(forwardRoutes+forwardListed, forwardRoutes+forwardListed)
+		}
 		refused := f.lane(append(append([]string{"start", "fix-x"}, extra...), "--cwd", f.worktree, "--machine", "box2"), f.peerConfig())
 		why := "explicit --model override the role's route"
 		if extra[0] == "--kind" {
@@ -101,6 +106,22 @@ func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 	}
 	if exists(f.base+"/pi.log") || !f.noTabThere() || exists(f.lanes+"/fix-x/.meta/forward.json") {
 		t.Error("something was made")
+	}
+}
+
+// A review start's hand-chosen model is refused here, before anything goes to the machine (#370 review): a bare --model
+// of a model listed here names --kind pi --model, a model off the chain names `lane route review`.
+func TestAReviewModelChosenByHandIsRefusedHereBeforeForwarding(t *testing.T) {
+	f := newForward(t)
+	f.tables(forwardRoutes+forwardListed, forwardRoutes+forwardListed)
+	for model, words := range map[string]string{"openrouter/vendor/model-a": "starts only as --kind pi --model openrouter/vendor/model-a",
+		"openrouter/vendor/model-b": "--model openrouter/vendor/model-b is no route of role review's chain"} {
+		refused := f.lane([]string{"start", "fix-x", "--role", "review", "--model", model, "--cwd", f.worktree, "--machine", "box2"},
+			f.peerConfig())
+		if refused.code == 0 || !strings.Contains(refused.stderr, words) || !strings.Contains(refused.stderr, "`lane route review`") ||
+			len(f.peerCalls()) != 0 || exists(f.base+"/pi.log") || exists(f.lanes+"/fix-x/.meta/forward.json") {
+			t.Error(model, refused, f.peerCalls())
+		}
 	}
 }
 

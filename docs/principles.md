@@ -301,6 +301,21 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   started is the contract's, not code's. `tools/loomux/internal/lane/subcoord_test.go` checks the role on every harness,
   the depth, tree, cascade and escalation, and `subtree_test.go` and `subtree_rex_test.go` the rest on Rex and
   Herdr, local and `--machine`.
+- Delegation and review only by `lane start --role` (#370): `contracts/common/orchestration.md`'s "by `lane start
+  --role`, never a harness's one-shot mode" and "a run the user asks for is no delegation", and
+  `contracts/common/work.md`'s "review through `lane start --role review`, never choosing the harness or model by
+  hand", are invariants in `tests/repo/root_contracts_test.go`; the orchestration skill's wording is checked in
+  `tests/repo/installer_sources_test.go`. Claude Code inside Rex or Herdr: the `bg-guard` hook denies a Bash call that
+  runs a harness non-interactively (`codex exec|e|review`, `claude -p|--print|--bg`, `agy -p|--print|--prompt`, `pi
+  -p|--print|--mode json|rpc`), foreground or background, directly, through wrappers, `loomux-job run`, `lane-heavy` or a
+  `-c` string, naming `lane start <name> --role review` (`tools/loomux/internal/bgguard/headless.go`, tested in
+  `headless_test.go`, the prefilter in `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). It denies only what it
+  reads with certainty and fails open otherwise: a guard against a confused root, not a hostile one; Codex, Antigravity
+  and Pi have no such hook ([background launches](loomux.md#background-launches)), the contract is the control there.
+  `lane start --role review` refuses an explicit `--kind`/`--model` off the review chain that is no listed review model
+  (only `--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming
+  `lane route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
+  `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex); a start without `--role` is not a review to it.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
@@ -564,7 +579,7 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
   control.
 - Claude Code inside Rex or Herdr: the `bg-guard` PreToolUse hook (`tools/loomux/internal/bgguard`, wired by
   `tools/installer/internal/claudecfg` through `hconfig.LoomuxHooks`) denies a `run_in_background` launch that is no
-  lane or job wait; it fails open (`tools/loomux/internal/bgguard/bgguard_test.go`,
+  lane or job wait (and a non-interactive harness run, principle 3); it fails open (`tools/loomux/internal/bgguard/bgguard_test.go`,
   `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). Codex, Antigravity and Pi have no such hook
   ([background launches](loomux.md#background-launches)); "servers and watchers with `loomux-service start`" and
   "harness background mode only waits" are invariants in `tests/repo/root_contracts_test.go`.
