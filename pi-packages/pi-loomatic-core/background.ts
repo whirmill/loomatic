@@ -246,7 +246,7 @@ export function watchTarget(path: string): string {
  * unref'd timers); `close` (session_shutdown) closes every watcher.
  */
 export function watchRecords(dirs: () => string[], changed: () => void, open: typeof watch = watch) {
-	const watchers = new Map<string, { watcher: FSWatcher; id: string }>();
+	const watchers = new Map<string, { watcher: FSWatcher; id: string; gone: boolean }>();
 	let pending: NodeJS.Timeout | undefined;
 	let settle: NodeJS.Timeout | undefined;
 	let closed = false;
@@ -276,8 +276,9 @@ export function watchRecords(dirs: () => string[], changed: () => void, open: ty
 		const targets = dirs();
 		const wanted = new Set(targets.map(watchTarget));
 		for (const [path, entry] of watchers) {
-			// A directory removed or replaced since its watch was opened is watched again (or through its parent).
-			if (wanted.has(path) && entry.id === identity(path)) continue;
+			// A directory removed or replaced since its watch was opened is watched again (or through its parent); so is one
+			// whose watch reported its own removal or rename, even when a new directory reuses its inode (Linux).
+			if (wanted.has(path) && !entry.gone && entry.id === identity(path)) continue;
 			entry.watcher.close();
 			watchers.delete(path);
 		}
@@ -285,15 +286,20 @@ export function watchRecords(dirs: () => string[], changed: () => void, open: ty
 		for (const path of wanted) {
 			if (watchers.has(path)) continue;
 			const counts = relevant(path, targets);
+			const self = basename(path);
+			const entry = { watcher: undefined as unknown as FSWatcher, id: identity(path), gone: false };
 			try {
-				const watcher = open(path, { persistent: false }, (_event, filename) => {
+				const watcher = open(path, { persistent: false }, (event, filename) => {
+					// An event about the watched directory itself (no name, or its own name on a rename): its watch may be dead.
+					if (typeof filename !== "string" || (event === "rename" && filename === self)) entry.gone = true;
 					if (counts(filename)) fire();
 				});
+				entry.watcher = watcher;
 				watcher.on("error", () => {
 					watcher.close();
 					if (watchers.get(path)?.watcher === watcher) watchers.delete(path);
 				});
-				watchers.set(path, { watcher, id: identity(path) });
+				watchers.set(path, entry);
 				opened = true;
 			} catch {}
 		}
