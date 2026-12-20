@@ -88,7 +88,8 @@ func TestTheListedReviewRoutePassesAndItsVariantsAreRefused(t *testing.T) {
 		words string
 	}{
 		{[]string{"--role", "coordinator"}, "no [[billing.listed]] has role coordinator"},
-		{[]string{"--role", "review", "--model", "openrouter-alt/vendor/model-b"}, "explicit --model override"},
+		// an unlisted model off the chain: refused earlier, as a review model chosen by hand (#370)
+		{[]string{"--role", "review", "--model", "openrouter-alt/vendor/model-b"}, "is no route of role review's chain"},
 		{[]string{"--role", "review", "--model", "openrouter-alt/vendor/model-a"}, "explicit --model override"},
 		{[]string{"--role", "review", "--effort", "medium"}, "explicit --effort override"},
 		{[]string{"--kind", "pi", "--model", "openrouter-alt/vendor/model-a"}, "started without --role"},

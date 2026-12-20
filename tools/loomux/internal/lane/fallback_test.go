@@ -321,8 +321,9 @@ func TestTheFailureSaysWhichItIs(t *testing.T) {
 // the start refuses or forwards it as given; a route's model the table leaves out is not given.
 func TestTakeKeepsAModelOrEffortGivenEmptyAsGiven(t *testing.T) {
 	r := newRoutingTables(t)
-	path := r.table("[roles.review]\nkind = \"claude\"\nmodel = \"claude-a\"\n")
-	args := &RoleArgs{Role: "review", HasModel: true, HasEffort: true}
+	// writer, not review: a review refuses a model chosen by hand (#370), an empty one included
+	path := r.table("[roles.writer]\nkind = \"claude\"\nmodel = \"claude-a\"\n")
+	args := &RoleArgs{Role: "writer", HasModel: true, HasEffort: true}
 	plan, err := Plan(args, path)
 	if err != nil {
 		t.Fatal(err)

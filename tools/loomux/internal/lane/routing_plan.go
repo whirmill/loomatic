@@ -92,10 +92,10 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 		path = TablePath()
 	}
 	role := args.Role
-	chains := Chains{Of: map[string][]Route{}}
+	chains, billing := Chains{Of: map[string][]Route{}}, DefaultBilling()
 	if !(contains(ExplicitRoles, role) && !isFile(path)) {
 		var err error
-		if chains, err = LoadTable(path); err != nil {
+		if chains, billing, err = ReadTable(path); err != nil {
 			return nil, err
 		}
 	}
@@ -126,6 +126,11 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 		}
 		return &RoutePlan{Role: role, Routes: chain, Path: path, Mode: "pinned", OffReason: fmt.Sprintf("--route %d",
 			number), Routed: true, Pinned: number - 1}, nil
+	}
+	if role == ReviewRole && (args.HasKind || args.HasModel) {
+		if err := reviewPin(args, chain, billing, path); err != nil {
+			return nil, err
+		}
 	}
 	first := chain[0]
 	if args.HasKind && args.Kind != first.Kind {
@@ -174,6 +179,55 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 	}
 	return &RoutePlan{Role: role, Routes: routes, Explicit: explicit, Path: path, Mode: mode, OffReason: off,
 		Routed: true}, nil
+}
+
+// ReviewRole is the role whose harness and model are never chosen by hand (#370): an explicit --kind or --model takes
+// only a route of its chain or a [[billing.listed]] review model.
+const ReviewRole = "review"
+
+// reviewPin refuses a review start whose explicit --kind/--model is no entry of the chain and no listed review model
+// (on route 1's kind, Pi); a later entry's kind (with its model, or alone) is pointed to --route N.
+func reviewPin(args *RoleArgs, chain []Route, billing Billing, path string) error {
+	kind, model := chain[0].Kind, chain[0].Model
+	if args.HasKind {
+		kind = args.Kind
+	}
+	if args.HasModel {
+		model = args.Model
+	}
+	var given []string
+	if args.HasKind {
+		given = append(given, "--kind "+args.Kind)
+	}
+	if args.HasModel {
+		given = append(given, "--model "+args.Model)
+	}
+	for number, route := range chain {
+		if route.Kind == kind && (!args.HasModel && number > 0 || sameModel(kind, route.Model, model)) {
+			if kind == chain[0].Kind {
+				return nil
+			}
+			return Fail("%s is route %d of role %s's chain in %s: start it with --route %d (`lane route %s` shows the "+
+				"chain)", strings.Join(given, " "), number+1, ReviewRole, path, number+1, ReviewRole)
+		}
+	}
+	if pi := PiRouteOf(model); kind == "pi" && kind == chain[0].Kind && pi != nil &&
+		billing.lists(Listed{ReviewRole, pi.Provider, pi.Model}) {
+		return nil
+	}
+	return Fail("%s is no route of role %s's chain in %s and no [[billing.listed]] review model: a review runs on its "+
+		"route chain, never on a harness or model chosen by hand (`lane route %s` shows the chain; --route N starts "+
+		"its entry N)", strings.Join(given, " "), ReviewRole, path, ReviewRole)
+}
+
+// sameModel is whether two models of kind are one: a Pi model's thinking suffix aside.
+func sameModel(kind, a, b string) bool {
+	if kind == "pi" {
+		if first, second := PiRouteOf(a), PiRouteOf(b); first != nil && second != nil {
+			return first.Provider == second.Provider && first.Model == second.Model
+		}
+	}
+	return a == b
 }
 
 // explicitPlan is an ExplicitRoles role without [roles.<role>]: the caller's --kind, --model and --effort.
