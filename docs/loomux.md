@@ -523,8 +523,10 @@ command line rule. It fails open: malformed input or an internal error is a diag
 exit 2. Its hook command is a POSIX `sh`
 prefilter that returns without spawning `loomux` when `LOOMUX_BG_GUARD=0` (the user's switch, in Claude Code's own
 environment), outside Rex and Herdr, without the binary, or when the payload neither asks for a background run nor
-names a harness as a word (`codex`, `claude`, `agy` or `pi` followed by a blank, or by a quote or backslash as JSON
-escapes them; a `.claude/` path does not count). A future Claude Code that renames `run_in_background` makes the
+names a harness as a word: `codex`, `claude`, `agy` or `pi` after a character that is no letter, digit, `_`, `.` or `-`
+(or a JSON `\n`/`\t`) and before a blank, a quote, a backslash (a JSON escape) or a redirection; a `.claude/` path,
+`my-api` or `claude-tools` does not count, nor a name the shell assembles (`c\odex`, `co''dex`, `$H`), which is left to
+the contract. A future Claude Code that renames `run_in_background` makes the
 background check a silent no-op: check the field on a pin bump.
 
 #### Non-interactive harness runs

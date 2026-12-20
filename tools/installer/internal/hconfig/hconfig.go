@@ -221,9 +221,14 @@ func NotifyHooks(home string) (Hooks, error) {
 		"Notification", py.NewObject("matcher", "permission_prompt", "hooks", []any{hook(command)})), nil
 }
 
-// guardHarnesses are the harness names whose mention, followed by a blank, a quote or a backslash (a JSON escape),
-// makes the guard's prefilter spawn loomux for a foreground call too (#370): a `.claude/` path does not.
+// guardHarnesses are the harness names whose mention as a word makes the guard's prefilter spawn loomux for a
+// foreground call too (#370): after a character that is no letter, digit, `_`, `.` or `-` (or after a JSON `\n` or
+// `\t`), and before a blank, a quote, a backslash (a JSON escape) or a redirection; so a `.claude/` path, a word ending
+// in the name (`my-api`, `typescript-claude`) or `claude-tools` spawns nothing.
 var guardHarnesses = []string{"codex", "claude", "agy", "pi"}
+
+// guardBefore and guardAfter are the prefilter's word boundaries around a harness name (sh case pattern classes).
+const guardBefore, guardAfter = `[!a-zA-Z0-9_.-]`, `[\ \"\'\\\<\>]`
 
 // BgGuardCommand is Claude Code's background-launch guard (PreToolUse on Bash, #332, #370): a POSIX sh prefilter
 // returns at once, spawning nothing, when LOOMUX_BG_GUARD=0, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1),
@@ -238,7 +243,7 @@ func BgGuardCommand(home string) (string, error) {
 	loomux := paths[0]
 	patterns := []string{`*'"run_in_background"'*true*`}
 	for _, name := range guardHarnesses {
-		patterns = append(patterns, `*'`+name+` '*`, `*'`+name+`"'*`, `*'`+name+`\'*`)
+		patterns = append(patterns, `*`+guardBefore+name+guardAfter+`*`, `*\\[nt]`+name+guardAfter+`*`)
 	}
 	return `[ "${LOOMUX_BG_GUARD:-}" != 0 ] && { [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` +
 		executable(loomux) + ` || exit 0; i=$(cat); case $i in ` + strings.Join(patterns, "|") +

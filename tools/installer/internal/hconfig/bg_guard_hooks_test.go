@@ -246,6 +246,28 @@ func TestTheGuardPrefilterSpawnsLoomuxForAForegroundCallNamingAHarness(t *testin
 		{"pi at the end", foreground("cd /w && pi"), []string{"REX_BLOCK=b"}, true},
 		{"codex after a newline", foreground(`make\ncodex\texec x`), []string{"REX_BLOCK=b"}, true},
 		{"no harness word", foreground("ls ~/.claude/ /w/claude-tools; pip install x"), []string{"REX_BLOCK=b"}, false},
+		// #370 review: single-quoted names, attached redirections, paths and substitutions spawn it too
+		{"codex, single-quoted", foreground("'codex' exec x"), []string{"REX_BLOCK=b"}, true},
+		{"codex, attached redirection", foreground("codex</dev/null exec x"), []string{"REX_BLOCK=b"}, true},
+		{"claude, attached output", foreground("claude>out -p x"), []string{"REX_BLOCK=b"}, true},
+		{"codex by path", foreground("/opt/bin/codex exec x"), []string{"REX_BLOCK=b"}, true},
+		{"claude in a substitution", foreground("x=$(claude -p y)"), []string{"REX_BLOCK=b"}, true},
+		{"pi in a single-quoted sh -c", foreground("sh -c 'pi -p x'"), []string{"REX_BLOCK=b"}, true},
+		{"agy after a tab", foreground(`true;	agy -p x`), []string{"REX_BLOCK=b"}, true},
+		// ... and a name ending or starting another word spawns nothing (a left boundary, #370 review)
+		{"a cwd ending in -api", `{"transcript_path":"/h/.claude/projects/x.jsonl","cwd":"/w/my-api","tool_name":"Bash",` +
+			`"tool_input":{"command":"git status","run_in_background":false}}`, []string{"REX_BLOCK=b"}, false},
+		{"api, openapi, pypi", foreground("rg api src/ openapi.yaml; pip download --index pypi x"),
+			[]string{"REX_BLOCK=b"}, false},
+		{"~/.claude without a slash", foreground("ls ~/.claude ~/.pi"), []string{"REX_BLOCK=b"}, false},
+		{"a word ending in claude", foreground("npm i typescript-claude x; grep -r myclaude ."),
+			[]string{"REX_BLOCK=b"}, false},
+		{"codex-review", foreground("codex-review exec x"), []string{"REX_BLOCK=b"}, false},
+		// known false negatives, left to the contract: a name the shell assembles (an escape or quotes inside it, an
+		// expansion) is no literal word in the payload
+		{"miss: an escape inside the name", foreground(`c\\odex exec x`), []string{"REX_BLOCK=b"}, false},
+		{"miss: quotes inside the name", foreground("co''dex exec x"), []string{"REX_BLOCK=b"}, false},
+		{"miss: an expansion", foreground("$H exec x"), []string{"REX_BLOCK=b"}, false},
 		{"outside", foreground("codex exec x"), nil, false},
 		{"switched off", foreground("codex exec x"), []string{"REX_BLOCK=b", "LOOMUX_BG_GUARD=0"}, false},
 	} {
