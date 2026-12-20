@@ -102,8 +102,7 @@ func stateHome(env shared.Env) string {
 	return filepath.Join(home, ".local/state")
 }
 
-// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories, the loomux one and
-// the former one read beside it (#310).
+// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories (shared.StateDirs).
 func recordsIn(dirs []string) string {
 	for _, place := range dirs {
 		matches, _ := filepath.Glob(filepath.Join(shared.GlobEscape(place), "*.json"))
@@ -233,7 +232,7 @@ func (d Deps) helpWithoutChoice(tool string, env shared.Env) int {
 	return 0
 }
 
-// Main runs tool (lane, lane-heavy, loomux-job, loomux-service or mux) with argv: the exit status.
+// Main runs tool (lane, lane-heavy, loomux-job or loomux-service) with argv: the exit status.
 func Main(tool string, argv []string, d Deps) int {
 	if d.Stdout == nil {
 		d.Stdout = os.Stdout

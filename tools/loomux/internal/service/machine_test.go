@@ -25,7 +25,7 @@ func TestMachineRoutesThroughTheProvidersSavedMachines(t *testing.T) {
 		host("fake", "off", "h2", false, ptr("me@off"), nil),
 		host("fake", "lan", "h3", true, nil, ptr("no ssh:// endpoint to drive it over SSH (endpoints: tcp://10.0.0.2:7000)"))}
 	target, env, err := svc.machineRoute("box2")
-	want(t, []any{target, env, err}, []any{"me@box", []string{"LOOMUX_SERVICE_MACHINE=Box2", "MUX_SERVICE_MACHINE=Box2"}, nil})
+	want(t, []any{target, env, err}, []any{"me@box", []string{"LOOMUX_SERVICE_MACHINE=Box2"}, nil})
 	target, _, _ = svc.machineRoute("h1")
 	want(t, target, "me@box")
 	_, _, err = svc.machineRoute("nowhere")
@@ -39,9 +39,8 @@ func TestMachineRoutesThroughTheProvidersSavedMachines(t *testing.T) {
 	entry.RemoteBackend = true
 	remote := New(fake, entry)
 	_, env, _ = remote.machineRoute("box2")
-	// The former names during the compatibility release (#310): a machine of either release reads them.
-	want(t, env, []string{"LOOMUX_BACKEND=fake", "MUX_BACKEND=fake", "LOOMUX_SERVICE_MACHINE=Box2",
-		"MUX_SERVICE_MACHINE=Box2"})
+	// The loomux names only since #310's compatibility release (v0.2.0 reads them too): no former MUX_* name.
+	want(t, env, []string{"LOOMUX_BACKEND=fake", "LOOMUX_SERVICE_MACHINE=Box2"})
 }
 
 const fakeSSH = "#!/bin/sh\nfor last; do :; done\necho \"ssh $*\" >> \"$FAKE_SSH_LOG\"\n" +
@@ -64,9 +63,11 @@ func TestMachineRunsTheWholeCommandThereOverSSH(t *testing.T) {
 			svc, fake, out := serviceOf(t, entry)
 			fake.Hosts = []shared.Host{host("fake", "Box2", "h1", true, ptr("me@box"), nil)}
 			calls := len(fake.calls())
-			env := "env LOOMUX_SERVICE_MACHINE=Box2 MUX_SERVICE_MACHINE=Box2"
+			// the command's own name (no former mux-service since #310's compatibility release) and the loomux
+			// variables only
+			env := "env LOOMUX_SERVICE_MACHINE=Box2"
 			if remoteBackend {
-				env = "env LOOMUX_BACKEND=fake MUX_BACKEND=fake LOOMUX_SERVICE_MACHINE=Box2 MUX_SERVICE_MACHINE=Box2"
+				env = "env LOOMUX_BACKEND=fake LOOMUX_SERVICE_MACHINE=Box2"
 			}
 			remote := func(argv ...string) string {
 				t.Helper()
@@ -79,7 +80,7 @@ func TestMachineRunsTheWholeCommandThereOverSSH(t *testing.T) {
 				return strings.TrimSpace(string(text))
 			}
 			want(t, remote("start", "web", "--machine", "box2", "--cwd", "~/src/app", "--ready", "Listening on", "--",
-				"npm", "run", "dev"), fmt.Sprintf("remote ran: zsh -lc '%s mux-service start web --cwd "+
+				"npm", "run", "dev"), fmt.Sprintf("remote ran: zsh -lc '%s loomux-service start web --cwd "+
 				`'"'"'~/src/app'"'"' --ready '"'"'Listening on'"'"' -- npm run dev'`, env))
 			log, _ := os.ReadFile(filepath.Join(root, "ssh.log"))
 			if !strings.HasPrefix(string(log), "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 "+
@@ -103,19 +104,19 @@ func TestMachineRunsTheWholeCommandThereOverSSH(t *testing.T) {
 				{[]string{"start", "web", "--cwd", "/tmp", "--m", "box3", "--machine", "box2", "--", "echo", "hi"},
 					"start web --cwd /tmp -- echo hi"},
 			} {
-				want(t, remote(test.argv...), fmt.Sprintf("remote ran: zsh -lc '%s mux-service %s'", env, test.sent))
+				want(t, remote(test.argv...), fmt.Sprintf("remote ran: zsh -lc '%s loomux-service %s'", env, test.sent))
 			}
 			os.Setenv("LOOMATIC_LANE", "lane-x")
 			started := remote("start", "web", "--machine", "box2", "--cwd", "/srv", "--", "npm", "run", "dev")
-			if !strings.HasSuffix(started, "mux-service start web --cwd /srv --lane-guard=lane-x -- npm run dev'") {
+			if !strings.HasSuffix(started, " loomux-service start web --cwd /srv --lane-guard=lane-x -- npm run dev'") {
 				t.Fatal(started)
 			}
 			restarted := remote("restart", "web", "--machine", "box2")
-			if !strings.HasSuffix(restarted, "mux-service restart web --lane-guard=lane-x'") ||
+			if !strings.HasSuffix(restarted, " loomux-service restart web --lane-guard=lane-x'") ||
 				strings.Contains(started+restarted, "--lane-allow") {
 				t.Fatal(restarted)
 			}
-			if listed := remote("list", "--machine", "box2"); !strings.HasSuffix(listed, "mux-service list'") {
+			if listed := remote("list", "--machine", "box2"); !strings.HasSuffix(listed, " loomux-service list'") {
 				t.Fatal(listed)
 			}
 			os.Unsetenv("LOOMATIC_LANE")

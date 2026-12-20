@@ -174,27 +174,28 @@ func TestMuxJobRunsHerdrJobOnHerdr(t *testing.T) {
 	}
 }
 
-// The loomux rename (#310): with no backend chosen, a job or service recorded under the former state directory
-// (mux-job, mux-service/rex: started before the switch) still runs on its record's backend, before and after new
-// records exist under the loomux directory; a listing finds a backend by its former records too.
-func TestNoChoiceFindsRecordsInTheFormerStateDirectoryBesideTheLoomuxOne(t *testing.T) {
+// The loomux rename after its compatibility release (#310, v0.2.0): with no backend chosen, a job or service recorded
+// only under the former state directory (mux-job, mux-service/rex) is no record: nothing runs; one under the loomux
+// directory runs on its record's backend.
+func TestNoChoiceIgnoresRecordsInTheFormerStateDirectory(t *testing.T) {
 	l := newLaunchers(t)
 	l.record("mux-job", "herdr", "build")
 	l.record("mux-service", "rex", "api")
 	done := l.run("loomux-job", []string{"log", "build"}, "")
-	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=log", "arg=build"}, ""})
+	want(t, done.code, 2)
+	has(t, done.stderr, "no backend chosen")
 	done = l.run("loomux-service", []string{"stop", "api"}, "")
-	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"rex service ['stop', 'api']"}, ""})
+	want(t, done.code, 2)
+	has(t, done.stderr, "no backend chosen")
+	done = l.run("loomux-job", []string{"status"}, "")
+	want(t, []any{done.code, done.stdout}, []any{0, ""})
 	l.record("loomux-job", "herdr", "lint")
 	l.record("loomux-service", "rex", "web")
-	done = l.run("loomux-job", []string{"log", "build"}, "")
-	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=log", "arg=build"}, ""})
-	done = l.run("loomux-job", []string{"wait", "build", "lint"}, "")
-	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=wait", "arg=build", "arg=lint"}, ""})
-	done = l.run("loomux-service", []string{"stop", "api"}, "")
-	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"rex service ['stop', 'api']"}, ""})
 	l.record("mux-job", "rex", "old")
+	done = l.run("loomux-job", []string{"log", "lint"}, "")
+	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=log", "arg=lint"}, ""})
+	done = l.run("loomux-service", []string{"stop", "web"}, "")
+	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"rex service ['stop', 'web']"}, ""})
 	done = l.run("loomux-job", []string{"status"}, "")
-	want(t, done.code, 2)
-	has(t, done.stderr, "records under both rex and herdr")
+	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=status"}, ""})
 }

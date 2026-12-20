@@ -289,19 +289,19 @@ func TestUsageErrorExitsTwo(t *testing.T) {
 	}
 }
 
-// The loomux rename's state directories (#310): a Rex service recorded under the former mux-service/rex (started
-// before the switch) holds the checkout beside records under loomux-service/rex; a name under both is counted once.
-func TestAFormerRexServiceRecordHoldsTheCheckoutBesideLoomuxOnes(t *testing.T) {
+// The loomux rename's state directories after its compatibility release (#310, v0.2.0): a Rex service recorded under
+// the former mux-service/rex (started before the switch) no longer holds the checkout; one under loomux-service/rex
+// does (TestRexLaneAndServiceRecordsHoldTheCheckoutLikeHerdrOnes).
+func TestAFormerRexServiceRecordNoLongerHoldsTheCheckout(t *testing.T) {
 	f := newFixture(t)
-	before := f.git("rev-parse", "HEAD")
 	f.advance(1)
 	f.record("loomux-service/rex", "other.json", obj{"block_id": "block:01a1-other", "cwd": "/elsewhere"})
 	f.record("mux-service/rex", "api.json", obj{"block_id": "block:01a1-api", "cwd": f.clone, "command": []any{"serve"}})
-	f.record("mux-service/rex", "other.json", obj{"block_id": "block:01a1-api", "cwd": f.clone})
-	f.installRex("", obj{"blocks": []any{rexBlock("block:01a1-api", "api", ""), rexBlock("block:01a1-me", "shell", "")},
-		"pwd": obj{"block:01a1-api": obj{"pwd": f.clone}}})
+	// its block open elsewhere (no pwd in the checkout): only the record could hold the checkout
+	f.installRex("", obj{"blocks": []any{rexBlock("block:01a1-api", "api", ""), rexBlock("block:01a1-me", "shell", "")}})
 	f.writePanes([]map[string]any{})
-	want(t, f.tool("", []string{f.clone}, "REX_BLOCK=block:01a1-me").stdout,
-		"~/Sources/o/r: skipped (in use by service api; --force updates anyway)\n")
-	want(t, f.git("rev-parse", "origin/main"), before)
+	out := f.tool("", []string{f.clone}, "REX_BLOCK=block:01a1-me").stdout
+	if strings.Contains(out, "service api") || !strings.Contains(out, "main fast-forwarded 1 commit") {
+		t.Fatalf("%q", out)
+	}
 }

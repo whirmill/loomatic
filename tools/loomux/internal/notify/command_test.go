@@ -199,24 +199,23 @@ func TestAnOlderConfigWithTheRetiredFallbackStillLoads(t *testing.T) {
 	}
 }
 
-// The loomux rename's state directories (#310): the last error a sender of the release before the switch recorded
-// under mux-notify is shown beside a loomux-notify directory that has none, and a success clears both.
-func TestTheFormerNotifyStateIsReadBesideTheLoomuxOne(t *testing.T) {
+// The loomux rename's state directories after its compatibility release (#310, v0.2.0): the last error a sender of
+// the release before the switch recorded under mux-notify is no longer shown, and a success leaves it as it is (only
+// loomux-notify's is cleared: hook_test.go).
+func TestTheFormerNotifyStateIsNotRead(t *testing.T) {
 	f := newFixture(t)
-	formerDir, currentDir := filepath.Join(f.state, "mux-notify"), filepath.Join(f.state, "loomux-notify")
-	for _, dir := range []string{formerDir, currentDir} {
-		os.MkdirAll(dir, 0o755)
-	}
+	formerDir := filepath.Join(f.state, "mux-notify")
+	os.MkdirAll(formerDir, 0o755)
 	os.WriteFile(filepath.Join(formerDir, "last-error"), []byte("an older error"), 0o644)
 	status := f.mux([]string{"status"})
-	if !strings.Contains(status.stdout, "last error: an older error (log: "+filepath.Join(formerDir, "errors.log")+")") {
+	if strings.Contains(status.stdout, "last error") {
 		t.Fatalf("status %q", status.stdout)
 	}
 	f.switchOn()
 	f.ntfy.set(200, 0)
 	f.hook("claude", obj{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": askArgs()})
 	f.ntfy.wait(1, 10*time.Second)
-	if exists(filepath.Join(formerDir, "last-error")) {
-		t.Fatal("a success left the former last-error")
+	if !exists(filepath.Join(formerDir, "last-error")) {
+		t.Fatal("a success removed the former last-error")
 	}
 }

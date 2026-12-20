@@ -260,18 +260,17 @@ func TestSourcesMustBePlainFilesInsideTheOverlayWithoutSecrets(t *testing.T) {
 }
 
 // test_bootstrap_overlay.py::...::test_a_former_mux_target_installs_its_loomux_file_and_never_beside_it (#310).
-func TestAFormerMuxTargetInstallsItsLoomuxFileAndNeverBesideIt(t *testing.T) {
+// #310 after its compatibility release (v0.2.0): an overlay naming a former ~/.config/mux file is refused (fail closed),
+// as any target Loomatic does not know.
+func TestAFormerMuxTargetIsRefused(t *testing.T) {
 	f := newOverlayFixture(t)
 	for _, name := range []string{"config", "routing"} {
 		f.manifest("[files]\n\"~/.config/mux/" + name + ".toml\" = \"" + name + ".toml\"\n")
 		f.write(name+".toml", "backend = \"rex\"\n")
-		plan, err := f.load("")
-		if err != nil || len(plan.Files) != 1 || plan.Files[0].Target != filepath.Join(f.home, ".config/loomux", name+".toml") {
-			t.Fatalf("%s: %v %v", name, plan, err)
+		if message := f.refused("refuses ~/.config/mux/"+name+".toml", ""); !strings.Contains(message,
+			"not a machine-local target Loomatic knows") {
+			t.Fatalf("%s: %s", name, message)
 		}
-		f.manifest("[files]\n\"~/.config/mux/" + name + ".toml\" = \"" + name + ".toml\"\n\"~/.config/loomux/" + name +
-			".toml\" = \"" + name + ".toml\"\n")
-		f.refused("~/.config/mux/"+name+".toml and ~/.config/loomux/"+name+".toml are the same file", "")
 	}
 }
 

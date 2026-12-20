@@ -1,7 +1,7 @@
 // Package bgguard is Claude Code's background-launch guard (#332): a PreToolUse hook on Bash, run as `loomux
 // --as=bg-guard` with the hook payload (JSON) on stdin. Inside Rex or Herdr (REX_BLOCK set, or HERDR_ENV=1; lanes
 // included) it denies a Bash call whose tool_input.run_in_background is true unless its command is an allowed wait:
-// `lane wait|watch`, `lane send` without a --no-wait flag, or `loomux-job|mux-job|herdr-job wait`. Launches go through
+// `lane wait|watch`, `lane send` without a --no-wait flag, or `loomux-job|herdr-job wait`. Launches go through
 // `loomux-job run` (one-shot work) or `loomux-service start` (servers and watchers), which own a pane, a log and a
 // notification; the harness's background mode only waits on them.
 //
@@ -129,9 +129,10 @@ func Decide(data []byte) (bool, error) {
 	return !AllowedWait(*input.Command), nil
 }
 
-// jobCommands are the job commands whose `wait` is an allowed background wait (loomux-service has no wait): mux-job
-// and herdr-job are former names, still linked for one release (#310, #334), which an older caller or script runs.
-var jobCommands = map[string]bool{"loomux-job": true, "mux-job": true, "herdr-job": true}
+// jobCommands are the job commands whose `wait` is an allowed background wait (loomux-service has no wait): herdr-job
+// is a former name, still linked for one release (#334), which an older caller or script runs (mux-job, #310's, no
+// longer runs anything).
+var jobCommands = map[string]bool{"loomux-job": true, "herdr-job": true}
 
 // AllowedWait is whether command is one allowed wait: `lane wait|watch`, `lane send` without --no-wait, or a job
 // command's `wait`, after an optional cd prefix and piped only to plain filters without a redirection, every word one

@@ -13,7 +13,7 @@
 // - brief / new_result (#234) map to `lane send --brief` / `--new-result`; conflicting combinations are refused
 //   before anything runs.
 //
-// Deterministic synchronization: fake `lane` and `mux-job` CLIs block on per-invocation control
+// Deterministic synchronization: fake `lane` and `loomux-job` CLIs block on per-invocation control
 // files (atomic ready.json / release.json / exited-cleanly.json / signaled.txt), with no sleeps
 // racing subprocess work.
 import assert from "node:assert/strict";
@@ -70,7 +70,7 @@ const ctrlRoot = path.join(base, "ctrl");
 mkdirSync(localBin, { recursive: true });
 mkdirSync(ctrlRoot, { recursive: true });
 
-// Fake CLI runner shared by ~/.local/bin/lane and ~/.local/bin/mux-job.
+// Fake CLI runner shared by ~/.local/bin/lane and ~/.local/bin/loomux-job.
 // Each invocation atomically claims <FAKE_CLI_CTRL>/<kind>-<seq>, installs a SIGTERM handler,
 // publishes ready.json, and blocks until release.json appears.
 const fakeCliScript = path.join(base, "fake-cli.mjs");
@@ -163,10 +163,10 @@ function writeWrapper(name, kind) {
 	chmodSync(target, 0o755);
 }
 writeWrapper("lane", "lane");
-writeWrapper("mux-job", "job");
+writeWrapper("loomux-job", "job");
 
 // Clean lane markers and point HOME + PATH to our temporary fake bin BEFORE importing index.ts
-// so module-level homedir() lookups (if any) resolve to the fake ~/.local/bin/lane and mux-job.
+// so module-level homedir() lookups (if any) resolve to the fake ~/.local/bin/lane and loomux-job.
 const savedEnv = { ...process.env };
 dropLaneMarkers();
 process.env.HOME = home;
@@ -556,12 +556,12 @@ try {
 		assert.equal(existsSync(jobB.signaledPath), false, "instance A2 shutdown must not signal instance B2's job_wait");
 		assert.equal(alive(jobB.pid), true, "instance A2 shutdown must leave instance B2's job_wait alive");
 
-		releaseCall(jobB, { exitCode: 0, stdout: "mux-job build: exit 0\nRESULT: done\n" });
+		releaseCall(jobB, { exitCode: 0, stdout: "loomux-job build: exit 0\nRESULT: done\n" });
 		await waitReaped(jobB);
 		await until(() => instB2.sent.length === 1 && hasInactive(instB2.waitEvents, "job-build"), "instB2 job wake");
 		assert.equal(instB2.sent[0].message.customType, "loomux-job");
 		assert.equal(instB2.sent[0].options.deliverAs, "steer");
-		assert.equal(instB2.sent[0].message.content, "mux-job build: exit 0\nRESULT: done");
+		assert.equal(instB2.sent[0].message.content, "loomux-job build: exit 0\nRESULT: done");
 		assert.equal(instA2.sent.length, 0, "instA2 stays silent after shutdown");
 	});
 

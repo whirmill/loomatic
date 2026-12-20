@@ -30,10 +30,8 @@ const inMux = (env = process.env) => Boolean(env.REX_BLOCK) || env.HERDR_ENV ===
 // lane engine on Rex and Herdr): ~/.local/bin/lane, else `lane` on PATH.
 const LOCAL_LANE = join(homedir(), ".local/bin/lane");
 const laneCommand = () => (existsSync(LOCAL_LANE) ? LOCAL_LANE : "lane");
-// loomux-job (mux component): ~/.local/bin/loomux-job, else its former name mux-job there (a home the loomux
-// switchover, #310, has not reached), else loomux-job on PATH.
-const jobCommand = () => [join(homedir(), ".local/bin/loomux-job"), join(homedir(), ".local/bin/mux-job")]
-	.find((local) => existsSync(local)) ?? "loomux-job";
+// loomux-job (mux component): ~/.local/bin/loomux-job, else loomux-job on PATH.
+const jobCommand = () => [join(homedir(), ".local/bin/loomux-job")].find((local) => existsSync(local)) ?? "loomux-job";
 
 // The running waits of one session: every live lane_wait child per lane, each until its own close, and one
 // job_wait child per job. Session shutdown starts a new generation, so a late close of an older one stays silent.

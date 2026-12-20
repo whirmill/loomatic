@@ -21,7 +21,7 @@ func TestAllowedWaitIsOnlyALaneOrJobWait(t *testing.T) {
 		`lane send demo "please do not use --no-wait here"`: true,
 		"lane send demo -- --no-wait":                       true,
 		"loomux-job wait build":                             true,
-		"mux-job wait build":                                true,
+		"mux-job wait build":                                false, // #310's former name, no longer run (#334: herdr-job is)
 		"herdr-job wait build --timeout-min 5":              true,
 		"/Users/me/.local/bin/lane wait demo":               true,
 		"~/.local/bin/loomux-job wait build":                true,
@@ -88,8 +88,8 @@ func TestAllowedWaitFollowsTheReviewedShellForms(t *testing.T) {
 		want    bool
 	}{
 		// 1. a wait piped only to a plain stdin filter: tail/head with counts, a bare cat, cut -c|-f|-d; no file
-		{"mux-job wait name --timeout-min 30 2>&1 | tail -5", true},
-		{"mux-job wait name --timeout 1800 2>&1 | tail -5", true},
+		{"loomux-job wait name --timeout-min 30 2>&1 | tail -5", true},
+		{"loomux-job wait name --timeout 1800 2>&1 | tail -5", true},
 		{"loomux-job wait x 2>&1 | tail -30 | cut -c1-200", true},
 		{"lane wait demo | tail", true},
 		{"lane wait demo |& tail -n 5", true},
@@ -214,7 +214,7 @@ func TestAllowedWaitIsAPlainCommandLine(t *testing.T) {
 		{"lane send x --brief --timeout-min 600", true},
 		{`lane send x 'any prompt text with $ and \ and "quotes"' --timeout-min 600`, true},
 		{"lane watch a b c --timeout-min 900", true},
-		{"mux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260", true},
+		{"loomux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260", true},
 		{"loomux-job wait name --timeout 5700 2>&1 | tail -3", true},
 		{"lane wait x --timeout-min 900", true},
 		{"cd /path && lane wait x", true},
@@ -292,8 +292,8 @@ func TestAllowedWaitAnswersEveryReviewedCommand(t *testing.T) {
 		want    bool
 	}{
 		// round 1, findings 1-6
-		{"mux-job wait name --timeout-min 30 2>&1 | tail -5", true},
-		{"mux-job wait name --timeout 1800 2>&1 | tail -5", true},
+		{"loomux-job wait name --timeout-min 30 2>&1 | tail -5", true},
+		{"loomux-job wait name --timeout 1800 2>&1 | tail -5", true},
 		{"# wait on pr345\nlane wait pr345", true},
 		{"lane wait pr345\n# done", true},
 		{"cd /work &&\nlane wait pr345", true},
@@ -356,7 +356,7 @@ func TestAllowedWaitAnswersEveryReviewedCommand(t *testing.T) {
 		{"lane wait demo | tail -5 >/tmp/last", false},
 		{"lane wait demo | tail -5 </dev/null", false},
 		// round 2, supported: the coordinator's waits
-		{"mux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260", true},
+		{"loomux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260", true},
 		{"loomux-job wait name --timeout 5700 2>&1 | tail -3", true},
 		{"lane wait x --timeout-min 900", true},
 		{"cd /tmp/w && lane wait x", true},
@@ -570,24 +570,24 @@ func (panicking) Read([]byte) (int, error) { panic("boom") }
 // digit word and multi-digit or overflowing IO numbers never pass as a wait.
 func TestOnlyTwoToOneIsARedirectionOfAWait(t *testing.T) {
 	for command, want := range map[string]bool{
-		"<1-10>/make lane wait x":                                        false,
-		"<->/make lane wait x":                                           false,
-		"<1-10>/make cd /tmp && lane wait x":                             false,
-		"<1-10>>out lane wait x":                                         false,
-		"lane send demo <1-10> --no-wait":                                false,
-		"lane send demo <-> --no-wait":                                   false,
-		"0&>/dev/null lane wait x":                                       false,
-		"10>/dev/null lane wait x":                                       false,
-		"2147483648>/dev/null lane wait x":                               false,
-		"lane wait x 2>&12":                                              false,
-		"lane wait x 2>&1x":                                              false,
-		"lane wait x '2'>&1":                                             false,
-		"lane wait x | tail -5 2>&1":                                     false,
-		"lane wait x 2>&1":                                               true,
-		"lane wait x --timeout-min 900 2>&1":                             true,
-		"mux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260": true,
-		"loomux-job wait name --timeout 5700 2>&1 | tail -3":             true,
-		"lane watch a b c --timeout-min 900 2>&1|tail -5":                true,
+		"<1-10>/make lane wait x":            false,
+		"<->/make lane wait x":               false,
+		"<1-10>/make cd /tmp && lane wait x": false,
+		"<1-10>>out lane wait x":             false,
+		"lane send demo <1-10> --no-wait":    false,
+		"lane send demo <-> --no-wait":       false,
+		"0&>/dev/null lane wait x":           false,
+		"10>/dev/null lane wait x":           false,
+		"2147483648>/dev/null lane wait x":   false,
+		"lane wait x 2>&12":                  false,
+		"lane wait x 2>&1x":                  false,
+		"lane wait x '2'>&1":                 false,
+		"lane wait x | tail -5 2>&1":         false,
+		"lane wait x 2>&1":                   true,
+		"lane wait x --timeout-min 900 2>&1": true,
+		"loomux-job wait name --timeout 1800 2>&1 | tail -40 | cut -c1-260": true,
+		"loomux-job wait name --timeout 5700 2>&1 | tail -3":                true,
+		"lane watch a b c --timeout-min 900 2>&1|tail -5":                   true,
 		// Finding 3a: GNU env ends its options at a lone -.
 		"env - -u FOO lane wait x": false,
 		"env - -i lane wait x":     false,

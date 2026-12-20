@@ -1,7 +1,6 @@
 # Lane routing table for `lane start <name> --role <role>` (tools/loomux/internal/lane/routing.go).
 #
-# Copy to ${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml (machine-local, never committed; the former mux/routing.toml
-# is read for one release while that one is absent) and set the
+# Copy to ${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml (machine-local, never committed) and set the
 # harness, model and effort you want for each role. `lane start --role R` then passes them as
 # --kind, --model and --effort and prints the route it used.
 #

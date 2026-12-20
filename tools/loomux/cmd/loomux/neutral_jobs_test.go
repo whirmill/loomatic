@@ -72,7 +72,9 @@ func TestServiceMachineSSHForwardingNeutralOnly(t *testing.T) {
 	base := []string{"FAKE_HERDR_STATE=" + herdrState(n, obj{})}
 	for _, c := range herdrTools {
 		code, out, stderr, _ := n.run(c.tool, []string{"list", "--machine", "box2"}, append(base, c.extra...)...)
-		if code != 0 || !strings.Contains(out, " MUX_SERVICE_MACHINE=box2") || strings.Contains(out, "HERDR_SERVICE_MACHINE") {
+		// the loomux names only since #310's compatibility release: no former MUX_* name beside them
+		if code != 0 || !strings.Contains(out, " LOOMUX_SERVICE_MACHINE=box2") || strings.Contains(out, " MUX_") ||
+			strings.Contains(out, "HERDR_SERVICE_MACHINE") {
 			t.Fatalf("%s: %d %q %q", c.label, code, out, stderr)
 		}
 	}

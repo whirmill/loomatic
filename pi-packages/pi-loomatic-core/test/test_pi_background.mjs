@@ -3,7 +3,7 @@
 // operations.exec with onData, the abort signal and the model's timeout) and fake processes the test drives, so
 // it needs no installed Pi. Covers the override's wiring, Ctrl+B (detach, the output that stops reaching Pi's
 // buffer, structuredContent, a split UTF-8 tail, the outcome steer), no detach while a command is being stopped,
-// the model's timeout, per-entry pruning, mux-job jobs of this pane only, /jobs (bounded tail, stop on the job's
+// the model's timeout, per-entry pruning, loomux-job jobs of this pane only, /jobs (bounded tail, stop on the job's
 // backend) and the end of the session. Pi's real bash tool and key parser run in check_pi_background.mjs.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -255,10 +255,10 @@ try {
 		await t.fire("session_shutdown");
 	}
 
-	// ---- mux-job jobs: this pane's only, /jobs focus, bounded tail, stop on the job's backend (Rex and Herdr) ----
+	// ---- loomux-job jobs: this pane's only, /jobs focus, bounded tail, stop on the job's backend (Rex and Herdr) ----
 	{
-		const rex = path.join(state, "mux-job", "rex");
-		const herdr = path.join(state, "mux-job", "herdr");
+		const rex = path.join(state, "loomux-job", "rex");
+		const herdr = path.join(state, "loomux-job", "herdr");
 		mkdirSync(rex, { recursive: true });
 		mkdirSync(herdr, { recursive: true });
 		const record = (dir, name, fields) => writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ name, summary: "pnpm test", created_at: Date.now() / 1000, ...fields }));
@@ -289,7 +289,7 @@ try {
 		await t.commands.get("jobs").handler("tail tests", t.ctx);
 		assert.equal(t.notes.at(-1).message, "tests · running (loomux-job, rex) · pnpm test\ncompiling\nok 12 tests");
 		await t.commands.get("jobs").handler("stop tests", t.ctx);
-		assert.deepEqual(t.execs.at(-1), ["env", "LOOMUX_BACKEND=rex", "MUX_BACKEND=rex", "loomux-job", "stop", "tests"]);
+		assert.deepEqual(t.execs.at(-1), ["env", "LOOMUX_BACKEND=rex", "loomux-job", "stop", "tests"]);
 		await t.commands.get("jobs").handler("stop herdr-root", t.ctx);
 		assert.match(t.notes.at(-1).message, /no job herdr-root/);
 		await t.fire("session_shutdown");
@@ -313,20 +313,18 @@ try {
 		assert.equal(h.execs.length, ran);
 		assert.match(h.notes.at(-1).message, /herdr-no-tab has no pane of its own/);
 		await h.commands.get("jobs").handler("stop herdr-root", h.ctx);
-		assert.deepEqual(h.execs.at(-1), ["env", "LOOMUX_BACKEND=herdr", "MUX_BACKEND=herdr", "loomux-job", "stop", "herdr-root"]);
+		assert.deepEqual(h.execs.at(-1), ["env", "LOOMUX_BACKEND=herdr", "loomux-job", "stop", "herdr-root"]);
 		await h.commands.get("jobs").handler("stop tests", h.ctx);
 		assert.match(h.notes.at(-1).message, /no job tests/);
 		await h.fire("session_shutdown");
 	}
 
-	// ---- the loomux rename (#310): loomux-job's state read with the former mux-job's beside it; its command, the ----
-	// ---- former mux-job where only that exists ----
+	// ---- the loomux rename (#310) after its compatibility release (v0.2.0): only loomux-job's state is read and only ----
+	// ---- loomux-job is run; the former mux-job's records and command are not ----
 	{
 		const renamed = path.join(base, "renamed");
 		const env = { XDG_STATE_HOME: path.join(renamed, "state") };
 		const renamedHome = path.join(renamed, "home");
-		// a job started before the switch (mux-job) stays listed after a new one is recorded under loomux-job; a name in
-		// both is loomux-job's record
 		const job = (dir, name, summary) => {
 			mkdirSync(path.join(renamed, "state", dir, "rex"), { recursive: true });
 			writeFileSync(path.join(renamed, "state", dir, "rex", `${name}.json`), JSON.stringify({
@@ -334,19 +332,17 @@ try {
 		};
 		job("mux-job", "before", "old run");
 		const listed = () => muxJobs({ ...env, REX_BLOCK: "block:r1" }, renamedHome).map((entry) => `${entry.name} ${entry.summary}`);
-		assert.deepEqual(listed(), ["before old run"]);
+		assert.deepEqual(listed(), [], "a former mux-job record is not listed");
 		job("loomux-job", "after", "new run");
 		job("mux-job", "both", "former record");
 		job("loomux-job", "both", "loomux record");
-		assert.deepEqual(listed(), ["after new run", "before old run", "both loomux record"]);
-		assert.deepEqual(jobStateDirs(env, renamedHome),
-			[path.join(renamed, "state", "loomux-job"), path.join(renamed, "state", "mux-job")]);
-		assert.deepEqual(jobStateDirs({}, renamedHome),
-			[path.join(renamedHome, ".local/state", "loomux-job"), path.join(renamedHome, ".local/state", "mux-job")]);
+		assert.deepEqual(listed(), ["after new run", "both loomux record"]);
+		assert.deepEqual(jobStateDirs(env, renamedHome), [path.join(renamed, "state", "loomux-job")]);
+		assert.deepEqual(jobStateDirs({}, renamedHome), [path.join(renamedHome, ".local/state", "loomux-job")]);
 		assert.equal(jobCommand(renamedHome), "loomux-job");
 		mkdirSync(path.join(renamedHome, ".local/bin"), { recursive: true });
 		writeFileSync(path.join(renamedHome, ".local/bin/mux-job"), "");
-		assert.equal(jobCommand(renamedHome), path.join(renamedHome, ".local/bin/mux-job"));
+		assert.equal(jobCommand(renamedHome), "loomux-job", "the former mux-job is never run");
 		writeFileSync(path.join(renamedHome, ".local/bin/loomux-job"), "");
 		assert.equal(jobCommand(renamedHome), path.join(renamedHome, ".local/bin/loomux-job"));
 	}

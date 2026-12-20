@@ -1,11 +1,12 @@
 // Command loomux is the loomux unit's one binary (Go port, #310; the multiplexer layer, named mux until #310's
 // rename): installed once as ~/.local/bin/loomux and linked under each command name, it runs the command its name
 // says (loomux, loomux-job, loomux-service, lane, lane-heavy, git-ff-default; for one release also the former names
-// mux, mux-job and mux-service, which run their loomux command, and herdr-job and herdr-service, which run the Herdr
-// entries: the lines panes started before #334 type and an older release's --machine call). loomux-job and
+// mux-service, which runs loomux-service: the command a v0.2.0 coordinator's --machine call runs here, and herdr-job
+// and herdr-service, which run the Herdr entries: the lines panes started before #334 type and an older release's
+// --machine call). loomux-job and
 // loomux-service run either backend's entry in this process. An internal entry comes as a first argument
 // --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which is how a runner re-runs this
-// binary, and the hooks (loomux-notify, formerly mux-notify: the notifier's harness hooks and its detached
+// binary, and the hooks (loomux-notify: the notifier's harness hooks and its detached
 // sender; lane-session: the lane session hook; bg-guard: Claude Code's background-launch guard; herdr-autoname: the
 // autoname Herdr plugin; lane-runner: the Rex lane runner; herdr_laneguard: the laneguard Herdr plugin;
 // provider-smoke: the runtime probe's read-only provider calls).
@@ -29,18 +30,15 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/lane"
 	"github.com/whirmill/loomatic/tools/loomux/internal/lanesession"
 	"github.com/whirmill/loomatic/tools/loomux/internal/notify"
-	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"github.com/whirmill/loomatic/tools/loomux/internal/smoke"
 )
 
-func main() {
-	shared.AdoptLegacyEnv()
-	os.Exit(run(os.Args))
-}
+func main() { os.Exit(run(os.Args)) }
 
-// Former names, for one release (#310): each runs its loomux command (docs/cleanup.md drops them after it).
-var formerNames = map[string]string{"mux": "loomux", "mux-job": "loomux-job", "mux-service": "loomux-service",
-	"mux-notify": notify.Entry}
+// Former names, each for one more release: it runs its loomux command (docs/cleanup.md, "Former command names").
+// mux-service (#310) stays one release after mux and mux-job: a v0.2.0 coordinator's `loomux-service --machine` runs
+// `env LOOMUX_...=... MUX_...=... mux-service ...` on the machine it reaches; the MUX_* names are not read.
+var formerNames = map[string]string{"mux-service": "loomux-service"}
 
 func run(args []string) int {
 	name, argv := filepath.Base(args[0]), args[1:]

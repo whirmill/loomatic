@@ -597,24 +597,14 @@ func (c *Core) machineRoute(label string) (string, []string, error) {
 		}
 		return "", nil, fail("the %s %s %s: %s --machine runs over SSH", kind, host.Name, detail, c.Prog)
 	}
-	// Both names (#310), for the compatibility release: a machine not yet synced runs the Python mux-service, which
-	// reads only the former ones; a synced one reads the loomux ones, which win over a LOOMUX_* its login shell exports.
+	// The loomux names only (v0.2.0, #310's compatibility release, reads them too), which win over a LOOMUX_* the
+	// machine's login shell exports.
 	var env []string
 	if c.Entry.RemoteBackend {
-		env = append(env, shared.EnvPrefix+"BACKEND="+c.Provider.Name(), shared.LegacyEnvPrefix+"BACKEND="+c.Provider.Name())
+		env = append(env, shared.EnvPrefix+"BACKEND="+c.Provider.Name())
 	}
-	env = append(env, shared.EnvPrefix+"SERVICE_MACHINE="+host.Name, shared.LegacyEnvPrefix+"SERVICE_MACHINE="+host.Name)
+	env = append(env, shared.EnvPrefix+"SERVICE_MACHINE="+host.Name)
 	return *host.SSHTarget, env, nil
-}
-
-// remoteProg is the command a machine runs for this one: the former mux-service for loomux-service during the
-// compatibility release (#310), so a machine of either release has it; any other name as it is (herdr-service, the
-// Herdr entry's, during #334's compatibility release: entries.Service says when it becomes loomux-service).
-func remoteProg(prog string) string {
-	if tool, ok := strings.CutPrefix(prog, shared.StatePrefix); ok {
-		return shared.LegacyStatePrefix + tool
-	}
-	return prog
 }
 
 // onMachine runs this command on machine label's own loomux-service over SSH.
@@ -624,7 +614,7 @@ func (c *Core) onMachine(label string, argv []string) (int, error) {
 		return 0, err
 	}
 	lane, inLane := shared.LaneCaller(nil)
-	remote := append(append(append([]string{"env"}, env...), remoteProg(c.Prog)), RemoteArgs(argv, lane, inLane)...)
+	remote := append(append(append([]string{"env"}, env...), c.Prog), RemoteArgs(argv, lane, inLane)...)
 	run := c.SSH
 	if run == nil {
 		run = shared.SSHRun

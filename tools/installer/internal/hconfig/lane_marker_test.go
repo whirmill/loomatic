@@ -58,7 +58,7 @@ func newLaneFixture(t *testing.T) *laneFixture {
 	}
 	f.loomux = filepath.Join(f.home, hconfig.Loomux)
 	write(t, f.loomux, "#!/bin/sh\necho \"$*\" >> '"+f.loomuxLog+"'\ncat >/dev/null\nprintf '{}\\n'\n", 0o755)
-	write(t, filepath.Join(base, "config/mux/notify.toml"), "enabled = true\n", 0o644)
+	write(t, filepath.Join(base, "config/loomux/notify.toml"), "enabled = true\n", 0o644)
 	return f
 }
 
@@ -176,22 +176,23 @@ func TestTheRootNotifierRunsForARootSessionOnly(t *testing.T) {
 	}
 }
 
-// The loomux notify.toml, once there, decides over the former one (the loomux compatibility, #310); without an
-// executable loomux binary no hook runs anything, never the former Python hooks on the recorded interpreter or on a
-// python3 on PATH (#311 cutover), and Antigravity's hooks still answer.
+// Only the loomux notify.toml switches the notifier on: the former ~/.config/mux one, read until v0.2.0 (#310's
+// compatibility release), is not; without an executable loomux binary no hook runs anything, never the former Python
+// hooks on the recorded interpreter or on a python3 on PATH (#311 cutover), and Antigravity's hooks still answer.
 func TestTheHooksNeverRunTheFormerPython(t *testing.T) {
 	f := newLaneFixture(t)
 	commands := notifyCommands(t, f.home)
 	config := filepath.Join(f.base, "config/loomux/notify.toml")
-	write(t, config, "enabled = false\n", 0o644)
-	for harness, command := range commands {
-		if _, python, loomux := f.run(t, command, nil); python || loomux != "" {
-			t.Errorf("%s: the former notify.toml decided beside the loomux one", harness)
-		}
-	}
 	if err := os.Remove(config); err != nil {
 		t.Fatal(err)
 	}
+	write(t, filepath.Join(f.base, "config/mux/notify.toml"), "enabled = true\n", 0o644)
+	for harness, command := range commands {
+		if _, python, loomux := f.run(t, command, nil); python || loomux != "" {
+			t.Errorf("%s: the former notify.toml switched the notifier on", harness)
+		}
+	}
+	write(t, config, "enabled = true\n", 0o644)
 	for _, state := range []string{"not executable", "missing"} {
 		if state == "missing" {
 			if err := os.Remove(f.loomux); err != nil {

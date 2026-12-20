@@ -102,8 +102,7 @@ func (r Route) Fields() *jsonvalue.Object {
 	return out
 }
 
-// TablePath is ${XDG_CONFIG_HOME:-$HOME/.config}/loomux/routing.toml, else for one release the former
-// mux/routing.toml while only that one exists (shared.ConfigFile).
+// TablePath is ${XDG_CONFIG_HOME:-$HOME/.config}/loomux/routing.toml (shared.ConfigFile).
 func TablePath() string { return shared.ConfigFile(nil, "routing.toml") }
 
 // effortRank is an effort's rank; ok false for an unknown one.

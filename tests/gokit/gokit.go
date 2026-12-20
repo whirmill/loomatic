@@ -52,7 +52,7 @@ var (
 // (LOOMATIC_TEST_CONSTANTS among them).
 var CallerVariables = []string{
 	"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
-	"REX_APP", "LOOMUX_BACKEND", "MUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
+	"REX_APP", "LOOMUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
 	"LOOMATIC_TEST_CONSTANTS",
 }
 
@@ -88,8 +88,7 @@ var SourceSettings = map[string]string{
 	"GIT_CONFIG_GLOBAL":          "/dev/null",
 	"LOOMATIC_REX_AGENT_SETUP":   "0",
 	"LOOMATIC_HERDR_AGENT_SETUP": "0",
-	"LOOMUX_NOTICE_TTY":          "none", // loomux's (#310), and its former name, read for one release
-	"MUX_NOTICE_TTY":             "none",
+	"LOOMUX_NOTICE_TTY":          "none", // loomux's (#310)
 }
 
 // laneShimMarker marks a former lane's shim directory on PATH (lane_markers.SHIM_MARKER).

@@ -113,7 +113,7 @@ func strings2(args []string) []any {
 	return out
 }
 
-// Job runs the launcher as the provider's mux-job (Pi follows it, and reattaches it after a restart).
+// Job runs the launcher as the provider's loomux-job (Pi follows it, and reattaches it after a restart).
 func Job(args []string, served any, extra ...any) Action {
 	action := py.NewObject("action", "job", "args", strings2(args), "served", served)
 	for index := 0; index+1 < len(extra); index += 2 {
@@ -236,7 +236,7 @@ func escape(text string) string {
 	return out.String()
 }
 
-// JobSpec is the mux-job runner's spec (pi-gpu/gpu-job.ts JobSpec) for a provider: one fixed job name, its log and
+// JobSpec is the loomux-job runner's spec (pi-gpu/gpu-job.ts JobSpec) for a provider: one fixed job name, its log and
 // record in the kit's state directory, the environment it may pass (an allowlist, never a credential beyond its
 // explicit opt-in).
 type JobSpec struct {
@@ -492,7 +492,7 @@ func azurePlan(provider *Provider, ctx Context, sub string, args []string) Actio
 			refuse("Usage: /gpu %s down", p)
 		}
 		// Azure takes minutes to delete a resource group: a tracked job, not a timed-out call, so the wait finishes
-		// even if Pi closes. When the running job could not be stopped, mux-job refuses a new run under its name: run
+		// even if Pi closes. When the running job could not be stopped, loomux-job refuses a new run under its name: run
 		// down directly.
 		return Job([]string{"down", "--yes"}, nil, "stop", "job", "confirm", confirm("Delete the Azure session",
 			"Stops any start in progress and deletes the session's resource group: VM, disk, network and weights. "+
@@ -559,7 +559,7 @@ func ColabSession(ctx Context) string {
 	return "llm"
 }
 
-// ColabMuxName is the session's mux-job name: colab-<session> when that is a valid name, else colab-<hash>.
+// ColabMuxName is the session's loomux-job name: colab-<session> when that is a valid name, else colab-<hash>.
 func ColabMuxName(name string) string {
 	if muxName.MatchString(name) && py.RuneLen(name) <= 22 {
 		return "colab-" + name

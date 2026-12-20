@@ -16,9 +16,9 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-// jobHolding: finish's check before it removes a worktree, each backend's `mux-job status --json` the fake mux-job:
-// absent mux-job and a backend whose tool is missing (exit 127) let it go on; a status that fails or answers garbage
-// stops it.
+// jobHolding: finish's check before it removes a worktree, each backend's `loomux-job status --json` the fake
+// loomux-job: absent loomux-job and a backend whose tool is missing (exit 127) let it go on; a status that fails or
+// answers garbage stops it.
 type holdingCase struct {
 	t          *testing.T
 	base, tree string
@@ -39,7 +39,7 @@ type answer = jsonMap
 func (h *holdingCase) holding(rex, herdr answer, installed bool) (string, error) {
 	if installed {
 		self, _ := os.Executable()
-		_ = os.Symlink(self, filepath.Join(h.bin, "mux-job"))
+		_ = os.Symlink(self, filepath.Join(h.bin, "loomux-job"))
 	}
 	missing := answer{"code": 127, "stdout": ""}
 	if rex == nil {
@@ -72,7 +72,7 @@ func jobs(rows ...any) answer {
 
 func TestAbsentOrMissingMuxJobLetsFinishRemoveTheWorktree(t *testing.T) {
 	h := newHolding(t)
-	held, err := h.holding(nil, nil, false) // no mux-job on PATH: no job can run here
+	held, err := h.holding(nil, nil, false) // no loomux-job on PATH: no job can run here
 	must(t, err)
 	equal(t, held, "")
 	held, err = h.holding(nil, nil, true) // both backends' tools missing (exit 127)
@@ -88,25 +88,23 @@ func TestARunningJobInsideTheWorktreeHoldsIt(t *testing.T) {
 	h := newHolding(t)
 	held, err := h.holding(jobs(jsonMap{"name": "build", "state": "running", "cwd": filepath.Join(h.tree, "src")}), nil, true)
 	must(t, err)
-	equal(t, held, "mux-job build (rex, running in "+filepath.Join(h.tree, "src")+"; stop it with MUX_BACKEND=rex "+
-		"mux-job stop build, or wait for it)")
+	equal(t, held, "loomux-job build (rex, running in "+filepath.Join(h.tree, "src")+"; stop it with LOOMUX_BACKEND=rex "+
+		"loomux-job stop build, or wait for it)")
 }
 
-// With loomux-job installed (#310) it asks that one, with both selection variables, and names it and the one it reads
-// first in the description; mux-job only where that alone is installed (the cases above).
-func TestARunningJobIsAskedOfLoomuxJobWhereItIsInstalled(t *testing.T) {
+// #310 after its compatibility release (v0.2.0): the former mux-job, alone on PATH, is never asked (as no loomux-job).
+func TestTheFormerMuxJobIsNotAsked(t *testing.T) {
 	h := newHolding(t)
 	self, _ := os.Executable()
-	must(t, os.Symlink(self, filepath.Join(h.bin, "loomux-job")))
+	must(t, os.Symlink(self, filepath.Join(h.bin, "mux-job")))
 	held, err := h.holding(nil, jobs(jsonMap{"name": "build", "state": "running", "cwd": h.tree}), false)
 	must(t, err)
-	equal(t, held, "loomux-job build (herdr, running in "+h.tree+"; stop it with LOOMUX_BACKEND=herdr "+
-		"loomux-job stop build, or wait for it)")
+	equal(t, held, "")
 }
 
 func TestAFailingOrGarbageStatusKeepsTheWorktree(t *testing.T) {
 	h := newHolding(t)
-	kept := "the worktree was kept: rerun finish once mux-job status answers"
+	kept := "the worktree was kept: rerun finish once loomux-job status answers"
 	for _, entry := range []struct {
 		answer answer
 		said   string
@@ -117,7 +115,7 @@ func TestAFailingOrGarbageStatusKeepsTheWorktree(t *testing.T) {
 		{jobs("junk"), "herdr: "},
 		{jobs(jsonMap{"name": "ok", "state": "done", "cwd": "/x"}, []any{"junk"}), "herdr: "}} {
 		message := h.stopped(nil, entry.answer)
-		contains(t, message, "cannot tell whether a mux-job uses "+h.tree+" (mux-job status, "+entry.said)
+		contains(t, message, "cannot tell whether a loomux-job uses "+h.tree+" (loomux-job status, "+entry.said)
 		contains(t, message, kept)
 	}
 }
@@ -136,7 +134,7 @@ func TestSkillsPointAtTheCommandAndKeepAuthorityLimits(t *testing.T) {
 		notContains(t, text, "python3")
 	}
 	contains(t, string(forge), "need separate authority")
-	contains(t, string(finish), "mux-job run finish-pr-<pr> -- forge-task finish <pr> --head <sha>")
+	contains(t, string(finish), "`loomux-job run finish-pr-<pr> -- forge-task finish <pr> --head <sha>")
 }
 
 func TestRepositoryPolicyIsConfigWithoutAMirror(t *testing.T) {

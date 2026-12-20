@@ -44,10 +44,9 @@ const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'pi-package-chec
 const previous=process.env.PI_CODING_AGENT_DIR;
 const previousOffline=process.env.PI_OFFLINE;
 const previousEnv={HOME:process.env.HOME,PATH:process.env.PATH,HERDR_ENV:process.env.HERDR_ENV,HERDR_SOCKET_PATH:process.env.HERDR_SOCKET_PATH,LOOMATIC_LANE:process.env.LOOMATIC_LANE,XDG_STATE_HOME:process.env.XDG_STATE_HOME,
- ...Object.fromEntries(['BACKEND','JOB_REX','JOB_POLL_S'].flatMap(key=>['LOOMUX_','MUX_'].map(prefix=>[prefix+key,process.env[prefix+key]])))};
-// The job runner's variables, under both names (#310): loomux adopts a MUX_* only where its LOOMUX_* is unset, so an
-// inherited LOOMUX_* (a switched shell's) would win over the backend this check sets.
-const setJobEnv=values=>{for(const [key,value] of Object.entries(values))for(const prefix of ['LOOMUX_','MUX_'])process.env[prefix+key]=value};
+ ...Object.fromEntries(['BACKEND','JOB_REX','JOB_POLL_S'].map(key=>['LOOMUX_'+key,process.env['LOOMUX_'+key]]))};
+// The job runner's variables: an inherited LOOMUX_* (a switched shell's) would win over the backend this check sets.
+const setJobEnv=values=>{for(const [key,value] of Object.entries(values))process.env['LOOMUX_'+key]=value};
 const originalFetch=globalThis.fetch;
 let network=0;
 try {
@@ -98,7 +97,7 @@ esac
  // No Herdr event bus: the installed lane never reaches this pane's real server.
  // The temporary home's state only (never an inherited XDG_STATE_HOME's), no inherited job runner variable.
  Object.assign(process.env,{HOME:home,PATH:`${fakeBin}:${process.env.PATH}`,HERDR_ENV:'1',HERDR_SOCKET_PATH:path.join(base,'no-herdr.sock'),XDG_STATE_HOME:path.join(home,'.local/state')});
- for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])for(const prefix of ['LOOMUX_','MUX_'])delete process.env[prefix+key];
+ for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])delete process.env['LOOMUX_'+key];
  globalThis.fetch=async()=>{network++;throw new Error('No runtime network permitted')};
  const {SettingsManager,DefaultResourceLoader,createEventBus}=await import(pathToFileURL(path.join(sdk,'dist/index.js')));
  const settings=JSON.parse(fs.readFileSync(path.join(agent,'settings.json')));
@@ -362,11 +361,9 @@ esac
  assert.equal(sent[13].message.customType,'lane');assert.equal(sent[13].options.deliverAs,'followUp');
  assert.deepEqual(waitEvents,[{active:true,lane:'lane-x',label:'Waiting for lane-x'},{active:false,lane:'lane-x'}]);
  assert(fs.readFileSync(rexLog,'utf8').includes('--autostart=false block call -b block:7 program_status'));
- // job_wait on Herdr: the same tool runs the same loomux-job, which follows LOOMUX_BACKEND to its Herdr records; this
- // one under the former mux-job directory (#310: a job started before the switch), read beside loomux-job's.
+ // job_wait on Herdr: the same tool runs the same loomux-job, which follows LOOMUX_BACKEND to its Herdr records.
  setJobEnv({BACKEND:'herdr'});
- fs.mkdirSync(path.join(home,'.local/state/loomux-job/herdr'),{recursive:true,mode:0o700});
- const herdrJobs=path.join(home,'.local/state/mux-job/herdr');fs.mkdirSync(herdrJobs,{recursive:true,mode:0o700});
+ const herdrJobs=path.join(home,'.local/state/loomux-job/herdr');fs.mkdirSync(herdrJobs,{recursive:true,mode:0o700});
  const writeHerdrJob=(name,state,extra={})=>writeAtomic(path.join(herdrJobs,`${name}.json`),JSON.stringify({name,token:'t',state,pane_id:'w1:p9',tab_id:'w1:t9',summary:'make build',...extra}));
  writeHerdrJob('build','running',{runner_pid:process.pid});
  waitEvents.length=0;
@@ -374,10 +371,10 @@ esac
  assert.equal(herdrStarted.terminate,undefined,'job_wait on Herdr must not end the turn');
  await new Promise(r=>setTimeout(r,400));
  assert.equal(woken.length,14,'a running Herdr job wakes nobody');
- writeAtomic(path.join(herdrJobs,'build.result'),'mux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n'); // a former runner's result
+ writeAtomic(path.join(herdrJobs,'build.result'),'loomux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n');
  writeHerdrJob('build','done',{exit_code:0});
  await settle(15);
- assert.match(woken[14],/^mux-job build: exit 0 after 1\.0 s \(make build\)\nRESULT: done$/);
+ assert.match(woken[14],/^loomux-job build: exit 0 after 1\.0 s \(make build\)\nRESULT: done$/);
  assert.equal(sent[14].message.customType,'loomux-job');assert.equal(sent[14].options.deliverAs,'steer');
  assert.deepEqual(waitEvents,[{active:true,lane:'job-build',label:'Waiting for job build'},{active:false,lane:'job-build'}]);
  await hook('message_end',{type:'message_end',message:{role:'custom',customType:'loomux-job',content:woken[14],details:sent[14].message.details}},busy);
@@ -403,7 +400,7 @@ esac
  assert.deepEqual(waitEvents.at(-1),{active:false,lane:'job-held'});
  await new Promise(r=>setTimeout(r,300));
  assert.equal(woken.length,beforeShutdown,'a wait stopped at shutdown stays silent');
- for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])for(const prefix of ['LOOMUX_','MUX_'])delete process.env[prefix+key];
+ for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])delete process.env['LOOMUX_'+key];
  const storage=path.join(base,'memory-data');
  // loomem and its former names agent-memory and pi-memory run the one installed CLI (the engram-memory component).
  for(const launcher of ['loomem','agent-memory','pi-memory']){

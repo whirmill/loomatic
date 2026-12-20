@@ -2,7 +2,7 @@
 // Installed Pi SDK validation of the GPU kits' /gpu command, one temporary one-kit HOME per kit (vast-llm, colab-llm,
 // azure-llm): each installs alone, Pi's loader on its settings loads only /gpu (and Colab's /candor), the models
 // registry reads its provider, and /gpu offers exactly its provider. No auth, sockets, network, provider calls or
-// rentals: the launchers, loomux, loomux-job (and their former names mux, mux-job), Colab CLI and ssh are fakes that
+// rentals: the launchers, loomux, loomux-job (and their former names mux, mux-job, never run), Colab CLI and ssh are fakes that
 // record their arguments, on a PATH without the real home's ~/.local/bin (no real loomux is ever reached).
 // Merges check_vast_llm.mjs and check_colab_llm.mjs (#227). Since #309 each kit builds its Go commands (loomgpu since
 // #334: its provider command /gpu runs, the launchers' helpers; the kit's former names linked to it) from this checkout: with the real user's pinned Go and module cache,
@@ -23,7 +23,7 @@ const {createJiti} = await import(pathToFileURL(require.resolve('jiti')));
 const sdk = await import(pathToFileURL(path.join(sdkPath, 'dist/index.js')));
 const {ReadOnlyAuthStorage} = await import(pathToFileURL(path.join(sdkPath, 'dist/core/auth-storage.js')));
 const saved = Object.fromEntries(['HOME', 'PATH', 'PI_CODING_AGENT_DIR', 'COLAB_BIN', 'COLAB_LLM_SESSION'].map(key => [key, process.env[key]]));
-// The kits run loomux and loomux-job (else mux and mux-job) from ${HOME}/.local/bin, then PATH: each kit's PATH is this
+// The kits run loomux and loomux-job from ${HOME}/.local/bin, then PATH: each kit's PATH is this
 // one, without the real home's ~/.local/bin, and none of its directories may hold one of those names, so a missing
 // fake fails here instead of reaching the real multiplexer.
 const MUX_NAMES = ['loomux', 'loomux-job', 'mux', 'mux-job'];
@@ -112,13 +112,12 @@ async function oneKitHome(component, provider, env, fakes) {
   const registry = new sdk.ModelRegistry(runtime);
   assert.equal(registry.getError(), undefined);
   const calls = path.join(home, 'fake-calls.jsonl');
-  // Each multiplexer fake under its loomux name and its former one (#310), each recording its own name: a job call
-  // names its backend (loomux-job's LOOMUX_BACKEND, mux-job's MUX_BACKEND).
+  // Each multiplexer fake under its loomux name and its former one (#310), each recording its own name (the former ones
+  // to show they are never run): a job call names its backend (LOOMUX_BACKEND).
   const named = Object.entries(fakes(home)).flatMap(([binary, body]) =>
     binary === 'mux' || binary === 'mux-job' ? [[`loo${binary}`, body], [binary, body]] : [[binary, body]]);
   for (const [binary, body] of named) {
-    const variable = binary === 'loomux-job' ? 'LOOMUX_BACKEND' : 'MUX_BACKEND';
-    const name = binary.endsWith('mux-job') ? `${binary}@\${process.env.${variable} ?? ''}` : binary;
+    const name = binary.endsWith('mux-job') ? `${binary}@\${process.env.LOOMUX_BACKEND ?? ''}` : binary;
     fs.writeFileSync(path.join(home, '.local/bin', binary), `#!${process.execPath}\n` +
       `const fs = require('node:fs'); const args = process.argv.slice(2);\n` +
       `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([\`${name}\`, ...args]) + '\\n');\n` + body, {mode: 0o755});
@@ -148,7 +147,7 @@ async function oneKitHome(component, provider, env, fakes) {
 
 const muxJobFake = (jobState, failStop = '') => `const p=${JSON.stringify(jobState)}; if(args[0]==='run') fs.writeFileSync(p, 'running'); ` +
   `if(args[0]==='stop') { if(${JSON.stringify(failStop)} && fs.existsSync(${JSON.stringify(failStop)})) process.exit(1); fs.writeFileSync(p, 'stopped'); } ` +
-  `if(args[0]==='status') { if(!fs.existsSync(p)) {console.error('mux-job status: no job named ' + args[1]); process.exit(1);} ` +
+  `if(args[0]==='status') { if(!fs.existsSync(p)) {console.error('loomux-job status: no job named ' + args[1]); process.exit(1);} ` +
   `console.log(JSON.stringify({jobs: [{name: args[1], state: fs.readFileSync(p, 'utf8')}]})); }\n`;
 
 async function checkVast() {
@@ -274,14 +273,15 @@ async function checkVast() {
     assert.deepEqual(notices.at(-1), ['reasoning  PASS\nall tests passed; report: x.json', 'info']);
     assert.equal(switched.length, 1, 'a bench never switches the model');
     await hooks.get('session_shutdown')({}, ctx);
-    // Every multiplexer call so far was loomux's; where only the former names are installed (a home the loomux
-    // switchover has not reached), the kit asks mux.
+    // Every multiplexer call so far was loomux's; where only the former names are installed, the kit asks neither
+    // (#310's compatibility release was v0.2.0): loomux is not installed.
     assert.ok(!recorded().some(call => call[0] === 'mux' || call[0].startsWith('mux-job')), 'a former name used beside loomux');
     fs.rmSync(path.join(home, '.local/bin/loomux'));
     fs.rmSync(path.join(home, '.local/bin/loomux-job'));
+    const before = recorded().length;
     const {muxBackend} = await createJiti(import.meta.url, {moduleCache: false, fsCache: false}).import(path.join(kit.installed, 'gpu-job.ts'));
-    assert.equal(await muxBackend(), 'rex');
-    assert.deepEqual(recorded().at(-1), ['mux', 'backend', '--json']);
+    await assert.rejects(muxBackend(), /loomux is not installed/);
+    assert.equal(recorded().length, before, 'a former name was run');
   } finally {
     fs.rmSync(home, {recursive: true, force: true});
   }

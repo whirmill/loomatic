@@ -503,7 +503,7 @@ func TestColabProxySurvivesParentJobHangup(t *testing.T) {
 	c := newColab(t)
 	c.install(false, "colab-llm")
 	gputest.Write(t, filepath.Join(c.home, ".config/colab-cli/sessions.json"), `{"llm": {"fixture": true}}`)
-	// Simulate the HUP delivered when the launching job's terminal (its mux-job window) closes. No SSH/auth: the
+	// Simulate the HUP delivered when the launching job's terminal (its loomux-job window) closes. No SSH/auth: the
 	// fake CLI merely signals itself and reports survival.
 	fakeColab := c.fake("colab", "kill -HUP $$\nprintf 'bridge-alive\\n'")
 	result := gputest.Run(t, c.environ("COLAB_BIN="+fakeColab), "", "", 10*time.Second,
@@ -618,9 +618,9 @@ func TestColabIdleWatchStopsTheVMWhenVllmIsQuiet(t *testing.T) {
 	}
 }
 
-// With loomux-job installed (#310) the cancel stops the job through it, with its selection variable; mux-job (the
-// test below) only where that alone is.
-func TestColabCancelJobPrefersLoomuxJob(t *testing.T) {
+// The cancel stops the job through loomux-job, with its selection variable; the former mux-job (#310, its compatibility
+// release was v0.2.0) is never run, even alone: the stop is then not confirmed and the record kept.
+func TestColabCancelJobRunsLoomuxJobAndNeverTheFormerMuxJob(t *testing.T) {
 	c := newColab(t)
 	c.install(false, "colab-llm")
 	state := filepath.Dir(mkdir(t, filepath.Join(c.home, ".local/state/colab-llm/env")))
@@ -637,11 +637,24 @@ func TestColabCancelJobPrefersLoomuxJob(t *testing.T) {
 	if gputest.Exists(record) {
 		t.Errorf("the record stayed")
 	}
+	if err := os.Remove(filepath.Join(c.home, ".local/bin/loomux-job")); err != nil {
+		t.Fatal(err)
+	}
+	gputest.Write(t, record, `{"run": "colab-llm-llm-1-2", "job": "colab-llm", "backend": "rex", "command": "up", "args": ["up", "test-t4"]}`)
+	result := gputest.Run(t, c.environ("GPU_KIT_DIR="+filepath.Join(c.home, ".local/share/colab-llm")), "", "",
+		30*time.Second, filepath.Join(c.shim, "loomgpu"), "profiles", "colab", "cancel-job", "llm")
+	contains(t, result.Stdout, "Local deletion not confirmed")
+	if got := py.SplitLines(gputest.Read(t, calls)); !reflect.DeepEqual(got, []string{"loomux-job rex stop colab-llm"}) {
+		t.Errorf("the former mux-job ran: calls %v", got)
+	}
+	if !gputest.Exists(record) {
+		t.Errorf("an unconfirmed stop dropped the record")
+	}
 }
 
 func TestColabCancelJobStopsTheRecordedMuxJobOnItsBackend(t *testing.T) {
-	// `colab-llm stop` (and /colab stop) cancel the Pi job through its record: cancel marker, mux-job stop on the
-	// recorded backend, snapshot and record gone. A fake mux-job; no Rex, Herdr or Colab call.
+	// `colab-llm stop` (and /colab stop) cancel the Pi job through its record: cancel marker, loomux-job stop on the
+	// recorded backend, snapshot and record gone. A fake loomux-job; no Rex, Herdr or Colab call.
 	c := newColab(t)
 	c.install(false, "colab-llm")
 	state := mkdir(t, filepath.Join(c.home, ".local/state/colab-llm/env"))
@@ -654,7 +667,7 @@ func TestColabCancelJobStopsTheRecordedMuxJobOnItsBackend(t *testing.T) {
 			"profiles", "colab", "cancel-job", "llm")
 	}
 	cancelJob := func(rc int, said string) gputest.Result {
-		c.fake("mux-job", fmt.Sprintf(`echo "$MUX_BACKEND $*" >>%s; %s exit %d`, shellQuote(calls), said, rc))
+		c.fake("loomux-job", fmt.Sprintf(`echo "$LOOMUX_BACKEND $*" >>%s; %s exit %d`, shellQuote(calls), said, rc))
 		gputest.Write(t, record, `{"run": "colab-llm-llm-1-2", "job": "colab-llm", "backend": "herdr", "command": "up", "args": ["up", "test-t4"]}`)
 		gputest.Write(t, filepath.Join(state, "env/colab-llm-llm-1-2"), "export HOME=/nowhere\n")
 		return run()
@@ -667,7 +680,7 @@ func TestColabCancelJobStopsTheRecordedMuxJobOnItsBackend(t *testing.T) {
 		gputest.Exists(record) {
 		t.Errorf("cancel marker, snapshot or record wrong")
 	}
-	// A job mux-job no longer knows (cleaned or pruned) is over: the record goes too.
+	// A job loomux-job no longer knows (cleaned or pruned) is over: the record goes too.
 	ok(t, cancelJob(1, `echo "colab-llm: no such job";`))
 	if gputest.Exists(record) {
 		t.Errorf("the record of an unknown job stayed")
