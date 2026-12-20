@@ -156,6 +156,12 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 		}
 		if stopped == 0 {
 			signal.Stop(signals)
+			// A signal caught before the Stop (with the wake that won, during the try or the clear) still ends the
+			// wait: the slot taken is released and the command never starts.
+			if got := pending(signals); got != 0 && slot != 0 {
+				closeSlot(fd)
+				slot, fd, stopped = 0, -1, got
+			}
 		}
 	}()
 	os.Mkdir(waiting, 0o700)
@@ -169,6 +175,10 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 	defer stopWatch()
 	shown = true
 	d.showQueued(fmt.Sprintf("heavy: queued (%d slots busy)", total))
+	if got := pending(signals); got != 0 { // caught while the notice was shown: no try
+		signal.Stop(signals)
+		return 0, -1, got, nil
+	}
 	if slot, fd, _, err = takeSlot(directory, total); err != nil { // a release before the watch began woke nothing
 		return 0, -1, 0, err
 	}
@@ -198,6 +208,10 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 			}
 		}
 		timer.Stop()
+		if got := pending(signals); got != 0 { // ready with the wake or the timer, which the select chose
+			signal.Stop(signals)
+			return 0, -1, got, nil
+		}
 		if slot, fd, _, err = takeSlot(directory, total); err != nil {
 			return 0, -1, 0, err
 		}
@@ -205,19 +219,34 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 	return slot, fd, 0, nil
 }
 
-// watchSlots watches the slot records (shared.FileWatcher: kqueue on macOS, else a stat poll) until stop: wake (one
-// pending at most) on a change, broken closed when the watch broke. Its goroutine owns the watcher and ends within
-// backstop seconds of stop.
+// pending is the signal waiting in signals, if any (0 if none), without waiting.
+func pending(signals <-chan os.Signal) syscall.Signal {
+	select {
+	case got := <-signals:
+		return got.(syscall.Signal)
+	default:
+		return 0
+	}
+}
+
+// watchSlots watches the slot records (shared.FileWatcher: kqueue on macOS, inotify on Linux, else a 0.25 s stat poll)
+// until stop: wake (one pending at most) on a change, broken closed when the watch broke. Its goroutine owns the
+// watcher, checks stop before each wait and ends within backstop seconds of stop.
 func watchSlots(directory string, total int, backstop float64) (wake, broken <-chan struct{}, stop func()) {
 	paths := make([]string, 0, total)
 	for slot := 1; slot <= total; slot++ {
 		paths = append(paths, filepath.Join(directory, fmt.Sprintf("slot-%d.json", slot)))
 	}
-	watcher := shared.NewFileWatcher(paths, false)
+	watcher := newSlotWatcher(paths)
 	woken, gone, done := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
 	go func() {
 		defer watcher.Close()
 		for {
+			select {
+			case <-done:
+				return
+			default:
+			}
 			result := watcher.Next(backstop)
 			select {
 			case <-done:
@@ -238,6 +267,9 @@ func watchSlots(directory string, total int, backstop float64) (wake, broken <-c
 	}()
 	return woken, gone, func() { close(done) }
 }
+
+// newSlotWatcher watches the slot records (a test breaks it).
+var newSlotWatcher = func(paths []string) *shared.FileWatcher { return shared.NewFileWatcher(paths, false) }
 
 func seconds(value float64) time.Duration { return time.Duration(value * float64(time.Second)) }
 

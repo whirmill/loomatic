@@ -4,12 +4,16 @@ package heavy
 // SIGKILL, and TERM still ends the wait at once.
 
 import (
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 // slow sets the poll and the backstop far beyond the test's limits: only a wake can hand the slot over in time.
@@ -37,6 +41,10 @@ func (h *heavyCase) waiting(t *testing.T, got string) {
 		t.Fatal("the waiter took a busy slot")
 	}
 }
+
+// afterWake bounds a handover by a wake: far above a loaded CI runner's delays (a retry backed off, the 0.25 s poll
+// fallback, the command's start), far below the 30 s poll and backstop that are the only way without one.
+const afterWake = 2 * time.Second
 
 // within is how long after since got appeared, failing beyond limit.
 func within(t *testing.T, got string, since time.Time, limit time.Duration) time.Duration {
@@ -69,7 +77,7 @@ func TestAWaiterGetsAReleasedSlotAtOnce(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	closeFd(fd)
 	took := within(t, got, time.Now(), 3*time.Second)
-	if took > 500*time.Millisecond {
+	if took > afterWake {
 		t.Fatalf("the waiter got the slot %s after its release", took)
 	}
 }
@@ -83,7 +91,7 @@ func TestAWaiterGetsTheSlotALaneHeavyReleasesAtOnce(t *testing.T) {
 	h.waiting(t, got)
 	os.WriteFile(filepath.Join(h.base, "release"), nil, 0o644)
 	waitDone(t, holder, 10*time.Second)
-	if took := within(t, got, time.Now(), 3*time.Second); took > 500*time.Millisecond {
+	if took := within(t, got, time.Now(), 3*time.Second); took > afterWake {
 		t.Fatalf("the waiter got the slot %s after the holder ended", took)
 	}
 }
@@ -123,5 +131,127 @@ func TestTermEndsAWaitAtOnceWithTheBackstopFarOff(t *testing.T) {
 		[]any{true, syscall.SIGTERM, "", false})
 	if !running(holder) {
 		t.Fatal("the holder ended")
+	}
+}
+
+// #366 review: TERM or HUP caught while the queued notice is shown, the holder releasing meanwhile, still ends the
+// wait: the try after the notice must not take the slot and drop the signal. The command never runs, the slot is
+// free, the notice is cleared and lane-heavy dies of it.
+func TestASignalWhileTheQueuedNoticeIsShownEndsTheWait(t *testing.T) {
+	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(signum.String(), func(t *testing.T) {
+			h := newHeavy(t)
+			env, calls, records := slotBadges(t, h)
+			holder := h.hold(nil, noTerminal...)
+			blocked, unblock := blockHerdr(t, h, "--title heavy: queued")
+			started := filepath.Join(h.base, "started")
+			heavy, out, errs := h.start([]string{"--", "sh", "-c", fmt.Sprintf("touch '%s'", started)}, env...)
+			waitFor(t, "the queued notice being shown", func() bool { return exists(blocked) })
+			heavy.Process.Signal(signum)
+			time.Sleep(200 * time.Millisecond) // caught (buffered) while the notice is still being shown
+			os.WriteFile(filepath.Join(h.base, "release"), nil, 0o644)
+			waitDone(t, holder, 10*time.Second) // the slot is free before the notice returns
+			os.WriteFile(unblock, nil, 0o644)
+			waitDone(t, heavy, 10*time.Second)
+			queuedEnded(t, h, heavy, finished(heavy, out, errs), signum, started, calls, records)
+		})
+	}
+}
+
+// #366 review: TERM or HUP caught once the wait took a slot, while it clears the queued notice, is not dropped either:
+// the slot is released and the command never runs.
+func TestASignalWhileTheQueuedNoticeIsClearedStopsTheCommand(t *testing.T) {
+	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(signum.String(), func(t *testing.T) {
+			h := newHeavy(t)
+			env, calls, records := slotBadges(t, h)
+			holder := h.hold(nil, noTerminal...)
+			blocked, unblock := blockHerdr(t, h, "--clear-title")
+			started := filepath.Join(h.base, "started")
+			heavy, out, errs := h.start([]string{"--", "sh", "-c", fmt.Sprintf("touch '%s'", started)}, env...)
+			marker := filepath.Join(h.dir, "waiting", fmt.Sprintf("%d.json", heavy.Process.Pid))
+			waitFor(t, "the waiting marker", func() bool { return exists(marker) })
+			os.WriteFile(filepath.Join(h.base, "release"), nil, 0o644)
+			waitDone(t, holder, 10*time.Second)
+			waitFor(t, "the queued notice being cleared", func() bool { return exists(blocked) })
+			heavy.Process.Signal(signum)
+			time.Sleep(200 * time.Millisecond)
+			os.WriteFile(unblock, nil, 0o644)
+			waitDone(t, heavy, 10*time.Second)
+			queuedEnded(t, h, heavy, finished(heavy, out, errs), signum, started, calls, records)
+		})
+	}
+}
+
+// queuedEnded checks a wait ended by signum: lane-heavy died of it, the command never ran, the queued notice was shown
+// then cleared (no slot badge), the slot is free and the waiting marker gone.
+func queuedEnded(t *testing.T, h *heavyCase, heavy *exec.Cmd, done result, signum syscall.Signal, started string,
+	calls func() []string, records func() [][]string) {
+	t.Helper()
+	want(t, []any{done.signal, done.stdout}, []any{signum, ""})
+	if exists(started) {
+		t.Fatal("the command started")
+	}
+	want(t, calls(), []string{queuedSet, queuedClear})
+	record := fmt.Sprintf("lane-heavy-%d", heavy.Process.Pid)
+	want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: queued (1 slots busy)"},
+		{"clear", "", record, ""}})
+	want(t, h.busy(), 0)
+	if exists(filepath.Join(h.dir, "waiting", fmt.Sprintf("%d.json", heavy.Process.Pid))) {
+		t.Fatal("the waiting marker is left")
+	}
+}
+
+const (
+	queuedSet = "herdr pane report-metadata w1:p7 --source lane-heavy --title heavy: queued (1 slots busy) " +
+		"--state-label working=heavy: queued"
+	queuedClear = slotClear
+)
+
+// #366 review: once the watch breaks, the wait tries every POLL_S, not every BACKSTOP_S. The lock is released with no
+// file event (its record stays), so only a try finds it: the 0.2 s poll, never the 30 s backstop.
+func TestABrokenWatchFallsBackToThePoll(t *testing.T) {
+	h := newHeavy(t)
+	env, err := gokitConstants(h.env, map[string]any{"mux_heavy.POLL_S": 0.2, "mux_heavy.BACKSTOP_S": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.env = env
+	inBothTerminals(t, h)
+	t.Setenv("REX_BLOCK", "")
+	t.Setenv("HERDR_PANE_ID", "")
+	original := newSlotWatcher
+	newSlotWatcher = func(paths []string) *shared.FileWatcher {
+		watcher := shared.NewFileWatcher(paths, true)
+		watcher.Close() // a closed watcher answers broken
+		return watcher
+	}
+	t.Cleanup(func() { newSlotWatcher = original })
+	os.MkdirAll(h.dir, 0o700)
+	fd, err := tryLock(filepath.Join(h.dir, "slot-1.lock"))
+	if err != nil || fd < 0 {
+		t.Fatal("no lock", err)
+	}
+	os.WriteFile(filepath.Join(h.dir, "slot-1.json"),
+		[]byte(fmt.Sprintf(`{"pid": %d, "command": "held", "started": %f}`, os.Getpid(), now())), 0o644)
+	got := filepath.Join(h.base, "got")
+	code := make(chan int, 1)
+	go func() {
+		code <- Main([]string{"--wait-min", "1", "--", "touch", got}, Deps{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}})
+	}()
+	waitFor(t, "the waiting marker", func() bool { return exists(filepath.Join(h.dir, "waiting", fmt.Sprintf("%d.json", os.Getpid()))) })
+	time.Sleep(300 * time.Millisecond)
+	if exists(got) {
+		t.Fatal("the waiter took a busy slot")
+	}
+	closeFd(fd)
+	if took := within(t, got, time.Now(), 3*time.Second); took > afterWake {
+		t.Fatalf("the waiter got the slot %s after its release", took)
+	}
+	select {
+	case c := <-code:
+		want(t, c, 0)
+	case <-time.After(10 * time.Second):
+		t.Fatal("lane-heavy did not end")
 	}
 }
