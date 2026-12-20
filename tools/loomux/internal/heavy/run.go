@@ -58,6 +58,7 @@ func (d Deps) run(argv []string) (int, error) {
 		waitMinutes = shared.ConstantFloat("mux_heavy.WAIT_MIN", waitMin)
 	}
 	poll := math.Max(0.01, shared.ConstantFloat("mux_heavy.POLL_S", pollS))
+	backstop := math.Max(0.01, shared.ConstantFloat("mux_heavy.BACKSTOP_S", backstopS))
 	nice := shared.ConstantInt("mux_heavy.NICE", niceness)
 	total, err := MaxSlots()
 	if err != nil {
@@ -86,7 +87,7 @@ func (d Deps) run(argv []string) (int, error) {
 	}
 	var stopped syscall.Signal
 	if slot == 0 && waitMinutes > 0 { // 0 tries once: no marker, no notice, no wait
-		slot, fd, stopped, err = d.wait(directory, waiting, marker, argv, total, busy, waitMinutes, poll)
+		slot, fd, stopped, err = d.wait(directory, waiting, marker, argv, total, busy, waitMinutes, poll, backstop)
 		if err != nil {
 			return 0, err
 		}
@@ -135,8 +136,11 @@ func (d Deps) run(argv []string) (int, error) {
 	return d.execute(argv, strconv.Itoa(slot), nice, threads, show, release), nil
 }
 
-// wait waits for a slot with a waiting marker and the queued notice; TERM or HUP ends it (stopped).
-func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy int, minutes, poll float64) (
+// wait waits for a slot with a waiting marker and the queued notice; TERM or HUP ends it (stopped). It tries the slots
+// again when a slot record changes (a release removes it), then retryS later, doubling, while none is free; at least
+// every backstop seconds (a holder killed by SIGKILL frees its lock with no file event), every poll seconds once the
+// watch broke. Waiters are not queued: the first live try wins.
+func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy int, minutes, poll, backstop float64) (
 	slot, fd int, stopped syscall.Signal, err error) {
 	signals := make(chan os.Signal, 2)
 	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
@@ -161,22 +165,81 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 	fmt.Fprintf(d.Stderr, "lane-heavy: no free slot (%d busy); waiting up to %s min for one (lane-heavy status shows "+
 		"who holds them)\n", busy, jsonvalue.FormatG(minutes))
 	deadline := time.Now().Add(time.Duration(minutes * 60 * float64(time.Second)))
+	wake, broken, stopWatch := watchSlots(directory, total, backstop)
+	defer stopWatch()
 	shown = true
 	d.showQueued(fmt.Sprintf("heavy: queued (%d slots busy)", total))
+	if slot, fd, _, err = takeSlot(directory, total); err != nil { // a release before the watch began woke nothing
+		return 0, -1, 0, err
+	}
+	retry := 0.0 // after a wake: the next try's pause, doubling up to the period
 	for slot == 0 && time.Now().Before(deadline) {
-		pause := min(time.Duration(poll*float64(time.Second)), max(0, time.Until(deadline)))
+		period := poll
+		if wake != nil {
+			period = backstop
+		}
+		pause := period
+		if retry > 0 && retry < period {
+			pause = retry
+		}
+		timer := time.NewTimer(min(seconds(pause), max(0, time.Until(deadline))))
 		select {
 		case got := <-signals:
+			timer.Stop()
 			signal.Stop(signals)
 			return 0, -1, got.(syscall.Signal), nil
-		case <-time.After(pause):
+		case <-wake:
+			retry = retryS
+		case <-broken: // the poll from now on
+			wake, broken = nil, nil
+		case <-timer.C:
+			if retry *= 2; retry >= period {
+				retry = 0
+			}
 		}
+		timer.Stop()
 		if slot, fd, _, err = takeSlot(directory, total); err != nil {
 			return 0, -1, 0, err
 		}
 	}
 	return slot, fd, 0, nil
 }
+
+// watchSlots watches the slot records (shared.FileWatcher: kqueue on macOS, else a stat poll) until stop: wake (one
+// pending at most) on a change, broken closed when the watch broke. Its goroutine owns the watcher and ends within
+// backstop seconds of stop.
+func watchSlots(directory string, total int, backstop float64) (wake, broken <-chan struct{}, stop func()) {
+	paths := make([]string, 0, total)
+	for slot := 1; slot <= total; slot++ {
+		paths = append(paths, filepath.Join(directory, fmt.Sprintf("slot-%d.json", slot)))
+	}
+	watcher := shared.NewFileWatcher(paths, false)
+	woken, gone, done := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer watcher.Close()
+		for {
+			result := watcher.Next(backstop)
+			select {
+			case <-done:
+				return
+			default:
+			}
+			switch result {
+			case shared.WatchChanged:
+				select {
+				case woken <- struct{}{}:
+				default:
+				}
+			case shared.WatchBroken:
+				close(gone)
+				return
+			}
+		}
+	}()
+	return woken, gone, func() { close(done) }
+}
+
+func seconds(value float64) time.Duration { return time.Duration(value * float64(time.Second)) }
 
 // showQueued shows (or clears) the slot wait beside the terminal this runs in; display only, silent on any failure.
 func (d Deps) showQueued(title string) { d.showSlot(title, "heavy: queued") }
