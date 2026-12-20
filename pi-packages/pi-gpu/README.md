@@ -6,8 +6,8 @@ Local, opt-in Pi package: one command, `/gpu <provider> <command>`, over the GPU
 relative path). Package import never logs in, calls a provider or rents anything. No model-callable tools.
 
 The provider logic is the kits' provider interface, `loomgpu provider` (`tools/gpu/cmd/loomgpu`, #334, which every kit
-component builds into `~/.local/bin`; no TypeScript port; for one release the extension runs the former
-`~/.local/bin/gpu-provider` where `loomgpu` is not there): `describe` lists the installed providers, so a home with
+component builds into `~/.local/bin`; no TypeScript port; never the former `gpu-provider`, which `loomgpu` refuses
+since v0.4.0): `describe` lists the installed providers, so a home with
 one kit offers exactly its provider; `plan`
 turns `/gpu <provider> <args>` into one action, which `index.ts` runs: a confirmation, a loomux-job, a launcher call or
 the job's log. The billing guards hold for every provider: provisioning and extending (Colab `start`/`up`/`load`, Vast

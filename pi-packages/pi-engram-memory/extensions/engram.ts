@@ -1,7 +1,7 @@
 /**
  * Engram recall and compaction checkpoints over the shared Engram CLI the
- * engram-memory component installs (~/.local/bin/loomem, a Go command; for one
- * release its former name ~/.local/bin/agent-memory where loomem is not there). No
+ * engram-memory component installs (~/.local/bin/loomem, a Go command; never its
+ * former name agent-memory, which loomem refuses since v0.4.0). No
  * tools: the model uses the `loomem` CLI through bash. Active in every Git
  * repository once the core is installed; silent without that CLI, outside Git and
  * in repositories disabled with `loomem disable`.
@@ -12,10 +12,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-// The installed Engram CLI (engram-memory component), the first executable of these: loomem, then for one release
-// (#334) its former name agent-memory, which a machine on the previous release still has. Run as itself: no
-// interpreter.
-const CLI_RELS = [".local/bin/loomem", ".local/bin/agent-memory"];
+// The installed Engram CLI (engram-memory component): loomem, when it is executable (#334: its former name agent-memory
+// is no fallback since v0.4.0). Run as itself: no interpreter.
+const CLI_REL = ".local/bin/loomem";
 const TIMEOUT = 20_000;
 
 /** An executable regular file: a missing or dangling link, a directory or a file without x is unusable. */
@@ -42,7 +41,8 @@ export default function engram(pi: ExtensionAPI): void {
 	 * silently. */
 	function installedCli(): string | undefined {
 		const home = process.env.HOME || homedir();
-		return CLI_RELS.map((relative) => join(home, relative)).find(executable);
+		const path = join(home, CLI_REL);
+		return executable(path) ? path : undefined;
 	}
 
 	// Summaries go through stdin, never argv. Bounded by a timeout; no retries.
