@@ -112,7 +112,6 @@ func trackersBackend(trackers []*Tracker) (LaneBackend, error) {
 
 // FollowOptions are FollowEvents' keyword arguments.
 type FollowOptions struct {
-	Alive  func() bool
 	Strict bool
 	Stop   func() bool
 	Tick   *float64
@@ -230,9 +229,6 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 		return found, why, true, nil
 	}
 	ask := math.Inf(1)
-	if options.Alive != nil {
-		ask = RemoteBackstopS
-	}
 	tick := options.Tick
 	if options.Held != nil {
 		tick = options.Held.Tick(tick)
@@ -269,9 +265,6 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 		left := deadline.Sub(now).Seconds()
 		if left <= 0 {
 			return nil, "timeout", true, nil
-		}
-		if options.Alive != nil && !options.Alive() {
-			return nil, "coordinator_gone", true, nil
 		}
 		if options.Stop != nil && options.Stop() {
 			return nil, "stopped", true, nil

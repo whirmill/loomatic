@@ -23,7 +23,6 @@ const (
 	StartReadyS     = 15
 	PruneAtClose    = 20
 	PruneBoundS     = 2.0
-	RemoteBackstopS = 10 // a follow with an `alive` check asks it this often
 	ResultTextMax   = 1_000_000
 	TrustReadyMS    = 90_000
 	CheckpointExit  = 4
