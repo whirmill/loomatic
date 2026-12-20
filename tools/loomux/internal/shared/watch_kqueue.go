@@ -23,13 +23,13 @@ type watchedFile struct {
 	dev, ino int64
 }
 
-type kqueueState struct {
+type nativeState struct {
 	kq          int
 	directories map[int]string
 	files       map[string]watchedFile
 }
 
-func (k *kqueueState) register(fd int, flags uint32) error {
+func (k *nativeState) register(fd int, flags uint32) error {
 	var event unix.Kevent_t
 	unix.SetKevent(&event, fd, unix.EVFILT_VNODE, unix.EV_ADD|unix.EV_CLEAR)
 	event.Fflags = flags
@@ -45,13 +45,13 @@ func openWatchFD(path string, directory bool) (int, error) {
 	return unix.Open(path, flags, 0)
 }
 
-func (w *FileWatcher) openKqueue() {
+func (w *FileWatcher) openNative() {
 	kq, err := unix.Kqueue()
 	if err != nil {
 		return
 	}
-	state := &kqueueState{kq: kq, directories: map[int]string{}, files: map[string]watchedFile{}}
-	w.kq = state
+	state := &nativeState{kq: kq, directories: map[int]string{}, files: map[string]watchedFile{}}
+	w.native = state
 	seen := map[string]bool{}
 	for _, path := range w.Paths {
 		directory := filepath.Dir(path)
@@ -81,7 +81,7 @@ func linked(fd int) bool {
 
 // rearm watches each target's current file: a new one gets its own registration, a gone one's is dropped.
 func (w *FileWatcher) rearm() {
-	state := w.kq
+	state := w.native
 	for _, path := range w.Paths {
 		key := StatOf(path)
 		current, ok := state.files[path]
@@ -108,15 +108,15 @@ func (w *FileWatcher) rearm() {
 	}
 }
 
-func (w *FileWatcher) nextKqueue(deadline time.Time) WatchResult {
+func (w *FileWatcher) nextNative(deadline time.Time) WatchResult {
 	events := make([]unix.Kevent_t, WatchBatch)
 	for {
-		if w.kq == nil {
+		if w.native == nil {
 			return WatchBroken
 		}
 		left := max(0, time.Until(deadline))
 		timeout := unix.NsecToTimespec(left.Nanoseconds())
-		count, err := unix.Kevent(w.kq.kq, nil, events, &timeout)
+		count, err := unix.Kevent(w.native.kq, nil, events, &timeout)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
@@ -129,7 +129,7 @@ func (w *FileWatcher) nextKqueue(deadline time.Time) WatchResult {
 		}
 		touched := false
 		for _, event := range events[:count] {
-			if _, ok := w.kq.directories[int(event.Ident)]; ok {
+			if _, ok := w.native.directories[int(event.Ident)]; ok {
 				if event.Fflags&goneFlags != 0 {
 					w.release()
 					return WatchBroken
@@ -149,8 +149,8 @@ func (w *FileWatcher) nextKqueue(deadline time.Time) WatchResult {
 }
 
 func (w *FileWatcher) release() {
-	state := w.kq
-	w.kq = nil
+	state := w.native
+	w.native = nil
 	if state == nil {
 		return
 	}

@@ -1,6 +1,7 @@
 Execute coherent work directly. Delegate only to other root sessions on Rex
-or Herdr: with `REX_BLOCK` or `HERDR_ENV=1` load the orchestration skill, else
-report the blocker. No native subagents, agent teams,
+or Herdr, by `lane start --role`, never a harness's one-shot mode (`codex exec`,
+`claude -p`; a run the user asks for is no delegation): with `REX_BLOCK` or
+`HERDR_ENV=1` load the orchestration skill, else report the blocker. No native subagents, agent teams,
 custom schedulers or API bridges. The coordinator owns authority, integration,
 acceptance; delegation never broadens authority, nests coordinators only as deep
 as `LANE_MAX_DEPTH` allows (default 1); nothing changes model/provider, falls

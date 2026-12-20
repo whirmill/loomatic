@@ -15,8 +15,6 @@ and the binary runs the command its name says:
 | `loomux-job` | `internal/job`, its runners in `internal/entries`, the providers | `~/.local/bin/loomux-job` (mux) |
 | `loomux-service` | `internal/service` (core and runner, over the provider), its runners in `internal/entries` | `~/.local/bin/loomux-service` (mux) |
 | `loomux` | `internal/dispatch` (`loomux backend`, `loomux hosts` over the providers' `ListHosts`), `internal/notify` (`loomux notify`) | `~/.local/bin/loomux` (mux: the binary itself) |
-| `mux-service` | #310's former name, for one more release: it runs `loomux-service` (a v0.2.0 coordinator's `--machine` call runs it; `mux` and `mux-job` are no longer run) | `~/.local/bin/` (mux) |
-| `herdr-job`, `herdr-service` | the former names, for one release (#334): the Herdr entries (`internal/entries`) that `loomux-job` and `loomux-service` run in-process on Herdr; kept for panes an older release started | `~/.local/bin/` (herdr) |
 | `git-ff-default` | `internal/gitff` | `~/.local/bin/git-ff-default` (git) |
 
 Internal entries come as a first argument `--as=<entry>` (the runners, the hooks, the Herdr plugins' handlers and the

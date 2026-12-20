@@ -109,7 +109,7 @@ func Epoch(value any) any {
 // FollowHere follows this machine's lanes until one ends: on the event bus (FollowEvents, on the held subscription
 // when given), else by polling them every WatchPollS. Returns (the lanes that ended, why it stopped otherwise, why
 // the event bus was not used).
-func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool, tick *float64, bus bool,
+func FollowHere(trackers []*Tracker, deadline time.Time, stop func() bool, tick *float64, bus bool,
 	held *Held) ([]Found, string, string, error) {
 	unavailable := ""
 	names := map[string]bool{}
@@ -123,8 +123,7 @@ func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool
 		reason = Named(name).EventsUnavailableReason()
 	}
 	if bus && reason == "" {
-		found, why, err := FollowEvents(trackers, deadline, FollowOptions{Alive: alive, Stop: stop, Tick: tick,
-			Held: held})
+		found, why, err := FollowEvents(trackers, deadline, FollowOptions{Stop: stop, Tick: tick, Held: held})
 		if err == nil {
 			return found, why, "", nil
 		}
@@ -137,7 +136,8 @@ func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool
 	}
 	var waker *provider.Waker
 	if held != nil {
-		held.Close() // polled: no stream
+		held.Close()      // polled: no stream
+		held.CloseFiles() // nor file wake: the poll judges every lane each WatchPollS
 		waker = held.Waker
 	}
 	step := tick
@@ -165,9 +165,6 @@ func FollowHere(trackers []*Tracker, deadline time.Time, alive, stop func() bool
 		left := deadline.Sub(laneNow())
 		if left <= 0 {
 			return nil, "timeout", unavailable, nil
-		}
-		if alive != nil && !alive() {
-			return nil, "coordinator_gone", unavailable, nil
 		}
 		end := laneNow().Add(min(left, seconds(WatchPollS)))
 		for laneNow().Before(end) {
@@ -455,9 +452,9 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 		jsonvalue.FormatG(IdleGraceS/60), orDefault(file, "None"), tail, tool, lane)
 }
 
-// signature is what changes when a lane is started, closed or sent to: its records' stats (nothing is read).
-func (w *Watch) signature(local []string) string {
-	var rows strings.Builder
+// records are the files a lane's start, close or send changes: every lane's start record, each local lane's
+// assignment record.
+func (w *Watch) records(local []string) []string {
 	paths := []string{}
 	for _, lane := range w.Lanes {
 		paths = append(paths, StatePath(lane, ".lane"))
@@ -465,7 +462,23 @@ func (w *Watch) signature(local []string) string {
 	for _, lane := range local {
 		paths = append(paths, RecordFile(lane))
 	}
-	for _, path := range paths {
+	return paths
+}
+
+// wakePaths are what wakes a round to check its signature: the records, and each lane's directory (a close moves it
+// to the archive, its records with it).
+func (w *Watch) wakePaths(local []string) []string {
+	paths := w.records(local)
+	for _, lane := range w.Lanes {
+		paths = append(paths, LaneDir(lane))
+	}
+	return paths
+}
+
+// signature is what changes when a lane is started, closed or sent to: its records' stats (nothing is read).
+func (w *Watch) signature(local []string) string {
+	var rows strings.Builder
+	for _, path := range w.records(local) {
 		stat := fileStat(nil)
 		if path != "" {
 			stat = statOf(path)
@@ -479,9 +492,11 @@ func (w *Watch) signature(local []string) string {
 	return rows.String()
 }
 
-// Run follows the lanes until the first event (one subscription, held across rounds): (message, exit).
+// Run follows the lanes until the first event (one subscription and one file wake, held across rounds): (message,
+// exit).
 func (w *Watch) Run() (string, int, error) {
 	defer w.held.Close()
+	defer w.held.CloseFiles()
 	return w.rounds()
 }
 
@@ -508,6 +523,7 @@ func (w *Watch) rounds() (string, int, error) {
 			sends[tracker.Lane] = tracker.Since
 		}
 		seen := w.signature(local)
+		w.held.Paths = w.wakePaths(local)
 		changed := func() bool { // a lane closed or sent to: start over
 			now := w.signature(local)
 			if now == seen {
@@ -524,7 +540,7 @@ func (w *Watch) rounds() (string, int, error) {
 			}
 			return false
 		}
-		found, why, unavailable, err := FollowHere(trackers, w.deadline, nil, changed, &tick, bus, w.held)
+		found, why, unavailable, err := FollowHere(trackers, w.deadline, changed, &tick, bus, w.held)
 		if err != nil {
 			return "", 0, err
 		}

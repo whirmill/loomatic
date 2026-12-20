@@ -22,7 +22,7 @@ import (
 // which loomux-service runs in-process there, #334): its name, help, record directory and format, the command its
 // runner is, and its option help. Presentation and layout only.
 type Entry struct {
-	Prog                 string   // loomux-service | herdr-service
+	Prog                 string   // loomux-service (#334: the Herdr entry's was herdr-service until v0.3.0)
 	Doc                  string   // the help: its first paragraph the description, the rest the epilog
 	Runner               []string // what the pane runs before `run <name> --token T -- <command>`
 	StateParts           []string // the record directory under XDG_STATE_HOME
@@ -31,7 +31,6 @@ type Entry struct {
 	RestartWorkspaceHelp string
 	MachineHelp          string
 	RemoteBackend        bool // --machine runs the remote command with LOOMUX_BACKEND=<provider> (both entries, #334)
-	LegacyHooks          bool // herdr-service: the hooks of panes started before the generic runner
 }
 
 // Core is loomux-service over one provider: the whole lifecycle, the same on every provider.
@@ -76,6 +75,46 @@ func (c *Core) sleep(duration time.Duration) {
 		return
 	}
 	time.Sleep(duration)
+}
+
+// RecordBackstop is the longest a record wait sleeps on its watch without a change (a runner that died without a
+// word leaves its record as it was).
+const RecordBackstop = time.Second
+
+// recordWait wakes on a change of one record (atomic replaces) by the native file watch; without one (the stat poll),
+// or once it broke, it polls the record every 100 ms.
+type recordWait struct {
+	core    *Core
+	watcher *shared.FileWatcher
+}
+
+// watchRecord watches name's record; drop it after the wait.
+func (c *Core) watchRecord(name string) *recordWait {
+	wait := &recordWait{core: c, watcher: shared.NewFileWatcher([]string{c.Store.Path(name)}, false)}
+	if wait.watcher.Mode() == "poll" {
+		wait.drop()
+	}
+	return wait
+}
+
+func (w *recordWait) drop() {
+	if w.watcher != nil {
+		w.watcher.Close()
+		w.watcher = nil
+	}
+}
+
+// next waits until the record changes, at most left (and RecordBackstop); polling, 100 ms at most. A watch that
+// broke returns at once, without the poll's sleep: the caller reads the record and its time left again, then polls.
+func (w *recordWait) next(left time.Duration) {
+	left = max(0, left)
+	if w.watcher != nil {
+		if w.watcher.Next(min(left, RecordBackstop).Seconds()) == shared.WatchBroken {
+			w.drop()
+		}
+		return
+	}
+	w.core.sleep(min(100*time.Millisecond, left))
 }
 
 // Knobs ---------------------------------------------------------------------------------------------------------
@@ -1062,6 +1101,8 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 	limitS := floatOf(limit)
 	deadline := time.Now().Add(time.Duration(limitS * float64(time.Second)))
 	var nextCheck time.Time
+	wait := c.watchRecord(name)
+	defer wait.drop()
 	for {
 		data := c.Store.Read(name)
 		if data == nil || !jsonvalue.Eq(data.Value("token"), runToken) {
@@ -1110,7 +1151,7 @@ func (c *Core) waitStarted(name, runToken string, args LaunchArgs, where string)
 			return fail("%s not ready after %s s; %s. %s\n%s", name, jsonvalue.FormatG(limitS), state, where,
 				c.Tail(pane, 15))
 		}
-		c.sleep(100 * time.Millisecond)
+		wait.next(min(time.Until(deadline), time.Until(nextCheck)))
 	}
 }
 
@@ -1133,6 +1174,8 @@ func (c *Core) requireOwn(name string, runToken any) (Record, error) {
 func (c *Core) waitUntilIdle(name string, runToken any) (bool, error) {
 	deadline := time.Now().Add(time.Duration(Knob("STOP_S") * float64(time.Second)))
 	var nextProbe time.Time
+	wait := c.watchRecord(name)
+	defer wait.drop()
 	for {
 		data, err := c.requireOwn(name, runToken)
 		if err != nil {
@@ -1141,6 +1184,7 @@ func (c *Core) waitUntilIdle(name string, runToken any) (bool, error) {
 		if data.Truthy("stopped_at") || data.Truthy("gone_at") || data.Truthy("shell_pid") {
 			return true, nil
 		}
+		probing := false
 		if !RunnerAlive(data) {
 			if data.Truthy("runner_pid") {
 				return true, nil
@@ -1162,12 +1206,16 @@ func (c *Core) waitUntilIdle(name string, runToken any) (bool, error) {
 				}
 				nextProbe = now.Add(time.Second)
 			}
+			probing = true
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
 			return false, nil
 		}
-		c.sleep(min(100*time.Millisecond, left))
+		if probing { // the pane, not the record, tells: look again by the next probe
+			left = min(left, time.Until(nextProbe))
+		}
+		wait.next(left)
 	}
 }
 

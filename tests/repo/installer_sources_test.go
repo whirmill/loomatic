@@ -355,7 +355,7 @@ func TestThePinnedGoReachesATestHomeWithItsModuleCache(t *testing.T) {
 
 func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t *testing.T) {
 	manifest := manifestLaunchers(t)
-	if manifest.goLinks["discord-bot"] != "loomcord" { // its former name, a link for one release (#334)
+	if _, linked := manifest.goLinks["discord-bot"]; linked { // its former name, no longer linked (#334, v0.4.0)
 		t.Errorf("discord-bot links to %q", manifest.goLinks["discord-bot"])
 	}
 	if manifest.goLinks["lane"] != "loomux" {
@@ -462,6 +462,19 @@ func TestTheShimExits127WithoutARexCLI(t *testing.T) {
 }
 
 // OrchestrationSkillSourcesTests: the orchestration skill names its CLI and token anchors once.
+
+// #370: delegation and review go only through `lane start --role`, never a harness's one-shot mode or a review model
+// chosen by hand.
+func TestTheSkillDelegatesAndReviewsOnlyThroughLaneStartRole(t *testing.T) {
+	text := flat(readRepo(t, "skills/orchestration/SKILL.md"))
+	for _, marker := range []string{"Delegate and review only by `lane start --role`",
+		"never choosing a review's harness or model by hand", "never a harness's one-shot mode",
+		"`codex exec`, `claude -p`, `agy -p`, `pi -p`", "a review takes only its chain's routes"} {
+		if !strings.Contains(text, marker) {
+			t.Errorf("the orchestration skill lacks %q", marker)
+		}
+	}
+}
 
 func TestScopeQuestionsResultsAndCleanupAreExplicit(t *testing.T) {
 	text := flat(readRepo(t, "skills/orchestration/SKILL.md"))

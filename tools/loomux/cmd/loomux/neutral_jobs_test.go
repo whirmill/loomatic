@@ -104,7 +104,7 @@ func typedRun(t *testing.T, log string) []string {
 var jobTools = []struct {
 	label, tool string
 	extra       []string
-}{{"loomux-job(herdr)", "loomux-job", []string{"LOOMUX_BACKEND=herdr"}}, {"herdr-job(direct)", "herdr-job", nil}}
+}{{"loomux-job(herdr)", "loomux-job", []string{"LOOMUX_BACKEND=herdr"}}, {"herdr-job(entry)", "herdr-job", nil}}
 
 // test_job_knobs_run_prune_and_core_neutral_only
 func TestJobKnobsRunPruneAndCoreNeutralOnly(t *testing.T) {

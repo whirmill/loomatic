@@ -13,9 +13,8 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/service"
 )
 
-// The internal entries a pane's runner names (`--as=<entry>`). herdr-job and herdr-service are former command names
-// too, for one compatibility release (#334): the lines panes an older release started type (`herdr-service run`,
-// `exited`, `shell`) and the --machine call of a machine still on the previous release (docs/cleanup.md).
+// The internal entries a pane's runner names (`--as=<entry>`). herdr-job and herdr-service were also command names
+// until their compatibility release (#334, v0.3.0); this binary now refuses them as a command name (docs/cleanup.md).
 const (
 	RexJob       = "rex-job"
 	HerdrJob     = "herdr-job"
@@ -48,17 +47,15 @@ func Job(backend string) *job.Core {
 
 // Service is loomux-service on backend ("rex" | "herdr").
 //
-// On Herdr, --machine sends LOOMUX_BACKEND=herdr (RemoteBackend) with the command herdr-service (its Prog): a machine
-// still on the previous release has only herdr-service, and one on this release runs it as the Herdr entry. The
-// next release (N+1, when docs/cleanup.md drops the herdr-* links) sends loomux-service instead, which the backend
-// variable sent here already routes to Herdr.
+// On Herdr, --machine sends the command loomux-service (its Prog) with LOOMUX_BACKEND=herdr (RemoteBackend), which
+// routes it to the Herdr entry there (#334: until v0.3.0 it sent herdr-service, the Herdr entry's former command name).
 func Service(backend string) *service.Core {
 	if backend == "herdr" {
-		return service.New(provider.New("herdr", "loomux-service"), service.Entry{Prog: "herdr-service",
+		return service.New(provider.New("herdr", "loomux-service"), service.Entry{Prog: "loomux-service",
 			Doc: HerdrServiceDoc, Runner: Runner(HerdrService), StateParts: []string{"herdr-service"},
 			StartWorkspaceHelp:   "the workspace to open the tab in (default: services)",
 			RestartWorkspaceHelp: "start it in this workspace instead of the default/recorded one",
-			MachineHelp:          "a saved Herdr machine: run this command there", RemoteBackend: true, LegacyHooks: true})
+			MachineHelp:          "a saved Herdr machine: run this command there", RemoteBackend: true})
 	}
 	return service.New(provider.New("rex", "loomux-service"), service.Entry{Prog: "loomux-service", Doc: RexServiceDoc,
 		Runner: Runner(RexService), StateParts: []string{"loomux-service", "rex"}, Pretty: true,

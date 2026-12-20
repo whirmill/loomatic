@@ -89,7 +89,7 @@ func (h *home) mustPlan(provider string, words ...string) Action {
 	return action
 }
 
-// cli runs gpu-provider ARGS in the home (its working directory).
+// cli runs loomgpu provider ARGS in the home (its working directory).
 func (h *home) cli(args ...string) gputest.Result {
 	var stdout, stderr bytes.Buffer
 	deps := kit.Deps{Environ: []string{"PATH=" + gokit.SystemPath(), "HOME=" + h.path}, Stdout: &stdout,
@@ -694,7 +694,7 @@ func TestTheBenchKitIsPerCall(t *testing.T) {
 	}
 }
 
-// PiModelsTests (#309): the installers render a kit's Pi provider with `gpu-provider pi-models KIT REPO HOME PORT`,
+// PiModelsTests (#309): the installers render a kit's Pi provider with `loomgpu provider pi-models KIT REPO HOME PORT`,
 // the one implementation the launchers' pi-sync shares; a refused profile, port or kit fails (exit 1), printing nothing.
 
 func TestPiModelsPrintsEachKitsProviderFromTheCheckout(t *testing.T) {

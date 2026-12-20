@@ -371,6 +371,28 @@ func TestOneKitRunsItsJobThroughLoomuxJobAndNeverTheFormerNames(t *testing.T) {
 	}
 }
 
+// #334 (v0.4.0): Pi's /gpu runs loomgpu provider only: a home whose loomgpu is missing but whose former gpu-provider
+// (an earlier sync's link or Go command) is still executable has no provider interface (no GPU kit installed), and
+// gpu-provider never runs.
+func TestOneKitNeverFallsBackToTheFormerGpuProvider(t *testing.T) {
+	c := newOneKit(t)
+	kit := oneKits[0]
+	home := mkdir(t, filepath.Join(c.root, kit.component+"-gpu-provider", "home"))
+	c.install(home, kit.component)
+	uninstalledCommand(t, home, "loomgpu")
+	ran := filepath.Join(c.root, "gpu-provider-ran")
+	gputest.Executable(t, filepath.Join(home, ".local/bin/gpu-provider"),
+		"#!/bin/sh\necho \"$*\" >> "+shellQuote(ran)+"\nexit 1\n")
+	out := c.drive(home, kit.provider, "start", strings.Fields(kit.start), "FAKE_MUX_BACKEND=herdr")
+	if len(out.Notices) != 1 || out.Notices[0].Level != "error" ||
+		!strings.HasPrefix(out.Notices[0].Message, "No GPU kit installed") {
+		t.Errorf("notices %v", out.Notices)
+	}
+	if gputest.Exists(ran) {
+		t.Errorf("the former gpu-provider ran: %q", gputest.Read(t, ran))
+	}
+}
+
 func TestOneKitNoBackendRefusesAndStartsNothing(t *testing.T) {
 	c := newOneKit(t)
 	for _, kit := range oneKits {

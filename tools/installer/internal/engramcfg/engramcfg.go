@@ -1,12 +1,11 @@
 // Package engramcfg installs the shared Engram memory for Pi, Codex and Claude Code: the skill copies and hook
 // registration (the Python's engram_config.py). The memory CLI and its hook are one Go binary, loomem (#334; Go commands
-// since #306): the engram-memory component's go sync root builds ~/.local/bin/loomem and links its former names
-// agent-memory, pi-memory and agent-memory-hook to it. Hook entries are merged idempotently and never replace unrelated
-// hooks; they run `loomem hook <harness>` and fail closed with one line naming the explicit install where loomem is not
-// there, and sync drops every earlier sync's form of them (the Go agent-memory-hook, the Python hook on the recorded
-// interpreter, the former bare python3). While loomem is not built but agent-memory-hook, the previous release's hook,
-// is, a sync keeps that hook's line (KeepsFormerHook). FormerHookEntries says which hook files still run a former hook
-// (verify).
+// since #306): the engram-memory component's go sync root builds ~/.local/bin/loomem (its former names agent-memory,
+// pi-memory and agent-memory-hook are no longer linked since v0.4.0, and loomem refuses them). Hook entries are merged
+// idempotently and never replace unrelated hooks; they run `loomem hook <harness>` and fail closed with one line naming
+// the explicit install where loomem is not there, and sync drops every earlier sync's form of them (the Go
+// agent-memory-hook, the Python hook on the recorded interpreter, the former bare python3). FormerHookEntries says
+// which hook files still run a former hook (verify).
 package engramcfg
 
 import (
@@ -30,8 +29,8 @@ const (
 	// HookTarget is loomem, built by the component's go sync root (tools/engram/cmd/loomem); the hook is its `hook`
 	// command.
 	HookTarget = ".local/bin/loomem"
-	// GoHookTarget is the Go hook every sync from #306 to #334 ran (agent-memory-hook, a link to loomem for one
-	// release): its hook lines are earlier syncs' forms, dropped.
+	// GoHookTarget is the Go hook every sync from #306 to v0.3.0 ran (agent-memory-hook, a link to loomem until
+	// v0.3.0, a name loomem refuses since v0.4.0): its hook lines are earlier syncs' forms, dropped.
 	GoHookTarget = ".local/bin/agent-memory-hook"
 	// FormerHookTarget is the Python hook every sync before the Go port installed: its hook lines are earlier
 	// syncs' forms, dropped; the file itself is left behind (docs/cleanup.md).
@@ -66,13 +65,6 @@ func HookMissing(home string) string {
 		Component + " from the Loomatic checkout"
 }
 
-// FormerGoHookMissing is the line the hook lines of the syncs from #306 to #334 print without agent-memory-hook.
-func FormerGoHookMissing(home string) string {
-	return "Loomatic: no agent-memory-hook at " + filepath.Join(home, GoHookTarget) + " (a Go command of the " +
-		Component + " component, built with the pinned Go): run installer/sync install --yes --components " +
-		Component + " from the Loomatic checkout"
-}
-
 // guardedCommand is shell: run target with args when it is an executable file; else missing on stderr and exit 2
 // (Antigravity: the line on stderr and as an injected system message, exit 0).
 func guardedCommand(target, missing, args, kind string) (string, error) {
@@ -97,12 +89,6 @@ func HookCommand(home, kind string) (string, error) {
 	return guardedCommand(filepath.Join(home, HookTarget), HookMissing(home), "hook "+kind, kind)
 }
 
-// FormerGoHookCommand is the hook line the syncs from #306 to #334 wrote (agent-memory-hook <kind>), byte for byte: a
-// sync keeps it while loomem is not built and agent-memory-hook still is (KeepsFormerHook).
-func FormerGoHookCommand(home, kind string) (string, error) {
-	return guardedCommand(filepath.Join(home, GoHookTarget), FormerGoHookMissing(home), kind, kind)
-}
-
 // executableFile is whether path is an executable regular file (links followed), as the hook lines test it.
 func executableFile(path string) bool {
 	info, err := os.Stat(path)
@@ -111,23 +97,6 @@ func executableFile(path string) bool {
 
 // LoomemBuilt is whether home's ~/.local/bin/loomem is an executable regular file.
 func LoomemBuilt(home string) bool { return executableFile(filepath.Join(home, HookTarget)) }
-
-// KeepsFormerHook is whether home's Engram hook lines keep running agent-memory-hook (#334, no regression without the
-// pinned Go): loomem is not built (and building is not coming, coming: a dry run that would build it) while
-// agent-memory-hook, the previous release's hook, still is an executable regular file. A home without either gets the
-// loomem line, failing closed until loomem is built.
-func KeepsFormerHook(home string, coming bool) bool {
-	return !coming && !LoomemBuilt(home) && executableFile(filepath.Join(home, GoHookTarget))
-}
-
-// EngramHookCommand is the hook line a sync writes for kind: FormerGoHookCommand while KeepsFormerHook, else
-// HookCommand.
-func EngramHookCommand(home, kind string, coming bool) (string, error) {
-	if KeepsFormerHook(home, coming) {
-		return FormerGoHookCommand(home, kind)
-	}
-	return HookCommand(home, kind)
-}
 
 // FormerHookCommand is the command before the recorded interpreter (a bare python3).
 func FormerHookCommand(home, kind string) (string, error) {
@@ -170,18 +139,12 @@ func Paths(home string) []string {
 var hookFiles = []struct{ relative, kind, label string }{{ClaudeSettings, "claude", "Claude"},
 	{CodexHooks, "codex", "Codex"}}
 
-// Plan is PlanFor without a coming build: the hook lines follow what home has now.
-func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
-	return PlanFor(repo, home, preflight, false)
-}
-
-// PlanFor is the pending writes; preflight checks the targets and that both hook files can take the managed hooks
+// Plan is the pending writes; preflight checks the targets and that both hook files can take the managed hooks
 // (valid JSON of the right shape), writing nothing (a repository-backed legacy ~/.codex link is admitted then: the
-// Codex component materializes it first). Every hook file gets one Engram line (EngramHookCommand; coming: a dry run
-// that would build loomem), every earlier sync's other form of it dropped: loomem's while it is built or no
-// agent-memory-hook is, a home of the Python era included (#311 cutover: its former hook's lines are replaced, never
-// kept); else the previous release's agent-memory-hook line, kept.
-func PlanFor(repo, home string, preflight, coming bool) ([]hconfig.Write, error) {
+// Codex component materializes it first). Every hook file gets one Engram line (HookCommand), every earlier sync's other
+// form of it dropped: the previous releases' agent-memory-hook line and the Python era's (#311 cutover) included,
+// replaced whether or not loomem is built yet (#334, v0.4.0: loomem refuses agent-memory-hook).
+func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 	allowed := ""
 	if preflight {
 		allowed = skills.Resolve(repo)
@@ -226,7 +189,7 @@ func PlanFor(repo, home string, preflight, coming bool) ([]hconfig.Write, error)
 	// included.
 	scripts := Scripts(home)
 	for _, entry := range hookFiles {
-		command, err := EngramHookCommand(home, entry.kind, coming)
+		command, err := HookCommand(home, entry.kind)
 		if err != nil {
 			return nil, err
 		}
@@ -259,9 +222,8 @@ var HookFiles = []HookFile{{"Claude Code", ClaudeSettings}, {"Codex", CodexHooks
 // hook), and of those that could not be read or parsed, so were not checked. A missing file has neither.
 type HookCheck struct{ Former, Unchecked []string }
 
-// FormerHookEntries checks home's hook files for a former Engram hook line. No former line and no unchecked file is
-// the condition for removing the agent-memory-hook link (docs/cleanup.md): a hook line naming a missing hook injects
-// no recall.
+// FormerHookEntries checks home's hook files for a former Engram hook line: such a line injects no recall (loomem
+// refuses agent-memory-hook since v0.4.0, and the Python hook is gone) until a sync rewrites it.
 func FormerHookEntries(home string) HookCheck {
 	scripts := []string{filepath.Join(home, GoHookTarget), filepath.Join(home, FormerHookTarget)}
 	var out HookCheck

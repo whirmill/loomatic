@@ -3,15 +3,15 @@
 `lane`, `lane-heavy`, `loomux-service` and `loomux-job` choose a terminal multiplexer backend, Rex or
 Herdr, and run the tool there. All four run in-process on both backends, through the backend's entry in the one
 loomux binary; none has a Herdr name. Rex and Herdr are peers: inside a session that session decides, outside one the
-machine's [backend choice](#backend-choice). `herdr-service` and `herdr-job` are no longer public commands
+machine's [backend choice](#backend-choice). `herdr-service` and `herdr-job` are no longer commands
 ([#334](https://github.com/whirmill/loomatic/issues/334)): they are the Herdr entries' internal names
-(`loomux --as=herdr-service|herdr-job`) and, for one compatibility release, former names linked to the binary
-([Former command names](cleanup.md#former-command-names)), so panes an older release started keep working.
+(`loomux --as=herdr-service|herdr-job`, a runner's own line); their former links (v0.3.0, the compatibility release)
+are no longer installed since v0.4.0 and the binary refuses both names ([Former command names](cleanup.md#former-command-names)).
 
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`internal/lane`) in-process | the lane engine in-process too: [lane on Rex](orchestration.md#lane-on-rex) |
-| `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `internal/heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
+| `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar, a holder "heavy: slot N/M" (#147); one badge per pane, shared by two `lane-heavy` side by side in it ([capability differences](#capability-differences)) | `internal/heavy` in-process too; a waiter or a holder shows its badge as an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; a waiter tries again as soon as a slot's record goes (a release removes it: `shared.FileWatcher`, kqueue on macOS, inotify on Linux, else a 0.25 s stat poll) and at least every 5 s (a holder killed by SIGKILL leaves no file event; every 2 s should the watch fail), the first live try winning; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
 | `loomux-service` | the Herdr service entry in-process (`--as=herdr-service`) | the Rex service entry in-process: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
 | `loomux-job` | the Herdr job entry in-process (`--as=herdr-job`) | the Rex job entry in-process: both over `internal/job`, [loomux-job](#loomux-job) |
 | `loomux backend [--json]` | which backend, and why (its source) | |
@@ -31,15 +31,15 @@ its compatibility release, still read and installed the former names; since the 
 names work:
 
 - `mux` and `mux-job` are no longer linked nor run: the loomux binary refuses them as any unknown name (exit 2).
-  `mux-service` is still a link that runs `loomux-service`, for one more release (a former link,
-  [cleanup](cleanup.md#former-command-names)): a v0.2.0 coordinator's `loomux-service --machine` runs `mux-service`
-  on the machine it reaches. The `MUX_*` variables that call sends beside the `LOOMUX_*` ones are not read.
+  `mux-service`, which a v0.2.0 coordinator's `loomux-service --machine` runs on the machine it reaches, stayed a link
+  one more release (v0.3.0) and is refused too since v0.4.0 ([cleanup](cleanup.md#former-command-names)): every machine
+  a `--machine` call reaches is on v0.3.0 at least.
 - A former `MUX_<NAME>` variable, a former configuration file (`~/.config/mux/config.toml`, `notify.toml`,
   `routing.toml`) and the former state directories `mux-job/`, `mux-service/` and `mux-notify/` are not read: a job
   or service recorded there is no longer listed, waited on or stopped. An overlay that names a `~/.config/mux/` file
   is refused.
-- A call to another machine's `loomux-service` (`--machine`) runs `loomux-service` there (the Herdr entry still
-  `herdr-service`, [Herdr backend](#herdr-backend)) with `LOOMUX_BACKEND` and `LOOMUX_SERVICE_MACHINE` only: v0.2.0 reads them too.
+- A call to another machine's `loomux-service` (`--machine`) runs `loomux-service` there (on Herdr too since v0.4.0,
+  [Herdr backend](#herdr-backend)) with `LOOMUX_BACKEND` and `LOOMUX_SERVICE_MACHINE` only.
 - Rex's Program Status source names (`loomatic:mux-job`, `loomatic:mux-service`) are unchanged, so a record a former
   runner wrote and one a loomux runner writes are the same program to Rex.
 
@@ -99,7 +99,7 @@ Each primitive's contract (arguments, return value, errors, timeouts, a gone pan
 contract suite holds them to it. The capability query is `provider.Has` (and `provider.Require`, the exit-69 refusal)
 over the table below. The generic logic of `loomux-job` (`internal/job/core.go`), `loomux-service`
 (`internal/service/core.go`: the lifecycle; `runner.go`: the runner in the service's pane), `lane-heavy`'s
-queued status, the notifier's terminal names and the lane guard (`internal/lane/guard.go`, the handler Herdr's pane-state
+queued and slot badges, the notifier's terminal names and the lane guard (`internal/lane/guard.go`, the handler Herdr's pane-state
 hook passes its events to: [lanes nobody waits on](orchestration.md#lane-on-herdr)) call only the
 provider; the lane engine calls its `LaneBackend`, the `Provider` primitives and a lane's agents (look, submit, wait
 for a state, open a lane, start its agent, close it, ...): its backends sit on the providers themselves
@@ -117,7 +117,7 @@ generic suites in process against the in-memory fake provider (`tools/loomux/int
 `internal/job`, whose end-to-end cases run the runner in panes of the running fake, the service suites of
 `internal/service`, the lane guard's and the lane engine's in `internal/lane`: start, send, wait, watch, read, result,
 status and close with the fake standing in for each backend), each provider's own suites (the Herdr provider's
-pane-state hook plugin end to end, herdr-service on the panes an older one started; the Rex lane engine's
+pane-state hook plugin end to end, the Herdr service entry on the panes an older herdr-service started; the Rex lane engine's
 `internal/lane/rex*_test.go`), and one live smoke per provider,
 `installer/sync check check_provider_smoke.py --provider rex|herdr [--write]` (it builds this checkout's loomux with the
 pinned Go and module cache, read-only, and runs its provider calls, `loomux --as=provider-smoke`; read-only without
@@ -132,7 +132,7 @@ emulation that costs more than it gives.
 
 | Capability | Flag | Rex | Herdr | Why, and what would close it |
 |---|---|---|---|---|
-| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](backlog.md#herdr-upstream-request-program-status-for-non-agent-panes) |
+| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications; pane metadata is one per `--source`, not per record, so two `lane-heavy` side by side in one pane share its badge and the first to end clears it | Herdr shows lifecycle only for known agents: [upstream request](backlog.md#herdr-upstream-request-program-status-for-non-agent-panes) |
 | A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `loomux-service list` shows a service closed by hand (its runner records it); `loomux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; an emulating supervisor was retired |
 | Timer-based checks: a stalled-lane notice, a fallback notice for an unhooked prompt | `timer-checks` | no | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
 | Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
@@ -163,7 +163,9 @@ Not gaps; listed so nobody "fixes" them:
   `herdr integration install <harness>` from the `herdr` component for each harness set up in the home whose
   integration is missing or outdated (`LOOMATIC_HERDR_AGENT_SETUP=0` skips it).
 - **Internals:** event streams (`rex events` vs the Herdr socket), pane identity (Rex block ids are permanent;
-  Herdr reuses short pane ids, so records also check label and shell PID).
+  Herdr reuses short pane ids, so records also check label and shell PID). File events are no multiplexer capability:
+  `lane wait`/`watch` watch a lane's files with `shared.FileWatcher` (kqueue on macOS, inotify on Linux) on either
+  backend, their ticks unchanged as backstops ([outcomes](orchestration.md#outcomes)).
 
 ## Backend choice
 
@@ -297,11 +299,13 @@ Each setting has one neutral name on both backends, which the Herdr entries read
 `LANE_CALL_S`/`LOOMUX_CALL_S` (the call bound, [lane settings](orchestration.md#lane-settings)). Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`,
 `HERDR_SOCKET_PATH`, `HERDR_PLUGIN_*`) keep their names.
 
-`loomux-service --machine` on Herdr runs the command on that machine with `LOOMUX_BACKEND=herdr` and, for the
-compatibility release, as `herdr-service`, the one command a machine still on the previous release has; the next
-release (N+1) sends `loomux-service` there instead. A pane an older `herdr-service` started still types
-`herdr-service run`, `exited` and `shell` by name, and runs on the former link until restarted
-([Former command names](cleanup.md#former-command-names) says when the links go).
+The Herdr service entry is named `loomux-service` (its usage line, the runner's stop and restart hints, `list` and its
+notifications), and `loomux-service --machine` on Herdr runs `loomux-service` on that machine with
+`LOOMUX_BACKEND=herdr`, which routes it to the Herdr entry there (a v0.3.0 machine's too). A v0.3.0 coordinator sends
+`herdr-service`, which v0.4.0 refuses: every coordinator whose `--machine` reaches a v0.4.0 machine is on v0.4.0. A pane an
+older `herdr-service` started (before v0.1.0) typed `herdr-service run`, `exited` and `shell` by name: those hooks are
+gone with the name, so restart it (`loomux-service restart <name>`; [Former command names](cleanup.md#former-command-names)
+lists them).
 
 ### Lane settings
 
@@ -377,8 +381,7 @@ loomux-service stop web
   from what is forwarded (no second hop); from a lane, the lane's name goes along. An unreachable host exits 255.
 
 Not on Rex, by design: a window closed by hand is only recorded by its runner's SIGHUP handler (Rex has no server hook
-to tell it later), and `herdr-service`'s hidden `exited` and `shell` commands have no counterpart (the runner does their
-work); `loomux-service closed` exits 69 on Rex, naming the missing pane-state hook.
+to tell it later); `loomux-service closed` exits 69 on Rex, naming the missing pane-state hook.
 
 ## loomux-job
 
@@ -436,8 +439,8 @@ loomux-job prune [--dry-run]
   as `env`, `lane-heavy`, `nice`, `timeout` looked through), never other arguments.
 - **`wait <name>... [--timeout-min N] [--foreground | --thread ID]`** ends at the first job to finish (others finishing
   within a second are reported too) or at the timeout (default 60 min), printing each finished job's result and a
-  `Still running:` line. It watches the state files (`shared.FileWatcher`: kqueue on macOS, else a 0.25 s stat poll,
-  `LOOMUX_JOB_WAIT_STAT_POLL=1` forces it; a 5 s backstop) and spawns no process. Its modes are `lane wait`'s:
+  `Still running:` line. It watches the state files (`shared.FileWatcher`: kqueue on macOS, inotify on Linux, else a 0.25 s
+  stat poll, `LOOMUX_JOB_WAIT_STAT_POLL=1` forces it; a 5 s backstop) and spawns no process. Its modes are `lane wait`'s:
   `--foreground` is implied in Claude Code; without it the wait detaches and wakes the Codex thread with `codex queue`
   (a failure is a notice and a line in `wait.log`); `... &` in a compound command is refused. Exit 0 once an outcome is
   printed, 1 on a refusal or an unknown job, 2 on usage. Two waits on one job do not replace each other.
@@ -489,11 +492,11 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 | Antigravity | none | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
 | Pi | none needed | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
 
-`bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It denies
+`bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It
+first denies a non-interactive harness run, foreground or background ([below](#non-interactive-harness-runs)); then it denies
 a Bash call with `tool_input.run_in_background` true unless the command is `lane wait|watch`, `lane send` without a
 `--no-wait` flag (as `internal/cli` reads it: `--no-w` up to `--no-wait`; the shorter `--n`, `--no` and `--no-` are
-ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|herdr-job
-wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
+ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
 `-u NAME`) and one optional `cd [-L|-P]... [--] [<dir>] &&`. The wait may pipe (`|`, `|&`) only to plain stdin
 filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,
 `--lines`, `--bytes`; never `-f`, `-F`, `--follow` or `--pid`), a bare `cat`, or `cut` with only `-c`/`-f` lists and
@@ -519,17 +522,54 @@ The denial (Claude Code's `permissionDecision: deny`, exit 0) names `loomux-job 
 command line rule. It fails open: malformed input or an internal error is a diagnostic on stderr and exit 0, never
 exit 2. Its hook command is a POSIX `sh`
 prefilter that returns without spawning `loomux` when `LOOMUX_BG_GUARD=0` (the user's switch, in Claude Code's own
-environment), outside Rex and Herdr, without the binary, or when the payload asks for no background run. A future
-Claude Code that renames `run_in_background` makes the guard a silent no-op: check the field on a pin bump.
+environment), outside Rex and Herdr, without the binary, or when the payload neither asks for a background run nor
+names a harness as a word: `codex`, `claude`, `agy` or `pi` after a character that is no letter, digit, `_`, `.` or `-`
+(or a JSON `\n`/`\t`) and before a blank, a quote, a backslash (a JSON escape) or a redirection; a `.claude/` path,
+`my-api` or `claude-tools` does not count, nor a name the shell assembles (`c\odex`, `co''dex`, `$H`), which is left to
+the contract. A future Claude Code that renames `run_in_background` makes the
+background check a silent no-op: check the field on a pin bump.
 
-Tests: `tools/loomux/internal/bgguard`'s decision table and fail-open cases, `tools/loomux/cmd/loomux/bg_guard_test.go`
-(the binary's entry) and `tools/installer/internal/hconfig/bg_guard_hooks_test.go` (the prefilter, the merge of several
-matcher groups per event, the notifier and the guard across syncs).
+#### Non-interactive harness runs
+
+A root delegates and reviews only by `lane start --role` ([#370](https://github.com/whirmill/loomatic/issues/370),
+[delegation is a lane](orchestration.md#1-the-model)). The same `bg-guard` entry and hook line judge every Bash call,
+foreground or background, before the wait allow-list: one hook per harness, one payload read, and a background
+`codex exec` gets the lane advice, never the `loomux-job run` one (which once steered a root to `loomux-job run ...
+-- codex exec`). It denies, with a message naming `lane start <name> --role review` and no job command, a command that
+runs these forms (each harness's `--help`: codex-cli 0.177, Claude Code 2.1, agy 1.5.28, pi 1.9):
+
+| Harness | Denied | Allowed |
+|---|---|---|
+| `codex` | the subcommand `exec`, its alias `e`, `review` (after the global options, values skipped) | a bare or prompted start, `resume`, `login`, `logout`, `help`, any other subcommand |
+| `claude` | `-p`, `--print`, a `-cp` cluster, `--bg`, `--background` | a start, `--continue`, `auth`, `mcp` and the other subcommands (as the first word after the name, never an option's value; so for agy and pi) |
+| `agy` | `-p`, `--print`, `--prompt` (one or two dashes, `=value` but `=false`) | a start, `-i`/`--prompt-interactive`, `login` and the other subcommands |
+| `pi` | `-p`, `--print`, `--mode json`, `--mode rpc` | a start, `--mode text`, `auth` and the other subcommands |
+
+`-h`, `--help`, `-help`, `-v`, `-V`, `--version` allow any of them; words after `--` are a prompt. The command word is
+matched by base name in every simple command the reader finds: chained, piped or on its own line; inside `$(...)`,
+backticks, `(...)`, `{ ...; }`, `<(...)`, an `if`/`while` body; after `VAR=value`, `!`, `env` (`-i`, `-u`, `-C`, `-P`,
+`-S` split; its `VAR=value` even with an expansion), `command` (not `-v`/`-V`), `exec`, `nohup`, `nice`, `time`,
+`timeout`, `gtimeout`; and as the command of `loomux-job
+run ... --`, `loomux-service start ... --`, `lane-heavy`, or a `sh`/`bash`/`zsh`/`dash`/`ksh` `-c` string. Here-document
+bodies and comments are data; a word in another command's arguments (`grep "codex exec" file`) is not a run.
+
+Unlike the wait allow-list it reads leniently and denies only what it reads with certainty: the command word and the
+words that select the mode hold no expansion, glob or brace (`"$(cat brief)"` as a prompt is fine; `$H exec` or
+`codex "$SUB"` is not read). Anything else is allowed: it fails open, as on malformed input, since failing closed would
+deny every command holding a `$`. It stops a confused root, not a hostile one; `xargs`, `sudo`, `script`, a script file
+or a here-document fed to a shell are not followed. The lane engine's own starts never pass through it. Codex,
+Antigravity and Pi have no such hook (the table above); there the contract is the control. A run the user asks for,
+they type themselves, in their own shell.
+
+Tests: `tools/loomux/internal/bgguard`'s decision tables (`bgguard_test.go`, `headless_test.go`) and fail-open cases,
+`tools/loomux/cmd/loomux/bg_guard_test.go` (the binary's entry) and `tools/installer/internal/hconfig/bg_guard_hooks_test.go`
+(the prefilter, foreground harness payloads included, the merge of several matcher groups per event, the notifier and
+the guard across syncs, the replacement of the background-only form).
 
 ### loomux-job on Herdr
 
 `loomux-job` in a Herdr pane (or with `LOOMUX_BACKEND=herdr`) runs the Herdr job entry in-process (`herdr-job`, the
-binary's internal entry; its former command name is a link for one release). Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
+binary's internal entry; no longer a command name since v0.4.0). Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
 differs:
 
 - `run` opens tab `job-<name>` (its pane labeled the same) in your workspace without focus (`$HERDR_PANE_ID`'s, else
@@ -556,7 +596,7 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 | Source | Target |
 |---|---|
 | `tools/loomux/cmd/loomux` (the one binary; its packages in `tools/loomux/internal`) | `~/.local/bin/loomux`, built with the pinned Go (the mux component's go sync root) |
-| the same binary's command names | links to `loomux` in `~/.local/bin`: `lane`, `lane-heavy`, `loomux-job`, `loomux-service` and, for one more release, the former name `mux-service` (mux component; `mux` and `mux-job` are no longer linked); `git-ff-default` (git component); for one release the former names `herdr-job`, `herdr-service` (herdr component; [Former command names](cleanup.md#former-command-names)) |
+| the same binary's command names | links to `loomux` in `~/.local/bin`: `lane`, `lane-heavy`, `loomux-job`, `loomux-service` (mux component; the former names `mux`, `mux-job`, `mux-service`, `herdr-job` and `herdr-service` are no longer linked: [Former command names](cleanup.md#former-command-names)); `git-ff-default` (git component) |
 | `tools/loomux/herdr-plugins/{autoname,laneguard}/herdr-plugin.toml` | `~/.local/share/herdr/plugins/` (herdr component): each event runs `loomux --as=herdr-autoname` or `--as=herdr_laneguard`, and nothing while loomux is not built |
 | `skills/orchestration/SKILL.md` | `~/.agents/skills/orchestration/` and `~/.claude/skills/orchestration/` (the `orchestration` component, not this one: [orchestration](orchestration.md)) |
 

@@ -1,7 +1,7 @@
 # gpu: the GPU kits (colab-llm, vast-llm, azure-llm), a Go unit of the port (#303, #309): loomgpu (cmd/loomgpu, #334),
 # one multi-call binary (internal/loomgpu): loomgpu provider, the provider interface Pi's /gpu calls; helper, bench,
-# eval and profiles vast|azure|colab, linked under the former names gpu-provider, gpu-helper, gpu-bench, gpu-eval and
-# the *-profiles for one release; their packages in internal/, the bash launchers and shared flow
+# eval and profiles vast|azure|colab (the former names gpu-provider, gpu-helper, gpu-bench, gpu-eval and the
+# *-profiles, links until v0.3.0, are refused); their packages in internal/, the bash launchers and shared flow
 # (providers/*/<kit>, lib/), the model catalog (catalog/), the install spec the installers read (install/kits.toml) and
 # the scripts the launchers push to a rented GPU machine (remote/, the providers' remote/), which stay Python there
 # (owner, #309). The kit components build loomgpu with the pinned Go (installer/manifest.toml go sync roots) into

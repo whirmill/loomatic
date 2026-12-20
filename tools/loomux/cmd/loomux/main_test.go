@@ -31,6 +31,9 @@ func TestMain(m *testing.M) {
 
 var launcherNames = []string{"lane", "lane-heavy", "loomux-service", "loomux-job", "loomux", "git-ff-default"}
 
+// formerLaunchers are the former command names (#310, #334): links an earlier sync left, which this binary refuses.
+var formerLaunchers = []string{"mux", "mux-job", "mux-service", "herdr-service", "herdr-job"}
+
 type launchers struct {
 	t                     *testing.T
 	tmp, home, bin, herdr string
@@ -48,7 +51,7 @@ func newLaunchers(t *testing.T) *launchers {
 	for _, dir := range []string{l.home, l.bin, l.herdr} {
 		os.MkdirAll(dir, 0o755)
 	}
-	for _, name := range append(append([]string{}, launcherNames...), "mux", "mux-job", "mux-service") {
+	for _, name := range append(append([]string{}, launcherNames...), formerLaunchers...) {
 		if err := os.Symlink(self, filepath.Join(l.bin, name)); err != nil {
 			t.Fatal(err)
 		}
@@ -180,6 +183,7 @@ func TestBareLauncherNameNeverRunsTheWorkingDirectorysTool(t *testing.T) {
 	if code != 0 || output != empty {
 		t.Fatalf("decoy in the working directory: %d %q", code, output)
 	}
+	os.Remove(filepath.Join(l.bin, "herdr-job")) // the former name's link to this binary: a file of its own instead
 	os.WriteFile(filepath.Join(l.bin, "herdr-job"), []byte("#!/bin/sh\necho sibling\n"), 0o755)
 	os.WriteFile(filepath.Join(l.herdr, "herdr-job"), []byte("#!/bin/sh\necho on-path\n"), 0o755)
 	code, output = bare(gokit.SystemPath(l.herdr, l.bin))

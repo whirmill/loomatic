@@ -3,7 +3,7 @@
  * provider call, login or rental on Pi startup.
  *
  * The provider logic is the loomgpu provider command (tools/gpu/cmd/loomgpu, #334, which every kit component installs
- * into ~/.local/bin; for one release the former ~/.local/bin/gpu-provider where loomgpu is not there): `describe`
+ * into ~/.local/bin; never the former gpu-provider, which loomgpu refuses since v0.4.0): `describe`
  * names the installed providers and their job specs (a one-kit home offers exactly its provider), `plan` turns
  * `/gpu <provider> <args>` into one action (confirmation, job, launcher call, log), `complete` its argument
  * completions. This file only runs those actions with Pi: confirmations, the loomux-job runner (gpu-job.ts), notices and
@@ -17,14 +17,12 @@ import { complete, ENV, exec, gpuJob, HOME, type Job, type JobSpec, runTail, sum
 const SHARE = `${HOME}/.local/share`;
 /** A kit's ownership receipt (the installer's): the provider interface runs only where a kit is installed. */
 const RECEIPT = ".loomatic-managed.json";
-/** The provider interface the kit components install, the first of these that is an executable regular file:
- * loomgpu provider (a managed real file, built from the checkout), then for one release (#334) the former gpu-provider
- * a machine on the previous release still has. Resolved on every call (installed): a running Pi picks up a loomgpu a
- * later sync builds, and keeps working once the gpu-provider link is removed. */
+/** The provider interface the kit components install, when it is an executable regular file: loomgpu provider (a
+ * managed real file, built from the checkout; #334: the former gpu-provider is no fallback since v0.4.0). Resolved on
+ * every call (installed): a running Pi picks up a loomgpu a later sync builds. */
 type Interface = { command: string; prefix: string[] };
 const INTERFACES: Interface[] = [
 	{ command: `${HOME}/.local/bin/loomgpu`, prefix: ["provider"] },
-	{ command: `${HOME}/.local/bin/gpu-provider`, prefix: [] },
 ];
 
 /** An executable regular file: a missing or dangling link, a directory or a file without x is unusable. */
@@ -124,7 +122,7 @@ export function completions(prefix: string) {
 /** The plan of `/gpu NAME WORDS`; a refusal (exit 2) is its usage. */
 async function plan(name: string, words: string[], cwd: string): Promise<Plan> {
 	const found = installed();
-	if (!found) throw new Error("loomgpu is not installed (nor the former gpu-provider)");
+	if (!found) throw new Error("loomgpu is not installed");
 	try {
 		const out = await exec(found.command, [...found.prefix, "plan", name, "--cwd", cwd, ...words], { env: ENV, timeout: 30_000 });
 		return JSON.parse(out.stdout);

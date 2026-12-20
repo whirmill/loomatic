@@ -106,10 +106,10 @@ func TestRexSyncsItsConfigurationAndShimAndSkipsRexAppSettings(t *testing.T) {
 func TestHerdrSyncsItsConfigurationAndLaunchersAndSkipsViaEgress(t *testing.T) {
 	home := tempHome(t)
 	command := formerCommandAt(t, home, "via-egress")
-	// herdr-service and herdr-job, links to the loomux binary (#310): the former launchers stay too.
+	// herdr-service and herdr-job, links to the loomux binary until v0.3.0 (#334): their former launchers stay too.
 	launchers := []string{formerCommandAt(t, home, "herdr-service"), formerCommandAt(t, home, "herdr-job")}
 	a := syncSkipped(t, home, []string{"herdr"}, false)
-	expectGoCommandsSkipped(t, a, home, "herdr", command, "loomux", "herdr-service", "herdr-job", "via-egress")
+	expectGoCommandsSkipped(t, a, home, "herdr", command, "loomux", "via-egress")
 	if !bytes.Equal(readFile(t, filepath.Join(home, ".config/herdr/config.toml")),
 		readFile(t, filepath.Join(fixtureRepo(t), "dotfiles/herdr/.config/herdr/config.toml"))) {
 		t.Fatal("config.toml")

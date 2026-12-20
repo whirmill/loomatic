@@ -477,9 +477,9 @@ func TestSelectedIncludesHarnessConfigAndRegistryRuntimeChecks(t *testing.T) {
 	}
 }
 
-// #334: verify reports the Engram hook lines still running agent-memory-hook and the hook files it could not check
-// (the condition for removing its link); else, on a home that has the engram-memory component, that loomem is not
-// built or that the lines are rewritten; on any other home nothing.
+// #334: verify reports the Engram hook lines still running agent-memory-hook (refused by loomem since v0.4.0) and the
+// hook files it could not check; else, on a home that has the engram-memory component, that loomem is not built or
+// that the lines are rewritten; on any other home nothing.
 func TestVerifyReportsWhetherTheEngramHookLinesAreRewritten(t *testing.T) {
 	v := newVerifyRun(t, "/repo")
 	v.deps.PinnedClaude = func() (bool, string) { return false, "absent" }
@@ -551,8 +551,7 @@ func TestVerifyReportsWhetherTheEngramHookLinesAreRewritten(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	unchecked := "[verify] Engram hook lines not checked: Claude Code (unreadable or not valid JSON); keep the " +
-		"agent-memory-hook link until they are checked (docs/cleanup.md)"
+	unchecked := "[verify] Engram hook lines not checked: Claude Code (unreadable or not valid JSON)"
 	for _, body := range []string{`{"hooks": {"SessionStart": [],}}`, "\xff\xfe"} {
 		if err := os.WriteFile(claude, []byte(body), 0o600); err != nil {
 			t.Fatal(err)

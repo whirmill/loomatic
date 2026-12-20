@@ -268,8 +268,9 @@ rm -- "$HOME/.ssh/config.macos"                        # move what you still nee
 
 The discord component's CLI is a Go binary since the Go port's first switchover (#305): the first sync that builds it
 (the explicit install, or the configuration-only sync once the pinned Go and its modules are there) puts it at
-`~/.local/bin/loomcord` (#334) and its former name `~/.local/bin/discord-bot`, a link to it ([former command
-names](#former-command-names)), in place of the former Python launcher, which moves into that run's bootstrap backup.
+`~/.local/bin/loomcord` (#334). Until v0.3.0 it also put its former name `~/.local/bin/discord-bot`, a link to it, in
+place of the former Python launcher (moved into that run's bootstrap backup); since v0.4.0 nothing is linked there and
+a former launcher stays ([former command names](#former-command-names)).
 The launcher's package, `~/.local/lib/discord/discord_cli` with its `__pycache__`, is no longer synced or removed: the
 `rm -r` line above takes it (the whole `~/.local/lib/discord`, which held nothing else).
 
@@ -357,7 +358,7 @@ rm -- "$HOME/.local/state/loomatic/colab-qwen.installed"
 ```
 
 `pi-engram-memory` is a thin extension over the shared Engram CLI (the `engram-memory` component's
-`~/.local/bin/agent-memory`): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
+`~/.local/bin/loomem`, `agent-memory` before #334): the copy of the CLI and the skill earlier syncs assembled into the package stay inert
 (its `package.json` no longer lists `skills/`, and the extension runs the shared CLI):
 
 ```sh
@@ -431,7 +432,7 @@ rm -r -- "$HOME/.tmux"                   # TPM and its plugins, never managed
 The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). v0.2.0, its
 compatibility release, still read and installed mux's former names; since the release after it, loomux reads only its
 own names (`LOOMUX_*`, `~/.config/loomux/`, the `loomux-*` state directories) and the mux component no longer links
-`mux` and `mux-job` (`mux-service` stays one more release: [former command names](#former-command-names)). No sync
+`mux` and `mux-job` (nor `mux-service` since v0.4.0: [former command names](#former-command-names)). No sync
 removes what an earlier one left. On each machine, by hand:
 
 - mux's Python library, `~/.local/lib/mux` (its modules, the lane authority guard's always-allow stub, the lane session
@@ -471,14 +472,14 @@ rmdir -- "$old" 2>/dev/null || true
   `/tmp/mux-ssh-<uid>` (SSH master sockets, which expire on their own) can go at once.
 - A former `MUX_<NAME>` variable in your shell configuration or scripts is no longer read (a `MUX_BACKEND` alone now
   chooses no backend): rename it `LOOMUX_<NAME>`.
-- The links `~/.local/bin/mux` and `mux-job`, no longer installed and refused by the binary, and `mux-service` once the
-  release after this one stops installing it: [former command names](#former-command-names). The former Python
+- The links `~/.local/bin/mux`, `mux-job` and (since v0.4.0) `mux-service`, no longer installed and refused by the
+  binary: [former command names](#former-command-names). The former Python
   launchers a Go-less sync kept in `~/.local/bin` if a sync with Go never replaced them:
   [installer switchover](#installer-switchover-311).
 
 Removed in the release after v0.2.0: `shared.AdoptLegacyEnv` and the former paths of `shared.StateDirs` and
 `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names `mux`, `mux-job` and `--as=mux-notify` in
-`cmd/loomux/main.go` (`mux-service` stays one more release), the remote call's former names (`internal/service`: it
+`cmd/loomux/main.go` (`mux-service` followed in v0.4.0), the remote call's former names (`internal/service`: it
 runs `loomux-service` with `LOOMUX_*` only), the `mux` and `mux-job` links of `installer/manifest.toml`, the overlay's
 former targets, and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit, the
 runtime probes, the hook and Codex `notify` lines). Rex's Program Status sources `loomatic:mux-job` and
@@ -523,53 +524,56 @@ you saved yourself (`python3 installer/sync.py ...`) becomes `installer/sync ...
 
 ## Former command names
 
-A renamed command keeps its former names as links to its new binary for one compatibility release (N): a machine on
-the previous release and one on this one interoperate, and scripts, hooks and running sessions that call a former name
-keep working. The manifest marks each such link `former_links` on its go sync root (#334). The release after it (N+1)
-stops installing the link once its condition below holds; no sync ever removes one, so it stays in `~/.local/bin`
-until removed by hand. Each link and the binary it runs:
+A renamed command kept its former names as links to its new binary for one compatibility release (N): a machine on
+the previous release and one on it interoperated, and scripts, hooks and running sessions that called a former name
+kept working. The manifest marked each such link `former_links` on its go sync root (#334). The release after it
+(N+1) stops installing the link, and the binary refuses the name (exit 2, `unknown command name`); no sync ever
+removes a link, so it stays in `~/.local/bin` until removed by hand, inert. Since v0.4.0 the manifest marks no former
+link. Each name and the binary it ran:
 
 - `~/.local/bin/mux` → `loomux` and `~/.local/bin/mux-job` → `loomux` (#310): no longer installed since the release
   after v0.2.0, and the binary refuses both names: remove them once no script, alias or note of yours runs them.
-- `~/.local/bin/mux-service` → `loomux` (#310): kept one release more than `mux` and `mux-job`, since a v0.2.0
-  coordinator's `loomux-service --machine` runs `mux-service` on the machine it reaches (with `LOOMUX_*`, which this
-  release reads, beside `MUX_*`, which it ignores). Once every machine whose `loomux-service
-  --machine` reaches this one is on the release after v0.2.0 (which runs `loomux-service` there), and once no script
-  of yours runs it.
-- `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): after the
-  compatibility release, once no script, alias or note of yours runs them (the skill, the contracts and the
-  SessionStart recall name `loomem`; the Pi extension falls back to `agent-memory` only while `loomem` is missing).
-- `~/.local/bin/agent-memory-hook` → `loomem` (#334, the hook): after the compatibility release, and only once
-  `installer/sync verify` reports `Engram hook lines: rewritten` on that machine: a sync rewrites the Claude Code,
-  Codex and Antigravity hook lines to `loomem hook <harness>`, and a line still naming the removed hook would inject no
-  recall, only a line saying it is missing.
-- `~/.local/bin/discord-bot` → `loomcord` (#334, the Discord bot CLI): after the compatibility release, once no
-  script, alias or note of yours runs it (the discord skill and the runbook name `loomcord`).
+- `~/.local/bin/mux-service` → `loomux` (#310): no longer installed since v0.4.0, and the binary refuses it. A v0.2.0
+  coordinator's `loomux-service --machine` ran `mux-service` on the machine it reached: every machine whose
+  `loomux-service --machine` reaches this one must be on v0.3.0 at least (v0.3.0 runs `loomux-service` on a Rex host).
+  Remove it once no script of yours runs it.
+- `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): no longer
+  installed since v0.4.0, and `loomem` refuses both names; the Pi extension runs `loomem` only. Remove them once no
+  script, alias or note of yours runs them (the skill, the contracts and the SessionStart recall name `loomem`).
+- `~/.local/bin/agent-memory-hook` → `loomem` (#334, the hook): no longer installed since v0.4.0, and `loomem` refuses
+  it, so a hook line still running it injects no recall: run a configuration sync (`installer/sync install --yes
+  --skip-dependency-install`), which rewrites the Claude Code, Codex and Antigravity hook lines to `loomem hook
+  <harness>`, until `installer/sync verify` reports `Engram hook lines: rewritten` on that machine; then remove it.
+- `~/.local/bin/discord-bot` → `loomcord` (#334, the Discord bot CLI): no longer installed since v0.4.0, and `loomcord`
+  refuses it: remove it once no script, alias or note of yours runs it (the discord skill and the runbook name
+  `loomcord`).
 - The GPU kits' former commands (#334), each linked only by the kits that built it before:
   `~/.local/bin/gpu-provider` → `loomgpu`, `~/.local/bin/gpu-helper` → `loomgpu`,
   `~/.local/bin/gpu-eval` → `loomgpu` (every kit);
   `~/.local/bin/gpu-bench` → `loomgpu` (vast-llm, azure-llm); `~/.local/bin/vast-profiles` → `loomgpu`,
-  `~/.local/bin/azure-profiles` → `loomgpu` and `~/.local/bin/colab-profiles` → `loomgpu` (their kit): after the
-  compatibility release, once no launcher started before it is still running (its sourced `flow.sh` runs `gpu-helper`
-  by bare name), every kit's files are current (a sync a modified kit file stopped leaves the former launcher and
-  `proxy.sh`, and colab's ProxyCommand refuses SSH without `gpu-helper`), no Pi still runs the previous pi-gpu package
-  (the current one falls back to `gpu-provider` only while `loomgpu` is missing) and no script of yours runs them.
-  The launchers, `proxy.sh` and Pi's `/gpu` run `loomgpu` itself.
+  `~/.local/bin/azure-profiles` → `loomgpu` and `~/.local/bin/colab-profiles` → `loomgpu` (their kit): no longer
+  installed since v0.4.0, and `loomgpu` refuses them. A launcher started before v0.2.0 (its sourced `flow.sh` runs
+  `gpu-helper` by bare name), a kit whose files a modified file kept from syncing (the former launcher and
+  `proxy.sh`; colab's ProxyCommand refuses SSH without `gpu-helper`) and a Pi still running a pi-gpu package older
+  than v0.4.0 (it fell back to `gpu-provider` while `loomgpu` was missing) stop working with them: restart the
+  launcher and Pi, and sync the kit (`installer/sync install --yes --components <kit>`). The launchers, `proxy.sh`
+  and Pi's `/gpu` run `loomgpu` itself. Remove them once no script of yours runs them.
 - `~/.local/bin/herdr-service` → `loomux` and `~/.local/bin/herdr-job` → `loomux` (#334, the Herdr backend's former
-  commands; `loomux-service` and `loomux-job` run the Herdr entries in process): after the compatibility release on
-  every machine whose `loomux-service --machine` reaches this one (this release still sends `herdr-service` to a saved
-  Herdr machine, with `LOOMUX_BACKEND=herdr`; the next sends `loomux-service`), once no service pane an older
-  `herdr-service` started is open (its shell typed `{ herdr-service run ... } always { herdr-service exited ... }`
-  and runs `herdr-service` by name: `loomux-service restart <name>` moves it to the current runner; the check below
-  lists them), no job an older release started still runs (`loomux-job status`), and no script of yours runs them.
-  Panes started since run `loomux --as=herdr-service` or `--as=herdr-job`, which need neither link.
-  The same release (N+1) also switches the Herdr service entry's own name from `herdr-service` to `loomux-service`:
-  its `--help` usage line, the stop and restart hints of the runner's header, `list` and its notifications (this
-  release still prints `herdr-service`, so a pane an older release started shows what it showed), together with the
-  `--machine` call's command (`entries.Service`).
+  commands; `loomux-service` and `loomux-job` run the Herdr entries in process): no longer installed since v0.4.0, and
+  the binary refuses both names as a command (a runner's own `loomux --as=herdr-service` or `--as=herdr-job`, which
+  every pane started since v0.2.0 runs, needs neither link). Since v0.4.0 the Herdr service entry is named
+  `loomux-service` too (its `--help` usage line, the stop and restart hints of the runner's header, `list` and its
+  notifications), and its `--machine` call runs `loomux-service` on the saved Herdr machine, with
+  `LOOMUX_BACKEND=herdr`: every machine whose `loomux-service --machine` reaches this one must be on v0.4.0 (a v0.3.0
+  coordinator runs `herdr-service` there, which this release refuses), and a v0.3.0 runner started before the upgrade
+  keeps printing `herdr-service` in its hints until it is restarted. A service pane an older `herdr-service` started
+  (before v0.1.0: its shell typed `{ herdr-service run ... } always { herdr-service exited ... }` and runs
+  `herdr-service` by name) no longer records its exit or respawns: `loomux-service restart <name>` moves it to the
+  current runner (the check below lists them). Remove the links once no such pane is open, no job an older release
+  started still runs (`loomux-job status`) and no script of yours runs them.
 
 The Herdr services whose pane an older `herdr-service` started (their record holds `pane_shell`) and that are not
-stopped; while it prints a name, keep `herdr-service`:
+stopped; restart each name it prints (`loomux-service restart <name>`):
 
 ```sh
 dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-service"

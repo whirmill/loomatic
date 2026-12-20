@@ -21,8 +21,8 @@ func TestAllowedWaitIsOnlyALaneOrJobWait(t *testing.T) {
 		`lane send demo "please do not use --no-wait here"`: true,
 		"lane send demo -- --no-wait":                       true,
 		"loomux-job wait build":                             true,
-		"mux-job wait build":                                false, // #310's former name, no longer run (#334: herdr-job is)
-		"herdr-job wait build --timeout-min 5":              true,
+		"mux-job wait build":                                false, // #310's former name, no longer run
+		"herdr-job wait build --timeout-min 5":              false, // #334's former name, no longer run since v0.4.0
 		"/Users/me/.local/bin/lane wait demo":               true,
 		"~/.local/bin/loomux-job wait build":                true,
 		"LANE_X=1 FOO='a b' lane wait demo":                 true,
@@ -488,7 +488,7 @@ func TestDecideJudgesOnlyExplicitBackgroundCalls(t *testing.T) {
 		{"no command", `{"tool_name":"Bash","tool_input":{"run_in_background":true}}`, false, true},
 	} {
 		deny, err := Decide([]byte(item.payload))
-		if deny != item.deny || (err != nil) != item.err {
+		if (deny != "") != item.deny || (err != nil) != item.err {
 			t.Errorf("%s: deny %v err %v", item.name, deny, err)
 		}
 	}

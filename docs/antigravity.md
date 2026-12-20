@@ -168,8 +168,7 @@ the guard reads the command from any `CommandLine`/`command` key.
 
 The `loomatic-engram` group runs
 `~/.local/bin/loomem hook antigravity` at `SessionStart`, the Go hook the
-`engram-memory` component builds (#306, `loomem` since #334; while `loomem` is not built and the previous release's
-`agent-memory-hook` is, the group keeps running that hook); where it is not built the command prints one
+`engram-memory` component builds (#306, `loomem` since #334); where it is not built the command prints one
 line naming `installer/sync install --yes --components engram-memory` on stderr and
 returns it as an injected system message, exit 0 (agy expects a JSON object on every
 exit and memory never blocks a session). Antigravity sends no event

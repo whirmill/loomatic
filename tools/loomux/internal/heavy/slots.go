@@ -35,7 +35,9 @@ const (
 // The module constants (shared.Constant*: only the test kit's seam changes them, read when used).
 const (
 	waitMin     = 30.0
-	pollS       = 2.0
+	pollS       = 2.0  // the wait's tries without a working watch of the slot records
+	backstopS   = 5.0  // with one: a holder killed by SIGKILL frees its lock with no file event
+	retryS      = 0.05 // after a wake: a release removes its record just before it unlocks, so a try may come first
 	niceness    = 10
 	defaultRoot = "/tmp"
 	cpuSampleS  = 1.0

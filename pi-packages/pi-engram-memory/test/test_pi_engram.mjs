@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Hermetic public-contract tests for the thin Pi Engram extension.  The extension
 // must invoke the shared loomem installation (~/.local/bin/loomem, the engram-memory
-// component's Go command, run as itself; for one release its former name
-// ~/.local/bin/agent-memory where loomem is not there, #334), not a second CLI
-// assembled into this package nor an interpreter.
+// component's Go command, run as itself; never its former name
+// ~/.local/bin/agent-memory, which loomem refuses since v0.4.0, #334), not a second
+// CLI assembled into this package nor an interpreter.
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -110,9 +110,10 @@ test("the extension resolves and runs the installed loomem CLI", async () => {
 	assert.deepEqual(call, { cli: installedCli, args: ["recall", "--source", "startup"], stdin: "" });
 });
 
-// #334: for one release the former name agent-memory stands in for a loomem that is missing, a directory or not
-// executable (a machine whose sync has not built loomem yet); loomem wins whenever it is usable.
-test("the extension falls back to the former agent-memory CLI only without a usable loomem", async () => {
+// #334 (v0.4.0): the former name agent-memory is no fallback: with a loomem that is missing, a directory or not
+// executable the extension stays silent and never runs agent-memory, even an executable one; loomem runs whenever it
+// is usable.
+test("the extension never falls back to the former agent-memory CLI", async () => {
 	for (const loomem of ["absent", "directory", "not executable", "usable"]) {
 		reset();
 		writeFakeCli(0o755, formerCli);
@@ -124,9 +125,14 @@ test("the extension falls back to the former agent-memory CLI only without a usa
 		loaded.default(subject.pi);
 
 		const event = await recall(subject);
+		if (loomem !== "usable") {
+			assert.equal(event.systemPromptOptions.sections.engram_memory, undefined, loomem);
+			assert.equal(existsSync(calls), false, `${loomem}: agent-memory must not be spawned`);
+			continue;
+		}
 		assert.equal(event.systemPromptOptions.sections.engram_memory, "Durable notes: fixture", loomem);
 		const ran = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse).map((call) => call.cli);
-		assert.deepEqual(ran, [loomem === "usable" ? installedCli : formerCli], loomem);
+		assert.deepEqual(ran, [installedCli], loomem);
 	}
 });
 
