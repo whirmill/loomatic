@@ -39,6 +39,28 @@ func nativeWatch(t *testing.T, path string) {
 // slowPolls makes every poll of the core take 5 s: a wait that returns sooner was woken by its event.
 func slowPolls(svc *Core) { svc.Sleep = func(time.Duration) { time.Sleep(5 * time.Second) } }
 
+// after runs fn in delay, like time.AfterFunc; a test that ends first (an early failure) stops it, or waits for it to
+// end, before its cleanups restore the environment fn would act on.
+func after(t *testing.T, delay time.Duration, fn func()) {
+	done := make(chan struct{})
+	timer := time.AfterFunc(delay, func() {
+		defer close(done)
+		fn()
+	})
+	t.Cleanup(func() {
+		if !timer.Stop() {
+			<-done
+		}
+	})
+}
+
+// noFsync makes the record writes skip their flush to disk until the test ends (a loaded disk slows a fsync).
+func noFsync(t *testing.T) {
+	saved := shared.Fsync
+	t.Cleanup(func() { shared.Fsync = saved })
+	shared.Fsync = func(*os.File) error { return nil }
+}
+
 // test: waitStarted (with and without --ready) and waitUntilIdle return at once on a record update
 func TestRecordWaitsWakeOnTheRecordsUpdateNotOnAPoll(t *testing.T) {
 	for _, backend := range waitBackends {
@@ -59,7 +81,7 @@ func TestRecordWaitsWakeOnTheRecordsUpdateNotOnAPoll(t *testing.T) {
 				began := time.Now()
 				var updated time.Time
 				var mu sync.Mutex
-				time.AfterFunc(200*time.Millisecond, func() {
+				after(t, 200*time.Millisecond, func() {
 					mu.Lock()
 					defer mu.Unlock()
 					updated = time.Now() // the update begins: the wait cannot end before it
@@ -94,6 +116,27 @@ func TestRecordWaitsWakeOnTheRecordsUpdateNotOnAPoll(t *testing.T) {
 	}
 }
 
+// test: a record wait whose watch broke returns at once (its caller reads the record again), then polls every 100 ms
+func TestARecordWaitWhoseWatchBrokeReadsAgainThenPolls(t *testing.T) {
+	home(t)
+	svc, fake, _ := service(t)
+	recordRun(svc, fake, "web")
+	nativeWatch(t, svc.Store.Path("web"))
+	var slept []time.Duration
+	svc.Sleep = func(duration time.Duration) { slept = append(slept, duration) }
+	wait := svc.watchRecord("web")
+	defer wait.drop()
+	wait.watcher.Close() // the watch breaks: its directory gone, a watch limit on a rearm
+	began := time.Now()
+	wait.next(5 * time.Second)
+	if took := time.Since(began); wait.watcher != nil || len(slept) != 0 || took >= 50*time.Millisecond {
+		t.Fatalf("broken watch kept %v, slept %v, took %v", wait.watcher != nil, slept, took)
+	}
+	wait.next(5 * time.Second)
+	wait.next(30 * time.Millisecond)
+	want(t, slept, []time.Duration{100 * time.Millisecond, 30 * time.Millisecond})
+}
+
 // test: with the watch, the waits still end at their timeouts, and a runner gone without a word by the backstop
 func TestRecordWaitsKeepTheirTimeoutsAndSeeASilentRunnerDeathByTheBackstop(t *testing.T) {
 	for _, backend := range waitBackends {
@@ -122,7 +165,7 @@ func TestRecordWaitsKeepTheirTimeoutsAndSeeASilentRunnerDeathByTheBackstop(t *te
 			}
 
 			os.Setenv("LOOMUX_SERVICE_STOP_S", "5")
-			time.AfterFunc(200*time.Millisecond, func() { syscall.Kill(pid, syscall.SIGKILL) })
+			after(t, 200*time.Millisecond, func() { syscall.Kill(pid, syscall.SIGKILL) })
 			began = time.Now()
 			idle, err = svc.waitUntilIdle("web", runToken)
 			if !idle || err != nil {
@@ -141,6 +184,7 @@ func TestThePauseEndsAtOnceOnASignal(t *testing.T) {
 		for _, signum := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
 			t.Run(backend+"/"+signum.String(), func(t *testing.T) {
 				home(t)
+				noFsync(t)
 				svc, fake, _ := serviceOn(t, backend)
 				noExec(svc)
 				_, runToken := recordRun(svc, fake, "tunnel", "backend", backend, "respawn", 5.0, "health", "down",
@@ -149,7 +193,7 @@ func TestThePauseEndsAtOnceOnASignal(t *testing.T) {
 				stop := runner.signals()
 				defer stop()
 				sent := make(chan time.Time, 1)
-				time.AfterFunc(20*time.Millisecond, func() { // just after the pause first looked
+				after(t, 50*time.Millisecond, func() { // once the pause looked first and waits
 					sent <- time.Now()
 					syscall.Kill(os.Getpid(), signum)
 				})

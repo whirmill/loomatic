@@ -104,14 +104,15 @@ func (w *recordWait) drop() {
 	}
 }
 
-// next waits until the record changes, at most left (and RecordBackstop); polling, 100 ms at most.
+// next waits until the record changes, at most left (and RecordBackstop); polling, 100 ms at most. A watch that
+// broke returns at once, without the poll's sleep: the caller reads the record and its time left again, then polls.
 func (w *recordWait) next(left time.Duration) {
 	left = max(0, left)
 	if w.watcher != nil {
-		if w.watcher.Next(min(left, RecordBackstop).Seconds()) != shared.WatchBroken {
-			return
+		if w.watcher.Next(min(left, RecordBackstop).Seconds()) == shared.WatchBroken {
+			w.drop()
 		}
-		w.drop()
+		return
 	}
 	w.core.sleep(min(100*time.Millisecond, left))
 }
