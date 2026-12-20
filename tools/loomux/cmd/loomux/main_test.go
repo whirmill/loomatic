@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	if os.Getenv(childMarker) == "1" {
-		os.Exit(run(os.Args))
+		main() // the binary's own entry, environment handling included
 	}
 	os.Exit(gokit.Main(m))
 }
