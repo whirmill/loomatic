@@ -437,6 +437,33 @@ try {
 		assert.ok(reads.length - 2 <= 4, `a burst of 20 writes read ${reads.length - 2} times`);
 		probe.close();
 
+		// A watch that reports its own directory removed or renamed is opened again, even when the directory there now has
+		// the same identity (Linux may give a directory made again the inode of the one removed): its old watch is dead.
+		const opens = [];
+		const fakeOpen = (dir, _opts, listener) => {
+			const watcher = new EventEmitter();
+			watcher.close = () => {};
+			opens.push({ dir, listener });
+			return watcher;
+		};
+		const changes = [];
+		const selfProbe = watchRecords(() => [quiet], () => changes.push(Date.now()), fakeOpen);
+		assert.equal(opens.length, 1, "one watch on the record directory");
+		await until(() => changes.length === 1, "the settle read of the fake watch");
+		opens[0].listener("rename", path.basename(quiet));
+		await until(() => opens.length === 2, "the watch opened again after its directory reported itself gone");
+		opens[1].listener("rename", null);
+		await until(() => opens.length === 3, "the watch opened again after an event with no name");
+		// A record event, and a change naming the directory itself (macOS reports some that way), are read, never reopened.
+		const readsBefore = changes.length;
+		opens[2].listener("change", "x.json");
+		await until(() => changes.length > readsBefore, "the read after a record event");
+		const readsAfter = changes.length;
+		opens[2].listener("change", path.basename(quiet));
+		await until(() => changes.length > readsAfter, "the read after a change naming the directory");
+		assert.equal(opens.length, 3, "a record event or a change naming the directory does not reopen the watch");
+		selfProbe.close();
+
 		// A watcher left open does not keep node alive: a process that watches, sees a record written and never closes
 		// its watcher exits on its own.
 		const child = spawn(process.execPath, ["--input-type=module", "-e", `
