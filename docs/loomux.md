@@ -163,7 +163,9 @@ Not gaps; listed so nobody "fixes" them:
   `herdr integration install <harness>` from the `herdr` component for each harness set up in the home whose
   integration is missing or outdated (`LOOMATIC_HERDR_AGENT_SETUP=0` skips it).
 - **Internals:** event streams (`rex events` vs the Herdr socket), pane identity (Rex block ids are permanent;
-  Herdr reuses short pane ids, so records also check label and shell PID).
+  Herdr reuses short pane ids, so records also check label and shell PID). File events are no multiplexer capability:
+  `lane wait`/`watch` watch a lane's files with `shared.FileWatcher` on either backend
+  ([outcomes](orchestration.md#outcomes)).
 
 ## Backend choice
 
