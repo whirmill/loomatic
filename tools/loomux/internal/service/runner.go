@@ -289,6 +289,7 @@ type Runner struct {
 	mu         sync.Mutex
 	interrupts []float64
 	hungUp     atomic.Bool
+	wake       chan struct{} // a SIGINT or SIGHUP was noted (one pending wake-up at most): pause looks again
 	child      atomic.Pointer[exec.Cmd]
 	lane       Record
 }
@@ -296,7 +297,15 @@ type Runner struct {
 // NewRunner is the runner of this run of name.
 func (c *Core) NewRunner(name, runToken string, command []string) *Runner {
 	return &Runner{core: c, name: name, token: runToken, command: command, notices: NewNotices(c, name),
-		ids: c.Provider.OwnIDs()}
+		ids: c.Provider.OwnIDs(), wake: make(chan struct{}, 1)}
+}
+
+// woken tells a pause to look at the interrupts and the hangup again (a wake-up already pending is enough).
+func (r *Runner) woken() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (r *Runner) say(text string) {
@@ -370,11 +379,13 @@ func (r *Runner) signals() (stop func()) {
 					r.mu.Lock()
 					r.interrupts = append(r.interrupts, Now())
 					r.mu.Unlock()
+					r.woken()
 				case syscall.SIGTERM:
 					r.forward(syscall.SIGTERM)
 				case syscall.SIGHUP:
 					r.hungUp.Store(true)
 					r.forward(syscall.SIGHUP)
+					r.woken()
 				}
 			case <-quit:
 				return
@@ -546,7 +557,8 @@ func (r *Runner) exited(code int, interrupted bool) (bool, float64, string) {
 	return outcome.Again, outcome.Delay, why
 }
 
-// pause sleeps the respawn delay; false when a Ctrl-C (by hand or a stop) or a hangup ends the loop.
+// pause sleeps the respawn delay; false when a Ctrl-C (by hand or a stop) or a hangup ends the loop: the signal wakes
+// it at once (an interrupt noted before the pause began does not count).
 func (r *Runner) pause(delay float64) bool {
 	began := Now()
 	until := began + delay
@@ -558,7 +570,12 @@ func (r *Runner) pause(delay float64) bool {
 		if r.hungUp.Load() || r.interruptedSince(began+1) {
 			break
 		}
-		time.Sleep(time.Duration(math.Min(left, 0.2) * float64(time.Second)))
+		timer := time.NewTimer(time.Duration(left * float64(time.Second)))
+		select {
+		case <-timer.C:
+		case <-r.wake:
+			timer.Stop()
+		}
 	}
 	r.core.Store.Locked(func() error {
 		data := r.core.Store.Read(r.name)
