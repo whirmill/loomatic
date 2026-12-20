@@ -51,8 +51,9 @@ vast-llm profiles
 
 The component first builds the kit's Go binary with the pinned Go into `~/.local/bin`: `loomgpu` (#334), the GPU kits'
 one binary, whose `provider` is the interface Pi calls (it also renders the kit's Pi models), with `helper`, `bench`,
-`eval` and `profiles vast` (the serving profiles and their validation); for one release it links the kit's former
-command names `gpu-provider`, `gpu-helper`, `gpu-bench`, `gpu-eval` and `vast-profiles` to it (docs/cleanup.md).
+`eval` and `profiles vast` (the serving profiles and their validation); the kit's former command names
+`gpu-provider`, `gpu-helper`, `gpu-bench`, `gpu-eval` and `vast-profiles`, links to it until v0.3.0, are no longer
+linked and `loomgpu` refuses them (docs/cleanup.md).
 `vast-llm` runs `loomgpu` by name from `~/.local/bin`, whatever the caller's PATH, and stops before anything runs
 (`down` included) when it is missing. Every GPU kit installs the same `loomgpu` (built once per sync) and only its own
 links. Then (its entry of the one install spec,

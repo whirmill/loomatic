@@ -24,14 +24,12 @@ Test: `go test ./tools/discord/...` (hermetic through `tests/gokit`, a fake Disc
    `installer/mise.toml` (a `type = "go"` sync root, [bootstrap](bootstrap.md)), offline from the Go module cache: this
    explicit install puts the pinned Go there and downloads the modules first. `--skip-dependency-install` works only
    once they are there; without them that configuration-only sync skips the component, and brings none of its skill,
-   with one line naming the explicit install. Its former name `~/.local/bin/discord-bot` is a link to it for one
-   compatibility release (#334): the same CLI, which shows the name it ran as in its usage, version line and messages;
-   scripts calling `discord-bot` keep working until the link goes ([former command
+   with one line naming the explicit install. Its former name `discord-bot` (#334), a link to it until v0.3.0, is no
+   longer linked and `loomcord` refuses it (exit 2): run `loomcord` in scripts ([former command
    names](cleanup.md#former-command-names)). The token variable, configuration and state paths did not move. The name is
    not `discord`: the Linux Discord client installs a `discord` executable; a `~/.local/bin/discord` of an older name,
-   and the former Python CLI's `~/.local/lib/discord`, stay until removed by hand ([cleanup.md](cleanup.md); the
-   former Python launcher or Go command at `~/.local/bin/discord-bot` moves into the bootstrap backup when the link
-   replaces it). The harnesses synced in the same
+   a `~/.local/bin/discord-bot` (link, former Python launcher or Go command), and the former Python CLI's
+   `~/.local/lib/discord` stay until removed by hand ([cleanup.md](cleanup.md)). The harnesses synced in the same
    run get the `discord` skill. A harness synced later gets it too while
    the component is installed: its install writes the marker `~/.local/state/loomatic/discord.installed`, which also
    keeps it current in the later configuration-only syncs (the post-merge one); machines without it never get it. Once the

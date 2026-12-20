@@ -7,9 +7,8 @@ description: Drive the user's Discord bot with the loomcord CLI (REST API v10) t
 
 The `loomcord` CLI (Loomatic opt-in component `discord`, runbook
 `docs/discord.md`) drives the configured bot in its servers through the REST
-API: no gateway, no background process. If `loomcord` is not on PATH, use its
-former name `discord-bot` (a machine whose sync has not rebuilt it yet); if
-neither is, say the component is not installed on this machine and stop.
+API: no gateway, no background process. If `loomcord` is not on PATH, say the
+component is not installed on this machine and stop.
 `loomcord --help` and `loomcord <command> --help` list every command and flag.
 
 ## Rules

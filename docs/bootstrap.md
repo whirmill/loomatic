@@ -170,21 +170,23 @@ The Go port (epic #303) installs each unit's commands as it is ported: a compone
 `[[components.<name>.sync_roots]]` of `type = "go"` with `source`, the command's package `tools/<unit>/cmd/<binary>`,
 and `target`, the file it installs (`~/.local/bin/<binary>`); `platform` or `platforms` may limit it; `links` names other
 command names of the same binary (managed symlinks beside its target), and `former_links` marks those of them that are
-former names kept for one compatibility release, removed in the next ([former command
-names](cleanup.md#former-command-names); the marker installs nothing differently and removes nothing); no other key
+former names kept for one compatibility release, no longer installed in the next ([former command
+names](cleanup.md#former-command-names); the marker installs nothing differently and removes nothing; no root marks
+one since v0.4.0); no other key
 applies (the manifest check refuses one). A `sync` component's go sync roots sit beside its other sync roots; a
 `dependencies` or custom-kind component may have go sync roots and only them: a dependencies one builds them as its
 only files (on every sync where the home has the component; a configuration-only sync of a home without it builds
 nothing), a custom kind after its own files (`tools/installer/internal/app/gobuild.go`).
 Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
-far: `loomcord` (`discord`, #305 and #334: its former name `discord-bot` linked to it for one release);
+far: `loomcord` (`discord`, #305 and #334);
 `wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress` (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
 `browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
-#307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary, its former
-names `agent-memory`, `pi-memory` and `agent-memory-hook` linked to it for one release; its hook lines run `loomem hook
-<harness>`, written once it is built, and fail closed with one line naming the explicit install where it is not built;
-a home whose `agent-memory-hook` is still installed keeps that hook's lines until `loomem` is built).
+#307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary; its hook
+lines run `loomem hook <harness>` and fail closed with one line naming the explicit install where it is not built).
+The former names these commands had until v0.3.0 (`discord-bot`, `agent-memory`, `pi-memory`, `agent-memory-hook`,
+the GPU kits' `gpu-*` and `*-profiles`, `mux-service`, `herdr-service`, `herdr-job`) are no longer linked, and their
+binaries refuse them ([former command names](cleanup.md#former-command-names)).
 
 - **The Go.** The one `installer/mise.toml` pins, run by its path under mise's installs
   (`<MISE_DATA_DIR>/installs/go/<version>/bin/go`), never the `go` on `PATH`. The agent toolbelt (`agent-shell`, which
@@ -350,9 +352,9 @@ and else nothing (they only notify or record; #311: never the former Python hook
 Go command itself (#306, `loomem` since #334): the hook command fails closed with one line naming the explicit
 install when `loomem` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
-names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux-service`, `herdr-*`, `git-ff-default`; `loomcord` and its former
-name `discord-bot`, a link to it; `via-egress`, `wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem` and its former names
-`agent-memory`, `pi-memory`, `agent-memory-hook`, links to it) or shell scripts, copied byte for byte. Nothing writes
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `git-ff-default`; `loomcord`, `via-egress`, `wt-hydrate`,
+`rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem`, `loomgpu`) or shell scripts, copied
+byte for byte. Nothing writes
 bytecode, and the install compiles nothing but the Go commands.
 
 ### Legacy cleanup
@@ -505,11 +507,11 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `git` | `~/.gitconfig`, `agent-aware-ssh-sign`, `git-ff-default`, `forge-task` (a Go command, [Go commands](#go-commands)); git from the package lists ([Git and SSH](#git-and-ssh)) |
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
-| `engram-memory` | the `loomem` CLI and its hook (one Go binary; `agent-memory`, `pi-memory` and `agent-memory-hook` link to it for one release), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
+| `engram-memory` | the `loomem` CLI and its hook (one Go binary), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
-| `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one more release, the former name `mux-service` ([loomux](loomux.md)) |
+| `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
-| `herdr` | the Herdr config, for one release the former command names `herdr-service` and `herdr-job` (links to the loomux binary; [cleanup](cleanup.md#former-command-names)), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
+| `herdr` | the Herdr config, the loomux binary (the mux component's too), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf
@@ -829,7 +831,7 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
   `go mod verify`, `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly` and `go build -trimpath -buildvcs=false`, as
   the installer builds. The archive holds every Go command `installer/manifest.toml` builds (the workflow's `COMMANDS`;
   `rex-app-settings` on darwin only, as the manifest), the names it links to them (`LINKS`: `lane`, `loomux-job`,
-  `git-ff-default`, ..., `pi-memory`, `agent-memory-hook`) as relative symlinks, and the installer `loomatic-sync`;
+  `git-ff-default`, `lane-heavy`, `loomux-service`) as relative symlinks, and the installer `loomatic-sync`;
   `tests/repo/release_workflow_test.go` checks both lists against the manifest.
 - **Assets:** `loomatic-<version>-<os>-<arch>.tar.gz` per platform, one top-level directory with `bin/` inside (the
   layout mise's `github:` backend strips and puts on `PATH`; it picks the asset by OS and architecture and checks it
