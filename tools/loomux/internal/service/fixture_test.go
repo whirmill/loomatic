@@ -72,6 +72,7 @@ type runningFake struct {
 	close    func(pane string)
 	locate   func(ids provider.IDs, label string) (provider.IDs, error)
 	reports  []string // each SidebarStatus: state:whether the record had stopped_at then
+	onNotify func(title string)
 }
 
 func newRunningFake(capabilities ...shared.Capability) *runningFake {
@@ -369,6 +370,9 @@ func (f *runningFake) Capture(pane string, lines int) (text string, err error) {
 
 func (f *runningFake) Notify(title, body, sound string, here, whole bool) {
 	f.do(func() { f.Provider.Notify(title, body, sound, here, whole) })
+	if f.onNotify != nil {
+		f.onNotify(title)
+	}
 }
 
 func (f *runningFake) SidebarStatus(ids provider.IDs, label, source, state, text string, opts provider.StatusOptions) {
