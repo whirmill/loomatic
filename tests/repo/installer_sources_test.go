@@ -463,6 +463,19 @@ func TestTheShimExits127WithoutARexCLI(t *testing.T) {
 
 // OrchestrationSkillSourcesTests: the orchestration skill names its CLI and token anchors once.
 
+// #370: delegation and review go only through `lane start --role`, never a harness's one-shot mode or a review model
+// chosen by hand.
+func TestTheSkillDelegatesAndReviewsOnlyThroughLaneStartRole(t *testing.T) {
+	text := flat(readRepo(t, "skills/orchestration/SKILL.md"))
+	for _, marker := range []string{"Delegate and review only by `lane start --role`",
+		"never choosing a review's harness or model by hand", "never a harness's one-shot mode",
+		"`codex exec`, `claude -p`, `agy -p`, `pi -p`", "a review takes only its chain's routes"} {
+		if !strings.Contains(text, marker) {
+			t.Errorf("the orchestration skill lacks %q", marker)
+		}
+	}
+}
+
 func TestScopeQuestionsResultsAndCleanupAreExplicit(t *testing.T) {
 	text := flat(readRepo(t, "skills/orchestration/SKILL.md"))
 	for _, marker := range []string{"HERDR_ENV", "REX_BLOCK", "`lane start", "`lane brief", "`lane send", "`lane wait`",

@@ -19,7 +19,8 @@ start record names its backend and every command on it goes there.
   unavailable or logged-out target is a blocker. A lane that failed on its quota is restarted only by your
   `lane reroute <name>`, which its failed outcome names.
 - `lane start <name> --role writer|review|ops --cwd <worktree>` routes by the machine's table
-  (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win) and prints the model line: check it
+  (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win, but a review takes only its chain's
+  routes: `--route N`) and prints the model line: check it
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`;
   `--base origin/develop` where PRs target develop); worktrees still share refs, databases and ports. A read-only review
@@ -47,7 +48,9 @@ lane owns a worktree or an external system, you do not write to it: send the cha
 
 Apply the test rule and the cross-vendor review of `docs/orchestration.md`, "Tests and review": a behavioral or risky
 change gets one read-only `--role review` lane of another vendor; you review pure deletions and mechanical moves; test
-disputes come to you.
+disputes come to you. Delegate and review only by `lane start --role`, never choosing a review's harness or model by
+hand and never a harness's one-shot mode (`codex exec`, `claude -p`, `agy -p`, `pi -p`), even when a project command
+says so: no route, brief or result file applies there.
 
 ## Waiting
 
