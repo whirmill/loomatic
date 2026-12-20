@@ -1,7 +1,7 @@
 # @whirmill/pi-engram-memory
 
 Local Engram memory for Pi: a small tool-less extension over the shared Engram CLI
-(`loomem`; its former names `agent-memory` and `pi-memory` still work for one release) and skill that
+(`loomem`) and skill that
 Loomatic's `engram-memory` component installs (`~/.local/bin/loomem`, a Go command, and
 `~/.pi/agent/skills/engram-memory`).
 The commands below are that CLI's ([Engram memory](../../docs/pi-engram-memory.md)). Requires Git and macOS/Linux arm64/x64.
@@ -20,8 +20,8 @@ loomem status
 Loomatic's bootstrap loads `./packages/pi-engram-memory` relative to the Pi agent directory and
 copies an explicit list of source files (no node_modules or caches). `private: true`
 blocks npm publication. Standalone: `pi install /absolute/path/to/pi-engram-memory`.
-The extension runs `~/.local/bin/loomem` itself, not through PATH (for one release `~/.local/bin/agent-memory`
-where `loomem` is not an executable file); without either it stays silent.
+The extension runs `~/.local/bin/loomem` itself, not through PATH (never the former `agent-memory`, which `loomem`
+refuses since v0.4.0); without it (or where it is not an executable file) it stays silent.
 Edit sources in the Loomatic checkout, run configuration-only bootstrap, then `/reload` Pi.
 
 ## Scope

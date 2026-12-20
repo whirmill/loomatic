@@ -1,7 +1,8 @@
 package main
 
 // test_mux_neutral_env.py (#74 PR 4): neutral service, job and call settings only, no launcher env mapping. The
-// tools run as this binary under their names (loomux-service, herdr-service, loomux-job, herdr-job), the fakes as child
+// tools run as this binary under their names (loomux-service, loomux-job) or as the Herdr entries (`--as=herdr-service`,
+// `--as=herdr-job`, as a runner reaches them: no longer command names since #334), the fakes as child
 // modes (neutral_fakes_test.go); the Python's in-process knob probes are the Go packages' Knob functions. Its two
 // `lane` cases (lane status's own pane, lane's pass-through) are the lane engine's.
 
@@ -17,6 +18,7 @@ import (
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/service"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 const fakePS = `#!/bin/sh
@@ -38,8 +40,12 @@ func newNeutral(t *testing.T) *neutral {
 		os.MkdirAll(dir, 0o755)
 	}
 	self, _ := os.Executable()
-	for _, name := range []string{"loomux-service", "herdr-service", "loomux-job", "herdr-job"} {
+	for _, name := range []string{"loomux-service", "loomux-job"} {
 		os.Symlink(self, filepath.Join(n.own, name))
+	}
+	for _, entry := range []string{"herdr-service", "herdr-job"} {
+		os.WriteFile(filepath.Join(n.own, entry), []byte("#!/bin/sh\nexec "+shared.Quote(self)+" --as="+entry+" \"$@\"\n"),
+			0o755)
 	}
 	os.WriteFile(filepath.Join(n.bin, "ps"), []byte(fakePS), 0o755)
 	return n
@@ -230,7 +236,7 @@ func herdrRecord(n *neutral, command []any, stopping bool) obj {
 var herdrTools = []struct {
 	label, tool string
 	extra       []string
-}{{"loomux-service(herdr)", "loomux-service", []string{"LOOMUX_BACKEND=herdr"}}, {"herdr-service(direct)", "herdr-service", nil}}
+}{{"loomux-service(herdr)", "loomux-service", []string{"LOOMUX_BACKEND=herdr"}}, {"herdr-service(entry)", "herdr-service", nil}}
 
 // test_service_knobs_stop_s_neutral_only_on_herdr_and_direct
 func TestServiceKnobsStopSNeutralOnlyOnHerdrAndDirect(t *testing.T) {
@@ -276,15 +282,20 @@ func TestServiceKnobsRunAndCoreNeutralOnlyOnHerdrAndDirect(t *testing.T) {
 	n := newNeutral(t)
 	installFake(t, n.bin, "herdr", "herdr-service")
 	base := []string{"FAKE_HERDR_STATE=" + herdrState(n, svcWeb())}
-	n.write(n.state("herdr-service/web.json"), herdrRecord(n, []any{"true"}, false))
-	run := []string{"run", "web", "--token", "tok-herdr", "--", "true"}
+	// The runner's own record (no pane_shell: since #334 no hook of an older pane runs), its command interrupted by
+	// hand, as on Rex.
+	record := herdrRecord(n, []any{"sh", "-c", "exit 130"}, false)
+	delete(record, "pane_shell")
+	run := []string{"run", "web", "--token", "tok-herdr", "--", "sh", "-c", "exit 130"}
 	for _, c := range herdrTools {
+		n.write(n.state("herdr-service/web.json"), record)
 		env := append(append([]string{}, base...), c.extra...)
 		if code, out, stderr, _ := n.run(c.tool, run, append(env, "LOOMUX_SERVICE_FAST_S=12",
 			"LOOMUX_SERVICE_BACKOFF_MAX_S=45")...); code != 0 || !strings.Contains(out,
 			"doubling up to 45 s while it exits within 12 s") {
 			t.Fatalf("%s neutral run: %d %q %q", c.label, code, out, stderr)
 		}
+		n.write(n.state("herdr-service/web.json"), record)
 		if code, out, stderr, _ := n.run(c.tool, run, append(env, "HERDR_SERVICE_FAST_S=12",
 			"HERDR_SERVICE_BACKOFF_MAX_S=45")...); code != 0 || !strings.Contains(out,
 			"doubling up to 300 s while it exits within 60 s") {

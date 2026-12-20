@@ -355,7 +355,7 @@ func TestThePinnedGoReachesATestHomeWithItsModuleCache(t *testing.T) {
 
 func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t *testing.T) {
 	manifest := manifestLaunchers(t)
-	if manifest.goLinks["discord-bot"] != "loomcord" { // its former name, a link for one release (#334)
+	if _, linked := manifest.goLinks["discord-bot"]; linked { // its former name, no longer linked (#334, v0.4.0)
 		t.Errorf("discord-bot links to %q", manifest.goLinks["discord-bot"])
 	}
 	if manifest.goLinks["lane"] != "loomux" {

@@ -87,7 +87,7 @@ func TestRexSlotsAndWaitersRecordLaneAndProjectIncludingPaneRecordLookup(t *test
 	waitDone(t, waiter, 15*time.Second)
 	want(t, waiter.ProcessState.ExitCode(), 0)
 	records := osc7501.FindAllSubmatch(read(), -1)
-	want(t, len(records), 2)
+	want(t, len(records), 4) // the wait, then the slot it got (#147)
 	working := map[string]string{}
 	for _, pair := range strings.Split(string(records[0][1]), ":") {
 		key, value, _ := strings.Cut(pair, "=")
@@ -97,6 +97,15 @@ func TestRexSlotsAndWaitersRecordLaneAndProjectIncludingPaneRecordLookup(t *test
 	message, _ := base64.StdEncoding.DecodeString(working["msg"])
 	want(t, string(message), "heavy: queued (1 slots busy)")
 	want(t, string(records[1][1]), "state=clear:id="+working["id"])
+	held := map[string]string{}
+	for _, pair := range strings.Split(string(records[2][1]), ":") {
+		key, value, _ := strings.Cut(pair, "=")
+		held[key] = value
+	}
+	want(t, []string{held["state"], held["app"], held["id"]}, []string{"working", "lane-heavy", working["id"]})
+	message, _ = base64.StdEncoding.DecodeString(held["msg"])
+	want(t, string(message), "heavy: slot 1/1")
+	want(t, string(records[3][1]), "state=clear:id="+working["id"])
 }
 
 // test_zero_wait_probe_never_queues_or_notifies_and_does_not_block_free_slot

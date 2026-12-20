@@ -87,7 +87,7 @@ func newRemote(t *testing.T) *remote {
 		}
 	}
 	executable(t, filepath.Join(r.withZsh, "zsh"), "#!/bin/sh\n[ \"$1\" = \"-lc\" ] && exec sh -c \"$2\"\nexit 2\n")
-	for _, tool := range []string{"lane", "loomux-service", "mux-service", "herdr-service"} {
+	for _, tool := range []string{"lane", "loomux-service"} {
 		executable(t, filepath.Join(r.cli, tool), "#!/bin/sh\necho \""+tool+" $*\" >> "+shared.Quote(r.marker)+
 			"\nprintf '{\"ok\":true}\\n'\n")
 	}
@@ -128,7 +128,7 @@ func (r *remote) run(backend string, zsh, cli, down bool) (int, string) {
 	return code, string(out)
 }
 
-// test_remote_services_missing_zsh_fail_clearly_without_fallback (loomux-service on Rex, herdr-service on Herdr)
+// test_remote_services_missing_zsh_fail_clearly_without_fallback (loomux-service on Rex and on Herdr)
 func TestRemoteServicesMissingZshFailClearlyWithoutFallback(t *testing.T) {
 	r := newRemote(t)
 	for _, backend := range []string{"rex", "herdr"} {
@@ -170,21 +170,20 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// #334: the Herdr entry's --machine call names the backend (RemoteBackend: LOOMUX_BACKEND=herdr), which the next
-// release's loomux-service needs there, and for this compatibility release still runs herdr-service, the one command
-// a machine on the previous release has. The Rex entry's runs loomux-service itself (#310's compatibility release,
-// v0.2.0, installs it); neither sends a former MUX_* name.
+// #334: both entries' --machine call runs loomux-service there (the remote machine has no former name: the Herdr entry
+// sent herdr-service until v0.3.0), the Herdr entry's with its backend (RemoteBackend: LOOMUX_BACKEND=herdr), which
+// routes it to the Herdr entry there; neither sends a former MUX_* name.
 func TestRemoteCallsSendTheirCommandAndTheLoomuxNamesOnly(t *testing.T) {
 	if !Service("herdr").Entry.RemoteBackend {
 		t.Error("the Herdr service entry does not send its backend to a machine")
 	}
 	r := newRemote(t)
-	for _, tool := range []string{"lane", "loomux-service", "mux-service", "herdr-service"} {
+	for _, tool := range []string{"lane", "loomux-service"} {
 		executable(t, filepath.Join(r.cli, tool), "#!/bin/sh\necho \""+tool+" $* backend=${LOOMUX_BACKEND:-} "+
 			"machine=${LOOMUX_SERVICE_MACHINE:-} former=${MUX_BACKEND:-}${MUX_SERVICE_MACHINE:-}\" >> "+
 			shared.Quote(r.marker)+"\nprintf '{\"ok\":true}\\n'\n")
 	}
-	for backend, ran := range map[string]string{"herdr": "herdr-service list backend=herdr", "rex": "loomux-service list"} {
+	for backend, ran := range map[string]string{"herdr": "loomux-service list backend=herdr", "rex": "loomux-service list"} {
 		os.Remove(r.marker)
 		if code, text := r.run(backend, true, true, false); code != 0 {
 			t.Fatalf("%s list --machine: %d %q", backend, code, text)

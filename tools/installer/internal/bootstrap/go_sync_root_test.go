@@ -1053,19 +1053,22 @@ func TestAGoSyncRootsFormerLinksMustBeEntriesOfItsLinks(t *testing.T) {
 }
 
 // test_go_sync_root.py::test_the_mux_components_loomux_binary_and_its_command_names (#310): the mux component builds
-// ~/.local/bin/loomux and links lane, lane-heavy, loomux-job, loomux-service and, for one more release, mux-service to
-// it; the former Python launchers move to the run's backup. mux and mux-job, no longer linked since #310's compatibility
-// release (v0.2.0), are left as they are (a sync never removes them: docs/cleanup.md).
+// ~/.local/bin/loomux and links lane, lane-heavy, loomux-job and loomux-service to it; the former Python launchers move
+// to the run's backup. mux, mux-job and mux-service, no longer linked since their compatibility releases (#310: v0.2.0;
+// mux-service #334: v0.3.0), are left as they are (a sync never removes them: docs/cleanup.md).
 func TestTheMuxComponentsLoomuxBinaryAndItsCommandNames(t *testing.T) {
 	m := newGoMachine(t)
 	bin := filepath.Join(m.home, ".local/bin")
-	names := []string{"lane", "lane-heavy", "loomux-job", "loomux-service", "mux-service"}
+	names := []string{"lane", "lane-heavy", "loomux-job", "loomux-service"}
 	former := map[string]string{}
-	for _, name := range []string{"lane", "lane-heavy", "mux-service"} {
+	for _, name := range []string{"lane", "lane-heavy"} {
 		former[name] = "#!/usr/bin/env python3\n# the former " + name + " launcher\n"
 		writeText(t, filepath.Join(bin, name), former[name])
 	}
 	writeText(t, filepath.Join(bin, "mux"), "#!/usr/bin/env python3\n# the former mux launcher\n")
+	if err := os.Symlink("loomux", filepath.Join(bin, "mux-service")); err != nil { // an earlier sync's link
+		t.Fatal(err)
+	}
 	if err := os.Symlink("loomux", filepath.Join(bin, "mux-job")); err != nil { // an earlier sync's link
 		t.Fatal(err)
 	}
@@ -1106,8 +1109,10 @@ func TestTheMuxComponentsLoomuxBinaryAndItsCommandNames(t *testing.T) {
 	if readText(t, filepath.Join(bin, "mux")) != "#!/usr/bin/env python3\n# the former mux launcher\n" {
 		t.Fatal("the sync replaced the former mux launcher")
 	}
-	if link, err := os.Readlink(filepath.Join(bin, "mux-job")); err != nil || link != "loomux" {
-		t.Fatalf("the sync removed an earlier sync's mux-job link: %q %v", link, err)
+	for _, name := range []string{"mux-job", "mux-service"} {
+		if link, err := os.Readlink(filepath.Join(bin, name)); err != nil || link != "loomux" {
+			t.Fatalf("the sync removed an earlier sync's %s link: %q %v", name, link, err)
+		}
 	}
 }
 
@@ -1115,10 +1120,11 @@ func TestTheMuxComponentsLoomuxBinaryAndItsCommandNames(t *testing.T) {
 // copy's path.
 // test_go_sync_root.py::test_the_engram_components_commands_are_its_go_sync_roots_builds_and_the_former_launchers_move_to_the_backup
 // (#306; one binary since #334): the engram-memory component (a custom kind) syncs its skill copies and hooks, then
-// builds loomem and links its former names agent-memory, pi-memory and agent-memory-hook to it. Without the pinned Go
-// nothing is built or linked, with one line, and the former commands stay; the explicit install brings the Go, builds
-// loomem and moves the former commands (the #306 Go builds or shell launchers) to the run's backup.
-func TestTheEngramComponentsCommandsAreItsGoSyncRootsBuildsAndTheFormerLaunchersMoveToTheBackup(t *testing.T) {
+// builds loomem; its former names agent-memory, pi-memory and agent-memory-hook are no longer linked (v0.4.0). Without
+// the pinned Go nothing is built, with one line, and the former commands stay; the explicit install brings the Go and
+// builds loomem, and the former commands (the #306 Go builds or shell launchers) still stay as they are, never backed
+// up or replaced (docs/cleanup.md removes them by hand).
+func TestTheEngramComponentsCommandIsItsGoSyncRootsBuildAndTheFormerCommandsStay(t *testing.T) {
 	m := newGoMachine(t)
 	bin := filepath.Join(m.home, ".local/bin")
 	names := []string{"agent-memory", "pi-memory", "agent-memory-hook"}
@@ -1132,8 +1138,8 @@ func TestTheEngramComponentsCommandsAreItsGoSyncRootsBuildsAndTheFormerLaunchers
 		t.Fatal(tail(output))
 	}
 	if lines := goLines(output, "engram-memory:", "not built"); !reflect.DeepEqual(lines, []string{
-		"[bootstrap] Configuration only: engram-memory: its Go commands loomem, agent-memory, pi-memory, " +
-			"agent-memory-hook not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), which is " +
+		"[bootstrap] Configuration only: engram-memory: its Go commands loomem not built: they build with the pinned " +
+			"Go " + m.pin + " (installer/mise.toml), which is " +
 			"not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit " +
 			"install puts it there: installer/sync install --yes --components engram-memory"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))
@@ -1159,9 +1165,9 @@ func TestTheEngramComponentsCommandsAreItsGoSyncRootsBuildsAndTheFormerLaunchers
 		info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0o755 {
 		t.Fatalf("loomem: %v\n%s", err, tail(output))
 	}
-	for _, name := range names {
-		if link, err := os.Readlink(filepath.Join(bin, name)); err != nil || link != "loomem" {
-			t.Fatalf("%s -> %q %v\n%s", name, link, err, tail(output))
+	for name, text := range former {
+		if path := filepath.Join(bin, name); readText(t, path) != text || isLinkPath(path) {
+			t.Fatalf("%s replaced by the explicit install\n%s", name, tail(output))
 		}
 	}
 	built := map[string]string{}
@@ -1179,7 +1185,7 @@ func TestTheEngramComponentsCommandsAreItsGoSyncRootsBuildsAndTheFormerLaunchers
 		}
 		return nil
 	})
-	if !reflect.DeepEqual(backups, former) || !slices.Contains(m.recorded(t), "engram-memory") {
+	if len(backups) != 0 || !slices.Contains(m.recorded(t), "engram-memory") {
 		t.Fatalf("backups %q", backups)
 	}
 }

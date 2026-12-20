@@ -209,11 +209,6 @@ func newHerdrFixture(t *testing.T) *herdrFixture {
 		t.Fatal(err)
 	}
 	f.installed = writeExecutable(t, filepath.Join(f.home, loomuxBinary), fakeLoomux)
-	for _, link := range herdrLinks {
-		if err := os.Symlink("loomux", filepath.Join(f.home, link)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	f.loomux = writeExecutable(t, filepath.Join(dir, "checkout-loomux/loomux"), fakeLoomux)
 	return f
 }
@@ -318,8 +313,7 @@ func TestOutsideHerdrWithAServerChecksItThroughItsSocket(t *testing.T) {
 func TestTheOfflineHerdrRuntimeCheckContactsNoServer(t *testing.T) {
 	f := newHerdrFixture(t)
 	result := f.run(t, HerdrRuntime, nil, "HERDR_ENV=1", "HERDR_SOCKET_PATH="+f.socket)
-	want := "[check_herdr_runtime] herdr " + f.pin + ": CLI help; herdr config check; installed helpers: " + f.installed +
-		" and its links herdr-service, herdr-job"
+	want := "[check_herdr_runtime] herdr " + f.pin + ": CLI help; herdr config check; installed helpers: " + f.installed
 	if result.code != 0 || !strings.Contains(result.stdout, want) {
 		t.Fatalf("%d %s %s", result.code, result.stdout, result.stderr)
 	}
@@ -441,21 +435,18 @@ func TestConfigCheckRunsOfflineAndItsIssuesFail(t *testing.T) {
 	f.neverStartsOrStopsAServer(t)
 }
 
-func TestAMissingLoomuxBinaryOrALinkElsewhereFails(t *testing.T) {
+// #334 (v0.4.0): herdr-service and herdr-job are no names of the herdr component any more: whatever is there (a link
+// elsewhere, a former launcher) is not checked; a missing loomux binary fails.
+func TestAMissingLoomuxBinaryFailsAndAFormerHerdrNameIsNotChecked(t *testing.T) {
 	f := newHerdrFixture(t)
 	f.status(t, false, true)
 	link := filepath.Join(f.home, ".local/bin/herdr-job")
-	os.Remove(link)
 	if err := os.Symlink("/elsewhere/herdr-job", link); err != nil {
 		t.Fatal(err)
 	}
-	if result := f.smoke(t); result.code != 1 || !strings.Contains(result.stderr, link+" is not a link to loomux: install the herdr component") {
-		t.Fatalf("%d %s", result.code, result.stderr)
-	}
-	os.Remove(link)
-	writeExecutable(t, link, "#!/usr/bin/env python3\n# the former launcher\n")
-	if result := f.smoke(t); result.code != 1 || !strings.Contains(result.stderr, link+" is not a link to loomux") {
-		t.Fatalf("%d %s", result.code, result.stderr)
+	writeExecutable(t, filepath.Join(f.home, ".local/bin/herdr-service"), "#!/usr/bin/env python3\n# the former launcher\n")
+	if result := f.smoke(t); result.code != 0 || !strings.Contains(result.stdout, "installed helpers: "+f.installed) {
+		t.Fatalf("%d %s %s", result.code, result.stdout, result.stderr)
 	}
 	os.Remove(f.installed)
 	if result := f.smoke(t); result.code != 1 || !strings.Contains(result.stderr, f.installed+" is missing or not an "+

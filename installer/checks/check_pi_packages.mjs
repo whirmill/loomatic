@@ -56,11 +56,10 @@ try {
   MISE_DATA_DIR:user.miseData,GOMODCACHE:user.modCache,GOCACHE:path.join(base,'go-cache')};
  execFileSync(path.join(repo,'installer/sync'),['install','--yes','--packages','pi,engram-memory,herdr,mux','--skip-dependency-install','--home',home],{cwd:repo,env,stdio:['ignore','pipe','pipe']});
  // No host npm cache/dependency is needed: --skip-dependency-install syncs pi-render's files, not its node_modules.
- // loomem, built, and its former names, links to it for one release (#334).
- for(const name of ['loomem','agent-memory','pi-memory','agent-memory-hook']){
-  const built=path.join(home,'.local/bin',name);
-  assert(fs.statSync(built,{throwIfNoEntry:false})?.isFile(),`${name} was not built (a module go.sum pins missing from ${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once`);
- }
+ // loomem, built; its former names are no longer linked (#334, v0.4.0).
+ const built=path.join(home,'.local/bin','loomem');
+ assert(fs.statSync(built,{throwIfNoEntry:false})?.isFile(),`loomem was not built (a module go.sum pins missing from ${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once`);
+ for(const name of ['agent-memory','pi-memory','agent-memory-hook'])assert(!fs.lstatSync(path.join(home,'.local/bin',name),{throwIfNoEntry:false}),`the former name ${name} was installed`);
  const memory=path.join(agent,'packages/pi-engram-memory');
  for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']){
   const metadata=JSON.parse(fs.readFileSync(path.join(agent,'packages',name,'package.json')));
@@ -402,11 +401,9 @@ esac
  assert.equal(woken.length,beforeShutdown,'a wait stopped at shutdown stays silent');
  for(const key of ['BACKEND','JOB_REX','JOB_POLL_S'])delete process.env['LOOMUX_'+key];
  const storage=path.join(base,'memory-data');
- // loomem and its former names agent-memory and pi-memory run the one installed CLI (the engram-memory component).
- for(const launcher of ['loomem','agent-memory','pi-memory']){
-  const status=JSON.parse(execFileSync(path.join(home,'.local/bin',launcher),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
-  assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
- }
+ // loomem runs the one installed CLI (the engram-memory component).
+ const status=JSON.parse(execFileSync(path.join(home,'.local/bin','loomem'),['status'],{cwd,encoding:'utf8',env:{...env,PI_ENGRAM_HOME:storage}}));
+ assert.equal(status.enabled,false);assert.equal(status.installed,false);assert(!fs.existsSync(storage));
  // The optional Colab, Vast and Azure kits are one package, pi-gpu, inactive in the baseline: enabled whole, or through
  // the entry's extensions filter (as a kit's component enables it), it loads one command, /gpu, which offers only the
  // installed kits' providers (none in this home), and adds no model-callable tool (#227).

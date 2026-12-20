@@ -22,7 +22,7 @@ import (
 // which loomux-service runs in-process there, #334): its name, help, record directory and format, the command its
 // runner is, and its option help. Presentation and layout only.
 type Entry struct {
-	Prog                 string   // loomux-service | herdr-service
+	Prog                 string   // loomux-service (#334: the Herdr entry's was herdr-service until v0.3.0)
 	Doc                  string   // the help: its first paragraph the description, the rest the epilog
 	Runner               []string // what the pane runs before `run <name> --token T -- <command>`
 	StateParts           []string // the record directory under XDG_STATE_HOME
@@ -31,7 +31,6 @@ type Entry struct {
 	RestartWorkspaceHelp string
 	MachineHelp          string
 	RemoteBackend        bool // --machine runs the remote command with LOOMUX_BACKEND=<provider> (both entries, #334)
-	LegacyHooks          bool // herdr-service: the hooks of panes started before the generic runner
 }
 
 // Core is loomux-service over one provider: the whole lifecycle, the same on every provider.

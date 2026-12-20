@@ -1,4 +1,4 @@
-// Package hook is `loomem hook <harness>` (formerly agent-memory-hook, still a name of loomem for one release), Engram
+// Package hook is `loomem hook <harness>` (formerly agent-memory-hook, a name loomem refuses since v0.4.0), Engram
 // recall and compaction checkpoints for the Claude Code, Codex and Antigravity hooks (the port of
 // tools/engram/hooks/agent-memory-hook).
 //
@@ -46,8 +46,7 @@ func get(o object, key string) any {
 	return value
 }
 
-// As is the first argument with which the hook re-runs its binary as the memory CLI, whatever name it was run by (a
-// former name's link included: agent-memory-hook would run the hook again).
+// As is the first argument with which the hook re-runs its binary as the memory CLI, whatever name it was run by.
 const As = "--as=loomem"
 
 // self is the binary the hook re-runs: deps.Self, else this executable with its links resolved.
