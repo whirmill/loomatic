@@ -1,12 +1,15 @@
 package lane
 
 // File events wake a follow (#148 P1): a lane's result file, checkpoints and (for a watch) its records changing wake
-// `wait` and `watch` at once, on Rex and Herdr alike; their ticks stay as backstops.
+// `wait` and `watch` at once, on Rex and Herdr alike (kqueue on macOS, inotify on Linux). A wake only accelerates:
+// the checkpoint, file and watch ticks stay exactly as without it, as backstops, so a path it cannot watch, a change it
+// does not judge or a gap while it reopens is seen no later than without it.
 
 import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -15,6 +18,10 @@ import (
 // FileWakeSliceS bounds each wait of a file wake's watcher: a closed wake's goroutine ends (and closes its watcher)
 // within it.
 const FileWakeSliceS = 1.0
+
+// FileWakePauseS is the pause after each wake: a lane writing its files continuously wakes its follower (which stats
+// and may read them) at most about once per pause, the changes in between left to the next wake.
+const FileWakePauseS = 0.1
 
 // fileWatcher is what a file wake asks of shared.FileWatcher.
 type fileWatcher interface {
@@ -26,11 +33,13 @@ type fileWatcher interface {
 // laneFileWatcher opens the watcher of a follow's files (seam: a test forces the stat poll or a broken watcher).
 var laneFileWatcher = func(paths []string) fileWatcher { return shared.NewFileWatcher(paths, false) }
 
-// fileWake sets a follower's waker when one of its files changes: a native watcher (kqueue, not the stat poll) in a
-// goroutine that owns it. A burst of changes leaves one wake (the waker and the changed flag each hold one), and the
-// follower takes the flag before it judges, so a change while it judges wakes it again; it judges then only the lanes
-// whose files' stats moved (a wake does not say which file changed). A broken watcher wakes it
-// once more and stops: the follower is back on its ticks. nil (no wake: the ticks) without a native watcher.
+// fileWake sets a follower's waker when one of its files changes: a native watcher (kqueue or inotify, not the stat
+// poll) in a goroutine that owns it. A burst of changes leaves one wake (the waker and the changed flag each hold one,
+// and the goroutine pauses FileWakePauseS after each), and the follower takes the flag before it judges, so a change
+// while it judges wakes it again; it judges then only the lanes whose files' stats moved (a wake does not say which
+// file changed; a change that leaves the stats as they were is left to the backstops). A new wake starts changed: a
+// change before its watcher's snapshot (while a watch reopens it) is judged at the follower's next turn. A broken
+// watcher wakes it once more and stops. nil (no wake: the ticks alone) without a native watcher.
 type fileWake struct {
 	paths   []string
 	waker   *provider.Waker
@@ -79,6 +88,7 @@ func openFileWake(paths []string, waker *provider.Waker) *fileWake {
 		return nil
 	}
 	wake := &fileWake{paths: paths, waker: waker, stop: make(chan struct{})}
+	wake.changed.Store(true) // the follower's next turn sees what changed before the snapshot
 	go wake.run(watcher)
 	return wake
 }
@@ -95,6 +105,13 @@ func (w *fileWake) run(watcher fileWatcher) {
 		case shared.WatchChanged:
 			w.changed.Store(true)
 			w.waker.Set()
+			pause := time.NewTimer(seconds(FileWakePauseS))
+			select {
+			case <-w.stop:
+				pause.Stop()
+				return
+			case <-pause.C:
+			}
 		case shared.WatchBroken:
 			w.broken.Store(true)
 			w.changed.Store(true)
@@ -104,7 +121,7 @@ func (w *fileWake) run(watcher fileWatcher) {
 	}
 }
 
-// native is whether the wake still watches (its follower may keep the long backstops).
+// native is whether the wake still watches (else a watch opens it again).
 func (w *fileWake) native() bool { return w != nil && !w.broken.Load() }
 
 // take clears and returns whether a file changed since the last take.

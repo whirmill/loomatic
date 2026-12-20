@@ -136,7 +136,8 @@ func FollowHere(trackers []*Tracker, deadline time.Time, stop func() bool, tick 
 	}
 	var waker *provider.Waker
 	if held != nil {
-		held.Close() // polled: no stream
+		held.Close()      // polled: no stream
+		held.CloseFiles() // nor file wake: the poll judges every lane each WatchPollS
 		waker = held.Waker
 	}
 	step := tick

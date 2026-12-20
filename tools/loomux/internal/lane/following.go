@@ -206,8 +206,8 @@ func ahead(tracker *Tracker) ([]Found, string) {
 }
 
 // followRound is one subscription's round: its outcome (done), or not done when a lane's pane moved. A file wake
-// (wake, setting waker) judges the lanes at once when their files change; while it watches, the file and tick
-// backstops are FileBackstopS at least.
+// (wake, setting waker) judges the lanes at once when their files change, an acceleration only: the file and tick
+// backstops stay as they are without it.
 func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline time.Time, options FollowOptions,
 	files float64, wake *fileWake, waker *provider.Waker) ([]Found, string, bool, error) {
 	var events provider.EventStream
@@ -262,12 +262,8 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 				tracker.Sighted = true
 			}
 		}
-		backstop, tickS := files, ask
-		if wake.native() {
-			backstop, tickS = max(files, FileBackstopS), max(ask, FileBackstopS)
-		}
 		now := laneNow()
-		if now.Sub(judged).Seconds() >= backstop {
+		if now.Sub(judged).Seconds() >= files {
 			judged = now
 			for _, tracker := range trackers {
 				tracker.Fresh = true
@@ -303,7 +299,7 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 			}
 			continue
 		}
-		wait := min(left, tickS, backstop-now.Sub(judged).Seconds(), FileBackstopS-now.Sub(read).Seconds())
+		wait := min(left, ask, files-now.Sub(judged).Seconds(), FileBackstopS-now.Sub(read).Seconds())
 		for _, tracker := range trackers {
 			if due := tracker.Due(); due != nil {
 				wait = min(wait, due.Sub(now).Seconds())
