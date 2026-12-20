@@ -1,9 +1,8 @@
 // Command loomux is the loomux unit's one binary (Go port, #310; the multiplexer layer, named mux until #310's
 // rename): installed once as ~/.local/bin/loomux and linked under each command name, it runs the command its name
-// says (loomux, loomux-job, loomux-service, lane, lane-heavy, git-ff-default; for one release also the former names
-// mux-service, which runs loomux-service: the command a v0.2.0 coordinator's --machine call runs here, and herdr-job
-// and herdr-service, which run the Herdr entries: the lines panes started before #334 type and an older release's
-// --machine call). loomux-job and
+// says (loomux, loomux-job, loomux-service, lane, lane-heavy, git-ff-default). The former names (mux, mux-job,
+// mux-service, herdr-job, herdr-service: #310, #334) are refused as any unknown name since their compatibility
+// releases (docs/cleanup.md, "Former command names"). loomux-job and
 // loomux-service run either backend's entry in this process. An internal entry comes as a first argument
 // --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which is how a runner re-runs this
 // binary, and the hooks (loomux-notify: the notifier's harness hooks and its detached
@@ -35,18 +34,16 @@ import (
 
 func main() { os.Exit(run(os.Args)) }
 
-// Former names, each for one more release: it runs its loomux command (docs/cleanup.md, "Former command names").
-// mux-service (#310) stays one release after mux and mux-job: a v0.2.0 coordinator's `loomux-service --machine` runs
-// `env LOOMUX_...=... MUX_...=... mux-service ...` on the machine it reaches; the MUX_* names are not read.
-var formerNames = map[string]string{"mux-service": "loomux-service"}
+// formerNames are the Herdr entries' former command names (#334): their entries run only as `--as=<entry>` (a
+// runner's own line), never as a command name (docs/cleanup.md, "Former command names").
+var formerNames = map[string]bool{entries.HerdrJob: true, entries.HerdrService: true}
 
 func run(args []string) int {
 	name, argv := filepath.Base(args[0]), args[1:]
 	if len(argv) > 0 && strings.HasPrefix(argv[0], "--as=") {
 		name, argv = strings.TrimPrefix(argv[0], "--as="), argv[1:]
-	}
-	if current, former := formerNames[name]; former {
-		name = current
+	} else if formerNames[name] {
+		return unknown(name)
 	}
 	deps := dispatch.Deps{
 		Lane:         lane.Main,
@@ -64,11 +61,11 @@ func run(args []string) int {
 		return gitff.Main(argv, gitff.Deps{})
 	case entries.RexJob:
 		return entries.Job("rex").Main(argv)
-	case entries.HerdrJob: // a runner's --as=herdr-job, or the former herdr-job command (#334)
+	case entries.HerdrJob: // a runner's --as=herdr-job
 		return entries.Job("herdr").Main(argv)
 	case entries.RexService:
 		return entries.Service("rex").Main(argv)
-	case entries.HerdrService: // a runner's --as=herdr-service, or the former herdr-service command (#334)
+	case entries.HerdrService: // a runner's --as=herdr-service
 		return entries.Service("herdr").Main(argv)
 	case notify.Entry: // the harness hooks and the detached sender (mux_notify.py's own main)
 		return notify.Main(argv, notify.Deps{})
@@ -85,6 +82,11 @@ func run(args []string) int {
 	case smoke.Entry: // the provider smoke's read-only half (installer/checks/check_provider_smoke.py)
 		return smoke.Main(argv, smoke.Deps{Stdout: os.Stdout, Stderr: os.Stderr})
 	}
+	return unknown(name)
+}
+
+// unknown refuses a command name this binary does not run: exit 2.
+func unknown(name string) int {
 	fmt.Fprintf(os.Stderr, "loomux: unknown command name %q (expected loomux, loomux-job, loomux-service, lane, "+
 		"lane-heavy or git-ff-default)\n", name)
 	return 2
