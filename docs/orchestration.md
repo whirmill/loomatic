@@ -354,7 +354,10 @@ Per role one `[roles.<role>]` route (`kind`: `agy`, `claude`, `codex` or `pi`; o
 `[[roles.<role>.routes]]` of 1 to 6 distinct routes. `--role` passes the route and prints `role <role>: <kind> / <model>
 / <effort>`; explicit `--model`/`--effort` win and pin entry 1, an explicit `--kind` must be the role's. A `review`
 start takes an explicit `--kind` or `--model` only as a route of its chain (a later entry's: `--route N`) or a
-`[[billing.listed]]` review model on route 1's Pi kind; anything else is refused, naming `lane route review` (#370). `lane route
+`[[billing.listed]]` review model: `--kind pi --model <listed review model>` starts that model alone whenever the chain
+has a Pi route, whatever route 1's kind (its effort that Pi route's, or `--effort`), metered and reported, under the
+billing checks (`metered`, `max_effort`); a bare `--model` takes it only on route 1's Pi kind. Anything else is refused,
+naming `lane route review` (#370). `lane route
 [<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now. Refused before
 anything is created: an unknown role, a missing table or entry, an unknown key, a bad chain, a `pi` route without a
 model, an unlisted metered fallback, an effort above `max_effort`. Roles without a route start with explicit flags.
@@ -464,7 +467,8 @@ effort = "high"
   The former `[roles.<role>.fallback]` is read as a chain of two, with a deprecation warning.
 - **Flags.** `--route N` takes entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume` pin entry
   1; `--route` and `--no-fallback` need `--role` and exclude each other and `--resume`; `--fallback` is retired. For
-  `review`, an explicit `--kind`/`--model` off the chain and not a listed review model is refused: a review's harness and
+  `review`, an explicit `--kind`/`--model` off the chain and not a listed review model (`--kind pi --model <listed>`,
+  with a Pi route in the chain) is refused: a review's harness and
   model are never chosen by hand (the owner's decision, #370; other roles keep their explicit flags).
 - **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
   set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on

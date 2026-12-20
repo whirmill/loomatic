@@ -20,7 +20,7 @@ start record names its backend and every command on it goes there.
   `lane reroute <name>`, which its failed outcome names.
 - `lane start <name> --role writer|review|ops --cwd <worktree>` routes by the machine's table
   (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win, but a review takes only its chain's
-  routes: `--route N`) and prints the model line: check it
+  routes, `--route N`, or a listed Pi model) and prints the model line: check it
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.
 - The name is the lane's branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`;
   `--base origin/develop` where PRs target develop); worktrees still share refs, databases and ports. A read-only review

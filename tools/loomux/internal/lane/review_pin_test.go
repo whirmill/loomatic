@@ -100,3 +100,61 @@ func TestAListedReviewModelIsNoHandChoice(t *testing.T) {
 		}
 	}
 }
+
+// reviewListedRoutes is a review chain with agy as route 1 and a Pi subscription route, and two listed pay-per-use
+// review models (the owner's OpenAI reviews through Pi, after the subscriptions).
+func reviewListedRoutes(metered string, piRoute bool) string {
+	text := "[billing]\nmetered = \"" + metered + "\"\n\n" +
+		"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/gpt-6.2-sol\"\n\n" +
+		"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/gpt-6.3-astra\"\n\n" +
+		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
+	if piRoute {
+		text += "\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n"
+	}
+	return text
+}
+
+// An explicit `--kind pi --model <listed review model>` starts that route, metered and reported, whatever route 1's
+// kind, when the review chain has a Pi route; the billing checks still apply, and unlisted models and other kinds stay
+// refused.
+func TestAReviewStartTakesAListedPiModelWhenTheChainHasAPiRoute(t *testing.T) {
+	l := newLifecycle(t)
+	listed := reviewListedRoutes("listed", true)
+	for name, model := range map[string]string{"rev-sol": "openrouter-alt/openai/gpt-6.2-sol",
+		"rev-astra": "openrouter-alt/openai/gpt-6.3-astra"} {
+		done := l.billingStart(name, listed, true, "--role", "review", "--kind", "pi", "--model", model)
+		if done.code != 0 {
+			t.Errorf("%s refused: %s", model, done)
+			continue
+		}
+		record := l.record(name)
+		if !strings.Contains(done.stdout, "billing: metered route pi "+model) ||
+			!strings.Contains(done.stdout, `allowed (metered = "listed"`) ||
+			!strings.Contains(done.stdout, "role review: pi / "+model+" / high") ||
+			!strings.Contains(done.stdout, "a [[billing.listed]] review model") ||
+			!strings.Contains(fileText(l.calls), "pi auth check --model "+model+" --json --no-refresh") ||
+			record["kind"] != "pi" || record["model"] != model || record["effort"] != "high" {
+			t.Errorf("%s: %s %v", model, done, record)
+		}
+	}
+	for _, test := range []struct {
+		text  string
+		flags []string
+		words string
+	}{
+		{listed, []string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.4-luna"}, "no [[billing.listed]] review model"},
+		{listed, []string{"--kind", "codex", "--model", "gpt-6.2-sol"}, "--kind codex --model gpt-6.2-sol is no route"},
+		{listed, []string{"--kind", "claude"}, "--kind claude is no route"},
+		{listed, []string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.2-sol:xhigh"},
+			"pi thinking suffix xhigh is above max_effort high"},
+		{listed, []string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.2-sol", "--effort", "medium"},
+			"explicit --effort override"},
+		{reviewListedRoutes("deny", true), []string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.2-sol"},
+			`is refused: metered = "deny"`},
+		{reviewListedRoutes("listed", false), []string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.2-sol"},
+			"no route of role review's chain"},
+	} {
+		l.refusedBefore(t, l.billingStart("lane-z", test.text, true, append([]string{"--role", "review"}, test.flags...)...),
+			test.words, "lane-z")
+	}
+}
