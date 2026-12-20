@@ -552,11 +552,14 @@ The Herdr services whose pane an older `herdr-service` started (their record hol
 stopped; while it prints a name, keep `herdr-service`:
 
 ```sh
-for record in "${XDG_STATE_HOME:-$HOME/.local/state}"/herdr-service/*.json; do
-  if [ -f "$record" ] && jq -e '.pane_shell and (.stopped_at | not) and (.gone_at | not)' "$record" > /dev/null; then
-    basename "$record" .json
-  fi
-done
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-service"
+[ -d "$dir" ] && find "$dir" -maxdepth 1 -type f -name '*.json' -exec sh -c '
+  for record do
+    if jq -e ".pane_shell and (.stopped_at | not) and (.gone_at | not)" "$record" > /dev/null; then
+      basename "$record" .json
+    fi
+  done
+' sh {} +
 ```
 
 Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:

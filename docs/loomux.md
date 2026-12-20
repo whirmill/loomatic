@@ -338,8 +338,8 @@ loomux-service stop web
 - **Placement.** `start` defaults to the dedicated `"services"` session (created unfocused and unique under a lock; the
   first service opens it with `rex new services --window svc-<name>`, so no idle window is left; found with `rex ls`, so
   it works outside a Rex terminal, over plain SSH). `--workspace SESSION` (or `--session`) pins a service elsewhere;
-  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `herdr-service`
-  matches this default with a `"services"` workspace. `loomux-job` stays in the caller's session.
+  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `loomux-service`
+  on Herdr matches this default with a `"services"` workspace. `loomux-job` stays in the caller's session.
 - **From a lane.** A service started from a lane records it, and the runner runs its command (and the shell after it)
   with the lane's markers (`LOOMATIC_LANE`, `LOOMATIC_LANE_SERVICE`); `restart` keeps the recorded lane.
 - **Start.** The window runs the runner (`loomux --as=rex-service`) through your interactive login shell (the PATH of an
