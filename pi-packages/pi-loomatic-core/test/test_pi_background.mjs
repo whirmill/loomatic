@@ -4,11 +4,14 @@
 // it needs no installed Pi. Covers the override's wiring, Ctrl+B (detach, the output that stops reaching Pi's
 // buffer, structuredContent, a split UTF-8 tail, the outcome steer), no detach while a command is being stopped,
 // the model's timeout, per-entry pruning, loomux-job jobs of this pane only, /jobs (bounded tail, stop on the job's
-// backend), the widget following loomux-job's records by file events (#148: no timer, a state directory created later,
-// the backstop for a SIGKILLed runner, the watchers closed) and the end of the session. Pi's real bash tool and key parser run in check_pi_background.mjs.
+// backend), the widget following loomux-job's records by file events (#148: a state directory created later, records
+// replaced through a temporary file, a job's log and other files ignored, the backstop all along for a SIGKILLed runner
+// and a watch that fails or misses, no UI no watch, the watchers closed and never keeping node alive) and the end of
+// the session. Pi's real bash tool and key parser run in check_pi_background.mjs.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -322,7 +325,7 @@ try {
 		await h.fire("session_shutdown");
 	}
 
-	// ---- the widget follows loomux-job's records by file events, with no timer (#148) ----------------------------
+	// ---- the widget follows loomux-job's records by file events, with a slow backstop all along (#148) -----------
 	{
 		const watched = path.join(base, "watched");
 		mkdirSync(watched);
@@ -331,46 +334,69 @@ try {
 		mkdirSync(quiet, { recursive: true });
 		const env = { XDG_STATE_HOME: path.join(watched, "state"), REX_BLOCK: "block:w" };
 		const rex = path.join(watched, "state", "loomux-job", "rex");
-		const record = (name, fields) => writeFileSync(path.join(rex, `${name}.json`), JSON.stringify({
-			name, summary: "make build", owner_lane: null, owner_pane: "block:w", runner_pid: process.pid, state: "running", ...fields }));
+		const content = (name, fields) => JSON.stringify({
+			name, summary: "make build", owner_lane: null, owner_pane: "block:w", runner_pid: process.pid, state: "running", ...fields });
+		const record = (name, fields) => writeFileSync(path.join(rex, `${name}.json`), content(name, fields));
+		// loomux-job's own write (shared.ReplaceFile): a dot-prefixed temporary file renamed over the record.
+		const replace = (name, fields) => {
+			const temp = path.join(rex, `.${name}.json.${process.pid}.tmp`);
+			writeFileSync(temp, content(name, fields));
+			renameSync(temp, path.join(rex, `${name}.json`));
+		};
 		const fsWatchers = () => process.getActiveResourcesInfo().filter((type) => type === "FSEventWrap").length;
 		const shows = (t, text) => JSON.stringify(t.widgets.at(-1)) === JSON.stringify(text === undefined ? undefined : [text]);
+		// Every watch a session opens goes through deps.watch: its options, and whether it is still open.
+		const open = new Set();
+		const options = [];
+		const tracked = (path_, opts, listener) => {
+			options.push(opts);
+			const watcher = watch(path_, opts, listener);
+			open.add(watcher);
+			watcher.on("close", () => open.delete(watcher));
+			return watcher;
+		};
 		// A closed watcher's handle goes at the next turn of the event loop (the earlier sections' included).
 		await sleep(50);
 		const before = fsWatchers();
 		// pollMs 0: no timer at all, so only a file event can change the widget.
-		const t = setup(env);
+		const t = setup(env, { watch: tracked });
 		await t.fire("session_start");
 		assert.deepEqual(t.widgets, [], "no state directory, nothing shown");
-		assert.ok(fsWatchers() > before, "the session watches loomux-job's state (through a parent while it is missing)");
-		// Past the settle read of a new watch: from here on, only a file event refreshes the widget.
+		assert.ok(open.size > 0, "the session watches loomux-job's state (through a parent while it is missing)");
+		// Nothing the watch holds keeps node alive (a Pi that never reaches session_shutdown still exits).
+		assert.ok(options.every((opts) => opts?.persistent === false), `watch options ${JSON.stringify(options)}`);
+		assert.equal(fsWatchers(), before, "no referenced watcher handle");
+		// Past the settle read of a new watch (COALESCE_MS + SETTLE_MS): from here on, only a file event refreshes it.
 		await sleep(400);
 		// The state directory is created after the start: its records are picked up.
 		mkdirSync(rex, { recursive: true });
 		record("w1");
 		await until(() => shows(t, "⏵ w1 make build (loomux-job) — /jobs"), "a record created in a state directory made after the start");
-		// A record updated, then ended, then removed; another one created.
+		// A record updated (written in place, then replaced through a temporary file), then ended, then removed; another
+		// one created.
 		record("w1", { summary: "make deploy" });
 		await until(() => shows(t, "⏵ w1 make deploy (loomux-job) — /jobs"), "an updated record");
+		replace("w1", { summary: "make release" });
+		await until(() => shows(t, "⏵ w1 make release (loomux-job) — /jobs"), "a record replaced through a temporary file");
 		record("w1", { state: "done" });
 		await until(() => shows(t, undefined), "an ended record");
-		record("w2");
-		await until(() => shows(t, "⏵ w2 make build (loomux-job) — /jobs"), "a second record");
+		replace("w2");
+		await until(() => shows(t, "⏵ w2 make build (loomux-job) — /jobs"), "a second record, written through a temporary file");
 		rmSync(path.join(rex, "w2.json"));
 		await until(() => shows(t, undefined), "a removed record");
 		// The state directory removed and made again within one burst: the new directory is watched, not the old one's
 		// inode (inotify follows an inode; FSEvents, a path).
 		rmSync(path.join(watched, "state"), { recursive: true });
 		mkdirSync(rex, { recursive: true });
-		await sleep(300);
+		await sleep(400);
 		record("w3");
 		await until(() => shows(t, "⏵ w3 make build (loomux-job) — /jobs"), "a record in a state directory made again");
 		rmSync(path.join(rex, "w3.json"));
 		await until(() => shows(t, undefined), "a removed record in the new directory");
-		// The end of the session closes every watcher: no open handle keeps node alive, no later event reaches the widget.
+		// The end of the session closes every watcher: no later event reaches the widget.
 		await t.fire("session_shutdown");
 		await sleep(50);
-		assert.equal(fsWatchers(), before, "every watcher closed on session_shutdown");
+		assert.equal(open.size, 0, "every watcher closed on session_shutdown");
 		const count = t.widgets.length;
 		record("w4");
 		await sleep(400);
@@ -388,27 +414,127 @@ try {
 		await until(() => reads.length === 1, "the settle read of a new watch");
 		await sleep(400);
 		assert.equal(reads.length, 1, "one settle read, no loop");
-		// A burst of writes is read once (twice at most, when its events arrive in two batches), not once per event.
-		for (let i = 0; i < 20; i++) writeFileSync(path.join(quiet, `burst-${i}.json`), "{}");
-		await until(() => reads.length > 1, "a read after a burst of writes");
+		// A job's log, result, lock and temporary files are not records: writing them, again and again, reads nothing
+		// (inotify reports every write to a log).
+		for (let i = 0; i < 5; i++) {
+			writeFileSync(path.join(quiet, "build.log"), `line ${i}\n`, { flag: "a" });
+			await sleep(150);
+		}
+		writeFileSync(path.join(quiet, "build.log.1"), "old\n");
+		writeFileSync(path.join(quiet, "build.result"), "RESULT: done\n");
+		writeFileSync(path.join(quiet, "build.lock"), "");
+		writeFileSync(path.join(quiet, ".build.json.1.tmp"), "{}");
 		await sleep(400);
-		assert.ok(reads.length - 1 <= 2, `a burst of 20 writes read ${reads.length - 1} times`);
+		assert.equal(reads.length, 1, "a job's log, result, lock or temporary file read the records");
+		// The temporary file renamed over a record is read.
+		renameSync(path.join(quiet, ".build.json.1.tmp"), path.join(quiet, "build.json"));
+		await until(() => reads.length === 2, "a read after a record replaced through a temporary file");
+		await sleep(400);
+		// A burst of writes is read once (a few times at most, when its events arrive in batches), not once per event.
+		for (let i = 0; i < 20; i++) writeFileSync(path.join(quiet, `burst-${i}.json`), "{}");
+		await until(() => reads.length > 2, "a read after a burst of writes");
+		await sleep(400);
+		assert.ok(reads.length - 2 <= 4, `a burst of 20 writes read ${reads.length - 2} times`);
 		probe.close();
 
-		// The backstop: a runner killed by SIGKILL writes nothing, so the record shown is reread every pollMs.
-		const runner = spawn("sleep", ["60"], { stdio: "ignore" });
-		await new Promise((resolve) => runner.once("spawn", resolve));
-		const b = setup(env, { pollMs: 100 });
-		record("killed", { runner_pid: runner.pid });
-		await b.fire("session_start");
-		assert.ok(shows(b, "⏵ killed make build (loomux-job) — /jobs"));
-		// The record's own write events are read first: after this, only the backstop can notice the kill.
+		// A watcher left open does not keep node alive: a process that watches, sees a record written and never closes
+		// its watcher exits on its own.
+		const child = spawn(process.execPath, ["--input-type=module", "-e", `
+			import { registerHooks } from "node:module";
+			import { writeFileSync } from "node:fs";
+			const stubs = ${JSON.stringify({ "@earendil-works/pi-coding-agent": agentStub, "@earendil-works/pi-tui": tuiStub })};
+			registerHooks({ resolve(specifier, context, next) {
+				if (stubs[specifier]) return { url: "data:text/javascript," + encodeURIComponent(stubs[specifier]), shortCircuit: true };
+				return next(specifier, context);
+			} });
+			const { watchRecords } = await import(process.argv[1]);
+			watchRecords(() => [process.argv[2]], () => {});
+			setTimeout(() => writeFileSync(process.argv[2] + "/x.json", "{}"), 300);
+		`, `${pkg}/background.ts`, quiet], { stdio: ["ignore", "ignore", "inherit"] });
+		let limit;
+		const exit = await Promise.race([new Promise((resolve) => child.once("exit", resolve)),
+			new Promise((resolve) => { limit = setTimeout(resolve, 5000, "still running"); })]);
+		clearTimeout(limit);
+		child.kill("SIGKILL");
+		assert.equal(exit, 0, "a process still watching exits on its own");
+
+		// The backstop, all along while the session watches: it rereads the records every pollMs and re-arms the watches.
+		// A watch that never reports (a missed directory, inotify's reused inode, a moved parent): the record is still shown.
+		const fake = (log) => (path_, opts) => {
+			log.push(path_);
+			const watcher = new EventEmitter();
+			watcher.close = () => watcher.emit("close");
+			return watcher;
+		};
+		const deaf = [];
+		const idle = setup(env, { pollMs: 100, watch: fake(deaf) });
+		await idle.fire("session_start");
+		assert.ok(deaf.length > 0, "the session watches through deps.watch");
+		await sleep(250);
+		record("missed");
+		await until(() => shows(idle, "⏵ missed make build (loomux-job) — /jobs"), "the backstop reading a record no event reported", 2000);
+		rmSync(path.join(rex, "missed.json"));
+		await until(() => shows(idle, undefined), "the backstop reading the record gone", 2000);
+		await idle.fire("session_shutdown");
+
+		// A watch that fails (at once, or later with an error) is armed again by the backstop, which reads the records
+		// meanwhile.
+		const armed = [];
+		let broken = true;
+		let failing;
+		const flaky = (path_, opts) => {
+			armed.push(path_);
+			if (broken) throw Object.assign(new Error("watch failed"), { code: "EMFILE" });
+			failing = fake([])(path_, opts);
+			return failing;
+		};
+		const f = setup(env, { pollMs: 100, watch: flaky });
+		await f.fire("session_start");
+		assert.ok(armed.length > 0, "the session watches through deps.watch");
+		broken = false;
+		await until(() => failing, "the backstop arming a watch that failed at once", 2000);
+		// The error comes while idle, past the new watch's settle read (COALESCE_MS + SETTLE_MS).
 		await sleep(400);
-		const exited = new Promise((resolve) => runner.once("exit", resolve));
-		runner.kill("SIGKILL");
-		await exited;
-		await until(() => shows(b, undefined), "the backstop dropping a SIGKILLed runner's job");
-		await b.fire("session_shutdown");
+		failing.emit("error", Object.assign(new Error("watch lost"), { code: "ENOSPC" }));
+		const again = armed.length;
+		await until(() => armed.length > again, "the backstop arming a watch that failed later", 2000);
+		record("flaky");
+		await until(() => shows(f, "⏵ flaky make build (loomux-job) — /jobs"), "a record read while a watch fails", 2000);
+		rmSync(path.join(rex, "flaky.json"));
+		await until(() => shows(f, undefined), "the record gone");
+		await f.fire("session_shutdown");
+
+		// A session without a UI shows no widget, so it watches nothing and runs no backstop.
+		const quietLog = [];
+		const n = setup(env, { pollMs: 50, watch: fake(quietLog) });
+		n.ctx.hasUI = false;
+		record("headless");
+		await n.fire("session_start");
+		await sleep(250);
+		assert.deepEqual(quietLog, [], "a session without a UI opens no watcher");
+		assert.deepEqual(n.widgets, [], "a session without a UI refreshes no widget");
+		await n.fire("session_shutdown");
+		rmSync(path.join(rex, "headless.json"));
+
+		// A runner killed by SIGKILL writes nothing: the backstop drops its job.
+		const runner = spawn("sleep", ["60"], { stdio: "ignore" });
+		try {
+			await new Promise((resolve) => runner.once("spawn", resolve));
+			const b = setup(env, { pollMs: 100 });
+			record("killed", { runner_pid: runner.pid });
+			await b.fire("session_start");
+			assert.ok(shows(b, "⏵ killed make build (loomux-job) — /jobs"));
+			// The record's own write events are read first: after this, only the backstop can notice the kill.
+			await sleep(400);
+			const exited = new Promise((resolve) => runner.once("exit", resolve));
+			runner.kill("SIGKILL");
+			await exited;
+			await until(() => shows(b, undefined), "the backstop dropping a SIGKILLed runner's job");
+			await b.fire("session_shutdown");
+		} finally {
+			runner.kill("SIGKILL");
+		}
+		rmSync(path.join(rex, "killed.json"));
 		await sleep(50);
 		assert.equal(fsWatchers(), before);
 	}

@@ -15,16 +15,17 @@
  *   Pi is a loomux-job.
  * - A widget above the editor lists running jobs (these and this pane's or lane's loomux-job jobs) only while
  *   there are any. It follows loomux-job's records with fs.watch on their state directories (a directory not
- *   created yet through its nearest existing parent), a burst of events read once; a slow backstop rereads them
- *   only while a loomux-job job is shown (a runner killed by SIGKILL writes nothing). /jobs shows a job's last
- *   lines, focuses a loomux-job job's own pane (its Rex block, or its Herdr tab), or stops a job.
+ *   created yet through its nearest existing parent), only a record's events (not a job log's), a burst read
+ *   once; a slow backstop re-arms the watches and rereads the records all along (a runner killed by SIGKILL
+ *   writes nothing, a watch can fail or miss a directory). /jobs shows a job's last lines, focuses a loomux-job
+ *   job's own pane (its Rex block, or its Herdr tab), or stops a job.
  */
 import {
 	closeSync, createWriteStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
 	statSync, unlinkSync, watch, writeFileSync, type FSWatcher, type WriteStream,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
 	createBashToolDefinition,
@@ -57,11 +58,14 @@ export interface Deps {
 	env: NodeJS.ProcessEnv;
 	home: string;
 	/**
-	 * Backstop period (ms) of the widget's loomux-job jobs, which otherwise follow file events: it runs only while one
-	 * is shown (or when a state directory cannot be watched); 0 turns the timer off.
+	 * Backstop period (ms) of the widget's loomux-job jobs, which otherwise follow file events: while a UI session
+	 * watches, it re-arms the watches and rereads the records (a SIGKILLed runner, a failed or missed watch); 0 turns
+	 * the timer off.
 	 */
 	pollMs: number;
 	operations?: () => BashOperations;
+	/** fs.watch, replaceable by a test. */
+	watch?: typeof watch;
 }
 
 type State = "foreground" | "running" | "done" | "failed" | "stopped";
@@ -233,18 +237,19 @@ export function watchTarget(path: string): string {
 }
 
 /**
- * fs.watch on loomux-job's record directories, each through watchTarget: every event calls `changed` once per burst
- * and moves a watch to its directory as soon as that appears (or back to a parent when it goes, or to the new
- * directory when one is replaced). `ok` is false while a directory cannot be watched: the caller's backstop then
- * keeps running and calls `arm` again. The watchers stay referenced until `close` (session_shutdown; Pi then exits
- * with process.exit).
+ * fs.watch on loomux-job's record directories, each through watchTarget: a record's event calls `changed` once per
+ * burst and moves a watch to its directory as soon as that appears (or back to a parent when it goes, or to the new
+ * directory when one is replaced). Only what can change the records counts: in a record directory a `.json` file
+ * (a job's log, result, lock or temporary file does not), in a parent the next directory down, and anywhere the
+ * watched directory itself or an event without a name. A watch that fails, or misses a directory, is left to the
+ * caller's backstop, which calls `arm` again: no retry loop here. Nothing here keeps node alive (persistent: false,
+ * unref'd timers); `close` (session_shutdown) closes every watcher.
  */
-export function watchRecords(dirs: () => string[], changed: () => void) {
+export function watchRecords(dirs: () => string[], changed: () => void, open: typeof watch = watch) {
 	const watchers = new Map<string, { watcher: FSWatcher; id: string }>();
 	let pending: NodeJS.Timeout | undefined;
 	let settle: NodeJS.Timeout | undefined;
 	let closed = false;
-	let ok = true;
 	const identity = (path: string) => {
 		try {
 			const stat = statSync(path);
@@ -253,10 +258,23 @@ export function watchRecords(dirs: () => string[], changed: () => void) {
 			return "";
 		}
 	};
+	// The names an event in `path` must carry to count: `.json` files in a record directory, the next directory down
+	// towards a missing one (or null for both).
+	const relevant = (path: string, targets: string[]) => {
+		let records = false;
+		const next = new Set<string>([basename(path)]);
+		const below = path.endsWith(sep) ? path : path + sep;
+		for (const dir of targets) {
+			if (dir === path) records = true;
+			else if (dir.startsWith(below)) next.add(relative(path, dir).split(sep)[0]);
+		}
+		return (filename: string | Buffer | null) =>
+			typeof filename !== "string" || next.has(filename) || (records && filename.endsWith(".json"));
+	};
 	const arm = () => {
 		if (closed) return;
-		const wanted = new Set(dirs().map(watchTarget));
-		ok = true;
+		const targets = dirs();
+		const wanted = new Set(targets.map(watchTarget));
 		for (const [path, entry] of watchers) {
 			// A directory removed or replaced since its watch was opened is watched again (or through its parent).
 			if (wanted.has(path) && entry.id === identity(path)) continue;
@@ -266,19 +284,18 @@ export function watchRecords(dirs: () => string[], changed: () => void) {
 		let opened = false;
 		for (const path of wanted) {
 			if (watchers.has(path)) continue;
+			const counts = relevant(path, targets);
 			try {
-				const watcher = watch(path, fire);
-				// A failed watch is left to the backstop, which arms it again: no retry loop of its own.
+				const watcher = open(path, { persistent: false }, (_event, filename) => {
+					if (counts(filename)) fire();
+				});
 				watcher.on("error", () => {
 					watcher.close();
 					if (watchers.get(path)?.watcher === watcher) watchers.delete(path);
-					ok = false;
 				});
 				watchers.set(path, { watcher, id: identity(path) });
 				opened = true;
-			} catch {
-				ok = false;
-			}
+			} catch {}
 		}
 		// One read, no arm: a watch that fails at once cannot make a loop of it.
 		if (opened) {
@@ -287,6 +304,7 @@ export function watchRecords(dirs: () => string[], changed: () => void) {
 				settle = undefined;
 				if (!closed) changed();
 			}, SETTLE_MS);
+			settle.unref?.();
 		}
 	};
 	function fire() {
@@ -296,12 +314,10 @@ export function watchRecords(dirs: () => string[], changed: () => void) {
 			arm();
 			changed();
 		}, COALESCE_MS);
+		pending.unref?.();
 	}
 	arm();
 	return {
-		get ok() {
-			return ok;
-		},
 		arm,
 		watched: () => [...watchers.keys()],
 		close() {
@@ -331,24 +347,9 @@ export function createBackground(deps: Deps) {
 		const dir = stateDir(deps.env, deps.home);
 
 		const running = () => [...jobs.values()].filter((job) => job.state === "running");
-		// The backstop runs only while a loomux-job job is shown (or a record directory is not watched).
-		const backstop = (needed: boolean) => {
-			if (needed && deps.pollMs > 0 && ui) {
-				if (timer) return;
-				timer = setInterval(() => {
-					watcher?.arm();
-					refresh();
-				}, deps.pollMs);
-				timer.unref?.();
-			} else if (timer) {
-				clearInterval(timer);
-				timer = undefined;
-			}
-		};
 		const refresh = () => {
 			if (!ui) return;
 			const mux = muxJobs(deps.env, deps.home);
-			backstop(mux.length > 0 || !watcher?.ok);
 			const items = [...running().map((job) => `${job.name} ${job.summary}`),
 				...mux.map((job) => `${job.name} ${job.summary} (loomux-job)`)];
 			const text = items.length
@@ -542,7 +543,18 @@ export function createBackground(deps: Deps) {
 				return { consume: true };
 			});
 			watcher?.close();
-			watcher = watchRecords(() => jobRecordDirs(deps.env, deps.home), refresh);
+			watcher = watchRecords(() => jobRecordDirs(deps.env, deps.home), refresh, deps.watch);
+			// The backstop, all along while the session watches: one cheap read per period covers what file events
+			// cannot (a runner killed by SIGKILL writes nothing; a watch that failed, or missed a directory appearing).
+			clearInterval(timer);
+			timer = undefined;
+			if (deps.pollMs > 0) {
+				timer = setInterval(() => {
+					watcher?.arm();
+					refresh();
+				}, deps.pollMs);
+				timer.unref?.();
+			}
 			refresh();
 		});
 
