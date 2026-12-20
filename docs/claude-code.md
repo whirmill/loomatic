@@ -115,7 +115,7 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
 - Background-launch guard (`hooks.PreToolUse` on `^Bash$`, `loomux --as=bg-guard`, #332): inside Rex or Herdr it
   denies a `run_in_background` Bash call that is not a lane or `loomux-job` wait, pointing to `loomux-job run` and
   `loomux-service start`, and any Bash call that runs a harness non-interactively (`codex exec`, `claude -p`, ...,
-  #370), pointing to `lane start <name> --role review`; outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
+  #370), pointing to `lane start <name> --role <role>` (a review: `--role review`); outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
   blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it and the notifier
   groups together, so neither drops the other.
 - No custom subagent profiles. The native Agent tool is denied by default,
