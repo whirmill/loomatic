@@ -56,7 +56,7 @@ func TestAWatchWithNoWakerPollsAtTheUnwokenTick(t *testing.T) {
 	}
 	news := w.second(3.2)
 	tick := WatchTickS
-	found, why, _, err := FollowHere([]*Tracker{tracker}, w.clock.now.Add(30*time.Second), nil, func() bool { return !w.clock.now.Before(news) },
+	found, why, _, err := FollowHere([]*Tracker{tracker}, w.clock.now.Add(30*time.Second), func() bool { return !w.clock.now.Before(news) },
 		&tick, false, held)
 	if err != nil || len(found) != 0 || why != "stopped" || !stream.closed || len(pauses) == 0 || maxOf(pauses) > 1.0 || w.clock.now.Sub(news).Seconds() >= 1.0+1e-9 {
 		t.Error(found, why, err, stream.closed, pauses, w.clock.now.Sub(news))
@@ -80,7 +80,7 @@ func TestAPolledWatchDropsTheHeldStreamEvenWhenItsFirstPollEndsIt(t *testing.T) 
 		t.Fatal(err)
 	}
 	stream := &scriptStream{clock: w.clock}
-	found, why, _, err := FollowHere([]*Tracker{tracker}, w.clock.now.Add(30*time.Second), nil, nil, nil, false, &Held{Stream: stream})
+	found, why, _, err := FollowHere([]*Tracker{tracker}, w.clock.now.Add(30*time.Second), nil, nil, false, &Held{Stream: stream})
 	if err != nil || len(found) != 1 || found[0].Verdict.Kind != OutcomeResult || !stream.closed {
 		t.Error(found, why, err, stream.closed)
 	}

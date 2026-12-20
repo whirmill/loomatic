@@ -86,13 +86,12 @@ func sortedKeys(set map[string]bool) []string {
 func noticeOf(marker *jsonvalue.Object) bool { return marker.Truthy("notice") }
 
 // eventFileWait is FileWait on the multiplexer's event stream.
-func eventFileWait(lane, path string, marker *jsonvalue.Object, deadline time.Time, alive func() bool) (WaitAnswer,
-	error) {
+func eventFileWait(lane, path string, marker *jsonvalue.Object, deadline time.Time) (WaitAnswer, error) {
 	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
 	if err != nil {
 		return WaitAnswer{}, err
 	}
-	found, why, err := FollowEvents([]*Tracker{tracker}, deadline, FollowOptions{Alive: alive, Strict: true})
+	found, why, err := FollowEvents([]*Tracker{tracker}, deadline, FollowOptions{Strict: true})
 	Reported, ReportedKnown = sortedKeys(tracker.Reported), true
 	if err != nil {
 		return WaitAnswer{}, err
@@ -108,7 +107,7 @@ func eventFileWait(lane, path string, marker *jsonvalue.Object, deadline time.Ti
 
 // FileWait waits until the result file is complete ("result") or the lane is blocked (without a file: until it
 // settles); a newer checkpoint ends it too.
-func FileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+func FileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int) (WaitAnswer, error) {
 	Reported, ReportedKnown = nil, false
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
 	mux, err := CurrentBackend()
@@ -116,7 +115,7 @@ func FileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, alive 
 		return WaitAnswer{}, err
 	}
 	if mux.EventsUnavailableReason() == "" {
-		answer, err := eventFileWait(lane, path, marker, deadline, alive)
+		answer, err := eventFileWait(lane, path, marker, deadline)
 		if err == nil || !eventsUnavailable(err) {
 			return answer, err
 		}
@@ -136,9 +135,6 @@ func FileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, alive 
 	}
 	defer func() { Reported, ReportedKnown = sortedKeys(tracker.Reported), true }()
 	for {
-		if alive != nil && !alive() {
-			return WaitAnswer{"", "coordinator_gone"}, nil
-		}
 		tracker.Refresh()
 		verdict := tracker.Judge(nil)
 		if verdict.Ends {
@@ -367,7 +363,7 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	state := ""
 	if failure == nil || failure == "timeout" {
 		if resultFile != "" || spec != nil || view.Assigned() {
-			answer, err := waitingFileWait(lane, resultFile, marker, timeout, nil)
+			answer, err := waitingFileWait(lane, resultFile, marker, timeout)
 			if err != nil {
 				return "", err
 			}
@@ -456,8 +452,6 @@ func LaneWaitMessage(lane string, minutes float64, note string, closeOnDone, che
 	case errorText == "timeout":
 		return fmt.Sprintf("%s lane %s: the %s-minute wait timed out.%s Inspect the lane, then re-arm with %s or "+
 			"report; never drop it.", MuxLabel(), lane, jsonvalue.FormatG(minutes), note, rearm), nil
-	case errorText == "coordinator_gone":
-		return fmt.Sprintf("%s lane %s: the waiting coordinator went away.%s", MuxLabel(), lane, note), nil
 	case errorText != "" && strings.HasPrefix(errorText, unresponsive):
 		return fmt.Sprintf("%s lane %s: %s did not answer in time (%s).%s The lane itself was not touched and may "+
 			"still work: check the server (%s), then re-arm with %s.", MuxLabel(), lane, MuxLabel(), unresponsive, note,
@@ -511,11 +505,11 @@ func waitingState(target string, until []string, timeoutMS int) (string, string,
 	return WaitState(target, until, timeoutMS)
 }
 
-func waitingFileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, alive func() bool) (WaitAnswer, error) {
+func waitingFileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int) (WaitAnswer, error) {
 	if waitTrace != nil {
 		waitTrace("file_wait", nil)
 	}
-	return FileWait(lane, path, marker, timeoutMS, alive)
+	return FileWait(lane, path, marker, timeoutMS)
 }
 
 // waitQuotaOnFailure is QuotaOnFailure as a wait calls it (a seam: the Python test patches quota.on_failure).
