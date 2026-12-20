@@ -161,7 +161,7 @@ func newColabContract(t *testing.T) *colabContract {
 	calls := filepath.Join(c.root, "calls")
 	c.fake("colab", `printf "%s\n" "$*" >> `+shellQuote(calls)+"; exit 0")
 	c.fake("ssh", `printf "ssh %s\n" "$*" >> `+shellQuote(calls)+"; exit 7")
-	c.fake("mux-job", "exit 0")
+	c.fake("loomux-job", "exit 0")
 	c.componentHome.environ["COLAB_BIN"] = filepath.Join(c.home, ".local/bin/colab")
 	return &colabContract{c, calls}
 }

@@ -6,7 +6,7 @@
  * into ~/.local/bin; for one release the former ~/.local/bin/gpu-provider where loomgpu is not there): `describe`
  * names the installed providers and their job specs (a one-kit home offers exactly its provider), `plan` turns
  * `/gpu <provider> <args>` into one action (confirmation, job, launcher call, log), `complete` its argument
- * completions. This file only runs those actions with Pi: confirmations, the mux-job runner (gpu-job.ts), notices and
+ * completions. This file only runs those actions with Pi: confirmations, the loomux-job runner (gpu-job.ts), notices and
  * the model switch after a start.
  */
 import { execFileSync } from "node:child_process";

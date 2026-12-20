@@ -202,9 +202,7 @@ func CancelJob(deps kit.Deps, home, session string) {
 	cancelled := false
 	if path != "" {
 		command := exec.CommandContext(ctx, path, "stop", jobText)
-		// Both selection variables: loomux-job reads LOOMUX_BACKEND first, the former mux-job MUX_BACKEND (#310).
-		command.Env = append(append([]string{}, deps.Environ...), "LOOMUX_BACKEND="+py.Str(backend),
-			"MUX_BACKEND="+py.Str(backend))
+		command.Env = append(append([]string{}, deps.Environ...), "LOOMUX_BACKEND="+py.Str(backend))
 		command.WaitDelay = time.Second // a timed-out stop is over even if a descendant holds its output open
 		output, err := command.Output()
 		var exitError *exec.ExitError
@@ -227,20 +225,14 @@ func CancelJob(deps kit.Deps, home, session string) {
 	}
 }
 
-// jobTool is the job runner that stops a Colab job: the home's ~/.local/bin/loomux-job, else its former name mux-job
-// there (a home the loomux switchover, #310, has not reached), else either on PATH, in that order; "" for none.
+// jobTool is the job runner that stops a Colab job: the home's ~/.local/bin/loomux-job, else loomux-job on PATH; ""
+// for none (its former name mux-job, #310, is not run).
 func jobTool(home, path string) string {
-	for _, name := range []string{"loomux-job", "mux-job"} {
-		if tool := filepath.Join(home, ".local/bin", name); common.Exists(tool) {
-			return tool
-		}
+	if tool := filepath.Join(home, ".local/bin/loomux-job"); common.Exists(tool) {
+		return tool
 	}
-	for _, name := range []string{"loomux-job", "mux-job"} {
-		if found, _ := lookPath(name, path); found != "" {
-			return found
-		}
-	}
-	return ""
+	found, _ := lookPath("loomux-job", path)
+	return found
 }
 
 // lookPath finds a command on the given PATH (the child's, as subprocess.run's lookup does).

@@ -243,8 +243,8 @@ func nodeBinary(t testing.TB) string {
 
 // piPath is the PATH of a test that runs the Pi extension with node (#346): the fakes directory first, with a link to
 // node in it, then front, then the system directories. Never node's own directory: on a workstation it is ~/.local/bin,
-// beside the real loomux, loomux-job, mux and mux-job, and gpu-job.ts would run the real loomux (Rex or Herdr and the
-// job store) wherever the fakes have none, instead of failing over to the fake mux and mux-job.
+// beside the real loomux and loomux-job, and gpu-job.ts would run the real loomux (Rex or Herdr and the job store)
+// wherever the fakes have none.
 func piPath(t testing.TB, fakes, node string, front ...string) string {
 	t.Helper()
 	node, err := filepath.Abs(node)

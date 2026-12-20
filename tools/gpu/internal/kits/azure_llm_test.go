@@ -1707,12 +1707,12 @@ dir=${FAKE_MUX_DIR:?}; mkdir -p "$dir"
 action=$1 name=$2; shift 2
 case "$action" in
   run) if [ -f "$dir/$name.state" ] && [ "$(cat "$dir/$name.state")" = running ]; then
-         echo "mux-job run: $name is still running" >&2
+         echo "loomux-job run: $name is still running" >&2
          exit 1
        fi
        while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
        "$@" >"$dir/$name.out" 2>&1; echo done >"$dir/$name.state" ;;
-  status) [ -f "$dir/$name.state" ] || { echo "mux-job status: no job named $name" >&2; exit 1; }
+  status) [ -f "$dir/$name.state" ] || { echo "loomux-job status: no job named $name" >&2; exit 1; }
           printf '{"jobs": [{"name": "%s", "state": "%s"}]}\n' "$name" "$(cat "$dir/$name.state")" ;;
   stop) [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }
         if [ -n "${FAKE_MUX_STOP_FAIL:-}" ]; then echo "$name: failed to stop" >&2; exit 1; fi
@@ -1766,8 +1766,8 @@ func newPiAzure(t *testing.T) *piAzureCase {
 	c := &piAzureCase{t: t, node: node, root: root, home: filepath.Join(root, "home"), fakes: filepath.Join(root, "fakes"),
 		calls: filepath.Join(root, "calls.log"), driver: filepath.Join(root, "drive-azure.mjs")}
 	gputest.Executable(t, filepath.Join(c.home, ".local/bin/azure-llm"), fakeAzureLauncher)
-	gputest.Executable(t, filepath.Join(c.fakes, "mux"), fakeMux)
-	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), fakeMuxJobBusy)
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux"), fakeMux)
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux-job"), fakeMuxJobBusy)
 	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/loomgpu.
 	code := filepath.Join(c.home, ".local/share/azure-llm")
 	gputest.Executable(t, filepath.Join(code, "azure-llm"), "#!/bin/sh\nexit 0\n")
@@ -1824,7 +1824,7 @@ func TestAzurePiDownRunsAsATrackedJob(t *testing.T) {
 	if got := strings.TrimSpace(gputest.Read(t, c.calls)); got != "fake azure-llm down --yes" {
 		t.Errorf("calls %q", got)
 	}
-	// ran under the job wrapper (mux-job), not a timed execFile
+	// ran under the job wrapper (loomux-job), not a timed execFile
 	contains(t, gputest.Read(t, filepath.Join(c.home, ".local/state/azure-llm/job.log")), "[azure-llm] exit 0")
 	if !reflect.DeepEqual(levels(out), []any{"info"}) {
 		t.Errorf("levels %v", levels(out))
@@ -1835,7 +1835,7 @@ func TestAzurePiDownRunsAsATrackedJob(t *testing.T) {
 }
 
 func TestAzurePiDownKeepsRunningJobRecordAndStillRunsDownWhenStopFails(t *testing.T) {
-	// fable-b #8: /gpu azure down must keep job.json while mux-job stop fails and still run azure-llm down --yes.
+	// fable-b #8: /gpu azure down must keep job.json while loomux-job stop fails and still run azure-llm down --yes.
 	c := newPiAzure(t)
 	jobPath := filepath.Join(c.home, ".local/state/azure-llm/job.json")
 	gputest.Write(t, jobPath, `{"run": "azure-llm-1-2", "job": "azure-llm", "backend": "rex", "command": "up",
@@ -1843,10 +1843,10 @@ func TestAzurePiDownKeepsRunningJobRecordAndStillRunsDownWhenStopFails(t *testin
 	gputest.Write(t, filepath.Join(c.root, "mux/azure-llm.state"), "running\n")
 	c.runExtension("down", "0", "FAKE_MUX_STOP_FAIL=1")
 	if !gputest.Exists(jobPath) {
-		t.Errorf("running job record must not be deleted before mux-job stop succeeds")
+		t.Errorf("running job record must not be deleted before loomux-job stop succeeds")
 	}
 	if !gputest.Exists(c.calls) {
-		t.Fatalf("azure-llm down --yes must still execute when mux-job run is busy")
+		t.Fatalf("azure-llm down --yes must still execute when loomux-job run is busy")
 	}
 	contains(t, gputest.Read(t, c.calls), "fake azure-llm down --yes")
 }
