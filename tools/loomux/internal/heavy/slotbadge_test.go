@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -47,6 +48,7 @@ func TestTheSlotHeldIsShownBesideEachTerminalAndClearedOnEveryExit(t *testing.T)
 		{"exit 3", []string{"sh", "-c", "exit 3"}, 3},
 		{"crash signal", []string{"sh", "-c", "kill -SEGV $$"}, 128 + int(syscall.SIGSEGV)},
 		{"not found", []string{filepath.Join(t.TempDir(), "no-such-command")}, 127},
+		{"cannot run", []string{notExecutable(t)}, 126},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHeavy(t)
@@ -143,21 +145,175 @@ const (
 	slotClear = "herdr pane report-metadata w1:p7 --source lane-heavy --clear-title --clear-state-labels"
 )
 
+// notExecutable is a file marked executable that the system cannot run (exec format error: exit 126).
+func notExecutable(t *testing.T) string {
+	path := filepath.Join(t.TempDir(), "not-a-program")
+	if err := os.WriteFile(path, []byte{0, 1, 2, 3}, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TERM and HUP sent to lane-heavy are passed on, INT reaches the command from the terminal (its process group): the
+// command dies of it, the badge is cleared and lane-heavy dies of it too. The signal is sent once the command runs.
 func TestTheSlotBadgeIsClearedWhenTERMIsPassedOn(t *testing.T) {
+	for _, c := range []struct {
+		signum syscall.Signal
+		group  bool
+	}{{syscall.SIGTERM, false}, {syscall.SIGHUP, false}, {syscall.SIGINT, true}} {
+		t.Run(c.signum.String(), func(t *testing.T) {
+			h := newHeavy(t)
+			env, calls, records := slotBadges(t, h)
+			started := filepath.Join(h.base, "started")
+			holder := h.command([]string{"sh", "-c", fmt.Sprintf("touch '%s'; %s", started, h.holdCommand("")[2])},
+				env...)
+			holder.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own group, as a terminal's job
+			if err := holder.Start(); err != nil {
+				t.Fatal(err)
+			}
+			h.holders = append(h.holders, holder)
+			waitFor(t, "the command", func() bool { return exists(started) })
+			want(t, calls(), []string{slotSet})
+			record := fmt.Sprintf("lane-heavy-%d", holder.Process.Pid)
+			want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: slot 1/1"}})
+			if c.group {
+				syscall.Kill(-holder.Process.Pid, c.signum)
+			} else {
+				holder.Process.Signal(c.signum)
+			}
+			waitDone(t, holder, 10*time.Second)
+			status, _ := holder.ProcessState.Sys().(syscall.WaitStatus)
+			want(t, status.Signal(), c.signum)
+			want(t, calls(), []string{slotSet, slotClear})
+			want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: slot 1/1"}, {"clear", "", record, ""}})
+			want(t, h.busy(), 0)
+		})
+	}
+}
+
+// blockHerdr makes the fake herdr wait, on its call whose arguments contain call, until unblock exists (at most
+// 10 s); blocked exists once it waits.
+func blockHerdr(t *testing.T, h *heavyCase, call string) (blocked, unblock string) {
+	blocked, unblock = filepath.Join(h.base, "herdr-blocked"), filepath.Join(h.base, "herdr-unblock")
+	script := fmt.Sprintf("#!/bin/sh\necho \"herdr $*\" >> \"$FAKE_LOG\"\ncase \"$*\" in *'%s'*) touch '%s'; n=0; "+
+		"while [ ! -e '%s' ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done;; esac\n", call, blocked, unblock)
+	if err := os.WriteFile(filepath.Join(h.base, "bin", "herdr"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return blocked, unblock
+}
+
+// #361 review: a signal while the badge is being set, before the command starts, is not swallowed: the command never
+// starts, the badge is cleared, the slot released, and lane-heavy dies of it (QUIT, a crash signal: exit 131).
+func TestASignalWhileTheSlotBadgeIsSetStopsTheCommandAndClearsIt(t *testing.T) {
+	for _, c := range []struct {
+		signum syscall.Signal
+		died   bool
+	}{{syscall.SIGTERM, true}, {syscall.SIGHUP, true}, {syscall.SIGINT, true}, {syscall.SIGQUIT, false}} {
+		t.Run(c.signum.String(), func(t *testing.T) {
+			h := newHeavy(t)
+			env, calls, records := slotBadges(t, h)
+			blocked, unblock := blockHerdr(t, h, "--title heavy: slot")
+			started := filepath.Join(h.base, "started")
+			heavy, out, errs := h.start([]string{"--", "sh", "-c", fmt.Sprintf("touch '%s'", started)}, env...)
+			waitFor(t, "the slot badge being set", func() bool { return exists(blocked) })
+			heavy.Process.Signal(c.signum)
+			os.WriteFile(unblock, nil, 0o644)
+			waitDone(t, heavy, 10*time.Second)
+			done := finished(heavy, out, errs)
+			if c.died {
+				want(t, done.signal, c.signum)
+			} else {
+				want(t, []any{done.signal, done.code}, []any{0, 128 + int(c.signum)})
+			}
+			if exists(started) {
+				t.Fatal("the command started")
+			}
+			want(t, calls(), []string{slotSet, slotClear})
+			record := fmt.Sprintf("lane-heavy-%d", heavy.Process.Pid)
+			want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: slot 1/1"}, {"clear", "", record, ""}})
+			want(t, h.busy(), 0)
+			if exists(filepath.Join(h.dir, "slot-1.json")) {
+				t.Fatal("the slot record is left")
+			}
+		})
+	}
+}
+
+// #361 review: a signal while the badge is being cleared, after the command ended, is still caught: the clear
+// finishes and lane-heavy ends as the command did.
+func TestASignalWhileTheSlotBadgeIsClearedLetsTheClearFinish(t *testing.T) {
+	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGQUIT} {
+		t.Run(signum.String(), func(t *testing.T) {
+			h := newHeavy(t)
+			env, calls, records := slotBadges(t, h)
+			blocked, unblock := blockHerdr(t, h, "--clear-title")
+			heavy, out, errs := h.start([]string{"--", "sh", "-c", "exit 3"}, env...)
+			waitFor(t, "the slot badge being cleared", func() bool { return exists(blocked) })
+			heavy.Process.Signal(signum)
+			os.WriteFile(unblock, nil, 0o644)
+			waitDone(t, heavy, 10*time.Second)
+			done := finished(heavy, out, errs)
+			want(t, []any{done.signal, done.code}, []any{0, 3})
+			want(t, calls(), []string{slotSet, slotClear})
+			record := fmt.Sprintf("lane-heavy-%d", heavy.Process.Pid)
+			want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: slot 1/1"}, {"clear", "", record, ""}})
+			want(t, h.busy(), 0)
+		})
+	}
+}
+
+// With two slots, each holder shows its own slot ("heavy: slot 1/2", "heavy: slot 2/2") as its own Rex record, and
+// the first to end clears only its own (on Herdr, in its own pane: one pane has one lane-heavy badge).
+func TestEachHolderShowsItsOwnSlotOfTwo(t *testing.T) {
 	h := newHeavy(t)
 	env, calls, records := slotBadges(t, h)
-	holder := h.hold(nil, env...)
-	waitFor(t, "the slot badge", func() bool { return len(calls()) > 0 })
-	want(t, calls(), []string{slotSet})
-	record := fmt.Sprintf("lane-heavy-%d", holder.Process.Pid)
-	want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: slot 1/1"}})
-	holder.Process.Signal(syscall.SIGTERM)
-	waitDone(t, holder, 10*time.Second)
-	status, _ := holder.ProcessState.Sys().(syscall.WaitStatus)
-	want(t, status.Signal(), syscall.SIGTERM)
-	want(t, calls(), []string{slotSet, slotClear})
-	want(t, records(), [][]string{{"working", "lane-heavy", record, "heavy: slot 1/1"}, {"clear", "", record, ""}})
-	want(t, h.busy(), 0)
+	env = append(env, "LANE_HEAVY_MAX=2")
+	first, second := filepath.Join(h.base, "release-1"), filepath.Join(h.base, "release-2")
+	holders := []*exec.Cmd{h.hold(h.holdCommand(first), env...)}
+	holders = append(holders, h.hold(h.holdCommand(second), append(env, "HERDR_PANE_ID=w1:p8")...))
+	ids := []string{fmt.Sprintf("lane-heavy-%d", holders[0].Process.Pid), fmt.Sprintf("lane-heavy-%d", holders[1].Process.Pid)}
+	set := func(pane, badge string) string {
+		return "herdr pane report-metadata " + pane + " --source lane-heavy --title " + badge + " --state-label working=" + badge
+	}
+	clear := func(pane string) string {
+		return "herdr pane report-metadata " + pane + " --source lane-heavy --clear-title --clear-state-labels"
+	}
+	byPane := func() map[string][]string { // each pane's calls in order (the two processes' calls interleave)
+		panes := map[string][]string{}
+		for _, line := range calls() {
+			fields := strings.Fields(line)
+			if len(fields) < 4 {
+				t.Fatalf("herdr call %q", line)
+			}
+			panes[fields[3]] = append(panes[fields[3]], line)
+		}
+		return panes
+	}
+	byRecord := map[string][][]string{}
+	read := func() { // each record's states in order
+		byRecord = map[string][][]string{}
+		for _, row := range records() {
+			byRecord[row[2]] = append(byRecord[row[2]], []string{row[0], row[3]})
+		}
+	}
+	waitFor(t, "both slot badges", func() bool { read(); return len(calls()) == 2 && len(byRecord) == 2 })
+	want(t, byPane(), map[string][]string{"w1:p7": {set("w1:p7", "heavy: slot 1/2")}, "w1:p8": {set("w1:p8", "heavy: slot 2/2")}})
+	want(t, byRecord, map[string][][]string{ids[0]: {{"working", "heavy: slot 1/2"}}, ids[1]: {{"working", "heavy: slot 2/2"}}})
+	os.WriteFile(first, nil, 0o644)
+	waitDone(t, holders[0], 10*time.Second)
+	read()
+	want(t, byPane(), map[string][]string{"w1:p7": {set("w1:p7", "heavy: slot 1/2"), clear("w1:p7")},
+		"w1:p8": {set("w1:p8", "heavy: slot 2/2")}})
+	want(t, byRecord, map[string][][]string{ids[0]: {{"working", "heavy: slot 1/2"}, {"clear", ""}},
+		ids[1]: {{"working", "heavy: slot 2/2"}}})
+	want(t, h.busy("LANE_HEAVY_MAX=2"), 1)
+	os.WriteFile(second, nil, 0o644)
+	waitDone(t, holders[1], 10*time.Second)
+	read()
+	want(t, byPane()["w1:p8"], []string{set("w1:p8", "heavy: slot 2/2"), clear("w1:p8")})
+	want(t, byRecord[ids[1]], [][]string{{"working", "heavy: slot 2/2"}, {"clear", ""}})
+	want(t, h.busy("LANE_HEAVY_MAX=2"), 0)
 }
 
 func TestANestedLaneHeavyKeepsTheOuterSlotBadge(t *testing.T) {

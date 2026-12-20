@@ -131,7 +131,7 @@ func (d Deps) run(argv []string) (int, error) {
 			}
 		}
 	}
-	defer release()
+	defer release() // a safety net: execute releases first, while it still catches the signals
 	return d.execute(argv, strconv.Itoa(slot), nice, threads, show, release), nil
 }
 
@@ -206,7 +206,8 @@ func (d Deps) provider(name string) provider.Provider {
 }
 
 // execute runs the command (niced, TERM and HUP passed on, INT and QUIT left to it) and ends as it did; show (nil
-// in a nested lane-heavy) shows the slot held, once TERM and HUP are caught, so release always clears it.
+// in a nested lane-heavy) shows the slot held, once TERM, HUP, INT and QUIT are caught, and release (nil there too)
+// releases it and clears the badge while they still are, on every path, so no signal leaves the badge shown.
 func (d Deps) execute(argv []string, slot string, nice int, threads string, show, release func()) int {
 	if nice != 0 {
 		// Linux sets a thread's niceness, and a child inherits its forking thread's: this goroutine keeps the
@@ -220,12 +221,17 @@ func (d Deps) execute(argv []string, slot string, nice int, threads string, show
 	signal.Notify(terminal, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(terminal)
 	defer signal.Stop(forwarded)
-	if show != nil {
+	if release != nil { // deferred after the Stops, so it runs before them: a signal during it is still caught
+		defer release()
+	}
+	if show != nil { // synchronous and bounded, so no badge write lands while the command runs
 		show()
 	}
-	select {
-	case got := <-forwarded: // stopped before the command started
-		return 128 + int(got.(syscall.Signal))
+	select { // a signal before the command started (while show ran): it does not start
+	case got := <-forwarded:
+		return endBy(got.(syscall.Signal), release)
+	case got := <-terminal: // the terminal's Ctrl-C or Ctrl-\ reached lane-heavy alone: no command to leave it to
+		return endBy(got.(syscall.Signal), release)
 	default:
 	}
 	child := exec.Command(argv[0], argv[1:]...)
@@ -258,14 +264,19 @@ func (d Deps) execute(argv []string, slot string, nice int, threads string, show
 	if !status.Signaled() {
 		return child.ProcessState.ExitCode()
 	}
-	signum := status.Signal()
-	if release != nil { // release the slot before dying the way the command died
+	return endBy(status.Signal(), release)
+}
+
+// endBy ends lane-heavy by signum, the signal that ended the command or stopped it before it started: it releases the
+// slot first (release may be nil), then dies of it, or exits 128 + signum for a crash signal (the command's crash is
+// reported; lane-heavy does not crash too).
+func endBy(signum syscall.Signal, release func()) int {
+	if release != nil {
 		release()
 	}
-	if crashSignals[signum] { // the command's crash is reported; lane-heavy does not crash too
-		return 128 + int(signum)
+	if !crashSignals[signum] {
+		dieOf(signum)
 	}
-	dieOf(signum)
 	return 128 + int(signum)
 }
 

@@ -149,8 +149,11 @@ func TestHerdrSlotsAndWaitersRecordLaneAndProjectFromWorktrees(t *testing.T) {
 	data, _ := os.ReadFile(herdrLog)
 	panes := map[string][]string{} // each pane's calls in order (the two processes' calls interleave)
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		pane := strings.Fields(line)[3]
-		panes[pane] = append(panes[pane], line)
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			t.Fatalf("herdr call %q in %q", line, data)
+		}
+		panes[fields[3]] = append(panes[fields[3]], line)
 	}
 	held := func(pane string) []string { // the slot it held (#147)
 		return []string{"herdr pane report-metadata " + pane + " --source lane-heavy --title heavy: slot 1/1 " +
