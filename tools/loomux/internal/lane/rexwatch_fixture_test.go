@@ -17,6 +17,7 @@ import (
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 var watchedLanes = []string{"lane-a", "lane-b", "lane-c"}
@@ -95,6 +96,12 @@ func newRexWatch(t *testing.T) *rexWatch {
 	loadConfig()
 	LauncherBackend, Tool = "rex", "lane"
 	provider.ForgetLooked()
+	// These tests drive the Rex stream on a fake clock: a file wake (#148, its own tests in filewake_test.go) would race
+	// the scripted lines on a real kernel's timing, so they run on the ticks and the stream alone (a stat-poll watcher
+	// opens no wake). A test that wants the file wake sets laneFileWatcher itself.
+	fileWatcherBefore := laneFileWatcher
+	laneFileWatcher = func(paths []string) fileWatcher { return shared.NewFileWatcher(paths, true) }
+	t.Cleanup(func() { laneFileWatcher = fileWatcherBefore })
 	saved := []any{rexRunCall, rexJSONCall, rexStreamOf, laneNow, laneSleep, wakerWait}
 	rexJSONCall = func(_ float64, _ bool, args ...string) (*jsonvalue.Object, error) { return w.answer(args) }
 	rexRunCall = func(args []string, _ float64, _ bool, _ string, _ []string) (string, error) {
