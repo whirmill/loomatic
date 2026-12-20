@@ -1,25 +1,47 @@
 package shared
 
 // test_mux_shared_foundations.py, the file watcher: every mode the platform has (the stat poll everywhere, kqueue on
-// macOS and the BSDs).
+// macOS and the BSDs, inotify on Linux).
 
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
 
+// nativeMode is the native watch this platform must have ("" for none: the stat poll only).
+func nativeMode() string {
+	switch {
+	case runtime.GOOS == "linux":
+		return "inotify"
+	case runtime.GOOS == "darwin" || runtime.GOOS == "dragonfly" || strings.HasSuffix(runtime.GOOS, "bsd"):
+		return "kqueue"
+	}
+	return ""
+}
+
+// watchModes is every mode the platform has; newWatcher fails a test when the native one does not open.
 func watchModes() []string {
-	probe := NewFileWatcher([]string{os.TempDir() + "/x"}, false)
-	defer probe.Close()
-	if probe.Mode() == "kqueue" {
-		return []string{"poll", "kqueue"}
+	if native := nativeMode(); native != "" {
+		return []string{"poll", native}
 	}
 	return []string{"poll"}
 }
 
-var wakeBound = map[string]time.Duration{"kqueue": 800 * time.Millisecond, "poll": 1200 * time.Millisecond}
+var wakeBound = map[string]time.Duration{"kqueue": 800 * time.Millisecond, "inotify": 800 * time.Millisecond,
+	"poll": 1200 * time.Millisecond}
+
+// openDescriptors counts this process's open descriptors.
+func openDescriptors(t *testing.T) int {
+	entries, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
 
 func newWatcher(t *testing.T, paths []string, mode string) *FileWatcher {
 	watch := NewFileWatcher(paths, mode == "poll")
@@ -92,6 +114,26 @@ func TestTheWatcherWakesOnAnAppendWhichItsDirectoryNeverSees(t *testing.T) {
 	}
 }
 
+// A write in place (the file kept, its content rewritten at the same size) and a touch (only its times change) wake
+// the watcher.
+func TestTheWatcherWakesOnAWriteInPlaceAndOnATouch(t *testing.T) {
+	for _, mode := range watchModes() {
+		target := filepath.Join(t.TempDir(), "state.json")
+		os.WriteFile(target, []byte(`{"v": 1}`), 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		wakes(t, mode, "write", watch, func() {
+			file, _ := os.OpenFile(target, os.O_WRONLY, 0)
+			file.WriteString(`{"v": 2}`)
+			file.Close()
+		})
+		settle(t, watch)
+		wakes(t, mode, "touch", watch, func() {
+			later := time.Now().Add(time.Hour)
+			os.Chtimes(target, later, later)
+		})
+	}
+}
+
 // test_the_watcher_wakes_on_an_atomic_replace_and_follows_the_new_file
 func TestTheWatcherWakesOnAnAtomicReplaceAndFollowsTheNewFile(t *testing.T) {
 	for _, mode := range watchModes() {
@@ -101,6 +143,23 @@ func TestTheWatcherWakesOnAnAtomicReplaceAndFollowsTheNewFile(t *testing.T) {
 		wakes(t, mode, "replace", watch, func() { replaceText(target, `{"state": "done"}`+"\n") })
 		settle(t, watch)
 		wakes(t, mode, "append to the replacement", watch, func() { appendText(target, "more\n") })
+	}
+}
+
+// A file renamed in from another directory (the target's directory sees only its arrival) wakes the watcher.
+func TestTheWatcherWakesOnAFileMovedInFromAnotherDirectory(t *testing.T) {
+	for _, mode := range watchModes() {
+		base := t.TempDir()
+		elsewhere, records := filepath.Join(base, "elsewhere"), filepath.Join(base, "records")
+		os.Mkdir(elsewhere, 0o755)
+		os.Mkdir(records, 0o755)
+		target := filepath.Join(records, "job.json")
+		os.WriteFile(target, []byte(`{"state": "running"}`), 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		staged := filepath.Join(elsewhere, "job.json")
+		os.WriteFile(staged, []byte(`{"state": "done"}`), 0o644)
+		settle(t, watch)
+		wakes(t, mode, "moved in", watch, func() { os.Rename(staged, target) })
 	}
 }
 
