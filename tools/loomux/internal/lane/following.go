@@ -257,7 +257,9 @@ func followRound(mux LaneBackend, trackers []*Tracker, panes []string, deadline 
 	for !moved {
 		if wake.take() { // taken before judging: a change from here on wakes the next Next
 			for _, tracker := range trackers {
-				tracker.Fresh = true
+				// a sighting, not fresh: the wake does not say whose file changed, so each lane is judged only
+				// when its files' stats moved (one lane's write reads no other lane's files)
+				tracker.Sighted = true
 			}
 		}
 		backstop, tickS := files, ask

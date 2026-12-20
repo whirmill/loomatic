@@ -332,3 +332,75 @@ func TestAStatPollWatcherLeavesTheWaitOnItsCheckpointBackstop(t *testing.T) {
 func TestABrokenWatcherLeavesTheWaitOnItsCheckpointBackstop(t *testing.T) {
 	fallsBack(t, func([]string) fileWatcher { return brokenWatcher{} })
 }
+
+// firedWatcher is a native watcher that reports a change only when a test fires it: fire hands the change to its Next,
+// handled is sent once the wake took it (stored its flag, set its waker) and waits again.
+type firedWatcher struct {
+	fire, handled chan struct{}
+	served        bool
+}
+
+func (f *firedWatcher) Mode() string { return "fired" }
+func (f *firedWatcher) Close()       {}
+func (f *firedWatcher) Next(timeout float64) shared.WatchResult {
+	if f.served {
+		f.served = false
+		f.handled <- struct{}{}
+	}
+	select {
+	case <-f.fire:
+		f.served = true
+		return shared.WatchChanged
+	case <-time.After(seconds(timeout)):
+		return shared.WatchTimeout
+	}
+}
+
+// wakeNow fires the watcher and returns once the follower's next judging will see the change.
+func (f *firedWatcher) wakeNow() { f.fire <- struct{}{}; <-f.handled }
+
+func TestAFileWakeJudgesOnlyTheLanesWhoseFilesChanged(t *testing.T) {
+	w := newRexWatch(t)
+	fired := &firedWatcher{fire: make(chan struct{}), handled: make(chan struct{}, 1)}
+	before := laneFileWatcher
+	laneFileWatcher = func([]string) fileWatcher { return fired }
+	t.Cleanup(func() { laneFileWatcher = before })
+	w.script = &scriptStream{clock: w.clock}
+	reads := map[string]int{}
+	var marks []map[string]int
+	mark := func() {
+		copied := map[string]int{}
+		for lane := range watchedBlocks {
+			copied[lane] = reads[lane]
+		}
+		marks = append(marks, copied)
+	}
+	// each wake is bracketed by marks with no sighting or backstop between them: what it read is what it judged
+	w.script.at(w.second(2.5), nothing(func() { mark(); fired.wakeNow() })) // a wake with no file changed
+	w.script.at(w.second(3.0), nothing(mark))
+	w.script.at(w.second(3.5), nothing(func() { // lane-b's result file changes, no RESULT line yet
+		os.WriteFile(w.resultOf("lane-b"), []byte("Working on it.\nHalf done.\n"), 0o644)
+		mark()
+		fired.wakeNow()
+	}))
+	w.script.at(w.second(4.0), nothing(mark))
+	readSeen = func(path string) {
+		for lane := range watchedBlocks {
+			if path == w.resultOf(lane) {
+				reads[lane]++
+			}
+		}
+	}
+	_, message, _ := w.watch(watchedLanes, 0.5)
+	if !strings.Contains(message, "no event from") || len(marks) != 4 {
+		t.Fatal(message, len(marks))
+	}
+	for lane := range watchedBlocks {
+		idle := marks[1][lane] - marks[0][lane]
+		written := marks[3][lane] - marks[2][lane]
+		if want := map[bool]int{true: 1, false: 0}[lane == "lane-b"]; idle != 0 || written != want {
+			t.Errorf("%s: result reads %d on the wake with nothing changed, %d on lane-b's write, want 0 and %d (marks %v)",
+				lane, idle, written, want, marks)
+		}
+	}
+}

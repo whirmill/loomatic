@@ -28,7 +28,8 @@ var laneFileWatcher = func(paths []string) fileWatcher { return shared.NewFileWa
 
 // fileWake sets a follower's waker when one of its files changes: a native watcher (kqueue, not the stat poll) in a
 // goroutine that owns it. A burst of changes leaves one wake (the waker and the changed flag each hold one), and the
-// follower takes the flag before it judges, so a change while it judges wakes it again. A broken watcher wakes it
+// follower takes the flag before it judges, so a change while it judges wakes it again; it judges then only the lanes
+// whose files' stats moved (a wake does not say which file changed). A broken watcher wakes it
 // once more and stops: the follower is back on its ticks. nil (no wake: the ticks) without a native watcher.
 type fileWake struct {
 	paths   []string
