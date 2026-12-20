@@ -5,13 +5,12 @@
  * arguments to the mux component's notifier (`~/.local/bin/loomux --as=loomux-notify hook pi`), the one the Claude
  * Code, Codex and Antigravity hooks share: it keeps the questions and options only, and a detached sender posts them
  * to the machine-local ntfy server. Nothing happens in a delegated lane (inLane), without the notifier installed, or
- * until `loomux notify on` writes `enabled = true` to notify.toml (the loomux one, else for one release the former
- * ~/.config/mux one; checked here before any spawn). The spawn is detached and unawaited: the question opens at once,
+ * until `loomux notify on` writes `enabled = true` to loomux's notify.toml (checked here before any spawn). The spawn is detached and unawaited: the question opens at once,
  * and a notifier failure never reaches the session (the notifier logs it once in its own state directory). Without
  * the loomux binary nothing is sent (#311: no former Python notifier).
  */
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -56,13 +55,9 @@ export function loomuxPath(env: NodeJS.ProcessEnv): string {
 	return join(home(env), LOOMUX_REL);
 }
 
-/** notify.toml: the loomux one when it exists, else for one release the former ~/.config/mux one when that exists,
- * else the loomux one (loomux's own rule). */
+/** notify.toml: the loomux one (loomux's own rule; the former ~/.config/mux one, read until v0.2.0, is not). */
 export function configPath(env: NodeJS.ProcessEnv): string {
-	const base = env.XDG_CONFIG_HOME || join(home(env), ".config");
-	const current = join(base, "loomux", "notify.toml");
-	const former = join(base, "mux", "notify.toml");
-	return existsSync(current) || !existsSync(former) ? current : former;
+	return join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "loomux", "notify.toml");
 }
 
 /** Whether this session may notify now: a root (no lane: inLane), the loomux binary installed, switched on. */

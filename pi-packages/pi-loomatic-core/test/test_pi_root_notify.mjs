@@ -3,7 +3,7 @@
 // question to the mux component's notifier (`~/.local/bin/loomux --as=loomux-notify hook pi`, a recording fake here:
 // the notifier itself is tools/loomux/internal/notify's, tested there), a Pi lane (LOOMATIC_LANE) spawns nothing,
 // nothing is spawned while notify is off, and the tool_call handler returns at once (it never blocks the question).
-// notify.toml is the loomux one, else for one release the former ~/.config/mux one. Without the loomux binary nothing
+// notify.toml is the loomux one (the former ~/.config/mux one is not read since v0.2.0). Without the loomux binary nothing
 // is spawned, never the former Python notifier (#311). It also holds the helpers moved from the retired
 // lane-authority.ts (#167): usableExecutable (formerly usablePython), inLane.
 import assert from "node:assert/strict";
@@ -62,16 +62,14 @@ try {
 	writeFileSync(loomuxConfig, "enabled = false\n");
 	assert.equal(notifyQuestion(ask, base, { env: env() }), false);
 
-	// The former config is read while the loomux one does not exist; once it exists, only the loomux one.
+	// The former ~/.config/mux one (#310, read until v0.2.0, its compatibility release) is not read: only the loomux one.
 	rmSync(loomuxConfig);
 	mkdirSync(path.dirname(formerConfig), { recursive: true });
 	writeFileSync(formerConfig, "enabled = true\n");
-	assert.equal(configPath(env()), formerConfig);
-	assert.equal(shouldNotify(env()), true, "the former config, on");
-	writeFileSync(loomuxConfig, "enabled = false\n");
 	assert.equal(configPath(env()), loomuxConfig);
-	assert.equal(shouldNotify(env()), false, "the loomux config wins once it exists");
+	assert.equal(shouldNotify(env()), false, "the former config switches nothing on");
 	writeFileSync(loomuxConfig, "enabled = true\n");
+	assert.equal(shouldNotify(env()), true, "the loomux config, on");
 
 	// A lane: never spawns (including unnamed LOOMATIC_LANE_SHIMS and pre-rename DOTFILES_LANE*).
 	for (const lane of [
