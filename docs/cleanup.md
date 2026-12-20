@@ -552,7 +552,7 @@ link. Each name and the binary it ran:
   `~/.local/bin/gpu-eval` → `loomgpu` (every kit);
   `~/.local/bin/gpu-bench` → `loomgpu` (vast-llm, azure-llm); `~/.local/bin/vast-profiles` → `loomgpu`,
   `~/.local/bin/azure-profiles` → `loomgpu` and `~/.local/bin/colab-profiles` → `loomgpu` (their kit): no longer
-  installed since v0.4.0, and `loomgpu` refuses them. A launcher started before v0.3.0 (its sourced `flow.sh` runs
+  installed since v0.4.0, and `loomgpu` refuses them. A launcher started before v0.2.0 (its sourced `flow.sh` runs
   `gpu-helper` by bare name), a kit whose files a modified file kept from syncing (the former launcher and
   `proxy.sh`; colab's ProxyCommand refuses SSH without `gpu-helper`) and a Pi still running a pi-gpu package older
   than v0.4.0 (it fell back to `gpu-provider` while `loomgpu` was missing) stop working with them: restart the
