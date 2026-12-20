@@ -1,17 +1,19 @@
 # Multiplexer-neutral commands
 
 `lane`, `lane-heavy`, `loomux-service` and `loomux-job` choose a terminal multiplexer backend, Rex or
-Herdr, and run the tool there. `lane` (the lane engine) and `lane-heavy` run in-process on both backends and have
-no Herdr name; `loomux-service` and `loomux-job` run `herdr-service` and `herdr-job` on
-Herdr. Rex and Herdr are peers: inside a session that session decides, outside one the machine's
-[backend choice](#backend-choice). The `herdr-*` commands keep working unchanged.
+Herdr, and run the tool there. All four run in-process on both backends, through the backend's entry in the one
+loomux binary; none has a Herdr name. Rex and Herdr are peers: inside a session that session decides, outside one the
+machine's [backend choice](#backend-choice). `herdr-service` and `herdr-job` are no longer public commands
+([#334](https://github.com/whirmill/loomatic/issues/334)): they are the Herdr entries' internal names
+(`loomux --as=herdr-service|herdr-job`) and, for one compatibility release, former names linked to the binary
+([Former command names](cleanup.md#former-command-names)), so panes an older release started keep working.
 
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`internal/lane`) in-process | the lane engine in-process too: [lane on Rex](orchestration.md#lane-on-rex) |
 | `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `internal/heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
-| `loomux-service` | `herdr-service` | the Rex service entry: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
-| `loomux-job` | `herdr-job` | the Rex job entry: both over `internal/job`, [loomux-job](#loomux-job) |
+| `loomux-service` | the Herdr service entry in-process (`--as=herdr-service`) | the Rex service entry in-process: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
+| `loomux-job` | the Herdr job entry in-process (`--as=herdr-job`) | the Rex job entry in-process: both over `internal/job`, [loomux-job](#loomux-job) |
 | `loomux backend [--json]` | which backend, and why (its source) | |
 | `loomux backend set rex\|herdr` | this machine's choice, in `~/.config/loomux/config.toml` | |
 | `loomux hosts [--json]` | the [machine registry](#machine-registry): every backend's saved machines, Rex hosts and Herdr machines | |
@@ -59,7 +61,8 @@ release the former names keep working, so lanes, jobs and services started befor
   backends, over a `RexProvider` and a `HerdrProvider`, implement: the compiler enforces it) and by
   tests that run against both fakes. The seams those tests use to run one scenario on either backend are
   `shared.Seams` and `shared.SeamEnv` (each tool's multiplexer CLI variables, pane variables and record
-  directory per backend) and the dispatcher's `tools` (what runs the tool on each).
+  directory per backend) and the dispatcher's `tools` (whether each tool has a Herdr backend; both backends' entries
+  run in the launcher's process).
 - **Backend-native extras are declared capabilities**, listed below with the reason. They are never emulated
   badly on the other backend; a command that needs one exits 69 on the backend without it and names the gap.
   The code reads the same table: `shared.Capability` (one per row, its `Flag` the Flag column),
@@ -292,17 +295,23 @@ machine's backend first (with none chosen, neither comes first):
 
 ## Herdr backend
 
-`loomux-job` and `loomux-service` on Herdr run the binary's Herdr tool (`herdr-job`, `herdr-service`: the same binary
-under the herdr component's names), with arguments, stdin, stdout, environment and exit status unchanged: no
-environment name is mapped. Each
-setting has one neutral name on both backends, which the Herdr tools read themselves: `LOOMUX_SERVICE_*`
-(`herdr-service`, including `LOOMUX_SERVICE_MACHINE`), `LOOMUX_JOB_*` and `LOOMUX_JOB_HERDR` (`herdr-job`), and
+`loomux-job` and `loomux-service` on Herdr run the binary's Herdr entry (`herdr-job`, `herdr-service`) in the same
+process, as they run the Rex one, with arguments, stdin, stdout, environment and exit status unchanged: no
+environment name is mapped and no `herdr-*` command is looked up on PATH ([#334](https://github.com/whirmill/loomatic/issues/334)).
+Each setting has one neutral name on both backends, which the Herdr entries read themselves: `LOOMUX_SERVICE_*`
+(the service entry, including `LOOMUX_SERVICE_MACHINE`), `LOOMUX_JOB_*` and `LOOMUX_JOB_HERDR` (the job entry), and
 `LANE_CALL_S`/`LOOMUX_CALL_S` (the call bound, [lane settings](orchestration.md#lane-settings)). Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`,
 `HERDR_SOCKET_PATH`, `HERDR_PLUGIN_*`) keep their names.
 
+`loomux-service --machine` on Herdr runs the command on that machine with `LOOMUX_BACKEND=herdr` and, for the
+compatibility release, as `herdr-service`, the one command a machine still on the previous release has; the next
+release (N+1) sends `loomux-service` there instead. A pane an older `herdr-service` started still types
+`herdr-service run`, `exited` and `shell` by name, and runs on the former link until restarted
+([Former command names](cleanup.md#former-command-names) says when the links go).
+
 ### Lane settings
 
-The `LANE_<X>` settings (one name on both backends, read by `lane`, `loomux-job` and `herdr-job` themselves) and
+The `LANE_<X>` settings (one name on both backends, read by `lane` and `loomux-job` on either backend themselves) and
 lane-heavy's three are in [orchestration.md](orchestration.md#lane-settings).
 
 ## Rex backend
@@ -313,7 +322,7 @@ through the `rex` CLI ([Rex](rex.md)).
 
 ## Rex service
 
-`loomux-service` on Rex has the commands, options and record semantics of `herdr-service`
+`loomux-service` on Rex has the commands, options and record semantics of `loomux-service` on Herdr
 ([Herdr](herdr.md#persistent-services)): `start`, `restart`, `stop` and `list`, with `--cwd`, `--ready`, `--timeout-s`,
 `--respawn` and `--workspace`. A Rex session is Herdr's workspace, a window its tab, a block its pane. With no backend
 chosen, `start` exits 2 with the `loomux backend set` hint; `list`, `stop` and `restart` follow the backend holding the
@@ -329,8 +338,8 @@ loomux-service stop web
 - **Placement.** `start` defaults to the dedicated `"services"` session (created unfocused and unique under a lock; the
   first service opens it with `rex new services --window svc-<name>`, so no idle window is left; found with `rex ls`, so
   it works outside a Rex terminal, over plain SSH). `--workspace SESSION` (or `--session`) pins a service elsewhere;
-  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `herdr-service`
-  matches this default with a `"services"` workspace. `loomux-job` stays in the caller's session.
+  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `loomux-service`
+  on Herdr matches this default with a `"services"` workspace. `loomux-job` stays in the caller's session.
 - **From a lane.** A service started from a lane records it, and the runner runs its command (and the shell after it)
   with the lane's markers (`LOOMATIC_LANE`, `LOOMATIC_LANE_SERVICE`); `restart` keeps the recorded lane.
 - **Start.** The window runs the runner (`loomux --as=rex-service`) through your interactive login shell (the PATH of an
@@ -526,8 +535,8 @@ matcher groups per event, the notifier and the guard across syncs).
 
 ### loomux-job on Herdr
 
-`loomux-job` in a Herdr pane (or with `LOOMUX_BACKEND=herdr`) runs `herdr-job` (the herdr component's name of the loomux
-binary). Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
+`loomux-job` in a Herdr pane (or with `LOOMUX_BACKEND=herdr`) runs the Herdr job entry in-process (`herdr-job`, the
+binary's internal entry; its former command name is a link for one release). Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
 differs:
 
 - `run` opens tab `job-<name>` (its pane labeled the same) in your workspace without focus (`$HERDR_PANE_ID`'s, else
@@ -554,7 +563,7 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 | Source | Target |
 |---|---|
 | `tools/loomux/cmd/loomux` (the one binary; its packages in `tools/loomux/internal`) | `~/.local/bin/loomux`, built with the pinned Go (the mux component's go sync root) |
-| the same binary's command names | links to `loomux` in `~/.local/bin`: `lane`, `lane-heavy`, `loomux-job`, `loomux-service` and, for one release, `mux`, `mux-job`, `mux-service` (mux component); `git-ff-default` (git component); `herdr-job`, `herdr-service` (herdr component) |
+| the same binary's command names | links to `loomux` in `~/.local/bin`: `lane`, `lane-heavy`, `loomux-job`, `loomux-service` and, for one release, `mux`, `mux-job`, `mux-service` (mux component); `git-ff-default` (git component); for one release the former names `herdr-job`, `herdr-service` (herdr component; [Former command names](cleanup.md#former-command-names)) |
 | `tools/loomux/herdr-plugins/{autoname,laneguard}/herdr-plugin.toml` | `~/.local/share/herdr/plugins/` (herdr component): each event runs `loomux --as=herdr-autoname` or `--as=herdr_laneguard`, and nothing while loomux is not built |
 | `skills/orchestration/SKILL.md` | `~/.agents/skills/orchestration/` and `~/.claude/skills/orchestration/` (the `orchestration` component, not this one: [orchestration](orchestration.md)) |
 

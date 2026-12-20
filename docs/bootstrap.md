@@ -509,7 +509,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
 | `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one release, `mux`, `mux-job`, `mux-service` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
-| `herdr` | the Herdr config, `herdr-service` and `herdr-job` (links to the loomux binary), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
+| `herdr` | the Herdr config, for one release the former command names `herdr-service` and `herdr-job` (links to the loomux binary; [cleanup](cleanup.md#former-command-names)), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf

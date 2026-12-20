@@ -1,6 +1,6 @@
 # loomux: the multiplexer layer (Rex and Herdr as peers), a Go unit of the port (#303, #310; named mux until #310's
 # rename): one binary, cmd/loomux, whose name picks the command (loomux, loomux-job, loomux-service, lane, lane-heavy,
-# herdr-job, herdr-service, git-ff-default, and for one release the former names mux, mux-job and mux-service), its
+# git-ff-default, and for one release the former names mux, mux-job, mux-service, herdr-job and herdr-service), its
 # packages in internal/, the Herdr plugins' manifests (herdr-plugins/) and the example routing table. The mux component
 # builds the binary once with the pinned Go (installer/manifest.toml's go sync root) into ~/.local/bin/loomux and links
 # each command name to it. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths) is this directory,

@@ -1,12 +1,14 @@
 package dispatch
 
-// test_mux_launchers.py: no choice, the records' backend, the Herdr pass-through and the missing pieces.
+// test_mux_launchers.py: no choice, the records' backend, the Herdr pass-through (in this process since #334) and the
+// missing pieces.
 
 import (
 	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +17,7 @@ func TestNoChoiceStopsWhatNeedsABackend(t *testing.T) {
 	l := newLaunchers(t)
 	config := l.config()
 	want(t, l.backend(), obj{"backend": nil, "reason": nil, "config": config})
-	done := l.run("loomux", []string{"backend"}, "", "")
+	done := l.run("loomux", []string{"backend"}, "")
 	want(t, []any{done.code, done.stderr, done.stdout[:len("none (no backend chosen")]},
 		[]any{0, "", "none (no backend chosen"})
 	for _, test := range []struct {
@@ -25,44 +27,44 @@ func TestNoChoiceStopsWhatNeedsABackend(t *testing.T) {
 		{"loomux-service", []string{"start", "web", "--cwd", ".", "--", "true"}}, {"loomux-job", nil},
 		{"loomux-service", []string{"list", "--machine", "box"}}, {"loomux-job", []string{"wait"}},
 		{"loomux-job", []string{"frobnicate"}}} {
-		done := l.run(test.tool, test.args, "", "")
+		done := l.run(test.tool, test.args, "")
 		want(t, []any{done.code, done.stdout}, []any{2, ""})
 		has(t, done.stderr, test.tool+": no backend chosen")
 		has(t, done.stderr, "run `loomux backend set rex|herdr` on this machine")
 		has(t, done.stderr, config)
 	}
 	for _, tool := range []string{"loomux-job", "loomux-service"} {
-		done := l.run(tool, []string{"--help"}, "", "")
+		done := l.run(tool, []string{"--help"}, "")
 		want(t, done.code, 0)
 		has(t, done.stdout, "LOOMUX_BACKEND=rex "+tool+" --help, LOOMUX_BACKEND=herdr "+tool+" --help")
 	}
 	start := []string{"start", "web", "--cwd", ".", "--", "true"}
 	for _, env := range []string{"REX_BLOCK=block:1", "LOOMUX_BACKEND=rex"} {
-		done := l.run("loomux-service", start, "", "", env)
+		done := l.run("loomux-service", start, "", env)
 		want(t, []any{done.code, done.stdout, done.stderr}, []any{0,
 			"rex service ['start', 'web', '--cwd', '.', '--', 'true']\n", ""})
 	}
-	want(t, l.run("loomux", []string{"backend", "set", "herdr"}, "", "").code, 0)
-	done = l.run("loomux-service", start, "", "")
+	want(t, l.run("loomux", []string{"backend", "set", "herdr"}, "").code, 0)
+	done = l.run("loomux-service", start, "")
 	want(t, []any{done.code, lines(done.stdout)[0]}, []any{0, "tool=herdr-service"})
 }
 
 // test_no_choice_runs_record_keyed_jobs_and_services_on_their_records_backend
 func TestNoChoiceRunsRecordKeyedJobsAndServicesOnTheirRecordsBackend(t *testing.T) {
 	l := newLaunchers(t)
-	done := l.run("loomux-job", []string{"status", "--json"}, "", "")
+	done := l.run("loomux-job", []string{"status", "--json"}, "")
 	var listed obj
 	json.Unmarshal([]byte(done.stdout), &listed)
 	want(t, []any{done.code, listed}, []any{0, obj{"jobs": []any{}}})
 	has(t, done.stderr, "loomux-job: nothing recorded here; no backend chosen")
-	done = l.run("loomux-service", []string{"list"}, "", "")
+	done = l.run("loomux-service", []string{"list"}, "")
 	want(t, []any{done.code, done.stdout}, []any{0, ""})
-	done = l.run("loomux-job", []string{"log", "build"}, "", "")
+	done = l.run("loomux-job", []string{"log", "build"}, "")
 	want(t, []any{done.code, done.stdout}, []any{2, ""})
 	has(t, done.stderr, "build is recorded under neither backend, and no backend chosen")
 	os.MkdirAll(filepath.Join(l.home, ".local/state/loomux-job"), 0o755)
 	os.WriteFile(filepath.Join(l.home, ".local/state/loomux-job/escape.json"), []byte("{}\n"), 0o644)
-	done = l.run("loomux-job", []string{"log", "../escape"}, "", "")
+	done = l.run("loomux-job", []string{"log", "../escape"}, "")
 	want(t, done.code, 2)
 	has(t, done.stderr, "../escape is recorded under neither backend")
 	l.record("loomux-job", "rex", "build")
@@ -83,7 +85,7 @@ func TestNoChoiceRunsRecordKeyedJobsAndServicesOnTheirRecordsBackend(t *testing.
 		{"loomux-service", []string{"restart", "web", "--workspace", "w2"},
 			[]string{"tool=herdr-service", "arg=restart", "arg=web", "arg=--workspace", "arg=w2"}},
 	} {
-		done := l.run(test.tool, test.args, "", "")
+		done := l.run(test.tool, test.args, "")
 		want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, test.expected, ""})
 	}
 	l.record("loomux-job", "herdr", "build")
@@ -96,14 +98,14 @@ func TestNoChoiceRunsRecordKeyedJobsAndServicesOnTheirRecordsBackend(t *testing.
 		{[]string{"stop", "test", "lint"}, "the records are on different backends (test: herdr, lint: rex)"},
 		{[]string{"status"}, "records under both rex and herdr"},
 		{[]string{"run", "test", "--", "true"}, "loomux-job: no backend chosen"}} {
-		done := l.run("loomux-job", test.args, "", "")
+		done := l.run("loomux-job", test.args, "")
 		want(t, []any{done.code, done.stdout}, []any{2, ""})
 		has(t, done.stderr, test.message)
 		has(t, done.stderr, "loomux backend set rex|herdr")
 	}
-	want(t, lines(l.run("loomux-job", []string{"log", "test"}, "", "").stdout),
+	want(t, lines(l.run("loomux-job", []string{"log", "test"}, "").stdout),
 		[]string{"tool=herdr-job", "arg=log", "arg=test"})
-	want(t, l.run("loomux-job", []string{"stop", "build"}, "", "", "LOOMUX_BACKEND=rex").stdout,
+	want(t, l.run("loomux-job", []string{"stop", "build"}, "", "LOOMUX_BACKEND=rex").stdout,
 		"rex job ['stop', 'build']\n")
 }
 
@@ -111,18 +113,18 @@ func TestNoChoiceRunsRecordKeyedJobsAndServicesOnTheirRecordsBackend(t *testing.
 func TestHerdrBackendPassesEverythingThrough(t *testing.T) {
 	l := newLaunchers(t)
 	for name, tool := range map[string]string{"loomux-service": "herdr-service", "loomux-job": "herdr-job"} {
-		done := l.run(name, []string{"start", "a b", "", "--json"}, "", "", "HERDR_ENV=1", "FAKE_STATUS=7")
+		done := l.run(name, []string{"start", "a b", "", "--json"}, "", "HERDR_ENV=1", "FAKE_STATUS=7")
 		want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{7, []string{"tool=" + tool, "arg=start",
 			"arg=a b", "arg=", "arg=--json"}, ""})
 	}
-	done := l.run("loomux-service", []string{"send"}, "", "brief text", "FAKE_STDIN=1", "LOOMUX_BACKEND=herdr")
+	done := l.run("loomux-service", []string{"send"}, "brief text", "FAKE_STDIN=1", "LOOMUX_BACKEND=herdr")
 	has(t, done.stdout, "stdin=brief text")
 }
 
 // test_neutral_env_names_reach_herdr_unchanged
 func TestNeutralEnvNamesReachHerdrUnchanged(t *testing.T) {
 	l := newLaunchers(t)
-	done := l.run("loomux-service", []string{"status"}, "", "", "LOOMUX_SERVICE_MACHINE=box2", "LOOMUX_CALL_S=4",
+	done := l.run("loomux-service", []string{"status"}, "", "LOOMUX_SERVICE_MACHINE=box2", "LOOMUX_CALL_S=4",
 		"LANE_=ignored", "LOOMUX_JOB_STOP_S=2", "LOOMUX_BACKEND=herdr")
 	want(t, done.code, 0)
 	var env []string
@@ -135,43 +137,38 @@ func TestNeutralEnvNamesReachHerdrUnchanged(t *testing.T) {
 	want(t, done.stderr, "")
 }
 
-// test_herdr_tool_next_to_the_launcher_wins_over_path
-func TestHerdrToolNextToTheLauncherWinsOverPath(t *testing.T) {
-	l := newLaunchers(t)
-	installed := filepath.Join(l.tmp, "installed/bin")
-	os.MkdirAll(installed, 0o755)
-	os.WriteFile(filepath.Join(installed, "herdr-service"), []byte("#!/bin/sh\necho sibling\n"), 0o755)
-	want(t, l.run("loomux-service", nil, installed, "", "LOOMUX_BACKEND=herdr").stdout, "sibling\n")
-}
-
-// test_missing_pieces_fail_clearly (the Python packaging cases, a package or module missing, have no Go form)
+// test_missing_pieces_fail_clearly (the Python packaging cases, a package or module missing, have no Go form; its
+// herdr-service-not-found case and test_herdr_tool_next_to_the_launcher_wins_over_path went with the Herdr commands
+// the launcher looked up, #334: the Herdr entries run in this process)
 func TestMissingPiecesFailClearly(t *testing.T) {
 	l := newLaunchers(t)
-	os.Remove(filepath.Join(l.herdrBin, "herdr-service"))
-	done := l.run("loomux-service", []string{"list"}, "", "", "LOOMUX_BACKEND=herdr")
-	want(t, done.code, 127)
-	has(t, done.stderr, "herdr-service not found: sync the herdr component")
-	done = l.run("lanes", nil, "", "")
+	done := l.run("lanes", nil, "")
 	want(t, done.code, 2)
 	has(t, done.stderr, "unknown launcher name 'lanes'")
 }
 
 // test_a_tool_without_a_herdr_backend_exits_69
 func TestAToolWithoutAHerdrBackendExits69(t *testing.T) {
-	tools["rex-only"] = ""
+	tools["rex-only"] = false
 	t.Cleanup(func() { delete(tools, "rex-only") })
 	var out, errs bytes.Buffer
 	code := Main("rex-only", []string{"status"}, Deps{Stdout: &out, Stderr: &errs, Env: map[string]string{
-		"LOOMUX_BACKEND": "herdr", "HOME": t.TempDir()}, Here: "/nonexistent"})
+		"LOOMUX_BACKEND": "herdr", "HOME": t.TempDir()}})
 	want(t, []any{code, out.String()}, []any{69, ""})
 	has(t, errs.String(), "rex-only: rex-only has no Herdr backend (Rex only; backend herdr: LOOMUX_BACKEND)")
+	// #334: it points at the public command, never at the former herdr-service.
+	has(t, errs.String(), "or use loomux-service or a Herdr pane instead")
+	if strings.Contains(errs.String(), "herdr-service") {
+		t.Errorf("names herdr-service: %q", errs.String())
+	}
 }
 
-// test_mux_job_runs_herdr_job_on_herdr (the Rex help: cmd/loomux's launcher test, over the real entries)
+// test_mux_job_runs_herdr_job_on_herdr: the Herdr job entry, in this process (the Rex help and the real entries:
+// cmd/loomux's launcher tests)
 func TestMuxJobRunsHerdrJobOnHerdr(t *testing.T) {
 	l := newLaunchers(t)
 	for _, env := range []string{"LOOMUX_BACKEND=herdr", "HERDR_ENV=1"} {
-		done := l.run("loomux-job", []string{"status", "--json"}, "", "", "LOOMUX_JOB_POLL_S=0.5", env)
+		done := l.run("loomux-job", []string{"status", "--json"}, "", "LOOMUX_JOB_POLL_S=0.5", env)
 		want(t, []any{done.code, lines(done.stdout)}, []any{0, []string{"tool=herdr-job", "arg=status", "arg=--json",
 			"env=LOOMUX_JOB_POLL_S=0.5"}})
 	}
@@ -184,20 +181,20 @@ func TestNoChoiceFindsRecordsInTheFormerStateDirectoryBesideTheLoomuxOne(t *test
 	l := newLaunchers(t)
 	l.record("mux-job", "herdr", "build")
 	l.record("mux-service", "rex", "api")
-	done := l.run("loomux-job", []string{"log", "build"}, "", "")
+	done := l.run("loomux-job", []string{"log", "build"}, "")
 	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=log", "arg=build"}, ""})
-	done = l.run("loomux-service", []string{"stop", "api"}, "", "")
+	done = l.run("loomux-service", []string{"stop", "api"}, "")
 	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"rex service ['stop', 'api']"}, ""})
 	l.record("loomux-job", "herdr", "lint")
 	l.record("loomux-service", "rex", "web")
-	done = l.run("loomux-job", []string{"log", "build"}, "", "")
+	done = l.run("loomux-job", []string{"log", "build"}, "")
 	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=log", "arg=build"}, ""})
-	done = l.run("loomux-job", []string{"wait", "build", "lint"}, "", "")
+	done = l.run("loomux-job", []string{"wait", "build", "lint"}, "")
 	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"tool=herdr-job", "arg=wait", "arg=build", "arg=lint"}, ""})
-	done = l.run("loomux-service", []string{"stop", "api"}, "", "")
+	done = l.run("loomux-service", []string{"stop", "api"}, "")
 	want(t, []any{done.code, lines(done.stdout), done.stderr}, []any{0, []string{"rex service ['stop', 'api']"}, ""})
 	l.record("mux-job", "rex", "old")
-	done = l.run("loomux-job", []string{"status"}, "", "")
+	done = l.run("loomux-job", []string{"status"}, "")
 	want(t, done.code, 2)
 	has(t, done.stderr, "records under both rex and herdr")
 }

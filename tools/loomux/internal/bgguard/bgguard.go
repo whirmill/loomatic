@@ -129,7 +129,8 @@ func Decide(data []byte) (bool, error) {
 	return !AllowedWait(*input.Command), nil
 }
 
-// jobCommands are the job commands whose `wait` is an allowed background wait (loomux-service has no wait).
+// jobCommands are the job commands whose `wait` is an allowed background wait (loomux-service has no wait): mux-job
+// and herdr-job are former names, still linked for one release (#310, #334), which an older caller or script runs.
 var jobCommands = map[string]bool{"loomux-job": true, "mux-job": true, "herdr-job": true}
 
 // AllowedWait is whether command is one allowed wait: `lane wait|watch`, `lane send` without --no-wait, or a job

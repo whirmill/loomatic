@@ -118,8 +118,9 @@ var HerdrSubscriptions = []string{"pane.agent_status_changed", "pane.exited", "p
 var (
 	herdrPlugins  = []string{"loomatic.autoname", "loomatic.laneguard"}
 	optionalField = []string{"label", "agent_session"} // JSON fields a row carries only when set
-	herdrLinks    = []string{".local/bin/herdr-service", ".local/bin/herdr-job"}
-	spaces        = regexp.MustCompile(`\s+`)
+	// The herdr component's former command names, links to loomux installed for one release (#334).
+	herdrLinks = []string{".local/bin/herdr-service", ".local/bin/herdr-job"}
+	spaces     = regexp.MustCompile(`\s+`)
 )
 
 // providerStop is a failed check: its message, exit 1.
@@ -648,7 +649,8 @@ func (s *providerSmoke) writeSmoke(name string) string {
 	}
 	binary := s.checkoutLoomux()
 	tools := filepath.Dir(binary)
-	for _, link := range []string{"loomux-job", "loomux-service", "herdr-job", "herdr-service"} {
+	// The two commands the smoke runs; each runs its backend's entry in its own process (#334: no herdr-* beside it).
+	for _, link := range []string{"loomux-job", "loomux-service"} {
 		path := filepath.Join(tools, link)
 		if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
 			if err := os.Symlink(filepath.Base(binary), path); err != nil {
