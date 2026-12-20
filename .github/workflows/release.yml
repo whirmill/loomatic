@@ -340,7 +340,7 @@ jobs:
           PROMOTION: ${{ needs.plan.outputs.promotion }}
         run: |
           set -euo pipefail
-          gh release create "$VERSION" --target "$SHA" --title "Loomatic $VERSION" \
+          gh release create "$VERSION" --target "$SHA" --title "$VERSION" \
             --notes "Promotion #$PROMOTION. Binaries for darwin-arm64, linux-amd64 and linux-arm64 with SHA256SUMS and build provenance attestations (gh attestation verify <archive> -R $GH_REPO)." \
             --generate-notes --notes-start-tag "$PREVIOUS" \
             "archives/archive-darwin-arm64/loomatic-$VERSION-darwin-arm64.tar.gz" \
