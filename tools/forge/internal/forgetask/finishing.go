@@ -22,7 +22,7 @@ var (
 	jobFinal    = []string{"done", "failed", "stopped", "gone"}
 )
 
-const muxMissing = 127 // loomux-job's (and the former mux-job's) exit when a backend's tool is not installed
+const muxMissing = 127 // loomux-job's exit when a backend's tool is not installed
 
 func (a *app) fastForward(repo *Repo, branch, path, mergedSHA string) (string, error) {
 	if _, err := a.git(path, "fetch", repo.Remote, branch); err != nil {
@@ -91,10 +91,10 @@ func isRelativeTo(path, base string) bool {
 }
 
 // jobHolding is a running loomux-job, of any owner, whose resolved cwd is path or lies inside it: its description, else
-// "". It asks `loomux-job status --json` (or its former name mux-job's, where only that is installed: #310) on each
-// backend when one is installed; a Stop when one cannot answer, since a worktree in use must not be removed.
+// "". It asks `loomux-job status --json` on each backend when loomux-job is installed (its former name mux-job, #310,
+// is not asked); a Stop when one cannot answer, since a worktree in use must not be removed.
 func (a *app) jobHolding(path string) (string, error) {
-	tool := which(loomuxCommand("loomux-job", a.environ), a.environ)
+	tool := which("loomux-job", a.environ)
 	if tool == "" {
 		return "", nil
 	}
@@ -144,37 +144,18 @@ func (a *app) jobHolding(path string) (string, error) {
 			if isRelativeTo(realpath(cwd), tree) {
 				job := str(get(row, "name"))
 				return fmt.Sprintf("%s %s (%s, %s in %s; stop it with %s=%s %s stop %s, or wait for it)", name, job,
-					backend, str(state), cwd, backendVariable(name), backend, name, job), nil
+					backend, str(state), cwd, "LOOMUX_BACKEND", backend, name, job), nil
 			}
 		}
 	}
 	return "", nil
 }
 
-// loomuxCommand is a loomux command's name on this PATH: name when it is installed, else its former name (loomux ->
-// mux, loomux-job -> mux-job) when only that is (a home the switchover, #310, has not reached), else name.
-func loomuxCommand(name string, environ []string) string {
-	former := "mux" + strings.TrimPrefix(name, "loomux")
-	if which(name, environ) == "" && which(former, environ) != "" {
-		return former
-	}
-	return name
-}
-
-// backendVariable is the backend selection variable a loomux command (or its former name) reads first.
-func backendVariable(tool string) string {
-	if strings.HasPrefix(tool, "loomux") {
-		return "LOOMUX_BACKEND"
-	}
-	return "MUX_BACKEND"
-}
-
-// jobStatus runs `loomux-job status --json` (or mux-job's) on one backend, bounded: both selection variables name
-// it, the one loomux reads first and the one the former commands read.
+// jobStatus runs `loomux-job status --json` on one backend (LOOMUX_BACKEND), bounded.
 func (a *app) jobStatus(tool, backend string) (int, string, string, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, seconds(a.jobStatusSeconds))
 	defer cancel()
-	environ := withEnv(withEnv(a.environ, "MUX_BACKEND", backend), "LOOMUX_BACKEND", backend)
+	environ := withEnv(a.environ, "LOOMUX_BACKEND", backend)
 	command, err := a.prepare(ctx, "", environ, []string{tool, "status", "--json"})
 	if err != nil {
 		return 0, "", "", errors.New(pyOSError(err))

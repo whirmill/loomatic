@@ -2,8 +2,9 @@ package forgetask
 
 // The fakes forge-task's tests run it against, each one this test binary started under the fake's name (a symlink in
 // the fixture's bin directory, FORGE_TASK_FAKES=1): gh (a GitHub of one repository o/r, its state a JSON file), wt,
-// ssh (runs the command here, with the target's home and PATH), mux (`mux hosts --json` composed from the fixture's
-// Herdr rows and Rex hosts, as mux composes it), mux-job (each backend's answer from a spec) and git-ff-default (a
+// ssh (runs the command here, with the target's home and PATH), loomux (`loomux hosts --json` composed from the
+// fixture's Herdr rows and Rex hosts, as loomux composes it), loomux-job (each backend's answer from a spec) and
+// git-ff-default (a
 // fast-forward of each checkout, printing git-ff-default's lines). The Python suite ran the repository's Python mux,
 // mux-job and git-ff-default; these fakes keep forge's tests within forge's own boundary (mux's suites cover mux).
 
@@ -30,7 +31,7 @@ const (
 	runMain       = "FORGE_TASK_TEST_RUN_MAIN"
 )
 
-var fakeNames = []string{"gh", "wt", "ssh", "mux", "mux-job", "loomux-job", "git-ff-default"}
+var fakeNames = []string{"gh", "wt", "ssh", "loomux", "mux", "mux-job", "loomux-job", "git-ff-default"}
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakesVariable) == "1" {
@@ -61,12 +62,9 @@ func runFake(name string, args []string) int {
 		return fakeWT(args)
 	case "ssh":
 		return fakeSSH(args)
-	case "mux":
-		return fakeMux(args)
-	case "mux-job", "loomux-job": // loomux-job reads LOOMUX_BACKEND first: forge sets both (#310)
-		if os.Getenv("LOOMUX_BACKEND") != os.Getenv("MUX_BACKEND") {
-			return fail(2, "fake %s: LOOMUX_BACKEND and MUX_BACKEND differ", name)
-		}
+	case "loomux", "mux": // mux, #310's former name, only to show it is never run
+		return fakeMux(name, args)
+	case "mux-job", "loomux-job":
 		return fakeMuxJob()
 	}
 	return fakeFFDefault(args)
@@ -510,14 +508,14 @@ func shellSplit(text string) []string {
 	return words
 }
 
-// fakeMux is `mux hosts --json --timeout=S`: the registry document mux composes from `herdr machine list --json`
+// fakeMux is `loomux hosts --json --timeout=S`: the registry document loomux composes from `herdr machine list --json`
 // (FAKE_MACHINES) and `rex hosts --json` (FAKE_REX_HOSTS), both listed (none when the file is absent), the backend
-// MUX_BACKEND (null unless rex or herdr), Rex hosts first and never merged (mux_rex.rex_hosts_of,
+// LOOMUX_BACKEND (null unless rex or herdr), Rex hosts first and never merged (mux_rex.rex_hosts_of,
 // mux_herdr.herdr_hosts_of).
-func fakeMux(args []string) int {
-	logCall(append([]string{"mux"}, args...))
+func fakeMux(name string, args []string) int {
+	logCall(append([]string{name}, args...))
 	if len(args) < 2 || args[0] != "hosts" || args[1] != "--json" {
-		return fail(2, "fake mux: unsupported %s", strings.Join(args, " "))
+		return fail(2, "fake %s: unsupported %s", name, strings.Join(args, " "))
 	}
 	hosts := []any{}
 	var rex []jsonMap
@@ -574,7 +572,7 @@ func fakeMux(args []string) int {
 			"ssh_target": target, "unusable": nil})
 	}
 	var backend any
-	if value := os.Getenv("MUX_BACKEND"); value == "rex" || value == "herdr" {
+	if value := os.Getenv("LOOMUX_BACKEND"); value == "rex" || value == "herdr" {
 		backend = value
 	}
 	out(jsonMap{"schema": 1, "backend": backend, "listings": jsonMap{
@@ -600,7 +598,7 @@ func rexSSHTarget(endpoint string) string {
 	return rest
 }
 
-// fakeMuxJob is `mux-job status --json`: each backend's answer from FAKE_MUX_JOB_SPEC ({backend: {code, stdout,
+// fakeMuxJob is `loomux-job status --json`: each backend's answer from FAKE_MUX_JOB_SPEC ({backend: {code, stdout,
 // stderr}}); without a spec, no backend's tool is installed (exit 127).
 func fakeMuxJob() int {
 	var spec map[string]struct {
@@ -611,7 +609,7 @@ func fakeMuxJob() int {
 	if err := readJSON(os.Getenv("FAKE_MUX_JOB_SPEC"), &spec); err != nil {
 		return 127
 	}
-	answer, ok := spec[os.Getenv("MUX_BACKEND")]
+	answer, ok := spec[os.Getenv("LOOMUX_BACKEND")]
 	if !ok {
 		return 127
 	}
@@ -685,7 +683,7 @@ func newFixture(t *testing.T) *fixture {
 	must(t, os.MkdirAll(f.bin, 0o755))
 	self, err := os.Executable()
 	must(t, err)
-	for _, name := range []string{"gh", "wt", "ssh", "mux", "mux-job"} {
+	for _, name := range []string{"gh", "wt", "ssh", "loomux", "loomux-job"} {
 		must(t, os.Symlink(self, filepath.Join(f.bin, name)))
 	}
 	front := []string{f.bin}
@@ -698,7 +696,7 @@ func newFixture(t *testing.T) *fixture {
 		"FAKE_SSH_HOSTS=" + filepath.Join(base, "ssh-hosts.json"),
 		"FAKE_MUX_JOB_SPEC=" + filepath.Join(base, "mux-job.json"), fakesVariable + "=1", "TMPDIR=" + filepath.Join(base, "tmp"),
 		// This machine's backend orders the saved machines: these Herdr fixtures pin it.
-		"MUX_BACKEND=herdr"}
+		"LOOMUX_BACKEND=herdr"}
 	f.git(base, "init", "-q", "--bare", "-b", "main", f.origin)
 	f.git(base, "clone", "-q", f.origin, f.main)
 	f.write(filepath.Join(f.main, ".agents/forge.toml"), config)

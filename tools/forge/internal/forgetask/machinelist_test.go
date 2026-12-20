@@ -1,8 +1,7 @@
 package forgetask
 
 // tools/forge/tests/test_machine_list.py, one to one. The Python's MachineListTests ran the repository's Python mux
-// over fake rex and herdr; forge reads only the registry document `loomux hosts --json` (or its former name, `mux
-// hosts --json`) prints, so each case here gives forge the document loomux prints for that case's rex and herdr
+// over fake rex and herdr; forge reads only the registry document `loomux hosts --json` prints, so each case here gives forge the document loomux prints for that case's rex and herdr
 // (tools/loomux/internal/dispatch/hosts_test.go pins how loomux composes it) and checks forge's side: order, names,
 // one entry per SSH target, errors, missing sources. RegistryTests fake loomux itself, as the Python's faked mux.
 
@@ -62,16 +61,16 @@ func (l *listFixture) file(name, text string) {
 	must(l.t, os.WriteFile(filepath.Join(l.base, name), []byte(text), 0o644))
 }
 
-// registry makes mux print document (a string as it is) with exit code and stderr.
+// registry makes loomux print document (a string as it is) with exit code and stderr.
 func (l *listFixture) registry(document any, code int, stderr string) {
-	l.writeFake("mux", fakeScript)
+	l.writeFake("loomux", fakeScript)
 	text, ok := document.(string)
 	if !ok {
 		text = dumps(document)
 	}
-	l.file("mux.out", text)
-	l.file("mux.code", itoaInt(code))
-	l.file("mux.err", stderr)
+	l.file("loomux.out", text)
+	l.file("loomux.code", itoaInt(code))
+	l.file("loomux.err", stderr)
 }
 
 func itoaInt(n int) string { return strconv.Itoa(n) }
@@ -183,7 +182,7 @@ func TestRexOnlyNeverAutostartsAndSkipsAHostWithoutSSH(t *testing.T) {
 		host("rex", "evil", nil, nil, true, "no ssh:// endpoint to drive it over SSH (endpoints: ssh://-oProxyCommand=x)")),
 		0, "")
 	listing := l.list(nil)
-	equal(t, l.calls()[0], "mux hosts --json --timeout=30")
+	equal(t, l.calls()[0], "loomux hosts --json --timeout=30")
 	equal(t, missingOf(listing), []string{"herdr"})
 	names := map[string]SavedMachine{}
 	var order []string
@@ -356,7 +355,7 @@ func TestNoCLIAtAllListsNothing(t *testing.T) {
 	equal(t, listing.Kinds(), "Herdr machine or Rex host") // both named, this machine's first
 }
 
-// RegistryTests: forge reads the machine registry, `mux hosts --json`, and nothing else.
+// RegistryTests: forge reads the machine registry, `loomux hosts --json`, and nothing else.
 
 var emptyRegistry = document(nil, nil)
 
@@ -367,7 +366,7 @@ func TestTheListIsTheRegistryMuxPrints(t *testing.T) {
 		host("rex", "tailnet", nil, nil, false, "no ssh:// endpoint to drive it over SSH (endpoints: tailnet.example)"),
 		host("herdr", "box2", "m1", "me@box2", true, nil)), 0, "")
 	listing := l.listWith(func(a *app) { a.listTimeout = 12 })
-	equal(t, l.calls()[:1], []string{"mux hosts --json --timeout=12"})
+	equal(t, l.calls()[:1], []string{"loomux hosts --json --timeout=12"})
 	equal(t, summary(listing), []row{
 		{"box3", "rex", "me@box3", true, "", ""}, // Rex is this machine's backend: plain labels, first
 		{"tailnet", "rex", "", false, "", "no ssh:// endpoint to drive it over SSH (endpoints: tailnet.example)"},
@@ -391,51 +390,49 @@ func TestNoUsableRegistryIsOneErrorAndNoMachine(t *testing.T) {
 	l := newListFixture(t)
 	listing := l.list(nil)
 	equal(t, len(listing.Machines), 0)
-	contains(t, listing.Errors["mux"], "mux not found")
-	l.registry("", 2, "usage: mux backend [--json]\n") // a mux without `hosts`
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "mux hosts failed: usage: mux backend [--json]"})
+	contains(t, listing.Errors["mux"], "loomux not found")
+	l.registry("", 2, "usage: loomux backend [--json]\n") // a loomux without `hosts`
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: usage: loomux backend [--json]"})
 	l.registry(jsonMap{"schema": 2, "listings": jsonMap{}, "hosts": []any{}}, 0, "")
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "mux hosts failed: unexpected JSON"})
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: unexpected JSON"})
 	l.registry("not json", 0, "") // exit 0, garbage
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "mux hosts failed: its output is not JSON"})
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: its output is not JSON"})
 	l.registry(jsonMap{"schema": 1, "backend": nil, "listings": jsonMap{}, "hosts": []any{}}, 0, "")
-	l.file("mux.sleep", "5") // a hung mux: bounded by forge's own wait
+	l.file("loomux.sleep", "5") // a hung loomux: bounded by forge's own wait
 	started := time.Now()
 	listing = l.listWith(func(a *app) { a.listTimeout, a.muxMargin = 0.2, 0.2 })
 	truth(t, time.Since(started) < 4*time.Second)
 	equal(t, []any{len(listing.Machines), listing.Errors},
-		[]any{0, map[string]string{"mux": "cannot list the saved machines: mux hosts timed out after 0.4 s"}})
+		[]any{0, map[string]string{"mux": "cannot list the saved machines: loomux hosts timed out after 0.4 s"}})
 }
 
-// forge-task runs loomux (#310) where it is installed, its former name mux only where that alone is (a home the
-// switchover has not reached), and names the one it ran; without either, loomux.
-func TestTheRegistryIsLoomuxsOrItsFormerNamesWhereOnlyThatIsInstalled(t *testing.T) {
+// forge-task runs loomux (#310), never its former name mux (#310's compatibility release was v0.2.0): a mux alone is
+// loomux not found, and mux is not run.
+func TestTheRegistryIsLoomuxsAndNeverItsFormerName(t *testing.T) {
 	l := newListFixture(t)
+	l.writeFake("mux", fakeScript)
+	l.file("mux.out", dumps(emptyRegistry))
 	equal(t, errorsOf(l.list(nil)), map[string]string{"mux": "cannot list the saved machines: loomux not found " +
 		"(forge-task reads them from `loomux hosts --json`: sync the mux component)"})
+	equal(t, len(l.calls()), 0)
 	l.registry(emptyRegistry, 0, "")
-	l.writeFake("loomux", fakeScript)
-	l.file("loomux.out", "not json")
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: its output is not JSON"})
-	equal(t, l.calls(), []string{"loomux hosts --json --timeout=30"})
-	must(t, os.Remove(filepath.Join(l.bin, "loomux")))
 	equal(t, len(l.list(nil).Errors), 0)
-	equal(t, l.calls()[1:], []string{"mux hosts --json --timeout=30"})
+	equal(t, l.calls(), []string{"loomux hosts --json --timeout=30"})
 }
 
 // A mux that is found but cannot be executed (its #! interpreter is missing) is the Python's FileNotFoundError too.
 func TestAMuxWhoseInterpreterIsMissingIsNotFound(t *testing.T) {
 	l := newListFixture(t)
-	l.writeFake("mux", "#!/nonexistent/interpreter\n")
-	equal(t, errorsOf(l.list(nil)), map[string]string{"mux": "cannot list the saved machines: mux not found " +
-		"(forge-task reads them from `mux hosts --json`: sync the mux component)"})
+	l.writeFake("loomux", "#!/nonexistent/interpreter\n")
+	equal(t, errorsOf(l.list(nil)), map[string]string{"mux": "cannot list the saved machines: loomux not found " +
+		"(forge-task reads them from `loomux hosts --json`: sync the mux component)"})
 }
 
 func TestAnExitStatusMuxHostsNeverDocumentsIsNoRegistry(t *testing.T) {
 	// 0, 1 and 69 come with its document; any other (a crash, a signal) is a failure, whatever it printed.
 	l := newListFixture(t)
 	l.registry(emptyRegistry, 3, "Traceback: boom\n")
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "mux hosts failed: Traceback: boom"})
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: Traceback: boom"})
 	for _, status := range []int{0, 1, 69} {
 		l.registry(emptyRegistry, status, "")
 		equal(t, errorsOf(l.list(nil)), map[string]string{}, status)
@@ -445,20 +442,20 @@ func TestAnExitStatusMuxHostsNeverDocumentsIsNoRegistry(t *testing.T) {
 func TestUnparseableRegistryOutputIsOneErrorNeverACrash(t *testing.T) {
 	l := newListFixture(t)
 	l.registry(strings.Repeat("[", 100_000), 0, "") // nested past the JSON parser's depth
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "mux hosts failed: its output is not JSON"})
-	l.writeFake("mux", fakeScript)
-	l.file("mux.out", "\x80\x81 not utf-8")
-	l.file("mux.err", "warn \xff\n")
-	equal(t, l.list(nil).Errors, map[string]string{"mux": "mux hosts failed: its output is not JSON (warn �)"})
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: its output is not JSON"})
+	l.writeFake("loomux", fakeScript)
+	l.file("loomux.out", "\x80\x81 not utf-8")
+	l.file("loomux.err", "warn \xff\n")
+	equal(t, l.list(nil).Errors, map[string]string{"mux": "loomux hosts failed: its output is not JSON (warn �)"})
 }
 
 func TestAFloodingMuxIsCutAtTheOutputCap(t *testing.T) {
 	l := newListFixture(t)
-	l.writeFake("mux", "#!/bin/sh\nexec yes '{}'\n")
+	l.writeFake("loomux", "#!/bin/sh\nexec yes '{}'\n")
 	started := time.Now()
 	listing := l.listWith(func(a *app) { a.listTimeout, a.muxMargin = 10, 5 })
 	truth(t, time.Since(started) < 10*time.Second)
-	equal(t, listing.Errors, map[string]string{"mux": "mux hosts failed: its output is over 16777216 bytes"})
+	equal(t, listing.Errors, map[string]string{"mux": "loomux hosts failed: its output is over 16777216 bytes"})
 }
 
 func TestAHostMuxGivesAnUnusableTargetOrNoBooleanEnabledIsSkipped(t *testing.T) {
