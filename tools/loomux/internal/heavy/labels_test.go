@@ -147,10 +147,20 @@ func TestHerdrSlotsAndWaitersRecordLaneAndProjectFromWorktrees(t *testing.T) {
 	waitDone(t, waiter, 15*time.Second)
 	want(t, waiter.ProcessState.ExitCode(), 0)
 	data, _ := os.ReadFile(herdrLog)
-	want(t, strings.Split(strings.TrimSpace(string(data)), "\n"), []string{
+	panes := map[string][]string{} // each pane's calls in order (the two processes' calls interleave)
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		pane := strings.Fields(line)[3]
+		panes[pane] = append(panes[pane], line)
+	}
+	held := func(pane string) []string { // the slot it held (#147)
+		return []string{"herdr pane report-metadata " + pane + " --source lane-heavy --title heavy: slot 1/1 " +
+			"--state-label working=heavy: slot 1/1",
+			"herdr pane report-metadata " + pane + " --source lane-heavy --clear-title --clear-state-labels"}
+	}
+	want(t, panes, map[string][]string{"w1:p7": held("w1:p7"), "w2:p3": append([]string{
 		"herdr pane report-metadata w2:p3 --source lane-heavy --title heavy: queued (1 slots busy) " +
 			"--state-label working=heavy: queued",
-		"herdr pane report-metadata w2:p3 --source lane-heavy --clear-title --clear-state-labels"})
+		"herdr pane report-metadata w2:p3 --source lane-heavy --clear-title --clear-state-labels"}, held("w2:p3")...)})
 }
 
 // test_outside_lane_and_non_git_directory_status_records_clean_empty_labels

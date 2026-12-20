@@ -11,7 +11,7 @@ machine's [backend choice](#backend-choice). `herdr-service` and `herdr-job` are
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`internal/lane`) in-process | the lane engine in-process too: [lane on Rex](orchestration.md#lane-on-rex) |
-| `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `internal/heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
+| `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar, a holder "heavy: slot N/M" (#147) | `internal/heavy` in-process too; a waiter or a holder shows its badge as an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
 | `loomux-service` | the Herdr service entry in-process (`--as=herdr-service`) | the Rex service entry in-process: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
 | `loomux-job` | the Herdr job entry in-process (`--as=herdr-job`) | the Rex job entry in-process: both over `internal/job`, [loomux-job](#loomux-job) |
 | `loomux backend [--json]` | which backend, and why (its source) | |
