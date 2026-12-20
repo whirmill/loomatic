@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -453,6 +454,8 @@ func TestTheStateFileWatcherWakesOnAnAtomicReplaceNativelyAndByAForcedPoll(t *te
 	native := "poll"
 	if isBSD {
 		native = "kqueue"
+	} else if runtime.GOOS == "linux" {
+		native = "inotify"
 	}
 	for _, test := range []struct {
 		force bool

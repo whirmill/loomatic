@@ -1,5 +1,5 @@
-# discord: the opt-in loomcord CLI (cmd/loomcord, #334; formerly discord-bot, its former name linked to it for one
-# release), its packages in internal/, a Go unit of the port (#303, #305), built by the bootstrap's discord component
+# discord: the opt-in loomcord CLI (cmd/loomcord, #334; formerly discord-bot, a name it refuses since v0.4.0), its
+# packages in internal/, a Go unit of the port (#303, #305), built by the bootstrap's discord component
 # with the pinned Go. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths) is this directory, the Go
 # module's files and these declarations.
 # Runtime couplings to other Loomatic CLIs: none.

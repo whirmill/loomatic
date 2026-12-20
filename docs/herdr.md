@@ -67,9 +67,9 @@ adds no scheduler, implicit paid calls or automatic permission handling.
 
 The lane engine is the mux component's `lane` (in-process on Herdr and Rex: the loomux binary,
 `tools/loomux/internal/lane`). The Herdr library the engine and `loomux-service` and `loomux-job` on Herdr use is in the
-same binary (`tools/loomux/internal/provider`). `herdr-service` and `herdr-job` are no longer public commands (#334):
-`loomux-service` and `loomux-job` run their Herdr entries in-process, and for one compatibility release the herdr
-component still links the former names to `~/.local/bin/loomux` ([Former command names](cleanup.md#former-command-names)). The former copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
+same binary (`tools/loomux/internal/provider`). `herdr-service` and `herdr-job` are no longer commands (#334):
+`loomux-service` and `loomux-job` run their Herdr entries in-process; their former links, installed until v0.3.0, are
+refused by the binary and removed by hand ([Former command names](cleanup.md#former-command-names)). The former copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py`), the former guard shim in `~/.local/lib/herdr` and, after the loomux release, the mux Python in
 `~/.local/lib/mux` are removed by hand ([cleanup.md](cleanup.md)).
 
@@ -190,27 +190,28 @@ with the Herdr provider, whose shell execs the runner (`loomux --as=herdr-servic
 identity. The runner runs the command (as a program, not a shell function or
 alias), records each exit and shows a Herdr notification with the code, the
 last output line (the last one that is not a debug line such as `ssh -v`'s
-`debug1:`, so the real reason shows) and `herdr-service restart <name>`; after
+`debug1:`, so the real reason shows) and `loomux-service restart <name>`; after
 a `stop` it stays quiet. When the command is over for good the pane's shell is
 your login shell. A pane that goes away without `stop` (closed by hand, its
 shell ended) is recorded by the runner's own SIGHUP, else reported by the
 laneguard plugin, with the same restart command.
 
-A pane started by an older herdr-service runs the line it typed into the
-pane's zsh, `{ herdr-service run <name> --token T -- <command> } always
-{ herdr-service exited <name> $? --token T --proto 2 }` (in a `while` loop with
-`--respawn`): its `run`, `exited` and `shell` calls keep working after the
-upgrade (the service runner's hooks of an older pane, recognised by the shell
-identity its record keeps), and so do `stop`, `list`, `restart` and the
-laneguard hook on it, until it is restarted.
+A pane started by an older herdr-service (before v0.1.0) runs the line it typed
+into the pane's zsh, `{ herdr-service run <name> --token T -- <command> } always
+{ herdr-service exited <name> $? --token T --proto 2 }`: since v0.4.0 those
+hooks are refused with the `herdr-service` name, so its exits are no longer
+recorded nor respawned; `stop`, `list`, `restart` (which moves it to the current
+runner) and the laneguard hook still work on it, recognised by the shell
+identity its record keeps ([Former command names](cleanup.md#former-command-names)
+lists them).
 
 A service started from a delegated lane runs its command with that lane's
 markers: the record keeps the lane (`lane`: its name, or `(unnamed)` for a lane
 whose name is gone) and the runner gives the command `LOOMATIC_LANE` (never empty)
 and `LOOMATIC_LANE_SERVICE`. When the command is over, the pane's shell is the
 lane's too: a login shell with the same markers, as on Rex. `--machine` (or any abbreviation of it)
-forwards the lane's name to the other machine (its `herdr-service` for this compatibility release, with
-`LOOMUX_BACKEND=herdr`; `loomux-service` from the next), which does the
+forwards the lane's name to the other machine (its `loomux-service`, with
+`LOOMUX_BACKEND=herdr`; a coordinator on v0.3.0 sent `herdr-service`, which v0.4.0 refuses), which does the
 same (an older one, which does not know the forwarded option, refuses the start).
 
 Ctrl-C typed by hand in the pane stops the service for good: the
@@ -258,11 +259,7 @@ new pane remains inspectable; when there was a previous spec, `restart` retries
 it. `list` distinguishes `stopped` (only a retained spec) from `gone` (a missing
 service pane; `gone (closed by hand at <time>)` when its pane was closed by
 hand), `running`, `down, respawn in N s`, `exited (code N at <time>,
-shell idle)` and `stopping`, and prints the restart or stop command. The typed
-line carries its hook protocol (`--proto 2`);
-a pane typed by an older herdr-service (no `--proto`) keeps working with
-transition notifications, its own fixed `sleep` and no give-up, but needs one
-`restart` for backoff and the Ctrl-C rule. `--machine` runs over SSH with
+shell idle)` and `stopping`, and prints the restart or stop command. `--machine` runs over SSH with
 `ConnectTimeout=10` and `ServerAlive` (15 s × 4), so a machine that freezes
 ends the command within about a minute.
 
@@ -307,7 +304,7 @@ covers preferences, the native keys, backup, dry-run and runtime preservation wi
 a live server or sound; `tools/loomux/internal/lane`'s tests cover `lane`; `tools/installer/internal/app/orchestration_test.go`
 the orchestration skill and the Codex lane hooks; `tools/loomux/internal/autoname` and
 `tools/loomux/internal/lane/laneguard_test.go` the two plugins (their manifests' commands run loomux, or nothing without
-it; laneguard's handler in `guard*_test.go`) and `herdr-service` on the panes an older one started (the generic service
+it; laneguard's handler in `guard*_test.go`) and the Herdr service entry on the panes an older herdr-service started (the generic service
 in `tools/loomux/internal/service`); `tools/loomux/internal/job` the job core of `loomux-job` on Herdr and
 `tools/loomux/internal/provider/contract_*_test.go` the Herdr provider's primitives;
 `tools/installer/internal/app/herdr_agents_test.go` the agent-integration step; and `tools/loomux/internal/heavy` the
@@ -317,8 +314,8 @@ part, `check_herdr_runtime.py`: CLI help, config check and installed helpers, no
 installed CLI still has every command, flag, value and JSON field the helpers use
 (lanes, services, jobs, the plugins, agy lanes, the machine, status and
 config commands), plus the event subscriptions lane uses on the socket, and that
-`herdr config check` passes on the managed config and the loomux binary is installed with the herdr component's links
-to it (the former names `herdr-service`, `herdr-job`, for one release); it mutates nothing.
+`herdr config check` passes on the managed config and the loomux binary is installed (the herdr component links no
+name to it since v0.4.0); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a

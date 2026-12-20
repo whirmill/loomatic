@@ -3,7 +3,6 @@ package service
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/whirmill/loomatic/internal/cli"
@@ -22,21 +21,19 @@ func FloatValue(value string) (float64, error) {
 }
 
 type parsed struct {
-	top, start, restart, stop, list, run, closed, exited, shell *cli.Parser
-	name, cwd, ready, workspace, machine, laneGuard, laneAllow  string
-	token, pane, closedName, closedToken, code, lane            string
-	names                                                       []string
-	timeoutS, respawn                                           float64
-	respawnFlag                                                 bool
-	proto                                                       int
-	readyOption, timeoutOption, respawnOption, workspaceOption  *cli.Option
-	restartWorkspace, laneGuardOption, closedNameOption         *cli.Option
-	closedTokenOption, restartGuard                             *cli.Option
+	top, start, restart, stop, list, run, closed               *cli.Parser
+	name, cwd, ready, workspace, machine, laneGuard, laneAllow string
+	token, pane, closedName, closedToken                       string
+	names                                                      []string
+	timeoutS, respawn                                          float64
+	readyOption, timeoutOption, respawnOption, workspaceOption *cli.Option
+	restartWorkspace, laneGuardOption, closedNameOption        *cli.Option
+	closedTokenOption, restartGuard                            *cli.Option
 }
 
 // Parser is the command line: the entry's help, the four commands, and the hidden runner and hooks.
 func (c *Core) Parser() *parsed {
-	p := &parsed{timeoutS: 60, proto: 1}
+	p := &parsed{timeoutS: 60}
 	entry := c.Entry
 	description, epilog, _ := strings.Cut(entry.Doc, "\n\n")
 	top := cli.New(entry.Prog, description)
@@ -81,23 +78,10 @@ func (c *Core) Parser() *parsed {
 	p.closed.Arg(&p.pane, "pane", cli.One, "")
 	p.closedNameOption = p.closed.String(&p.closedName, "", "--name")
 	p.closedTokenOption = p.closed.String(&p.closedToken, "", "--token")
-	if entry.LegacyHooks {
-		// The hooks a pane herdr-service started before the generic runner still types.
-		p.exited = top.CommandWithoutHelp("exited")
-		p.exited.Arg(&p.name, "name", cli.One, "")
-		p.exited.Arg(&p.code, "code", cli.One, "")
-		p.exited.Flag(&p.respawnFlag, "", "--respawn")
-		p.exited.String(&p.token, "", "--token").Required()
-		p.exited.Int(&p.proto, "", "--proto")
-		p.shell = top.CommandWithoutHelp("shell")
-		p.shell.Arg(&p.name, "name", cli.One, "")
-		p.shell.String(&p.token, "", "--token").Required()
-		p.shell.String(&p.lane, "", "--lane").Required()
-	}
 	return p
 }
 
-// Main is the command line of loomux-service (herdr-service) on this provider: the exit status.
+// Main is the command line of loomux-service on this provider: the exit status.
 func (c *Core) Main(argv []string) (code int) {
 	p := c.Parser()
 	split := len(argv)
@@ -125,21 +109,9 @@ func (c *Core) Main(argv []string) (code int) {
 		return cli.ExitUsage
 	}
 	action := p.top.Chosen().Name()
-	if len(extra) > 0 && action != "exited" {
+	if len(extra) > 0 {
 		p.top.PrintError("unrecognized arguments: " + strings.Join(extra, " "))
 		return cli.ExitUsage
-	}
-	exitCode := 0
-	if action == "exited" {
-		value, err := strconv.Atoi(strings.TrimSpace(p.code))
-		if err != nil {
-			p.exited.PrintError(fmt.Sprintf("argument code: invalid int value: %s", jsonvalue.Quote(p.code)))
-			return cli.ExitUsage
-		}
-		exitCode = value
-	}
-	if len(extra) > 0 { // a newer line's hook arguments (`exited`): an unknown protocol
-		p.proto = max(p.proto, 3)
 	}
 	var names []string
 	switch action {
@@ -149,7 +121,7 @@ func (c *Core) Main(argv []string) (code int) {
 		if p.closedNameOption.Given() && p.closedName != "" {
 			names = []string{p.closedName}
 		}
-	case "start", "restart", "run", "exited", "shell":
+	case "start", "restart", "run":
 		names = []string{p.name}
 	}
 	for _, name := range names {
@@ -217,18 +189,7 @@ func (c *Core) Main(argv []string) (code int) {
 		}
 		err = c.Closed(p.pane, p.closedName, p.closedToken, p.closedTokenOption.Given())
 	case action == "run":
-		if c.Entry.LegacyHooks && legacy(c.Store.Read(p.name)) {
-			return c.legacyRun(p.name, p.token, command)
-		}
 		return c.NewRunner(p.name, p.token, command).Run()
-	case action == "exited":
-		return c.legacyExited(p.name, exitCode, p.respawnFlag, p.token, p.proto)
-	case action == "shell":
-		lane := p.lane
-		if lane == "" {
-			lane = shared.UnnamedLane
-		}
-		return c.laneShell(jsonvalue.NewObject("name", lane), nil)
 	default:
 		err = fail("no %s on %s", action, c.Provider.Name())
 	}

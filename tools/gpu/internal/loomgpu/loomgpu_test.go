@@ -1,7 +1,7 @@
 package loomgpu
 
-// loomgpu's dispatch (#334): its subcommands, the profiles commands, the former command names a kit links to it, --as=
-// and its usage errors.
+// loomgpu's dispatch (#334): its subcommands, the profiles commands, --as= and its usage errors (the former command
+// names the kits linked to it until v0.3.0 among them).
 
 import (
 	"bytes"
@@ -41,18 +41,8 @@ func TestEachNameRunsItsCommandWithItsArguments(t *testing.T) {
 		{[]string{"loomgpu", "profiles", "vast", "list"}, vast.Main, []string{"list"}},
 		{[]string{"loomgpu", "profiles", "azure", "config"}, azure.Main, []string{"config"}},
 		{[]string{"loomgpu", "profiles", "colab", "pi-sync"}, colab.Main, []string{"pi-sync"}},
-		// The former names, links to loomgpu for one release: the arguments as they were.
-		{[]string{"/home/u/.local/bin/gpu-provider", "plan", "vast"}, iface.Main, []string{"plan", "vast"}},
-		{[]string{"gpu-helper", "session-known", "s", "f"}, helper.Main, []string{"session-known", "s", "f"}},
-		{[]string{"gpu-bench", "--json"}, bench.Main, []string{"--json"}},
-		{[]string{"gpu-eval", "--list-tasks"}, eval.Main, []string{"--list-tasks"}},
-		{[]string{"vast-profiles", "env", "p"}, vast.Main, []string{"env", "p"}},
-		{[]string{"azure-profiles", "guard-time", "1"}, azure.Main, []string{"guard-time", "1"}},
-		{[]string{"colab-profiles", "cancel-job", "s"}, colab.Main, []string{"cancel-job", "s"}},
-		// --as= names the command whatever the binary's name; a former name's command takes the rest as it is.
-		{[]string{"anything", "--as=gpu-helper", "at", "0"}, helper.Main, []string{"at", "0"}},
+		// --as=loomgpu names it whatever the binary's name.
 		{[]string{"gpu-helper", "--as=loomgpu", "profiles", "vast", "list"}, vast.Main, []string{"list"}},
-		{[]string{"gpu-helper", "provider"}, helper.Main, []string{"provider"}},
 	} {
 		command, argv, help, err := Resolve(item.args)
 		if err != nil || help || !same(command.Main, item.main) || !slices.Equal(argv, item.argv) {
@@ -61,25 +51,29 @@ func TestEachNameRunsItsCommandWithItsArguments(t *testing.T) {
 	}
 }
 
-func TestFormerNamesAreExactlyTheKitsCommandsOfThePreviousRelease(t *testing.T) {
-	want := []string{"azure-profiles", "colab-profiles", "gpu-bench", "gpu-eval", "gpu-helper", "gpu-provider",
-		"vast-profiles"}
-	var got []string
-	for name := range Former {
-		got = append(got, name)
-	}
-	if slices.Sort(got); !slices.Equal(got, want) {
-		t.Errorf("former names %q", got)
+// #334 (v0.4.0): the former command names the kits linked to loomgpu until v0.3.0 are refused as any unknown name,
+// as the binary's name or as --as=.
+func TestTheFormerNamesAreRefused(t *testing.T) {
+	for _, name := range []string{"gpu-provider", "gpu-helper", "gpu-bench", "gpu-eval", "vast-profiles",
+		"azure-profiles", "colab-profiles"} {
+		for _, args := range [][]string{{"/home/u/.local/bin/" + name, "describe"}, {"loomgpu", "--as=" + name, "x"}} {
+			var stdout, stderr bytes.Buffer
+			code := Run(args, kit.Deps{Stdout: &stdout, Stderr: &stderr, Environ: []string{}})
+			if code != 2 || stdout.Len() != 0 ||
+				stderr.String() != "loomgpu: unknown command name \""+name+"\" (expected loomgpu)\n" {
+				t.Errorf("%q: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+			}
+		}
 	}
 }
 
 func TestOnlyTheBenchIsTheBench(t *testing.T) {
-	for _, args := range [][]string{{"loomgpu", "bench"}, {"gpu-bench"}} {
+	for _, args := range [][]string{{"loomgpu", "bench"}, {"x", "--as=loomgpu", "bench"}} {
 		if command, _, _, _ := Resolve(args); !command.Bench() {
 			t.Errorf("%q is not the bench", args)
 		}
 	}
-	for _, args := range [][]string{{"loomgpu", "helper"}, {"gpu-eval"}, {"loomgpu", "profiles", "vast"}} {
+	for _, args := range [][]string{{"loomgpu", "helper"}, {"loomgpu", "eval"}, {"loomgpu", "profiles", "vast"}} {
 		if command, _, _, _ := Resolve(args); command.Bench() {
 			t.Errorf("%q is the bench", args)
 		}
@@ -116,10 +110,10 @@ func TestHelpPrintsTheUsageAndExits0(t *testing.T) {
 	}
 }
 
-// The dispatch runs the command: loomgpu helper and the former gpu-helper answer the same.
+// The dispatch runs the command: loomgpu helper, under its name or as --as=loomgpu.
 func TestRunRunsTheResolvedCommand(t *testing.T) {
-	for _, args := range [][]string{{"loomgpu", "helper", "vast-listed", "5"}, {"gpu-helper", "vast-listed", "5"},
-		{"x", "--as=gpu-helper", "vast-listed", "5"}} {
+	for _, args := range [][]string{{"loomgpu", "helper", "vast-listed", "5"},
+		{"x", "--as=loomgpu", "helper", "vast-listed", "5"}} {
 		var stdout, stderr bytes.Buffer
 		code := Run(args, kit.Deps{Stdin: strings.NewReader(`[{"id": 5}]`), Stdout: &stdout, Stderr: &stderr,
 			Environ: []string{}})

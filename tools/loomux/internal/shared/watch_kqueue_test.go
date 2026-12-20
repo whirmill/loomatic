@@ -15,14 +15,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func openDescriptors(t *testing.T) int {
-	entries, err := os.ReadDir("/dev/fd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(entries)
-}
-
 // test_removing_a_watched_directory_breaks_the_kqueue_watch_for_good
 func TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "records")
@@ -43,7 +35,7 @@ func TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood(t *testing.T) {
 	if answers[len(answers)-1] != WatchBroken {
 		t.Fatalf("a removed watched directory must break the watch: %v", answers)
 	}
-	if watch.kq != nil || openDescriptors(t) != before {
+	if watch.native != nil || openDescriptors(t) != before {
 		t.Fatal("a broken watch keeps descriptors")
 	}
 	if watch.Next(0.3) != WatchBroken || watch.Next(0.3) != WatchBroken {
@@ -58,14 +50,14 @@ func TestABrokenKqueueWatchReleasesItsDescriptorsAndStaysBroken(t *testing.T) {
 	os.WriteFile(target, []byte("{}"), 0o644)
 	before := openDescriptors(t)
 	watch := newWatcher(t, []string{target}, "kqueue")
-	if len(watch.kq.directories) != 1 || len(watch.kq.files) != 1 || openDescriptors(t) != before+3 {
-		t.Fatalf("not one kqueue, one directory and one file: %+v", watch.kq)
+	if len(watch.native.directories) != 1 || len(watch.native.files) != 1 || openDescriptors(t) != before+3 {
+		t.Fatalf("not one kqueue, one directory and one file: %+v", watch.native)
 	}
-	unix.Close(watch.kq.kq) // the kqueue fails: EBADF
+	unix.Close(watch.native.kq) // the kqueue fails: EBADF
 	if watch.Next(1) != WatchBroken {
 		t.Fatal("not broken")
 	}
-	if watch.kq != nil || openDescriptors(t) != before {
+	if watch.native != nil || openDescriptors(t) != before {
 		t.Fatalf("descriptors kept: %d, before %d", openDescriptors(t), before)
 	}
 	for range 3 {
@@ -86,8 +78,8 @@ func TestAMissingParentDirectoryReleasesWhatTheKqueueWatchOpened(t *testing.T) {
 	before := openDescriptors(t)
 	watch := NewFileWatcher([]string{first, filepath.Join(base, "missing/b.json")}, false)
 	defer watch.Close()
-	if watch.Mode() != "poll" || watch.kq != nil || openDescriptors(t) != before {
-		t.Fatalf("mode %s, kq %v, descriptors %d (before %d)", watch.Mode(), watch.kq, openDescriptors(t), before)
+	if watch.Mode() != "poll" || watch.native != nil || openDescriptors(t) != before {
+		t.Fatalf("mode %s, native %v, descriptors %d (before %d)", watch.Mode(), watch.native, openDescriptors(t), before)
 	}
 }
 
@@ -97,10 +89,10 @@ func TestTheKqueueIsCloseOnExec(t *testing.T) {
 	directory := t.TempDir()
 	watch := NewFileWatcher([]string{filepath.Join(directory, "job.json")}, false)
 	defer watch.Close()
-	if watch.Mode() != "kqueue" || watch.kq == nil {
+	if watch.Mode() != "kqueue" || watch.native == nil {
 		t.Fatalf("mode %s", watch.Mode())
 	}
-	flags, err := unix.FcntlInt(uintptr(watch.kq.kq), unix.F_GETFD, 0)
+	flags, err := unix.FcntlInt(uintptr(watch.native.kq), unix.F_GETFD, 0)
 	if err != nil || flags&unix.FD_CLOEXEC == 0 {
 		t.Fatalf("kqueue flags %#x: %v", flags, err)
 	}

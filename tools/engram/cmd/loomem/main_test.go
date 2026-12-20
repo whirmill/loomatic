@@ -105,13 +105,9 @@ func TestPortableCopyAndNoCredentialsForwarded(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "personal")); err == nil {
 		t.Fatal("the personal store was created")
 	}
-	// #334: the hook through its former name's link (agent-memory-hook -> loomem) re-runs this binary as the memory
-	// CLI and injects its recall, as `loomem hook claude` does.
-	if err := os.Symlink("loomem", filepath.Join(filepath.Dir(installed), "agent-memory-hook")); err != nil {
-		t.Fatal(err)
-	}
+	// #334: the hook re-runs this binary as the memory CLI and injects its recall.
 	payload, _ := json.Marshal(map[string]any{"hook_event_name": "SessionStart", "source": "startup", "cwd": repo})
-	for _, argv := range [][]string{{"agent-memory-hook", "claude"}, {"loomem", "hook", "claude"}} {
+	for _, argv := range [][]string{{"loomem", "hook", "claude"}} {
 		command := exec.Command(filepath.Join(filepath.Dir(installed), argv[0]), argv[1:]...)
 		command.Dir = repo
 		command.Env = gokit.With(gokit.Env(t), asMain+"=1", "PI_ENGRAM_HOME="+root, "PI_ENGRAM_SYNC=manual")
@@ -125,9 +121,9 @@ func TestPortableCopyAndNoCredentialsForwarded(t *testing.T) {
 	}
 }
 
-// #334: loomem runs the command its name says, or the one a first --as=<name> names: loomem and the former names
-// agent-memory and pi-memory the memory CLI (its usage names the command run), `loomem hook <harness>` and the former
-// agent-memory-hook the hook (Antigravity's always answers a JSON object); any other name is refused.
+// #334: loomem runs the memory CLI as loomem, or as a first --as=loomem, and `loomem hook <harness>` the hook
+// (Antigravity's always answers a JSON object); any other name is refused, the former names agent-memory, pi-memory
+// and agent-memory-hook included (links an earlier sync left: no longer installed since v0.4.0).
 func TestLoomemRunsTheCommandItsNameSays(t *testing.T) {
 	self, _ := os.Executable()
 	bin := filepath.Join(gokit.Home(t), "bin")
@@ -153,18 +149,27 @@ func TestLoomemRunsTheCommandItsNameSays(t *testing.T) {
 		}
 		return code, stdout.String(), stderr.String()
 	}
-	for _, name := range []string{"loomem", "agent-memory", "pi-memory"} {
-		if code, stdout, _ := run(name, "--help"); code != 0 || !strings.HasPrefix(stdout, "usage: "+name+" ") {
-			t.Errorf("%s --help: %d %q", name, code, stdout)
-		}
+	if code, stdout, _ := run("loomem", "--help"); code != 0 || !strings.HasPrefix(stdout, "usage: loomem ") {
+		t.Errorf("loomem --help: %d %q", code, stdout)
 	}
-	if code, stdout, _ := run("loomem", "--as=pi-memory", "--help"); code != 0 || !strings.HasPrefix(stdout, "usage: pi-memory ") {
-		t.Errorf("--as=pi-memory --help: %d %q", code, stdout)
+	if code, stdout, _ := run("memory", "--as=loomem", "--help"); code != 0 || !strings.HasPrefix(stdout, "usage: loomem ") {
+		t.Errorf("--as=loomem --help: %d %q", code, stdout)
 	}
-	for _, argv := range [][]string{{"loomem", "hook", "antigravity"}, {"agent-memory-hook", "antigravity"},
-		{"loomem", "--as=agent-memory-hook", "antigravity"}, {"agent-memory", "hook", "antigravity"}} {
+	for _, argv := range [][]string{{"loomem", "hook", "antigravity"}, {"memory", "--as=loomem", "hook", "antigravity"}} {
 		if code, stdout, _ := run(argv[0], argv[1:]...); code != 0 || stdout != "{}\n" {
 			t.Errorf("%q: %d %q", argv, code, stdout)
+		}
+	}
+	for _, argv := range [][]string{{"agent-memory", "--help"}, {"pi-memory", "--help"}, {"agent-memory-hook", "claude"},
+		{"agent-memory", "hook", "antigravity"}, {"loomem", "--as=pi-memory", "--help"},
+		{"loomem", "--as=agent-memory-hook", "antigravity"}} {
+		name := argv[0]
+		if strings.HasPrefix(argv[1], "--as=") {
+			name = strings.TrimPrefix(argv[1], "--as=")
+		}
+		if code, stdout, stderr := run(argv[0], argv[1:]...); code != 2 || stdout != "" ||
+			stderr != "loomem: unknown command name \""+name+"\" (expected loomem)\n" {
+			t.Errorf("%q: %d %q %q", argv, code, stdout, stderr)
 		}
 	}
 	if code, stdout, _ := run("loomem", "hook", "claude"); code != 0 || stdout != "" {
@@ -176,9 +181,9 @@ func TestLoomemRunsTheCommandItsNameSays(t *testing.T) {
 }
 
 // #334: the memory CLI's background sync re-runs this binary with --as=loomem first, so it runs the memory CLI
-// whatever name the binary or its link has (a copy named agent-memory-hook would otherwise run the hook).
+// whatever name the binary or its link has.
 func TestTheBackgroundSyncReRunsLoomemByItsInternalName(t *testing.T) {
-	for _, name := range []string{"loomem", "agent-memory", "pi-memory"} {
+	for _, name := range []string{"loomem"} {
 		deps := memoryDeps(name)
 		if deps.Prog != name || deps.Executable == "" || !slices.Equal(deps.ExecutableArgs, []string{"--as=loomem"}) {
 			t.Errorf("%s: %+v", name, deps)

@@ -3,8 +3,8 @@ package repo
 // The port of test_engram_component.py (#312): the engram-memory component's real sources, what the installer's suites
 // (on a fixture repository) cannot check on stand-ins. The component is a default on every platform, its go sync roots
 // name the checkout's Go command package (loomem, #334), and every harness gets the one engram-memory skill, which
-// names the loomem command and its former names agent-memory and pi-memory. The installer's tables (engramcfg.Files, antigravitycfg.ExtraSkills)
-// are read from their Go source.
+// names the loomem command alone (#334: its former names are no longer installed since v0.4.0). The installer's tables
+// (engramcfg.Files, antigravitycfg.ExtraSkills) are read from their Go source.
 
 import (
 	"path/filepath"
@@ -53,8 +53,9 @@ func TestOneEngramSkillSourceForEveryHarness(t *testing.T) {
 	if !strings.HasPrefix(text, "---\nname: engram-memory\n") {
 		t.Error("engram-memory lost its front matter")
 	}
-	if !strings.Contains(text, "The CLI is `loomem` (its former names `agent-memory` and `pi-memory`") {
-		t.Error("the skill does not name loomem and its former names")
+	if !strings.Contains(text, "The CLI is `loomem`.") || strings.Contains(text, "agent-memory") ||
+		strings.Contains(text, "pi-memory") {
+		t.Error("the skill does not name loomem alone (#334: its former names are no longer installed)")
 	}
 	if committed := strings.Fields(gitOutput(t, "-C", repoRoot(t), "ls-files", "*/engram-memory/SKILL.md")); !slices.Equal(committed, []string{source}) {
 		t.Errorf("committed copies: %v", committed)

@@ -1220,7 +1220,9 @@ func TestABareCleanInsideALaneTouchesOnlyItsOwnJobs(t *testing.T) {
 	r.runJob("job-b", []string{"sh", "-c", "exit 2"}, nil, "LOOMATIC_LANE=lane-b")
 	r.runJob("job-c", []string{"true"}, nil)
 	for _, name := range []string{"job-a", "job-b", "job-c"} {
-		r.wait(name)
+		r.wait(name) // a native watch wakes on the record, before the runner closes its pane: wait for that too
+		pane := fmt.Sprint(r.record(name).Value("pane_id"))
+		r.waitFor(name+"'s pane to close", func() bool { return !r.isOpen(pane) })
 	}
 	r.fabricate("job-old", "failed", 60)
 	inLane := r.cli([]string{"clean"}, "LOOMATIC_LANE=lane-a")

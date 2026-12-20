@@ -1,9 +1,8 @@
 package main
 
 // The installed binary (#334): a copy of this test binary as ~/.local/bin/loomgpu (LOOMGPU_TEST_MAIN set: it runs
-// main), with the former names linked to it as the kit components link them (relative symlinks in its directory). A
-// launcher session started before the rename runs gpu-helper by bare name, and colab's ProxyCommand refuses SSH
-// without it: through the link it runs loomgpu helper.
+// main), and the former names linked to it as the kit components linked them until v0.3.0 (relative symlinks in its
+// directory), which it refuses since v0.4.0.
 
 import (
 	"io"
@@ -86,46 +85,52 @@ func run(t *testing.T, bin, stdin string, command ...string) result {
 	return result{code, stdout.String(), stderr.String()}
 }
 
-func TestTheFormerNamesRunTheirCommandsThroughTheirLinks(t *testing.T) {
-	bin := installed(t, "gpu-provider", "gpu-helper", "gpu-bench", "gpu-eval", "vast-profiles", "azure-profiles",
-		"colab-profiles")
+// loomgpu runs each command: the helper (as the launchers' flow.sh and proxy.sh run it), the provider interface, the
+// eval's task list, the bench and each profiles command.
+func TestLoomgpuRunsItsCommands(t *testing.T) {
+	bin := installed(t)
 	sessions := filepath.Join(bin, "sessions.json")
 	if err := os.WriteFile(sessions, []byte(`{"llm": {}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// By bare name, as flow.sh and the former proxy.sh run it; and as loomgpu helper.
-	for _, command := range [][]string{{"gpu-helper", "session-known", "llm", sessions},
-		{"loomgpu", "helper", "session-known", "llm", sessions}} {
-		if got := run(t, bin, "", command...); got.code != 0 {
-			t.Errorf("%q: %+v", command, got)
-		}
-		absent := append(append([]string{}, command[:len(command)-2]...), "other", sessions)
-		if got := run(t, bin, "", absent...); got.code != 1 {
-			t.Errorf("%q: %+v", absent, got)
-		}
+	if got := run(t, bin, "", "loomgpu", "helper", "session-known", "llm", sessions); got.code != 0 {
+		t.Errorf("session-known llm: %+v", got)
 	}
-	for _, command := range [][]string{{"gpu-helper", "vast-listed", "5"}, {"loomgpu", "helper", "vast-listed", "5"}} {
-		if got := run(t, bin, `[{"id": 5}]`, command...); got.code != 0 || got.stdout != "yes\n" {
-			t.Errorf("%q: %+v", command, got)
-		}
+	if got := run(t, bin, "", "loomgpu", "helper", "session-known", "other", sessions); got.code != 1 {
+		t.Errorf("session-known other: %+v", got)
+	}
+	if got := run(t, bin, `[{"id": 5}]`, "loomgpu", "helper", "vast-listed", "5"); got.code != 0 || got.stdout != "yes\n" {
+		t.Errorf("vast-listed: %+v", got)
 	}
 	// The provider interface: no kit installed, no provider.
-	for _, command := range [][]string{{"gpu-provider", "describe"}, {"loomgpu", "provider", "describe"}} {
-		if got := run(t, bin, "", command...); got.code != 0 || !strings.Contains(got.stdout, `"providers": []`) {
-			t.Errorf("%q: %+v", command, got)
+	if got := run(t, bin, "", "loomgpu", "provider", "describe"); got.code != 0 ||
+		!strings.Contains(got.stdout, `"providers": []`) {
+		t.Errorf("provider describe: %+v", got)
+	}
+	if got := run(t, bin, "", "loomgpu", "eval", "--list-tasks"); got.code != 0 || got.stdout == "" {
+		t.Errorf("eval --list-tasks: %+v", got)
+	}
+	if got := run(t, bin, "", "loomgpu", "bench", "--help"); got.code != 0 || !strings.Contains(got.stdout, "--url") {
+		t.Errorf("bench --help: %+v", got)
+	}
+	// Each profiles command answers as itself: a usage error.
+	for _, provider := range []string{"vast", "azure", "colab"} {
+		if got := run(t, bin, "", "loomgpu", "profiles", provider, "no-such-command"); got.code == 0 || got.stderr == "" {
+			t.Errorf("%s: %+v", provider, got)
 		}
 	}
-	// The eval's task list under its former name and its new one, the same.
-	former, current := run(t, bin, "", "gpu-eval", "--list-tasks"), run(t, bin, "", "loomgpu", "eval", "--list-tasks")
-	if former.code != 0 || former.stdout == "" || former.stdout != current.stdout {
-		t.Errorf("gpu-eval %+v, loomgpu eval %+v", former, current)
-	}
-	// Each profiles command answers as itself: a usage error names its own subcommands.
-	for _, provider := range []string{"vast", "azure", "colab"} {
-		former := run(t, bin, "", provider+"-profiles", "no-such-command")
-		current := run(t, bin, "", "loomgpu", "profiles", provider, "no-such-command")
-		if former.code == 0 || former.code != current.code || former.stderr != current.stderr {
-			t.Errorf("%s: former %+v, current %+v", provider, former, current)
+}
+
+// #334 (v0.4.0): a former name's link an earlier sync left (a launcher session started before the rename runs
+// gpu-helper by bare name) is refused, exit 2, running nothing.
+func TestTheFormerNamesAreRefusedThroughTheirLinks(t *testing.T) {
+	names := []string{"gpu-provider", "gpu-helper", "gpu-bench", "gpu-eval", "vast-profiles", "azure-profiles",
+		"colab-profiles"}
+	bin := installed(t, names...)
+	for _, name := range names {
+		if got := run(t, bin, "", name, "--help"); got.code != 2 || got.stdout != "" ||
+			got.stderr != "loomgpu: unknown command name \""+name+"\" (expected loomgpu)\n" {
+			t.Errorf("%s: %+v", name, got)
 		}
 	}
 }
@@ -140,22 +145,12 @@ func TestLoomgpuWithoutACommandIsAUsageError(t *testing.T) {
 	}
 }
 
-// PR #354 review: gpu-bench runs the bench through its link, as loomgpu bench does.
-func TestGpuBenchRunsTheBenchThroughItsLink(t *testing.T) {
-	bin := installed(t, "gpu-bench")
-	former, current := run(t, bin, "", "gpu-bench", "--help"), run(t, bin, "", "loomgpu", "bench", "--help")
-	if former.code != 0 || !strings.Contains(former.stdout, "--url") || former.stdout != current.stdout ||
-		former.stderr != current.stderr {
-		t.Errorf("gpu-bench %+v, loomgpu bench %+v", former, current)
-	}
-}
-
-// Ctrl-C ends a bench run with exit 130 (the Python's KeyboardInterrupt), under its name and its former one: the run
-// is waiting on an endpoint that never answers when the interrupt arrives.
+// Ctrl-C ends a bench run with exit 130 (the Python's KeyboardInterrupt): the run is waiting on an endpoint that never
+// answers when the interrupt arrives.
 func TestAnInterruptedBenchExits130(t *testing.T) {
-	for _, command := range [][]string{{"loomgpu", "bench"}, {"gpu-bench"}} {
+	for _, command := range [][]string{{"loomgpu", "bench"}} {
 		t.Run(command[0], func(t *testing.T) {
-			bin := installed(t, "gpu-bench")
+			bin := installed(t)
 			reached := make(chan struct{}, 16)
 			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
