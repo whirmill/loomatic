@@ -198,7 +198,7 @@ func TestThePauseEndsAtOnceOnASignal(t *testing.T) {
 					syscall.Kill(os.Getpid(), signum)
 				})
 				began := time.Now()
-				again := runner.pause(5)
+				again := runner.pause(5, Now())
 				ended := time.Now()
 				if again {
 					t.Fatalf("the pause ran its whole delay (%v)", ended.Sub(began))
@@ -240,7 +240,7 @@ func TestThePauseIgnoresAnEarlierInterruptAndSleepsItsDelay(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 			began := time.Now()
-			if !runner.pause(0.3) {
+			if !runner.pause(0.3, Now()) {
 				t.Fatal("an earlier interrupt ended the pause")
 			}
 			if took := time.Since(began); took < 300*time.Millisecond || took >= 600*time.Millisecond {

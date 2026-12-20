@@ -441,6 +441,7 @@ func (r *Runner) Run() int {
 		if r.hungUp.Load() {
 			break
 		}
+		checked := Now() // an interrupt noted from here on is the pause's (the child may send one just before it exits)
 		again, delay, why := r.exited(code, r.interruptedSince(runStart) || code == 130)
 		if !again {
 			r.say(fmt.Sprintf("exited with %s; not run again (%s)", ExitText(code), why))
@@ -448,7 +449,7 @@ func (r *Runner) Run() int {
 		}
 		r.say(fmt.Sprintf("exited with %s; runs again in %s s (Ctrl-C stops it for good)", ExitText(code),
 			jsonvalue.FormatG(delay)))
-		if !r.pause(delay) {
+		if !r.pause(delay, checked) {
 			if !r.hungUp.Load() {
 				latest := r.core.Store.Read(r.name)
 				why := "interrupted while it waited to respawn"
@@ -558,16 +559,16 @@ func (r *Runner) exited(code int, interrupted bool) (bool, float64, string) {
 }
 
 // pause sleeps the respawn delay; false when a Ctrl-C (by hand or a stop) or a hangup ends the loop: the signal wakes
-// it at once (an interrupt noted before the pause began does not count).
-func (r *Runner) pause(delay float64) bool {
-	began := Now()
-	until := began + delay
+// it at once. An interrupt counts from since, the exit check of the run it follows (one noted before that was the
+// check's), even when noted before the pause began.
+func (r *Runner) pause(delay, since float64) bool {
+	until := Now() + delay
 	for {
 		left := until - Now()
 		if left <= 0 {
 			return true
 		}
-		if r.hungUp.Load() || r.interruptedSince(began+1) {
+		if r.hungUp.Load() || r.interruptedSince(since+1) {
 			break
 		}
 		timer := time.NewTimer(time.Duration(left * float64(time.Second)))
