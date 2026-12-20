@@ -251,3 +251,42 @@ func TestTheWatcherPollsWhenAParentDirectoryIsMissing(t *testing.T) {
 		os.WriteFile(later, []byte("{}"), 0o644)
 	})
 }
+
+// Writes to a sibling in a target's directory (a job's log beside its record) never wake the watcher: Next answers
+// timeout at its deadline, not late, while one is written in a loop, and a write to the target still wakes it.
+func TestWritesToASiblingInATargetsDirectoryNeverWakeTheWatcher(t *testing.T) {
+	for _, mode := range watchModes() {
+		directory := t.TempDir()
+		target, sibling := filepath.Join(directory, "job.json"), filepath.Join(directory, "job.log")
+		os.WriteFile(target, []byte("{}"), 0o644)
+		os.WriteFile(sibling, nil, 0o644)
+		watch := newWatcher(t, []string{target}, mode)
+		stop, done := make(chan struct{}), make(chan int)
+		go func() {
+			count := 0
+			for {
+				select {
+				case <-stop:
+					done <- count
+					return
+				default:
+				}
+				appendText(sibling, "a chunk of output\n")
+				count++
+				time.Sleep(time.Millisecond)
+			}
+		}()
+		began := time.Now()
+		woke := watch.Next(0.6)
+		elapsed := time.Since(began)
+		woken, wokeIn := wakesOn(watch, func() { appendText(target, "more\n") }, 5)
+		close(stop)
+		writes := <-done
+		if woke != WatchTimeout || elapsed < 550*time.Millisecond || elapsed >= 850*time.Millisecond || writes < 100 {
+			t.Fatalf("%s: Next answered %v after %s, %d sibling writes", mode, woke, elapsed, writes)
+		}
+		if woken != WatchChanged || wokeIn >= wakeBound[mode] {
+			t.Fatalf("%s: the target's write: %v after %s", mode, woken, wokeIn)
+		}
+	}
+}

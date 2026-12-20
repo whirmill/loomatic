@@ -14,21 +14,29 @@ import (
 )
 
 const (
-	// inotifyFlags: what a target's parent directory reports about its entries (created, renamed in or out, written,
-	// closed after a write, removed, touched), and about itself (removed, renamed, unmounted: the watch is broken).
-	inotifyFlags = unix.IN_CREATE | unix.IN_MOVED_TO | unix.IN_CLOSE_WRITE | unix.IN_MODIFY | unix.IN_DELETE |
-		unix.IN_ATTRIB | unix.IN_MOVED_FROM | unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR
-	// inotifyGone: the directory itself is gone (removed, renamed away, unmounted) or its watch was dropped.
+	// inotifyDirectoryFlags: what a target's parent directory reports about its entries (created, renamed in or out,
+	// removed) and about itself (removed, renamed: the watch is broken); never a write to one of its files, so a
+	// sibling (a job's log beside its record) written in a loop wakes nothing.
+	inotifyDirectoryFlags = unix.IN_CREATE | unix.IN_MOVED_TO | unix.IN_MOVED_FROM | unix.IN_DELETE |
+		unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR
+	// inotifyFileFlags: what an existing target's own file reports (written, closed after a write, touched); added to
+	// whatever the inode's watch already reports (a target that is also a watched directory keeps its entries).
+	inotifyFileFlags = unix.IN_MODIFY | unix.IN_CLOSE_WRITE | unix.IN_ATTRIB
+	// inotifyGone: a watched directory itself is gone (removed, renamed away, unmounted) or its watch was dropped.
 	inotifyGone = unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_UNMOUNT | unix.IN_IGNORED
 	// inotifyBuffer holds at least WatchBatch events with the longest name each.
 	inotifyBuffer = WatchBatch * (unix.SizeofInotifyEvent + unix.NAME_MAX + 1)
 )
 
-// nativeState is the inotify instance and, per watch descriptor (one per parent directory), the target names in it.
-// A directory watch sees a replacing file as its own entry, so a rename-replace needs no registration again.
+// nativeState is the inotify instance; per directory watch descriptor (one per parent directory), the targets in it by
+// name; per target, the watch descriptor of its current file (none while it is missing). A directory event naming a
+// target (created, renamed over, renamed away, removed) watches its current file again; a file watch's IN_IGNORED (the
+// file replaced or removed) drops only that file's watch.
 type nativeState struct {
 	fd      int
-	names   map[int]map[string]bool
+	names   map[int]map[string][]string
+	files   map[string]int
+	broken  bool
 	buffer  []byte
 	pollFDs []unix.PollFd
 }
@@ -38,39 +46,86 @@ func (w *FileWatcher) openNative() {
 	if err != nil {
 		return
 	}
-	state := &nativeState{fd: fd, names: map[int]map[string]bool{}, buffer: make([]byte, inotifyBuffer),
-		pollFDs: []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}}
+	state := &nativeState{fd: fd, names: map[int]map[string][]string{}, files: map[string]int{},
+		buffer: make([]byte, inotifyBuffer), pollFDs: []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}}
 	w.native = state
 	for _, path := range w.Paths {
-		wd, err := unix.InotifyAddWatch(fd, filepath.Dir(path), inotifyFlags)
+		wd, err := unix.InotifyAddWatch(fd, filepath.Dir(path), inotifyDirectoryFlags)
 		if err != nil {
 			w.release() // a missing parent directory: the stat poll
 			return
 		}
 		if state.names[wd] == nil {
-			state.names[wd] = map[string]bool{}
+			state.names[wd] = map[string][]string{}
 		}
-		state.names[wd][filepath.Base(path)] = true
+		name := filepath.Base(path)
+		state.names[wd][name] = append(state.names[wd][name], path)
+	}
+	for _, path := range w.Paths {
+		if state.rearm(path); state.broken {
+			w.release() // a file watch refused (the watch limit): the stat poll
+			return
+		}
 	}
 	w.mode = "inotify"
+}
+
+// rearm watches the current file of the target at path: its own watch descriptor, the former one dropped when it was
+// another file's; none when it is missing. Any other refusal breaks the watch (a write it would miss: the caller polls).
+func (state *nativeState) rearm(path string) {
+	wd, err := unix.InotifyAddWatch(state.fd, path, inotifyFileFlags|unix.IN_MASK_ADD)
+	if err != nil {
+		wd = -1
+		if !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTDIR) {
+			state.broken = true
+		}
+	}
+	former, ok := state.files[path]
+	if ok && former == wd {
+		return
+	}
+	delete(state.files, path)
+	if ok {
+		state.forget(former)
+	}
+	if wd >= 0 {
+		state.files[path] = wd
+	}
+}
+
+// forget removes the file watch wd once no target's current file is that file nor a watched directory.
+func (state *nativeState) forget(wd int) {
+	if state.names[wd] != nil {
+		return
+	}
+	for _, other := range state.files {
+		if other == wd {
+			return
+		}
+	}
+	unix.InotifyRmWatch(state.fd, uint32(wd)) // its IN_IGNORED names a watch no longer known
 }
 
 // pollMillis is what is left until deadline, rounded up to the millisecond, as unix.Poll's timeout.
 func pollMillis(deadline time.Time) int {
 	left := max(0, time.Until(deadline))
-	return int(min((left+time.Millisecond-1)/time.Millisecond, math.MaxInt32))
+	if left >= time.Duration(math.MaxInt32)*time.Millisecond {
+		return math.MaxInt32
+	}
+	return int((left + time.Millisecond - 1) / time.Millisecond)
 }
 
-// drain reads every queued event: touched when one names a target (or the queue overflowed and lost some), gone when
-// a watched directory is.
-func (state *nativeState) drain() (touched, gone bool, err error) {
-	for {
+// drain reads the queued events, a batch at least and then until none is left or deadline passed (unrelated events
+// arriving faster than read never hold Next past it): touched when one names a target or its file (or the queue
+// overflowed and lost some), gone when a watched directory is.
+func (state *nativeState) drain(deadline time.Time) (touched, gone bool, err error) {
+	for first := true; first || time.Now().Before(deadline); first = false {
 		count, err := unix.Read(state.fd, state.buffer)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if errors.Is(err, unix.EAGAIN) {
-			return touched, gone, nil
+			break
 		}
 		if err != nil {
 			return touched, gone, err
@@ -81,9 +136,11 @@ func (state *nativeState) drain() (touched, gone bool, err error) {
 		read, lost := state.events(state.buffer[:count])
 		touched, gone = touched || read, gone || lost
 	}
+	return touched, gone, nil
 }
 
-// events reads one batch of inotify events (struct inotify_event, then its name padded with NULs).
+// events reads one batch of inotify events (struct inotify_event, then its name padded with NULs): a directory's
+// event for an entry carries its name, a watch's event about its own inode none.
 func (state *nativeState) events(batch []byte) (touched, gone bool) {
 	for offset := 0; offset+unix.SizeofInotifyEvent <= len(batch); {
 		event := batch[offset:]
@@ -94,16 +151,37 @@ func (state *nativeState) events(batch []byte) (touched, gone bool) {
 		name := string(bytes.TrimRight(batch[offset+unix.SizeofInotifyEvent:end], "\x00"))
 		offset = end
 		switch {
-		case mask&unix.IN_Q_OVERFLOW != 0:
+		case mask&unix.IN_Q_OVERFLOW != 0: // events lost: what changed is unknown, every target's file again
 			touched = true
-		case state.names[wd] == nil:
-		case mask&inotifyGone != 0:
-			gone = true
-		case state.names[wd][name]:
-			touched = true
+			for _, names := range state.names {
+				for _, paths := range names {
+					for _, path := range paths {
+						state.rearm(path)
+					}
+				}
+			}
+		case name != "":
+			for _, path := range state.names[wd][name] {
+				touched = true
+				state.rearm(path)
+			}
+		default:
+			if state.names[wd] != nil && mask&inotifyGone != 0 {
+				gone = true
+			}
+			for path, file := range state.files {
+				if file != wd {
+					continue
+				}
+				if mask&unix.IN_IGNORED != 0 { // the file is gone (its directory's event names it) or unwatched
+					delete(state.files, path)
+				} else if mask&inotifyFileFlags != 0 {
+					touched = true
+				}
+			}
 		}
 	}
-	return touched, gone
+	return touched, gone || state.broken
 }
 
 func (w *FileWatcher) nextNative(deadline time.Time) WatchResult {
@@ -127,12 +205,12 @@ func (w *FileWatcher) nextNative(deadline time.Time) WatchResult {
 			}
 			continue
 		}
-		touched, gone, err := state.drain()
+		touched, gone, err := state.drain(deadline)
 		if err != nil || gone {
 			w.release()
 			return WatchBroken
 		}
-		if w.changed() || touched {
+		if touched { // the events name what changed: no stat of the targets (the snapshot serves only the stat poll)
 			return WatchChanged
 		}
 		if !time.Now().Before(deadline) {

@@ -31,8 +31,9 @@ func StatOf(path string) StatKey {
 
 // FileWatcher wakes when one of its paths changes (created, written, appended to, replaced, touched, removed):
 // kqueue on macOS and the BSDs (each target's parent directory, and each existing target's own file, registered again
-// whenever its directory changes), inotify on Linux (each target's parent directory, its events matched by name), else
-// a stat poll every WatchPollS. Next(timeout) is true on a change, false when timeout passed without one, and broken
+// whenever its directory changes), inotify on Linux (each target's parent directory for its entries, matched by name,
+// and each existing target's own file, watched again whenever a directory event names it), else a stat poll every
+// WatchPollS. Next(timeout) is true on a change, false when timeout passed without one, and broken
 // (ok false) when the watch broke: it then releases its descriptors and answers broken from then on.
 type FileWatcher struct {
 	Paths    []string

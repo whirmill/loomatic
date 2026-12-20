@@ -8,6 +8,8 @@ package shared
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,7 +85,7 @@ func TestABrokenInotifyWatchReleasesItsDescriptorAndStaysBroken(t *testing.T) {
 // firstWD is the watch descriptor whose names hold name (-1 when none).
 func firstWD(watch *FileWatcher, name string) int {
 	for wd, names := range watch.native.names {
-		if names[name] {
+		if len(names[name]) > 0 {
 			return wd
 		}
 	}
@@ -142,28 +144,182 @@ func inotifyEvent(wd int32, mask uint32, name string) []byte {
 	return event
 }
 
-// A batch is read event by event: a target's name touches, another name or an unknown watch does not, a lost event
-// (the queue overflowed: what changed is unknown, so the caller looks again) touches, a gone directory breaks.
+// A batch is read event by event: a target's name in its directory touches (and watches its current file again), its
+// own file's write touches, another name or an unknown watch does not, its file's watch dropped (the file replaced or
+// removed) forgets that file without breaking, a lost event (the queue overflowed: what changed is unknown, so the
+// caller looks again) touches and watches every target's file again, a gone directory breaks.
 func TestTheInotifyEventsAreReadByNameAndAnOverflowWakesTheWatcher(t *testing.T) {
 	directory := t.TempDir()
-	watch := newWatcher(t, []string{filepath.Join(directory, "job.json")}, "inotify")
+	target := filepath.Join(directory, "job.json")
+	os.WriteFile(target, []byte("{}"), 0o644)
+	watch := newWatcher(t, []string{target}, "inotify")
 	wd := int32(firstWD(watch, "job.json"))
+	file, ok := watch.native.files[target]
+	if !ok || file == int(wd) {
+		t.Fatalf("no watch on the target's own file: %v", watch.native.files)
+	}
 	for _, step := range []struct {
 		label         string
 		batch         [][]byte
 		touched, gone bool
-	}{{"another name", [][]byte{inotifyEvent(wd, unix.IN_CREATE, "other.json")}, false, false},
-		{"an unknown watch", [][]byte{inotifyEvent(wd+7, unix.IN_CREATE, "job.json")}, false, false},
+		watched       bool // the target's file watched after the batch
+	}{{"another name", [][]byte{inotifyEvent(wd, unix.IN_CREATE, "other.json")}, false, false, true},
+		{"an unknown watch", [][]byte{inotifyEvent(wd+7, unix.IN_CREATE, "job.json")}, false, false, true},
+		{"the target's file written", [][]byte{inotifyEvent(int32(file), unix.IN_MODIFY, "")}, true, false, true},
+		{"the target's file dropped", [][]byte{inotifyEvent(int32(file), unix.IN_IGNORED, "")}, false, false, false},
 		{"the target after another", [][]byte{inotifyEvent(wd, unix.IN_MODIFY, "other.json"),
-			inotifyEvent(wd, unix.IN_MOVED_TO, "job.json")}, true, false},
-		{"an overflow", [][]byte{inotifyEvent(-1, unix.IN_Q_OVERFLOW, "")}, true, false},
+			inotifyEvent(wd, unix.IN_MOVED_TO, "job.json")}, true, false, true},
+		{"the target's file dropped again", [][]byte{inotifyEvent(int32(file), unix.IN_IGNORED, "")}, false, false,
+			false},
+		{"an overflow", [][]byte{inotifyEvent(-1, unix.IN_Q_OVERFLOW, "")}, true, false, true},
 		{"the directory removed", [][]byte{inotifyEvent(wd, unix.IN_DELETE_SELF, ""),
-			inotifyEvent(wd, unix.IN_IGNORED, "")}, false, true},
-		{"the directory unmounted", [][]byte{inotifyEvent(wd, unix.IN_UNMOUNT, "")}, false, true},
+			inotifyEvent(wd, unix.IN_IGNORED, "")}, false, true, true},
+		{"the directory unmounted", [][]byte{inotifyEvent(wd, unix.IN_UNMOUNT, "")}, false, true, true},
 	} {
 		touched, gone := watch.native.events(bytes.Join(step.batch, nil))
-		if touched != step.touched || gone != step.gone {
-			t.Fatalf("%s: touched %v, gone %v", step.label, touched, gone)
+		_, watched := watch.native.files[target]
+		if touched != step.touched || gone != step.gone || watched != step.watched {
+			t.Fatalf("%s: touched %v, gone %v, watched %v", step.label, touched, gone, watched)
 		}
+	}
+}
+
+// queued is whether the inotify instance holds an event (one would wake Next).
+func queued(t *testing.T, watch *FileWatcher) bool {
+	t.Helper()
+	fds := []unix.PollFd{{Fd: int32(watch.native.fd), Events: unix.POLLIN}}
+	count, err := unix.Poll(fds, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return count > 0
+}
+
+// Writes to a sibling (a job's log beside the record waited on) reach no watch: Next waits to its deadline while one is
+// written in a loop, and the instance holds nothing after hundreds of them, so none wakes it; the target's write does.
+func TestASiblingWrittenInALoopQueuesNothingForTheInotifyWatch(t *testing.T) {
+	directory := t.TempDir()
+	target, sibling := filepath.Join(directory, "job.json"), filepath.Join(directory, "job.log")
+	os.WriteFile(target, []byte("{}"), 0o644)
+	os.WriteFile(sibling, nil, 0o644)
+	watch := newWatcher(t, []string{target}, "inotify")
+	stop, done := make(chan struct{}), make(chan int)
+	go func() {
+		count := 0
+		for {
+			select {
+			case <-stop:
+				done <- count
+				return
+			default:
+			}
+			appendText(sibling, "a chunk of output\n")
+			count++
+			time.Sleep(200 * time.Microsecond)
+		}
+	}()
+	began := time.Now()
+	woke := watch.Next(0.5)
+	elapsed := time.Since(began)
+	close(stop)
+	if writes := <-done; woke != WatchTimeout || elapsed < 450*time.Millisecond || elapsed >= 700*time.Millisecond ||
+		writes < 100 {
+		t.Fatalf("Next answered %v after %s, %d sibling writes", woke, elapsed, writes)
+	}
+	for range 300 {
+		appendText(sibling, "a chunk of output\n")
+	}
+	if queued(t, watch) {
+		t.Fatal("a sibling's writes queued events: each one wakes Next")
+	}
+	appendText(target, "more\n")
+	if !queued(t, watch) || watch.Next(1) != WatchChanged {
+		t.Fatal("the target's write did not wake the watch")
+	}
+}
+
+// Draining reads a batch at least, then stops at the deadline: unrelated entries (a thousand siblings created, more
+// than one read holds) arriving faster than read never hold Next past it; before the deadline it reads them all.
+func TestDrainingTheInotifyQueueStopsAtTheDeadline(t *testing.T) {
+	directory := t.TempDir()
+	watch := newWatcher(t, []string{filepath.Join(directory, "job.json")}, "inotify")
+	for i := range 1000 {
+		os.WriteFile(filepath.Join(directory, fmt.Sprintf("sibling-%04d", i)), nil, 0o644)
+	}
+	touched, gone, err := watch.native.drain(time.Now())
+	if touched || gone || err != nil || !queued(t, watch) {
+		t.Fatalf("past the deadline: touched %v, gone %v, %v, still queued %v", touched, gone, err, queued(t, watch))
+	}
+	touched, gone, err = watch.native.drain(time.Now().Add(5 * time.Second))
+	if touched || gone || err != nil || queued(t, watch) {
+		t.Fatalf("before the deadline: touched %v, gone %v, %v, still queued %v", touched, gone, err, queued(t, watch))
+	}
+}
+
+// A target file inotify refuses to watch (here unreadable) would hide its writes: at open the watcher polls, at run
+// time (the target replaced by one) the watch breaks, so the caller polls; a missing target is no refusal.
+func TestATargetFileInotifyRefusesFallsBackToTheStatPoll(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads an unreadable file")
+	}
+	directory := t.TempDir()
+	target := filepath.Join(directory, "job.json")
+	os.WriteFile(target, []byte("{}"), 0o000)
+	before := openDescriptors(t)
+	refused := NewFileWatcher([]string{target}, false)
+	defer refused.Close()
+	if refused.Mode() != "poll" || refused.native != nil || openDescriptors(t) != before {
+		t.Fatalf("mode %s, native kept %v, descriptors %d (before %d)", refused.Mode(), refused.native != nil,
+			openDescriptors(t), before)
+	}
+	os.Remove(target)
+	watch := newWatcher(t, []string{target}, "inotify")
+	scratch := filepath.Join(directory, "scratch")
+	os.WriteFile(scratch, []byte("{}"), 0o000)
+	os.Rename(scratch, target)
+	if answers := brokenWithin(watch); answers[len(answers)-1] != WatchBroken {
+		t.Fatalf("an unwatchable replacement did not break the watch: %v", answers)
+	}
+}
+
+// pollMillis rounds what is left up to the millisecond, clamped before rounding: a deadline past what poll takes
+// (even the farthest a time.Duration reaches) waits the longest it takes, never a negative (infinite) timeout.
+func TestPollMillisRoundsUpAndClampsTheFarthestDeadline(t *testing.T) {
+	now := time.Now()
+	for _, step := range []struct {
+		label    string
+		deadline time.Time
+		low, max int
+	}{{"past", now.Add(-time.Second), 0, 0},
+		{"a millisecond and a half", now.Add(1500 * time.Microsecond), 1, 2},
+		{"past poll's range", now.Add(time.Duration(math.MaxInt32) * 2 * time.Millisecond), math.MaxInt32, math.MaxInt32},
+		{"the farthest duration", now.Add(time.Duration(math.MaxInt64)), math.MaxInt32, math.MaxInt32},
+	} {
+		if got := pollMillis(step.deadline); got < step.low || got > step.max {
+			t.Fatalf("%s: %d", step.label, got)
+		}
+	}
+}
+
+// A replaced target's former file, still alive under another name, is no longer watched: its writes queue nothing.
+func TestAReplacedTargetsFormerFileIsNoLongerWatched(t *testing.T) {
+	directory := t.TempDir()
+	target, kept := filepath.Join(directory, "job.json"), filepath.Join(t.TempDir(), "former.json")
+	os.WriteFile(target, []byte("{}"), 0o644)
+	os.Link(target, kept)
+	watch := newWatcher(t, []string{target}, "inotify")
+	former := watch.native.files[target]
+	replaceText(target, `{"v": 2}`)
+	if watch.Next(1) != WatchChanged || watch.native.files[target] == former {
+		t.Fatalf("the replacement is not watched: %v (former %d)", watch.native.files, former)
+	}
+	settle(t, watch)
+	appendText(kept, "more\n")
+	if queued(t, watch) {
+		t.Fatal("the former file's write queued an event")
+	}
+	appendText(target, "more\n")
+	if watch.Next(1) != WatchChanged {
+		t.Fatal("the replacement's write did not wake the watch")
 	}
 }

@@ -79,7 +79,7 @@ func TestAMissingParentDirectoryReleasesWhatTheKqueueWatchOpened(t *testing.T) {
 	watch := NewFileWatcher([]string{first, filepath.Join(base, "missing/b.json")}, false)
 	defer watch.Close()
 	if watch.Mode() != "poll" || watch.native != nil || openDescriptors(t) != before {
-		t.Fatalf("mode %s, kq %v, descriptors %d (before %d)", watch.Mode(), watch.native, openDescriptors(t), before)
+		t.Fatalf("mode %s, native %v, descriptors %d (before %d)", watch.Mode(), watch.native, openDescriptors(t), before)
 	}
 }
 
