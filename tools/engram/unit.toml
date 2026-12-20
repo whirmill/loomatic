@@ -1,7 +1,7 @@
 # engram: the shared Engram memory, a Go unit of the port (#303, #306): loomem (cmd/loomem, #334), one multi-call
 # binary: the memory CLI (its packages in internal/memory) and the session hook (`loomem hook <harness>`,
-# internal/hook), installed by the bootstrap's engram-memory component with the pinned Go into ~/.local/bin, its former
-# names agent-memory, pi-memory and agent-memory-hook linked to it for one release. Its tests' fake Engram core is
+# internal/hook), installed by the bootstrap's engram-memory component with the pinned Go into ~/.local/bin (its former
+# names agent-memory, pi-memory and agent-memory-hook are no longer linked, and refused). Its tests' fake Engram core is
 # internal/fakecore. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths) is this directory, the Go
 # module's files and these declarations.
 # Runtime couplings to other Loomatic CLIs: none (it runs git and the pinned Engram core).
