@@ -437,8 +437,8 @@ loomux-job prune [--dry-run]
   as `env`, `lane-heavy`, `nice`, `timeout` looked through), never other arguments.
 - **`wait <name>... [--timeout-min N] [--foreground | --thread ID]`** ends at the first job to finish (others finishing
   within a second are reported too) or at the timeout (default 60 min), printing each finished job's result and a
-  `Still running:` line. It watches the state files (`shared.FileWatcher`: kqueue on macOS, else a 0.25 s stat poll,
-  `LOOMUX_JOB_WAIT_STAT_POLL=1` forces it; a 5 s backstop) and spawns no process. Its modes are `lane wait`'s:
+  `Still running:` line. It watches the state files (`shared.FileWatcher`: kqueue on macOS, inotify on Linux, else a 0.25 s
+  stat poll, `LOOMUX_JOB_WAIT_STAT_POLL=1` forces it; a 5 s backstop) and spawns no process. Its modes are `lane wait`'s:
   `--foreground` is implied in Claude Code; without it the wait detaches and wakes the Codex thread with `codex queue`
   (a failure is a notice and a line in `wait.log`); `... &` in a compound command is refused. Exit 0 once an outcome is
   printed, 1 on a refusal or an unknown job, 2 on usage. Two waits on one job do not replace each other.

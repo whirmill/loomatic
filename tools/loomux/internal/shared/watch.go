@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// WatchPollS is the stat poll's period (Linux, or a forced poll); WatchBatch the kqueue events read per call.
+// WatchPollS is the stat poll's period (no native watch, or a forced poll); WatchBatch the native events read per call.
 const (
 	WatchPollS = 0.25
 	WatchBatch = 32
@@ -30,16 +30,17 @@ func StatOf(path string) StatKey {
 }
 
 // FileWatcher wakes when one of its paths changes (created, written, appended to, replaced, touched, removed):
-// kqueue on macOS (each target's parent directory, and each existing target's own file, registered again whenever
-// its directory changes), else a stat poll every WatchPollS. Next(timeout) is true on a change, false when timeout
-// passed without one, and broken (ok false) when the watch broke: it then releases its descriptors and answers broken
-// from then on.
+// kqueue on macOS and the BSDs (each target's parent directory, and each existing target's own file, registered again
+// whenever its directory changes), inotify on Linux (each target's parent directory for its entries, matched by name,
+// and each existing target's own file, watched again whenever a directory event names it), else a stat poll every
+// WatchPollS. Next(timeout) is true on a change, false when timeout passed without one, and broken
+// (ok false) when the watch broke: it then releases its descriptors and answers broken from then on.
 type FileWatcher struct {
 	Paths    []string
 	mode     string
 	closed   bool
 	snapshot map[string]StatKey
-	kq       *kqueueState
+	native   *nativeState
 }
 
 // NewFileWatcher watches paths (duplicates once); poll forces the stat poll.
@@ -54,7 +55,7 @@ func NewFileWatcher(paths []string, poll bool) *FileWatcher {
 		}
 	}
 	if !poll {
-		watcher.openKqueue()
+		watcher.openNative()
 	}
 	for _, path := range watcher.Paths {
 		watcher.snapshot[path] = StatOf(path)
@@ -62,7 +63,7 @@ func NewFileWatcher(paths []string, poll bool) *FileWatcher {
 	return watcher
 }
 
-// Mode is "kqueue" or "poll".
+// Mode is "kqueue", "inotify" or "poll".
 func (w *FileWatcher) Mode() string { return w.mode }
 
 func (w *FileWatcher) changed() bool {
@@ -104,7 +105,7 @@ func (w *FileWatcher) Next(timeout float64) WatchResult {
 			time.Sleep(min(left, seconds(WatchPollS)))
 		}
 	}
-	return w.nextKqueue(deadline)
+	return w.nextNative(deadline)
 }
 
 // Close releases the descriptors; a closed watcher answers broken.

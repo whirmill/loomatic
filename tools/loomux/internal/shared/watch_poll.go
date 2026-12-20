@@ -1,14 +1,14 @@
-//go:build !(darwin || freebsd || netbsd || openbsd || dragonfly)
+//go:build !(darwin || freebsd || netbsd || openbsd || dragonfly || linux)
 
 package shared
 
 import "time"
 
-// No kqueue here (Linux): the watch is a stat poll, as loomux-job's wait has always run there.
-type kqueueState struct{}
+// Neither kqueue nor inotify here: the watch is a stat poll.
+type nativeState struct{}
 
-func (w *FileWatcher) openKqueue() {}
+func (w *FileWatcher) openNative() {}
 
-func (w *FileWatcher) nextKqueue(time.Time) WatchResult { return WatchBroken }
+func (w *FileWatcher) nextNative(time.Time) WatchResult { return WatchBroken }
 
 func (w *FileWatcher) release() {}
