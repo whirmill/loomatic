@@ -169,3 +169,24 @@ func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// #334: the Herdr entry's --machine call names the backend (RemoteBackend: LOOMUX_BACKEND=herdr), which the next
+// release's loomux-service needs there, and for this compatibility release still runs herdr-service, the one command
+// a machine on the previous release has.
+func TestHerdrRemoteCallSendsHerdrServiceWithTheBackend(t *testing.T) {
+	if !Service("herdr").Entry.RemoteBackend {
+		t.Error("the Herdr service entry does not send its backend to a machine")
+	}
+	r := newRemote(t)
+	for _, tool := range []string{"lane", "loomux-service", "mux-service", "herdr-service"} {
+		executable(t, filepath.Join(r.cli, tool), "#!/bin/sh\necho \""+tool+" $* backend=${LOOMUX_BACKEND:-} "+
+			"former=${MUX_BACKEND:-}\" >> "+shared.Quote(r.marker)+"\nprintf '{\"ok\":true}\\n'\n")
+	}
+	if code, text := r.run("herdr", true, true, false); code != 0 {
+		t.Fatalf("list --machine: %d %q", code, text)
+	}
+	data, _ := os.ReadFile(r.marker)
+	if got := string(data); got != "herdr-service list backend=herdr former=herdr\n" {
+		t.Fatalf("the machine ran %q", got)
+	}
+}

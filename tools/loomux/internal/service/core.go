@@ -18,8 +18,9 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// Entry is one command running this core over its provider (loomux-service on Rex, herdr-service on Herdr): its name,
-// help, record directory and format, the command its runner is, and its option help. Presentation and layout only.
+// Entry is one command running this core over its provider (loomux-service on Rex, the herdr-service entry on Herdr,
+// which loomux-service runs in-process there, #334): its name, help, record directory and format, the command its
+// runner is, and its option help. Presentation and layout only.
 type Entry struct {
 	Prog                 string   // loomux-service | herdr-service
 	Doc                  string   // the help: its first paragraph the description, the rest the epilog
@@ -29,7 +30,7 @@ type Entry struct {
 	StartWorkspaceHelp   string
 	RestartWorkspaceHelp string
 	MachineHelp          string
-	RemoteBackend        bool // --machine runs the remote command with LOOMUX_BACKEND=<provider> (loomux-service)
+	RemoteBackend        bool // --machine runs the remote command with LOOMUX_BACKEND=<provider> (both entries, #334)
 	LegacyHooks          bool // herdr-service: the hooks of panes started before the generic runner
 }
 
@@ -607,7 +608,8 @@ func (c *Core) machineRoute(label string) (string, []string, error) {
 }
 
 // remoteProg is the command a machine runs for this one: the former mux-service for loomux-service during the
-// compatibility release (#310), so a machine of either release has it; any other name as it is.
+// compatibility release (#310), so a machine of either release has it; any other name as it is (herdr-service, the
+// Herdr entry's, during #334's compatibility release: entries.Service says when it becomes loomux-service).
 func remoteProg(prog string) string {
 	if tool, ok := strings.CutPrefix(prog, shared.StatePrefix); ok {
 		return shared.LegacyStatePrefix + tool

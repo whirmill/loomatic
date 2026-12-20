@@ -629,7 +629,7 @@ Herdr Claude Code's `bg-guard` hook denies any other background launch
 ### Lane settings
 
 A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools themselves whichever launcher runs
-(`lane`, `loomux-job`, `herdr-job`). There are ten:
+(`lane`, `loomux-job` on either backend). There are ten:
 
 | Setting | Default | What it bounds |
 |---|---|---|

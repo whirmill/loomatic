@@ -2,7 +2,7 @@ id = "loomatic.laneguard"
 name = "Lane guard"
 version = "1.6.0"
 min_herdr_version = "0.9.5"
-description = "Notifies when a lane (started here or from another machine) is blocked, or has a fresh result, and no lane wait is armed on it; when a coordinator pane stops (idle or done) while lanes it started need a wait and none is armed; when a coordinator pane goes away with open lanes; and when a herdr-service pane goes away without herdr-service stop"
+description = "Notifies when a lane (started here or from another machine) is blocked, or has a fresh result, and no lane wait is armed on it; when a coordinator pane stops (idle or done) while lanes it started need a wait and none is armed; when a coordinator pane goes away with open lanes; and when a Herdr service pane goes away without loomux-service stop"
 platforms = ["macos", "linux"]
 
 # Every command runs the loomux binary's laneguard entry (`loomux --as=herdr_laneguard`, the mux component's
@@ -16,7 +16,7 @@ platforms = ["macos", "linux"]
 on = "pane.agent_status_changed"
 command = ["/bin/sh", "-c", "b=\"$HOME/.local/bin/loomux\"; [ -f \"$b\" ] && [ -x \"$b\" ] || exit 0; exec \"$b\" --as=herdr_laneguard"]
 
-# A service pane that exits or closes without `herdr-service stop` (closed by hand, its shell ended),
+# A service pane that exits or closes without `loomux-service stop` (closed by hand, its shell ended),
 # or a coordinator pane with open lanes.
 [[events]]
 on = "pane.exited"

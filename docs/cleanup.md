@@ -535,6 +535,29 @@ until removed by hand. Each link and the binary it runs:
   `proxy.sh`, and colab's ProxyCommand refuses SSH without `gpu-helper`), no Pi still runs the previous pi-gpu package
   (the current one falls back to `gpu-provider` only while `loomgpu` is missing) and no script of yours runs them.
   The launchers, `proxy.sh` and Pi's `/gpu` run `loomgpu` itself.
+- `~/.local/bin/herdr-service` → `loomux` and `~/.local/bin/herdr-job` → `loomux` (#334, the Herdr backend's former
+  commands; `loomux-service` and `loomux-job` run the Herdr entries in process): after the compatibility release on
+  every machine whose `loomux-service --machine` reaches this one (this release still sends `herdr-service` to a saved
+  Herdr machine, with `LOOMUX_BACKEND=herdr`; the next sends `loomux-service`), once no service pane an older
+  `herdr-service` started is open (its shell typed `{ herdr-service run ... } always { herdr-service exited ... }`
+  and runs `herdr-service` by name: `loomux-service restart <name>` moves it to the current runner; the check below
+  lists them), no job an older release started still runs (`loomux-job status`), and no script of yours runs them.
+  Panes started since run `loomux --as=herdr-service` or `--as=herdr-job`, which need neither link.
+  The same release (N+1) also switches the Herdr service entry's own name from `herdr-service` to `loomux-service`:
+  its `--help` usage line, the stop and restart hints of the runner's header, `list` and its notifications (this
+  release still prints `herdr-service`, so a pane an older release started shows what it showed), together with the
+  `--machine` call's command (`entries.Service`).
+
+The Herdr services whose pane an older `herdr-service` started (their record holds `pane_shell`) and that are not
+stopped; while it prints a name, keep `herdr-service`:
+
+```sh
+for record in "${XDG_STATE_HOME:-$HOME/.local/state}"/herdr-service/*.json; do
+  if [ -f "$record" ] && jq -e '.pane_shell and (.stopped_at | not) and (.gone_at | not)' "$record" > /dev/null; then
+    basename "$record" .json
+  fi
+done
+```
 
 Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:
 
@@ -558,6 +581,8 @@ gpu-eval loomgpu
 vast-profiles loomgpu
 azure-profiles loomgpu
 colab-profiles loomgpu
+herdr-service loomux
+herdr-job loomux
 FORMER
 ```
 

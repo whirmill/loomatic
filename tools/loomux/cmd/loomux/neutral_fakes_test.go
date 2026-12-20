@@ -119,6 +119,7 @@ func fakeServiceRex(args []string) int {
 }
 
 func fakeServiceHerdr(args []string) int {
+	recordEnv()
 	logArgs("FAKE_HERDR_LOG", args)
 	path := os.Getenv("FAKE_HERDR_STATE")
 	var state map[string]any
@@ -234,6 +235,7 @@ func fakeServiceHerdr(args []string) int {
 }
 
 func fakeJobHerdr(args []string) int {
+	recordEnv()
 	if marker := os.Getenv("FAKE_HERDR_MARKER"); marker != "" {
 		if file, err := os.OpenFile(marker, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 			file.WriteString(os.Getenv("NEUTRAL_FAKE_NAME") + "\n")
@@ -294,11 +296,16 @@ func envDump() int {
 	return 0
 }
 
-func rexEnvDump(args []string) int {
+// recordEnv writes, with FAKE_ENV_DUMP set, the variables this fake CLI was called with (dumped) to that file.
+func recordEnv() {
 	if path := os.Getenv("FAKE_ENV_DUMP"); path != "" {
 		data, _ := json.Marshal(dumped())
 		os.WriteFile(path, data, 0o644)
 	}
+}
+
+func rexEnvDump(args []string) int {
+	recordEnv()
 	if prefix(args, "--autostart=false") {
 		args = args[1:]
 	}

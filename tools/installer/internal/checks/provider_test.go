@@ -703,3 +703,25 @@ func TestAFailedJobStepStopsAndCleansTheJobAndStartsNoService(t *testing.T) {
 		}
 	}
 }
+
+// #334: --write runs loomux-job and loomux-service beside the checkout's loomux, which run either backend's entry in
+// their own process: it links only those two there, no herdr-job or herdr-service.
+func TestTheWriteSmokeLinksOnlyTheLoomuxCommandsBesideTheCheckoutBinary(t *testing.T) {
+	f := newRexFixture(t)
+	result := f.run(t, []string{"--provider", "rex", "--write"}, "FAKE_REX_UP=1", "REX_BLOCK=block:01",
+		"FAKE_TOOLS_LOG="+filepath.Join(f.dir, "tools.log"), "FAKE_TOOLS_TAG=smoke-"+strconv.Itoa(os.Getpid()))
+	if result.code != 0 {
+		t.Fatalf("%d %s", result.code, result.stderr)
+	}
+	entries, err := os.ReadDir(filepath.Dir(f.loomux))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	if !slices.Equal(names, []string{"loomux", "loomux-job", "loomux-service"}) {
+		t.Fatalf("beside the checkout's loomux: %v", names)
+	}
+}

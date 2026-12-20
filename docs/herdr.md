@@ -66,9 +66,10 @@ See [root-session policy, migration and limits](orchestration.md). This
 adds no scheduler, implicit paid calls or automatic permission handling.
 
 The lane engine is the mux component's `lane` (in-process on Herdr and Rex: the loomux binary,
-`tools/loomux/internal/lane`). The Herdr library the engine, `herdr-service` and `herdr-job` use is in the same binary
-(`tools/loomux/internal/provider`), and `herdr-service` and `herdr-job` are the herdr component's names of it (links to
-`~/.local/bin/loomux`). The former copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
+`tools/loomux/internal/lane`). The Herdr library the engine and `loomux-service` and `loomux-job` on Herdr use is in the
+same binary (`tools/loomux/internal/provider`). `herdr-service` and `herdr-job` are no longer public commands (#334):
+`loomux-service` and `loomux-job` run their Herdr entries in-process, and for one compatibility release the herdr
+component still links the former names to `~/.local/bin/loomux` ([Former command names](cleanup.md#former-command-names)). The former copies the herdr component installed (`~/.local/lib/herdr/herdr_shared.py` and
 `herdr_events.py`), the former guard shim in `~/.local/lib/herdr` and, after the loomux release, the mux Python in
 `~/.local/lib/mux` are removed by hand ([cleanup.md](cleanup.md)).
 
@@ -145,14 +146,14 @@ routine configuration: it stops the server and its processes.
 
 ## Background jobs
 
-`herdr-job` (herdr component, `~/.local/bin`) is `loomux-job`'s Herdr backend: a one-shot job (a build, a
+`loomux-job` on Herdr (its Herdr entry, `herdr-job`, in-process) runs a one-shot job (a build, a
 test suite, a CI watch) in its own owned tab `job-<name>`, without focus, with a Herdr notification when
-it ends. `loomux-job` in a Herdr pane runs it. See [loomux-job](loomux.md#loomux-job) and
+it ends. See [loomux-job](loomux.md#loomux-job) and
 [loomux-job on Herdr](loomux.md#loomux-job-on-herdr).
 
 ## Persistent services
 
-`herdr-service` (herdr component, `~/.local/bin`) runs a long-lived process, such
+`loomux-service` on Herdr (its Herdr entry, `herdr-service`, in-process) runs a long-lived process, such
 as a dev server or a watcher, in its own owned tab `svc-<name>` of the dedicated
 `"services"` workspace (created unfocused and unique under a workspace lock when
 missing, its initial idle shell pane closed once the service tab opens), without
@@ -160,10 +161,10 @@ taking focus. `--workspace ID` (or `--session ID`) pins a service to another
 workspace instead; `--workspace services` is the unpinned default:
 
 ```sh
-herdr-service start web --cwd ~/code/app --ready 'Listening on' -- npm run dev
-herdr-service list
-herdr-service restart web
-herdr-service stop web
+loomux-service start web --cwd ~/code/app --ready 'Listening on' -- npm run dev
+loomux-service list
+loomux-service restart web
+loomux-service stop web
 ```
 
 `start` refuses a name whose pane is still open. With `--ready` it waits for a
@@ -172,19 +173,19 @@ with the last output and leaves the service up for you to inspect; until a start
 over a recorded service succeeds, `restart` and `stop` go back to the previous
 spec. Without
 `--ready` it waits up to 30 s for the typed command to begin, as on Rex, and
-exits 1 with the pane's last lines if it does not. `herdr-service --help` (and
-`<action> --help`) names every option. `stop` marks
+exits 1 with the pane's last lines if it does not. `loomux-service --help` in a Herdr
+pane (and `<action> --help`) names every option. `stop` marks
 the service as stopping, sends Ctrl-C, waits up to 15 s for the shell to be back
 in the foreground, then closes the pane and checks it is gone. A service that
 ignores Ctrl-C is reported and left alone. A successful stop keeps the launch
 spec in `~/.local/state/herdr-service/` but no pane binding; repeating stop is
-harmless. Only verified service panes are signalled or closed. `herdr-service`
+harmless. Only verified service panes are signalled or closed. It
 never splits panes or kills by name. Its whole lifecycle and its runner are the
 mux component's service core (`tools/loomux/internal/service`, in the loomux binary), the same as `loomux-service` on
 Rex, over the Herdr provider.
 
 A service that exits on its own is reported at once. `start` opens the tab
-with the Herdr provider, whose shell execs the runner (`herdr-service run
+with the Herdr provider, whose shell execs the runner (`loomux --as=herdr-service run
 <name> --token T -- <command>`): its PID is then the pane's shell's, the pane's
 identity. The runner runs the command (as a program, not a shell function or
 alias), records each exit and shows a Herdr notification with the code, the
@@ -208,7 +209,8 @@ markers: the record keeps the lane (`lane`: its name, or `(unnamed)` for a lane
 whose name is gone) and the runner gives the command `LOOMATIC_LANE` (never empty)
 and `LOOMATIC_LANE_SERVICE`. When the command is over, the pane's shell is the
 lane's too: a login shell with the same markers, as on Rex. `--machine` (or any abbreviation of it)
-forwards the lane's name to the other machine's `herdr-service`, which does the
+forwards the lane's name to the other machine (its `herdr-service` for this compatibility release, with
+`LOOMUX_BACKEND=herdr`; `loomux-service` from the next), which does the
 same (an older one, which does not know the forwarded option, refuses the start).
 
 Ctrl-C typed by hand in the pane stops the service for good: the
@@ -248,7 +250,7 @@ ownership. Inspect such a pane before closing or renaming it yourself.
 with the recorded cwd, command, `--ready`, `--timeout-s`, `--respawn` and
 workspace: the `"services"` workspace (recreated if it was closed) unless the
 service was pinned elsewhere. If a pinned workspace no longer exists after a
-reboot, use `herdr-service restart <name> --workspace <current-ID>`, or
+reboot, use `loomux-service restart <name> --workspace <current-ID>`, or
 `--workspace services` to unpin it; restart refuses before stopping a live
 service rather than picking an arbitrary destination. A failed
 setup preserves the previous spec. If setup succeeds but `--ready` fails, the
@@ -306,7 +308,7 @@ a live server or sound; `tools/loomux/internal/lane`'s tests cover `lane`; `tool
 the orchestration skill and the Codex lane hooks; `tools/loomux/internal/autoname` and
 `tools/loomux/internal/lane/laneguard_test.go` the two plugins (their manifests' commands run loomux, or nothing without
 it; laneguard's handler in `guard*_test.go`) and `herdr-service` on the panes an older one started (the generic service
-in `tools/loomux/internal/service`); `tools/loomux/internal/job` `herdr-job`'s core and
+in `tools/loomux/internal/service`); `tools/loomux/internal/job` the job core of `loomux-job` on Herdr and
 `tools/loomux/internal/provider/contract_*_test.go` the Herdr provider's primitives;
 `tools/installer/internal/app/herdr_agents_test.go` the agent-integration step; and `tools/loomux/internal/heavy` the
 heavy-command slots, waits and the Spotlight check. After a Herdr bump, `installer/sync check check_provider_smoke.py --provider herdr` (the Herdr
@@ -316,7 +318,7 @@ installed CLI still has every command, flag, value and JSON field the helpers us
 (lanes, services, jobs, the plugins, agy lanes, the machine, status and
 config commands), plus the event subscriptions lane uses on the socket, and that
 `herdr config check` passes on the managed config and the loomux binary is installed with the herdr component's links
-to it (`herdr-service`, `herdr-job`); it mutates nothing.
+to it (the former names `herdr-service`, `herdr-job`, for one release); it mutates nothing.
 Inside Herdr it uses its own pane; outside Herdr (a Rex pane) it uses the server
 `herdr status server --json` finds running (its first pane), and with none
 running it checks the CLI help only and says so (the expected state on a

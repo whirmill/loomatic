@@ -268,47 +268,54 @@ func TestCallTimeoutHelpersNeutralOnly(t *testing.T) {
 	}
 }
 
-// test_launcher_passes_env_unchanged_without_mapping_or_override_notes: the launcher hands herdr-service and
-// herdr-job (env-dumping fakes on PATH) the environment unchanged, no HERDR_* synthesized, no "overrides" note. The
-// Python's third check (mapping helpers gone from mux_dispatch.core) has no Go form: the Go dispatcher never had them.
+// test_launcher_passes_env_unchanged_without_mapping_or_override_notes: loomux-service and loomux-job on Herdr run the
+// Herdr entries in this process (#334; before it they ran herdr-service and herdr-job, env-dumping fakes on PATH
+// here) with the environment unchanged, no HERDR_* synthesized, no "overrides" note: what their herdr calls (the fake
+// herdr records its environment) see. The Python's third check (mapping helpers gone from mux_dispatch.core) has no Go
+// form: the Go dispatcher never had them.
 func TestLauncherPassesEnvUnchangedWithoutMappingOrOverrideNotes(t *testing.T) {
 	n := newNeutral(t)
-	for _, tool := range []string{"herdr-service", "herdr-job"} {
-		installFake(t, n.bin, tool, "env-dump")
-	}
-	installFake(t, n.bin, "rex", "rex-env-dump")
-	// The launchers alone (no herdr-* entries beside them): the fakes on PATH are what they run.
+	installFake(t, n.bin, "herdr", "herdr-service")
+	jobBin := filepath.Join(n.root, "job-bin")
+	installFake(t, jobBin, "herdr", "herdr-job")
+	// The launchers alone, no herdr-* entry beside them or on PATH.
 	launchers := filepath.Join(n.root, "launchers")
 	os.MkdirAll(launchers, 0o755)
 	self, _ := os.Executable()
 	for _, name := range []string{"loomux-service", "loomux-job"} {
 		os.Symlink(self, filepath.Join(launchers, name))
 	}
-	received := func(launcher string, vars []string) (string, map[string]string) {
+	n.write(n.state("herdr-service/web.json"), herdrRecord(n, []any{"sleep", "9"}, false))
+	dump := filepath.Join(n.root, "env.json")
+	calls := map[string][]string{"loomux-service": {"list"},
+		"loomux-job": {"run", "env-check", "--cwd", n.work, "--", "true"}}
+	received := func(launcher string, vars []string) map[string]string {
 		t.Helper()
-		command := exec.Command(filepath.Join(launchers, launcher), "status")
-		command.Env = n.env(vars...)
+		os.Remove(dump)
+		os.RemoveAll(n.state("loomux-job/herdr"))
+		command := exec.Command(filepath.Join(launchers, launcher), calls[launcher]...)
+		extra := append([]string{"FAKE_ENV_DUMP=" + dump, "HERDR_PANE_ID=w1:p0",
+			"FAKE_HERDR_STATE=" + herdrState(n, svcWeb())}, vars...)
+		if launcher == "loomux-job" {
+			extra = append(extra, "PATH="+gokit.SystemPath(jobBin, n.bin))
+		}
+		command.Env = n.env(extra...)
 		var stdout, stderr strings.Builder
 		command.Stdout, command.Stderr = &stdout, &stderr
 		if err := command.Run(); err != nil || stderr.String() != "" {
-			t.Fatalf("%s: %v %q", launcher, err, stderr.String())
+			t.Fatalf("%s: %v %q %q", launcher, err, stdout.String(), stderr.String())
 		}
-		lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
 		got := map[string]string{}
-		for _, line := range lines[1:] {
-			if key, value, ok := strings.Cut(strings.TrimPrefix(line, "env="), "="); ok {
-				got[key] = value
-			}
+		data, err := os.ReadFile(dump)
+		if err != nil || json.Unmarshal(data, &got) != nil {
+			t.Fatalf("%s made no herdr call: %v %q", launcher, err, stdout.String())
 		}
-		return lines[0], got
+		return got
 	}
 	neutralVars := []string{"LOOMUX_BACKEND=herdr", "LOOMUX_SERVICE_STOP_S=3", "LOOMUX_SERVICE_MACHINE=box2", "LOOMUX_JOB_STOP_S=2",
 		"LOOMUX_JOB_POLL_S=0.5", "LOOMUX_CALL_S=4"}
-	for launcher, tool := range map[string]string{"loomux-service": "herdr-service", "loomux-job": "herdr-job"} {
-		first, got := received(launcher, neutralVars)
-		if first != "tool="+tool {
-			t.Fatalf("%s ran %q", launcher, first)
-		}
+	for _, launcher := range []string{"loomux-service", "loomux-job"} {
+		got := received(launcher, neutralVars)
 		for _, entry := range neutralVars {
 			key, value, _ := strings.Cut(entry, "=")
 			if got[key] != value {
@@ -325,7 +332,7 @@ func TestLauncherPassesEnvUnchangedWithoutMappingOrOverrideNotes(t *testing.T) {
 	conflicting := []string{"LOOMUX_BACKEND=herdr", "LOOMUX_SERVICE_STOP_S=3", "HERDR_SERVICE_STOP_S=7", "LOOMUX_JOB_STOP_S=3",
 		"HERDR_JOB_STOP_S=2", "LOOMUX_CALL_S=5", "HERDR_CALL_S=9"}
 	for _, launcher := range []string{"loomux-service", "loomux-job"} {
-		_, got := received(launcher, conflicting)
+		got := received(launcher, conflicting)
 		for _, entry := range conflicting {
 			key, value, _ := strings.Cut(entry, "=")
 			if got[key] != value {
