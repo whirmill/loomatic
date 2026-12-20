@@ -541,14 +541,15 @@ runs these forms (each harness's `--help`: codex-cli 0.177, Claude Code 2.1, agy
 | Harness | Denied | Allowed |
 |---|---|---|
 | `codex` | the subcommand `exec`, its alias `e`, `review` (after the global options, values skipped) | a bare or prompted start, `resume`, `login`, `logout`, `help`, any other subcommand |
-| `claude` | `-p`, `--print`, a `-cp` cluster, `--bg`, `--background` | a start, `--continue`, `auth`, `mcp` and the other subcommands |
+| `claude` | `-p`, `--print`, a `-cp` cluster, `--bg`, `--background` | a start, `--continue`, `auth`, `mcp` and the other subcommands (as the first word after the name, never an option's value; so for agy and pi) |
 | `agy` | `-p`, `--print`, `--prompt` (one or two dashes, `=value` but `=false`) | a start, `-i`/`--prompt-interactive`, `login` and the other subcommands |
 | `pi` | `-p`, `--print`, `--mode json`, `--mode rpc` | a start, `--mode text`, `auth` and the other subcommands |
 
 `-h`, `--help`, `-help`, `-v`, `-V`, `--version` allow any of them; words after `--` are a prompt. The command word is
 matched by base name in every simple command the reader finds: chained, piped or on its own line; inside `$(...)`,
 backticks, `(...)`, `{ ...; }`, `<(...)`, an `if`/`while` body; after `VAR=value`, `!`, `env` (`-i`, `-u`, `-C`, `-P`,
-`-S` split), `command` (not `-v`/`-V`), `exec`, `nohup`, `nice`, `time`, `timeout`; and as the command of `loomux-job
+`-S` split; its `VAR=value` even with an expansion), `command` (not `-v`/`-V`), `exec`, `nohup`, `nice`, `time`,
+`timeout`, `gtimeout`; and as the command of `loomux-job
 run ... --`, `loomux-service start ... --`, `lane-heavy`, or a `sh`/`bash`/`zsh`/`dash`/`ksh` `-c` string. Here-document
 bodies and comments are data; a word in another command's arguments (`grep "codex exec" file`) is not a run.
 

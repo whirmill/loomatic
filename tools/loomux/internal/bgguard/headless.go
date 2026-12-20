@@ -144,6 +144,9 @@ func (r *reader) redirect() {
 		r.i++
 	}
 	op := r.s[start:r.i]
+	if strings.HasSuffix(op, "&-") { // `>&-`, `2<&-`: a close, its `-` the target
+		return
+	}
 	for r.i < len(r.s) && (r.s[r.i] == ' ' || r.s[r.i] == '\t') {
 		r.i++
 	}
@@ -369,7 +372,7 @@ func run(words []word, depth int) string {
 			words = afterOptions(args, map[string]bool{"-n": true, "--adjustment": true}, "")
 		case name == "time":
 			words = afterOptions(args, map[string]bool{"-o": true}, "-p", "-l", "-h", "-a", "-v")
-		case name == "timeout":
+		case name == "timeout" || name == "gtimeout": // gtimeout: coreutils' on macOS (Homebrew)
 			words = afterOptions(args, map[string]bool{"-s": true, "-k": true, "--signal": true, "--kill-after": true},
 				"--foreground", "--preserve-status", "-v", "--verbose", "-f", "-p")
 			if len(words) > 0 {
@@ -451,12 +454,14 @@ func contains(items []string, text string) bool {
 func afterEnv(args []word) []word {
 	for len(args) > 0 {
 		arg := args[0]
+		if assignment.MatchString(arg.text) { // its value is no command word, expanded or not (as run's)
+			args = args[1:]
+			continue
+		}
 		if !arg.certain {
 			return nil
 		}
 		switch text := arg.text; {
-		case assignment.MatchString(text):
-			args = args[1:]
 		case text == "-" || text == "--":
 			return args[1:]
 		case !strings.HasPrefix(text, "-"):
@@ -525,7 +530,8 @@ func shellString(args []word, depth int) string {
 var helpFlags = map[string]bool{"-h": true, "--help": true, "-help": true, "-v": true, "-V": true, "--version": true,
 	"-version": true}
 
-// subcommands are each harness's own subcommands (their --help); their arguments select no print mode.
+// subcommands are each harness's own subcommands (their --help), read as the first word after the harness name;
+// their arguments select no print mode.
 var subcommands = map[string]map[string]bool{
 	"claude": set("accept-program agents attach auth auto-mode doctor gateway import install logs mcp plugin plugins " +
 		"purge respawn rm setup-token stop kill ultrareview update upgrade help"),
@@ -588,7 +594,7 @@ func harness(name string, args []word) string {
 			if !arg.certain {
 				continue
 			}
-			if subcommands[name][arg.text] {
+			if k == 0 && subcommands[name][arg.text] { // only in the subcommand position: never an option's value
 				return ""
 			}
 			switch {
