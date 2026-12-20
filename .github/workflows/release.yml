@@ -78,8 +78,6 @@ env:
     lane-heavy loomux
     loomux-job loomux
     loomux-service loomux
-    mux loomux
-    mux-job loomux
     mux-service loomux
     pi-memory loomem
     vast-profiles loomgpu

@@ -1,11 +1,13 @@
 package main
 
 // test_mux_launchers.py's cases over the one binary: every launcher name runs it (the launchers are one file),
-// lane-heavy runs in this process on both backends, loomux-service and loomux-job run their Rex entries, and lane-heavy
-// needs no backend. The binary is this test binary in its child mode, linked under each launcher's name.
+// lane-heavy runs in this process on both backends, loomux-service and loomux-job run their Rex and (since #334) their
+// Herdr entries in this process, and lane-heavy needs no backend. The binary is this test binary in its child mode,
+// linked under each launcher's name; no herdr-service or herdr-job is on PATH.
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
-	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 const childMarker = "LOOMUX_CMD_TEST_CHILD"
@@ -23,22 +24,12 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	if os.Getenv(childMarker) == "1" {
-		shared.AdoptLegacyEnv() // as main does
-		os.Exit(run(os.Args))
+		main() // the binary's own entry, environment handling included
 	}
 	os.Exit(gokit.Main(m))
 }
 
 var launcherNames = []string{"lane", "lane-heavy", "loomux-service", "loomux-job", "loomux", "git-ff-default"}
-
-// formerLaunchers are the names the binary keeps for one release (#310), each running its loomux command.
-var formerLaunchers = map[string]string{"mux": "loomux", "mux-job": "loomux-job", "mux-service": "loomux-service"}
-
-const fakeHerdrTool = `#!/bin/sh
-echo "tool=$(basename "$0")"
-for a in "$@"; do echo "arg=$a"; done
-exit "${FAKE_STATUS:-0}"
-`
 
 type launchers struct {
 	t                     *testing.T
@@ -61,9 +52,6 @@ func newLaunchers(t *testing.T) *launchers {
 		if err := os.Symlink(self, filepath.Join(l.bin, name)); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, tool := range []string{"herdr-service", "herdr-job"} {
-		os.WriteFile(filepath.Join(l.herdr, tool), []byte(fakeHerdrTool), 0o755)
 	}
 	// What a launcher must never start for lane-heavy: an interpreter or a Herdr tool (each logs its run).
 	for _, name := range []string{"python3", "herdr"} {
@@ -148,22 +136,24 @@ func TestMuxServiceOnRexRunsTheRexBackend(t *testing.T) {
 	}
 }
 
-// test_mux_job_runs_herdr_job_on_herdr: its Rex help (the Herdr pass-through is dispatch's test)
+// test_mux_job_runs_herdr_job_on_herdr: its Rex help, and on Herdr the Herdr job entry in this process (#334; the
+// records' routing is dispatch's test)
 func TestMuxJobHelpOnRex(t *testing.T) {
 	l := newLaunchers(t)
 	code, stdout, stderr := l.run("loomux-job", []string{"--help"}, "LOOMUX_BACKEND=rex")
 	if code != 0 || !strings.Contains(stdout, "usage: loomux-job") {
 		t.Fatalf("%d %q %q", code, stdout, stderr)
 	}
-	code, stdout, _ = l.run("loomux-job", []string{"status", "--json"}, "LOOMUX_BACKEND=herdr")
-	if code != 0 || !strings.HasPrefix(stdout, "tool=herdr-job\narg=status\narg=--json\n") {
-		t.Fatalf("on Herdr: %d %q", code, stdout)
+	code, stdout, stderr = l.run("loomux-job", []string{"status", "--json"}, "LOOMUX_BACKEND=herdr")
+	var listed map[string]any
+	if code != 0 || json.Unmarshal([]byte(stdout), &listed) != nil || fmt.Sprint(listed) != "map[jobs:[]]" {
+		t.Fatalf("on Herdr: %d %q %q", code, stdout, stderr)
 	}
 }
 
-// A launcher run by a bare name (argv[0] "loomux-job", as execvp and exec.Command pass it) finds its Herdr tools
-// beside the file PATH ran, never in the working directory: a decoy herdr-job there must not run, and a sibling
-// herdr-job beside the launcher wins over one earlier on PATH (review A1 of PR #323).
+// A launcher run by a bare name (argv[0] "loomux-job", as execvp and exec.Command pass it) never runs a tool from the
+// working directory: a decoy herdr-job there must not run (review A1 of PR #323). Since #334 it runs no herdr-job at
+// all, a herdr-job beside it or on PATH included: the Herdr entry runs in this process.
 func TestBareLauncherNameNeverRunsTheWorkingDirectorysTool(t *testing.T) {
 	l := newLaunchers(t)
 	decoy := filepath.Join(l.tmp, "checkout")
@@ -185,14 +175,16 @@ func TestBareLauncherNameNeverRunsTheWorkingDirectorysTool(t *testing.T) {
 		}
 		return code, stdout.String() + stderr.String()
 	}
+	empty := "{\n  \"jobs\": []\n}\n"
 	code, output := bare(gokit.SystemPath(l.bin, l.herdr))
-	if code != 0 || !strings.HasPrefix(output, "tool=herdr-job\narg=status\n") || strings.Contains(output, "decoy") {
+	if code != 0 || output != empty {
 		t.Fatalf("decoy in the working directory: %d %q", code, output)
 	}
 	os.WriteFile(filepath.Join(l.bin, "herdr-job"), []byte("#!/bin/sh\necho sibling\n"), 0o755)
+	os.WriteFile(filepath.Join(l.herdr, "herdr-job"), []byte("#!/bin/sh\necho on-path\n"), 0o755)
 	code, output = bare(gokit.SystemPath(l.herdr, l.bin))
-	if code != 0 || output != "sibling\n" {
-		t.Fatalf("sibling beside the launcher: %d %q", code, output)
+	if code != 0 || output != empty {
+		t.Fatalf("a herdr-job beside the launcher or on PATH: %d %q", code, output)
 	}
 }
 

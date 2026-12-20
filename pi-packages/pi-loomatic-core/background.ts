@@ -12,9 +12,9 @@
  *   otherwise it reaches the editor (cursor left), so the key needs no shortcut registration and no
  *   conflict with Pi's keybindings.
  * - The process belongs to this Pi: /jobs stop, or the end of the session, stops it. A job that must outlive
- *   Pi is a mux-job.
- * - A widget above the editor lists running jobs (these and this pane's or lane's mux-job jobs) only while
- *   there are any; /jobs shows a job's last lines, focuses a mux-job job's own pane (its Rex block, or its
+ *   Pi is a loomux-job.
+ * - A widget above the editor lists running jobs (these and this pane's or lane's loomux-job jobs) only while
+ *   there are any; /jobs shows a job's last lines, focuses a loomux-job job's own pane (its Rex block, or its
  *   Herdr tab), or stops a job.
  */
 import {
@@ -127,28 +127,25 @@ export function readTail(path: string, bytes = KEEP_CHARS): string {
 }
 
 /**
- * The job runner's state directories: loomux-job's, then (for one release, #310) the former mux-job's, read beside it
- * as loomux itself reads them (shared.StateDirs): jobs started before the switch keep their records there.
+ * The job runner's state directories, as loomux itself reads them (shared.StateDirs): loomux-job's (the former
+ * mux-job's, read until v0.2.0, #310's compatibility release, is not).
  */
 export function jobStateDirs(env: NodeJS.ProcessEnv, home: string): string[] {
 	const state = env.XDG_STATE_HOME || join(home, ".local/state");
-	return [join(state, "loomux-job"), join(state, "mux-job")];
+	return [join(state, "loomux-job")];
 }
 
-/** The job runner a /jobs stop runs: ~/.local/bin/loomux-job, else its former name mux-job there, else loomux-job. */
+/** The job runner a /jobs stop runs: ~/.local/bin/loomux-job, else loomux-job on PATH. */
 export function jobCommand(home: string): string {
-	for (const name of ["loomux-job", "mux-job"]) {
-		const local = join(home, ".local/bin", name);
-		if (existsSync(local)) return local;
-	}
-	return "loomux-job";
+	const local = join(home, ".local/bin", "loomux-job");
+	return existsSync(local) ? local : "loomux-job";
 }
 
 /**
  * Running loomux-job jobs started from this pane (or this lane): the records under its state directories whose
  * owner pane is this pane's ID for their backend (REX_BLOCK, HERDR_PANE_ID). Outside a pane of a backend only its
  * records without an owner pane count, so another multiplexer's or another pane's jobs never show here. A name
- * recorded under both directories is loomux-job's (its record wins).
+ * recorded under more than one directory is the first one's (its record wins).
  */
 export function muxJobs(env: NodeJS.ProcessEnv, home: string, now = Date.now()): MuxJob[] {
 	const lane = env.LOOMATIC_LANE || null;
@@ -179,7 +176,7 @@ export function muxJobs(env: NodeJS.ProcessEnv, home: string, now = Date.now()):
 			}
 			const state = String(record.state ?? "starting");
 			if (FINAL.has(state)) continue;
-			// mux-job's own rule: a runner that died without recording its end is gone; a record that never got a
+			// loomux-job's own rule: a runner that died without recording its end is gone; a record that never got a
 			// runner counts as starting only briefly.
 			if (record.runner_pid ? !alive(record.runner_pid) : now / 1000 - Number(record.created_at ?? 0) > 120) continue;
 			if ((record.owner_lane ?? null) !== lane) continue;
@@ -471,10 +468,9 @@ export function createBackground(deps: Deps) {
 					return ctx.ui.notify(`Stopping ${name}.`, "info");
 				}
 				const command = jobCommand(deps.home);
-				// On the job's own backend, which the dispatcher would not pick in a Herdr pane inside a Rex terminal: both
-				// selection variables (loomux reads LOOMUX_BACKEND first, the former mux-job MUX_BACKEND).
+				// On the job's own backend, which the dispatcher would not pick in a Herdr pane inside a Rex terminal.
 				const backend = entry.mux.backend;
-				const result = await pi.exec("env", [`LOOMUX_BACKEND=${backend}`, `MUX_BACKEND=${backend}`, command, "stop", name],
+				const result = await pi.exec("env", [`LOOMUX_BACKEND=${backend}`, command, "stop", name],
 					{ timeout: 60_000 });
 				ctx.ui.notify(result.code === 0 ? `Stopped ${name}.` : `loomux-job stop ${name} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}`,
 					result.code === 0 ? "info" : "error");

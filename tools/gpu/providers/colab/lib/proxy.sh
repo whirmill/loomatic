@@ -9,7 +9,7 @@ command -v loomgpu >/dev/null 2>&1 \
 loomgpu helper session-known "$s" "$HOME/.config/colab-cli/sessions.json" 2>/dev/null \
   || { echo 'colab-llm: no local session record; refusing SSH auto-creation' >&2; exit 1; }
 # ssh -f detaches its master, but the already-started ProxyCommand can still
-# inherit the launching job's terminal (its mux-job window). Keep its byte bridge
+# inherit the launching job's terminal (its loomux-job window). Keep its byte bridge
 # alive when that window closes after the job;
 # normal SSH pipe EOF still closes the upstream websocket and the process.
 trap '' HUP

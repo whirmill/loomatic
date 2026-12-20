@@ -17,14 +17,14 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
 
-// A mux-job stop past its timeout is killed and the cancel goes on (record kept, not confirmed) without waiting for a
+// A loomux-job stop past its timeout is killed and the cancel goes on (record kept, not confirmed) without waiting for a
 // descendant that still holds its output open (subprocess.run(timeout=60) does not wait for it either).
 func TestCancelJobTimeoutStopsWaitingForADescendantHoldingItsOutput(t *testing.T) {
 	home := gputest.Root(t)
 	state, pidFile := filepath.Join(home, ".local/state/colab-llm"), filepath.Join(home, "descendant.pid")
 	gputest.Write(t, filepath.Join(state, "job-s1.json"),
 		`{"run": "colab-llm-s1-1-2", "job": "colab-abc", "backend": "rex"}`)
-	gputest.Executable(t, filepath.Join(home, ".local/bin/mux-job"), "#!/bin/sh\n/bin/sh -c 'echo $$ > \""+pidFile+
+	gputest.Executable(t, filepath.Join(home, ".local/bin/loomux-job"), "#!/bin/sh\n/bin/sh -c 'echo $$ > \""+pidFile+
 		"\"; exec sleep 10'\n")
 	t.Cleanup(func() {
 		if data, err := os.ReadFile(pidFile); err == nil {

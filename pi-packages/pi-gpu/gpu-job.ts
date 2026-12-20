@@ -2,8 +2,7 @@
  * The job runner of the opt-in GPU kits (pi-gpu's /gpu extension, one runner per installed provider): a launcher
  * command runs as a `loomux-job` (Rex or Herdr, docs/loomux.md) under one fixed name per kit, its output goes to the
  * kit's private log, a JSON record in the kit's state directory lets a later Pi reattach, and a widget follows it until
- * the launcher's exit marker or loomux-job's final state. Where only the former names are installed (a home the loomux
- * switchover, #310, has not reached), it runs mux-job and mux. Not an extension (pi-gpu's package.json does not list it): the
+ * the launcher's exit marker or loomux-job's final state. Not an extension (pi-gpu's package.json does not list it): the
  * extension imports it by relative path; each provider's spec comes from the provider interface (loomgpu provider
  * describe).
  * Zero npm dependencies; no network, launcher or loomux call at import.
@@ -125,16 +124,10 @@ export type JobSpec = {
 	model: (info: Job) => string | undefined;
 };
 
-/** Calls loomux-job (or loomux) with Pi's environment, pinned to `backend` when given (both selection variables:
- * loomux reads LOOMUX_BACKEND first, the former commands MUX_BACKEND); its former name (mux-job, mux) only when the
- * loomux one is not installed. */
+/** Calls loomux-job (or loomux) with Pi's environment, pinned to `backend` (LOOMUX_BACKEND) when given. */
 async function mux(tool: "loomux" | "loomux-job", args: string[], backend?: string, timeout = 60_000) {
-	const env = backend ? { ...ENV, LOOMUX_BACKEND: backend, MUX_BACKEND: backend } : ENV;
-	try { return await exec(tool, args, { env, timeout }); }
-	catch (error: any) {
-		if (error.code !== "ENOENT") throw error;
-		return exec(tool.replace(/^loomux/, "mux"), args, { env, timeout });
-	}
+	const env = backend ? { ...ENV, LOOMUX_BACKEND: backend } : ENV;
+	return exec(tool, args, { env, timeout });
 }
 
 /** The backend loomux-job would use here; throws NO_BACKEND when none is chosen (never a fallback). */
@@ -240,8 +233,8 @@ export function gpuJob(spec: JobSpec) {
 				rmSync(snapshot, { force: true });
 				const said = `${error.stderr ?? ""}`.trim();
 				if (error.code === "ENOENT") throw new Error("loomux-job is not installed: sync the Loomatic mux component");
-				// "loomux backend set" or the former "mux backend set": no backend chosen.
-				if (/mux backend set/.test(said)) throw new Error(NO_BACKEND);
+				// "loomux backend set": no backend chosen.
+				if (/loomux backend set/.test(said)) throw new Error(NO_BACKEND);
 				throw new Error(`loomux-job run ${spec.muxName} failed: ${said.split("\n").slice(-6).join("\n") || error.message}`);
 			}
 			writeFileSync(spec.job, JSON.stringify({ run, job: spec.muxName, backend, command: args[0], args, served }), { mode: 0o600 });

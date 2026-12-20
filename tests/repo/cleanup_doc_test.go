@@ -332,6 +332,47 @@ func TestTheFormerMuxPythonGoesOnceLoomuxIsInstalledAndLaneLinksToIt(t *testing.
 	allThere("without loomux")
 }
 
+func TestTheFormerMuxConfigMovesOnlyWhereTheLoomuxFileIsAbsent(t *testing.T) {
+	// #310 after its compatibility release: each ~/.config/mux file moves to ~/.config/loomux (its mode kept) only where
+	// the loomux one does not exist (that one is what loomux reads); a link is left as it is, and the former directory
+	// goes once empty.
+	h := newCleanupHome(t)
+	script := cleanupBlockOf(t, `old="${XDG_CONFIG_HOME:-$HOME/.config}/mux"`)
+	h.file(".config/mux/config.toml", "backend = \"rex\"\n", 0o644)
+	h.file(".config/mux/notify.toml", "enabled = true\n", 0o600)
+	h.file(".config/mux/routing.toml", "# former\n", 0o644)
+	h.file(".config/loomux/routing.toml", "# current\n", 0o644)
+	h.ok(script)
+	if readFile(t, h.path(".config/loomux/config.toml")) != "backend = \"rex\"\n" ||
+		readFile(t, h.path(".config/loomux/routing.toml")) != "# current\n" {
+		t.Error("the loomux files")
+	}
+	if info, err := os.Stat(h.path(".config/loomux/notify.toml")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("notify.toml: %v %v", info, err)
+	}
+	if got := names(t, h.path(".config/mux")); !slices.Equal(got, []string{"routing.toml"}) {
+		t.Errorf("left: %v", got)
+	}
+	if err := os.Remove(h.path(".config/mux/routing.toml")); err != nil {
+		t.Fatal(err)
+	}
+	h.link(".config/mux/config.toml", "/elsewhere/config.toml")
+	if err := os.Remove(h.path(".config/loomux/config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	h.ok(script)
+	if lexists(h.path(".config/loomux/config.toml")) || !lexists(h.path(".config/mux/config.toml")) {
+		t.Error("a link was moved")
+	}
+	if err := os.Remove(h.path(".config/mux/config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	h.ok(script)
+	if lexists(h.path(".config/mux")) {
+		t.Error("the empty former directory stays")
+	}
+}
+
 // The helper.
 
 func TestJqiRewritesInPlaceKeepingTheMode(t *testing.T) {

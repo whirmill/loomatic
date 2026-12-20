@@ -340,8 +340,7 @@ harness by itself except a new start walking a chain the user declared, always r
 
 ### The routing table
 
-`${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml` (for one release the former `mux/routing.toml` while the loomux one
-is absent), machine-local; copy [`routing.example.toml`](../tools/loomux/routing.example.toml).
+`${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml`, machine-local; copy [`routing.example.toml`](../tools/loomux/routing.example.toml).
 Per role one `[roles.<role>]` route (`kind`: `agy`, `claude`, `codex` or `pi`; optional `model`, `effort`) or a chain
 `[[roles.<role>.routes]]` of 1 to 6 distinct routes. `--role` passes the route and prints `role <role>: <kind> / <model>
 / <effort>`; explicit `--model`/`--effort` win and pin entry 1, an explicit `--kind` must be the role's. `lane route
@@ -629,7 +628,7 @@ Herdr Claude Code's `bg-guard` hook denies any other background launch
 ### Lane settings
 
 A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools themselves whichever launcher runs
-(`lane`, `loomux-job`, `herdr-job`). There are ten:
+(`lane`, `loomux-job` on either backend). There are ten:
 
 | Setting | Default | What it bounds |
 |---|---|---|

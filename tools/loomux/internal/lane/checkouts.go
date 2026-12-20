@@ -271,7 +271,6 @@ var JobBackends = []string{"rex", "herdr"}
 func JobRows() ([]*jsonvalue.Object, error) {
 	var rows []*jsonvalue.Object
 	for _, backend := range JobBackends {
-		// the former mux-job directory too (#310): a job started before the switch holds its worktree as well
 		if len(shared.StateGlob(shared.StateDirs(stateHomeOf(), "loomux-job", backend), "*.json")) == 0 {
 			continue
 		}

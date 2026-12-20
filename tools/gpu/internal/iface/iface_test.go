@@ -361,7 +361,7 @@ func TestJobSpecsKeepEachKitsNames(t *testing.T) {
 	if !py.Eq(optIn, py.NewObject("flag", "COLAB_LLM_USE_HF_TOKEN", "names", []any{"HF_TOKEN"})) {
 		t.Errorf("colab optIn %v", optIn)
 	}
-	// A Colab session name that is no valid mux-job name gets a hashed one, as the cancel path expects.
+	// A Colab session name that is no valid loomux-job name gets a hashed one, as the cancel path expects.
 	if got := ColabMuxName("llm"); got != "colab-llm" {
 		t.Errorf("ColabMuxName(llm) = %q", got)
 	}

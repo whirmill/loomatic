@@ -428,11 +428,11 @@ rm -r -- "$HOME/.tmux"                   # TPM and its plugins, never managed
 
 ## loomux switchover (#310)
 
-The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). A sync with the
-pinned Go installs `~/.local/bin/loomux` and links every command name to it; without Go it builds nothing, so the
-`~/.local/bin` launchers and `~/.local/lib/mux` stay mux's Python until a sync with Go, while the hook lines, Codex's
-`notify`, Pi's root notifier and the Herdr plugins already run loomux, or nothing while it is not built (#311 cutover).
-Its former names work for one release: the release after it stops reading and installing them. On each machine:
+The multiplexer layer became loomux, one Go binary ([renamed from mux](loomux.md#renamed-from-mux)). v0.2.0, its
+compatibility release, still read and installed mux's former names; since the release after it, loomux reads only its
+own names (`LOOMUX_*`, `~/.config/loomux/`, the `loomux-*` state directories) and the mux component no longer links
+`mux` and `mux-job` (`mux-service` stays one more release: [former command names](#former-command-names)). No sync
+removes what an earlier one left. On each machine, by hand:
 
 - mux's Python library, `~/.local/lib/mux` (its modules, the lane authority guard's always-allow stub, the lane session
   hook, the notifier and their bytecode), once loomux is installed and `lane` links to it, so no hook or launcher still
@@ -448,26 +448,41 @@ if [ -f "$HOME/.local/bin/loomux" ] && [ -x "$HOME/.local/bin/loomux" ] &&
 fi
 ```
 
-- The former configuration, `~/.config/mux/` (`config.toml`, `notify.toml`, `routing.toml`): loomux reads each file
-  there only while its `~/.config/loomux/` one is absent; a change is always written to the `~/.config/loomux/` file,
-  leaving the former one as it is. Move each one to `~/.config/loomux/`
-  (the overlay names the loomux path: an overlay of yours that still names `~/.config/mux/...` installs the loomux file
-  this release and is refused after it).
-- The former state, under `${XDG_STATE_HOME:-~/.local/state}`: `mux-job/`, `mux-service/` and `mux-notify/` are read
-  beside their `loomux-*` directories, so a job or service started before the switch stays listed, waitable and
-  stoppable; new ones are recorded under `loomux-*` (starting again a finished one moves its name there), and nothing
-  needs moving. Once nothing recorded there runs (`loomux-job status`, `loomux-service list`), remove each former
-  directory (`loomux-job clean` and `prune` remove its finished jobs too); `mux-ssh/` and `/tmp/mux-ssh-<uid>` (SSH
-  master sockets, which expire on their own) can go at once.
-- A former `MUX_<NAME>` variable in your shell configuration or scripts: rename it `LOOMUX_<NAME>`.
-- After the compatibility release, the links `~/.local/bin/mux`, `mux-job` and `mux-service` (no longer installed
-  then), and the former Python launchers a Go-less sync kept in `~/.local/bin` if a sync with Go never replaced them.
+- The former configuration, `~/.config/mux/` (`config.toml`, `notify.toml`, `routing.toml`): no longer read, so a
+  setting only there is gone (no backend chosen, the root notifier off, no routing table). Move each file to
+  `~/.config/loomux/` where that one does not exist yet (a loomux file that exists is the one loomux reads: the former
+  one beside it is stale), then remove the directory once empty. An overlay of yours that still names
+  `~/.config/mux/...` is refused: name the `~/.config/loomux/` path.
 
-The code that reads the former names, removed in that release: `shared.AdoptLegacyEnv` and the former paths of
-`shared.StateDirs` and `ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names in
-`cmd/loomux/main.go`, the remote call's former names (`internal/service`), the `mux`, `mux-job` and `mux-service` links
-of `installer/manifest.toml`, the overlay's former targets, and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit). Rex's Program Status
-sources `loomatic:mux-job` and `loomatic:mux-service` stay: they are names Rex shows, not commands.
+```sh
+old="${XDG_CONFIG_HOME:-$HOME/.config}/mux" new="${XDG_CONFIG_HOME:-$HOME/.config}/loomux"
+for name in config.toml notify.toml routing.toml; do
+  if [ -f "$old/$name" ] && [ ! -L "$old/$name" ] && [ ! -e "$new/$name" ] && [ ! -L "$new/$name" ]; then
+    mkdir -p -- "$new" && mv -- "$old/$name" "$new/$name"
+  fi
+done
+rmdir -- "$old" 2>/dev/null || true
+```
+
+- The former state, under `${XDG_STATE_HOME:-~/.local/state}`: `mux-job/`, `mux-service/` and `mux-notify/` are no
+  longer read, so a job or service recorded only there is no longer listed, waited on or stopped by `loomux-job` and
+  `loomux-service`. Stop each one still running on v0.2.0 before upgrading (`loomux-job status`, `loomux-service
+  list`); one found later is stopped by closing its pane. Then remove each former directory; `mux-ssh/` and
+  `/tmp/mux-ssh-<uid>` (SSH master sockets, which expire on their own) can go at once.
+- A former `MUX_<NAME>` variable in your shell configuration or scripts is no longer read (a `MUX_BACKEND` alone now
+  chooses no backend): rename it `LOOMUX_<NAME>`.
+- The links `~/.local/bin/mux` and `mux-job`, no longer installed and refused by the binary, and `mux-service` once the
+  release after this one stops installing it: [former command names](#former-command-names). The former Python
+  launchers a Go-less sync kept in `~/.local/bin` if a sync with Go never replaced them:
+  [installer switchover](#installer-switchover-311).
+
+Removed in the release after v0.2.0: `shared.AdoptLegacyEnv` and the former paths of `shared.StateDirs` and
+`ConfigFile` (`tools/loomux/internal/shared/rename.go`), the former names `mux`, `mux-job` and `--as=mux-notify` in
+`cmd/loomux/main.go` (`mux-service` stays one more release), the remote call's former names (`internal/service`: it
+runs `loomux-service` with `LOOMUX_*` only), the `mux` and `mux-job` links of `installer/manifest.toml`, the overlay's
+former targets, and the consumers' former-name fallbacks (pi-loomatic-core, pi-gpu, forge-task, the Colab kit, the
+runtime probes, the hook and Codex `notify` lines). Rex's Program Status sources `loomatic:mux-job` and
+`loomatic:mux-service` stay: they are names Rex shows, not commands.
 
 ## Installer switchover (#311)
 
@@ -514,8 +529,13 @@ keep working. The manifest marks each such link `former_links` on its go sync ro
 stops installing the link once its condition below holds; no sync ever removes one, so it stays in `~/.local/bin`
 until removed by hand. Each link and the binary it runs:
 
-- `~/.local/bin/mux` → `loomux`, `~/.local/bin/mux-job` → `loomux`, `~/.local/bin/mux-service` → `loomux` (#310):
-  [the loomux switchover](#loomux-switchover-310) says when they go.
+- `~/.local/bin/mux` → `loomux` and `~/.local/bin/mux-job` → `loomux` (#310): no longer installed since the release
+  after v0.2.0, and the binary refuses both names: remove them once no script, alias or note of yours runs them.
+- `~/.local/bin/mux-service` → `loomux` (#310): kept one release more than `mux` and `mux-job`, since a v0.2.0
+  coordinator's `loomux-service --machine` runs `mux-service` on the machine it reaches (with `LOOMUX_*`, which this
+  release reads, beside `MUX_*`, which it ignores). Once every machine whose `loomux-service
+  --machine` reaches this one is on the release after v0.2.0 (which runs `loomux-service` there), and once no script
+  of yours runs it.
 - `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): after the
   compatibility release, once no script, alias or note of yours runs them (the skill, the contracts and the
   SessionStart recall name `loomem`; the Pi extension falls back to `agent-memory` only while `loomem` is missing).
@@ -535,6 +555,32 @@ until removed by hand. Each link and the binary it runs:
   `proxy.sh`, and colab's ProxyCommand refuses SSH without `gpu-helper`), no Pi still runs the previous pi-gpu package
   (the current one falls back to `gpu-provider` only while `loomgpu` is missing) and no script of yours runs them.
   The launchers, `proxy.sh` and Pi's `/gpu` run `loomgpu` itself.
+- `~/.local/bin/herdr-service` → `loomux` and `~/.local/bin/herdr-job` → `loomux` (#334, the Herdr backend's former
+  commands; `loomux-service` and `loomux-job` run the Herdr entries in process): after the compatibility release on
+  every machine whose `loomux-service --machine` reaches this one (this release still sends `herdr-service` to a saved
+  Herdr machine, with `LOOMUX_BACKEND=herdr`; the next sends `loomux-service`), once no service pane an older
+  `herdr-service` started is open (its shell typed `{ herdr-service run ... } always { herdr-service exited ... }`
+  and runs `herdr-service` by name: `loomux-service restart <name>` moves it to the current runner; the check below
+  lists them), no job an older release started still runs (`loomux-job status`), and no script of yours runs them.
+  Panes started since run `loomux --as=herdr-service` or `--as=herdr-job`, which need neither link.
+  The same release (N+1) also switches the Herdr service entry's own name from `herdr-service` to `loomux-service`:
+  its `--help` usage line, the stop and restart hints of the runner's header, `list` and its notifications (this
+  release still prints `herdr-service`, so a pane an older release started shows what it showed), together with the
+  `--machine` call's command (`entries.Service`).
+
+The Herdr services whose pane an older `herdr-service` started (their record holds `pane_shell`) and that are not
+stopped; while it prints a name, keep `herdr-service`:
+
+```sh
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-service"
+[ -d "$dir" ] && find "$dir" -maxdepth 1 -type f -name '*.json' -exec sh -c '
+  for record do
+    if jq -e ".pane_shell and (.stopped_at | not) and (.gone_at | not)" "$record" > /dev/null; then
+      basename "$record" .json
+    fi
+  done
+' sh {} +
+```
 
 Remove a former link once nothing of yours calls its name, and only while it is still a link to its binary:
 
@@ -558,6 +604,8 @@ gpu-eval loomgpu
 vast-profiles loomgpu
 azure-profiles loomgpu
 colab-profiles loomgpu
+herdr-service loomux
+herdr-job loomux
 FORMER
 ```
 

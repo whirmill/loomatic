@@ -301,3 +301,35 @@ func TestHerdrDryRunDoesNotCreateHome(t *testing.T) {
 		t.Fatal("a dry run created the home")
 	}
 }
+
+// #334: herdr-service and herdr-job are no longer public commands (loomux-service and loomux-job run the Herdr entries
+// in process): the herdr component's loomux root still links them, for one compatibility release, each marked a former
+// link (kept for the panes an older release started and a machine on it; removed by hand in the next, docs/cleanup.md).
+func TestTheHerdrComponentMarksHerdrServiceAndHerdrJobFormerLinks(t *testing.T) {
+	component := py.Dict(py.Dict(loadManifest(t, fixtureRepo(t)).Value("components")).Value("herdr"))
+	want := []string{"~/.local/bin/herdr-service", "~/.local/bin/herdr-job"}
+	found := 0
+	for _, item := range py.Iter(component.Value("sync_roots")) {
+		root := py.Dict(item)
+		if py.Str(root.Value("target")) != "~/.local/bin/loomux" {
+			continue
+		}
+		found++
+		links, _ := py.StringList(root.Value("links"))
+		former, _ := py.StringList(root.Value("former_links"))
+		if !reflect.DeepEqual(links, want) || !reflect.DeepEqual(former, want) {
+			t.Errorf("the loomux root's links %q, former links %q; want both %q", links, former, want)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("%d loomux sync roots in the herdr component", found)
+	}
+	for _, list := range []string{"targets", "backup_targets"} {
+		names, _ := py.StringList(component.Value(list))
+		for _, link := range want {
+			if !slices.Contains(names, link) {
+				t.Errorf("%s does not name %s (the link stays managed for the compatibility release)", list, link)
+			}
+		}
+	}
+}

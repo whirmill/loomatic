@@ -1,13 +1,13 @@
 package kits
 
 // Ported from pi-packages/pi-gpu/test/test_one_kit_home.py (#309): the GPU kits' Pi package (pi-packages/pi-gpu) and
-// its mux-job runner reach a home that installs one kit. Each kit installs into a temporary home on its own (the kit
+// its loomux-job runner reach a home that installs one kit. Each kit installs into a temporary home on its own (the kit
 // planner the installers mirror; ~/.local/bin/loomgpu is this test binary in that role, as the kit component
 // builds it); the pi-gpu entry's filter selects the one extension (index.ts, `/gpu <provider>`), which is then loaded
 // with node from that home: it offers exactly the kit's provider, reattaches a recorded, finished job through the
-// runner, and starts a job through a fake `mux-job` that really runs the job's command (so the job's environment is the
-// one the runner builds: an allowlist, never an unrelated exported secret). With no mux backend the kit refuses. No
-// network, Azure, Vast, Colab, Rex, Herdr or real launcher call: mux, mux-job and the launchers are fakes.
+// runner, and starts a job through a fake `loomux-job` that really runs the job's command (so the job's environment is
+// the one the runner builds: an allowlist, never an unrelated exported secret). With no backend the kit refuses. No
+// network, Azure, Vast, Colab, Rex, Herdr or real launcher call: loomux, loomux-job and the launchers are fakes.
 
 import (
 	"encoding/json"
@@ -45,32 +45,32 @@ var oneKits = []oneKit{
 
 const oneKitSecret = "unrelated-secret-value-4711"
 
-// oneKitMux answers `mux backend --json`: FAKE_MUX_BACKEND (default rex; "none" for no choice).
+// oneKitMux answers `loomux backend --json`: FAKE_MUX_BACKEND (default rex; "none" for no choice).
 const oneKitMux = `#!/usr/bin/env bash
-[ "$*" = "backend --json" ] || { echo "unexpected mux $*" >&2; exit 2; }
+[ "$*" = "backend --json" ] || { echo "unexpected loomux $*" >&2; exit 2; }
 b=${FAKE_MUX_BACKEND:-rex}
 if [ "$b" = none ]; then echo '{"backend": null}'; else printf '{"backend": "%s"}\n' "$b"; fi
 `
 
 // oneKitMuxJob's `run` runs the job in the foreground (its argv, NUL-separated, in <dir>/<name>.argv); `status`
-// answers from the recorded state; `stop` marks it stopped. Every call is logged as "<MUX_BACKEND> <action> <name>".
+// answers from the recorded state; `stop` marks it stopped. Every call is logged as "<LOOMUX_BACKEND> <action> <name>".
 const oneKitMuxJob = `#!/usr/bin/env bash
 dir=${FAKE_MUX_DIR:?}; mkdir -p "$dir"
-echo "${MUX_BACKEND:-} $1 $2" >>"$dir/calls"
+echo "${LOOMUX_BACKEND:-} $1 $2" >>"$dir/calls"
 action=$1 name=$2; shift 2
 case "$action" in
   run)
     while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
     printf '%s\0' "$@" >"$dir/$name.argv"
-    if [ -n "${FAKE_MUX_RUN_RC:-}" ]; then echo "${FAKE_MUX_RUN_ERR:-mux-job run: refused}" >&2; exit "$FAKE_MUX_RUN_RC"; fi
+    if [ -n "${FAKE_MUX_RUN_RC:-}" ]; then echo "${FAKE_MUX_RUN_ERR:-loomux-job run: refused}" >&2; exit "$FAKE_MUX_RUN_RC"; fi
     "$@" >"$dir/$name.out" 2>&1; echo $? >"$dir/$name.rc"; echo done >"$dir/$name.state" ;;
   status)
-    [ -f "$dir/$name.state" ] || { echo "mux-job status: no job named $name (mux-job status lists them)" >&2; exit 1; }
+    [ -f "$dir/$name.state" ] || { echo "loomux-job status: no job named $name (loomux-job status lists them)" >&2; exit 1; }
     printf '{"jobs": [{"name": "%s", "state": "%s"}]}\n' "$name" "$(cat "$dir/$name.state")" ;;
   stop)
     [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }
     echo stopped >"$dir/$name.state"; echo "$name: stopped (exit 143)" ;;
-  *) echo "unexpected mux-job $action" >&2; exit 2 ;;
+  *) echo "unexpected loomux-job $action" >&2; exit 2 ;;
 esac
 `
 
@@ -132,8 +132,8 @@ func newOneKit(t *testing.T) *oneKitCase {
 	node := nodeBinary(t)
 	root := gputest.Root(t)
 	c := &oneKitCase{t: t, node: node, root: root, fakes: filepath.Join(root, "fakes"), driver: filepath.Join(root, "drive.mjs")}
-	gputest.Executable(t, filepath.Join(c.fakes, "mux"), oneKitMux)
-	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), oneKitMuxJob)
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux"), oneKitMux)
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux-job"), oneKitMuxJob)
 	gputest.Write(t, c.driver, oneKitDriver)
 	c.path = piPath(t, c.fakes, node)
 	return c
@@ -333,15 +333,11 @@ func TestOneKitColabPassesTheHFTokenOnlyOnItsOptIn(t *testing.T) {
 	}
 }
 
-// With loomux and loomux-job installed (#310) a kit's job runs through them, with both selection variables; the former
-// mux and mux-job (the fakes the other tests have alone) only where they alone are.
-func TestOneKitRunsItsJobThroughLoomuxJobWhereItIsInstalled(t *testing.T) {
+// A kit's job runs through loomux and loomux-job, with LOOMUX_BACKEND on every call; the former mux and mux-job
+// (#310, its compatibility release was v0.2.0), alone on PATH, are never run: the kit says loomux is not installed.
+func TestOneKitRunsItsJobThroughLoomuxJobAndNeverTheFormerNames(t *testing.T) {
 	c := newOneKit(t)
 	kit := oneKits[0]
-	gputest.Executable(t, filepath.Join(c.fakes, "loomux"), "#!/bin/sh\nmkdir -p \"$FAKE_MUX_DIR\"\n"+
-		"echo loomux >>\"$FAKE_MUX_DIR/tools\"\nexec \"$(dirname \"$0\")/mux\" \"$@\"\n")
-	gputest.Executable(t, filepath.Join(c.fakes, "loomux-job"), "#!/bin/sh\nmkdir -p \"$FAKE_MUX_DIR\"\n"+
-		"echo \"loomux-job $LOOMUX_BACKEND\" >>\"$FAKE_MUX_DIR/tools\"\nexec \"$(dirname \"$0\")/mux-job\" \"$@\"\n")
 	home := mkdir(t, filepath.Join(c.root, kit.component+"-loomux", "home"))
 	c.install(home, kit.component)
 	fakeLaunch(t, home, kit.cli)
@@ -349,14 +345,29 @@ func TestOneKitRunsItsJobThroughLoomuxJobWhereItIsInstalled(t *testing.T) {
 	if len(out.Notices) != 1 || out.Notices[0].Level != "info" {
 		t.Fatalf("notices %v", out.Notices)
 	}
-	tools := py.SplitLines(gputest.Read(t, filepath.Join(c.root, "mux", kit.provider, "tools")))
-	if len(tools) < 2 || tools[0] != "loomux" || tools[1] != "loomux-job herdr" {
-		t.Errorf("tools %v", tools)
-	}
-	for _, call := range py.SplitLines(gputest.Read(t, filepath.Join(c.root, "mux", kit.provider, "calls"))) {
+	calls := filepath.Join(c.root, "mux", kit.provider, "calls")
+	for _, call := range py.SplitLines(gputest.Read(t, calls)) {
 		if !strings.HasPrefix(call, "herdr ") {
-			t.Errorf("a call without MUX_BACKEND too: %q", call)
+			t.Errorf("a call without LOOMUX_BACKEND: %q", call)
 		}
+	}
+	if err := os.Remove(calls); err != nil {
+		t.Fatal(err)
+	}
+	for current, former := range map[string]string{"loomux": "mux", "loomux-job": "mux-job"} {
+		if err := os.Rename(filepath.Join(c.fakes, current), filepath.Join(c.fakes, former)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home = mkdir(t, filepath.Join(c.root, kit.component+"-former", "home"))
+	c.install(home, kit.component)
+	fakeLaunch(t, home, kit.cli)
+	out = c.drive(home, kit.provider, "start", strings.Fields(kit.start), "FAKE_MUX_BACKEND=herdr")
+	if len(out.Notices) != 1 || out.Notices[0].Level != "error" || !strings.Contains(out.Notices[0].Message, "loomux is not installed") {
+		t.Fatalf("with the former names only: notices %v", out.Notices)
+	}
+	if gputest.Exists(calls) {
+		t.Error("the former mux-job ran")
 	}
 }
 
@@ -373,12 +384,12 @@ func TestOneKitNoBackendRefusesAndStartsNothing(t *testing.T) {
 				t.Fatalf("notices %v", out.Notices)
 			}
 			if gputest.Exists(filepath.Join(c.root, "mux", kit.provider, "calls")) || gputest.Exists(filepath.Join(state, kit.stem+".json")) {
-				t.Error("mux-job was called or a record written")
+				t.Error("loomux-job was called or a record written")
 			}
-			// mux-job's own refusal (exit 2 with the hint) reads the same, and the snapshot goes.
+			// loomux-job's own refusal (exit 2 with the hint) reads the same, and the snapshot goes.
 			out = c.drive(home, kit.provider, "start", strings.Fields(kit.start), "FAKE_MUX_RUN_RC=2",
-				"FAKE_MUX_RUN_ERR=mux-job: no backend chosen; run `mux backend set rex|herdr`")
-			if !strings.Contains(out.Notices[0].Message, "mux backend set rex|herdr") {
+				"FAKE_MUX_RUN_ERR=loomux-job: no backend chosen; run `loomux backend set rex|herdr`")
+			if !strings.Contains(out.Notices[0].Message, "loomux backend set rex|herdr") {
 				t.Errorf("notices %v", out.Notices)
 			}
 			if entries, _ := os.ReadDir(filepath.Join(state, "env")); len(entries) != 0 {

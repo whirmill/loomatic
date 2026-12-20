@@ -489,7 +489,6 @@ func (g *Guard) serviceGone(pane string) {
 		return
 	}
 	key := g.Provider.IDKeys()[0]
-	// the former mux-service directory too (#310), one record per name, the loomux one winning
 	paths := shared.StateGlob(shared.StateDirs(shared.StateHome(nil), seam.Records...), "*.json")
 	sort.Strings(paths)
 	var data *jsonvalue.Object

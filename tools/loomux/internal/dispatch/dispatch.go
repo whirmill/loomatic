@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -17,24 +16,24 @@ import (
 type Deps struct {
 	Stdout, Stderr io.Writer
 	Env            shared.Env // nil: the process's
-	Here           string     // the launcher's directory (the Herdr tools beside it)
 	// Lane runs the lane engine with the backend for new lanes ("" for none chosen).
 	Lane func(argv []string, backend string) int
 	// Heavy runs lane-heavy; Notify runs `loomux notify`.
 	Heavy  func(argv []string) int
 	Notify func(argv []string) int
-	// RexJob and RexService run the tool on the Rex backend in this process.
-	RexJob     func(argv []string) int
-	RexService func(argv []string) int
-	// Exec replaces this process (nil: syscall.Exec).
-	Exec func(path string, argv, env []string) error
+	// RexJob and RexService run the tool on the Rex backend in this process; HerdrJob and HerdrService on the Herdr
+	// backend, in this process too (#334: the former herdr-job and herdr-service commands are internal entries now).
+	RexJob       func(argv []string) int
+	RexService   func(argv []string) int
+	HerdrJob     func(argv []string) int
+	HerdrService func(argv []string) int
 	// ListHosts lists one backend's saved machines (nil: its provider's).
 	ListHosts func(backend string, env shared.Env, timeout float64) shared.HostListing
 }
 
-// tools are the neutral tools a backend runs and the Herdr command each runs on the Herdr backend ("": a recorded
-// parity gap, exit 69 on Herdr).
-var tools = map[string]string{"loomux-service": "herdr-service", "loomux-job": "herdr-job"}
+// tools are the neutral tools a backend runs and whether each has a Herdr backend (false: a recorded parity gap, exit
+// 69 on Herdr). Both backends run in this process (#334): no Herdr command is looked up or executed.
+var tools = map[string]bool{"loomux-service": true, "loomux-job": true}
 
 // recordDirs are where each backend keeps a tool's records under the state home.
 var recordDirs = map[string]map[string][]string{
@@ -103,8 +102,7 @@ func stateHome(env shared.Env) string {
 	return filepath.Join(home, ".local/state")
 }
 
-// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories, the loomux one and
-// the former one read beside it (#310).
+// recordsIn is the first of dirs holding a record ("" for none): a backend's record directories (shared.StateDirs).
 func recordsIn(dirs []string) string {
 	for _, place := range dirs {
 		matches, _ := filepath.Glob(filepath.Join(shared.GlobEscape(place), "*.json"))
@@ -234,28 +232,7 @@ func (d Deps) helpWithoutChoice(tool string, env shared.Env) int {
 	return 0
 }
 
-// herdrTool is the Herdr command next to this launcher, else on PATH. Only an absolute launcher directory has
-// siblings: an empty or relative one would look in the working directory.
-func (d Deps) herdrTool(name string, env shared.Env) (string, error) {
-	if filepath.IsAbs(d.Here) {
-		sibling := filepath.Join(d.Here, name)
-		if info, err := os.Stat(sibling); err == nil && info.Mode().IsRegular() && unixExecutable(sibling) {
-			return sibling, nil
-		}
-	}
-	path := env.Get("PATH")
-	if _, ok := env.Lookup("PATH"); !ok {
-		path = shared.DefaultPath
-	}
-	if found := shared.LookPathIn(name, path); found != "" {
-		return found, nil
-	}
-	return "", fail(127, "%s not found: sync the herdr component (Loomatic bootstrap) or choose LOOMUX_BACKEND=rex", name)
-}
-
-func unixExecutable(path string) bool { return syscall.Access(path, 1) == nil }
-
-// Main runs tool (lane, lane-heavy, loomux-job, loomux-service or mux) with argv: the exit status.
+// Main runs tool (lane, lane-heavy, loomux-job or loomux-service) with argv: the exit status.
 func Main(tool string, argv []string, d Deps) int {
 	if d.Stdout == nil {
 		d.Stdout = os.Stdout
@@ -316,25 +293,16 @@ func (d Deps) route(tool string, argv []string, env shared.Env) (int, error) {
 			return d.emptyListing(tool, argv, env), nil
 		}
 	}
-	if selection.Backend == "herdr" && herdr == "" {
+	if selection.Backend == "herdr" && !herdr {
 		return 0, fail(shared.ExUnavailable, "%s has no Herdr backend (Rex only; backend herdr: %s): run it in a Rex "+
-			"terminal or with LOOMUX_BACKEND=rex, or use herdr-service or a Herdr pane instead", tool, selection.Reason)
+			"terminal or with LOOMUX_BACKEND=rex, or use loomux-service or a Herdr pane instead", tool, selection.Reason)
 	}
-	if selection.Backend == "herdr" {
-		path, err := d.herdrTool(herdr, env)
-		if err != nil {
-			return 0, err
-		}
-		run := d.Exec
-		if run == nil {
-			run = syscall.Exec
-		}
-		if err := run(path, append([]string{herdr}, argv...), env.Entries()); err != nil {
-			return 0, fail(126, "%s", shared.OSErrorText(&os.PathError{Op: "exec", Path: path, Err: err}))
-		}
-		return 0, nil
-	}
-	if tool == "loomux-job" {
+	switch {
+	case selection.Backend == "herdr" && tool == "loomux-job":
+		return d.HerdrJob(argv), nil
+	case selection.Backend == "herdr":
+		return d.HerdrService(argv), nil
+	case tool == "loomux-job":
 		return d.RexJob(argv), nil
 	}
 	return d.RexService(argv), nil

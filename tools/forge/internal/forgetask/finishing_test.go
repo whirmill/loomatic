@@ -45,7 +45,7 @@ func TestFinishWithoutSavedMachinesOnlyFastForwardsHere(t *testing.T) {
 	code(t, result, 0)
 	notContains(t, result.stdout, "Machine")
 	equal(t, result.stderr, "")
-	truth(t, f.called("mux", "hosts", "--json", "--timeout=30"), f.calls())
+	truth(t, f.called("loomux", "hosts", "--json", "--timeout=30"), f.calls())
 	truth(t, !f.anyCall(func(c []string) bool { return c[0] == "ssh" }))
 }
 
@@ -85,7 +85,7 @@ func TestFinishReachesThisMachinesBackendFirstAndEachSSHTargetOnce(t *testing.T)
 	// With Rex chosen here: m1 is a Rex host and a Herdr machine (one line, as the Rex host); m2 is only a Herdr
 	// machine; box3 has no ssh:// endpoint, and m-off is disabled in Rex.
 	f := newFixture(t)
-	f.setenv("MUX_BACKEND", "rex")
+	f.setenv("LOOMUX_BACKEND", "rex")
 	base := f.machines([]machineSpec{{"m1", "Sources/o/r", true}, {"m2", "Sources/o/r", true}}, nil)
 	writeJSON(filepath.Join(base, "rex-hosts.json"), []any{
 		jsonMap{"label": "m1", "endpoints": []any{"m1.tail1234.ts.net", "ssh://user@m1"}, "added_from": "mac"},
@@ -105,7 +105,7 @@ func TestFinishReachesThisMachinesBackendFirstAndEachSSHTargetOnce(t *testing.T)
 	equal(t, strings.Count(result.stdout, "Machine  "), 4)
 	truth(t, strings.Index(result.stdout, "Machine  m1:") < strings.Index(result.stdout, "Machine  m2 (Herdr machine):"))
 	// The registry itself (rex hosts --autostart=false --timeout=10s) is mux's: tools/mux's test_mux_hosts.
-	truth(t, f.called("mux", "hosts", "--json", "--timeout=30"))
+	truth(t, f.called("loomux", "hosts", "--json", "--timeout=30"))
 }
 
 func TestFinishUnreachableDisabledAndToollessMachinesAreOneLineEach(t *testing.T) {
@@ -555,7 +555,7 @@ func TestStripGHHintKeepsEverythingElse(t *testing.T) {
 }
 
 func TestFinishKeepsAWorktreeARunningMuxJobUses(t *testing.T) {
-	// A running mux-job of any owner whose cwd lies inside the feature worktree: finish merges, then keeps the
+	// A running loomux-job of any owner whose cwd lies inside the feature worktree: finish merges, then keeps the
 	// worktree; once the job ended, finish again removes it.
 	f := newFixture(t)
 	spec := filepath.Join(f.base, "mux-job.json")
@@ -564,8 +564,8 @@ func TestFinishKeepsAWorktreeARunningMuxJobUses(t *testing.T) {
 	writeJSON(spec, jsonMap{"rex": jsonMap{"code": 127, "stdout": ""}, "herdr": jsonMap{"code": 0, "stdout": string(jobs)}})
 	kept := f.finish()
 	code(t, kept, 1)
-	contains(t, kept.stderr, "the worktree "+f.feat+" is in use by mux-job build (herdr, running in "+
-		filepath.Join(f.feat, "src")+"; stop it with MUX_BACKEND=herdr mux-job stop build, or wait for it); it was kept")
+	contains(t, kept.stderr, "the worktree "+f.feat+" is in use by loomux-job build (herdr, running in "+
+		filepath.Join(f.feat, "src")+"; stop it with LOOMUX_BACKEND=herdr loomux-job stop build, or wait for it); it was kept")
 	truth(t, f.exists(f.feat))
 	truth(t, !f.called("wt"))
 	truth(t, f.called("pr", "merge"))
@@ -833,7 +833,7 @@ func TestFinishIntoDevelopMergesWithoutChecksIssuesMachinesOrPostMerge(t *testin
 	equal(t, state["status"], jsonMap{})
 	notContains(t, result.stdout, "PostMerge")
 	notContains(t, result.stdout, "Machine")
-	truth(t, !f.anyCall(func(c []string) bool { return c[0] == "ssh" || c[0] == "mux" }), f.calls())
+	truth(t, !f.anyCall(func(c []string) bool { return c[0] == "ssh" || c[0] == "loomux" }), f.calls())
 	truth(t, !f.exists(filepath.Join(base, "post-merge-ran")))
 	truth(t, !f.exists(f.feat))
 }

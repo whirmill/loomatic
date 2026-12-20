@@ -50,10 +50,6 @@ func runFake() (int, bool) {
 		return fakeServiceHerdr(args), true
 	case "herdr-job":
 		return fakeJobHerdr(args), true
-	case "env-dump":
-		return envDump(), true
-	case "rex-env-dump":
-		return rexEnvDump(args), true
 	case "legacy-herdr":
 		return fakeLegacyHerdr(args), true
 	}
@@ -119,6 +115,7 @@ func fakeServiceRex(args []string) int {
 }
 
 func fakeServiceHerdr(args []string) int {
+	recordEnv()
 	logArgs("FAKE_HERDR_LOG", args)
 	path := os.Getenv("FAKE_HERDR_STATE")
 	var state map[string]any
@@ -234,6 +231,7 @@ func fakeServiceHerdr(args []string) int {
 }
 
 func fakeJobHerdr(args []string) int {
+	recordEnv()
 	if marker := os.Getenv("FAKE_HERDR_MARKER"); marker != "" {
 		if file, err := os.OpenFile(marker, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 			file.WriteString(os.Getenv("NEUTRAL_FAKE_NAME") + "\n")
@@ -280,36 +278,10 @@ func dumped() map[string]string {
 	return found
 }
 
-func envDump() int {
-	fmt.Println("tool=" + os.Getenv("NEUTRAL_FAKE_NAME"))
-	env := dumped()
-	keys := make([]string, 0, len(env))
-	for key := range env {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		fmt.Printf("env=%s=%s\n", key, env[key])
-	}
-	return 0
-}
-
-func rexEnvDump(args []string) int {
+// recordEnv writes, with FAKE_ENV_DUMP set, the variables this fake CLI was called with (dumped) to that file.
+func recordEnv() {
 	if path := os.Getenv("FAKE_ENV_DUMP"); path != "" {
 		data, _ := json.Marshal(dumped())
 		os.WriteFile(path, data, 0o644)
 	}
-	if prefix(args, "--autostart=false") {
-		args = args[1:]
-	}
-	switch {
-	case prefix(args, "block", "inspect"):
-		printJSON(obj{"session_id": "s:1", "block": obj{"block_id": args[2], "window_id": "w:1"}})
-	case prefix(args, "whoami", "--json"):
-		printJSON(obj{"session_id": "s:1", "block_id": os.Getenv("REX_BLOCK")})
-	default:
-		fmt.Fprintf(os.Stderr, "fake env-dump rex: unexpected %v\n", args)
-		return 2
-	}
-	return 0
 }

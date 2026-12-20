@@ -2780,7 +2780,7 @@ func TestVastGuardStatusFailsForAnotherInstance(t *testing.T) {
 
 var piGPUIndex = gputest.Path("pi-packages/pi-gpu/index.ts")
 
-// mux backend --json answers rex; mux-job's `run` runs the job in the foreground (as the real one, from its own
+// loomux backend --json answers rex; loomux-job's `run` runs the job in the foreground (as the real one, from its own
 // environment: the job sees only what the runner's allowlist passes), `status` answers from the recorded state.
 const fakeMux = "#!/usr/bin/env bash\necho '{\"backend\": \"rex\"}'\n"
 
@@ -2790,7 +2790,7 @@ action=$1 name=$2; shift 2
 case "$action" in
   run) while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done; shift
        "$@" >"$dir/$name.out" 2>&1; echo done >"$dir/$name.state" ;;
-  status) [ -f "$dir/$name.state" ] || { echo "mux-job status: no job named $name" >&2; exit 1; }
+  status) [ -f "$dir/$name.state" ] || { echo "loomux-job status: no job named $name" >&2; exit 1; }
           printf '{"jobs": [{"name": "%s", "state": "%s"}]}\n' "$name" "$(cat "$dir/$name.state")" ;;
   stop) [ -f "$dir/$name.state" ] || { echo "$name: no such job"; exit 1; }; echo stopped >"$dir/$name.state" ;;
 esac
@@ -2857,8 +2857,8 @@ func newPiVast(t *testing.T) *piVastCase {
 	c.state = filepath.Join(c.home, ".local/state/vast-llm")
 	mkdir(t, c.state)
 	gputest.Executable(t, filepath.Join(c.home, ".local/bin/vast-llm"), fakeVastLauncher)
-	gputest.Executable(t, filepath.Join(c.fakes, "mux"), fakeMux)
-	gputest.Executable(t, filepath.Join(c.fakes, "mux-job"), fakeMuxJob)
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux"), fakeMux)
+	gputest.Executable(t, filepath.Join(c.fakes, "loomux-job"), fakeMuxJob)
 	c.profiles = filepath.Join(root, "profiles.json")
 	gputest.Write(t, c.profiles, `{"profiles": {"p1": {"model": "m1", "served": "vast-p1"}}}`)
 	// The installed kit /gpu finds: its launcher next to its receipt, and the provider interface ~/.local/bin/loomgpu.

@@ -1,7 +1,7 @@
 package forgetask
 
 // The saved machines, whichever multiplexer saved them: Rex hosts and Herdr machines, this machine's backend first (the
-// former Python's forge/machine_list.py, removed by #307). They come from the machine registry, `mux hosts --json
+// former Python's forge/machine_list.py, removed by #307). They come from the machine registry, `loomux hosts --json
 // --timeout=S` (docs/loomux.md); loomux is checked at this boundary, not trusted: an exit status it never documents, output
 // that is not its schema-1 JSON or over maxRegistryBytes is no registry; a host's ssh_target passes usableTarget and
 // its enabled must be a boolean, else the host is listed skipped with the reason. Both sources: one entry per SSH
@@ -182,10 +182,9 @@ func (b *limitedBuffer) Write(data []byte) (int, error) {
 func (b *limitedBuffer) Bytes() []byte { return b.buffer.Bytes() }
 
 // registry is (the `loomux hosts --json` document, "") or (nil, why there is none); bounded in time and size. It runs
-// loomux, or its former name mux where only that is installed (a home the loomux switchover, #310, has not reached:
-// docs/cleanup.md), and names the one it ran in its errors.
+// loomux (its former name mux, #310, is not run) and names it in its errors.
 func (a *app) registry(environ []string) (object, string) {
-	tool := loomuxCommand("loomux", environ)
+	tool := "loomux"
 	argv := []string{tool, "hosts", "--json", "--timeout=" + fmtG(a.listTimeout)}
 	code, stdout, stderr, err := a.boundedRun(argv, seconds(a.listTimeout+a.muxMargin), environ, maxRegistryBytes)
 	switch {

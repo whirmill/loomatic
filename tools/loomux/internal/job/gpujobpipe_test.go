@@ -320,10 +320,11 @@ func TestLoomuxAnswersBeforeItsFormerName(t *testing.T) {
 	}
 }
 
-func TestTheFormerMuxAnswersOnlyWhereLoomuxIsNotInstalled(t *testing.T) {
+// #310 after its compatibility release: the former mux is never asked, loomux missing is loomux missing.
+func TestTheFormerMuxIsNotAskedWhereLoomuxIsNotInstalled(t *testing.T) {
 	bin, ask := backendFixture(t)
 	fakeMuxCommand(t, bin, "mux", "rex")
-	if answer, calls := ask(); answer != "rex" || !slices.Equal(calls, []string{"mux backend --json"}) {
+	if answer, calls := ask(); len(calls) > 0 || !strings.HasPrefix(answer, "error: loomux is not installed: sync the Loomatic mux component") {
 		t.Errorf("%q, calls %q", answer, calls)
 	}
 }

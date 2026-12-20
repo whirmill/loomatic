@@ -1,6 +1,6 @@
 package kits
 
-// The Pi extension tests' PATH (#346): node may live beside the real loomux, loomux-job, mux and mux-job
+// The Pi extension tests' PATH (#346): node may live beside the real loomux, loomux-job and their former names
 // (~/.local/bin on a workstation), so a test that added node's directory to PATH ran the real loomux against the
 // machine's Rex or Herdr and job store wherever its fakes had none. The guard plants that layout with canaries (never
 // run) and checks that every multiplexer name a test's PATH resolves is one of its fakes.
@@ -13,9 +13,10 @@ import (
 	"github.com/whirmill/loomatic/tools/gpu/internal/gputest"
 )
 
-// multiplexerNames are the names gpu-job.ts calls (loomux and loomux-job, else mux and mux-job) and the other
-// multiplexer commands installed beside them: none may resolve outside a test's fakes.
-var multiplexerNames = []string{"loomux", "loomux-job", "loomux-service", "mux", "mux-job", "herdr-job",
+// multiplexerNames are the names gpu-job.ts calls (loomux and loomux-job) and the other multiplexer commands installed
+// beside them, former names included (#310's mux, mux-job and mux-service a home may still hold): none may resolve
+// outside a test's fakes.
+var multiplexerNames = []string{"loomux", "loomux-job", "loomux-service", "mux", "mux-job", "mux-service", "herdr-job",
 	"herdr-service", "lane", "rex", "herdr"}
 
 // lookPathIn is the file exec.LookPath would run for name with path as PATH ("" when none).

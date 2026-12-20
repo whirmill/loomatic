@@ -1,17 +1,19 @@
 # Multiplexer-neutral commands
 
 `lane`, `lane-heavy`, `loomux-service` and `loomux-job` choose a terminal multiplexer backend, Rex or
-Herdr, and run the tool there. `lane` (the lane engine) and `lane-heavy` run in-process on both backends and have
-no Herdr name; `loomux-service` and `loomux-job` run `herdr-service` and `herdr-job` on
-Herdr. Rex and Herdr are peers: inside a session that session decides, outside one the machine's
-[backend choice](#backend-choice). The `herdr-*` commands keep working unchanged.
+Herdr, and run the tool there. All four run in-process on both backends, through the backend's entry in the one
+loomux binary; none has a Herdr name. Rex and Herdr are peers: inside a session that session decides, outside one the
+machine's [backend choice](#backend-choice). `herdr-service` and `herdr-job` are no longer public commands
+([#334](https://github.com/whirmill/loomatic/issues/334)): they are the Herdr entries' internal names
+(`loomux --as=herdr-service|herdr-job`) and, for one compatibility release, former names linked to the binary
+([Former command names](cleanup.md#former-command-names)), so panes an older release started keep working.
 
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`internal/lane`) in-process | the lane engine in-process too: [lane on Rex](orchestration.md#lane-on-rex) |
 | `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `internal/heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
-| `loomux-service` | `herdr-service` | the Rex service entry: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
-| `loomux-job` | `herdr-job` | the Rex job entry: both over `internal/job`, [loomux-job](#loomux-job) |
+| `loomux-service` | the Herdr service entry in-process (`--as=herdr-service`) | the Rex service entry in-process: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
+| `loomux-job` | the Herdr job entry in-process (`--as=herdr-job`) | the Rex job entry in-process: both over `internal/job`, [loomux-job](#loomux-job) |
 | `loomux backend [--json]` | which backend, and why (its source) | |
 | `loomux backend set rex\|herdr` | this machine's choice, in `~/.config/loomux/config.toml` | |
 | `loomux hosts [--json]` | the [machine registry](#machine-registry): every backend's saved machines, Rex hosts and Herdr machines | |
@@ -24,28 +26,24 @@ A tool with no backend on Rex or Herdr would exit 69 there and say why (none tod
 
 The multiplexer layer was `mux` until [#310](https://github.com/whirmill/loomatic/issues/310) (the Go port's switchover):
 its commands are now `loomux`, `loomux-job` and `loomux-service`, its variables `LOOMUX_*`, its configuration
-`~/.config/loomux/` and its state `~/.local/state/loomux-*` (`loomux-job`, `loomux-service`, `loomux-notify`). For one
-release the former names keep working, so lanes, jobs and services started before the switch go on:
+`~/.config/loomux/` and its state `~/.local/state/loomux-*` (`loomux-job`, `loomux-service`, `loomux-notify`). v0.2.0,
+its compatibility release, still read and installed the former names; since the release after it only the loomux
+names work:
 
-- `mux`, `mux-job` and `mux-service` are links to the loomux binary that run their loomux command.
-- A former `MUX_<NAME>` variable is read where `LOOMUX_<NAME>` is unset (the binary adopts it at start).
-- A former configuration file (`~/.config/mux/config.toml`, `notify.toml`, `routing.toml`) is read where its
-  `~/.config/loomux/` one does not exist; a change (`loomux backend set`, `loomux notify on|off`) is always written to
-  the `~/.config/loomux/` file, leaving the former one as it is (no longer read once the loomux one exists). An overlay
-  or `--mux-backend` writes the `~/.config/loomux/` file too, also on a machine a Go-less sync left on mux's Python,
-  which reads only `~/.config/mux/`: there the change applies once a sync with the pinned Go installs loomux.
-- The former state directories `mux-job/`, `mux-service/` and `mux-notify/` are read beside the loomux ones: a job or
-  service started before the switch stays listed, waitable and stoppable after new ones are recorded, its record
-  updated where it is (under the locks of both directories, so a runner of either release can share it); a new job
-  or service is always recorded under `loomux-*`, and starting again a finished one of the former directory moves its
-  name there. A name recorded under both is the loomux one's. Nothing needs moving by hand.
-- A call to another machine's `loomux-service` (`--machine`) runs `mux-service` there with both `LOOMUX_BACKEND` and
-  `MUX_BACKEND`, `LOOMUX_SERVICE_MACHINE` and `MUX_SERVICE_MACHINE`: a machine not yet synced reads the former names,
-  a synced one the loomux names, which win over any its login shell exports.
+- `mux` and `mux-job` are no longer linked nor run: the loomux binary refuses them as any unknown name (exit 2).
+  `mux-service` is still a link that runs `loomux-service`, for one more release (a former link,
+  [cleanup](cleanup.md#former-command-names)): a v0.2.0 coordinator's `loomux-service --machine` runs `mux-service`
+  on the machine it reaches. The `MUX_*` variables that call sends beside the `LOOMUX_*` ones are not read.
+- A former `MUX_<NAME>` variable, a former configuration file (`~/.config/mux/config.toml`, `notify.toml`,
+  `routing.toml`) and the former state directories `mux-job/`, `mux-service/` and `mux-notify/` are not read: a job
+  or service recorded there is no longer listed, waited on or stopped. An overlay that names a `~/.config/mux/` file
+  is refused.
+- A call to another machine's `loomux-service` (`--machine`) runs `loomux-service` there (the Herdr entry still
+  `herdr-service`, [Herdr backend](#herdr-backend)) with `LOOMUX_BACKEND` and `LOOMUX_SERVICE_MACHINE` only: v0.2.0 reads them too.
 - Rex's Program Status source names (`loomatic:mux-job`, `loomatic:mux-service`) are unchanged, so a record a former
   runner wrote and one a loomux runner writes are the same program to Rex.
 
-[cleanup.md](cleanup.md#loomux-switchover-310) lists what to remove after that release.
+[cleanup.md](cleanup.md#loomux-switchover-310) lists what a home may still hold, to remove by hand.
 
 ## Parity between Rex and Herdr
 
@@ -59,7 +57,8 @@ release the former names keep working, so lanes, jobs and services started befor
   backends, over a `RexProvider` and a `HerdrProvider`, implement: the compiler enforces it) and by
   tests that run against both fakes. The seams those tests use to run one scenario on either backend are
   `shared.Seams` and `shared.SeamEnv` (each tool's multiplexer CLI variables, pane variables and record
-  directory per backend) and the dispatcher's `tools` (what runs the tool on each).
+  directory per backend) and the dispatcher's `tools` (whether each tool has a Herdr backend; both backends' entries
+  run in the launcher's process).
 - **Backend-native extras are declared capabilities**, listed below with the reason. They are never emulated
   badly on the other backend; a command that needs one exits 69 on the backend without it and names the gap.
   The code reads the same table: `shared.Capability` (one per row, its `Flag` the Flag column),
@@ -175,8 +174,7 @@ The first match wins:
    started inside a Rex terminal inherits `REX_BLOCK`, while Rex starts its terminals from a login
    shell and never inherits `HERDR_ENV`.
 3. Inside a Rex terminal (`REX_BLOCK`): rex.
-4. `backend = "rex"` or `"herdr"` in `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml` (for one release, the former
-   `mux/config.toml` while the loomux one is absent: [renamed from mux](#renamed-from-mux)): this machine's choice.
+4. `backend = "rex"` or `"herdr"` in `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml`: this machine's choice.
    The file is machine-local; set it with `loomux backend set rex|herdr` (an atomic write that keeps the file's
    other keys and comments), `installer/sync install --mux-backend rex|herdr` (or the interactive selector's `m`
    while nothing tells the machine one), or the [overlay](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own)
@@ -196,8 +194,7 @@ a machine installs only the backend it chose (the other is opt-in). With no choi
   (no backend chosen ...)`), `read`, `result`, `send`, `wait`, `watch` and `close` work, and a lane name with no
   record exits 2. `loomux-job` (`wait`, `status`, `log`, `stop`, `clean`,
   `prune`) and `loomux-service` (`list`, `stop`, `restart`) look for the named records under
-  `${XDG_STATE_HOME:-~/.local/state}/loomux-job/<backend>/`, `loomux-service/rex/` and `herdr-service/` (the former
-  `mux-job/` and `mux-service/` where only those exist). When the
+  `${XDG_STATE_HOME:-~/.local/state}/loomux-job/<backend>/`, `loomux-service/rex/` and `herdr-service/`. When the
   records do not decide (a name recorded under neither backend or both, names on different backends, a listing
   with records under both), the command exits 2 with the fix. A listing with nothing recorded answers empty.
 - `--help` works: `lane --help` is the engine's own help, and the other tools name each backend's.
@@ -255,7 +252,7 @@ Tests: `tools/loomux/internal/dispatch/hosts_test.go`; its consumer, `tools/forg
 
 `forge-task finish` reads the saved machines afresh on every run through one list,
 `tools/forge/internal/forgetask/machinelist.go` (in the installed forge-task, which the mux component does not
-install), built from `loomux hosts --json --timeout` (the former `mux hosts` where only that is installed) with this
+install), built from `loomux hosts --json --timeout` with this
 machine's backend first (with none chosen, neither comes first):
 
 - Rex hosts, driven over SSH through their first `ssh://` endpoint (`rex hosts add LABEL ssh://user@host`); a host with
@@ -292,17 +289,23 @@ machine's backend first (with none chosen, neither comes first):
 
 ## Herdr backend
 
-`loomux-job` and `loomux-service` on Herdr run the binary's Herdr tool (`herdr-job`, `herdr-service`: the same binary
-under the herdr component's names), with arguments, stdin, stdout, environment and exit status unchanged: no
-environment name is mapped. Each
-setting has one neutral name on both backends, which the Herdr tools read themselves: `LOOMUX_SERVICE_*`
-(`herdr-service`, including `LOOMUX_SERVICE_MACHINE`), `LOOMUX_JOB_*` and `LOOMUX_JOB_HERDR` (`herdr-job`), and
+`loomux-job` and `loomux-service` on Herdr run the binary's Herdr entry (`herdr-job`, `herdr-service`) in the same
+process, as they run the Rex one, with arguments, stdin, stdout, environment and exit status unchanged: no
+environment name is mapped and no `herdr-*` command is looked up on PATH ([#334](https://github.com/whirmill/loomatic/issues/334)).
+Each setting has one neutral name on both backends, which the Herdr entries read themselves: `LOOMUX_SERVICE_*`
+(the service entry, including `LOOMUX_SERVICE_MACHINE`), `LOOMUX_JOB_*` and `LOOMUX_JOB_HERDR` (the job entry), and
 `LANE_CALL_S`/`LOOMUX_CALL_S` (the call bound, [lane settings](orchestration.md#lane-settings)). Herdr's own variables (`HERDR_ENV`, `HERDR_PANE_ID`,
 `HERDR_SOCKET_PATH`, `HERDR_PLUGIN_*`) keep their names.
 
+`loomux-service --machine` on Herdr runs the command on that machine with `LOOMUX_BACKEND=herdr` and, for the
+compatibility release, as `herdr-service`, the one command a machine still on the previous release has; the next
+release (N+1) sends `loomux-service` there instead. A pane an older `herdr-service` started still types
+`herdr-service run`, `exited` and `shell` by name, and runs on the former link until restarted
+([Former command names](cleanup.md#former-command-names) says when the links go).
+
 ### Lane settings
 
-The `LANE_<X>` settings (one name on both backends, read by `lane`, `loomux-job` and `herdr-job` themselves) and
+The `LANE_<X>` settings (one name on both backends, read by `lane` and `loomux-job` on either backend themselves) and
 lane-heavy's three are in [orchestration.md](orchestration.md#lane-settings).
 
 ## Rex backend
@@ -313,7 +316,7 @@ through the `rex` CLI ([Rex](rex.md)).
 
 ## Rex service
 
-`loomux-service` on Rex has the commands, options and record semantics of `herdr-service`
+`loomux-service` on Rex has the commands, options and record semantics of `loomux-service` on Herdr
 ([Herdr](herdr.md#persistent-services)): `start`, `restart`, `stop` and `list`, with `--cwd`, `--ready`, `--timeout-s`,
 `--respawn` and `--workspace`. A Rex session is Herdr's workspace, a window its tab, a block its pane. With no backend
 chosen, `start` exits 2 with the `loomux backend set` hint; `list`, `stop` and `restart` follow the backend holding the
@@ -329,8 +332,8 @@ loomux-service stop web
 - **Placement.** `start` defaults to the dedicated `"services"` session (created unfocused and unique under a lock; the
   first service opens it with `rex new services --window svc-<name>`, so no idle window is left; found with `rex ls`, so
   it works outside a Rex terminal, over plain SSH). `--workspace SESSION` (or `--session`) pins a service elsewhere;
-  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `herdr-service`
-  matches this default with a `"services"` workspace. `loomux-job` stays in the caller's session.
+  `--workspace services` is the unpinned default. `restart` moves an unpinned service into `"services"`. `loomux-service`
+  on Herdr matches this default with a `"services"` workspace. `loomux-job` stays in the caller's session.
 - **From a lane.** A service started from a lane records it, and the runner runs its command (and the shell after it)
   with the lane's markers (`LOOMATIC_LANE`, `LOOMATIC_LANE_SERVICE`); `restart` keeps the recorded lane.
 - **Start.** The window runs the runner (`loomux --as=rex-service`) through your interactive login shell (the PATH of an
@@ -366,8 +369,7 @@ loomux-service stop web
 - **List** checks each block: running, down with the respawn countdown, exited (code, time, shell idle, interrupted),
   stopping, stopped, `gone (closed by hand at ...)`, `running, detached` (its block left the session but its runner,
   by PID and start time, still runs: end it first) or `gone`.
-- **Records:** `${XDG_STATE_HOME:-~/.local/state}/loomux-service/rex/<name>.json` (the former `mux-service/` where only
-  that exists) (Herdr's are in `herdr-service/`); a
+- **Records:** `${XDG_STATE_HOME:-~/.local/state}/loomux-service/rex/<name>.json` (Herdr's are in `herdr-service/`); a
   block keeps its ID when it moves, so the record follows it. Knobs are `LOOMUX_SERVICE_*`, one name on both backends,
   passed to the window; `LOOMUX_SERVICE_REX` names the `rex` CLI. Every `rex` call runs with `--autostart=false`.
 - **`--machine HOST`** (a Rex host with an `ssh://` endpoint) runs the whole command on that host's `loomux-service` over
@@ -451,7 +453,7 @@ loomux-job prune [--dry-run]
   days (`LOOMUX_JOB_PRUNE_FAILED_D`), then the oldest finished ones while the records exceed 100
   (`LOOMUX_JOB_PRUNE_MAX_JOBS`) or 1 GiB (`LOOMUX_JOB_PRUNE_MAX_BYTES`); never a running job, an open `--keep-open` window or
   one it cannot check. `run` and `clean` prune at most once an hour (`.pruned`; `LOOMUX_JOB_AUTO_PRUNE=0` turns it off).
-- **State:** `${XDG_STATE_HOME:-~/.local/state}/loomux-job/rex/` (the former `mux-job/rex/` where only that exists; 0700): `<name>.json`, `<name>.log`, `<name>.result`
+- **State:** `${XDG_STATE_HOME:-~/.local/state}/loomux-job/rex/` (0700): `<name>.json`, `<name>.log`, `<name>.result`
   (0600). The log is capped at `LOOMUX_JOB_LOG_MAX_BYTES` (64 MiB) in two halves (`<name>.log.1`). `LOOMUX_JOB_REX` names the
   `rex` CLI; `run` passes `XDG_STATE_HOME` and the `LOOMUX_JOB_*` knobs set to the window. Every `rex` call runs with
   `--autostart=false`.
@@ -490,7 +492,7 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 `bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It denies
 a Bash call with `tool_input.run_in_background` true unless the command is `lane wait|watch`, `lane send` without a
 `--no-wait` flag (as `internal/cli` reads it: `--no-w` up to `--no-wait`; the shorter `--n`, `--no` and `--no-` are
-ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|mux-job|herdr-job
+ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|herdr-job
 wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
 `-u NAME`) and one optional `cd [-L|-P]... [--] [<dir>] &&`. The wait may pipe (`|`, `|&`) only to plain stdin
 filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,
@@ -526,8 +528,8 @@ matcher groups per event, the notifier and the guard across syncs).
 
 ### loomux-job on Herdr
 
-`loomux-job` in a Herdr pane (or with `LOOMUX_BACKEND=herdr`) runs `herdr-job` (the herdr component's name of the loomux
-binary). Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
+`loomux-job` in a Herdr pane (or with `LOOMUX_BACKEND=herdr`) runs the Herdr job entry in-process (`herdr-job`, the
+binary's internal entry; its former command name is a link for one release). Commands, options, result file, exit codes, stop rules and lane behaviour are the ones above. What
 differs:
 
 - `run` opens tab `job-<name>` (its pane labeled the same) in your workspace without focus (`$HERDR_PANE_ID`'s, else
@@ -540,7 +542,7 @@ differs:
 - `wait` watches the records as on Rex, with no Herdr connection. A moved pane is found again by its label and shell
   PID, and the record follows it. Herdr reuses pane IDs, so no close, title or status trusts an ID alone: the pane must
   carry the label `job-<name>` and the runner's shell PID.
-- State: `${XDG_STATE_HOME:-~/.local/state}/loomux-job/herdr/` (the former `mux-job/herdr/` where only that exists); knobs are `LOOMUX_JOB_*`; `LOOMUX_JOB_HERDR` names the `herdr`
+- State: `${XDG_STATE_HOME:-~/.local/state}/loomux-job/herdr/`; knobs are `LOOMUX_JOB_*`; `LOOMUX_JOB_HERDR` names the `herdr`
   CLI. No `--machine`: run `loomux-job` on that machine.
 
 ## lane on Rex
@@ -554,7 +556,7 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 | Source | Target |
 |---|---|
 | `tools/loomux/cmd/loomux` (the one binary; its packages in `tools/loomux/internal`) | `~/.local/bin/loomux`, built with the pinned Go (the mux component's go sync root) |
-| the same binary's command names | links to `loomux` in `~/.local/bin`: `lane`, `lane-heavy`, `loomux-job`, `loomux-service` and, for one release, `mux`, `mux-job`, `mux-service` (mux component); `git-ff-default` (git component); `herdr-job`, `herdr-service` (herdr component) |
+| the same binary's command names | links to `loomux` in `~/.local/bin`: `lane`, `lane-heavy`, `loomux-job`, `loomux-service` and, for one more release, the former name `mux-service` (mux component; `mux` and `mux-job` are no longer linked); `git-ff-default` (git component); for one release the former names `herdr-job`, `herdr-service` (herdr component; [Former command names](cleanup.md#former-command-names)) |
 | `tools/loomux/herdr-plugins/{autoname,laneguard}/herdr-plugin.toml` | `~/.local/share/herdr/plugins/` (herdr component): each event runs `loomux --as=herdr-autoname` or `--as=herdr_laneguard`, and nothing while loomux is not built |
 | `skills/orchestration/SKILL.md` | `~/.agents/skills/orchestration/` and `~/.claude/skills/orchestration/` (the `orchestration` component, not this one: [orchestration](orchestration.md)) |
 
@@ -571,7 +573,7 @@ stream; the Herdr library), `job` and `service` (the backend-neutral cores), `en
 [background-launch guard](#background-launches)), `heavy` (the `lane-heavy` slot limiter), `notify`, `gitff`
 (`git-ff-default`), `autoname`, `shared` (atomic state files, SSH to a saved machine and its ControlMaster policy, a
 remote's `host/owner/repo` key, the exit-69 refusal, Rex notices on the caller's terminal, the backends' capabilities
-and seams, the former names read for one release) and `smoke`.
+and seams, the configuration and state paths) and `smoke`.
 
 Without the pinned Go the component builds nothing and links nothing (#308): a machine keeps what an earlier sync
 installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
