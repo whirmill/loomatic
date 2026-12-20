@@ -191,8 +191,9 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 // only a route of its chain or a [[billing.listed]] review model.
 const ReviewRole = "review"
 
-// reviewPin refuses a review start whose explicit --kind/--model is no entry of the chain and no listed review model
-// (on route 1's kind, Pi); a later entry's kind (with its model, or alone) is pointed to --route N.
+// reviewPin refuses a review start whose explicit --kind/--model is no entry of the chain: a later entry (with its
+// model, or its kind alone) is pointed to --route N, and a [[billing.listed]] review model, taken only as `--kind pi
+// --model` (listedReviewPick), to that form or to the chain's missing Pi route.
 func reviewPin(args *RoleArgs, chain []Route, billing Billing, path string) error {
 	kind, model := chain[0].Kind, chain[0].Model
 	if args.HasKind {
@@ -208,18 +209,25 @@ func reviewPin(args *RoleArgs, chain []Route, billing Billing, path string) erro
 	if args.HasModel {
 		given = append(given, "--model "+args.Model)
 	}
+	if pi := PiRouteOf(args.Model); args.HasModel && pi != nil &&
+		billing.lists(Listed{ReviewRole, pi.Provider, pi.Model}) {
+		for _, route := range chain {
+			if route.Kind == "pi" {
+				return Fail("%s: a [[billing.listed]] review model starts only as --kind pi --model %s (`lane route %s` "+
+					"shows the chain)", strings.Join(given, " "), args.Model, ReviewRole)
+			}
+		}
+		return Fail("%s: %s is a [[billing.listed]] review model, but role %s's chain in %s has no Pi route to take it "+
+			"(`lane route %s` shows the chain)", strings.Join(given, " "), args.Model, ReviewRole, path, ReviewRole)
+	}
 	for number, route := range chain {
 		if route.Kind == kind && (!args.HasModel && number > 0 || sameModel(kind, route.Model, model)) {
-			if kind == chain[0].Kind {
+			if number == 0 {
 				return nil
 			}
 			return Fail("%s is route %d of role %s's chain in %s: start it with --route %d (`lane route %s` shows the "+
 				"chain)", strings.Join(given, " "), number+1, ReviewRole, path, number+1, ReviewRole)
 		}
-	}
-	if pi := PiRouteOf(model); kind == "pi" && kind == chain[0].Kind && pi != nil &&
-		billing.lists(Listed{ReviewRole, pi.Provider, pi.Model}) {
-		return nil
 	}
 	return Fail("%s is no route of role %s's chain in %s and no [[billing.listed]] review model: a review runs on its "+
 		"route chain, never on a harness or model chosen by hand (`lane route %s` shows the chain; --route N starts "+

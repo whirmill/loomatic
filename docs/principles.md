@@ -313,8 +313,8 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   reads with certainty and fails open otherwise: a guard against a confused root, not a hostile one; Codex, Antigravity
   and Pi have no such hook ([background launches](loomux.md#background-launches)), the contract is the control there.
   `lane start --role review` refuses an explicit `--kind`/`--model` off the review chain that is no listed review model
-  (`--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming `lane
-  route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
+  (only `--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming
+  `lane route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
   `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex); a start without `--role` is not a review to it.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
