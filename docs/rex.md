@@ -12,7 +12,7 @@ multiplexer of the pane they start in and, elsewhere, on the machine's choice
 
 ## Install
 
-The `rex` component is the backend component of a machine that chooses Rex (`install --mux-backend rex` or `mux
+The `rex` component is the backend component of a machine that chooses Rex (`install --mux-backend rex` or `loomux
 backend set rex`; [one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)), as `herdr` is for
 Herdr; neither is a default component, and one a machine has stays. On
 Linux it syncs no file: an explicit install installs the pinned `rex` server binary from `installer/mise.toml`

@@ -533,8 +533,9 @@ until removed by hand. Each link and the binary it runs:
   after v0.2.0, and the binary refuses both names: remove them once no script, alias or note of yours runs them.
 - `~/.local/bin/mux-service` → `loomux` (#310): kept one release more than `mux` and `mux-job`, since a v0.2.0
   coordinator's `loomux-service --machine` runs `mux-service` on the machine it reaches (with `LOOMUX_*`, which this
-  release reads, beside `MUX_*`, which it ignores). After the compatibility release on every machine whose
-  `loomux-service --machine` reaches this one, and once no script of yours runs it.
+  release reads, beside `MUX_*`, which it ignores). Once every machine whose `loomux-service
+  --machine` reaches this one is on the release after v0.2.0 (which runs `loomux-service` there), and once no script
+  of yours runs it.
 - `~/.local/bin/agent-memory` → `loomem` and `~/.local/bin/pi-memory` → `loomem` (#334, the memory CLI): after the
   compatibility release, once no script, alias or note of yours runs them (the skill, the contracts and the
   SessionStart recall name `loomem`; the Pi extension falls back to `agent-memory` only while `loomem` is missing).

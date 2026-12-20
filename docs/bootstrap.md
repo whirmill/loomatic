@@ -350,7 +350,7 @@ and else nothing (they only notify or record; #311: never the former Python hook
 Go command itself (#306, `loomem` since #334): the hook command fails closed with one line naming the explicit
 install when `loomem` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
-names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux*`, `herdr-*`, `git-ff-default`; `loomcord` and its former
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `mux-service`, `herdr-*`, `git-ff-default`; `loomcord` and its former
 name `discord-bot`, a link to it; `via-egress`, `wt-hydrate`, `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem` and its former names
 `agent-memory`, `pi-memory`, `agent-memory-hook`, links to it) or shell scripts, copied byte for byte. Nothing writes
 bytecode, and the install compiles nothing but the Go commands.

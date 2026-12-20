@@ -174,8 +174,7 @@ The first match wins:
    started inside a Rex terminal inherits `REX_BLOCK`, while Rex starts its terminals from a login
    shell and never inherits `HERDR_ENV`.
 3. Inside a Rex terminal (`REX_BLOCK`): rex.
-4. `backend = "rex"` or `"herdr"` in `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml` (for one release, the former
-   `mux/config.toml` while the loomux one is absent: [renamed from mux](#renamed-from-mux)): this machine's choice.
+4. `backend = "rex"` or `"herdr"` in `${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml`: this machine's choice.
    The file is machine-local; set it with `loomux backend set rex|herdr` (an atomic write that keeps the file's
    other keys and comments), `installer/sync install --mux-backend rex|herdr` (or the interactive selector's `m`
    while nothing tells the machine one), or the [overlay](bootstrap.md#overlay-your-machine-local-files-from-a-repository-of-your-own)
@@ -493,7 +492,7 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 `bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It denies
 a Bash call with `tool_input.run_in_background` true unless the command is `lane wait|watch`, `lane send` without a
 `--no-wait` flag (as `internal/cli` reads it: `--no-w` up to `--no-wait`; the shorter `--n`, `--no` and `--no-` are
-ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|mux-job|herdr-job
+ambiguous there, exit 2, and denied too; the prompt text may mention the flag), or `loomux-job|herdr-job
 wait`. The command word is matched by its base name, after leading `VAR=value` assignments, `env` wrappers (`-i`,
 `-u NAME`) and one optional `cd [-L|-P]... [--] [<dir>] &&`. The wait may pipe (`|`, `|&`) only to plain stdin
 filters, which open, follow or write no file and run nothing: `tail` or `head` with only counts (`-N`, `-n`, `-c`,

@@ -15,7 +15,7 @@ import (
 )
 
 // Entry is the multi-call binary's entry name for the notifier itself (mux_notify.py's main: hook, send and the
-// command): `mux --as=loomux-notify hook claude`, the detached sender `mux --as=loomux-notify send`.
+// command): `loomux --as=loomux-notify hook claude`, the detached sender `loomux --as=loomux-notify send`.
 const Entry = "loomux-notify"
 
 // Deps are the notifier's seams; the zero value is the process's own.
