@@ -21,8 +21,8 @@ func TestMain(m *testing.M) {
 	os.Exit(gokit.Main(m))
 }
 
-// installed copies this test binary into a temporary home's ~/.local/bin as loomcord and links discord-bot to it, as
-// the discord component installs them (#334); it returns that directory and the environment its runs get: the
+// installed copies this test binary into a temporary home's ~/.local/bin as loomcord, as the discord component installs
+// it, and links discord-bot to it, as an earlier sync left it (#334: no longer installed since v0.4.0); it returns that directory and the environment its runs get: the
 // temporary home, without a token (a caller's real token never reaches a test, and no command reaches Discord).
 func installed(t *testing.T) (string, []string) {
 	t.Helper()
@@ -75,16 +75,11 @@ func runTool(t *testing.T, environ []string, tool string, args ...string) result
 	return result{code, stdout.String(), stderr.String()}
 }
 
-// The installed command (one binary: no package beside it to miss) names itself loomcord, and its former name
-// discord-bot (a link to it for one release, #334) runs the same CLI under the name it was run as: its version line,
-// usage and messages (the former Python suite test_discord_cli.py's InstalledLayoutTests). --as=<name> names it
-// whatever the file is called.
+// The installed command (one binary: no package beside it to miss) names itself loomcord: its version line, usage and
+// messages (the former Python suite test_discord_cli.py's InstalledLayoutTests).
 func TestTheInstalledCommandNamesItself(t *testing.T) {
 	bin, environ := installed(t)
-	if info, err := os.Lstat(filepath.Join(bin, "discord-bot")); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("discord-bot is no link: %v", err)
-	}
-	for _, name := range []string{"loomcord", "discord-bot"} {
+	for _, name := range []string{"loomcord"} {
 		tool := filepath.Join(bin, name)
 		if got := runTool(t, environ, tool, "--version"); got.code != 0 || got.stdout != name+" 1.4.0\n" {
 			t.Errorf("%s --version: %+v", name, got)
@@ -110,27 +105,26 @@ func TestTheInstalledCommandNamesItself(t *testing.T) {
 			t.Errorf("%s no-such-command: %+v", name, bad)
 		}
 	}
-	if got := runTool(t, environ, filepath.Join(bin, "loomcord"), "--as=discord-bot", "--version"); got.code != 0 ||
-		got.stdout != "discord-bot 1.4.0\n" {
-		t.Errorf("--as=discord-bot --version: %+v", got)
-	}
 }
 
-// Under any other name the binary refuses (exit 2) and names the two it answers to, rather than run as something it
-// is not; --as= picks one of them whatever the file is called.
+// Under any other name the binary refuses (exit 2) and names the one it answers to, rather than run as something it
+// is not, its former name discord-bot included (#334, v0.4.0); --as=loomcord picks it whatever the file is called.
 func TestAnotherNameIsRefused(t *testing.T) {
 	bin, environ := installed(t)
 	other := filepath.Join(bin, "discord")
 	if err := os.Symlink("loomcord", other); err != nil {
 		t.Fatal(err)
 	}
-	want := "loomcord: unknown command name \"discord\" (expected loomcord, or its former name discord-bot)\n"
-	if got := runTool(t, environ, other, "--version"); got.code != 2 || got.stdout != "" || got.stderr != want {
-		t.Errorf("discord --version: %+v", got)
-	}
-	if got := runTool(t, environ, filepath.Join(bin, "loomcord"), "--as=discord", "--version"); got.code != 2 ||
-		got.stderr != want {
-		t.Errorf("--as=discord: %+v", got)
+	for _, name := range []string{"discord", "discord-bot"} {
+		want := "loomcord: unknown command name \"" + name + "\" (expected loomcord)\n"
+		if got := runTool(t, environ, filepath.Join(bin, name), "--version"); got.code != 2 || got.stdout != "" ||
+			got.stderr != want {
+			t.Errorf("%s --version: %+v", name, got)
+		}
+		if got := runTool(t, environ, filepath.Join(bin, "loomcord"), "--as="+name, "--version"); got.code != 2 ||
+			got.stderr != want {
+			t.Errorf("--as=%s: %+v", name, got)
+		}
 	}
 	if got := runTool(t, environ, other, "--as=loomcord", "--version"); got.code != 0 || got.stdout != "loomcord 1.4.0\n" {
 		t.Errorf("discord --as=loomcord --version: %+v", got)

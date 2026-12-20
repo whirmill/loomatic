@@ -1,8 +1,8 @@
 // Package kits holds the GPU kits' launcher suites (ported from tools/gpu/tests/test_vast_llm.py,
 // test_azure_llm.py, test_colab_llm.py and test_provider_contract.py): the bash launchers run with their fakes, and
-// the Go binary they start by name (loomgpu, #334, and its former names gpu-helper, gpu-provider, gpu-bench,
-// vast-profiles, azure-profiles and colab-profiles, links to it for one release: ~/.local/bin once installed) is this
-// test binary, re-executed in that name's role through loomgpu's own dispatch (commandShims).
+// the Go binary they start by name (loomgpu, #334: ~/.local/bin once installed; its former names gpu-helper,
+// gpu-provider, gpu-bench, vast-profiles, azure-profiles and colab-profiles, which it refuses since v0.4.0) is this test
+// binary, re-executed in that name's role through loomgpu's own dispatch (commandShims).
 // A python3 they start on this machine fails loudly (exit 127): no launcher runs Loomatic Python locally any more.
 // The remote scripts (tools/gpu/remote, the providers' guards) stay Python: their tests run python3 itself and skip
 // where it is absent.
@@ -41,13 +41,13 @@ func TestMain(m *testing.M) {
 	os.Exit(gokit.Main(m))
 }
 
-// commandShims are the names a launcher or Pi's extension runs: loomgpu and its former names, each routed through
-// loomgpu.Run as cmd/loomgpu/main.go routes it (by the name it was run as); python3 is the trap for a local Python call
-// left in a launcher.
+// commandShims are the names a launcher or Pi's extension runs: loomgpu, and its former names (links an earlier sync
+// left), each routed through loomgpu.Run as cmd/loomgpu/main.go routes it (by the name it was run as: a former name is
+// refused, exit 2); python3 is the trap for a local Python call left in a launcher.
 var commandShims = []string{"loomgpu", "gpu-helper", "gpu-provider", "gpu-bench", "vast-profiles", "azure-profiles",
 	"colab-profiles", "python3"}
 
-// command plays the Go command name (loomgpu or a former name) with args (deps.Kit: the launcher's GPU_KIT_DIR, as the real command reads it).
+// command plays the Go command name (loomgpu, or a former name it refuses) with args (deps.Kit: the launcher's GPU_KIT_DIR, as the real command reads it).
 func command(name string, args []string) int {
 	deps := kit.Deps{}
 	// Never Hugging Face: a test names its fake hub, else a closed local port (hf-size answers 0, as unknown).
@@ -56,7 +56,7 @@ func command(name string, args []string) int {
 		hub = "http://127.0.0.1:9"
 	}
 	helper.HFBase, serving.HFBase = hub, hub
-	if name == loomgpu.Name || loomgpu.Former[name].Main != nil {
+	if name != "python3" {
 		return loomgpu.Run(append([]string{name}, args...), deps)
 	}
 	fmt.Fprintf(os.Stderr, "%s shim: unrouted call %s %q: a launcher ran Python on this machine\n", name, name, args)

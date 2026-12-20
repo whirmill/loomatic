@@ -55,8 +55,9 @@ azure-llm profiles
 ```
 
 The component first builds its Go binary into `~/.local/bin` (`loomgpu`, #334: `provider`, which also renders the kit's
-Pi models, `helper`, `bench`, `eval` and `profiles azure`; the same file every GPU kit installs, with the kit's former
-names `gpu-provider`, `gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles` linked to it for one release), which
+Pi models, `helper`, `bench`, `eval` and `profiles azure`; the same file every GPU kit installs; the kit's former
+names `gpu-provider`, `gpu-helper`, `gpu-bench`, `gpu-eval` and `azure-profiles`, links to it until v0.3.0, are refused:
+docs/cleanup.md), which
 `azure-llm` runs from `~/.local/bin` whatever the caller's PATH and stops before anything runs, `down` included, when
 it is missing; without the pinned Go a
 configuration-only sync leaves the kit, and a Pi sync its pi-gpu package, as it is, with one line naming the explicit

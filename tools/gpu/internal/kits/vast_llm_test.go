@@ -2952,50 +2952,40 @@ func TestVastPiExplicitJobWithoutAServedModelKeepsTheModel(t *testing.T) {
 	}
 }
 
-// #334: for one release the extension runs the former ~/.local/bin/gpu-provider where loomgpu is not there (a Pi sync
-// that brought the new package to a home whose kit has not built loomgpu yet).
-func TestVastPiRunsTheFormerProviderCommandWhereLoomgpuIsNotThere(t *testing.T) {
+// #334 (v0.4.0): the extension no longer runs the former ~/.local/bin/gpu-provider where loomgpu is not there: the
+// command fails with an error notice and switches no model.
+func TestVastPiNeverRunsTheFormerProviderCommandWhereLoomgpuIsNotThere(t *testing.T) {
 	c := newPiVast(t)
 	uninstalledCommand(t, c.home, "loomgpu")
 	installedCommand(t, c.home, "gpu-provider")
 	out := c.runExtension("command", "up p1 123 2", "0")
-	if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) ||
-		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "vast up: ready", "level", "info")}) {
+	if len(list(out, "switches")) != 0 || !reflect.DeepEqual(levels(out), []any{"error"}) {
 		t.Errorf("out %v", out)
 	}
 }
 
-// PR #354 review: the extension resolves the provider interface on every call, not once at load. A Pi that loaded while
-// only the former gpu-provider was there (a Pi sync ahead of the kit) runs loomgpu once a later sync builds it, and keeps
-// working when the gpu-provider link is then removed: its plan and its completions.
-func TestVastPiPicksUpALoomgpuInstalledAfterItLoaded(t *testing.T) {
+// PR #354 review: the extension resolves the provider interface on every call, not once at load. A loomgpu removed
+// after the extension loaded (#334, v0.4.0: no former gpu-provider stands in) is reported missing by the plan, never
+// spawned from a path kept at load; the completions are then empty.
+func TestVastPiResolvesLoomgpuOnEveryCall(t *testing.T) {
 	c := newPiVast(t)
-	bin := filepath.Join(c.home, ".local/bin")
-	later := filepath.Join(bin, ".loomgpu-later")
-	if err := os.Rename(filepath.Join(bin, "loomgpu"), later); err != nil {
-		t.Fatal(err)
-	}
-	installedCommand(t, c.home, "gpu-provider")
-	steps, _ := json.Marshal([][]string{{"mv", later, filepath.Join(bin, "loomgpu")}, {"rm", filepath.Join(bin, "gpu-provider")}})
+	steps, _ := json.Marshal([][]string{{"rm", filepath.Join(c.home, ".local/bin/loomgpu")}})
 	c.afterLoad = string(steps)
 	out := c.runExtension("command", "up p1 123 2", "0")
-	if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) ||
-		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "vast up: ready", "level", "info")}) {
+	if len(list(out, "switches")) != 0 ||
+		!py.Eq(py.Get(out, "notices"), []any{py.NewObject("message", "loomgpu is not installed", "level", "error")}) {
 		t.Errorf("plan: out %v", out)
 	}
-	// The same swap again for the completions (the home is back to its state before the extension loaded).
-	if err := os.Rename(filepath.Join(bin, "loomgpu"), later); err != nil {
-		t.Fatal(err)
-	}
-	installedCommand(t, c.home, "gpu-provider")
+	installedCommand(t, c.home, "loomgpu")
 	out = c.runExtension("complete", "vast up ", "0")
-	if got := list(out, "completions"); len(got) == 0 {
+	if got := list(out, "completions"); len(got) != 0 {
 		t.Errorf("completions: out %v", out)
 	}
 }
 
 // PR #354 review: a ~/.local/bin/loomgpu that is not an executable regular file (no x bit, a directory) is not the
-// interface: the extension runs the former gpu-provider instead.
+// interface: the command fails with an error notice, and the former gpu-provider beside it never stands in (#334,
+// v0.4.0).
 func TestVastPiSkipsALoomgpuThatIsNotAnExecutableFile(t *testing.T) {
 	for _, kind := range []string{"no x bit", "a directory"} {
 		t.Run(kind, func(t *testing.T) {
@@ -3012,7 +3002,7 @@ func TestVastPiSkipsALoomgpuThatIsNotAnExecutableFile(t *testing.T) {
 			}
 			installedCommand(t, c.home, "gpu-provider")
 			out := c.runExtension("command", "up p1 123 2", "0")
-			if !py.Eq(py.Get(out, "switches"), []any{"vast-p1"}) {
+			if len(list(out, "switches")) != 0 || !reflect.DeepEqual(levels(out), []any{"error"}) {
 				t.Errorf("out %v", out)
 			}
 		})

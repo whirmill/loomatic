@@ -1,8 +1,8 @@
 // Command loomcord (formerly discord-bot, #334) drives one Discord bot through the REST API v10 (no gateway, no daemon).
 //
-// Managed by loomatic (discord component); local edits are overwritten on sync. Installed as ~/.local/bin/loomcord and
-// linked under its former name discord-bot for one release, it runs the same CLI under either name, showing the name it
-// ran as in its usage, version line and messages; a first argument --as=<name> names it whatever the binary's name.
+// Managed by loomatic (discord component); local edits are overwritten on sync. Installed as ~/.local/bin/loomcord; a
+// first argument --as=<name> names it whatever the binary's name. Its former name discord-bot (a link to it until
+// v0.3.0) is refused as any unknown name (docs/cleanup.md, "Former command names").
 // Auth comes from DISCORD_BOT_TOKEN, or else from a literal export line of ~/.config/zsh/secrets.zsh (read, never run);
 // the token is never printed.
 // Reads: guilds, channels (a tree: categories in order), layout (the same as JSON), threads, read, wait, members,
@@ -39,17 +39,15 @@ func main() {
 	os.Exit(code)
 }
 
-// run picks the command name from args[0] (or a first --as=<name>): loomcord or its former name discord-bot.
+// run picks the command name from args[0] (or a first --as=<name>): loomcord, else a usage error.
 func run(ctx context.Context, args []string) int {
 	name, argv := filepath.Base(args[0]), args[1:]
 	if len(argv) > 0 && strings.HasPrefix(argv[0], "--as=") {
 		name, argv = strings.TrimPrefix(argv[0], "--as="), argv[1:]
 	}
-	switch name {
-	case discordbot.Name, discordbot.FormerName:
+	if name == discordbot.Name {
 		return discordbot.Main(argv, discordbot.Deps{Prog: name, Context: ctx})
 	}
-	fmt.Fprintf(os.Stderr, "%s: unknown command name %q (expected %s, or its former name %s)\n", discordbot.Name,
-		name, discordbot.Name, discordbot.FormerName)
+	fmt.Fprintf(os.Stderr, "%s: unknown command name %q (expected %s)\n", discordbot.Name, name, discordbot.Name)
 	return discordbot.ExitUsage
 }

@@ -6,11 +6,9 @@
 //	loomgpu eval ...            the agentic eval (internal/eval)
 //	loomgpu profiles vast|azure|colab ...   a kit's profiles command (internal/vast, internal/azure, internal/colab)
 //
-// and, for one compatibility release, under the former command names a kit installs as links to it (installer/
-// manifest.toml's former_links, docs/cleanup.md): gpu-provider, gpu-helper, gpu-bench, gpu-eval, vast-profiles,
-// azure-profiles and colab-profiles each run their command with the arguments as they are, so a launcher session
-// started before the rename (flow.sh's gpu-helper by bare name, colab's ProxyCommand) keeps working. A first argument
-// --as=<name> names the command whatever the binary's name.
+// A first argument --as=<name> names the command whatever the binary's name. The former command names the kits linked
+// to it until v0.3.0 (gpu-provider, gpu-helper, gpu-bench, gpu-eval, vast-profiles, azure-profiles, colab-profiles)
+// are refused as any unknown name (docs/cleanup.md, "Former command names").
 package loomgpu
 
 import (
@@ -52,17 +50,6 @@ var (
 	subcommands = map[string]Command{"provider": provider, "helper": helperC, "bench": benchC, "eval": evalC}
 )
 
-// Former is each former command name (a link to loomgpu for one release) and the command it runs.
-var Former = map[string]Command{
-	"gpu-provider":   provider,
-	"gpu-helper":     helperC,
-	"gpu-bench":      benchC,
-	"gpu-eval":       evalC,
-	"vast-profiles":  profiles["vast"],
-	"azure-profiles": profiles["azure"],
-	"colab-profiles": profiles["colab"],
-}
-
 // Bench reports command is the bench (its main exits 130 on Ctrl-C, as the Python's KeyboardInterrupt did).
 func (c Command) Bench() bool { return c.Name == benchC.Name }
 
@@ -75,7 +62,7 @@ type UsageError struct{ Message string }
 func (e *UsageError) Error() string { return e.Message }
 
 // Resolve is the command args name (args[0] the program as it was run, then its arguments) and that command's
-// arguments: the binary's name or --as=<name> picks loomgpu's subcommands or a former name's command. help is true
+// arguments: the binary's name or --as=<name> must be loomgpu, whose subcommands pick the command. help is true
 // for loomgpu's own -h/--help (the usage on stdout, exit 0).
 func Resolve(args []string) (command Command, argv []string, help bool, err error) {
 	name := Name
@@ -85,13 +72,9 @@ func Resolve(args []string) (command Command, argv []string, help bool, err erro
 	if len(argv) > 0 && strings.HasPrefix(argv[0], "--as=") {
 		name, argv = strings.TrimPrefix(argv[0], "--as="), argv[1:]
 	}
-	if former, ok := Former[name]; ok {
-		return former, argv, false, nil
-	}
 	if name != Name {
-		return Command{}, nil, false, &UsageError{fmt.Sprintf("loomgpu: unknown command name %q (expected loomgpu, "+
-			"or a former name: gpu-provider, gpu-helper, gpu-bench, gpu-eval, vast-profiles, azure-profiles or "+
-			"colab-profiles)", name)}
+		return Command{}, nil, false, &UsageError{fmt.Sprintf("loomgpu: unknown command name %q (expected loomgpu)",
+			name)}
 	}
 	if len(argv) == 0 {
 		return Command{}, nil, false, &UsageError{Usage}
