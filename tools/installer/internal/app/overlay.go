@@ -31,10 +31,8 @@ const (
 	OverlayFormat   = 1
 	MaxSourceBytes  = 1 << 20 // a machine-local config file, not a payload
 	MuxConfig       = "~/.config/loomux/config.toml"
-	// FormerMuxConfig is the loomux config's former name (#310), read by loomux for one release while the loomux one
-	// does not exist; an overlay may still name it (and the former routing.toml) for that release: each installs the
-	// loomux file (FormerTargets).
-	FormerMuxConfig   = "~/.config/mux/config.toml"
+	// The loomux config's former names (#310, ~/.config/mux/config.toml and routing.toml), which an overlay could name
+	// until v0.2.0, its compatibility release, are no target any more: an overlay naming one is refused.
 	MuxBackendSection = "--mux-backend"
 	// MuxBackendMeaning is what the choice means, shown by the selector and the install's next steps.
 	MuxBackendMeaning = "this machine's multiplexer outside a Rex or Herdr session (inside one, the session decides) " +
@@ -49,10 +47,6 @@ var (
 	PrivateKeyMarker = []byte("PRIVATE KEY-----")
 	// MuxBackends are the values backend in ~/.config/loomux/config.toml takes (loomux's BACKENDS).
 	MuxBackends = []string{"rex", "herdr"}
-	// FormerTargets are the former names of the loomux config files an overlay may name for one release, each with
-	// the loomux file it installs.
-	FormerTargets = map[string]string{FormerMuxConfig: MuxConfig,
-		"~/.config/mux/routing.toml": "~/.config/loomux/routing.toml"}
 )
 
 // AllowedTarget is a machine-local file an overlay may install.
@@ -87,9 +81,6 @@ var AllowedTargets = []AllowedTarget{
 	{"~/" + contracts.ProfilePath, 0o644, "profile", contractDependents(), ""},
 	{"~/.config/loomux/routing.toml", 0o644, "toml", nil, "loomux/routing.toml"},
 	{"~/.config/loomux/config.toml", 0o644, "mux-config", nil, "loomux/config.toml"},
-	// Their former names (FormerTargets), for one release: each installs its loomux file.
-	{"~/.config/mux/routing.toml", 0o644, "toml", nil, "loomux/routing.toml"},
-	{"~/.config/mux/config.toml", 0o644, "mux-config", nil, "loomux/config.toml"},
 	{"~/.codex/config.local.toml", 0o600, "toml", [][2]string{{harness.Codex.Key, harness.Codex.Settings}}, ""},
 	{"~/" + billing.Local, 0o644, "billing", billingDependents(), ""},
 	{"~/.ssh/config.local", 0o600, "text", nil, ""},
@@ -329,29 +320,16 @@ func ResolveTarget(name, home string, lookup func(string) (string, bool)) (strin
 		}
 		return target, nil
 	}
-	if current, former := FormerTargets[name]; former {
-		name = current
-	}
 	return filepath.Join(home, name[2:]), nil
 }
 
-// MuxConfigSource is the loomux config this home's loomux reads: the loomux one when it exists, else for one release
-// the former ~/.config/mux/config.toml when that exists, else the loomux one (loomux's shared.ConfigFile).
+// MuxConfigSource is the loomux config this home's loomux reads (loomux's shared.ConfigFile; the former
+// ~/.config/mux/config.toml is no longer read since #310's compatibility release).
 func MuxConfigSource(home string, lookup func(string) (string, bool)) (string, error) {
-	target, err := ResolveTarget(MuxConfig, home, lookup)
-	if err != nil {
-		return "", err
-	}
-	former := filepath.Join(filepath.Dir(filepath.Dir(target)), "mux", filepath.Base(target))
-	if lexists(target) || !lexists(former) {
-		return target, nil
-	}
-	return former, nil
+	return ResolveTarget(MuxConfig, home, lookup)
 }
 
-func isMuxConfig(item OverlayFile) bool {
-	return item.TargetName == MuxConfig || item.TargetName == FormerMuxConfig
-}
+func isMuxConfig(item OverlayFile) bool { return item.TargetName == MuxConfig }
 
 // ReadSource reads the source file named for a target after its path checks: a relative path inside the overlay, a
 // regular file (no symlink below the overlay root), not secret-looking, small, no private key.
@@ -673,12 +651,6 @@ func LoadOverlay(root, home, machine string, lookup func(string) (string, bool),
 			}
 		}
 	}
-	for _, former := range []string{FormerMuxConfig, "~/.config/mux/routing.toml"} {
-		if current := FormerTargets[former]; chosen.Has(former) && chosen.Has(current) {
-			return nil, runner.Errorf("overlay: %s and %s are the same file (its former name, read for one release): "+
-				"keep %s", former, current, current)
-		}
-	}
 	plan := &OverlayPlan{Root: root, Machine: machine}
 	for _, allowed := range AllowedTargets { // a stable order, whatever the manifest's
 		if !chosen.Has(allowed.Name) {
@@ -900,7 +872,7 @@ func (a *App) SetMuxBackend(backend string) error {
 	if err != nil {
 		return err
 	}
-	source, err := MuxConfigSource(a.Home, a.Lookup) // the former config while the loomux one is absent
+	source, err := MuxConfigSource(a.Home, a.Lookup)
 	if err != nil {
 		return err
 	}

@@ -362,11 +362,9 @@ esac
  assert.equal(sent[13].message.customType,'lane');assert.equal(sent[13].options.deliverAs,'followUp');
  assert.deepEqual(waitEvents,[{active:true,lane:'lane-x',label:'Waiting for lane-x'},{active:false,lane:'lane-x'}]);
  assert(fs.readFileSync(rexLog,'utf8').includes('--autostart=false block call -b block:7 program_status'));
- // job_wait on Herdr: the same tool runs the same loomux-job, which follows LOOMUX_BACKEND to its Herdr records; this
- // one under the former mux-job directory (#310: a job started before the switch), read beside loomux-job's.
+ // job_wait on Herdr: the same tool runs the same loomux-job, which follows LOOMUX_BACKEND to its Herdr records.
  setJobEnv({BACKEND:'herdr'});
- fs.mkdirSync(path.join(home,'.local/state/loomux-job/herdr'),{recursive:true,mode:0o700});
- const herdrJobs=path.join(home,'.local/state/mux-job/herdr');fs.mkdirSync(herdrJobs,{recursive:true,mode:0o700});
+ const herdrJobs=path.join(home,'.local/state/loomux-job/herdr');fs.mkdirSync(herdrJobs,{recursive:true,mode:0o700});
  const writeHerdrJob=(name,state,extra={})=>writeAtomic(path.join(herdrJobs,`${name}.json`),JSON.stringify({name,token:'t',state,pane_id:'w1:p9',tab_id:'w1:t9',summary:'make build',...extra}));
  writeHerdrJob('build','running',{runner_pid:process.pid});
  waitEvents.length=0;
@@ -374,10 +372,10 @@ esac
  assert.equal(herdrStarted.terminate,undefined,'job_wait on Herdr must not end the turn');
  await new Promise(r=>setTimeout(r,400));
  assert.equal(woken.length,14,'a running Herdr job wakes nobody');
- writeAtomic(path.join(herdrJobs,'build.result'),'mux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n'); // a former runner's result
+ writeAtomic(path.join(herdrJobs,'build.result'),'loomux-job build: exit 0 after 1.0 s (make build)\nRESULT: done\n');
  writeHerdrJob('build','done',{exit_code:0});
  await settle(15);
- assert.match(woken[14],/^mux-job build: exit 0 after 1\.0 s \(make build\)\nRESULT: done$/);
+ assert.match(woken[14],/^loomux-job build: exit 0 after 1\.0 s \(make build\)\nRESULT: done$/);
  assert.equal(sent[14].message.customType,'loomux-job');assert.equal(sent[14].options.deliverAs,'steer');
  assert.deepEqual(waitEvents,[{active:true,lane:'job-build',label:'Waiting for job build'},{active:false,lane:'job-build'}]);
  await hook('message_end',{type:'message_end',message:{role:'custom',customType:'loomux-job',content:woken[14],details:sent[14].message.details}},busy);

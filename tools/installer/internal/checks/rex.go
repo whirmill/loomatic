@@ -26,8 +26,8 @@ const (
 
 var (
 	// RexLoomuxLinks are the mux component's names of the loomux binary (installer/manifest.toml's links), each a link
-	// to it (#310).
-	RexLoomuxLinks = []string{"lane", "lane-heavy", "loomux-job", "loomux-service", "mux", "mux-job", "mux-service"}
+	// to it (#310; mux-service, its former name, for one more release).
+	RexLoomuxLinks = []string{"lane", "lane-heavy", "loomux-job", "loomux-service", "mux-service"}
 	rexAgents      = []string{"claude", "codex", "pi"}
 	// RexCLI is command -> the flags the loomux helpers and rex_agents pass; each must stay in its --help.
 	RexCLI = []struct {

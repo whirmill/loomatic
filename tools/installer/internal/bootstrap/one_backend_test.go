@@ -2,7 +2,7 @@ package bootstrap
 
 // test_one_backend_per_machine.py: one multiplexer backend per machine (#239). The default selection installs the
 // backend the machine is told (install --mux-backend, else the remembered overlay's mux config, else
-// ~/.config/mux/config.toml, else the install profile's mux_backend) and none when nothing tells it; a backend a home
+// ~/.config/loomux/config.toml, else the install profile's mux_backend) and none when nothing tells it; a backend a home
 // already has stays selected. The selection runs as dry runs with the sync recorded (app.Deps.Sync). The
 // configuration-only sync test is in the syncmain package.
 
@@ -26,7 +26,7 @@ import (
 var muxBackends = []string{"rex", "herdr"}
 
 const (
-	muxConfig = ".config/mux/config.toml"
+	muxConfig = ".config/loomux/config.toml"
 	noneLine  = "[bootstrap] Multiplexer backend: none installed, nothing chose one (there is no built-in one); choose it with"
 )
 
@@ -201,7 +201,7 @@ func TestTheHomesMuxConfigTellsTheBackend(t *testing.T) {
 func (h *backendHome) overlay(t *testing.T, backend string) string {
 	overlay := filepath.Join(h.root, "overlay")
 	writeText(t, filepath.Join(overlay, "mux.toml"), "backend = \""+backend+"\"\n")
-	writeText(t, filepath.Join(overlay, "loomatic-overlay.toml"), "format = 1\n\n[files]\n\"~/.config/mux/config.toml\" = \"mux.toml\"\n")
+	writeText(t, filepath.Join(overlay, "loomatic-overlay.toml"), "format = 1\n\n[files]\n\"~/.config/loomux/config.toml\" = \"mux.toml\"\n")
 	return overlay
 }
 

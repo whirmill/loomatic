@@ -185,22 +185,20 @@ func TestXdgConfigHomeIsHonouredInsideTheHomeOnly(t *testing.T) {
 }
 
 // test_bootstrap_mux_backend.py::...::test_the_former_config_is_read_and_the_choice_written_to_the_loomux_one (#310).
-func TestTheFormerConfigIsReadAndTheChoiceWrittenToTheLoomuxOne(t *testing.T) {
+// #310 after its compatibility release (v0.2.0): the former ~/.config/mux/config.toml tells no backend and gives the
+// choice nothing; the choice is written to the loomux config alone, the former file left as it is.
+func TestTheFormerConfigIsNeitherReadNorWritten(t *testing.T) {
 	f := newMuxFixture(t)
 	former := filepath.Join(f.home, ".config/mux/config.toml")
 	writeFile(t, former, []byte("# mine\nbackend = \"rex\"\nother = 1\n"), 0o644)
-	if got := ConfiguredMuxBackend(f.home, os.LookupEnv); got != "rex" {
+	if got := ConfiguredMuxBackend(f.home, os.LookupEnv); got != "" {
 		t.Fatalf("configured %q", got)
 	}
-	output := f.install(t, f.app(t, false).App, "rex") // the same choice: still copied to the loomux config
+	output := f.install(t, f.app(t, false).App, "herdr")
 	if !strings.Contains(output, "Writing the mux backend choice to "+f.config) ||
-		string(readFile(t, f.config)) != "# mine\nbackend = \"rex\"\nother = 1\n" {
-		t.Fatal(output)
-	}
-	f.install(t, f.app(t, false).App, "herdr")
-	if string(readFile(t, f.config)) != "# mine\nbackend = \"herdr\"\nother = 1\n" ||
+		string(readFile(t, f.config)) != "backend = \"herdr\"\n" ||
 		string(readFile(t, former)) != "# mine\nbackend = \"rex\"\nother = 1\n" ||
 		ConfiguredMuxBackend(f.home, os.LookupEnv) != "herdr" {
-		t.Fatal("the loomux config")
+		t.Fatal(output)
 	}
 }

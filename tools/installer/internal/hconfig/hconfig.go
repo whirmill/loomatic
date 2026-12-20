@@ -40,12 +40,11 @@ const (
 	// docs/cleanup.md). Named only to recognize an earlier sync's hook lines.
 	HookPython = ".local/lib/loomatic/python3"
 	// Notifier is the former Python root notifier, named only to recognize an earlier sync's hook lines (no hook runs
-	// it since the #311 cutover); NotifyConfig the gate on notify.toml: the loomux one, else for one release the former
-	// ~/.config/mux one (the loomux compatibility, #310).
+	// it since the #311 cutover); NotifyConfig the gate on loomux's notify.toml (the former ~/.config/mux one, read
+	// until v0.2.0, #310's compatibility release, is not).
 	Notifier     = ".local/lib/mux/mux_notify.py"
 	NotifyOn     = `^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true`
-	NotifyConfig = `{ c="${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml"; [ -f "$c" ] || ` +
-		`c="${XDG_CONFIG_HOME:-$HOME/.config}/mux/notify.toml"; grep -qE '` + NotifyOn + `' "$c"; }`
+	NotifyConfig = `{ c="${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml"; grep -qE '` + NotifyOn + `' "$c"; }`
 )
 
 // MinPython is the oldest Python the hooks of earlier installs ran on (tomllib; the frozen HookPythonMissing line).
