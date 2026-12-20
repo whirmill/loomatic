@@ -249,10 +249,13 @@ func TestRexConfigErrorFails(t *testing.T) {
 func TestAMissingLoomuxOrANameThatIsNoLinkToItFails(t *testing.T) {
 	expectRex(t, runRexCheck(t, map[string]string{"no_loomux": "1"}), 1,
 		"loomux is missing or not an executable file: install the mux component")
-	expectRex(t, runRexCheck(t, map[string]string{"former_launcher": "mux-service"}), 1,
-		"mux-service is not a link to loomux: install the mux component")
-	// mux-job is no name of the mux component since #310's compatibility release: whatever is there is not checked.
-	expectRex(t, runRexCheck(t, map[string]string{"former_launcher": "mux-job"}), 0)
+	expectRex(t, runRexCheck(t, map[string]string{"former_launcher": "loomux-service"}), 1,
+		"loomux-service is not a link to loomux: install the mux component")
+	// mux-job and mux-service are no names of the mux component since their compatibility releases (#310, #334):
+	// whatever is there is not checked.
+	for _, former := range []string{"mux-job", "mux-service"} {
+		expectRex(t, runRexCheck(t, map[string]string{"former_launcher": former}), 0)
+	}
 }
 
 func TestAnAccessOnlyHomeWithoutTheMuxComponentPasses(t *testing.T) {

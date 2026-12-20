@@ -118,9 +118,7 @@ var HerdrSubscriptions = []string{"pane.agent_status_changed", "pane.exited", "p
 var (
 	herdrPlugins  = []string{"loomatic.autoname", "loomatic.laneguard"}
 	optionalField = []string{"label", "agent_session"} // JSON fields a row carries only when set
-	// The herdr component's former command names, links to loomux installed for one release (#334).
-	herdrLinks = []string{".local/bin/herdr-service", ".local/bin/herdr-job"}
-	spaces     = regexp.MustCompile(`\s+`)
+	spaces        = regexp.MustCompile(`\s+`)
 )
 
 // providerStop is a failed check: its message, exit 1.
@@ -236,15 +234,9 @@ func (s *providerSmoke) checkInstalled(home string) string {
 	if info, err := os.Lstat(binary); err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 {
 		stopf("%s is missing or not an executable file: install the mux component (%s)", binary, herdrSync)
 	}
-	var names []string
-	for _, link := range herdrLinks {
-		path := filepath.Join(home, link)
-		if target, err := os.Readlink(path); err != nil || target != filepath.Base(binary) {
-			stopf("%s is not a link to %s: install the herdr component (%s)", path, filepath.Base(binary), herdrSync)
-		}
-		names = append(names, filepath.Base(link))
-	}
-	return fmt.Sprintf("installed helpers: %s and its links %s", binary, strings.Join(names, ", "))
+	// The herdr component links no name to it since v0.4.0 (#334: herdr-service and herdr-job, its former command
+	// names, are refused; a link an earlier sync left is not checked).
+	return "installed helpers: " + binary
 }
 
 func (s *providerSmoke) checkConfig(home string, warnings *[]string) string {

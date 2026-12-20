@@ -67,11 +67,10 @@ var CustomKinds = map[string]*CustomKind{
 			}
 			return antigravitycfg.Plan(a.RepoRoot, a.Home, preflight, optional)
 		}, notes: antigravitycfg.BillingNotes},
-	// Engram builds loomem before writing its hook lines (GoFirst), which then run it, or keep the previous release's
-	// hook while loomem is not built (a dry run plans the lines of the build it would do).
+	// Engram builds loomem before writing its hook lines (GoFirst), which then run it.
 	"sync_engram": {Installer: "tools/installer/internal/engramcfg", Style: "managed", Label: "Engram", Preflight: true,
 		GoFirst: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
-			return engramcfg.PlanFor(a.RepoRoot, a.Home, preflight, a.Runner.DryRun)
+			return engramcfg.Plan(a.RepoRoot, a.Home, preflight)
 		}},
 	"sync_worktrunk": {Installer: "tools/installer/internal/worktrunkcfg", Style: "managed", Label: "Worktrunk", Preflight: true,
 		plan: func(a *App, preflight bool) ([]hconfig.Write, error) {

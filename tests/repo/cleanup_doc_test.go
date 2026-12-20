@@ -699,10 +699,20 @@ func TestNoRunbookOrManifestSaysTheInstallerStillRetires(t *testing.T) {
 	}
 }
 
-// #334: a go sync root's former_links (former command names kept for one compatibility release) are each listed in
-// docs/cleanup.md's former command names section, on a line naming the binary it links to: the release after it stops
-// installing the link, which then stays until removed by hand (nothing removes it automatically).
-func TestEveryFormerLinkOfTheManifestIsListedInTheCleanupPage(t *testing.T) {
+// retiredFormerLinks are the former command names whose compatibility release is over (#310: mux and mux-job after
+// v0.2.0; #334: the rest after v0.3.0), each with the binary its link ran: no longer installed, refused by that binary,
+// and listed in docs/cleanup.md for removal by hand.
+var retiredFormerLinks = map[string]string{"mux": "loomux", "mux-job": "loomux", "mux-service": "loomux",
+	"herdr-service": "loomux", "herdr-job": "loomux", "agent-memory": "loomem", "pi-memory": "loomem",
+	"agent-memory-hook": "loomem", "discord-bot": "loomcord", "gpu-provider": "loomgpu", "gpu-helper": "loomgpu",
+	"gpu-bench": "loomgpu", "gpu-eval": "loomgpu", "vast-profiles": "loomgpu", "azure-profiles": "loomgpu",
+	"colab-profiles": "loomgpu"}
+
+// #334: every former command name, a go sync root's former_links (kept for one compatibility release) and each retired
+// one, is listed in docs/cleanup.md's former command names section, on a line naming the binary it links to, and in
+// its removal list: the release after its compatibility release stops installing the link, which then stays until
+// removed by hand (nothing removes it automatically).
+func TestEveryFormerLinkIsListedInTheCleanupPage(t *testing.T) {
 	page := readRepo(t, "docs/cleanup.md")
 	start := strings.Index(page, "\n## Former command names")
 	if start < 0 {
@@ -715,29 +725,50 @@ func TestEveryFormerLinkOfTheManifestIsListedInTheCleanupPage(t *testing.T) {
 	lines := strings.Split(section, "\n")
 	block := cleanupBlockOf(t, "<<'FORMER'")
 	listed := strings.Split(strings.SplitN(strings.SplitN(block, "<<'FORMER'\n", 2)[1], "\nFORMER", 2)[0], "\n")
-	marked := 0
-	for name, component := range table(tomlMap(t, "installer/manifest.toml"), "components") {
+	former := map[string]string{}
+	for name, binary := range retiredFormerLinks {
+		former["~/.local/bin/"+name] = binary
+	}
+	for _, component := range table(tomlMap(t, "installer/manifest.toml"), "components") {
 		config, _ := component.(map[string]any)
 		roots, _ := config["sync_roots"].([]map[string]any)
 		for _, root := range roots {
 			target, _ := root["target"].(string)
 			for _, link := range stringList(t, root["former_links"]) {
-				marked++
-				want := []string{"`" + link + "`", "`" + path.Base(target) + "`"}
-				if !slices.ContainsFunc(lines, func(line string) bool {
-					return strings.Contains(line, want[0]) && strings.Contains(line, want[1])
-				}) {
-					t.Errorf("components.%s: the former link %s (to %s) is not listed in docs/cleanup.md's former "+
-						"command names", name, link, path.Base(target))
-				}
-				if !slices.Contains(listed, path.Base(link)+" "+path.Base(target)) {
-					t.Errorf("components.%s: the former link %s is not in docs/cleanup.md's removal list", name, link)
-				}
+				former[link] = path.Base(target)
 			}
 		}
 	}
-	if marked == 0 {
-		t.Fatal("installer/manifest.toml marks no former link")
+	for link, binary := range former {
+		want := []string{"`" + link + "`", "`" + binary + "`"}
+		if !slices.ContainsFunc(lines, func(line string) bool {
+			return strings.Contains(line, want[0]) && strings.Contains(line, want[1])
+		}) {
+			t.Errorf("the former link %s (to %s) is not listed in docs/cleanup.md's former command names", link, binary)
+		}
+		if !slices.Contains(listed, path.Base(link)+" "+binary) {
+			t.Errorf("the former link %s is not in docs/cleanup.md's removal list", link)
+		}
+	}
+}
+
+// #334 (release N+1): the manifest installs none of the retired former names, as a link, a former link, a sync root's
+// target, a target or a backup target, in any component.
+func TestTheManifestInstallsNoRetiredFormerName(t *testing.T) {
+	for name, component := range table(tomlMap(t, "installer/manifest.toml"), "components") {
+		config, _ := component.(map[string]any)
+		paths := append(stringList(t, config["targets"]), stringList(t, config["backup_targets"])...)
+		roots, _ := config["sync_roots"].([]map[string]any)
+		for _, root := range roots {
+			target, _ := root["target"].(string)
+			paths = append(append(append(paths, target), stringList(t, root["links"])...),
+				stringList(t, root["former_links"])...)
+		}
+		for _, item := range paths {
+			if _, retired := retiredFormerLinks[path.Base(item)]; retired && strings.HasPrefix(item, "~/.local/bin/") {
+				t.Errorf("components.%s installs the retired former name %s", name, item)
+			}
+		}
 	}
 }
 

@@ -62,25 +62,11 @@ env:
   # The archive's links: `<name> <command>`, a relative symlink in bin/: the manifest's links and every go sync root
   # whose target is not its package's name (none since loomem, #334).
   LINKS: |
-    agent-memory loomem
-    agent-memory-hook loomem
-    azure-profiles loomgpu
-    colab-profiles loomgpu
-    discord-bot loomcord
     git-ff-default loomux
-    gpu-bench loomgpu
-    gpu-eval loomgpu
-    gpu-helper loomgpu
-    gpu-provider loomgpu
-    herdr-job loomux
-    herdr-service loomux
     lane loomux
     lane-heavy loomux
     loomux-job loomux
     loomux-service loomux
-    mux-service loomux
-    pi-memory loomem
-    vast-profiles loomgpu
 
 jobs:
   plan:
