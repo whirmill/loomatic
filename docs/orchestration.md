@@ -602,7 +602,7 @@ lane-heavy doctor [PATH]   # read-only Spotlight check of PATH's volume
   reuses it) and `LANE_HEAVY_THREADS = max(1, cores // LANE_HEAVY_MAX)`, an opt-in hint (`pytest -n
   "${LANE_HEAVY_THREADS:-auto}"`); its output and exit code are its own.
 - **Waiting:** up to `--wait-min` minutes (default 30; 0 tries once), then it names the holders and exits 75. Waiters
-  are not queued; they show in `status` and beside their pane.
+  are not queued; they show in `status` and beside their pane ("heavy: queued"), a holder its slot ("heavy: slot N/M").
 - **`status`** only observes: slots (PID, pane, lane, project, command, time), waiters, load, CPU and the lane budget
   with the live count. Load and CPU inform the coordinator; [admission](#admission-the-lane-cap) reads neither.
 - **Rules:** installs, typechecks, lint, codegen and builds run under `lane-heavy`, and lanes prefer focused checks. The

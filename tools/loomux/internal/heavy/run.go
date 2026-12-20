@@ -68,7 +68,7 @@ func (d Deps) run(argv []string) (int, error) {
 		if threads == "" {
 			threads = strconv.Itoa(max(1, Cores()/total))
 		}
-		return d.execute(argv, held, 0, threads, nil), nil
+		return d.execute(argv, held, 0, threads, nil, nil), nil // the outer lane-heavy's badge stays its own
 	}
 	threads := strconv.Itoa(max(1, Cores()/total))
 	directory, err := slotDir(true)
@@ -118,16 +118,21 @@ func (d Deps) run(argv []string) (int, error) {
 		unix.Close(fd)
 		return 0, fail("cannot write in the slot directory %s: %s%s", directory, strerror(err), sandboxHint)
 	}
-	released := false
+	badge := fmt.Sprintf("heavy: slot %d/%d", slot, total)
+	shown, released := false, false
+	show := func() { shown = true; d.showSlot(badge, badge) }
 	release := func() { // once: the descriptor's number may be another file's after its close
 		if !released {
 			released = true
 			os.Remove(info) // while still holding the lock, so a new holder's record is never removed
 			closeSlot(fd)   // releases the slot
+			if shown {      // after the release: the display never holds the slot longer
+				d.showSlot("", badge)
+			}
 		}
 	}
-	defer release()
-	return d.execute(argv, strconv.Itoa(slot), nice, threads, release), nil
+	defer release() // a safety net: execute releases first, while it still catches the signals
+	return d.execute(argv, strconv.Itoa(slot), nice, threads, show, release), nil
 }
 
 // wait waits for a slot with a waiting marker and the queued notice; TERM or HUP ends it (stopped).
@@ -174,7 +179,11 @@ func (d Deps) wait(directory, waiting, marker string, argv []string, total, busy
 }
 
 // showQueued shows (or clears) the slot wait beside the terminal this runs in; display only, silent on any failure.
-func (d Deps) showQueued(title string) {
+func (d Deps) showQueued(title string) { d.showSlot(title, "heavy: queued") }
+
+// showSlot shows title with badge (or clears it: title "") beside every terminal this runs in, as this process's own
+// record (lane-heavy-<pid>): the slot wait, then the slot held; display only, silent on any failure.
+func (d Deps) showSlot(title, badge string) {
 	state := "clear"
 	if title != "" {
 		state = "working"
@@ -184,7 +193,7 @@ func (d Deps) showQueued(title string) {
 			defer func() { recover() }()
 			p := d.provider(terminal.Name)
 			p.SidebarStatus(terminal.IDs, "", "lane-heavy", state, title, provider.StatusOptions{
-				Record: fmt.Sprintf("lane-heavy-%d", os.Getpid()), Badge: "heavy: queued"})
+				Record: fmt.Sprintf("lane-heavy-%d", os.Getpid()), Badge: badge})
 		}()
 	}
 }
@@ -196,8 +205,10 @@ func (d Deps) provider(name string) provider.Provider {
 	return provider.New(name, "lane-heavy")
 }
 
-// execute runs the command (niced, TERM and HUP passed on, INT and QUIT left to it) and ends as it did.
-func (d Deps) execute(argv []string, slot string, nice int, threads string, release func()) int {
+// execute runs the command (niced, TERM and HUP passed on, INT and QUIT left to it) and ends as it did; show (nil
+// in a nested lane-heavy) shows the slot held, once TERM, HUP, INT and QUIT are caught, and release (nil there too)
+// releases it and clears the badge while they still are, on every path, so no signal leaves the badge shown.
+func (d Deps) execute(argv []string, slot string, nice int, threads string, show, release func()) int {
 	if nice != 0 {
 		// Linux sets a thread's niceness, and a child inherits its forking thread's: this goroutine keeps the
 		// reniced thread through the start (never unlocked: the thread ends with the goroutine).
@@ -210,9 +221,17 @@ func (d Deps) execute(argv []string, slot string, nice int, threads string, rele
 	signal.Notify(terminal, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(terminal)
 	defer signal.Stop(forwarded)
-	select {
-	case got := <-forwarded: // stopped before the command started
-		return 128 + int(got.(syscall.Signal))
+	if release != nil { // deferred after the Stops, so it runs before them: a signal during it is still caught
+		defer release()
+	}
+	if show != nil { // synchronous and bounded, so no badge write lands while the command runs
+		show()
+	}
+	select { // a signal before the command started (while show ran): it does not start
+	case got := <-forwarded:
+		return endBy(got.(syscall.Signal), release)
+	case got := <-terminal: // the terminal's Ctrl-C or Ctrl-\ reached lane-heavy alone: no command to leave it to
+		return endBy(got.(syscall.Signal), release)
 	default:
 	}
 	child := exec.Command(argv[0], argv[1:]...)
@@ -245,14 +264,19 @@ func (d Deps) execute(argv []string, slot string, nice int, threads string, rele
 	if !status.Signaled() {
 		return child.ProcessState.ExitCode()
 	}
-	signum := status.Signal()
-	if release != nil { // release the slot before dying the way the command died
+	return endBy(status.Signal(), release)
+}
+
+// endBy ends lane-heavy by signum, the signal that ended the command or stopped it before it started: it releases the
+// slot first (release may be nil), then dies of it, or exits 128 + signum for a crash signal (the command's crash is
+// reported; lane-heavy does not crash too).
+func endBy(signum syscall.Signal, release func()) int {
+	if release != nil {
 		release()
 	}
-	if crashSignals[signum] { // the command's crash is reported; lane-heavy does not crash too
-		return 128 + int(signum)
+	if !crashSignals[signum] {
+		dieOf(signum)
 	}
-	dieOf(signum)
 	return 128 + int(signum)
 }
 

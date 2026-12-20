@@ -11,7 +11,7 @@ machine's [backend choice](#backend-choice). `herdr-service` and `herdr-job` are
 | Neutral | Herdr backend | Rex backend |
 |---|---|---|
 | `lane` | the lane engine (`internal/lane`) in-process | the lane engine in-process too: [lane on Rex](orchestration.md#lane-on-rex) |
-| `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar | `internal/heavy` in-process too; a waiter shows an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
+| `lane-heavy` | `internal/heavy` in-process; a waiter shows "heavy: queued" in its pane's sidebar, a holder "heavy: slot N/M" (#147); one badge per pane, shared by two `lane-heavy` side by side in it ([capability differences](#capability-differences)) | `internal/heavy` in-process too; a waiter or a holder shows its badge as an OSC 7501 child record on its block. One set of slots, and its waiters, for Herdr and Rex lanes; slots and waiters record their pane or block, lane (`LOOMATIC_LANE`, else the lane record naming that pane or block) and project ([heavy commands](orchestration.md#10-heavy-commands-and-background-work)) |
 | `loomux-service` | the Herdr service entry in-process (`--as=herdr-service`) | the Rex service entry in-process: both thin entries over `internal/service` (`core.go`: the lifecycle; `runner.go`: the runner), on their provider |
 | `loomux-job` | the Herdr job entry in-process (`--as=herdr-job`) | the Rex job entry in-process: both over `internal/job`, [loomux-job](#loomux-job) |
 | `loomux backend [--json]` | which backend, and why (its source) | |
@@ -99,7 +99,7 @@ Each primitive's contract (arguments, return value, errors, timeouts, a gone pan
 contract suite holds them to it. The capability query is `provider.Has` (and `provider.Require`, the exit-69 refusal)
 over the table below. The generic logic of `loomux-job` (`internal/job/core.go`), `loomux-service`
 (`internal/service/core.go`: the lifecycle; `runner.go`: the runner in the service's pane), `lane-heavy`'s
-queued status, the notifier's terminal names and the lane guard (`internal/lane/guard.go`, the handler Herdr's pane-state
+queued and slot badges, the notifier's terminal names and the lane guard (`internal/lane/guard.go`, the handler Herdr's pane-state
 hook passes its events to: [lanes nobody waits on](orchestration.md#lane-on-herdr)) call only the
 provider; the lane engine calls its `LaneBackend`, the `Provider` primitives and a lane's agents (look, submit, wait
 for a state, open a lane, start its agent, close it, ...): its backends sit on the providers themselves
@@ -132,7 +132,7 @@ emulation that costs more than it gives.
 
 | Capability | Flag | Rex | Herdr | Why, and what would close it |
 |---|---|---|---|---|
-| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications | Herdr shows lifecycle only for known agents: [upstream request](backlog.md#herdr-upstream-request-program-status-for-non-agent-panes) |
+| Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications; pane metadata is one per `--source`, not per record, so two `lane-heavy` side by side in one pane share its badge and the first to end clears it | Herdr shows lifecycle only for known agents: [upstream request](backlog.md#herdr-upstream-request-program-status-for-non-agent-panes) |
 | A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `loomux-service list` shows a service closed by hand (its runner records it); `loomux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; an emulating supervisor was retired |
 | Timer-based checks: a stalled-lane notice, a fallback notice for an unhooked prompt | `timer-checks` | no | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
 | Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
