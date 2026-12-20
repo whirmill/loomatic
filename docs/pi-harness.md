@@ -180,7 +180,7 @@ clipboard as before.
 - **Records:** the kit's state directory keeps the record (`job.json`, Colab `job-<session>.json`: run ID,
   loomux-job name, backend, arguments, served model) and the launcher's output (`job.log`, Colab
   `job-<session>.log`) ending with `[<launcher>] exit <rc>`; loomux-job keeps its own record, log and result under
-  `${XDG_STATE_HOME:-~/.local/state}/loomux-job/<backend>/` (the former `mux-job/` where only that exists). The launcher writes only to the kit log (a process it
+  `${XDG_STATE_HOME:-~/.local/state}/loomux-job/<backend>/`. The launcher writes only to the kit log (a process it
   leaves behind, the SSH proxy, holds that file, so the job still ends with the launcher); the job's shell copies
   that log to the window live (and so to loomux-job's log) from a follower it stops and reaps before it exits.
 - **Following:** Pi's widget shows the kit log; a job ends at its exit marker, or when `loomux-job status` (read

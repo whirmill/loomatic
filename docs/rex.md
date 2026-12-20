@@ -197,7 +197,7 @@ pin); `rex <command> --help` still lists every flag the loomux helpers pass (for
 example `--env` and `--keep-open` on `new` and `window new`); the managed
 `~/.config/rex/init.lua` passes `rex config check`; `~/.local/bin/loomux` (the mux
 component's one binary, its Rex backends and Rex CLI client included) is an executable file and the mux component's
-command names (`lane`, `lane-heavy`, `loomux-job`, `loomux-service`, `mux`, `mux-job`, `mux-service`) link to it,
+command names (`lane`, `lane-heavy`, `loomux-job`, `loomux-service`, and for one more release `mux-service`) link to it,
 where the install record lists the mux component; and `rex skill status` reports
 Rex's skill and hook for Claude Code, Codex and Pi (a warning only: approving
 Codex's hook is the user's). A drifted `init.lua`, or on macOS a drifted shim,

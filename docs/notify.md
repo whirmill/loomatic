@@ -30,8 +30,7 @@ server.
 
 ## Configuration
 
-`${XDG_CONFIG_HOME:-~/.config}/loomux/notify.toml` (for one release the former `mux/notify.toml` while the loomux one is
-absent), machine-local (mode 600, never
+`${XDG_CONFIG_HOME:-~/.config}/loomux/notify.toml`, machine-local (mode 600, never
 committed), written by `loomux notify on` and editable by hand:
 
 | Key | Meaning |
@@ -69,7 +68,7 @@ Every hook returns at once in a lane, without the notifier installed, or while
 off (a shell test and one `grep`, no Python). Otherwise it hands the message to
 a detached sender and returns: the harness never waits on the network. The sender
 posts once with a 5 s timeout; a failure is written to
-`${XDG_STATE_HOME:-~/.local/state}/loomux-notify/errors.log` (the former `mux-notify/` where only that exists) once per distinct error
+`${XDG_STATE_HOME:-~/.local/state}/loomux-notify/errors.log` once per distinct error
 (until a send succeeds) and never shown in the session. A `notify` set in
 `~/.codex/config.local.toml` replaces Codex's. Without the loomux binary nothing is sent and nothing is logged: run a
 sync with the pinned Go, which builds loomux.

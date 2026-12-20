@@ -443,7 +443,7 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 | Target | New file mode | Checked as |
 |---|---|---|
 | `~/.config/loomatic/profile.toml` | 0644 | the contract profile (`contracts/profile.example.toml`) |
-| `~/.config/loomux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/loomux/` when that is set (it must be inside the home). For one release an overlay may still name it, and `config.toml` below, by the former `~/.config/mux/` path: it installs the loomux file; naming both is refused |
+| `~/.config/loomux/routing.toml` | 0644 | TOML; installed under `$XDG_CONFIG_HOME/loomux/` when that is set (it must be inside the home). The former `~/.config/mux/` path of it and of `config.toml` below (#310, accepted until v0.2.0) is refused |
 | `~/.config/loomux/config.toml` | 0644 | TOML with `backend = "rex"` or `"herdr"`: the machine's multiplexer outside a Rex or Herdr session ([backend choice](loomux.md#backend-choice)); under `$XDG_CONFIG_HOME/loomux/` when set |
 | `~/.codex/config.local.toml` | 0600 | TOML |
 | `~/.config/loomatic/billing.local.toml` | 0644 | the billing overrides of Claude Code and Antigravity (`tools/installer/internal/billing`): one table per harness, only their billing settings ([billing settings](orchestration.md#billing-settings)) |
@@ -507,7 +507,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
 | `engram-memory` | the `loomem` CLI and its hook (one Go binary; `agent-memory`, `pi-memory` and `agent-memory-hook` link to it for one release), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
 | `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
-| `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one release, `mux`, `mux-job`, `mux-service` ([loomux](loomux.md)) |
+| `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` and, for one more release, the former name `mux-service` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
 | `herdr` | the Herdr config, for one release the former command names `herdr-service` and `herdr-job` (links to the loomux binary; [cleanup](cleanup.md#former-command-names)), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |
 
