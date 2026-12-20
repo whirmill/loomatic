@@ -4,8 +4,10 @@
 // it needs no installed Pi. Covers the override's wiring, Ctrl+B (detach, the output that stops reaching Pi's
 // buffer, structuredContent, a split UTF-8 tail, the outcome steer), no detach while a command is being stopped,
 // the model's timeout, per-entry pruning, loomux-job jobs of this pane only, /jobs (bounded tail, stop on the job's
-// backend) and the end of the session. Pi's real bash tool and key parser run in check_pi_background.mjs.
+// backend), the widget following loomux-job's records by file events (#148: no timer, a state directory created later,
+// the backstop for a SIGKILLed runner, the watchers closed) and the end of the session. Pi's real bash tool and key parser run in check_pi_background.mjs.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
@@ -49,7 +51,8 @@ registerHooks({
 	},
 });
 globalThis.piBuffer = [];
-const { createBackground, tailLines, muxJobs, duration, stateDir, readTail, WIDGET, MESSAGE_TYPE, jobStateDirs, jobCommand } =
+const { createBackground, tailLines, muxJobs, duration, stateDir, readTail, WIDGET, MESSAGE_TYPE, jobStateDirs, jobCommand,
+	jobRecordDirs, watchTarget, watchRecords } =
 	await import(`${pkg}/background.ts`);
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-bg-test-"));
@@ -85,7 +88,7 @@ const operations = () => ({
 	},
 });
 
-function setup(env = {}) {
+function setup(env = {}, deps = {}) {
 	const tools = new Map();
 	const commands = new Map();
 	const handlers = new Map();
@@ -118,7 +121,7 @@ function setup(env = {}) {
 			async select(title, options) { selects.push({ title, options }); return selects.answer?.shift(); },
 		},
 	};
-	createBackground({ env: { XDG_STATE_HOME: state, ...env }, home, pollMs: 0, operations })(pi);
+	createBackground({ env: { XDG_STATE_HOME: state, ...env }, home, pollMs: 0, operations, ...deps })(pi);
 	const fire = async (name, event = {}) => { for (const fn of handlers.get(name) ?? []) await fn(event, ctx); };
 	const bash = tools.get("bash");
 	const run = (command, timeout, signal, onUpdate) => bash.execute("t1", { command, ...(timeout === undefined ? {} : { timeout }) }, signal, onUpdate, ctx);
@@ -317,6 +320,97 @@ try {
 		await h.commands.get("jobs").handler("stop tests", h.ctx);
 		assert.match(h.notes.at(-1).message, /no job tests/);
 		await h.fire("session_shutdown");
+	}
+
+	// ---- the widget follows loomux-job's records by file events, with no timer (#148) ----------------------------
+	{
+		const watched = path.join(base, "watched");
+		mkdirSync(watched);
+		// A directory nothing writes to, made now so its own creation's events are past when it is watched below.
+		const quiet = path.join(base, "quiet", "loomux-job", "rex");
+		mkdirSync(quiet, { recursive: true });
+		const env = { XDG_STATE_HOME: path.join(watched, "state"), REX_BLOCK: "block:w" };
+		const rex = path.join(watched, "state", "loomux-job", "rex");
+		const record = (name, fields) => writeFileSync(path.join(rex, `${name}.json`), JSON.stringify({
+			name, summary: "make build", owner_lane: null, owner_pane: "block:w", runner_pid: process.pid, state: "running", ...fields }));
+		const fsWatchers = () => process.getActiveResourcesInfo().filter((type) => type === "FSEventWrap").length;
+		const shows = (t, text) => JSON.stringify(t.widgets.at(-1)) === JSON.stringify(text === undefined ? undefined : [text]);
+		// A closed watcher's handle goes at the next turn of the event loop (the earlier sections' included).
+		await sleep(50);
+		const before = fsWatchers();
+		// pollMs 0: no timer at all, so only a file event can change the widget.
+		const t = setup(env);
+		await t.fire("session_start");
+		assert.deepEqual(t.widgets, [], "no state directory, nothing shown");
+		assert.ok(fsWatchers() > before, "the session watches loomux-job's state (through a parent while it is missing)");
+		// Past the settle read of a new watch: from here on, only a file event refreshes the widget.
+		await sleep(400);
+		// The state directory is created after the start: its records are picked up.
+		mkdirSync(rex, { recursive: true });
+		record("w1");
+		await until(() => shows(t, "⏵ w1 make build (loomux-job) — /jobs"), "a record created in a state directory made after the start");
+		// A record updated, then ended, then removed; another one created.
+		record("w1", { summary: "make deploy" });
+		await until(() => shows(t, "⏵ w1 make deploy (loomux-job) — /jobs"), "an updated record");
+		record("w1", { state: "done" });
+		await until(() => shows(t, undefined), "an ended record");
+		record("w2");
+		await until(() => shows(t, "⏵ w2 make build (loomux-job) — /jobs"), "a second record");
+		rmSync(path.join(rex, "w2.json"));
+		await until(() => shows(t, undefined), "a removed record");
+		// The state directory removed and made again within one burst: the new directory is watched, not the old one's
+		// inode (inotify follows an inode; FSEvents, a path).
+		rmSync(path.join(watched, "state"), { recursive: true });
+		mkdirSync(rex, { recursive: true });
+		await sleep(300);
+		record("w3");
+		await until(() => shows(t, "⏵ w3 make build (loomux-job) — /jobs"), "a record in a state directory made again");
+		rmSync(path.join(rex, "w3.json"));
+		await until(() => shows(t, undefined), "a removed record in the new directory");
+		// The end of the session closes every watcher: no open handle keeps node alive, no later event reaches the widget.
+		await t.fire("session_shutdown");
+		await sleep(50);
+		assert.equal(fsWatchers(), before, "every watcher closed on session_shutdown");
+		const count = t.widgets.length;
+		record("w4");
+		await sleep(400);
+		assert.equal(t.widgets.length, count, "no refresh after the end of the session");
+		rmSync(path.join(rex, "w4.json"));
+
+		// The helpers: a missing directory is watched through its nearest existing parent; a new watch reads the records
+		// once more after it settles (an FSEvents stream starts asynchronously), once, without an event.
+		assert.deepEqual(jobRecordDirs(env, home), [rex, path.join(watched, "state", "loomux-job", "herdr")]);
+		assert.equal(watchTarget(path.join(watched, "none", "loomux-job", "rex")), watched);
+		assert.equal(watchTarget(rex), rex);
+		const reads = [];
+		const probe = watchRecords(() => [quiet, path.join(base, "quiet", "none", "rex")], () => reads.push(Date.now()));
+		assert.deepEqual(probe.watched().sort(), [path.join(base, "quiet"), quiet].sort());
+		await until(() => reads.length === 1, "the settle read of a new watch");
+		await sleep(400);
+		assert.equal(reads.length, 1, "one settle read, no loop");
+		// A burst of writes is read once (twice at most, when its events arrive in two batches), not once per event.
+		for (let i = 0; i < 20; i++) writeFileSync(path.join(quiet, `burst-${i}.json`), "{}");
+		await until(() => reads.length > 1, "a read after a burst of writes");
+		await sleep(400);
+		assert.ok(reads.length - 1 <= 2, `a burst of 20 writes read ${reads.length - 1} times`);
+		probe.close();
+
+		// The backstop: a runner killed by SIGKILL writes nothing, so the record shown is reread every pollMs.
+		const runner = spawn("sleep", ["60"], { stdio: "ignore" });
+		await new Promise((resolve) => runner.once("spawn", resolve));
+		const b = setup(env, { pollMs: 100 });
+		record("killed", { runner_pid: runner.pid });
+		await b.fire("session_start");
+		assert.ok(shows(b, "⏵ killed make build (loomux-job) — /jobs"));
+		// The record's own write events are read first: after this, only the backstop can notice the kill.
+		await sleep(400);
+		const exited = new Promise((resolve) => runner.once("exit", resolve));
+		runner.kill("SIGKILL");
+		await exited;
+		await until(() => shows(b, undefined), "the backstop dropping a SIGKILLed runner's job");
+		await b.fire("session_shutdown");
+		await sleep(50);
+		assert.equal(fsWatchers(), before);
 	}
 
 	// ---- the loomux rename (#310) after its compatibility release (v0.2.0): only loomux-job's state is read and only ----
