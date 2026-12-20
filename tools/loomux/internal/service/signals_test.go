@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,6 +56,45 @@ func TestACtrlCByHandStopsItForGoodEvenWhenTheCommandExits255(t *testing.T) {
 			want(t, notices[0].Title, "Service ssh interrupted by hand")
 		})
 	}
+}
+
+// test: a Ctrl-C the runner notes just after the exit check (the command sent it as it exited) still ends the respawn
+// pause: the fake's notice of the exit, which comes after the check and before the pause, delivers it
+func TestACtrlCNotedJustAfterTheExitCheckEndsTheRespawnPause(t *testing.T) {
+	root := home(t)
+	svc, fake, out := service(t)
+	noExec(svc)
+	_, runToken := recordRun(svc, fake, "ssh", "respawn", 0.3, "health", "up")
+	runs := filepath.Join(root, "runs")
+	runner := svc.NewRunner("ssh", runToken, []string{"sh", "-c", fmt.Sprintf("echo run >> %s; exit 255", runs)})
+	var once sync.Once
+	fake.onNotify = func(title string) {
+		if !strings.Contains(title, "is down") {
+			return
+		}
+		once.Do(func() {
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+			for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				runner.mu.Lock()
+				noted := len(runner.interrupts)
+				runner.mu.Unlock()
+				if noted > 0 {
+					return
+				}
+			}
+			t.Error("the interrupt was never noted")
+		})
+	}
+	runner.Run()
+	text, _ := os.ReadFile(runs)
+	want(t, strings.Count(string(text), "run\n"), 1)
+	record := svc.Store.Read("ssh")
+	if record.Str("health") != "interrupted" || record.Has("next_run_at") {
+		t.Fatal(jsonvalue.Dump(record))
+	}
+	stdout, _ := out.take()
+	contains(t, stdout, "exited with code 255; runs again in 0.3 s (Ctrl-C stops it for good)")
+	contains(t, stdout, "not run again (interrupted while it waited to respawn)")
 }
 
 // test_a_hangup_records_the_pane_gone_and_tells

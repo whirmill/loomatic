@@ -289,6 +289,7 @@ type Runner struct {
 	mu         sync.Mutex
 	interrupts []float64
 	hungUp     atomic.Bool
+	wake       chan struct{} // a SIGINT or SIGHUP was noted (one pending wake-up at most): pause looks again
 	child      atomic.Pointer[exec.Cmd]
 	lane       Record
 }
@@ -296,7 +297,15 @@ type Runner struct {
 // NewRunner is the runner of this run of name.
 func (c *Core) NewRunner(name, runToken string, command []string) *Runner {
 	return &Runner{core: c, name: name, token: runToken, command: command, notices: NewNotices(c, name),
-		ids: c.Provider.OwnIDs()}
+		ids: c.Provider.OwnIDs(), wake: make(chan struct{}, 1)}
+}
+
+// woken tells a pause to look at the interrupts and the hangup again (a wake-up already pending is enough).
+func (r *Runner) woken() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (r *Runner) say(text string) {
@@ -370,11 +379,13 @@ func (r *Runner) signals() (stop func()) {
 					r.mu.Lock()
 					r.interrupts = append(r.interrupts, Now())
 					r.mu.Unlock()
+					r.woken()
 				case syscall.SIGTERM:
 					r.forward(syscall.SIGTERM)
 				case syscall.SIGHUP:
 					r.hungUp.Store(true)
 					r.forward(syscall.SIGHUP)
+					r.woken()
 				}
 			case <-quit:
 				return
@@ -430,6 +441,7 @@ func (r *Runner) Run() int {
 		if r.hungUp.Load() {
 			break
 		}
+		checked := Now() // an interrupt noted from here on is the pause's (the child may send one just before it exits)
 		again, delay, why := r.exited(code, r.interruptedSince(runStart) || code == 130)
 		if !again {
 			r.say(fmt.Sprintf("exited with %s; not run again (%s)", ExitText(code), why))
@@ -437,7 +449,7 @@ func (r *Runner) Run() int {
 		}
 		r.say(fmt.Sprintf("exited with %s; runs again in %s s (Ctrl-C stops it for good)", ExitText(code),
 			jsonvalue.FormatG(delay)))
-		if !r.pause(delay) {
+		if !r.pause(delay, checked) {
 			if !r.hungUp.Load() {
 				latest := r.core.Store.Read(r.name)
 				why := "interrupted while it waited to respawn"
@@ -546,19 +558,25 @@ func (r *Runner) exited(code int, interrupted bool) (bool, float64, string) {
 	return outcome.Again, outcome.Delay, why
 }
 
-// pause sleeps the respawn delay; false when a Ctrl-C (by hand or a stop) or a hangup ends the loop.
-func (r *Runner) pause(delay float64) bool {
-	began := Now()
-	until := began + delay
+// pause sleeps the respawn delay; false when a Ctrl-C (by hand or a stop) or a hangup ends the loop: the signal wakes
+// it at once. An interrupt counts from since, the exit check of the run it follows (one noted before that was the
+// check's), even when noted before the pause began.
+func (r *Runner) pause(delay, since float64) bool {
+	until := Now() + delay
 	for {
+		if r.hungUp.Load() || r.interruptedSince(since+1) { // a signal noted as the delay ends still counts
+			break
+		}
 		left := until - Now()
 		if left <= 0 {
 			return true
 		}
-		if r.hungUp.Load() || r.interruptedSince(began+1) {
-			break
+		timer := time.NewTimer(time.Duration(left * float64(time.Second)))
+		select {
+		case <-timer.C:
+		case <-r.wake:
+			timer.Stop()
 		}
-		time.Sleep(time.Duration(math.Min(left, 0.2) * float64(time.Second)))
 	}
 	r.core.Store.Locked(func() error {
 		data := r.core.Store.Read(r.name)
