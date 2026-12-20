@@ -233,10 +233,12 @@ func TestTheSlotOfAKilledOwnerIsFreeAtOnce(t *testing.T) {
 	h := newHeavy(t)
 	pidFile := filepath.Join(h.base, "command.pid")
 	holder := h.hold([]string{"sh", "-c", fmt.Sprintf("echo $$ > '%s'; exec sleep 30", pidFile)})
+	// The owner is killed once its command runs (holding the slot is not enough: the slot badge is set before the
+	// command starts, and an owner killed then has no command left to outlive it).
+	waitFor(t, "the pid file", func() bool { return exists(pidFile) })
 	holder.Process.Kill()
 	waitDone(t, holder, 10*time.Second)
 	defer func() {
-		waitFor(t, "the pid file", func() bool { return exists(pidFile) })
 		data, _ := os.ReadFile(pidFile)
 		if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
 			syscall.Kill(pid, syscall.SIGKILL)
