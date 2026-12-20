@@ -191,7 +191,7 @@ func TestThePauseEndsAtOnceOnASignal(t *testing.T) {
 					"next_run_at", Now()+5)
 				runner := svc.NewRunner("tunnel", runToken, []string{"true"})
 				stop := runner.signals()
-				defer stop()
+				t.Cleanup(stop) // after the timer's cleanup below: LIFO stops the timer before the signals are unmasked
 				sent := make(chan time.Time, 1)
 				after(t, 50*time.Millisecond, func() { // once the pause looked first and waits
 					sent <- time.Now()
@@ -217,6 +217,38 @@ func TestThePauseEndsAtOnceOnASignal(t *testing.T) {
 }
 
 // test: an interrupt noted before the pause does not end it; without a signal it sleeps its whole delay
+// A Ctrl-C noted since the exit check ends the pause even when the delay is already over by the time the pause looks:
+// the signal is checked before the time left (a pause woken late, under load, at the end of its delay).
+func TestASignalNotedAsTheDelayEndsStillEndsThePause(t *testing.T) {
+	for _, backend := range waitBackends {
+		t.Run(backend, func(t *testing.T) {
+			home(t)
+			svc, fake, _ := serviceOn(t, backend)
+			_, runToken := recordRun(svc, fake, "tunnel", "backend", backend, "respawn", 0.0, "health", "down")
+			runner := svc.NewRunner("tunnel", runToken, []string{"true"})
+			stop := runner.signals()
+			t.Cleanup(stop)
+			since := Now()
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+			for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+				runner.mu.Lock()
+				noted := len(runner.interrupts)
+				runner.mu.Unlock()
+				if noted > 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the interrupt was never noted")
+				}
+			}
+			if runner.pause(0, since) {
+				t.Fatal("a Ctrl-C noted since the exit check was ignored because the delay was over")
+			}
+			want(t, svc.Store.Read("tunnel").Str("health"), "interrupted")
+		})
+	}
+}
+
 func TestThePauseIgnoresAnEarlierInterruptAndSleepsItsDelay(t *testing.T) {
 	for _, backend := range waitBackends {
 		t.Run(backend, func(t *testing.T) {

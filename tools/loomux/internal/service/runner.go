@@ -564,12 +564,12 @@ func (r *Runner) exited(code int, interrupted bool) (bool, float64, string) {
 func (r *Runner) pause(delay, since float64) bool {
 	until := Now() + delay
 	for {
+		if r.hungUp.Load() || r.interruptedSince(since+1) { // a signal noted as the delay ends still counts
+			break
+		}
 		left := until - Now()
 		if left <= 0 {
 			return true
-		}
-		if r.hungUp.Load() || r.interruptedSince(since+1) {
-			break
 		}
 		timer := time.NewTimer(time.Duration(left * float64(time.Second)))
 		select {
