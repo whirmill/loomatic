@@ -17,9 +17,17 @@ import (
 	"github.com/whirmill/loomatic/tools/installer/internal/skills"
 )
 
+// Theme is the managed custom theme, Merino Dark (Rex's dark theme), which the settings baseline selects
+// ("theme": "custom:merino-dark"); Claude Code reads ~/.claude/themes/<slug>.json.
+const Theme = ".claude/themes/merino-dark.json"
+
 // SourceFiles is the managed files; optional: the enabled optional skills (nil: the ones this home has installed).
 func SourceFiles(repo, home string, optional *skills.Optional) ([]hconfig.Pair, error) {
-	return hconfig.HarnessFiles(repo, home, harness.Claude, optional, nil)
+	pairs, err := hconfig.HarnessFiles(repo, home, harness.Claude, optional, nil)
+	if err != nil {
+		return nil, err
+	}
+	return append(pairs, hconfig.Pair{Source: filepath.Join(repo, "dotfiles/claude", Theme), Target: filepath.Join(home, Theme)}), nil
 }
 
 // Paths is the managed targets and the settings file.

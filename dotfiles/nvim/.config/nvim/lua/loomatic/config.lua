@@ -8,6 +8,11 @@ M.parsers = {
   'c',
   'diff',
   'dtd',
+  'go',
+  'gomod',
+  'gosum',
+  'gotmpl',
+  'gowork',
   'html',
   'json',
   'lua',
@@ -32,6 +37,11 @@ M.parser_for_filetype = {
   c = 'c',
   diff = 'diff',
   dtd = 'dtd',
+  go = 'go',
+  gomod = 'gomod',
+  gosum = 'gosum',
+  gotmpl = 'gotmpl',
+  gowork = 'gowork',
   help = 'vimdoc',
   html = 'html',
   json = 'json',
@@ -49,9 +59,10 @@ M.parser_for_filetype = {
 }
 
 -- Filetypes the language servers expect and Neovim does not detect by itself: Compose files (the Compose
--- language service attaches to yaml.docker-compose, yamlls too) and Terraform (.tf is TinyFugue otherwise).
+-- language service attaches to yaml.docker-compose, yamlls too), Terraform (.tf is TinyFugue otherwise) and Go
+-- templates (gopls and the gotmpl parser; the unambiguous extensions only, not the generic .tmpl).
 M.filetypes = {
-  extension = { tf = 'terraform', tfvars = 'terraform-vars' },
+  extension = { tf = 'terraform', tfvars = 'terraform-vars', gotmpl = 'gotmpl', gohtml = 'gotmpl' },
   filename = {
     ['compose.yaml'] = 'yaml.docker-compose',
     ['compose.yml'] = 'yaml.docker-compose',
@@ -69,6 +80,7 @@ M.indent_parsers = {
   c = true,
   diff = true,
   dtd = true,
+  go = true,
   html = true,
   json = true,
   lua = true,

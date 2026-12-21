@@ -60,6 +60,9 @@ return {
           if vim.tbl_contains({ 'c', 'cpp' }, vim.bo[buf].filetype) then
             return nil
           end
+          if vim.bo[buf].filetype == 'go' then
+            require('loomatic.tooling.lsp').organize_imports(buf)
+          end
           return { timeout_ms = 500, lsp_format = 'fallback' }
         end,
       }

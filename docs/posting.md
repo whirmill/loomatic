@@ -35,9 +35,10 @@ post-merge) installs nothing.
 
 | File | Synced to (macOS and Linux) | What it sets |
 |---|---|---|
-| `dotfiles/posting/.config/posting/config.yaml` | `~/.config/posting/config.yaml` | Textual's `dracula` theme (as in Herdr and Rex); variables only from the `--env` files, never from the shell environment (`use_host_environment: false`, Posting's default kept explicit); values of variables named like secrets (`token`, `key`, `password`, `secret`) masked in the URL bar preview |
+| `dotfiles/posting/.config/posting/config.yaml` | `~/.config/posting/config.yaml` | the `merino-dark` theme, Rex's Merino Dark (Posting 2.11 drops Textual's `textual-ansi`); variables only from the `--env` files, never from the shell environment (`use_host_environment: false`, Posting's default kept explicit); values of variables named like secrets (`token`, `key`, `password`, `secret`) masked in the URL bar preview |
+| `dotfiles/posting/themes/merino-dark.yaml` | `~/.local/share/posting/themes/merino-dark.yaml` (Posting's theme directory, `$XDG_DATA_HOME/posting/themes` when set) | the `merino-dark` user theme: Merino Dark's `#0d1117` background, blue primary, purple secondary, its JSON syntax colours |
 
-It is synced as a real file; a conflicting local config is backed up first.
+They are synced as real files; a conflicting local copy is backed up first.
 Posting uses XDG paths on macOS too: with `XDG_CONFIG_HOME` set elsewhere it reads
 `$XDG_CONFIG_HOME/posting/config.yaml` instead. Posting creates an empty
 `config.yaml` on its first run when none exists; that does not mark the component

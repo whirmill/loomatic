@@ -89,6 +89,10 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   removes a setting it no longer manages (Antigravity and Pi alike, since stage
   8c, #171). Add the exact entry to remove to [cleanup.md](cleanup.md).
   Conflicting managed files are backed up; settings are private (0600).
+- `~/.claude/themes/merino-dark.json`: the custom theme Merino Dark, Rex's dark theme ([rex.md](rex.md)),
+  `base: dark` with overrides from its palette (accent `#58a6ff`, `#0d1117`-based diffs and message
+  backgrounds); the baseline's `"theme": "custom:merino-dark"` selects it. `/theme` still switches; a theme
+  picked there lasts until the next sync reasserts the baseline's.
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated
   with Claude Code" line in PRs; commits show only your identity and signature.
 - `permissions.defaultMode: "bypassPermissions"`: interactive sessions start

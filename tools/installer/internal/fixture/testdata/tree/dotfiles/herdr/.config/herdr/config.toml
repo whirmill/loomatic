@@ -1,7 +1,8 @@
 onboarding = false
 
 [theme]
-name = "dracula"
+# The host terminal's own palette, as the panes inside it.
+name = "terminal"
 auto_switch = false
 
 [ui]

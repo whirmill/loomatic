@@ -253,7 +253,7 @@ local ok, err = pcall(function()
     mason_packages = calls.packages or {}, ruff_hover = client.server_capabilities.hoverProvider,
     basedpyright = vim.lsp.config.basedpyright.settings, python = require('loomatic.config').formatters_by_ft.python,
     filetypes = vim.tbl_map(function(name) return vim.filetype.match { filename = name } end,
-      { 'compose.yaml', 'docker-compose.yml', 'compose.prod.yaml', 'docker-compose.override.yml', 'other.yaml', 'main.tf', 'x.tfvars' }),
+      { 'compose.yaml', 'docker-compose.yml', 'compose.prod.yaml', 'docker-compose.override.yml', 'other.yaml', 'main.tf', 'x.tfvars', 'index.gotmpl', 'page.gohtml' }),
   })
   file:close()
 end)
@@ -356,7 +356,7 @@ func TestLanguageServersEnableOnlyWithTheirExecutables(t *testing.T) {
 		t.Errorf("Python formatter: %v", found.Python)
 	}
 	compose := "yaml.docker-compose"
-	if !slices.Equal(found.Filetypes, []string{compose, compose, compose, compose, "yaml", "terraform", "terraform-vars"}) {
+	if !slices.Equal(found.Filetypes, []string{compose, compose, compose, compose, "yaml", "terraform", "terraform-vars", "gotmpl", "gotmpl"}) {
 		t.Errorf("filetypes: %v", found.Filetypes)
 	}
 }

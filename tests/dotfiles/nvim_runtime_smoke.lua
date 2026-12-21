@@ -7,6 +7,12 @@ assert(not lazy_config.plugins["bufferline.nvim"]._.loaded, "Bufferline loaded o
 assert(package.loaded.trouble == nil, "statusline eagerly loaded Trouble")
 assert(package.loaded.grapple == nil, "statusline eagerly loaded Grapple")
 
+-- Merino Dark, Rex's dark theme (colors/merino-dark.lua on catppuccin.nvim): Neovim's background is the other
+-- panes', and strings are green, not another blue.
+assert(vim.g.colors_name == "merino-dark", "the Merino Dark colorscheme is not active")
+assert(vim.api.nvim_get_hl(0, { name = "Normal" }).bg == 0x0d1117, "Normal's background is not Merino Dark's #0d1117")
+assert(vim.api.nvim_get_hl(0, { name = "@string", link = false }).fg == 0x56d364, "strings are not Merino Dark's green")
+
 for _, command in ipairs({ "Cheatsheet", "Ide", "IdeLazygit", "IdeCodex", "IdeToggleMinimap" }) do
 	assert(vim.fn.exists(":" .. command) == 2, command .. " command missing")
 end
@@ -91,7 +97,7 @@ local fixtures = {
 		file = "main.go",
 		marker = "go.mod",
 		marker_lines = { "module smoke", "", "go 1.22" },
-		lines = { "package main", "", "func main() {}" },
+		lines = { "package main", "", 'import "os"', "", "func  main() {}" },
 	},
 	{ server = "terraformls", optional = true, file = "main.tf", marker = ".terraform/.keep", marker_lines = {}, lines = { 'terraform {}' } },
 	{
@@ -212,6 +218,13 @@ local ok, failure = pcall(function()
 			require("conform").format({ bufnr = buf, async = false, lsp_format = "never" })
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find('"value": 1', 1, true), "Prettierd did not format the JSON fixture")
+		elseif fixture.server == "gopls" then
+			-- Saving organizes the imports (gopls's source.organizeImports), then gopls formats: the unused import
+			-- goes and the doubled space with it.
+			vim.cmd.write()
+			local saved = table.concat(vim.fn.readfile(filename), "\n")
+			assert(not saved:find('"os"', 1, true), "saving did not organize the Go fixture's imports: " .. saved)
+			assert(saved:find("func main() {}", 1, true), "saving lost the Go fixture's code: " .. saved)
 		elseif fixture.server == "basedpyright" then
 			require("conform").format({ bufnr = buf, async = false, lsp_format = "never" })
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")

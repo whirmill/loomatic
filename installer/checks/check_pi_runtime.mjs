@@ -70,7 +70,7 @@ assert.equal(settings.defaultThinkingLevel,'high');
 assert.equal(settings.showHardwareCursor,true);
 // The managed theme, loaded as Pi loads a themes/ file (the resource loaders below and in the probe pass noThemes):
 // its JSON parses, every colour token and var reference resolves, and its name is the one settings select.
-assert.equal(settings.theme,'claude-dark-teal');
+assert.equal(settings.theme,'merino-dark');
 {
  const {loadThemeFromPath}=await import(pathToFileURL(path.join(sdk,'dist/modes/interactive/theme/theme.js')));
  const themeFile=path.join(root,'themes',`${settings.theme}.json`);

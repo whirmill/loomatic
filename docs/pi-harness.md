@@ -63,7 +63,7 @@ model switches; Pi has no setting to drop it. No new network host or telemetry.
 ## Managed surface
 
 Bootstrap copies an exact whitelist of instructions, prompts, skills, local
-package sources, the managed theme and ~/.local/bin helpers, merging settings/models while preserving
+package sources, the managed themes and ~/.local/bin helpers, merging settings/models while preserving
 auth, trust, sessions, other theme files, unrelated packages, skills and runtime state.
 Conflicts go to the run's directory under ~/.local/state/loomatic/backups/, which a failed install keeps (nothing
 is rolled back). Package installation/cache changes are external effects.
@@ -74,9 +74,15 @@ hand, listed with its command in [cleanup.md](cleanup.md)
 Pi roots must `/reload` or restart to unload already-running JavaScript; file
 removal does not unload an extension.
 
-Theme: bootstrap installs `~/.pi/agent/themes/claude-dark-teal.json` and the settings merge selects it
-(`"theme": "claude-dark-teal"`, a managed key like `defaultModel`, so a local choice such as `dracula` is
-replaced on the next sync; other files in `~/.pi/agent/themes/` stay). It follows Claude Code's default dark
+Theme: bootstrap installs `~/.pi/agent/themes/merino-dark.json` and `claude-dark-teal.json`, and the settings
+merge selects `merino-dark` (`"theme": "merino-dark"`, a managed key like `defaultModel`, so a local choice such as
+`dracula` is replaced on the next sync; other files in `~/.pi/agent/themes/` stay). `merino-dark` is Rex's Merino
+Dark (owner decision, 2026-12-21: the terminal programs follow Rex's theme, [rex.md](rex.md)): `#e6edf3` text,
+`#8b949e` secondary text, `#161b22` user messages and pending tools, diff rows `#12261e`/`#301b1e`, the blue
+`#58a6ff` accent, and code colours one hue per role as in Neovim (purple keywords, green strings, blue functions,
+yellow types, orange numbers); thinking levels go grey (off, minimal), light blue, blue, purple (high, the
+default), red and orange (max). `claude-dark-teal`, still
+available with `/theme`, follows Claude Code's default dark
 theme (palette read from the Claude Code binary): white text, `#999999` secondary text, `#888888` borders,
 `#373737` user messages, Claude's success/error/warning, diff rows (`#225C2B`/`#7A2936`), lavender inline code
 and links, its Monokai Extended code colours and its pink bash-mode border. The one deliberate change is the

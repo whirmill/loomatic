@@ -2,7 +2,7 @@
 
 Herdr 0.9.5 owns persistent terminals. One **workspace per project**, tabs for
 views within it, panes for splits. A shell `cd` never changes its workspace.
-Native layout remains unchanged; the selected theme is Dracula. Configuration is
+Native layout remains unchanged; the selected theme is `terminal`, the host terminal's palette. Configuration is
 not a tmux profile.
 
 ## Managed preferences
@@ -17,7 +17,7 @@ component intentionally manages the conventional path only.
 The baseline is this repository's default set of Herdr preferences (change them in
 `dotfiles/herdr/`):
 
-- Dracula theme, with automatic theme switching off.
+- The `terminal` theme (the host terminal's own palette, as the panes inside it), with automatic theme switching off.
 - Distinct static state **symbols**, not just colored dots and not animation.
 - In-app (`herdr`) notification delivery instead of OS banners: it works the same
   locally and over SSH. Native active-tab suppression/delay still apply. Herdr

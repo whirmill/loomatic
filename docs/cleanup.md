@@ -210,6 +210,24 @@ rm -r -- "$HOME/.sdkman"                               # SDKMAN, its candidates 
 A Homebrew `tfswitch` (`brew uninstall tfswitch`) is never Loomatic's either. SDKMAN's installer also appends its init
 lines to `~/.bashrc` (and `~/.bash_profile` or `~/.profile`): remove them there with `~/.sdkman`.
 
+Last, after any move of a tool between managers (Homebrew or the distribution to mise, a runtime manager retired):
+the files Loomatic does not write still name the old absolute path, and fail silently (a Git credential helper
+`!/opt/homebrew/bin/gh` once gh is mise's, an editor's SDKMAN JDK, an app link into a removed `.app`). List them:
+
+```sh
+installer/sync check check_stale_paths
+```
+
+It reads the shell profiles, the Git and SSH configs, the harness settings and hooks, the LaunchAgents, mise's global
+config and the VS Code, Cursor and Zed settings, and prints each missing path a line names (file and line, never the
+line's text) and each dangling link in `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` and
+`/home/linuxbrew/.linuxbrew/bin` (an app's CLI link its removal left, such as VS Code's `code`; when your rights on its
+directory do not let you remove it, the account that can is named, `sudo rm` for root, yours to run); it never removes anything and exits 1 while any is left. A path the file tests itself, or one
+below a missing directory it tests (`[[ -x /opt/homebrew/bin/brew ]]`, `[ -d DIR ]`), is another platform's and
+stays; comment lines and paths built from variables (`/opt/homebrew/opt/$pkg/bin`) are skipped. Point each at the tool's stable link
+(`~/.local/bin/gh`, or a bare command name), never a mise versioned install, or remove it; credential helpers and
+logins are yours to change.
+
 ### Orchestration (mux and herdr components)
 
 The former Herdr library, guard shim and Herdr-named launchers, lane ownership, `mux handoff`, the foreground advice,

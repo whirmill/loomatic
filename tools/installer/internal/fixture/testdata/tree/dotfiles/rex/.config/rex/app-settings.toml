@@ -7,5 +7,9 @@
 # A Nerd Font, so prompt and file-type glyphs render.
 "terminal.typography.font" = "CaskaydiaCove Nerd Font Mono"
 "terminal.typography.size" = 15
+# Merino Dark, Rex's built-in default, set by its name (an id such as merino-dark is not a value: Rex falls
+# back to its default). The terminal programs follow it: Neovim, Pi, Claude Code and Posting ship its palette,
+# Codex and Herdr use the terminal's (docs/rex.md).
+"themes.dark.palette" = "Merino Dark"
 
 [ios]
