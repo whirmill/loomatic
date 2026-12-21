@@ -134,9 +134,12 @@ clipboard as before.
   ~/.pi/agent/packages/pi-render when the lockfile or cutoff changes; with
   `--skip-dependency-install` that step is skipped and reported, and rows draw plain text.
   `installer/checks/check_pi_render.mjs` (installed runtime) checks real highlighting.
-- pi-web-access 0.48.0: `web_search`, `fetch_content` (Readability, PDFs, GitHub
+- pi-web-access 0.49.0: `web_search`, `fetch_content` (Readability, PDFs, GitHub
   repos cloned per session) and `get_search_content`. Managed defaults merged into
-  ~/.pi/agent/web-search.json: DuckDuckGo as the only allowed search provider, no
+  ~/.pi/agent/web-search.json: search routed to Keenable (its keyless public endpoint), then DuckDuckGo
+  when Keenable fails or returns nothing (`searchRouting`; both the only allowed providers, no top-level
+  `provider`, which a sync removes since routing needs none). DuckDuckGo alone failed: its bot check answers
+  pi-web-access's fixed User-Agent (0.48.0 and 0.49.0 alike, checked 2026-12-21). No
   curator, no browser cookies, and the package's `source_check` tool off
   (`tools.sourceCheck.enabled: false`); hosted fetchers stay off by default. API
   keys or a proxy added there locally are kept.

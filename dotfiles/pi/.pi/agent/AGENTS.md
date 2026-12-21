@@ -72,7 +72,7 @@ Write shell-neutral commands: quote `* ? [ ]` and URLs, avoid unquoted `$var`
 splitting, 0-based arrays and `path`/`status`, or use `bash -c`. Never
 background with `&`: launch with loomux tools in Rex/Herdr (Processes), else
 the harness's background mode.
-Web search and fetch: pi-web-access (DuckDuckGo only).
+Web search and fetch: pi-web-access (Keenable, then DuckDuckGo).
 
 ## Processes
 
