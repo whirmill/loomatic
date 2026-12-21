@@ -55,8 +55,10 @@ var PackageFiles = []Package{
 	{"pi-engram-memory", []string{"package.json", "README.md", "extensions/engram.ts"}},
 }
 
-// WebAccessConflicts are the search selection keys the managed default replaces.
-var WebAccessConflicts = []string{"searchProvider", "searchRouting"}
+// WebAccessConflicts are the search selection keys the managed default replaces: the managed searchRouting needs no
+// top-level provider (pi-web-access routes only without one), so a local provider, the former managed "duckduckgo"
+// included, goes too.
+var WebAccessConflicts = []string{"provider", "searchProvider", "searchRouting"}
 
 func secretName(name string) bool {
 	if name == "" || !(unicode.IsLetter(rune(name[0])) || name[0] == '_') {

@@ -453,23 +453,27 @@ func TestDiscordSkillOnlyWithTheDiscordComponent(t *testing.T) {
 func TestWebAccessDefaultsMergeOverLocalKeys(t *testing.T) {
 	f := newPiFixture(t)
 	baseline := settingsOf(t, filepath.Join(f.repo, "dotfiles/pi/.pi/agent/web-search.json"))
-	if baseline.Value("provider") != "duckduckgo" || !py.Equal(baseline.Value("webSearch"), jsonOf(t, `{"allowedProviders": ["duckduckgo"]}`)) ||
+	// Keenable (keyless), then DuckDuckGo: DuckDuckGo's bot check answers pi-web-access's fixed User-Agent.
+	routing := jsonOf(t, `{"providers": ["keenable", "duckduckgo"], "fallbackOn": ["transient", "quota", "network", "invalid-response", "empty"]}`)
+	if baseline.Has("provider") || !py.Equal(baseline.Value("searchRouting"), routing) ||
+		!py.Equal(baseline.Value("webSearch"), jsonOf(t, `{"allowedProviders": ["keenable", "duckduckgo"]}`)) ||
 		baseline.Value("allowBrowserCookies") != false || baseline.Value("toolActivation") != "dynamic" ||
-		// sourceCheck is pointless with DuckDuckGo as the only provider.
+		// sourceCheck is pointless with two keyless providers.
 		!py.Equal(baseline.Value("tools"), jsonOf(t, `{"sourceCheck": {"enabled": false}}`)) ||
-		!containsValue(f.baseline.Value("packages"), "npm:pi-web-access@0.48.0") {
+		!containsValue(f.baseline.Value("packages"), "npm:pi-web-access@0.49.0") {
 		t.Errorf("baseline %s", py.MustDumps(baseline, py.DumpOptions{}))
 	}
 	home := filepath.Join(tempHome(t), "home")
 	target := filepath.Join(home, ".pi/agent/web-search.json")
-	writeJSONFile(t, target, jsonOf(t, `{"braveApiKey": "fixture-local-key", "searchProvider": "exa", "searchRouting": {"providers": ["exa"]}, `+
+	writeJSONFile(t, target, jsonOf(t, `{"braveApiKey": "fixture-local-key", "provider": "duckduckgo", "searchProvider": "exa", "searchRouting": {"providers": ["exa"], "timeoutMs": 5000, "useCurrentModel": true}, `+
 		`"webSearch": {"enabled": true, "allowedProviders": ["exa"]}, "proxy": "http://proxy.invalid:8080", "toolActivation": "eager", `+
 		`"toolExposure": "deferred", "tools": {"sourceCheck": {"enabled": true, "fixtureOption": 3}, "fetchContent": {"enabled": false}}}`))
 	f.install(f.app(home, "", false))
 	merged := settingsOf(t, target)
 	if merged.Value("braveApiKey") != "fixture-local-key" || merged.Value("proxy") != "http://proxy.invalid:8080" ||
-		merged.Value("provider") != "duckduckgo" || merged.Has("searchProvider") || merged.Has("searchRouting") ||
-		!py.Equal(merged.Value("webSearch"), jsonOf(t, `{"enabled": true, "allowedProviders": ["duckduckgo"]}`)) ||
+		// The former managed (or any local) provider goes: pi-web-access routes only without one.
+		merged.Has("provider") || merged.Has("searchProvider") || !py.Equal(merged.Value("searchRouting"), routing) ||
+		!py.Equal(merged.Value("webSearch"), jsonOf(t, `{"enabled": true, "allowedProviders": ["keenable", "duckduckgo"]}`)) ||
 		// The managed activation replaces a local choice like any other managed top-level key; other local keys stay.
 		merged.Value("toolActivation") != "dynamic" || merged.Value("toolExposure") != "deferred" ||
 		// tools merges key by key: the managed sourceCheck.enabled wins, other local tools and options stay.
@@ -533,7 +537,9 @@ func TestWebAccessActivationIsManagedOnFreshInstall(t *testing.T) {
 	home := filepath.Join(tempHome(t), "home")
 	f.install(f.app(home, "", false))
 	fresh := settingsOf(t, filepath.Join(home, ".pi/agent/web-search.json"))
-	if fresh.Value("toolActivation") != "dynamic" || !py.Equal(fresh.Value("webSearch"), jsonOf(t, `{"allowedProviders": ["duckduckgo"]}`)) ||
+	routing := jsonOf(t, `{"providers": ["keenable", "duckduckgo"], "fallbackOn": ["transient", "quota", "network", "invalid-response", "empty"]}`)
+	if fresh.Value("toolActivation") != "dynamic" || !py.Equal(fresh.Value("webSearch"), jsonOf(t, `{"allowedProviders": ["keenable", "duckduckgo"]}`)) ||
+		fresh.Has("provider") || !py.Equal(fresh.Value("searchRouting"), routing) ||
 		!py.Equal(fresh.Value("tools"), jsonOf(t, `{"sourceCheck": {"enabled": false}}`)) || fresh.Has("toolExposure") || fresh.Has("toolNames") {
 		t.Errorf("fresh %s", py.MustDumps(fresh, py.DumpOptions{}))
 	}

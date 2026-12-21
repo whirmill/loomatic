@@ -541,10 +541,31 @@ func TestWhitelistAndPins(t *testing.T) {
 		"luna high":          levels["openai-codex/gpt-6-luna"] == "high",
 		"pi-render":          slices.Contains(packages, any("./packages/pi-render")),
 		"pi-loomatic-core":   slices.Contains(packages, any("./packages/pi-loomatic-core")),
+		// 0.49.0: a browser User-Agent for DuckDuckGo (0.48.0 named the extension and paused it on the bot check),
+		// searchRouting fallback fixes, 14 resold providers dropped.
+		"pi-web-access 0.49.0": slices.Contains(packages, any("npm:pi-web-access@0.49.0")),
 		"no zai or openai luna": !slices.ContainsFunc(enabled, func(model string) bool {
 			return strings.HasPrefix(model, "zai/") || model == "openai/gpt-6-luna"
 		}),
 	}
+	// Web search: Keenable (keyless), then DuckDuckGo, whose bot check answers pi-web-access's fixed User-Agent; no
+	// top-level provider, or pi-web-access would not route.
+	var web struct {
+		Provider       *string `json:"provider"`
+		SearchProvider *string `json:"searchProvider"`
+		SearchRouting  struct {
+			Providers  []string `json:"providers"`
+			FallbackOn []string `json:"fallbackOn"`
+		} `json:"searchRouting"`
+		WebSearch struct {
+			AllowedProviders []string `json:"allowedProviders"`
+		} `json:"webSearch"`
+	}
+	readJSON(t, "dotfiles/pi/.pi/agent/web-search.json", &web)
+	checks["web search keenable then duckduckgo"] = web.Provider == nil && web.SearchProvider == nil &&
+		slices.Equal(web.SearchRouting.Providers, []string{"keenable", "duckduckgo"}) &&
+		slices.Equal(web.SearchRouting.FallbackOn, []string{"transient", "quota", "network", "invalid-response", "empty"}) &&
+		slices.Equal(web.WebSearch.AllowedProviders, []string{"keenable", "duckduckgo"})
 	for _, model := range []string{"google-ai-ultra/gemini-4-hydrogen", "google-ai-ultra/gemini-4-carbon"} {
 		checks[model] = slices.Contains(enabled, model) && levels[model] == "high"
 	}
