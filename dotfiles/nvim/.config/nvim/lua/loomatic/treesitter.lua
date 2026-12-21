@@ -13,6 +13,11 @@ local function install_dir()
   return vim.fs.joinpath(vim.fn.stdpath 'data', 'nvim-treesitter')
 end
 
+-- The file nvim-treesitter's install writes for a parser: <install_dir>/parser/<language>.so on every platform.
+local function parser_file(language)
+  return vim.fs.joinpath(install_dir(), 'parser', language .. '.so')
+end
+
 function M.missing()
   return vim.tbl_filter(function(parser)
     return not parser_installed(parser)
@@ -30,14 +35,27 @@ function M.sync()
   if not ok or result == false then
     error('Treesitter synchronization failed: ' .. tostring(result))
   end
-  local missing = M.missing()
+  -- The installs' own files, not a runtime lookup: a parser elsewhere on 'runtimepath' (an older
+  -- ~/.local/share/nvim/site/parser) is no proof that this install produced it.
+  local missing = vim.tbl_filter(function(parser)
+    return vim.uv.fs_stat(parser_file(parser)) == nil
+  end, config.parsers)
   if #missing > 0 then
     error('Treesitter synchronization left parsers missing: ' .. table.concat(missing, ', '))
+  end
+  missing = M.missing()
+  if #missing > 0 then
+    error(('Treesitter synchronization installed parsers the runtime path does not find (%s): %s'):format(install_dir(), table.concat(missing, ', ')))
   end
   return true
 end
 
 function M.setup()
+  -- Neovim caches 'runtimepath''s search directories and drops an entry that does not exist, until the option
+  -- changes again: an install directory created later (by the first install) stays invisible to
+  -- nvim_get_runtime_file and the parser loader for the rest of the session (#391). Create it first; a read-only data
+  -- directory only costs the installs (sync reports them), never the setup of the parsers already there.
+  pcall(vim.fn.mkdir, install_dir(), 'p')
   require('nvim-treesitter').setup { install_dir = install_dir() }
   vim.treesitter.language.register('bash', { 'sh', 'bash', 'zsh' })
   vim.treesitter.language.register('vimdoc', 'help')
@@ -50,7 +68,10 @@ function M.setup()
       local language = config.parser_for_filetype[vim.bo[event.buf].filetype]
       if not parser_installed(language) then
         vim.schedule(function()
-          vim.notify_once(('Treesitter parser %q is missing; run :TSInstall %s, or installer/sync setup-nvim from the Loomatic checkout'):format(language, language), vim.log.levels.WARN)
+          vim.notify_once(
+            ('Treesitter parser %q is missing; run :TSInstall %s, or installer/sync setup-nvim from the Loomatic checkout'):format(language, language),
+            vim.log.levels.WARN
+          )
         end)
         return
       end
