@@ -35,6 +35,8 @@ python = "3.15.3"
 # Azure/kubelogin, the AKS credential plugin: never the registry's bare kubelogin, int128's OIDC plugin (F11).
 "aqua:Azure/kubelogin" = "0.2.22"
 "aqua:derailed/k9s" = "0.60.0"
+"aqua:nklmilojevic/sofka" = "0.44.1"
+# kdash (with k9s and sofka in kubernetes-azure) is the http:kdash table below.
 "aqua:stern/stern" = "1.35.0"
 "aqua:argoproj/argo-cd" = "3.6.6"
 
@@ -102,6 +104,14 @@ python = "3.15.3"
 [tools."github:tamasfe/taplo"]
 version = "0.10.0"
 platforms = { linux-arm64 = { checksum = "sha256:033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3" }, linux-x64 = { checksum = "sha256:8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156" }, macos-arm64 = { checksum = "sha256:713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d" }, macos-x64 = { checksum = "sha256:898122cde3a0b1cd1cbc2d52d3624f23338218c91b5ddb71518236a4c2c10ef2" } }
+
+# kdash (the kubernetes-azure component; F4-style): its GitHub release assets named per platform, url and sha256 kept
+# by hand at each pin bump (the release's .sha256 files). Neither aqua's registry (macOS arm64 gets the x86_64
+# kdash-macos) nor the github backend (Linux arm64 gets the x86_64 kdash-linux; per-platform asset_pattern locks four
+# entries) picks every platform's asset.
+[tools."http:kdash"]
+version = "2.1.2"
+platforms = { linux-arm64 = { url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-aarch64-gnu.tar.gz", checksum = "sha256:2731342a5c346e41db43a604ba1983b126fe1191a5b6ed01a785055a1066da9a" }, linux-x64 = { url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-linux.tar.gz", checksum = "sha256:bb30231367c8909aa4165f0bdec007a01a78a7e284fa3793ed9a4f85526b029c" }, macos-arm64 = { url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-macos-arm64.tar.gz", checksum = "sha256:6b0aa17820d45bbe2d35d02236166e60189c3da007015df27eeaff8392334506" }, macos-x64 = { url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-macos.tar.gz", checksum = "sha256:c9eec8df6a25f4a1b28de9a06b42e1f617d313e0521c6cac2e87727ac131154d" } }
 
 # Antigravity CLI (the antigravity component; F4): no release index, so its vendor archives are named here, url and
 # sha256 per platform, kept by hand at each pin bump; mise renames the archive's antigravity executable to agy.

@@ -2,7 +2,7 @@
 
 The package lists (`installer/Brewfile`, `installer/Brewfile.optional`, `installer/linux-packages.txt`,
 `installer/mise.toml` with `installer/mise.lock` and its npm sidecars, `installer/uv-tools.toml`) and the steps that
-read them: one inventory row per managed package (83), its source per platform and profile, the rules behind each
+read them: one inventory row per managed package (86), its source per platform and profile, the rules behind each
 choice, and the manual prerequisites in bootstrap order. No component has an installer of its own any more, and the
 manifest refuses one; `tools/installer/internal/pkglists/table_test.go` holds the lists to this inventory. The pins, the default
 and opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -101,8 +101,8 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   whole dependency graph with an sha512 per tarball, and `--locked` replays it without resolving again. Each `npm:`
   key has a `minimum_release_age` equal to the manifest's former `npm install --before` date: it gates the whole
   transitive graph at lock time, exact pins included. This replaces `npm --before`.
-- **`http:` keys** (F4: antigravity-cli, the Linux Rex server, since #249 the 1Password CLI and since #262 antidote,
-  whose tag archive is the same file on every platform) carry a `url` and a `checksum = "sha256:…"` per platform, kept
+- **`http:` keys** (F4: antigravity-cli, the Linux Rex server, since #249 the 1Password CLI, since #262 antidote,
+  whose tag archive is the same file on every platform, and since #376 kdash) carry a `url` and a `checksum = "sha256:…"` per platform, kept
   by hand at each pin bump (the manifest's sha256 today).
 - **Exact versions:** dotted numbers, or the full date of a project that names its releases by date (marksman's
   `2026-02-08`); never a prefix, a range or `latest`.
@@ -253,11 +253,13 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
 | 84 | python | default (agent-shell) | mise `python` 3.15.3 | same | — | Lock sha256 and GitHub attestations (python-build-standalone); the user's Python, unused by Loomatic (#311): every executable linked into `~/.local/bin`, so `python3` and `pip` there shadow Homebrew's and the system's |
+| 85 | sofka | opt-in (kubernetes-azure) | mise `aqua:nklmilojevic/sofka` 0.44.1 | same | — | GitHub attestations at lock; a k9s-style TUI (Argo CD, Flux and Helm views, `--readonly`) |
+| 86 | kdash | opt-in (kubernetes-azure) | mise `http:kdash` 2.1.2 | same | — | F4-style url and sha256 per platform from its GitHub release (the release's `.sha256` files): aqua's registry gives macOS arm64 the x86_64 asset, the github backend Linux arm64; a pane-style TUI with no read-only mode |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 58 keys: 57 on every platform (`node`, `go` and `python`, mise core tools, the
+which is not a manifest row. `installer/mise.toml` has 60 keys: 59 on every platform (`node`, `go` and `python`, mise core tools, the
 keys without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
 
 Rows by source (counted from the table):
@@ -266,13 +268,13 @@ Rows by source (counted from the table):
 |---|---|---|---|
 | Brewfile (`BF`) | 4 | — | — |
 | `Brewfile.optional` (`BFO`) | 11 | — | — |
-| mise | 55 | 56 | — |
+| mise | 57 | 58 | — |
 | `uv-tools.toml` | 8 | 8 | — |
 | distro (`linux-packages.txt`) | — | 13 | — |
 | manual | 4 | 4 | 4 |
 | n/a | 2 | 3 | 3 |
-| outside the profile (`—`) | — | — | 77 |
-| **Total** | **84** | **84** | **84** |
+| outside the profile (`—`) | — | — | 79 |
+| **Total** | **86** | **86** | **86** |
 
 ## Decisions
 
@@ -285,8 +287,8 @@ The owner's decisions on the inventory (#171), all as recommended by the cross-v
 - **F3, F5, F8** Manual prerequisites: herdr-core (F3); antigen, with a sha256 check (F5; antidote at a pinned commit
   since #256, on access-only only since #262); az-log-analytics, lsp-rust,
   the macOS C compiler (F8; 1password-cli on Linux was one until #249 put it on mise).
-- **F4** mise `http:` with a sha256 per platform for antigravity-cli, the Linux Rex server, the 1Password CLI and
-  antidote.
+- **F4** mise `http:` with a sha256 per platform for antigravity-cli, the Linux Rex server, the 1Password CLI,
+  antidote and (#376) kdash.
 - **F6** mise's npm backend through aube, with the `mise.lock` sidecars, a per-tool `minimum_release_age` and
   `mise install --locked`, in place of `npm install --before`.
 - **F7** nvm is dropped; mise `node` replaces it.

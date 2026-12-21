@@ -724,6 +724,35 @@ checksum_source = "mise-versions"
 url = "https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-macos-x86_64.tar.gz"
 url_api = "https://api.github.com/repos/neovim/neovim/releases/assets/817551869"
 
+[[tools."aqua:nklmilojevic/sofka"]]
+version = "0.44.1"
+backend = "aqua:nklmilojevic/sofka"
+specifiers = ["0.44.1"]
+
+[tools."aqua:nklmilojevic/sofka"."platforms.linux-arm64"]
+checksum = "sha256:8ada1894d18e9f971d431641befbd312ffacc4c506638aad5d7e620d7f02d245"
+url = "https://github.com/nklmilojevic/sofka/releases/download/v0.44.1/sofka-v0.44.1-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/nklmilojevic/sofka/releases/assets/856465946"
+provenance = "github-attestations"
+
+[tools."aqua:nklmilojevic/sofka"."platforms.linux-x64"]
+checksum = "sha256:d23368c4f8086d547cf6419e4eb909dfeac15ad3f1a97a1a33864ca08acf307b"
+url = "https://github.com/nklmilojevic/sofka/releases/download/v0.44.1/sofka-v0.44.1-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/nklmilojevic/sofka/releases/assets/856465940"
+provenance = "github-attestations"
+
+[tools."aqua:nklmilojevic/sofka"."platforms.macos-arm64"]
+checksum = "sha256:c41f2e055b7cc9cd2e19480d62cbbadd6f6268f24561f29a78cc9e5a35ce41c5"
+url = "https://github.com/nklmilojevic/sofka/releases/download/v0.44.1/sofka-v0.44.1-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/nklmilojevic/sofka/releases/assets/856465939"
+provenance = "github-attestations"
+
+[tools."aqua:nklmilojevic/sofka"."platforms.macos-x64"]
+checksum = "sha256:b06add501a8aab672175c7ba1aa0e21c5a6fe9ed0175526afb5660973270cc86"
+url = "https://github.com/nklmilojevic/sofka/releases/download/v0.44.1/sofka-v0.44.1-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/nklmilojevic/sofka/releases/assets/856465937"
+provenance = "github-attestations"
+
 [[tools."aqua:openai/codex"]]
 version = "0.177.1"
 backend = "aqua:openai/codex"
@@ -1184,6 +1213,27 @@ url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-
 [tools."http:antigravity-cli"."platforms.macos-x64"]
 checksum = "sha256:ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271"
 url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz"
+
+[[tools."http:kdash"]]
+version = "2.1.2"
+backend = "http:kdash"
+specifiers = ["2.1.2"]
+
+[tools."http:kdash"."platforms.linux-arm64"]
+checksum = "sha256:2731342a5c346e41db43a604ba1983b126fe1191a5b6ed01a785055a1066da9a"
+url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-aarch64-gnu.tar.gz"
+
+[tools."http:kdash"."platforms.linux-x64"]
+checksum = "sha256:bb30231367c8909aa4165f0bdec007a01a78a7e284fa3793ed9a4f85526b029c"
+url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-linux.tar.gz"
+
+[tools."http:kdash"."platforms.macos-arm64"]
+checksum = "sha256:6b0aa17820d45bbe2d35d02236166e60189c3da007015df27eeaff8392334506"
+url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-macos-arm64.tar.gz"
+
+[tools."http:kdash"."platforms.macos-x64"]
+checksum = "sha256:c9eec8df6a25f4a1b28de9a06b42e1f617d313e0521c6cac2e87727ac131154d"
+url = "https://github.com/kdash-rs/kdash/releases/download/v2.1.2/kdash-macos.tar.gz"
 
 [[tools."http:rex"]]
 version = "1.0.1"
