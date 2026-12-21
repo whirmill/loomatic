@@ -111,4 +111,33 @@ function M.setup()
   require('mason-tool-installer').setup { ensure_installed = missing_packages }
 end
 
+-- Organize a Go buffer's imports (gopls's source.organizeImports, what goimports does) before it is formatted on
+-- save: synchronous, so the edit lands before the write; a missing gopls, a read-only buffer or a slow answer
+-- (2 s: gopls's first answer waits for its package load) leaves the buffer as it is.
+function M.organize_imports(buf, timeout_ms)
+  timeout_ms = timeout_ms or 2000
+  local client = vim.lsp.get_clients({ bufnr = buf, name = 'gopls', method = 'textDocument/codeAction' })[1]
+  if not client or not vim.bo[buf].modifiable then
+    return false
+  end
+  local params = {
+    textDocument = vim.lsp.util.make_text_document_params(buf),
+    range = { start = { line = 0, character = 0 }, ['end'] = { line = vim.api.nvim_buf_line_count(buf), character = 0 } },
+    context = { only = { 'source.organizeImports' }, diagnostics = {} },
+  }
+  local response = client:request_sync('textDocument/codeAction', params, timeout_ms, buf)
+  local applied = false
+  for _, action in ipairs(response and response.result or {}) do
+    if not action.edit and action.data and client:supports_method('codeAction/resolve', buf) then
+      local resolved = client:request_sync('codeAction/resolve', action, timeout_ms, buf)
+      action = resolved and resolved.result or action
+    end
+    if action.edit then
+      vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding)
+      applied = true
+    end
+  end
+  return applied
+end
+
 return M
