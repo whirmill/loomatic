@@ -1,12 +1,12 @@
 return {
   {
-    'Mofiqul/dracula.nvim',
+    -- catppuccin.nvim's highlight groups in Merino Dark's palette, Rex's dark theme: colors/merino-dark.lua.
+    'catppuccin/nvim',
+    name = 'catppuccin',
     lazy = false,
     priority = 1000,
-    opts = { italic_comment = false },
-    config = function(_, opts)
-      require('dracula').setup(opts)
-      vim.cmd.colorscheme 'dracula'
+    config = function()
+      vim.cmd.colorscheme 'merino-dark'
     end,
   },
   {

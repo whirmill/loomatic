@@ -1,6 +1,7 @@
 # Managed by loomatic bootstrap (posting component, docs/posting.md): edit the repository copy.
-# Dracula, as in Herdr and Rex (Textual's built-in dracula; ctrl+p > "theme" previews others).
-theme: dracula
+# Merino Dark, Rex's dark theme: the managed user theme ~/.local/share/posting/themes/merino-dark.yaml (Posting 2.11
+# drops Textual's textual-ansi; ctrl+p > "theme" previews others).
+theme: merino-dark
 # Variables come only from the --env files, never from the shell environment (Posting's default, kept explicit):
 # a secret exported in the shell cannot leak into a request by a matching $NAME.
 use_host_environment: false

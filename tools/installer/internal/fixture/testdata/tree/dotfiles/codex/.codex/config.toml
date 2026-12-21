@@ -64,7 +64,8 @@ max_depth = 1
 # No global browser MCP is started for ordinary root or child sessions.
 
 [tui]
-theme = "dracula"
+# Code highlighting in the terminal's own ANSI palette, as the other panes.
+theme = "ansi"
 
 # Plugin choices for a machine whose overlay turns features.plugins back on.
 [plugins."github@openai-curated-remote"]

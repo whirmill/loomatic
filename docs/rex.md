@@ -123,12 +123,22 @@ The app must be open with **Settings > General > Remote Control** on. Rex refuse
 while it is off, and `rex-app-settings` stops for that app with Rex's message. Turning it on is your
 choice. It also enables `rex -C CLIENT do ...` and `rex open`.
 
+Theme: `themes.dark.palette` is **Merino Dark**, Rex's built-in default (background `#0d1117`, text
+`#e6edf3`, a GitHub-style ANSI palette), set by its name: an id such as `merino-dark` is no value, and Rex
+falls back to its default. The terminal programs follow it (owner decision, 2026-12-21, #379):
+
+| Program | Theme |
+| --- | --- |
+| Neovim | `merino-dark` (`colors/merino-dark.lua`): catppuccin.nvim's groups in Merino Dark's palette, one hue per role (purple keywords, green strings, blue functions, yellow types, orange numbers) |
+| Pi | `merino-dark` ([pi-harness.md](pi-harness.md)) |
+| Claude Code | `custom:merino-dark` (`~/.claude/themes/merino-dark.json`, [claude-code.md](claude-code.md)) |
+| Posting | `merino-dark`, a user theme ([posting.md](posting.md)) |
+| Codex, Herdr | the terminal's own palette (`ansi`, `terminal`) |
+| Harlequin | `textual-dark`, the closest built-in: it takes no ANSI or user theme |
+| lazygit, lazydocker, the zsh prompt (Powerlevel10k) | the terminal's palette, no setting |
+
 Set these by hand for now:
 
-- **Themes > Dark Mode**: Dracula, as in Herdr. The built-in list does not document a
-  Dracula palette. Use **Themes > Import Theme** with a Dracula theme file in a format Rex
-  imports (Dracula publishes ports for many terminals at draculatheme.com). Once its ID is known,
-  `themes.dark.palette` can join `app-settings.toml`.
 - **Notifications > Program Activity**: tab indicators, system notifications, Dock badge and sounds
   for `working`, `blocked`, `error` and `done`. This replaces Herdr's in-app toasts and status
   symbols. Rex does not push program status to its iOS app yet: its docs list push notifications to

@@ -1,6 +1,7 @@
 {
   "model": "opus",
   "effortLevel": "high",
+  "theme": "custom:merino-dark",
   "maxEffortLevel": "high",
   "fallbackModel": [],
   "fastMode": false,
