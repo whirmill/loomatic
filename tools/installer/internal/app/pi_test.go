@@ -465,7 +465,7 @@ func TestWebAccessDefaultsMergeOverLocalKeys(t *testing.T) {
 	}
 	home := filepath.Join(tempHome(t), "home")
 	target := filepath.Join(home, ".pi/agent/web-search.json")
-	writeJSONFile(t, target, jsonOf(t, `{"braveApiKey": "fixture-local-key", "provider": "duckduckgo", "searchProvider": "exa", "searchRouting": {"providers": ["exa"]}, `+
+	writeJSONFile(t, target, jsonOf(t, `{"braveApiKey": "fixture-local-key", "provider": "duckduckgo", "searchProvider": "exa", "searchRouting": {"providers": ["exa"], "timeoutMs": 5000, "useCurrentModel": true}, `+
 		`"webSearch": {"enabled": true, "allowedProviders": ["exa"]}, "proxy": "http://proxy.invalid:8080", "toolActivation": "eager", `+
 		`"toolExposure": "deferred", "tools": {"sourceCheck": {"enabled": true, "fixtureOption": 3}, "fetchContent": {"enabled": false}}}`))
 	f.install(f.app(home, "", false))
@@ -537,7 +537,9 @@ func TestWebAccessActivationIsManagedOnFreshInstall(t *testing.T) {
 	home := filepath.Join(tempHome(t), "home")
 	f.install(f.app(home, "", false))
 	fresh := settingsOf(t, filepath.Join(home, ".pi/agent/web-search.json"))
+	routing := jsonOf(t, `{"providers": ["keenable", "duckduckgo"], "fallbackOn": ["transient", "quota", "network", "invalid-response", "empty"]}`)
 	if fresh.Value("toolActivation") != "dynamic" || !py.Equal(fresh.Value("webSearch"), jsonOf(t, `{"allowedProviders": ["keenable", "duckduckgo"]}`)) ||
+		fresh.Has("provider") || !py.Equal(fresh.Value("searchRouting"), routing) ||
 		!py.Equal(fresh.Value("tools"), jsonOf(t, `{"sourceCheck": {"enabled": false}}`)) || fresh.Has("toolExposure") || fresh.Has("toolNames") {
 		t.Errorf("fresh %s", py.MustDumps(fresh, py.DumpOptions{}))
 	}
