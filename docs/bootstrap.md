@@ -622,7 +622,7 @@ installs no package). Sources and pins: the [inventory](package-sources.md#inven
 | `1password-cli` | 1Password CLI `op` ([1password-cli](package-sources.md#1password-cli)); Loomatic never runs it: no probe, sign-in or secret read |
 | `dive` | Docker image layer explorer, beside `lazydocker` |
 
-`k9s`, `stern` and `argocd` come with `kubernetes-azure`, the stack-specific language servers with `lsp-extra`. All of
+`k9s`, `sofka`, `kdash`, `stern` and `argocd` come with `kubernetes-azure`, the stack-specific language servers with `lsp-extra`. All of
 them at once, as an overlay selection (or the same list in `--components`):
 
 ```toml
@@ -648,11 +648,11 @@ selects; `doctor` checks nothing for it and names the install command. `none` am
 ### Kubernetes on Azure (opt-in)
 
 `kubernetes-azure` syncs no files: on an explicit install it brings the AKS toolchain at exact pins, the same on macOS
-and Linux (x64/ARM64): kubectl, helm, kubelogin, k9s, stern and the Argo CD CLI from mise, and azure-cli from
+and Linux (x64/ARM64): kubectl, helm, kubelogin, three cluster TUIs (k9s, sofka and kdash), stern and the Argo CD CLI from mise, and azure-cli from
 `installer/uv-tools.toml` with pip (`az extension add` runs it; `az upgrade` is not used) (the [inventory](package-sources.md#inventory),
-rows 10-17). kubelogin is `aqua:Azure/kubelogin`, the AKS credential plugin (its `--login azurecli` uses az), never
+rows 10-17, 85 and 86). kubelogin is `aqua:Azure/kubelogin`, the AKS credential plugin (its `--login azurecli` uses az), never
 int128's OIDC plugin a bare `kubelogin` names. The log-analytics extension is a manual step
-([az-log-analytics](package-sources.md#az-log-analytics)). Nothing logs in, writes a k9s or argocd config or touches a kubeconfig: `az
+([az-log-analytics](package-sources.md#az-log-analytics)). Nothing logs in, writes a k9s, sofka, kdash or argocd config or touches a kubeconfig: `az
 login`, `argocd login`, `~/.azure` and `~/.kube` stay yours.
 
 ```sh

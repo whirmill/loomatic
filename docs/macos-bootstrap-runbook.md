@@ -54,7 +54,7 @@ opt-in language servers) install only on request: the list, how each installs an
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain at the same pins as Linux, from the package lists
-(kubectl, helm, kubelogin, k9s, stern and argocd with `mise install --locked`, mise from `installer/Brewfile`;
+(kubectl, helm, kubelogin, k9s, sofka, kdash, stern and argocd with `mise install --locked`, mise from `installer/Brewfile`;
 azure-cli from `installer/uv-tools.toml`); Homebrew's `kubernetes-cli`, `helm`, `k9s`, `stern`, `argocd` and
 `azure-cli` (and Docker Desktop's kubectl) stay installed and shadowed by the pinned copies in `~/.local/bin`. The
 log-analytics az extension is a manual step. Pins and commands:
