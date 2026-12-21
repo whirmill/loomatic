@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // staleFiles is the configuration files the probe reads, relative to the home; a trailing "/" reads the directory's
@@ -73,34 +75,72 @@ func stalePaths(pattern *regexp.Regexp, text string) []string {
 // skipped); a variable for the tests.
 var staleLinkDirs = []string{"/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin"}
 
-// staleLinkOwner is a link's owner when it is not the running user ("": the user's, or unknown); a variable for the
-// tests.
-var staleLinkOwner = func(info os.FileInfo) string {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || int(stat.Uid) == os.Getuid() {
-		return ""
+// staleRemover is the account whose rights removing a link from a directory needs when the running user's are not
+// enough, -1 when they are: unlink(2) needs write and search permission on the directory, whoever owns the link, and
+// in a sticky directory also owning the link or the directory. A directory of the user's own is theirs to chmod; root
+// needs nothing.
+func staleRemover(self int, writable, sticky bool, directoryUID, linkUID int) int {
+	switch {
+	case self == 0:
+		return -1
+	case !writable && directoryUID != self:
+		return directoryUID
+	case writable && sticky && linkUID != self && directoryUID != self:
+		return linkUID
 	}
-	id := fmt.Sprint(stat.Uid)
+	return -1
+}
+
+// staleAccount is uid's account name, else "uid N".
+func staleAccount(uid int) string {
+	id := fmt.Sprint(uid)
 	if account, err := user.LookupId(id); err == nil {
 		return account.Username
 	}
 	return "uid " + id
 }
 
+// staleLinkRemover is the account removing path from directory needs ("": the running user can, or it is unknown); a
+// variable for the tests.
+var staleLinkRemover = func(directory, path string) string {
+	directoryInfo, err := os.Stat(directory)
+	if err != nil {
+		return ""
+	}
+	linkInfo, err := os.Lstat(path)
+	if err != nil {
+		return ""
+	}
+	directoryStat, ok := directoryInfo.Sys().(*syscall.Stat_t)
+	linkStat, linkOK := linkInfo.Sys().(*syscall.Stat_t)
+	if !ok || !linkOK {
+		return ""
+	}
+	writable := unix.Access(directory, unix.W_OK|unix.X_OK) == nil
+	remover := staleRemover(os.Getuid(), writable, directoryInfo.Mode()&os.ModeSticky != 0, int(directoryStat.Uid),
+		int(linkStat.Uid))
+	if remover < 0 {
+		return ""
+	}
+	return staleAccount(remover)
+}
+
 // StalePath is a missing path a configuration file names, or a dangling link.
 type StalePath struct {
-	File  string
-	Line  int // 0: a dangling link, Path its target
-	Path  string
-	Owner string // a dangling link's owner when not the user: removing it is theirs (sudo rm for root)
+	File    string
+	Line    int // 0: a dangling link, Path its target
+	Path    string
+	Remover string // the account a dangling link's removal needs when the user's rights are not enough
 }
 
 func (s StalePath) String() string {
-	if s.Line == 0 && s.Owner != "" {
-		return fmt.Sprintf("%s -> %s (dangling link, owned by %s: its removal needs that account, e.g. sudo rm)",
-			s.File, s.Path, s.Owner)
-	}
-	if s.Line == 0 {
+	switch {
+	case s.Line == 0 && s.Remover == "root":
+		return fmt.Sprintf("%s -> %s (dangling link; removing it needs root: sudo rm)", s.File, s.Path)
+	case s.Line == 0 && s.Remover != "":
+		return fmt.Sprintf("%s -> %s (dangling link; removing it needs the account %s: sudo -u %s rm)", s.File, s.Path,
+			s.Remover, s.Remover)
+	case s.Line == 0:
 		return fmt.Sprintf("%s -> %s (dangling link)", s.File, s.Path)
 	}
 	return fmt.Sprintf("%s:%d: %s (missing)", s.File, s.Line, s.Path)
@@ -116,7 +156,8 @@ func staleExpand(home, path string) string {
 	return path
 }
 
-// FindStalePaths is the home's stale paths, by file and line.
+// FindStalePaths is the home's stale paths, by file and line, and the dangling links of its ~/.local/bin and of the
+// shared bin directories (staleLinkDirs: the real system ones, whatever home is).
 func FindStalePaths(home string) []StalePath {
 	var files []string
 	for _, entry := range staleFiles {
@@ -193,11 +234,7 @@ func FindStalePaths(home string) []StalePath {
 			}
 			if _, err := os.Stat(path); os.IsNotExist(err) {
 				target, _ := os.Readlink(path)
-				owner := ""
-				if info, err := os.Lstat(path); err == nil {
-					owner = staleLinkOwner(info)
-				}
-				out = append(out, StalePath{File: path, Path: target, Owner: owner})
+				out = append(out, StalePath{File: path, Path: target, Remover: staleLinkRemover(directory, path)})
 			}
 		}
 	}
