@@ -1357,10 +1357,26 @@ func TestTheEditorToolchainAndRuffComeFromTheListsWithNvim(t *testing.T) {
 	if len(m.calls(editor)) == 0 {
 		t.Errorf("mise %v", m.calls("mise install"))
 	}
-	for _, name := range []string{"nvim", "tree-sitter", "lazygit", "lua-language-server", "marksman", "rg", "fd"} {
+	for _, name := range []string{"nvim", "tree-sitter", "lazygit", "marksman", "rg", "fd"} {
 		if !isLink(filepath.Join(m.home, ".local/bin", name)) {
 			t.Errorf("%s is not linked", name)
 		}
+	}
+	// lua-language-server finds main.lua beside the path it was started by: a script that execs the installed path,
+	// never a symlink (lua_ls exits at once through one).
+	luals := filepath.Join(m.home, ".local/bin/lua-language-server")
+	if isLink(luals) {
+		t.Fatal("lua-language-server is a symlink")
+	}
+	wrapper := strings.Split(readText(t, luals), "\n")
+	target := ""
+	if len(wrapper) > 2 {
+		target = strings.Trim(strings.TrimSuffix(strings.TrimPrefix(wrapper[2], "exec "), ` "$@"`), "'")
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode()&0o111 == 0 || filepath.Base(target) != "lua-language-server" ||
+		!strings.HasPrefix(target, m.inst+"/") ||
+		readText(t, luals) != app.ExecWrapper("aqua:LuaLS/lua-language-server", target) {
+		t.Errorf("lua-language-server is no exec wrapper of mise's executable: %q", readText(t, luals))
 	}
 	if got := m.uvInstalls(); !slices.Equal(got, ruff) || lexists(filepath.Join(m.home, ".local/share/neovim")) ||
 		lexists(filepath.Join(m.home, ".local/share/tree-sitter")) {
