@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/whirmill/loomatic/tools/installer/internal/bsync"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -51,7 +52,16 @@ func LiesUnder(link, directory string) bool {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(link), target)
 	}
-	resolved := filepath.Join(skills.Resolve(filepath.Dir(target)), filepath.Base(target))
+	return pathLiesUnder(target, directory)
+}
+
+// pathLiesUnder reports an absolute path lies under directory, both with their symlinked parents resolved and ..
+// folded (the path itself is not followed).
+func pathLiesUnder(path, directory string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	resolved := filepath.Join(skills.Resolve(filepath.Dir(path)), filepath.Base(path))
 	return IsRelativeTo(resolved, skills.Resolve(directory))
 }
 
@@ -457,7 +467,51 @@ func (a *App) MiseInstalls(env *py.Object) string {
 	return filepath.Join(data, "installs")
 }
 
-// PruneMiseLinks removes the ~/.local/bin links left dangling into mise's installs.
+// ExecWrappers are the mise tools whose executable finds its own files beside the path it was started by (argv[0],
+// not resolved): lua-language-server looks for main.lua there, so a ~/.local/bin symlink makes it exit before it
+// serves (Neovim's lua_ls never attaches). ~/.local/bin gets a script that execs the installed path instead.
+var ExecWrappers = map[string]bool{"aqua:LuaLS/lua-language-server": true}
+
+// execWrapperMarker is the second line of a managed exec wrapper: the installer replaces or prunes only those.
+const execWrapperMarker = "# Managed by Loomatic: runs mise's "
+
+// ExecWrapper is the script ~/.local/bin gets for key's executable at path.
+func ExecWrapper(key, path string) string {
+	return "#!/bin/sh\n" + execWrapperMarker + key + "\nexec " + hconfig.ShlexQuote(path) + " \"$@\"\n"
+}
+
+// execWrapperTarget is the installed path a managed exec wrapper runs, false for any other file: a regular file
+// byte for byte what ExecWrapper writes for its key and path (an edited wrapper is the user's own).
+func execWrapperTarget(path string) (string, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	lines := strings.Split(string(data), "\n")
+	if len(lines) != 4 {
+		return "", false
+	}
+	key, marked := strings.CutPrefix(lines[1], execWrapperMarker)
+	quoted, execs := strings.CutPrefix(lines[2], "exec ")
+	quoted, forwards := strings.CutSuffix(quoted, ` "$@"`)
+	if !marked || !execs || !forwards || key == "" || quoted == "" {
+		return "", false
+	}
+	target := quoted
+	if len(quoted) >= 2 && strings.HasPrefix(quoted, "'") && strings.HasSuffix(quoted, "'") {
+		target = strings.ReplaceAll(quoted[1:len(quoted)-1], `'"'"'`, "'")
+	}
+	if target == "" || string(data) != ExecWrapper(key, target) {
+		return "", false
+	}
+	return target, true
+}
+
+// PruneMiseLinks removes the ~/.local/bin links (and managed exec wrappers) left dangling into mise's installs.
 func (a *App) PruneMiseLinks(env *py.Object) error {
 	bin := filepath.Join(a.Home, ".local/bin")
 	if a.Runner.DryRun || !isDir(bin) {
@@ -472,6 +526,11 @@ func (a *App) PruneMiseLinks(env *py.Object) error {
 		link := filepath.Join(bin, entry.Name())
 		if isLink(link) && !exists(link) && LiesUnder(link, installs) {
 			a.Runner.Logf("Removing %s: it points to a version mise no longer has", link)
+			if err := os.Remove(link); err != nil {
+				return err
+			}
+		} else if target, ok := execWrapperTarget(link); ok && !exists(target) && pathLiesUnder(target, installs) {
+			a.Runner.Logf("Removing %s: it runs a version mise no longer has", link)
 			if err := os.Remove(link); err != nil {
 				return err
 			}
@@ -520,6 +579,13 @@ func (a *App) LinkMiseTool(mise, key string, env *py.Object, cwd string) ([]stri
 				continue
 			}
 			link := filepath.Join(bin, item.Name())
+			if ExecWrappers[key] {
+				if err := a.writeExecWrapper(key, path, link, installs); err != nil {
+					return nil, err
+				}
+				linked = append(linked, item.Name())
+				continue
+			}
 			if current, err := os.Readlink(link); err == nil && current == path {
 				linked = append(linked, item.Name())
 				continue
@@ -545,6 +611,30 @@ func (a *App) LinkMiseTool(mise, key string, env *py.Object, cwd string) ([]stri
 	}
 	a.Runner.Logf("%s: linked %s into %s", key, strings.Join(linked, ", "), bin)
 	return linked, nil
+}
+
+// writeExecWrapper puts key's exec wrapper for path at link, replacing a link into mise's installs or a former
+// wrapper as is and backing up anything else.
+func (a *App) writeExecWrapper(key, path, link, installs string) error {
+	body := ExecWrapper(key, path)
+	if info, err := os.Lstat(link); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o755 {
+		if data, err := os.ReadFile(link); err == nil && string(data) == body {
+			return nil
+		}
+	}
+	if err := a.EnsureDirectory(filepath.Dir(link)); err != nil {
+		return err
+	}
+	if isLink(link) && LiesUnder(link, installs) {
+		if err := os.Remove(link); err != nil {
+			return err
+		}
+	} else if _, ours := execWrapperTarget(link); !ours {
+		if err := a.BackupPath(link, false); err != nil {
+			return err
+		}
+	}
+	return bsync.AtomicWriteBytes(link, []byte(body), bsync.Mode(0o755))
 }
 
 // CommandCopies is every executable named command on PATH (plus ~/.local/bin), in lookup order.
