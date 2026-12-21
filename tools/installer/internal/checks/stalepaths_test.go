@@ -3,8 +3,9 @@ package checks
 // check_stale_paths: a configuration file naming a missing manager path (the Homebrew gh a credential helper kept
 // after gh moved to mise, an SDKMAN JDK, a hook run with `sh -e`, a runtime manager spelled ~, $HOME or ${HOME}) and a
 // dangling ~/.local/bin link are reported by file, line and path, never the line's text. Not reported: an existing
-// path, one the file tests itself or below a directory it tests (another platform's), a comment, a sibling or a
-// longer path or URL that only contains a manager path, a valid link and a file outside the list.
+// path, one the file tests itself or below a missing directory it tests (another platform's; below an existing one it
+// is reported), a comment, a sibling or a longer path or URL that only contains a manager path, a path with a variable
+// or substitution, a valid link and a file outside the list.
 
 import (
 	"bytes"
@@ -38,7 +39,10 @@ func TestCheckStalePathsReportsMissingManagerPaths(t *testing.T) {
 		"if [ -d /usr/local/opt/openjdk-loomatic-test ]; then\n"+
 		"  export PATH=/usr/local/opt/openjdk-loomatic-test/bin:$PATH\nfi\n"+
 		"ls ~/.sdkman.bak/candidates ~/.nvmrc /Volumes/Backup/opt/homebrew/bin/gh-loomatic-test-missing\n"+
-		"curl https://example.com/usr/local/bin/tool-loomatic-test-missing\n")
+		"curl https://example.com/usr/local/bin/tool-loomatic-test-missing\n"+
+		"for pkg in libpq; do prepend_path /opt/homebrew/opt/$pkg/bin; done\n"+
+		"export PATH=\"$HOME/.asdf/installs/$(cat .tool-versions)/bin:/opt/homebrew/opt/python@${v}/bin\"\n"+
+		"[[ -d $HOME/.asdf ]] && export PATH=\"$HOME/.asdf/shims-loomatic-test-missing:$PATH\"\n")
 	write(".asdf/present", "")
 	write(".config/zsh/env.zsh", "if [[ -d /home/linuxbrew/.linuxbrew/opt/libpq-loomatic-test/bin ]]; then\n"+
 		"  prepend_path /home/linuxbrew/.linuxbrew/opt/libpq-loomatic-test/bin\nfi\n")
@@ -60,6 +64,7 @@ func TestCheckStalePathsReportsMissingManagerPaths(t *testing.T) {
 		home + "/.local/bin/orb -> /Applications/Missing-loomatic-test.app/bin/orb (dangling link)",
 		home + "/.zshrc:1: ~/.pyenv/init-loomatic-test-missing (missing)",
 		home + "/.zshrc:2: ${HOME}/.rbenv/bin-loomatic-test-missing (missing)",
+		home + "/.zshrc:11: $HOME/.asdf/shims-loomatic-test-missing (missing)",
 		home + "/Library/Application Support/Code/User/settings.json:1: " + home +
 			"/.sdkman/candidates/java/11/Contents/Home (missing)",
 	}
@@ -69,7 +74,7 @@ func TestCheckStalePathsReportsMissingManagerPaths(t *testing.T) {
 	if got := strings.TrimRight(stdout.String(), "\n"); code != 1 || got != strings.Join(want, "\n") {
 		t.Fatalf("exit %d:\n%s\nwant:\n%s", code, got, strings.Join(want, "\n"))
 	}
-	if strings.Contains(stdout.String()+stderr.String(), "SECRET-VALUE") || !strings.Contains(stderr.String(), "6 stale") {
+	if strings.Contains(stdout.String()+stderr.String(), "SECRET-VALUE") || !strings.Contains(stderr.String(), "7 stale") {
 		t.Fatalf("stderr: %s", stderr.String())
 	}
 

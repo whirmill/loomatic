@@ -221,8 +221,8 @@ installer/sync check check_stale_paths
 It reads the shell profiles, the Git and SSH configs, the harness settings and hooks, the LaunchAgents, mise's global
 config and the VS Code, Cursor and Zed settings, and prints each missing path a line names (file and line, never the
 line's text) and each dangling `~/.local/bin` link; it exits 1 while any is left. A path the file tests itself, or one
-below a directory it tests (`[[ -x /opt/homebrew/bin/brew ]]`, `[ -d DIR ]`), is another platform's and stays; comment
-lines are skipped. Point each at the tool's stable link
+below a missing directory it tests (`[[ -x /opt/homebrew/bin/brew ]]`, `[ -d DIR ]`), is another platform's and
+stays; comment lines and paths built from variables (`/opt/homebrew/opt/$pkg/bin`) are skipped. Point each at the tool's stable link
 (`~/.local/bin/gh`, or a bare command name), never a mise versioned install, or remove it; credential helpers and
 logins are yours to change.
 

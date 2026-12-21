@@ -36,11 +36,13 @@ var staleTokenRegex = regexp.MustCompile(`[A-Za-z0-9._+@/~${}-]+`)
 
 // stalePathRegex is a whole manager path: Homebrew's, linuxbrew's or /usr/local's executables and kegs, or a runtime
 // manager's directory (not a sibling such as ~/.sdkman.bak or ~/.nvmrc) in the home spelled as ~, $HOME, ${HOME},
-// /Users/NAME, /home/NAME or home itself.
+// /Users/NAME, /home/NAME or home itself. A path with a variable or substitution after that ($pkg, ${v}, $(...)) is
+// not a literal one and is not matched.
 func stalePathRegex(home string) *regexp.Regexp {
 	return regexp.MustCompile(`^(?:(?:/opt/homebrew|/home/linuxbrew/\.linuxbrew|/usr/local)/(?:bin|sbin|opt|Cellar)/` +
-		`[^/].*|(?:~|\$HOME|\$\{HOME\}|/Users/[^/]+|/home/[^/]+|` + regexp.QuoteMeta(home) + `)/\.(?:nvm|sdkman|` +
-		`pyenv|rbenv|rvm|jenv|goenv|nodenv|asdf|volta|fnm|tfenv|terraform\.versions)(?:/.*)?)$`)
+		`[A-Za-z0-9._+@-][A-Za-z0-9._+@/-]*|(?:~|\$HOME|\$\{HOME\}|/Users/[^/$~{}]+|/home/[^/$~{}]+|` +
+		regexp.QuoteMeta(home) + `)/\.(?:nvm|sdkman|pyenv|rbenv|rvm|jenv|goenv|nodenv|asdf|volta|fnm|tfenv|` +
+		`terraform\.versions)(?:/[A-Za-z0-9._+@/-]*)?)$`)
 }
 
 // staleGuardRegex is a shell existence test (`[[ -x PATH ]]`, `[ -d PATH ]`, `test -r PATH`, negated or not) and
@@ -114,7 +116,8 @@ func FindStalePaths(home string) []StalePath {
 			continue
 		}
 		lines := strings.Split(string(data), "\n")
-		// A path the file tests itself, or one below it, is another platform's by design (`[[ -d PATH ]] && ...`).
+		// A path the file tests itself, or one below a missing directory it tests, is another platform's by design
+		// (`[[ -d PATH ]] && ...`).
 		var guarded []string
 		for _, line := range lines {
 			if staleComment(line) {
@@ -128,7 +131,11 @@ func FindStalePaths(home string) []StalePath {
 		}
 		isGuarded := func(path string) bool {
 			for _, guard := range guarded {
-				if path == guard || strings.HasPrefix(path, guard+"/") {
+				if path == guard {
+					return true
+				}
+				// Below a guarded directory only while that directory is missing (the block does not run here).
+				if _, err := os.Stat(guard); strings.HasPrefix(path, guard+"/") && os.IsNotExist(err) {
 					return true
 				}
 			}
