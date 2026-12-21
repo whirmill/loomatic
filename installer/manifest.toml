@@ -323,7 +323,7 @@ managed_sections = ["agents_doc", "config", "rules", "skills"]
 kind = "sync_pi"
 group = "ai"
 description = "Root-only Pi harness: Google AI Ultra Gemini 4 Neon (google-ai-ultra/gemini-4-neon)/high default, method/domain skills, Worktrunk and root-session delegation through Rex or Herdr; no subagent extension."
-consequences = ["On an explicit install, Node 24.24.0 and Pi 1.9.1 with mise install --locked (Node's archive checked against the sha256 in installer/mise.lock, Pi's npm graph against its aube sidecar), run by the managed ~/.local/bin/pi shim on that Node's resolved path with PI_SKIP_VERSION_CHECK=1, never on the PATH's, a project's or nvm's Node (a different ~/.local/bin/pi moves to the run's backup); Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key), the agent toolbelt (the agent-shell component) and the pinned npm extensions (pi install, with that Node's npm); a local package with a package-lock.json runs npm ci --ignore-scripts on that Node only when the lockfile or the cutoff changed. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the claude-dark-teal theme) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Never removes a file or settings entry it no longer manages (docs/cleanup.md); Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
+consequences = ["On an explicit install, Node 24.24.0 and Pi 1.9.1 with mise install --locked (Node's archive checked against the sha256 in installer/mise.lock, Pi's npm graph against its aube sidecar), run by the managed ~/.local/bin/pi shim on that Node's resolved path with PI_SKIP_VERSION_CHECK=1, never on the PATH's, a project's or nvm's Node (a different ~/.local/bin/pi moves to the run's backup); Worktrunk 0.84.0 (mise install --locked, the worktrunk component's key), the agent toolbelt (the agent-shell component) and the pinned npm extensions (pi install, with that Node's npm); a local package with a package-lock.json runs npm ci --ignore-scripts on that Node only when the lockfile or the cutoff changed. mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs none of them.", "Syncs the Pi whitelist as real files and merges managed defaults (settings, web-search.json, the rpiv-ask-user-question prompt, the github-dark theme selected and claude-dark-teal beside it) while preserving auth, sessions, trust, models and unrelated local keys, packages and skills.", "Never removes a file or settings entry it no longer manages (docs/cleanup.md); Google AI Ultra Gemini 4 Neon/high is the root default through the user's own sign-in, never a synced key or a fallback route; no native subagent extension."]
 targets = ["~/.pi/agent", "~/.config/rpiv-ask-user-question/config.json", "~/.local/bin/safe-run"]
 backup_targets = ["~/.pi/agent/settings.json", "~/.pi/agent/AGENTS.md", "~/.pi/agent/skills", "~/.config/rpiv-ask-user-question/config.json"]
 managed_sections = ["settings", "instructions", "skills", "shell_utilities"]
@@ -412,7 +412,7 @@ label = "Herdr"
 # A multiplexer backend: opt-in, selected by the machine's backend choice (defaults.components); the marker keeps it
 # where a home has it.
 installed_marker = "~/.local/state/loomatic/herdr.installed"
-description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a machine that chooses herdr (install --mux-backend herdr or loomux backend set herdr), with user-imported Herdr preferences (Dracula theme, status symbols, in-app notifications)."
+description = "The Herdr TUI 0.9.5 from installer/mise.toml, the backend of a machine that chooses herdr (install --mux-backend herdr or loomux backend set herdr), with user-imported Herdr preferences (the terminal theme, status symbols, in-app notifications)."
 # The herdr TUI comes from installer/mise.toml (github:herdrdev/herdr, locked in mise.lock); mise from the Brewfile on
 # macOS and the distro on Linux.
 packages = { mise = ["github:herdrdev/herdr"], brew = ["mise"], distro = ["mise"] }
@@ -625,7 +625,7 @@ group = "terminal"
 label = "Posting (API client TUI)"
 # Opt-in. The marker is the bootstrap's own state file: Posting touches an empty config.yaml on its first run.
 installed_marker = "~/.local/state/loomatic/posting.installed"
-description = "Opt-in Posting 2.11.1 (darvid/posting) terminal API client: requests saved as one YAML file per request in a collection directory, environments in .env files, curl/Postman/OpenAPI import; Dracula theme, see docs/posting.md."
+description = "Opt-in Posting 2.11.1 (darvid/posting) terminal API client: requests saved as one YAML file per request in a collection directory, environments in .env files, curl/Postman/OpenAPI import; the terminal's palette (textual-ansi), see docs/posting.md."
 # uv runs installer/uv-tools.toml; posting's pin and cutoff are there.
 # uv from installer/mise.toml (#249), mise itself from the Brewfile on macOS and the distro on Linux.
 packages = { uv = ["posting"], brew = ["mise"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }
@@ -807,7 +807,7 @@ group = "terminal"
 label = "Harlequin (SQL TUI)"
 # Opt-in. The marker is the bootstrap's own state file: harlequin --config can write a config.toml by itself.
 installed_marker = "~/.local/state/loomatic/harlequin.installed"
-description = "Opt-in Harlequin 2.18.0 (tconbeer/harlequin) terminal SQL IDE with its PostgreSQL adapter (harlequin-postgres 1.6.0) for the Docker-only databases on 127.0.0.1; Dracula theme, see docs/lazydocker-harlequin.md."
+description = "Opt-in Harlequin 2.18.0 (tconbeer/harlequin) terminal SQL IDE with its PostgreSQL adapter (harlequin-postgres 1.6.0) for the Docker-only databases on 127.0.0.1; textual-dark theme, see docs/lazydocker-harlequin.md."
 # uv runs installer/uv-tools.toml; harlequin's pin, its adapter's pin and the cutoff are there.
 # uv from installer/mise.toml (#249), mise itself from the Brewfile on macOS and the distro on Linux.
 packages = { uv = ["harlequin"], brew = ["mise"], mise = ["aqua:astral-sh/uv"], distro = ["mise"] }

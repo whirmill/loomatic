@@ -176,7 +176,7 @@ func TestPiSyncKeepsVastPackageEnabled(t *testing.T) {
 func TestNpmPinSelectsManagedThemeAndKeepsResourcePreferences(t *testing.T) {
 	f := newPiFixture(t)
 	merged := f.merge(jsonOf(t, `{"theme": "dracula", "packages": [{"source": "npm:pi-worktrunk@0.13.1", "themes": []}]}`))
-	if merged.Value("theme") != "claude-dark-teal" {
+	if merged.Value("theme") != "github-dark" {
 		t.Errorf("the managed theme replaces a local choice: %v", merged.Value("theme"))
 	}
 	var pinned []any
@@ -188,7 +188,7 @@ func TestNpmPinSelectsManagedThemeAndKeepsResourcePreferences(t *testing.T) {
 	if !py.Equal(pinned, []any{jsonOf(t, `{"source": "npm:pi-worktrunk@0.13.2", "themes": []}`)}) {
 		t.Errorf("pinned %v", pinned)
 	}
-	if !py.Equal(f.merge(merged), merged) || f.baseline.Value("theme") != "claude-dark-teal" {
+	if !py.Equal(f.merge(merged), merged) || f.baseline.Value("theme") != "github-dark" {
 		t.Error("not idempotent or the baseline changed")
 	}
 }
@@ -253,13 +253,15 @@ func TestFreshSyncRepeatAndLocalPreservation(t *testing.T) {
 		t.Errorf("models %s", py.MustDumps(installedModels, py.DumpOptions{}))
 	}
 	settings := settingsOf(t, filepath.Join(root, "settings.json"))
-	if settings.Value("theme") != "claude-dark-teal" {
+	if settings.Value("theme") != "github-dark" {
 		t.Error("a managed top-level key replaces local-theme")
 	}
-	theme := filepath.Join(root, "themes/claude-dark-teal.json")
-	if !bytes.Equal(readFile(t, theme), readFile(t, filepath.Join(f.repo, "dotfiles/pi/.pi/agent/themes/claude-dark-teal.json"))) ||
-		jsonOf(t, string(readFile(t, theme))).Value("name") != settings.Value("theme") {
-		t.Error("the managed theme was not installed or selected by name")
+	for _, name := range []string{"github-dark", "claude-dark-teal"} {
+		theme := filepath.Join(root, "themes", name+".json")
+		if !bytes.Equal(readFile(t, theme), readFile(t, filepath.Join(f.repo, "dotfiles/pi/.pi/agent/themes", name+".json"))) ||
+			jsonOf(t, string(readFile(t, theme))).Value("name") != name {
+			t.Errorf("the managed theme %s was not installed", name)
+		}
 	}
 	if settings.Value("showHardwareCursor") != true || !py.Equal(settings.Value("retry"), custom.Value("retry")) ||
 		py.Get(settings.Value("modelThinkingLevels"), "custom/model") != "low" ||

@@ -104,7 +104,7 @@ const (
 // managedConfigGuardProblems is why root's Posting and Harlequin configs break their guards ("" when they hold).
 func managedConfigGuardProblems(t *testing.T, root string) string {
 	posting := readFile(t, filepath.Join(root, postingConfig))
-	for _, line := range []string{"theme: dracula", "use_host_environment: false", "hide_secrets_in_value_preview: true"} {
+	for _, line := range []string{"theme: textual-ansi", "use_host_environment: false", "hide_secrets_in_value_preview: true"} {
 		if !strings.Contains(posting, line) {
 			return "posting lacks " + line
 		}
@@ -115,7 +115,7 @@ func managedConfigGuardProblems(t *testing.T, root string) string {
 		return err.Error()
 	}
 	want := map[string]any{"default_profile": "local", "profiles": map[string]any{
-		"local": map[string]any{"adapter": "postgres", "host": "127.0.0.1", "theme": "dracula"}}}
+		"local": map[string]any{"adapter": "postgres", "host": "127.0.0.1", "theme": "textual-dark"}}}
 	if got, _ := json.Marshal(config); !bytes.Equal(got, mustJSON(want)) {
 		return "harlequin's config is not exactly the local profile: " + string(got)
 	}

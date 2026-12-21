@@ -771,14 +771,17 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   const marked = { ...theme, getThinkingBorderColor: (level) => { asked.push(level); return (text) => `\x1b[38;5;222m${text}\x1b[39m`; } };
   assert.ok(footerLines({ ...base, thinking: "xhigh" }, 80, marked, helpers)[1].endsWith("\x1b[38;5;222mxhigh\x1b[39m"), "the theme's own border mapping wins");
   assert.deepEqual(asked, ["xhigh"]);
-  // The managed theme (dotfiles/pi/.pi/agent/themes) defines every token the footer and the thinking border use, and its
-  // teal accent stays apart from the success green the branch and diffs use.
-  const managedTheme = JSON.parse(readFileSync(path.join(root, "dotfiles/pi/.pi/agent/themes/claude-dark-teal.json"), "utf8"));
-  for (const token of [...Object.values(FOOTER_TOKENS), ...Object.values(THINKING_TOKENS), "error", "warning", "accent"]) assert.ok(token in managedTheme.colors, token);
-  const resolveVar = (value) => managedTheme.vars[value] ?? value;
-  assert.equal(resolveVar(managedTheme.colors.accent), "#2DD4BF");
-  assert.notEqual(resolveVar(managedTheme.colors.accent), resolveVar(managedTheme.colors.success));
-  assert.notEqual(resolveVar(managedTheme.colors.accent), resolveVar(managedTheme.colors.toolDiffAdded));
+  // The managed themes (dotfiles/pi/.pi/agent/themes: github-dark, the default, and claude-dark-teal) define every token
+  // the footer and the thinking border use, and their accent (GitHub's blue, the teal) stays apart from the success green
+  // the branch and diffs use.
+  for (const [name, accent] of [["github-dark", "#58A6FF"], ["claude-dark-teal", "#2DD4BF"]]) {
+    const managedTheme = JSON.parse(readFileSync(path.join(root, `dotfiles/pi/.pi/agent/themes/${name}.json`), "utf8"));
+    for (const token of [...Object.values(FOOTER_TOKENS), ...Object.values(THINKING_TOKENS), "error", "warning", "accent"]) assert.ok(token in managedTheme.colors, `${name} ${token}`);
+    const resolveVar = (value) => managedTheme.vars[value] ?? value;
+    assert.equal(resolveVar(managedTheme.colors.accent), accent, name);
+    assert.notEqual(resolveVar(managedTheme.colors.accent), resolveVar(managedTheme.colors.success), name);
+    assert.notEqual(resolveVar(managedTheme.colors.accent), resolveVar(managedTheme.colors.toolDiffAdded), name);
+  }
   // A right side cut short keeps each part's colour and the plain-text width.
   const cut = footerLines(base, 34 + 2 + 18, theme, helpers)[1];
   assert.equal(strip(cut), `↑1.2k ↓4.8k R92k $0.140 12.0%/1.0M  gemini-4-neon · hi`);

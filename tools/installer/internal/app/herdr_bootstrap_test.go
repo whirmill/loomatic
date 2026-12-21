@@ -47,7 +47,7 @@ func TestUserSelectedNativePreferences(t *testing.T) {
 	check(py.Equal(ui.Value("toast"), py.NewObject("delivery", "herdr")), "toast delivery")
 	check(!strings.Contains(py.Str(py.Dict(manifestData.Value("components")).Value("herdr")), "terminal-notifier"),
 		"terminal-notifier")
-	check(py.Equal(config.Value("theme"), py.NewObject("name", "dracula", "auto_switch", false)), "theme")
+	check(py.Equal(config.Value("theme"), py.NewObject("name", "terminal", "auto_switch", false)), "theme")
 	check(config.Value("onboarding") == false, "onboarding")
 	check(!ui.Has("sound"), "sound")
 	for _, section := range []string{"session", "terminal", "update", "keys"} {

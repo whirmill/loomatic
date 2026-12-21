@@ -8,5 +8,6 @@ default_profile = "local"
 # published on 127.0.0.1. Pass the published port, user and database: harlequin -p 5433 -U app -d app
 adapter = "postgres"
 host = "127.0.0.1"
-# Dracula, as in Herdr and Rex (Textual's built-in dracula).
-theme = "dracula"
+# Harlequin drops Textual's ANSI themes, so no theme follows the terminal: textual-dark (neutral near-black
+# background, blue accent) is the closest built-in to Rex's GitHub Dark Default.
+theme = "textual-dark"

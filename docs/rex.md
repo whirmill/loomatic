@@ -125,10 +125,11 @@ choice. It also enables `rex -C CLIENT do ...` and `rex open`.
 
 Set these by hand for now:
 
-- **Themes > Dark Mode**: Dracula, as in Herdr. The built-in list does not document a
-  Dracula palette. Use **Themes > Import Theme** with a Dracula theme file in a format Rex
-  imports (Dracula publishes ports for many terminals at draculatheme.com). Once its ID is known,
-  `themes.dark.palette` can join `app-settings.toml`.
+- **Themes > Dark Mode**: keep the GitHub Dark Default palette (background `#0d1117`, text
+  `#e6edf3`). The terminal programs follow it (owner decision, 2026-12-21): Neovim uses
+  `github_dark_default`, Pi the `github-dark` theme, Posting, Codex and Herdr the terminal's own palette
+  (`textual-ansi`, `ansi`, `terminal`) and Harlequin `textual-dark`, the closest built-in (it drops
+  Textual's ANSI themes). Once the theme's ID is known, `themes.dark.palette` can join `app-settings.toml`.
 - **Notifications > Program Activity**: tab indicators, system notifications, Dock badge and sounds
   for `working`, `blocked`, `error` and `done`. This replaces Herdr's in-app toasts and status
   symbols. Rex does not push program status to its iOS app yet: its docs list push notifications to

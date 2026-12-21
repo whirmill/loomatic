@@ -1,12 +1,14 @@
 return {
   {
-    'Mofiqul/dracula.nvim',
+    -- GitHub Dark Default, the palette of Rex's dark theme, so Neovim matches the
+    -- other panes (background #0d1117).
+    'projekt0n/github-nvim-theme',
+    name = 'github-theme',
     lazy = false,
     priority = 1000,
-    opts = { italic_comment = false },
-    config = function(_, opts)
-      require('dracula').setup(opts)
-      vim.cmd.colorscheme 'dracula'
+    config = function()
+      require('github-theme').setup {}
+      vim.cmd.colorscheme 'github_dark_default'
     end,
   },
   {
