@@ -91,7 +91,8 @@ counts as installed even without the component, so run
 `rustup component add rust-analyzer` yourself.
 
 Go: the curated Treesitter parsers include `go` (highlighting, indent, the
-function and class text objects), `gomod`, `gosum`, `gowork` and `gotmpl`; with
+function and class text objects), `gomod`, `gosum`, `gowork` and `gotmpl` (`.gotmpl` and `.gohtml`
+files get that filetype here); with
 `gopls` attached, saving a Go buffer organizes its imports (gopls's
 `source.organizeImports`, as goimports) before gopls formats it.
 

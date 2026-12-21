@@ -91,7 +91,7 @@ local fixtures = {
 		file = "main.go",
 		marker = "go.mod",
 		marker_lines = { "module smoke", "", "go 1.22" },
-		lines = { "package main", "", 'import "os"', "", "func main() {}" },
+		lines = { "package main", "", 'import "os"', "", "func  main() {}" },
 	},
 	{ server = "terraformls", optional = true, file = "main.tf", marker = ".terraform/.keep", marker_lines = {}, lines = { 'terraform {}' } },
 	{
@@ -213,7 +213,8 @@ local ok, failure = pcall(function()
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find('"value": 1', 1, true), "Prettierd did not format the JSON fixture")
 		elseif fixture.server == "gopls" then
-			-- Saving organizes the imports (gopls's source.organizeImports) before formatting: the unused one goes.
+			-- Saving organizes the imports (gopls's source.organizeImports), then gopls formats: the unused import
+			-- goes and the doubled space with it.
 			vim.cmd.write()
 			local saved = table.concat(vim.fn.readfile(filename), "\n")
 			assert(not saved:find('"os"', 1, true), "saving did not organize the Go fixture's imports: " .. saved)
