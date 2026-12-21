@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runtime check of loomatic-core's background.ts (the repository's source) on the pinned Pi 1.9.1's real bash tool
+// Runtime check of loomatic-core's background.ts (the repository's source) on the pinned Pi 1.10.0's real bash tool
 // and key parser: the override keeps Pi's bash
 // (same prompt metadata, results, errors, timeout and abort), Ctrl+B moves a running call to the background
 // (the turn goes on with the output so far, the command keeps running past the model's timeout and the turn's
