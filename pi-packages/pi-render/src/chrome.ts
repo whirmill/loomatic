@@ -13,7 +13,7 @@ export interface WidthHelpers {
 
 export interface ChromeTheme {
   fg(token: string, text: string): string;
-  /** Pi's Theme (1.9.1) colours the input border by thinking level with this; absent on a plain theme. */
+  /** Pi's Theme (1.10.0) colours the input border by thinking level with this; absent on a plain theme. */
   getThinkingBorderColor?(level: string): (text: string) => string;
 }
 
@@ -156,7 +156,7 @@ export const FOOTER_TOKENS = {
   separator: "dim",
 } as const;
 
-/** Pi's thinking-level border tokens (Theme.getThinkingBorderColor, Pi 1.9.1); unknown levels use `thinkingOff`. */
+/** Pi's thinking-level border tokens (Theme.getThinkingBorderColor, Pi 1.10.0); unknown levels use `thinkingOff`. */
 export const THINKING_TOKENS: Readonly<Record<string, string>> = {
   off: "thinkingOff",
   minimal: "thinkingMinimal",

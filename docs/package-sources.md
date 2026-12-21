@@ -189,7 +189,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 15 | argocd | opt-in (kubernetes-azure) | mise `aqua:argoproj/argo-cd` 3.6.6 | same | — | Lock sha256 |
 | 16 | azure-cli | opt-in (kubernetes-azure) | uv `azure-cli==2.94.1` | same | — | PyPI |
 | 17 | az-log-analytics | opt-in (kubernetes-azure) | manual (F8) | manual (F8) | — | The wheel's sha256, then `az extension add --source` |
-| 18 | pi-coding-agent | default (pi) | mise `npm:@earendil-works/pi-coding-agent` 1.9.1 | same | — | F6 sidecar; cutoff 2026-12-11; runs on mise `node` |
+| 18 | pi-coding-agent | default (pi) | mise `npm:@earendil-works/pi-coding-agent` 1.10.0 | same | — | F6 sidecar; cutoff 2026-12-12; runs on mise `node` |
 | 19 | playwright-cli | opt-in (browser-debug) | mise `npm:@playwright/cli` 0.1.25 | same | — | F6 sidecar; cutoff 2026-11-19 |
 | 20 | git | default | BF `git` | distro `git` | manual | Needed for the checkout itself |
 | 21 | zsh | default | BF `zsh` | distro `zsh` | manual (F2) | mise has no zsh; see [access-only](#access-only-a-no-root-linux-host) |

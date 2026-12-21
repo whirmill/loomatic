@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Hermetic test of loomatic-core's rex-status.ts: OSC 7501 encoding, child IDs,
-// activation gates, zero root OSC 7501 writes (Pi 1.9.1's ProgramStatusReporter
+// activation gates, zero root OSC 7501 writes (Pi 1.10.0's ProgramStatusReporter
 // owns the root record), child mux:lane-wait records (lane-... / job-...), and
 // the zero-context guard.
 import assert from "node:assert/strict";

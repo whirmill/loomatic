@@ -571,7 +571,7 @@ func TestWhitelistAndPins(t *testing.T) {
 	}
 	// Pi's exact pin is installer/mise.toml's npm: key, on mise's node, with the pi component.
 	tools := table(tomlMap(t, "installer/mise.toml"), "tools")
-	checks["pi pin"] = table(tools, "npm:@earendil-works/pi-coding-agent")["version"] == "1.9.1"
+	checks["pi pin"] = table(tools, "npm:@earendil-works/pi-coding-agent")["version"] == "1.10.0"
 	checks["pi mise packages"] = slices.Equal(stringList(t, table(manifest, "components", "pi", "packages")["mise"]),
 		[]string{"node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"})
 	checks["retired pi-coding-agent"] = slices.Equal(stringList(t, table(manifest, "retired", "dependencies")["pi-coding-agent"]), []string{"pi"})
