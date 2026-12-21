@@ -569,9 +569,9 @@ Install notes the [inventory](package-sources.md#inventory) does not show:
 - On macOS `timeout` is Homebrew `coreutils`, linked unprefixed (only the tools macOS has are g-prefixed; `gnubin` stays
   off `PATH`).
 - `check_agent_shell_tools.py` probes the toolbelt's pins as floors: a newer copy of your own first on `PATH` passes.
+  ruff, Semgrep and the toolkit come as CLIs only: no hook, CI job or project configuration.
 - `installer/sync check check_stale_paths` lists the missing absolute paths your own configuration still names after
   a tool moved between managers (Homebrew to mise, a retired runtime manager) ([cleanup](cleanup.md#runtime-managers-the-runtime-policy-replaced-tfswitch-component-zsh-component)).
-  ruff, Semgrep and the toolkit come as CLIs only: no hook, CI job or project configuration.
 - The tree-sitter CLI, a single binary, also leaves its platform-named file (`tree-sitter-linux-x64`, ...) in
   `~/.local/bin`. Neovim and tree-sitter stay on the minor lines the Neovim config and `installer/sync setup-nvim` require (`0.12+`,
   `0.26.1+`); a minor bump is a change of its own ([nvim-treesitter notes](nvim-treesitter-bootstrap-notes.md)).

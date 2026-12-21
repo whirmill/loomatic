@@ -22,24 +22,47 @@ var staleFiles = []string{
 	".gitconfig", ".gitconfig.local", ".config/git/config", ".ssh/config", ".ssh/config.local",
 	".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/", ".codex/config.toml",
 	".codex/config.local.toml", ".codex/hooks.json", ".pi/agent/settings.json", ".gemini/settings.json",
+	".gemini/antigravity-cli/settings.json", ".gemini/config/hooks.json",
 	".config/mise/config.toml", ".config/mise/config.local.toml", ".npmrc", "Library/LaunchAgents/",
 	"Library/Application Support/Code/User/settings.json", "Library/Application Support/Cursor/User/settings.json",
-	".config/Code/User/settings.json", ".config/zed/settings.json",
+	".config/Code/User/settings.json", ".config/Cursor/User/settings.json", ".config/zed/settings.json",
 }
 
 // staleFileLimit skips a larger file: configuration, not data.
 const staleFileLimit = 1 << 20
 
-// stalePathRegex matches a manager's absolute path, its home directory spelled as ~, $HOME, ${HOME}, /Users/NAME,
-// /home/NAME or home itself.
+// staleTokenRegex is a run of path characters: a path is matched whole, never inside a longer path or a URL.
+var staleTokenRegex = regexp.MustCompile(`[A-Za-z0-9._+@/~${}-]+`)
+
+// stalePathRegex is a whole manager path: Homebrew's, linuxbrew's or /usr/local's executables and kegs, or a runtime
+// manager's directory (not a sibling such as ~/.sdkman.bak or ~/.nvmrc) in the home spelled as ~, $HOME, ${HOME},
+// /Users/NAME, /home/NAME or home itself.
 func stalePathRegex(home string) *regexp.Regexp {
-	return regexp.MustCompile(`(?:/opt/homebrew|/home/linuxbrew/\.linuxbrew|/usr/local)/(?:bin|sbin|opt|Cellar)/` +
-		`[A-Za-z0-9._+@/-]+|(?:~|\$HOME|\$\{HOME\}|/(?:Users|home)/[^/\s"']+|` + regexp.QuoteMeta(home) + `)/\.(?:nvm|` +
-		`sdkman|pyenv|rbenv|rvm|jenv|goenv|nodenv|asdf|volta|fnm|tfenv|terraform\.versions)(?:/[A-Za-z0-9._+@/-]*)?`)
+	return regexp.MustCompile(`^(?:(?:/opt/homebrew|/home/linuxbrew/\.linuxbrew|/usr/local)/(?:bin|sbin|opt|Cellar)/` +
+		`[^/].*|(?:~|\$HOME|\$\{HOME\}|/Users/[^/]+|/home/[^/]+|` + regexp.QuoteMeta(home) + `)/\.(?:nvm|sdkman|` +
+		`pyenv|rbenv|rvm|jenv|goenv|nodenv|asdf|volta|fnm|tfenv|terraform\.versions)(?:/.*)?)$`)
 }
 
-// staleGuardRegex is a shell existence test and its operand.
-var staleGuardRegex = regexp.MustCompile(`(?:^|[\s\[(!])-[xdefLs]\s+("?[^\s"\]]+)`)
+// staleGuardRegex is a shell existence test (`[[ -x PATH ]]`, `[ -d PATH ]`, `test -r PATH`, negated or not) and
+// its operand; a command's flag (`sh -e PATH`) is not one.
+var staleGuardRegex = regexp.MustCompile(`(?:\[\[?|\btest)\s+(?:!\s+)?-[rxdefLsh]\s+"?([^\s"\]]+)`)
+
+// staleComment is a whole-line comment (shell, Git, SSH, TOML, npmrc, JSONC): neither a use nor a guard.
+func staleComment(line string) bool {
+	line = strings.TrimSpace(line)
+	return strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "//")
+}
+
+// stalePaths is the manager paths text names, trailing "/" and "." trimmed.
+func stalePaths(pattern *regexp.Regexp, text string) []string {
+	var out []string
+	for _, token := range staleTokenRegex.FindAllString(text, -1) {
+		if token = strings.TrimRight(token, "/."); pattern.MatchString(token) {
+			out = append(out, token)
+		}
+	}
+	return out
+}
 
 // StalePath is a missing path a configuration file names.
 type StalePath struct {
@@ -91,25 +114,39 @@ func FindStalePaths(home string) []StalePath {
 			continue
 		}
 		lines := strings.Split(string(data), "\n")
-		guarded := map[string]bool{} // a path the file tests itself (`[[ -x PATH ]]`): another platform's, by design
+		// A path the file tests itself, or one below it, is another platform's by design (`[[ -d PATH ]] && ...`).
+		var guarded []string
 		for _, line := range lines {
+			if staleComment(line) {
+				continue
+			}
 			for _, test := range staleGuardRegex.FindAllStringSubmatch(line, -1) {
-				for _, match := range pattern.FindAllString(test[1], -1) {
-					guarded[strings.TrimRight(match, "/.")] = true
+				for _, path := range stalePaths(pattern, test[1]) {
+					guarded = append(guarded, staleExpand(home, path))
 				}
 			}
 		}
-		seen := map[string]bool{}
+		isGuarded := func(path string) bool {
+			for _, guard := range guarded {
+				if path == guard || strings.HasPrefix(path, guard+"/") {
+					return true
+				}
+			}
+			return false
+		}
 		for index, line := range lines {
-			for _, match := range pattern.FindAllString(line, -1) {
-				match = strings.TrimRight(match, "/.")
-				key := fmt.Sprint(index, match)
-				if seen[key] || guarded[match] {
+			if staleComment(line) {
+				continue
+			}
+			seen := map[string]bool{}
+			for _, path := range stalePaths(pattern, line) {
+				expanded := staleExpand(home, path)
+				if seen[path] || isGuarded(expanded) {
 					continue
 				}
-				seen[key] = true
-				if _, err := os.Stat(staleExpand(home, match)); os.IsNotExist(err) {
-					out = append(out, StalePath{file, index + 1, match})
+				seen[path] = true
+				if _, err := os.Stat(expanded); os.IsNotExist(err) {
+					out = append(out, StalePath{file, index + 1, path})
 				}
 			}
 		}
