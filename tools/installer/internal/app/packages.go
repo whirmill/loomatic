@@ -52,7 +52,16 @@ func LiesUnder(link, directory string) bool {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(link), target)
 	}
-	resolved := filepath.Join(skills.Resolve(filepath.Dir(target)), filepath.Base(target))
+	return pathLiesUnder(target, directory)
+}
+
+// pathLiesUnder reports an absolute path lies under directory, both with their symlinked parents resolved and ..
+// folded (the path itself is not followed).
+func pathLiesUnder(path, directory string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	resolved := filepath.Join(skills.Resolve(filepath.Dir(path)), filepath.Base(path))
 	return IsRelativeTo(resolved, skills.Resolve(directory))
 }
 
@@ -471,9 +480,11 @@ func ExecWrapper(key, path string) string {
 	return "#!/bin/sh\n" + execWrapperMarker + key + "\nexec " + hconfig.ShlexQuote(path) + " \"$@\"\n"
 }
 
-// execWrapperTarget is the installed path a managed exec wrapper runs, false for any other file.
+// execWrapperTarget is the installed path a managed exec wrapper runs, false for any other file: a regular file
+// byte for byte what ExecWrapper writes for its key and path (an edited wrapper is the user's own).
 func execWrapperTarget(path string) (string, bool) {
-	if isLink(path) || !isFile(path) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
 	data, err := os.ReadFile(path)
@@ -481,13 +492,21 @@ func execWrapperTarget(path string) (string, bool) {
 		return "", false
 	}
 	lines := strings.Split(string(data), "\n")
-	if len(lines) < 3 || lines[0] != "#!/bin/sh" || !strings.HasPrefix(lines[1], execWrapperMarker) ||
-		!strings.HasPrefix(lines[2], "exec ") || !strings.HasSuffix(lines[2], ` "$@"`) {
+	if len(lines) != 4 {
 		return "", false
 	}
-	target := strings.TrimSuffix(strings.TrimPrefix(lines[2], "exec "), ` "$@"`)
-	if unquoted := strings.TrimSuffix(strings.TrimPrefix(target, "'"), "'"); len(unquoted)+2 == len(target) {
-		target = unquoted
+	key, marked := strings.CutPrefix(lines[1], execWrapperMarker)
+	quoted, execs := strings.CutPrefix(lines[2], "exec ")
+	quoted, forwards := strings.CutSuffix(quoted, ` "$@"`)
+	if !marked || !execs || !forwards || key == "" || quoted == "" {
+		return "", false
+	}
+	target := quoted
+	if len(quoted) >= 2 && strings.HasPrefix(quoted, "'") && strings.HasSuffix(quoted, "'") {
+		target = strings.ReplaceAll(quoted[1:len(quoted)-1], `'"'"'`, "'")
+	}
+	if target == "" || string(data) != ExecWrapper(key, target) {
+		return "", false
 	}
 	return target, true
 }
@@ -510,7 +529,7 @@ func (a *App) PruneMiseLinks(env *py.Object) error {
 			if err := os.Remove(link); err != nil {
 				return err
 			}
-		} else if target, ok := execWrapperTarget(link); ok && !exists(target) && IsRelativeTo(target, installs) {
+		} else if target, ok := execWrapperTarget(link); ok && !exists(target) && pathLiesUnder(target, installs) {
 			a.Runner.Logf("Removing %s: it runs a version mise no longer has", link)
 			if err := os.Remove(link); err != nil {
 				return err
@@ -598,8 +617,10 @@ func (a *App) LinkMiseTool(mise, key string, env *py.Object, cwd string) ([]stri
 // wrapper as is and backing up anything else.
 func (a *App) writeExecWrapper(key, path, link, installs string) error {
 	body := ExecWrapper(key, path)
-	if data, err := os.ReadFile(link); err == nil && !isLink(link) && string(data) == body {
-		return nil
+	if info, err := os.Lstat(link); err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o755 {
+		if data, err := os.ReadFile(link); err == nil && string(data) == body {
+			return nil
+		}
 	}
 	if err := a.EnsureDirectory(filepath.Dir(link)); err != nil {
 		return err

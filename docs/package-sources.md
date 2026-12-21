@@ -66,7 +66,10 @@ in this order:
    key's executables (`mise bin-paths`) are then linked into `~/.local/bin`: a link to another version under mise's
    installs (`MISE_DATA_DIR/installs`, symlinked parents resolved) is replaced, any other file there moves to the
    run's backup; a `~/.local/bin` link left dangling into mise's installs (a `mise uninstall`, an executable a new
-   version dropped) is removed, and no other link or file. With `--home` other than your own (compared resolved),
+   version dropped) is removed, and no other link or file. lua-language-server (`ExecWrappers`) gets a managed
+   script instead, `exec <mise's path> "$@"`: it finds `main.lua` beside the path it was started by, so through a
+   symlink it exits; that script is replaced like a link, removed once its version is gone, and an edited one is
+   yours (backed up, never pruned). With `--home` other than your own (compared resolved),
    mise's data, cache and state directories go under that home.
 4. `uv tool install --python <python> --exclude-newer <cutoff> [--with <pin>...] <package>` for each selected entry of
    `installer/uv-tools.toml`, into `~/.local/share/uv/tools`, linked from `~/.local/bin`; without `--force`, so a
