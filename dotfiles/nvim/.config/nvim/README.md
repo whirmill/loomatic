@@ -90,6 +90,11 @@ missing ones. rust-analyzer is a manual step: rustup's `rust-analyzer` proxy
 counts as installed even without the component, so run
 `rustup component add rust-analyzer` yourself.
 
+Go: the curated Treesitter parsers include `go` (highlighting, indent, the
+function and class text objects), `gomod`, `gosum`, `gowork` and `gotmpl`; with
+`gopls` attached, saving a Go buffer organizes its imports (gopls's
+`source.organizeImports`, as goimports) before gopls formats it.
+
 ## Maintenance
 
 - Edit this snapshot, then use bootstrap to synchronize it.
