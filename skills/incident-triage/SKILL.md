@@ -29,7 +29,7 @@ that are authenticated, for example:
 - local machine pressure, where glances is installed: `glances --stdout-json
   cpu,mem,load,fs --stop-after 1`; never bare `glances`, `-s`, `-w`,
   `--browser`, `--enable-mcp`, `--export` or without `--stop-after`;
-- k9s, lazydocker and `watch` are the user's screens: use kubectl or stern,
+- k9s, sofka, kdash, lazydocker and `watch` are the user's screens: use kubectl or stern,
   `docker ps --format '{{json .}}'` and `docker logs --tail`, and a bounded loop
   or a `loomux-job` instead, and suggest them to the user;
 - observability CLIs or project skills the repository documents (e.g. Sentry):

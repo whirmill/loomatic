@@ -1599,7 +1599,8 @@ func TestTheConfigurationOnlySyncRunsNoPackageStep(t *testing.T) {
 	keys := strings.Join(joined([]string{"node"}, m.list("LSP_EXTRA_MISE"), m.list("EDITOR_MISE"), m.list("NVIM_MISE")), ", ")
 	want := "[bootstrap] Configuration only: package lists skipped (brew bundle, the distro-package check, mise install --locked, uv tool " +
 		"install: mise, base-devel, make, unzip, tar, curl, aqua:astral-sh/uv, github:herdrdev/herdr, go, aqua:kubernetes/kubernetes/kubectl, " +
-		"aqua:helm/helm, aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:stern/stern, aqua:argoproj/argo-cd, aqua:jesseduffield/lazydocker, " +
+		"aqua:helm/helm, aqua:Azure/kubelogin, aqua:derailed/k9s, aqua:nklmilojevic/sofka, http:kdash, aqua:stern/stern, aqua:argoproj/argo-cd, " +
+		"aqua:jesseduffield/lazydocker, " +
 		keys + ", http:rex, harlequin, azure-cli, ruff, posting); an explicit install runs them: installer/sync install --yes"
 	if !slices.Equal(skipped, []string{want}) {
 		t.Errorf("skipped %q", skipped)

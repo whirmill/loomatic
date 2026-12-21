@@ -70,7 +70,7 @@ shell scripts and workflows. Any static analyzer runs only with local rules, nev
 `--config auto`: the rule is tool-neutral, so it holds wherever an analyzer comes from. Example: to find where a
 setting is read, `rg -l 'routing.toml' tools/loomux/` prints a few file names instead of hundreds of matching lines.
 
-No TUIs (#264): a full-screen or interactive program (fzf without `--filter`, k9s, lazydocker, harlequin, posting,
+No TUIs (#264): a full-screen or interactive program (fzf without `--filter`, k9s, sofka, kdash, lazydocker, harlequin, posting,
 a pager, `watch`, bare `dive`) waits for a keypress no one sends or never exits, so an agent uses the tool's batch
 flags (`--filter`, `--no-follow`, `--stop-after`, `-j`) or tells the user to run it.
 

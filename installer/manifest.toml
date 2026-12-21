@@ -833,14 +833,14 @@ backup = true
 kind = "dependencies"
 group = "cloud"
 label = "Kubernetes on Azure (AKS)"
-description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, stern 1.35.0, argocd 3.6.6 and azure-cli 2.94.1; its log-analytics extension 1.0.0b3 is a documented manual step (docs/package-sources.md, \"az-log-analytics\")."
-# kubectl, helm, kubelogin, k9s, stern and argocd come from installer/mise.toml (locked in mise.lock), mise from the
+description = "Opt-in AKS toolchain at exact pins, identical on macOS and Linux: kubectl 1.37.4, helm 4.3.3, kubelogin 0.2.22 (Azure/kubelogin), k9s 0.60.0, sofka 0.44.1, kdash 2.1.2, stern 1.35.0, argocd 3.6.6 and azure-cli 2.94.1; its log-analytics extension 1.0.0b3 is a documented manual step (docs/package-sources.md, \"az-log-analytics\")."
+# kubectl, helm, kubelogin, k9s, sofka, kdash, stern and argocd come from installer/mise.toml (locked in mise.lock), mise from the
 # Brewfile on macOS and the distro on Linux; uv (from installer/mise.toml too, #249) runs installer/uv-tools.toml, where
 # azure-cli's pin and cutoff are.
-packages = { mise = ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin", "aqua:derailed/k9s", "aqua:stern/stern", "aqua:argoproj/argo-cd", "aqua:astral-sh/uv"], uv = ["azure-cli"], brew = ["mise"], distro = ["mise"] }
+packages = { mise = ["aqua:kubernetes/kubernetes/kubectl", "aqua:helm/helm", "aqua:Azure/kubelogin", "aqua:derailed/k9s", "aqua:nklmilojevic/sofka", "http:kdash", "aqua:stern/stern", "aqua:argoproj/argo-cd", "aqua:astral-sh/uv"], uv = ["azure-cli"], brew = ["mise"], distro = ["mise"] }
 # It syncs no files: an explicit install writes this marker, so later installs keep it selected where installed.
 installed_marker = "~/.local/state/loomatic/kubernetes-azure.installed"
-consequences = ["Installs kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, stern and argocd with mise install --locked (the official release artifacts, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Installs azure-cli 2.94.1 from installer/uv-tools.toml (uv tool install on Python 3.13 with pip, resolved with --exclude-newer 2026-12-09T00:00:00Z), linked from ~/.local/bin/az. The az log-analytics extension is a manual step (docs/package-sources.md, \"az-log-analytics\").", "Syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure; az login, ~/.azure and ~/.kube stay user-owned."]
+consequences = ["Installs kubectl, helm, Azure/kubelogin (the AKS plugin, not int128's), k9s, sofka, kdash, stern and argocd with mise install --locked (the official release artifacts, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin; mise itself from the Brewfile on macOS, and on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Installs azure-cli 2.94.1 from installer/uv-tools.toml (uv tool install on Python 3.13 with pip, resolved with --exclude-newer 2026-12-09T00:00:00Z), linked from ~/.local/bin/az. The az log-analytics extension is a manual step (docs/package-sources.md, \"az-log-analytics\").", "Syncs no files and never logs in, touches a kubeconfig or contacts a cluster or Azure; az login, ~/.azure and ~/.kube stay user-owned."]
 targets = ["~/.local/state/loomatic/kubernetes-azure.installed"]
 backup_targets = []
 
