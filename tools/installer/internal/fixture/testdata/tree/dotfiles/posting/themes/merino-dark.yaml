@@ -1,0 +1,23 @@
+# Managed by loomatic bootstrap (posting component, docs/posting.md): edit the repository copy, installed as
+# ~/.local/share/posting/themes/merino-dark.yaml.
+# Merino Dark, Rex's dark theme: its background and palette, so Posting matches the other panes.
+name: merino-dark
+primary: "#58A6FF"
+secondary: "#BC8CFF"
+accent: "#F778BA"
+warning: "#D29922"
+error: "#FF7B72"
+success: "#3FB950"
+background: "#0D1117"
+surface: "#161B22"
+panel: "#21262D"
+dark: true
+syntax:
+  json_key: "#79C0FF"
+  json_string: "#56D364"
+  json_number: "#FFA657"
+  json_boolean: "#BC8CFF"
+  json_null: "#8B949E"
+text_area:
+  cursor_line: "on #161B22"
+  selection: "on #1F3A5F"

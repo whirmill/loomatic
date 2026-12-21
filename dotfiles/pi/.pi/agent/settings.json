@@ -4,7 +4,7 @@
   "defaultThinkingLevel": "high",
   "showHardwareCursor": true,
   "radiusIntroShown": true,
-  "theme": "github-dark",
+  "theme": "merino-dark",
   "modelThinkingLevels": {
     "google-ai-ultra/gemini-4-neon": "high",
     "google-ai-ultra/gemini-4-hydrogen": "high",

@@ -56,7 +56,7 @@ Beside it, the opt-in `dive` component (dive 0.13.1 from `installer/mise.toml`,
 locked in `installer/mise.lock`, `installer/sync install --yes --components dive`)
 explores an image's layers and wasted space: `dive <image>`.
 
-No managed config: its colors follow the terminal's palette (GitHub Dark Default in Rex,
+No managed config: its colors follow the terminal's palette (Merino Dark in Rex,
 the host terminal's in Herdr), like lazygit. Its own config, if you write one, is
 `~/.config/lazydocker/config.yml` on Linux and
 `~/Library/Application Support/jesseduffield/lazydocker/config.yml` on macOS
@@ -92,7 +92,7 @@ The full list is upstream's
 
 | File | Synced to | What it sets |
 |---|---|---|
-| `dotfiles/harlequin/.config/harlequin/config.toml` | `~/.config/harlequin/config.toml` (Linux), `~/Library/Application Support/harlequin/config.toml` (macOS) | the default profile `local`: the `postgres` adapter on host `127.0.0.1`, Textual's `textual-dark` theme (Harlequin drops Textual's ANSI themes; the closest built-in to Rex's GitHub Dark Default) |
+| `dotfiles/harlequin/.config/harlequin/config.toml` | `~/.config/harlequin/config.toml` (Linux), `~/Library/Application Support/harlequin/config.toml` (macOS) | the default profile `local`: the `postgres` adapter on host `127.0.0.1`, Textual's `textual-dark` theme (Harlequin takes no ANSI or user theme; the closest built-in to Rex's Merino Dark) |
 
 It is synced as a real file; a conflicting local config is backed up first.
 On Linux Harlequin reads `$XDG_CONFIG_HOME/harlequin/config.toml` instead when

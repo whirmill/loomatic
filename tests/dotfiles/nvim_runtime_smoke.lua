@@ -7,9 +7,11 @@ assert(not lazy_config.plugins["bufferline.nvim"]._.loaded, "Bufferline loaded o
 assert(package.loaded.trouble == nil, "statusline eagerly loaded Trouble")
 assert(package.loaded.grapple == nil, "statusline eagerly loaded Grapple")
 
--- GitHub Dark Default, Rex's dark theme: Neovim's background is the other panes' (#0d1117).
-assert(vim.g.colors_name == "github_dark_default", "the GitHub Dark Default colorscheme is not active")
-assert(vim.api.nvim_get_hl(0, { name = "Normal" }).bg == 0x0d1117, "Normal's background is not GitHub Dark's #0d1117")
+-- Merino Dark, Rex's dark theme (colors/merino-dark.lua on catppuccin.nvim): Neovim's background is the other
+-- panes', and strings are green, not another blue.
+assert(vim.g.colors_name == "merino-dark", "the Merino Dark colorscheme is not active")
+assert(vim.api.nvim_get_hl(0, { name = "Normal" }).bg == 0x0d1117, "Normal's background is not Merino Dark's #0d1117")
+assert(vim.api.nvim_get_hl(0, { name = "@string", link = false }).fg == 0x56d364, "strings are not Merino Dark's green")
 
 for _, command in ipairs({ "Cheatsheet", "Ide", "IdeLazygit", "IdeCodex", "IdeToggleMinimap" }) do
 	assert(vim.fn.exists(":" .. command) == 2, command .. " command missing")

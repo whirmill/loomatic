@@ -183,7 +183,7 @@ func SourceRoots(repo, home string, optional *skills.Optional) ([]Root, error) {
 	target := filepath.Join(home, ".pi/agent")
 	var roots []Root
 	for _, name := range []string{"AGENTS.md", "prompts/review.md", "prompts/plan.md", "prompts/handoff.md",
-		"themes/claude-dark-teal.json", "themes/github-dark.json"} {
+		"themes/claude-dark-teal.json", "themes/merino-dark.json"} {
 		roots = append(roots, Root{filepath.Join(source, name), filepath.Join(target, name), false})
 	}
 	for _, pkg := range PackageFiles {

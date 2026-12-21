@@ -356,12 +356,12 @@ func TestExternalConfigDirIsNotSilentlyIgnored(t *testing.T) {
 func TestManagedSettingsAreNeverAbsentWhileReplaced(t *testing.T) {
 	home := tempHome(t)
 	settings := filepath.Join(home, ".claude/settings.json")
-	writeFile(t, settings, []byte(`{"theme":"local"}`), 0o640)
+	writeFile(t, settings, []byte(`{"outputStyle":"local"}`), 0o640)
 	os.Chmod(settings, 0o640)
 	original := inode(t, settings)
 	a := installClaude(t, home, false, true)
 	backup := filepath.Join(a.BackupDir, ".claude/settings.json")
-	if !py.Equal(py.Dict(readJSON(t, settings)).Value("theme"), "local") || string(readFile(t, backup)) != `{"theme":"local"}` ||
+	if !py.Equal(py.Dict(readJSON(t, settings)).Value("outputStyle"), "local") || string(readFile(t, backup)) != `{"outputStyle":"local"}` ||
 		mode(t, backup) != 0o640 {
 		t.Fatal("settings or backup")
 	}
@@ -376,7 +376,7 @@ func TestFailedLaterPhaseKeepsRuntimeAndTheBackups(t *testing.T) {
 	home := tempHome(t)
 	root := filepath.Join(home, ".claude")
 	writeFile(t, filepath.Join(root, "CLAUDE.md"), []byte("local instructions"), 0o644)
-	writeFile(t, filepath.Join(root, "settings.json"), []byte(`{"theme":"local"}`), 0o644)
+	writeFile(t, filepath.Join(root, "settings.json"), []byte(`{"outputStyle":"local"}`), 0o644)
 	writeFile(t, filepath.Join(root, "runtime-state"), []byte("opaque runtime fixture"), 0o644)
 	a := newTestApp(t, fixtureRepo(t), home, false, nil)
 	a.stubs = &Stubs{Fail: map[string]error{"ensure_local_templates": &os.PathError{Op: "write", Path: home,
@@ -663,5 +663,20 @@ func TestRuntimeReachabilityProbeReadsTheStream(t *testing.T) {
 	overrides := py.NewObject("loop", "user-invocable-only", "keys", "user-invocable-only", "help", "name-only")
 	if got := checks.Unreachable(overrides, []string{"loop", "keys", "help", "new"}, set("loop")); !reflect.DeepEqual(got, []string{"keys"}) {
 		t.Fatalf("%v", got)
+	}
+}
+
+// The managed custom theme (Merino Dark, Rex's dark theme) is installed where Claude Code reads it, and the
+// settings select it by its slug.
+func TestClaudeInstallsAndSelectsTheMerinoDarkTheme(t *testing.T) {
+	home := tempHome(t)
+	installClaude(t, home, false, true)
+	repo := fixtureRepo(t)
+	installed := readFile(t, filepath.Join(home, claudecfg.Theme))
+	if !bytes.Equal(installed, readFile(t, filepath.Join(repo, "dotfiles/claude", claudecfg.Theme))) {
+		t.Fatal("the merino-dark theme was not installed as its source")
+	}
+	if got := py.Dict(readJSON(t, filepath.Join(home, ".claude/settings.json"))).Value("theme"); got != "custom:merino-dark" {
+		t.Fatalf("settings theme %v", got)
 	}
 }

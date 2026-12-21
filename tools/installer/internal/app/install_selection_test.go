@@ -195,6 +195,7 @@ func TestOptInComponentsOnlyWhereInstalled(t *testing.T) {
 
 var (
 	postingConfig    = [2]string{"dotfiles/posting/.config/posting/config.yaml", "~/.config/posting/config.yaml"}
+	postingTheme     = [2]string{"dotfiles/posting/themes/merino-dark.yaml", "~/.local/share/posting/themes/merino-dark.yaml"}
 	harlequinSource  = "dotfiles/harlequin/.config/harlequin/config.toml"
 	harlequinTargets = map[string]string{"darwin": "~/Library/Application Support/harlequin/config.toml", "linux": "~/.config/harlequin/config.toml"}
 )
@@ -208,13 +209,17 @@ func TestTheComponentsSyncTheirConfigsAndMarkThemselves(t *testing.T) {
 	}
 	posting := py.Dict(components.Value("posting"))
 	roots := py.Iter(posting.Value("sync_roots"))
-	if !py.Equal(posting.Value("kind"), "sync") || !py.Equal(posting.Value("targets"), []any{postingConfig[1]}) || len(roots) != 1 {
+	if !py.Equal(posting.Value("kind"), "sync") || !py.Equal(posting.Value("targets"), []any{postingConfig[1], postingTheme[1]}) ||
+		len(roots) != 2 {
 		t.Fatal(py.Repr(posting))
 	}
-	root := py.Dict(roots[0])
-	if !py.Equal(root.Value("source"), postingConfig[0]) || !py.Equal(root.Value("target"), postingConfig[1]) ||
-		!py.Equal(root.Value("type"), "file") || !py.Truthy(root.Value("backup")) || root.Has("platform") {
-		t.Fatal(py.Repr(root))
+	// The config and the merino-dark theme it selects (Rex's Merino Dark), each a backed-up file.
+	for index, want := range [][2]string{postingConfig, postingTheme} {
+		root := py.Dict(roots[index])
+		if !py.Equal(root.Value("source"), want[0]) || !py.Equal(root.Value("target"), want[1]) ||
+			!py.Equal(root.Value("type"), "file") || !py.Truthy(root.Value("backup")) || root.Has("platform") {
+			t.Fatal(py.Repr(root))
+		}
 	}
 	harlequin := py.Dict(components.Value("harlequin"))
 	targets, _ := py.StringList(harlequin.Value("targets"))

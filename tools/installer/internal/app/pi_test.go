@@ -176,7 +176,7 @@ func TestPiSyncKeepsVastPackageEnabled(t *testing.T) {
 func TestNpmPinSelectsManagedThemeAndKeepsResourcePreferences(t *testing.T) {
 	f := newPiFixture(t)
 	merged := f.merge(jsonOf(t, `{"theme": "dracula", "packages": [{"source": "npm:pi-worktrunk@0.13.1", "themes": []}]}`))
-	if merged.Value("theme") != "github-dark" {
+	if merged.Value("theme") != "merino-dark" {
 		t.Errorf("the managed theme replaces a local choice: %v", merged.Value("theme"))
 	}
 	var pinned []any
@@ -188,7 +188,7 @@ func TestNpmPinSelectsManagedThemeAndKeepsResourcePreferences(t *testing.T) {
 	if !py.Equal(pinned, []any{jsonOf(t, `{"source": "npm:pi-worktrunk@0.13.2", "themes": []}`)}) {
 		t.Errorf("pinned %v", pinned)
 	}
-	if !py.Equal(f.merge(merged), merged) || f.baseline.Value("theme") != "github-dark" {
+	if !py.Equal(f.merge(merged), merged) || f.baseline.Value("theme") != "merino-dark" {
 		t.Error("not idempotent or the baseline changed")
 	}
 }
@@ -253,10 +253,10 @@ func TestFreshSyncRepeatAndLocalPreservation(t *testing.T) {
 		t.Errorf("models %s", py.MustDumps(installedModels, py.DumpOptions{}))
 	}
 	settings := settingsOf(t, filepath.Join(root, "settings.json"))
-	if settings.Value("theme") != "github-dark" {
+	if settings.Value("theme") != "merino-dark" {
 		t.Error("a managed top-level key replaces local-theme")
 	}
-	for _, name := range []string{"github-dark", "claude-dark-teal"} {
+	for _, name := range []string{"merino-dark", "claude-dark-teal"} {
 		theme := filepath.Join(root, "themes", name+".json")
 		if !bytes.Equal(readFile(t, theme), readFile(t, filepath.Join(f.repo, "dotfiles/pi/.pi/agent/themes", name+".json"))) ||
 			jsonOf(t, string(readFile(t, theme))).Value("name") != name {

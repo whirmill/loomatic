@@ -1,14 +1,12 @@
 return {
   {
-    -- GitHub Dark Default, the palette of Rex's dark theme, so Neovim matches the
-    -- other panes (background #0d1117).
-    'projekt0n/github-nvim-theme',
-    name = 'github-theme',
+    -- catppuccin.nvim's highlight groups in Merino Dark's palette, Rex's dark theme: colors/merino-dark.lua.
+    'catppuccin/nvim',
+    name = 'catppuccin',
     lazy = false,
     priority = 1000,
     config = function()
-      require('github-theme').setup {}
-      vim.cmd.colorscheme 'github_dark_default'
+      vim.cmd.colorscheme 'merino-dark'
     end,
   },
   {

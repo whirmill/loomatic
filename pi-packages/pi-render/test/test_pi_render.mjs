@@ -771,10 +771,10 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   const marked = { ...theme, getThinkingBorderColor: (level) => { asked.push(level); return (text) => `\x1b[38;5;222m${text}\x1b[39m`; } };
   assert.ok(footerLines({ ...base, thinking: "xhigh" }, 80, marked, helpers)[1].endsWith("\x1b[38;5;222mxhigh\x1b[39m"), "the theme's own border mapping wins");
   assert.deepEqual(asked, ["xhigh"]);
-  // The managed themes (dotfiles/pi/.pi/agent/themes: github-dark, the default, and claude-dark-teal) define every token
-  // the footer and the thinking border use, and their accent (GitHub's blue, the teal) stays apart from the success green
+  // The managed themes (dotfiles/pi/.pi/agent/themes: merino-dark, the default, and claude-dark-teal) define every token
+  // the footer and the thinking border use, and their accent (Merino Dark's blue, the teal) stays apart from the success green
   // the branch and diffs use.
-  for (const [name, accent] of [["github-dark", "#58A6FF"], ["claude-dark-teal", "#2DD4BF"]]) {
+  for (const [name, accent] of [["merino-dark", "#58A6FF"], ["claude-dark-teal", "#2DD4BF"]]) {
     const managedTheme = JSON.parse(readFileSync(path.join(root, `dotfiles/pi/.pi/agent/themes/${name}.json`), "utf8"));
     for (const token of [...Object.values(FOOTER_TOKENS), ...Object.values(THINKING_TOKENS), "error", "warning", "accent"]) assert.ok(token in managedTheme.colors, `${name} ${token}`);
     const resolveVar = (value) => managedTheme.vars[value] ?? value;
