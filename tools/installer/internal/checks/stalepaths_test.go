@@ -196,3 +196,18 @@ func TestStaleLinkRemoverAndAccountLookups(t *testing.T) {
 		t.Errorf("staleLinkDirs = %v, want %v", staleLinkDirs, want)
 	}
 }
+
+// #387 review: the removal hint is a command that runs: sudo rm for root or an account with no name ("uid N", which
+// has no sudo -u form), sudo -u NAME rm for a named one.
+func TestStalePathRemovalHints(t *testing.T) {
+	for remover, want := range map[string]string{
+		"":          "/b/x -> /gone (dangling link)",
+		"root":      "/b/x -> /gone (dangling link; removing it needs root: sudo rm)",
+		"uid 9999":  "/b/x -> /gone (dangling link; removing it needs uid 9999: sudo rm)",
+		"linuxbrew": "/b/x -> /gone (dangling link; removing it needs the account linuxbrew: sudo -u linuxbrew rm)",
+	} {
+		if got := (StalePath{File: "/b/x", Path: "/gone", Remover: remover}).String(); got != want {
+			t.Errorf("%q: %s, want %s", remover, got, want)
+		}
+	}
+}

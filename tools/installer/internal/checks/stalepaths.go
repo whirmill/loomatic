@@ -135,8 +135,9 @@ type StalePath struct {
 
 func (s StalePath) String() string {
 	switch {
-	case s.Line == 0 && s.Remover == "root":
-		return fmt.Sprintf("%s -> %s (dangling link; removing it needs root: sudo rm)", s.File, s.Path)
+	case s.Line == 0 && (s.Remover == "root" || strings.HasPrefix(s.Remover, "uid ")):
+		// An account with no name (a deleted or directory-service uid) has no sudo -u form: root can.
+		return fmt.Sprintf("%s -> %s (dangling link; removing it needs %s: sudo rm)", s.File, s.Path, s.Remover)
 	case s.Line == 0 && s.Remover != "":
 		return fmt.Sprintf("%s -> %s (dangling link; removing it needs the account %s: sudo -u %s rm)", s.File, s.Path,
 			s.Remover, s.Remover)
