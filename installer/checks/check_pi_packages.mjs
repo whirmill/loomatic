@@ -139,7 +139,7 @@ esac
   assert.deepEqual(read.renderResult(result,{expanded:true,isPartial:false},theme,context).render(40).map(l=>l.trimEnd()),['   ⎿  Read 1 line','      1  const a = 1;']);
   assert.equal(read.renderCall({path:'a.ts'},theme,context).render(40)[0].replace(/\x1b\[[0-9;]*m/g,'').trimEnd(),' ⏺ Read(a.ts)');
  }
- // loomatic-core's rex-status.ts reports background lane/job waits as OSC 7501 child records only (Pi 1.9.1 owns root status); no tools, commands, flags, shortcuts or root lifecycle hooks.
+ // loomatic-core's rex-status.ts reports background lane/job waits as OSC 7501 child records only (Pi 1.10.0 owns root status); no tools, commands, flags, shortcuts or root lifecycle hooks.
  const rexStatus=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/rex-status.ts'));
  assert(rexStatus,'rex-status.ts must load from local sources');
  for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(rexStatus[kind].size,0,`rex-status.ts registered ${kind}`);

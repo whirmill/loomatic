@@ -169,7 +169,7 @@ for(const ref of read(path.join(repo,'dotfiles/pi/.pi/agent/settings.json')).ena
  assert(runtime.getModel('openrouter',ref.slice('openrouter/'.length)),`Managed OpenRouter model not resolved: ${ref}`);
  if(!resolvedModels.includes(ref))resolvedModels.push(ref);
 }
-// Managed web defaults: dynamic activation keeps web tools off until web_enable, with source_check disabled (DuckDuckGo only).
+// Managed web defaults: dynamic activation keeps web tools off until web_enable, with source_check disabled (Keenable, then DuckDuckGo).
 const managedWeb=read(path.join(repo,'dotfiles/pi/.pi/agent/web-search.json'));
 assert.equal(managedWeb.toolActivation,'dynamic','Managed web-search.json must use dynamic activation');
 assert.equal(managedWeb.tools?.sourceCheck?.enabled,false,'Managed web-search.json must disable sourceCheck');

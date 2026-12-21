@@ -431,3 +431,92 @@ func TestNeovimSourceAndLockContract(t *testing.T) {
 		}
 	}
 }
+
+// treesitterSyncFixture runs loomatic.treesitter's sync() against stand-ins for lazy.nvim and nvim-treesitter that do
+// what the real ones do to the runtime path and the install directory (#391): setup prepends the install directory to
+// 'runtimepath'; install looks its modules up through the runtime path (building Neovim's search-path cache), then
+// writes each parser as <install_dir>/parser/<language>.so, all but $LOOMATIC_TEST_SKIP's.
+const treesitterSyncFixture = `
+local skip = vim.env.LOOMATIC_TEST_SKIP or ''
+package.preload['lazy'] = function()
+  return { load = function() require('loomatic.treesitter').setup() end }
+end
+package.preload['nvim-treesitter'] = function()
+  local install_dir
+  return {
+    setup = function(opts)
+      install_dir = vim.fs.normalize(opts.install_dir)
+      vim.o.rtp = install_dir .. ',' .. vim.o.rtp
+    end,
+    install = function(languages)
+      vim.api.nvim_get_runtime_file('lua/nvim-treesitter/*.lua', true)
+      return {
+        wait = function()
+          local parser_dir = vim.fs.joinpath(install_dir, 'parser')
+          vim.fn.mkdir(parser_dir, 'p')
+          local queries_only = require('loomatic.config').treesitter_queries
+          for _, language in ipairs(languages) do
+            -- A query-only package writes queries, never a parser (nvim-treesitter's need_parser = false).
+            if language ~= skip and not vim.list_contains(queries_only, language) then
+              vim.fn.writefile({}, vim.fs.joinpath(parser_dir, language .. '.so'))
+            end
+          end
+          return true
+        end,
+      }
+    end,
+  }
+end
+local treesitter = require 'loomatic.treesitter'
+local ok, err = pcall(treesitter.sync)
+local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'w'))
+file:write(vim.json.encode { ok = ok, err = ok and '' or tostring(err), missing = table.concat(treesitter.missing(), ', ') })
+file:close()
+vim.cmd 'qall!'
+`
+
+func TestTreesitterSyncChecksTheParsersItInstalled(t *testing.T) {
+	// A first sync (no install directory yet) reports success and leaves every parser visible to the session; a parser
+	// the install did not write fails by name even when an older one is elsewhere on the runtime path (tuxedo's
+	// ~/.local/share/nvim/site/parser).
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim executable absent")
+	}
+	for _, check := range []struct {
+		name, skip, stale, err string
+	}{
+		{name: "fresh install directory"},
+		{name: "parser not installed", skip: "yaml", stale: "yaml", err: "Treesitter synchronization left parsers missing: yaml"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			root := tempRoot(t)
+			script := writeFile(t, filepath.Join(root, "fixture.lua"), treesitterSyncFixture, 0o644)
+			env := isolatedNvim(t, filepath.Join(root, "xdg"), gokit.Env(t))
+			if check.stale != "" {
+				writeFile(t, filepath.Join(root, "xdg/data/nvim/site/parser", check.stale+".so"), "", 0o644)
+			}
+			log := filepath.Join(root, "result.json")
+			done := runDetached(t, root, gokit.With(env, "LOOMATIC_TEST_LOG="+log, "LOOMATIC_TEST_SKIP="+check.skip), "",
+				nvim, "--headless", "-u", "NONE", "-i", "NONE", "--cmd", "set rtp^="+repoPath(t, nvimConfig), "-c", "luafile "+script)
+			if done.code != 0 {
+				t.Fatalf("nvim failed: %s", done.stderr)
+			}
+			var found struct {
+				Ok      bool   `json:"ok"`
+				Err     string `json:"err"`
+				Missing string `json:"missing"`
+			}
+			if err := json.Unmarshal([]byte(readFile(t, log)), &found); err != nil {
+				t.Fatal(err)
+			}
+			if check.err == "" {
+				if !found.Ok || found.Missing != "" {
+					t.Errorf("sync: ok %v, error %q, runtime missing %q", found.Ok, found.Err, found.Missing)
+				}
+			} else if found.Ok || !strings.HasSuffix(found.Err, check.err) {
+				t.Errorf("sync: ok %v, error %q, expected one ending with %q", found.Ok, found.Err, check.err)
+			}
+		})
+	}
+}

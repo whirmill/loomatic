@@ -17,7 +17,7 @@ or `/wt`. Directory changes queue in TUI/RPC; print/JSON restarts there.
 {{common/work.md}}
 
 {{common/tools.md}}
-Web search and fetch: pi-web-access (DuckDuckGo only).
+Web search and fetch: pi-web-access (Keenable, then DuckDuckGo).
 
 {{common/processes.md}}
 with job_wait or lane_wait (one lane per call); launch jobs with job_run.

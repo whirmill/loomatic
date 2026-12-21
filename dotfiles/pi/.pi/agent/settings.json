@@ -39,7 +39,7 @@
     "./packages/pi-loomatic-core",
     "npm:pi-worktrunk@0.13.2",
     "./packages/pi-render",
-    "npm:pi-web-access@0.48.0",
+    "npm:pi-web-access@0.49.0",
     {
       "source": "./packages/pi-gpu",
       "extensions": []

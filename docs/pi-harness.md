@@ -31,9 +31,9 @@ node installer/checks/check_pi_render.mjs
 node installer/checks/check_pi_background.mjs
 ```
 
-Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.9.1 from the package lists
+Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.10.0 from the package lists
 (#171, F6/F7): `installer/mise.toml`'s `npm:@earendil-works/pi-coding-agent` key, its whole npm graph locked in an aube
-sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-11, the former `npm --before`), with
+sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-12, the former `npm --before`), with
 mise's Node 24.24.0 (the `node` key, nodejs.org's archive checked against the lock's sha256) installed first. On macOS
 and Linux alike `~/.local/bin/pi` is a managed shim that runs Pi's `cli.js` on that Node's resolved path
 (`<mise data>/installs/node/24.24.0/bin/node`), never the `PATH`'s, a project's or nvm's Node and never through shell
@@ -59,6 +59,17 @@ Run `/radius` to see it. A Pi bump checks for any new intro of this kind. The
 system prompt also gains a `model` section naming the model each request goes to
 (`You are powered by the model <name> (id: <id>, provider: <provider>).`), following
 model switches; Pi has no setting to drop it. No new network host or telemetry.
+
+Pi 1.10.0 changes (checked against 1.9.1's package on 2026-12-21): the Pi to Radius intro is
+switched off in the code, so it plays neither on startup nor through `/radius`; the managed
+`radiusIntroShown: true` stays, harmless, in case a later Pi turns it back on, and no new intro
+of this kind appears. Extensions gain `pi.registerPendingNamespace()` and
+`pi.getPendingNamespaces()`, and codemode's `reachesTools` now returns no tools (its scripts wait
+for pending namespaces instead): no local package and no pinned extension registers tools from a
+`tool_call` handler or reads `reachesTools`, so none is affected. The system prompt's `model`
+section now follows a model switch for extensions too (`before_agent_start`,
+`getSystemPromptOptions()`). The bash tool, the theme, the editor, pi-agent-core and
+`ProgramStatusReporter` are unchanged. No new network host or telemetry.
 
 ## Managed surface
 
@@ -134,9 +145,16 @@ clipboard as before.
   ~/.pi/agent/packages/pi-render when the lockfile or cutoff changes; with
   `--skip-dependency-install` that step is skipped and reported, and rows draw plain text.
   `installer/checks/check_pi_render.mjs` (installed runtime) checks real highlighting.
-- pi-web-access 0.48.0: `web_search`, `fetch_content` (Readability, PDFs, GitHub
+- pi-web-access 0.49.0: `web_search`, `fetch_content` (Readability, PDFs, GitHub
   repos cloned per session) and `get_search_content`. Managed defaults merged into
-  ~/.pi/agent/web-search.json: DuckDuckGo as the only allowed search provider, no
+  ~/.pi/agent/web-search.json: search routed to Keenable (its keyless public endpoint), then DuckDuckGo
+  when Keenable fails or returns nothing (`searchRouting`; both the only allowed providers, no top-level
+  `provider`, which a sync removes since routing needs none). DuckDuckGo alone failed: its bot check answers
+  pi-web-access's fixed User-Agent (0.48.0 and 0.49.0 alike, checked 2026-12-21). Keenable is a third party:
+  the query (and any objective, domain or date filter) goes to `api.keenable.ai/v1/search/public`, which logs
+  requests under its default data policy and limits each IP (1,000 requests an hour): keep secrets and sensitive
+  internal data out of search queries. A local `keenableApiKey` (or `KEENABLE_API_KEY`) in web-search.json uses
+  the authenticated endpoint with higher limits; past the limit search falls back to DuckDuckGo. No
   curator, no browser cookies, and the package's `source_check` tool off
   (`tools.sourceCheck.enabled: false`); hosted fetchers stay off by default. API
   keys or a proxy added there locally are kept.
@@ -148,7 +166,7 @@ clipboard as before.
   cost one prompt-cache miss. A resumed or warm session keeps the tool selection it
   recorded, so start a new session to use web tools there; after an upgrade, restart
   Pi (or `/reload`) to pick up the changed file. Dynamic activation needs Pi 0.86.0
-  or newer (Pi is pinned to 1.9.1); an older Pi keeps every web tool available.
+  or newer (Pi is pinned to 1.10.0); an older Pi keeps every web tool available.
   A local `toolActivation` value is replaced on the next sync, like other managed
   top-level keys; changing the default is a repository change.
 - Local engram-memory: project recall/checkpoints over the shared `loomem` CLI (the `engram-memory` component).
@@ -285,7 +303,7 @@ verbatim; `cwd` adds `--cwd`) from the session's directory and, unless `"wait": 
 arms the same wait as `job_wait` (60 min), so a later `job_wait` on it changes nothing.
 A failed `loomux-job run` (a name already running, say) is the tool's error, with no wait. Esc (and Alt+Up)
 clears Pi's queue, custom messages included: a `lane_wait` or `job_wait` wake
-queued then is lost (Pi 1.8.0 to 1.9.1), so the package re-sends any wake not yet in the
+queued then is lost (Pi 1.8.0 to 1.10.0), so the package re-sends any wake not yet in the
 conversation when the agent settles. Steering is Enter (soft steer) and Esc, then
 Enter (stop and redirect), as in the other harnesses
 ([steering](orchestration.md#steering-a-busy-harness)).

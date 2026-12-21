@@ -75,8 +75,8 @@ export function resolvePiSdk() {
     if (!fs.existsSync(manifest)) continue;
     try {
       const pkg = JSON.parse(fs.readFileSync(manifest,'utf8'));
-      if (pkg.name === '@earendil-works/pi-coding-agent' && pkg.version === '1.9.1' && fs.existsSync(path.join(candidate,'dist/index.js'))) return candidate;
+      if (pkg.name === '@earendil-works/pi-coding-agent' && pkg.version === '1.10.0' && fs.existsSync(path.join(candidate,'dist/index.js'))) return candidate;
     } catch {}
   }
-  throw new Error('Pi 1.9.1 SDK not found; install the pinned runtime or set PI_SDK_DIR');
+  throw new Error('Pi 1.10.0 SDK not found; install the pinned runtime or set PI_SDK_DIR');
 }
