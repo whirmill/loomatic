@@ -53,8 +53,9 @@ end
 function M.setup()
   -- Neovim caches 'runtimepath''s search directories and drops an entry that does not exist, until the option
   -- changes again: an install directory created later (by the first install) stays invisible to
-  -- nvim_get_runtime_file and the parser loader for the rest of the session (#391). Create it first.
-  vim.fn.mkdir(install_dir(), 'p')
+  -- nvim_get_runtime_file and the parser loader for the rest of the session (#391). Create it first; a read-only data
+  -- directory only costs the installs (sync reports them), never the setup of the parsers already there.
+  pcall(vim.fn.mkdir, install_dir(), 'p')
   require('nvim-treesitter').setup { install_dir = install_dir() }
   vim.treesitter.language.register('bash', { 'sh', 'bash', 'zsh' })
   vim.treesitter.language.register('vimdoc', 'help')

@@ -454,8 +454,10 @@ package.preload['nvim-treesitter'] = function()
         wait = function()
           local parser_dir = vim.fs.joinpath(install_dir, 'parser')
           vim.fn.mkdir(parser_dir, 'p')
+          local queries_only = require('loomatic.config').treesitter_queries
           for _, language in ipairs(languages) do
-            if language ~= skip then
+            -- A query-only package writes queries, never a parser (nvim-treesitter's need_parser = false).
+            if language ~= skip and not vim.list_contains(queries_only, language) then
               vim.fn.writefile({}, vim.fs.joinpath(parser_dir, language .. '.so'))
             end
           end
