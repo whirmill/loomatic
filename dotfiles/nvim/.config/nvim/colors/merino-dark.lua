@@ -46,10 +46,8 @@ require('catppuccin').setup {
     lsp_trouble = true,
     mason = true,
     mini = { enabled = true },
-    native_lsp = { enabled = true },
     snacks = { enabled = true },
     telescope = { enabled = true },
-    treesitter = true,
     which_key = true,
   },
 }

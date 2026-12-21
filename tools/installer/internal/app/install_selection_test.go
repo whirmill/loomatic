@@ -252,7 +252,7 @@ func TestTheConfigsSyncToThePlatformPathWithABackup(t *testing.T) {
 	repo := fixtureRepo(t)
 	for _, platform := range []platforms.Platform{platforms.MacOS, platforms.Linux} {
 		for _, item := range [][3]string{{"posting", postingConfig[0], postingConfig[1]},
-			{"harlequin", harlequinSource, harlequinTargets[platform.Key]}} {
+			{"posting", postingTheme[0], postingTheme[1]}, {"harlequin", harlequinSource, harlequinTargets[platform.Key]}} {
 			name, source, target := item[0], item[1], item[2]
 			home := tempHome(t)
 			a := newTestApp(t, repo, home, false, &platform)
