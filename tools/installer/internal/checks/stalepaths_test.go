@@ -15,7 +15,16 @@ import (
 	"testing"
 )
 
+// withStaleLinkDirs sets the shared bin directories the probe reads (never the real ones in a test).
+func withStaleLinkDirs(t *testing.T, directories ...string) {
+	t.Helper()
+	saved := staleLinkDirs
+	staleLinkDirs = directories
+	t.Cleanup(func() { staleLinkDirs = saved })
+}
+
 func TestCheckStalePathsReportsMissingManagerPaths(t *testing.T) {
+	withStaleLinkDirs(t)
 	home := t.TempDir()
 	write := func(path, text string) {
 		t.Helper()
@@ -87,5 +96,50 @@ func TestCheckStalePathsReportsMissingManagerPaths(t *testing.T) {
 	}
 	if Probes["check_stale_paths"] == nil {
 		t.Fatal("check_stale_paths is not a probe")
+	}
+}
+
+// #386: the dangling links of the shared bin directories (an app's CLI link left when the app was removed) are
+// reported beside ~/.local/bin's, with the owner when it is not the user (its removal is theirs); a valid link, a
+// regular file and a missing directory are not.
+func TestCheckStalePathsReportsDanglingLinksInSharedBinDirectories(t *testing.T) {
+	root := t.TempDir()
+	usrLocal, homebrew := filepath.Join(root, "usr-local-bin"), filepath.Join(root, "homebrew-bin")
+	withStaleLinkDirs(t, usrLocal, homebrew, filepath.Join(root, "missing-bin"))
+	saved := staleLinkOwner
+	staleLinkOwner = func(info os.FileInfo) string {
+		if info.Name() == "code" {
+			return "root"
+		}
+		return ""
+	}
+	t.Cleanup(func() { staleLinkOwner = saved })
+	for _, directory := range []string{usrLocal, homebrew} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(homebrew, "tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		filepath.Join(usrLocal, "code"):   "/Applications/Missing-loomatic-test.app/bin/code",
+		filepath.Join(usrLocal, "valid"):  filepath.Join(homebrew, "tool"),
+		filepath.Join(homebrew, "cursor"): "/Applications/Cursor-loomatic-test.app/bin/code",
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	code := StalePaths(nil, Deps{Stdout: &stdout, Stderr: &stderr, Environ: []string{"HOME=" + t.TempDir()}})
+	want := "[check_stale_paths] " + homebrew + "/cursor -> /Applications/Cursor-loomatic-test.app/bin/code " +
+		"(dangling link)\n[check_stale_paths] " + usrLocal + "/code -> /Applications/Missing-loomatic-test.app/bin/code " +
+		"(dangling link, owned by root: its removal needs that account, e.g. sudo rm)\n"
+	if code != 1 || stdout.String() != want || !strings.Contains(stderr.String(), "2 stale") {
+		t.Fatalf("exit %d:\n%s%s\nwant:\n%s", code, stdout.String(), stderr.String(), want)
+	}
+	if _, err := os.Lstat(filepath.Join(usrLocal, "code")); err != nil {
+		t.Fatalf("the probe removed a link: %v", err)
 	}
 }

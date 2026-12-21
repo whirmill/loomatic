@@ -1,7 +1,8 @@
 package checks
 
 // check_stale_paths: the home's configuration naming an absolute path under a package or runtime manager (Homebrew,
-// /usr/local, nvm, SDKMAN, pyenv, ...) that no longer exists, and the dangling links in ~/.local/bin. A tool moved to
+// /usr/local, nvm, SDKMAN, pyenv, ...) that no longer exists, and the dangling links in ~/.local/bin and the system's
+// shared bin directories (an app's CLI link left when the app was removed, #386). A tool moved to
 // mise (#249, #255) leaves such a path behind in a file Loomatic never writes (a credential helper in
 // ~/.gitconfig.local, an editor's JDK, a LaunchAgent), where it fails silently. Offline and read-only; it prints the
 // file, the line and the path, never the line's text (the files may hold secrets).
@@ -9,10 +10,12 @@ package checks
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // staleFiles is the configuration files the probe reads, relative to the home; a trailing "/" reads the directory's
@@ -66,14 +69,37 @@ func stalePaths(pattern *regexp.Regexp, text string) []string {
 	return out
 }
 
-// StalePath is a missing path a configuration file names.
+// staleLinkDirs is the shared bin directories whose dangling links are reported besides ~/.local/bin (a missing one is
+// skipped); a variable for the tests.
+var staleLinkDirs = []string{"/usr/local/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin"}
+
+// staleLinkOwner is a link's owner when it is not the running user ("": the user's, or unknown); a variable for the
+// tests.
+var staleLinkOwner = func(info os.FileInfo) string {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) == os.Getuid() {
+		return ""
+	}
+	id := fmt.Sprint(stat.Uid)
+	if account, err := user.LookupId(id); err == nil {
+		return account.Username
+	}
+	return "uid " + id
+}
+
+// StalePath is a missing path a configuration file names, or a dangling link.
 type StalePath struct {
-	File string
-	Line int // 0: a dangling link, Path its target
-	Path string
+	File  string
+	Line  int // 0: a dangling link, Path its target
+	Path  string
+	Owner string // a dangling link's owner when not the user: removing it is theirs (sudo rm for root)
 }
 
 func (s StalePath) String() string {
+	if s.Line == 0 && s.Owner != "" {
+		return fmt.Sprintf("%s -> %s (dangling link, owned by %s: its removal needs that account, e.g. sudo rm)",
+			s.File, s.Path, s.Owner)
+	}
 	if s.Line == 0 {
 		return fmt.Sprintf("%s -> %s (dangling link)", s.File, s.Path)
 	}
@@ -153,20 +179,26 @@ func FindStalePaths(home string) []StalePath {
 				}
 				seen[path] = true
 				if _, err := os.Stat(expanded); os.IsNotExist(err) {
-					out = append(out, StalePath{file, index + 1, path})
+					out = append(out, StalePath{File: file, Line: index + 1, Path: path})
 				}
 			}
 		}
 	}
-	links, _ := os.ReadDir(filepath.Join(home, ".local/bin"))
-	for _, link := range links {
-		path := filepath.Join(home, ".local/bin", link.Name())
-		if link.Type()&os.ModeSymlink == 0 {
-			continue
-		}
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			target, _ := os.Readlink(path)
-			out = append(out, StalePath{path, 0, target})
+	for _, directory := range append([]string{filepath.Join(home, ".local/bin")}, staleLinkDirs...) {
+		links, _ := os.ReadDir(directory) // a missing directory has none
+		for _, link := range links {
+			path := filepath.Join(directory, link.Name())
+			if link.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if _, err := os.Stat(path); os.IsNotExist(err) {
+				target, _ := os.Readlink(path)
+				owner := ""
+				if info, err := os.Lstat(path); err == nil {
+					owner = staleLinkOwner(info)
+				}
+				out = append(out, StalePath{File: path, Path: target, Owner: owner})
+			}
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].File < out[j].File })
