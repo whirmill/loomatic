@@ -511,6 +511,12 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 			order, holderWhy = []placement.Machine{{Label: machine, Weight: 1}}, "holds branch "+args.WtBranch+": "+who
 			return p.reserveLocked(machine)
 		}
+		// Again under the lock: a start here that made the branch after the check above and settled before this
+		// lock (its flight gone, the branch made first) holds it here; never a second holder elsewhere (#407).
+		if showRef(repo, "refs/heads/"+args.WtBranch) {
+			holderWhy = "branch " + args.WtBranch + " is here"
+			return nil
+		}
 		order = config.Order(openLanes(args.Name, config), args.Arch, nil)
 		if len(order) == 0 {
 			return nil

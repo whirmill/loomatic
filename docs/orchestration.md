@@ -878,7 +878,8 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
 
 - **Stays here, with no SSH call:** policy off, `--local`, a role of another class (writer, coordinator) or none, no
   `--wt-branch`, `--resume`, an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that
-  exists here, and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
+  exists here (asked again under the placement lock, after the holders: a start here that made it meanwhile keeps it
+  here), and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
   release). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
 - **A taken name** (a record, pointer or pending pointer here, or another start of it in flight; for a start staying
   here, a live agent of that name too) is refused before any probe, reservation or `PLACEMENT:` record; of two starts
