@@ -165,8 +165,8 @@ repository and may be a remote URL, `host/owner/repo` (this machine's one clone 
 checkout's path. It runs `lane env-files --machine <label>` (unlisted) with the request on its stdin, and lane sends it
 as the envelope's payload over the forwarding channel ([Forwarding](#forwarding)): the files travel on stdin only,
 never on a command line nor in a file there. The target checks every path itself (the selection by name, its own
-clone's ignore rules, an existing real directory, never a nested repository or a symbolic link) and writes byte for
-byte at mode 0600 inside that clone only; a file that differs there is kept (exit 1, its key names listed) unless
+clone's ignore rules, an existing real directory, never a Git directory, a nested repository or a symbolic link) and
+writes byte for byte at mode 0600 inside that clone only; a file that differs there is kept (exit 1, its key names listed) unless
 `--overwrite`, which first keeps its earlier bytes there in
 `~/.local/state/loomatic/wt-env/backups/<origin>/<time>/<path>` (`<origin>` one directory, `/` written `%2F`; 0600;
 `<time>-1`, `-2`, ... never over an earlier backup), never beside the file, where it would itself look like an env
@@ -174,7 +174,8 @@ file. Only a root or a coordinator lane pushes; never automatically, never from 
 `wt-env status --machine <label> [<origin>...]` says per file `same`, `differs` (keys only here, only there, changed),
 `missing there` or `missing here` (its key names there), exit 3 when anything is not the same: it sends each file's and
 each value's HMAC-SHA256 with a one-time random key, the target compares and answers with states and key names only,
-so neither a value nor a digest comes back. `--json` prints either outcome as JSON.
+so neither a value nor a digest comes back; the target reads only a file a push would write there (the same checks),
+any other is `refused`. `--json` prints either outcome as JSON alone on stdout (the files left out on stderr).
 
 ## 3. Assignment, result file and checkpoints
 
@@ -659,8 +660,8 @@ A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'`
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route, a command's own
 payload: `env-files`' wt-env request, never written to a file there); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one) needs interface 3 on both machines; every other command is sent as interface 2, which a target still
-serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
+a pending one) and an `env-files` need interface 3 on both machines; every other command is sent as interface 2, which
+a target still serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,

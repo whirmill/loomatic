@@ -15,7 +15,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/envfiles"
@@ -108,9 +111,42 @@ func (t *tool) sources(args []string) ([]source, error) {
 	return found, nil
 }
 
+// notice says a line of push or status: on stdout, or on stderr with --json, whose stdout is only JSON (review
+// finding 3).
+func (t *tool) notice(asJSON bool, format string, args ...any) {
+	if asJSON {
+		fmt.Fprintf(t.deps.Stderr, "wt-env: "+format+"\n", args...)
+		return
+	}
+	t.say(format, args...)
+}
+
+// shown is a string the target answered, its control characters escaped: a crafted answer never drives this
+// terminal (review hardening note 1).
+func shown(text string) string {
+	var out strings.Builder
+	for _, r := range text {
+		if unicode.IsControl(r) || r == utf8.RuneError || unicode.Is(unicode.Cf, r) {
+			quoted := strconv.QuoteRune(r)
+			out.WriteString(quoted[1 : len(quoted)-1])
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+func shownAll(texts []string) []string {
+	out := make([]string, len(texts))
+	for index, text := range texts {
+		out[index] = shown(text)
+	}
+	return out
+}
+
 // selected are the checkout's files wt-env sends or compares, read confined to it; staging and production ones are
 // named and left out.
-func (t *tool) selected(checkout string) ([]string, map[string][]byte, error) {
+func (t *tool) selected(checkout string, asJSON bool) ([]string, map[string][]byte, error) {
 	files, err := envfiles.Candidates(t.git, checkout)
 	if err != nil {
 		return nil, nil, err
@@ -119,10 +155,10 @@ func (t *tool) selected(checkout string) ([]string, map[string][]byte, error) {
 	data := map[string][]byte{}
 	for _, file := range files {
 		if file.Name.Restricted {
-			t.say("leaving out %s: it names staging or production", file.Path)
+			t.notice(asJSON, "leaving out %s: it names staging or production", file.Path)
 			continue
 		}
-		bytes, ok, err := envfiles.ReadFile(checkout, file.Path)
+		bytes, ok, err := envfiles.ReadFileMax(checkout, file.Path, envfiles.MaxFile)
 		if err != nil {
 			return nil, nil, fmt.Errorf("cannot read %s in %s: %w", file.Path, checkout, err)
 		}
@@ -130,8 +166,8 @@ func (t *tool) selected(checkout string) ([]string, map[string][]byte, error) {
 			continue // gone or replaced by a link since Candidates
 		}
 		if len(bytes) > envfiles.MaxFile {
-			return nil, nil, refuse("%s is %d bytes, above the %d-byte bound of a .env file; nothing was sent",
-				file.Path, len(bytes), envfiles.MaxFile)
+			return nil, nil, refuse("%s is above the %d-byte bound of a .env file; nothing was sent", file.Path,
+				envfiles.MaxFile)
 		}
 		paths = append(paths, file.Path)
 		data[file.Path] = bytes
@@ -175,7 +211,7 @@ func keyList(label string, keys []string) string {
 	if len(keys) == 0 {
 		return ""
 	}
-	return "; " + label + ": " + strings.Join(keys, ", ")
+	return "; " + label + ": " + strings.Join(shownAll(keys), ", ")
 }
 
 func keyChanges(outcome envfiles.Outcome) string {
@@ -191,12 +227,12 @@ func (t *tool) push(machine string, overwrite, asJSON bool, args []string) (int,
 	code := 0
 	results := []*envfiles.Response{}
 	for _, item := range sources {
-		paths, data, err := t.selected(item.checkout)
+		paths, data, err := t.selected(item.checkout, asJSON)
 		if err != nil {
 			return 0, err
 		}
 		if len(paths) == 0 {
-			t.say("nothing to send from %s", item.checkout)
+			t.notice(asJSON, "nothing to send from %s", item.checkout)
 			continue
 		}
 		request := &envfiles.Request{Op: envfiles.OpPush, Origin: item.origin, Overwrite: overwrite}
@@ -214,21 +250,22 @@ func (t *tool) push(machine string, overwrite, asJSON bool, args []string) (int,
 		if asJSON {
 			continue
 		}
-		where := machine + ":" + response.Clone
+		where := machine + ":" + shown(response.Clone)
 		for _, file := range response.Files {
+			rel := shown(file.Path)
 			switch file.State {
 			case envfiles.Written:
-				t.say("sent %s to %s (%d keys)", file.Path, where, len(file.Keys))
+				t.say("sent %s to %s (%d keys)", rel, where, len(file.Keys))
 			case envfiles.Same:
-				t.say("%s: already the same in %s", file.Path, where)
+				t.say("%s: already the same in %s", rel, where)
 			case envfiles.Differs:
 				t.say("%s: differs in %s, not overwritten (--overwrite replaces it, keeping a backup there)%s",
-					file.Path, where, keyChanges(file))
+					rel, where, keyChanges(file))
 			case envfiles.Replaced:
-				t.say("replaced %s in %s%s; its earlier bytes are kept there in %s", file.Path, where,
-					keyChanges(file), file.Backup)
+				t.say("replaced %s in %s%s; its earlier bytes are kept there in %s", rel, where,
+					keyChanges(file), shown(file.Backup))
 			default:
-				t.say("not sent %s to %s: %s", file.Path, where, file.Reason)
+				t.say("not sent %s to %s: %s", rel, where, shown(file.Reason))
 			}
 		}
 	}
@@ -246,7 +283,7 @@ func (t *tool) status(machine string, asJSON bool, args []string) (int, error) {
 	code := 0
 	results := []*envfiles.Response{}
 	for _, item := range sources {
-		paths, data, err := t.selected(item.checkout)
+		paths, data, err := t.selected(item.checkout, asJSON)
 		if err != nil {
 			return 0, err
 		}
@@ -272,22 +309,23 @@ func (t *tool) status(machine string, asJSON bool, args []string) (int, error) {
 		if asJSON {
 			continue
 		}
-		where := machine + ":" + response.Clone
+		where := machine + ":" + shown(response.Clone)
 		if len(response.Files) == 0 {
 			t.say("no .env files in %s or %s", item.checkout, where)
 		}
 		for _, file := range response.Files {
+			rel := shown(file.Path)
 			switch file.State {
 			case envfiles.Same:
-				t.say("%s: same in %s", file.Path, where)
+				t.say("%s: same in %s", rel, where)
 			case envfiles.Differs:
-				t.say("%s: differs in %s%s", file.Path, where, keyChanges(file))
+				t.say("%s: differs in %s%s", rel, where, keyChanges(file))
 			case envfiles.MissingThere:
-				t.say("%s: missing in %s", file.Path, where)
+				t.say("%s: missing in %s", rel, where)
 			case envfiles.MissingHere:
-				t.say("%s: missing here, present in %s; keys there: %s", file.Path, where, joinOr(file.Keys, "none"))
+				t.say("%s: missing here, present in %s; keys there: %s", rel, where, joinOr(shownAll(file.Keys), "none"))
 			default:
-				t.say("%s: not compared: %s", file.Path, file.Reason)
+				t.say("%s: not compared: %s", rel, shown(file.Reason))
 			}
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -338,6 +339,49 @@ func backUp(home, origin, stamp, rel string, data []byte) (string, error) {
 	return "", fmt.Errorf("no free name to keep the backup of %s", rel)
 }
 
+// comparableThere is why a status does not read rel in the clone ("" when it does), a push's checks read-only (review
+// finding 2): a selected name; every directory of it that exists there a real one (never a symbolic link nor a file)
+// and no other repository; the file, when there, a regular one; a path the clone's Git ignores. A directory that is
+// simply absent there leaves the file missing there.
+func comparableThere(git Git, root *os.Root, clone, rel string) (string, error) {
+	if why := sendable(rel); why != "" {
+		return why, nil
+	}
+	parts, _ := relParts(rel)
+	for index := 1; index < len(parts); index++ {
+		dir := filepath.Join(parts[:index]...)
+		info, err := root.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() { // a symbolic link's mode is never a directory
+			return "its directory " + filepath.ToSlash(dir) + " is a symbolic link or a file there", nil
+		}
+		if _, err := root.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return "its directory " + filepath.ToSlash(dir) + " is another Git repository there", nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	info, err := Lstat(root, rel)
+	switch {
+	case errors.Is(err, ErrUnreachable):
+	case err != nil:
+		return "", err
+	case !info.Mode().IsRegular():
+		return "it exists there and is not a regular file", nil
+	}
+	if ignored, err := ignoredThere(git, clone, rel); err != nil {
+		return "", err
+	} else if !ignored {
+		return "the clone's Git does not ignore it there (it could be committed)", nil
+	}
+	return "", nil
+}
+
 // status compares the sender's files (their digests with the request's one-time key) with the clone's, and lists the
 // clone's selected files the sender lacks.
 func status(git Git, root *os.Root, clone string, request *Request, response *Response) error {
@@ -349,7 +393,9 @@ func status(git Git, root *os.Root, clone string, request *Request, response *Re
 	for _, file := range request.Files {
 		sent[file.Path] = true
 		rel := file.Path
-		if why := sendable(rel); why != "" {
+		if why, err := comparableThere(git, root, clone, rel); err != nil {
+			return fmt.Errorf("cannot examine %s there: %w", rel, err)
+		} else if why != "" {
 			response.Files = append(response.Files, refusedOutcome(rel, why))
 			continue
 		}

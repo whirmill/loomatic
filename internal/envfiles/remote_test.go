@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,6 +144,12 @@ func TestServePushWritesOnlySelectedIgnoredFilesMode0600(t *testing.T) {
 		".env.tracked":    "TRACKED=" + remoteSentinel + "\n",
 		"linked/.env":     "THROUGH_LINK=" + remoteSentinel + "\n",
 		"nested/.env":     "NESTED=" + remoteSentinel + "\n",
+		// Never inside the clone's Git directory or a nested repository's (review finding 1), whatever its case.
+		".git/.env":             "GIT_DIR=" + remoteSentinel + "\n",
+		".git/refs/heads/x.env": "REF=" + remoteSentinel + "\n",
+		".git/hooks/.env":       "HOOK=" + remoteSentinel + "\n",
+		".GIT/.env":             "GIT_CASE=" + remoteSentinel + "\n",
+		"nested/.git/.env":      "NESTED_GIT=" + remoteSentinel + "\n",
 	}
 	all := map[string]string{}
 	for rel, text := range sent {
@@ -169,7 +176,7 @@ func TestServePushWritesOnlySelectedIgnoredFilesMode0600(t *testing.T) {
 		}
 	}
 	for _, rel := range []string{".env.example", ".env.production", ".env.Staging", "notes.txt", "nested/.env",
-		"missing/.env", ".env.shared"} {
+		"missing/.env", ".env.shared", ".git/.env", ".git/refs/heads/x.env", ".git/hooks/.env", "nested/.git/.env"} {
 		if _, err := os.Lstat(filepath.Join(f.clone, filepath.FromSlash(rel))); err == nil {
 			t.Errorf("%s was written", rel)
 		}
@@ -280,6 +287,190 @@ func TestServeStatusComparesWithoutValuesOrDigests(t *testing.T) {
 	if _, err := Serve(f.git, f.clone, f.home, &Request{Op: OpStatus, Origin: "github.com/acme/widget"}, remoteNow); err == nil {
 		t.Fatal("a status without its key")
 	}
+}
+
+// A status reads there only what a push would write there (review findings 1 and 2): never inside the clone's Git
+// directory or a nested repository, never a tracked or unignored file, never through a symbolic link; each is
+// refused, unread, while a path whose directory is simply absent there is missing there.
+func TestServeStatusRechecksTheSelectionThere(t *testing.T) {
+	f := remoteSetUp(t)
+	body := "API_TOKEN=" + remoteSentinel + "\n"
+	f.write(".git/.env", body)
+	f.write(".env.shared", body)
+	f.write("nested/.env", body)
+	f.write(".env.tracked", body) // tracked: its committed bytes differ, its working bytes are the sent ones
+	outside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(f.clone))), "outside")
+	if err := os.WriteFile(filepath.Join(outside, ".env"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, ".env"), filepath.Join(f.clone, "leaf.env")); err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	request := &Request{Op: OpStatus, Origin: "github.com/acme/widget", Key: key}
+	refused := []string{".git/.env", ".GIT/.env", ".env.shared", ".env.tracked", "nested/.env", "nested/.git/.env",
+		"linked/.env", "leaf.env"}
+	for _, rel := range refused {
+		request.Files = append(request.Files, Probe(key, rel, []byte(body)))
+	}
+	request.Files = append(request.Files, Probe(key, "missing/.env", []byte(body)))
+	outcomes := byPath(f.serve(request))
+	for _, rel := range refused {
+		if outcomes[rel].State != Refused || outcomes[rel].Reason == "" {
+			t.Errorf("%s: %+v, want refused with a reason", rel, outcomes[rel])
+		}
+	}
+	if outcomes["missing/.env"].State != MissingThere {
+		t.Errorf("missing/.env: %+v, want missing there", outcomes["missing/.env"])
+	}
+	for rel, outcome := range outcomes {
+		if outcome.State == MissingHere {
+			t.Errorf("%s listed from there: %+v", rel, outcome) // nothing there but what was sent is a candidate
+		}
+	}
+}
+
+// A component naming a Git directory is refused in every case, and with the characters HFS+ ignores in a name.
+func TestRelPartsRefusesAGitDirectory(t *testing.T) {
+	for _, rel := range []string{".git", ".git/.env", "a/.Git/b.env", ".GIT/.env", ".g\u200cit/.env", ".git\ufeff/.env"} {
+		if _, err := relParts(rel); err == nil {
+			t.Errorf("%q was accepted", rel)
+		}
+	}
+	for _, rel := range []string{".env", ".github/.env", "a/.gitkeep.env", "git/.env"} {
+		if _, err := relParts(rel); err != nil {
+			t.Errorf("%q: %v", rel, err)
+		}
+	}
+}
+
+// A symbolic link at the file's place there is refused and left as it is, dangling or not, with or without
+// --overwrite; nothing is written where it points.
+func TestServePushRefusesALeafSymbolicLinkThere(t *testing.T) {
+	f := remoteSetUp(t)
+	outside := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(f.clone))), "outside")
+	if err := os.WriteFile(filepath.Join(outside, "target.env"), []byte("KEEP=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{".env": filepath.Join(outside, "target.env"), ".env.local": filepath.Join(outside, "none.env")}
+	for rel, target := range links {
+		if err := os.Symlink(target, filepath.Join(f.clone, rel)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, overwrite := range []bool{false, true} {
+		outcomes := byPath(f.serve(push(overwrite, map[string]string{".env": "A=" + remoteSentinel + "\n",
+			".env.local": "B=" + remoteSentinel + "\n"})))
+		for rel, target := range links {
+			if outcomes[rel].State != Refused {
+				t.Errorf("overwrite %v, %s: %+v", overwrite, rel, outcomes[rel])
+			}
+			if got, err := os.Readlink(filepath.Join(f.clone, rel)); err != nil || got != target {
+				t.Errorf("overwrite %v: the link %s was replaced (%q %v)", overwrite, rel, got, err)
+			}
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(outside, "target.env")); string(data) != "KEEP=1\n" {
+		t.Fatalf("written through the link: %q", data)
+	}
+	if _, err := os.Lstat(filepath.Join(outside, "none.env")); err == nil {
+		t.Fatal("written where a dangling link points")
+	}
+	if dir, _ := BackupDir(f.home, "github.com/acme/widget"); exists(dir) {
+		t.Fatal("a backup was kept of a link")
+	}
+}
+
+// A file there that cannot be read fails the push closed: no overwrite, no backup, its bytes as they were.
+func TestServePushFailsClosedOnAnUnreadableFileThere(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a mode-0000 file")
+	}
+	f := remoteSetUp(t)
+	f.write(".env", "OLD=1\n")
+	name := filepath.Join(f.clone, ".env")
+	if err := os.Chmod(name, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(name, 0o600)
+	for _, overwrite := range []bool{false, true} {
+		if _, err := Serve(f.git, f.clone, f.home, push(overwrite, map[string]string{".env": "NEW=1\n"}),
+			remoteNow); err == nil {
+			t.Fatalf("overwrite %v: an unreadable file there was not an error", overwrite)
+		}
+	}
+	os.Chmod(name, 0o600)
+	if got, mode := f.read(".env"); got != "OLD=1\n" || mode != 0 && mode != 0o600 {
+		t.Fatalf("changed: %q %o", got, mode)
+	}
+	if dir, _ := BackupDir(f.home, "github.com/acme/widget"); exists(dir) {
+		t.Fatal("a backup was kept")
+	}
+}
+
+// Concurrent pushes with --overwrite to one file are serialized by the clone's wt-env lock: every earlier version is
+// kept in its own backup (never one over another, all in the same second), the file ends as one of the sent ones.
+func TestServeConcurrentOverwritesKeepEveryVersion(t *testing.T) {
+	f := remoteSetUp(t)
+	f.write(".env", "V=original\n")
+	const writers = 8
+	sent := map[string]bool{}
+	errs := make(chan error, writers)
+	for index := range writers {
+		text := fmt.Sprintf("V=%d\n", index)
+		sent[text] = true
+		go func() {
+			_, err := Serve(f.git, f.clone, f.home, push(true, map[string]string{".env": text}), remoteNow)
+			errs <- err
+		}()
+	}
+	for range writers {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, _ := BackupDir(f.home, "github.com/acme/widget")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[string]bool{}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name(), ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if versions[string(data)] {
+			t.Fatalf("one version backed up twice: %q", data)
+		}
+		versions[string(data)] = true
+	}
+	final, _ := f.read(".env")
+	versions[final] = true
+	if !versions["V=original\n"] || len(versions) != writers+1 || !sent[final] {
+		t.Fatalf("%d backups, final %q: %v", len(entries), final, versions)
+	}
+}
+
+// ReadFileMax reads at most one byte past its bound: a file above it is seen as such without being held whole
+// (review hardening note 2).
+func TestReadFileMaxStopsPastItsBound(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".env"), make([]byte, 2*MaxFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if data, ok, err := ReadFileMax(dir, ".env", MaxFile); err != nil || !ok || len(data) != MaxFile+1 {
+		t.Fatalf("read %d bytes, %v %v; want %d", len(data), ok, err, MaxFile+1)
+	}
+	if data, ok, err := ReadFile(dir, ".env"); err != nil || !ok || len(data) != 2*MaxFile {
+		t.Fatalf("unbounded: %d bytes, %v %v", len(data), ok, err)
+	}
+}
+
+func exists(name string) bool {
+	_, err := os.Lstat(name)
+	return err == nil
 }
 
 // Serve runs only in a primary checkout, and refuses a request naming a path twice.

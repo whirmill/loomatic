@@ -48,6 +48,10 @@ func fakeLane(argv []string) int {
 	}
 	fmt.Fprintf(log, "%s\t%s\t%s\n", strings.Join(argv, "\x1f"), request.Op, strings.Join(paths, ","))
 	log.Close()
+	if answer := os.Getenv("FAKE_LANE_ANSWER"); answer != "" { // a crafted target's answer
+		fmt.Println(strings.ReplaceAll(answer, "OP", request.Op))
+		return 1
+	}
 	found, err := clones.Locate(os.Getenv("FAKE_PEER_SOURCES"), request.Origin)
 	if err != nil || len(found) != 1 {
 		fmt.Fprintf(os.Stderr, "lane env-files: no clone of %s there (%v)\n", request.Origin, err)
@@ -208,6 +212,70 @@ func TestPushKeepsADifferingFileThereUnlessOverwrite(t *testing.T) {
 	if strings.Contains(f.stdout+f.stderr, sentinel) || !strings.Contains(f.stdout, `"state": "same"`) {
 		t.Fatalf("stdout: %s", f.stdout)
 	}
+	jsonOnly(t, f.stdout)
+}
+
+// jsonOnly fails unless stdout is one JSON object and nothing else (review finding 3).
+func jsonOnly(t *testing.T, stdout string) map[string]any {
+	t.Helper()
+	var value map[string]any
+	if err := json.Unmarshal([]byte(stdout), &value); err != nil {
+		t.Fatalf("stdout is not only JSON (%v):\n%s", err, stdout)
+	}
+	return value
+}
+
+// --json prints only JSON on stdout (review finding 3): the files left out (staging, production) and a checkout with
+// nothing to send are said on stderr.
+func TestPushAndStatusJSONIsOnlyJSON(t *testing.T) {
+	f := setUp(t)
+	f.withPeer()
+	f.expect(f.wtenv(f.tree, "push", "--machine", "box2", "--json"), 0)
+	if results := jsonOnly(t, f.stdout)["results"]; results == nil || len(results.([]any)) != 0 {
+		t.Fatalf("results: %v", results)
+	}
+	if !strings.Contains(f.stderr, "nothing to send from "+f.primary) {
+		t.Fatalf("stderr: %s", f.stderr)
+	}
+	f.primaryFiles()
+	for _, op := range []string{"push", "status"} {
+		f.wtenv(f.tree, op, "--machine", "box2", "--json")
+		jsonOnly(t, f.stdout)
+		if !strings.Contains(f.stderr, "leaving out .env.production: it names staging or production") {
+			t.Fatalf("%s stderr: %s", op, f.stderr)
+		}
+	}
+}
+
+// A file above the bound is refused before lane runs: nothing is sent.
+func TestPushRefusesAFileAboveTheBound(t *testing.T) {
+	f := setUp(t)
+	p := f.withPeer()
+	f.write(f.primary, ".env", strings.Repeat("A", envfiles.MaxFile+1))
+	f.expect(f.wtenv(f.tree, "push", "--machine", "box2"), ExitFail)
+	if !strings.Contains(f.stderr, ".env is above the 1048576-byte bound of a .env file; nothing was sent") ||
+		len(p.calls(t)) != 0 {
+		t.Fatalf("stderr: %s", f.stderr)
+	}
+}
+
+// A target's answer is printed with its control characters escaped: a crafted path, clone, backup or reason never
+// drives this terminal (review hardening note 1).
+func TestPushAndStatusEscapeControlCharactersFromTheTarget(t *testing.T) {
+	f := setUp(t)
+	f.withPeer()
+	f.primaryFiles()
+	evil := `\u001b]0;pwn\u0007\u001b[2J` // JSON escapes: the decoded strings hold the control characters
+	answer := `{"op": "OP", "origin": "github.com/acme/widget", "clone": "/x` + evil + `", "files": [` +
+		`{"path": ".env` + evil + `", "state": "refused", "reason": "r` + evil + `"},` +
+		`{"path": "a.env", "state": "replaced", "backup": "/b` + evil + `", "changed_keys": ["K` + evil + `"]}]}`
+	f.env = gokit.With(f.env, "FAKE_LANE_ANSWER="+answer)
+	for _, op := range []string{"push", "status"} {
+		f.wtenv(f.tree, op, "--machine", "box2")
+		if strings.ContainsAny(f.stdout+f.stderr, "\x1b\x07") || !strings.Contains(f.stdout, `\x1b]0;pwn\a`) {
+			t.Fatalf("%s printed a control character:\n%q", op, f.stdout+f.stderr)
+		}
+	}
 }
 
 // Acceptance (#411 d2): status says per file same, differs (key names), missing there or missing here, compared
@@ -245,6 +313,7 @@ func TestStatusComparesPerFileWithoutValues(t *testing.T) {
 	if !strings.Contains(f.stdout, `"state": "missing_here"`) {
 		t.Fatalf("json: %s", f.stdout)
 	}
+	jsonOnly(t, f.stdout)
 	calls := p.calls(t)
 	if last := calls[len(calls)-1]; last[1] != envfiles.OpStatus || last[2] != ".env,.env.local,app.env,apps/web/.env" {
 		t.Fatalf("status call %q", last)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -245,4 +246,81 @@ func TestEnvFilesNamesATargetWithoutTheCommand(t *testing.T) {
 			t.Fatal(older)
 		}
 	})
+}
+
+// envFilesThere runs `lane forwarded --interface iface` as box2 with a crafted env-files envelope (payload omitted
+// when nil).
+func (f *forward) envFilesThere(iface int, argv []string, payload any) laneRun {
+	f.t.Helper()
+	envelope := map[string]any{"interface": iface, "nonce": strings.Repeat("cd", 16), "argv": argv, "backend": "herdr",
+		"caller": map[string]any{"machine": "mac", "pane": "w9:p1", "target": "box2"}, "files": []any{},
+		"cursors": map[string]any{}, "expect": map[string]any{}, "held": false}
+	if payload != nil {
+		envelope["payload"] = payload
+	}
+	line, _ := json.Marshal(envelope)
+	var out laneRun
+	f.withConstants(map[string]any{"mux_lane.forwarding.MACHINE_LABEL": "box2"}, func() {
+		var kept []string
+		for _, entry := range f.env("XDG_STATE_HOME="+filepath.Dir(f.peer), "XDG_CONFIG_HOME="+f.base+"/peer-config",
+			"HOME="+f.peerHome, "FAKE_ON_PEER=1", "SOURCES_ROOT=", "GIT_ALLOW_PROTOCOL=file") {
+			if !strings.HasPrefix(entry, "HERDR_PANE_ID=") && !strings.HasPrefix(entry, "HERDR_SOCKET_PATH=") {
+				kept = append(kept, entry)
+			}
+		}
+		out = runInput(f.t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(iface)}, kept, string(line)+"\n")
+	})
+	return out
+}
+
+// env-files needs the current forwarding interface on both machines (review finding 4): an older caller is named for
+// the sync, whether through its own lane or a crafted envelope, and nothing is written there.
+func TestEnvFilesNeedsTheCurrentInterfaceOnBothMachines(t *testing.T) {
+	f := newForward(t)
+	clone := f.peerClone()
+	old := ForwardInterfaceFloor
+	request := map[string]any{"op": "push", "origin": "github.com/example-user/example-repo",
+		"files": []any{map[string]any{"path": ".env.local", "b64": base64.StdEncoding.EncodeToString([]byte("A=1\n"))}}}
+	crafted := f.envFilesThere(old, []string{"env-files"}, request)
+	if crafted.code == 0 || !strings.Contains(crafted.stdout+crafted.stderr, "speaks forwarding interface 3, the caller "+
+		strconv.Itoa(old)) || exists(clone+"/.env.local") {
+		t.Fatal("an older caller's env-files was served", crafted)
+	}
+	payload, _ := json.Marshal(pushRequest(false, map[string]string{".env.local": "A=1\n"}))
+	viaLane := runInput(t, f.bin+"/other-lane", []string{"env-files", "--machine=box2"},
+		f.env("FAKE_INTERFACE="+strconv.Itoa(old), "SOURCES_ROOT=", "GIT_ALLOW_PROTOCOL=file"), string(payload))
+	if viaLane.code == 0 || !strings.Contains(viaLane.stdout+viaLane.stderr, "speaks forwarding interface 3, this machine "+
+		strconv.Itoa(old)) || exists(clone+"/.env.local") {
+		t.Fatal("an older lane's env-files was served", viaLane)
+	}
+	if served := f.envFilesThere(ForwardInterface(), []string{"env-files"}, request); served.code != 0 ||
+		!exists(clone+"/.env.local") {
+		t.Fatal("the current interface's env-files", served)
+	}
+}
+
+// A crafted env-files envelope is refused there before anything is read or written: one hopping on to a third
+// machine, one without its request, one whose origin is not normalized.
+func TestEnvFilesRefusesACraftedEnvelopeThere(t *testing.T) {
+	f := newForward(t)
+	clone := f.peerClone()
+	request := func(origin string) map[string]any {
+		return map[string]any{"op": "push", "origin": origin, "files": []any{map[string]any{"path": ".env.local",
+			"b64": base64.StdEncoding.EncodeToString([]byte("A=1\n"))}}}
+	}
+	for _, test := range []struct {
+		argv    []string
+		payload any
+		words   string
+	}{
+		{[]string{"env-files", "--machine=box3"}, request("github.com/example-user/example-repo"), "--machine box3 is refused here"},
+		{[]string{"env-files"}, nil, "the env-files envelope carries no wt-env request"},
+		{[]string{"env-files"}, request("https://github.com/example-user/example-repo.git"), "names no normalized origin"},
+		{[]string{"env-files"}, request("../example-repo"), "names no normalized origin"},
+	} {
+		out := f.envFilesThere(ForwardInterface(), test.argv, test.payload)
+		if out.code == 0 || !strings.Contains(out.stdout+out.stderr, test.words) || exists(clone+"/.env.local") {
+			t.Errorf("%v: %+v", test.argv, out)
+		}
+	}
 }
