@@ -49,10 +49,10 @@ func TestAChainIsReadInOrderAndOneRouteIsItsSugar(t *testing.T) {
 	if err != nil || chainFields(chains.Get("review")) != "pi|google-ai-ultra/gemini-4-neon|high,agy|gemini-4-neon-high|,codex|gpt-6.1-sol|" {
 		t.Fatal(chains, err)
 	}
-	if sugar, _ := LoadTable(r.table("[roles.review]\nkind = \"agy\"\n")); chainFields(sugar.Get("review")) != "agy||" {
+	if sugar, _ := LoadTable(r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")); chainFields(sugar.Get("review")) != "agy|gemini-4-neon-high|" {
 		t.Fatal(sugar)
 	}
-	if inline, _ := LoadTable(r.table("[roles.review]\nroutes = [{kind = \"agy\"}, {kind = \"codex\"}]\n")); chainFields(inline.Get("review")) != "agy||,codex||" {
+	if inline, _ := LoadTable(r.table("[roles.review]\nroutes = [{kind = \"agy\", model = \"gemini-4-neon-high\"}, {kind = \"codex\", model = \"gpt-6.1-sol\"}]\n")); chainFields(inline.Get("review")) != "agy|gemini-4-neon-high|,codex|gpt-6.1-sol|" {
 		t.Error(inline)
 	}
 }
@@ -85,7 +85,7 @@ func TestALegacyFallbackIsReadAsAChainOfTwoWithADeprecationWarning(t *testing.T)
 func TestARefusedLegacyFallbackIsNamedAsWrittenAndNotWarnedAbout(t *testing.T) {
 	r := newRoutingTables(t)
 	primary := "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\nkind = \"pi\"\n"
-	for _, test := range [][2]string{{"openrouter/vendor/model-b", "[roles.review.fallback]: metered route pi openrouter/"},
+	for _, test := range [][2]string{{"openrouter/openai/model-b", "[roles.review.fallback]: metered route pi openrouter/"},
 		{"gemini-4-neon", "[roles.review.fallback]: a pi fallback is <provider>/<model>"}} {
 		var err error
 		warned := captureStderr(func() { _, err = LoadTable(r.table(primary + "model = \"" + test[0] + "\"\n")) })
@@ -131,8 +131,8 @@ func TestChainRefusals(t *testing.T) {
 		cases = append(cases, [2]string{entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + model + "\"\n", "entry 2: a pi fallback is <provider>/<model>"})
 	}
 	for _, provider := range []string{"openrouter", "anthropic", "openai", "zai", "google", "google-vertex", "amazon-bedrock", "xai", "my-proxy", "OpenRouter"} {
-		cases = append(cases, [2]string{entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + provider + "/some-model\"\n",
-			"entry 2: metered route pi " + provider + "/some-model (provider " + provider + " is no subscription"})
+		cases = append(cases, [2]string{entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + provider + "/gpt-some-model\"\n",
+			"entry 2: metered route pi " + provider + "/gpt-some-model (provider " + provider + " is no subscription"})
 	}
 	for _, test := range cases {
 		var err error
@@ -141,10 +141,11 @@ func TestChainRefusals(t *testing.T) {
 			t.Errorf("%q: %v", test[1], err)
 		}
 	}
-	listed := "[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\nprovider = \"zai\"\nmodel = \"m\"\n"
-	for _, test := range [][2]string{{"openai-codex/gpt-6.1-sol", ""}, {"google-ai-ultra/gemini-4-carbon", ""}, {"OpenAI-Codex/gpt-6.1-sol", ""},
-		{"zai/m", listed}, {"zai/m:high", listed}} {
-		allowed, err := LoadTable(r.table(test[1] + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter/some-model\"\n" +
+	listed := "[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\nprovider = \"zai\"\nmodel = \"gpt-m\"\n"
+	// Entry 1 is metered only before a metered entry (TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable).
+	for _, test := range [][3]string{{"openai-codex/gpt-6.1-sol", "", "google-ai-ultra"}, {"google-ai-ultra/gemini-4-carbon", "", "openai-codex"},
+		{"OpenAI-Codex/gpt-6.1-sol", "", "google-ai-ultra"}, {"zai/gpt-m", listed, "openrouter"}, {"zai/gpt-m:high", listed, "openrouter"}} {
+		allowed, err := LoadTable(r.table(test[1] + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[2] + "/gpt-some-model\"\n" +
 			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[0] + "\"\n"))
 		if err != nil || allowed.Get("review")[1].Model != test[0] {
 			t.Errorf("%s: %v", test[0], err)
@@ -154,7 +155,7 @@ func TestChainRefusals(t *testing.T) {
 
 // planOf is the plan of role review with flags.
 func planOf(path string, change func(*RoleArgs)) (*RoutePlan, error) {
-	args := &RoleArgs{Role: "review"}
+	args := &RoleArgs{Role: "review", Author: []string{"other"}}
 	if change != nil {
 		change(args)
 	}
@@ -166,7 +167,7 @@ func intPtr(n int) *int { return &n }
 func TestThePlanNeverChangesArgsAndSaysHowItWalks(t *testing.T) {
 	r := newRoutingTables(t)
 	path := r.table(reviewChain2)
-	args := &RoleArgs{Role: "review"}
+	args := &RoleArgs{Role: "review", Author: []string{"other"}}
 	found, err := Plan(args, path)
 	if err != nil || args.Kind != "" || found.Mode != "auto" || found.OffReason != "" || found.Pinned != 0 ||
 		found.Line(0) != "role review: pi / google-ai-ultra/gemini-4-neon / high (from "+path+")" ||
@@ -191,7 +192,7 @@ func TestThePlanNeverChangesArgsAndSaysHowItWalks(t *testing.T) {
 	if resumed, _ := planOf(path, func(a *RoleArgs) { a.Resume = &session }); resumed.Mode != "off" {
 		t.Fatal(resumed)
 	}
-	bare := r.table("[roles.review]\nkind = \"agy\"\n")
+	bare := r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")
 	if none, _ := planOf(bare, nil); none.Mode != "off" || none.OffReason != "none declared" {
 		t.Error(none)
 	}
@@ -199,7 +200,7 @@ func TestThePlanNeverChangesArgsAndSaysHowItWalks(t *testing.T) {
 
 func TestFlagRefusals(t *testing.T) {
 	r := newRoutingTables(t)
-	path, bare := r.table(reviewChain2), r.table("[roles.review]\nkind = \"agy\"\n")
+	path, bare := r.table(reviewChain2), r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")
 	session := "sess-1"
 	for _, test := range []struct {
 		path   string

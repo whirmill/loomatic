@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -88,7 +89,9 @@ func loadConfig() error {
 var Shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 
 // ErrorLine is a harness error at the bottom of a settled lane's screen, by the harness's own markers only
-// (config.ERROR_LINE: Python's re.match, case-insensitive).
+// (config.ERROR_LINE: Python's re.match, case-insensitive). The safeguard refusals ("Claude's safeguards flagged this
+// message and stopped the reply", "Safeguards flagged this message", "This model's safeguards flagged this message.
+// ...") are strings of the claude 2.1.354 binary: a content refusal, never a quota event (no quota.go detector).
 var ErrorLine = regexp.MustCompile(`(?i)^(?:■\s*\S` +
 	`|⚠\x{fe0f}?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b` +
 	`|(?:⎿\s*)?(?:API Error\b` +
@@ -96,6 +99,7 @@ var ErrorLine = regexp.MustCompile(`(?i)^(?:■\s*\S` +
 	`|You've hit your (?:usage |weekly )?limit\b` +
 	`|Invalid API key\b|Please run /login\b|Not logged in\b` +
 	`|There's an issue with the selected model\b` +
+	`|(?:(?:Claude|This model)'s )?safeguards flagged this message\b` +
 	`|.*\bmodel\b.*\b(?:is not supported|does not exist)\b))`)
 
 var (
@@ -195,11 +199,54 @@ const AsyncRefusal = "refused: this runs as `... &` inside a compound shell comm
 	"(LANE_ASYNC_OK=1 skips this check for a harness that ignores both " +
 	"signals itself.)"
 
-// Roles are the roles a routing table may route; RetiredRoles those it may no longer, with the issue.
+// Roles are the built-in role names: a table may route them with no class key (DefaultClasses), and without a table
+// they are the only roles; every other role is a [roles.<name>] of the machine's table with its class (#415).
+// RetiredRoles are names a table may no longer route, with the issue.
 var (
 	Roles        = []string{"writer", "review", "ops", "coordinator"}
 	RetiredRoles = map[string]string{"test-author": "#155", "harness-verify": "#155"}
 )
+
+// The role classes the code keys its behavior on (#415): a role is routing-table data, its class what it does.
+const (
+	ClassCoordinator = "coordinator" // a coordinator lane: explicit-only start without a route, nesting
+	ClassWrite       = "write"       // writes in its worktree; its routes' vendors are what a review must cover
+	ClassRead        = "read"        // read-only work (ops)
+	ClassReview      = "review"      // a review: its chain only, named authors, their vendor skipped, coverage
+)
+
+// The two anchor role names (contracts, hooks and tests use them): role coordinator is class coordinator, the one
+// role of that class, and role review, when present, is class review.
+const (
+	CoordinatorRole = "coordinator"
+	ReviewRole      = "review"
+)
+
+var (
+	// RoleClasses are the classes a role declares, `class = "<class>"`.
+	RoleClasses = []string{ClassCoordinator, ClassWrite, ClassRead, ClassReview}
+	// DefaultClasses are the built-in roles' classes: a table written before classes declares none.
+	DefaultClasses = map[string]string{"writer": ClassWrite, "review": ClassReview, "ops": ClassRead,
+		"coordinator": ClassCoordinator}
+	// RoleName is a role's name.
+	RoleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+)
+
+// RoleNamePattern is RoleName as messages print it.
+const RoleNamePattern = "[a-z][a-z0-9-]*"
+
+// RecordClass is a lane record's role class: its role_class, else its role's built-in class (a lane recorded before
+// classes); "" without a role or for an unknown one.
+func RecordClass(record *jsonvalue.Object) string {
+	if record == nil {
+		return ""
+	}
+	if class, ok := record.Value("role_class").(string); ok && contains(RoleClasses, class) {
+		return class
+	}
+	role, _ := record.Value("role").(string)
+	return DefaultClasses[role]
+}
 
 // MaxDepth is LANE_MAX_DEPTH, read at each start; ok false when it is not a whole number >= 0.
 func MaxDepth() (int, bool) {
@@ -234,6 +281,12 @@ var LaneEnvByKind = map[string][][2]string{
 // LaneArgs is a lane harness's own arguments after its full access, by kind (none today).
 var LaneArgs = map[string][]string{}
 
-// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 2 (a var only so a test's
+// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 3 (a var only so a test's
 // engine of another version can speak another, in its own process, as the Python tests patch the module constant).
-var ForwardInterface = func() int { return 2 }
+// 3 (#407): a start is retry-safe (the caller's pending pointer and start nonce, the target's `created: false`, its
+// origin fetch and base refusal), so a start and a pending start's resolution need it on both sides.
+var ForwardInterface = func() int { return 3 }
+
+// ForwardInterfaceFloor is the oldest interface a target still serves, for every command but a start: a machine one
+// version behind keeps answering for the lanes it already runs (docs/orchestration.md, Cutover).
+const ForwardInterfaceFloor = 2

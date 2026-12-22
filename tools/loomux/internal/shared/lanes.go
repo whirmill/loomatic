@@ -231,16 +231,17 @@ const LaneMeta = ".meta"
 
 // LaneFiles maps the suffix of each flat file of the previous layout to its name in the lane's metadata directory.
 var LaneFiles = map[string]string{
-	".lane":           "lane.json",
-	".forward":        "forward.json",
-	".session":        "session",
-	".log":            "log",
-	".checkpoints":    "checkpoints",
-	".pid":            "pid",
-	".replaced":       "pid.replaced",
-	".watch":          "watch",
-	".watch.replaced": "watch.replaced",
-	".remote-pid":     "remote-pid",
+	".lane":            "lane.json",
+	".forward":         "forward.json",
+	".forward-pending": "forward-pending.json",
+	".session":         "session",
+	".log":             "log",
+	".checkpoints":     "checkpoints",
+	".pid":             "pid",
+	".replaced":        "pid.replaced",
+	".watch":           "watch",
+	".watch.replaced":  "watch.replaced",
+	".remote-pid":      "remote-pid",
 }
 
 // LaneDirName is a lane directory's name (mux_lane.config.LANE_NAME).

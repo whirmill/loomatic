@@ -12,7 +12,7 @@ Loomatic is three things:
   lanes, jobs and services on Rex and Herdr), `loomem` (one shared Engram memory per repository, `tools/engram`),
   `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `loomcord` (the Discord bot CLI,
   `tools/discord`), the GPU kits (Colab, Vast.ai and Azure serving models for Pi, `tools/gpu`) and the helpers
-  (`tools/helpers`: `via-egress`, `wt-hydrate`, `browser-session`, `focused-checks`, ...);
+  (`tools/helpers`: `via-egress`, `wt-hydrate`, `wt-env`, `browser-session`, `focused-checks`, ...);
 - **configuration**: shell, editor, terminal and Git, plus a managed baseline for the Pi, Claude Code, Codex and
   Antigravity CLIs, one root contract rendered for each, and shared skills.
 
@@ -132,7 +132,7 @@ harness's managed model keys to these values.
 | Harness | Default model | Effort | Set in | Local override without editing the checkout |
 |---|---|---|---|---|
 | Claude Code | `claude-opus-5-5` | high | `dotfiles/claude/.claude/settings.json` (`model`, `effortLevel`) | `ANTHROPIC_MODEL` in the machine's shell environment, or `claude --model` for one session |
-| Codex | `gpt-5.6-terra` (also `/review`) | high, Plan mode high | `dotfiles/codex/.codex/config.toml` | `model` and the effort keys in `~/.codex/config.local.toml`, applied last on every render |
+| Codex | `gpt-6.1-terra` (also `/review`) | high, Plan mode high | `dotfiles/codex/.codex/config.toml` | `model` and the effort keys in `~/.codex/config.local.toml`, applied last on every render |
 | Pi | `google-ai-ultra/gemini-4-neon` | high | `dotfiles/pi/.pi/agent/settings.json` (`defaultProvider`, `defaultModel`, `defaultThinkingLevel`) | none that survives a sync: `pi --model <provider>/<id>` (and `--thinking`) for one session |
 | Antigravity | `Gemini 4 Hydrogen (Medium)` | medium (part of the model name) | `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` (`model`) | none that survives a sync: `agy --model` (and `--effort`) for one session |
 

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -34,7 +35,7 @@ func (f *forward) forwardedThere(argv []string, start map[string]any, caller map
 				kept = append(kept, entry)
 			}
 		}
-		out = runInput(f.t, f.laneBin, []string{"forwarded", "--interface", "2"}, kept, string(envelope)+"\n")
+		out = runInput(f.t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())}, kept, string(envelope)+"\n")
 	})
 	return out
 }
@@ -54,8 +55,8 @@ func TestARoleWithoutTheRoutedFieldIsAnUnroutedOneForBilling(t *testing.T) {
 	f := newForward(t)
 	os.MkdirAll(f.base+"/peer-config/loomux", 0o755)
 	os.WriteFile(f.base+"/peer-config/loomux/routing.toml", []byte(peerRoutes+forwardListed), 0o644)
-	out := f.forwardedThere([]string{"start", "fix-x", "--kind", "pi", "--model", "openrouter/vendor/model-a", "--cwd", f.worktree},
-		map[string]any{"role": "review", "explicit": []any{}}, nil)
+	out := f.forwardedThere([]string{"start", "fix-x", "--kind", "pi", "--model", "openrouter/openai/model-a", "--cwd", f.worktree},
+		map[string]any{"role": "review", "explicit": []any{}, "authors": []any{"other"}}, nil)
 	f.nothingStarted(out, "role review has no table route")
 	if exists(f.base + "/pi.log") {
 		t.Error("a login check ran")
@@ -116,7 +117,7 @@ func spoofTarget(t *testing.T, script string) string {
 	saved := forwardArgv
 	path := state + "/spoof"
 	writeScript(t, path, "#!/bin/sh\n"+script)
-	forwardArgv = func(Target) []string { return []string{path} }
+	forwardArgv = func(Target, int) []string { return []string{path} }
 	t.Cleanup(func() { forwardArgv = saved; resetCtx() })
 	return state
 }
@@ -283,7 +284,7 @@ func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
 		"printf '\\036lane-forwarded {\"nonce\": \"%s\", \"code\": 0, \"cursors\": {}}\\n' \"$nonce\"\n")
 	writeScript(t, remote, "#!/bin/sh\ncat > /dev/null\nexec sleep 60\n")
 	saved := forwardArgv
-	forwardArgv = func(target Target) []string {
+	forwardArgv = func(target Target, _ int) []string {
 		if target.Local {
 			return []string{local}
 		}

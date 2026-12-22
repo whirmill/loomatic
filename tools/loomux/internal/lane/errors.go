@@ -30,6 +30,9 @@ type LaneError struct {
 	MuxCode string
 	HasMux  bool
 	Status  int // a RexError's rex exit status (backend_rex.go)
+	// NotRun: a forwarded call proved its target never ran the command (no SSH session, no `lane` there, another
+	// interface): a forwarded start then drops its pending pointer (#407).
+	NotRun bool
 }
 
 // rexError is backend_rex.RexError(message, status, code): code defaults to agent_not_found for NOT_FOUND, else

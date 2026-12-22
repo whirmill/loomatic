@@ -187,6 +187,11 @@ func (a *app) removeWorktree(repo *Repo, branch, head, path, defaultPath string,
 		if holder != "" {
 			return nil, stopf("the worktree %s is in use by %s; it was kept: rerun finish once the job ended", path, holder)
 		}
+		envLines, err := a.envGuard(path)
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, envLines...)
 		argv := []string{"wt", "-C", defaultPath, "remove", "--foreground"}
 		if !deleteBranches {
 			argv = append(argv, "--no-delete-branch")
@@ -372,6 +377,13 @@ func (a *app) finish(repo *Repo, args *Args) ([]string, error) {
 			what = "develop"
 		}
 		if err := a.requireClean(featurePath, what); err != nil {
+			return nil, err
+		}
+	}
+	// The .env guard before anything is merged: the removal at the end would stop on the same files.
+	a.archiveEnv, a.discardEnv = args.ArchiveEnv, args.DiscardEnv
+	if !promotion {
+		if err := a.envPreflight(featurePath, args); err != nil {
 			return nil, err
 		}
 	}

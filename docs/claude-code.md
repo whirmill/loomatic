@@ -159,7 +159,13 @@ the cap Claude clamps every request to (`/effort`, `--effort`, a model default).
 `CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for; the `high`
 an earlier sync wrote is removed by hand ([cleanup.md](cleanup.md)). The cap is a
 [billing setting](orchestration.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
-effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off.
+effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Claude Code does not switch models on its own in the cases that matter here (principle 4):
+`CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` turns off the automatic switch after a safeguard-flagged message, and
+`switchModelsOnFlag: false` ("Ask each time") makes an interactive session stop at the flagged request instead of
+switching; `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` keeps it from picking another model when the provider refuses
+the session's model. A sync resets all three. Narrower paths remain and do not concern the pinned Opus 5.5: Fable's
+own limit fallback, an undocumented refusal fallback during compaction (`CLAUDE_CODE_NO_MODEL_FALLBACK` would turn it
+off but can make compaction fail, so it is not set), and `--resume` of a session whose saved model was retired.
 
 Model: the baseline pins `"model": "claude-opus-5-5"`, the author's default: a root session coordinates, and Opus
 5.5 coordinates best. Opus 5.6 works well as a delegate under a detailed brief, so the author's machine-local

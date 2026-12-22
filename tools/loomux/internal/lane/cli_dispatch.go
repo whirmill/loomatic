@@ -72,7 +72,7 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return 0, QuotaMain(p.quota)
 	case "route":
-		return 0, RouteMain(p.role, p.asJSON)
+		return 0, RouteMain(p.role, p.routeRoleArg.Given(), p.asJSON)
 	case "read":
 		if p.linesOpt.Given() && p.lines <= 0 {
 			return 0, argError("--lines must be positive")
@@ -182,7 +182,7 @@ func (p *parsed) forwardLaneCommand(command string, record *jsonvalue.Object) (i
 func (p *parsed) startArgs() *StartArgs {
 	args := p.start
 	args.Kind, args.HasKind = p.kind, p.kindOpt.Given()
-	args.Role = p.role
+	args.Role, args.HasRole = p.role, p.roleOpt.Given()
 	args.Model, args.HasModel = p.model, p.modelOpt.Given()
 	args.Effort, args.HasEffort = p.effort, p.effortOpt.Given()
 	if p.routeOpt.Given() {
@@ -203,7 +203,15 @@ func (p *parsed) startArgs() *StartArgs {
 
 // startMain is `start` (and the start `reroute` runs): the remote pause, who may start lanes and how deep, the name
 // and flags, the route plan, then the start here or forwarded to --machine.
-func (p *parsed) startMain(args *StartArgs) (int, error) {
+func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
+	StartTouched = false
+	defer func() {
+		// A forwarded start refused before it made anything here (no session, worktree, pane or record) says so: its
+		// caller may then start it elsewhere; an older target never says it, so its caller never does (#407).
+		if Forwarded != nil && ForwardResult != nil && (failure != nil || code != 0) && !StartTouched {
+			ForwardResult.Set("created", false)
+		}
+	}()
 	if args.Machine != "" || Forwarded != nil {
 		from := ""
 		if Forwarded != nil {
@@ -225,7 +233,14 @@ func (p *parsed) startMain(args *StartArgs) (int, error) {
 			return 0, err
 		}
 	}
-	if reason := DepthRefusal(args.Name, args.Role); reason != "" {
+	if Forwarded == nil && (args.Role != "" || args.HasRole) {
+		class, err := ResolveClass(args.Role, "")
+		if err != nil {
+			return 0, err
+		}
+		args.Class = class
+	}
+	if reason := DepthRefusal(args.Name, args.Class); reason != "" {
 		return 0, Fail("%s", reason)
 	}
 	if AsyncList() {
@@ -246,6 +261,13 @@ func (p *parsed) startMain(args *StartArgs) (int, error) {
 			return 0, err
 		}
 		args.RoutePlan = plan
+		kind, model := args.Kind, args.Model
+		if plan != nil { // an explicit --model is on entry 1; the table's own routes were checked at load
+			kind, model = plan.Primary().Kind, plan.Primary().Model
+		}
+		if err := orchestratorRefusal("lane start "+args.Name, kind, model); err != nil {
+			return 0, err
+		}
 	}
 	if args.Resume != nil && !ValidSession(*args.Resume) {
 		return 0, argError("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, not " +

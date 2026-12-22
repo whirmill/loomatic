@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -112,6 +113,7 @@ func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) 
 			}
 			forwarded := func(extra ...string) ([]string, map[string]any) {
 				os.Remove(sshLog)
+				os.RemoveAll(home + "/.local/state/lane/demo") // the capture never answers: each call's pending pointer (#407)
 				environ := cleanEnv(t, home, []string{bin}, append(base, extra...)...)
 				done := runProgram(t, laneBin, []string{"start", "demo", "--kind", "claude", "--cwd", "/remote/work", "--machine", "box2"}, environ)
 				lines := strings.Split(strings.TrimSpace(fileText(sshLog)), "\n")
@@ -126,11 +128,11 @@ func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) 
 			}
 			words, envelope := forwarded()
 			argv := stringsOf(envelope["argv"])
-			if strings.Join(words, " ") != "lane forwarded --interface 2" || envelope["backend"] != backend || argv[0] != "start" || argv[1] != "demo" {
+			if strings.Join(words, " ") != "lane forwarded --interface 3" || envelope["backend"] != backend || argv[0] != "start" || argv[1] != "demo" {
 				t.Fatal(words, envelope)
 			}
 			constants, _ := gokit.Constants(nil, map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "/custom/bin/lane-wrapper --flag"})
-			if words, _ = forwarded(constants...); strings.Join(words, " ") != "/custom/bin/lane-wrapper --flag forwarded --interface 2" {
+			if words, _ = forwarded(constants...); strings.Join(words, " ") != "/custom/bin/lane-wrapper --flag forwarded --interface 3" {
 				t.Fatal(words)
 			}
 			if words, _ = forwarded(legacyLaneEnv + "REMOTE_TOOL=/stale/" + legacyLane); words[0] != "lane" || words[1] != "forwarded" {
@@ -140,11 +142,11 @@ func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) 
 	}
 }
 
-// runForwarded is `lane forwarded --interface 2` with envelope on its stdin: the run and its trailer.
+// runForwarded is `lane forwarded --interface N` (this version's) with envelope on its stdin: the run and its trailer.
 func runForwarded(t *testing.T, laneBin string, environ []string, envelope map[string]any) (laneRun, map[string]any) {
 	envelope["nonce"] = strings.Repeat("0", 32)
 	data, _ := json.Marshal(envelope)
-	done := runInput(t, laneBin, []string{"forwarded", "--interface", "2"}, environ, string(data)+"\n")
+	done := runInput(t, laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())}, environ, string(data)+"\n")
 	return done, forwardedTrailer(t, done)
 }
 

@@ -5,6 +5,11 @@
 # --kind, --model and --effort and prints the route it used.
 #
 # Rules:
+# - Roles are data (#415): every [roles.<name>] is a role (a name matching [a-z][a-z0-9-]*, never a harness's), with
+#   `class` = "coordinator", "write", "read" or "review" (what lane does with it) and an optional one-line `about`
+#   (`lane route` lists both). The built-in roles may omit their class: writer is write, review review, ops read,
+#   coordinator coordinator. Role coordinator is the one coordinator-class role, and role review stays a review.
+#   A review-class role (review, or your own such as an audit role) gets everything below said of the review.
 # - A role is one route, [roles.<role>] with `kind` (agy, claude, codex or pi), optional `model` and `effort`, or
 #   an ordered route chain, [[roles.<role>.routes]] (the same keys per entry; below): entry 1 is its primary, the
 #   others its declared fallbacks, at most 6 entries, never two identical. A role is never both; any other key
@@ -17,17 +22,31 @@
 # - A fallback entry (2 and later) on pi is <provider>/<model>; a metered one (a Pi provider outside
 #   PISubscriptions in tools/loomux/internal/lane/routing.go) must be in [[billing.listed]] for its role, else the
 #   table is refused: the listing is your consent to that route being taken by itself.
+# - Metered entries go last: a chain with a metered entry before a subscription one is refused.
+# - An agy model whose name contains "orchestrator" is refused, here and with an explicit --model: it switches models
+#   inside a session.
 # - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
-# - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.
+# - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort. Without a
+#   [roles.coordinator], --role coordinator starts on explicit --kind, --model and --effort.
 # - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin entry 1 (no walk); an explicit
 #   --kind must be the role's own.
 # - A pi route needs `model` (Pi's login check needs it). agy model IDs may carry the effort, so leave
 #   `effort` out there.
 # - Without a `model`, the harness starts with the default of its own settings.
+# - Review routes are told apart by vendor (#415): `lane start --role review --for <lane> | --author <vendor>` skips
+#   every review route of the authors' vendor. So each review route names a model of a known family (claude-*:
+#   anthropic, gemini-*: google, gpt-* and o<N>: openai, whatever the harness; or a vendor path segment, e.g.
+#   <provider>/openai/<model>), else the table is refused. --for a lane on claude or codex without a model (or with
+#   one of no known family) takes that harness's vendor.
+# - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model, or a
+#   claude or codex one of no known family: its harness's, claude anthropic, codex openai, agy both google and
+#   anthropic), each review-class chain needs a subscription route of another vendor, else the table is refused
+#   naming that vendor. A refused table stops --role starts and `lane route`; an explicit --kind start reads
+#   [billing] only.
 #
-# The values below are a neutral starting point: every role runs on its harness's own default model, except
-# the Pi routes, which need a model. Replace <provider>/<model> with the account and model you actually use.
+# The values below are a neutral starting point: every role runs on its harness's own default model, except the
+# review route, which names its model's family. Replace <model> with the model you actually use.
 
 # Billing settings (docs/orchestration.md, "Billing settings"); every start passes them, with or without
 # --role, before its login check, and without this table the same defaults apply.
@@ -47,31 +66,48 @@ max_effort = "high"
 # provider = "<provider>"
 # model = "<model>"
 
-[roles.writer]   # implementation lanes
-kind = "claude"
+[roles.writer]   # implementation lanes (class write, built in)
+about = "implementation in its own worktree"
+kind = "codex"
 effort = "high"
 
-[roles.review]   # read-only reviews (prefer another vendor than the writer's)
-kind = "pi"
-model = "<provider>/<model>"   # set your Pi model: a pi route without one is refused
+[roles.review]   # read-only reviews: a subscription route of another vendor than the writer's and coordinator's
+kind = "claude"
+model = "claude-<model>"   # set your model: a review route names a model of a known family
 effort = "high"
 
 # Optional: a route chain instead of the single route above (replace the whole [roles.review] table with it),
-# walked only as the rules above say and always reported. For example another harness on your own
-# subscription after the Pi route (an agy model ID carries the effort):
+# walked only as the rules above say and always reported. For example two harnesses of two vendors on your own
+# subscriptions, so a review start skipping its authors' vendor still has one (an agy model ID carries the effort);
+# a listed metered Pi route would come after them:
 # [[roles.review.routes]]
-# kind = "pi"
-# model = "<provider>/<model>"
-# effort = "high"
+# kind = "claude"
+# model = "claude-<model>"
 #
 # [[roles.review.routes]]
 # kind = "agy"
-# model = "<model>"
+# model = "gemini-<model>"
 
-[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys
+[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys (class read, built in)
+about = "gates, suite reruns, read-only checks, surveys"
 kind = "codex"
 effort = "medium"
 
 [roles.coordinator]   # coordinator lanes (sub-coordinators): one project's lanes, started from a root
-kind = "claude"
+about = "one project's lanes, started from a root"
+kind = "codex"
 effort = "high"
+
+# Your own roles: any [roles.<name>] with its class, e.g. a write role for another kind of work, and a second
+# review-class role (its own chain; a start names its authors with --for/--author and the coverage check applies):
+# [roles.editor]
+# class = "write"
+# about = "documentation and copy"
+# kind = "codex"
+# effort = "medium"
+#
+# [roles.audit]
+# class = "review"
+# about = "security audits"
+# kind = "claude"
+# model = "claude-<model>"

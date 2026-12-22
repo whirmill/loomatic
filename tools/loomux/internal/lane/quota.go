@@ -142,6 +142,20 @@ func RouteKey(kind, model string) string {
 	return kind
 }
 
+// knownRoles are the roles a command may name here: the routing table's and the built-in ones (the built-in ones alone
+// without a table, or with one that cannot be read).
+func knownRoles() []string {
+	path := TablePath()
+	if !isFile(path) {
+		return Roles
+	}
+	chains, err := LoadTable(path)
+	if err != nil {
+		return Roles
+	}
+	return chains.Known()
+}
+
 // SplitKey is a key's (kind, model); a LaneError for a kind that is not a harness.
 func SplitKey(key string) (string, string, error) {
 	kind, model, _ := strings.Cut(key, "/")
@@ -152,7 +166,7 @@ func SplitKey(key string) (string, string, error) {
 		}
 		sort.Strings(kinds)
 		return "", "", Fail("%s is neither a role (%s) nor a route key <kind>[/<model>] (kinds: %s)", jsonvalue.Quote(key),
-			strings.Join(Roles, ", "), strings.Join(kinds, ", "))
+			strings.Join(knownRoles(), ", "), strings.Join(kinds, ", "))
 	}
 	return kind, model, nil
 }

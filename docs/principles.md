@@ -292,7 +292,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
 - The start role check, `StartRole()` in `tools/loomux/internal/lane/api.go`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
-  the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`CoordinatorLane()`).
+  the caller's pane) holds role class `coordinator` (the anchor role `coordinator`, the one role of that class; a
+  record before classes, #415: its role's built-in class, `RecordClass()`), `orchestrate = true` and a depth >= 1
+  (`CoordinatorLane()`).
   Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
   `lane start` checks the depth once, before anything is created (`DepthRefusal()` in
   `tools/loomux/internal/lane/starting.go`, the setting `LANE_MAX_DEPTH` read by `MaxDepth()` in
@@ -312,10 +314,11 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   `headless_test.go`, the prefilter in `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). It denies only what it
   reads with certainty and fails open otherwise: a guard against a confused root, not a hostile one; Codex, Antigravity
   and Pi have no such hook ([background launches](loomux.md#background-launches)), the contract is the control there.
-  `lane start --role review` refuses an explicit `--kind`/`--model` off the review chain that is no listed review model
-  (only `--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming
-  `lane route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
-  `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex); a start without `--role` is not a review to it.
+  A start of a review-class role (`lane start --role review`, or a machine's own role of class `review`) refuses an
+  explicit `--kind`/`--model` off that role's chain that is no model listed for it (only `--kind pi --model <listed>`
+  starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming `lane route <role>` (`reviewPin` in
+  `tools/loomux/internal/lane/routing_plan.go`, `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex, and
+  `role_classes_test.go` for a custom review-class role); a start without `--role` is not a review to it.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
@@ -350,7 +353,8 @@ for a *new* lane ([route chain](orchestration.md#route-chain-and-quota-markers))
 listed metered entries is your decision (#221), so routine quota walls need no table edit. A fallback entry on a
 pay-per-use (metered) route is allowed only when you listed it for that role in `[[billing.listed]]`: the listing is
 your consent to that route being taken by itself, an unlisted one refuses the whole table when it loads, and
-`metered = "deny"` still stops a start that reaches it. `start` walks the chain from entry 1 and skips an entry
+`metered = "deny"` still stops a start that reaches it. Metered entries go last: a chain with one before a
+subscription entry is refused when it loads. `start` walks the chain from entry 1 and skips an entry
 only when an unexpired quota marker names it, its login check gives a positive "not logged in" answer, or its
 harness comes up on its own quota or credit error before any prompt is sent (that start rolls back first: no prompt
 was sent, so no running lane moves; the owner's decision, #221); anything
@@ -400,9 +404,10 @@ rent GPUs. They are not default components and spend money only when you start t
   phrases are invariants in `tests/repo/root_contracts_test.go`, except Pi's "xhigh/max", which is contract text
   only.
 - Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
-  `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `fallbackModel: []`, `switchModelsOnFlag: false` and `maxEffortLevel: "high"`, sets
+  `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` and `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (none overridable), and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and Foundry switches; `tools/installer/internal/app/claude_test.go` checks
-  the four settings and the API key and auth token, not the base URL or the three switches.
+  these settings and variables (and that a sync resets them) and the API key and auth token, not the base URL or the three switches.
 - Antigravity: `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` sets `useG1Credits: false`, checked in
   `tools/installer/internal/app/antigravity_test.go`.
 - Codex: `dotfiles/codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
@@ -410,11 +415,15 @@ rent GPUs. They are not default components and spend money only when you start t
   `tools/installer/internal/codexcfg/render_test.go`.
 - `tools/loomux/internal/lane/routing.go`: a role's chain has 1 to `MaxChain` routes, never two identical, never mixed
   with the single-route shape (the former single fallback read for one release as entry 2, with a warning); a
-  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checkedFallbacks`, at load); an
+  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checkedFallbacks`, at load); a
+  metered entry before a subscription one is refused (`checkedOrder`, at load); an
   effort above `max_effort` in the table is refused; `tools/loomux/internal/lane/start_test.go`
   (`TestRoleRefusalsCreateNothing`), `billing2_test.go`
   (`TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode`,
-  `TestNoMarkerStateReachesAnUnlistedMeteredRoute`).
+  `TestNoMarkerStateReachesAnUnlistedMeteredRoute`), `modelguards_test.go`
+  (`TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable`).
+- agy's orchestrator models, which switch models inside a session, are refused by name (`orchestratorRefusal` in
+  `routing.go`: a table route, an explicit `lane start --model`, a forwarded start); `modelguards_test.go`.
 - Billing settings ([billing settings](orchestration.md#billing-settings)): the routing table's
   `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
   `CheckBilling` (`routing_plan.go`), the one validator every attempted route of `lane start` passes before its login
@@ -457,6 +466,16 @@ Loomatic, with a `loomatic-overlay.toml` listing them. `installer/sync install -
 replacing the installed copies with backups, but only to an allow-list of machine-local targets, and it
 refuses secrets outright: secrets and logins stay in local files only.
 
+A project's development `.env` files are the one exception, by owner decision (2026-12-22, issue #411), replacing the
+earlier rule that secrets are never copied between machines: `wt-env` copies them from the primary checkout into a
+worktree on the same machine, and they may be copied between the owner's own saved machines over the existing SSH
+channel (`wt-env push`, delivery 2 of #411; never automatic). They never enter the repository, an overlay, a log or
+Loomatic's state metadata (the hydrate snapshots and the archive records): those record only key names and digests
+keyed with a per-machine random key (HMAC-SHA256, `~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a
+value nor a file's plain hash. The one place values are kept is `~/.local/state/loomatic/env-pending`: an archived
+diverged file, byte for byte the worktree's, mode 0600, which stays on its machine. Templates and files naming staging
+or production are never copied. No secret service is involved (Loomatic never runs 1Password's `op`).
+
 **Why.** Anyone can clone and install the repository without inheriting another person's identity, keys or
 accounts, and the author can publish it without leaking them.
 
@@ -483,13 +502,22 @@ putting secrets in an overlay, even a private one.
 - `contracts/common/work.md`: agents never print credentials, read only the fields they need from data that
   may hold secrets, and mask values.
 - `AGENTS.md`, Security section. No script scans commits for secrets: that part is a rule, not a check.
+- `tools/helpers/internal/wtenv/wtenv_test.go`: wt-env copies only gitignored, untracked, non-template,
+  non-staging/production `.env` files, byte for byte at 0600, never overwriting; a sentinel value appears in no
+  output or state file (`TestSentinelValueAppearsInNoOutputOrStateFile`); wt-hydrate's deny list is unchanged
+  (`TestWtHydrateDenyListIsUnchanged`); it never writes or reads through a symbolic link
+  (`TestHydrateNeverWritesThroughASymlinkedDirectory`, `TestCheckNeverReadsThroughASymlinkedPrimaryDirectory`) and
+  records no plain file hash (`TestJSONOutputHoldsNoPlainFileHash`). `tools/forge/internal/forgetask/envguard_test.go`:
+  `forge-task finish` keeps a worktree whose diverged `.env` files are not archived or cannot be read, and fails closed
+  without HOME or git (`TestEnvGuardFailsClosedWithoutHomeOrGit`).
 
 ## 6. Fail closed where a mistake is expensive
 
 **What.** Where an action is hard to undo, the tooling refuses what it cannot verify instead of guessing, and
 the rest needs the owner's approval. The costly mistakes are three:
 - **Billing settings.** `lane start --role` refuses an unknown role, a missing route, an unknown key, `xhigh` or
-  `max` effort and a metered route the machine's `[billing]` does not allow, before it creates anything
+  `max` effort, an agy orchestrator model, a metered entry before a subscription one and a metered route the
+  machine's `[billing]` does not allow, before it creates anything
   ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)); login, account, credential and
   billing changes belong to the user.
 - **Secrets.** Any refused overlay file stops the install with nothing changed, and a profile with a key it does
@@ -638,6 +666,14 @@ test can still fail where the change itself does not show it.
   weaken, skip or delete tests to pass" are invariants in `tests/repo/root_contracts_test.go`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
+- The reviewer's vendor, in code (#415): a start of a review-class role (`review`, or a machine's own such as
+  `audit`; roles are routing-table data with a class, [Roles and classes](orchestration.md#roles-and-classes)) needs
+  the work's authors (`--for <lane>` or `--author <vendor>`), skips every route of their vendor on the walk and
+  refuses one on a pinned path (`skipAuthors` in `tools/loomux/internal/lane/routing_plan.go`, the vendor told by
+  `ModelVendor` in `tools/loomux/internal/lane/authors.go`), keeps them across `lane reroute`, and refuses a routing
+  table where a review-class chain has an entry of no known vendor or no subscription route of another vendor than one
+  its write-class or coordinator routes can produce (`tools/loomux/internal/lane/authors_test.go`, on Herdr and Rex;
+  `role_classes_test.go` for a custom review role).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

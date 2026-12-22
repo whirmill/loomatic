@@ -179,7 +179,7 @@ only files (on every sync where the home has the component; a configuration-only
 nothing), a custom kind after its own files (`tools/installer/internal/app/gobuild.go`).
 Each is installed once into `~/.local/bin`, run by name, never compiled into a harness's skill tree. The commands so
 far: `loomcord` (`discord`, #305 and #334);
-`wt-hydrate` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress` (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
+`wt-hydrate` and `wt-env` (`worktrunk`), `rex-app-settings` (`rex`, macOS), `via-egress` (`herdr`), `focused-checks` (`agent-shell`, which every harness implies: the implementation skill's checks) and
 `browser-session` (`browser-debug`: its skill's session helper) (the helpers, #308); `forge-task` (`git`, a default
 on every full machine: the forge-pr-workflow skill's command and the remote post-merge watchdog finish runs there,
 #307); `loomem` (`engram-memory`, a custom kind, #306 and #334: the memory CLI and its hook in one binary; its hook
@@ -352,7 +352,7 @@ and else nothing (they only notify or record; #311: never the former Python hook
 Go command itself (#306, `loomem` since #334): the hook command fails closed with one line naming the explicit
 install when `loomem` is not built (Antigravity's injects the line as a message instead: memory never blocks a session). No
 Python launcher is installed into `~/.local/bin` any more: the commands there are Go binaries (`loomux` and its command
-names, links to it: `lane`, `lane-heavy`, `loomux-*`, `git-ff-default`; `loomcord`, `via-egress`, `wt-hydrate`,
+names, links to it: `lane`, `lane-heavy`, `loomux-*`, `git-ff-default`; `loomcord`, `via-egress`, `wt-hydrate`, `wt-env`,
 `rex-app-settings`, `focused-checks`, `browser-session`, `forge-task`, `loomem`, `loomgpu`) or shell scripts, copied
 byte for byte. Nothing writes
 bytecode, and the install compiles nothing but the Go commands.
@@ -508,7 +508,7 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 | `claude`, `codex`, `pi`, `antigravity` | each harness's managed files and pinned CLI ([AI harnesses](#ai-harnesses)); `pi` also its helpers (`safe-run`) |
 | `orchestration` | the shared orchestration skill and the Codex lane hooks (Antigravity's copy comes with `antigravity`) |
 | `engram-memory` | the `loomem` CLI and its hook (one Go binary), hooks and skill for Codex and Claude ([Engram memory](pi-engram-memory.md)) |
-| `worktrunk` | the Worktrunk config and hooks, `wt-hydrate` and `wt` (every harness component installs `wt` too) |
+| `worktrunk` | the Worktrunk config and hooks, `wt-hydrate`, `wt-env` and `wt` (every harness component installs `wt` too) |
 | `mux` | the loomux binary (`~/.local/bin/loomux`, built with the pinned Go) and its command names, links to it: `lane`, `lane-heavy`, `loomux-service`, `loomux-job` ([loomux](loomux.md)) |
 | `rex` | macOS: the Rex config, `rex-app-settings`, the `rex` CLI shim and Rex.app (`rex-app` cask); Linux: only the pinned `rex` server binary, so a Linux machine can be a Rex host; both: `rex skill setup` ([Rex](rex.md)) |
 | `herdr` | the Herdr config, the loomux binary (the mux component's too), `via-egress`, the `autoname` and `laneguard` plugins and the pinned Herdr TUI ([Herdr](herdr.md)) |

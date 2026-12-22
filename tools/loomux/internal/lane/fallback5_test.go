@@ -20,9 +20,14 @@ const quotaKey = "pi/google-ai-ultra/gemini-4-neon"
 
 func newQuotaWaitRex(t *testing.T) *rexFixture {
 	f := newRexFixture(t)
-	os.MkdirAll(f.home+"/.config/loomux", 0o755)
-	os.WriteFile(f.home+"/.config/loomux/routing.toml", []byte(reviewChain2), 0o644)
+	f.writeRouting(reviewChain2)
 	return f
+}
+
+// writeRouting makes text this fixture's routing table.
+func (f *rexFixture) writeRouting(text string) {
+	os.MkdirAll(f.home+"/.config/loomux", 0o755)
+	os.WriteFile(f.home+"/.config/loomux/routing.toml", []byte(text), 0o644)
 }
 
 // quotaLane is a Pi lane on Rex on review's primary route, as `start --role review` records it.
@@ -78,7 +83,7 @@ func TestAWaitOnAQuotaErrorSetsTheMarkerAndTheNextRoleStartSkipsIt(t *testing.T)
 	if failure["quota"].(map[string]any)["key"] != quotaKey || strings.Join(outcomes, ",") != "failed" {
 		t.Fatal(failure, outcomes)
 	}
-	next := f.lane([]string{"start", "rev-q", "--role", "review", "--cwd", f.cwd, "--share-cwd"}, "FAKE_AGENT_MODE=idle")
+	next := f.lane([]string{"start", "rev-q", "--role", "review", "--author", "other", "--cwd", f.cwd, "--share-cwd"}, "FAKE_AGENT_MODE=idle")
 	if next.code != 0 || !strings.Contains(next.stdout, "FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / gemini-4-neon-high: skipped "+
 		"pi / google-ai-ultra/gemini-4-neon / high (quota marker "+quotaKey+" until") {
 		t.Fatal(next, f.startEvidence("rev-q"))

@@ -522,6 +522,18 @@ func Close(args CloseArgs) (int, error) {
 				if err != nil {
 					return false, "", err
 				}
+				if pending := PendingPointer(name); record == nil && pending != nil && StartRecord(name) == nil {
+					outcome, err := ResolvePending(name, pending) // #407: close what the start made there, if anything
+					if err != nil {
+						return false, "", Fail("its start forwarded to %s is not confirmed and stays pending, nothing "+
+							"was closed: %s", jsonvalue.Str(pending.Value("machine")), errText(err))
+					}
+					if outcome == pendingAbsent {
+						return true, resolvedText(name, pending, outcome), nil
+					}
+					fmt.Fprintln(stdout, resolvedText(name, pending, outcome))
+					record = Pointer(name)
+				}
 				if record != nil {
 					closed, why, err := ForwardClose(name, record, args)
 					if err != nil {

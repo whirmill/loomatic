@@ -86,7 +86,7 @@ func TestAStructuredQuotaErrorAtStartupRollsBackKeepsTheWorktreeAndWalksOn(t *te
 	repo := s.tmp + "/repo"
 	gitIn(t, "init", "-q", repo)
 	tree := s.tmp + "/wt-feat-x"
-	done := s.lane([]string{"start", "rev-x", "--role", "review", "--cwd", repo, "--wt-branch", "feat/x"}, "FAKE_AGENT_MODE=idle",
+	done := s.lane([]string{"start", "rev-x", "--role", "review", "--author", "other", "--cwd", repo, "--wt-branch", "feat/x"}, "FAKE_AGENT_MODE=idle",
 		"FAKE_AGENT_MODE_PI=start-error", "FAKE_START_TEXT="+allowance, "FAKE_WT_DIR="+s.tmp, "FAKE_LOG="+s.tmp+"/wt.log")
 	if done.code != 0 || !strings.Contains(done.stdout, "rev-x: pi/google-ai-ultra/gemini-4-neon came up on a quota or credit error before any "+
 		"prompt: rolled back (no pane, no record; its worktree "+tree+" is kept)") || !strings.Contains(done.stdout, "FALLBACK: role review: pi / "+
@@ -106,7 +106,7 @@ func TestAStructuredQuotaErrorAtStartupRollsBackKeepsTheWorktreeAndWalksOn(t *te
 
 func TestASilentHarnessOnItsQuotaBannerPinnedStopsRolledBack(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	done := s.lane([]string{"start", "rev-y", "--role", "review", "--route", "2", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle",
+	done := s.lane([]string{"start", "rev-y", "--role", "review", "--author", "other", "--route", "2", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle",
 		"FAKE_AGENT_MODE_AGY=start-banner", "FAKE_START_TEXT="+agyBanner)
 	markers := s.markers()
 	if done.code != 1 || !strings.Contains(done.stderr, "rev-y: "+agyKey+" came up on a quota or credit error before any prompt: rolled back "+
@@ -119,22 +119,25 @@ func TestASilentHarnessOnItsQuotaBannerPinnedStopsRolledBack(t *testing.T) {
 
 func TestAMeteredEntryRolledBackAtStartupPrintsNoBillingLine(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	os.WriteFile(s.home+"/.config/loomux/routing.toml", []byte("[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\n"+
-		"provider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n"+
-		"\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"), 0o644)
-	done := s.lane([]string{"start", "rev-m", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle", "FAKE_AGENT_MODE_PI=start-error",
-		"FAKE_START_TEXT="+allowance)
+	// Entry 2 is metered too: no subscription entry follows a metered one. Its own billing line is the only one.
+	listed := billingListed + strings.ReplaceAll(billingListed, "model-a", "model-b")
+	os.WriteFile(s.home+"/.config/loomux/routing.toml", []byte(billingChain("listed", listed, "pi openrouter-alt/openai/model-a",
+		"pi openrouter-alt/openai/model-b")), 0o644)
+	done := s.lane([]string{"start", "rev-m", "--role", "review", "--author", "other", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle", "FAKE_AGENT_MODE_PI=start-error",
+		"FAKE_START_MODEL=openrouter-alt/openai/model-a", "FAKE_START_TEXT="+allowance)
 	line := fallbackLine(done.stdout)
-	if done.code != 0 || !strings.Contains(done.stdout, "rev-m: pi/openrouter-alt/vendor/model-a came up on a quota or credit error before any "+
-		"prompt: rolled back") || strings.Contains(done.stdout, "billing:") || !strings.Contains(line, "-> route 2/2 agy / gemini-4-neon-high: "+
-		"skipped pi / openrouter-alt/vendor/model-a (startup quota error: ") || s.record("rev-m")["kind"] != "agy" {
+	if done.code != 0 || !strings.Contains(done.stdout, "rev-m: pi/openrouter-alt/openai/model-a came up on a quota or credit error before any "+
+		"prompt: rolled back") || strings.Count(done.stdout, "billing:") != 1 ||
+		!strings.Contains(done.stdout, "billing: metered route pi openrouter-alt/openai/model-b ") ||
+		!strings.Contains(line, "-> route 2/2 pi / openrouter-alt/openai/model-b: "+
+			"skipped pi / openrouter-alt/openai/model-a (startup quota error: ") || s.record("rev-m")["model"] != "openrouter-alt/openai/model-b" {
 		t.Error(done, s.startEvidence("rev-m"))
 	}
 }
 
 func TestRerouteOnRexRestartsAFailedLaneOnItsNextRouteWithItsBrief(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	if started := s.lane([]string{"start", "rev-p", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
+	if started := s.lane([]string{"start", "rev-p", "--role", "review", "--author", "other", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
 		t.Fatal(started, s.startEvidence("rev-p"))
 	}
 	old := s.record("rev-p")
@@ -170,7 +173,7 @@ func TestRerouteOnRexRestartsAFailedLaneOnItsNextRouteWithItsBrief(t *testing.T)
 // that archives the lane between them cannot leave a recreated reservation behind (re-review #2 of PR #323).
 func TestARestartReservesItsKeptResultNameUnderTheRecordsLock(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	if started := s.lane([]string{"start", "rev-l", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
+	if started := s.lane([]string{"start", "rev-l", "--role", "review", "--author", "other", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
 		t.Fatal(started, s.startEvidence("rev-l"))
 	}
 	task := s.tmp + "/task.md"
@@ -202,7 +205,7 @@ func jsonObject(fields map[string]any) *jsonvalue.Object {
 // reserved only once the new start owns its record and runs (review B of PR #323).
 func TestARerouteRolledBackAtStartupLeavesNoResultReservation(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	if started := s.lane([]string{"start", "rev-q", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
+	if started := s.lane([]string{"start", "rev-q", "--role", "review", "--author", "other", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle"); started.code != 0 {
 		t.Fatal(started, s.startEvidence("rev-q"))
 	}
 	task := s.tmp + "/task.md"

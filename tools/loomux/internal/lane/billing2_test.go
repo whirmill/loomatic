@@ -16,19 +16,19 @@ import (
 
 func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) {
 	l := newLifecycle(t)
-	words := "needs a [[billing.listed]] with role review, provider openrouter, model vendor/model-b"
+	words := "needs a [[billing.listed]] with role review, provider openrouter, model openai/model-b"
 	legacy := "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\n" +
-		"kind = \"pi\"\nmodel = \"openrouter/vendor/model-b\"\n"
+		"kind = \"pi\"\nmodel = \"openrouter/openai/model-b\"\n"
 	for _, mode := range []string{"deny", "listed", "allow"} {
-		for _, text := range []string{billingChain(mode, billingListed, "agy gemini-4-neon-high", "pi openrouter/vendor/model-b"),
-			billingChain(mode, billingListed, "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a", "pi openrouter/vendor/model-b"),
+		for _, text := range []string{billingChain(mode, billingListed, "agy gemini-4-neon-high", "pi openrouter/openai/model-b"),
+			billingChain(mode, billingListed, "agy gemini-4-neon-high", "pi openrouter-alt/openai/model-a", "pi openrouter/openai/model-b"),
 			"[billing]\nmetered = \"" + mode + "\"\n" + billingListed + "\n" + legacy} {
 			l.refusedBefore(t, l.billingStart("lane-z", text, true, "--role", "ops"), words, "lane-z")
 		}
 	}
 	listed := billingListed + strings.ReplaceAll(strings.ReplaceAll(billingListed, "openrouter-alt", "openrouter"), "model-a", "model-b")
 	var done laneRun
-	for _, text := range []string{billingChain("listed", listed, "agy gemini-4-neon-high", "pi openrouter/vendor/model-b"),
+	for _, text := range []string{billingChain("listed", listed, "agy gemini-4-neon-high", "pi openrouter/openai/model-b"),
 		"[billing]\nmetered = \"listed\"\n" + listed + "\n" + legacy + "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\n"} {
 		if done = l.billingStart("lane-ok", text, true, "--role", "ops"); done.code != 0 {
 			t.Fatal(done)
@@ -42,15 +42,16 @@ func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) 
 
 func TestDenyStillStopsAWalkThatReachesAListedMeteredEntry(t *testing.T) {
 	l := newLifecycle(t)
-	text := billingChain("deny", billingListed, "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a", "pi openai-codex/gpt-6.1-sol")
+	listed := billingListed + strings.ReplaceAll(billingListed, "model-a", "model-b")
+	text := billingChain("deny", listed, "agy gemini-4-neon-high", "pi openrouter-alt/openai/model-a", "pi openrouter-alt/openai/model-b")
 	if ops := l.billingStart("lane-o", text, true, "--role", "ops"); ops.code != 0 {
 		t.Fatal(ops)
 	}
 	if marked := l.lane([]string{"quota", "mark", "review", "--hours", "1"}, l.routing(text, true)); marked.code != 0 {
 		t.Fatal(marked)
 	}
-	done := l.billingStart("lane-z", text, true, "--role", "review")
-	l.refusedBefore(t, done, "metered route pi openrouter-alt/vendor/model-a (provider openrouter-alt is no subscription: billed per use) "+
+	done := l.billingStart("lane-z", text, true, "--role", "review", "--author", "other")
+	l.refusedBefore(t, done, "metered route pi openrouter-alt/openai/model-a (provider openrouter-alt is no subscription: billed per use) "+
 		`is refused: metered = "deny"`, "lane-z")
 	if !strings.Contains(done.stderr, "role review: skipped agy / gemini-4-neon-high (quota marker") || strings.Contains(done.stdout, "FALLBACK") {
 		t.Error(done)
@@ -100,13 +101,17 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 	resetCtx()
 	loadConfig()
 	routes := map[string][2]string{"sub-a": {"agy", "gemini-4-neon-high"}, "sub-b": {"pi", "openai-codex/gpt-6.1-sol"},
-		"listed": {"pi", "openrouter-alt/vendor/model-a"}, "unlisted": {"pi", "openrouter/vendor/model-b"}}
+		"listed": {"pi", "openrouter-alt/openai/model-a"}, "unlisted": {"pi", "openrouter/openai/model-b"}}
 	table := l.base + "/property.toml"
 	outcomes := map[string]int{"table": 0, "billing": 0, "taken": 0, "skipped": 0}
 	savedMarker, savedOut := activeMarker, stdout
 	t.Cleanup(func() { activeMarker, stdout = savedMarker, savedOut })
 	stdout = io.Discard
-	for _, order := range permutations([]string{"sub-a", "sub-b", "listed", "unlisted"}) {
+	var orders [][]string
+	for _, chosen := range subsets([]string{"sub-a", "sub-b", "listed", "unlisted"})[1:] { // [0]: no entry, no chain
+		orders = append(orders, permutations(chosen)...)
+	}
+	for _, order := range orders {
 		var entries []string
 		for _, name := range order {
 			entries = append(entries, routes[name][0]+" "+routes[name][1])
@@ -114,10 +119,17 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 		os.WriteFile(table, []byte(billingChain("listed", billingListed, entries...)), 0o644)
 		for _, marked := range subsets(order) {
 			args := &StartArgs{Cwd: l.cwd}
-			args.Role = "review"
+			args.Role, args.Author = "review", []string{"other"}
 			plan, err := Plan(&args.RoleArgs, table)
 			if err != nil {
-				if !isLane(err) || !strings.Contains(err.Error(), "needs a [[billing.listed]]") || order[0] == "unlisted" {
+				// The table is refused for an unlisted metered fallback, else for a metered entry before a subscription one.
+				words := "before the subscription entry"
+				if indexOf(order, "unlisted") > 0 {
+					words = "needs a [[billing.listed]]"
+				} else if !meteredBeforeSubscription(order) {
+					t.Fatalf("%v: a legal chain was refused: %v", order, err)
+				}
+				if !isLane(err) || !strings.Contains(err.Error(), words) {
 					t.Fatalf("%v %v: %v", order, marked, err)
 				}
 				outcomes["table"]++
@@ -189,4 +201,17 @@ func TestTheExampleTableShipsThePrudentDefaults(t *testing.T) {
 	if len(billing) != 2 || billing["metered"] != "deny" || billing["max_effort"] != "high" {
 		t.Errorf("%v", data["billing"])
 	}
+}
+
+// meteredBeforeSubscription tells whether a test chain has a metered entry (listed, unlisted) before a subscription one.
+func meteredBeforeSubscription(order []string) bool {
+	metered := false
+	for _, name := range order {
+		if name == "listed" || name == "unlisted" {
+			metered = true
+		} else if metered {
+			return true
+		}
+	}
+	return false
 }

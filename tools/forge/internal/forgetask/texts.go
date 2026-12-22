@@ -11,6 +11,7 @@ const usageDoc = `Mechanical GitHub task steps: issue and Project status, draft 
   forge-task open   --issue N --title T --body-file F [--closes] [--base BRANCH]
   forge-task ready  <pr>
   forge-task finish <pr> --head <sha> [--delete-branches] [--allow-no-checks] [--config-from-head]
+                    [--archive-env | --discard-env]
 
 Every command first prints ` + "`" + `Config <remote>/<branch>@<sha12>` + "`" + `: the policy read
 from the owning remote's default branch, never from the current worktree.
@@ -122,7 +123,14 @@ var helpTexts = []struct{ name, text string }{
           8. ` + "`" + `wt remove --no-delete-branch <branch>` + "`" + ` when the worktree is clean
              (with --delete-branches: ` + "`" + `wt remove <branch>` + "`" + `, which deletes only a
              merged branch, and delete the remote branch in one push leased on
-             --head, so a branch that moved past it is kept).
+             --head, so a branch that moved past it is kept). A worktree whose
+             gitignored .env files (wt-env's selection, staging and production
+             included) differ from the primary checkout's and are not archived
+             is kept: --archive-env archives them first (` + "`" + `wt-env archive` + "`" + `, to
+             ~/.local/state/loomatic/env-pending; staging or production ones
+             are never archived and still stop), --discard-env removes it
+             anyway; key names only, never values. Step 1 already stops on
+             them, before the merge.
         An already merged PR with the same head resumes at step 5.
         A PR into the configured ` + "`" + `develop` + "`" + ` branch: step 1 as above (a clean
         develop worktree too, when one exists); step 3 needs no check and

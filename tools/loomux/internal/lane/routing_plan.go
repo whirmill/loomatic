@@ -21,7 +21,8 @@ type RoutePlan struct {
 	Pinned    int
 	First     int
 	FirstWhys []string
-	Listed    bool // a review's explicit --kind pi --model <listed review model> (#370)
+	Listed    bool           // a review's explicit --kind pi --model <listed review model> (#370)
+	Skip      map[int]string // entries (0-based) a walk skips: of the review's authors' vendor (#415)
 }
 
 // Primary is entry 1.
@@ -61,6 +62,8 @@ type RoleArgs struct {
 	HasKind, HasModel   bool
 	HasEffort           bool
 	Role                string
+	HasRole             bool   // --role was given (an empty one too: refused as an unknown role, never dropped)
+	Class               string // the role's class, as Plan resolved it (a forwarded start: as its envelope names it)
 	Route               *int
 	NoFallback          bool
 	Fallback            bool
@@ -70,19 +73,110 @@ type RoleArgs struct {
 	WalkWhy             string
 	RoutePlan           *RoutePlan
 	BillingPlan         *BillingPlan
+	For, Author         []string // a review's --for and --author, as given
+	Authors, ReviewFor  []string // what Plan resolved them to: the authors' vendors and the --for lanes
+	KeptFor             []string // a reroute's recorded review_for: the --for lanes when none is given
 }
 
-// Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role.
+// Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role. A review's plan skips every entry
+// of its authors' vendor on the walk and refuses one on a pinned path (#415).
 func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
+	plan, err := rolePlan(args, path)
+	if err != nil || plan == nil || len(args.Authors) == 0 {
+		return plan, err
+	}
+	return plan, skipAuthors(args, plan)
+}
+
+// planAuthors resolves a review-class start's --for and --author into args.Authors and args.ReviewFor: a review start
+// needs one of them, any other start neither. reviewers are the review-class roles a refusal names.
+func planAuthors(args *RoleArgs, class string, reviewers []string) error {
+	args.Authors, args.ReviewFor = nil, nil
+	given := len(args.For) > 0 || len(args.Author) > 0
+	if class != ClassReview {
+		if given {
+			if len(reviewers) == 0 {
+				reviewers = []string{ReviewRole}
+			}
+			return Fail("--for and --author name the authors of the work a review reviews: they go with --role %s only",
+				strings.Join(reviewers, "|"))
+		}
+		return nil
+	}
+	if !given {
+		return Fail("lane start --role %s needs the authors of the work it reviews: --for <lane>[,<lane>...] (the "+
+			"lanes that wrote it; their recorded model tells the vendor) and/or --author <vendor>[,<vendor>...] (%s, or "+
+			"another vendor's name; the coordinator names its own work's), so no route of their vendor is taken "+
+			"(docs/principles.md, principle 8); nothing was started", args.Role, strings.Join(KnownVendors, ", "))
+	}
+	vendors, lanes, err := ResolveAuthors(args.For, args.Author)
+	if err != nil {
+		return err
+	}
+	if len(lanes) == 0 {
+		lanes = args.KeptFor // a reroute's recorded --for lanes: kept as metadata, never resolved again
+	}
+	args.Authors, args.ReviewFor = vendors, lanes
+	return nil
+}
+
+// skipAuthors marks the walk's entries of the authors' vendor skipped, and refuses a plan that could only start one:
+// a pinned --route N, a listed review model, a pinned entry 1, or a chain whose every entry left is theirs.
+func skipAuthors(args *RoleArgs, plan *RoutePlan) error {
+	named := authorsNamed(args.Authors, args.ReviewFor)
+	same := func(index int) bool { return contains(args.Authors, ModelVendor(plan.Routes[index].Model)) }
+	never := "a review is never of its authors' vendor (docs/principles.md, principle 8); nothing was started"
+	switch {
+	case plan.Listed:
+		if vendor := ModelVendor(plan.Routes[0].Model); vendor == "" || vendor == VendorOther {
+			why := "is of no known family"
+			if vendor == "" {
+				why = "names two vendors"
+			}
+			return Fail("explicit --kind pi --model %s: that listed review model %s, so it cannot be told apart from "+
+				"the authors' %s: %s", plan.Routes[0].Model, why, named, never)
+		}
+		if same(0) {
+			return Fail("explicit --kind pi --model %s: that listed review model is of the authors' %s: %s",
+				plan.Routes[0].Model, named, never)
+		}
+	case plan.Mode == "pinned":
+		if same(plan.Pinned) {
+			return Fail("%s: route %d of role %s's chain in %s (%s) is of the authors' %s: %s", plan.OffReason,
+				plan.Pinned+1, plan.Role, plan.Path, plan.Routes[plan.Pinned].Shown(), named, never)
+		}
+	case plan.Mode == "off":
+		if same(0) {
+			return Fail("role %s: route 1 (%s) is of the authors' %s and no other route is walked to (%s): %s",
+				plan.Role, plan.Routes[0].Shown(), named, plan.OffReason, never)
+		}
+	default:
+		plan.Skip = map[int]string{}
+		for index := plan.First; index < len(plan.Routes); index++ {
+			if same(index) {
+				plan.Skip[index] = authorsWhy(ModelVendor(plan.Routes[index].Model))
+			}
+		}
+		if len(plan.Skip) == len(plan.Routes)-plan.First {
+			return Fail("role %s: every route of its chain in %s left to walk is of the authors' %s: %s", plan.Role,
+				plan.Path, named, never)
+		}
+	}
+	return nil
+}
+
+// rolePlan is Plan before the authors' vendor is skipped.
+func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if args.Fallback {
 		return nil, Fail("--fallback is retired (#221): `start --role` walks the role's route chain by itself, and " +
 			"--route N starts its entry N as it is (--route 2: the former declared fallback)")
 	}
-	if args.Role == "" {
+	if args.Role == "" && !args.HasRole {
 		if args.Route != nil || args.NoFallback {
 			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
 		}
-		return nil, nil
+		args.Class = ""
+		return nil, planAuthors(args, "", nil)
 	}
 	if args.Route != nil && args.NoFallback {
 		return nil, Fail("--route and --no-fallback exclude each other")
@@ -96,15 +190,27 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 	}
 	role := args.Role
 	chains, billing := Chains{Of: map[string][]Route{}}, DefaultBilling()
-	if !(contains(ExplicitRoles, role) && !isFile(path)) {
+	if isFile(path) {
 		var err error
 		if chains, billing, err = ReadTable(path); err != nil {
 			return nil, err
 		}
 	}
+	class, err := RoleClass(chains, role, path)
+	if err != nil {
+		return nil, err
+	}
+	args.Class = class
+	if err := planAuthors(args, class, chains.OfClass(ClassReview)); err != nil {
+		return nil, err
+	}
 	chain, routed := chains.Of[role]
-	if !routed && contains(ExplicitRoles, role) {
+	if !routed && class == ClassCoordinator {
 		return explicitPlan(args, role, path)
+	}
+	if !isFile(path) {
+		_, _, err := ReadTable(path) // its refusal names the example to copy
+		return nil, err
 	}
 	if !routed {
 		return nil, Fail("%s has no [roles.%s]: add it or pass --kind/--model/--effort (never another role's route "+
@@ -130,10 +236,10 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return &RoutePlan{Role: role, Routes: chain, Path: path, Mode: "pinned", OffReason: fmt.Sprintf("--route %d",
 			number), Routed: true, Pinned: number - 1}, nil
 	}
-	if plan := listedReviewPick(args, role, chain, billing, path); plan != nil {
+	if plan := listedReviewPick(args, class, chain, billing, path); plan != nil {
 		return plan, nil
 	}
-	if role == ReviewRole && (args.HasKind || args.HasModel) {
+	if class == ClassReview && (args.HasKind || args.HasModel) {
 		if err := reviewPin(args, chain, billing, path); err != nil {
 			return nil, err
 		}
@@ -187,13 +293,10 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 		Routed: true}, nil
 }
 
-// ReviewRole is the role whose harness and model are never chosen by hand (#370): an explicit --kind or --model takes
-// only a route of its chain or a [[billing.listed]] review model.
-const ReviewRole = "review"
-
-// reviewPin refuses a review start whose explicit --kind/--model is no entry of the chain: a later entry (with its
-// model, or its kind alone) is pointed to --route N, and a [[billing.listed]] review model, taken only as `--kind pi
-// --model` (listedReviewPick), to that form or to the chain's missing Pi route.
+// reviewPin refuses a review-class start (its harness and model never chosen by hand, #370) whose explicit
+// --kind/--model is no entry of the chain: a later entry (with its model, or its kind alone) is pointed to --route N,
+// and a [[billing.listed]] review model, taken only as `--kind pi --model` (listedReviewPick), to that form or to the
+// chain's missing Pi route.
 func reviewPin(args *RoleArgs, chain []Route, billing Billing, path string) error {
 	kind, model := chain[0].Kind, chain[0].Model
 	if args.HasKind {
@@ -209,16 +312,17 @@ func reviewPin(args *RoleArgs, chain []Route, billing Billing, path string) erro
 	if args.HasModel {
 		given = append(given, "--model "+args.Model)
 	}
+	role := args.Role
 	if pi := PiRouteOf(args.Model); args.HasModel && pi != nil &&
-		billing.lists(Listed{ReviewRole, pi.Provider, pi.Model}) {
+		billing.lists(Listed{role, pi.Provider, pi.Model}) {
 		for _, route := range chain {
 			if route.Kind == "pi" {
 				return Fail("%s: a [[billing.listed]] review model starts only as --kind pi --model %s (`lane route %s` "+
-					"shows the chain)", strings.Join(given, " "), args.Model, ReviewRole)
+					"shows the chain)", strings.Join(given, " "), args.Model, role)
 			}
 		}
 		return Fail("%s: %s is a [[billing.listed]] review model, but role %s's chain in %s has no Pi route to take it "+
-			"(`lane route %s` shows the chain)", strings.Join(given, " "), args.Model, ReviewRole, path, ReviewRole)
+			"(`lane route %s` shows the chain)", strings.Join(given, " "), args.Model, role, path, role)
 	}
 	for number, route := range chain {
 		if route.Kind == kind && (!args.HasModel && number > 0 || sameModel(kind, route.Model, model)) {
@@ -226,24 +330,26 @@ func reviewPin(args *RoleArgs, chain []Route, billing Billing, path string) erro
 				return nil
 			}
 			return Fail("%s is route %d of role %s's chain in %s: start it with --route %d (`lane route %s` shows the "+
-				"chain)", strings.Join(given, " "), number+1, ReviewRole, path, number+1, ReviewRole)
+				"chain)", strings.Join(given, " "), number+1, role, path, number+1, role)
 		}
 	}
 	return Fail("%s is no route of role %s's chain in %s and no [[billing.listed]] review model: a review runs on its "+
 		"route chain, never on a harness or model chosen by hand (`lane route %s` shows the chain; --route N starts "+
-		"its entry N)", strings.Join(given, " "), ReviewRole, path, ReviewRole)
+		"its entry N)", strings.Join(given, " "), role, path, role)
 }
 
-// listedReviewPick is the plan of a review start's explicit `--kind pi --model <m>` when m is a [[billing.listed]]
-// review model and the review chain has a Pi route (any entry): that route alone, its effort --effort's or else the
-// chain's Pi route's (one with the same model first). No flag counts as explicit for billing: the listing is the
-// consent, and CheckBilling still applies metered and max_effort and prints the metered line (#370). nil otherwise.
-func listedReviewPick(args *RoleArgs, role string, chain []Route, billing Billing, path string) *RoutePlan {
-	if role != ReviewRole || !args.HasKind || args.Kind != "pi" || !args.HasModel {
+// listedReviewPick is the plan of a review-class start's explicit `--kind pi --model <m>` when m is a
+// [[billing.listed]] model of that role and its chain has a Pi route (any entry): that route alone, its effort
+// --effort's or else the chain's Pi route's (one with the same model first). No flag counts as explicit for billing:
+// the listing is the consent, and CheckBilling still applies metered and max_effort and prints the metered line
+// (#370). nil otherwise.
+func listedReviewPick(args *RoleArgs, class string, chain []Route, billing Billing, path string) *RoutePlan {
+	role := args.Role
+	if class != ClassReview || !args.HasKind || args.Kind != "pi" || !args.HasModel {
 		return nil
 	}
 	pi := PiRouteOf(args.Model)
-	if pi == nil || !billing.lists(Listed{ReviewRole, pi.Provider, pi.Model}) {
+	if pi == nil || !billing.lists(Listed{role, pi.Provider, pi.Model}) {
 		return nil
 	}
 	var effort *string
@@ -274,7 +380,7 @@ func sameModel(kind, a, b string) bool {
 	return a == b
 }
 
-// explicitPlan is an ExplicitRoles role without [roles.<role>]: the caller's --kind, --model and --effort.
+// explicitPlan is the coordinator-class role without [roles.<role>]: the caller's --kind, --model and --effort.
 func explicitPlan(args *RoleArgs, role, path string) (*RoutePlan, error) {
 	var missing []string
 	for _, pair := range [][2]string{{"kind", args.Kind}, {"model", args.Model}, {"effort", args.Effort}} {
