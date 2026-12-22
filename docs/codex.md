@@ -2,7 +2,7 @@
 
 Codex is a default component alongside Pi, Claude Code and Antigravity. The repository keeps a
 portable baseline in `dotfiles/codex/.codex/`; everything Codex writes at runtime stays
-machine-local in `~/.codex/`. The tested CLI is **0.177.1**. The repo does not
+machine-local in `~/.codex/`. The tested CLI is **0.179.0**. The repo does not
 vendor the Codex runtime, install hook or transcript-renderer overlays, or register
 third-party Codex plugins: inspect runtime behavior through the installed CLI (or a
 separate runtime checkout).
@@ -20,10 +20,10 @@ codex login status   # user-owned login; bootstrap never logs in
 
 Like Claude Code, the CLI comes from the package lists ([package sources](package-sources.md)),
 pinned exactly and identically on every machine: `installer/mise.toml` names
-`aqua:openai/codex` 0.177.1, and an explicit install runs `mise install --locked`,
-which installs the official 0.177.1 `codex-package` archive (the CLI with its
+`aqua:openai/codex` 0.179.0, and an explicit install runs `mise install --locked`,
+which installs the official 0.179.0 `codex-package` archive (the CLI with its
 bundled `rg` and helpers) for macOS (arm64/x64) or Linux musl (x86_64/ARM64)
-whole under mise's installs (`~/.local/share/mise/installs/aqua-openai-codex/0.177.1`),
+whole under mise's installs (`~/.local/share/mise/installs/aqua-openai-codex/0.179.0`),
 checked against the sha256 `installer/mise.lock` records (the release's
 `codex-package_SHA256SUMS` values), and links its executables (`codex`,
 `codex-exec-server`, `codex-code-mode-host`) from `~/.local/bin`. A different
@@ -49,7 +49,7 @@ Updates are off on two paths, each through its own documented setting:
 The app-server daemon serves its own copy of a Codex package
 (`~/.codex/packages/app-server-daemon/current`, or a legacy daemon's
 `~/.codex/packages/standalone/current`), not `~/.local/bin/codex`, so it is pinned
-too. When a daemon exists and its selected package is not 0.177.1, or still
+too. When a daemon exists and its selected package is not 0.179.0, or still
 follows the installer's latest channel (`auto-update-version`), an install that
 installs dependencies, in the account's real home and not in dry-run:
 
@@ -57,14 +57,14 @@ installs dependencies, in the account's real home and not in dry-run:
    `~/.local/state/loomatic/backups/`
    (upstream prunes older releases after a new selection);
 2. runs `<pinned package>/bin/codex app-server daemon update --from-cli --yes`
-   from the 0.177.1 package `~/.local/bin/codex` (else `codex` on `PATH`) resolves to, mise's install.
+   from the 0.179.0 package `~/.local/bin/codex` (else `codex` on `PATH`) resolves to, mise's install.
    This is the official "copy and pin this CLI package" command
    (`codex-rs/cli/src/main.rs`, `app-server-daemon/src/prepare_install.rs`): it
    copies the package into `packages/app-server-daemon/releases/local-<digest>-<target>`,
    removes the latest-channel marker so no updater follows `latest`, stops the
    updater, keeps the saved remote-control setting, and restarts app-server only
    if it was running (queued daemon work may be interrupted);
-3. checks that the selection reports 0.177.1 without the latest-channel marker.
+3. checks that the selection reports 0.179.0 without the latest-channel marker.
 
 No daemon (no selected package and no daemon pid/log files): nothing happens and
 none is started. Already pinned: nothing happens. A failure is logged as a
