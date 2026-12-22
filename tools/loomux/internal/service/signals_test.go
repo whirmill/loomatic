@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -351,5 +352,154 @@ func TestACtrlCJustBeforeTheExitIsTheExitChecksHoweverLateItIsNoted(t *testing.T
 				t.Fatal(stdout)
 			}
 		})
+	}
+}
+
+// settleHooks gives a test a short SettleS and counts the runner's marks; a mark numbered in skip is never sent (it
+// never comes), the others are sent as the runner sends them, after before's signals.
+func settleHooks(t *testing.T, bound float64, skip map[int32]bool, before ...syscall.Signal) *atomic.Int32 {
+	t.Helper()
+	savedMark, savedBound := markSelf, SettleS
+	t.Cleanup(func() { markSelf, SettleS = savedMark, savedBound })
+	SettleS = bound
+	marked := new(atomic.Int32)
+	markSelf = func() {
+		if skip[marked.Add(1)] {
+			return
+		}
+		for _, signum := range before {
+			syscall.Kill(os.Getpid(), signum)
+		}
+		savedMark()
+	}
+	return marked
+}
+
+func noted(runner *Runner) int {
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	return len(runner.interrupts)
+}
+
+// test: a settle past its bound (its mark never came) leaves the next settle as it was: that one sends its own mark,
+// notes the Ctrl-C that came before it and returns on it, never waiting out its bound
+func TestASettlePastItsBoundLeavesTheNextOneItsOwnMark(t *testing.T) {
+	home(t)
+	svc, fake, _ := service(t)
+	_, runToken := recordRun(svc, fake, "ssh", "health", "up")
+	runner := svc.NewRunner("ssh", runToken, []string{"true"})
+	marked := settleHooks(t, 1.0, map[int32]bool{1: true})
+	noting = func() { time.Sleep(100 * time.Millisecond) }
+	t.Cleanup(func() { noting = nil })
+	stop := runner.signals()
+	t.Cleanup(stop)
+	began := time.Now()
+	runner.settle()
+	if took := time.Since(began); took < time.Second {
+		t.Fatalf("the first settle returned after %v without its mark", took)
+	}
+	syscall.Kill(os.Getpid(), syscall.SIGINT)
+	began = time.Now()
+	runner.settle()
+	took := time.Since(began)
+	if marked.Load() != 2 {
+		t.Fatalf("the second settle sent no mark of its own (%d marks, %v)", marked.Load(), took)
+	}
+	if took >= time.Second {
+		t.Fatalf("the second settle waited out its bound (%v)", took)
+	}
+	if noted(runner) != 1 {
+		t.Fatalf("the Ctrl-C before the second settle was not noted when it returned (%d)", noted(runner))
+	}
+}
+
+// test: a mark that reached the runner before a settle asked (a timed-out settle's late mark) never answers it: the
+// settle returns on its own mark, once the signals sent before that mark are noted
+func TestAMarkSentBeforeASettleNeverAnswersIt(t *testing.T) {
+	for round := range 6 { // the old code took the early mark about one round in two
+		t.Run(fmt.Sprint(round), func(t *testing.T) {
+			home(t)
+			svc, fake, _ := service(t)
+			_, runToken := recordRun(svc, fake, "ssh", "health", "up")
+			runner := svc.NewRunner("ssh", runToken, []string{"true"})
+			marked := settleHooks(t, 1.0, map[int32]bool{1: true}, syscall.SIGINT)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			t.Cleanup(func() { once.Do(func() { close(release) }) })
+			var notes atomic.Int32
+			noting = func() {
+				if notes.Add(1) == 1 { // the first SIGINT holds the signals goroutine while the late mark comes
+					close(entered)
+					<-release
+					return
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			t.Cleanup(func() { noting = nil })
+			stop := runner.signals()
+			t.Cleanup(stop)
+			runner.settle() // past its bound: its mark never came
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the SIGINT was never noted")
+			}
+			syscall.Kill(os.Getpid(), settleSignal) // the first settle's late mark
+			time.Sleep(50 * time.Millisecond)
+			settled := make(chan struct{})
+			go func() { runner.settle(); close(settled) }()
+			time.Sleep(50 * time.Millisecond) // the second ask waits for the signals goroutine
+			once.Do(func() { close(release) })
+			select {
+			case <-settled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the second settle never returned")
+			}
+			if marked.Load() != 2 || noted(runner) != 2 {
+				t.Fatalf("the second settle returned on the earlier mark (%d marks, %d interrupts noted)",
+					marked.Load(), noted(runner))
+			}
+		})
+	}
+}
+
+// test: stop returns only once the signals goroutine is done: a SIGINT it is still noting is noted before stop
+// returns, never after it (a test's noting hook, the runner's state)
+func TestStopReturnsOnceTheSignalsGoroutineIsDone(t *testing.T) {
+	home(t)
+	svc, fake, _ := service(t)
+	_, runToken := recordRun(svc, fake, "ssh", "health", "up")
+	runner := svc.NewRunner("ssh", runToken, []string{"true"})
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	noting = func() {
+		close(entered)
+		<-release
+	}
+	t.Cleanup(func() { noting = nil })
+	stop := runner.signals()
+	syscall.Kill(os.Getpid(), syscall.SIGINT)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the SIGINT was never noted")
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	select {
+	case <-stopped:
+		t.Fatal("stop returned while the signals goroutine was still noting a SIGINT")
+	case <-time.After(200 * time.Millisecond):
+	}
+	once.Do(func() { close(release) })
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop never returned")
+	}
+	if noted(runner) != 1 {
+		t.Fatalf("%d interrupts noted when stop returned", noted(runner))
 	}
 }

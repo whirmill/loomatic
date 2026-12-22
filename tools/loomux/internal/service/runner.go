@@ -39,11 +39,19 @@ var noting func()
 // settleSignal is the mark the runner sends itself so that its signals goroutine notes every signal that reached it
 // before (settle): SIGURG, ignored by default and already the Go runtime's own (its preemption), so neither its
 // disposition nor its meaning changes. Pending signals reach a Go program lowest number first (the kernel's delivery,
-// the runtime's queue), SIGINT, SIGHUP and SIGTERM all below it.
+// the runtime's queue), SIGINT, SIGHUP and SIGTERM all below it. A known residual window (#425): the runtime's own
+// preemption SIGURG, delivered within microseconds of a SIGINT (between the runtime's queue taking the SIGURG and its
+// handler queueing the SIGINT, or on another thread while that handler runs), can answer a settle before that SIGINT
+// is noted; the check is then as it was before settle, never a lost signal, a crash or a deadlock. The runner listens
+// for the mark only while it settles, so the runtime's SIGURGs reach os/signal only then.
 const settleSignal = syscall.SIGURG
 
-// SettleS bounds a settle: a mark that never comes (a signal queue full) leaves the exit check as it was.
-const SettleS = 2.0
+// SettleS bounds a settle: a mark that never comes (a signal queue full) leaves the exit check as it was; the next
+// settle sends its own (a variable for the tests).
+var SettleS = 2.0
+
+// markSelf sends the runner its settle mark (a test replaces it).
+var markSelf = func() { syscall.Kill(os.Getpid(), settleSignal) }
 
 // out serializes the runner's own lines and its status reports.
 var out sync.Mutex
@@ -402,9 +410,8 @@ func (r *Runner) settle() {
 func (r *Runner) signals() (stop func()) {
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	marks := make(chan os.Signal, 1)
-	signal.Notify(marks, settleSignal)
-	quit := make(chan struct{})
+	marks := make(chan os.Signal, 1) // listened to only while a settle waits (fresh below)
+	quit, done := make(chan struct{}), make(chan struct{})
 	handle := func(got os.Signal) {
 		switch got {
 		case syscall.SIGINT:
@@ -424,22 +431,28 @@ func (r *Runner) signals() (stop func()) {
 		}
 	}
 	go func() {
-		var asks []chan struct{}
+		defer close(done)
+		defer signal.Stop(marks)
+		// The one ask a mark answers: settle's latest. An earlier one is dropped, its settle past SettleS and gone.
+		var pending chan struct{}
 		for {
 			select {
 			case got := <-ch:
 				handle(got)
 			case ask := <-r.settles:
-				if len(asks) == 0 {
-					select { // an earlier mark (the runtime's own SIGURG) answers no ask made after it
-					case <-marks:
-					default:
-					}
-					syscall.Kill(os.Getpid(), settleSignal)
+				// Each ask gets its own mark, sent below. Stop returns once every mark already delivered is in marks
+				// (an earlier ask's late one, the runtime's own SIGURG), the drain drops them, and only then does
+				// marks listen again: no mark sent before this ask answers it.
+				signal.Stop(marks)
+				select {
+				case <-marks:
+				default:
 				}
-				asks = append(asks, ask)
+				signal.Notify(marks, settleSignal)
+				pending = ask
+				markSelf()
 			case <-marks:
-				if len(asks) == 0 {
+				if pending == nil {
 					continue
 				}
 				// The os/signal loop queued every signal delivered before the mark in ch before the mark in marks.
@@ -451,19 +464,18 @@ func (r *Runner) signals() (stop func()) {
 						queued = false
 					}
 				}
-				for _, ask := range asks {
-					close(ask)
-				}
-				asks = nil
+				close(pending)
+				pending = nil
+				signal.Stop(marks)
 			case <-quit:
 				return
 			}
 		}
 	}()
-	return func() {
+	return func() { // returns once the goroutine is done: no signal is handled after it
 		signal.Stop(ch)
-		signal.Stop(marks)
 		close(quit)
+		<-done
 	}
 }
 

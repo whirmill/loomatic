@@ -459,22 +459,57 @@ func Main(m *testing.M) int {
 // nightly's go-loomux-lane-race passed its 100 minutes).
 const RaceAtExit = "atexit_sleep_ms"
 
-// RaceExit returns environ with the race detector's exit pause off (GORACE gets atexit_sleep_ms=0, after the caller's
-// own options) when race is set (this binary is built with -race) and the caller's GORACE does not choose one; it
-// returns environ unchanged otherwise. A race found still fails the child (its exit code 66); only the wait for a
-// report another thread may be writing as the process exits goes. Main applies it, so every process a test starts
-// with this process's environment (Env included) inherits it.
+// RaceExit returns environ with the race detector's exit pause off (GORACE gets atexit_sleep_ms=0 before the caller's
+// own options: the runtime takes the last of an option, so the caller's choice wins however it is written) when race
+// is set (this binary is built with -race) and the caller's GORACE does not choose one; it returns environ unchanged
+// otherwise. A race found still fails the child (its exit code 66); only the wait for a report another thread may be
+// writing as the process exits goes. Main applies it, so every process a test starts with this process's environment
+// (Env included) inherits it.
 func RaceExit(environ []string, race bool) []string {
 	if !race {
 		return environ
 	}
 	options, _ := Lookup(environ, "GORACE")
-	for _, option := range strings.Fields(options) {
-		if strings.HasPrefix(option, RaceAtExit+"=") {
-			return environ
+	if slices.Contains(raceOptions(options), RaceAtExit) {
+		return environ
+	}
+	return With(environ, "GORACE="+strings.TrimSpace(RaceAtExit+"=0 "+options))
+}
+
+// raceOptions are the names of GORACE's options, read as the race runtime's flag parser reads them: options separated
+// by spaces, tabs, newlines, commas or colons, each name=value, a value in single or double quotes running to its
+// closing quote. It stops at what that parser refuses (the child then dies on it, whatever RaceExit adds).
+func raceOptions(options string) []string {
+	separator := func(c byte) bool { return strings.IndexByte(" \t\n\r,:", c) >= 0 }
+	var names []string
+	for at := 0; ; {
+		for at < len(options) && separator(options[at]) {
+			at++
+		}
+		if at == len(options) {
+			return names
+		}
+		start := at
+		for at < len(options) && options[at] != '=' && !separator(options[at]) {
+			at++
+		}
+		if at == len(options) || options[at] != '=' {
+			return names
+		}
+		names = append(names, options[start:at])
+		at++
+		if at < len(options) && (options[at] == '\'' || options[at] == '"') {
+			end := strings.IndexByte(options[at+1:], options[at])
+			if end < 0 {
+				return names
+			}
+			at += end + 2
+			continue
+		}
+		for at < len(options) && !separator(options[at]) {
+			at++
 		}
 	}
-	return With(environ, "GORACE="+strings.TrimSpace(options+" "+RaceAtExit+"=0"))
 }
 
 // apply makes environ this process's whole environment.
