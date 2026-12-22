@@ -390,10 +390,10 @@ target = "~/.local/bin/loomem"
 kind = "sync_worktrunk"
 group = "ai"
 label = "Worktrunk for all harnesses"
-description = "Shared Worktrunk config and hooks so Pi, Claude Code and Codex create, name and track worktrees the same way, and wt-hydrate for explicit worktree dependency hydration."
-consequences = ["On an explicit install, Worktrunk 0.84.0 with mise install --locked (the official release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/wt; a different ~/.local/bin/wt (the former ~/.local/share/worktrunk/0.84.0 link included) moves to the run's backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Builds ~/.local/bin/wt-hydrate from tools/helpers/cmd/wt-hydrate with the Go pinned in installer/mise.toml (offline, from the module cache an explicit install fills; the former Python launcher moves to the run's backup; without that Go or its modules the configuration-only sync still syncs the component's config and hooks and skips only wt-hydrate, its former file staying, with one line naming the explicit install), run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy); --dry-run only prints the plan."]
-targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
-backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.claude/settings.json", "~/.codex/hooks.json"]
+description = "Shared Worktrunk config and hooks so Pi, Claude Code and Codex create, name and track worktrees the same way, wt-hydrate for explicit worktree dependency hydration and wt-env for a worktree's development .env files."
+consequences = ["On an explicit install, Worktrunk 0.84.0 with mise install --locked (the official release archive, checked against the sha256 in installer/mise.lock for macOS arm64/x64 and Linux x64/arm64), linked from ~/.local/bin/wt; a different ~/.local/bin/wt (the former ~/.local/share/worktrunk/0.84.0 link included) moves to the run's backup. mise itself from the Brewfile on macOS; on Linux a missing distro mise is reported with its sudo command (exit 75). The configuration-only sync installs nothing.", "Syncs ~/.config/worktrunk/config.toml as a whole file; command approvals stay in approvals.toml.", "Merges Claude Code hooks (native worktrees routed through wt, activity markers, a PermissionRequest approving only same-repository Worktrunk worktrees) and Codex activity-marker hooks, keeping unrelated hooks; installs no marketplace plugin.", "Builds ~/.local/bin/wt-hydrate from tools/helpers/cmd/wt-hydrate with the Go pinned in installer/mise.toml (offline, from the module cache an explicit install fills; the former Python launcher moves to the run's backup; without that Go or its modules the configuration-only sync still syncs the component's config and hooks and skips only wt-hydrate, its former file staying, with one line naming the explicit install), run only by hand: it copies .worktreeinclude selections (never secrets or virtual environments) and runs locked-only installs under one heavy slot (lane-heavy); --dry-run only prints the plan.", "Builds ~/.local/bin/wt-env from tools/helpers/cmd/wt-env the same way (skipped with wt-hydrate without that Go), run only by hand: it copies the primary checkout's gitignored development .env files into a worktree (byte for byte, 0600, never overwriting, never templates or staging/production files), compares and archives them by key name under ~/.local/state/loomatic (wt-env snapshots, env-pending); values are never printed or stored in state."]
+targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.local/bin/wt-env", "~/.claude/settings.json", "~/.codex/hooks.json"]
+backup_targets = ["~/.config/worktrunk/config.toml", "~/.local/bin/wt-hydrate", "~/.local/bin/wt-env", "~/.claude/settings.json", "~/.codex/hooks.json"]
 # wt itself from installer/mise.toml (aqua:max-sixty/worktrunk, locked in mise.lock), as with every harness component;
 # mise from the Brewfile on macOS and the distro on Linux.
 packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mise"] }
@@ -405,6 +405,12 @@ packages = { mise = ["aqua:max-sixty/worktrunk"], brew = ["mise"], distro = ["mi
 type = "go"
 source = "tools/helpers/cmd/wt-hydrate"
 target = "~/.local/bin/wt-hydrate"
+
+# wt-env (#411), a Go command built like wt-hydrate: development .env files for a worktree, from the primary checkout.
+[[components.worktrunk.sync_roots]]
+type = "go"
+source = "tools/helpers/cmd/wt-env"
+target = "~/.local/bin/wt-env"
 
 [components.herdr]
 kind = "sync"
