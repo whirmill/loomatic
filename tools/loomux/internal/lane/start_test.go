@@ -299,7 +299,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 		"coordinator's\nkind = \"claude\"\nmodel = \"claude-<model>\"   # set your model: a review route names a model of " +
 		"a known family\neffort = \"high\"\n"
 	chainBlock := "# [[roles.review.routes]]\n# kind = \"claude\"\n# model = \"claude-<model>\"\n#\n" +
-		"# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"claude-<model>\"\n"
+		"# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"gemini-<model>\"\n"
 	if !strings.Contains(raw, single) || !strings.Contains(raw, chainBlock) {
 		t.Fatal("the review routes moved")
 	}
@@ -315,7 +315,8 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 		t.Fatal(err)
 	}
 	if review := loaded.Get("review"); len(review) != 2 || review[0].Kind != "claude" || review[0].Model != "claude-<model>" ||
-		review[0].Effort != "" || review[1].Kind != "agy" || review[1].Model != "claude-<model>" || review[1].Effort != "" {
+		review[0].Effort != "" || review[1].Kind != "agy" || review[1].Model != "gemini-<model>" || review[1].Effort != "" ||
+		ModelVendor(review[0].Model) == ModelVendor(review[1].Model) {
 		t.Errorf("review %v", review)
 	}
 	t.Setenv("HOME", "/h")

@@ -328,19 +328,26 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   `openai`, or any other name: another vendor, e.g. a self-hosted model); with neither it is refused, and the two go
   with `--role review` only. The coordinator passes `--for` with the writer lanes, `--author` with its own vendor for
   its own work. A vendor is told by the model's family whatever the harness (`claude-*` and the Claude aliases `opus`,
-  `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`: google; `gpt-*`: openai; agy serves both Gemini and Claude
-  models), or by a vendor path segment (`openrouter/openai/...`, `anthropic/claude-...`); a provider's own name
-  (`google-ai-ultra`, `openai-codex`) is none. `--for` reads the lane's recorded model: its start record here, its
-  pointer for a lane on another machine, else its newest archive (`<state dir>/.archive/<lane>-*`); a lane recorded with
+  `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`: google; `gpt-*` and the o-series `o1`, `o3`, `o4-mini`: openai;
+  agy serves both Gemini and Claude models; a context suffix such as `opus[1m]` is ignored), or by a vendor path
+  segment (`openrouter/openai/...`, `anthropic/claude-...`); a provider's own name (`google-ai-ultra`, `openai-codex`)
+  is none. `--for` reads the lane's recorded harness and model: its start record here, its pointer for a lane on
+  another machine, else its newest archive (`<state dir>/.archive/<lane>-*`). A lane on `claude` or `codex` with no
+  model, or one of an unknown family, is that harness's vendor (anthropic, openai); on agy or Pi a lane recorded with
   no model is refused (pass `--author`), one of an unknown family is an "other" author, which no known route matches.
   Every chain entry of an author's vendor is skipped on the walk (`FALLBACK: … (vendor <v> is the authors' …)`), and
   refused on a pinned path (`--route N`, `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review
-  model); a chain left with none is refused, naming the authors. The start record (and a forwarded lane's pointer)
-  keeps `authors` and `review_for`, and `lane reroute` passes them again; a review recorded without them is not
-  rerouted (start it again). The table is checked at load: every `review` entry's vendor must be told by its model
-  (no model, or one of an unknown family, is refused), and for each vendor the `writer` and `coordinator` chains can
-  produce (a route without a model: its harness's, agy both Google and Anthropic) the review chain needs a subscription
-  entry of another vendor, else the table is refused naming that vendor (only when the table routes `review`).
+  model); a listed review model whose vendor cannot be told (an unknown family, or two vendors) is refused too. A chain
+  left with none is refused, naming the authors. A forwarded review start is checked again where it runs: it needs
+  its authors, and a model of a known vendor other than theirs (a coordinator older than #415 is refused there). The
+  start record (and a forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute` passes the authors
+  again (`--author`) and keeps `review_for` as recorded, never resolving `--for` again; a review recorded without
+  authors is not rerouted (start it again). The table is checked at load: every `review` entry's vendor must be told
+  by its model (no model, or one of an unknown family, is refused), and for each vendor the `writer` and
+  `coordinator` chains can produce (a route without a model, or a `claude` or `codex` one of an unknown family: its
+  harness's, agy both Google and Anthropic) the review chain needs a subscription entry of another vendor, else the
+  table is refused naming that vendor (only when the table routes `review`). A refused table stops every `--role`
+  start and `lane route`; an explicit `--kind` start's billing check reads `[billing]` alone, so it still runs.
 
 ### Gating pull requests: the develop flow
 
@@ -435,7 +442,8 @@ model = "<model>"
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
   listed route started by its role from the table; `allow`: all, printing `billing:`). With `--machine`, that machine's
-  `[billing]` decides.
+  `[billing]` decides. It reads the table's `[billing]` alone: a `[roles.*]` error refuses `--role` starts (and `lane
+  route`), never an explicit `--kind` start.
 - A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
   entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
 

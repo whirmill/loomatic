@@ -30,6 +30,9 @@ var KnownVendors = []string{VendorAnthropic, VendorGoogle, VendorOpenAI}
 var modelFamilies = [][2]string{{"claude", VendorAnthropic}, {"opus", VendorAnthropic}, {"sonnet", VendorAnthropic},
 	{"haiku", VendorAnthropic}, {"fable", VendorAnthropic}, {"gemini", VendorGoogle}, {"gpt", VendorOpenAI}}
 
+// oSeries is OpenAI's reasoning family: o1, o3, o4-mini and the like.
+var oSeries = regexp.MustCompile(`^o[0-9]+(-.*)?$`)
+
 // familyVendor is the vendor a model name's family tells; "" for another family.
 func familyVendor(name string) string {
 	for _, family := range modelFamilies {
@@ -37,12 +40,16 @@ func familyVendor(name string) string {
 			return family[1]
 		}
 	}
+	if oSeries.MatchString(name) {
+		return VendorOpenAI
+	}
 	return ""
 }
 
 // ModelVendor is a model's vendor, from its family whatever the harness (claude-* anthropic, gemini-* google, gpt-*
-// openai) or a provider path segment naming a vendor (openrouter/openai/..., anthropic/claude-...): VendorOther for
-// a model of no known family and no vendor segment; "" for no model, or one whose family and segments disagree.
+// and o<N> openai; a context suffix such as [1m] aside) or a provider path segment naming a vendor
+// (openrouter/openai/..., anthropic/claude-...): VendorOther for a model of no known family and no vendor segment; ""
+// for no model, or one whose family and segments disagree.
 func ModelVendor(model string) string {
 	text := strings.ToLower(strings.TrimSpace(model))
 	if text == "" || hasSpace(text) {
@@ -51,6 +58,9 @@ func ModelVendor(model string) string {
 	segments := strings.Split(text, "/")
 	name := segments[len(segments)-1]
 	if index := strings.LastIndex(name, ":"); index > 0 { // a Pi thinking suffix
+		name = name[:index]
+	}
+	if index := strings.Index(name, "["); index > 0 && strings.HasSuffix(name, "]") { // a context suffix: opus[1m]
 		name = name[:index]
 	}
 	told := map[string]bool{}
@@ -78,11 +88,23 @@ func ModelVendor(model string) string {
 var harnessVendors = map[string][]string{"claude": {VendorAnthropic}, "codex": {VendorOpenAI},
 	"agy": {VendorGoogle, VendorAnthropic}}
 
-// routeVendors are the vendors a route can produce: its model's; without a model, its harness's ("" when the model's
-// vendor cannot be told).
+// harnessVendor is the vendor of a model run on a harness: its family's, else a single-vendor harness's (claude
+// anthropic, codex openai) for no model or one of no known family; on agy and pi that stays ModelVendor's ("" for no
+// model, VendorOther for an unknown family).
+func harnessVendor(kind, model string) string {
+	vendor := ModelVendor(model)
+	if vendors := harnessVendors[kind]; len(vendors) == 1 &&
+		(strings.TrimSpace(model) == "" || vendor == VendorOther) {
+		return vendors[0]
+	}
+	return vendor
+}
+
+// routeVendors are the vendors a route can produce: its model's (a single-vendor harness's for one of no known
+// family); without a model, its harness's ("" when the model's vendor cannot be told).
 func routeVendors(route Route) []string {
 	if route.Model != "" {
-		return []string{ModelVendor(route.Model)}
+		return []string{harnessVendor(route.Kind, route.Model)}
 	}
 	if vendors, ok := harnessVendors[route.Kind]; ok {
 		return vendors
@@ -170,27 +192,28 @@ func listValues(flag string, given []string) ([]string, error) {
 	return out, nil
 }
 
-// laneModel is the model a lane's record names: its start record here, its pointer (a lane on another machine) or
-// its newest archive; found false when no lane of that name is recorded here.
-func laneModel(lane string) (model, where string, found bool) {
+// laneModel is the harness and model a lane's record names: its start record here, its pointer (a lane on another
+// machine) or its newest archive; found false when no lane of that name is recorded here.
+func laneModel(lane string) (kind, model, where string, found bool) {
 	if record := StartRecord(lane); record != nil {
-		return record.Str("model"), "its start record", true
+		return record.Str("kind"), record.Str("model"), "its start record", true
 	}
 	if pointer := Pointer(lane); pointer != nil {
-		return pointer.Str("model"), "its pointer (it runs on " + pointer.Str("machine") + ")", true
+		return pointer.Str("kind"), pointer.Str("model"), "its pointer (it runs on " + pointer.Str("machine") + ")", true
 	}
 	for _, directory := range Archived(lane) {
 		for _, name := range []string{shared.LaneFiles[".lane"], shared.LaneFiles[".forward"]} {
 			if record := readJSON(filepath.Join(directory, shared.LaneMeta, name)); record != nil {
-				return record.Str("model"), "its archive " + directory, true
+				return record.Str("kind"), record.Str("model"), "its archive " + directory, true
 			}
 		}
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
 // ResolveAuthors are a review start's authors: the vendors of the --for lanes' models and the --author values, each
-// once in order, and the --for lanes. A lane recorded with no model, or with one that names two vendors, is refused.
+// once in order, and the --for lanes. A lane on claude or codex with no model, or one of no known family, is that
+// harness's vendor; one recorded elsewhere with no model, or with one that names two vendors, is refused.
 func ResolveAuthors(forGiven, authorGiven []string) (vendors, lanes []string, err error) {
 	if lanes, err = listValues("--for", forGiven); err != nil {
 		return nil, nil, err
@@ -208,12 +231,12 @@ func ResolveAuthors(forGiven, authorGiven []string) (vendors, lanes []string, er
 		if !LaneName.MatchString(lane) {
 			return nil, nil, Fail("--for %s: no lane name (lowercase kebab, at most 32 characters)", lane)
 		}
-		model, where, found := laneModel(lane)
+		kind, model, where, found := laneModel(lane)
 		if !found {
 			return nil, nil, Fail("--for %s: no lane of that name is recorded here (live, forwarded or archived): "+
 				"pass its authors' vendor with --author %s instead", lane, strings.Join(KnownVendors, "|"))
 		}
-		vendor := ModelVendor(model)
+		vendor := harnessVendor(kind, model)
 		if vendor == "" {
 			what := "records no model"
 			if model != "" {

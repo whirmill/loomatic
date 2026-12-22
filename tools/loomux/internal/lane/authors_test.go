@@ -59,6 +59,15 @@ func TestModelVendorTellsTheFamilyWhateverTheHarness(t *testing.T) {
 		"openrouter/openai/google/x":             "",
 		"":                                       "",
 		"claude opus":                            "",
+		"opus[1m]":                               VendorAnthropic, // Claude Code's context suffix
+		"claude-opus-5-5[1m]":                    VendorAnthropic,
+		"sonnet[1m]":                             VendorAnthropic,
+		"o1":                                     VendorOpenAI, // OpenAI's o-series
+		"o3":                                     VendorOpenAI,
+		"o4-mini":                                VendorOpenAI,
+		"openai-codex/o3":                        VendorOpenAI,
+		"o3x":                                    VendorOther,
+		"oxygen-1":                               VendorOther,
 	} {
 		if got := ModelVendor(model); got != vendor {
 			t.Errorf("ModelVendor(%q) = %q, want %q", model, got, vendor)
@@ -88,7 +97,8 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 		"model": "gemini-4-neon-high"})
 	past := time.Now().Add(-time.Hour)
 	os.Chtimes(lanes+"/.archive/wr-old-g1", past, past)
-	writeLaneJSON(t, lanes+"/wr-bare/.meta/lane.json", map[string]any{"pane_id": "w1:p4", "kind": "claude"})
+	writeLaneJSON(t, lanes+"/wr-bare/.meta/lane.json", map[string]any{"pane_id": "w1:p4", "kind": "agy"})
+	writeLaneJSON(t, lanes+"/wr-pi/.meta/lane.json", map[string]any{"pane_id": "w1:p8", "kind": "pi"})
 	writeLaneJSON(t, lanes+"/wr-glm/.meta/lane.json", map[string]any{"pane_id": "w1:p7", "kind": "pi", "model": "zai/glm-5"})
 	for _, test := range []struct {
 		lane, vendor string
@@ -110,6 +120,7 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 		{[]string{"wr-bare"}, nil, "--for wr-bare: its start record records no model, so its vendor cannot be told: " +
 			"pass it with --author anthropic|google|openai instead"},
 		{[]string{"wr-none"}, nil, "--for wr-none: no lane of that name is recorded here (live, forwarded or archived)"},
+		{[]string{"wr-pi"}, nil, "--for wr-pi: its start record records no model, so its vendor cannot be told"},
 		{[]string{"wr-live,"}, nil, "--for takes a comma-separated list with no empty item"},
 		{nil, []string{"open ai"}, "--author open ai: a vendor is anthropic, google, openai or another one's name"},
 	} {
@@ -370,4 +381,197 @@ func stringList(value any) []string {
 		}
 	}
 	return out
+}
+
+// A lane on a single-vendor harness (claude, codex) with no model, or one of no known family, is that harness's
+// vendor for --for; agy and pi keep the model's.
+func TestForTakesASingleVendorHarnessesVendorForAModelItCannotTell(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	lanes := state + "/lane"
+	writeLaneJSON(t, lanes+"/wr-claude/.meta/lane.json", map[string]any{"pane_id": "w1:p1", "kind": "claude"})
+	writeLaneJSON(t, lanes+"/wr-codex/.meta/lane.json", map[string]any{"pane_id": "w1:p2", "kind": "codex",
+		"model": "my-codex-model"})
+	writeLaneJSON(t, lanes+"/wr-ctx/.meta/lane.json", map[string]any{"pane_id": "w1:p3", "kind": "claude",
+		"model": "opus[1m]"})
+	writeLaneJSON(t, lanes+"/wr-far/.meta/forward.json", map[string]any{"machine": "box2", "pane_id": "w1:p4",
+		"kind": "codex"})
+	writeLaneJSON(t, lanes+"/wr-agy/.meta/lane.json", map[string]any{"pane_id": "w1:p5", "kind": "agy",
+		"model": "my-agy-model"})
+	for lane, vendor := range map[string]string{"wr-claude": VendorAnthropic, "wr-codex": VendorOpenAI,
+		"wr-ctx": VendorAnthropic, "wr-far": VendorOpenAI, "wr-agy": VendorOther} {
+		if vendors, _, err := ResolveAuthors([]string{lane}, nil); err != nil || strings.Join(vendors, ",") != vendor {
+			t.Errorf("--for %s: %v %v, want %s", lane, vendors, err, vendor)
+		}
+	}
+}
+
+func TestTheCoverageTakesASingleVendorHarnessesVendorForAModelOfNoKnownFamily(t *testing.T) {
+	r := newRoutingTables(t)
+	for _, test := range [][2]string{
+		{"[roles.writer]\nkind = \"codex\"\nmodel = \"my-codex-model\"\n\n[roles.review]\nkind = \"codex\"\nmodel = " +
+			"\"gpt-6.1-sol\"\n", "vendor openai (role writer's route 1, codex / my-codex-model) is not covered"},
+		{"[roles.coordinator]\nkind = \"claude\"\nmodel = \"opus[1m]\"\n\n[roles.review]\nkind = \"claude\"\nmodel = " +
+			"\"claude-opus-5-5\"\n", "vendor anthropic (role coordinator's route 1, claude / opus[1m]) is not covered"},
+		{"[roles.writer]\nkind = \"codex\"\nmodel = \"o3\"\n\n[roles.review]\nkind = \"codex\"\nmodel = " +
+			"\"gpt-6.1-sol\"\n", "vendor openai (role writer's route 1, codex / o3) is not covered"},
+	} {
+		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
+			t.Errorf("%q: %v", test[0], err)
+		}
+	}
+	// agy and pi keep today's rule: a model of no known family is "other", which any known review vendor covers.
+	if _, err := LoadTable(r.table("[roles.writer]\nkind = \"agy\"\nmodel = \"my-agy-model\"\n\n[roles.review]\nkind = " +
+		"\"codex\"\nmodel = \"gpt-6.1-sol\"\n")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAListedReviewModelOfNoTellableVendorIsRefused(t *testing.T) {
+	r := newRoutingTables(t)
+	for model, words := range map[string]string{
+		"mistral/mistral-large": "that listed review model is of no known family, so it cannot be told apart from " +
+			"the authors' vendor mistral",
+		"anthropic/gpt-6": "that listed review model names two vendors, so it cannot be told apart from the authors' " +
+			"vendor mistral",
+	} {
+		path := r.table("[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = " +
+			"\"openrouter-alt\"\nmodel = \"" + model + "\"\n\n[roles.review]\nkind = \"pi\"\nmodel = " +
+			"\"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n")
+		_, err := Plan(&RoleArgs{Role: "review", Kind: "pi", HasKind: true, Model: "openrouter-alt/" + model,
+			HasModel: true, Author: []string{"mistral"}}, path)
+		if err == nil || !strings.Contains(errText(err), "explicit --kind pi --model openrouter-alt/"+model+": "+words) {
+			t.Errorf("%s: %v", model, err)
+		}
+	}
+}
+
+// A coordinator without the #415 check (or a crafted envelope) forwards a review start: the target checks its
+// authors itself.
+func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnHerdr(t *testing.T) {
+	f := newForward(t)
+	review := func(authors ...any) map[string]any {
+		start := map[string]any{"role": "review", "routed": true, "explicit": []any{}}
+		if len(authors) > 0 {
+			start["authors"] = authors
+		}
+		return start
+	}
+	argv := func(model string) []string {
+		return []string{"start", "fix-x", "--kind", "claude", "--model", model, "--cwd", f.worktree}
+	}
+	f.nothingStarted(f.forwardedThere(argv("claude-opus-5-5"), review(), nil),
+		"the forwarded review start of fix-x names no authors")
+	f.nothingStarted(f.forwardedThere(argv("claude-opus-5-5"), review("anthropic"), nil),
+		"the forwarded review start of fix-x: model claude-opus-5-5 is of the authors' vendor anthropic")
+	f.nothingStarted(f.forwardedThere(argv("my-model"), review("openai"), nil),
+		"the forwarded review start of fix-x: model 'my-model' is of no known vendor")
+}
+
+func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnRex(t *testing.T) {
+	f := newRexFixture(t)
+	f.constants["mux_lane.forwarding.MACHINE_LABEL"] = "box2"
+	for _, test := range []struct {
+		authors []any
+		words   string
+	}{
+		{nil, "the forwarded review start of fix-x names no authors"},
+		{[]any{"google", "anthropic"}, "the forwarded review start of fix-x: model claude-opus-5-5 is of the " +
+			"authors' vendors google, anthropic"},
+	} {
+		start := map[string]any{"role": "review", "routed": true, "explicit": []any{}}
+		if test.authors != nil {
+			start["authors"] = test.authors
+		}
+		envelope, _ := json.Marshal(map[string]any{"interface": 2, "nonce": strings.Repeat("ab", 16), "backend": "rex",
+			"argv":   []string{"start", "fix-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", f.cwd},
+			"caller": map[string]any{"machine": "mac", "pane": "block:09-mac", "target": "box2"}, "files": []any{},
+			"cursors": map[string]any{}, "expect": map[string]any{}, "held": false, "start": start})
+		out := runInput(t, f.laneBin, []string{"forwarded", "--interface", "2"}, withoutKeys(f.env(), "REX_BLOCK"),
+			string(envelope)+"\n")
+		if out.code == 0 || !strings.Contains(out.stderr, test.words) || len(newWindowCalls(f)) != 0 ||
+			exists(f.lanes+"/fix-x/.meta/lane.json") {
+			t.Error(test.words, out)
+		}
+	}
+}
+
+// Every start's billing check reads [billing] alone: a [roles.*] the table refuses stops --role starts and `lane
+// route`, never an explicit --kind start.
+func TestARefusedRoleTableNeverStopsAnExplicitStart(t *testing.T) {
+	l := newLifecycle(t)
+	text := "[billing]\nmetered = \"deny\"\n\n[roles.review]\nkind = \"agy\"\n\n[roles.ops]\nkind = \"codex\"\n"
+	refusal := "role review's route 1 (agy): it names no model, so its vendor cannot be told"
+	l.routing(text, true)
+	if _, err := LoadBilling(l.base + "/config/loomux/routing.toml"); err != nil {
+		t.Fatal(err)
+	}
+	l.refusedBefore(t, l.billingStart("lane-z", text, true, "--role", "ops"), refusal, "lane-z")
+	if route := l.lane([]string{"route"}, l.routing(text, true)); route.code == 0 || !strings.Contains(route.stderr, refusal) {
+		t.Error(route)
+	}
+	// [billing] still holds for an explicit start.
+	l.refusedBefore(t, l.billingStart("lane-y", text, true, "--kind", "pi", "--model", "openrouter/openai/model-a",
+		"--effort", "high"), `is refused: metered = "deny"`, "lane-y")
+	if done := l.billingStart("lane-ok", text, true, "--kind", "codex"); done.code != 0 || l.record("lane-ok")["kind"] != "codex" {
+		t.Error(done)
+	}
+}
+
+// A review's --for lanes stay in its record after `lane reroute`: kept as recorded, never resolved again.
+func TestRerouteKeepsTheReviewForLanesOnHerdr(t *testing.T) {
+	l := newLifecycle(t)
+	table := l.routing(authorsChain, true)
+	writeLaneJSON(t, l.lanes()+"/.archive/wr-a-g1/.meta/lane.json", map[string]any{"pane_id": "w9:p9", "kind": "claude",
+		"model": "claude-opus-5-5"})
+	if done := l.start("rev-f", []string{"--role", "review", "--for", "wr-a", "--cwd", l.cwd}, table); done.code != 0 ||
+		l.record("rev-f")["kind"] != "agy" {
+		t.Fatal(done)
+	}
+	os.RemoveAll(l.lanes() + "/.archive/wr-a-g1") // pruned: a reroute never resolves --for again
+	done := l.lane([]string{"reroute", "rev-f", "--reason", "test"}, table)
+	if done.code != 0 || !strings.Contains(done.stdout, "-> route 3/3 codex / gpt-6.1-sol") {
+		t.Fatal(done)
+	}
+	if record := l.record("rev-f"); record["kind"] != "codex" ||
+		strings.Join(stringList(record["authors"]), ",") != "anthropic" ||
+		strings.Join(stringList(record["review_for"]), ",") != "wr-a" {
+		t.Fatal(record)
+	}
+}
+
+func TestTheHelpNamesTheReviewAuthors(t *testing.T) {
+	if !strings.Contains(Synopsis, "[--for LANE[,...]] [--author VENDOR[,...]]") {
+		t.Error("synopsis")
+	}
+	if !strings.Contains(CommandHelp["start"], "--role review needs its authors: --for LANE") {
+		t.Error("start")
+	}
+	if !strings.Contains(CommandHelp["reroute"], "A review keeps its\nauthors (and its --for lanes, as recorded); one "+
+		"recorded before #415 names none and is refused.") {
+		t.Error("reroute")
+	}
+}
+
+func TestRerouteOfAReviewThereKeepsItsReviewForLanesInThePointer(t *testing.T) {
+	f := newForward(t)
+	chain := chainOf("claude claude-a", "pi google-ai-ultra/gemini-x", "pi openai-codex/gpt-x")
+	f.tables(chain, peerRoutes)
+	writeLaneJSON(t, f.lanes+"/.archive/wr-g-g1/.meta/lane.json", map[string]any{"pane_id": "w9:p9", "kind": "agy",
+		"model": "gemini-4-neon-high"})
+	if started := f.lane([]string{"start", "fix-x", "--role", "review", "--for", "wr-g", "--cwd", f.worktree,
+		"--machine", "box2"}, f.peerConfig()); started.code != 0 {
+		t.Fatal(started)
+	}
+	os.RemoveAll(f.lanes + "/.archive/wr-g-g1")
+	f.failedThere("claude/claude-a", "⎿ Usage limit reached")
+	if done := f.lane([]string{"reroute", "fix-x"}, f.peerConfig(), "FAKE_RESTARTS=1"); done.code != 0 {
+		t.Fatal(done)
+	}
+	if pointer := f.pointer("fix-x"); pointer["model"] != "openai-codex/gpt-x" ||
+		strings.Join(stringList(pointer["authors"]), ",") != "google" ||
+		strings.Join(stringList(pointer["review_for"]), ",") != "wr-g" ||
+		strings.Join(stringList(f.peerRecord("fix-x")["review_for"]), ",") != "wr-g" {
+		t.Fatal(pointer, f.peerRecord("fix-x"))
+	}
 }

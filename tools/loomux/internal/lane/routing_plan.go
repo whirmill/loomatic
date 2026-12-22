@@ -73,6 +73,7 @@ type RoleArgs struct {
 	BillingPlan         *BillingPlan
 	For, Author         []string // a review's --for and --author, as given
 	Authors, ReviewFor  []string // what Plan resolved them to: the authors' vendors and the --for lanes
+	KeptFor             []string // a reroute's recorded review_for: the --for lanes when none is given
 }
 
 // Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role. A review's plan skips every entry
@@ -107,6 +108,9 @@ func planAuthors(args *RoleArgs) error {
 	if err != nil {
 		return err
 	}
+	if len(lanes) == 0 {
+		lanes = args.KeptFor // a reroute's recorded --for lanes: kept as metadata, never resolved again
+	}
 	args.Authors, args.ReviewFor = vendors, lanes
 	return nil
 }
@@ -119,6 +123,14 @@ func skipAuthors(args *RoleArgs, plan *RoutePlan) error {
 	never := "a review is never of its authors' vendor (docs/principles.md, principle 8); nothing was started"
 	switch {
 	case plan.Listed:
+		if vendor := ModelVendor(plan.Routes[0].Model); vendor == "" || vendor == VendorOther {
+			why := "is of no known family"
+			if vendor == "" {
+				why = "names two vendors"
+			}
+			return Fail("explicit --kind pi --model %s: that listed review model %s, so it cannot be told apart from "+
+				"the authors' %s: %s", plan.Routes[0].Model, why, named, never)
+		}
 		if same(0) {
 			return Fail("explicit --kind pi --model %s: that listed review model is of the authors' %s: %s",
 				plan.Routes[0].Model, named, never)
