@@ -720,9 +720,10 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
   main is skipped, so it stays at the commit `--base` named.
 - **Unpushed bases travel by `git bundle` (#407):** when `--base` (not `origin/<ref>`) names a commit in the clone of
-  `lane start`'s working directory that no `origin/*` ref there contains, the coordinator sends the commits origin lacks
-  as a bundle in the start's envelope and the target gets `--base <commit id>`. The bundle comes only from the start's
-  own repository: that clone's origin must be a network remote, and before the bundle leaves, `lane locate --start-cwd
+  `lane start`'s working directory (a placed writer's: its `--cwd` clone, [Placement](#placement)) that no `origin/*`
+  ref there contains, the coordinator sends the commits origin lacks as a bundle in the start's envelope and the
+  target gets `--base <commit id>`. The bundle comes only from the start's own repository: that clone's origin must
+  be a network remote, and before the bundle leaves, `lane locate --start-cwd
   <--cwd>` on the target names the repository `--cwd` is in by its normalized origin (`host/owner/repo`, the clone
   locator's), with `--cwd` resolved as the start resolves it there (`~`, then the target's working directory, links
   followed) however it is spelled, never read as an origin, and without walking the sources root; another origin there, a `--cwd` that is no checkout there, or a target on an interface below 4 refuses the start, and
@@ -869,18 +870,29 @@ anything is made or closed, naming the file and the key. `lane start --local` ke
 placement decides (use it when the work needs this machine's services, data or files); `--local` with `--machine` is a
 usage error (exit 2); an explicit `--machine` always wins.
 
-**Placing starts (#407, review and ops lanes; writers come later).** With `policy = "balanced"`, a start of a
-review-class or read-class (ops) role with `--wt-branch` goes to the machine of the table with the lowest open lanes
+**Placing starts (#407: review, ops and writer lanes).** With `policy = "balanced"`, a start of a review-class,
+read-class (ops) or write-class role with `--wt-branch` goes to the machine of the table with the lowest open lanes
 per weight (counted here: this machine's lanes and starts in flight; a saved machine's pointers, pending pointers and
 starts in flight; a tie goes to this machine, then to configuration order), so with weights 1:2 the first lane runs
 here and five lanes split 2+3. Placement only chooses the machine: the route walk, model, harness and billing are the
 start's, and this machine's `[billing]` is checked before anything is forwarded.
 
-- **Stays here, with no SSH call:** policy off, `--local`, a role of another class (writer, coordinator) or none, no
-  `--wt-branch`, `--resume`, an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that
-  exists here (asked again under the placement lock, after the holders: a start here that made it meanwhile keeps it
-  here), and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
-  release). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
+- **Stays here, with no SSH call:** policy off, `--local`, a coordinator role or none, no `--wt-branch`, `--resume`,
+  an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that exists here (asked again under
+  the placement lock, after the holders: a start here that made it meanwhile keeps it here), a review or ops lane's
+  `--base` whose commit is on no `origin` branch known here, and a writer's such `--base` that cannot travel in a
+  bundle (below). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
+- **A writer's base origin lacks travels in a bundle:** placement makes it once, from the `--cwd` clone here (never
+  the clone of `lane start`'s own working directory), before any machine is asked, with every rule of [unpushed
+  bases](#forwarding) (a shallow clone, submodule or Git LFS changes, no origin commit before it, above 5 MB, no
+  network origin: the start stays here and `PLACEMENT:` says why, never a refusal); the chosen machine gets `--base
+  <commit id>` and the bundle after its `lane locate --start-cwd` answer. A machine that cannot take the bundle (another
+  origin at that clone, an interface below 4, no answer) created nothing: the next machine of the order is tried.
+- **A placed writer** works in its worktree on that machine; its commits come back only with `lane fetch <lane>`
+  (fast-forward only, [results back](#results-back-and-left-behind-records)); its close leaves a left-behind record
+  that holds the branch there. `lane reroute` restarts it on its own machine (`--machine`, no placement and no probe),
+  in its kept worktree and branch, whose pointer replaces the close's record; a restart that machine refuses fails
+  after the close and names the kept worktree and branch, and `lane fetch` still brings it here.
 - **A taken name** (a record, pointer or pending pointer here, or another start of it in flight; for a start staying
   here, a live agent of that name too) is refused before any probe, reservation or `PLACEMENT:` record; of two starts
   of one name at once, one goes on and the other is refused.

@@ -159,11 +159,19 @@ func TestAStartPlacementNeverMovesStaysHereWithoutSSH(t *testing.T) {
 			t.Fatal(item, done)
 		}
 	}
+	// writers are placed too (#407, PR 4 part B): one of a branch that is here stays here
+	gitIn(t, "-C", p.here, "branch", "feat/w")
 	writer := p.lane([]string{"start", "st-writer", "--role", "writer", "--cwd", p.here, "--wt-branch", "feat/w"},
 		p.sealed()...)
 	if machine, line := placedOn(writer); writer.code != 0 || machine != "mac" ||
-		!strings.Contains(line, "role class write: review and ops roles are placed, writers not yet") {
+		!strings.Contains(line, "here: branch feat/w is here") {
 		t.Fatal(writer)
+	}
+	noRole := p.lane([]string{"start", "st-norole", "--kind", "claude", "--cwd", p.here, "--wt-branch", "feat/nr"},
+		p.sealed()...)
+	if machine, line := placedOn(noRole); noRole.code != 0 || machine != "mac" ||
+		!strings.Contains(line, "here: no role: review, ops and writer roles are placed") {
+		t.Fatal(noRole)
 	}
 	noBranch := p.lane([]string{"start", "st-plain", "--role", "ops", "--cwd", p.here}, p.sealed()...)
 	if machine, line := placedOn(noBranch); noBranch.code != 0 || machine != "mac" || !strings.Contains(line, "no --wt-branch") {
@@ -402,7 +410,7 @@ func TestABaseOnlyHereStaysHereAndABaseOnOriginTravelsAsItsCommit(t *testing.T) 
 	here := p.start("bs-a", "feat/bs-a", "--base", "local-only")
 	if machine, line := placedOn(here); here.code != 0 || machine != "mac" ||
 		!strings.Contains(line, "here: --base local-only is not on origin") || p.sshCalls() != 0 {
-		t.Fatal("a commit only here stays here (it travels in a later release)", here)
+		t.Fatal("a review or ops lane's commit only here stays here (a writer's travels in a bundle)", here)
 	}
 	tip, err := gitOutput(p.here, "rev-parse", "origin/main")
 	if err != nil {
