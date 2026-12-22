@@ -159,7 +159,12 @@ the cap Claude clamps every request to (`/effort`, `--effort`, a model default).
 `CLAUDE_CODE_EFFORT_LEVEL` pin: it outranks `--effort`, so every lane ran at high whatever it asked for; the `high`
 an earlier sync wrote is removed by hand ([cleanup.md](cleanup.md)). The cap is a
 [billing setting](orchestration.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
-effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off. Model aliases track upstream versions, not immutable model IDs.
+effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off.
+
+Model: the baseline pins `"model": "claude-opus-5-5"`, the author's default (owner decision, 2026-12-22): the 5.6
+models fell short in the owner's trials, so every Claude use stays on 5.5 until they are reconsidered. An alias such as
+`opus` would follow the newest version (since Claude Code 2.1.354, Opus 5.6); a model ID in settings stays as written.
+`/model` still switches a session.
 
 ## Lean context
 

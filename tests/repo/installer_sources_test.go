@@ -569,10 +569,12 @@ func TestWhitelistAndPins(t *testing.T) {
 	for _, model := range []string{"google-ai-ultra/gemini-4-hydrogen", "google-ai-ultra/gemini-4-carbon"} {
 		checks[model] = slices.Contains(enabled, model) && levels[model] == "high"
 	}
-	// Claude 5.6 (Pi 1.11.0's anthropic provider) beside 5.5, which stays selectable (owner decision 2026-12-22).
-	for _, model := range []string{"anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6",
-		"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5"} {
+	// Claude stays on the 5.5 models: the 5.6 ones fell short in the owner's trials (2026-12-22, to be reconsidered).
+	for _, model := range []string{"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5"} {
 		checks[model+" enabled"] = slices.Contains(enabled, model)
+	}
+	for _, model := range []string{"anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6"} {
+		checks["no "+model] = !slices.Contains(enabled, model)
 	}
 	for _, retired := range []string{"./packages/herdr-lane-wait", "./packages/pi-rex-status"} {
 		checks["no "+retired] = !slices.Contains(packages, any(retired))
