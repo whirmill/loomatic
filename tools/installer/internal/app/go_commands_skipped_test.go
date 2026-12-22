@@ -165,7 +165,7 @@ func TestWorktrunkSyncsItsConfigurationAndHooksAndSkipsWtHydrate(t *testing.T) {
 	home := tempHome(t)
 	command := formerCommandAt(t, home, "wt-hydrate")
 	a := syncSkipped(t, home, []string{"worktrunk"}, false)
-	expectGoCommandsSkipped(t, a, home, "worktrunk", command)
+	expectGoCommandsSkipped(t, a, home, "worktrunk", command, "wt-hydrate", "wt-env") // wt-env since #411
 	if !bytes.Equal(readFile(t, filepath.Join(home, ".config/worktrunk/config.toml")),
 		readFile(t, filepath.Join(fixtureRepo(t), "dotfiles/worktrunk/.config/worktrunk/config.toml"))) {
 		t.Fatal("config.toml")

@@ -32,7 +32,8 @@ var (
 	MeteredModes    = []string{"deny", "listed", "allow"}
 	listedKeys      = []string{"role", "provider", "model"}
 	PISubscriptions = []string{"google-ai-ultra", "openai-codex"}
-	ExplicitRoles   = []string{"coordinator"}
+	// roleKeys are a [roles.<role>] section's keys besides its route or chain: its class and its one-line about.
+	roleKeys = []string{"class", "about"}
 )
 
 // Listed is one [[billing.listed]] route.
@@ -365,18 +366,128 @@ func checkedBilling(path string, value any) (Billing, error) {
 				"without spaces", where)
 		}
 		role := object.Value("role").(string)
-		if !contains(Roles, role) {
-			return Billing{}, Fail("%s: listed role %s is unknown (known: %s)", where, role, strings.Join(Roles, ", "))
+		if !RoleName.MatchString(role) {
+			return Billing{}, Fail("%s: listed role %s is unknown: a role's name is %s", where, role, RoleNamePattern)
 		}
 		routes = append(routes, Listed{role, object.Value("provider").(string), object.Value("model").(string)})
 	}
 	return Billing{metered.(string), strings.ToLower(strings.TrimSpace(text)), routes, path}, nil
 }
 
-// Chains is every role's chain, in the table's order.
+// Chains is every role's chain, in the table's order, with its class and about.
 type Chains struct {
 	Order []string
 	Of    map[string][]Route
+	Class map[string]string
+	About map[string]string
+}
+
+// ClassOf is a role's class: the table's for a role it declares, else the built-in role's (DefaultClasses); ok false
+// for a role neither declares.
+func (c Chains) ClassOf(role string) (string, bool) {
+	if class, ok := c.Class[role]; ok {
+		return class, true
+	}
+	class, ok := DefaultClasses[role]
+	return class, ok
+}
+
+// Known is every role a start may name: the table's, in its order, then the built-in ones it does not declare.
+func (c Chains) Known() []string {
+	known := append([]string{}, c.Order...)
+	for _, role := range Roles {
+		if !contains(known, role) {
+			known = append(known, role)
+		}
+	}
+	return known
+}
+
+// OfClass is the table's roles of a class, in its order.
+func (c Chains) OfClass(class string) []string {
+	var out []string
+	for _, role := range c.Order {
+		if c.Class[role] == class {
+			out = append(out, role)
+		}
+	}
+	return out
+}
+
+// RoleClass is role's class in chains (empty without a table, at path): an unknown role is refused, naming the roles a
+// start may name.
+func RoleClass(chains Chains, role, path string) (string, error) {
+	if class, ok := chains.ClassOf(role); ok {
+		return class, nil
+	}
+	if !isFile(path) {
+		return "", Fail("unknown role %s: without a routing table (%s does not exist) the roles are the built-in %s",
+			jsonvalue.Quote(role), path, strings.Join(Roles, ", "))
+	}
+	return "", Fail("unknown role %s: %s declares no [roles.%s] (roles: %s)", jsonvalue.Quote(role), path, role,
+		strings.Join(chains.Known(), ", "))
+}
+
+// ResolveClass is role's class in the table at path (TablePath() for ""): ReadTable's refusal for a table it cannot
+// load, RoleClass's for an unknown role.
+func ResolveClass(role, path string) (string, error) {
+	if path == "" {
+		path = TablePath()
+	}
+	chains := Chains{}
+	if isFile(path) {
+		var err error
+		if chains, _, err = ReadTable(path); err != nil {
+			return "", err
+		}
+	}
+	return RoleClass(chains, role, path)
+}
+
+// checkedClass is a [roles.<role>] section's class and about, and the section without them (its route or chain): a
+// built-in role may omit its class; the anchors keep theirs (role coordinator the one coordinator, role review a
+// review).
+func checkedClass(where, role string, value any) (string, string, any, error) {
+	entry, ok := value.(*jsonvalue.Object)
+	if !ok {
+		return "", "", value, nil // checkedEntry refuses it
+	}
+	class, declared := DefaultClasses[role], entry.Has("class")
+	if declared {
+		text, isText := entry.Value("class").(string)
+		if !isText || !contains(RoleClasses, text) {
+			return "", "", nil, Fail("%s: class must be one of %s, not %s", where, strings.Join(RoleClasses, ", "),
+				jsonvalue.Repr(entry.Value("class")))
+		}
+		class = text
+	} else if class == "" {
+		return "", "", nil, Fail("%s: role %s has no class: add class = \"<class>\" (%s; only the built-in roles %s "+
+			"may omit it)", where, role, strings.Join(RoleClasses, ", "), strings.Join(Roles, ", "))
+	}
+	about := ""
+	if entry.Has("about") {
+		text, isText := entry.Value("about").(string)
+		if !isText || strings.ContainsAny(text, "\r\n") {
+			return "", "", nil, Fail("%s: about must be one line of text, not %s", where, jsonvalue.Repr(entry.Value("about")))
+		}
+		about = strings.TrimSpace(text)
+	}
+	switch {
+	case role == CoordinatorRole && class != ClassCoordinator:
+		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role,
+			ClassCoordinator, class)
+	case role == ReviewRole && class != ClassReview:
+		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role, ClassReview,
+			class)
+	case class == ClassCoordinator && role != CoordinatorRole:
+		return "", "", nil, Fail("%s: class %s is role %s's alone (one coordinator role); give role %s another class",
+			where, ClassCoordinator, CoordinatorRole, role)
+	}
+	rest := entry.Copy()
+	for _, key := range roleKeys {
+		rest.Delete(key)
+	}
+	return class, about, rest, nil
 }
 
 // Get is a role's chain (nil without one).
@@ -391,19 +502,7 @@ func ReadTable(path string) (Chains, Billing, error) {
 		return Chains{}, Billing{}, Fail("--role needs a routing table and %s does not exist: copy %s from the "+
 			"Loomatic repository there and set your routes, or pass --kind/--model/--effort", path, RoutingExample)
 	}
-	data, err := readTOML(path)
-	if err != nil {
-		return Chains{}, Billing{}, Fail("%s: unreadable routing table (%s)", path, err)
-	}
-	if extra := sortedObjectKeys(data, []string{"roles", billingKey}); len(extra) > 0 {
-		return Chains{}, Billing{}, Fail("%s: unknown top-level key(s) %s; routes go in [roles.<role>], the billing "+
-			"settings in [billing]", path, strings.Join(extra, ", "))
-	}
-	billingValue := any(jsonvalue.NewObject())
-	if data.Has(billingKey) {
-		billingValue = data.Value(billingKey)
-	}
-	billing, err := checkedBilling(path, billingValue)
+	data, billing, err := readBilling(path)
 	if err != nil {
 		return Chains{}, Billing{}, err
 	}
@@ -415,24 +514,31 @@ func ReadTable(path string) (Chains, Billing, error) {
 	if !ok {
 		return Chains{}, Billing{}, Fail("%s: `roles` must be tables, [roles.<role>]", path)
 	}
-	chains := Chains{Of: map[string][]Route{}}
+	chains := Chains{Of: map[string][]Route{}, Class: map[string]string{}, About: map[string]string{}}
 	for _, role := range roles.Keys() {
 		where := fmt.Sprintf("%s: [roles.%s]", path, role)
 		if issue, retired := RetiredRoles[role]; retired {
 			return Chains{}, Billing{}, Fail("%s: role %s is retired (%s): remove the section, and start such a lane "+
-				"with another role or explicit --kind/--model/--effort (known: %s)", where, role, issue,
-				strings.Join(Roles, ", "))
+				"with another role or explicit --kind/--model/--effort", where, role, issue)
 		}
-		if !contains(Roles, role) {
-			return Chains{}, Billing{}, Fail("%s: unknown role (known: %s)", where, strings.Join(Roles, ", "))
+		if !RoleName.MatchString(role) {
+			return Chains{}, Billing{}, Fail("%s: a role's name is %s", where, RoleNamePattern)
 		}
-		entry := roles.Value(role)
+		if _, kind := Access[role]; kind {
+			return Chains{}, Billing{}, Fail("%s: a role is never named like a harness (%s): `%s quota mark <role|key>` "+
+				"could not tell them apart", where, knownKinds(), Tool)
+		}
+		class, about, entry, err := checkedClass(where, role, roles.Value(role))
+		if err != nil {
+			return Chains{}, Billing{}, err
+		}
 		chain, err := checkedEntry(where, role, entry, billing.MaxEffort)
 		if err != nil {
 			return Chains{}, Billing{}, err
 		}
 		chains.Order = append(chains.Order, role)
 		chains.Of[role] = chain
+		chains.Class[role], chains.About[role] = class, about
 		object, _ := entry.(*jsonvalue.Object)
 		legacy := object != nil && !object.Has(routesKey) && object.Has(fallbackKey)
 		if err := checkedFallbacks(where, role, chain, billing, legacy); err != nil {
@@ -441,9 +547,23 @@ func ReadTable(path string) (Chains, Billing, error) {
 		if err := checkedOrder(where, role, chain); err != nil {
 			return Chains{}, Billing{}, err
 		}
+		if class == ClassReview {
+			if err := checkedReviewVendors(where, role, chain); err != nil {
+				return Chains{}, Billing{}, err
+			}
+		}
 		if legacy {
 			deprecated(where, path, role)
 		}
+	}
+	for _, listed := range billing.Listed {
+		if _, ok := chains.ClassOf(listed.Role); !ok {
+			return Chains{}, Billing{}, Fail("%s: [billing]: listed role %s is unknown (known: %s)", path, listed.Role,
+				strings.Join(chains.Known(), ", "))
+		}
+	}
+	if err := checkedCoverage(path, chains); err != nil {
+		return Chains{}, Billing{}, err
 	}
 	return chains, billing, nil
 }
@@ -454,13 +574,33 @@ func LoadTable(path string) (Chains, error) {
 	return chains, err
 }
 
-// LoadBilling is the billing settings of the table at path; the defaults when there is no table.
+// LoadBilling is the billing settings of the table at path, [billing] alone checked (every start's billing check:
+// a [roles.*] error refuses --role starts and `lane route`, never an explicit --kind start); the defaults when there
+// is no table.
 func LoadBilling(path string) (Billing, error) {
 	if !isFile(path) {
 		return DefaultBilling(), nil
 	}
-	_, billing, err := ReadTable(path)
+	_, billing, err := readBilling(path)
 	return billing, err
+}
+
+// readBilling is the table at path and its [billing], checked: the table's top-level keys, then [billing] alone.
+func readBilling(path string) (*jsonvalue.Object, Billing, error) {
+	data, err := readTOML(path)
+	if err != nil {
+		return nil, Billing{}, Fail("%s: unreadable routing table (%s)", path, err)
+	}
+	if extra := sortedObjectKeys(data, []string{"roles", billingKey}); len(extra) > 0 {
+		return nil, Billing{}, Fail("%s: unknown top-level key(s) %s; routes go in [roles.<role>], the billing "+
+			"settings in [billing]", path, strings.Join(extra, ", "))
+	}
+	billingValue := any(jsonvalue.NewObject())
+	if data.Has(billingKey) {
+		billingValue = data.Value(billingKey)
+	}
+	billing, err := checkedBilling(path, billingValue)
+	return data, billing, err
 }
 
 // readTOML is tomllib.loads: the document as ordered objects (tables in the document's order).

@@ -83,7 +83,7 @@ func TestAWaitOnAQuotaErrorSetsTheMarkerAndTheNextRoleStartSkipsIt(t *testing.T)
 	if failure["quota"].(map[string]any)["key"] != quotaKey || strings.Join(outcomes, ",") != "failed" {
 		t.Fatal(failure, outcomes)
 	}
-	next := f.lane([]string{"start", "rev-q", "--role", "review", "--cwd", f.cwd, "--share-cwd"}, "FAKE_AGENT_MODE=idle")
+	next := f.lane([]string{"start", "rev-q", "--role", "review", "--author", "other", "--cwd", f.cwd, "--share-cwd"}, "FAKE_AGENT_MODE=idle")
 	if next.code != 0 || !strings.Contains(next.stdout, "FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 2/2 agy / gemini-4-neon-high: skipped "+
 		"pi / google-ai-ultra/gemini-4-neon / high (quota marker "+quotaKey+" until") {
 		t.Fatal(next, f.startEvidence("rev-q"))

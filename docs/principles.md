@@ -292,7 +292,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
 - The start role check, `StartRole()` in `tools/loomux/internal/lane/api.go`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
-  the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`CoordinatorLane()`).
+  the caller's pane) holds role class `coordinator` (the anchor role `coordinator`, the one role of that class; a
+  record before classes, #415: its role's built-in class, `RecordClass()`), `orchestrate = true` and a depth >= 1
+  (`CoordinatorLane()`).
   Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
   `lane start` checks the depth once, before anything is created (`DepthRefusal()` in
   `tools/loomux/internal/lane/starting.go`, the setting `LANE_MAX_DEPTH` read by `MaxDepth()` in
@@ -312,10 +314,11 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   `headless_test.go`, the prefilter in `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). It denies only what it
   reads with certainty and fails open otherwise: a guard against a confused root, not a hostile one; Codex, Antigravity
   and Pi have no such hook ([background launches](loomux.md#background-launches)), the contract is the control there.
-  `lane start --role review` refuses an explicit `--kind`/`--model` off the review chain that is no listed review model
-  (only `--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming
-  `lane route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
-  `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex); a start without `--role` is not a review to it.
+  A start of a review-class role (`lane start --role review`, or a machine's own role of class `review`) refuses an
+  explicit `--kind`/`--model` off that role's chain that is no model listed for it (only `--kind pi --model <listed>`
+  starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming `lane route <role>` (`reviewPin` in
+  `tools/loomux/internal/lane/routing_plan.go`, `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex, and
+  `role_classes_test.go` for a custom review-class role); a start without `--role` is not a review to it.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
@@ -463,6 +466,16 @@ Loomatic, with a `loomatic-overlay.toml` listing them. `installer/sync install -
 replacing the installed copies with backups, but only to an allow-list of machine-local targets, and it
 refuses secrets outright: secrets and logins stay in local files only.
 
+A project's development `.env` files are the one exception, by owner decision (2026-12-22, issue #411), replacing the
+earlier rule that secrets are never copied between machines: `wt-env` copies them from the primary checkout into a
+worktree on the same machine, and they may be copied between the owner's own saved machines over the existing SSH
+channel (`wt-env push`, delivery 2 of #411; never automatic). They never enter the repository, an overlay, a log or
+Loomatic's state metadata (the hydrate snapshots and the archive records): those record only key names and digests
+keyed with a per-machine random key (HMAC-SHA256, `~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a
+value nor a file's plain hash. The one place values are kept is `~/.local/state/loomatic/env-pending`: an archived
+diverged file, byte for byte the worktree's, mode 0600, which stays on its machine. Templates and files naming staging
+or production are never copied. No secret service is involved (Loomatic never runs 1Password's `op`).
+
 **Why.** Anyone can clone and install the repository without inheriting another person's identity, keys or
 accounts, and the author can publish it without leaking them.
 
@@ -489,6 +502,14 @@ putting secrets in an overlay, even a private one.
 - `contracts/common/work.md`: agents never print credentials, read only the fields they need from data that
   may hold secrets, and mask values.
 - `AGENTS.md`, Security section. No script scans commits for secrets: that part is a rule, not a check.
+- `tools/helpers/internal/wtenv/wtenv_test.go`: wt-env copies only gitignored, untracked, non-template,
+  non-staging/production `.env` files, byte for byte at 0600, never overwriting; a sentinel value appears in no
+  output or state file (`TestSentinelValueAppearsInNoOutputOrStateFile`); wt-hydrate's deny list is unchanged
+  (`TestWtHydrateDenyListIsUnchanged`); it never writes or reads through a symbolic link
+  (`TestHydrateNeverWritesThroughASymlinkedDirectory`, `TestCheckNeverReadsThroughASymlinkedPrimaryDirectory`) and
+  records no plain file hash (`TestJSONOutputHoldsNoPlainFileHash`). `tools/forge/internal/forgetask/envguard_test.go`:
+  `forge-task finish` keeps a worktree whose diverged `.env` files are not archived or cannot be read, and fails closed
+  without HOME or git (`TestEnvGuardFailsClosedWithoutHomeOrGit`).
 
 ## 6. Fail closed where a mistake is expensive
 
@@ -645,6 +666,14 @@ test can still fail where the change itself does not show it.
   weaken, skip or delete tests to pass" are invariants in `tests/repo/root_contracts_test.go`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
+- The reviewer's vendor, in code (#415): a start of a review-class role (`review`, or a machine's own such as
+  `audit`; roles are routing-table data with a class, [Roles and classes](orchestration.md#roles-and-classes)) needs
+  the work's authors (`--for <lane>` or `--author <vendor>`), skips every route of their vendor on the walk and
+  refuses one on a pinned path (`skipAuthors` in `tools/loomux/internal/lane/routing_plan.go`, the vendor told by
+  `ModelVendor` in `tools/loomux/internal/lane/authors.go`), keeps them across `lane reroute`, and refuses a routing
+  table where a review-class chain has an entry of no known vendor or no subscription route of another vendor than one
+  its write-class or coordinator routes can produce (`tools/loomux/internal/lane/authors_test.go`, on Herdr and Rex;
+  `role_classes_test.go` for a custom review role).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

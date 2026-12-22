@@ -75,9 +75,9 @@ func AgentArgs(kind, model, effort string, trusted []string, window string) []st
 // AutocompactWindow is a non-coordinator Claude lane's context window on Opus (#142).
 const AutocompactWindow = "600k"
 
-// Autocompact is the lane's `--autocompact` window ("" for none).
-func Autocompact(kind, model, role string) string {
-	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && role != "coordinator" {
+// Autocompact is the lane's `--autocompact` window ("" for none); class is its role's class.
+func Autocompact(kind, model, class string) string {
+	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && class != ClassCoordinator {
 		return AutocompactWindow
 	}
 	return ""
@@ -302,6 +302,10 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		if index < plan.First {
 			continue
 		}
+		if why, ok := plan.Skip[index]; ok {
+			skipped = append(skipped, skip{route, why})
+			continue
+		}
 		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
 			skipped = append(skipped, skip{route, MarkerText(marker)})
 			continue
@@ -374,23 +378,10 @@ func ExistingLane(name string) string {
 	}
 	record := StartRecord(name)
 	if record.Len() == 0 {
-		record = Pointer(name)
+		record = pointerOf(name)
 	}
 	if record != nil {
-		where := ""
-		if record.Truthy("machine") {
-			where = " on " + jsonvalue.Str(record.Value("machine"))
-		}
-		pane, coordinator := "?", "?"
-		if record.Truthy("pane_id") {
-			pane = jsonvalue.Str(record.Value("pane_id"))
-		}
-		if record.Truthy("coordinator") {
-			coordinator = jsonvalue.Str(record.Value("coordinator"))
-		}
-		return fmt.Sprintf("a lane named %s is already recorded (pane %s%s, coordinator %s): pick another name "+
-			"(%s-2, or a -<kind> suffix), or release it first with %s close %s when it is done", name, pane, where,
-			coordinator, name, Tool, name)
+		return RecordedText(name, record)
 	}
 	if pending := PendingPointer(name); pending != nil {
 		return PendingText(name, pending)
@@ -401,6 +392,39 @@ func ExistingLane(name string) string {
 	}
 	return fmt.Sprintf("an agent named %s already runs (pane %s; another coordinator's lane?): pick another name",
 		name, pane)
+}
+
+// pointerOf is Pointer (a seam: the tests' close that drops a pointer between two readings).
+var pointerOf = Pointer
+
+// pointerRefusal is why a pointer or pending pointer here holds name, from one reading of each (#407): a close that
+// drops the pointer meanwhile never leaves an empty refusal; nil without either.
+func pointerRefusal(name string) error {
+	if pointer := pointerOf(name); pointer != nil {
+		return Fail("%s", RecordedText(name, pointer))
+	}
+	if pending := PendingPointer(name); pending != nil {
+		return Fail("%s", PendingText(name, pending))
+	}
+	return nil
+}
+
+// RecordedText is why name's record (here, or a pointer to another machine's) holds it.
+func RecordedText(name string, record *jsonvalue.Object) string {
+	where := ""
+	if record.Truthy("machine") {
+		where = " on " + jsonvalue.Str(record.Value("machine"))
+	}
+	pane, coordinator := "?", "?"
+	if record.Truthy("pane_id") {
+		pane = jsonvalue.Str(record.Value("pane_id"))
+	}
+	if record.Truthy("coordinator") {
+		coordinator = jsonvalue.Str(record.Value("coordinator"))
+	}
+	return fmt.Sprintf("a lane named %s is already recorded (pane %s%s, coordinator %s): pick another name "+
+		"(%s-2, or a -<kind> suffix), or release it first with %s close %s when it is done", name, pane, where,
+		coordinator, name, Tool, name)
 }
 
 // PendingText is why a pending pointer holds name: a start forwarded to a machine that has not confirmed it.
@@ -559,20 +583,20 @@ func CapCheck(name string, force bool, report *jsonvalue.Object) (string, error)
 }
 
 // LaneDepth are the new lane's depth fields: one deeper than its coordinator (a coordinator lane, its `parent`, or a
-// root); `orchestrate` only with role coordinator.
-func LaneDepth(role string) *jsonvalue.Object {
+// root); `orchestrate` only with a coordinator-class role.
+func LaneDepth(class string) *jsonvalue.Object {
 	fields := jsonvalue.NewObject("depth", 1)
 	if Sub != nil {
 		fields = jsonvalue.NewObject("depth", Sub.Depth+1, "parent", Sub.Name)
 	}
-	if role == "coordinator" {
+	if class == ClassCoordinator {
 		fields.Set("orchestrate", true)
 	}
 	return fields
 }
 
-// DepthRefusal is why this start goes deeper than LANE_MAX_DEPTH allows ("" for none).
-func DepthRefusal(name, role string) string {
+// DepthRefusal is why this start goes deeper than LANE_MAX_DEPTH allows ("" for none); class is its role's class.
+func DepthRefusal(name, class string) string {
 	limit, ok := MaxDepth()
 	if !ok {
 		return fmt.Sprintf("%s: LANE_MAX_DEPTH is not a whole number >= 0; nothing was started (unset it for the "+
@@ -586,7 +610,7 @@ func DepthRefusal(name, role string) string {
 		return fmt.Sprintf("%s: %s is at depth %d, beyond LANE_MAX_DEPTH=%d, so it starts no lanes; start %s from a "+
 			"root coordinator or a coordinator lane above it", name, who, depth, limit, name)
 	}
-	if role == "coordinator" && depth+1 > limit {
+	if class == ClassCoordinator && depth+1 > limit {
 		where := ""
 		if Sub != nil {
 			where = "from a root coordinator, or "
@@ -703,6 +727,11 @@ func startOnRoute(args *StartArgs, record, cwd, login string, coordinator, coord
 	}
 	if !claimed {
 		return taken()
+	}
+	// A start of the name forwarded from here while this one was admitted (it holds another admission lock) left its
+	// pointer or pending pointer: the name is taken (#407).
+	if err := pointerRefusal(args.Name); err != nil {
+		return err
 	}
 	reservation := -1
 	err = RecordsLocked(nil, true, func() error {
@@ -870,7 +899,13 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if created != nil {
 		rootPane, _ = created.Object("root_pane").Value("pane_id").(string)
 	}
-	fmt.Fprintln(stdout, LaneFreshMain(cwd, args.Name, rootPane))
+	if envelope != nil && args.WtBranch != "" && args.Base != nil && *args.Base != "" &&
+		PrimaryBranch(cwd) == args.WtBranch {
+		// git-ff-default would move the very branch ForwardedBase found at --base's commit (#407).
+		fmt.Fprintf(stdout, "fresh main skipped (--base pins %s, the primary checkout's branch)\n", args.WtBranch)
+	} else {
+		fmt.Fprintln(stdout, LaneFreshMain(cwd, args.Name, rootPane))
+	}
 	if args.WtBranch != "" {
 		tree, err := MakeWorktree(cwd, args.WtBranch, args.Base)
 		if err != nil {
@@ -953,7 +988,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if args.Resume != nil {
 		resume = *args.Resume
 	}
-	window := Autocompact(args.Kind, args.Model, args.Role)
+	window := Autocompact(args.Kind, args.Model, args.Class)
 	argv := []string{args.Kind}
 	if resume != "" {
 		resumed, err := ResumeArgv(args.Kind, resume)
@@ -1026,9 +1061,15 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 		data.Set("autocompact", window)
 	}
 	if args.Role != "" {
-		data.Set("role", args.Role)
+		data.Set("role", args.Role).Set("role_class", args.Class)
 	}
-	data.Update(LaneDepth(args.Role))
+	if len(args.Authors) > 0 {
+		data.Set("authors", stringsAny(args.Authors))
+	}
+	if len(args.ReviewFor) > 0 {
+		data.Set("review_for", stringsAny(args.ReviewFor))
+	}
+	data.Update(LaneDepth(args.Class))
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
 	}
@@ -1179,6 +1220,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if Duplicate(args.Name) {
 			return taken()
 		}
+		// Under the machine's admission lock, before this start's own entry: of two starts of one branch there, the
+		// first is admitted and the second refused, never both (#407).
+		if holder := BranchHolder(args.Name, target.Label, args.Cwd, args.WtBranch); holder != "" {
+			return Fail("%s: --wt-branch %s in %s on %s is held by %s: one writer per branch; pick another branch, or "+
+				"resolve that start first (%s status)", args.Name, args.WtBranch, args.Cwd, target.Label, holder, Tool)
+		}
 		var err error
 		flight, err = ReserveWith(args.Name, target.Label, jsonvalue.NewObject("branch", strOrNone(args.WtBranch), "cwd",
 			args.Cwd))
@@ -1198,10 +1245,6 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	if reason := recorded(); reason != "" { // a start that ended while this one waited for the claim
 		return 0, Fail("%s", reason)
-	}
-	if holder := BranchHolder(args.Name, target.Label, args.Cwd, args.WtBranch); holder != "" {
-		return 0, Fail("%s: --wt-branch %s in %s on %s is held by %s: one writer per branch; pick another branch, or "+
-			"resolve that start first (%s status)", args.Name, args.WtBranch, args.Cwd, target.Label, holder, Tool)
 	}
 	nonce, coordinator := tokenHex(16), CoordinatorPane()
 	if Sub != nil {
@@ -1253,7 +1296,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if args.ShareCwd {
 			argv = append(argv, "--share-cwd")
 		}
-		route := jsonvalue.NewObject("role", strOrNone(args.Role), "trust", trust)
+		route := jsonvalue.NewObject("role", strOrNone(args.Role), "role_class", strOrNone(args.Class), "trust", trust)
 		route.Update(ParentRoute())
 		route.Set("taken", nilObject(args.RouteTaken))
 		explicit := []any{}
@@ -1264,6 +1307,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 			route.Set("routed", nil)
 		}
 		route.Set("explicit", explicit)
+		if len(args.Authors) > 0 {
+			route.Set("authors", stringsAny(args.Authors))
+		}
+		if len(args.ReviewFor) > 0 {
+			route.Set("review_for", stringsAny(args.ReviewFor))
+		}
 		if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
 			route.Set("brief", kept)
 		}
@@ -1373,8 +1422,9 @@ func BranchHolder(lane, label, cwd, branch string) string {
 		return ""
 	}
 	same := func(record *jsonvalue.Object) bool {
-		return jsonvalue.Eq(record.Value("machine"), label) && jsonvalue.Eq(record.Value("branch"), branch) &&
-			jsonvalue.Eq(record.Value("cwd"), cwd)
+		where, ok := record.Value("cwd").(string)
+		return ok && jsonvalue.Eq(record.Value("machine"), label) && jsonvalue.Eq(record.Value("branch"), branch) &&
+			filepath.Clean(where) == filepath.Clean(cwd) // /repo and /repo/ are one checkout there
 	}
 	for _, row := range PendingPointers() {
 		if row.Lane != lane && same(row.Record) {
@@ -1408,6 +1458,33 @@ func ParentRoute() *jsonvalue.Object {
 		"generation", record.Value("generation")))
 }
 
+// forwardedClass is a forwarded start's role class: the one its envelope names (the coordinator's table resolved it),
+// else the built-in role's (an envelope from a binary before classes); an unknown role, a role name or class out of
+// shape, a role named like a harness (as ReadTable refuses it), or one an anchor refuses, is refused.
+func forwardedClass(role, given any) (string, error) {
+	text, ok := role.(string)
+	class, named := given.(string)
+	if !named {
+		class = DefaultClasses[text]
+	}
+	_, harness := Access[text]
+	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && !harness &&
+		contains(RoleClasses, class) && (given == nil || named)
+	if known && (text == CoordinatorRole) != (class == ClassCoordinator) || known && text == ReviewRole &&
+		class != ClassReview {
+		known = false
+	}
+	if !known {
+		what := jsonvalue.Repr(role)
+		if given != nil {
+			what += " of class " + jsonvalue.Repr(given)
+		}
+		return "", Fail("the forwarded start names an unknown role %s (known: %s, or a role with a class: %s); nothing "+
+			"was started here", what, strings.Join(Roles, ", "), strings.Join(RoleClasses, ", "))
+	}
+	return class, nil
+}
+
 // ForwardedRoute is a forwarded start's route as the coordinator resolved it: its role label and chain entry for the
 // record, and what this machine's billing check needs.
 func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
@@ -1420,12 +1497,13 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 			jsonvalue.Repr(nonce))
 	}
 	role := route.Value("role")
+	args.Class = ""
 	if role != nil {
-		text, ok := role.(string)
-		if !ok || !contains(Roles, text) {
-			return Fail("the forwarded start names an unknown role %s (known: %s); nothing was started here",
-				jsonvalue.Repr(role), strings.Join(Roles, ", "))
+		class, err := forwardedClass(role, route.Value("role_class"))
+		if err != nil {
+			return err
 		}
+		args.Class = class
 	}
 	args.Role, _ = role.(string)
 	args.RoutePlan = nil
@@ -1446,6 +1524,10 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	} else {
 		args.KeepBrief = nil
 	}
+	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
+	if err := forwardedReviewRefusal(args); err != nil {
+		return err
+	}
 	if args.Role != "" {
 		var explicit []string
 		items, _ := jsonvalue.List(route.Value("explicit"))
@@ -1453,6 +1535,38 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 			explicit = append(explicit, jsonvalue.Str(item))
 		}
 		args.BillingPlan = &BillingPlan{Path: TablePath(), Routed: route.Value("routed") == true, Explicit: explicit}
+	}
+	return nil
+}
+
+// forwardedReviewRefusal is the target's own author check of a forwarded start of a review-class role (#415), as
+// orchestratorRefusal is its own model check: a review start names its authors, and its model is of a known vendor
+// other than theirs.
+func forwardedReviewRefusal(args *StartArgs) error {
+	if args.Class != ClassReview {
+		return nil
+	}
+	if len(args.Authors) == 0 {
+		return Fail("the forwarded review start of %s names no authors (sent by a lane engine older than #415?): a "+
+			"review start needs them (--for or --author), so a route of their vendor is never taken; nothing was "+
+			"started here", args.Name)
+	}
+	for _, author := range args.Authors {
+		if !authorValue.MatchString(author) {
+			return Fail("the forwarded review start of %s names an invalid author %s (an author is a lowercase vendor "+
+				"name, as --author takes it); nothing was started here", args.Name, jsonvalue.Quote(author))
+		}
+	}
+	vendor := ModelVendor(args.Model)
+	switch {
+	case vendor == "" || vendor == VendorOther:
+		return Fail("the forwarded review start of %s: model %s is of no known vendor, so it cannot be told apart "+
+			"from the authors' %s (docs/principles.md, principle 8); nothing was started here", args.Name,
+			jsonvalue.Quote(args.Model), authorsNamed(args.Authors, args.ReviewFor))
+	case contains(args.Authors, vendor):
+		return Fail("the forwarded review start of %s: model %s is of the authors' %s: a review is never of its "+
+			"authors' vendor (docs/principles.md, principle 8); nothing was started here", args.Name, args.Model,
+			authorsNamed(args.Authors, args.ReviewFor))
 	}
 	return nil
 }

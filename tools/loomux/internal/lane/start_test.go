@@ -173,7 +173,7 @@ func TestARoleTakesItsRouteFromTheRoutingTable(t *testing.T) {
 		record["model"] != "claude-opus-5-5" || record["effort"] != "high" || record["role"] != "writer" {
 		t.Fatal(done)
 	}
-	if done := l.start("lane-r", []string{"--role", "review", "--cwd", l.cwd}, env); done.code != 0 ||
+	if done := l.start("lane-r", []string{"--role", "review", "--author", "other", "--cwd", l.cwd}, env); done.code != 0 ||
 		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "--model gemini-4-neon-high") {
 		t.Fatal(done)
 	}
@@ -204,7 +204,7 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 		flags   []string
 		words   string
 	}{
-		{lifecycleRoutes, true, []string{"--role", "reviewer"}, "invalid choice: 'reviewer'"},
+		{lifecycleRoutes, true, []string{"--role", "reviewer"}, "unknown role 'reviewer': "},
 		{"", false, []string{"--role", "writer"}, "--role needs a routing table"},
 		{writer, true, []string{"--role", "ops"}, "has no [roles.ops]"},
 		{writer + "effort = \"xhigh\"\n", true, []string{"--role", "writer"}, "effort xhigh is refused"},
@@ -216,8 +216,8 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 			"model must be a non-empty string (one value, never a list)"},
 		{"[roles.writer]\nmodel = \"opus\"\n", true, []string{"--role", "writer"}, "kind is required"},
 		{"[roles.writer]\nkind = \"gemini\"\n", true, []string{"--role", "writer"}, "unknown kind gemini"},
-		{"[roles.review]\nkind = \"pi\"\n", true, []string{"--role", "review"}, "a pi route needs a model"},
-		{writer + "[roles.lead]\nkind = \"claude\"\n", true, []string{"--role", "writer"}, "[roles.lead]: unknown role"},
+		{"[roles.review]\nkind = \"pi\"\n", true, []string{"--role", "review", "--author", "other"}, "a pi route needs a model"},
+		{writer + "[roles.lead]\nkind = \"claude\"\n", true, []string{"--role", "writer"}, "[roles.lead]: role lead has no class"},
 		{"fallback = true\n" + writer, true, []string{"--role", "writer"}, "unknown top-level key(s) fallback"},
 		{"[roles.writer\n", true, []string{"--role", "writer"}, "unreadable routing table"},
 		{lifecycleRoutes, true, []string{"--role", "writer", "--kind", "codex"}, "--kind codex differs from role writer's kind claude"},
@@ -280,7 +280,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 			models[role] = append(models[role], route.Model)
 		}
 	}
-	if !reflect.DeepEqual(models, map[string][]string{"writer": {""}, "review": {"<provider>/<model>"}, "ops": {""},
+	if !reflect.DeepEqual(models, map[string][]string{"writer": {""}, "review": {"claude-<model>"}, "ops": {""},
 		"coordinator": {""}}) {
 		t.Errorf("models %v", models)
 	}
@@ -295,10 +295,11 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 			t.Errorf("names %s", personal)
 		}
 	}
-	single := "[roles.review]   # read-only reviews (prefer another vendor than the writer's)\nkind = \"pi\"\n" +
-		"model = \"<provider>/<model>\"   # set your Pi model: a pi route without one is refused\neffort = \"high\"\n"
-	chainBlock := "# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"<model>\"\n#\n" +
-		"# [[roles.review.routes]]\n# kind = \"codex\"\n# effort = \"high\"\n"
+	single := "[roles.review]   # read-only reviews: a subscription route of another vendor than the writer's and " +
+		"coordinator's\nkind = \"claude\"\nmodel = \"claude-<model>\"   # set your model: a review route names a model of " +
+		"a known family\neffort = \"high\"\n"
+	chainBlock := "# [[roles.review.routes]]\n# kind = \"claude\"\n# model = \"claude-<model>\"\n#\n" +
+		"# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"gemini-<model>\"\n"
 	if !strings.Contains(raw, single) || !strings.Contains(raw, chainBlock) {
 		t.Fatal("the review routes moved")
 	}
@@ -313,8 +314,9 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if review := loaded.Get("review"); len(review) != 2 || review[0].Kind != "agy" || review[0].Model != "<model>" ||
-		review[0].Effort != "" || review[1].Kind != "codex" || review[1].Model != "" || review[1].Effort != "high" {
+	if review := loaded.Get("review"); len(review) != 2 || review[0].Kind != "claude" || review[0].Model != "claude-<model>" ||
+		review[0].Effort != "" || review[1].Kind != "agy" || review[1].Model != "gemini-<model>" || review[1].Effort != "" ||
+		ModelVendor(review[0].Model) == ModelVendor(review[1].Model) {
 		t.Errorf("review %v", review)
 	}
 	t.Setenv("HOME", "/h")

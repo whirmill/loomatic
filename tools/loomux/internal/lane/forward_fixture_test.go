@@ -35,6 +35,14 @@ if [ -n "$FAKE_SSH_DROP" ] && [ -e "$FAKE_SSH_DROP" ]; then # once: the command 
     ${peer_depth:+LANE_MAX_DEPTH=$peer_depth} HOME="$peer_home" XDG_CONFIG_HOME="$peer_config" XDG_STATE_HOME="$FAKE_PEER_STATE" FAKE_ON_PEER=1 sh -c "$last" > /dev/null
   echo "Connection to box closed by remote host." >&2; exit 255
 fi
+if [ -n "$FAKE_SSH_NOISY_DROP" ] && [ -e "$FAKE_SSH_NOISY_DROP" ]; then # once: it runs there and says so, then drops
+  rm -f "$FAKE_SSH_NOISY_DROP"
+  env -u REX_BLOCK -u HERDR_PANE_ID -u HERDR_ENV -u LOOMATIC_LANE -u LOOMATIC_LANE_GENERATION \
+    -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CONFIG_DIR -u LANE_MAX_DEPTH \
+    ${peer_depth:+LANE_MAX_DEPTH=$peer_depth} HOME="$peer_home" XDG_CONFIG_HOME="$peer_config" XDG_STATE_HOME="$FAKE_PEER_STATE" FAKE_ON_PEER=1 sh -c "$last" |
+    grep -v "$(printf '\036')lane-forwarded "
+  echo "me@box: Permission denied (publickey)." >&2; exit 255
+fi
 exec env -u REX_BLOCK -u HERDR_PANE_ID -u HERDR_ENV -u LOOMATIC_LANE -u LOOMATIC_LANE_GENERATION \
   -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID -u ANTIGRAVITY_CONVERSATION_ID -u CLAUDE_CONFIG_DIR -u LANE_MAX_DEPTH \
   ${peer_depth:+LANE_MAX_DEPTH=$peer_depth} \

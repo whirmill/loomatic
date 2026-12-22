@@ -22,17 +22,18 @@ func chainLength(role string) (int, string) {
 	return len(chains.Get(role)), ""
 }
 
-// unrouted is an ExplicitRoles role with no route here.
+// unrouted is a coordinator-class role with no route here (it starts on explicit --kind, --model and --effort).
 func unrouted(role string) bool {
-	if !contains(ExplicitRoles, role) {
-		return false
-	}
 	path := TablePath()
 	if !isFile(path) {
-		return true
+		return DefaultClasses[role] == ClassCoordinator
 	}
 	chains, err := LoadTable(path)
-	return err == nil && !chains.Has(role)
+	if err != nil {
+		return false
+	}
+	class, _ := chains.ClassOf(role)
+	return class == ClassCoordinator && !chains.Has(role)
 }
 
 // Recovery is the one command that restarts a failed lane on its role's chain (`lane reroute`), with what it does.
@@ -86,6 +87,9 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 			"is fixed (%s); %s route %s checks it.", unreadable, Tool, role)
 	}
 	start := []string{Tool, "start", lane, "--role", role, "--cwd", orDefault(record.Str("cwd"), "<cwd>")}
+	if authors := textList(record.Value("authors")); len(authors) > 0 {
+		start = append(start, "--author", strings.Join(authors, ","))
+	}
 	if record.Truthy("branch") {
 		start = append(start, "--wt-branch", jsonvalue.Str(record.Value("branch")))
 	}
@@ -191,19 +195,23 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 		key, found.Label, line, UntilText(untilOrNil(until), &at), how, Tool, key)
 }
 
-// TargetKey is `quota mark|clear <role|key>`: a role's primary route, else a route key.
+// TargetKey is `quota mark|clear <role|key>`: a role's primary route (a role of the table or a built-in one; a role
+// is never named like a harness), else a route key.
 func TargetKey(target string) (string, string, error) {
-	if contains(Roles, target) {
-		path := TablePath()
+	path := TablePath()
+	_, harness := Access[target]
+	if RoleName.MatchString(target) && !harness && (contains(Roles, target) || isFile(path)) {
 		chains, err := LoadTable(path)
 		if err != nil {
 			return "", "", err
 		}
-		chain := chains.Get(target)
-		if len(chain) == 0 {
-			return "", "", Fail("%s has no [roles.%s]", path, target)
+		if _, known := chains.ClassOf(target); known {
+			chain := chains.Get(target)
+			if len(chain) == 0 {
+				return "", "", Fail("%s has no [roles.%s]", path, target)
+			}
+			return chain[0].Kind, chain[0].Model, nil
 		}
-		return chain[0].Kind, chain[0].Model, nil
 	}
 	kind, model, err := SplitKey(target)
 	if err != nil {

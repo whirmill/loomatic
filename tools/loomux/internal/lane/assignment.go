@@ -355,9 +355,13 @@ func Brief(args BriefArgs) error {
 	if remote {
 		machine = record.Str("machine_label")
 	}
-	fields := [][2]string{{"Coordinator", coordinator}, {"Machine", machine}, {"Working directory", cwd},
-		{"Branch", branch}, {"Ownership", ownership}, {"You may write", strings.Join(args.Writes, "; ")},
-		{"Forge and Git authority", forge}, {"Load these skills", strings.Join(args.Skill, ", ")},
+	role := ""
+	if name := record.Str("role"); name != "" {
+		role = fmt.Sprintf("%s (%s)", name, orDefault(RecordClass(record), "unknown class"))
+	}
+	fields := [][2]string{{"Coordinator", coordinator}, {"Machine", machine}, {"Role", role},
+		{"Working directory", cwd}, {"Branch", branch}, {"Ownership", ownership},
+		{"You may write", strings.Join(args.Writes, "; ")}, {"Forge and Git authority", forge}, {"Load these skills", strings.Join(args.Skill, ", ")},
 		{"Checks to run", strings.Join(args.Check, "; ")},
 		{"Shared or rate-limited services", strings.Join(args.Service, "; ")}}
 	var text strings.Builder

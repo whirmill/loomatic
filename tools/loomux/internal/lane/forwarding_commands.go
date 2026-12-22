@@ -205,8 +205,29 @@ const (
 
 // ResolvePending asks a pending start's machine, by name, whether the lane of that start runs there (#407): its
 // pointer replaces the pending one (pendingConfirmed), or nothing of it runs there and the pending pointer goes
-// (pendingAbsent); an error, and it stays pending, when the machine does not answer or the start still runs there.
+// (pendingAbsent); an error, and it stays pending, when the machine does not answer or the start still runs, there
+// or here. It holds the name's claim throughout, so a start of the name still running here (it holds the claim and
+// its in-flight entry while it waits for the target) is never resolved under it.
 func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
+	claimed, release, err := LaneClaim(lane)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if !claimed || Duplicate(lane) {
+		return "", Fail("a start or close of %s still runs here", lane)
+	}
+	nonce := jsonvalue.Str(pending.Value("nonce"))
+	if current := PendingPointer(lane); current == nil || !jsonvalue.Eq(current.Value("nonce"), nonce) {
+		// The start that held the claim resolved it meanwhile: its pointer, or nothing.
+		if pointer := Pointer(lane); pointer != nil && jsonvalue.Eq(pointer.Value("start_nonce"), nonce) {
+			return pendingConfirmed, nil
+		}
+		if current == nil {
+			return pendingAbsent, nil
+		}
+		return "", Fail("another start of %s replaced its pending pointer meanwhile", lane)
+	}
 	target := TargetOf(pending)
 	command := NewCommand("status", "--json", "--all")
 	command.Lanes = []string{lane}
@@ -218,21 +239,21 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 	if answer.Refused() != "" || answer.Code != 0 {
 		return "", Fail("status on %s failed (exit %d): %s", target.Label, answer.Code, LastError(answer))
 	}
-	nonce := jsonvalue.Str(pending.Value("nonce"))
+	running, ok := jsonvalue.List(answer.Trailer.Value("in_flight"))
+	if !ok {
+		return "", Fail("%s did not say which starts still run there", target.Label)
+	}
+	// A start still running there may yet roll back the record it wrote (`starting`): it is confirmed once it ended.
+	for _, item := range running {
+		if jsonvalue.Eq(item, lane) {
+			return "", Fail("a start of %s still runs on %s", lane, target.Label)
+		}
+	}
 	if identity := StartedHere(answer, lane, nonce); identity != nil {
 		if err := ConfirmPending(lane, target, identity); err != nil {
 			return "", err
 		}
 		return pendingConfirmed, nil
-	}
-	running, ok := jsonvalue.List(answer.Trailer.Value("in_flight"))
-	if !ok {
-		return "", Fail("%s did not say which starts still run there", target.Label)
-	}
-	for _, item := range running {
-		if jsonvalue.Eq(item, lane) {
-			return "", Fail("a start of %s still runs on %s", lane, target.Label)
-		}
 	}
 	DropPending(lane, nonce) // no lane there, or another start's: this start made none
 	return pendingAbsent, nil

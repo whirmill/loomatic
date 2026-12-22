@@ -32,7 +32,7 @@ func TestAnAgyOrchestratorModelRefusesTheTable(t *testing.T) {
 			}
 		}
 	}
-	for _, route := range []string{"agy gemini-4-neon-high", "codex my-orchestrator"} { // the rule is agy's alone
+	for _, route := range []string{"agy gemini-4-neon-high", "codex gpt-my-orchestrator"} { // the rule is agy's alone
 		if _, err := LoadTable(r.table(chainOf(route))); err != nil {
 			t.Errorf("%s: %v", route, err)
 		}
@@ -116,16 +116,16 @@ func TestAForwardedAgyOrchestratorStartIsRefusedThereOnRex(t *testing.T) {
 
 func TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable(t *testing.T) {
 	r := newRoutingTables(t)
-	const meteredA, meteredB = "pi openrouter-alt/vendor/model-a", "pi openrouter-alt/vendor/model-b"
+	const meteredA, meteredB = "pi openrouter-alt/openai/model-a", "pi openrouter-alt/openai/model-b"
 	listed := billingListed + strings.ReplaceAll(billingListed, "model-a", "model-b")
 	for _, test := range []struct {
 		entries []string
 		words   string
 	}{
-		{[]string{meteredA, "agy gemini-4-neon-high"}, "metered entry 1 (pi / openrouter-alt/vendor/model-a) before the " +
+		{[]string{meteredA, "agy gemini-4-neon-high"}, "metered entry 1 (pi / openrouter-alt/openai/model-a) before the " +
 			"subscription entry 2 (agy / gemini-4-neon-high)"},
 		{[]string{"codex gpt-6.1-sol", meteredA, meteredB, "pi openai-codex/gpt-6.1-sol"}, "metered entry 2 (pi / " +
-			"openrouter-alt/vendor/model-a) before the subscription entry 4 (pi / openai-codex/gpt-6.1-sol)"},
+			"openrouter-alt/openai/model-a) before the subscription entry 4 (pi / openai-codex/gpt-6.1-sol)"},
 	} {
 		for _, mode := range MeteredModes {
 			_, err := LoadTable(r.table(billingChain(mode, listed, test.entries...)))
@@ -134,7 +134,7 @@ func TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable(t *testing.T) {
 			}
 		}
 	}
-	legacy := "[billing]\nmetered = \"listed\"\n" + billingListed + "\n[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n\n" +
+	legacy := "[billing]\nmetered = \"listed\"\n" + billingListed + "\n[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n\n" +
 		"[roles.review.fallback]\nkind = \"codex\"\n"
 	if _, err := LoadTable(r.table(legacy)); err == nil || !strings.Contains(errText(err), "before the subscription entry 2 (codex)") {
 		t.Errorf("the former fallback: %v", err)

@@ -43,7 +43,7 @@ syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backen
 ## 2. Starting a lane
 
 Read the installed skill and the multiplexer's own (`rex` skill, `herdr --skill`) first, and require `REX_BLOCK` or
-`HERDR_ENV=1`. `lane start <name> --role writer|review|ops --cwd <repo> --wt-branch <type>/<slug>` places and starts a
+`HERDR_ENV=1`. `lane start <name> --role <role> --cwd <repo> --wt-branch <type>/<slug>` places and starts a
 lane in one command (the role is [routed](#7-routing-and-spend); without one, `--kind agy|claude|codex|pi`, `--model`,
 `--effort`):
 
@@ -55,7 +55,7 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
   `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
 - **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
-  `--autocompact 600k` unless its role is `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
+  `--autocompact 600k` unless its role is of class `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
   --dangerously-bypass-hook-trust`; agy `--dangerously-skip-permissions` ([Antigravity](antigravity.md#lanes)); Pi as
   configured. Scope still comes from the assignment: no paid smoke prompts, login automation, fallback beyond a declared
   chain or trust beyond [workspace trust](#workspace-trust).
@@ -138,6 +138,24 @@ only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn 
 `--frozen-lockfile`, `uv sync --locked`; no lockfile, nothing; two JavaScript lockfiles, refused). It always runs in one
 heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
 `.worktreeinclude`; it runs `npm ci`.
+
+### Development .env files
+
+`wt-hydrate` never copies secrets, and `lane start` never hydrates them either. When a lane's task needs the project's
+development `.env` files, the coordinator runs `wt-env hydrate` in the lane's worktree (`--dry-run` plans only, #411):
+it copies the primary checkout's gitignored, untracked `.env`, `.env.*` and `*.env` files byte for byte at mode 0600,
+never over an existing file, never a template (`.example`, `.sample`, `.template`, `.tpl`, `.dist`) or a staging or
+production file, and only where the worktree's Git ignores the path. A worktree may then change them: `wt-env check`
+lists by key name what it added or changed and the template keys it lacks (exit 3 when it holds keys the primary
+checkout does not), `wt-env archive` keeps its diverged files in
+`~/.local/state/loomatic/env-pending/<org>/<repo>/<branch>/<path>` (each of `<org>`, `<repo>` and `<branch>` one
+directory, `/` written `%2F`: `feat%2Fx`, a GitLab `group%2Fsub`; an earlier archive kept as
+`<path>.replaced-<time>`, then `-1`, `-2`, never overwritten), and `wt-env pending` lists them for the owner to apply
+by hand. `forge-task finish` refuses to remove a worktree whose diverged `.env` files are not archived, or cannot be
+read, before merging and again under the wt-env lock right before the removal: rerun it with `--archive-env` or
+`--discard-env`. No read or write goes through a symbolic link. Values are never printed, logged or recorded in state
+metadata (snapshots, records: key names and per-machine keyed digests); only the archived copies in `env-pending`
+hold them (0600).
 
 ## 3. Assignment, result file and checkpoints
 
@@ -319,11 +337,36 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
 - **Replaced or merged tests of a kept behavior:** one mutation per behavior (never committed), recorded with the
   command and the failing assertion in the PR; the reviewer or coordinator audits it.
 - **Never weakened:** no test is weakened, skipped or deleted to make a change pass; disputes go to the coordinator.
-- **Cross-vendor review:** a behavioral or risky change gets one read-only reviewer of another vendor (route `review` to
-  another vendor than `writer`; review the `review` vendor's own work with `--route N`, another vendor's entry of the
-  review chain), started by `lane start --role review`, never with a harness or model chosen by hand. It runs
-  `--read-only` in its own [pinned worktree](#the-worktree), reading the diff, tests and acceptance criteria, never the
-  writer's transcript. Pure deletions and mechanical moves: the coordinator. A metered route needs the user's decision.
+- **Cross-vendor review:** a behavioral or risky change gets one read-only reviewer of another vendor, started by
+  `lane start --role review`, never with a harness or model chosen by hand. It runs `--read-only` in its own
+  [pinned worktree](#the-worktree), reading the diff, tests and acceptance criteria, never the writer's transcript.
+  Pure deletions and mechanical moves: the coordinator. A metered route needs the user's decision.
+- **The review's authors (#415).** `lane start --role review` names the authors of the work it reviews: `--for
+  <lane>[,<lane>...]` (the lanes that wrote it) and/or `--author <vendor>[,<vendor>...]` (`anthropic`, `google`,
+  `openai`, or any other name: another vendor, e.g. a self-hosted model); with neither it is refused, and the two go
+  with a review-class role only (`--role review`, or another one of class `review`). The coordinator passes `--for`
+  with the writer lanes, `--author` with its own vendor for its own work. A vendor is told by the model's family
+  whatever the harness (`claude-*` and the Claude aliases `opus`, `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`:
+  google; `gpt-*` and the o-series `o1`, `o3`, `o4-mini`: openai; agy serves both Gemini and Claude models; a context
+  suffix such as `opus[1m]` is ignored), or by a vendor path segment (`openrouter/openai/...`, `anthropic/claude-...`);
+  a provider's own name (`google-ai-ultra`, `openai-codex`) is none. `--for` reads the lane's recorded harness and
+  model: its start record here, its pointer for a lane on another machine, else its newest archive (`<state
+  dir>/.archive/<lane>-*`). A lane on `claude` or `codex` with no model, or one of an unknown family, is that harness's
+  vendor (anthropic, openai); on agy or Pi a lane recorded with no model is refused (pass `--author`), one of an
+  unknown family is an "other" author, which no known route matches. Every chain entry of an author's vendor is
+  skipped on the walk (`FALLBACK: … (vendor <v> is the authors' …)`), and refused on a pinned path (`--route N`,
+  `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review model); a listed review model whose
+  vendor cannot be told (an unknown family, or two vendors) is refused too. A chain left with none is refused, naming
+  the authors. A forwarded start of a review-class role is checked again where it runs: it needs its authors, and a
+  model of a known vendor other than theirs (a coordinator older than #415 is refused there). The start record (and a
+  forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute` passes the authors again (`--author`) and
+  keeps `review_for` as recorded, never resolving `--for` again; a review recorded without authors is not rerouted
+  (start it again). The table is checked at load: every entry of a review-class chain must have its vendor told by its
+  model (no model, or one of an unknown family, is refused), and for each vendor the write-class and coordinator
+  chains can produce (a route without a model, or a `claude` or `codex` one of an unknown family: its harness's, agy
+  both Google and Anthropic) each review-class chain needs a subscription entry of another vendor, else the table is
+  refused naming that vendor (only for the review-class roles the table routes). A refused table stops every `--role`
+  start and `lane route`; an explicit `--kind` start's billing check reads `[billing]` alone, so it still runs.
 
 ### Gating pull requests: the develop flow
 
@@ -380,6 +423,36 @@ effort above `max_effort`. Roles without a route start with explicit flags.
 | `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
 | `coordinator` | a [coordinator lane](#coordinator-lanes) |
 
+### Roles and classes
+
+Roles are routing-table data (#415): every `[roles.<name>]` of the machine's table is a role (its name
+`[a-z][a-z0-9-]*`, never a harness's: `lane quota mark <role|key>` must tell them apart), so a machine can define,
+say, `engineer`, `builder`, `editor`, `audit`, `research` and `ops`. Each declares `class` and an optional one-line
+`about`; `lane route` (no argument) lists the roles with both, and `lane brief` writes `Role: <name> (<class>)` in the
+header. The code keys its behavior on the class, never on a role's name:
+
+| Class | What lane does with a role of it |
+|---|---|
+| `write` | a writer: its worktree writes; its routes' vendors are what every review-class chain must cover |
+| `read` | read-only work, as `ops` |
+| `review` | everything said of `review` here: its chain only (#370), `--for`/`--author` required, the authors' vendor skipped or refused, a chain told apart by vendor, the coverage check, the authors kept on `reroute` (#415); each such role with its own chain and `[[billing.listed]]` entries |
+| `coordinator` | a [coordinator lane](#coordinator-lanes): explicit `--kind`/`--model`/`--effort` without a route, the nesting rules |
+
+- **Compatibility.** The built-in names keep working with no `class` key: `writer` is `write`, `review` `review`, `ops`
+  `read`, `coordinator` `coordinator`, so a table written before classes loads unchanged; without a table they are the
+  roles there are (today's behavior). A lane recorded before classes takes its class from these defaults; a new record
+  stores it (`role_class`), and a forwarded start carries it to the machine it runs on.
+- **Anchors.** Contracts, hooks and tests name two roles: `coordinator` is of class `coordinator` and the only role of
+  it, and `review`, when present, is of class `review`. A table that breaks either, names an unknown class, gives
+  another role no class, or an `about` that is no one-line string is refused when it loads.
+- **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
+- **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
+  with `lane route` (the new binary lists the roles with their classes), then sync the overlay's table and check each
+  new role with `lane route <role>`. `installer/sync` validates an overlay `routing.toml` with the
+  machine's installed `lane` before anything is written (it runs `lane route --json` on the overlay's table), so a
+  table using roles that machine's `lane` does not know fails the sync instead of half-applying. Rollback: the
+  overlay first, then the binary.
+
 ```sh
 lane start <slug> --role writer --cwd <repo> --wt-branch <type>/<slug>
 lane brief <slug> --task <task.md> --writes <scope> --skill implementation --check "<cmd>"
@@ -418,7 +491,8 @@ model = "<model>"
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
   listed route started by its role from the table; `allow`: all, printing `billing:`). With `--machine`, that machine's
-  `[billing]` decides.
+  `[billing]` decides. It reads the table's `[billing]` alone: a `[roles.*]` error refuses `--role` starts (and `lane
+  route`), never an explicit `--kind` start.
 - A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
   entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
 
@@ -462,11 +536,11 @@ Entry 1 is the primary, the others declared fallbacks, in order; the table entry
 ```toml
 [[roles.review.routes]]
 kind = "agy"
-model = "<model>"                # agy model IDs carry the effort
+model = "gemini-<model>"         # agy model IDs carry the effort; a review model's family tells its vendor
 
 [[roles.review.routes]]
 kind = "pi"
-model = "<provider>/<model>"     # metered: must be in [[billing.listed]] for review
+model = "<provider>/openai/<model>"  # metered: must be in [[billing.listed]] for review
 effort = "high"
 ```
 
@@ -480,7 +554,9 @@ effort = "high"
   1; `--route` and `--no-fallback` need `--role` and exclude each other and `--resume`; `--fallback` is retired. For
   `review`, an explicit `--kind`/`--model` off the chain is refused unless it is `--kind pi --model <listed review
   model>` with a Pi route in the chain (a bare `--model <listed>` is refused naming that form): a review's harness and
-  model are never chosen by hand (the owner's decision, #370; other roles keep their explicit flags).
+  model are never chosen by hand (the owner's decision, #370; other roles keep their explicit flags). A review also
+  names its authors (`--for`/`--author`), whose vendor's entries it skips or refuses
+  ([tests and review](#tests-and-review), #415).
 - **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
   set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
   Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
@@ -576,17 +652,28 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   branch, a start nonce the target records as `start_nonce`). It holds the name and that branch on that machine against
   every other start. The pointer replaces it once a lane of that nonce runs there, even when its start then failed (a
   startup dialog: the lane is kept, never orphaned); it goes when nothing of it runs there. When ssh never connected,
-  there is no `lane` or zsh there, or the interfaces differ, nothing ran and it goes at once; after a timeout or a
-  connection dropped mid-command it stays: `lane status` (or `lane close <lane>`) asks the machine by name, keeps the
-  lane if it started there, drops the pointer if not, and keeps it pending while the machine does not answer or the
-  start still runs there. A start is never sent twice for one pending pointer.
+  there is no `lane` or zsh there, or the interfaces differ, nothing ran and it goes at once (only when the machine
+  wrote nothing on stdout: output there means it ran); after a timeout or a connection dropped mid-command it stays:
+  `lane status` (or `lane close <lane>`) asks the machine by name, keeps the lane if it started there, drops the pointer
+  if not, and keeps it pending while the machine does not answer or the start still runs there (from the moment its
+  envelope arrives, its checks and the admission lock's wait included, to its end: a record it may yet roll back is
+  confirmed only then; the machine samples its starts in flight before and after it reads the records, and a record
+  that changed meanwhile counts as in flight, while a dead start's record still confirms). The resolution holds the name's claim, so a start of that name still running here is never
+  resolved under it ("a start or close of <lane> still runs here"). Two starts of one branch on one machine are
+  checked under that machine's admission lock: the first is admitted, the second refused; a local start admitted
+  meanwhile under this machine's lock is refused once a pointer or pending pointer holds the name. A start is never sent
+  twice for one pending pointer.
 - **What the target says:** a start refused before it made anything (billing, login, cwd, lane cap, pause, interface,
   base) carries `created: false` in its trailer, and the coordinator says "nothing was created there"; a start that got
   as far as a session, worktree or pane never carries it.
-- **Bases:** with `--wt-branch`, `--base origin/<ref>` is fetched there before the worktree is made (the clone's origin
-  refs may lag the coordinator's; a failed fetch with an older `origin/<ref>` there warns and uses it, none at all
-  refuses). A branch that already exists there at another commit than `--base`'s is refused, never moved and never
-  silently kept (drop `--base` to reuse it as it is); a local start still says `--base ignored`.
+- **Bases:** with `--wt-branch`, every `--base` check runs there before anything is made (so each refusal carries
+  `created: false`). `--base origin/<ref>` is fetched first, the branch's own `origin/<branch>` too (the clone's origin
+  refs may lag the coordinator's; a failed fetch with an older `origin/<ref>` there warns and uses it; a ref origin no
+  longer has refuses, even with a stale `origin/<ref>` left in the clone). A new branch that origin already has takes no
+  other `--base` (two candidate bases); a new branch's `--base` must name a commit there. A branch that already exists
+  there at another commit than `--base`'s is refused, never moved and never silently kept (drop `--base` to reuse it as
+  it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
+  main is skipped, so it stays at the commit `--base` named.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.

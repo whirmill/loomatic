@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -579,21 +580,29 @@ func reachedNothing(target Target, argv []string, answer *Answer) error {
 	if target.Local {
 		return Fail("%s here ended without an answer (exit %d): %s", Tool, answer.Code, orDefault(detail, "no output"))
 	}
+	// Output on stdout is the remote command's: it ran there, whatever ended the connection (#407).
+	silent := answer.Stdout == ""
 	if answer.Code == 255 {
 		failure := Unreachable(fmt.Sprintf("%s (%s) is not reachable over SSH: %s; nothing was done there", target.Label,
 			target.SSHTarget, detail))
-		failure.NotRun = SSHNeverConnected(answer.Stderr)
+		failure.NotRun = silent && SSHNeverConnected(answer.Stderr)
+		return failure
+	}
+	ran := func(failure *LaneError) *LaneError {
+		if silent {
+			return notRun(failure)
+		}
 		return failure
 	}
 	if shared.ZshMissing(argv, answer.Code, shared.ZshProbeS, nil) {
-		return notRun(Fail("%s; nothing was done there", shared.ZshMissingMessage(target.Label, target.SSHTarget)))
+		return ran(Fail("%s; nothing was done there", shared.ZshMissingMessage(target.Label, target.SSHTarget)))
 	}
 	if answer.Code == 127 {
-		return notRun(Fail("no `lane` on %s's PATH (exit 127: %s): install the mux component there (installer/sync "+
+		return ran(Fail("no `lane` on %s's PATH (exit 127: %s): install the mux component there (installer/sync "+
 			"install --yes); nothing was done there", target.Label, detail))
 	}
 	if answer.Code == 2 && strings.Contains(detail, "invalid choice") && strings.Contains(detail, "forwarded") {
-		return notRun(Fail("the lane on %s predates forwarding: sync the mux component there (installer/sync install "+
+		return ran(Fail("the lane on %s predates forwarding: sync the mux component there (installer/sync install "+
 			"--yes --skip-dependency-install); nothing was done there", target.Label))
 	}
 	return Fail("%s on %s ended without an answer (exit %d): %s", Tool, target.Label, answer.Code,
@@ -607,16 +616,12 @@ func notRun(failure *LaneError) *LaneError {
 }
 
 // sshBeforeSession are ssh's own messages of a connection that never reached a session: no remote command ran. A
-// connection closed or reset later (a dropped network mid-command) is none of them.
-var sshBeforeSession = []string{"ssh: connect to host ", "ssh: Could not resolve hostname", "Permission denied (",
-	"Host key verification failed", "kex_exchange_identification", "Connection timed out during banner exchange"}
+// connection closed or reset later (a dropped network mid-command) is none of them. Each starts a line, as ssh writes
+// it (`user@host: Permission denied (publickey).`, always a user@host), so a remote program's line that merely
+// contains one (`tool: Permission denied (os error 13)`) is no proof.
+var sshBeforeSession = regexp.MustCompile(`(?m)^(ssh: connect to host |ssh: Could not resolve hostname |[^\s:@]+@[^\s:]+: ` +
+	`Permission denied \(|Host key verification failed|kex_exchange_identification: |Connection timed out during ` +
+	`banner exchange)`)
 
 // SSHNeverConnected is whether an ssh exit 255's stderr shows it failed before any session.
-func SSHNeverConnected(stderrText string) bool {
-	for _, marker := range sshBeforeSession {
-		if strings.Contains(stderrText, marker) {
-			return true
-		}
-	}
-	return false
-}
+func SSHNeverConnected(stderrText string) bool { return sshBeforeSession.MatchString(stderrText) }

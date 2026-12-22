@@ -12,7 +12,7 @@ Loomatic is three things:
   lanes, jobs and services on Rex and Herdr), `loomem` (one shared Engram memory per repository, `tools/engram`),
   `forge-task` (the issue, pull request and finish workflow, `tools/forge`), `loomcord` (the Discord bot CLI,
   `tools/discord`), the GPU kits (Colab, Vast.ai and Azure serving models for Pi, `tools/gpu`) and the helpers
-  (`tools/helpers`: `via-egress`, `wt-hydrate`, `browser-session`, `focused-checks`, ...);
+  (`tools/helpers`: `via-egress`, `wt-hydrate`, `wt-env`, `browser-session`, `focused-checks`, ...);
 - **configuration**: shell, editor, terminal and Git, plus a managed baseline for the Pi, Claude Code, Codex and
   Antigravity CLIs, one root contract rendered for each, and shared skills.
 
