@@ -119,15 +119,18 @@ func TestASilentHarnessOnItsQuotaBannerPinnedStopsRolledBack(t *testing.T) {
 
 func TestAMeteredEntryRolledBackAtStartupPrintsNoBillingLine(t *testing.T) {
 	s := newStartupQuotaRex(t)
-	os.WriteFile(s.home+"/.config/loomux/routing.toml", []byte("[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\n"+
-		"provider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n"+
-		"\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"), 0o644)
+	// Entry 2 is metered too: no subscription entry follows a metered one. Its own billing line is the only one.
+	listed := billingListed + strings.ReplaceAll(billingListed, "model-a", "model-b")
+	os.WriteFile(s.home+"/.config/loomux/routing.toml", []byte(billingChain("listed", listed, "pi openrouter-alt/vendor/model-a",
+		"pi openrouter-alt/vendor/model-b")), 0o644)
 	done := s.lane([]string{"start", "rev-m", "--role", "review", "--cwd", s.cwd}, "FAKE_AGENT_MODE=idle", "FAKE_AGENT_MODE_PI=start-error",
-		"FAKE_START_TEXT="+allowance)
+		"FAKE_START_MODEL=openrouter-alt/vendor/model-a", "FAKE_START_TEXT="+allowance)
 	line := fallbackLine(done.stdout)
 	if done.code != 0 || !strings.Contains(done.stdout, "rev-m: pi/openrouter-alt/vendor/model-a came up on a quota or credit error before any "+
-		"prompt: rolled back") || strings.Contains(done.stdout, "billing:") || !strings.Contains(line, "-> route 2/2 agy / gemini-4-neon-high: "+
-		"skipped pi / openrouter-alt/vendor/model-a (startup quota error: ") || s.record("rev-m")["kind"] != "agy" {
+		"prompt: rolled back") || strings.Count(done.stdout, "billing:") != 1 ||
+		!strings.Contains(done.stdout, "billing: metered route pi openrouter-alt/vendor/model-b ") ||
+		!strings.Contains(line, "-> route 2/2 pi / openrouter-alt/vendor/model-b: "+
+			"skipped pi / openrouter-alt/vendor/model-a (startup quota error: ") || s.record("rev-m")["model"] != "openrouter-alt/vendor/model-b" {
 		t.Error(done, s.startEvidence("rev-m"))
 	}
 }

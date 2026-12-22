@@ -1260,6 +1260,9 @@ func ParentRoute() *jsonvalue.Object {
 // ForwardedRoute is a forwarded start's route as the coordinator resolved it: its role label and chain entry for the
 // record, and what this machine's billing check needs.
 func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
+	if err := orchestratorRefusal("the forwarded start of "+args.Name, args.Kind, args.Model); err != nil {
+		return err
+	}
 	route := envelope.Start
 	role := route.Value("role")
 	if role != nil {

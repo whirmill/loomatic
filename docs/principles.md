@@ -350,7 +350,8 @@ for a *new* lane ([route chain](orchestration.md#route-chain-and-quota-markers))
 listed metered entries is your decision (#221), so routine quota walls need no table edit. A fallback entry on a
 pay-per-use (metered) route is allowed only when you listed it for that role in `[[billing.listed]]`: the listing is
 your consent to that route being taken by itself, an unlisted one refuses the whole table when it loads, and
-`metered = "deny"` still stops a start that reaches it. `start` walks the chain from entry 1 and skips an entry
+`metered = "deny"` still stops a start that reaches it. Metered entries go last: a chain with one before a
+subscription entry is refused when it loads. `start` walks the chain from entry 1 and skips an entry
 only when an unexpired quota marker names it, its login check gives a positive "not logged in" answer, or its
 harness comes up on its own quota or credit error before any prompt is sent (that start rolls back first: no prompt
 was sent, so no running lane moves; the owner's decision, #221); anything
@@ -410,11 +411,15 @@ rent GPUs. They are not default components and spend money only when you start t
   `tools/installer/internal/codexcfg/render_test.go`.
 - `tools/loomux/internal/lane/routing.go`: a role's chain has 1 to `MaxChain` routes, never two identical, never mixed
   with the single-route shape (the former single fallback read for one release as entry 2, with a warning); a
-  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checkedFallbacks`, at load); an
+  fallback entry on a metered route must be in `[[billing.listed]]` for its role (`checkedFallbacks`, at load); a
+  metered entry before a subscription one is refused (`checkedOrder`, at load); an
   effort above `max_effort` in the table is refused; `tools/loomux/internal/lane/start_test.go`
   (`TestRoleRefusalsCreateNothing`), `billing2_test.go`
   (`TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode`,
-  `TestNoMarkerStateReachesAnUnlistedMeteredRoute`).
+  `TestNoMarkerStateReachesAnUnlistedMeteredRoute`), `modelguards_test.go`
+  (`TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable`).
+- agy's orchestrator models, which switch models inside a session, are refused by name (`orchestratorRefusal` in
+  `routing.go`: a table route, an explicit `lane start --model`, a forwarded start); `modelguards_test.go`.
 - Billing settings ([billing settings](orchestration.md#billing-settings)): the routing table's
   `[billing]` (`metered` default `deny`, `max_effort` default `high`, `[[billing.listed]]` routes) and
   `CheckBilling` (`routing_plan.go`), the one validator every attempted route of `lane start` passes before its login
@@ -489,7 +494,8 @@ putting secrets in an overlay, even a private one.
 **What.** Where an action is hard to undo, the tooling refuses what it cannot verify instead of guessing, and
 the rest needs the owner's approval. The costly mistakes are three:
 - **Billing settings.** `lane start --role` refuses an unknown role, a missing route, an unknown key, `xhigh` or
-  `max` effort and a metered route the machine's `[billing]` does not allow, before it creates anything
+  `max` effort, an agy orchestrator model, a metered entry before a subscription one and a metered route the
+  machine's `[billing]` does not allow, before it creates anything
   ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)); login, account, credential and
   billing changes belong to the user.
 - **Secrets.** Any refused overlay file stops the install with nothing changed, and a profile with a key it does

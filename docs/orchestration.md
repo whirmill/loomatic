@@ -229,8 +229,9 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 - `blocked` ends a wait at once; a lane that wrote its result and exited is given its result, never `gone`; a settled
   state stamped before the send never ends a wait.
 - **Failed:** a lane that settles with its harness's error line on its last 6 screen lines (Codex `■`, Claude `API
-  Error` and its limit, login or model banners; never bare words) ends the wait quoting it; a quota error also sets the
-  route's [marker](#route-chain-and-quota-markers) and names `lane reroute <name>`.
+  Error` and its limit, login, model or safeguard banners; never bare words) ends the wait quoting it; a quota error
+  also sets the route's [marker](#route-chain-and-quota-markers) and names `lane reroute <name>`. Claude's "safeguards
+  flagged this message" is a content refusal: a failure without a marker or a chain walk.
 - **Quiet:** idle without the line or a change for `LANE_IDLE_GRACE_S` ends the wait quoting the last screen line;
   re-arm only for a real background job. The grace waits while the lane's own job runs (a shell below its harness,
   started 60 s after it and running 30 s, or a `loomux-job` it owns).
@@ -368,7 +369,9 @@ explicit override, which `metered = "listed"` refuses), metered and reported, un
 refuses both forms, and anything else is refused too, each naming `lane route review` (#370). `lane route
 [<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now. Refused before
 anything is created: an unknown role, a missing table or entry, an unknown key, a bad chain, a `pi` route without a
-model, an unlisted metered fallback, an effort above `max_effort`. Roles without a route start with explicit flags.
+model, an unlisted metered fallback, a metered entry before a subscription one, an agy model whose name contains
+`orchestrator` (it switches models inside a session; refused for an explicit `--model` and a forwarded start too), an
+effort above `max_effort`. Roles without a route start with explicit flags.
 
 | Role | What the lane does |
 |---|---|
@@ -416,8 +419,8 @@ model = "<model>"
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
   listed route started by its role from the table; `allow`: all, printing `billing:`). With `--machine`, that machine's
   `[billing]` decides.
-- A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Set a credit
-  limit on every metered key.
+- A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
+  entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
 
 **Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
 "claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method

@@ -88,7 +88,9 @@ func loadConfig() error {
 var Shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
 
 // ErrorLine is a harness error at the bottom of a settled lane's screen, by the harness's own markers only
-// (config.ERROR_LINE: Python's re.match, case-insensitive).
+// (config.ERROR_LINE: Python's re.match, case-insensitive). The safeguard refusals ("Claude's safeguards flagged this
+// message and stopped the reply", "Safeguards flagged this message", "This model's safeguards flagged this message.
+// ...") are strings of the claude 2.1.354 binary: a content refusal, never a quota event (no quota.go detector).
 var ErrorLine = regexp.MustCompile(`(?i)^(?:■\s*\S` +
 	`|⚠\x{fe0f}?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b` +
 	`|(?:⎿\s*)?(?:API Error\b` +
@@ -96,6 +98,7 @@ var ErrorLine = regexp.MustCompile(`(?i)^(?:■\s*\S` +
 	`|You've hit your (?:usage |weekly )?limit\b` +
 	`|Invalid API key\b|Please run /login\b|Not logged in\b` +
 	`|There's an issue with the selected model\b` +
+	`|(?:(?:Claude|This model)'s )?safeguards flagged this message\b` +
 	`|.*\bmodel\b.*\b(?:is not supported|does not exist)\b))`)
 
 var (
