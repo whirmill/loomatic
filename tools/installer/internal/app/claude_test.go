@@ -94,7 +94,7 @@ func TestClaudeNativeContractAndExactWhitelist(t *testing.T) {
 			t.Fatal(what)
 		}
 	}
-	check(py.Equal(baseline.Value("model"), "opus") && py.Equal(baseline.Value("effortLevel"), "high") &&
+	check(py.Equal(baseline.Value("model"), "claude-opus-5-5") && py.Equal(baseline.Value("effortLevel"), "high") &&
 		!env.Has("CLAUDE_CODE_EFFORT_LEVEL") && py.Equal(baseline.Value("maxEffortLevel"), "high") &&
 		py.Equal(baseline.Value("forceLoginMethod"), "claudeai"), "model and effort")
 	check(py.Equal(baseline.Value("permissions"), py.NewObject("defaultMode", "bypassPermissions", "allow",
