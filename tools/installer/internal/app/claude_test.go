@@ -666,17 +666,16 @@ func TestRuntimeReachabilityProbeReadsTheStream(t *testing.T) {
 	}
 }
 
-// The managed custom theme (Merino Dark, Rex's dark theme) is installed where Claude Code reads it, and the
-// settings select it by its slug.
-func TestClaudeInstallsAndSelectsTheMerinoDarkTheme(t *testing.T) {
+// The settings select Claude Code's own dark theme (owner decision 2026-12-22, replacing #379's custom Merino Dark):
+// the baseline reasserts it over a home's custom theme, and no theme file is installed.
+func TestClaudeSelectsItsOwnDarkTheme(t *testing.T) {
 	home := tempHome(t)
+	writeFile(t, filepath.Join(home, ".claude/settings.json"), []byte(`{"theme": "custom:merino-dark"}`), 0o600)
 	installClaude(t, home, false, true)
-	repo := fixtureRepo(t)
-	installed := readFile(t, filepath.Join(home, claudecfg.Theme))
-	if !bytes.Equal(installed, readFile(t, filepath.Join(repo, "dotfiles/claude", claudecfg.Theme))) {
-		t.Fatal("the merino-dark theme was not installed as its source")
-	}
-	if got := py.Dict(readJSON(t, filepath.Join(home, ".claude/settings.json"))).Value("theme"); got != "custom:merino-dark" {
+	if got := py.Dict(readJSON(t, filepath.Join(home, ".claude/settings.json"))).Value("theme"); got != "dark" {
 		t.Fatalf("settings theme %v", got)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".claude/themes")); !os.IsNotExist(err) {
+		t.Fatalf("a theme directory was installed: %v", err)
 	}
 }

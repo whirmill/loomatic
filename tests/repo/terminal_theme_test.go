@@ -2,6 +2,7 @@ package repo
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,13 +60,12 @@ func TestTerminalProgramsFollowRexMerinoDark(t *testing.T) {
 		t.Errorf("Pi's merino-dark theme: name %v, canvas %v", pi["name"], table(pi, "vars")["canvas"])
 	}
 
-	// Claude Code: a custom theme file and the settings selecting it.
-	if got := decodeJSON("dotfiles/claude/.claude/settings.json")["theme"]; got != "custom:merino-dark" {
-		t.Errorf("Claude Code's theme = %v, want custom:merino-dark", got)
+	// Claude Code: its own dark theme (owner decision 2026-12-22), no custom theme file.
+	if got := decodeJSON("dotfiles/claude/.claude/settings.json")["theme"]; got != "dark" {
+		t.Errorf("Claude Code's theme = %v, want dark", got)
 	}
-	claude := decodeJSON("dotfiles/claude/.claude/themes/merino-dark.json")
-	if claude["base"] != "dark" || table(claude, "overrides")["inverseText"] != merinoBackground {
-		t.Errorf("Claude Code's merino-dark theme: base %v, overrides %v", claude["base"], claude["overrides"])
+	if _, err := os.Stat(filepath.Join(root, "dotfiles/claude/.claude/themes")); !os.IsNotExist(err) {
+		t.Errorf("dotfiles/claude/.claude/themes still exists: %v", err)
 	}
 
 	// Posting: the managed user theme (Posting 2.11 drops Textual's textual-ansi), synced to its theme directory.
