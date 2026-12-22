@@ -325,8 +325,10 @@ func TestConcurrentPlacedStartsSplitLikeSequentialOnes(t *testing.T) {
 	}
 }
 
-func TestARexHostTakesThePlacedLaneFromItsOwnClone(t *testing.T) {
-	r := newForwardedRex(t)
+// newPlacedRex is a Rex coordinator here and the Rex host box2, each with its clone of example-repo (here: this
+// one's) and the placement table; env: every placement run's environment.
+func newPlacedRex(t *testing.T) (r *remoteRex, here string, env []string) {
+	r = newForwardedRex(t)
 	peerSources, localSources := r.tmp+"/peer-src", r.tmp+"/local-src"
 	writeScript(t, r.bin+"/zsh", strings.Replace(rexHostZsh, "FAKE_ON_PEER=1", "FAKE_ON_PEER=1 SOURCES_ROOT=\"$FAKE_PEER_SOURCES\"", 1))
 	writeScript(t, r.bin+"/wt", fakeWT)
@@ -342,8 +344,13 @@ func TestARexHostTakesThePlacedLaneFromItsOwnClone(t *testing.T) {
 	os.WriteFile(r.configHome+"/loomux/routing.toml", []byte(opsRoles), 0o644)
 	os.WriteFile(r.home+"/health.json", []byte(healthJSON(runtimeArch(), 0.1, 1)), 0o644)
 	r.constants["mux_lane.placing.HEALTH"] = "health.json"
-	env := []string{"SOURCES_ROOT=" + localSources, "FAKE_PEER_SOURCES=" + peerSources, "GIT_ALLOW_PROTOCOL=file",
+	env = []string{"SOURCES_ROOT=" + localSources, "FAKE_PEER_SOURCES=" + peerSources, "GIT_ALLOW_PROTOCOL=file",
 		"FAKE_WT_DIR=" + r.tmp}
+	return r, here, env
+}
+
+func TestARexHostTakesThePlacedLaneFromItsOwnClone(t *testing.T) {
+	r, here, env := newPlacedRex(t)
 	first := r.lane([]string{"start", "rx-a", "--role", "ops", "--cwd", here, "--wt-branch", "feat/rx-a"}, env...)
 	if machine, _ := placedOn(first); first.code != 0 || machine != "mac" || strings.Contains(fileText(r.sshLog), "ssh ") {
 		t.Fatal("the first lane runs here with no SSH", first, fileText(r.sshLog))

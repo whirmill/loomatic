@@ -744,11 +744,17 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   `--wt-branch`, `--resume`, an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that
   exists here, and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
   release). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
-- **A taken name** (a record, pointer or pending pointer here, or another start of it in flight) is refused before any
-  probe, reservation or `PLACEMENT:` record; of two starts of one name at once, one goes on and the other is refused.
-- **A start in flight, pending pointer or pointer naming the same origin and branch** sends the start to its machine
-  (the start there then refuses a second holder); held here, it stays here. When that machine creates nothing or
-  cannot be asked, the start is refused: one holder per branch, never a second one elsewhere.
+- **A taken name** (a record, pointer or pending pointer here, or another start of it in flight; for a start staying
+  here, a live agent of that name too) is refused before any probe, reservation or `PLACEMENT:` record; of two starts
+  of one name at once, one goes on and the other is refused.
+- **A pending pointer or pointer naming the same origin and branch** sends the start to its machine (the start there
+  then refuses a second holder). When that machine creates nothing, cannot be asked or cannot be compared with, the
+  start is refused: one holder per branch, never a second one elsewhere. **Another start of that branch in flight**
+  (placed, or staying here with placement on) refuses it outright, before any probe or record: its machine is not
+  settled. Every move of a reservation checks the branch and the name again under the placement lock.
+- **A placement error fails closed:** when the `.env` files of the primary checkout here cannot be listed (or there is
+  none), no saved machine is compared with (`not compared` in the line), and the holder, `--arch`, cap and `--force`
+  rules decide before the start stays here.
 - **This machine first and healthy:** it starts here and no other machine is asked. Else each saved machine in turn is
   probed once (`lane locate --json --probe` over the forwarding channel, bounded by 20 s): its one clone of the origin
   (none or several: skipped), its architecture, cores, 1-minute load and memory, and the names of its clone's

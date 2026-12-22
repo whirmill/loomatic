@@ -234,27 +234,37 @@ func originBase(repo string, base *string) (*string, string) {
 }
 
 // holderOf is the machine holding branch of origin for another start than lane: a start in flight, a pending pointer
-// or a lane's pointer here naming them (machine "" is this one); ok false for none.
-func holderOf(lane, origin, branch string) (machine, who string, ok bool) {
+// or a lane's pointer here naming them (machine "" is this one: an entry's null, never "None"); inFlight for a start
+// still on its way (its machine may yet change: never a place to send another start to); ok false for none.
+func holderOf(lane, origin, branch string) (machine, who string, inFlight, ok bool) {
+	if branch == "" || origin == "" {
+		return "", "", false, false
+	}
 	same := func(name string, record *jsonvalue.Object) bool {
 		return name != lane && jsonvalue.Eq(record.Value("branch"), branch) && jsonvalue.Eq(record.Value("origin"), origin)
 	}
 	for _, row := range FlightEntries(false) {
 		if same(row.Lane, row.Entry) {
-			return jsonvalue.Str(row.Entry.Value("machine")), "the start of " + row.Lane + " in flight here", true
+			return row.Entry.Text("machine"), "the start of " + row.Lane + " in flight here", true, true
 		}
 	}
 	for _, row := range PendingPointers() {
 		if same(row.Lane, row.Record) {
-			return jsonvalue.Str(row.Record.Value("machine")), "the unconfirmed start of " + row.Lane, true
+			return row.Record.Text("machine"), "the unconfirmed start of " + row.Lane, false, true
 		}
 	}
 	for _, row := range Pointers() {
 		if same(row.Lane, row.Record) {
-			return jsonvalue.Str(row.Record.Value("machine")), "lane " + row.Lane, true
+			return row.Record.Text("machine"), "lane " + row.Lane, false, true
 		}
 	}
-	return "", "", false
+	return "", "", false, false
+}
+
+// branchHeld refuses a start of a branch another start holds: one holder per branch, whatever the reservations do.
+func branchHeld(args *StartArgs, who string) error {
+	return Fail("%s: --wt-branch %s is held by %s: one holder per branch; nothing was started (start it again once "+
+		"that start has settled, or pick another branch)", args.Name, args.WtBranch, who)
 }
 
 // openLanes are the lanes counted here per machine of the table: this machine's (live and in flight) and each saved
@@ -300,6 +310,7 @@ type placing struct {
 	flight  *Flight
 	at      string // the machine flight reserves ("" for this one)
 	held    bool
+	stays   bool // a start placement never moves: only another start in flight holds its branch against it
 }
 
 func (p *placing) skip(machine, why string) {
@@ -311,9 +322,22 @@ func (p *placing) reserve(label string) error {
 	return PlacementLocked(func() error { return p.reserveLocked(label) })
 }
 
+// Every reservation checks the name and the branch again, under the lock: of two starts of one name or one branch,
+// the second is refused whatever machine the first one's reservation has moved to (#407).
 func (p *placing) reserveLocked(label string) error {
 	if Duplicate(p.args.Name) { // another start of this name holds it: refused before anything of this one is made
 		return nameTaken(p.args.Name)
+	}
+	if machine, who, inFlight, ok := holderOf(p.args.Name, p.origin, p.args.WtBranch); ok &&
+		(inFlight || (!p.stays && !strings.EqualFold(machine, label))) {
+		return branchHeld(p.args, who)
+	}
+	reason := placedNameRecorded(p.args.Name) // a saved machine: a live agent of the name here holds only this one
+	if label == "" {
+		reason = ExistingLane(p.args.Name)
+	}
+	if reason != "" {
+		return Fail("%s", reason)
 	}
 	if p.flight != nil {
 		Release(p.flight)
@@ -402,27 +426,33 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 			return 0, Fail("%s", reason)
 		}
 	}
-	if why := stayHere(args, config); why != "" {
-		if err := archHere(args, why); err != nil {
-			return 0, err
-		}
-		if config.Enabled() {
-			if Duplicate(args.Name) {
-				return 0, nameTaken(args.Name)
-			}
-			args.Placement = (&placing{args: args, config: config}).record(ThisMachine(), placedStaysHere, "here: "+why)
-			announcePlacement(args.Name, args.Placement)
-		}
-		return Start(args)
-	}
+	repo := expandUser(args.Cwd)
 	placingToken = tokenHex(8)
 	p := &placing{args: args, config: config}
 	defer func() {
 		p.release()
 		placingToken = ""
 	}()
+	if why := stayHere(args, config); why != "" {
+		if err := archHere(args, why); err != nil {
+			return 0, err
+		}
+		if config.Enabled() {
+			// reserved under the placement lock before its record: a taken name, or a branch another start in flight
+			// holds, is refused with no PLACEMENT record (#407)
+			p.stays = true
+			if args.WtBranch != "" && isDir(repo) {
+				p.origin = clones.Normalize(GitOrigin(repo))
+			}
+			if err := p.reserve(""); err != nil {
+				return 0, err
+			}
+			args.Placement = p.record(ThisMachine(), placedStaysHere, "here: "+why)
+			announcePlacement(args.Name, args.Placement)
+		}
+		return Start(args)
+	}
 	force := args.Force // --force lifts the cap of the first choice only
-	repo := expandUser(args.Cwd)
 	here := func(reason, text string) (int, error) {
 		if err := archHere(args, strings.TrimPrefix(text, "here: ")); err != nil {
 			return 0, err
@@ -455,7 +485,10 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		if Duplicate(args.Name) { // before any count, probe or record: of two starts of one name, one goes on
 			return nameTaken(args.Name)
 		}
-		if machine, who, ok := holderOf(args.Name, p.origin, args.WtBranch); ok {
+		if machine, who, inFlight, ok := holderOf(args.Name, p.origin, args.WtBranch); ok {
+			if inFlight { // its machine is not settled: refused, never a second holder wherever that one lands
+				return branchHeld(args, who)
+			}
 			if machine == "" {
 				holderWhy = "branch " + args.WtBranch + " is held here by " + who
 				return nil
@@ -486,6 +519,7 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 	primary := PrimaryCheckout(repo)
 	var localEnv []string
 	localEnvRead := false
+	localEnvWhy := "" // why this machine's .env files cannot be compared: no saved machine takes the start then
 	var distressed []placement.Machine
 	var atCap *Admission        // this machine, skipped at its lane cap
 	var createdNothing []string // the saved machines whose placed start created nothing
@@ -573,11 +607,14 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		if !localEnvRead {
 			localEnvRead = true
 			if primary == "" {
-				return stay("no primary checkout of " + args.Cwd + " to compare its .env files with")
+				localEnvWhy = "no primary checkout of " + args.Cwd + " to compare its .env files with"
+			} else if localEnv, err = EnvFileNames(primary); err != nil {
+				localEnvWhy = "its .env files cannot be listed here: " + cut(errText(err), 200)
 			}
-			if localEnv, err = EnvFileNames(primary); err != nil {
-				return stay("its .env files cannot be listed here: " + cut(errText(err), 200))
-			}
+		}
+		if localEnvWhy != "" { // never a guess: skipped, and the holder, --arch, cap and --force rules below decide
+			p.skip(machine.Label, "not compared: "+localEnvWhy)
+			continue
 		}
 		if missing := missingNames(localEnv, found); len(missing) > 0 {
 			p.held = true
@@ -622,7 +659,18 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 	if p.held {
 		return stay("missing secret files on every other machine")
 	}
+	if localEnvWhy != "" {
+		return stay(localEnvWhy)
+	}
 	return stay("no other machine is eligible")
+}
+
+// placedNameRecorded is NameRecorded with no pane listing under the placement lock when nothing records name.
+func placedNameRecorded(name string) string {
+	if FlatRecordNote(name) == "" && StartRecord(name) == nil && Pointer(name) == nil && PendingPointer(name) == nil {
+		return ""
+	}
+	return NameRecorded(name)
 }
 
 // nameTaken refuses a start of a name another start or close holds.
