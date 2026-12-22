@@ -29,6 +29,7 @@
     "code-review": "user-invocable-only",
     "computer-use": "user-invocable-only",
     "dataviz": "user-invocable-only",
+    "eval-builder": "user-invocable-only",
     "deep-research": "user-invocable-only",
     "docs": "user-invocable-only",
     "docx": "user-invocable-only",
