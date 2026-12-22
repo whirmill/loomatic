@@ -25,10 +25,11 @@ const (
 var UsageMaxBytes int64 = 8 * 1024 * 1024
 
 var usageEvents = map[string]bool{"send": true, "arm": true, "outcome": true, "deliver": true, "announce": true,
-	"close": true, "start": true}
+	"close": true, "start": true, "place": true}
 
 var usageFields = map[string]bool{"backend": true, "kind": true, "target": true, "send_id": true, "caller": true,
-	"outcome": true, "result_sha256": true, "checkpoint_kind": true, "armed": true, "latency_s": true, "forced": true}
+	"outcome": true, "result_sha256": true, "checkpoint_kind": true, "armed": true, "latency_s": true, "forced": true,
+	"placement": true}
 
 // UsagePath is this machine's usage log.
 func UsagePath() string { return filepath.Join(StateDir(), UsageLog) }

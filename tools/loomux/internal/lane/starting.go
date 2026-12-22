@@ -27,6 +27,10 @@ type StartArgs struct {
 	Name, Cwd, Workspace, Machine, WtBranch string
 	Base                                    *string
 	Force, ShareCwd, Local                  bool
+	Arch                                    string            // --arch: amd64 or arm64 ("" for any)
+	Placement                               *jsonvalue.Object // the PLACEMENT record, kept in the lane's records
+	Placed                                  bool              // forwarded by placement: a start that created nothing there falls back here
+	Origin                                  string            // a placed start's normalized origin
 	RouteTaken                              *jsonvalue.Object
 	KeepBrief                               *jsonvalue.Object
 	Announce                                func()
@@ -428,6 +432,19 @@ func ExistingLane(name string) string {
 	}
 	return fmt.Sprintf("an agent named %s already runs (pane %s; another coordinator's lane?): pick another name",
 		name, pane)
+}
+
+// NameRecorded is why name is recorded here ("" when it is not): a flat record, its start record, its pointer or its
+// pending pointer (a live agent of that name alone holds only this machine).
+func NameRecorded(name string) string {
+	if flat := FlatRecordNote(name); flat != "" {
+		return name + ": " + flat
+	}
+	reason := ExistingLane(name)
+	if reason != "" && (StartRecord(name) != nil || Pointer(name) != nil || PendingPointer(name) != nil) {
+		return reason
+	}
+	return ""
 }
 
 // pointerOf is Pointer (a seam: the tests' close that drops a pointer between two readings).
@@ -1120,6 +1137,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	if args.Role != "" {
 		data.Set("role", args.Role).Set("role_class", args.Class)
 	}
+	if args.Placement != nil {
+		data.Set("placement", args.Placement)
+	}
 	if len(args.Authors) > 0 {
 		data.Set("authors", stringsAny(args.Authors))
 	}
@@ -1246,13 +1266,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
 	}
-	recorded := func() string {
-		reason := ExistingLane(args.Name)
-		if reason != "" && (StartRecord(args.Name) != nil || Pointer(args.Name) != nil || PendingPointer(args.Name) != nil) {
-			return reason
-		}
-		return ""
-	}
+	recorded := func() string { return NameRecorded(args.Name) }
 	if reason := recorded(); reason != "" {
 		return 0, Fail("%s", reason)
 	}
@@ -1298,8 +1312,11 @@ func ForwardStart(args *StartArgs) (int, error) {
 				"resolve that start first (%s status)", args.Name, args.WtBranch, args.Cwd, target.Label, holder, Tool)
 		}
 		var err error
-		flight, err = ReserveWith(args.Name, target.Label, jsonvalue.NewObject("branch", strOrNone(args.WtBranch), "cwd",
-			args.Cwd))
+		fields := jsonvalue.NewObject("branch", strOrNone(args.WtBranch), "cwd", args.Cwd)
+		if args.Origin != "" {
+			fields.Set("origin", args.Origin) // a placed start's: placement finds the branch's holder by it
+		}
+		flight, err = ReserveWith(args.Name, target.Label, fields)
 		return err
 	})
 	if err != nil {
@@ -1329,7 +1346,14 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if Sub != nil {
 		coordinator = Sub.Pane // as the target records it (callerObject)
 	}
-	if err := WritePending(args.Name, target, nonce, args.WtBranch, args.Cwd, coordinator); err != nil {
+	placed := jsonvalue.NewObject()
+	if args.Origin != "" {
+		placed.Set("origin", args.Origin)
+	}
+	if args.Placement != nil {
+		placed.Set("placement", args.Placement)
+	}
+	if err := WritePending(args.Name, target, nonce, args.WtBranch, args.Cwd, coordinator, placed); err != nil {
 		return 0, err
 	}
 	keepPending := false
@@ -1342,12 +1366,18 @@ func ForwardStart(args *StartArgs) (int, error) {
 	var origins *jsonvalue.Object
 	var started *Answer // the answer whose records show this start's lane running there
 	var unconfirmed error
+	fallback := "" // a placed start's attempt that created nothing there: why
 	attempts := 0
 	attempt := func(_ *StartArgs) (CheckAnswer, error) {
 		attempts++
 		if attempts > 1 {
 			if reason := StartRefusal("", true); reason != "" {
 				return CheckAnswer{}, Fail("%s", reason)
+			}
+		}
+		if args.Placed { // placement never loosens this machine's [billing]: checked here before anything is forwarded
+			if _, err := CheckBilling(&args.RoleArgs, nil); err != nil {
+				return CheckAnswer{}, err
 			}
 		}
 		trust := jsonvalue.NewObject()
@@ -1378,6 +1408,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 		}
 		if args.ShareCwd {
 			argv = append(argv, "--share-cwd")
+		}
+		if args.Arch != "" {
+			argv = append(argv, "--arch", args.Arch) // the target refuses another architecture
 		}
 		route := jsonvalue.NewObject("role", strOrNone(args.Role), "role_class", strOrNone(args.Class), "trust", trust)
 		route.Update(ParentRoute())
@@ -1423,11 +1456,22 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if err != nil {
 			if failure := asLane(err); failure == nil || !failure.NotRun {
 				unconfirmed = err // it may have run there: the pending pointer stays
+			} else if args.Placed {
+				fallback = errText(err)
+				return CheckAnswer{}, Fail("%s", fallback)
 			}
 			return CheckAnswer{}, err
 		}
 		if StartedHere(answer, args.Name, nonce) != nil {
 			started = answer
+		}
+		// A placed start refused there before anything was made (an additive trailer flag an older target never
+		// sends): the walk stops, and the start runs here from this route on, so an earlier route here is never
+		// passed over for a later one there (#407).
+		if args.Placed && started == nil && answer.Code != 0 && answer.Trailer.Value("created") == false {
+			fallback = fmt.Sprintf("%s: %s", target.Label, orDefault(LastError(answer), fmt.Sprintf("exit %d",
+				answer.Code)))
+			return CheckAnswer{}, Fail("%s", fallback)
 		}
 		if answer.Trailer.Truthy("login_failed") {
 			return CheckAnswer{}, LoginFailed(fmt.Sprintf("%s: %s", target.Label, LastError(answer)))
@@ -1458,6 +1502,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return CheckAnswer{Login: "", Cwd: args.Cwd}, nil
 	}
 	_, walked := RoutedCheck(args, attempt, nil)
+	if started == nil && unconfirmed == nil && fallback != "" {
+		return 0, &placedFallbackError{fallback}
+	}
 	if started == nil {
 		if unconfirmed != nil {
 			keepPending = true
@@ -1509,6 +1556,16 @@ func ConfirmPending(lane string, target Target, identity *jsonvalue.Object, bran
 	coordinator := jsonvalue.Str(identity.Value("coordinator"))
 	if !identity.Truthy("coordinator") {
 		coordinator = CoordinatorPane()
+	}
+	// a placed start's origin, branch and PLACEMENT record stay with its pointer (#407)
+	if pending := PendingPointer(lane); pending != nil &&
+		jsonvalue.Eq(pending.Value("nonce"), identity.Value("start_nonce")) {
+		identity = merge(jsonvalue.NewObject(), identity)
+		for _, key := range []string{"origin", "branch", "placement"} {
+			if pending.Truthy(key) && !identity.Truthy(key) {
+				identity.Set(key, pending.Value(key))
+			}
+		}
 	}
 	if err := WritePointer(lane, target, identity, coordinator); err != nil {
 		return err

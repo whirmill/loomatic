@@ -94,7 +94,7 @@ func resetCtx() {
 	WatchLines = map[string]string{}
 	Backend, LauncherBackend, Tool, Sub = "", "", "lane", nil
 	Forwarded, Overlay, ForwardResult, AtStop = nil, "", nil, nil
-	StartTouched = false
+	StartTouched, placingToken = false, ""
 	clearCall()
 	instances = map[string]LaneBackend{}
 }

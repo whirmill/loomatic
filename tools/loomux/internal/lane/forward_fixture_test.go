@@ -16,7 +16,8 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-// forwardSSH and forwardZsh are fake_forwarding.py's FORWARD_SSH and FORWARD_ZSH, unchanged.
+// forwardSSH and forwardZsh are fake_forwarding.py's FORWARD_SSH and FORWARD_ZSH; forwardSSH's one addition: me@box3
+// (FAKE_BOX3's saved machine, box2's peer) is never logged out, so a placement can find it after box2 (#407).
 const forwardSSH = `#!/bin/sh
 if [ -n "$FAKE_SSH_ARGV" ]; then printf '%s\037' "$@" >> "$FAKE_SSH_ARGV"; echo >> "$FAKE_SSH_ARGV"; fi
 for last; do :; done
@@ -25,6 +26,7 @@ while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; *) target="$1"; shift ;; esac
 echo "ssh $target: $last" >> "$FAKE_LOG"
 if [ -n "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255; fi
 if [ "$target" = "me@gone" ]; then echo "ssh: connect to host gone port 22: Connection refused" >&2; exit 255; fi
+if [ "$target" = "me@box3" ]; then unset FAKE_PEER_LOGGED_OUT; fi
 peer_home="${FAKE_PEER_HOME:-$HOME}"
 peer_config="${FAKE_PEER_CONFIG:-$XDG_CONFIG_HOME}"
 peer_depth="${FAKE_PEER_LANE_MAX_DEPTH:-${LANE_MAX_DEPTH:-}}"

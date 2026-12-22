@@ -8,13 +8,10 @@ package lane
 // coordinator prints as JSON for wt-env. Neither side prints, logs or keeps a value.
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"time"
 
 	"github.com/whirmill/loomatic/internal/clones"
@@ -129,19 +126,14 @@ func envFilesHere() (int, error) {
 	return 0, nil
 }
 
-// envGit runs git in dir: its stdout and exit code; err only when git could not run.
+// envGitTimeout bounds each git call of the .env files' listing, here and on a target (as every other git call).
+var envGitTimeout = 30 * time.Second
+
+// envGit runs git in dir, bounded by envGitTimeout: its stdout and exit code; err when git could not run or timed out.
 func envGit(dir string, args ...string) (string, int, error) {
-	command := exec.Command("git", args...)
-	command.Dir = dir
-	var out bytes.Buffer
-	command.Stdout = &out
-	err := command.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return out.String(), exit.ExitCode(), nil
-	}
+	code, out, _, err := runText(append([]string{"git", "-C", dir}, args...), envGitTimeout, nil)
 	if err != nil {
 		return "", 0, err
 	}
-	return out.String(), 0, nil
+	return out, code, nil
 }
