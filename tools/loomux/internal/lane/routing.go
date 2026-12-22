@@ -157,6 +157,9 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 	if kind == "pi" && !entry.Has("model") {
 		return Route{}, Fail("%s: a pi route needs a model (Pi's login check needs it)", where)
 	}
+	if err := orchestratorRefusal(where, kind, model); err != nil {
+		return Route{}, err
+	}
 	if entry.Has("effort") {
 		rank, ok := effortRank(effort)
 		if !ok {
@@ -168,6 +171,16 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 		}
 	}
 	return Route{Role: role, Kind: kind, Model: model, Effort: effort}, nil
+}
+
+// orchestratorRefusal refuses an agy orchestrator model, which hands execution to other models inside the session: an
+// automatic model switch (principle 4). The one check of a table route, an explicit start and a forwarded one.
+func orchestratorRefusal(where, kind, model string) error {
+	if kind != "agy" || !strings.Contains(strings.ToLower(model), "orchestrator") {
+		return nil
+	}
+	return Fail("%s: agy model %s is refused: an orchestrator model switches models inside a session, and nothing "+
+		"switches model by itself (docs/principles.md, principle 4); name a single model", where, model)
 }
 
 // warned is the (path, role) pairs whose deprecated shape was warned about in this process.
@@ -270,6 +283,30 @@ func checkedFallbacks(where, role string, chain []Route, billing Billing, legacy
 				"start would take by itself, so it needs a [[billing.listed]] with role %s, provider %s, model %s (the "+
 				"listing is your consent; %s)", at, pi.Provider, pi.Model, pi.Provider, role, pi.Provider, pi.Model,
 				billing.Source())
+		}
+	}
+	return nil
+}
+
+// checkedOrder refuses a chain with a metered entry before a subscription one: a walk would spend money while a
+// subscription route is still untried.
+func checkedOrder(where, role string, chain []Route) error {
+	metered := -1
+	for number, route := range chain {
+		var pi *PiRoute
+		if route.Kind == "pi" {
+			pi = PiRouteOf(route.Model)
+		}
+		if MeteredRoute(route.Kind, pi) {
+			if metered < 0 {
+				metered = number
+			}
+			continue
+		}
+		if metered >= 0 {
+			return Fail("%s: role %s's chain has the metered entry %d (%s) before the subscription entry %d (%s): metered "+
+				"entries go last, so a start spends money only once every subscription route is skipped", where, role,
+				metered+1, chain[metered].Shown(), number+1, route.Shown())
 		}
 	}
 	return nil
@@ -399,6 +436,9 @@ func ReadTable(path string) (Chains, Billing, error) {
 		object, _ := entry.(*jsonvalue.Object)
 		legacy := object != nil && !object.Has(routesKey) && object.Has(fallbackKey)
 		if err := checkedFallbacks(where, role, chain, billing, legacy); err != nil {
+			return Chains{}, Billing{}, err
+		}
+		if err := checkedOrder(where, role, chain); err != nil {
 			return Chains{}, Billing{}, err
 		}
 		if legacy {

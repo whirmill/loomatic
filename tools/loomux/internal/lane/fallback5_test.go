@@ -20,9 +20,14 @@ const quotaKey = "pi/google-ai-ultra/gemini-4-neon"
 
 func newQuotaWaitRex(t *testing.T) *rexFixture {
 	f := newRexFixture(t)
-	os.MkdirAll(f.home+"/.config/loomux", 0o755)
-	os.WriteFile(f.home+"/.config/loomux/routing.toml", []byte(reviewChain2), 0o644)
+	f.writeRouting(reviewChain2)
 	return f
+}
+
+// writeRouting makes text this fixture's routing table.
+func (f *rexFixture) writeRouting(text string) {
+	os.MkdirAll(f.home+"/.config/loomux", 0o755)
+	os.WriteFile(f.home+"/.config/loomux/routing.toml", []byte(text), 0o644)
 }
 
 // quotaLane is a Pi lane on Rex on review's primary route, as `start --role review` records it.

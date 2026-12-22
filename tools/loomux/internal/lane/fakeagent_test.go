@@ -213,6 +213,9 @@ func fakeAgentMain(argv []string) int {
 	if mode == "" {
 		mode = os.Getenv("FAKE_AGENT_MODE")
 	}
+	if only := os.Getenv("FAKE_START_MODEL"); only != "" && mode == "start-error" && !contains(argv, only) {
+		mode = "idle" // the startup error is that model's alone
+	}
 	if mode == "" {
 		mode = "idle"
 	}

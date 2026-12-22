@@ -42,7 +42,8 @@ func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) 
 
 func TestDenyStillStopsAWalkThatReachesAListedMeteredEntry(t *testing.T) {
 	l := newLifecycle(t)
-	text := billingChain("deny", billingListed, "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a", "pi openai-codex/gpt-6.1-sol")
+	listed := billingListed + strings.ReplaceAll(billingListed, "model-a", "model-b")
+	text := billingChain("deny", listed, "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a", "pi openrouter-alt/vendor/model-b")
 	if ops := l.billingStart("lane-o", text, true, "--role", "ops"); ops.code != 0 {
 		t.Fatal(ops)
 	}
@@ -106,7 +107,11 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 	savedMarker, savedOut := activeMarker, stdout
 	t.Cleanup(func() { activeMarker, stdout = savedMarker, savedOut })
 	stdout = io.Discard
-	for _, order := range permutations([]string{"sub-a", "sub-b", "listed", "unlisted"}) {
+	var orders [][]string
+	for _, chosen := range subsets([]string{"sub-a", "sub-b", "listed", "unlisted"})[1:] { // [0]: no entry, no chain
+		orders = append(orders, permutations(chosen)...)
+	}
+	for _, order := range orders {
 		var entries []string
 		for _, name := range order {
 			entries = append(entries, routes[name][0]+" "+routes[name][1])
@@ -117,7 +122,14 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 			args.Role = "review"
 			plan, err := Plan(&args.RoleArgs, table)
 			if err != nil {
-				if !isLane(err) || !strings.Contains(err.Error(), "needs a [[billing.listed]]") || order[0] == "unlisted" {
+				// The table is refused for an unlisted metered fallback, else for a metered entry before a subscription one.
+				words := "before the subscription entry"
+				if indexOf(order, "unlisted") > 0 {
+					words = "needs a [[billing.listed]]"
+				} else if !meteredBeforeSubscription(order) {
+					t.Fatalf("%v: a legal chain was refused: %v", order, err)
+				}
+				if !isLane(err) || !strings.Contains(err.Error(), words) {
 					t.Fatalf("%v %v: %v", order, marked, err)
 				}
 				outcomes["table"]++
@@ -189,4 +201,17 @@ func TestTheExampleTableShipsThePrudentDefaults(t *testing.T) {
 	if len(billing) != 2 || billing["metered"] != "deny" || billing["max_effort"] != "high" {
 		t.Errorf("%v", data["billing"])
 	}
+}
+
+// meteredBeforeSubscription tells whether a test chain has a metered entry (listed, unlisted) before a subscription one.
+func meteredBeforeSubscription(order []string) bool {
+	metered := false
+	for _, name := range order {
+		if name == "listed" || name == "unlisted" {
+			metered = true
+		} else if metered {
+			return true
+		}
+	}
+	return false
 }

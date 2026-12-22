@@ -297,8 +297,8 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 	}
 	single := "[roles.review]   # read-only reviews (prefer another vendor than the writer's)\nkind = \"pi\"\n" +
 		"model = \"<provider>/<model>\"   # set your Pi model: a pi route without one is refused\neffort = \"high\"\n"
-	chainBlock := "# [[roles.review.routes]]\n# kind = \"pi\"\n# model = \"<provider>/<model>\"\n# effort = \"high\"\n#\n" +
-		"# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"<model>\"\n"
+	chainBlock := "# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"<model>\"\n#\n" +
+		"# [[roles.review.routes]]\n# kind = \"codex\"\n# effort = \"high\"\n"
 	if !strings.Contains(raw, single) || !strings.Contains(raw, chainBlock) {
 		t.Fatal("the review routes moved")
 	}
@@ -313,8 +313,8 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if review := loaded.Get("review"); len(review) != 2 || review[0].Kind != "pi" || review[0].Model != "<provider>/<model>" ||
-		review[0].Effort != "high" || review[1].Kind != "agy" || review[1].Model != "<model>" || review[1].Effort != "" {
+	if review := loaded.Get("review"); len(review) != 2 || review[0].Kind != "agy" || review[0].Model != "<model>" ||
+		review[0].Effort != "" || review[1].Kind != "codex" || review[1].Model != "" || review[1].Effort != "high" {
 		t.Errorf("review %v", review)
 	}
 	t.Setenv("HOME", "/h")

@@ -246,6 +246,13 @@ func (p *parsed) startMain(args *StartArgs) (int, error) {
 			return 0, err
 		}
 		args.RoutePlan = plan
+		kind, model := args.Kind, args.Model
+		if plan != nil { // an explicit --model is on entry 1; the table's own routes were checked at load
+			kind, model = plan.Primary().Kind, plan.Primary().Model
+		}
+		if err := orchestratorRefusal("lane start "+args.Name, kind, model); err != nil {
+			return 0, err
+		}
 	}
 	if args.Resume != nil && !ValidSession(*args.Resume) {
 		return 0, argError("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, not " +

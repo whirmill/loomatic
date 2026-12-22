@@ -142,9 +142,10 @@ func TestChainRefusals(t *testing.T) {
 		}
 	}
 	listed := "[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\nprovider = \"zai\"\nmodel = \"m\"\n"
-	for _, test := range [][2]string{{"openai-codex/gpt-6.1-sol", ""}, {"google-ai-ultra/gemini-4-carbon", ""}, {"OpenAI-Codex/gpt-6.1-sol", ""},
-		{"zai/m", listed}, {"zai/m:high", listed}} {
-		allowed, err := LoadTable(r.table(test[1] + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter/some-model\"\n" +
+	// Entry 1 is metered only before a metered entry (TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable).
+	for _, test := range [][3]string{{"openai-codex/gpt-6.1-sol", "", "google-ai-ultra"}, {"google-ai-ultra/gemini-4-carbon", "", "openai-codex"},
+		{"OpenAI-Codex/gpt-6.1-sol", "", "google-ai-ultra"}, {"zai/m", listed, "openrouter"}, {"zai/m:high", listed, "openrouter"}} {
+		allowed, err := LoadTable(r.table(test[1] + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[2] + "/some-model\"\n" +
 			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[0] + "\"\n"))
 		if err != nil || allowed.Get("review")[1].Model != test[0] {
 			t.Errorf("%s: %v", test[0], err)
