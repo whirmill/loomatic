@@ -274,9 +274,10 @@ rm -r -- "${XDG_STATE_HOME:-$HOME/.local/state}/lane/.auto-prune"   # its lock, 
 find "${XDG_STATE_HOME:-$HOME/.local/state}/lane" -maxdepth 1 -type f -name '*.released' -delete
 ```
 
-### Harnesses (codex, antigravity, pi, discord and ssh components)
+### Harnesses (claude, codex, antigravity, pi, discord and ssh components)
 
 ```sh
+rm -- "$HOME/.claude/themes/merino-dark.json"         # Claude Code's theme is its own dark one (#379's retired)
 rm -- "$HOME/.codex/experimental.config.toml" "$HOME/.codex/mcp-census.json" "$HOME/.codex/mcp-census.md"
 rm -r -- "$HOME/.gemini/config/skills/orchestration"   # agy reads orchestration from ~/.agents/skills
 rm -- "$HOME/.local/bin/discord"                       # the bot CLI is ~/.local/bin/loomcord

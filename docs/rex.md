@@ -131,7 +131,7 @@ falls back to its default. The terminal programs follow it (owner decision, 2026
 | --- | --- |
 | Neovim | `merino-dark` (`colors/merino-dark.lua`): catppuccin.nvim's groups in Merino Dark's palette, one hue per role (purple keywords, green strings, blue functions, yellow types, orange numbers) |
 | Pi | `merino-dark` ([pi-harness.md](pi-harness.md)) |
-| Claude Code | `custom:merino-dark` (`~/.claude/themes/merino-dark.json`, [claude-code.md](claude-code.md)) |
+| Claude Code | `dark`, its own theme (owner decision 2026-12-22, [claude-code.md](claude-code.md)) |
 | Posting | `merino-dark`, a user theme ([posting.md](posting.md)) |
 | Codex, Herdr | the terminal's own palette (`ansi`, `terminal`) |
 | Harlequin | `textual-dark`, the closest built-in: it takes no ANSI or user theme |
