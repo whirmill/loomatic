@@ -48,6 +48,9 @@ multi_agent_v2 = false
 apps = false
 # Native memories are off: Engram (loomem) is the memory shared with Pi and Claude.
 memories = false
+# And no import of other agents' memories (Claude's ~/.claude/projects/*/memory) into Codex's: on by default since
+# 0.179.0, and the app-server's import does not check `memories`.
+external_agent_memory_import = false
 
 [memories]
 generate_memories = false

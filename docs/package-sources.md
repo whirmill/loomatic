@@ -172,11 +172,11 @@ The default or opt-in column is the full profile's selection; versions are the m
 
 | # | Dependency | Selection | macOS (full) | Linux (full) | access-only | Verification and notes |
 |---|---|---|---|---|---|---|
-| 1 | codex-cli | default (codex) | mise `aqua:openai/codex` 0.177.1 | same | — | Lock sha256 |
+| 1 | codex-cli | default (codex) | mise `aqua:openai/codex` 0.179.0 | same | — | Lock sha256 |
 | 2 | herdr-app | opt-in (herdr-app), macOS | BFO cask `herdr-app` | n/a | n/a | Unpinned; updates itself |
 | 3 | herdr-core | opt-in (herdr-app), Linux | n/a | manual (F3) | — | Unpinned; Herdr's install, then `hc update` |
-| 4 | claude-code | default (claude) | mise `aqua:anthropics/claude-code` 2.1.341 | same | — | Lock sha256; the GitHub release tarballs |
-| 5 | antigravity-cli | default (antigravity) | mise `http:antigravity-cli` 1.5.28, `rename_exe = "agy"` | same | — | F4: url and sha256 per platform |
+| 4 | claude-code | default (claude) | mise `aqua:anthropics/claude-code` 2.1.354 | same | — | Lock sha256; the GitHub release tarballs |
+| 5 | antigravity-cli | default (antigravity) | mise `http:antigravity-cli` 1.6.1, `rename_exe = "agy"` | same | — | F4: url and sha256 per platform |
 | 6 | posting | opt-in | uv `posting==2.11.1` | same | — | PyPI, `exclude-newer` |
 | 7 | lazydocker | opt-in | mise `aqua:jesseduffield/lazydocker` 0.25.2 | same | — | Lock sha256 |
 | 8 | dive | opt-in (dive) | mise `aqua:wagoodman/dive` 0.13.1 | same | — | aqua checksum |
@@ -189,7 +189,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 15 | argocd | opt-in (kubernetes-azure) | mise `aqua:argoproj/argo-cd` 3.6.6 | same | — | Lock sha256 |
 | 16 | azure-cli | opt-in (kubernetes-azure) | uv `azure-cli==2.94.1` | same | — | PyPI |
 | 17 | az-log-analytics | opt-in (kubernetes-azure) | manual (F8) | manual (F8) | — | The wheel's sha256, then `az extension add --source` |
-| 18 | pi-coding-agent | default (pi) | mise `npm:@earendil-works/pi-coding-agent` 1.10.0 | same | — | F6 sidecar; cutoff 2026-12-12; runs on mise `node` |
+| 18 | pi-coding-agent | default (pi) | mise `npm:@earendil-works/pi-coding-agent` 1.11.0 | same | — | F6 sidecar; cutoff 2026-12-22; runs on mise `node` |
 | 19 | playwright-cli | opt-in (browser-debug) | mise `npm:@playwright/cli` 0.1.25 | same | — | F6 sidecar; cutoff 2026-11-19 |
 | 20 | git | default | BF `git` | distro `git` | manual | Needed for the checkout itself |
 | 21 | zsh | default | BF `zsh` | distro `zsh` | manual (F2) | mise has no zsh; see [access-only](#access-only-a-no-root-linux-host) |
