@@ -728,10 +728,49 @@ One parser (the root `internal/placement`) serves `lane` and the overlay's `mux-
 key, policy or arch, a weight that is not a positive number, two labels that differ only in case, a spelling of `local`
 other than `local`, and a balanced policy without `[placement.machines.local]`; `policy` is required once the table
 exists. Every start and reroute here (not a start forwarded in) reads the table first and refuses an invalid one before
-anything is made or closed, naming the file and the key. **Placing starts is not implemented yet** (later pull requests
-of #407): a valid table changes no start, and no start makes an SSH call for it. `lane start --local` keeps a lane on
-this machine whatever placement decides (use it when the work needs this machine's services, data or files);
-`--local` with `--machine` is a usage error (exit 2).
+anything is made or closed, naming the file and the key. `lane start --local` keeps a lane on this machine whatever
+placement decides (use it when the work needs this machine's services, data or files); `--local` with `--machine` is a
+usage error (exit 2); an explicit `--machine` always wins.
+
+**Placing starts (#407, review and ops lanes; writers come later).** With `policy = "balanced"`, a start of a
+review-class or read-class (ops) role with `--wt-branch` goes to the machine of the table with the lowest open lanes
+per weight (counted here: this machine's lanes and starts in flight; a saved machine's pointers, pending pointers and
+starts in flight; a tie goes to this machine, then to configuration order), so with weights 1:2 the first lane runs
+here and five lanes split 2+3. Placement only chooses the machine: the route walk, model, harness and billing are the
+start's, and this machine's `[billing]` is checked before anything is forwarded.
+
+- **Stays here, with no SSH call:** policy off, `--local`, a role of another class (writer, coordinator) or none, no
+  `--wt-branch`, `--resume`, an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that
+  exists here, and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
+  release). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
+- **A start in flight, pending pointer or pointer naming the same origin and branch** sends the start to its machine
+  (the start there then refuses a second holder); held here, it stays here.
+- **This machine first and healthy:** it starts here and no other machine is asked. Else each saved machine in turn is
+  probed once (`lane locate --json --probe` over the forwarding channel, bounded by 20 s): its one clone of the origin
+  (none or several: skipped), its architecture, cores, 1-minute load and memory, and the names of its clone's
+  development `.env` files.
+- **The brake** skips a machine in distress: macOS memory pressure at warning or above, Linux `MemAvailable` below
+  `min_mem_available_pct` of `MemTotal`, or a 1-minute load above `max_load_per_core` per core. When every eligible
+  machine is in distress, the weighted order decides and the line says so. This machine at its lane cap is skipped
+  (`--force` lifts the cap of the first choice only); a saved machine's cap is its own, and its refusal falls back here.
+- **`--arch amd64|arm64`** (`x86_64`, `aarch64` accepted) keeps only machines of that architecture (the table's `arch`,
+  else the probe's; native, never emulated). None available, `--local` here on another architecture, or `--machine`
+  that the table gives another architecture: refused, nothing started. A start forwarded with `--arch` is refused by
+  a target of another architecture.
+- **Missing secrets:** a machine whose clone lacks a development `.env` file the primary checkout here has (gitignored,
+  untracked `.env`, `.env.*`, `*.env`; no template, staging or production file; compared by path, never by content) is
+  skipped; the start stays here and its record says `held: missing-secrets`. `lane status` counts these per repository
+  and role from the usage log. Placement never copies a `.env` file: provide them with `wt-env` (#411).
+- **Created nothing there:** a forwarded attempt refused there before anything was made (`created: false`: login,
+  pause, cap, architecture) or a transport that never ran it starts the lane here instead, from that route on, so a
+  later route there is never taken over an earlier one here. A timeout or a dropped connection keeps the pending
+  pointer and never starts it twice.
+- **`PLACEMENT:`** One line per decision, `PLACEMENT: <lane> on <machine> (<why>); skipped <machine> (<why>), ...`,
+  printed before the start and kept as the `placement` object of the lane's record (here) or its pointer (there), and
+  as a `place` row of the usage log (`events.jsonl`: `machine`, `here`, `reason` = `stays-here`, `balanced`,
+  `all-in-distress`, `holder` or `fallback`, `skipped`, `origin`, `role`, `class`, `held`). Count the starts held for
+  secrets with `jq -c 'select(.ev == "place" and .placement.held == "missing-secrets") | [.placement.origin,
+  .placement.role]' ~/.local/state/lane/events.jsonl | sort | uniq -c`.
 
 ### SSH, clones and memory
 
@@ -742,12 +781,14 @@ this machine whatever placement decides (use it when the work needs this machine
   from the coordinator's value; `--wt-branch` makes the worktree there. Briefs and results live there under
   `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
   ([saved machines](loomux.md#forge-task-and-the-saved-machines)).
-- **The clone locator (#407):** `lane locate <origin> [--machine M] [--json]` finds a repository's clone by its
+- **The clone locator (#407):** `lane locate <origin> [--machine M] [--json [--probe]]` finds a repository's clone by its
   normalized origin (`host/owner/repo`, lowercase: an https, ssh, git or scp-like URL, with or without user, port or
   `.git`, matches the same clone), never by a directory's name: the primary checkouts (not worktrees) under that
   machine's own `$SOURCES_ROOT/*/*`, over the forwarding channel (interface 3, like a start; a target without the
   command is named for the sync). `<origin>` is a URL, `host/owner/repo` or the path of a checkout here. Exit 0 with the
   one clone, 1 with none or several (all printed). Its Go API is `lane.LocateClone`, over the root `internal/clones`.
+  `--json --probe` adds the machine's health and its one clone's development `.env` file names (names only), as
+  placement asks.
 - **`lane clone <origin> --machine M`** makes the clone a saved machine lacks, at `$SOURCES_ROOT/<owner>/<repo>` there
   (an origin nested deeper, a GitLab subgroup, is refused: the locator would not find it). The clone URL and the
   remotes come from this machine's clone of the origin (else give the URL); only forge remotes travel, network URLs on

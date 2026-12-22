@@ -147,8 +147,13 @@ func originArgument(text string) (origin, url, checkout string, err error) {
 	return origin, url, "", nil
 }
 
-// LocateMain is `lane locate <origin> [--machine M] [--json]`: exit 0 with the one clone, 1 with none or several.
-func LocateMain(text, machine string, asJSON bool) (int, error) {
+// LocateMain is `lane locate <origin> [--machine M] [--json [--probe]]`: exit 0 with the one clone, 1 with none or
+// several. probe: this machine's health and the one clone's .env file names too (placement's question, #407; names
+// only, never a byte of a file).
+func LocateMain(text, machine string, asJSON, probe bool) (int, error) {
+	if probe && (!asJSON || machine != "") {
+		return 0, argError("--probe answers with --json, on the machine it runs on (no --machine)")
+	}
 	origin, _, _, err := originArgument(text)
 	if err != nil {
 		return 0, err
@@ -161,15 +166,26 @@ func LocateMain(text, machine string, asJSON bool) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	var probed *jsonvalue.Object
+	if probe {
+		probed = probeObject(location)
+	}
 	if Forwarded != nil && ForwardResult != nil {
 		ForwardResult.Set("clones", location.object())
+		if probed != nil {
+			ForwardResult.Set("probe", probed)
+		}
 	}
 	code := 0
 	if location.Path() == "" {
 		code = 1
 	}
 	if asJSON {
-		fmt.Fprintln(stdout, jsonvalue.Dump(location.object()))
+		object := location.object()
+		if probed != nil {
+			object.Set("probe", probed)
+		}
+		fmt.Fprintln(stdout, jsonvalue.Dump(object))
 		return code, nil
 	}
 	for _, path := range location.Paths {

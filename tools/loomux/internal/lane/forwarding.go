@@ -214,10 +214,14 @@ func PendingPointers() []LaneRecordPair {
 
 // WritePending writes the lane's pending pointer before its start is forwarded: until a status there confirms the
 // lane or its absence, it holds the name and the branch here.
-func WritePending(lane string, target Target, nonce, branch, cwd, coordinator string) error {
+// extra: fields kept with it (a placed start's origin and PLACEMENT record).
+func WritePending(lane string, target Target, nonce, branch, cwd, coordinator string, extra ...*jsonvalue.Object) error {
 	data := jsonvalue.NewObject("machine", target.Label, "backend", strOrNone(target.Backend), "target",
 		strOrNone(target.SSHTarget), "nonce", nonce, "branch", strOrNone(branch), "cwd", cwd, "coordinator",
 		strOrNone(coordinator), "pending", jsonvalue.Round(now(), 3))
+	for _, fields := range extra {
+		data = merge(fields, data)
+	}
 	path := PendingPath(lane)
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err

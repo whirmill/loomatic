@@ -290,6 +290,9 @@ func Status(all, asJSON bool) int {
 	note, mineLine := "", ""
 	if Forwarded == nil {
 		note = StatusNote()
+		if held := HeldNote(); held != "" { // starts held here for missing secret files (#407)
+			note = strings.TrimPrefix(note+"\n"+held, "\n")
+		}
 		mineLine = ownPaneLine(here)
 	}
 	if asJSON {

@@ -103,6 +103,9 @@ func herdrForwardMain(args []string) int {
 		if also := os.Getenv("FAKE_PEER_ALSO"); where != "local" && also != "" {
 			rows = append(rows, map[string]any{"pane_id": also, "workspace_id": "w9", "agent_session": nil})
 		}
+		if also := os.Getenv("FAKE_LOCAL_ALSO"); where == "local" && also != "" { // the lanes started here (their pane)
+			rows = append(rows, map[string]any{"pane_id": also, "workspace_id": "w9", "agent_session": nil})
+		}
 		return forwardOut(map[string]any{"panes": orEmptyList(rows)})
 	case cmd == "workspace list":
 		if where == "local" {

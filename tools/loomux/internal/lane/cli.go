@@ -82,6 +82,8 @@ type parsed struct {
 	resultFileOpt                                                           *cli.Option
 	sendAsOpt                                                               map[string]*cli.Option
 	locateOrigin                                                            string
+	locateProbe                                                             bool
+	arch                                                                    string
 	clone                                                                   CloneArgs
 }
 
@@ -155,6 +157,8 @@ func buildParser() *parsed {
 	local := begin.Flag(&p.start.Local, "start the lane on this machine, never placed on another one (#407; with "+
 		"placement: when the work needs this machine's services, data or files)", "--local")
 	begin.Exclusive(p.machineOpt, local)
+	begin.String(&p.arch, "run only on a machine of this architecture (amd64 or arm64; x86_64 and aarch64 are read as "+
+		"them): native, never emulated; refused when none is available (#407)", "--arch").Metavar("ARCH")
 	begin.Flag(&p.start.Force, "start even when the target machine's lanes reach its lane cap (lane-heavy's lane "+
 		"budget; recorded in the usage log); never lifts a taken name or worktree", "--force")
 	p.wtBranchOpt = begin.String(&p.wtBranch, "--cwd is the repository: start in BRANCH's Worktrunk worktree there, "+
@@ -277,6 +281,8 @@ func buildParser() *parsed {
 	locator.Arg(&p.locateOrigin, "origin", cli.One, "a remote URL, host/owner/repo or the path of a checkout here")
 	locator.String(&p.machine, "a saved machine (loomux hosts): look there", "--machine")
 	locator.Flag(&p.asJSON, "print the machine, origin, sources root and paths as JSON", "--json")
+	locator.Flag(&p.locateProbe, "with --json: add the machine's health (architecture, cores, load, memory) and the "+
+		"development .env file names of the one clone (names only), as placement asks (#407)", "--probe")
 
 	p.clone.TimeoutMin = CloneTimeoutMin
 	cloner := p.command("clone", "make a repository's missing clone on a saved machine", true)
