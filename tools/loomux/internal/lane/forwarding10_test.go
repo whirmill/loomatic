@@ -277,7 +277,7 @@ func TestAStartNeedsTheNewInterfaceOnBothMachinesWhileOtherCommandsStillServeThe
 	old := strconv.Itoa(ForwardInterfaceFloor)
 	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}, func() {
 		refused := f.lane(startArgsOn("fix-y", f.worktree), "FAKE_INTERFACE="+old)
-		if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface "+old+", this machine 3: sync the mux "+
+		if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface "+old+", this machine 4: sync the mux "+
 			"component on box2") || exists(f.pendingPath("fix-y")) || exists(f.peer+"/fix-y") {
 			t.Error(refused)
 		}
@@ -286,7 +286,7 @@ func TestAStartNeedsTheNewInterfaceOnBothMachinesWhileOtherCommandsStillServeThe
 		}
 	})
 	oldCaller := runProgram(t, f.bin+"/other-lane", startArgsOn("fix-y", f.worktree), f.env("FAKE_INTERFACE="+old))
-	if oldCaller.code != 1 || !strings.Contains(oldCaller.stdout+oldCaller.stderr, "box2 speaks forwarding interface 3, this machine "+old+
+	if oldCaller.code != 1 || !strings.Contains(oldCaller.stdout+oldCaller.stderr, "box2 speaks forwarding interface 4, this machine "+old+
 		": sync the mux component on this machine") || exists(f.peer+"/fix-y") {
 		t.Error(oldCaller)
 	}

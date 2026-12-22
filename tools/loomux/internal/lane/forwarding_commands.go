@@ -258,7 +258,7 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 		}
 	}
 	if identity := StartedHere(answer, lane, nonce); identity != nil {
-		if err := ConfirmPending(lane, target, identity); err != nil {
+		if err := ConfirmPending(lane, target, identity, pending.Str("branch")); err != nil {
 			return "", err
 		}
 		return pendingConfirmed, nil
@@ -433,7 +433,9 @@ type Pending struct {
 	Who    string
 }
 
-// Take writes the records of the delivered outcome here.
+// Take writes the records of the delivered outcome here. A lane gone there (closed by --close-on-done, or by hand)
+// leaves its left-behind record here before its pointer goes; a record that cannot be written keeps the pointer
+// (#407).
 func (p *Pending) Take() {
 	applyAnswer(p.Answer)
 	deliveries := p.Answer.Trailer.Value("deliveries")
@@ -445,6 +447,11 @@ func (p *Pending) Take() {
 	records := p.Answer.Trailer.Object("records")
 	for _, lane := range p.Lanes {
 		if value, ok := records.Get(lane); ok && value == nil && p.Record != nil {
+			if err := LeaveBehind(lane, p.Record, p.Answer.Trailer.Object("left_behind").Value(lane)); err != nil {
+				fmt.Fprintf(stderr, "%s: its left-behind record could not be written (%s): its pointer stays; %s close "+
+					"%s writes it\n", lane, osErrorText(err), Tool, lane)
+				continue
+			}
 			DropPointer(lane, p.Record)
 		}
 	}

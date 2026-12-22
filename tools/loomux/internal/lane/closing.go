@@ -547,16 +547,8 @@ func Close(args CloseArgs) (int, error) {
 			}
 			snapshot := StartRecord(name)
 			closed, message, err := closeOne(name, snapshot, args, map[string]bool{})
-			if closed && Forwarded != nil && ForwardResult != nil {
-				// What it leaves here, for the coordinator's left-behind record (#407).
-				if left := leftBehindOf(snapshot); left != nil {
-					reported, _ := ForwardResult.Value("left_behind").(*jsonvalue.Object)
-					if reported == nil {
-						reported = jsonvalue.NewObject()
-						ForwardResult.Set("left_behind", reported)
-					}
-					reported.Set(name, left)
-				}
+			if closed {
+				reportLeftBehind(name, snapshot)
 			}
 			return closed, message, err
 		}()

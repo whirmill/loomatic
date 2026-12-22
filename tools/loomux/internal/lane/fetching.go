@@ -7,6 +7,7 @@ package lane
 // forward and never one checked out in a worktree here. No push, remote, hook or update-ref.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,12 +21,17 @@ import (
 
 // FetchArgs are `lane fetch`'s arguments.
 type FetchArgs struct {
-	Lane, Branch, Repo string
-	RepoGiven          bool
+	Lane, Branch, Repo, Machine, Path string
+	RepoGiven                         bool
 }
 
 // fetchGitS bounds each local git call of a fetch.
 const fetchGitS = 120.0
+
+// BundleMax bounds the bundle a fetch brings back, in bytes: 256 MiB (a module constant; the test kit's override).
+func BundleMax() int64 {
+	return int64(shared.ConstantFloat("mux_lane.fetching.BUNDLE_MAX_BYTES", 256<<20))
+}
 
 // commitID is a full commit id: the only revisions a fetch passes between machines.
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -49,10 +55,17 @@ type fetchSource struct {
 	origin, commit string            // a record's, as its close saw them
 }
 
-// sourceOf is lane's fetch source: its pointer (a lane running on another machine with its own branch), else its
-// left-behind records (the newest of branch, when given).
-func sourceOf(lane, branch string) (*fetchSource, error) {
-	if pointer := Pointer(lane); pointer != nil && (branch == "" || pointer.Str("branch") == branch) {
+// sourceOf is the fetch source of args.Lane: its pointer (a lane running on another machine with its own branch),
+// else its left-behind records, narrowed by --branch, --machine and --path, then to the repository of ours (this
+// machine's clone's origin: a record of another repository is never taken). Several left: refused, each named.
+func sourceOf(args FetchArgs, ours string) (*fetchSource, error) {
+	lane, branch := args.Lane, args.Branch
+	matches := func(machine, path, theirs string) bool {
+		return (branch == "" || theirs == branch) && (args.Machine == "" || machine == args.Machine) &&
+			(args.Path == "" || filepath.Clean(path) == filepath.Clean(args.Path))
+	}
+	if pointer := Pointer(lane); pointer != nil && matches(jsonvalue.Str(pointer.Value("machine")), pointer.Str("cwd"),
+		pointer.Str("branch")) {
 		if !pointer.Truthy("branch") || !pointer.Truthy("cwd") {
 			return nil, Fail("%s runs on %s without its own branch (--wt-branch): nothing to fetch", lane,
 				pointer.Str("machine"))
@@ -60,22 +73,30 @@ func sourceOf(lane, branch string) (*fetchSource, error) {
 		return &fetchSource{target: TargetOf(pointer), path: pointer.Str("cwd"), branch: pointer.Str("branch"),
 			expect: Expected(pointer)}, nil
 	}
-	var found []*jsonvalue.Object
-	branches := map[string]bool{}
+	var found, elsewhere []*jsonvalue.Object
 	for _, record := range LeftBehind() {
-		if record.Str("lane") == lane && (branch == "" || record.Str("branch") == branch) {
-			found = append(found, record)
-			branches[record.Str("branch")] = true
+		if record.Str("lane") != lane || !matches(jsonvalue.Str(record.Value("machine")), record.Str("path"),
+			record.Str("branch")) {
+			continue
 		}
+		if theirs, known := recordOrigin(record); ours != "" && known && theirs != "" && theirs != ours {
+			elsewhere = append(elsewhere, record) // a clone of another repository: not this one's
+			continue
+		}
+		found = append(found, record)
 	}
 	if len(found) == 0 {
 		if pending := PendingPointer(lane); pending != nil {
 			return nil, Fail("its start on %s is not confirmed yet: %s status resolves it; nothing fetched", lane,
 				pending.Str("machine"))
 		}
-		if branch != "" {
-			return nil, Fail("no left-behind record of %s with branch %s here (%s prune lists them); nothing fetched",
-				lane, branch, Tool)
+		if len(elsewhere) > 0 {
+			return nil, Fail("%s left %s of another repository than this clone's (%s): run it in that repository's "+
+				"clone, or pass --repo PATH; nothing fetched", lane, recordsText(elsewhere), ours)
+		}
+		if branch != "" || args.Machine != "" || args.Path != "" {
+			return nil, Fail("no left-behind record of %s matching --branch, --machine or --path here (%s prune lists "+
+				"them); nothing fetched", lane, Tool)
 		}
 		if StartRecord(lane) != nil {
 			return nil, Fail("%s runs on this machine: its branch is here already", lane)
@@ -83,18 +104,31 @@ func sourceOf(lane, branch string) (*fetchSource, error) {
 		return nil, Fail("no lane %s on another machine and no left-behind record of it here (%s prune lists them); "+
 			"nothing fetched", lane, Tool)
 	}
-	if len(branches) > 1 {
-		var lines []string
+	if len(found) > 1 {
+		branches := map[string]bool{}
 		for _, record := range found {
-			lines = append(lines, leftBehindText(record))
+			branches[record.Str("branch")] = true
 		}
-		return nil, Fail("%s left several branches behind (%s): pass --branch B; nothing fetched", lane,
-			strings.Join(lines, "; "))
+		if len(branches) > 1 {
+			return nil, Fail("%s left several branches behind (%s): pass --branch B; nothing fetched", lane,
+				recordsText(found))
+		}
+		return nil, Fail("%s left %s behind in several places (%s): pass --machine M or --path P; nothing fetched",
+			lane, found[0].Str("branch"), recordsText(found))
 	}
-	record := found[len(found)-1]
+	record := found[0]
 	return &fetchSource{target: Target{record.Str("machine"), record.Str("backend"), record.Str("target"), false},
 		path: record.Str("path"), branch: record.Str("branch"), origin: record.Str("origin"),
 		commit: record.Str("commit")}, nil
+}
+
+// recordsText is records as one line each, joined.
+func recordsText(records []*jsonvalue.Object) string {
+	var lines []string
+	for _, record := range records {
+		lines = append(lines, leftBehindText(record))
+	}
+	return strings.Join(lines, "; ")
 }
 
 // gitHere runs git in repo here: exit code, stdout, stderr; an error when it could not run.
@@ -127,25 +161,35 @@ func Fetch(args FetchArgs) (int, error) {
 	if !LaneName.MatchString(lane) {
 		return 0, Fail("%s is not a lane name", jsonvalue.Quote(lane))
 	}
-	source, err := sourceOf(lane, args.Branch)
+	where := orDefault(args.Repo, ".")
+	code, out, errOut, err := gitHere(where, "rev-parse", "--show-toplevel")
+	var notRepo error
+	repo, ours := "", ""
+	if err != nil || code != 0 {
+		notRepo = Fail("%s is no Git checkout here (%s): run it in this machine's clone of the lane's repository, or "+
+			"pass --repo PATH; nothing fetched", where, orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
+	} else {
+		repo = strings.TrimSpace(out)
+		ours = shared.NormalizeRemote(GitOrigin(repo))
+	}
+	source, err := sourceOf(args, ours)
 	if err != nil {
 		return 0, err
 	}
-	branch, machine := source.branch, source.target.Label
-	where := orDefault(args.Repo, ".")
-	code, out, errOut, err := gitHere(where, "rev-parse", "--show-toplevel")
-	if err != nil || code != 0 {
-		return 0, Fail("%s is no Git checkout here (%s): run it in this machine's clone of the lane's repository, or "+
-			"pass --repo PATH; nothing fetched", where, orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
+	if notRepo != nil {
+		return 0, notRepo
 	}
-	repo := strings.TrimSpace(out)
+	branch, machine := source.branch, source.target.Label
+	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") || !cleanPath(source.path) {
+		return 0, Fail("the pointer or record of %s names branch %s in %s, which this does not accept; nothing fetched",
+			lane, jsonvalue.Quote(branch), jsonvalue.Quote(source.path))
+	}
 	if tree, err := checkedOutIn(repo, branch); err != nil {
 		return 0, err
 	} else if tree != "" {
 		return 0, Fail("%s is checked out in %s here: a fetch never moves a checked-out branch; switch that worktree "+
 			"to another branch first; nothing fetched", branch, tree)
 	}
-	ours := shared.NormalizeRemote(GitOrigin(repo))
 	if source.origin != "" && ours != source.origin {
 		return 0, originRefusal(lane, machine, source.origin, repo, ours)
 	}
@@ -198,7 +242,21 @@ func Fetch(args FetchArgs) (int, error) {
 			source.path, machine)
 		return 0, nil
 	}
-	return fetchBundle(lane, source, repo, local, commit, info)
+	if code, _, _, err := gitHere(repo, "cat-file", "-e", commit+"^{commit}"); err == nil && code == 0 {
+		// Its commit is here already (its branch was made from this clone's HEAD): nothing to bring over SSH.
+		return fetchInto(lane, source, repo, ".", local, commit)
+	}
+	sent := map[string]bool{}
+	for _, have := range haves {
+		sent[have.(string)] = true
+	}
+	var negatives []string
+	for _, have := range commitIDs(info.Value("haves")) {
+		if sent[have] && !contains(negatives, have) {
+			negatives = append(negatives, have) // only what this machine sent: never a list that machine made up
+		}
+	}
+	return fetchBundle(lane, source, repo, local, commit, negatives)
 }
 
 // originRefusal is a fetch into a clone of another repository.
@@ -216,22 +274,34 @@ func containsAny(items []any, value string) bool {
 	return false
 }
 
-// fetchBundle brings commit of the source's branch here: a bundle made there, streamed back over SSH, fetched into
+// errBundleMax is a bundle over BundleMax.
+var errBundleMax = errors.New("bundle over its bound")
+
+// cappedFile is a file that takes at most left more bytes (over: it refused some).
+type cappedFile struct {
+	file *os.File
+	left int64
+	over bool
+}
+
+func (c *cappedFile) Write(data []byte) (int, error) {
+	if int64(len(data)) > c.left {
+		c.over = true
+		return 0, errBundleMax
+	}
+	written, err := c.file.Write(data)
+	c.left -= int64(written)
+	return written, err
+}
+
+// fetchBundle brings commit of the source's branch here: a bundle made there (negatives: commits this machine has),
+// streamed over SSH into a 0600 file of a scratch directory, at most BundleMax bytes, then fetched into
 // refs/heads/<branch> fast-forward only.
-func fetchBundle(lane string, source *fetchSource, repo, local, commit string, info *jsonvalue.Object) (int, error) {
+func fetchBundle(lane string, source *fetchSource, repo, local, commit string, negatives []string) (int, error) {
 	branch, machine := source.branch, source.target.Label
 	remote := []string{"git", "-C", source.path, "bundle", "create", "--quiet", "-", "refs/heads/" + branch}
-	if negatives := commitIDs(info.Value("haves")); len(negatives) > 0 {
+	if len(negatives) > 0 {
 		remote = append(append(remote, "--not"), negatives...)
-	}
-	made, err := shared.SSHRun(source.target.SSHTarget, remote, shared.SSHCall{Label: machine, Login: true, Held: true,
-		Timeout: ShortS(), Capture: true, Input: []byte{}})
-	if err != nil {
-		return 0, Fail("%s; nothing fetched", errText(err))
-	}
-	if made.Code != 0 {
-		return 0, Fail("git bundle create on %s failed (exit %d): %s; nothing fetched", machine, made.Code,
-			orDefault(tail(collapseSpaces(made.Stderr), 300), "no output"))
 	}
 	scratch, err := os.MkdirTemp("", "lane-fetch-")
 	if err != nil {
@@ -239,8 +309,31 @@ func fetchBundle(lane string, source *fetchSource, repo, local, commit string, i
 	}
 	defer os.RemoveAll(scratch)
 	bundle := filepath.Join(scratch, "branch.bundle")
-	if err := os.WriteFile(bundle, []byte(made.Stdout), 0o600); err != nil {
+	file, err := os.OpenFile(bundle, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return 0, Fail("cannot write the bundle here: %s; nothing fetched", osErrorText(err))
+	}
+	capped := &cappedFile{file: file, left: BundleMax()}
+	made, err := shared.SSHRun(source.target.SSHTarget, remote, shared.SSHCall{Label: machine, Login: true, Held: true,
+		Timeout: ShortS(), Capture: true, Input: []byte{}, Stdout: capped})
+	closeErr := file.Close()
+	if capped.over {
+		bound := fmt.Sprintf("%d bytes", BundleMax())
+		if BundleMax()%(1<<20) == 0 {
+			bound = fmt.Sprintf("%d MiB", BundleMax()>>20)
+		}
+		return 0, Fail("the bundle of %s from %s is over %s: bring that branch by hand (push it to its origin, "+
+			"then git fetch here); nothing fetched", branch, machine, bound)
+	}
+	if err != nil {
+		return 0, Fail("%s; nothing fetched", errText(err))
+	}
+	if made.Code != 0 {
+		return 0, Fail("git bundle create on %s failed (exit %d): %s; nothing fetched", machine, made.Code,
+			orDefault(tail(collapseSpaces(made.Stderr), 300), "no output"))
+	}
+	if closeErr != nil {
+		return 0, Fail("cannot write the bundle here: %s; nothing fetched", osErrorText(closeErr))
 	}
 	code, heads, errOut, err := gitHere(repo, "bundle", "list-heads", bundle, "refs/heads/"+branch)
 	if err != nil || code != 0 {
@@ -252,8 +345,20 @@ func fetchBundle(lane string, source *fetchSource, repo, local, commit string, i
 			"fetched", branch, machine, orDefault(cut(strings.TrimSpace(heads), 12), "absent"), cut(commit, 12), Tool,
 			lane)
 	}
-	code, _, errOut, err = gitHere(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", bundle,
-		"refs/heads/"+branch+":refs/heads/"+branch)
+	return fetchInto(lane, source, repo, bundle, local, commit)
+}
+
+// fetchInto fetches commit from from (a bundle, or "." when this clone has it) into refs/heads/<branch>,
+// fast-forward only: git refuses any other move and a branch checked out in a worktree here.
+func fetchInto(lane string, source *fetchSource, repo, from, local, commit string) (int, error) {
+	branch, machine := source.branch, source.target.Label
+	refspec := "refs/heads/" + branch + ":refs/heads/" + branch
+	if from == "." {
+		refspec = commit + ":refs/heads/" + branch
+	}
+	// --no-auto-gc: no maintenance left running in the background after this command.
+	code, _, errOut, err := gitHere(repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-gc", from,
+		refspec)
 	if err != nil || code != 0 {
 		return 0, Fail("git fetch refused %s here (fast-forward only): %s; nothing changed here", branch,
 			orDefault(tail(collapseSpaces(errOut), 300), errText(err)))
@@ -278,6 +383,10 @@ func FetchThere(lane string) (int, error) {
 	if path == "" || branch == "" {
 		return 0, Fail("the forwarded fetch names no path or branch; nothing fetched")
 	}
+	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") || !cleanPath(path) {
+		return 0, Fail("the forwarded fetch names branch %s in %s, which this does not accept; nothing fetched",
+			jsonvalue.Quote(branch), jsonvalue.Quote(path))
+	}
 	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return 0, Fail("%s is no directory on %s (its worktree was removed?): nothing to fetch", path, ThisMachine())
 	}
@@ -285,7 +394,9 @@ func FetchThere(lane string) (int, error) {
 	if commit == "" {
 		return 0, Fail("no branch %s in %s on %s: nothing to fetch", branch, path, ThisMachine())
 	}
-	code, out, errOut, err := runText([]string{"git", "-C", path, "status", "--porcelain"}, 30*time.Second, nil)
+	// Untracked files count whatever this machine's status.showUntrackedFiles says.
+	code, out, errOut, err := runText([]string{"git", "-C", path, "status", "--porcelain", "--untracked-files=normal"},
+		30*time.Second, nil)
 	if err != nil || code != 0 {
 		return 0, Fail("git status in %s on %s failed: %s; nothing fetched", path, ThisMachine(),
 			orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
@@ -294,12 +405,19 @@ func FetchThere(lane string) (int, error) {
 		return 0, Fail("%s on %s has uncommitted changes (%d paths): commit them there first, then fetch again; "+
 			"nothing fetched", path, ThisMachine(), changed)
 	}
-	holder, err := CwdTaken(lane, path, nil)
+	self := lane // a running lane's own pane is no other holder; a closed lane's name may be another's now
+	if Forwarded.Expect.Len() == 0 {
+		self = ""
+	}
+	holder, err := CwdTaken(self, path, nil)
+	if err == nil && holder == "" {
+		holder, err = ServiceIn(path)
+	}
 	if err != nil {
 		if !isLane(err) {
 			return 0, err
 		}
-		return 0, Fail("cannot tell whether a loomux-job works in %s on %s (%s); nothing fetched", path, ThisMachine(),
+		return 0, Fail("cannot tell whether a loomux-job or loomux-service works in %s on %s (%s); nothing fetched", path, ThisMachine(),
 			errText(err))
 	}
 	if holder != "" {

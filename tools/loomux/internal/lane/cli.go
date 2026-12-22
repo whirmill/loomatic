@@ -193,6 +193,8 @@ func buildParser() *parsed {
 	fetcher := p.command("fetch", "bring a lane's branch here from its machine, fast-forward only", true)
 	fetcher.Arg(&p.fetch.Lane, "lane", cli.One, "a lane on another machine, running or closed (a left-behind record)")
 	fetcher.String(&p.fetch.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
+	fetcher.String(&p.fetch.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
+	fetcher.String(&p.fetch.Path, "the worktree path there, when its records name several", "--path").Metavar("P")
 	p.fetchRepoOpt = fetcher.String(&p.fetch.Repo, "this machine's clone to fetch into (default: the current "+
 		"directory's)", "--repo").Metavar("PATH")
 

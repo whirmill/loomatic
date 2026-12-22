@@ -641,7 +641,7 @@ remote sides run as `zsh -lc '…'`).
 A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'` with one JSON envelope on stdin (the
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one) needs interface 3 on both machines; every other command is sent as interface 2, which a target still
+a pending one) needs interface 4 on both machines; every other command is sent as interface 2, which a target still
 serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
@@ -692,28 +692,48 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
 A lane on another machine works in its own worktree there; its commits come back only when the coordinator asks, and
 nothing it made there is lost when it closes or reroutes (#407).
 
-- **`lane fetch <lane> [--branch B] [--repo PATH]`** brings the lane's branch into this machine's clone (the current
-  directory's, or `--repo`) as `refs/heads/<branch>`, fast-forward only: from its pointer while the lane runs, from its
-  left-behind record once it closed (`--branch` when a reused name left several). The lane's machine checks first (a
-  forwarded `fetch`, which changes nothing there): the worktree has no uncommitted or untracked changes, no other lane
-  and no running `loomux-job` works in it (a `loomux-service` there is not checked yet), and the branch has not
-  diverged from this machine's. Here a branch checked out in a worktree is refused, and the clone's normalized origin
-  must be the repository's there (`--repo` names the clone when that repository has no network origin). The commits
-  travel as a `git bundle` of the branch, made there and streamed back over the same SSH channel, excluding the commits
-  this machine already has, then `git fetch <bundle> refs/heads/<b>:refs/heads/<b>`: no push, no added remote, no
-  hook, no `update-ref`. A branch that moved between the check and the bundle is refused (run it again). Uncommitted
-  and ignored files never travel. A machine one version behind refuses the command (sync it).
-- **Left-behind records.** `lane close` of a lane on another machine (and so `lane reroute`, which closes first)
-  removes no worktree or branch there. When the lane had its own branch, this machine writes a record, under
-  `<state dir>/.left-behind/`, before it drops the pointer: lane, machine, origin, branch, path, commit (the target
-  reports them at the close; a machine one version behind reports nothing, and the record keeps the pointer's path with
-  no commit). A stale pointer (the lane already gone there) leaves one too. A record that cannot be written keeps the
+- **`lane fetch <lane> [--branch B] [--machine M] [--path P] [--repo PATH]`** brings the lane's branch into this
+  machine's clone (the current directory's, or `--repo`) as `refs/heads/<branch>`, fast-forward only: from its pointer
+  while the lane runs, from its left-behind record once it closed. Of the records of that lane name, only those of this
+  clone's repository (its normalized origin; a record whose origin is unknown or none stays a candidate) are taken;
+  several left are refused, each named, until `--branch`, `--machine` or `--path` (the worktree there) picks one. The
+  pointer's or record's branch and path are checked here (a branch name this accepts, an absolute clean path) before
+  anything is sent. The lane's machine checks first (a forwarded `fetch`, which changes nothing there): the worktree has
+  no uncommitted or untracked changes (`--untracked-files=normal`, whatever its status configuration says), no other
+  lane (for a closed lane's record, a running lane of the same name counts too), no running `loomux-job` and no
+  `loomux-service` that is not stopped, gone or exited works in it (a service whose state cannot be told refuses), and
+  the branch has not diverged from this machine's. Here a branch checked out in a worktree is refused, and the clone's
+  normalized origin must be the repository's there (`--repo` names the clone when that repository has no network
+  origin). When this clone has the commit already (a branch made from its `HEAD`), `git fetch . <commit>:refs/heads/<b>`
+  creates or moves it with nothing over SSH. Otherwise the commits travel as a `git bundle` of the branch, made there
+  and streamed back over the same SSH channel into a `0600` file of a private scratch directory, at most 256 MiB (over
+  that it is refused and removed), excluding the commits this machine has (only those this machine sent: a commit list
+  the other machine made up is dropped), then `git fetch <bundle> refs/heads/<b>:refs/heads/<b>`: no push, no added
+  remote, no hook, no `update-ref`, no background maintenance. A branch that moved between the check and the bundle is
+  refused (run it again). Uncommitted and ignored files never travel. A machine one version behind refuses the command
+  (sync it).
+- **Left-behind records.** `lane close` of a lane on another machine (and so `lane reroute`, which closes first, and
+  `wait`/`send --close-on-done`, which close it there at `RESULT: done`) removes no worktree or branch there. When the
+  lane had its own branch, this machine writes a record, under `<state dir>/.left-behind/`, before it drops the
+  pointer: lane, machine, origin (and whether it is known), branch, path, commit. The path is always the pointer's; the
+  target reports the commit and origin at the close, taken only when they are a full commit id and a normalized origin;
+  otherwise, and for a stale pointer (the lane already gone there, or a forwarded wait or watch that finds it gone),
+  the record keeps the pointer's origin and no commit. A pointer written before its machine reported its origin leaves
+  a record whose origin is unknown. A record that cannot be written keeps the pointer (a wait says so: `lane close`
+  writes it). A close that ends after a new start of the same branch and path there writes no record over that lane's
   pointer.
-- **One holder per branch across machines.** While a record holds a branch, a start of that branch (same normalized
-  origin) here is refused, and so is a start forwarded to a third machine (the coordinator sends the records of that
-  branch in the start's envelope; the target compares its own clone's origin and refuses with `created: false`). A
-  start on the record's own machine is allowed; once it runs there, its pointer replaces the record. A repository
-  without a network origin is never matched across machines.
+- **One holder per branch across machines.** A branch of a repository (its normalized origin) has one holder: a
+  left-behind record, a lane running on another machine (its pointer, which keeps the origin its machine reported), a
+  start there not confirmed (its pending pointer) or in flight, or a lane of this machine. A start of that branch here
+  is refused while another machine holds it, and so is a start forwarded to another machine (the coordinator sends
+  every holder of that branch in the start's envelope, `start.holders`, read after its own reservation; the target
+  compares its own clone's origin and refuses with `created: false`). Of two starts of one branch to two machines at
+  once, at least the later one sees the other's reservation and is refused. A holder whose repository this machine
+  cannot tell (a pending or in-flight start there, an older pointer or record) refuses as if it were the same one. A
+  start on the holder's own machine is the target's to judge (one writer per worktree); once it runs there, its
+  pointer replaces the record of that branch and path. A repository without a network origin is never matched across
+  machines. A target's start record is taken only for the branch it was asked for, an absolute clean path and a
+  normalized origin; otherwise its pointer is not written and the pending one stays.
 - **`lane prune`** lists the records (`--json`: `left_behind`) and never removes them; removing a worktree left on
   another machine is `lane cleanup`'s, which comes later.
 
@@ -724,6 +744,11 @@ machine (a `.remote-pause/pause.json` marker, no expiry, shown by `lane status` 
 starts from or to it are refused before any SSH or pane; an unreadable marker is a pause too); (2) drain or close remote
 lanes (existing lanes and local starts are never refused); (3) sync every machine and check each succeeded; (4) `lane
 remote resume` on each; (5) run the change's live check (one that must run paused uses its own `XDG_STATE_HOME`).
+
+**Interface 4 (#407, one holder per branch).** A start's target refuses a branch another machine holds and reports
+its repository's origin; a target on interface 3 would ignore the holders and admit a second writer, so a start needs
+4 on both machines, refused as below until both run it ("box2 speaks forwarding interface 3, this machine 4"). Every
+other command keeps working in both directions; `lane fetch` needs the updated target.
 
 **Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated coordinator to a
 machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding interface 2, this

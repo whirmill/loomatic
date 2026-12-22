@@ -73,24 +73,75 @@ func WriteLeftBehind(record *jsonvalue.Object) error {
 	return writeJSON(path, record)
 }
 
+// validOrigin is whether origin is a normalized network origin (host/owner/repo) as this machine writes one.
+func validOrigin(origin string) bool { return origin != "" && shared.NormalizeRemote(origin) == origin }
+
+// cleanPath is whether path is an absolute, clean path with no control characters: the only path a record or a
+// pointer keeps of another machine.
+func cleanPath(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// originOf is what a pointer or a machine's report says of a repository's network origin: (origin, known). A known
+// origin may be "" (no network origin there); an unknown one (an older pointer, an invalid report) is never taken
+// for "another repository".
+func originOf(info *jsonvalue.Object) (string, bool) {
+	value, ok := info.Get("origin")
+	if !ok {
+		return "", false
+	}
+	if value == nil {
+		return "", true
+	}
+	if origin, isText := value.(string); isText && validOrigin(origin) {
+		return origin, true
+	}
+	return "", false
+}
+
 // LeaveBehind records what a lane of pointer, closed on its machine, left there: nothing for a lane without its own
-// branch. reported is what that machine said of it at its close (path, branch, commit, origin); an older machine says
-// nothing, and the record keeps the pointer's path with no commit.
+// branch. reported is what that machine said of it at its close (branch, commit, origin); an older machine says
+// nothing, and the record keeps the pointer's path and origin with no commit. Only a valid commit id and a
+// normalized origin are taken from it; the path is always the pointer's. A record is not written over a lane of the
+// same machine, branch and path started since (its pointer holds them; its own close writes the record).
 func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
-	branch := pointer.Str("branch")
-	if branch == "" || !pointer.Truthy("cwd") {
+	branch, path := pointer.Str("branch"), pointer.Str("cwd")
+	if branch == "" || path == "" {
 		return nil
 	}
 	info, _ := reported.(*jsonvalue.Object)
-	if info.Truthy("branch") && info.Str("branch") != branch {
+	if info != nil && info.Str("branch") != branch {
 		info = nil // another branch than the pointer's: never trusted
 	}
-	path := orDefault(info.Str("path"), pointer.Str("cwd"))
+	commit := info.Str("commit")
+	if !commitID.MatchString(commit) {
+		commit = ""
+	}
+	origin, known := originOf(info)
+	if info == nil || !known {
+		origin, known = originOf(pointer)
+	}
 	record := jsonvalue.NewObject("lane", lane, "machine", pointer.Value("machine"), "backend", pointer.Value("backend"),
-		"target", pointer.Value("target"), "origin", strOrNone(info.Str("origin")), "branch", branch, "path", path,
-		"commit", strOrNone(info.Str("commit")), "pane_id", pointer.Value("pane_id"), "generation",
-		pointer.Value("generation"), "left", jsonvalue.Round(now(), 3))
-	return WriteLeftBehind(record)
+		"target", pointer.Value("target"), "origin", strOrNone(origin), "origin_known", known, "branch", branch, "path",
+		path, "commit", strOrNone(commit), "pane_id", pointer.Value("pane_id"), "generation", pointer.Value("generation"),
+		"left", jsonvalue.Round(now(), 3))
+	return RecordsLocked(nil, true, func() error {
+		for _, row := range Pointers() {
+			if row.Lane != lane && jsonvalue.Eq(row.Record.Value("machine"), pointer.Value("machine")) &&
+				row.Record.Str("branch") == branch && filepath.Clean(row.Record.Str("cwd")) == filepath.Clean(path) {
+				return nil // a lane started there since holds them (#407)
+			}
+		}
+		return WriteLeftBehind(record)
+	})
 }
 
 // Supersede drops the left-behind records of branch in path on machine: a lane of that machine runs there again (its
@@ -99,13 +150,16 @@ func Supersede(machine, branch, path string) {
 	if branch == "" || path == "" {
 		return
 	}
-	for _, file := range leftBehindFiles() {
-		record := file.record
-		if jsonvalue.Eq(record.Value("machine"), machine) && record.Str("branch") == branch &&
-			filepath.Clean(record.Str("path")) == filepath.Clean(path) {
-			os.Remove(file.path)
+	RecordsLocked(nil, true, func() error {
+		for _, file := range leftBehindFiles() {
+			record := file.record
+			if jsonvalue.Eq(record.Value("machine"), machine) && record.Str("branch") == branch &&
+				filepath.Clean(record.Str("path")) == filepath.Clean(path) {
+				os.Remove(file.path)
+			}
 		}
-	}
+		return nil
+	})
 }
 
 // leftBehindOf is what this machine reports of a lane it closes for its coordinator: the worktree and branch it leaves
@@ -119,73 +173,200 @@ func leftBehindOf(record *jsonvalue.Object) *jsonvalue.Object {
 		"origin", strOrNone(shared.NormalizeRemote(GitOrigin(path))))
 }
 
+// reportLeftBehind adds what a lane closed here for a forwarded command leaves here (leftBehindOf) to the command's
+// trailer (left_behind), for its coordinator's record (#407): a close, and a wait or send --close-on-done.
+func reportLeftBehind(lane string, snapshot *jsonvalue.Object) {
+	if Forwarded == nil || ForwardResult == nil {
+		return
+	}
+	left := leftBehindOf(snapshot)
+	if left == nil {
+		return
+	}
+	reported, _ := ForwardResult.Value("left_behind").(*jsonvalue.Object)
+	if reported == nil {
+		reported = jsonvalue.NewObject()
+		ForwardResult.Set("left_behind", reported)
+	}
+	reported.Set(lane, left)
+}
+
 // leftBehindText is one record as a line.
 func leftBehindText(record *jsonvalue.Object) string {
 	commit := "an unknown commit"
 	if record.Truthy("commit") {
 		commit = cut(record.Str("commit"), 12)
 	}
-	origin := "no network origin"
-	if record.Truthy("origin") {
-		origin = "origin " + record.Str("origin")
+	origin := "origin unknown"
+	if theirs, known := recordOrigin(record); theirs != "" {
+		origin = "origin " + theirs
+	} else if known {
+		origin = "no network origin"
 	}
 	return fmt.Sprintf("%s: %s at %s on %s in %s (%s), left %s", record.Str("lane"), record.Str("branch"), commit,
 		record.Str("machine"), record.Str("path"), origin, time.Unix(0, int64(floatOf(record.Value("left"))*1e9)).Format("2006-01-02 15:04"))
 }
 
-// LeftBehindHolder refuses a start of branch in the repository at cwd when a left-behind record of the same
-// repository (its network origin) holds that branch on another machine: one holder per branch across machines. Here,
-// this machine's records; on a forwarded start's target, the records its coordinator sent (envelope), of every
-// machine but this one as the coordinator names it.
-func LeftBehindHolder(cwd, branch string, envelope *Envelope) error {
+// recordOrigin is a left-behind record's origin: (origin, known). A record written before its origin was known to be
+// known (no origin_known) is unknown unless it names one.
+func recordOrigin(record *jsonvalue.Object) (string, bool) {
+	origin, known := originOf(record)
+	if origin == "" && !record.Truthy("origin_known") {
+		return "", false
+	}
+	return origin, known
+}
+
+// Holder kinds: what holds a branch on a machine (#407).
+const (
+	holderRecord  = "record"  // a left-behind record: a closed lane's worktree and branch there
+	holderLane    = "lane"    // a lane running there (a pointer here), or here
+	holderPending = "pending" // a start forwarded there, not confirmed yet (its pending pointer)
+	holderFlight  = "flight"  // a start in flight from here
+)
+
+// holder is one holder of branch as a forwarded start carries it: its kind, lane, machine, path and origin (origin
+// null and origin_known false when this machine cannot tell its repository).
+func holder(kind, lane string, machine any, branch, path, origin string, known bool) *jsonvalue.Object {
+	return jsonvalue.NewObject("kind", kind, "lane", lane, "machine", machine, "branch", branch, "path", path,
+		"origin", strOrNone(origin), "origin_known", known)
+}
+
+// localOrigin is this machine's repository at path: its normalized network origin, known (a path here).
+func localOrigin(path string) (string, bool) { return shared.NormalizeRemote(GitOrigin(path)), true }
+
+// branchHolders is every holder of branch this machine knows of, but lane's own start: its left-behind records, the
+// lanes it runs on other machines (pointers), its unconfirmed starts there (pending pointers), its starts in flight
+// and its own lanes with that branch. Each start's reservation (its flight entry, then its pending pointer, then its
+// pointer, then its record) is written before the start reads them, so of two starts of one branch at least the later
+// one sees the other (#407).
+func branchHolders(branch, lane string) []*jsonvalue.Object {
+	var out []*jsonvalue.Object
+	if branch == "" {
+		return out
+	}
+	self := ThisMachine()
+	for _, record := range LeftBehind() {
+		if record.Str("branch") == branch {
+			origin, known := recordOrigin(record)
+			found := record.Copy()
+			found.Set("kind", holderRecord).Set("origin", strOrNone(origin)).Set("origin_known", known)
+			out = append(out, found)
+		}
+	}
+	for _, row := range Pointers() {
+		if row.Lane != lane && row.Record.Str("branch") == branch {
+			origin, known := originOf(row.Record)
+			out = append(out, holder(holderLane, row.Lane, row.Record.Value("machine"), branch, row.Record.Str("cwd"),
+				origin, known))
+		}
+	}
+	for _, row := range PendingPointers() {
+		if row.Lane != lane && row.Record.Str("branch") == branch {
+			out = append(out, holder(holderPending, row.Lane, row.Record.Value("machine"), branch,
+				row.Record.Str("cwd"), "", false))
+		}
+	}
+	for _, row := range FlightEntries(false) {
+		if row.Lane == lane || row.Entry.Str("branch") != branch {
+			continue
+		}
+		if row.Entry.Truthy("machine") {
+			out = append(out, holder(holderFlight, row.Lane, row.Entry.Value("machine"), branch, row.Entry.Str("cwd"),
+				"", false))
+		} else {
+			origin, known := localOrigin(row.Entry.Str("cwd"))
+			out = append(out, holder(holderFlight, row.Lane, self, branch, row.Entry.Str("cwd"), origin, known))
+		}
+	}
+	for _, row := range LaneRecords(".lane") {
+		if row.Lane != lane && !row.Record.Truthy("machine") && row.Record.Str("branch") == branch &&
+			row.Record.Truthy("cwd") {
+			origin, known := localOrigin(row.Record.Str("cwd"))
+			out = append(out, holder(holderLane, row.Lane, self, branch, row.Record.Str("cwd"), origin, known))
+		}
+	}
+	return out
+}
+
+// holderText is how a refusal names a holder.
+func holderText(found *jsonvalue.Object) string {
+	machine, lane := jsonvalue.Str(found.Value("machine")), found.Str("lane")
+	switch found.Str("kind") {
+	case holderRecord:
+		return fmt.Sprintf("is left on %s by lane %s (%s)", machine, lane, leftBehindText(found))
+	case holderPending:
+		return fmt.Sprintf("is held on %s by the unconfirmed start of %s (its pending pointer; %s status resolves it)",
+			machine, lane, Tool)
+	case holderFlight:
+		return fmt.Sprintf("is held on %s by the start of %s in flight", machine, lane)
+	}
+	return fmt.Sprintf("is held on %s by lane %s (in %s)", machine, lane, found.Str("path"))
+}
+
+// LeftBehindHolder refuses a start of branch in the repository at cwd when another machine holds the same branch of
+// the same repository (its network origin): a left-behind record, a lane running there, a start there not confirmed
+// or in flight. One holder per branch across machines (#407); a holder whose repository this machine cannot tell
+// (origin unknown) refuses too. Here, what this machine knows (branchHolders, lane's own start excluded); on a
+// forwarded start's target, the holders its coordinator sent (envelope start.holders), of every machine but this one
+// as the coordinator names it. A repository with no network origin cannot be named on another machine: no refusal.
+func LeftBehindHolder(lane, cwd, branch string, envelope *Envelope) error {
 	if branch == "" {
 		return nil
 	}
-	var records []*jsonvalue.Object
+	var holders []*jsonvalue.Object
 	self := ThisMachine()
 	if envelope != nil {
-		items, _ := jsonvalue.List(envelope.Start.Value("left_behind"))
+		items, _ := jsonvalue.List(envelope.Start.Value("holders"))
 		for _, item := range items {
-			if record, ok := item.(*jsonvalue.Object); ok {
-				records = append(records, record)
+			if found, ok := item.(*jsonvalue.Object); ok {
+				holders = append(holders, found)
 			}
 		}
 		self = envelope.Caller.Str("target")
 	} else {
-		records = LeftBehind()
+		holders = branchHolders(branch, lane)
 	}
-	if len(records) == 0 {
+	if len(holders) == 0 {
 		return nil
 	}
 	origin := shared.NormalizeRemote(GitOrigin(cwd))
 	if origin == "" {
-		return nil // no network origin: a record cannot name this repository on another machine
+		return nil // no network origin: a holder cannot name this repository on another machine
 	}
-	for _, record := range records {
-		if record.Str("branch") != branch || record.Str("origin") != origin || jsonvalue.Eq(record.Value("machine"), self) {
+	for _, found := range holders {
+		if found.Str("branch") != branch || jsonvalue.Eq(found.Value("machine"), self) {
 			continue
 		}
-		then := fmt.Sprintf("start it there (--machine %s)", record.Str("machine"))
-		if envelope != nil {
-			then = fmt.Sprintf("start it on %s (--machine %s)", record.Str("machine"), record.Str("machine"))
+		theirs, valid := originOf(found)
+		known := valid && found.Truthy("origin_known")
+		if known && theirs != origin {
+			continue
 		}
-		return Fail("--wt-branch %s of %s is left on %s by lane %s (%s): one holder per branch across machines; %s, or "+
-			"bring it back with %s fetch %s first; nothing was created", branch, origin, record.Str("machine"),
-			record.Str("lane"), leftBehindText(record), then, Tool, record.Str("lane"))
+		machine := jsonvalue.Str(found.Value("machine"))
+		unknown := ""
+		if !known {
+			unknown = " (its repository's origin is unknown there, so it may be this one)"
+		}
+		then := fmt.Sprintf("start it there (--machine %s)", machine)
+		if envelope != nil {
+			then = fmt.Sprintf("start it on %s (--machine %s)", machine, machine)
+		}
+		if found.Str("kind") == holderRecord {
+			then += fmt.Sprintf("; %s fetch %s copies its commits here, the record keeps holding the branch", Tool,
+				found.Str("lane"))
+		}
+		return Fail("--wt-branch %s of %s %s%s: one holder per branch across machines; %s; nothing was created",
+			branch, origin, holderText(found), unknown, then)
 	}
 	return nil
 }
 
-// leftBehindFor is the records a forwarded start of branch carries to its target (LeftBehindHolder there).
-func leftBehindFor(branch string) []any {
+// leftBehindFor is the holders a forwarded start of branch carries to its target (LeftBehindHolder there).
+func leftBehindFor(branch, lane string) []any {
 	out := []any{}
-	if branch == "" {
-		return out
-	}
-	for _, record := range LeftBehind() {
-		if record.Str("branch") == branch {
-			out = append(out, record)
-		}
+	for _, found := range branchHolders(branch, lane) {
+		out = append(out, found)
 	}
 	return out
 }

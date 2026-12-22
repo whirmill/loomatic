@@ -128,11 +128,11 @@ func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) 
 			}
 			words, envelope := forwarded()
 			argv := stringsOf(envelope["argv"])
-			if strings.Join(words, " ") != "lane forwarded --interface 3" || envelope["backend"] != backend || argv[0] != "start" || argv[1] != "demo" {
+			if strings.Join(words, " ") != "lane forwarded --interface 4" || envelope["backend"] != backend || argv[0] != "start" || argv[1] != "demo" {
 				t.Fatal(words, envelope)
 			}
 			constants, _ := gokit.Constants(nil, map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "/custom/bin/lane-wrapper --flag"})
-			if words, _ = forwarded(constants...); strings.Join(words, " ") != "/custom/bin/lane-wrapper --flag forwarded --interface 3" {
+			if words, _ = forwarded(constants...); strings.Join(words, " ") != "/custom/bin/lane-wrapper --flag forwarded --interface 4" {
 				t.Fatal(words)
 			}
 			if words, _ = forwarded(legacyLaneEnv + "REMOTE_TOOL=/stale/" + legacyLane); words[0] != "lane" || words[1] != "forwarded" {

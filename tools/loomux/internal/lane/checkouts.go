@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/entries"
 	"github.com/whirmill/loomatic/tools/loomux/internal/job"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/service"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -420,6 +422,35 @@ func RunningJobs() ([]*jsonvalue.Object, error) {
 		}
 	}
 	return out, nil
+}
+
+// ServiceIn is the loomux-service working in path here ("" for none): a record of either backend whose cwd lies in
+// path, its state neither stopped, gone nor exited. A LaneError when a state cannot be told (fail closed).
+func ServiceIn(path string) (string, error) {
+	for _, backend := range JobBackends {
+		core := entries.Service(backend)
+		for _, name := range core.Store.Names() {
+			data := core.Store.Read(name)
+			if data == nil || !Within(data.Value("cwd"), path) {
+				continue
+			}
+			state, _, err := serviceState(core, name, data)
+			if err != nil {
+				return "", Fail("loomux-service %s (%s) status failed: %s", name, backend, errText(err))
+			}
+			if state == "stopped" || strings.HasPrefix(state, "gone") || strings.HasPrefix(state, "exited") {
+				continue
+			}
+			return fmt.Sprintf("loomux-service %s (%s, %s in %s; stop: LOOMUX_BACKEND=%s loomux-service stop %s)", name,
+				backend, state, jsonvalue.Str(data.Value("cwd")), backend, name), nil
+		}
+	}
+	return "", nil
+}
+
+// serviceState is a service record's state (service.Core.StateOf; a seam).
+var serviceState = func(core *service.Core, name string, data service.Record) (string, bool, error) {
+	return core.StateOf(name, data)
 }
 
 // Within is whether path, resolved, is tree (resolved) or lies inside it.

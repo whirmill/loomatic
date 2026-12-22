@@ -272,7 +272,7 @@ func staleLanes(envelope *Envelope) []string {
 // identityFields are what the caller's pointer keeps of this machine's record of a lane.
 var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "role_class", "depth",
 	"parent", "orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
-	"brief_result", "brief_writer", "authors", "review_for", "start_nonce"}
+	"brief_result", "brief_writer", "authors", "review_for", "start_nonce", "origin"}
 
 // recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
 func recordIdentity(lane string) any {

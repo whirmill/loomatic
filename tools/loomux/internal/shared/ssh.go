@@ -120,6 +120,7 @@ type SSHCall struct {
 	Stdin   io.Reader // nil: inherited
 	Capture bool      // capture stdout and stderr (else inherited)
 	Input   []byte
+	Stdout  io.Writer // with Capture: stdout streamed there instead of captured (SSHResult.Stdout stays "")
 }
 
 // SSHResult is a finished ssh call.
@@ -144,6 +145,9 @@ func SSHRun(target string, command []string, call SSHCall) (SSHResult, error) {
 	var stdout, stderr bytes.Buffer
 	if call.Capture {
 		process.Stdout, process.Stderr = &stdout, &stderr
+		if call.Stdout != nil {
+			process.Stdout = call.Stdout
+		}
 	} else {
 		process.Stdout, process.Stderr = os.Stdout, os.Stderr
 	}
