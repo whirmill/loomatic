@@ -48,12 +48,13 @@ var (
 	SbinDirs   = []string{"/usr/sbin", "/sbin"}
 )
 
-// CallerVariables are the caller's multiplexer session and harness homes and the test constants: never inherited
-// (LOOMATIC_TEST_CONSTANTS among them).
+// CallerVariables are the caller's multiplexer session, harness homes, sources root and the test constants: never
+// inherited (LOOMATIC_TEST_CONSTANTS among them; SOURCES_ROOT would point a clone test at the real clones: a test
+// that needs one passes its own).
 var CallerVariables = []string{
 	"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID", "REX_BLOCK", "REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
 	"REX_APP", "LOOMUX_BACKEND", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_ENGRAM_HOME",
-	"LOOMATIC_TEST_CONSTANTS",
+	"LOOMATIC_TEST_CONSTANTS", "SOURCES_ROOT",
 }
 
 // SecretVariables are the credentials the repository's code reads from the environment: a caller's (a lane's shell

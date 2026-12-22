@@ -469,11 +469,14 @@ refuses secrets outright: secrets and logins stay in local files only.
 A project's development `.env` files are the one exception, by owner decision (2026-12-22, issue #411), replacing the
 earlier rule that secrets are never copied between machines: `wt-env` copies them from the primary checkout into a
 worktree on the same machine, and they may be copied between the owner's own saved machines over the existing SSH
-channel (`wt-env push`, delivery 2 of #411; never automatic). They never enter the repository, an overlay, a log or
-Loomatic's state metadata (the hydrate snapshots and the archive records): those record only key names and digests
-keyed with a per-machine random key (HMAC-SHA256, `~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a
-value nor a file's plain hash. The one place values are kept is `~/.local/state/loomatic/env-pending`: an archived
-diverged file, byte for byte the worktree's, mode 0600, which stays on its machine. Templates and files naming staging
+channel (`wt-env push`, delivery 2 of #411; never automatic, on stdin only, never a command line). They never enter
+the repository, an overlay, a log or Loomatic's state metadata (the hydrate snapshots and the archive records): those
+record only key names and digests keyed with a per-machine random key (HMAC-SHA256,
+`~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a value nor a file's plain hash (`wt-env status`
+compares with a one-time key, on the target, and gets back only states and key names). The places values are kept
+are `~/.local/state/loomatic/env-pending` (an archived diverged file, byte for byte the worktree's, mode 0600, which
+stays on its machine) and, on a machine a push overwrote a file on, `~/.local/state/loomatic/wt-env/backups` (the
+replaced bytes, mode 0600). Templates and files naming staging
 or production are never copied. No secret service is involved (Loomatic never runs 1Password's `op`).
 
 **Why.** Anyone can clone and install the repository without inheriting another person's identity, keys or
@@ -510,6 +513,18 @@ putting secrets in an overlay, even a private one.
   records no plain file hash (`TestJSONOutputHoldsNoPlainFileHash`). `tools/forge/internal/forgetask/envguard_test.go`:
   `forge-task finish` keeps a worktree whose diverged `.env` files are not archived or cannot be read, and fails closed
   without HOME or git (`TestEnvGuardFailsClosedWithoutHomeOrGit`).
+- Between machines (`wt-env push` and `status`): `tools/helpers/internal/wtenv/remote_test.go` sends only the selected
+  files, to lane on stdin, never on its command line (`TestPushSendsOnlyTheSelectedFilesThroughLaneStdin`), keeps a
+  differing file there without `--overwrite` (`TestPushKeepsADifferingFileThereUnlessOverwrite`), compares without
+  printing a value or a digest (`TestStatusComparesPerFileWithoutValues`) and never prints a URL's credentials;
+  `internal/envfiles/remote_test.go`: the target refuses a template, a staging or production name, a path its clone
+  does not ignore, a symbolic link, a nested repository or an escaping path, writes 0600 inside its clone only
+  (`TestServePushWritesOnlySelectedIgnoredFilesMode0600`), keeps a 0600 backup that never replaces an earlier one
+  (`TestServePushKeepsADifferingFileUnlessOverwriteAndBacksItUp`) and answers a status with no value or digest;
+  `tools/loomux/internal/lane/envfiles_test.go`: over the forwarding channel a sentinel value (and its encoded form)
+  reaches no SSH command line, output, log or state, only the clone and a backup there
+  (`TestEnvFilesPushWritesThereThroughTheForwardingChannelOnly`), and a worker lane cannot push
+  (`TestEnvFilesStatusAndRefusals`).
 
 ## 6. Fail closed where a mistake is expensive
 

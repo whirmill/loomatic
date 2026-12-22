@@ -293,6 +293,9 @@ type Command struct {
 	Who     string
 	// Interface is the forwarding interface the command needs (0: its default, commandInterface).
 	Interface int
+	// Payload is the command's own data object in the envelope (env-files), on stdin only: never a word, never a file
+	// there.
+	Payload *jsonvalue.Object
 }
 
 // commandInterface is the interface a command is sent with: what it asks for, else this machine's for a start and
@@ -367,6 +370,9 @@ func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object
 		"start", command.Start, "held", command.Held)
 	if target.Local {
 		data.Set("local", true)
+	}
+	if command.Payload != nil {
+		data.Set("payload", command.Payload)
 	}
 	return data
 }

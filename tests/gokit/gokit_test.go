@@ -30,6 +30,12 @@ func TestScrub(t *testing.T) {
 			want:   map[string]string{"KEEP": "1"},
 		},
 		{
+			name:    "drops the caller's sources root: a clone test never reaches the real clones",
+			environ: []string{"SOURCES_ROOT=/Volumes/Sources", "KEEP=1"},
+			absent:  []string{"SOURCES_ROOT"},
+			want:    map[string]string{"KEEP": "1"},
+		},
+		{
 			name: "drops the credentials the repository reads and any other *_TOKEN or *_API_KEY",
 			environ: append(prefixed(SecretVariables, "=secret"), "SOME_SERVICE_TOKEN=x", "OTHER_API_KEY=y",
 				"TOKENIZERS_PARALLELISM=false", "KEY_FILE=/x", "TOKEN_COUNT=3"),
