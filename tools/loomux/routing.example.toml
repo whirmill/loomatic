@@ -36,11 +36,14 @@
 # - Without a `model`, the harness starts with the default of its own settings.
 # - Review routes are told apart by vendor (#415): `lane start --role review --for <lane> | --author <vendor>` skips
 #   every review route of the authors' vendor. So each review route names a model of a known family (claude-*:
-#   anthropic, gemini-*: google, gpt-*: openai, whatever the harness; or a vendor path segment, e.g.
-#   <provider>/openai/<model>), else the table is refused.
-# - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model: its
-#   harness's, claude anthropic, codex openai, agy both google and anthropic), each review-class chain needs a
-#   subscription route of another vendor, else the table is refused naming that vendor.
+#   anthropic, gemini-*: google, gpt-* and o<N>: openai, whatever the harness; or a vendor path segment, e.g.
+#   <provider>/openai/<model>), else the table is refused. --for a lane on claude or codex without a model (or with
+#   one of no known family) takes that harness's vendor.
+# - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model, or a
+#   claude or codex one of no known family: its harness's, claude anthropic, codex openai, agy both google and
+#   anthropic), each review-class chain needs a subscription route of another vendor, else the table is refused
+#   naming that vendor. A refused table stops --role starts and `lane route`; an explicit --kind start reads
+#   [billing] only.
 #
 # The values below are a neutral starting point: every role runs on its harness's own default model, except the
 # review route, which names its model's family. Replace <model> with the model you actually use.
@@ -74,15 +77,16 @@ model = "claude-<model>"   # set your model: a review route names a model of a k
 effort = "high"
 
 # Optional: a route chain instead of the single route above (replace the whole [roles.review] table with it),
-# walked only as the rules above say and always reported. For example two harnesses on your own subscriptions
-# (an agy model ID carries the effort); a listed metered Pi route would come after them:
+# walked only as the rules above say and always reported. For example two harnesses of two vendors on your own
+# subscriptions, so a review start skipping its authors' vendor still has one (an agy model ID carries the effort);
+# a listed metered Pi route would come after them:
 # [[roles.review.routes]]
 # kind = "claude"
 # model = "claude-<model>"
 #
 # [[roles.review.routes]]
 # kind = "agy"
-# model = "claude-<model>"
+# model = "gemini-<model>"
 
 [roles.ops]      # operations: gates, suite reruns, read-only checks, surveys (class read, built in)
 about = "gates, suite reruns, read-only checks, surveys"

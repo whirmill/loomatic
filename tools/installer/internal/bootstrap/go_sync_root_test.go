@@ -774,7 +774,7 @@ func TestWorktrunksWtHydrateIsItsGoSyncRootsBuildAndTheFormerLauncherMovesToTheB
 		t.Fatal(tail(output))
 	}
 	if lines := goLines(output, "worktrunk", "not built"); !reflect.DeepEqual(lines, []string{"[bootstrap] Configuration only: " +
-		"worktrunk: its Go commands wt-hydrate not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), " +
+		"worktrunk: its Go commands wt-hydrate, wt-env not built: they build with the pinned Go " + m.pin + " (installer/mise.toml), " +
 		"which is not at " + filepath.Join(m.root, "mise/mise_data_dir/installs/go", m.pin, "bin/go") + "; an explicit install " +
 		"puts it there: installer/sync install --yes --components worktrunk"}) {
 		t.Fatalf("%q\n%s", lines, tail(output))

@@ -363,7 +363,7 @@ func TestEveryLauncherTheManifestInstallsIntoLocalBinIsAShellScriptOrAGoBinary(t
 	}
 	// loomcord (discord-bot before #334) and the helpers are Go commands since their switchovers, never a Python
 	// launcher again.
-	helpers := []string{"loomcord", "via-egress", "wt-hydrate", "focused-checks", "browser-session"}
+	helpers := []string{"loomcord", "via-egress", "wt-hydrate", "wt-env", "focused-checks", "browser-session"}
 	if runtime.GOOS == "darwin" {
 		helpers = append(helpers, "rex-app-settings")
 	}

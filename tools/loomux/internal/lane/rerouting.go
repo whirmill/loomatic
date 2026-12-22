@@ -185,6 +185,7 @@ func (p *parsed) reroute() (int, error) {
 		return 0, &exitError{code}
 	}
 	args := again.startArgs()
+	args.KeptFor = textList(record.Value("review_for"))
 	if !p.rerouteRouteOpt.Given() {
 		args.WalkFrom = index
 	}

@@ -1335,6 +1335,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
+	if err := forwardedReviewRefusal(args); err != nil {
+		return err
+	}
 	if args.Role != "" {
 		var explicit []string
 		items, _ := jsonvalue.List(route.Value("explicit"))
@@ -1342,6 +1345,38 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 			explicit = append(explicit, jsonvalue.Str(item))
 		}
 		args.BillingPlan = &BillingPlan{Path: TablePath(), Routed: route.Value("routed") == true, Explicit: explicit}
+	}
+	return nil
+}
+
+// forwardedReviewRefusal is the target's own author check of a forwarded start of a review-class role (#415), as
+// orchestratorRefusal is its own model check: a review start names its authors, and its model is of a known vendor
+// other than theirs.
+func forwardedReviewRefusal(args *StartArgs) error {
+	if args.Class != ClassReview {
+		return nil
+	}
+	if len(args.Authors) == 0 {
+		return Fail("the forwarded review start of %s names no authors (sent by a lane engine older than #415?): a "+
+			"review start needs them (--for or --author), so a route of their vendor is never taken; nothing was "+
+			"started here", args.Name)
+	}
+	for _, author := range args.Authors {
+		if !authorValue.MatchString(author) {
+			return Fail("the forwarded review start of %s names an invalid author %s (an author is a lowercase vendor "+
+				"name, as --author takes it); nothing was started here", args.Name, jsonvalue.Quote(author))
+		}
+	}
+	vendor := ModelVendor(args.Model)
+	switch {
+	case vendor == "" || vendor == VendorOther:
+		return Fail("the forwarded review start of %s: model %s is of no known vendor, so it cannot be told apart "+
+			"from the authors' %s (docs/principles.md, principle 8); nothing was started here", args.Name,
+			jsonvalue.Quote(args.Model), authorsNamed(args.Authors, args.ReviewFor))
+	case contains(args.Authors, vendor):
+		return Fail("the forwarded review start of %s: model %s is of the authors' %s: a review is never of its "+
+			"authors' vendor (docs/principles.md, principle 8); nothing was started here", args.Name, args.Model,
+			authorsNamed(args.Authors, args.ReviewFor))
 	}
 	return nil
 }

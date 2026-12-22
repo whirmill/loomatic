@@ -4,7 +4,8 @@
 # through each saved machine's own forge-task. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths)
 # is this directory, the Go module's files and these declarations.
 # Runtime couplings to other Loomatic CLIs: finish lists the saved machines with `loomux hosts --json` (the machine
-# registry) and fast-forwards them through git-ff-default (tools/loomux); its tests use fakes of both.
+# registry) and fast-forwards them through git-ff-default (tools/loomux); its tests use fakes of both. Its .env guard
+# (#411) reads a worktree's development .env files in process through the shared internal/envfiles (wt-env's).
 uses = ["loomux"]
 # The repository trees and files its suites read in place outside the unit: the repository's forge policy (its
 # expected_jobs table, matched against every tracked file as the closures do) and the two skills that call forge-task.

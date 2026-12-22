@@ -139,6 +139,24 @@ only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn 
 heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
 `.worktreeinclude`; it runs `npm ci`.
 
+### Development .env files
+
+`wt-hydrate` never copies secrets, and `lane start` never hydrates them either. When a lane's task needs the project's
+development `.env` files, the coordinator runs `wt-env hydrate` in the lane's worktree (`--dry-run` plans only, #411):
+it copies the primary checkout's gitignored, untracked `.env`, `.env.*` and `*.env` files byte for byte at mode 0600,
+never over an existing file, never a template (`.example`, `.sample`, `.template`, `.tpl`, `.dist`) or a staging or
+production file, and only where the worktree's Git ignores the path. A worktree may then change them: `wt-env check`
+lists by key name what it added or changed and the template keys it lacks (exit 3 when it holds keys the primary
+checkout does not), `wt-env archive` keeps its diverged files in
+`~/.local/state/loomatic/env-pending/<org>/<repo>/<branch>/<path>` (each of `<org>`, `<repo>` and `<branch>` one
+directory, `/` written `%2F`: `feat%2Fx`, a GitLab `group%2Fsub`; an earlier archive kept as
+`<path>.replaced-<time>`, then `-1`, `-2`, never overwritten), and `wt-env pending` lists them for the owner to apply
+by hand. `forge-task finish` refuses to remove a worktree whose diverged `.env` files are not archived, or cannot be
+read, before merging and again under the wt-env lock right before the removal: rerun it with `--archive-env` or
+`--discard-env`. No read or write goes through a symbolic link. Values are never printed, logged or recorded in state
+metadata (snapshots, records: key names and per-machine keyed digests); only the archived copies in `env-pending`
+hold them (0600).
+
 ## 3. Assignment, result file and checkpoints
 
 A delegated root loads its own instructions, not the coordinator's conversation: whatever it must do or avoid is in its
@@ -329,19 +347,26 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   with a review-class role only (`--role review`, or another one of class `review`). The coordinator passes `--for`
   with the writer lanes, `--author` with its own vendor for its own work. A vendor is told by the model's family
   whatever the harness (`claude-*` and the Claude aliases `opus`, `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`:
-  google; `gpt-*`: openai; agy serves both Gemini and Claude models), or by a vendor path segment
-  (`openrouter/openai/...`, `anthropic/claude-...`); a provider's own name (`google-ai-ultra`, `openai-codex`) is none.
-  `--for` reads the lane's recorded model: its start record here, its pointer for a lane on another machine, else its
-  newest archive (`<state dir>/.archive/<lane>-*`); a lane recorded with no model is refused (pass `--author`), one of
-  an unknown family is an "other" author, which no known route matches. Every chain entry of an author's vendor is
+  google; `gpt-*` and the o-series `o1`, `o3`, `o4-mini`: openai; agy serves both Gemini and Claude models; a context
+  suffix such as `opus[1m]` is ignored), or by a vendor path segment (`openrouter/openai/...`, `anthropic/claude-...`);
+  a provider's own name (`google-ai-ultra`, `openai-codex`) is none. `--for` reads the lane's recorded harness and
+  model: its start record here, its pointer for a lane on another machine, else its newest archive (`<state
+  dir>/.archive/<lane>-*`). A lane on `claude` or `codex` with no model, or one of an unknown family, is that harness's
+  vendor (anthropic, openai); on agy or Pi a lane recorded with no model is refused (pass `--author`), one of an
+  unknown family is an "other" author, which no known route matches. Every chain entry of an author's vendor is
   skipped on the walk (`FALLBACK: … (vendor <v> is the authors' …)`), and refused on a pinned path (`--route N`,
-  `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review model); a chain left with none is refused,
-  naming the authors. The start record (and a forwarded lane's pointer) keeps `authors` and `review_for`, and `lane
-  reroute` passes them again; a review recorded without them is not rerouted (start it again). The table is checked at
-  load: every entry of a review-class chain must have its vendor told by its model (no model, or one of an unknown
-  family, is refused), and for each vendor the write-class and coordinator chains can produce (a route without a
-  model: its harness's, agy both Google and Anthropic) each review-class chain needs a subscription entry of another
-  vendor, else the table is refused naming that vendor (only for the review-class roles the table routes).
+  `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review model); a listed review model whose
+  vendor cannot be told (an unknown family, or two vendors) is refused too. A chain left with none is refused, naming
+  the authors. A forwarded start of a review-class role is checked again where it runs: it needs its authors, and a
+  model of a known vendor other than theirs (a coordinator older than #415 is refused there). The start record (and a
+  forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute` passes the authors again (`--author`) and
+  keeps `review_for` as recorded, never resolving `--for` again; a review recorded without authors is not rerouted
+  (start it again). The table is checked at load: every entry of a review-class chain must have its vendor told by its
+  model (no model, or one of an unknown family, is refused), and for each vendor the write-class and coordinator
+  chains can produce (a route without a model, or a `claude` or `codex` one of an unknown family: its harness's, agy
+  both Google and Anthropic) each review-class chain needs a subscription entry of another vendor, else the table is
+  refused naming that vendor (only for the review-class roles the table routes). A refused table stops every `--role`
+  start and `lane route`; an explicit `--kind` start's billing check reads `[billing]` alone, so it still runs.
 
 ### Gating pull requests: the develop flow
 
@@ -465,7 +490,8 @@ model = "<model>"
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
   listed route started by its role from the table; `allow`: all, printing `billing:`). With `--machine`, that machine's
-  `[billing]` decides.
+  `[billing]` decides. It reads the table's `[billing]` alone: a `[roles.*]` error refuses `--role` starts (and `lane
+  route`), never an explicit `--kind` start.
 - A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
   entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
 

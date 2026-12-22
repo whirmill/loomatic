@@ -29,6 +29,7 @@ type Args struct {
 	BodyFileGiven, CommentGiven            bool
 	Closes, DeleteBranches, AllowNoChecks  bool
 	ConfigFromHead                         bool
+	ArchiveEnv, DiscardEnv                 bool
 
 	bodyFileOptions []*cli.Option
 	commentOption   *cli.Option
@@ -164,6 +165,11 @@ func parser(args *Args) *cli.Parser {
 		"--allow-no-checks")
 	f.Flag(&args.ConfigFromHead, "only for a PR that changes "+configPath+": use the policy at --head, not the default "+
 		"branch's", "--config-from-head")
+	archive := f.Flag(&args.ArchiveEnv, "archive the worktree's diverged .env files (wt-env archive) before removing it",
+		"--archive-env")
+	discard := f.Flag(&args.DiscardEnv, "remove the worktree even though its .env files differ from the primary "+
+		"checkout's (they are lost)", "--discard-env")
+	f.Exclusive(archive, discard)
 	args.bodyFileOptions = []*cli.Option{startBody, trackBody, openBody}
 	args.commentOption = comment
 	return p
