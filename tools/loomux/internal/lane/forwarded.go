@@ -435,11 +435,14 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	code := 1
 	ForwardResult = jsonvalue.NewObject()
 	defer func() {
-		trailer := merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
-			collect(lanes, ForwardResult.Value("send_ids")))
-		if envelope.Argv[0] == "status" {
-			trailer.Set("in_flight", stringsAny(startsInFlight(lanes)))
+		if envelope.Argv[0] != "status" {
+			writeTrailer(merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
+				collect(lanes, ForwardResult.Value("send_ids"))))
+			return
 		}
+		collected, inFlight := statusCollect(lanes, ForwardResult.Value("send_ids"))
+		trailer := merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult, collected)
+		trailer.Set("in_flight", stringsAny(inFlight))
 		writeTrailer(trailer)
 	}()
 	code = run(argv)
@@ -515,6 +518,34 @@ func startsInFlight(lanes []string) []string {
 		}
 	}
 	return found
+}
+
+// statusStage is a seam: the tests' starts that begin or end while a status trailer is collected ("sampled": after
+// the first sample of the starts in flight, "collected": after the records' reading).
+var statusStage = func(stage string) {}
+
+// statusCollect is a status trailer's records, send IDs and quota markers, and the named lanes whose start is in
+// flight here (#407): sampled before and after the records' reading, and a lane whose record changed meanwhile (a
+// start that began, ended or rolled back then) counts as in flight, so a pending start's resolution never confirms
+// a start that rolls back, nor drops one that just ran. A record of a start that died (its marker gone, its record
+// still "starting") stays as read: the caller confirms the pane it opened.
+func statusCollect(lanes []string, sent any) (*jsonvalue.Object, []string) {
+	inFlight := startsInFlight(lanes)
+	statusStage("sampled")
+	collected := collect(lanes, sent)
+	statusStage("collected")
+	for _, lane := range startsInFlight(lanes) {
+		if !contains(inFlight, lane) {
+			inFlight = append(inFlight, lane)
+		}
+	}
+	records, _ := collected.Value("records").(*jsonvalue.Object)
+	for _, lane := range lanes {
+		if !contains(inFlight, lane) && jsonvalue.Dump(records.Value(lane)) != jsonvalue.Dump(recordIdentity(lane)) {
+			inFlight = append(inFlight, lane)
+		}
+	}
+	return collected, inFlight
 }
 
 // startingMarks holds the markers of the forwarded starts running here, one flock-ed file each (#407), beside the

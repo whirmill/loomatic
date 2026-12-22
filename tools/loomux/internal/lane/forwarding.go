@@ -617,8 +617,9 @@ func notRun(failure *LaneError) *LaneError {
 
 // sshBeforeSession are ssh's own messages of a connection that never reached a session: no remote command ran. A
 // connection closed or reset later (a dropped network mid-command) is none of them. Each starts a line, as ssh writes
-// it (`user@host: Permission denied (publickey).`), so a remote program's line that merely contains one is no proof.
-var sshBeforeSession = regexp.MustCompile(`(?m)^(ssh: connect to host |ssh: Could not resolve hostname |[^\s:]+: ` +
+// it (`user@host: Permission denied (publickey).`, always a user@host), so a remote program's line that merely
+// contains one (`tool: Permission denied (os error 13)`) is no proof.
+var sshBeforeSession = regexp.MustCompile(`(?m)^(ssh: connect to host |ssh: Could not resolve hostname |[^\s:@]+@[^\s:]+: ` +
 	`Permission denied \(|Host key verification failed|kex_exchange_identification: |Connection timed out during ` +
 	`banner exchange)`)
 

@@ -581,7 +581,8 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   `lane status` (or `lane close <lane>`) asks the machine by name, keeps the lane if it started there, drops the pointer
   if not, and keeps it pending while the machine does not answer or the start still runs there (from the moment its
   envelope arrives, its checks and the admission lock's wait included, to its end: a record it may yet roll back is
-  confirmed only then). The resolution holds the name's claim, so a start of that name still running here is never
+  confirmed only then; the machine samples its starts in flight before and after it reads the records, and a record
+  that changed meanwhile counts as in flight, while a dead start's record still confirms). The resolution holds the name's claim, so a start of that name still running here is never
   resolved under it ("a start or close of <lane> still runs here"). Two starts of one branch on one machine are
   checked under that machine's admission lock: the first is admitted, the second refused; a local start admitted
   meanwhile under this machine's lock is refused once a pointer or pending pointer holds the name. A start is never sent

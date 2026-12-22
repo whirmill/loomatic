@@ -374,23 +374,10 @@ func ExistingLane(name string) string {
 	}
 	record := StartRecord(name)
 	if record.Len() == 0 {
-		record = Pointer(name)
+		record = pointerOf(name)
 	}
 	if record != nil {
-		where := ""
-		if record.Truthy("machine") {
-			where = " on " + jsonvalue.Str(record.Value("machine"))
-		}
-		pane, coordinator := "?", "?"
-		if record.Truthy("pane_id") {
-			pane = jsonvalue.Str(record.Value("pane_id"))
-		}
-		if record.Truthy("coordinator") {
-			coordinator = jsonvalue.Str(record.Value("coordinator"))
-		}
-		return fmt.Sprintf("a lane named %s is already recorded (pane %s%s, coordinator %s): pick another name "+
-			"(%s-2, or a -<kind> suffix), or release it first with %s close %s when it is done", name, pane, where,
-			coordinator, name, Tool, name)
+		return RecordedText(name, record)
 	}
 	if pending := PendingPointer(name); pending != nil {
 		return PendingText(name, pending)
@@ -401,6 +388,39 @@ func ExistingLane(name string) string {
 	}
 	return fmt.Sprintf("an agent named %s already runs (pane %s; another coordinator's lane?): pick another name",
 		name, pane)
+}
+
+// pointerOf is Pointer (a seam: the tests' close that drops a pointer between two readings).
+var pointerOf = Pointer
+
+// pointerRefusal is why a pointer or pending pointer here holds name, from one reading of each (#407): a close that
+// drops the pointer meanwhile never leaves an empty refusal; nil without either.
+func pointerRefusal(name string) error {
+	if pointer := pointerOf(name); pointer != nil {
+		return Fail("%s", RecordedText(name, pointer))
+	}
+	if pending := PendingPointer(name); pending != nil {
+		return Fail("%s", PendingText(name, pending))
+	}
+	return nil
+}
+
+// RecordedText is why name's record (here, or a pointer to another machine's) holds it.
+func RecordedText(name string, record *jsonvalue.Object) string {
+	where := ""
+	if record.Truthy("machine") {
+		where = " on " + jsonvalue.Str(record.Value("machine"))
+	}
+	pane, coordinator := "?", "?"
+	if record.Truthy("pane_id") {
+		pane = jsonvalue.Str(record.Value("pane_id"))
+	}
+	if record.Truthy("coordinator") {
+		coordinator = jsonvalue.Str(record.Value("coordinator"))
+	}
+	return fmt.Sprintf("a lane named %s is already recorded (pane %s%s, coordinator %s): pick another name "+
+		"(%s-2, or a -<kind> suffix), or release it first with %s close %s when it is done", name, pane, where,
+		coordinator, name, Tool, name)
 }
 
 // PendingText is why a pending pointer holds name: a start forwarded to a machine that has not confirmed it.
@@ -706,8 +726,8 @@ func startOnRoute(args *StartArgs, record, cwd, login string, coordinator, coord
 	}
 	// A start of the name forwarded from here while this one was admitted (it holds another admission lock) left its
 	// pointer or pending pointer: the name is taken (#407).
-	if Pointer(args.Name) != nil || PendingPointer(args.Name) != nil {
-		return Fail("%s", ExistingLane(args.Name))
+	if err := pointerRefusal(args.Name); err != nil {
+		return err
 	}
 	reservation := -1
 	err = RecordsLocked(nil, true, func() error {
