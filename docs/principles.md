@@ -292,7 +292,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
 - The start role check, `StartRole()` in `tools/loomux/internal/lane/api.go`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
-  the caller's pane) holds `role = "coordinator"`, `orchestrate = true` and a depth >= 1 (`CoordinatorLane()`).
+  the caller's pane) holds role class `coordinator` (the anchor role `coordinator`, the one role of that class; a
+  record before classes, #415: its role's built-in class, `RecordClass()`), `orchestrate = true` and a depth >= 1
+  (`CoordinatorLane()`).
   Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
   `lane start` checks the depth once, before anything is created (`DepthRefusal()` in
   `tools/loomux/internal/lane/starting.go`, the setting `LANE_MAX_DEPTH` read by `MaxDepth()` in
@@ -312,10 +314,11 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   `headless_test.go`, the prefilter in `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). It denies only what it
   reads with certainty and fails open otherwise: a guard against a confused root, not a hostile one; Codex, Antigravity
   and Pi have no such hook ([background launches](loomux.md#background-launches)), the contract is the control there.
-  `lane start --role review` refuses an explicit `--kind`/`--model` off the review chain that is no listed review model
-  (only `--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming
-  `lane route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
-  `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex); a start without `--role` is not a review to it.
+  A start of a review-class role (`lane start --role review`, or a machine's own role of class `review`) refuses an
+  explicit `--kind`/`--model` off that role's chain that is no model listed for it (only `--kind pi --model <listed>`
+  starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming `lane route <role>` (`reviewPin` in
+  `tools/loomux/internal/lane/routing_plan.go`, `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex, and
+  `role_classes_test.go` for a custom review-class role); a start without `--role` is not a review to it.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority
@@ -663,12 +666,14 @@ test can still fail where the change itself does not show it.
   weaken, skip or delete tests to pass" are invariants in `tests/repo/root_contracts_test.go`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
-- The reviewer's vendor, in code (#415): `lane start --role review` needs the work's authors (`--for <lane>` or
-  `--author <vendor>`), skips every review route of their vendor on the walk and refuses one on a pinned path
-  (`skipAuthors` in `tools/loomux/internal/lane/routing_plan.go`, the vendor told by `ModelVendor` in
-  `tools/loomux/internal/lane/authors.go`), keeps them across `lane reroute`, and refuses a routing table whose review
-  chain has an entry of no known vendor or no subscription route of another vendor than one its writer or coordinator
-  routes can produce (`tools/loomux/internal/lane/authors_test.go`, on Herdr and Rex).
+- The reviewer's vendor, in code (#415): a start of a review-class role (`review`, or a machine's own such as
+  `audit`; roles are routing-table data with a class, [Roles and classes](orchestration.md#roles-and-classes)) needs
+  the work's authors (`--for <lane>` or `--author <vendor>`), skips every route of their vendor on the walk and
+  refuses one on a pinned path (`skipAuthors` in `tools/loomux/internal/lane/routing_plan.go`, the vendor told by
+  `ModelVendor` in `tools/loomux/internal/lane/authors.go`), keeps them across `lane reroute`, and refuses a routing
+  table where a review-class chain has an entry of no known vendor or no subscription route of another vendor than one
+  its write-class or coordinator routes can produce (`tools/loomux/internal/lane/authors_test.go`, on Herdr and Rex;
+  `role_classes_test.go` for a custom review role).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

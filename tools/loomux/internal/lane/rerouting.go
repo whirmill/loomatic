@@ -167,7 +167,7 @@ func (p *parsed) reroute() (int, error) {
 	argv := []string{"start", name, "--role", role, "--cwd", cwd}
 	if authors := textList(record.Value("authors")); len(authors) > 0 {
 		argv = append(argv, "--author", strings.Join(authors, ","))
-	} else if role == ReviewRole {
+	} else if RecordClass(record) == ClassReview {
 		return 0, Fail("%s: its record names no authors (a review started before #415), so a restart could take a "+
 			"route of their vendor: close it and start the review again with --for or --author; nothing was done", name)
 	}
@@ -219,7 +219,7 @@ func (p *parsed) reroute() (int, error) {
 	if _, err := StartRole(nil, ""); err != nil {
 		return 0, err
 	}
-	if refusal := DepthRefusal(name, role); refusal != "" {
+	if refusal := DepthRefusal(name, args.Class); refusal != "" {
 		return 0, Fail("%s", refusal)
 	}
 	if remote != nil {
