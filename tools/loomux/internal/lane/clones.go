@@ -31,10 +31,29 @@ const CloneTimeoutMin = 30.0
 // before anything is done, naming the key: what (a start, a reroute) is what was not done.
 func PlacementConfig(what string) (*placement.Config, error) {
 	config, err := placement.Load(shared.ConfigFile(nil, "config.toml"))
+	if err == nil && config.Enabled() {
+		err = placement.SavedConflict(savedLabels()) // a saved machine labeled local: this one and that one at once
+	}
 	if err != nil {
 		return nil, Fail("%s; %s (fix or remove the [placement] table: docs/orchestration.md#placement)", err, what)
 	}
 	return config, nil
+}
+
+// savedLabels are the labels of `loomux hosts`' saved machines, of each backend whose listing answers (local
+// commands, no SSH).
+func savedLabels() []string {
+	var labels []string
+	for _, backend := range shared.BackendNames {
+		listing := provider.New(backend, "lane").ListHosts(hostsTimeout, shared.ProcessEnv())
+		if listing.Status != "listed" {
+			continue
+		}
+		for _, host := range listing.Hosts {
+			labels = append(labels, host.Name)
+		}
+	}
+	return labels
 }
 
 // CloneLocation is where a repository's clones are on a machine: its sources root and every primary checkout under

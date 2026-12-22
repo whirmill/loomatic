@@ -250,6 +250,15 @@ missing or failed listing is one line on stderr, and `--json` prints the documen
 
 Tests: `tools/loomux/internal/dispatch/hosts_test.go`; its consumer, `tools/forge/internal/forgetask/machinelist_test.go`.
 
+### Lane placement
+
+`lane start` reads the registry when this machine's `config.toml` has a `[placement]` table (#407): its weighted order
+places review and ops lanes on this machine or a saved one, each choice printed as one `PLACEMENT: <lane> on <machine>
+(<why>); skipped ...` line and logged as a `place` row of the usage log; `--arch amd64|arm64` keeps only machines of
+that architecture (native, never emulated), `--local` keeps the lane here and `--machine` always wins. A saved machine
+labeled `local` (the table's name for this machine) refuses every start. Rex and Herdr place alike (the saved
+machine's backend forwards the start). The rules: [placement](orchestration.md#placement).
+
 ### forge-task and the saved machines
 
 `forge-task finish` reads the saved machines afresh on every run through one list,

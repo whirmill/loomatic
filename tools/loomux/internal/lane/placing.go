@@ -84,11 +84,9 @@ func healthOf(object *jsonvalue.Object) placement.Health {
 	if cores, ok := exactInt(object.Value("cores")); ok {
 		health.Cores = int(cores)
 	}
-	if value, ok := object.Value("mem_available_pct").(float64); ok {
+	// a decoded JSON number (jsonvalue.Number), whole or not: Linux's mem_available_pct
+	if value, ok := jsonvalue.Float(object.Value("mem_available_pct")); ok {
 		health.MemAvailablePct = &value
-	} else if value, ok := exactInt(object.Value("mem_available_pct")); ok {
-		pct := float64(value)
-		health.MemAvailablePct = &pct
 	}
 	if value, ok := exactInt(object.Value("memory_pressure")); ok {
 		level := int(value)
@@ -314,6 +312,9 @@ func (p *placing) reserve(label string) error {
 }
 
 func (p *placing) reserveLocked(label string) error {
+	if Duplicate(p.args.Name) { // another start of this name holds it: refused before anything of this one is made
+		return nameTaken(p.args.Name)
+	}
 	if p.flight != nil {
 		Release(p.flight)
 		p.flight = nil
@@ -352,12 +353,12 @@ func (p *placing) record(machine, reason, text string) *jsonvalue.Object {
 // announcePlacement prints the PLACEMENT: line and appends its record to the usage log.
 func announcePlacement(lane string, record *jsonvalue.Object) {
 	line := fmt.Sprintf("PLACEMENT: %s on %s (%s)", lane, jsonvalue.Str(record.Value("machine")),
-		jsonvalue.Str(record.Value("text")))
+		collapseSpaces(jsonvalue.Str(record.Value("text")))) // one line, whatever an error text says
 	if items, _ := jsonvalue.List(record.Value("skipped")); len(items) > 0 {
 		var parts []string
 		for _, item := range items {
 			if skipped, ok := item.(*jsonvalue.Object); ok {
-				parts = append(parts, fmt.Sprintf("%s (%s)", skipped.Str("machine"), skipped.Str("why")))
+				parts = append(parts, fmt.Sprintf("%s (%s)", skipped.Str("machine"), collapseSpaces(skipped.Str("why"))))
 			}
 		}
 		line += "; skipped " + strings.Join(parts, ", ")
@@ -395,11 +396,20 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		}
 		return ForwardStart(args) // --arch travels: the target refuses another architecture
 	}
+	if config.Enabled() {
+		// a name already taken is refused before any reservation, SSH call or PLACEMENT record (#407)
+		if reason := NameRecorded(args.Name); reason != "" {
+			return 0, Fail("%s", reason)
+		}
+	}
 	if why := stayHere(args, config); why != "" {
 		if err := archHere(args, why); err != nil {
 			return 0, err
 		}
 		if config.Enabled() {
+			if Duplicate(args.Name) {
+				return 0, nameTaken(args.Name)
+			}
 			args.Placement = (&placing{args: args, config: config}).record(ThisMachine(), placedStaysHere, "here: "+why)
 			announcePlacement(args.Name, args.Placement)
 		}
@@ -407,36 +417,44 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 	}
 	placingToken = tokenHex(8)
 	p := &placing{args: args, config: config}
-	defer p.release()
+	defer func() {
+		p.release()
+		placingToken = ""
+	}()
+	force := args.Force // --force lifts the cap of the first choice only
 	repo := expandUser(args.Cwd)
-	here := func(why string) (int, error) {
-		if err := archHere(args, why); err != nil {
+	here := func(reason, text string) (int, error) {
+		if err := archHere(args, strings.TrimPrefix(text, "here: ")); err != nil {
 			return 0, err
 		}
-		args.Placement = p.record(ThisMachine(), placedStaysHere, "here: "+why)
+		if err := p.reserve(""); err != nil { // before its record: a duplicate is refused first
+			return 0, err
+		}
+		args.Placement = p.record(ThisMachine(), reason, text)
 		announcePlacement(args.Name, args.Placement)
-		if err := p.reserve(""); err != nil {
-			return 0, err
-		}
 		return Start(args)
 	}
+	stay := func(why string) (int, error) { return here(placedStaysHere, "here: "+why) }
 	if !isDir(repo) {
-		return here("--cwd is no directory here")
+		return stay("--cwd is no directory here")
 	}
 	p.origin = clones.Normalize(GitOrigin(repo))
 	if p.origin == "" {
-		return here("no network origin")
+		return stay("no network origin")
 	}
 	if showRef(repo, "refs/heads/"+args.WtBranch) {
-		return here("branch " + args.WtBranch + " is here")
+		return stay("branch " + args.WtBranch + " is here")
 	}
 	base, why := originBase(repo, args.Base)
 	if why != "" {
-		return here(why)
+		return stay(why)
 	}
 	var order []placement.Machine
 	var holderWhy string
 	err := PlacementLocked(func() error {
+		if Duplicate(args.Name) { // before any count, probe or record: of two starts of one name, one goes on
+			return nameTaken(args.Name)
+		}
 		if machine, who, ok := holderOf(args.Name, p.origin, args.WtBranch); ok {
 			if machine == "" {
 				holderWhy = "branch " + args.WtBranch + " is held here by " + who
@@ -459,60 +477,65 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		return 0, err
 	}
 	if holderWhy != "" && len(order) == 0 {
-		return here(holderWhy)
+		return stay(holderWhy)
 	}
 	if len(order) == 0 {
 		return 0, Fail("--arch %s: no machine of that architecture in [placement]; nothing was started", args.Arch)
 	}
+	first := order[0].Label
 	primary := PrimaryCheckout(repo)
 	var localEnv []string
 	localEnvRead := false
 	var distressed []placement.Machine
+	var atCap *Admission        // this machine, skipped at its lane cap
+	var createdNothing []string // the saved machines whose placed start created nothing
 	probes := map[string]*probe{}
-	choose := func(machine placement.Machine, reason, text string) (int, error) {
+	fallbackText := func() string { return "fallback: nothing was created on " + strings.Join(createdNothing, ", ") }
+	// try starts on machine: this one, or forwarded to a saved one; next when that one created nothing, so the next
+	// eligible machine of the order is tried (this one in its turn, never ahead of it).
+	try := func(machine placement.Machine, reason, text string) (code int, err error, next bool) {
+		args.Force = force && machine.Label == first
 		if machine.Label == placement.Local {
-			if err := p.reserve(""); err != nil {
-				return 0, err
+			if len(createdNothing) > 0 {
+				reason, text = placedFallback, fallbackText()
 			}
-			args.Placement = p.record(ThisMachine(), reason, text)
-			announcePlacement(args.Name, args.Placement)
-			return Start(args)
+			code, err := here(reason, text)
+			return code, err, false
 		}
 		found := probes[machine.Label]
 		if err := p.reserve(found.target.Label); err != nil {
-			return 0, err
+			return 0, err, false
 		}
 		args.Placement = p.record(found.target.Label, reason, text)
 		announcePlacement(args.Name, args.Placement)
 		saved := *args
 		args.Machine, args.Cwd, args.Base, args.Placed, args.Origin = found.target.Label, found.location.Path(), base,
 			true, p.origin
-		code, err := ForwardStart(args)
+		code, err = ForwardStart(args)
 		var fallback *placedFallbackError
 		if !errors.As(err, &fallback) {
-			return code, err
+			return code, err, false
 		}
 		*args = saved
-		p.skip(found.target.Label, "created nothing: "+cut(collapseSpaces(fallback.why), 200))
-		if err := archHere(args, "the fallback when nothing was created there"); err != nil {
-			return 0, err
+		what := cut(collapseSpaces(fallback.why), 200)
+		if holderWhy != "" { // the branch's holder created nothing: no second holder of it anywhere else
+			return 0, Fail("%s: --wt-branch %s is held on %s (%s), which created nothing (%s): one holder per branch; "+
+				"nothing was started", args.Name, args.WtBranch, found.target.Label, holderWhy, what), false
 		}
-		if err := p.reserve(""); err != nil {
-			return 0, err
-		}
-		args.Placement = p.record(ThisMachine(), placedFallback, "fallback: nothing was created on "+found.target.Label)
-		announcePlacement(args.Name, args.Placement)
-		return Start(args)
+		p.skip(found.target.Label, "created nothing: "+what)
+		createdNothing = append(createdNothing, found.target.Label)
+		return 0, nil, true
 	}
-	for index, machine := range order {
+	for _, machine := range order {
 		if machine.Label == placement.Local {
 			if err := archHere(args, "placed"); err != nil {
 				p.skip(ThisMachine(), "not "+args.Arch)
 				continue
 			}
-			verdict := AdmissionCheck(args.Name, args.Force && index == 0, HeavyReport(false))
+			verdict := AdmissionCheck(args.Name, force && machine.Label == first, HeavyReport(false))
 			if verdict.Refused != "" {
 				p.skip(ThisMachine(), "at its lane cap")
+				atCap = &verdict
 				continue
 			}
 			if why := config.Brake.Distress(MachineHealth()); why != "" {
@@ -520,7 +543,8 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 				distressed = append(distressed, machine)
 				continue
 			}
-			return choose(machine, placedBalanced, balancedText(machine, holderWhy))
+			code, err, _ := try(machine, placedBalanced, balancedText(machine, holderWhy))
+			return code, err
 		}
 		if p.flight == nil || p.at != machine.Label {
 			if err := p.reserve(machine.Label); err != nil {
@@ -549,10 +573,10 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		if !localEnvRead {
 			localEnvRead = true
 			if primary == "" {
-				return here("no primary checkout of " + args.Cwd + " to compare its .env files with")
+				return stay("no primary checkout of " + args.Cwd + " to compare its .env files with")
 			}
 			if localEnv, err = EnvFileNames(primary); err != nil {
-				return here("its .env files cannot be listed here: " + cut(errText(err), 200))
+				return stay("its .env files cannot be listed here: " + cut(errText(err), 200))
 			}
 		}
 		if missing := missingNames(localEnv, found); len(missing) > 0 {
@@ -570,10 +594,14 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		if holderWhy != "" {
 			reason = placedHolder
 		}
-		return choose(machine, reason, balancedText(machine, holderWhy))
+		if code, err, next := try(machine, reason, balancedText(machine, holderWhy)); !next {
+			return code, err
+		}
 	}
-	if len(distressed) > 0 {
-		return choose(distressed[0], placedAllInDistress, "all in distress: the weighted order decides")
+	for _, machine := range distressed {
+		if code, err, next := try(machine, placedAllInDistress, "all in distress: the weighted order decides"); !next {
+			return code, err
+		}
 	}
 	if holderWhy != "" {
 		return 0, Fail("%s: --wt-branch %s is held on %s (%s), which cannot take it now: one holder per branch; "+
@@ -583,10 +611,23 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		return 0, Fail("--arch %s: no machine of that architecture is available (%s); nothing was started", args.Arch,
 			skippedLine(p.skipped))
 	}
-	if p.held {
-		return here("missing secret files on every other machine")
+	if atCap != nil { // no other machine took it: this one's cap refuses it, with no PLACEMENT record
+		fmt.Fprintf(stderr, "placement: no other machine takes %s (%s)\n", args.Name, skippedLine(p.skipped))
+		return 0, AdmissionRefusal(*atCap)
 	}
-	return here("no other machine is eligible")
+	args.Force = force && first == placement.Local
+	if len(createdNothing) > 0 {
+		return here(placedFallback, fallbackText())
+	}
+	if p.held {
+		return stay("missing secret files on every other machine")
+	}
+	return stay("no other machine is eligible")
+}
+
+// nameTaken refuses a start of a name another start or close holds.
+func nameTaken(name string) error {
+	return Fail("another %s start or close of %s is running or already recorded it: pick another name", Tool, name)
 }
 
 func balancedText(machine placement.Machine, holderWhy string) string {

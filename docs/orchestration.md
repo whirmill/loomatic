@@ -727,7 +727,8 @@ max_load_per_core = 1.5
 One parser (the root `internal/placement`) serves `lane` and the overlay's `mux-config` check. It refuses an unknown
 key, policy or arch, a weight that is not a positive number, two labels that differ only in case, a spelling of `local`
 other than `local`, and a balanced policy without `[placement.machines.local]`; `policy` is required once the table
-exists. Every start and reroute here (not a start forwarded in) reads the table first and refuses an invalid one before
+exists. With the table on, a saved machine of `loomux hosts` labeled `local` in any case is refused too (it would be
+this machine and that one at once; the listings are local, no SSH). Every start and reroute here (not a start forwarded in) reads the table first and refuses an invalid one before
 anything is made or closed, naming the file and the key. `lane start --local` keeps a lane on this machine whatever
 placement decides (use it when the work needs this machine's services, data or files); `--local` with `--machine` is a
 usage error (exit 2); an explicit `--machine` always wins.
@@ -743,8 +744,11 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   `--wt-branch`, `--resume`, an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that
   exists here, and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
   release). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
+- **A taken name** (a record, pointer or pending pointer here, or another start of it in flight) is refused before any
+  probe, reservation or `PLACEMENT:` record; of two starts of one name at once, one goes on and the other is refused.
 - **A start in flight, pending pointer or pointer naming the same origin and branch** sends the start to its machine
-  (the start there then refuses a second holder); held here, it stays here.
+  (the start there then refuses a second holder); held here, it stays here. When that machine creates nothing or
+  cannot be asked, the start is refused: one holder per branch, never a second one elsewhere.
 - **This machine first and healthy:** it starts here and no other machine is asked. Else each saved machine in turn is
   probed once (`lane locate --json --probe` over the forwarding channel, bounded by 20 s): its one clone of the origin
   (none or several: skipped), its architecture, cores, 1-minute load and memory, and the names of its clone's
@@ -752,7 +756,9 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
 - **The brake** skips a machine in distress: macOS memory pressure at warning or above, Linux `MemAvailable` below
   `min_mem_available_pct` of `MemTotal`, or a 1-minute load above `max_load_per_core` per core. When every eligible
   machine is in distress, the weighted order decides and the line says so. This machine at its lane cap is skipped
-  (`--force` lifts the cap of the first choice only); a saved machine's cap is its own, and its refusal falls back here.
+  (`--force` lifts the cap of the first choice only, here or there: never a later machine's); when no other machine
+  takes the start, that cap refuses it with no `PLACEMENT:` record. A saved machine's cap is its own (learned from its
+  refusal, never probed).
 - **`--arch amd64|arm64`** (`x86_64`, `aarch64` accepted) keeps only machines of that architecture (the table's `arch`,
   else the probe's; native, never emulated). None available, `--local` here on another architecture, or `--machine`
   that the table gives another architecture: refused, nothing started. A start forwarded with `--arch` is refused by
@@ -762,8 +768,9 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   skipped; the start stays here and its record says `held: missing-secrets`. `lane status` counts these per repository
   and role from the usage log. Placement never copies a `.env` file: provide them with `wt-env` (#411).
 - **Created nothing there:** a forwarded attempt refused there before anything was made (`created: false`: login,
-  pause, cap, architecture) or a transport that never ran it starts the lane here instead, from that route on, so a
-  later route there is never taken over an earlier one here. A timeout or a dropped connection keeps the pending
+  pause, cap, architecture) or a transport that never ran it goes on with the next eligible machine of the order
+  (this one in its turn; one in distress after the healthy ones), from that route on, so a later route there is never
+  taken over an earlier one elsewhere; with none left it starts here (`reason` `fallback`). A timeout or a dropped connection keeps the pending
   pointer and never starts it twice.
 - **`PLACEMENT:`** One line per decision, `PLACEMENT: <lane> on <machine> (<why>); skipped <machine> (<why>), ...`,
   printed before the start and kept as the `placement` object of the lane's record (here) or its pointer (there), and

@@ -81,7 +81,14 @@ func herdrForwardMain(args []string) int {
 		if os.Getenv("FAKE_NO_SAVED_SESSION") == "" {
 			box["session"] = saved
 		}
-		data, _ := json.Marshal([]any{box, map[string]any{"id": "def", "label": "off", "target": "me@off", "enabled": false, "session": "default"}})
+		hosts := []any{box, map[string]any{"id": "def", "label": "off", "target": "me@off", "enabled": false, "session": "default"}}
+		if os.Getenv("FAKE_BOX3") != "" { // a third saved machine: box2's peer, reached as me@box3 (placement, #407)
+			hosts = append(hosts, map[string]any{"id": "ghi", "label": "box3", "target": "me@box3", "enabled": true, "session": saved})
+		}
+		if os.Getenv("FAKE_SAVED_LOCAL") != "" { // a saved machine labeled like this one's reserved name
+			hosts = append(hosts, map[string]any{"id": "jkl", "label": "Local", "target": "me@local", "enabled": true, "session": saved})
+		}
+		data, _ := json.Marshal(hosts)
 		fmt.Println(string(data))
 		return 0
 	case cmd == "pane list":

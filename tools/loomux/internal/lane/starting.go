@@ -398,6 +398,19 @@ func ExistingLane(name string) string {
 		name, pane)
 }
 
+// NameRecorded is why name is recorded here ("" when it is not): a flat record, its start record, its pointer or its
+// pending pointer (a live agent of that name alone holds only this machine).
+func NameRecorded(name string) string {
+	if flat := FlatRecordNote(name); flat != "" {
+		return name + ": " + flat
+	}
+	reason := ExistingLane(name)
+	if reason != "" && (StartRecord(name) != nil || Pointer(name) != nil || PendingPointer(name) != nil) {
+		return reason
+	}
+	return ""
+}
+
 // pointerOf is Pointer (a seam: the tests' close that drops a pointer between two readings).
 var pointerOf = Pointer
 
@@ -1194,13 +1207,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
 	}
-	recorded := func() string {
-		reason := ExistingLane(args.Name)
-		if reason != "" && (StartRecord(args.Name) != nil || Pointer(args.Name) != nil || PendingPointer(args.Name) != nil) {
-			return reason
-		}
-		return ""
-	}
+	recorded := func() string { return NameRecorded(args.Name) }
 	if reason := recorded(); reason != "" {
 		return 0, Fail("%s", reason)
 	}
