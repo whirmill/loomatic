@@ -162,6 +162,10 @@ func MakeBaseBundle(repo, branch, base string) (*BaseBundle, error) {
 	return &BaseBundle{Data: data, Commit: commit, Ref: base, Origin: origin, Repo: repo, Commits: count}, nil
 }
 
+// bundleTimer runs fire after d unless the stop it returns is called first (time.AfterFunc; a seam: a test fires it
+// at the stop itself, the last moment a deadline can).
+var bundleTimer = func(d time.Duration, fire func()) (stop func() bool) { return time.AfterFunc(d, fire).Stop }
+
 // streamBundle is the bundle of ref (the commits origin lacks) read from `git bundle create -`'s stdout: never on
 // disk, never more than bound+1 bytes in memory (over: git was stopped past bound, data is what was read).
 func streamBundle(repo, ref string, bound int) ([]byte, bool, error) {
@@ -176,15 +180,30 @@ func streamBundle(repo, ref string, bound int) ([]byte, bool, error) {
 	if err := command.Start(); err != nil {
 		return nil, false, fmt.Errorf("git bundle: %s", osErrorText(err))
 	}
+	command.WaitDelay = 5 * time.Second // a helper that keeps stderr open never holds the wait
 	kill := func() { syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
-	timer := time.AfterFunc(seconds(bundleGitS), kill)
+	// The deadline bounds the read (git's whole output, to its end) and is off before git is reaped: a stop is only
+	// ever sent to an unreaped process, and a deadline that fires once the read ended times nothing out.
+	var deadline sync.Mutex
+	reading, timedOut := true, false
+	stop := bundleTimer(seconds(bundleGitS), func() {
+		deadline.Lock()
+		defer deadline.Unlock()
+		if reading {
+			timedOut = true
+			kill()
+		}
+	})
 	data, readErr := io.ReadAll(io.LimitReader(pipe, int64(bound)+1))
+	deadline.Lock()
+	reading = false
+	deadline.Unlock()
+	stop()
 	over := len(data) > bound
-	if over {
+	if over && !timedOut {
 		kill()
 	}
 	command.Wait()
-	timedOut := !timer.Stop()
 	switch {
 	case over:
 		return data, true, nil
@@ -199,15 +218,17 @@ func streamBundle(repo, ref string, bound int) ([]byte, bool, error) {
 	return data, false, nil
 }
 
-// BundleTarget is whether a base bundle may leave for target (#407), asked before it does: `lane locate <cwd>`
-// there names the start's repository by its normalized origin (internal/clones), which must be the origin of the
-// clone the bundle comes from, so no commit of another repository travels; and the target must speak BundleInterface,
-// so none that would ignore the bundle gets it. Only that path goes out, no commit.
+// BundleTarget is whether a base bundle may leave for target (#407), asked before it does: `lane locate --start-cwd
+// <cwd>` there names the repository the start's --cwd is in by its normalized origin (StartCwdOrigin: --cwd resolved
+// as the start resolves it, however it is spelled, and never read as an origin; the sources root is not walked),
+// which must be the origin of the clone the bundle comes from, so no commit of another repository travels; and the
+// target must speak BundleInterface, so none that would ignore the bundle gets it (a target on 3 refuses the unknown
+// --start-cwd and says its interface). Only that path goes out, no commit.
 func BundleTarget(target Target, cwd string, bundle *BaseBundle) error {
 	refuse := func(format string, values ...any) error {
 		return bundleRefusal(bundle.Ref, bundle.Commit, fmt.Sprintf(format, values...))
 	}
-	command := NewCommand("locate", "--json", "--", cwd) // "--": a path is never read as an option there
+	command := NewCommand("locate", "--start-cwd", "--json", "--", cwd) // "--": a path is never read as an option there
 	command.Interface = startInterface()
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {
@@ -222,7 +243,7 @@ func BundleTarget(target Target, cwd string, bundle *BaseBundle) error {
 			"sync the mux component on %s (installer/sync install --yes --skip-dependency-install there)",
 			target.Label, theirs, BundleInterface, target.Label)
 	}
-	found, ok := answer.Trailer.Value("clones").(*jsonvalue.Object)
+	found, ok := answer.Trailer.Value("checkout").(*jsonvalue.Object)
 	there := ""
 	if ok {
 		there = found.Str("origin")

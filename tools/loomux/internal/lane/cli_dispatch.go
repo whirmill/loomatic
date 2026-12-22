@@ -97,6 +97,9 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return WatchMain(&p.watch)
 	case "locate":
+		if p.locateStartCwd {
+			return LocateStartCwd(p.locateOrigin, p.machine, p.asJSON)
+		}
 		return LocateMain(p.locateOrigin, p.machine, p.asJSON)
 	case "clone":
 		return CloneMain(p.clone)

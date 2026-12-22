@@ -75,7 +75,7 @@ func TestABaseBundleLeavesOnlyForTheStartsOwnRepositoryThere(t *testing.T) {
 			t.Fatal("a start of the clone's own repository was refused", started)
 		}
 		sent := envelopes(t, recorded)
-		if len(sent) != 2 || fmt.Sprint(sent[0]["argv"]) != "[locate --json -- "+r.clone+"]" || fmt.Sprint(sent[1]["interface"]) != "4" {
+		if len(sent) != 2 || fmt.Sprint(sent[0]["argv"]) != "[locate --start-cwd --json -- "+r.clone+"]" || fmt.Sprint(sent[1]["interface"]) != "4" {
 			t.Error("the bundle did not go after the question and at interface 4", sent)
 		}
 	})

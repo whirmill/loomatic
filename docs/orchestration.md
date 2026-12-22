@@ -678,9 +678,10 @@ keeps answering for the lanes it runs ([Cutover](#cutover)).
 - **Unpushed bases travel by `git bundle` (#407):** when `--base` (not `origin/<ref>`) names a commit in the clone of
   `lane start`'s working directory that no `origin/*` ref there contains, the coordinator sends the commits origin lacks
   as a bundle in the start's envelope and the target gets `--base <commit id>`. The bundle comes only from the start's
-  own repository: that clone's origin must be a network remote, and before the bundle leaves, `lane locate <--cwd>` on
-  the target names the repository `--cwd` is in by its normalized origin (`host/owner/repo`, the clone locator's);
-  another origin there, a `--cwd` that is no checkout there, or a target on an interface below 4 refuses the start, and
+  own repository: that clone's origin must be a network remote, and before the bundle leaves, `lane locate --start-cwd
+  <--cwd>` on the target names the repository `--cwd` is in by its normalized origin (`host/owner/repo`, the clone
+  locator's), with `--cwd` resolved as the start resolves it there (`~`, then the target's working directory, links
+  followed) however it is spelled, never read as an origin, and without walking the sources root; another origin there, a `--cwd` that is no checkout there, or a target on an interface below 4 refuses the start, and
   only that path went out, no commit (run `lane start` from a checkout of the start's repository). The bundle is read
   from `git bundle create -`'s output, never a file, and never past its 5 MB bound. There the bundle must come from a
   clone of the same origin, arrive at interface 4, carry that one commit and need at least one commit the clone has;
