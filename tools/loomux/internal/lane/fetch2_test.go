@@ -309,6 +309,34 @@ func TestARecordTakesOnlyAValidCommitAndOriginFromItsMachineAndKeepsThePointersP
 	}
 }
 
+func TestALeftBehindRecordNeverShadowsALaneRestartedThereUnderTheSameName(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	closed := jsonvalue.NewObject("machine", "box2", "backend", "herdr", "target", "me@box", "pane_id", "w1:p2",
+		"generation", "g2", "branch", "feat/x", "cwd", "/srv/wt-feat-x", "origin", fetchOriginName)
+	// fix-x restarted there in the same worktree since: its pointer is another instance (pane, generation).
+	restarted := jsonvalue.NewObject("pane_id", "w1:p3", "generation", "g3", "branch", "feat/x", "cwd",
+		"/srv/wt-feat-x", "origin", fetchOriginName)
+	if err := WritePointer("fix-x", Target{"box2", "herdr", "me@box", false}, restarted, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := LeaveBehind("fix-x", closed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if records := LeftBehind(); len(records) != 0 {
+		t.Fatal("a record of the closed instance was written beside the restarted lane", records)
+	}
+	// The pointer being closed is itself still there (its record comes before DropPointer): the record is written.
+	if err := WritePointer("fix-x", Target{"box2", "herdr", "me@box", false}, closed, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := LeaveBehind("fix-x", closed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if records := LeftBehind(); len(records) != 1 || records[0].Str("generation") != "g2" {
+		t.Fatal("the closing lane's own pointer stopped its record", records)
+	}
+}
+
 func TestAFetchPassesOnlyTheCommitsThisMachineSentAsTheBundlesNegatives(t *testing.T) {
 	w, local := fetchWriter(t)
 	commit := commitIn(t, w.tree, "work")
