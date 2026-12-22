@@ -370,3 +370,20 @@ func TestPushNamesARepositoryByOriginOrPathAndRefusesTheRest(t *testing.T) {
 		t.Fatalf("push without --machine: exit %d", code)
 	}
 }
+
+// A machine-local insteadOf (a forge host rewritten to an SSH alias) never changes the origin a push names: the
+// target's clone locator reads the raw remote.origin.url too.
+func TestPushNamesTheOriginItsCheckoutRecordsNotItsInsteadOfRewrite(t *testing.T) {
+	f := setUp(t)
+	p := f.withPeer()
+	f.primaryFiles()
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(global, []byte("[url \"git@github-work:\"]\n\tinsteadOf = git@github.com:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.env = gokit.With(f.env, "GIT_CONFIG_GLOBAL="+global)
+	f.expect(f.wtenv(f.tree, "push", "--machine", "box2"), 0)
+	if !exists(filepath.Join(p.clone, ".env")) {
+		t.Fatalf("not sent: %s", f.stderr)
+	}
+}

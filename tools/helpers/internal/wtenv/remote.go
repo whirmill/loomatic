@@ -36,9 +36,10 @@ func (t *tool) getenv(key string) string {
 	return value
 }
 
-// originOf is the normalized origin of the checkout at dir ("" when it has no network origin).
+// originOf is the normalized origin of the checkout at dir ("" when it has no network origin): its own
+// remote.origin.url, as the clone locator reads it on the other machine, never rewritten by this machine's insteadOf.
 func (t *tool) originOf(dir string) string {
-	url, code, err := t.git(dir, "remote", "get-url", "origin")
+	url, code, err := t.git(dir, "config", "--local", "--get", "remote.origin.url")
 	if err != nil || code != 0 {
 		return ""
 	}
