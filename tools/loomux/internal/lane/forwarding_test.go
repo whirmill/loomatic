@@ -139,7 +139,7 @@ func TestAnotherInterfaceThereRefusesBeforeAnythingAndNamesTheMachineToSync(t *t
 	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}, func() {
 		for _, test := range [][2]string{{"99", "this machine"}, {"0", "box2"}} {
 			refused := f.lane(args, "FAKE_INTERFACE="+test[0])
-			if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface "+test[0]+", this machine 3: sync the mux component on "+test[1]) {
+			if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface "+test[0]+", this machine 4: sync the mux component on "+test[1]) {
 				t.Error(test, refused)
 			}
 		}
@@ -170,7 +170,7 @@ func TestAnInterface1MachineOnEitherSideRefusesAWaitNamingTheOneToSync(t *testin
 	for _, test := range []struct {
 		out              laneRun
 		machine, numbers string
-	}{{there, "box2", "interface 1, this machine 3"}, {here, "this machine", "interface 3, this machine 1"}} {
+	}{{there, "box2", "interface 1, this machine 4"}, {here, "this machine", "interface 4, this machine 1"}} {
 		shown := test.out.stdout + test.out.stderr
 		if test.out.code != 1 || !strings.Contains(shown, "lane wait fix-x on box2: box2 speaks forwarding "+test.numbers+": sync the mux component on "+test.machine) ||
 			strings.Contains(test.out.stdout, "RESULT: done") {

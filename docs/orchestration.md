@@ -681,8 +681,9 @@ A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'`
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route, a command's own
 payload: `env-files`' wt-env request, never written to a file there); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one) and an `env-files` need interface 3 on both machines; every other command is sent as interface 2, which
-a target still serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
+a pending one), `lane locate` and `lane clone` need interface 3 on both machines, an `env-files` and a start carrying
+a base bundle interface 4; every other command is sent as interface 2, which a target still serves, so a machine one
+version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
@@ -716,6 +717,29 @@ a target still serves, so a machine one version behind keeps answering for the l
   there at another commit than `--base`'s is refused, never moved and never silently kept (drop `--base` to reuse it as
   it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
   main is skipped, so it stays at the commit `--base` named.
+- **Unpushed bases travel by `git bundle` (#407):** when `--base` (not `origin/<ref>`) names a commit in the clone of
+  `lane start`'s working directory that no `origin/*` ref there contains, the coordinator sends the commits origin lacks
+  as a bundle in the start's envelope and the target gets `--base <commit id>`. The bundle comes only from the start's
+  own repository: that clone's origin must be a network remote, and before the bundle leaves, `lane locate --start-cwd
+  <--cwd>` on the target names the repository `--cwd` is in by its normalized origin (`host/owner/repo`, the clone
+  locator's), with `--cwd` resolved as the start resolves it there (`~`, then the target's working directory, links
+  followed) however it is spelled, never read as an origin, and without walking the sources root; another origin there, a `--cwd` that is no checkout there, or a target on an interface below 4 refuses the start, and
+  only that path went out, no commit (run `lane start` from a checkout of the start's repository). The bundle is read
+  from `git bundle create -`'s output, never a file, and never past its 5 MB bound. There the bundle must come from a
+  clone of the same origin, arrive at interface 4, carry that one commit and need at least one commit the clone has;
+  a `--wt-branch` already there at another commit is refused before the bundle is unpacked. `git bundle verify` checks
+  it, after one `git fetch origin` when the clone lacks a commit it needs (asked of the object store, never of git's
+  wording; a failed fetch is named in the refusal); `git fetch <bundle>` (no submodule recursion) puts it in
+  `refs/loomatic/bundles/<start nonce>`, and that ref goes as soon as the worktree is made, or when the start fails.
+  Each refusal there comes before anything is made (`created: false`); a refused bundle leaves no ref. Nothing is
+  pushed, no remote is added and no push or receive hook runs. Refused here, before the start is sent: a shallow clone,
+  unpushed submodule or Git LFS changes, a commit no origin commit precedes, a bundle above 5 MB, an origin that is no
+  network remote; push the base to origin or start the lane locally. A base origin already has (or one the working
+  directory's clone does not know) goes as typed, as before. The coordinator needs Git 2.40 or later (`git check-attr
+  --source`). A start killed by a signal (no stop handler runs in a forwarded start) can leave a short-lived
+  `refs/loomatic/tmp/*` ref in the coordinator's clone or `refs/loomatic/bundles/<nonce>` in the clone there (a retry
+  of the same start removes its own); they hold no work: list them with `git for-each-ref refs/loomatic/` and remove
+  them with `git update-ref -d <ref>`.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.
@@ -735,13 +759,22 @@ starts from or to it are refused before any SSH or pane; an unreadable marker is
 lanes (existing lanes and local starts are never refused); (3) sync every machine and check each succeeded; (4) `lane
 remote resume` on each; (5) run the change's live check (one that must run paused uses its own `XDG_STATE_HOME`).
 
-**Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated coordinator to a
-machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding interface 2, this
-machine 3: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
+**Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated
+coordinator to a machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding
+interface 2, this machine 4: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
 updated machine is refused the same way, naming the coordinator to sync. Neither half-starts: no session, worktree,
 pane or record is made. Every other command (status, send, wait, watch, read, result, brief, put, close) keeps working
 in both directions, so lanes already running across the cutover stay reachable; a pending pointer is resolved only by
 an updated machine. Sync every machine (`forge-task finish` runs the post-merge sync on each saved one), then start.
+
+**Interface 4 (#407, a base's bundle).** A start without a base bundle is still sent at interface 3, so machines on 3
+and 4 start lanes on each other as before. A start whose base travels in a bundle needs 4 on both machines: the
+coordinator asks the target first (`lane locate`) and refuses before the bundle leaves when it speaks 3 ("box2 speaks
+forwarding interface 3, and a start with a base bundle needs 4 on both machines: sync the mux component on box2");
+a target on 3 refuses a start sent at 4 before reading it, and a target on 4 refuses a bundle sent at 3, so no
+machine ever ignores a bundle and starts from another commit. A machine on `main` before `lane locate` existed is
+named for the sync the same way.
+
 
 ### Placement
 

@@ -267,11 +267,17 @@ func ForwardedBase(repo, branch string, base *string) error {
 		}
 		return nil
 	}
+	return branchAt(repo, branch, *base, at)
+}
+
+// branchAt is the refusal of a forwarded start whose --wt-branch exists in repo at another commit than at, the commit
+// --base names (nil when the branch is absent or there).
+func branchAt(repo, branch, base, at string) error {
 	tip := commitOf(repo, "refs/heads/"+branch)
-	if tip != at {
+	if tip != "" && tip != at {
 		return Fail("--wt-branch %s already exists in %s at %s, and --base %s is %s: a forwarded start neither moves "+
 			"the branch nor ignores --base. Drop --base to reuse the branch as it is, or pick another branch name; "+
-			"nothing was created", branch, repo, cut(tip, 12), *base, cut(at, 12))
+			"nothing was created", branch, repo, cut(tip, 12), base, cut(at, 12))
 	}
 	return nil
 }
