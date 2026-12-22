@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/internal/clones/clonestest"
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
@@ -35,7 +36,7 @@ func TestNormalizeMatchesEveryFormOfOneGitHubOrGitLabURL(t *testing.T) {
 		t.Error(got)
 	}
 	for _, url := range []string{"", "/srv/repo.git", "./repo", "../repo", "~/repo", "file:///srv/repo.git",
-		"https://github.com/a/../b", "not a url"} {
+		"https://github.com/a/../b", "not a url", "git@host:a/./b", "host/./b", "https://github.com/./b"} {
 		if got := Normalize(url); got != "" {
 			t.Errorf("%q is local or no URL: %q", url, got)
 		}
@@ -330,5 +331,14 @@ func TestOnlyTheCheckoutsOwnConfigurationAndARealGitDirectoryCount(t *testing.T)
 	}
 	if IsPrimary(linked) || !IsPrimary(bare) {
 		t.Error("a .git symbolic link is no primary checkout")
+	}
+}
+
+// The one table lane, forge-task and Engram each run through their own entry point (#428).
+func TestNormalizePinsTheSharedOriginTable(t *testing.T) {
+	for _, entry := range clonestest.Origins {
+		if got := Normalize(entry[0]); got != entry[1] {
+			t.Errorf("Normalize(%q) = %q, want %q", entry[0], got, entry[1])
+		}
 	}
 }
