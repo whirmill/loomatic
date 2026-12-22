@@ -6,7 +6,7 @@ AI Ultra plan (`google-ai-ultra`, a Pi subscription provider: the user signs in 
 again every 7 days; no key is synced, and `installer/checks/check_pi_runtime.mjs` names a missing login); change it there, and
 explicit model/provider choices remain user-owned. The picker (`enabledModels`) offers
 Google AI Ultra Gemini 4 Neon, Hydrogen and Carbon, GPT-6 Luna through `openai-codex` (the ChatGPT plan's Codex
-service), Anthropic Claude Fable 5.1, Haiku 5.5, Opus 5.5, Sonnet 5.5, Opus 5.6 and Sonnet 5.6, OpenRouter DeepSeek V4.1 Flash, GPT-6.2 Sol, Claude Opus 5.5, Claude Haiku 5.5, Gemini 4 Neon and
+service), Anthropic Claude Fable 5.1, Haiku 5.5, Opus 5.5, Opus 5.6 and Sonnet 5.6 (Sonnet 5.6 replaces 5.5, owner decision 2026-12-22), OpenRouter DeepSeek V4.1 Flash, GPT-6.2 Sol, Claude Opus 5.5, Claude Haiku 5.5, Gemini 4 Neon and
 Gemini 3.8 Flash. The entries the picker dropped (Sol 6.1, Astra, GPT-5.6 Terra, Claude Opus 5, Sonnet 5 and
 Fable 5, OpenRouter MiMo V2.6 Flash and Qwen3 Coder Next, the `openai` sign-in GPT-6 Luna and the
 Z.ai GLM 5.3 models) are removed by hand where an earlier sync left them ([cleanup.md](cleanup.md)). Pi now has **no native
