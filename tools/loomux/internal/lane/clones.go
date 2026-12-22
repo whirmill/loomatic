@@ -469,7 +469,9 @@ func cloneHere(args CloneArgs) (int, error) {
 	var remotes []clones.Remote
 	for _, item := range args.Remotes {
 		name, remoteURL, found := strings.Cut(item, "=")
-		if !found { // never sent so by a coordinator: the whole item may be a URL with credentials
+		// A remote name never holds ':', '/' or '@': such a "name" is a URL whose credentials hold '=' (never sent so by
+		// a coordinator), so the whole item is redacted.
+		if !found || strings.ContainsAny(name, ":/@") {
 			return 0, Fail("--with-remote %s is no NAME=URL; nothing was done", jsonvalue.Quote(clones.Redact(item)))
 		}
 		remote := clones.Remote{Name: name, URL: remoteURL}

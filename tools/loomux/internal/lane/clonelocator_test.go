@@ -399,6 +399,13 @@ func TestARefusedForwardedRemoteNamesNoCredentialsAndANameOnce(t *testing.T) {
 		"NAME=URL") || strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("no name: refused=%v, leaked=%v", err != nil, err != nil && strings.Contains(err.Error(), "s3cret"))
 	}
+	// a credential URL whose password or query holds '=' is no NAME=URL either: never printed in clear
+	for _, item := range []string{"https://user:s3cret=@github.com/a/b", "https://user:s3cret@github.com/a/b?k=v"} {
+		_, err = cloneHere(CloneArgs{Origin: exampleOrigin, TimeoutMin: 1, Remotes: []string{item}})
+		if err == nil || !strings.Contains(err.Error(), "is no NAME=URL") || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: refused=%v, leaked=%v", item, err != nil, err != nil && strings.Contains(err.Error(), "s3cret"))
+		}
+	}
 }
 
 func TestCloneRefusesANaNInfiniteOrOverflowingTimeout(t *testing.T) {
