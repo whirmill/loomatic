@@ -114,6 +114,10 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 		strings.Join(named, ",") != "wr-live,wr-far,wr-old" {
 		t.Errorf("%v %v %v", vendors, named, err)
 	}
+	// A pending forwarded start of an archived name: its archive is another lane's.
+	if err := WritePending("wr-old", Target{Label: "box2"}, "n1", "", "/work", ""); err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
 		forGiven, authorGiven []string
 		words                 string
@@ -121,6 +125,7 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 		{[]string{"wr-bare"}, nil, "--for wr-bare: its start record records no model, so its vendor cannot be told: " +
 			"pass it with --author anthropic|google|openai instead"},
 		{[]string{"wr-none"}, nil, "--for wr-none: no lane of that name is recorded here (live, forwarded or archived)"},
+		{[]string{"wr-old"}, nil, "--for wr-old: its start forwarded to box2 is still pending"},
 		{[]string{"wr-pi"}, nil, "--for wr-pi: its start record records no model, so its vendor cannot be told"},
 		{[]string{"wr-live,"}, nil, "--for takes a comma-separated list with no empty item"},
 		{nil, []string{"open ai"}, "--author open ai: a vendor is anthropic, google, openai or another one's name"},

@@ -231,6 +231,13 @@ func ResolveAuthors(forGiven, authorGiven []string) (vendors, lanes []string, er
 		if !LaneName.MatchString(lane) {
 			return nil, nil, Fail("--for %s: no lane name (lowercase kebab, at most 32 characters)", lane)
 		}
+		if pending := PendingPointer(lane); pending != nil {
+			// A forwarded start of that name is not confirmed yet: an older archive of the name would tell another
+			// lane's vendor (#407).
+			return nil, nil, Fail("--for %s: its start forwarded to %s is still pending: resolve it with %s status "+
+				"first, or pass its authors' vendor with --author %s", lane, pending.Value("machine"), Tool,
+				strings.Join(KnownVendors, "|"))
+		}
 		kind, model, where, found := laneModel(lane)
 		if !found {
 			return nil, nil, Fail("--for %s: no lane of that name is recorded here (live, forwarded or archived): "+
