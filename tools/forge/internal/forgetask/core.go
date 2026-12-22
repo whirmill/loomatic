@@ -12,11 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
@@ -431,24 +431,6 @@ func poll[T any](a *app, read func() (T, error), done func(T) bool) (T, error) {
 
 func seconds(value float64) time.Duration { return time.Duration(value * float64(time.Second)) }
 
-var (
-	remotePattern = regexp.MustCompile(`^(?i:(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](.+?)(?:\.git)?/*)$`)
-	remoteName    = regexp.MustCompile(`^[a-z0-9._-]+(/[a-z0-9._-]+)+$`)
-)
-
-// normalizeRemote is `host/owner/repo`, lowercase, for a network remote; "" for a local path or file URL (the same as
-// engram's and the lane engine's, mirrored because forge-task is installed on its own).
-func normalizeRemote(url string) string {
-	if url == "" || strings.HasPrefix(url, "file:") || strings.HasPrefix(url, "/") || strings.HasPrefix(url, ".") {
-		return ""
-	}
-	match := remotePattern.FindStringSubmatch(pyStrip(url))
-	if match == nil {
-		return ""
-	}
-	name := strings.ToLower(match[1] + "/" + match[2])
-	if remoteName.MatchString(name) && !strings.Contains(name, "..") {
-		return name
-	}
-	return ""
-}
+// normalizeRemote is host/owner/repo, lowercase, for a network remote; "" for a local path, a file URL or no network
+// remote: the root clones package's, which lane and Engram match an origin by too (#428).
+func normalizeRemote(url string) string { return clones.Normalize(url) }
