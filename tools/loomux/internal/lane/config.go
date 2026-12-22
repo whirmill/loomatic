@@ -285,7 +285,8 @@ var LaneArgs = map[string][]string{}
 // engine of another version can speak another, in its own process, as the Python tests patch the module constant).
 // 3 (#407): a start is retry-safe (the caller's pending pointer and start nonce, the target's `created: false`, its
 // origin fetch and base refusal), so a start and a pending start's resolution need it on both sides; `lane locate`
-// and `lane clone`. 4 (#407): a start's base bundle (BundleInterface).
+// and `lane clone`. 4 (#407): a start's base bundle (BundleInterface) and the branch's holders on other machines
+// (start.holders, HoldersInterface: its target refuses a branch another machine holds), and an env-files.
 var ForwardInterface = func() int { return 4 }
 
 // ForwardInterfaceFloor is the oldest interface a target still serves, for every command but a start: a machine one
@@ -301,5 +302,11 @@ const StartInterfaceFloor = 3
 // refuses a bundle sent at an older one.
 const BundleInterface = 4
 
-// startInterface is the interface a start without a base bundle and the commands of interface 3 are sent at.
+// HoldersInterface is the interface a start carrying holders of its branch (start.holders, #407) needs on both
+// machines: a target on 3 would ignore them and admit a second writer of the branch, so the start is sent at it and a
+// target on 3 refuses it. A start whose holders are none is sent at StartInterfaceFloor like any other.
+const HoldersInterface = 4
+
+// startInterface is the interface a start carrying no base bundle and no holders, and the commands of interface 3,
+// are sent at.
 func startInterface() int { return min(ForwardInterface(), StartInterfaceFloor) }

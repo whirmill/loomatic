@@ -81,6 +81,8 @@ type parsed struct {
 	resultLines                                                             int
 	resultFileOpt                                                           *cli.Option
 	sendAsOpt                                                               map[string]*cli.Option
+	fetch                                                                   FetchArgs
+	fetchRepoOpt                                                            *cli.Option
 	locateOrigin                                                            string
 	locateStartCwd                                                          bool
 	envMachine                                                              string
@@ -194,6 +196,14 @@ func buildParser() *parsed {
 		"from the entry after the failed one)", "--route").Metavar("N")
 	p.rerouteReasonOpt = again.String(&p.rerouteReason, "why, when its last outcome is no recorded quota or credit "+
 		"failure (else refused)", "--reason").Metavar("TEXT")
+
+	fetcher := p.command("fetch", "bring a lane's branch here from its machine, fast-forward only", true)
+	fetcher.Arg(&p.fetch.Lane, "lane", cli.One, "a lane on another machine, running or closed (a left-behind record)")
+	fetcher.String(&p.fetch.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
+	fetcher.String(&p.fetch.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
+	fetcher.String(&p.fetch.Path, "the worktree path there, when its records name several", "--path").Metavar("P")
+	p.fetchRepoOpt = fetcher.String(&p.fetch.Repo, "this machine's clone to fetch into (default: the current "+
+		"directory's)", "--repo").Metavar("PATH")
 
 	listing := p.command("status", "name your own pane, list your lanes and what needs you", true)
 	listing.Flag(&p.all, "every recorded lane, not only yours (and your workspace's orphans)", "--all")

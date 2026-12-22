@@ -26,8 +26,8 @@ const (
 
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
-	"read": true, "result": true, "close": true, "status": true, "put": true, "locate": true, "clone": true,
-	"env-files": true}
+	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true, "locate": true,
+	"clone": true, "env-files": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -43,7 +43,8 @@ type Envelope struct {
 	Held    bool
 	Nonce   string
 	Local   bool
-	Paths   []string // the files' scratch copies here, once materialized (a start's base bundle names one by index)
+	Fetch   *jsonvalue.Object // a fetch's path, branch and the caller's commits (#407)
+	Paths   []string          // the files' scratch copies here, once materialized (a start's base bundle names one by index)
 	// Interface is the forwarding interface the caller sent it at (`lane forwarded --interface N`).
 	Interface int
 	// Payload is a command's own data object (env-files: wt-env's request), never materialized as a file nor read
@@ -149,7 +150,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 		return nil, envelopeError("unknown backend %s", jsonvalue.Repr(backend))
 	}
 	parts := map[string]*jsonvalue.Object{}
-	for _, name := range []string{"caller", "cursors", "expect", "start"} {
+	for _, name := range []string{"caller", "cursors", "expect", "start", "fetch"} {
 		value := data.Value(name)
 		if !jsonvalue.Truthy(value) {
 			parts[name] = jsonvalue.NewObject()
@@ -157,7 +158,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 		}
 		object, isObject := value.(*jsonvalue.Object)
 		if !isObject {
-			return nil, envelopeError("caller, cursors, expect and start must be objects")
+			return nil, envelopeError("caller, cursors, expect, start and fetch must be objects")
 		}
 		parts[name] = object
 	}
@@ -198,7 +199,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 	}
 	return &Envelope{Payload: payload, Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
 		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: jsonvalue.Truthy(data.Value("held")),
-		Nonce: nonce, Local: data.Value("local") == true}, nil
+		Nonce: nonce, Local: data.Value("local") == true, Fetch: parts["fetch"]}, nil
 }
 
 // jsonErrorText is a JSON decoding error as Python's json.JSONDecodeError says it (in short).
@@ -287,7 +288,7 @@ func staleLanes(envelope *Envelope) []string {
 // identityFields are what the caller's pointer keeps of this machine's record of a lane.
 var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "role_class", "depth",
 	"parent", "orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
-	"brief_result", "brief_writer", "authors", "review_for", "start_nonce"}
+	"brief_result", "brief_writer", "authors", "review_for", "start_nonce", "origin"}
 
 // recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
 func recordIdentity(lane string) any {
@@ -378,8 +379,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			ForwardInterface())
 	}
 	// An older caller's commands are still served (ForwardInterfaceFloor), but an env-files only at this interface
-	// (wt-env's, #411), and a start only at this interface or at 3 on 4 (they differ by the base bundle alone, which
-	// a start at 3 never carries: ReceiveBaseBundle refuses one). A newer caller's never.
+	// (wt-env's, #411), and a start only at this interface or at 3 on 4: they differ by the base bundle and the
+	// branch's holders, which a caller sends only at 4 (ReceiveBaseBundle refuses a bundle sent at 3; holders, never
+	// sent at 3, are honored however they come: LeftBehindHolder). A newer caller's never.
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")

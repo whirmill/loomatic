@@ -738,7 +738,8 @@ func startOnRoute(args *StartArgs, record, cwd, login string, coordinator, coord
 		verdict = AdmissionCheck(args.Name, args.Force, report)
 		if verdict.Refused == "" {
 			var err error
-			flight, err = Reserve(args.Name, "")
+			// Its branch and checkout, so a start of that branch to another machine sees it (#407).
+			flight, err = ReserveWith(args.Name, "", jsonvalue.NewObject("branch", strOrNone(args.WtBranch), "cwd", cwd))
 			return err
 		}
 		return nil
@@ -906,6 +907,15 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	generation := randomHex(8)
 	mux, err := CurrentBackend()
 	if err != nil {
+		return up, err
+	}
+	// Every refusal that needs no bundle comes before one is received: a refused start unpacks nothing here (#407).
+	if envelope != nil && args.WtBranch != "" {
+		if err := worktreeNames(args.WtBranch, args.Base); err != nil {
+			return up, err
+		}
+	}
+	if err := LeftBehindHolder(args.Name, cwd, args.WtBranch, envelope); err != nil { // one holder per branch (#407)
 		return up, err
 	}
 	releaseBase := func() {}
@@ -1095,7 +1105,8 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 		"generation", generation)
 	data.Update(PaneIdentity(mux, pane))
 	if args.WtBranch != "" {
-		data.Set("branch", args.WtBranch)
+		// Its repository's network origin (null for none): its coordinator's holder of the branch across machines.
+		data.Set("branch", args.WtBranch).Set("origin", strOrNone(shared.NormalizeRemote(GitOrigin(cwd))))
 	}
 	if args.Model != "" {
 		data.Set("model", args.Model)
@@ -1390,6 +1401,14 @@ func ForwardStart(args *StartArgs) (int, error) {
 		}
 		route.Set("nonce", nonce)
 		command := NewCommand(argv...)
+		if args.WtBranch != "" {
+			// Read after this start's own flight entry: its target's LeftBehindHolder (#407).
+			holders := leftBehindFor(args.WtBranch, args.Name)
+			route.Set("holders", holders)
+			if len(holders) > 0 {
+				command.Interface = ForwardInterface() // HoldersInterface: a target on 3 refuses it, never ignores them
+			}
+		}
 		if bundle != nil {
 			command.Interface = ForwardInterface() // BundleInterface: a target on 3 refuses it, never ignores the bundle
 			command.File(BundleFile(bundle))
@@ -1453,7 +1472,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return 0, walked
 	}
 	applyAnswer(started)
-	if err := ConfirmPending(args.Name, target, StartedHere(started, args.Name, nonce)); err != nil {
+	if err := ConfirmPending(args.Name, target, StartedHere(started, args.Name, nonce), args.WtBranch); err != nil {
 		keepPending = true
 		return 0, err
 	}
@@ -1479,8 +1498,14 @@ func StartedHere(answer *Answer, lane, nonce string) *jsonvalue.Object {
 	return identity
 }
 
-// ConfirmPending replaces the lane's pending pointer by its pointer: identity is the lane its start made there.
-func ConfirmPending(lane string, target Target, identity *jsonvalue.Object) error {
+// ConfirmPending replaces the lane's pending pointer by its pointer: identity is the lane its start made there, of
+// branch ("" for none). A start that reports another branch, a path that is not absolute and clean or an origin that
+// is not a normalized one is not taken: its pending pointer stays (#407).
+func ConfirmPending(lane string, target Target, identity *jsonvalue.Object, branch string) error {
+	if reason := identityRefusal(identity, branch); reason != "" {
+		return Fail("%s on %s reported %s: its pointer is not written, its pending pointer stays; read it there", lane,
+			target.Label, reason)
+	}
 	coordinator := jsonvalue.Str(identity.Value("coordinator"))
 	if !identity.Truthy("coordinator") {
 		coordinator = CoordinatorPane()
@@ -1488,8 +1513,32 @@ func ConfirmPending(lane string, target Target, identity *jsonvalue.Object) erro
 	if err := WritePointer(lane, target, identity, coordinator); err != nil {
 		return err
 	}
+	Supersede(target.Label, identity.Str("branch"), identity.Str("cwd")) // its pointer holds them again (#407)
 	DropPending(lane, jsonvalue.Str(identity.Value("start_nonce")))
 	return nil
+}
+
+// identityRefusal is why a target's record of a start of branch is not taken ("" when it is).
+func identityRefusal(identity *jsonvalue.Object, branch string) string {
+	theirs, _ := identity.Value("branch").(string)
+	if theirs != branch {
+		return fmt.Sprintf("branch %s, not %s", jsonvalue.Quote(theirs), jsonvalue.Quote(branch))
+	}
+	if branch == "" {
+		return ""
+	}
+	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") {
+		return fmt.Sprintf("an invalid branch %s", jsonvalue.Quote(branch))
+	}
+	if !cleanPath(identity.Str("cwd")) {
+		return fmt.Sprintf("an invalid worktree path %s", jsonvalue.Quote(identity.Str("cwd")))
+	}
+	if value, ok := identity.Get("origin"); ok && value != nil {
+		if origin, isText := value.(string); !isText || !validOrigin(origin) {
+			return fmt.Sprintf("an invalid origin %s", jsonvalue.Quote(jsonvalue.Str(value)))
+		}
+	}
+	return ""
 }
 
 // BranchHolder is who holds branch in cwd on machine label for another start than lane: a pending pointer or a start

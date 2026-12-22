@@ -104,7 +104,7 @@ func TestLocateFindsACloneByOriginHereAndOnASavedMachine(t *testing.T) {
 	if found.code != 0 || found.stdout != there+"\n" {
 		t.Fatal(found)
 	}
-	if !strings.Contains(fileText(f.calls), "ssh me@box: zsh -lc 'lane forwarded --interface 3'") {
+	if !strings.Contains(fileText(f.calls), "ssh me@box: zsh -lc 'lane forwarded --interface "+strconv.Itoa(startInterface())+"'") {
 		t.Fatal("not over the forwarding channel", fileText(f.calls))
 	}
 	asJSON := f.lane([]string{"locate", "https://github.com/example-user/example-repo", "--machine", "box2", "--json"}, sealed()...)
@@ -265,7 +265,7 @@ func TestARexHostLocatesAndClonesByItsOwnSourcesRoot(t *testing.T) {
 	if found := r.lane([]string{"locate", exampleOrigin, "--machine", "box2"}, sealed(env...)...); found.code != 0 || found.stdout != destination+"\n" {
 		t.Fatal(found)
 	}
-	if !strings.Contains(fileText(r.sshLog), "lane forwarded --interface 3") {
+	if !strings.Contains(fileText(r.sshLog), "lane forwarded --interface "+strconv.Itoa(startInterface())) {
 		t.Fatal(fileText(r.sshLog))
 	}
 }

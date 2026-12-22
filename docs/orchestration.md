@@ -330,7 +330,9 @@ record, cursors, `reserved/`); records are replaced atomically under the directo
 `.archive/<lane>-<generation>/` (`lane result` of a closed lane names the archived file; if the move fails, the lane is
 still released), then removes at most 20 archives older than `LANE_PRUNE_DAYS`, within 2 s. `lane prune [--days N]
 [--dry-run] [--json]` removes every older archive at once. Prune claims an archive (lock and rename) before removing
-it, so prunes never collide; it never touches a live lane's directory, the usage log or the machine-wide dot entries.
+it, so prunes never collide; it never touches a live lane's directory, the usage log or the machine-wide dot entries. It
+also lists the worktrees and branches closed lanes left on other machines ([left-behind
+records](#results-back-and-left-behind-records)) and removes none of them.
 
 ### Maintenance and session resume
 
@@ -681,9 +683,9 @@ A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'`
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route, a command's own
 payload: `env-files`' wt-env request, never written to a file there); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one), `lane locate` and `lane clone` need interface 3 on both machines, an `env-files` and a start carrying
-a base bundle interface 4; every other command is sent as interface 2, which a target still serves, so a machine one
-version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
+a pending one), `lane locate` and `lane clone` need interface 3 on both machines; an `env-files`, and a start carrying
+a base bundle or holders of its branch, interface 4; every other command is sent as interface 2, which a target still
+serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
@@ -751,6 +753,56 @@ version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
   different `--interface` is refused, naming the machine to sync.
 - `loomux-service … --machine <label>` runs the whole command there ([loomux-service](loomux.md#rex-service)).
 
+### Results back and left-behind records
+
+A lane on another machine works in its own worktree there; its commits come back only when the coordinator asks, and
+nothing it made there is lost when it closes or reroutes (#407).
+
+- **`lane fetch <lane> [--branch B] [--machine M] [--path P] [--repo PATH]`** brings the lane's branch into this
+  machine's clone (the current directory's, or `--repo`) as `refs/heads/<branch>`, fast-forward only: from its pointer
+  while the lane runs, from its left-behind record once it closed. Of the records of that lane name, only those of this
+  clone's repository (its normalized origin; a record whose origin is unknown or none stays a candidate) are taken;
+  several left are refused, each named, until `--branch`, `--machine` or `--path` (the worktree there) picks one. The
+  pointer's or record's branch and path are checked here (a branch name this accepts, an absolute clean path) before
+  anything is sent. The lane's machine checks first (a forwarded `fetch`, which changes nothing there): the worktree has
+  no uncommitted or untracked changes (`--untracked-files=normal`, whatever its status configuration says), no other
+  lane (for a closed lane's record, a running lane of the same name counts too), no running `loomux-job` and no
+  `loomux-service` that is not stopped, gone or exited works in it (a service whose state cannot be told refuses), and
+  the branch has not diverged from this machine's. Here a branch checked out in a worktree is refused, and the clone's
+  normalized origin must be the repository's there (`--repo` names the clone when that repository has no network
+  origin). When this clone has the commit already (a branch made from its `HEAD`), `git fetch . <commit>:refs/heads/<b>`
+  creates or moves it with nothing over SSH. Otherwise the commits travel as a `git bundle` of the branch, made there
+  and streamed back over the same SSH channel into a `0600` file of a private scratch directory, at most 256 MiB (over
+  that it is refused and removed), excluding the commits this machine has (only those this machine sent: a commit list
+  the other machine made up is dropped), then `git fetch <bundle> refs/heads/<b>:refs/heads/<b>`: no push, no added
+  remote, no hook, no `update-ref`, no background maintenance. A branch that moved between the check and the bundle is
+  refused (run it again). Uncommitted and ignored files never travel. A machine one version behind refuses the command
+  (sync it).
+- **Left-behind records.** `lane close` of a lane on another machine (and so `lane reroute`, which closes first, and
+  `wait`/`send --close-on-done`, which close it there at `RESULT: done`) removes no worktree or branch there. When the
+  lane had its own branch, this machine writes a record, under `<state dir>/.left-behind/`, before it drops the
+  pointer: lane, machine, origin (and whether it is known), branch, path, commit. The path is always the pointer's; the
+  target reports the commit and origin at the close, taken only when they are a full commit id and a normalized origin;
+  otherwise, and for a stale pointer (the lane already gone there, or a forwarded wait or watch that finds it gone),
+  the record keeps the pointer's origin and no commit. A pointer written before its machine reported its origin leaves
+  a record whose origin is unknown. A record that cannot be written keeps the pointer (a wait says so: `lane close`
+  writes it). A close that ends after a new start of the same branch and path there writes no record over that lane's
+  pointer.
+- **One holder per branch across machines.** A branch of a repository (its normalized origin) has one holder: a
+  left-behind record, a lane running on another machine (its pointer, which keeps the origin its machine reported), a
+  start there not confirmed (its pending pointer) or in flight, or a lane of this machine. A start of that branch here
+  is refused while another machine holds it, and so is a start forwarded to another machine (the coordinator sends
+  every holder of that branch in the start's envelope, `start.holders`, read after its own reservation; the target
+  compares its own clone's origin and refuses with `created: false`). Of two starts of one branch to two machines at
+  once, at least the later one sees the other's reservation and is refused. A holder whose repository this machine
+  cannot tell (a pending or in-flight start there, an older pointer or record) refuses as if it were the same one. A
+  start on the holder's own machine is the target's to judge (one writer per worktree); once it runs there, its
+  pointer replaces the record of that branch and path. A repository without a network origin is never matched across
+  machines. A target's start record is taken only for the branch it was asked for, an absolute clean path and a
+  normalized origin; otherwise its pointer is not written and the pending one stays.
+- **`lane prune`** lists the records (`--json`: `left_behind`) and never removes them; removing a worktree left on
+  another machine is `lane cleanup`'s, which comes later.
+
 ### Cutover
 
 A protocol change reaches every machine at once: (1) `lane remote pause "<reason>"` on every coordinator and target
@@ -767,8 +819,17 @@ pane or record is made. Every other command (status, send, wait, watch, read, re
 in both directions, so lanes already running across the cutover stay reachable; a pending pointer is resolved only by
 an updated machine. Sync every machine (`forge-task finish` runs the post-merge sync on each saved one), then start.
 
-**Interface 4 (#407, a base's bundle).** A start without a base bundle is still sent at interface 3, so machines on 3
-and 4 start lanes on each other as before. A start whose base travels in a bundle needs 4 on both machines: the
+**Interface 4 (#407, one holder per branch).** A start's target refuses a branch another machine holds (the holders
+its coordinator sends, `start.holders`: left-behind records, pointers, pending starts and starts in flight) and reports
+its repository's origin. A target on interface 3 would ignore the holders and admit a second writer, so a start that
+carries any is sent at 4 and refused by a target on 3 before it is read ("box2 speaks forwarding interface 3, this
+machine 4: sync the mux component on box2"); a start whose holders are none is sent at 3 (a target on 3 reports no
+origin, so that lane's pointer, and its record once closed, hold the branch with the repository unknown: a start of
+the branch on another machine is refused, never admitted). `lane fetch` needs the updated target; every other command
+keeps working in both directions.
+
+**Interface 4 (#407, a base's bundle).** A start carrying no base bundle and no holders is still sent at interface 3,
+so machines on 3 and 4 start lanes on each other as before. A start whose base travels in a bundle needs 4 on both machines: the
 coordinator asks the target first (`lane locate`) and refuses before the bundle leaves when it speaks 3 ("box2 speaks
 forwarding interface 3, and a start with a base bundle needs 4 on both machines: sync the mux component on box2");
 a target on 3 refuses a start sent at 4 before reading it, and a target on 4 refuses a bundle sent at 3, so no
@@ -838,7 +899,7 @@ this machine whatever placement decides (use it when the work needs this machine
   names it when it cannot); interrupted before the clone is claimed as kept, nothing is kept, and a stop that comes
   first makes nothing. Only a root or a coordinator lane runs it; `lane start` never clones.
 - **`wt-env push|status --machine M` (#411):** a repository's development `.env` files sent to, or compared with, the
-  clone the locator finds there, through `lane env-files` (interface 3, like `locate`; a target without the command is
+  clone the locator finds there, through `lane env-files` (interface 4 on both machines; a target without the command is
   named for the sync): [Development .env files](#development-env-files).
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane

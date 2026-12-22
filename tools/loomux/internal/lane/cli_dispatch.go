@@ -57,6 +57,12 @@ func (p *parsed) dispatch(command string) (int, error) {
 		return Close(p.closeArgs)
 	case "status":
 		return Status(p.all, p.asJSON), nil
+	case "fetch":
+		if Forwarded != nil {
+			return FetchThere(p.fetch.Lane)
+		}
+		p.fetch.RepoGiven = p.fetchRepoOpt.Given()
+		return Fetch(p.fetch)
 	case "prune":
 		if math.IsInf(p.days, 0) || math.IsNaN(p.days) || p.days < 0 {
 			return 0, argError("--days must be a finite number, not negative")

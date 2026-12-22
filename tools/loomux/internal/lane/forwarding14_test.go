@@ -249,6 +249,28 @@ func TestATargetRefusesMoreBundlesItCannotUseWithNothingCreated(t *testing.T) {
 		t.Error("a bundle was unpacked for a start refused anyway", held)
 	}
 	gitIn(t, "-C", r.clone, "branch", "-D", "feat/y")
+	// The branch is held on a third machine, or is no name a worktree takes: refused before the bundle is received,
+	// so neither its commits nor its receipt reach the clone there.
+	third := map[string]any{"holders": []any{map[string]any{"kind": "record", "lane": "fix-z", "machine": "box3",
+		"branch": "feat/y", "path": "/srv/wt-feat-y", "origin": bundleOrigin, "origin_known": true}}}
+	refusals := []struct {
+		name, branch, said string
+		extra              map[string]any
+	}{
+		{"held on box3", "feat/y", "--wt-branch feat/y of " + bundleOrigin + " is left on box3 by lane fix-z", third},
+		{"no branch name", "feat/y..z", "--wt-branch 'feat/y..z' is no branch name this accepts", nil},
+	}
+	for _, item := range refusals {
+		refused := w.forwardedBundleOf(ForwardInterface(), r.clone, item.branch, tip, good, nil, item.extra)
+		if trailer := trailerOf(refused); refused.code == 0 || trailer == nil || trailer["created"] != false ||
+			!strings.Contains(refused.stderr, item.said) {
+			t.Error(item.name, trailer, refused)
+		}
+		if hasObject(r.clone, tip) || strings.Contains(refused.stdout, "received in a bundle") ||
+			gitOut(r.clone, "for-each-ref", "refs/loomatic/") != "" || strings.Contains(fileText(w.calls), "wt ") {
+			t.Error(item.name, "a bundle was received for a start refused anyway", refused)
+		}
+	}
 	// The base check refuses after the bundle is in (origin has feat/y): its private ref goes, nothing is made.
 	gitIn(t, "-C", r.seed, "push", "-q", "origin", "main:feat/y")
 	gitIn(t, "-C", r.clone, "fetch", "-q", "origin")

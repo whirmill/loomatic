@@ -168,6 +168,9 @@ func ForwardClose(name string, record *jsonvalue.Object, args CloseArgs) (bool, 
 		return false, "", err
 	}
 	if answer.Refused() == "stale" {
+		if err := LeaveBehind(name, record, nil); err != nil { // its worktree and branch may still be there (#407)
+			return false, "", Fail("its left-behind record could not be written (%s): its pointer stays", osErrorText(err))
+		}
 		DropPointer(name, record)
 		return false, fmt.Sprintf("%s: its pointer here was stale (the lane is gone on %s, or the name is another "+
 			"lane's there): dropped, nothing was closed there", name, jsonvalue.Str(record.Value("machine"))), nil
@@ -178,6 +181,11 @@ func ForwardClose(name string, record *jsonvalue.Object, args CloseArgs) (bool, 
 	applyAnswer(answer)
 	records := answer.Trailer.Object("records")
 	if answer.Code == 0 && records.Value(name) == nil {
+		// Its worktree and branch stay there: this machine records them before it drops the pointer (#407).
+		if err := LeaveBehind(name, record, answer.Trailer.Object("left_behind").Value(name)); err != nil {
+			return false, "", Fail("closed on %s, but its left-behind record could not be written (%s): its pointer "+
+				"stays", jsonvalue.Str(record.Value("machine")), osErrorText(err))
+		}
 		DropPointer(name, record)
 		return true, "", nil
 	}
@@ -250,7 +258,7 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 		}
 	}
 	if identity := StartedHere(answer, lane, nonce); identity != nil {
-		if err := ConfirmPending(lane, target, identity); err != nil {
+		if err := ConfirmPending(lane, target, identity, pending.Str("branch")); err != nil {
 			return "", err
 		}
 		return pendingConfirmed, nil
@@ -425,7 +433,9 @@ type Pending struct {
 	Who    string
 }
 
-// Take writes the records of the delivered outcome here.
+// Take writes the records of the delivered outcome here. A lane gone there (closed by --close-on-done, or by hand)
+// leaves its left-behind record here before its pointer goes; a record that cannot be written keeps the pointer
+// (#407).
 func (p *Pending) Take() {
 	applyAnswer(p.Answer)
 	deliveries := p.Answer.Trailer.Value("deliveries")
@@ -437,6 +447,11 @@ func (p *Pending) Take() {
 	records := p.Answer.Trailer.Object("records")
 	for _, lane := range p.Lanes {
 		if value, ok := records.Get(lane); ok && value == nil && p.Record != nil {
+			if err := LeaveBehind(lane, p.Record, p.Answer.Trailer.Object("left_behind").Value(lane)); err != nil {
+				fmt.Fprintf(stderr, "%s: its left-behind record could not be written (%s): its pointer stays; %s close "+
+					"%s writes it\n", lane, osErrorText(err), Tool, lane)
+				continue
+			}
 			DropPointer(lane, p.Record)
 		}
 	}

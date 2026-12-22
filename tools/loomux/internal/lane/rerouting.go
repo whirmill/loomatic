@@ -339,8 +339,13 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 			return 0, FailCode(3, "%s was closed and restarted on its role's next route, but stopped before any prompt: "+
 				"%s. Handle that first, %s", name, failure.Message, then)
 		}
-		return 0, FailCode(failure.Code, "%s was closed, but its restart failed: %s. Its worktree is kept; start it "+
-			"again yourself (%s)", name, failure.Message, shared.Join(append([]string{Tool}, argv...)))
+		kept := "Its worktree is kept"
+		if remote != nil && remote.Truthy("branch") {
+			kept = fmt.Sprintf("Its worktree and branch are kept on %s, recorded here (%s prune lists them; %s fetch %s "+
+				"brings the branch here)", jsonvalue.Str(remote.Value("machine")), Tool, Tool, name)
+		}
+		return 0, FailCode(failure.Code, "%s was closed, but its restart failed: %s. %s; start it again yourself (%s)",
+			name, failure.Message, kept, shared.Join(append([]string{Tool}, argv...)))
 	}
 	if started != 0 {
 		return started, nil

@@ -6,6 +6,7 @@ package lane
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -47,7 +48,7 @@ func TestTheLabelIsNotTheHostNameAndOneFixedCommandCrossesSSH(t *testing.T) {
 	f := newForward(t)
 	f.start("fix-x", nil, "FAKE_SAVED_TARGET=me@box.example")
 	argvs := f.sshArgvs()
-	if len(argvs) != 1 || !contains(argvs[0], "me@box.example") || contains(argvs[0], "box2") || lastOf(argvs[0]) != "zsh -lc 'lane forwarded --interface 3'" {
+	if len(argvs) != 1 || !contains(argvs[0], "me@box.example") || contains(argvs[0], "box2") || lastOf(argvs[0]) != "zsh -lc 'lane forwarded --interface "+strconv.Itoa(startInterface())+"'" {
 		t.Fatal(argvs)
 	}
 	if status := f.lane([]string{"status"}); status.code != 0 || !strings.Contains(status.stdout, "fix-x  w1:p2  on box2  claude") {
