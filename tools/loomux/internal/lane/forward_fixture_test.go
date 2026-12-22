@@ -127,7 +127,8 @@ func (f *forward) laneIn(dir string, args []string, extra ...string) laneRun {
 
 func (f *forward) spawn(args []string, extra ...string) *spawned {
 	f.t.Helper()
-	return spawnProgram(f.t, f.laneBin, args, f.env(extra...), false)
+	// In its own session, so the test's end stops the forwarded start's ssh and peer processes with it (#425).
+	return spawnProgram(f.t, f.laneBin, args, f.env(extra...), true)
 }
 
 // with is extra environment entries plus a constants override for one run.

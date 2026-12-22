@@ -26,7 +26,7 @@ const (
 
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
-	"read": true, "result": true, "close": true, "status": true, "put": true}
+	"read": true, "result": true, "close": true, "status": true, "put": true, "locate": true, "clone": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -421,7 +421,7 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	Overlay = overlay
 	lanes := namedLanes(envelope)
 	if envelope.Held {
-		AtStop = append(AtStop, func() { forwardedCleanup(scratch, lanes) })
+		atStop(func() { forwardedCleanup(scratch, lanes) })
 		installStop(func(sig os.Signal) {
 			runAtStop()
 			os.Exit(128 + int(sig.(syscall.Signal)))
