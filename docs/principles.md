@@ -463,6 +463,16 @@ Loomatic, with a `loomatic-overlay.toml` listing them. `installer/sync install -
 replacing the installed copies with backups, but only to an allow-list of machine-local targets, and it
 refuses secrets outright: secrets and logins stay in local files only.
 
+A project's development `.env` files are the one exception, by owner decision (2026-12-22, issue #411), replacing the
+earlier rule that secrets are never copied between machines: `wt-env` copies them from the primary checkout into a
+worktree on the same machine, and they may be copied between the owner's own saved machines over the existing SSH
+channel (`wt-env push`, delivery 2 of #411; never automatic). They never enter the repository, an overlay, a log or
+Loomatic's state metadata (the hydrate snapshots and the archive records): those record only key names and digests
+keyed with a per-machine random key (HMAC-SHA256, `~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a
+value nor a file's plain hash. The one place values are kept is `~/.local/state/loomatic/env-pending`: an archived
+diverged file, byte for byte the worktree's, mode 0600, which stays on its machine. Templates and files naming staging
+or production are never copied. No secret service is involved (Loomatic never runs 1Password's `op`).
+
 **Why.** Anyone can clone and install the repository without inheriting another person's identity, keys or
 accounts, and the author can publish it without leaking them.
 
@@ -489,6 +499,14 @@ putting secrets in an overlay, even a private one.
 - `contracts/common/work.md`: agents never print credentials, read only the fields they need from data that
   may hold secrets, and mask values.
 - `AGENTS.md`, Security section. No script scans commits for secrets: that part is a rule, not a check.
+- `tools/helpers/internal/wtenv/wtenv_test.go`: wt-env copies only gitignored, untracked, non-template,
+  non-staging/production `.env` files, byte for byte at 0600, never overwriting; a sentinel value appears in no
+  output or state file (`TestSentinelValueAppearsInNoOutputOrStateFile`); wt-hydrate's deny list is unchanged
+  (`TestWtHydrateDenyListIsUnchanged`); it never writes or reads through a symbolic link
+  (`TestHydrateNeverWritesThroughASymlinkedDirectory`, `TestCheckNeverReadsThroughASymlinkedPrimaryDirectory`) and
+  records no plain file hash (`TestJSONOutputHoldsNoPlainFileHash`). `tools/forge/internal/forgetask/envguard_test.go`:
+  `forge-task finish` keeps a worktree whose diverged `.env` files are not archived or cannot be read, and fails closed
+  without HOME or git (`TestEnvGuardFailsClosedWithoutHomeOrGit`).
 
 ## 6. Fail closed where a mistake is expensive
 

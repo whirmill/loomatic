@@ -139,6 +139,24 @@ only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn 
 heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
 `.worktreeinclude`; it runs `npm ci`.
 
+### Development .env files
+
+`wt-hydrate` never copies secrets, and `lane start` never hydrates them either. When a lane's task needs the project's
+development `.env` files, the coordinator runs `wt-env hydrate` in the lane's worktree (`--dry-run` plans only, #411):
+it copies the primary checkout's gitignored, untracked `.env`, `.env.*` and `*.env` files byte for byte at mode 0600,
+never over an existing file, never a template (`.example`, `.sample`, `.template`, `.tpl`, `.dist`) or a staging or
+production file, and only where the worktree's Git ignores the path. A worktree may then change them: `wt-env check`
+lists by key name what it added or changed and the template keys it lacks (exit 3 when it holds keys the primary
+checkout does not), `wt-env archive` keeps its diverged files in
+`~/.local/state/loomatic/env-pending/<org>/<repo>/<branch>/<path>` (each of `<org>`, `<repo>` and `<branch>` one
+directory, `/` written `%2F`: `feat%2Fx`, a GitLab `group%2Fsub`; an earlier archive kept as
+`<path>.replaced-<time>`, then `-1`, `-2`, never overwritten), and `wt-env pending` lists them for the owner to apply
+by hand. `forge-task finish` refuses to remove a worktree whose diverged `.env` files are not archived, or cannot be
+read, before merging and again under the wt-env lock right before the removal: rerun it with `--archive-env` or
+`--discard-env`. No read or write goes through a symbolic link. Values are never printed, logged or recorded in state
+metadata (snapshots, records: key names and per-machine keyed digests); only the archived copies in `env-pending`
+hold them (0600).
+
 ## 3. Assignment, result file and checkpoints
 
 A delegated root loads its own instructions, not the coordinator's conversation: whatever it must do or avoid is in its

@@ -58,6 +58,7 @@ env:
     loomux tools/loomux/cmd/loomux
     rex-app-settings tools/helpers/cmd/rex-app-settings darwin
     via-egress tools/helpers/cmd/via-egress
+    wt-env tools/helpers/cmd/wt-env
     wt-hydrate tools/helpers/cmd/wt-hydrate
   # The archive's links: `<name> <command>`, a relative symlink in bin/: the manifest's links and every go sync root
   # whose target is not its package's name (none since loomem, #334).
