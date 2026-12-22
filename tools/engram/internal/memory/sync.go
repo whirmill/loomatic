@@ -336,7 +336,7 @@ func (a *app) throttleKey(root, cwd string, repo *Repo) (string, error) {
 			return "", err
 		}
 		resolved := resolve(common, a.cwd)
-		repo = &Repo{ID: digestString(resolved), Origin: normalizeRemote(origin)}
+		repo = &Repo{ID: digestString(resolved), Origin: normalizeRemote(origin), LegacyOrigin: legacyOrigin(origin)}
 	}
 	if origin := storeInfo(root, repo, "project", false).Origin; origin != "" {
 		return origin, nil

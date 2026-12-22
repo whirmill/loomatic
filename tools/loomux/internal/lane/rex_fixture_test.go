@@ -31,6 +31,7 @@ type rexFixture struct {
 	state, log, laneBin                          string
 	constants                                    map[string]any
 	fixed, dropped                               []string // a suite's own settings; variable prefixes it drops
+	workdir                                      string   // lane's working directory ("": tmp)
 }
 
 func newRexFixture(t *testing.T) *rexFixture {
@@ -140,7 +141,7 @@ func (r laneRun) String() string {
 func (f *rexFixture) lane(args []string, extra ...string) laneRun {
 	f.t.Helper()
 	command := exec.Command(f.laneBin, args...)
-	command.Env, command.Dir = f.env(extra...), f.tmp
+	command.Env, command.Dir = f.env(extra...), orDefault(f.workdir, f.tmp)
 	var out, errOut bytes.Buffer
 	command.Stdout, command.Stderr = &out, &errOut
 	if err := command.Start(); err != nil {

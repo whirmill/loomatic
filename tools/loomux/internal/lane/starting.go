@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -217,10 +218,11 @@ func skippedText(skipped []skip) string {
 	return strings.Join(parts, "; ")
 }
 
-// TakenRecord is the record's `route`: the entry taken (1-based), the chain's length and every skip; nil for entry 1
-// unskipped.
+// TakenRecord is the record's `route`: the entry taken (1-based), the chain's length and every skip, and for a
+// same-vendor fallback (#415) same_vendor_fallback true and its note; nil for entry 1 unskipped.
 func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
-	if index == 0 && len(skipped) == 0 {
+	fallback := sameVendorTaken(plan, index)
+	if index == 0 && len(skipped) == 0 && !fallback {
 		return nil
 	}
 	items := []any{}
@@ -231,15 +233,48 @@ func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 	if plan.Mode == "pinned" {
 		record.Set("by", plan.OffReason)
 	}
+	if fallback {
+		record.Set("same_vendor_fallback", true).Set("note", sameVendorWhy)
+	}
 	return record
+}
+
+// withDeferred is a walk's skips as the start taking index reports them: with every same-vendor fallback before index
+// in the chain that the walk deferred and has not tried (left: the walk's entries after index), last, so a route
+// taken after one says why it was passed over (#415).
+func withDeferred(plan *RoutePlan, left []int, index int, skipped []skip) []skip {
+	passed := append([]skip{}, skipped...)
+	for _, later := range left {
+		if plan.Deferred[later] && later < index {
+			route := plan.Routes[later]
+			passed = append(passed, skip{route, deferredWhy(ModelVendor(route.Model))})
+		}
+	}
+	return passed
+}
+
+// deferredWhy is why a walk passed over a same-vendor fallback it deferred (#415).
+func deferredWhy(vendor string) string {
+	return "vendor " + vendor + " is the authors': deferred until no cross-vendor subscription route is available " +
+		"(principle 8)"
+}
+
+// sameVendorTaken is whether an auto walk takes index as its same-vendor fallback (#415).
+func sameVendorTaken(plan *RoutePlan, index int) bool {
+	return plan.Mode == "auto" && plan.Deferred[index]
 }
 
 // announce is what a start on index prints once it runs: one FALLBACK: line, the billing line, the route line.
 func announce(plan *RoutePlan, index int, skipped []skip, answer CheckAnswer) {
-	if index != 0 {
+	if fallback := sameVendorTaken(plan, index); index != 0 || fallback {
 		why := orDefault(plan.OffReason, "None")
 		if len(skipped) > 0 {
 			why = "skipped " + skippedText(skipped)
+		}
+		if fallback && len(skipped) > 0 {
+			why += "; " + sameVendorWhy
+		} else if fallback {
+			why = sameVendorWhy
 		}
 		fmt.Fprintf(stdout, "FALLBACK: role %s: %s -> route %d/%d %s: %s\n", plan.Role, plan.Primary().Shown(), index+1,
 			len(plan.Routes), plan.Routes[index].Shown(), why)
@@ -299,13 +334,14 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		return answer, goOn(answer, func() { announce(plan, index, nil, answer) })
 	}
 	var skipped []skip
+	order := plan.WalkOrder()
 	for index, why := range plan.FirstWhys {
-		skipped = append(skipped, skip{plan.Routes[index], why})
-	}
-	for index, route := range plan.Routes {
-		if index < plan.First {
-			continue
+		if !slices.Contains(order, index) { // an earlier same-vendor fallback a reroute walks again (#415)
+			skipped = append(skipped, skip{plan.Routes[index], why})
 		}
+	}
+	for at, index := range order {
+		route := plan.Routes[index]
 		if why, ok := plan.Skip[index]; ok {
 			skipped = append(skipped, skip{route, why})
 			continue
@@ -315,7 +351,8 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 			continue
 		}
 		Take(&args.RoleArgs, route)
-		args.RouteTaken = TakenRecord(plan, index, skipped)
+		passed := withDeferred(plan, order[at+1:], index, skipped)
+		args.RouteTaken = TakenRecord(plan, index, passed)
 		answer, err := check(args)
 		if err != nil {
 			switch {
@@ -331,8 +368,7 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 			}
 			return answer, err
 		}
-		shown, at := append([]skip{}, skipped...), index
-		err = goOn(answer, func() { announce(plan, at, shown, answer) })
+		err = goOn(answer, func() { announce(plan, index, passed, answer) })
 		if isKind(err, startupQuotaErr) {
 			fmt.Fprintf(stdout, "%s; the walk goes on\n", errText(err))
 			skipped = append(skipped, skip{route, asLane(err).Reason})
@@ -719,7 +755,8 @@ func startOnRoute(args *StartArgs, record, cwd, login string, coordinator, coord
 		verdict = AdmissionCheck(args.Name, args.Force, report)
 		if verdict.Refused == "" {
 			var err error
-			flight, err = Reserve(args.Name, "")
+			// Its branch and checkout, so a start of that branch to another machine sees it (#407).
+			flight, err = ReserveWith(args.Name, "", jsonvalue.NewObject("branch", strOrNone(args.WtBranch), "cwd", cwd))
 			return err
 		}
 		return nil
@@ -889,6 +926,24 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if err != nil {
 		return up, err
 	}
+	// Every refusal that needs no bundle comes before one is received: a refused start unpacks nothing here (#407).
+	if envelope != nil && args.WtBranch != "" {
+		if err := worktreeNames(args.WtBranch, args.Base); err != nil {
+			return up, err
+		}
+	}
+	if err := LeftBehindHolder(args.Name, cwd, args.WtBranch, envelope); err != nil { // one holder per branch (#407)
+		return up, err
+	}
+	releaseBase := func() {}
+	if envelope != nil {
+		release, err := ReceiveBaseBundle(cwd, envelope, args)
+		if err != nil {
+			return up, err
+		}
+		releaseBase = release
+		defer release()
+	}
 	if envelope != nil && args.WtBranch != "" {
 		if err := ForwardedBase(cwd, args.WtBranch, args.Base); err != nil {
 			return up, err
@@ -936,6 +991,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			return up, Fail("worktree for %s: %s", args.WtBranch, why)
 		}
 		cwd = jsonvalue.Str(tree.Value("path"))
+		releaseBase() // the branch holds the base commit now: its private bundle ref goes (#407)
 		line := fmt.Sprintf("worktree: %s %s at %s", jsonvalue.Str(tree.Value("action")), jsonvalue.Str(tree.Value("branch")), cwd)
 		if tree.Truthy("base") {
 			line += " from " + jsonvalue.Str(tree.Value("base"))
@@ -1066,7 +1122,8 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 		"generation", generation)
 	data.Update(PaneIdentity(mux, pane))
 	if args.WtBranch != "" {
-		data.Set("branch", args.WtBranch)
+		// Its repository's network origin (null for none): its coordinator's holder of the branch across machines.
+		data.Set("branch", args.WtBranch).Set("origin", strOrNone(shared.NormalizeRemote(GitOrigin(cwd))))
 	}
 	if args.Model != "" {
 		data.Set("model", args.Model)
@@ -1202,7 +1259,9 @@ func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]str
 // entry and the name's claim hold the name against any other start here; a pending pointer, written before anything
 // is forwarded, holds the name and the branch until the target answers; the pointer replaces it once a lane of this
 // start (its nonce) runs there, even when the start then failed, and it goes when nothing ran there. A timeout or a
-// dropped connection leaves it pending: `lane status` resolves it, never a second start.
+// dropped connection leaves it pending: `lane status` resolves it, never a second start. A --base commit origin lacks
+// travels in a bundle from the clone of this process's working directory (MakeBaseBundle), only once the target says
+// --cwd there is a clone of that clone's origin and it speaks BundleInterface (BundleTarget).
 func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
@@ -1214,6 +1273,18 @@ func ForwardStart(args *StartArgs) (int, error) {
 	target, err := Resolve(args.Machine)
 	if err != nil {
 		return 0, err
+	}
+	var bundle *BaseBundle // the --base commit origin lacks, sent in the start's envelope (#407)
+	if args.WtBranch != "" && args.Base != nil {
+		here, _ := os.Getwd()
+		if bundle, err = MakeBaseBundle(here, args.WtBranch, *args.Base); err != nil {
+			return 0, err
+		}
+		if bundle != nil {
+			if err := BundleTarget(target, args.Cwd, bundle); err != nil {
+				return 0, err
+			}
+		}
 	}
 	session := ""
 	if args.Workspace == "" {
@@ -1262,6 +1333,14 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	if reason := recorded(); reason != "" { // a start that ended while this one waited for the claim
 		return 0, Fail("%s", reason)
+	}
+	if bundle != nil { // said once admitted here: a start refused before travels nowhere
+		commits := fmt.Sprintf("%d commits", bundle.Commits)
+		if bundle.Commits == 1 {
+			commits = "1 commit"
+		}
+		fmt.Fprintf(stdout, "base %s (%s) is not on origin: it travels to %s in a bundle (%s, %d bytes)\n",
+			bundle.Ref, cut(bundle.Commit, 12), target.Label, commits, len(bundle.Data))
 	}
 	nonce, coordinator := tokenHex(16), CoordinatorPane()
 	if Sub != nil {
@@ -1317,6 +1396,10 @@ func ForwardStart(args *StartArgs) (int, error) {
 			{"--wt-branch", nonEmpty(args.WtBranch, args.WtBranch != "")}, {"--base", args.Base}, {"--resume", args.Resume}}
 		for _, item := range optional {
 			if item.value != nil {
+				if item.flag == "--base" && bundle != nil {
+					argv = append(argv, item.flag, bundle.Commit) // the commit, never a name that may differ there
+					continue
+				}
 				argv = append(argv, item.flag, *item.value)
 			}
 		}
@@ -1351,6 +1434,20 @@ func ForwardStart(args *StartArgs) (int, error) {
 		}
 		route.Set("nonce", nonce)
 		command := NewCommand(argv...)
+		if args.WtBranch != "" {
+			// Read after this start's own flight entry: its target's LeftBehindHolder (#407).
+			holders := leftBehindFor(args.WtBranch, args.Name)
+			route.Set("holders", holders)
+			if len(holders) > 0 {
+				command.Interface = ForwardInterface() // HoldersInterface: a target on 3 refuses it, never ignores them
+			}
+		}
+		if bundle != nil {
+			command.Interface = ForwardInterface() // BundleInterface: a target on 3 refuses it, never ignores the bundle
+			command.File(BundleFile(bundle))
+			route.Set("base_bundle", jsonvalue.NewObject("file", len(command.Files)-1, "commit", bundle.Commit, "ref",
+				bundle.Ref, "origin", bundle.Origin))
+		}
 		command.Lanes, command.Start = []string{args.Name}, route
 		if session != "" {
 			command.Caller = jsonvalue.NewObject("session", session)
@@ -1422,7 +1519,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return 0, walked
 	}
 	applyAnswer(started)
-	if err := ConfirmPending(args.Name, target, StartedHere(started, args.Name, nonce)); err != nil {
+	if err := ConfirmPending(args.Name, target, StartedHere(started, args.Name, nonce), args.WtBranch); err != nil {
 		keepPending = true
 		return 0, err
 	}
@@ -1448,8 +1545,14 @@ func StartedHere(answer *Answer, lane, nonce string) *jsonvalue.Object {
 	return identity
 }
 
-// ConfirmPending replaces the lane's pending pointer by its pointer: identity is the lane its start made there.
-func ConfirmPending(lane string, target Target, identity *jsonvalue.Object) error {
+// ConfirmPending replaces the lane's pending pointer by its pointer: identity is the lane its start made there, of
+// branch ("" for none). A start that reports another branch, a path that is not absolute and clean or an origin that
+// is not a normalized one is not taken: its pending pointer stays (#407).
+func ConfirmPending(lane string, target Target, identity *jsonvalue.Object, branch string) error {
+	if reason := identityRefusal(identity, branch); reason != "" {
+		return Fail("%s on %s reported %s: its pointer is not written, its pending pointer stays; read it there", lane,
+			target.Label, reason)
+	}
 	coordinator := jsonvalue.Str(identity.Value("coordinator"))
 	if !identity.Truthy("coordinator") {
 		coordinator = CoordinatorPane()
@@ -1467,8 +1570,32 @@ func ConfirmPending(lane string, target Target, identity *jsonvalue.Object) erro
 	if err := WritePointer(lane, target, identity, coordinator); err != nil {
 		return err
 	}
+	Supersede(target.Label, identity.Str("branch"), identity.Str("cwd")) // its pointer holds them again (#407)
 	DropPending(lane, jsonvalue.Str(identity.Value("start_nonce")))
 	return nil
+}
+
+// identityRefusal is why a target's record of a start of branch is not taken ("" when it is).
+func identityRefusal(identity *jsonvalue.Object, branch string) string {
+	theirs, _ := identity.Value("branch").(string)
+	if theirs != branch {
+		return fmt.Sprintf("branch %s, not %s", jsonvalue.Quote(theirs), jsonvalue.Quote(branch))
+	}
+	if branch == "" {
+		return ""
+	}
+	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") {
+		return fmt.Sprintf("an invalid branch %s", jsonvalue.Quote(branch))
+	}
+	if !cleanPath(identity.Str("cwd")) {
+		return fmt.Sprintf("an invalid worktree path %s", jsonvalue.Quote(identity.Str("cwd")))
+	}
+	if value, ok := identity.Get("origin"); ok && value != nil {
+		if origin, isText := value.(string); !isText || !validOrigin(origin) {
+			return fmt.Sprintf("an invalid origin %s", jsonvalue.Quote(jsonvalue.Str(value)))
+		}
+	}
+	return ""
 }
 
 // BranchHolder is who holds branch in cwd on machine label for another start than lane: a pending pointer or a start
@@ -1582,7 +1709,7 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
-	if err := forwardedReviewRefusal(args); err != nil {
+	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route)); err != nil {
 		return err
 	}
 	if args.Role != "" {
@@ -1596,10 +1723,27 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	return nil
 }
 
+// forwardedSameVendor is whether a forwarded start's envelope says the coordinator's walk took its route as the
+// same-vendor fallback (#415): its taken entry says so, on a routed start with no explicit flag and no pin; anything
+// else (an envelope from a binary before it, a pinned or explicit start) is no fallback, so fails closed. Whatever the
+// envelope says, the fallback is a fresh subscription route: never on --resume (a pin of its own harness) and never
+// a metered route (checkedSameVendor refuses the flag there in a table).
+func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object) bool {
+	if args.Resume != nil || meteredEntry(Route{Kind: args.Kind, Model: args.Model}) {
+		return false
+	}
+	taken, ok := route.Value("taken").(*jsonvalue.Object)
+	if !ok || taken.Value("same_vendor_fallback") != true || taken.Has("by") || route.Value("routed") != true {
+		return false
+	}
+	explicit, isList := route.Value("explicit").([]any)
+	return isList && len(explicit) == 0
+}
+
 // forwardedReviewRefusal is the target's own author check of a forwarded start of a review-class role (#415), as
 // orchestratorRefusal is its own model check: a review start names its authors, and its model is of a known vendor
-// other than theirs.
-func forwardedReviewRefusal(args *StartArgs) error {
+// other than theirs, unless the coordinator's walk took it as the same-vendor fallback (fallback).
+func forwardedReviewRefusal(args *StartArgs, fallback bool) error {
 	if args.Class != ClassReview {
 		return nil
 	}
@@ -1620,7 +1764,7 @@ func forwardedReviewRefusal(args *StartArgs) error {
 		return Fail("the forwarded review start of %s: model %s is of no known vendor, so it cannot be told apart "+
 			"from the authors' %s (docs/principles.md, principle 8); nothing was started here", args.Name,
 			jsonvalue.Quote(args.Model), authorsNamed(args.Authors, args.ReviewFor))
-	case contains(args.Authors, vendor):
+	case contains(args.Authors, vendor) && !fallback:
 		return Fail("the forwarded review start of %s: model %s is of the authors' %s: a review is never of its "+
 			"authors' vendor (docs/principles.md, principle 8); nothing was started here", args.Name, args.Model,
 			authorsNamed(args.Authors, args.ReviewFor))

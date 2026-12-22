@@ -95,12 +95,6 @@ func healthOf(object *jsonvalue.Object) placement.Health {
 	return health
 }
 
-// envGit is envfiles' Git: git -C dir args, bounded.
-func envGit(dir string, args ...string) (string, int, error) {
-	code, out, _, err := runText(append([]string{"git", "-C", dir}, args...), 30*time.Second, nil)
-	return out, code, err
-}
-
 // EnvFileNames are the development .env files of the checkout at dir (gitignored, untracked, no template, staging or
 // production file): their paths only, never a byte of them.
 func EnvFileNames(dir string) ([]string, error) {
@@ -233,32 +227,49 @@ func originBase(repo string, base *string) (*string, string) {
 	return &commit, ""
 }
 
-// holderOf is the machine holding branch of origin for another start than lane: a start in flight, a pending pointer
-// or a lane's pointer here naming them (machine "" is this one: an entry's null, never "None"); inFlight for a start
-// still on its way (its machine may yet change: never a place to send another start to); ok false for none.
+// holderOf is the machine holding branch of origin for another start than lane, read from branchHolders: the one
+// source of what holds a branch (#407), the same one a start's own refusal (LeftBehindHolder) and its target's (the
+// holders it carries) read. A left-behind record, a lane (a pointer, or a lane here), a pending pointer or a start in
+// flight; one whose repository this machine cannot tell holds it too (fail closed: it may be this one). machine "" is
+// this one; inFlight for a start still on its way (its machine may yet change: never a place to send another start
+// to), which wins over a settled holder; ok false for none.
 func holderOf(lane, origin, branch string) (machine, who string, inFlight, ok bool) {
 	if branch == "" || origin == "" {
 		return "", "", false, false
 	}
-	same := func(name string, record *jsonvalue.Object) bool {
-		return name != lane && jsonvalue.Eq(record.Value("branch"), branch) && jsonvalue.Eq(record.Value("origin"), origin)
-	}
-	for _, row := range FlightEntries(false) {
-		if same(row.Lane, row.Entry) {
-			return row.Entry.Text("machine"), "the start of " + row.Lane + " in flight here", true, true
+	self := ThisMachine()
+	var settled *jsonvalue.Object
+	for _, found := range branchHolders(branch, lane) {
+		if theirs, valid := originOf(found); valid && found.Truthy("origin_known") && theirs != origin {
+			continue // another repository's branch of that name
+		}
+		if found.Str("kind") == holderFlight {
+			machine := jsonvalue.Str(found.Value("machine"))
+			if jsonvalue.Eq(found.Value("machine"), self) {
+				machine = ""
+			}
+			return machine, "the start of " + found.Str("lane") + " in flight here", true, true
+		}
+		if settled == nil {
+			settled = found
 		}
 	}
-	for _, row := range PendingPointers() {
-		if same(row.Lane, row.Record) {
-			return row.Record.Text("machine"), "the unconfirmed start of " + row.Lane, false, true
-		}
+	if settled == nil {
+		return "", "", false, false
 	}
-	for _, row := range Pointers() {
-		if same(row.Lane, row.Record) {
-			return row.Record.Text("machine"), "lane " + row.Lane, false, true
-		}
+	machine = jsonvalue.Str(settled.Value("machine"))
+	if jsonvalue.Eq(settled.Value("machine"), self) {
+		machine = ""
 	}
-	return "", "", false, false
+	switch settled.Str("kind") {
+	case holderPending:
+		who = "the unconfirmed start of " + settled.Str("lane")
+	case holderRecord:
+		who = "the left-behind record of lane " + settled.Str("lane")
+	default:
+		who = "lane " + settled.Str("lane")
+	}
+	return machine, who, false, true
 }
 
 // branchHeld refuses a start of a branch another start holds: one holder per branch, whatever the reservations do.
@@ -343,8 +354,12 @@ func (p *placing) reserveLocked(label string) error {
 		Release(p.flight)
 		p.flight = nil
 	}
-	flight, err := ReserveWith(p.args.Name, label, jsonvalue.NewObject("placing", placingToken, "branch",
-		strOrNone(p.args.WtBranch), "origin", strOrNone(p.origin)))
+	fields := jsonvalue.NewObject("placing", placingToken, "branch", strOrNone(p.args.WtBranch), "origin",
+		strOrNone(p.origin))
+	if label == "" { // its checkout here: branchHolders tells its repository by it, as of Start's own entry
+		fields.Set("cwd", expandUser(p.args.Cwd))
+	}
+	flight, err := ReserveWith(p.args.Name, label, fields)
 	p.flight, p.at = flight, label
 	return err
 }

@@ -114,10 +114,17 @@ func (f *forward) env(extra ...string) []string {
 	return gokit.With(kept, extra...)
 }
 
-// lane runs `lane args` here (bounded by 60 s); extra: KEY=VALUE entries.
+// lane runs `lane args` here (bounded by 60 s); extra: KEY=VALUE entries. Its working directory is the test's home,
+// no clone: a forwarded start's base bundle is made only from a clone there (#407), never from this repository.
 func (f *forward) lane(args []string, extra ...string) laneRun {
 	f.t.Helper()
-	return runProgram(f.t, f.laneBin, args, f.env(extra...))
+	return f.laneIn(f.base, args, extra...)
+}
+
+// laneIn is lane run in the working directory dir.
+func (f *forward) laneIn(dir string, args []string, extra ...string) laneRun {
+	f.t.Helper()
+	return runProgramIn(f.t, dir, f.laneBin, args, f.env(extra...))
 }
 
 func (f *forward) spawn(args []string, extra ...string) *spawned {

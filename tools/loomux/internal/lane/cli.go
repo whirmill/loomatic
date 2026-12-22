@@ -81,9 +81,13 @@ type parsed struct {
 	resultLines                                                             int
 	resultFileOpt                                                           *cli.Option
 	sendAsOpt                                                               map[string]*cli.Option
+	fetch                                                                   FetchArgs
+	fetchRepoOpt                                                            *cli.Option
 	locateOrigin                                                            string
 	locateProbe                                                             bool
 	arch                                                                    string
+	locateStartCwd                                                          bool
+	envMachine                                                              string
 	clone                                                                   CloneArgs
 }
 
@@ -197,6 +201,14 @@ func buildParser() *parsed {
 	p.rerouteReasonOpt = again.String(&p.rerouteReason, "why, when its last outcome is no recorded quota or credit "+
 		"failure (else refused)", "--reason").Metavar("TEXT")
 
+	fetcher := p.command("fetch", "bring a lane's branch here from its machine, fast-forward only", true)
+	fetcher.Arg(&p.fetch.Lane, "lane", cli.One, "a lane on another machine, running or closed (a left-behind record)")
+	fetcher.String(&p.fetch.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
+	fetcher.String(&p.fetch.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
+	fetcher.String(&p.fetch.Path, "the worktree path there, when its records name several", "--path").Metavar("P")
+	p.fetchRepoOpt = fetcher.String(&p.fetch.Repo, "this machine's clone to fetch into (default: the current "+
+		"directory's)", "--repo").Metavar("PATH")
+
 	listing := p.command("status", "name your own pane, list your lanes and what needs you", true)
 	listing.Flag(&p.all, "every recorded lane, not only yours (and your workspace's orphans)", "--all")
 	listing.Flag(&p.asJSON, "print the rows as JSON", "--json")
@@ -283,6 +295,7 @@ func buildParser() *parsed {
 	locator.Flag(&p.asJSON, "print the machine, origin, sources root and paths as JSON", "--json")
 	locator.Flag(&p.locateProbe, "with --json: add the machine's health (architecture, cores, load, memory) and the "+
 		"development .env file names of the one clone (names only), as placement asks (#407)", "--probe")
+	locator.Flag(&p.locateStartCwd, "", "--start-cwd").Suppress() // a base bundle's question (BundleTarget)
 
 	p.clone.TimeoutMin = CloneTimeoutMin
 	cloner := p.command("clone", "make a repository's missing clone on a saved machine", true)
@@ -296,6 +309,10 @@ func buildParser() *parsed {
 
 	topic := p.command("help", "what several commands share, by topic", true)
 	topic.Arg(&p.topic, "topic", cli.Optional, "").Choices(append(append([]string{}, TopicsOrder...), "all")...)
+
+	// wt-env push and status's transport (#411): unlisted, the request on stdin, never words.
+	envFiles := p.command("env-files", "", false)
+	envFiles.String(&p.envMachine, "", "--machine")
 
 	inner := p.command("forwarded", "", false)
 	inner.Int(&p.iface, "", "--interface").Required()

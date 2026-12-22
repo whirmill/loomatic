@@ -259,7 +259,10 @@ func closeOnDoneLane(lane string, snapshot *jsonvalue.Object) (string, error) {
 	if cascaded != nil {
 		return cascaded.Message, nil
 	}
-	_, message, err := CloseLane(lane, snapshot, false)
+	closed, message, err := CloseLane(lane, snapshot, false)
+	if closed {
+		reportLeftBehind(lane, snapshot) // its worktree and branch stay here (#407)
+	}
 	return message, err
 }
 

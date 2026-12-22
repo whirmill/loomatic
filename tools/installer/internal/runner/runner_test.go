@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,8 +60,10 @@ func stdinThatNeverEnds(t *testing.T) {
 
 func TestHangingProbesEndAtTheBoundAndCountAsAbsent(t *testing.T) {
 	tools := t.TempDir()
-	// The sleep has a unique duration, to find a leaked grandchild afterwards.
-	sleeper := fakeCommand(t, tools, "sleeper", "sleep 31.731\necho 'tool 1.0.0'\n")
+	// The sleep has a duration unique to this test process, to find its own leaked grandchild afterwards: a fixed one
+	// also matched the sleeper of another copy of this test running on the machine at the same time (#425).
+	marker := fmt.Sprintf("sleep 31.%d", os.Getpid())
+	sleeper := fakeCommand(t, tools, "sleeper", marker+"\necho 'tool 1.0.0'\n")
 	reader := fakeCommand(t, tools, "reader", "if read line; then echo \"tool 1.0.0\"; else exit 3; fi\n")
 	good := fakeCommand(t, tools, "good", "echo 'tool 1.0.0'\n")
 	t.Setenv(ProbeTimeoutEnv, "0.5")
@@ -91,7 +95,7 @@ func TestHangingProbesEndAtTheBoundAndCountAsAbsent(t *testing.T) {
 	if passed, _, _ = check(good); !passed {
 		t.Fatal("the run did not go on to the next probe")
 	}
-	leaked, _ := exec.Command("pgrep", "-f", "sleep 31.731").Output()
+	leaked, _ := exec.Command("pgrep", "-f", "^"+regexp.QuoteMeta(marker)+"$").Output()
 	if strings.TrimSpace(string(leaked)) != "" {
 		t.Fatalf("the timed-out probe left its child running: %s", leaked)
 	}

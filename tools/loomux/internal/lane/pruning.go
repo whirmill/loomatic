@@ -478,10 +478,15 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 			}
 			rows = append(rows, row)
 		}
+		left := []any{}
+		for _, record := range LeftBehind() {
+			left = append(left, record)
+		}
 		fmt.Fprintln(stdout, jsonvalue.DumpIndent(jsonvalue.NewObject("archive", ArchiveDir(), "days", days, "dry_run",
-			dryRun, "archives", rows), 2, false))
+			dryRun, "archives", rows, "left_behind", left), 2, false))
 		return
 	}
+	defer listLeftBehind()
 	if len(done.Entries) == 0 {
 		fmt.Fprintf(stdout, "no archived lane directories in %s\n", ArchiveDir())
 		return
@@ -505,6 +510,20 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 	}
 	fmt.Fprintf(stdout, "%d archive%s in %s; %s: %d (archived more than %s days ago)\n", len(done.Entries), plural,
 		ArchiveDir(), verb, len(removed), jsonvalue.FormatG(days))
+}
+
+// listLeftBehind prints the worktrees and branches closed lanes left on other machines (#407): prune never removes
+// them, nor their records.
+func listLeftBehind() {
+	records := LeftBehind()
+	if len(records) == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "left behind on other machines (kept: a close never removes a worktree or branch; %s fetch "+
+		"<lane> brings a branch here):\n", Tool)
+	for _, record := range records {
+		fmt.Fprintln(stdout, "  "+leftBehindText(record))
+	}
 }
 
 // PruneMain is `lane prune`.
