@@ -160,6 +160,13 @@ func spawnProgram(t *testing.T, program string, args, environ []string, setsid b
 			syscall.Kill(-s.command.Process.Pid, syscall.SIGKILL)
 		}
 		s.command.Process.Kill()
+		// Reaped before the test's temporary directories are removed: a lane still writing its state there made
+		// that removal fail ("directory not empty", #425).
+		select {
+		case err := <-s.done:
+			s.done <- err
+		case <-time.After(10 * time.Second):
+		}
 	})
 	return s
 }
