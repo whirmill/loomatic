@@ -1,7 +1,8 @@
 // Package wtenv is wt-env (issue #411): it gives a Worktrunk worktree its project's development .env files from the
 // primary checkout, byte for byte, and tells or archives what a worktree's files hold that the primary's do not. The
 // selection, comparison and archive are internal/envfiles (shared with forge-task finish's cleanup guard). Values are
-// never printed, logged or stored in state: only key names and hashes.
+// never printed, logged or stored in state metadata: only key names and keyed digests (an archived copy, env-pending,
+// is the worktree's own bytes).
 package wtenv
 
 import (
@@ -13,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -43,8 +45,10 @@ const doc = "Development .env files for the current Worktrunk worktree, from the
 	"(prod, stag, any case). Files inside an ignored directory are not seen.\n" +
 	"\n" +
 	"hydrate copies them byte for byte, mode 0600, never over an existing file and\n" +
-	"only where this worktree's Git ignores the path, under a per-worktree lock; it\n" +
-	"records their key names and hashes in ~/.local/state/loomatic/wt-env/snapshots.\n" +
+	"only where this worktree's Git ignores the path, never through a symbolic link\n" +
+	"or into another repository's directory, under a per-worktree lock; it records\n" +
+	"their key names and keyed digests (HMAC-SHA256 with this machine's key,\n" +
+	"~/.local/state/loomatic/wt-env/digest.key) in ~/.local/state/loomatic/wt-env/snapshots.\n" +
 	"lane start never hydrates: a coordinator runs `wt-env hydrate` in a lane's\n" +
 	"worktree when its task needs the secrets.\n" +
 	"\n" +
@@ -54,13 +58,17 @@ const doc = "Development .env files for the current Worktrunk worktree, from the
 	"\n" +
 	"archive copies the files that differ from the primary's (0600, byte for byte)\n" +
 	"to ~/.local/state/loomatic/env-pending/<org>/<repo>/<branch>/<path> with a\n" +
-	"key-name record (wt-env-record.json); an earlier archive of a path is kept as\n" +
-	"<path>.replaced-<time>. Staging and production files are never archived.\n" +
+	"key-name record (wt-env-record.json); <org>, <repo> and <branch> are one\n" +
+	"directory each, `/` written %2F (feat%2Fx, a GitLab group%2Fsub). An earlier\n" +
+	"archive of a path is kept as <path>.replaced-<time> (then -1, -2, ...), never\n" +
+	"overwritten. Staging and production files are never archived. A file that\n" +
+	"cannot be read stops check, archive and forge-task finish.\n" +
 	"forge-task finish refuses to remove a worktree whose diverged files are not\n" +
 	"archived (--archive-env archives them, --discard-env drops them).\n" +
 	"\n" +
-	"Values are never printed, logged or stored in state: only key names and\n" +
-	"hashes; an archived file is the worktree's own bytes.\n" +
+	"Values are never printed, logged or stored in state metadata (snapshots,\n" +
+	"records): only key names and keyed digests; an archived file is the\n" +
+	"worktree's own bytes, mode 0600.\n" +
 	"\n" +
 	"Exit: 0 done, 1 a step failed or was refused, 2 usage, 3 (check) this worktree\n" +
 	"holds keys the primary checkout does not.\n"
@@ -163,7 +171,7 @@ func (t *tool) ignored(root string, paths []string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	if code > 1 {
+	if code != 0 && code != 1 { // 1: none ignored; a signal's -1 or git's 128 is a failure
 		return nil, fmt.Errorf("git check-ignore failed in %s (exit %d)", root, code)
 	}
 	for _, entry := range strings.Split(stdout, "\x00") {
@@ -172,34 +180,6 @@ func (t *tool) ignored(root string, paths []string) (map[string]bool, error) {
 		}
 	}
 	return found, nil
-}
-
-// place writes data at target only if nothing is there: a temporary file in its directory, then a hard link, which
-// fails when target exists (a concurrent writer included).
-func place(target string, data []byte) (bool, error) {
-	temp, err := os.CreateTemp(filepath.Dir(target), ".wt-env-*")
-	if err != nil {
-		return false, err
-	}
-	defer os.Remove(temp.Name())
-	if err := temp.Chmod(0o600); err != nil {
-		temp.Close()
-		return false, err
-	}
-	if _, err := temp.Write(data); err != nil {
-		temp.Close()
-		return false, err
-	}
-	if err := temp.Close(); err != nil {
-		return false, err
-	}
-	if err := os.Link(temp.Name(), target); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, nil
 }
 
 func (t *tool) hydrate(dryRun bool) error {
@@ -230,39 +210,63 @@ func (t *tool) hydrate(dryRun bool) error {
 		t.say("nothing to copy from %s", repo.Primary)
 		return nil
 	}
-	paths := make([]string, len(wanted))
-	for index, file := range wanted {
+	// Every write is confined to the worktree and every read to the primary checkout, never through a symbolic link;
+	// a path is checked before Git is asked whether it ignores it (git refuses a path beyond a symbolic link).
+	root, err := os.OpenRoot(repo.Worktree)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var open []envfiles.File
+	for _, file := range wanted {
+		if why, err := target(root, file.Path); err != nil {
+			return err
+		} else if why != "" {
+			t.say("not copying %s: %s", file.Path, why)
+			continue
+		}
+		if _, err := root.Lstat(filepath.FromSlash(file.Path)); err == nil {
+			t.say("kept %s: it exists here (never overwritten)", file.Path)
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		open = append(open, file)
+	}
+	paths := make([]string, len(open))
+	for index, file := range open {
 		paths[index] = file.Path
 	}
 	ignored, err := t.ignored(repo.Worktree, paths)
 	if err != nil {
 		return err
 	}
-	var copied []envfiles.SnapshotFile
-	for _, file := range wanted {
-		target := filepath.Join(repo.Worktree, filepath.FromSlash(file.Path))
-		if _, err := os.Lstat(target); err == nil {
-			t.say("kept %s: it exists here (never overwritten)", file.Path)
-			continue
+	var key []byte
+	if !dryRun {
+		if key, err = envfiles.MachineKey(t.home); err != nil {
+			return err
 		}
+	}
+	var copied []envfiles.SnapshotFile
+	for _, file := range open {
 		if !ignored[file.Path] {
 			t.say("not copying %s: this worktree's Git does not ignore it", file.Path)
 			continue
 		}
-		if info, err := os.Stat(filepath.Dir(target)); err != nil || !info.IsDir() {
-			t.say("not copying %s: its directory is absent here", file.Path)
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(repo.Primary, filepath.FromSlash(file.Path)))
+		data, ok, err := envfiles.ReadFile(repo.Primary, file.Path)
 		if err != nil {
 			return err
+		}
+		if !ok {
+			t.say("not copying %s: it is no longer a regular file of the primary checkout", file.Path)
+			continue
 		}
 		keys := envfiles.Keys(data)
 		if dryRun {
 			t.say("would copy %s (%d keys)", file.Path, len(keys))
 			continue
 		}
-		done, err := place(target, data)
+		done, err := envfiles.Place(root, file.Path, data)
 		if err != nil {
 			return err
 		}
@@ -273,13 +277,36 @@ func (t *tool) hydrate(dryRun bool) error {
 		if keys == nil {
 			keys = []string{}
 		}
-		copied = append(copied, envfiles.SnapshotFile{Path: file.Path, Hash: envfiles.Hash(data), Keys: keys})
+		copied = append(copied, envfiles.SnapshotFile{Path: file.Path, Digest: envfiles.Digest(key, data), Keys: keys})
 		t.say("copied %s (%d keys)", file.Path, len(keys))
 	}
 	if len(copied) > 0 {
 		return envfiles.WriteSnapshot(t.home, repo, copied, t.deps.Now())
 	}
 	return nil
+}
+
+// target is why rel cannot be written in the worktree root ("" when it can): its directory must be a real one,
+// reached through real directories only (never a symbolic link), and none of them another repository (a `.git`).
+func target(root *os.Root, rel string) (string, error) {
+	dir := path.Dir(rel)
+	real, err := envfiles.RealDir(root, dir)
+	if err != nil {
+		return "", err
+	}
+	if !real {
+		return "its directory is absent here or reached through a symbolic link", nil
+	}
+	for ancestor := dir; ancestor != "."; ancestor = path.Dir(ancestor) {
+		_, err := root.Lstat(filepath.FromSlash(path.Join(ancestor, ".git")))
+		if err == nil {
+			return "its directory " + ancestor + " is another Git repository", nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 func joinOr(items []string, none string) string {

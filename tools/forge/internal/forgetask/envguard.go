@@ -21,24 +21,38 @@ func (a *app) envGit(dir string, args ...string) (string, int, error) {
 	return out.stdout, out.code, nil
 }
 
-// envReport reads the worktree's .env files against the primary checkout's.
-func (a *app) envReport(path string) (*envfiles.Repo, *envfiles.Report, string, error) {
+// envLocate finds the worktree's repository and the home (its state); a nil repo when path is the primary checkout.
+func (a *app) envLocate(path string) (*envfiles.Repo, string, error) {
 	home := a.getenv("HOME")
 	if home == "" {
-		return nil, nil, "", stopf("HOME is not set: cannot tell whether the .env files of %s are archived; the "+
+		return nil, "", stopf("HOME is not set: cannot tell whether the .env files of %s are archived; the "+
 			"worktree was kept", path)
 	}
 	repo, err := envfiles.Locate(a.envGit, path)
-	if err == nil && repo.IsPrimary() {
-		return repo, &envfiles.Report{}, home, nil
-	}
-	var report *envfiles.Report
-	if err == nil {
-		report, err = envfiles.Compare(a.envGit, repo, home)
-	}
 	if err != nil {
-		return nil, nil, "", stopf("cannot compare the .env files of %s with the primary checkout's (%s); the worktree "+
-			"was kept", path, err)
+		return nil, "", envStop(path, err)
+	}
+	if repo.IsPrimary() {
+		return nil, home, nil
+	}
+	return repo, home, nil
+}
+
+func envStop(path string, err error) error {
+	return stopf("cannot compare the .env files of %s with the primary checkout's (%s); the worktree was kept", path,
+		err)
+}
+
+// envReport reads the worktree's .env files against the primary checkout's (an empty report for the primary
+// checkout itself).
+func (a *app) envReport(path string) (*envfiles.Repo, *envfiles.Report, string, error) {
+	repo, home, err := a.envLocate(path)
+	if err != nil || repo == nil {
+		return repo, &envfiles.Report{}, home, err
+	}
+	report, err := envfiles.Compare(a.envGit, repo, home)
+	if err != nil {
+		return nil, nil, "", envStop(path, err)
 	}
 	return repo, report, home, nil
 }
@@ -105,35 +119,51 @@ func envRefusal(path string, repo *envfiles.Repo, left []envfiles.Diff, archive 
 	return nil
 }
 
-// envGuard runs right before the worktree's removal: nothing when no diverged file is unarchived; with --discard-env
-// it names what is dropped; with --archive-env it archives (under the worktree's wt-env lock); otherwise it stops.
+// envGuard runs right before the worktree's removal, under the worktree's wt-env lock (taken before the comparison,
+// so nothing changes or is archived meanwhile): nothing when no diverged file is unarchived; with --discard-env it
+// names what is dropped; with --archive-env it archives; otherwise it stops.
 func (a *app) envGuard(path string) ([]string, error) {
-	if a.discardEnv {
-		_, report, _, err := a.envReport(path)
-		if err != nil || len(report.Unarchived()) == 0 {
+	repo, home, err := a.envLocate(path)
+	if err != nil {
+		if a.discardEnv {
 			return nil, nil // nothing to name; --discard-env never blocks the removal
+		}
+		return nil, err
+	}
+	if repo == nil {
+		return nil, nil
+	}
+	unlock, err := envfiles.Lock(home, repo.Worktree)
+	if err != nil {
+		if a.discardEnv {
+			return nil, nil
+		}
+		return nil, stopf("cannot take the wt-env lock of %s (%s); the worktree was kept", path, err)
+	}
+	defer unlock()
+	report, err := envfiles.Compare(a.envGit, repo, home)
+	if a.discardEnv {
+		if err != nil || len(report.Unarchived()) == 0 {
+			return nil, nil
 		}
 		return []string{"Env      discarded with the worktree (--discard-env): " + envPaths(report.Unarchived())}, nil
 	}
-	repo, report, home, err := a.envReport(path)
 	if err != nil {
-		return nil, err
+		return nil, envStop(path, err)
 	}
 	left := report.Unarchived()
 	if err := envRefusal(path, repo, left, a.archiveEnv); err != nil || len(left) == 0 {
 		return nil, err
 	}
-	unlock, err := envfiles.Lock(home, repo.Worktree)
-	if err != nil {
-		return nil, stopf("cannot take the wt-env lock of %s (%s); the worktree was kept", path, err)
-	}
-	defer unlock()
 	archived, skipped, dir, err := envfiles.Archive(home, repo, report, time.Now())
 	if err != nil {
 		return nil, stopf("archiving the .env files of %s failed (%s); the worktree was kept", path, err)
 	}
 	if len(skipped) > 0 {
 		return nil, envRefusal(path, repo, skipped, true)
+	}
+	if len(archived) == 0 {
+		return nil, nil
 	}
 	paths := make([]string, len(archived))
 	for index, file := range archived {

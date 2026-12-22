@@ -6,6 +6,7 @@ package envfiles
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -42,11 +43,10 @@ type Name struct {
 
 // Classify is the selection's view of a file's base name.
 func Classify(name string) Name {
-	env := name == ".env" || strings.HasPrefix(name, ".env.") || (strings.HasSuffix(name, ".env") && name != ".env")
-	if !env {
+	lower := strings.ToLower(name) // `.ENV`, `.Env.local` and `API.ENV` are env files too (case-insensitive file systems)
+	if lower != ".env" && !strings.HasPrefix(lower, ".env.") && !strings.HasSuffix(lower, ".env") {
 		return Name{}
 	}
-	lower := strings.ToLower(name)
 	result := Name{Env: true}
 	for _, part := range strings.Split(lower, ".") {
 		if slices.Contains(templateSegments, part) {
@@ -100,14 +100,24 @@ func Locate(git Git, dir string) (*Repo, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range strings.Split(listing, "\n") {
-		if rest, ok := strings.CutPrefix(line, "worktree "); ok {
-			repo.Primary = filepath.Clean(strings.TrimRight(rest, "\r"))
-			break
+	// The first stanza (up to its blank line) is the repository's main worktree: never a bare repository.
+	stanza, _, _ := strings.Cut(strings.ReplaceAll(listing, "\r", ""), "\n\n")
+	bare := false
+	for _, line := range strings.Split(stanza, "\n") {
+		if rest, ok := strings.CutPrefix(line, "worktree "); ok && repo.Primary == "" {
+			repo.Primary = filepath.Clean(rest)
 		}
+		bare = bare || line == "bare"
 	}
 	if repo.Primary == "" {
 		return nil, errors.New("git worktree list named no primary checkout")
+	}
+	if bare {
+		return nil, fmt.Errorf("the repository of %s is bare (%s): it has no primary checkout to read .env files from",
+			repo.Worktree, repo.Primary)
+	}
+	if info, err := os.Stat(repo.Primary); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("the primary checkout %s of %s is missing or not a directory", repo.Primary, repo.Worktree)
 	}
 	branch, code, err := git(repo.Worktree, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil {
@@ -130,19 +140,22 @@ func Locate(git Git, dir string) (*Repo, error) {
 	return repo, nil
 }
 
-// OriginName is the org and repository name of a Git URL (scp-like, URL or path): its last two path parts, `.git`
-// trimmed; "" when it has fewer.
+// OriginName is the org and repository name of a Git URL (scp-like, URL or path), `.git` trimmed: a URL's (or
+// scp-like address's) every path part after the host, the last the repository and the ones before it the org
+// (`group/sub` for a GitLab subgroup); a local path's last two parts; "" when it has fewer than two.
 func OriginName(url string) (string, string) {
-	rest := url
-	if index := strings.Index(rest, "://"); index >= 0 {
-		rest = rest[index+3:]
+	rest, remote := url, false
+	if index := strings.Index(rest, "://"); index >= 0 && !strings.HasPrefix(rest, "file://") {
+		rest, remote = rest[index+3:], true
 		if slash := strings.Index(rest, "/"); slash >= 0 {
 			rest = rest[slash+1:]
 		} else {
 			rest = ""
 		}
+	} else if index >= 0 {
+		rest = rest[index+3:]
 	} else if colon := strings.Index(rest, ":"); colon >= 0 && !strings.Contains(rest[:colon], "/") {
-		rest = rest[colon+1:]
+		rest, remote = rest[colon+1:], true
 	}
 	var parts []string
 	for _, part := range strings.Split(rest, "/") {
@@ -153,7 +166,11 @@ func OriginName(url string) (string, string) {
 	if len(parts) < 2 {
 		return "", ""
 	}
-	return parts[len(parts)-2], strings.TrimSuffix(parts[len(parts)-1], ".git")
+	name := strings.TrimSuffix(parts[len(parts)-1], ".git")
+	if !remote {
+		return parts[len(parts)-2], name
+	}
+	return strings.Join(parts[:len(parts)-1], "/"), name
 }
 
 // IsPrimary is whether the worktree is the primary checkout itself.
@@ -174,14 +191,19 @@ type File struct {
 	Name Name
 }
 
-// Candidates are root's gitignored, untracked, regular (never a symbolic link) env files that are not templates,
-// sorted by path; staging and production ones are included, marked Restricted. Files inside an ignored directory are
-// not listed (Git collapses it).
+// Candidates are root's gitignored, untracked, regular (never a symbolic link, nor reached through one) env files
+// that are not templates, sorted by path; staging and production ones are included, marked Restricted. Files inside
+// an ignored directory are not listed (Git collapses it). A file that cannot be examined is an error.
 func Candidates(git Git, root string) ([]File, error) {
 	listing, err := gitOK(git, root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 	if err != nil {
 		return nil, err
 	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
 	var files []File
 	for _, entry := range strings.Split(listing, "\x00") {
 		if entry == "" || strings.HasSuffix(entry, "/") {
@@ -191,7 +213,9 @@ func Candidates(git Git, root string) ([]File, error) {
 		if !name.Env || name.Template {
 			continue
 		}
-		if !regular(filepath.Join(root, filepath.FromSlash(entry))) {
+		if ok, err := regular(dir, entry); err != nil {
+			return nil, err
+		} else if !ok {
 			continue
 		}
 		files = append(files, File{Path: entry, Name: name})
@@ -202,6 +226,11 @@ func Candidates(git Git, root string) ([]File, error) {
 
 // templates are root's env templates, tracked or not, sorted.
 func templates(git Git, root string) ([]string, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
 	var found []string
 	for _, args := range [][]string{{"ls-files", "-z", "--cached", "--others", "--exclude-standard"},
 		{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"}} {
@@ -213,8 +242,12 @@ func templates(git Git, root string) ([]string, error) {
 			if entry == "" || strings.HasSuffix(entry, "/") || slices.Contains(found, entry) {
 				continue
 			}
-			if name := Classify(path.Base(entry)); name.Env && name.Template &&
-				regular(filepath.Join(root, filepath.FromSlash(entry))) {
+			if name := Classify(path.Base(entry)); !name.Env || !name.Template {
+				continue
+			}
+			if ok, err := regular(dir, entry); err != nil {
+				return nil, err
+			} else if ok {
 				found = append(found, entry)
 			}
 		}
@@ -223,24 +256,30 @@ func templates(git Git, root string) ([]string, error) {
 	return found, nil
 }
 
-func regular(name string) bool {
-	info, err := os.Lstat(name)
-	return err == nil && info.Mode().IsRegular()
-}
-
-// read is a regular file's bytes, or nil and false when it is absent or not a regular file.
-func read(name string) ([]byte, bool) {
-	if !regular(name) {
-		return nil, false
+// regular is whether rel under root is a regular file reached through real directories only (Lstat).
+func regular(root *os.Root, rel string) (bool, error) {
+	info, err := Lstat(root, rel)
+	if errors.Is(err, ErrUnreachable) {
+		return false, nil
 	}
-	data, err := os.ReadFile(name)
-	return data, err == nil
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
 }
 
-// Hash is the hex SHA-256 of a file's bytes.
+// Hash is the hex SHA-256 of bytes: for names (a worktree's path), never a file's contents (Digest).
 func Hash(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// Digest is a file's contents keyed with the machine's digest key (MachineKey): hex HMAC-SHA256. State records it to
+// tell a file's version without the plain hash of a low-entropy file, which could be guessed offline.
+func Digest(key, data []byte) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // parsed are an env file's key names in first-seen order and each value's hash (the last assignment wins).
@@ -330,9 +369,9 @@ type Diff struct {
 	Added      []string `json:"added_keys"`   // keys the primary's file lacks
 	Changed    []string `json:"changed_keys"` // keys with another value
 	Removed    []string `json:"removed_keys"` // keys only the primary's file has
-	Hash       string   `json:"sha256"`       // the worktree file's
 	Archived   bool     `json:"archived"`     // an archive of exactly these bytes exists
 	Keys       []string `json:"keys"`         // the worktree file's key names
+	digest     string   // the worktree file's keyed digest (Digest): never printed
 	data       []byte   // the worktree file's bytes, for Archive
 }
 
@@ -375,23 +414,44 @@ func (r *Report) Unarchived() []Diff {
 }
 
 // Compare reads the worktree's env files (Candidates) against the primary checkout's and the templates' key names;
-// home locates the archive, to mark what is already archived.
+// home locates the archive, to mark what is already archived, and the machine's digest key. Every read is confined
+// to its checkout and never follows a symbolic link; a file that cannot be read is an error, never skipped.
 func Compare(git Git, repo *Repo, home string) (*Report, error) {
+	key, err := MachineKey(home)
+	if err != nil {
+		return nil, err
+	}
 	files, err := Candidates(git, repo.Worktree)
 	if err != nil {
 		return nil, err
 	}
+	worktree, err := os.OpenRoot(repo.Worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer worktree.Close()
+	primaryRoot, err := os.OpenRoot(repo.Primary)
+	if err != nil {
+		return nil, err
+	}
+	defer primaryRoot.Close()
 	record, _ := ReadRecord(home, repo)
 	report := &Report{Files: []Diff{}, Templates: []Template{}}
 	for _, file := range files {
-		data, ok := read(filepath.Join(repo.Worktree, filepath.FromSlash(file.Path)))
+		data, ok, err := readIn(worktree, file.Path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read %s in the worktree: %w", file.Path, err)
+		}
 		if !ok {
-			continue
+			continue // gone or replaced by a link since Candidates: nothing a removal would lose here
 		}
 		mine := parse(data)
-		diff := Diff{Path: file.Path, Restricted: file.Name.Restricted, Hash: Hash(data), Keys: nonNil(mine.order),
-			Added: []string{}, Changed: []string{}, Removed: []string{}, data: data}
-		theirsData, primary := read(filepath.Join(repo.Primary, filepath.FromSlash(file.Path)))
+		diff := Diff{Path: file.Path, Restricted: file.Name.Restricted, digest: Digest(key, data),
+			Keys: nonNil(mine.order), Added: []string{}, Changed: []string{}, Removed: []string{}, data: data}
+		theirsData, primary, err := readIn(primaryRoot, file.Path)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read %s in the primary checkout: %w", file.Path, err)
+		}
 
 		switch {
 		case primary && bytes.Equal(data, theirsData):
@@ -415,7 +475,7 @@ func Compare(git Git, repo *Repo, home string) (*Report, error) {
 			}
 		}
 		if diff.Diverged() && record != nil {
-			diff.Archived = record.holds(diff.Path, diff.Hash)
+			diff.Archived = record.holds(key, diff.Path, diff.digest)
 		}
 		report.Files = append(report.Files, diff)
 	}
@@ -430,11 +490,17 @@ func Compare(git Git, repo *Repo, home string) (*Report, error) {
 			continue // only `<file>.<marker>` names a file
 		}
 		target := path.Join(path.Dir(template), base[:dot])
-		if name := Classify(path.Base(target)); !name.Env || name.Template {
-			continue
+		if name := Classify(path.Base(target)); !name.Env || name.Template || name.Restricted {
+			continue // a staging or production file is never wt-env's to complete
 		}
-		templateData, _ := read(filepath.Join(repo.Worktree, filepath.FromSlash(template)))
-		fileData, present := read(filepath.Join(repo.Worktree, filepath.FromSlash(target)))
+		templateData, _, err := readIn(worktree, template)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read %s in the worktree: %w", template, err)
+		}
+		fileData, present, err := readIn(worktree, target)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read %s in the worktree: %w", target, err)
+		}
 		have := parse(fileData)
 		var missing []string
 		for _, key := range parse(templateData).order {

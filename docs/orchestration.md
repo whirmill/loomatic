@@ -147,10 +147,15 @@ it copies the primary checkout's gitignored, untracked `.env`, `.env.*` and `*.e
 never over an existing file, never a template (`.example`, `.sample`, `.template`, `.tpl`, `.dist`) or a staging or
 production file, and only where the worktree's Git ignores the path. A worktree may then change them: `wt-env check`
 lists by key name what it added or changed and the template keys it lacks (exit 3 when it holds keys the primary
-checkout does not), `wt-env archive` keeps its diverged files in `~/.local/state/loomatic/env-pending`, and `wt-env
-pending` lists them for the owner to apply by hand. `forge-task finish` refuses to remove a worktree whose diverged
-`.env` files are not archived, before merging: rerun it with `--archive-env` or `--discard-env`. Values are never
-printed, logged or stored in state, only key names and hashes.
+checkout does not), `wt-env archive` keeps its diverged files in
+`~/.local/state/loomatic/env-pending/<org>/<repo>/<branch>/<path>` (each of `<org>`, `<repo>` and `<branch>` one
+directory, `/` written `%2F`: `feat%2Fx`, a GitLab `group%2Fsub`; an earlier archive kept as
+`<path>.replaced-<time>`, then `-1`, `-2`, never overwritten), and `wt-env pending` lists them for the owner to apply
+by hand. `forge-task finish` refuses to remove a worktree whose diverged `.env` files are not archived, or cannot be
+read, before merging and again under the wt-env lock right before the removal: rerun it with `--archive-env` or
+`--discard-env`. No read or write goes through a symbolic link. Values are never printed, logged or recorded in state
+metadata (snapshots, records: key names and per-machine keyed digests); only the archived copies in `env-pending`
+hold them (0600).
 
 ## 3. Assignment, result file and checkpoints
 

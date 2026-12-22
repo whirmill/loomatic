@@ -176,12 +176,26 @@ func TestHydrateCopiesOnlyTheSelectedFilesByteForByteMode0600(t *testing.T) {
 			t.Fatalf("temporary %s left in the worktree", entry.Name())
 		}
 	}
-	// The snapshot is outside the worktree, key names and hashes.
+	// The snapshot is outside the worktree, key names and keyed digests (never a file's plain hash, which a
+	// low-entropy file's values could be guessed from).
 	snapshot := f.read("/", envfiles.SnapshotPath(f.home, f.tree))
-	for _, want := range []string{"\"API_TOKEN\"", "\"WEB_SECRET\"", envfiles.Hash([]byte(selected[".env"]))} {
+	key, err := envfiles.MachineKey(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\"API_TOKEN\"", "\"WEB_SECRET\"", envfiles.Digest(key, []byte(selected[".env"]))} {
 		if !strings.Contains(snapshot, want) {
 			t.Fatalf("snapshot lacks %s:\n%s", want, snapshot)
 		}
+	}
+	for rel, text := range selected {
+		if strings.Contains(snapshot, envfiles.Hash([]byte(text))) {
+			t.Fatalf("the snapshot holds the plain SHA-256 of %s:\n%s", rel, snapshot)
+		}
+	}
+	info, err := os.Lstat(filepath.Join(f.home, ".local/state/loomatic", envfiles.KeyName))
+	if err != nil || info.Mode().Perm() != 0o600 || info.Size() != 32 {
+		t.Fatalf("the digest key is not a 0600 32-byte file: %v %v", info, err)
 	}
 }
 
@@ -223,7 +237,12 @@ func TestPlaceNeverReplacesAFileThatAppeared(t *testing.T) {
 	if err := os.WriteFile(target, []byte("THEIRS=1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	done, err := place(target, []byte("MINE=1\n"))
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	done, err := envfiles.Place(root, ".env", []byte("MINE=1\n"))
 	if err != nil || done {
 		t.Fatalf("place over an existing file: done %v, err %v", done, err)
 	}
@@ -360,7 +379,7 @@ func TestArchivePreservesDivergedFilesAndPendingListsThem(t *testing.T) {
 	if !strings.Contains(f.stderr, "not archived (staging or production): .env.production") {
 		t.Fatalf("stderr: %s", f.stderr)
 	}
-	dir := filepath.Join(f.home, ".local/state/loomatic/env-pending/acme/widget/feat/x")
+	dir := filepath.Join(f.home, ".local/state/loomatic/env-pending/acme/widget/feat%2Fx")
 	for _, rel := range []string{".env", ".env.extra"} {
 		archived := filepath.Join(dir, rel)
 		if got, want := f.read("/", archived), f.read(f.tree, rel); got != want {
@@ -398,6 +417,16 @@ func TestArchivePreservesDivergedFilesAndPendingListsThem(t *testing.T) {
 	}
 	if got := f.read("/", filepath.Join(dir, ".env.extra.replaced-20261222T154003Z")); got != "EXTRA_KEY="+sentinel+"\n" {
 		t.Fatalf("the earlier archive was not kept: %q", got)
+	}
+	// Review finding 2: a third version within the same second keeps the second beside the first, never over it.
+	f.write(f.tree, ".env.extra", "EXTRA_KEY=third\n")
+	f.expect(f.wtenv(f.tree, "archive"), ExitFail)
+	for rel, want := range map[string]string{".env.extra": "EXTRA_KEY=third\n",
+		".env.extra.replaced-20261222T154003Z":   "EXTRA_KEY=" + sentinel + "\n",
+		".env.extra.replaced-20261222T154003Z-1": "EXTRA_KEY=again\n"} {
+		if got := f.read("/", filepath.Join(dir, rel)); got != want {
+			t.Fatalf("%s: %q, want %q", rel, got, want)
+		}
 	}
 }
 
@@ -442,7 +471,7 @@ func TestSentinelValueAppearsInNoOutputOrStateFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(checked)
-	if len(checked) < 3 || !slices.Contains(checked, "env-pending/acme/widget/feat/x/"+envfiles.RecordName) {
+	if len(checked) < 3 || !slices.Contains(checked, "env-pending/acme/widget/feat%2Fx/"+envfiles.RecordName) {
 		t.Fatalf("expected the snapshot, the lock and the record among %v", checked)
 	}
 }
@@ -481,5 +510,191 @@ func TestCandidatesAreTheGitignoredUntrackedRegularEnvFiles(t *testing.T) {
 		"apps/web/.env restricted=false"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("candidates %q, want %q", got, want)
+	}
+}
+
+// outsideDir is a directory outside both checkouts, with an .env of its own.
+func (f *fixture) outsideDir(text string) string {
+	f.t.Helper()
+	dir := filepath.Join(filepath.Dir(f.home), "outside")
+	f.write(dir, ".env", text)
+	return dir
+}
+
+// Review finding 1: hydrate never writes through a symlinked directory of the worktree (outside it or not), nor into
+// another repository's directory inside it.
+func TestHydrateNeverWritesThroughASymlinkedDirectory(t *testing.T) {
+	f := setUp(t)
+	f.primaryFiles()
+	outside := filepath.Join(filepath.Dir(f.home), "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.tree, "apps")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside), filepath.Join(f.tree, "apps")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(outside, "web"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(f.wtenv(f.tree, "hydrate"), 0)
+	if exists(filepath.Join(outside, "web", ".env")) {
+		t.Fatalf("hydrate wrote the primary's apps/web/.env outside the worktree:\n%s", f.stdout)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(outside, "web")); len(entries) != 0 {
+		t.Fatalf("hydrate left %v outside the worktree", entries)
+	}
+	if !strings.Contains(f.stdout, "not copying apps/web/.env: its directory is absent here or reached through a symbolic link") {
+		t.Fatalf("output: %s", f.stdout)
+	}
+	if !exists(filepath.Join(f.tree, ".env")) {
+		t.Fatalf("the other files were not copied:\n%s", f.stdout)
+	}
+}
+
+func TestHydrateNeverWritesIntoANestedRepository(t *testing.T) {
+	f := setUp(t)
+	f.primaryFiles()
+	run(t, f.env, filepath.Join(f.tree, "apps", "web"), "init", "-q")
+	f.expect(f.wtenv(f.tree, "hydrate"), 0)
+	if exists(filepath.Join(f.tree, "apps", "web", ".env")) {
+		t.Fatalf("hydrate wrote into a nested repository:\n%s", f.stdout)
+	}
+	if !strings.Contains(f.stdout, "not copying apps/web/.env: its directory apps/web is another Git repository") {
+		t.Fatalf("output: %s", f.stdout)
+	}
+}
+
+// Review finding 1: check reads the primary checkout's file only through real directories: a symlinked directory there
+// pointing outside is no primary file, so the worktree's copy of the outside file is not "the same".
+func TestCheckNeverReadsThroughASymlinkedPrimaryDirectory(t *testing.T) {
+	f := setUp(t)
+	f.primaryFiles()
+	f.expect(f.wtenv(f.tree, "hydrate"), 0)
+	outside := f.outsideDir("OUTSIDE_KEY=" + sentinel + "\n")
+	if err := os.RemoveAll(filepath.Join(f.primary, "apps", "web")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(f.primary, "apps", "web")); err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.tree, "apps/web/.env", "OUTSIDE_KEY="+sentinel+"\n")
+	f.expect(f.wtenv(f.tree, "check"), ExitNewKeys)
+	if !strings.Contains(f.stdout, "apps/web/.env: not in the primary checkout; keys: OUTSIDE_KEY; not archived") {
+		t.Fatalf("check read the primary's file through a symbolic link:\n%s", f.stdout)
+	}
+}
+
+// Review finding 3: an uppercase env name is selected (a case-insensitive file system ignores `.ENV` like `.env`).
+func TestCheckSeesAnUppercaseEnvFile(t *testing.T) {
+	f := setUp(t)
+	f.primaryFiles()
+	f.expect(f.wtenv(f.tree, "hydrate"), 0)
+	commonDir := filepath.Join(f.primary, ".git")
+	f.write(commonDir, "info/exclude", "API.ENV\n")
+	f.write(f.tree, "API.ENV", "UPPER_KEY="+sentinel+"\n")
+	f.expect(f.wtenv(f.tree, "check"), ExitNewKeys)
+	if !strings.Contains(f.stdout, "API.ENV: not in the primary checkout; keys: UPPER_KEY; not archived") {
+		t.Fatalf("output: %s", f.stdout)
+	}
+}
+
+// Review finding 4: an env file that cannot be read stops check and archive (never skipped as absent).
+func TestCheckAndArchiveStopOnAnUnreadableFile(t *testing.T) {
+	f := setUp(t)
+	f.diverge()
+	unreadable := filepath.Join(f.tree, ".env.extra")
+	if err := os.Chmod(unreadable, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(unreadable, 0o600)
+	for _, command := range []string{"check", "archive"} {
+		f.expect(f.wtenv(f.tree, command), ExitFail)
+		if !strings.Contains(f.stderr, "cannot read .env.extra in the worktree") {
+			t.Fatalf("%s: %s%s", command, f.stdout, f.stderr)
+		}
+	}
+	if exists(filepath.Join(f.home, ".local/state/loomatic/env-pending")) {
+		t.Fatal("archive archived part of the worktree's files")
+	}
+}
+
+// Review finding 9: a template of a staging or production file is not reported (wt-env never completes one).
+func TestCheckSkipsTheTemplateOfAProductionFile(t *testing.T) {
+	f := setUp(t)
+	f.primaryFiles()
+	f.expect(f.wtenv(f.tree, "hydrate"), 0)
+	f.write(f.tree, ".env.production.example", "PROD_ONLY=\n")
+	run(t, f.env, f.tree, "add", "-f", ".env.production.example")
+	f.expect(f.wtenv(f.tree, "check"), 0)
+	if strings.Contains(f.stdout, ".env.production is absent") || strings.Contains(f.stdout, "PROD_ONLY") {
+		t.Fatalf("output: %s", f.stdout)
+	}
+}
+
+// Review finding 9: an archived file that was changed or removed holds nothing: check reports it not archived.
+func TestAChangedOrRemovedArchiveIsNotArchived(t *testing.T) {
+	f := setUp(t)
+	f.diverge()
+	f.expect(f.wtenv(f.tree, "archive"), 0)
+	dir := filepath.Join(f.home, ".local/state/loomatic/env-pending/acme/widget/feat%2Fx")
+	f.expect(f.wtenv(f.tree, "check"), ExitNewKeys)
+	if !strings.Contains(f.stdout, ".env.extra: not in the primary checkout; keys: EXTRA_KEY; archived") {
+		t.Fatalf("check after archive: %s", f.stdout)
+	}
+	f.write(dir, ".env.extra", "EXTRA_KEY=tampered\n")
+	f.expect(f.wtenv(f.tree, "check"), ExitNewKeys)
+	if !strings.Contains(f.stdout, ".env.extra: not in the primary checkout; keys: EXTRA_KEY; not archived") {
+		t.Fatalf("a changed archive still holds the file: %s", f.stdout)
+	}
+	if err := os.Remove(filepath.Join(dir, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(f.wtenv(f.tree, "check"), ExitNewKeys)
+	if !strings.Contains(f.stdout, "removed keys: DEBUG; not archived") {
+		t.Fatalf("a removed archive still holds the file: %s", f.stdout)
+	}
+}
+
+// Review finding 6: no plain SHA-256 of a file reaches stdout (check --json, pending --json).
+func TestJSONOutputHoldsNoPlainFileHash(t *testing.T) {
+	f := setUp(t)
+	f.diverge()
+	f.expect(f.wtenv(f.tree, "archive"), 0)
+	var outputs string
+	f.expect(f.wtenv(f.tree, "check", "--json"), ExitNewKeys)
+	outputs += f.stdout
+	f.expect(f.wtenv(f.tree, "pending", "--json"), 0)
+	outputs += f.stdout
+	for _, rel := range []string{".env", ".env.extra", ".env.local", "app.env", "apps/web/.env"} {
+		if hash := envfiles.Hash([]byte(f.read(f.tree, rel))); strings.Contains(outputs, hash) {
+			t.Fatalf("the plain SHA-256 of %s was printed:\n%s", rel, outputs)
+		}
+	}
+	if strings.Contains(outputs, `"sha256"`) {
+		t.Fatalf("a sha256 field was printed:\n%s", outputs)
+	}
+}
+
+// Review finding 9: a git check-ignore killed by a signal (exit code -1) fails hydrate; it never reads as "nothing is
+// ignored".
+func TestHydrateFailsWhenGitCheckIgnoreIsKilled(t *testing.T) {
+	f := setUp(t)
+	f.primaryFiles()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(filepath.Dir(f.home), "killed-bin")
+	f.write(bin, "git", "#!/bin/sh\nif [ \"$1\" = check-ignore ]; then kill -KILL $$; fi\nexec '"+real+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.env = gokit.With(f.env, "PATH="+bin+string(os.PathListSeparator)+gokit.SystemPath())
+	f.expect(f.wtenv(f.tree, "hydrate"), ExitFail)
+	if !strings.Contains(f.stderr, "git check-ignore failed") || exists(filepath.Join(f.tree, ".env")) {
+		t.Fatalf("stdout: %s\nstderr: %s", f.stdout, f.stderr)
 	}
 }
