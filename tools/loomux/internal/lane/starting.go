@@ -25,7 +25,7 @@ type StartArgs struct {
 	RoleArgs
 	Name, Cwd, Workspace, Machine, WtBranch string
 	Base                                    *string
-	Force, ShareCwd                         bool
+	Force, ShareCwd, Local                  bool
 	RouteTaken                              *jsonvalue.Object
 	KeepBrief                               *jsonvalue.Object
 	Announce                                func()

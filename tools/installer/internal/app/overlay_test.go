@@ -303,6 +303,24 @@ func TestContentItsReaderRejectsIsRefused(t *testing.T) {
 			t.Errorf("%s: %v %v", backend, plan, err)
 		}
 	}
+	// Its [placement] table (#407): the parser lane start uses, so the overlay never installs a table lane refuses.
+	placed := "backend = \"rex\"\n[placement]\npolicy = \"balanced\"\n[placement.machines.local]\nweight = 1\n"
+	for text, reason := range map[string]string{
+		placed + "arch = \"x86_64\"\n":                                `placement.machines.local.arch: "x86_64" is not one of amd64, arm64`,
+		placed + "[placement.machines.box2]\nweight = 0\n":            "placement.machines.box2.weight: 0 is not a positive number",
+		strings.Replace(placed, "balanced", "overflow", 1):            `placement.policy: "overflow" is not one of off, balanced`,
+		placed + "[placement.brake]\nswap = 1\n":                      "placement.brake.swap: unknown key",
+		"backend = \"rex\"\n[placement]\npolicy = \"balanced\"\n":     "placement.machines.local: missing",
+		placed + "[placement.machines.Local]\nweight = 1\n":           `spelled "local"`,
+		"backend = \"herdr\"\n[placement]\npolicy = \"off\"\nx = 1\n": "placement.x: unknown key",
+	} {
+		f.write("mux-config.toml", text)
+		f.refused(regexp.QuoteMeta(reason), "")
+	}
+	f.write("mux-config.toml", placed+"arch = \"arm64\"\n[placement.machines.box2]\nweight = 2\narch = \"amd64\"\n")
+	if plan, err := f.load(""); err != nil || len(plan.Files) != 1 {
+		t.Errorf("a valid placement table is refused: %v %v", plan, err)
+	}
 }
 
 func TestXdgConfigHomeMovesTheXdgTargetsInsideTheHomeOnly(t *testing.T) {

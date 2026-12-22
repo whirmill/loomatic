@@ -81,6 +81,8 @@ type parsed struct {
 	resultLines                                                             int
 	resultFileOpt                                                           *cli.Option
 	sendAsOpt                                                               map[string]*cli.Option
+	locateOrigin                                                            string
+	clone                                                                   CloneArgs
 }
 
 // command adds a subcommand with its own text (CommandHelp) as the epilog of its --help.
@@ -150,6 +152,9 @@ func buildParser() *parsed {
 		"ID; an unknown one is refused. Default: your own pane's workspace (with --machine: the workspace there "+
 		"labeled like yours, created without focus when missing)", "--workspace")
 	p.machineOpt = begin.String(&p.machine, machineHelp(), "--machine")
+	local := begin.Flag(&p.start.Local, "start the lane on this machine, never placed on another one (#407; with "+
+		"placement: when the work needs this machine's services, data or files)", "--local")
+	begin.Exclusive(p.machineOpt, local)
 	begin.Flag(&p.start.Force, "start even when the target machine's lanes reach its lane cap (lane-heavy's lane "+
 		"budget; recorded in the usage log); never lifts a taken name or worktree", "--force")
 	p.wtBranchOpt = begin.String(&p.wtBranch, "--cwd is the repository: start in BRANCH's Worktrunk worktree there, "+
@@ -246,7 +251,7 @@ func buildParser() *parsed {
 		"once", "--kind").Choices(CheckpointKinds...)
 
 	p.days = PruneDays
-	pruner := p.command("prune", "remove this machine's archives of closed lanes older than N days", true)
+	pruner := p.command("prune", "remove this machine's closed-lane archives older than N days", true)
 	cli.Func(pruner, &p.days, floatValue, fmt.Sprintf("remove the archives closed more than N days ago (default %s)",
 		jsonvalue.FormatG(PruneDays)), "--days").Metavar("N")
 	pruner.Flag(&p.dryRun, "only list each archive and whether it would go", "--dry-run")
@@ -267,6 +272,21 @@ func buildParser() *parsed {
 		Metavar("TIME")
 	quotas.Flag(&p.quota.UntilCleared, "mark: until quota clear lifts it", "--until-cleared")
 	quotas.Flag(&p.quota.JSON, "list: print the markers as JSON", "--json")
+
+	locator := p.command("locate", "find a repository's clone by its origin, here or on a machine", true)
+	locator.Arg(&p.locateOrigin, "origin", cli.One, "a remote URL, host/owner/repo or the path of a checkout here")
+	locator.String(&p.machine, "a saved machine (loomux hosts): look there", "--machine")
+	locator.Flag(&p.asJSON, "print the machine, origin, sources root and paths as JSON", "--json")
+
+	p.clone.TimeoutMin = CloneTimeoutMin
+	cloner := p.command("clone", "make a repository's missing clone on a saved machine", true)
+	cloner.Arg(&p.clone.Origin, "origin", cli.One, "a remote URL, host/owner/repo or the path of a checkout here (the "+
+		"clone URL and forge remotes come from this machine's clone)")
+	cloner.String(&p.clone.Machine, "the saved machine (loomux hosts) to clone on", "--machine")
+	cli.Func(cloner, &p.clone.TimeoutMin, floatValue, fmt.Sprintf("bound for the clone, its LFS objects and "+
+		"submodules (default %s)", jsonvalue.FormatG(CloneTimeoutMin)), "--timeout-min").Metavar("TIMEOUT_MIN")
+	cloner.Flag(&p.clone.JSON, "print the outcome as JSON", "--json")
+	cloner.Append(&p.clone.Remotes, "", "--with-remote").Suppress()
 
 	topic := p.command("help", "what several commands share, by topic", true)
 	topic.Arg(&p.topic, "topic", cli.Optional, "").Choices(append(append([]string{}, TopicsOrder...), "all")...)
