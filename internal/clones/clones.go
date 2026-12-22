@@ -179,7 +179,7 @@ func visible(entry os.DirEntry) bool {
 // order. A missing root has none; an unreadable root or owner directory is an error, never "none".
 func Locate(root, origin string) ([]string, error) {
 	if Normalize(origin) != origin || origin == "" {
-		return nil, fmt.Errorf("%q is not a normalized origin (host/owner/repo)", origin)
+		return nil, fmt.Errorf("%q is not a normalized origin (host/owner/repo)", Redact(origin))
 	}
 	owners, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -212,7 +212,7 @@ func Locate(root, origin string) ([]string, error) {
 // host/owner/repo (a GitLab subgroup) has no such place: the locator would never find it there.
 func Destination(root, origin string) (string, error) {
 	if Normalize(origin) != origin || origin == "" {
-		return "", fmt.Errorf("%q is not a normalized origin (host/owner/repo)", origin)
+		return "", fmt.Errorf("%q is not a normalized origin (host/owner/repo)", Redact(origin))
 	}
 	parts := strings.Split(origin, "/")
 	if len(parts) != 3 {

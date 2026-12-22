@@ -105,17 +105,36 @@ func clearCall() {
 	Live = map[string]*fileID{}
 }
 
-// runAtStop runs what a stopped wait or watch cleans before it exits.
+// atStop adds what a stop cleans before the process exits (AtStop, under stopMu: the stop handler runs on its own
+// goroutine).
+func atStop(cleanup func()) {
+	stopMu.Lock()
+	AtStop = append(AtStop, cleanup)
+	stopMu.Unlock()
+}
+
+// runAtStop runs what a stopped wait or watch cleans before it exits, last added first: each taken from AtStop under
+// stopMu, run outside it.
 func runAtStop() {
-	for len(AtStop) > 0 {
+	for {
+		stopMu.Lock()
+		if len(AtStop) == 0 {
+			stopMu.Unlock()
+			return
+		}
 		last := AtStop[len(AtStop)-1]
 		AtStop = AtStop[:len(AtStop)-1]
+		stopMu.Unlock()
 		func() {
 			defer func() { recover() }()
 			last()
 		}()
 	}
 }
+
+// awaitStop is the main flow's end once a stop owns the process: it waits for the stop handler's exit (a seam: a test
+// ends its goroutine instead).
+var awaitStop = func() { select {} }
 
 // The stop handlers installed, the last one current (signal.signal's handler as a stack: each install's restore
 // puts the one before it back); with none the stop signals take their default action again.

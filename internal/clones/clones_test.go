@@ -177,6 +177,19 @@ func TestDestinationIsRootOwnerRepo(t *testing.T) {
 	}
 }
 
+// A Go caller's unnormalized origin is never printed with its credentials.
+func TestLocateAndDestinationNeverPrintCredentials(t *testing.T) {
+	refused := "https://user:s3cret@github.com/a/b.git"
+	_, located := Locate(t.TempDir(), refused)
+	_, placed := Destination("/src", refused)
+	for name, err := range map[string]error{"Locate": located, "Destination": placed} {
+		if !strings.Contains(fmtErr(err), "<redacted>@github.com") || strings.Contains(fmtErr(err), "s3cret") {
+			t.Errorf("%s: refused=%v, redacted=%v, leaked=%v", name, err != nil, strings.Contains(fmtErr(err), "<redacted>"),
+				strings.Contains(fmtErr(err), "s3cret"))
+		}
+	}
+}
+
 func fmtErr(err error) string {
 	if err == nil {
 		return ""
