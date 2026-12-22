@@ -877,6 +877,9 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			return up, err
 		}
 	}
+	if err := LeftBehindHolder(cwd, args.WtBranch, envelope); err != nil { // one holder per branch (#407)
+		return up, err
+	}
 	StartTouched = true // from here on a failure may leave a session, a worktree or a pane behind
 	workspace := args.Workspace
 	var created *jsonvalue.Object
@@ -1317,6 +1320,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 			route.Set("brief", kept)
 		}
 		route.Set("nonce", nonce)
+		if args.WtBranch != "" {
+			route.Set("left_behind", leftBehindFor(args.WtBranch)) // its target's LeftBehindHolder (#407)
+		}
 		command := NewCommand(argv...)
 		command.Lanes, command.Start = []string{args.Name}, route
 		if session != "" {
@@ -1410,6 +1416,7 @@ func ConfirmPending(lane string, target Target, identity *jsonvalue.Object) erro
 	if err := WritePointer(lane, target, identity, coordinator); err != nil {
 		return err
 	}
+	Supersede(target.Label, identity.Str("branch"), identity.Str("cwd")) // its pointer holds them again (#407)
 	DropPending(lane, jsonvalue.Str(identity.Value("start_nonce")))
 	return nil
 }

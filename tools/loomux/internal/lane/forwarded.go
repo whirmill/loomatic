@@ -26,7 +26,7 @@ const (
 
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
-	"read": true, "result": true, "close": true, "status": true, "put": true}
+	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -42,6 +42,7 @@ type Envelope struct {
 	Held    bool
 	Nonce   string
 	Local   bool
+	Fetch   *jsonvalue.Object // a fetch's path, branch and the caller's commits (#407)
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -142,7 +143,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 		return nil, envelopeError("unknown backend %s", jsonvalue.Repr(backend))
 	}
 	parts := map[string]*jsonvalue.Object{}
-	for _, name := range []string{"caller", "cursors", "expect", "start"} {
+	for _, name := range []string{"caller", "cursors", "expect", "start", "fetch"} {
 		value := data.Value(name)
 		if !jsonvalue.Truthy(value) {
 			parts[name] = jsonvalue.NewObject()
@@ -150,7 +151,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 		}
 		object, isObject := value.(*jsonvalue.Object)
 		if !isObject {
-			return nil, envelopeError("caller, cursors, expect and start must be objects")
+			return nil, envelopeError("caller, cursors, expect, start and fetch must be objects")
 		}
 		parts[name] = object
 	}
@@ -183,7 +184,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 	}
 	return &Envelope{Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
 		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: jsonvalue.Truthy(data.Value("held")),
-		Nonce: nonce, Local: data.Value("local") == true}, nil
+		Nonce: nonce, Local: data.Value("local") == true, Fetch: parts["fetch"]}, nil
 }
 
 // jsonErrorText is a JSON decoding error as Python's json.JSONDecodeError says it (in short).

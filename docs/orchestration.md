@@ -310,7 +310,9 @@ record, cursors, `reserved/`); records are replaced atomically under the directo
 `.archive/<lane>-<generation>/` (`lane result` of a closed lane names the archived file; if the move fails, the lane is
 still released), then removes at most 20 archives older than `LANE_PRUNE_DAYS`, within 2 s. `lane prune [--days N]
 [--dry-run] [--json]` removes every older archive at once. Prune claims an archive (lock and rename) before removing
-it, so prunes never collide; it never touches a live lane's directory, the usage log or the machine-wide dot entries.
+it, so prunes never collide; it never touches a live lane's directory, the usage log or the machine-wide dot entries. It
+also lists the worktrees and branches closed lanes left on other machines ([left-behind
+records](#results-back-and-left-behind-records)) and removes none of them.
 
 ### Maintenance and session resume
 
@@ -684,6 +686,36 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   `sudo apt-get install -y zsh` after every update). An unreachable machine ends a wait with the re-arm command. A
   different `--interface` is refused, naming the machine to sync.
 - `loomux-service … --machine <label>` runs the whole command there ([loomux-service](loomux.md#rex-service)).
+
+### Results back and left-behind records
+
+A lane on another machine works in its own worktree there; its commits come back only when the coordinator asks, and
+nothing it made there is lost when it closes or reroutes (#407).
+
+- **`lane fetch <lane> [--branch B] [--repo PATH]`** brings the lane's branch into this machine's clone (the current
+  directory's, or `--repo`) as `refs/heads/<branch>`, fast-forward only: from its pointer while the lane runs, from its
+  left-behind record once it closed (`--branch` when a reused name left several). The lane's machine checks first (a
+  forwarded `fetch`, which changes nothing there): the worktree has no uncommitted or untracked changes, no other lane
+  and no running `loomux-job` works in it (a `loomux-service` there is not checked yet), and the branch has not
+  diverged from this machine's. Here a branch checked out in a worktree is refused, and the clone's normalized origin
+  must be the repository's there (`--repo` names the clone when that repository has no network origin). The commits
+  travel as a `git bundle` of the branch, made there and streamed back over the same SSH channel, excluding the commits
+  this machine already has, then `git fetch <bundle> refs/heads/<b>:refs/heads/<b>`: no push, no added remote, no
+  hook, no `update-ref`. A branch that moved between the check and the bundle is refused (run it again). Uncommitted
+  and ignored files never travel. A machine one version behind refuses the command (sync it).
+- **Left-behind records.** `lane close` of a lane on another machine (and so `lane reroute`, which closes first)
+  removes no worktree or branch there. When the lane had its own branch, this machine writes a record, under
+  `<state dir>/.left-behind/`, before it drops the pointer: lane, machine, origin, branch, path, commit (the target
+  reports them at the close; a machine one version behind reports nothing, and the record keeps the pointer's path with
+  no commit). A stale pointer (the lane already gone there) leaves one too. A record that cannot be written keeps the
+  pointer.
+- **One holder per branch across machines.** While a record holds a branch, a start of that branch (same normalized
+  origin) here is refused, and so is a start forwarded to a third machine (the coordinator sends the records of that
+  branch in the start's envelope; the target compares its own clone's origin and refuses with `created: false`). A
+  start on the record's own machine is allowed; once it runs there, its pointer replaces the record. A repository
+  without a network origin is never matched across machines.
+- **`lane prune`** lists the records (`--json`: `left_behind`) and never removes them; removing a worktree left on
+  another machine is `lane cleanup`'s, which comes later.
 
 ### Cutover
 

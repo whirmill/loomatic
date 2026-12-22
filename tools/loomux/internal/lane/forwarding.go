@@ -293,6 +293,8 @@ type Command struct {
 	Who     string
 	// Interface is the forwarding interface the command needs (0: its default, commandInterface).
 	Interface int
+	// Fetch is a fetch's path, branch and this machine's commits (#407); nil for any other command.
+	Fetch *jsonvalue.Object
 }
 
 // commandInterface is the interface a command is sent with: what it asks for, else this machine's for a start and
@@ -367,6 +369,9 @@ func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object
 		"start", command.Start, "held", command.Held)
 	if target.Local {
 		data.Set("local", true)
+	}
+	if command.Fetch != nil {
+		data.Set("fetch", command.Fetch)
 	}
 	return data
 }

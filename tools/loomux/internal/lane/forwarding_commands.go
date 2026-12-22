@@ -168,6 +168,9 @@ func ForwardClose(name string, record *jsonvalue.Object, args CloseArgs) (bool, 
 		return false, "", err
 	}
 	if answer.Refused() == "stale" {
+		if err := LeaveBehind(name, record, nil); err != nil { // its worktree and branch may still be there (#407)
+			return false, "", Fail("its left-behind record could not be written (%s): its pointer stays", osErrorText(err))
+		}
 		DropPointer(name, record)
 		return false, fmt.Sprintf("%s: its pointer here was stale (the lane is gone on %s, or the name is another "+
 			"lane's there): dropped, nothing was closed there", name, jsonvalue.Str(record.Value("machine"))), nil
@@ -178,6 +181,11 @@ func ForwardClose(name string, record *jsonvalue.Object, args CloseArgs) (bool, 
 	applyAnswer(answer)
 	records := answer.Trailer.Object("records")
 	if answer.Code == 0 && records.Value(name) == nil {
+		// Its worktree and branch stay there: this machine records them before it drops the pointer (#407).
+		if err := LeaveBehind(name, record, answer.Trailer.Object("left_behind").Value(name)); err != nil {
+			return false, "", Fail("closed on %s, but its left-behind record could not be written (%s): its pointer "+
+				"stays", jsonvalue.Str(record.Value("machine")), osErrorText(err))
+		}
 		DropPointer(name, record)
 		return true, "", nil
 	}
