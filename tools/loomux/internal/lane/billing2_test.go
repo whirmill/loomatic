@@ -126,6 +126,8 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 				words := "before the subscription entry"
 				if indexOf(order, "unlisted") > 0 {
 					words = "needs a [[billing.listed]]"
+				} else if !meteredBeforeSubscription(order) {
+					t.Fatalf("%v: a legal chain was refused: %v", order, err)
 				}
 				if !isLane(err) || !strings.Contains(err.Error(), words) {
 					t.Fatalf("%v %v: %v", order, marked, err)
@@ -199,4 +201,17 @@ func TestTheExampleTableShipsThePrudentDefaults(t *testing.T) {
 	if len(billing) != 2 || billing["metered"] != "deny" || billing["max_effort"] != "high" {
 		t.Errorf("%v", data["billing"])
 	}
+}
+
+// meteredBeforeSubscription tells whether a test chain has a metered entry (listed, unlisted) before a subscription one.
+func meteredBeforeSubscription(order []string) bool {
+	metered := false
+	for _, name := range order {
+		if name == "listed" || name == "unlisted" {
+			metered = true
+		} else if metered {
+			return true
+		}
+	}
+	return false
 }

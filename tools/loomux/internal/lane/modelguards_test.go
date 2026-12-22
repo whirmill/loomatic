@@ -5,6 +5,7 @@ package lane
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -189,5 +190,17 @@ func TestAWaitOnASafeguardRefusalFailsWithoutAMarkerOnRex(t *testing.T) {
 	if !strings.Contains(done.stdout, "settled on a harness error") || !strings.Contains(done.stdout, safeguardBanners[0]) ||
 		strings.Contains(done.stdout, "QUOTA") || strings.Contains(done.stdout, "reroute") || len(f.quotaMarkers()) != 0 {
 		t.Error(done)
+	}
+}
+
+func TestAWaitOnASafeguardRefusalFailsWithoutAMarkerOnHerdr(t *testing.T) {
+	l := newLifecycle(t)
+	l.start("lane-g", l.cwdArgs("claude"), "FAKE_STATUS=working")
+	waited := l.lane([]string{"wait", "lane-g", "--timeout-min", "2"}, "FAKE_SETTLES_TO=unknown", "FAKE_SCREEN=banner",
+		"FAKE_BANNER=⎿ "+safeguardBanners[0])
+	found, _ := filepath.Glob(l.lanes() + "/.quota/*.json")
+	if !strings.Contains(waited.stdout, "settled on a harness error") || !strings.Contains(waited.stdout, safeguardBanners[0]) ||
+		strings.Contains(waited.stdout, "QUOTA") || strings.Contains(waited.stdout, "reroute") || len(found) != 0 {
+		t.Error(waited, found)
 	}
 }
