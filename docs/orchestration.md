@@ -798,15 +798,18 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   placement asks.
 - **`lane clone <origin> --machine M`** makes the clone a saved machine lacks, at `$SOURCES_ROOT/<owner>/<repo>` there
   (an origin nested deeper, a GitLab subgroup, is refused: the locator would not find it). The clone URL and the
-  remotes come from this machine's clone of the origin (else give the URL); only forge remotes travel, network URLs on
-  the origin's host, never a local path, a file URL or another host such as one of the user's machines. It never
+  remotes come from this machine's clone of the origin (else give the URL; a URL given with credentials or a scheme
+  Git does not read as written, such as `HTTPS://`, is refused, never replaced by that clone's); only forge remotes
+  travel, network URLs on the origin's host, never a local path, a file URL or another host such as one of the user's
+  machines. It never
   overwrites or moves an existing directory, even an empty one; an existing clone of the origin there is reported
   (`created: false`), not cloned again. It verifies the clone's origin, then runs `git lfs pull` when a tracked
   `.gitattributes` uses the LFS filter and `git submodule update --init --recursive` when `.gitmodules` exists; Git
   never prompts (`GIT_TERMINAL_PROMPT=0`, SSH in batch mode). A failed clone leaves nothing; a later failure (a remote,
   LFS, submodules) keeps the clone and says so (exit 1). Nothing untracked or ignored travels. `--timeout-min`
   (default 30) bounds it; an interrupted or timed-out clone stops its Git processes and removes the directory it made (or
-  names it when it cannot). Only a root or a coordinator lane runs it; `lane start` never clones.
+  names it when it cannot); interrupted before the clone is claimed as kept, nothing is kept, and a stop that comes
+  first makes nothing. Only a root or a coordinator lane runs it; `lane start` never clones.
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane
   within `LANE_MAX_DEPTH`.
