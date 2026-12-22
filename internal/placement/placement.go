@@ -155,22 +155,22 @@ func Parse(text string) (*Config, error) {
 			return nil, refused("placement.brake", "must be a table")
 		}
 		for _, key := range sortedKeys(brake) {
+			if key != "min_mem_available_pct" && key != "max_load_per_core" { // named before its value is read
+				return nil, refused("placement.brake."+key, "unknown key (brake takes min_mem_available_pct and "+
+					"max_load_per_core)")
+			}
 			number, err := positive("placement.brake."+key, brake[key])
 			if err != nil {
 				return nil, err
 			}
-			switch key {
-			case "min_mem_available_pct":
-				if number >= 100 {
-					return nil, refused("placement.brake."+key, "%s is not a percentage below 100", show(brake[key]))
-				}
-				config.Brake.MinMemAvailablePct = number
-			case "max_load_per_core":
+			if key == "max_load_per_core" {
 				config.Brake.MaxLoadPerCore = number
-			default:
-				return nil, refused("placement.brake."+key, "unknown key (brake takes min_mem_available_pct and "+
-					"max_load_per_core)")
+				continue
 			}
+			if number >= 100 {
+				return nil, refused("placement.brake."+key, "%s is not a percentage below 100", show(brake[key]))
+			}
+			config.Brake.MinMemAvailablePct = number
 		}
 	}
 	if config.Policy == PolicyBalanced && config.Machine(Local) == nil {

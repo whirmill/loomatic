@@ -20,25 +20,60 @@ import (
 )
 
 var (
-	remotePattern = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](.+?)(?:\.git)?/*$`)
-	remoteName    = regexp.MustCompile(`^[a-z0-9._-]+(/[a-z0-9._-]+)+$`)
-	// urlForm is a URL git can clone from a network: scheme://… or the scp-like [user@]host:path.
-	urlForm = regexp.MustCompile(`^(?:[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s]+/\S+|(?:[^@/:\s]+@)?[^/:\s]+:[^/\s]\S*)$`)
+	// schemeForm is scheme://[user@]host[:port]/path, scpForm the scp-like [user@]host:path (no port: Git reads all
+	// after the colon as the path, so git@host:2024/group/repo is the group 2024's), bareForm [user@]host/path.
+	schemeForm = regexp.MustCompile(`(?i)^([a-z][a-z0-9+.-]*)://(?:([^@/\s]+)@)?([^/:@\s]+)(?::\d+)?/(.+?)(?:\.git)?/*$`)
+	scpForm    = regexp.MustCompile(`(?i)^(?:([^@/:\s]+)@)?([^/:@\s]+):(.+?)(?:\.git)?/*$`)
+	bareForm   = regexp.MustCompile(`(?i)^(?:([^@/:\s]+)@)?([^/:@\s]+)/(.+?)(?:\.git)?/*$`)
+	// remoteName is host/owner/repo: the host never starts with "-" (an SSH option, not a host).
+	remoteName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9._-]+)+$`)
+	// userStart is how an SSH or URL user starts: never with "-" (an SSH option such as -oProxyCommand=…).
+	userStart = regexp.MustCompile(`^[A-Za-z0-9_]`)
 )
 
-// Normalize is host/owner/repo, lowercase, for a network remote URL (https, ssh, git, scp-like user@host:path, or the
-// bare host/owner/repo form; a port, a user and a .git suffix dropped); "" for a local path or a file URL.
-func Normalize(url string) string {
+// networkSchemes are the schemes Git fetches from a network by itself (its native transports and its http(s)
+// helpers); any other scheme:// runs a git-remote-<scheme> helper, file:// reads this machine.
+var networkSchemes = map[string]bool{"https": true, "http": true, "ssh": true, "git": true, "git+ssh": true,
+	"ssh+git": true}
+
+// parsed is a remote URL's parts: its scheme ("" for the scp-like and bare forms), user, host and path, and whether
+// it is a clone URL (the scheme or scp-like form); ok false for a local path, a file URL or no URL.
+type parsed struct {
+	scheme, user, host, path string
+	cloneForm, ok            bool
+}
+
+func parse(url string) parsed {
 	url = strings.TrimSpace(url)
-	if url == "" || strings.HasPrefix(url, "file:") || strings.HasPrefix(url, "/") || strings.HasPrefix(url, ".") ||
-		strings.HasPrefix(url, "~") {
+	if url == "" || strings.HasPrefix(strings.ToLower(url), "file:") || strings.HasPrefix(url, "/") ||
+		strings.HasPrefix(url, ".") || strings.HasPrefix(url, "~") {
+		return parsed{}
+	}
+	if match := schemeForm.FindStringSubmatch(url); match != nil {
+		return parsed{match[1], match[2], match[3], match[4], true, true}
+	}
+	if strings.Contains(url, "://") {
+		return parsed{}
+	}
+	if match := scpForm.FindStringSubmatch(url); match != nil {
+		return parsed{"", match[1], match[2], match[3], true, true}
+	}
+	if match := bareForm.FindStringSubmatch(url); match != nil {
+		return parsed{"", match[1], match[2], match[3], false, true}
+	}
+	return parsed{}
+}
+
+// Normalize is host/owner/repo, lowercase, for a network remote URL (https, http, ssh, git, scp-like user@host:path,
+// or the bare host/owner/repo form; a port of the scheme form, a user and a .git suffix dropped); "" for a local path,
+// a file URL, another scheme (a remote helper's), or a host or user that starts with "-".
+func Normalize(url string) string {
+	parts := parse(url)
+	if !parts.ok || (parts.scheme != "" && !networkSchemes[strings.ToLower(parts.scheme)]) ||
+		(parts.user != "" && !userStart.MatchString(parts.user)) {
 		return ""
 	}
-	match := remotePattern.FindStringSubmatch(url)
-	if match == nil {
-		return ""
-	}
-	name := strings.ToLower(match[1] + "/" + match[2])
+	name := strings.ToLower(parts.host + "/" + parts.path)
 	if !remoteName.MatchString(name) || strings.Contains(name, "..") {
 		return ""
 	}
@@ -51,10 +86,11 @@ func Host(origin string) string {
 	return host
 }
 
-// CloneURL is whether text is a network URL git clones from (scheme://host/path or [user@]host:path), not a path or the
-// bare host/owner/repo form.
+// CloneURL is whether text is a network URL git clones from by itself (scheme://host/path of a network scheme, spelled
+// as Git spells it, or [user@]host:path), not a path, the bare host/owner/repo form or a remote helper's URL.
 func CloneURL(text string) bool {
-	return urlForm.MatchString(strings.TrimSpace(text)) && Normalize(text) != ""
+	parts := parse(text)
+	return parts.cloneForm && (parts.scheme == "" || networkSchemes[parts.scheme]) && Normalize(text) != ""
 }
 
 var authority = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.-]*)://([^/\s]*)`)
@@ -66,12 +102,29 @@ func HasCredentials(url string) bool {
 	if match == nil {
 		return false
 	}
-	userinfo, _, found := strings.Cut(match[2], "@")
-	if !found {
+	at := strings.LastIndex(match[2], "@")
+	if at < 0 {
 		return false
 	}
 	scheme := strings.ToLower(match[1])
-	return scheme == "http" || scheme == "https" || strings.Contains(userinfo, ":")
+	return scheme == "http" || scheme == "https" || strings.Contains(match[2][:at], ":")
+}
+
+// Redact is url for a message: the user part of a URL that carries credentials (HasCredentials, or a user:password
+// before the host of any other form) replaced by "<redacted>".
+func Redact(url string) string {
+	url = strings.TrimSpace(url)
+	if match := authority.FindStringSubmatch(url); match != nil {
+		if at := strings.LastIndex(match[2], "@"); at >= 0 && HasCredentials(url) {
+			return match[1] + "://<redacted>" + url[len(match[1])+len("://")+at:]
+		}
+		return url
+	}
+	head, _, _ := strings.Cut(url, "/")
+	if at := strings.LastIndex(head, "@"); at >= 0 && strings.Contains(head[:at], ":") {
+		return "<redacted>" + url[at:]
+	}
+	return url
 }
 
 // SourcesRoot is this machine's sources root: $SOURCES_ROOT (a leading ~/ expanded), else $HOME/Sources. getenv reads
@@ -103,16 +156,17 @@ const GitTimeout = 10 * time.Second
 func OriginURL(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), GitTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", path, "config", "--get", "remote.origin.url").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", path, "config", "--local", "--get", "remote.origin.url").Output()
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
 }
 
-// IsPrimary is whether path is a primary checkout: its .git is a directory (a linked worktree's is a file).
+// IsPrimary is whether path is a primary checkout: its .git is a directory itself (a linked worktree's is a file; a
+// symbolic link is neither).
 func IsPrimary(path string) bool {
-	info, err := os.Stat(filepath.Join(path, ".git"))
+	info, err := os.Lstat(filepath.Join(path, ".git"))
 	return err == nil && info.IsDir()
 }
 
@@ -182,7 +236,7 @@ var remoteURLKey = regexp.MustCompile(`^remote\.(.+)\.url$`)
 func Remotes(path string) ([]Remote, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), GitTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", path, "config", "-z", "--get-regexp", `^remote\..*\.url$`).
+	out, err := exec.CommandContext(ctx, "git", "-C", path, "config", "--local", "-z", "--get-regexp", `^remote\..*\.url$`).
 		Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 { // no remote at all

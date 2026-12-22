@@ -4,16 +4,23 @@ package lane
 // missing one, both over the forwarding channel; and this machine's [placement] table, checked before any start.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/internal/placement"
+	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -70,7 +77,7 @@ func localClones(origin string) (*CloneLocation, error) {
 // that machine's own sources root, over the forwarding channel. It never guesses from a directory's name.
 func LocateClone(machine, origin string) (*CloneLocation, error) {
 	if clones.Normalize(origin) != origin || origin == "" {
-		return nil, Fail("%s is not a normalized origin (host/owner/repo)", jsonvalue.Quote(origin))
+		return nil, Fail("%s is not a normalized origin (host/owner/repo)", jsonvalue.Quote(clones.Redact(origin)))
 	}
 	if machine == "" {
 		return localClones(origin)
@@ -79,7 +86,7 @@ func LocateClone(machine, origin string) (*CloneLocation, error) {
 	if err != nil {
 		return nil, err
 	}
-	command := NewCommand("locate", origin, "--json")
+	command := NewCommand("locate", "--json", "--", origin) // "--": an origin is never read as an option there
 	command.Interface = ForwardInterface()
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {
@@ -126,13 +133,13 @@ func originArgument(text string) (origin, url, checkout string, err error) {
 		url = GitOrigin(checkout)
 		if origin = clones.Normalize(url); origin == "" {
 			return "", "", "", Fail("%s has no network origin (remote.origin.url %s): a clone elsewhere is matched by "+
-				"it", checkout, orDefault(jsonvalue.Quote(url), "unset"))
+				"it", checkout, orDefault(jsonvalue.Quote(clones.Redact(url)), "unset"))
 		}
 		return origin, url, checkout, nil
 	}
 	if origin = clones.Normalize(text); origin == "" {
 		return "", "", "", Fail("%s is no network origin: give a remote URL (git@host:owner/repo.git, "+
-			"https://host/owner/repo), host/owner/repo or the path of a checkout here", jsonvalue.Quote(text))
+			"https://host/owner/repo), host/owner/repo or the path of a checkout here", jsonvalue.Quote(clones.Redact(text)))
 	}
 	if clones.CloneURL(text) {
 		url = strings.TrimSpace(text)
@@ -191,8 +198,10 @@ type CloneArgs struct {
 // CloneMain is `lane clone <origin> --machine M`: on the coordinator, the clone URL and the forge remotes taken from
 // this machine's clone of origin, then forwarded; on the target (forwarded), the clone made there.
 func CloneMain(args CloneArgs) (int, error) {
-	if args.TimeoutMin <= 0 {
-		return 0, argError("--timeout-min must be positive")
+	// NaN and Inf pass `<= 0`; a bound past time.Duration's range would wrap around to an instant timeout.
+	if math.IsNaN(args.TimeoutMin) || math.IsInf(args.TimeoutMin, 0) || args.TimeoutMin <= 0 ||
+		args.TimeoutMin*float64(time.Minute) >= math.MaxInt64/2 {
+		return 0, argError("--timeout-min must be a positive number of minutes")
 	}
 	if Forwarded != nil {
 		if args.Machine != "" {
@@ -214,24 +223,31 @@ func CloneMain(args CloneArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	several := 0
 	if checkout == "" {
 		here, err := localClones(origin)
 		if err != nil {
 			return 0, err
 		}
-		if checkout = here.Path(); checkout != "" {
+		// the forge remotes come from this machine's one clone; its URL only when none was given
+		if checkout = here.Path(); checkout != "" && url == "" {
 			url = GitOrigin(checkout)
 		}
+		several = len(here.Paths)
 	}
 	if clones.HasCredentials(url) { // never sent over SSH nor printed
 		return 0, Fail("the clone URL of %s carries credentials (a user or password in it): give a URL without them "+
 			"(%s clone git@host:owner/repo.git --machine %s); nothing was done", origin, Tool, args.Machine)
 	}
+	if url == "" && several > 1 {
+		return 0, Fail("%d clones of %s here (%s): none is the one to take its clone URL from: give the URL or the "+
+			"path of one; nothing was done", several, origin, Tool+" locate "+origin)
+	}
 	if !clones.CloneURL(url) || clones.Normalize(url) != origin {
 		return 0, Fail("no clone of %s here to take its clone URL from: give the URL (%s clone git@host:owner/repo.git "+
 			"--machine %s); nothing was done", origin, Tool, args.Machine)
 	}
-	argv := []string{"clone", url, "--timeout-min", jsonvalue.FormatG(args.TimeoutMin)}
+	argv := []string{"clone", "--timeout-min", jsonvalue.FormatG(args.TimeoutMin)}
 	if args.JSON {
 		argv = append(argv, "--json")
 	}
@@ -240,18 +256,23 @@ func CloneMain(args CloneArgs) (int, error) {
 		if err != nil {
 			return 0, Fail("cannot read the remotes of %s: %s; nothing was done", checkout, errText(err))
 		}
+		var named []string
 		for _, remote := range remotes {
-			if clones.ForgeRemote(remote, origin) {
+			// a remote with several URLs travels once, by its first (its fetch URL)
+			if clones.ForgeRemote(remote, origin) && !slices.Contains(named, remote.Name) {
+				named = append(named, remote.Name)
 				argv = append(argv, "--with-remote", remote.Name+"="+remote.URL)
 			}
 		}
 	}
+	argv = append(argv, "--", url) // "--": a URL is never read as an option there
 	target, err := Resolve(args.Machine)
 	if err != nil {
 		return 0, err
 	}
 	command := NewCommand(argv...)
 	command.Interface = ForwardInterface()
+	command.Held = true // the clone there stops, and leaves nothing, once this call ends (an interrupt, a drop)
 	answer, err := Call(target, command, CallOptions{Timeout: args.TimeoutMin*60 + ShortS(), Relay: true})
 	if err != nil {
 		return 0, err
@@ -272,24 +293,77 @@ func cloneEnv() []string {
 	return env
 }
 
+// cloneRun is the Git command of a clone running now, in a session of its own so a stop or a timeout kills its whole
+// group (the ssh, git-remote-https or index-pack it runs); stopped once a stop came: no Git command starts after it.
+var cloneRun struct {
+	sync.Mutex
+	pid     int
+	stopped bool
+}
+
+// stopClone kills the running Git command's group and starts no other one.
+func stopClone() {
+	cloneRun.Lock()
+	defer cloneRun.Unlock()
+	cloneRun.stopped = true
+	if cloneRun.pid > 0 {
+		syscall.Kill(-cloneRun.pid, syscall.SIGKILL)
+	}
+}
+
 // cloneGit runs one Git command of the clone, bounded by the time left; its failure names the command.
 func cloneGit(deadline time.Time, args ...string) (string, error) {
 	left := time.Until(deadline)
 	if left <= 0 {
 		return "", fmt.Errorf("git %s: no time left of --timeout-min", args[0])
 	}
-	code, out, errOut, err := runText(append([]string{"git"}, args...), left, cloneEnv())
+	command := exec.Command("git", args...)
+	command.Env = cloneEnv()
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	command.WaitDelay = 5 * time.Second // a detached helper (an SSH control master) that keeps its output never holds it
+	var out, errOut bytes.Buffer
+	command.Stdout, command.Stderr = &out, &errOut
+	cloneRun.Lock()
+	err := errors.New("stopped")
+	if !cloneRun.stopped {
+		if err = command.Start(); err == nil {
+			cloneRun.pid = command.Process.Pid
+		}
+	}
+	cloneRun.Unlock()
 	if err != nil {
-		return out, fmt.Errorf("git %s: %s", strings.Join(args, " "), errText(err))
+		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), errText(err))
 	}
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
+	timedOut := false
+	select {
+	case err = <-done:
+	case <-time.After(left):
+		syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+		err = <-done
+		timedOut = true
+	}
+	cloneRun.Lock()
+	cloneRun.pid = 0
+	cloneRun.Unlock()
+	if timedOut {
+		return out.String(), fmt.Errorf("git %s: timed out (--timeout-min)", strings.Join(args, " "))
+	}
+	if command.ProcessState == nil { // never waited for (exec.ErrWaitDelay alone leaves its exit status)
+		return out.String(), fmt.Errorf("git %s: %s", strings.Join(args, " "), errText(err))
+	}
+	code := provider.ExitCode(command.ProcessState)
 	if code != 0 {
-		return out, fmt.Errorf("git %s exited %d: %s", strings.Join(args, " "), code,
-			orDefault(tail(collapseSpaces(errOut), 300), "no output"))
+		return out.String(), fmt.Errorf("git %s exited %d: %s", strings.Join(args, " "), code,
+			orDefault(tail(collapseSpaces(errOut.String()), 300), "no output"))
 	}
-	return out, nil
+	return out.String(), nil
 }
 
-// usesLFS is whether the clone's tracked .gitattributes files route any path through the LFS filter.
+// usesLFS is whether the clone's tracked .gitattributes files route any path through the LFS filter: a line's
+// attribute filter=lfs itself, never a comment, an unset or negated one; a .gitattributes that is no regular file (a
+// symbolic link, which Git does not follow either) is skipped, never read.
 func usesLFS(deadline time.Time, path string) (bool, error) {
 	listed, err := cloneGit(deadline, "-C", path, "ls-files", "-z", "--", ":(glob)**/.gitattributes")
 	if err != nil {
@@ -299,15 +373,71 @@ func usesLFS(deadline time.Time, path string) (bool, error) {
 		if name == "" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(path, name))
+		file := filepath.Join(path, name)
+		info, err := os.Lstat(file)
+		if errors.Is(err, os.ErrNotExist) { // tracked but not checked out (a sparse checkout)
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
-		if strings.Contains(string(data), "filter=lfs") {
-			return true, nil
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return false, err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 1 && !strings.HasPrefix(fields[0], "#") && slices.Contains(fields[1:], "filter=lfs") {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
+}
+
+// cloneClaim is the directory a clone claimed: removed once if the clone fails or stops before it is made, kept after.
+type cloneClaim struct {
+	sync.Mutex
+	path          string
+	settled, kept bool
+	err           error
+}
+
+// keep is the clone made: the directory stays whatever happens next.
+func (c *cloneClaim) keep() {
+	c.Lock()
+	defer c.Unlock()
+	if !c.settled {
+		c.settled, c.kept = true, true
+	}
+}
+
+// remove removes the claimed directory unless it was kept (once; a Git process killed a moment ago may still be
+// writing in it, so it is tried a few times): whether it was kept, and why it stays when it could not be removed.
+func (c *cloneClaim) remove() (bool, error) {
+	c.Lock()
+	defer c.Unlock()
+	if !c.settled {
+		c.settled = true
+		for attempt := 0; attempt < 10; attempt++ {
+			if c.err = os.RemoveAll(c.path); c.err == nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	return c.kept, c.err
+}
+
+// left is what a failed or stopped clone left: nothing, or the directory it could not remove.
+func (c *cloneClaim) left() string {
+	if _, err := c.remove(); err != nil {
+		return fmt.Sprintf("%s could not be removed (%s): remove it by hand", c.path, osErrorText(err))
+	}
+	return "nothing was kept"
 }
 
 // cloneHere is the target's side of `lane clone`: never over an existing directory or beside an existing clone of
@@ -325,7 +455,10 @@ func cloneHere(args CloneArgs) (int, error) {
 		remote := clones.Remote{Name: name, URL: remoteURL}
 		if !clones.ForgeRemote(remote, origin) {
 			return 0, Fail("--with-remote %s is no forge remote of %s (a network URL on %s); nothing was done",
-				jsonvalue.Quote(item), origin, clones.Host(origin))
+				jsonvalue.Quote(name+"="+clones.Redact(remoteURL)), origin, clones.Host(origin))
+		}
+		if slices.ContainsFunc(remotes, func(other clones.Remote) bool { return other.Name == name }) {
+			return 0, Fail("--with-remote %s is given twice; nothing was done", jsonvalue.Quote(name))
 		}
 		remotes = append(remotes, remote)
 	}
@@ -365,11 +498,25 @@ func cloneHere(args CloneArgs) (int, error) {
 		}
 		return 0, Fail("cannot make %s: %s; nothing was done", destination, osErrorText(err))
 	}
+	// the directory this command made a moment ago: a failed or stopped clone (an interrupt, the caller gone) removes
+	// it, its Git processes killed first; a stop after the clone keeps it
+	claim := &cloneClaim{path: destination}
+	AtStop = append(AtStop, func() {
+		stopClone()
+		if kept, err := claim.remove(); err != nil {
+			fmt.Fprintf(stderr, "%s clone: stopped; %s could not be removed (%s): remove it by hand\n", Tool, destination,
+				osErrorText(err))
+		} else if !kept {
+			fmt.Fprintf(stderr, "%s clone: stopped; %s removed, nothing was kept\n", Tool, destination)
+		} else {
+			fmt.Fprintf(stderr, "%s clone: stopped; the clone %s stays, finish it by hand\n", Tool, destination)
+		}
+	})
 	deadline := time.Now().Add(time.Duration(args.TimeoutMin * float64(time.Minute)))
 	if _, err := cloneGit(deadline, "clone", "--quiet", "--", url, destination); err != nil {
-		os.RemoveAll(destination) // the directory this command made a moment ago, holding the failed clone only
-		return 0, Fail("%s; nothing was kept", err)
+		return 0, Fail("%s; %s", err, claim.left())
 	}
+	claim.keep()
 	report.Set("created", true)
 	if got := clones.Normalize(clones.OriginURL(destination)); got != origin {
 		return finish(1, destination, fmt.Sprintf("%s clone: %s was cloned into %s, but its origin reads as %s: "+
@@ -421,7 +568,7 @@ func describeOrigin(path string) string {
 		return "not a primary Git checkout"
 	}
 	if url := clones.OriginURL(path); url != "" {
-		return url
+		return clones.Redact(url)
 	}
 	return "none"
 }

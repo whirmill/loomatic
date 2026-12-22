@@ -104,6 +104,8 @@ func TestEveryInvalidValueIsRefusedNamingItsKey(t *testing.T) {
 		{"balanced without local", "[placement]\npolicy = \"balanced\"\n[placement.machines.box2]\nweight = 1\n",
 			"placement.machines.local", "missing"},
 		{"unknown brake key", "[placement]\npolicy = \"off\"\n[placement.brake]\nswap = 1\n", "placement.brake.swap", "unknown key"},
+		{"unknown brake key with no number", "[placement]\npolicy = \"off\"\n[placement.brake]\nenabled = false\n",
+			"placement.brake.enabled", "unknown key"},
 		{"brake not positive", "[placement]\npolicy = \"off\"\n[placement.brake]\nmax_load_per_core = 0\n",
 			"placement.brake.max_load_per_core", "not a positive number"},
 		{"brake above 100 %", "[placement]\npolicy = \"off\"\n[placement.brake]\nmin_mem_available_pct = 100\n",

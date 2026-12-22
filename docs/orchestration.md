@@ -653,7 +653,8 @@ this machine whatever placement decides (use it when the work needs this machine
   `/tmp/loomux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
 - Clones live in `$SOURCES_ROOT/<owner>/<repo>` (`~/Sources` unless the machine sets it), expanded on the target, never
   from the coordinator's value; `--wt-branch` makes the worktree there. Briefs and results live there under
-  `~/.local/state/lane/<lane>/`.
+  `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
+  ([saved machines](loomux.md#forge-task-and-the-saved-machines)).
 - **The clone locator (#407):** `lane locate <origin> [--machine M] [--json]` finds a repository's clone by its
   normalized origin (`host/owner/repo`, lowercase: an https, ssh, git or scp-like URL, with or without user, port or
   `.git`, matches the same clone), never by a directory's name: the primary checkouts (not worktrees) under that
@@ -669,8 +670,8 @@ this machine whatever placement decides (use it when the work needs this machine
   `.gitattributes` uses the LFS filter and `git submodule update --init --recursive` when `.gitmodules` exists; Git
   never prompts (`GIT_TERMINAL_PROMPT=0`, SSH in batch mode). A failed clone leaves nothing; a later failure (a remote,
   LFS, submodules) keeps the clone and says so (exit 1). Nothing untracked or ignored travels. `--timeout-min`
-  (default 30) bounds it. Only a root or a coordinator lane runs it; `lane start` never clones. Default branches catch up by fresh main and `forge-task finish`
-  ([saved machines](loomux.md#forge-task-and-the-saved-machines)).
+  (default 30) bounds it; an interrupted or timed-out clone stops its Git processes and removes the directory it made (or
+  names it when it cannot). Only a root or a coordinator lane runs it; `lane start` never clones.
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane
   within `LANE_MAX_DEPTH`.

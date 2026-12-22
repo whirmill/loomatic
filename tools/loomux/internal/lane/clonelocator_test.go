@@ -5,12 +5,18 @@ package lane
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const exampleOrigin = "git@github.com:example-user/example-repo.git"
@@ -191,9 +197,11 @@ func TestCloneRefusalsBeforeAnySSH(t *testing.T) {
 		t.Fatal(local)
 	}
 	secret := "https://user:s3cret-token@github.com/example-user/example-repo.git"
-	if withToken := f.lane([]string{"clone", secret, "--machine", "box2"}); withToken.code != 1 ||
-		!strings.Contains(withToken.stderr, "carries credentials") || strings.Contains(withToken.stdout+withToken.stderr, "s3cret") {
-		t.Fatal(withToken)
+	// the run's output is never printed: it would hold the secret if the refusal leaked it
+	if refused := f.lane([]string{"clone", secret, "--machine", "box2"}); refused.code != 1 ||
+		!strings.Contains(refused.stderr, "carries credentials") || strings.Contains(refused.stdout+refused.stderr, "s3cret") {
+		t.Fatalf("code=%d, says carries credentials=%v, leaked=%v", refused.code, strings.Contains(refused.stderr,
+			"carries credentials"), strings.Contains(refused.stdout+refused.stderr, "s3cret"))
 	}
 	if injected := f.lane([]string{"clone", exampleOrigin, "--machine", "box2", "--with-remote", "x=/srv/x"}); injected.code != 2 {
 		t.Fatal(injected)
@@ -275,5 +283,252 @@ func TestAnInvalidPlacementTableRefusesEveryStartBeforeAnythingIsMade(t *testing
 	if started := f.lane([]string{"start", "fix-p", "--kind", "claude", "--cwd", f.worktree}); started.code != 0 ||
 		strings.Contains(fileText(f.calls), "ssh ") {
 		t.Fatal("a valid table changes no start yet", started)
+	}
+}
+
+// envelopes is every envelope a recording REMOTE_TOOL got (one per line): its argv and whether it is held.
+func envelopes(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	var found []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(fileText(path)), "\n") {
+		data := map[string]any{}
+		if line != "" && json.Unmarshal([]byte(line), &data) == nil {
+			found = append(found, data)
+		}
+	}
+	return found
+}
+
+func TestTheForwardedArgvEndsWithDashDashAndTheClonesHeld(t *testing.T) {
+	f := newForward(t)
+	recorded := f.base + "/envelopes.log"
+	writeScript(t, f.bin+"/recording-lane", "#!/bin/sh\nhead -n 1 >> \""+recorded+"\"\nexit 3\n")
+	checkout := localClone(t, f.base+"/home/Sources")
+	gitIn(t, "-C", checkout, "config", "--add", "remote.upstream.url", "https://github.com/upstream-org/mirror.git")
+	gitIn(t, "-C", checkout, "config", "remote.evil.url", "-oProxyCommand=id@github.com:example-user/example-repo.git")
+	https := "https://github.com/example-user/example-repo.git"
+	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "recording-lane"}, func() {
+		f.lane([]string{"locate", exampleOrigin, "--machine", "box2"}, "SOURCES_ROOT=")
+		f.lane([]string{"clone", https, "--machine", "box2", "--timeout-min", "1"}, "SOURCES_ROOT=")
+	})
+	sent := envelopes(t, recorded)
+	if len(sent) != 2 {
+		t.Fatal(fileText(recorded))
+	}
+	locate, clone := anyList(sent[0]["argv"]), anyList(sent[1]["argv"])
+	if !slices.Equal(locate, []any{"locate", "--json", "--", "github.com/example-user/example-repo"}) {
+		t.Error("an origin goes after --", locate)
+	}
+	if len(clone) < 3 || clone[0] != "clone" || clone[len(clone)-2] != "--" || clone[len(clone)-1] != https {
+		t.Error("the URL given goes after --, never replaced by this machine's clone's", clone)
+	}
+	var remotes []string
+	for index, word := range clone {
+		if word == "--with-remote" {
+			remotes = append(remotes, clone[index+1].(string))
+		}
+	}
+	if !slices.Equal(remotes, []string{"upstream=https://github.com/upstream-org/example-repo.git"}) {
+		t.Error("one URL per remote, and a user starting with - never travels", remotes)
+	}
+	if sent[1]["held"] != true {
+		t.Error("a clone is held: it stops there when this call ends", sent[1]["held"])
+	}
+}
+
+func TestCloneNeverPrintsCredentialsOfAnOrigin(t *testing.T) {
+	f := newForward(t)
+	forge(t, f.base, f.base+"/home", f.peerHome)
+	localClone(t, f.base+"/home/Sources")
+	gitRepo(t, f.peerHome+"/Sources/example-user/example-repo", "https://user:s3cret@github.com/someone-else/example-repo.git")
+	taken := f.lane([]string{"clone", exampleOrigin, "--machine", "box2"}, "SOURCES_ROOT=")
+	if taken.code != 1 || !strings.Contains(taken.stderr, "(its origin: https://<redacted>@github.com/someone-else/example-repo.git)") ||
+		strings.Contains(taken.stdout+taken.stderr, "s3cret") {
+		t.Fatalf("code=%d, redacted=%v, leaked=%v", taken.code, strings.Contains(taken.stderr, "<redacted>"),
+			strings.Contains(taken.stdout+taken.stderr, "s3cret"))
+	}
+	hostOnly := gitRepo(t, f.base+"/host-only", "https://user:s3cret@github.com")
+	for _, args := range [][]string{{"locate", hostOnly}, {"locate", "https://user:s3cret@github.com"}} {
+		if refused := f.lane(args, "SOURCES_ROOT="); refused.code != 1 || !strings.Contains(refused.stderr, "<redacted>") ||
+			strings.Contains(refused.stdout+refused.stderr, "s3cret") {
+			t.Errorf("%v: code=%d, redacted=%v, leaked=%v", args[1] == hostOnly, refused.code,
+				strings.Contains(refused.stderr, "<redacted>"), strings.Contains(refused.stdout+refused.stderr, "s3cret"))
+		}
+	}
+}
+
+func TestARefusedForwardedRemoteNamesNoCredentialsAndANameOnce(t *testing.T) {
+	// hermetic even if a refusal regressed: a sources root of its own, and Git reaches no network
+	t.Setenv("SOURCES_ROOT", t.TempDir())
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	_, err := cloneHere(CloneArgs{Origin: exampleOrigin, TimeoutMin: 1,
+		Remotes: []string{"upstream=https://user:s3cret@github.com/upstream-org/example-repo.git"}})
+	if err == nil || !strings.Contains(err.Error(), "upstream=https://<redacted>@github.com") || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("refused=%v, leaked=%v", err != nil, err != nil && strings.Contains(err.Error(), "s3cret"))
+	}
+	_, err = cloneHere(CloneArgs{Origin: exampleOrigin, TimeoutMin: 1, Remotes: []string{
+		"upstream=https://github.com/upstream-org/example-repo.git", "upstream=https://github.com/upstream-org/mirror.git"}})
+	if err == nil || !strings.Contains(err.Error(), `--with-remote 'upstream' is given twice; nothing was done`) {
+		t.Error(err)
+	}
+}
+
+func TestCloneRefusesANaNInfiniteOrOverflowingTimeout(t *testing.T) {
+	f := newForward(t)
+	for _, value := range []string{"nan", "inf", "-inf", "1e300", "0", strconv.FormatFloat(math.MaxInt64/6e10, 'g', -1, 64)} {
+		refused := f.lane([]string{"clone", exampleOrigin, "--machine", "box2", "--timeout-min=" + value}, "SOURCES_ROOT=",
+			"GIT_ALLOW_PROTOCOL=file") // Git reaches no network even if a timeout passed
+		if refused.code != 2 || !strings.Contains(refused.stderr, "--timeout-min must be a positive number of minutes") {
+			t.Error(value, refused)
+		}
+	}
+	if strings.Contains(fileText(f.calls), "ssh ") {
+		t.Fatal("a refused timeout reached the machine", fileText(f.calls))
+	}
+}
+
+// hangingGit is a git that, for a clone on the peer, writes into its destination, then (FAKE_GIT_MODE) hangs in a child
+// it waits for (its pid in git-child.pid), or locks a directory there and fails; any other Git command is the real one.
+func hangingGit(t *testing.T, bin string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, bin+"/git", `#!/bin/sh
+if [ "$1" = clone ] && [ -n "$FAKE_ON_PEER" ]; then
+  for last; do :; done
+  mkdir -p "$last/.git" && echo partial > "$last/.git/partial"
+  case "$FAKE_GIT_MODE" in
+  hang) sh -c 'echo $$ > "$FAKE_DIR/git-child.pid"; exec sleep 300' > /dev/null 2>&1 ;;
+  lock) mkdir -p "$last/locked" && touch "$last/locked/file" && chmod 0555 "$last/locked" ;;
+  esac
+  echo "fatal: could not read from remote repository" >&2
+  exit 128
+fi
+exec "`+real+`" "$@"
+`)
+}
+
+// gitChild is the pid of the hanging clone's child, once it wrote it; killed with the test.
+func gitChild(t *testing.T, base string) int {
+	t.Helper()
+	path := base + "/git-child.pid"
+	waitUntil(30*time.Second, func() bool { return strings.TrimSpace(fileText(path)) != "" })
+	pid, err := strconv.Atoi(strings.TrimSpace(fileText(path)))
+	if err != nil {
+		t.Fatal("the clone never started", err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	return pid
+}
+
+func gone(pid int) bool {
+	return waitUntil(10*time.Second, func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH })
+}
+
+func TestAFailedOrTimedOutCloneLeavesNothingAndKillsItsGitGroup(t *testing.T) {
+	f := newForward(t)
+	hangingGit(t, f.bin)
+	destination := f.peerHome + "/Sources/example-user/example-repo"
+	failed := f.lane([]string{"clone", exampleOrigin, "--machine", "box2"}, "SOURCES_ROOT=")
+	if failed.code != 1 || !strings.Contains(failed.stderr, "exited 128: fatal: could not read from remote repository; nothing was kept") ||
+		exists(destination) {
+		t.Fatal(failed)
+	}
+	timedOut := f.lane([]string{"clone", exampleOrigin, "--machine", "box2", "--timeout-min", "0.02"}, "SOURCES_ROOT=",
+		"FAKE_GIT_MODE=hang")
+	child := gitChild(t, f.base)
+	if timedOut.code != 1 || !strings.Contains(timedOut.stderr, "timed out (--timeout-min); nothing was kept") || exists(destination) {
+		t.Fatal(timedOut)
+	}
+	if !gone(child) {
+		t.Fatal("the clone's child outlived its timeout")
+	}
+	if os.Geteuid() == 0 {
+		return // root removes a read-only directory's entries
+	}
+	t.Cleanup(func() { os.Chmod(destination+"/locked", 0o755) })
+	locked := f.lane([]string{"clone", exampleOrigin, "--machine", "box2"}, "SOURCES_ROOT=", "FAKE_GIT_MODE=lock")
+	if locked.code != 1 || !strings.Contains(locked.stderr, destination+" could not be removed (") ||
+		!strings.Contains(locked.stderr, "remove it by hand") || strings.Contains(locked.stderr, "nothing was kept") {
+		t.Fatal("a directory left behind is named", locked)
+	}
+}
+
+func TestAnInterruptedCloneThereStopsItsGitAndLeavesNothing(t *testing.T) {
+	f := newForward(t)
+	hangingGit(t, f.bin)
+	destination := f.peerHome + "/Sources/example-user/example-repo"
+	clone := spawnProgram(t, f.laneBin, []string{"clone", exampleOrigin, "--machine", "box2"},
+		f.env("SOURCES_ROOT=", "FAKE_GIT_MODE=hang"), true)
+	child := gitChild(t, f.base)
+	if !exists(destination + "/.git/partial") {
+		t.Fatal("the clone never wrote there")
+	}
+	syscall.Kill(-clone.command.Process.Pid, syscall.SIGTERM) // the coordinator interrupted: its group, SSH with it
+	if !gone(child) {
+		t.Fatal("the clone's Git outlived its caller")
+	}
+	if !waitUntil(10*time.Second, func() bool { return !exists(destination) }) {
+		t.Fatal("an interrupted clone left its directory")
+	}
+	if scratch, _ := os.ReadDir(f.peer + "/.forwarded"); len(scratch) != 0 {
+		t.Error("the forwarded command left its scratch directory", scratch)
+	}
+}
+
+func TestUsesLFSReadsAttributesNotCommentsNegationsOrLinks(t *testing.T) {
+	repo := gitRepo(t, filepath.Join(t.TempDir(), "repo"), "")
+	write := func(name, text string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755)
+		os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644)
+	}
+	write(".gitattributes", "# *.bin filter=lfs diff=lfs merge=lfs -text\n*.psd -filter=lfs\n*.a !filter=lfs\n*.txt text\n")
+	write("sub/.gitattributes", "*.x filter=lfs-like\n")
+	os.MkdirAll(repo+"/linked", 0o755)
+	os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), repo+"/linked/.gitattributes") // dangling, outside the repository
+	os.WriteFile(filepath.Join(filepath.Dir(repo), "outside"), []byte("*.bin filter=lfs\n"), 0o644)
+	os.Symlink(filepath.Join(filepath.Dir(repo), "outside"), repo+"/sub/deeper-link")
+	os.MkdirAll(repo+"/other", 0o755)
+	os.Symlink("../../outside", repo+"/other/.gitattributes")
+	gitIn(t, "-C", repo, "add", ".")
+	deadline := time.Now().Add(time.Minute)
+	if lfs, err := usesLFS(deadline, repo); err != nil || lfs {
+		t.Fatalf("a comment, an unset or negated filter, or a link is no LFS: %v %v", lfs, err)
+	}
+	write("sub/.gitattributes", "*.x filter=lfs-like\n\"with space.bin\"\tfilter=lfs diff=lfs\n")
+	gitIn(t, "-C", repo, "add", ".")
+	if lfs, err := usesLFS(deadline, repo); err != nil || !lfs {
+		t.Fatalf("filter=lfs on a line is LFS: %v %v", lfs, err)
+	}
+}
+
+func TestCloneCoverage(t *testing.T) {
+	f := newForward(t)
+	local := "GIT_ALLOW_PROTOCOL=file" // the forge is local; Git reaches no network even if a refusal regressed
+	writeScript(t, f.bin+"/git-lfs", "#!/bin/sh\necho 'git: lfs is not a git command' >&2\nexit 1\n")
+	forge(t, f.base, f.base+"/home", f.peerHome)
+	inside := f.lane([]string{"clone", exampleOrigin, "--machine", "box2"}, "SOURCES_ROOT=", local, "LOOMATIC_LANE=lane-x")
+	if inside.code != 1 || !strings.Contains(inside.stderr, "refused inside lane lane-x") || strings.Contains(fileText(f.calls), "ssh ") {
+		t.Fatal("a worker lane never clones", inside)
+	}
+	nested := f.lane([]string{"clone", "git@gitlab.com:group/sub/project.git", "--machine", "box2"}, "SOURCES_ROOT=", local)
+	if nested.code != 1 || !strings.Contains(nested.stderr, "gitlab.com/group/sub/project is nested deeper than host/owner/repo") ||
+		exists(f.peerHome+"/Sources/group") || exists(f.peerHome+"/Sources/sub") {
+		t.Fatal("a subgroup is refused there, nothing made", nested)
+	}
+	gitRepo(t, f.base+"/home/Sources/example-user/example-repo", exampleOrigin)
+	gitRepo(t, f.base+"/home/Sources/fork/example-repo", exampleOrigin)
+	several := f.lane([]string{"clone", "github.com/example-user/example-repo", "--machine", "box2"}, "SOURCES_ROOT=", local)
+	if several.code != 1 || !strings.Contains(several.stderr, "2 clones of github.com/example-user/example-repo here") {
+		t.Fatal("several clones here are named, not taken for none", several)
+	}
+	cloned := f.lane([]string{"clone", exampleOrigin, "--machine", "box2", "--json"}, "SOURCES_ROOT=", local)
+	destination := f.peerHome + "/Sources/example-user/example-repo"
+	report := jsonvalue.DecodeObject(strings.TrimSpace(cloned.stdout))
+	if cloned.code != 1 || report == nil || report.Value("failed") != "git lfs pull (is git-lfs installed there?)" ||
+		report.Value("created") != true || report.Value("path") != destination || !exists(destination+"/README") {
+		t.Fatal("a failed LFS pull keeps the clone and says so", cloned)
 	}
 }

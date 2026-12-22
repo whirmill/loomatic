@@ -215,3 +215,107 @@ func TestRemotesAndTheForgeRemotesACloneCopies(t *testing.T) {
 		t.Fatal(none, err)
 	}
 }
+
+func TestOnlyNetworkSchemesAreOriginsAndCloneURLs(t *testing.T) {
+	for _, url := range []string{"FILE://github.com/example-user/example-repo", "File:///srv/repo.git",
+		"FILE:github.com/a/b", "ext://github.com/example-user/example-repo", "fd://github.com/example-user/example-repo",
+		"hg://github.com/example-user/example-repo", "ext::sh -c touch% /tmp/pwned", "ftp://github.com/a/b"} {
+		if got := Normalize(url); got != "" {
+			t.Errorf("%q is no network remote: %q", url, got)
+		}
+		if CloneURL(url) || ForgeRemote(Remote{"upstream", url}, "github.com/example-user/example-repo") {
+			t.Errorf("%q is no clone URL", url)
+		}
+	}
+	for _, url := range []string{"http://github.com/a/b", "git+ssh://git@github.com/a/b", "ssh+git://github.com/a/b"} {
+		if !CloneURL(url) {
+			t.Errorf("%q is a clone URL", url)
+		}
+	}
+	if got := Normalize("HTTPS://github.com/a/b"); got != "github.com/a/b" {
+		t.Error("a scheme matches without regard to case", got)
+	}
+	if CloneURL("HTTPS://github.com/a/b") {
+		t.Error("HTTPS:// is a remote helper's scheme to Git, no clone URL")
+	}
+}
+
+func TestAnScpLikeURLHasNoPort(t *testing.T) {
+	for url, want := range map[string]string{
+		"git@gitlab.com:2024/group/repo.git":        "gitlab.com/2024/group/repo",
+		"git@github.com:42/repo.git":                "github.com/42/repo",
+		"github.com:42/repo":                        "github.com/42/repo",
+		"ssh://git@github.com:22/example-user/repo": "github.com/example-user/repo",
+		"https://github.com:443/42/repo.git":        "github.com/42/repo",
+	} {
+		if got := Normalize(url); got != want {
+			t.Errorf("%q: %q, want %q", url, got, want)
+		}
+	}
+	if Normalize("git@gitlab.com:2024/group/repo.git") == Normalize("https://gitlab.com/group/repo.git") {
+		t.Error("group 2024's repository is not group's")
+	}
+	if !CloneURL("git@github.com:42/repo.git") {
+		t.Error("an scp-like URL with a numeric owner is a clone URL")
+	}
+}
+
+func TestAHostOrUserNeverStartsWithADash(t *testing.T) {
+	for _, url := range []string{"-x/owner/repo", "-oProxyCommand=id@github.com:owner/repo.git",
+		"ssh://-oProxyCommand=id@github.com/owner/repo", "-oProxyCommand=id:owner/repo",
+		"https://-token@github.com/owner/repo", "git@-host:owner/repo"} {
+		if got := Normalize(url); got != "" {
+			t.Errorf("%q: %q", url, got)
+		}
+		if CloneURL(url) || ForgeRemote(Remote{"upstream", url}, "github.com/owner/repo") {
+			t.Errorf("%q passes as a clone URL", url)
+		}
+	}
+	if _, err := Locate(t.TempDir(), "-x/owner/repo"); err == nil {
+		t.Error("an origin whose host starts with - is no normalized origin")
+	}
+}
+
+func TestRedactDropsCredentialsOnly(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://ghp_s3cret@github.com/a/b.git":   "https://<redacted>@github.com/a/b.git",
+		"https://user:s3cret@github.com/a/b":      "https://<redacted>@github.com/a/b",
+		"https://user:p@ss@s3cret@github.com/a/b": "https://<redacted>@github.com/a/b",
+		"ssh://git:s3cret@github.com/a/b":         "ssh://<redacted>@github.com/a/b",
+		" HTTP://tok-s3cret@host/a/b\n":           "HTTP://<redacted>@host/a/b",
+		"user:s3cret@github.com:a/b.git":          "<redacted>@github.com:a/b.git",
+		"https://user:s3cret@github.com":          "https://<redacted>@github.com",
+		"git@github.com:a/b.git":                  "git@github.com:a/b.git",
+		"ssh://git@github.com/a/b":                "ssh://git@github.com/a/b",
+		"https://github.com/a/b":                  "https://github.com/a/b",
+		"/srv/a@b:c":                              "/srv/a@b:c",
+	} {
+		if got := Redact(url); got != want || strings.Contains(got, "s3cret") {
+			t.Errorf("%q: %q, want %q", url, got, want)
+		}
+	}
+}
+
+func TestOnlyTheCheckoutsOwnConfigurationAndARealGitDirectoryCount(t *testing.T) {
+	home := gokit.Home(t)
+	global := filepath.Join(home, "global.gitconfig")
+	os.WriteFile(global, []byte("[remote \"ghost\"]\n\turl = https://github.com/a/ghost.git\n"+
+		"[remote \"origin\"]\n\turl = https://github.com/a/global-origin.git\n"), 0o644)
+	bare := repo(t, filepath.Join(home, "no-remotes"))
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	if remotes, err := Remotes(bare); err != nil || remotes != nil {
+		t.Errorf("a global remote is no remote of the checkout: %+v %v", remotes, err)
+	}
+	if url := OriginURL(bare); url != "" {
+		t.Errorf("a global remote.origin.url is no origin of the checkout: %q", url)
+	}
+	linked := filepath.Join(home, "linked")
+	os.MkdirAll(linked, 0o755)
+	if err := os.Symlink(filepath.Join(bare, ".git"), filepath.Join(linked, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if IsPrimary(linked) || !IsPrimary(bare) {
+		t.Error("a .git symbolic link is no primary checkout")
+	}
+}
