@@ -309,7 +309,7 @@ func (a *app) git(cwd string, optional bool, args ...string) (string, bool, erro
 
 // normalizeRemote is host/owner/repo, lowercase, for a network remote; "" (None) for a local path, a file URL or no
 // network remote: the root clones package's, which lane and forge-task match an origin by too (#428). A store a
-// repository already has under its former key is found through legacyOrigin (storeInfo).
+// repository with such an origin already has under its former key is found through legacyOrigin (storeInfo).
 func normalizeRemote(url string) string { return clones.Normalize(url) }
 
 // headQuery is one rev-parse for the common dir, the worktree, the HEAD commit, origin's HEAD and the branch (see

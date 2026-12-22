@@ -4,7 +4,8 @@ package memory
 // Engram's origin is normalizeRemote (the root clones package's, which lane and forge-task match by too); where that
 // gives another key than this did (an scp-like numeric first segment, read here as a port; a remote helper's or an
 // ftp scheme; a host or user that starts with "-" or "_"; Python's wider whitespace and digits), storeInfo keeps the
-// store a repository already has under this key while it has none under the new one. Never use it to match origins.
+// store a repository with a current origin already has under this key while it has none under the new one (status and
+// the doctor name the rekey); a remote the normalization refuses never gets this key. Never use it to match origins.
 
 import (
 	"regexp"

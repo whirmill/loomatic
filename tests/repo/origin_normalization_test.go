@@ -9,6 +9,7 @@ package repo
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -96,7 +97,7 @@ func TestOneOriginNormalizationThroughInternalClones(t *testing.T) {
 			t.Errorf("%s keeps one remote normalization, %s's: %v", unit, file, found)
 		}
 	}
-	for _, table := range originTables {
+	for _, table := range append([]string{"internal/clones/clones_test.go"}, originTables...) {
 		if !strings.Contains(readRepo(t, table), "range clonestest.Origins {") {
 			t.Errorf("%s: no table test over clonestest.Origins", table)
 		}
@@ -109,5 +110,59 @@ func TestOneOriginNormalizationThroughInternalClones(t *testing.T) {
 		if got, ok := shared[url]; !ok || got != expected {
 			t.Errorf("clonestest.Origins: no row {%q, %q}", url, expected)
 		}
+	}
+}
+
+var (
+	legacyCall  = regexp.MustCompile(`\blegacyOrigin\(`)
+	legacyField = regexp.MustCompile(`\bLegacyOrigin\b`)
+)
+
+// #428: Engram's frozen pre-#428 key only finds a store a repository already has: it is computed where a Repo is
+// built (base.go, sync.go's throttleKey) and for rekey --from alone, and only storeInfo reads it; nothing matches
+// origins by it.
+func TestThePre428KeyOnlyFindsAnExistingStore(t *testing.T) {
+	root := repoRoot(t)
+	calls, fields := map[string][]string{}, map[string]bool{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() && (entry.Name() == ".git" || entry.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		name := rel(t, root, path)
+		for _, line := range strings.Split(readFile(t, path), "\n") {
+			line = strings.TrimSpace(line)
+			if legacyCall.MatchString(line) && !strings.HasPrefix(line, "func legacyOrigin(") {
+				calls[name] = append(calls[name], line)
+			}
+			if legacyField.MatchString(line) && !strings.HasPrefix(line, "//") {
+				fields[name] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const memory = "tools/engram/internal/memory/"
+	want := map[string][]string{
+		memory + "base.go":  {"repo.Origin, repo.LegacyOrigin = normalizeRemote(origin), legacyOrigin(origin)"},
+		memory + "sync.go":  {"repo = &Repo{ID: digestString(resolved), Origin: normalizeRemote(origin), LegacyOrigin: legacyOrigin(origin)}"},
+		memory + "rekey.go": {"origin = legacyOrigin(value) // a store under a pre-#428 key the normalization no longer gives still moves"},
+	}
+	if fmt.Sprint(calls) != fmt.Sprint(want) {
+		t.Errorf("legacyOrigin is called outside a Repo's construction and rekey --from: %q", calls)
+	}
+	if rekey := readRepo(t, memory+"rekey.go"); !strings.Contains(rekey, "if origin == \"\" && option == \"--from\" {\n\t\t"+
+		"origin = legacyOrigin(value)") {
+		t.Error("rekey.go: legacyOrigin serves --from only, after the normalization refused the value")
+	}
+	if got := slices.Sorted(maps.Keys(fields)); !slices.Equal(got, []string{memory + "base.go", memory + "store.go", memory + "sync.go"}) {
+		t.Errorf("Repo.LegacyOrigin is used outside its construction and storeInfo: %v", got)
 	}
 }

@@ -32,9 +32,11 @@ func originKey(repo *Repo) string {
 }
 
 // storeInfo is the store of a scope: a repository with an origin uses the origin key unless only its older
-// path-keyed store exists (until `migrate --confirm` moves it); legacy asks for the path-keyed one. A store the
-// repository has under its pre-#428 origin key (legacyOrigin), while it has none under the current one, keeps serving
-// it (until `rekey` moves it): an existing store's key never changes with the normalization.
+// path-keyed store exists (until `migrate --confirm` moves it); legacy asks for the path-keyed one. A store a
+// repository with a current origin has under its pre-#428 origin key (legacyOrigin), while it has none under the
+// current one, keeps serving it (until `rekey` moves it; status and the doctor name the command, formerKeyNotice). A
+// remote the current normalization refuses never gets the pre-#428 key: its legacyOrigin may be another repository's
+// valid origin, whose store it must never bind to.
 func storeInfo(root string, repo *Repo, scope string, legacy bool) *Store {
 	if scope == "personal" {
 		return &Store{Key: "personal", Dir: filepath.Join(root, "personal"), Scope: scope, Project: "pi-personal"}
@@ -44,7 +46,7 @@ func storeInfo(root string, repo *Repo, scope string, legacy bool) *Store {
 		origin = repo.Origin
 	}
 	if !legacy && repo != nil && repo.LegacyOrigin != "" && repo.LegacyOrigin != repo.Origin &&
-		(key == "" || !exists(filepath.Join(root, "projects", key))) {
+		key != "" && !exists(filepath.Join(root, "projects", key)) {
 		if former := digestString("origin:" + repo.LegacyOrigin); exists(filepath.Join(root, "projects", former)) {
 			key, origin = former, repo.LegacyOrigin
 		}
@@ -57,6 +59,16 @@ func storeInfo(root string, repo *Repo, scope string, legacy bool) *Store {
 		store.Origin = origin
 	}
 	return store
+}
+
+// formerKeyNotice names the rekey when the project store serving repo is under another origin key than its current
+// origin (its pre-#428 key); "" otherwise.
+func formerKeyNotice(store *Store, repo *Repo) string {
+	if store == nil || repo == nil || repo.Origin == "" || store.Origin == "" || store.Origin == repo.Origin {
+		return ""
+	}
+	return "the project store is on its former origin key " + store.Origin + ": loomem rekey --from " + store.Origin +
+		" --to " + repo.Origin + " --confirm moves it"
 }
 
 func (s *Store) expected() object {

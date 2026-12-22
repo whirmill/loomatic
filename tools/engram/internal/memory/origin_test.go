@@ -10,6 +10,7 @@ package memory
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/whirmill/loomatic/internal/clones/clonestest"
@@ -85,7 +86,8 @@ func TestLegacyOriginDiffersFromTheNormalizationOnlyHere(t *testing.T) {
 }
 
 // A store under the pre-#428 key keeps serving its repository while none is under the current key; a new repository,
-// or one that has the current key's store, gets the current key; the path-keyed rule is unchanged.
+// or one that has the current key's store, gets the current key; the path-keyed rule is unchanged. A remote the
+// normalization refuses never gets its pre-#428 key: that key may be another repository's origin (its store).
 func TestStoreInfoKeepsAStoreUnderThePre428Key(t *testing.T) {
 	for _, c := range []struct {
 		label, url string
@@ -97,9 +99,13 @@ func TestStoreInfoKeepsAStoreUnderThePre428Key(t *testing.T) {
 		{"numeric owner, both origin stores", "git@github.com:42/repo.git", []string{"old", "new"}, "github.com/42/repo"},
 		{"numeric owner, no store", "git@github.com:42/repo.git", nil, "github.com/42/repo"},
 		{"numeric owner, only the path store", "git@github.com:42/repo.git", []string{"path"}, ""},
-		{"helper scheme, only the old store", "keybase://private/user/repo", []string{"old"}, "private/user/repo"},
-		{"helper scheme, old and path stores", "keybase://private/user/repo", []string{"old", "path"}, "private/user/repo"},
+		{"helper scheme, only the old store", "keybase://private/user/repo", []string{"old"}, ""},
+		{"helper scheme, old and path stores", "keybase://private/user/repo", []string{"old", "path"}, ""},
 		{"helper scheme, no store", "keybase://private/user/repo", nil, ""},
+		{"ftp scheme, another repository's store at its old key", "ftp://github.com/owner/repo", []string{"old"}, ""},
+		{"dash user, another repository's store at its old key", "https://-token@github.com/owner/repo", []string{"old"}, ""},
+		{"option host, another repository's store at its old key", "-oProxyCommand=id@github.com:owner/repo.git",
+			[]string{"old", "path"}, ""},
 		{"same key", "git@github.com:o/r.git", []string{"old"}, "github.com/o/r"},
 	} {
 		root := t.TempDir()
@@ -160,5 +166,83 @@ func TestMigrateLeavesAStoreUnderThePre428Key(t *testing.T) {
 	}
 	if exists(filepath.Join(root, "projects", digestString("origin:github.com/42/repo"))) {
 		t.Fatal("migrate made a store under the new key")
+	}
+}
+
+// formerStore makes a store under origin's key, as an install before #428 left it.
+func formerStore(t *testing.T, root, origin string) {
+	t.Helper()
+	key := digestString("origin:" + origin)
+	store := &Store{Key: key, Dir: filepath.Join(root, "projects", key), Scope: "project", Project: "repo-" + key, Origin: origin}
+	if err := checkStore(store, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A store served under the pre-#428 key is reported, with its rekey, by status, the doctor (JSON and text) and migrate;
+// a refused remote is never served another repository's store at its pre-#428 key, and nothing is reported for it.
+func TestAStoreUnderThePre428KeyIsReportedWithItsRekey(t *testing.T) {
+	s := newSyncKit(t)
+	s.install("mac", "sync")
+	mac := s.machines["mac"]
+	notice := "the project store is on its former origin key github.com/app: loomem rekey --from github.com/app " +
+		"--to github.com/42/app --confirm moves it"
+	s.git(mac.repo, "remote", "set-url", "origin", "git@github.com:42/app.git")
+	formerStore(t, mac.root, "github.com/app")
+	if status := s.ok("mac", "status"); status["identity"] != "origin github.com/app" || status["notice"] != notice {
+		t.Fatalf("status: %v %v", status["identity"], status["notice"])
+	}
+	if doctor := s.ok("mac", "doctor", "--json"); doctor["notice"] != notice {
+		t.Fatalf("doctor: %v", doctor["notice"])
+	}
+	result, err := s.appOf("mac").doctor(mac.root, s.repoOf("mac"), "both", 30)
+	if err != nil || !strings.Contains(report(result), "\nNote: "+notice+".\n") {
+		t.Fatalf("doctor report: %v %q", err, report(result))
+	}
+	if migrate := s.ok("mac", "migrate"); migrate["migrated"] != false || migrate["reason"] != notice {
+		t.Fatalf("migrate: %v", migrate)
+	}
+
+	s.git(mac.repo, "remote", "set-url", "origin", "git@github.com:Acme/App.git")
+	formerStore(t, mac.root, "github.com/acme/app")
+	for _, command := range []string{"status", "doctor"} {
+		args := []string{command}
+		if command == "doctor" {
+			args = append(args, "--json")
+		}
+		if value, found := s.ok("mac", args...)["notice"]; found {
+			t.Errorf("%s on its current key: notice %v", command, value)
+		}
+	}
+
+	s.git(mac.repo, "remote", "set-url", "origin", "ftp://github.com/acme/app") // github.com/acme/app's pre-#428 key
+	status := s.ok("mac", "status")
+	if _, found := status["notice"]; status["identity"] != "local path" || found {
+		t.Fatalf("refused remote: %v %v", status["identity"], status["notice"])
+	}
+	if migrate := s.ok("mac", "migrate"); migrate["reason"] != "no network origin remote: the path-keyed store is this repository's identity" {
+		t.Fatalf("refused remote migrate: %v", migrate)
+	}
+}
+
+// A background sync started without the repository (throttleKey's nil repo) stamps the key of the store it covers:
+// the pre-#428 one while that store serves the repository, never another repository's for a refused remote.
+func TestThrottleKeyFindsAStoreUnderThePre428Key(t *testing.T) {
+	s := newSyncKit(t)
+	s.install("mac", "sync")
+	mac := s.machines["mac"]
+	a := s.appOf("mac")
+	for _, c := range []struct{ url, former, want string }{
+		{"git@github.com:42/app.git", "", "github.com/42/app"},
+		{"git@github.com:42/app.git", "github.com/app", "github.com/app"},
+		{"ftp://github.com/acme/app", "github.com/acme/app", PersonalSync},
+	} {
+		s.git(mac.repo, "remote", "set-url", "origin", c.url)
+		if c.former != "" {
+			formerStore(t, mac.root, c.former)
+		}
+		if got, err := a.throttleKey(mac.root, mac.repo, nil); err != nil || got != c.want {
+			t.Errorf("%s (former %q): %q %v, want %q", c.url, c.former, got, err, c.want)
+		}
 	}
 }

@@ -216,9 +216,8 @@ func (a *app) migrate(root string, repo *Repo, lock *os.File, confirm bool) (obj
 	if repo.Origin == "" {
 		return newObject("migrated", false, "reason", "no network origin remote: the path-keyed store is this repository's identity"), nil
 	}
-	if current := storeInfo(root, repo, "project", false).Origin; current != "" && current != repo.Origin {
-		return newObject("migrated", false, "reason", "the project store is on its former origin key "+current+
-			": loomem rekey --from "+current+" --to "+repo.Origin+" --confirm moves it", "origin", repo.Origin), nil
+	if notice := formerKeyNotice(storeInfo(root, repo, "project", false), repo); notice != "" {
+		return newObject("migrated", false, "reason", notice, "origin", repo.Origin), nil
 	}
 	old := storeInfo(root, repo, "project", true)
 	key := originKey(repo)
