@@ -65,11 +65,17 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		p.fetch.RepoGiven = p.fetchRepoOpt.Given()
 		return Fetch(p.fetch)
+	case "cleanup":
+		if Forwarded != nil {
+			return CleanupThere(p.cleanup.Lane)
+		}
+		p.cleanup.RepoGiven = p.cleanupRepoOpt.Given()
+		return Cleanup(p.cleanup)
 	case "prune":
 		if math.IsInf(p.days, 0) || math.IsNaN(p.days) || p.days < 0 {
 			return 0, argError("--days must be a finite number, not negative")
 		}
-		return PruneMain(p.days, p.dryRun, p.asJSON), nil
+		return PruneCommand(p.days, p.dryRun, p.asJSON, p.pruneRepo, p.pruneRepoOpt.Given())
 	case "quota":
 		p.quota.Hours, p.quota.Until = nil, nil
 		if p.hoursOpt.Given() {

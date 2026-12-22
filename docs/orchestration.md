@@ -332,7 +332,10 @@ still released), then removes at most 20 archives older than `LANE_PRUNE_DAYS`, 
 [--dry-run] [--json]` removes every older archive at once. Prune claims an archive (lock and rename) before removing
 it, so prunes never collide; it never touches a live lane's directory, the usage log or the machine-wide dot entries. It
 also lists the worktrees and branches closed lanes left on other machines ([left-behind
-records](#results-back-and-left-behind-records)) and removes none of them.
+records](#results-back-and-left-behind-records)) and removes none of them (`lane cleanup` removes one's worktree). In
+the current directory's clone (or `--repo PATH`, which must be one) it removes the private refs a start killed by a
+signal left, `refs/loomatic/bundles/*` and `refs/loomatic/tmp/*`, that no running start holds (`--dry-run` lists
+them; `--json`: `private_refs`).
 
 ### Maintenance and session resume
 
@@ -740,8 +743,9 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   directory's clone does not know) goes as typed, as before. The coordinator needs Git 2.40 or later (`git check-attr
   --source`). A start killed by a signal (no stop handler runs in a forwarded start) can leave a short-lived
   `refs/loomatic/tmp/*` ref in the coordinator's clone or `refs/loomatic/bundles/<nonce>` in the clone there (a retry
-  of the same start removes its own); they hold no work: list them with `git for-each-ref refs/loomatic/` and remove
-  them with `git update-ref -d <ref>`.
+  of the same start removes its own); they hold no work. Each start holds a lock of its ref (a flock-ed file per ref
+  under `<state dir>/.admission/refs/`) from before it makes the ref to after it removes it, so `lane prune` run in
+  that clone removes only the refs no running start holds, each at the commit it listed.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.
@@ -800,8 +804,25 @@ nothing it made there is lost when it closes or reroutes (#407).
   pointer replaces the record of that branch and path. A repository without a network origin is never matched across
   machines. A target's start record is taken only for the branch it was asked for, an absolute clean path and a
   normalized origin; otherwise its pointer is not written and the pending one stays.
-- **`lane prune`** lists the records (`--json`: `left_behind`) and never removes them; removing a worktree left on
-  another machine is `lane cleanup`'s, which comes later.
+- **`lane prune`** lists the records (`--json`: `left_behind`) and never removes them.
+- **`lane cleanup <lane> [--branch B] [--machine M] [--path P] [--repo PATH] [--archive-env | --discard-env]`**
+  removes the worktree a closed lane left on another machine (its record, picked as `lane fetch` picks one; a lane
+  still running there is refused: close it first), only when nothing would be lost. Its machine checks first (a
+  forwarded `cleanup`, which changes nothing there): the path is the root of a linked worktree (never the primary
+  checkout) with the record's branch checked out; no uncommitted change and no untracked file
+  (`--untracked-files=normal`); no start of that branch or in it in flight, no lane, running `loomux-job` or
+  `loomux-service` that is not stopped, gone or exited in it (one whose state cannot be told refuses); and its
+  development `.env` files do not differ from the primary checkout's unless archived (#411: `--archive-env` archives
+  them there first, as `wt-env archive` does, and staging or production files still refuse; `--discard-env` drops them
+  with the worktree, and says so; only paths and key names are ever named). Here every commit of the branch must be on a
+  branch or an `origin/*` ref of this clone (the current directory's, or `--repo`; `lane fetch` brings them), or on an
+  `origin/*` ref there; the clone's normalized origin must be the repository's there. Then its machine checks it all
+  again under its start admission lock, with the branch at the commit judged here (a branch that moved meanwhile is
+  refused: run it again), holds the worktree's `wt-env` lock, and removes it with `wt remove --foreground
+  --no-delete-branch --no-hooks <path>`, then checks it is no longer listed and the branch is still at that commit.
+  The branch is never deleted, nothing is pushed. The record goes only after the removal succeeded (kept, and said so,
+  if it changed meanwhile); a removal that failed keeps it. A worktree removed by hand is refused (its record stays).
+  A machine without `lane cleanup` refuses it (sync it).
 
 ### Cutover
 
