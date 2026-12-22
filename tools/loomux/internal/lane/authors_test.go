@@ -466,6 +466,11 @@ func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnHerdr(t *testing.T) {
 		"the forwarded review start of fix-x: model claude-opus-5-5 is of the authors' vendor anthropic")
 	f.nothingStarted(f.forwardedThere(argv("my-model"), review("openai"), nil),
 		"the forwarded review start of fix-x: model 'my-model' is of no known vendor")
+	// A crafted envelope's authors are checked as --author checks them: never matched loosely.
+	for _, author := range []any{"Anthropic", " "} {
+		f.nothingStarted(f.forwardedThere(argv("claude-opus-5-5"), review(author), nil),
+			"the forwarded review start of fix-x names an invalid author")
+	}
 }
 
 func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnRex(t *testing.T) {

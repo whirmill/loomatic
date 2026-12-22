@@ -84,7 +84,7 @@ func ModelVendor(model string) string {
 }
 
 // harnessVendors are the vendors a harness's own default model can be, for a writer or coordinator route without a
-// model (the coverage check only): agy serves gemini and claude models.
+// model (the coverage check, and a --for lane on a single-vendor harness): agy serves gemini and claude models.
 var harnessVendors = map[string][]string{"claude": {VendorAnthropic}, "codex": {VendorOpenAI},
 	"agy": {VendorGoogle, VendorAnthropic}}
 

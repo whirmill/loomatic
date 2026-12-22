@@ -1333,6 +1333,12 @@ func forwardedReviewRefusal(args *StartArgs) error {
 			"review start needs them (--for or --author), so a route of their vendor is never taken; nothing was "+
 			"started here", args.Name)
 	}
+	for _, author := range args.Authors {
+		if !authorValue.MatchString(author) {
+			return Fail("the forwarded review start of %s names an invalid author %s (an author is a lowercase vendor "+
+				"name, as --author takes it); nothing was started here", args.Name, jsonvalue.Quote(author))
+		}
+	}
 	vendor := ModelVendor(args.Model)
 	switch {
 	case vendor == "" || vendor == VendorOther:
