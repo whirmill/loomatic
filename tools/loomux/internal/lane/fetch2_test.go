@@ -335,6 +335,40 @@ func TestALeftBehindRecordNeverShadowsALaneRestartedThereUnderTheSameName(t *tes
 	if records := LeftBehind(); len(records) != 1 || records[0].Str("generation") != "g2" {
 		t.Fatal("the closing lane's own pointer stopped its record", records)
 	}
+	// A closing pointer whose identity cannot be told (SameIdentity fails on itself) is still taken for the one closing:
+	// when unsure, the record is written.
+	malformed := []struct {
+		name, key string
+		value     any
+	}{
+		{"an empty generation", "generation", ""},
+		{"a null generation", "generation", nil},
+		{"a null start", "started", nil},
+		{"a pane that is no text", "pane_id", 7.0},
+	}
+	for _, item := range malformed {
+		t.Run(item.name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			pointer := jsonvalue.NewObject("machine", "box2", "backend", "herdr", "target", "me@box", "pane_id", "w1:p2",
+				"branch", "feat/x", "cwd", "/srv/wt-feat-x", "origin", fetchOriginName)
+			if item.key != "started" {
+				pointer.Set("generation", "g2")
+			}
+			pointer.Set(item.key, item.value)
+			if err := WritePointer("fix-x", Target{"box2", "herdr", "me@box", false}, pointer, ""); err != nil {
+				t.Fatal(err)
+			}
+			if Pointer("fix-x") == nil {
+				t.Fatal("the pointer is not one")
+			}
+			if err := LeaveBehind("fix-x", pointer, nil); err != nil {
+				t.Fatal(err)
+			}
+			if records := LeftBehind(); len(records) != 1 || records[0].Str("branch") != "feat/x" {
+				t.Fatal("a pointer of a malformed identity lost its record", records)
+			}
+		})
+	}
 }
 
 func TestAFetchPassesOnlyTheCommitsThisMachineSentAsTheBundlesNegatives(t *testing.T) {

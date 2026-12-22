@@ -909,6 +909,15 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if err != nil {
 		return up, err
 	}
+	// Every refusal that needs no bundle comes before one is received: a refused start unpacks nothing here (#407).
+	if envelope != nil && args.WtBranch != "" {
+		if err := worktreeNames(args.WtBranch, args.Base); err != nil {
+			return up, err
+		}
+	}
+	if err := LeftBehindHolder(args.Name, cwd, args.WtBranch, envelope); err != nil { // one holder per branch (#407)
+		return up, err
+	}
 	releaseBase := func() {}
 	if envelope != nil {
 		release, err := ReceiveBaseBundle(cwd, envelope, args)
@@ -922,9 +931,6 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		if err := ForwardedBase(cwd, args.WtBranch, args.Base); err != nil {
 			return up, err
 		}
-	}
-	if err := LeftBehindHolder(args.Name, cwd, args.WtBranch, envelope); err != nil { // one holder per branch (#407)
-		return up, err
 	}
 	StartTouched = true // from here on a failure may leave a session, a worktree or a pane behind
 	workspace := args.Workspace

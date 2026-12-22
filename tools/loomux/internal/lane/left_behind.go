@@ -112,8 +112,9 @@ func originOf(info *jsonvalue.Object) (string, bool) {
 // nothing, and the record keeps the pointer's path and origin with no commit. Only a valid commit id and a
 // normalized origin are taken from it; the path is always the pointer's. A record is not written over a lane of the
 // same machine, branch and path started since, under another name or restarted under this one (another instance:
-// pane and generation, SameIdentity); its pointer holds them, its own close writes the record. A pointer with no
-// pane to tell its instance by is taken for the one closing (a record is written: a holder too many only refuses).
+// pane and generation, SameIdentity); its pointer holds them, its own close writes the record. A pointer whose
+// instance cannot be told (no pane, or a malformed pane, generation or start: SameIdentity fails on itself) is taken
+// for the one closing (a record is written: a holder too many only refuses).
 func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
 	branch, path := pointer.Str("branch"), pointer.Str("cwd")
 	if branch == "" || path == "" {
@@ -135,9 +136,11 @@ func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
 		"target", pointer.Value("target"), "origin", strOrNone(origin), "origin_known", known, "branch", branch, "path",
 		path, "commit", strOrNone(commit), "pane_id", pointer.Value("pane_id"), "generation", pointer.Value("generation"),
 		"left", jsonvalue.Round(now(), 3))
+	expected := Expected(pointer)
+	identifiable := SameIdentity(pointer, expected)
 	return RecordsLocked(nil, true, func() error {
 		for _, row := range Pointers() {
-			newer := row.Lane != lane || (pointer.Truthy("pane_id") && !SameIdentity(row.Record, Expected(pointer)))
+			newer := row.Lane != lane || (identifiable && !SameIdentity(row.Record, expected))
 			if newer && jsonvalue.Eq(row.Record.Value("machine"), pointer.Value("machine")) &&
 				row.Record.Str("branch") == branch && filepath.Clean(row.Record.Str("cwd")) == filepath.Clean(path) {
 				return nil // a lane started there since holds them (#407)

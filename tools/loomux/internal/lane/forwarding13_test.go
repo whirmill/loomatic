@@ -180,6 +180,11 @@ func (f *forward) forwardedBundle(r bundleRepos, commit, path string, spec map[s
 
 // forwardedBundleAt is forwardedBundle at forwarding interface iface, in the clone cwd.
 func (f *forward) forwardedBundleAt(iface int, cwd, commit, path string, spec map[string]any) laneRun {
+	return f.forwardedBundleOf(iface, cwd, "feat/y", commit, path, spec, nil)
+}
+
+// forwardedBundleOf is forwardedBundleAt of a start of branch, its envelope's start merged with start.
+func (f *forward) forwardedBundleOf(iface int, cwd, branch, commit, path string, spec, extra map[string]any) laneRun {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		f.t.Fatal(err)
@@ -189,8 +194,11 @@ func (f *forward) forwardedBundleAt(iface int, cwd, commit, path string, spec ma
 		bundle[key] = value
 	}
 	start := map[string]any{"role": nil, "routed": nil, "explicit": []any{}, "nonce": strings.Repeat("cd", 16), "base_bundle": bundle}
+	for key, value := range extra {
+		start[key] = value
+	}
 	envelope, _ := json.Marshal(map[string]any{"interface": iface, "nonce": strings.Repeat("ab", 16), "argv": []string{"start", "fix-x",
-		"--kind", "claude", "--cwd", cwd, "--wt-branch", "feat/y", "--base", commit}, "backend": "herdr",
+		"--kind", "claude", "--cwd", cwd, "--wt-branch", branch, "--base", commit}, "backend": "herdr",
 		"caller":  map[string]any{"machine": "mac", "pane": "w9:p1", "target": "box2"},
 		"files":   []any{map[string]any{"name": "base.bundle", "b64": base64.StdEncoding.EncodeToString(data)}},
 		"cursors": map[string]any{}, "expect": map[string]any{}, "start": start, "held": false})
