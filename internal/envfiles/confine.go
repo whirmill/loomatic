@@ -22,15 +22,30 @@ import (
 // the file a caller asked for.
 var ErrUnreachable = errors.New("absent, or reached through a symbolic link or a non-directory")
 
-// relParts are a slash-separated relative path's components; an empty, `.` or `..` component is refused.
+// relParts are a slash-separated relative path's components; an empty, `.` or `..` component is refused, and so is a
+// Git directory (#411, review finding 1): never a read or a write inside a checkout's or a nested repository's `.git`.
 func relParts(rel string) ([]string, error) {
 	parts := strings.Split(rel, "/")
 	for _, part := range parts {
-		if part == "" || part == "." || part == ".." || strings.ContainsRune(part, 0) {
+		if part == "" || part == "." || part == ".." || strings.ContainsRune(part, 0) || gitDir(part) {
 			return nil, fmt.Errorf("unsafe path %q", rel)
 		}
 	}
 	return parts, nil
+}
+
+// gitDir is whether a path component names a Git directory on a case-insensitive file system, HFS+ (which ignores
+// some zero-width characters in a name) included, as Git's own is_hfs_dotgit does.
+func gitDir(part string) bool {
+	visible := strings.Map(func(r rune) rune {
+		switch {
+		case r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e,
+			r >= 0x206a && r <= 0x206f, r == 0xfeff:
+			return -1
+		}
+		return r
+	}, part)
+	return strings.EqualFold(visible, ".git")
 }
 
 // unreachable is whether an Lstat error means the component is not there (absent, or a parent is not a directory).
@@ -66,7 +81,11 @@ func Lstat(root *os.Root, rel string) (fs.FileInfo, error) {
 
 // readIn is rel's bytes under root: (nil, false, nil) when it is unreachable (Lstat) or not a regular file; an error
 // when it is one but cannot be read (permissions, I/O) or was replaced while being opened.
-func readIn(root *os.Root, rel string) ([]byte, bool, error) {
+func readIn(root *os.Root, rel string) ([]byte, bool, error) { return readInMax(root, rel, -1) }
+
+// readInMax is readIn reading at most limit+1 bytes (limit < 0: no bound), so a caller sees a file above limit
+// without holding all of it.
+func readInMax(root *os.Root, rel string, limit int64) ([]byte, bool, error) {
 	info, err := Lstat(root, rel)
 	if errors.Is(err, ErrUnreachable) {
 		return nil, false, nil
@@ -89,7 +108,11 @@ func readIn(root *os.Root, rel string) ([]byte, bool, error) {
 	if !os.SameFile(info, opened) {
 		return nil, false, fmt.Errorf("%s changed while it was opened", rel)
 	}
-	data, err := io.ReadAll(file)
+	var reader io.Reader = file
+	if limit >= 0 {
+		reader = io.LimitReader(file, limit+1)
+	}
+	data, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, false, err
 	}
@@ -99,7 +122,11 @@ func readIn(root *os.Root, rel string) ([]byte, bool, error) {
 // ReadFile is rel's (slash-separated) bytes under dir, confined to dir and never through a symbolic link: (nil,
 // false, nil) when dir or the file is absent, a component is a symbolic link or the file is not regular; an error
 // when it cannot be read.
-func ReadFile(dir, rel string) ([]byte, bool, error) {
+func ReadFile(dir, rel string) ([]byte, bool, error) { return ReadFileMax(dir, rel, -1) }
+
+// ReadFileMax is ReadFile reading at most limit+1 bytes (limit < 0: no bound): more than limit means the file is
+// above it (wt-env push and status never read all of a file above MaxFile).
+func ReadFileMax(dir, rel string, limit int64) ([]byte, bool, error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
@@ -108,7 +135,7 @@ func ReadFile(dir, rel string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	defer root.Close()
-	return readIn(root, rel)
+	return readInMax(root, rel, limit)
 }
 
 // RealDir is whether rel (slash-separated, "." the root itself) is a directory under root reached through real
@@ -174,4 +201,31 @@ func Place(root *os.Root, rel string, data []byte) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Writable is why rel (slash-separated) cannot be written under root ("" when it can): its directory must be a real
+// one, reached through real directories only (never a symbolic link), and none of them another repository (a
+// `.git`). wt-env hydrate checks it in a worktree, a push's target in that machine's primary checkout.
+func Writable(root *os.Root, rel string) (string, error) {
+	if _, err := relParts(rel); err != nil {
+		return "", err
+	}
+	dir := path.Dir(rel)
+	real, err := RealDir(root, dir)
+	if err != nil {
+		return "", err
+	}
+	if !real {
+		return "its directory is absent here or reached through a symbolic link", nil
+	}
+	for ancestor := dir; ancestor != "."; ancestor = path.Dir(ancestor) {
+		_, err := root.Lstat(filepath.Join(filepath.FromSlash(ancestor), ".git"))
+		if err == nil {
+			return "its directory " + ancestor + " is another Git repository", nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
 }

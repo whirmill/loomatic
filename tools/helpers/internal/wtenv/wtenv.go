@@ -2,7 +2,7 @@
 // primary checkout, byte for byte, and tells or archives what a worktree's files hold that the primary's do not. The
 // selection, comparison and archive are internal/envfiles (shared with forge-task finish's cleanup guard). Values are
 // never printed, logged or stored in state metadata: only key names and keyed digests (an archived copy, env-pending,
-// is the worktree's own bytes).
+// is the worktree's own bytes). push and status (remote.go) send and compare them with a saved machine's clone.
 package wtenv
 
 import (
@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,6 +36,10 @@ const doc = "Development .env files for the current Worktrunk worktree, from the
 	"  wt-env check [--json]        key names this worktree added or changed, template keys missing\n" +
 	"  wt-env archive               keep this worktree's diverged .env files outside it\n" +
 	"  wt-env pending [--json]      list the archived files, for the owner to apply by hand\n" +
+	"  wt-env push --machine M [--overwrite] [--json] [ORIGIN...]\n" +
+	"                               send the primary checkout's files to M's clone\n" +
+	"  wt-env status --machine M [--json] [ORIGIN...]\n" +
+	"                               compare them with M's, by key name\n" +
 	"\n" +
 	"The files: the primary checkout's (the first entry of `git worktree list`)\n" +
 	"gitignored, untracked, regular (never a symbolic link) .env, .env.* and *.env\n" +
@@ -66,12 +69,30 @@ const doc = "Development .env files for the current Worktrunk worktree, from the
 	"forge-task finish refuses to remove a worktree whose diverged files are not\n" +
 	"archived (--archive-env archives them, --discard-env drops them).\n" +
 	"\n" +
+	"push and status work between this machine's primary checkout of a repository\n" +
+	"(default: the current one; ORIGIN: a remote URL or host/owner/repo, its one\n" +
+	"clone under $SOURCES_ROOT, or a checkout's path) and the primary checkout of\n" +
+	"the same normalized origin on the saved machine M (loomux hosts; lane locate\n" +
+	"finds it there), through lane's forwarding channel: the files travel on stdin,\n" +
+	"never on a command line. This machine is the reference; nothing is pulled.\n" +
+	"push sends the files hydrate would copy (never a template, staging or\n" +
+	"production file), byte for byte, mode 0600, only where that clone's Git\n" +
+	"ignores the path and its directory exists there (never through a symbolic\n" +
+	"link or into a nested repository); a file that differs there is kept unless\n" +
+	"--overwrite, which first keeps its earlier bytes there (0600) in\n" +
+	"~/.local/state/loomatic/wt-env/backups/<origin>/<time>/<path>, never over an\n" +
+	"earlier backup, and lists the changed key names. Only a root or a coordinator\n" +
+	"lane pushes. status says per file: same, differs (keys only here, only there,\n" +
+	"changed), missing there or missing here, compared there with a one-time key:\n" +
+	"no value or digest comes back.\n" +
+	"\n" +
 	"Values are never printed, logged or stored in state metadata (snapshots,\n" +
 	"records): only key names and keyed digests; an archived file is the\n" +
 	"worktree's own bytes, mode 0600.\n" +
 	"\n" +
-	"Exit: 0 done, 1 a step failed or was refused, 2 usage, 3 (check) this worktree\n" +
-	"holds keys the primary checkout does not.\n"
+	"Exit: 0 done, 1 a step failed or was refused (push: a file not sent or kept\n" +
+	"there), 2 usage, 3 (check) this worktree holds keys the primary checkout does\n" +
+	"not, (status) a file differs or is missing on one side.\n"
 
 // Deps are the command's seams; the zero value is the real process.
 type Deps struct {
@@ -219,7 +240,7 @@ func (t *tool) hydrate(dryRun bool) error {
 	defer root.Close()
 	var open []envfiles.File
 	for _, file := range wanted {
-		if why, err := target(root, file.Path); err != nil {
+		if why, err := envfiles.Writable(root, file.Path); err != nil {
 			return err
 		} else if why != "" {
 			t.say("not copying %s: %s", file.Path, why)
@@ -284,29 +305,6 @@ func (t *tool) hydrate(dryRun bool) error {
 		return envfiles.WriteSnapshot(t.home, repo, copied, t.deps.Now())
 	}
 	return nil
-}
-
-// target is why rel cannot be written in the worktree root ("" when it can): its directory must be a real one,
-// reached through real directories only (never a symbolic link), and none of them another repository (a `.git`).
-func target(root *os.Root, rel string) (string, error) {
-	dir := path.Dir(rel)
-	real, err := envfiles.RealDir(root, dir)
-	if err != nil {
-		return "", err
-	}
-	if !real {
-		return "its directory is absent here or reached through a symbolic link", nil
-	}
-	for ancestor := dir; ancestor != "."; ancestor = path.Dir(ancestor) {
-		_, err := root.Lstat(filepath.FromSlash(path.Join(ancestor, ".git")))
-		if err == nil {
-			return "its directory " + ancestor + " is another Git repository", nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-	}
-	return "", nil
 }
 
 func joinOr(items []string, none string) string {
@@ -480,6 +478,20 @@ func Main(argv []string, deps Deps) int {
 	parser.Command("archive", "keep this worktree's diverged .env files outside it")
 	pending := parser.Command("pending", "list the archived .env files")
 	pending.Flag(&pendingJSON, "print the list as JSON", "--json")
+	var pushMachine, statusMachine string
+	var overwrite, pushJSON, statusJSON bool
+	var pushOrigins, statusOrigins []string
+	push := parser.Command("push", "send the primary checkout's .env files to a saved machine's clone")
+	push.String(&pushMachine, "the saved machine (loomux hosts)", "--machine").Required()
+	push.Flag(&overwrite, "replace a file that differs there, keeping a backup there", "--overwrite")
+	push.Flag(&pushJSON, "print the outcome as JSON", "--json")
+	push.Args(&pushOrigins, "origin", cli.Any, "a remote URL, host/owner/repo or a checkout's path (default: the "+
+		"current repository)")
+	status := parser.Command("status", "compare the primary checkout's .env files with a saved machine's")
+	status.String(&statusMachine, "the saved machine (loomux hosts)", "--machine").Required()
+	status.Flag(&statusJSON, "print the comparison as JSON", "--json")
+	status.Args(&statusOrigins, "origin", cli.Any, "a remote URL, host/owner/repo or a checkout's path (default: "+
+		"the current repository)")
 	if status, ok := parser.Run(argv); !ok {
 		if status != 0 {
 			return ExitUsage
@@ -503,6 +515,10 @@ func Main(argv []string, deps Deps) int {
 		err = t.archive()
 	case "pending":
 		err = t.pending(pendingJSON)
+	case "push":
+		code, err = t.push(pushMachine, overwrite, pushJSON, pushOrigins)
+	case "status":
+		code, err = t.status(statusMachine, statusJSON, statusOrigins)
 	}
 	if err != nil {
 		fmt.Fprintln(deps.Stderr, "wt-env: "+err.Error())
