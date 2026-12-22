@@ -87,7 +87,7 @@ func LocateClone(machine, origin string) (*CloneLocation, error) {
 		return nil, err
 	}
 	command := NewCommand("locate", "--json", "--", origin) // "--": an origin is never read as an option there
-	command.Interface = ForwardInterface()
+	command.Interface = startInterface()
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {
 		return nil, err
@@ -283,7 +283,7 @@ func CloneMain(args CloneArgs) (int, error) {
 		return 0, err
 	}
 	command := NewCommand(argv...)
-	command.Interface = ForwardInterface()
+	command.Interface = startInterface()
 	command.Held = true // the clone there stops, and leaves nothing, once this call ends (an interrupt, a drop)
 	answer, err := Call(target, command, CallOptions{Timeout: args.TimeoutMin*60 + ShortS(), Relay: true})
 	if err != nil {

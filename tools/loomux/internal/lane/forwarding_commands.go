@@ -231,7 +231,7 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 	target := TargetOf(pending)
 	command := NewCommand("status", "--json", "--all")
 	command.Lanes = []string{lane}
-	command.Interface = ForwardInterface() // its starts in flight: a target that knows pending starts
+	command.Interface = startInterface() // its starts in flight: a target that knows pending starts
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {
 		return "", err

@@ -12,13 +12,17 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -37,17 +41,12 @@ const (
 
 var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// BaseBundle is a forwarded start's base in a bundle: the bundle, the commit, the --base it was named by and the
-// coordinator clone's origin.
+// BaseBundle is a forwarded start's base in a bundle: the bundle, the commit, the --base it was named by, the
+// coordinator clone's normalized origin (host/owner/repo, internal/clones) and that clone.
 type BaseBundle struct {
-	Data                []byte
-	Commit, Ref, Origin string
-	Commits             int
-}
-
-// originKey is the origin a clone's remote.origin.url names: host/owner/repo for a network remote, else the URL as is.
-func originKey(url string) string {
-	return orDefault(shared.NormalizeRemote(url), strings.TrimSpace(url))
+	Data                      []byte
+	Commit, Ref, Origin, Repo string
+	Commits                   int
 }
 
 // gitInput runs git with stdin input, bounded: exit code, stdout, stderr (err: it could not start or timed out).
@@ -94,14 +93,16 @@ func bundleRefusal(base, commit, why string) error {
 
 // MakeBaseBundle is the bundle a forwarded --wt-branch start's --base travels in (#407); nil when it needs none: no
 // --base or an origin/<ref> one (fetched there), no clone at repo (lane start's working directory) with an origin, a
-// base that names no commit here, or a commit an origin ref here already contains. Refused, with nothing sent: a
-// shallow clone, unpushed submodule or Git LFS changes, a commit no origin commit precedes, a bundle above BundleMax.
+// base that names no commit here, or a commit an origin ref here already contains. Refused, with nothing sent: an
+// origin that is no network remote (the start's repository there is matched by it, BundleTarget), a shallow clone,
+// unpushed submodule or Git LFS changes, a commit no origin commit precedes, a bundle above BundleMax. The bundle is
+// read from git's stdout, never a file, and never more than the bound.
 func MakeBaseBundle(repo, branch, base string) (*BaseBundle, error) {
 	if base == "" || strings.HasPrefix(base, "origin/") || worktreeNames(branch, &base) != nil {
 		return nil, nil
 	}
-	origin := GitOrigin(repo)
-	if origin == "" {
+	url := GitOrigin(repo)
+	if url == "" {
 		return nil, nil
 	}
 	commit := commitOf(repo, base)
@@ -115,6 +116,11 @@ func MakeBaseBundle(repo, branch, base string) (*BaseBundle, error) {
 	}
 	if strings.TrimSpace(held) != "" {
 		return nil, nil
+	}
+	origin := clones.Normalize(url)
+	if origin == "" {
+		return nil, bundleRefusal(base, commit, fmt.Sprintf("this clone's origin %s is no network remote, so the "+
+			"start's repository there cannot be matched to it", jsonvalue.Quote(clones.Redact(url))))
 	}
 	if shallow, err := gitOK(repo, "rev-parse", "--is-shallow-repository"); err != nil {
 		return nil, bundleRefusal(base, commit, err.Error())
@@ -137,32 +143,99 @@ func MakeBaseBundle(repo, branch, base string) (*BaseBundle, error) {
 		return nil, bundleRefusal(base, commit, err.Error())
 	}
 	defer runText([]string{"git", "-C", repo, "update-ref", "-d", ref, commit}, seconds(bundleGitS), nil)
-	scratch, err := os.CreateTemp("", "lane-base-*.bundle")
+	bound := shared.ConstantInt("mux_lane.bundles.BUNDLE_MAX", BundleMax)
+	data, over, err := streamBundle(repo, ref, bound)
 	if err != nil {
-		return nil, bundleRefusal(base, commit, osErrorText(err))
-	}
-	scratch.Close()
-	defer os.Remove(scratch.Name())
-	if _, err := gitOK(repo, "bundle", "create", "--quiet", scratch.Name(), ref, "--not", "--remotes=origin"); err != nil {
 		return nil, bundleRefusal(base, commit, err.Error())
-	}
-	data, err := os.ReadFile(scratch.Name())
-	if err != nil {
-		return nil, bundleRefusal(base, commit, osErrorText(err))
 	}
 	head, err := ReadBundleHead(data)
-	if err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
-	}
-	if len(head.Prerequisites) == 0 {
+	if err == nil && len(head.Prerequisites) == 0 {
 		return nil, bundleRefusal(base, commit, "no commit of origin precedes it here (a bundle of the whole history "+
 			"would prove no relation to the clone there)")
 	}
-	if bound := shared.ConstantInt("mux_lane.bundles.BUNDLE_MAX", BundleMax); len(data) > bound {
-		return nil, bundleRefusal(base, commit, fmt.Sprintf("its bundle is %d bytes, above the %d-byte bound",
-			len(data), bound))
+	if over {
+		return nil, bundleRefusal(base, commit, fmt.Sprintf("its bundle is above the %d-byte bound", bound))
 	}
-	return &BaseBundle{Data: data, Commit: commit, Ref: base, Origin: originKey(origin), Commits: count}, nil
+	if err != nil {
+		return nil, bundleRefusal(base, commit, err.Error())
+	}
+	return &BaseBundle{Data: data, Commit: commit, Ref: base, Origin: origin, Repo: repo, Commits: count}, nil
+}
+
+// streamBundle is the bundle of ref (the commits origin lacks) read from `git bundle create -`'s stdout: never on
+// disk, never more than bound+1 bytes in memory (over: git was stopped past bound, data is what was read).
+func streamBundle(repo, ref string, bound int) ([]byte, bool, error) {
+	command := exec.Command("git", "-C", repo, "bundle", "create", "--quiet", "-", ref, "--not", "--remotes=origin")
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a stop kills its pack-objects too
+	var errOut bytes.Buffer
+	command.Stderr = &errOut
+	pipe, err := command.StdoutPipe()
+	if err != nil {
+		return nil, false, fmt.Errorf("git bundle: %s", osErrorText(err))
+	}
+	if err := command.Start(); err != nil {
+		return nil, false, fmt.Errorf("git bundle: %s", osErrorText(err))
+	}
+	kill := func() { syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+	timer := time.AfterFunc(seconds(bundleGitS), kill)
+	data, readErr := io.ReadAll(io.LimitReader(pipe, int64(bound)+1))
+	over := len(data) > bound
+	if over {
+		kill()
+	}
+	command.Wait()
+	timedOut := !timer.Stop()
+	switch {
+	case over:
+		return data, true, nil
+	case timedOut:
+		return nil, false, fmt.Errorf("git bundle timed out after %s s", jsonvalue.FormatG(bundleGitS))
+	case readErr != nil:
+		return nil, false, fmt.Errorf("git bundle: %s", osErrorText(readErr))
+	case command.ProcessState.ExitCode() != 0:
+		return nil, false, fmt.Errorf("git bundle failed (exit %d): %s", provider.ExitCode(command.ProcessState),
+			orDefault(cut(collapseSpaces(errOut.String()), 300), "no output"))
+	}
+	return data, false, nil
+}
+
+// BundleTarget is whether a base bundle may leave for target (#407), asked before it does: `lane locate <cwd>`
+// there names the start's repository by its normalized origin (internal/clones), which must be the origin of the
+// clone the bundle comes from, so no commit of another repository travels; and the target must speak BundleInterface,
+// so none that would ignore the bundle gets it. Only that path goes out, no commit.
+func BundleTarget(target Target, cwd string, bundle *BaseBundle) error {
+	refuse := func(format string, values ...any) error {
+		return bundleRefusal(bundle.Ref, bundle.Commit, fmt.Sprintf(format, values...))
+	}
+	command := NewCommand("locate", "--json", "--", cwd) // "--": a path is never read as an option there
+	command.Interface = startInterface()
+	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
+	if err != nil {
+		return refuse("%s could not say which repository --cwd %s is (%s)", target.Label, cwd,
+			strings.TrimSuffix(errText(err), "."))
+	}
+	if err := olderTarget(target, answer, "locate"); err != nil {
+		return refuse("%s", strings.TrimSuffix(errText(err), "."))
+	}
+	if theirs, _ := jsonvalue.Int(answer.Trailer.Value("interface")); theirs < BundleInterface {
+		return refuse("%s speaks forwarding interface %d, and a start with a base bundle needs %d on both machines: "+
+			"sync the mux component on %s (installer/sync install --yes --skip-dependency-install there)",
+			target.Label, theirs, BundleInterface, target.Label)
+	}
+	found, ok := answer.Trailer.Value("clones").(*jsonvalue.Object)
+	there := ""
+	if ok {
+		there = found.Str("origin")
+	}
+	if there == "" {
+		return refuse("%s could not say which repository --cwd %s is (%s)", target.Label, cwd,
+			orDefault(LastError(answer), fmt.Sprintf("exit %d", answer.Code)))
+	}
+	if there != bundle.Origin {
+		return refuse("--cwd %s on %s is a clone of %s, and this bundle would come from %s, a clone of %s: run "+
+			"lane start from a checkout of %s", cwd, target.Label, there, bundle.Repo, bundle.Origin, there)
+	}
+	return nil
 }
 
 // unpushedContent is why the commits origin lacks cannot travel in a bundle ("" when they can): a submodule commit or
@@ -264,8 +337,8 @@ func BundleFile(bundle *BaseBundle) *jsonvalue.Object {
 // ReceiveBaseBundle takes a forwarded start's base bundle into repo, the clone here, before its --base is checked
 // (#407): it verifies the bundle (fetching origin once when the clone lacks a commit it needs), fetches its one ref
 // into BundleRefs<start nonce> and checks that ref is the --base commit. Every refusal comes before anything is made
-// here, and the private ref goes on any refusal; release removes it once the worktree's branch holds the commit (or
-// the start failed). No bundle: nothing to do.
+// here, and the private ref goes on any refusal; release (idempotent) removes it once the worktree's branch holds the
+// commit (or the start failed), and a ref a killed attempt of this start left. No bundle: nothing to do.
 func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func(), error) {
 	none := func() {}
 	value, given := envelope.Start.Get("base_bundle")
@@ -288,17 +361,22 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 	refuse := func(format string, values ...any) error {
 		return Fail("--base %s (%s): %s; nothing was created", named, cut(commit, 12), fmt.Sprintf(format, values...))
 	}
+	if envelope.Interface < BundleInterface {
+		return none, refuse("a base bundle needs forwarding interface %d on both machines, and %s sent it at %d: "+
+			"sync the mux component there", BundleInterface, envelope.Machine(), envelope.Interface)
+	}
 	if args.WtBranch == "" || args.Base == nil || *args.Base != commit {
 		return none, refuse("a base bundle comes only with --wt-branch and --base naming its commit")
 	}
-	if here := originKey(GitOrigin(repo)); here != origin {
+	if here := clones.Normalize(GitOrigin(repo)); here != origin {
 		return none, refuse("its bundle comes from a clone of %s, and %s has origin %s: run lane start from a "+
 			"checkout of this repository", jsonvalue.Quote(origin), repo, jsonvalue.Quote(orDefault(here, "none")))
 	}
+	bound := shared.ConstantInt("mux_lane.bundles.BUNDLE_MAX", BundleMax)
 	path := envelope.Paths[index]
-	data, err := os.ReadFile(path)
+	data, err := readBounded(path, bound)
 	if err != nil {
-		return none, refuse("%s", osErrorText(err))
+		return none, refuse("%s", err.Error())
 	}
 	head, err := ReadBundleHead(data)
 	if err != nil {
@@ -313,39 +391,70 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 	if len(head.Prerequisites) == 0 {
 		return none, refuse("its bundle needs no commit of this clone, so nothing ties it to this repository")
 	}
+	ref := BundleRefs + nonce
+	var once sync.Once
+	release := func() {
+		once.Do(func() { runText([]string{"git", "-C", repo, "update-ref", "-d", ref}, seconds(bundleGitS), nil) })
+	}
 	if commitOf(repo, commit) == commit {
-		return none, nil // already here (a pushed commit fetched since, or a start retried)
+		return release, nil // already here (a pushed commit fetched since, or a start retried: its ref goes too)
+	}
+	// A branch there at another commit is refused now, before the bundle is unpacked (ForwardedBase's own refusal).
+	if err := branchAt(repo, args.WtBranch, named, commit); err != nil {
+		return none, err
 	}
 	if shallow, err := gitOK(repo, "rev-parse", "--is-shallow-repository"); err != nil {
 		return none, refuse("%s", err.Error())
 	} else if strings.TrimSpace(shallow) == "true" {
 		return none, refuse("%s is a shallow clone", repo)
 	}
-	verify := func() (bool, string) {
+	// This clone's origin refs may lag the coordinator's: one fetch of origin when a commit the bundle needs is not
+	// here (asked of the object store, never of git's wording), or when verification says so in full.
+	fetched, failed := false, ""
+	fetch := func() {
+		fetched = true
+		code, _, errOut, timedOut, err := runGroup([]string{"git", "-C", repo, "fetch", "--quiet", "--no-tags",
+			"--no-recurse-submodules", "origin"}, seconds(originFetchS),
+			append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"), false)
+		switch {
+		case err != nil:
+			failed = osErrorText(err)
+		case timedOut:
+			failed = fmt.Sprintf("timed out after %s s", jsonvalue.FormatG(originFetchS))
+		case code != 0:
+			failed = fmt.Sprintf("exit %d: %s", code, orDefault(cut(collapseSpaces(errOut), 300), "no output"))
+		}
+	}
+	verify := func() (bool, string, error) {
 		code, _, errOut, err := runText([]string{"git", "-C", repo, "bundle", "verify", path},
 			seconds(bundleGitS), append(os.Environ(), "LC_ALL=C"))
 		if err != nil {
-			return false, osErrorText(err)
+			return false, "", err
 		}
-		return code == 0, orDefault(tail(collapseSpaces(errOut), 300), fmt.Sprintf("exit %d", code))
+		return code == 0, orDefault(strings.TrimSpace(errOut), fmt.Sprintf("exit %d", code)), nil
 	}
-	valid, why := verify()
-	if !valid && strings.Contains(why, "lacks these prerequisite commits") && GitOrigin(repo) != "" {
-		// This clone's origin refs may lag the coordinator's: one fetch of origin, then verify again.
-		fetchEnv := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-		runGroup([]string{"git", "-C", repo, "fetch", "--quiet", "--no-tags", "origin"}, seconds(originFetchS),
-			fetchEnv, false)
-		valid, why = verify()
+	if missing, err := lacksCommits(repo, head.Prerequisites); err != nil {
+		return none, refuse("%s", err.Error())
+	} else if missing {
+		fetch()
+	}
+	valid, why, err := verify()
+	if err == nil && !valid && !fetched && strings.Contains(why, "lacks these prerequisite commits") {
+		fetch()
+		valid, why, err = verify()
+	}
+	if err != nil {
+		return none, refuse("git bundle verify: %s", osErrorText(err))
 	}
 	if !valid {
+		why = cut(collapseSpaces(why), 300)
+		if failed != "" {
+			why += "; git fetch origin here failed (" + failed + ")"
+		}
 		return none, refuse("its bundle fails verification here (%s)", why)
 	}
-	ref := BundleRefs + nonce
-	release := func() {
-		runText([]string{"git", "-C", repo, "update-ref", "-d", ref}, seconds(bundleGitS), nil)
-	}
-	if _, err := gitOK(repo, "fetch", "--quiet", "--no-tags", "--no-prune", "--no-write-fetch-head", path,
-		head.Refs[0][1]+":"+ref); err != nil {
+	if _, err := gitOK(repo, "fetch", "--quiet", "--no-tags", "--no-prune", "--no-write-fetch-head",
+		"--no-recurse-submodules", path, head.Refs[0][1]+":"+ref); err != nil {
 		release()
 		return none, refuse("%s", err.Error())
 	}
@@ -355,4 +464,44 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 	}
 	fmt.Fprintf(stdout, "base %s (%s) received in a bundle into %s\n", named, cut(commit, 12), ref)
 	return release, nil
+}
+
+// readBounded is the file at path, refused above bound bytes (never more than bound+1 read).
+func readBounded(path string, bound int) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New(osErrorText(err))
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(bound)+1))
+	if err != nil {
+		return nil, errors.New(osErrorText(err))
+	}
+	if len(data) > bound {
+		return nil, fmt.Errorf("its bundle is above the %d-byte bound", bound)
+	}
+	return data, nil
+}
+
+// lacksCommits is whether any of ids is no commit in repo's object store (one `git cat-file --batch-check`).
+func lacksCommits(repo string, ids []string) (bool, error) {
+	code, out, errOut, err := gitInput([]string{"git", "-C", repo, "cat-file", "--batch-check=%(objectname) %(objecttype)"},
+		[]byte(strings.Join(ids, "\n")+"\n"), seconds(bundleGitS))
+	if err != nil {
+		return false, fmt.Errorf("git cat-file: %s", osErrorText(err))
+	}
+	if code != 0 {
+		return false, fmt.Errorf("git cat-file failed (exit %d): %s", code,
+			orDefault(cut(collapseSpaces(errOut), 300), "no output"))
+	}
+	lines := splitLines(out)
+	if len(lines) != len(ids) {
+		return true, nil
+	}
+	for index, line := range lines {
+		if line != ids[index]+" commit" {
+			return true, nil
+		}
+	}
+	return false, nil
 }

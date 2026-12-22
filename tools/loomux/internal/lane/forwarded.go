@@ -43,6 +43,8 @@ type Envelope struct {
 	Nonce   string
 	Local   bool
 	Paths   []string // the files' scratch copies here, once materialized (a start's base bundle names one by index)
+	// Interface is the forwarding interface the caller sent it at (`lane forwarded --interface N`).
+	Interface int
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -363,7 +365,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
 	}
-	// An older caller's commands but a start are still served (ForwardInterfaceFloor); a start needs this interface.
+	// An older caller's commands are still served (ForwardInterfaceFloor); a start only at this interface, or at 3 on 4
+	// (they differ by the base bundle alone, which a start at 3 never carries: ReceiveBaseBundle refuses one). A newer
+	// caller's never (its start may carry what this machine would ignore).
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")
@@ -372,7 +376,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	if err != nil {
 		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
 	}
-	if older && envelope.Argv[0] == "start" {
+	envelope.Interface = iface
+	bundleOnly := iface == StartInterfaceFloor && ForwardInterface() == BundleInterface
+	if older && envelope.Argv[0] == "start" && !bundleOnly {
 		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
 	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {

@@ -295,14 +295,14 @@ type Command struct {
 	Interface int
 }
 
-// commandInterface is the interface a command is sent with: what it asks for, else this machine's for a start and
-// the floor for any other command, so a target one version behind still answers for the lanes it runs.
+// commandInterface is the interface a command is sent with: what it asks for, else StartInterfaceFloor for a start
+// and the floor for any other command, so a target one version behind still answers for the lanes it runs.
 func commandInterface(command *Command) int {
 	if command.Interface != 0 {
 		return command.Interface
 	}
 	if len(command.Argv) > 0 && command.Argv[0] == "start" {
-		return ForwardInterface()
+		return startInterface() // a start with a base bundle asks for BundleInterface (ForwardStart)
 	}
 	return min(ForwardInterface(), ForwardInterfaceFloor)
 }

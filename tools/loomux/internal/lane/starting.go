@@ -872,11 +872,13 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if err != nil {
 		return up, err
 	}
+	releaseBase := func() {}
 	if envelope != nil {
 		release, err := ReceiveBaseBundle(cwd, envelope, args)
 		if err != nil {
 			return up, err
 		}
+		releaseBase = release
 		defer release()
 	}
 	if envelope != nil && args.WtBranch != "" {
@@ -926,6 +928,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			return up, Fail("worktree for %s: %s", args.WtBranch, why)
 		}
 		cwd = jsonvalue.Str(tree.Value("path"))
+		releaseBase() // the branch holds the base commit now: its private bundle ref goes (#407)
 		line := fmt.Sprintf("worktree: %s %s at %s", jsonvalue.Str(tree.Value("action")), jsonvalue.Str(tree.Value("branch")), cwd)
 		if tree.Truthy("base") {
 			line += " from " + jsonvalue.Str(tree.Value("base"))
@@ -1190,7 +1193,8 @@ func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]str
 // is forwarded, holds the name and the branch until the target answers; the pointer replaces it once a lane of this
 // start (its nonce) runs there, even when the start then failed, and it goes when nothing ran there. A timeout or a
 // dropped connection leaves it pending: `lane status` resolves it, never a second start. A --base commit origin lacks
-// travels in a bundle from the clone of this process's working directory (MakeBaseBundle).
+// travels in a bundle from the clone of this process's working directory (MakeBaseBundle), only once the target says
+// --cwd there is a clone of that clone's origin and it speaks BundleInterface (BundleTarget).
 func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
@@ -1216,12 +1220,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 			return 0, err
 		}
 		if bundle != nil {
-			commits := fmt.Sprintf("%d commits", bundle.Commits)
-			if bundle.Commits == 1 {
-				commits = "1 commit"
+			if err := BundleTarget(target, args.Cwd, bundle); err != nil {
+				return 0, err
 			}
-			fmt.Fprintf(stdout, "base %s (%s) is not on origin: it travels to %s in a bundle (%s, %d bytes)\n",
-				bundle.Ref, cut(bundle.Commit, 12), target.Label, commits, len(bundle.Data))
 		}
 	}
 	session := ""
@@ -1268,6 +1269,14 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	if reason := recorded(); reason != "" { // a start that ended while this one waited for the claim
 		return 0, Fail("%s", reason)
+	}
+	if bundle != nil { // said once admitted here: a start refused before travels nowhere
+		commits := fmt.Sprintf("%d commits", bundle.Commits)
+		if bundle.Commits == 1 {
+			commits = "1 commit"
+		}
+		fmt.Fprintf(stdout, "base %s (%s) is not on origin: it travels to %s in a bundle (%s, %d bytes)\n",
+			bundle.Ref, cut(bundle.Commit, 12), target.Label, commits, len(bundle.Data))
 	}
 	nonce, coordinator := tokenHex(16), CoordinatorPane()
 	if Sub != nil {
@@ -1346,6 +1355,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		route.Set("nonce", nonce)
 		command := NewCommand(argv...)
 		if bundle != nil {
+			command.Interface = ForwardInterface() // BundleInterface: a target on 3 refuses it, never ignores the bundle
 			command.File(BundleFile(bundle))
 			route.Set("base_bundle", jsonvalue.NewObject("file", len(command.Files)-1, "commit", bundle.Commit, "ref",
 				bundle.Ref, "origin", bundle.Origin))

@@ -17,8 +17,15 @@ import (
 	"testing"
 )
 
-// bundleRepos is an origin, the clone on box2 (the start's --cwd) and the coordinator's clone, all at origin's main.
+// bundleRepos is an origin, the clone on box2 (the start's --cwd) and the coordinator's clone, all at origin's main;
+// the clones name origin by a network URL (bundleURL), which their own url.<path>.insteadOf maps to the bare origin.
 type bundleRepos struct{ origin, seed, clone, local string }
+
+// bundleURL and bundleOrigin are the clones' origin URL and its normalized origin (internal/clones).
+const (
+	bundleURL    = "https://forge.example/acme/widget.git"
+	bundleOrigin = "forge.example/acme/widget"
+)
 
 func newBundleRepos(t *testing.T, base string) bundleRepos {
 	r := bundleRepos{base + "/origin.git", base + "/seed", base + "/clone", base + "/local"}
@@ -27,9 +34,17 @@ func newBundleRepos(t *testing.T, base string) bundleRepos {
 	gitIn(t, "-C", r.seed, "checkout", "-q", "-b", "main")
 	fileCommit(t, r.seed, "README", "one\n", "one")
 	gitIn(t, "-C", r.seed, "push", "-q", "origin", "main")
-	gitIn(t, "clone", "-q", r.origin, r.clone)
-	gitIn(t, "clone", "-q", r.origin, r.local)
+	networkClone(t, r.origin, bundleURL, r.clone)
+	networkClone(t, r.origin, bundleURL, r.local)
 	return r
+}
+
+// networkClone clones the bare repository at bare into path with url as its origin, mapped back to bare by the
+// clone's own url.<bare>.insteadOf (so a fetch of origin reaches no network).
+func networkClone(t *testing.T, bare, url, path string, flags ...string) {
+	gitIn(t, append(append([]string{"clone", "-q"}, flags...), "file://"+bare, path)...)
+	gitIn(t, "-C", path, "config", "url."+bare+".insteadOf", url)
+	gitIn(t, "-C", path, "remote", "set-url", "origin", url)
 }
 
 // fileCommit commits path with text in repo: the commit.
@@ -160,17 +175,22 @@ func TestABundleNeedingCommitsTheCloneThereLacksFetchesOriginThereOnce(t *testin
 // forwardedBundle is `lane forwarded` on box2 of a start of feat/y in the clone with --base commit and the bundle at
 // path as its envelope's file, its base_bundle spec merged with spec.
 func (f *forward) forwardedBundle(r bundleRepos, commit, path string, spec map[string]any) laneRun {
+	return f.forwardedBundleAt(ForwardInterface(), r.clone, commit, path, spec)
+}
+
+// forwardedBundleAt is forwardedBundle at forwarding interface iface, in the clone cwd.
+func (f *forward) forwardedBundleAt(iface int, cwd, commit, path string, spec map[string]any) laneRun {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	bundle := map[string]any{"file": 0, "commit": commit, "ref": "feat/local", "origin": r.origin}
+	bundle := map[string]any{"file": 0, "commit": commit, "ref": "feat/local", "origin": bundleOrigin}
 	for key, value := range spec {
 		bundle[key] = value
 	}
 	start := map[string]any{"role": nil, "routed": nil, "explicit": []any{}, "nonce": strings.Repeat("cd", 16), "base_bundle": bundle}
-	envelope, _ := json.Marshal(map[string]any{"interface": ForwardInterface(), "nonce": strings.Repeat("ab", 16), "argv": []string{"start", "fix-x",
-		"--kind", "claude", "--cwd", r.clone, "--wt-branch", "feat/y", "--base", commit}, "backend": "herdr",
+	envelope, _ := json.Marshal(map[string]any{"interface": iface, "nonce": strings.Repeat("ab", 16), "argv": []string{"start", "fix-x",
+		"--kind", "claude", "--cwd", cwd, "--wt-branch", "feat/y", "--base", commit}, "backend": "herdr",
 		"caller":  map[string]any{"machine": "mac", "pane": "w9:p1", "target": "box2"},
 		"files":   []any{map[string]any{"name": "base.bundle", "b64": base64.StdEncoding.EncodeToString(data)}},
 		"cursors": map[string]any{}, "expect": map[string]any{}, "start": start, "held": false})
@@ -183,7 +203,7 @@ func (f *forward) forwardedBundle(r bundleRepos, commit, path string, spec map[s
 				kept = append(kept, entry)
 			}
 		}
-		out = runInput(f.t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())}, kept, string(envelope)+"\n")
+		out = runInput(f.t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(iface)}, kept, string(envelope)+"\n")
 	})
 	return out
 }
@@ -222,7 +242,7 @@ func TestATargetRefusesABaseBundleThatFailsVerificationOrLacksTheCommitWithNothi
 		{"garbage", tip, garbage, nil, "not a git bundle; nothing was created"},
 		{"refspec", tip, plus, nil, "its bundle names the ref 'refs/test/a+b'; nothing was created"},
 		{"another origin", tip, good, map[string]any{"origin": "github.com/someone/else"},
-			"its bundle comes from a clone of 'github.com/someone/else', and " + r.clone + " has origin '" + r.origin + "'"},
+			"its bundle comes from a clone of 'github.com/someone/else', and " + r.clone + " has origin '" + bundleOrigin + "'"},
 		{"no such file", tip, good, map[string]any{"file": 3}, "the forwarded start carries a malformed base bundle; nothing was created"},
 	}
 	for _, item := range cases {
@@ -266,7 +286,7 @@ func TestABaseThatCannotTravelInABundleIsRefusedHereBeforeAnySSH(t *testing.T) {
 	gitIn(t, "-C", r.local, "checkout", "-q", "--orphan", "feat/orphan")
 	fileCommit(t, r.local, "lone.txt", "lone\n", "lone")
 	shallow := w.base + "/shallow"
-	gitIn(t, "clone", "-q", "--depth", "1", "file://"+r.origin, shallow)
+	networkClone(t, r.origin, bundleURL, shallow, "--depth", "1")
 	gitIn(t, "-C", shallow, "checkout", "-q", "-b", "feat/shallow")
 	fileCommit(t, shallow, "s.txt", "s\n", "s")
 	cases := []struct{ name, repo, base, said string }{
