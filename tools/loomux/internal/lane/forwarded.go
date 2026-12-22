@@ -84,8 +84,9 @@ func writeTrailer(data *jsonvalue.Object) {
 
 func refuse(code, message string, fields ...any) int {
 	fmt.Fprintf(stderr, "lane forwarded: %s\n", message)
-	writeTrailer(merge(jsonvalue.NewObject("interface", ForwardInterface(), "error", code, "message", message),
-		jsonvalue.NewObject(fields...)))
+	// created: false: nothing was made here (a caller may start elsewhere; #407)
+	writeTrailer(merge(jsonvalue.NewObject("interface", ForwardInterface(), "error", code, "message", message, "created",
+		false), jsonvalue.NewObject(fields...)))
 	return RefusedExit
 }
 
@@ -270,7 +271,7 @@ func staleLanes(envelope *Envelope) []string {
 // identityFields are what the caller's pointer keeps of this machine's record of a lane.
 var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "role_class", "depth",
 	"parent", "orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
-	"brief_result", "brief_writer", "authors", "review_for"}
+	"brief_result", "brief_writer", "authors", "review_for", "start_nonce"}
 
 // recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
 func recordIdentity(lane string) any {
@@ -326,6 +327,9 @@ func namedLanes(envelope *Envelope) []string {
 	if envelope.Expect.Len() > 0 {
 		return envelope.Expect.Keys()
 	}
+	if envelope.Argv[0] == "status" { // a pending start's resolution: its records and starts in flight here
+		return envelope.Cursors.Keys()
+	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
 		return []string{envelope.Argv[1]}
 	}
@@ -351,15 +355,32 @@ func watchStdin() {
 
 // ForwardedMain is `lane forwarded --interface N`: the forwarded command's exit code; its trailer last on stdout.
 func ForwardedMain(iface int, run func([]string) int) int {
-	if iface != ForwardInterface() {
-		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d: sync "+
-			"the mux component on the machine with the lower number (installer/sync install --yes "+
-			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface), "theirs",
+	interfaceRefusal := func(needs string) int {
+		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d%s: "+
+			"sync the mux component on the machine with the lower number (installer/sync install --yes "+
+			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
+	}
+	// An older caller's commands but a start are still served (ForwardInterfaceFloor); a start needs this interface.
+	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
+	if iface != ForwardInterface() && !older {
+		return interfaceRefusal("")
 	}
 	envelope, err := ReadEnvelope(readLine(0, EnvelopeMax))
 	if err != nil {
 		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
+	}
+	if older && envelope.Argv[0] == "start" {
+		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
+	}
+	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
+		// In flight from here to its end, its checks and the admission lock's wait included (#407).
+		release, err := markStarting(envelope.Argv[1])
+		if err != nil {
+			return refuse("envelope", fmt.Sprintf("cannot mark the start of %s in flight here: %s; nothing was done here",
+				envelope.Argv[1], osErrorText(err)))
+		}
+		defer release()
 	}
 	Forwarded = envelope
 	if envelope.Backend != "" {
@@ -414,8 +435,14 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	code := 1
 	ForwardResult = jsonvalue.NewObject()
 	defer func() {
-		trailer := merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
-			collect(lanes, ForwardResult.Value("send_ids")))
+		if envelope.Argv[0] != "status" {
+			writeTrailer(merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
+				collect(lanes, ForwardResult.Value("send_ids"))))
+			return
+		}
+		collected, inFlight := statusCollect(lanes, ForwardResult.Value("send_ids"))
+		trailer := merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult, collected)
+		trailer.Set("in_flight", stringsAny(inFlight))
 		writeTrailer(trailer)
 	}()
 	code = run(argv)
@@ -478,4 +505,94 @@ func ParentFields(envelope *Envelope) *jsonvalue.Object {
 		return jsonvalue.NewObject()
 	}
 	return jsonvalue.NewObject("parent_machine", envelope.Machine(), "parent_generation", parent.Value("generation"))
+}
+
+// startsInFlight are the named lanes whose start is still running here: a forwarded start's marker, an in-flight
+// entry, or a start record that names no pane yet (a pending start's caller keeps its pointer pending meanwhile).
+func startsInFlight(lanes []string) []string {
+	found := []string{}
+	for _, lane := range lanes {
+		record := StartRecord(lane)
+		if startingHere(lane) || Duplicate(lane) || (record != nil && !record.Truthy("pane_id")) {
+			found = append(found, lane)
+		}
+	}
+	return found
+}
+
+// statusStage is a seam: the tests' starts that begin or end while a status trailer is collected ("sampled": after
+// the first sample of the starts in flight, "collected": after the records' reading).
+var statusStage = func(stage string) {}
+
+// statusCollect is a status trailer's records, send IDs and quota markers, and the named lanes whose start is in
+// flight here (#407): sampled before and after the records' reading, and a lane whose record changed meanwhile (a
+// start that began, ended or rolled back then) counts as in flight, so a pending start's resolution never confirms
+// a start that rolls back, nor drops one that just ran. A record of a start that died (its marker gone, its record
+// still "starting") stays as read: the caller confirms the pane it opened.
+func statusCollect(lanes []string, sent any) (*jsonvalue.Object, []string) {
+	inFlight := startsInFlight(lanes)
+	statusStage("sampled")
+	collected := collect(lanes, sent)
+	statusStage("collected")
+	for _, lane := range startsInFlight(lanes) {
+		if !contains(inFlight, lane) {
+			inFlight = append(inFlight, lane)
+		}
+	}
+	records, _ := collected.Value("records").(*jsonvalue.Object)
+	for _, lane := range lanes {
+		if !contains(inFlight, lane) && jsonvalue.Dump(records.Value(lane)) != jsonvalue.Dump(recordIdentity(lane)) {
+			inFlight = append(inFlight, lane)
+		}
+	}
+	return collected, inFlight
+}
+
+// startingMarks holds the markers of the forwarded starts running here, one flock-ed file each (#407), beside the
+// in-flight entries (FlightEntries reads only the *.json there; .forwarded holds only running commands' scratch).
+func startingMarks() string { return filepath.Join(FlightsDir(), "forwarded") }
+
+// markStarting marks a forwarded start of lane as running here until release: from its envelope's arrival, so a
+// pending start's resolution sees it before its admission entry exists (its checks, the admission lock's wait). The
+// marker is flock-ed before it gets its name, so a named marker nobody holds is a dead start's.
+func markStarting(lane string) (func(), error) {
+	directory := startingMarks()
+	if err := os.MkdirAll(directory, 0o777); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(directory, fmt.Sprintf("%s.%d.%s.lock", lane, os.Getpid(), tokenHex(4)))
+	staged := path + ".tmp"
+	fd, err := syscall.Open(staged, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_CLOEXEC, 0o644)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: staged, Err: err}
+	}
+	fail := func(err error) (func(), error) {
+		syscall.Close(fd)
+		os.Remove(staged)
+		return nil, err
+	}
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		return fail(&os.PathError{Op: "flock", Path: staged, Err: err})
+	}
+	if err := os.Rename(staged, path); err != nil {
+		return fail(err)
+	}
+	return func() {
+		os.Remove(path)
+		syscall.Close(fd)
+	}, nil
+}
+
+// startingHere is whether a forwarded start of lane runs here (a marker its process holds); dead starts' markers go.
+func startingHere(lane string) bool {
+	paths, _ := filepath.Glob(filepath.Join(globEscape(startingMarks()), lane+".*.lock"))
+	running := false
+	for _, path := range paths {
+		if flightHeld(path) {
+			running = true
+		} else {
+			os.Remove(path)
+		}
+	}
+	return running
 }

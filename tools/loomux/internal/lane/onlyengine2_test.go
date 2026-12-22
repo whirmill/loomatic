@@ -30,7 +30,7 @@ func TestMuxOnlyMachineRunsRexLaneStartStatusAndForwarded(t *testing.T) {
 		t.Fatal(status)
 	}
 	version := runInput(t, f.laneBin, []string{"forwarded", "--interface", "0"}, cleanEnv(t, f.home, []string{f.bin}), "")
-	if trailer := forwardedTrailer(t, version); version.code != 2 || trailer["error"] != "interface" || trailer["theirs"] != 2.0 {
+	if trailer := forwardedTrailer(t, version); version.code != 2 || trailer["error"] != "interface" || trailer["theirs"] != 3.0 {
 		t.Fatal(version, trailer)
 	}
 	if closed := f.lane([]string{"close", "demo"}); closed.code != 0 {

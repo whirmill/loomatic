@@ -71,6 +71,7 @@ var (
 	Forwarded       *Envelope         // a command another machine forwarded here
 	Overlay         string            // a forwarded command's scratch directory ("" for none)
 	ForwardResult   *jsonvalue.Object // what a forwarded command adds to its trailer, else nil
+	StartTouched    bool              // a start went past its last refusal that makes nothing (#407: created: false)
 	AtStop          []func()
 	ArchivedDirs    = map[string]string{}  // lane directory -> its archive (pruning.archive), per call
 	Live            = map[string]*fileID{} // lane directory -> its identity at arm (nil: it had none)
@@ -93,6 +94,7 @@ func resetCtx() {
 	WatchLines = map[string]string{}
 	Backend, LauncherBackend, Tool, Sub = "", "", "lane", nil
 	Forwarded, Overlay, ForwardResult, AtStop = nil, "", nil, nil
+	StartTouched = false
 	clearCall()
 	instances = map[string]LaneBackend{}
 }

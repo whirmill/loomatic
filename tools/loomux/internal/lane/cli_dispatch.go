@@ -203,7 +203,15 @@ func (p *parsed) startArgs() *StartArgs {
 
 // startMain is `start` (and the start `reroute` runs): the remote pause, who may start lanes and how deep, the name
 // and flags, the route plan, then the start here or forwarded to --machine.
-func (p *parsed) startMain(args *StartArgs) (int, error) {
+func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
+	StartTouched = false
+	defer func() {
+		// A forwarded start refused before it made anything here (no session, worktree, pane or record) says so: its
+		// caller may then start it elsewhere; an older target never says it, so its caller never does (#407).
+		if Forwarded != nil && ForwardResult != nil && (failure != nil || code != 0) && !StartTouched {
+			ForwardResult.Set("created", false)
+		}
+	}()
 	if args.Machine != "" || Forwarded != nil {
 		from := ""
 		if Forwarded != nil {

@@ -636,14 +636,44 @@ remote sides run as `zsh -lc '…'`).
 
 ### Forwarding
 
-A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface 2'` with one JSON envelope on stdin (the
+A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'` with one JSON envelope on stdin (the
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route); its last line,
-the trailer, carries the exit code and the caller's record changes, matched by a nonce.
+the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
+a pending one) needs interface 3 on both machines; every other command is sent as interface 2, which a target still
+serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
   `<lane>/.meta/forward.json`; later commands are forwarded with the instance it binds (a lane restarted there since is
   refused).
+- **A retry-safe start (#407):** before anything crosses SSH the coordinator takes the name (an in-flight entry
+  recording the machine, `--cwd` and `--wt-branch`, and the name's claim: no other start of that name here, local or
+  forwarded, runs meanwhile) and writes a pending pointer, `<lane>/.meta/forward-pending.json` (machine, `--cwd`,
+  branch, a start nonce the target records as `start_nonce`). It holds the name and that branch on that machine against
+  every other start. The pointer replaces it once a lane of that nonce runs there, even when its start then failed (a
+  startup dialog: the lane is kept, never orphaned); it goes when nothing of it runs there. When ssh never connected,
+  there is no `lane` or zsh there, or the interfaces differ, nothing ran and it goes at once (only when the machine
+  wrote nothing on stdout: output there means it ran); after a timeout or a connection dropped mid-command it stays:
+  `lane status` (or `lane close <lane>`) asks the machine by name, keeps the lane if it started there, drops the pointer
+  if not, and keeps it pending while the machine does not answer or the start still runs there (from the moment its
+  envelope arrives, its checks and the admission lock's wait included, to its end: a record it may yet roll back is
+  confirmed only then; the machine samples its starts in flight before and after it reads the records, and a record
+  that changed meanwhile counts as in flight, while a dead start's record still confirms). The resolution holds the name's claim, so a start of that name still running here is never
+  resolved under it ("a start or close of <lane> still runs here"). Two starts of one branch on one machine are
+  checked under that machine's admission lock: the first is admitted, the second refused; a local start admitted
+  meanwhile under this machine's lock is refused once a pointer or pending pointer holds the name. A start is never sent
+  twice for one pending pointer.
+- **What the target says:** a start refused before it made anything (billing, login, cwd, lane cap, pause, interface,
+  base) carries `created: false` in its trailer, and the coordinator says "nothing was created there"; a start that got
+  as far as a session, worktree or pane never carries it.
+- **Bases:** with `--wt-branch`, every `--base` check runs there before anything is made (so each refusal carries
+  `created: false`). `--base origin/<ref>` is fetched first, the branch's own `origin/<branch>` too (the clone's origin
+  refs may lag the coordinator's; a failed fetch with an older `origin/<ref>` there warns and uses it; a ref origin no
+  longer has refuses, even with a stale `origin/<ref>` left in the clone). A new branch that origin already has takes no
+  other `--base` (two candidate bases); a new branch's `--base` must name a commit there. A branch that already exists
+  there at another commit than `--base`'s is refused, never moved and never silently kept (drop `--base` to reuse it as
+  it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
+  main is skipped, so it stays at the commit `--base` named.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.
@@ -662,6 +692,14 @@ machine (a `.remote-pause/pause.json` marker, no expiry, shown by `lane status` 
 starts from or to it are refused before any SSH or pane; an unreadable marker is a pause too); (2) drain or close remote
 lanes (existing lanes and local starts are never refused); (3) sync every machine and check each succeeded; (4) `lane
 remote resume` on each; (5) run the change's live check (one that must run paused uses its own `XDG_STATE_HOME`).
+
+**Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated coordinator to a
+machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding interface 2, this
+machine 3: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
+updated machine is refused the same way, naming the coordinator to sync. Neither half-starts: no session, worktree,
+pane or record is made. Every other command (status, send, wait, watch, read, result, brief, put, close) keeps working
+in both directions, so lanes already running across the cutover stay reachable; a pending pointer is resolved only by
+an updated machine. Sync every machine (`forge-task finish` runs the post-merge sync on each saved one), then start.
 
 ### SSH, clones and memory
 

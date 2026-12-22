@@ -382,6 +382,10 @@ func TestBox2TrustingTheCheckoutDoesNotAnswerForTheCoordinator(t *testing.T) {
 		"the coordinator's Claude config (on mac)") || exists(f.base+"/trusted") {
 		t.Error(refused)
 	}
+	// It runs there behind its dialog: its pointer binds it, and no pending pointer is left (#407).
+	if !exists(f.lanes+"/fix-x/.meta/forward.json") || exists(f.lanes+"/fix-x/.meta/forward-pending.json") {
+		t.Error("the lane behind the dialog is not bound here", refused)
+	}
 }
 
 func TestAFallbackFromPiToClaudeForwardsTheCoordinatorsTrust(t *testing.T) {

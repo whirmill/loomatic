@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,10 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 		strings.Join(named, ",") != "wr-live,wr-far,wr-old" {
 		t.Errorf("%v %v %v", vendors, named, err)
 	}
+	// A pending forwarded start of an archived name: its archive is another lane's.
+	if err := WritePending("wr-old", Target{Label: "box2"}, "n1", "", "/work", ""); err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
 		forGiven, authorGiven []string
 		words                 string
@@ -120,6 +125,7 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 		{[]string{"wr-bare"}, nil, "--for wr-bare: its start record records no model, so its vendor cannot be told: " +
 			"pass it with --author anthropic|google|openai instead"},
 		{[]string{"wr-none"}, nil, "--for wr-none: no lane of that name is recorded here (live, forwarded or archived)"},
+		{[]string{"wr-old"}, nil, "--for wr-old: its start forwarded to box2 is still pending"},
 		{[]string{"wr-pi"}, nil, "--for wr-pi: its start record records no model, so its vendor cannot be told"},
 		{[]string{"wr-live,"}, nil, "--for takes a comma-separated list with no empty item"},
 		{nil, []string{"open ai"}, "--author open ai: a vendor is anthropic, google, openai or another one's name"},
@@ -488,14 +494,15 @@ func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnRex(t *testing.T) {
 		if test.authors != nil {
 			start["authors"] = test.authors
 		}
-		envelope, _ := json.Marshal(map[string]any{"interface": 2, "nonce": strings.Repeat("ab", 16), "backend": "rex",
+		envelope, _ := json.Marshal(map[string]any{"interface": ForwardInterface(), "nonce": strings.Repeat("ab", 16), "backend": "rex",
 			"argv":   []string{"start", "fix-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", f.cwd},
 			"caller": map[string]any{"machine": "mac", "pane": "block:09-mac", "target": "box2"}, "files": []any{},
 			"cursors": map[string]any{}, "expect": map[string]any{}, "held": false, "start": start})
-		out := runInput(t, f.laneBin, []string{"forwarded", "--interface", "2"}, withoutKeys(f.env(), "REX_BLOCK"),
+		out := runInput(t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())}, withoutKeys(f.env(), "REX_BLOCK"),
 			string(envelope)+"\n")
+		// Refused before anything was made there, the trailer says so (#407's created: false).
 		if out.code == 0 || !strings.Contains(out.stderr, test.words) || len(newWindowCalls(f)) != 0 ||
-			exists(f.lanes+"/fix-x/.meta/lane.json") {
+			exists(f.lanes+"/fix-x/.meta/lane.json") || !strings.Contains(out.stdout, `"created":false`) {
 			t.Error(test.words, out)
 		}
 	}

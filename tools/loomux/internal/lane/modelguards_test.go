@@ -6,6 +6,7 @@ package lane
 import (
 	"encoding/json"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -105,7 +106,7 @@ func TestAForwardedAgyOrchestratorStartIsRefusedThereOnRex(t *testing.T) {
 			"caller": map[string]any{"machine": "mac", "pane": "block:09-mac", "target": "box2"}, "files": []any{},
 			"cursors": map[string]any{}, "expect": map[string]any{}, "held": false,
 			"start": map[string]any{"role": "review", "routed": true, "explicit": []any{}}})
-		out := runInput(t, f.laneBin, []string{"forwarded", "--interface", "2"}, withoutKeys(f.env(), "REX_BLOCK"), string(envelope)+"\n")
+		out := runInput(t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())}, withoutKeys(f.env(), "REX_BLOCK"), string(envelope)+"\n")
 		if out.code == 0 || !strings.Contains(out.stderr, "the forwarded start of fix-x: agy model "+model+orchestratorWords) ||
 			len(newWindowCalls(f)) != 0 || exists(f.lanes+"/fix-x/.meta/lane.json") {
 			t.Error(model, out)

@@ -281,6 +281,12 @@ var LaneEnvByKind = map[string][][2]string{
 // LaneArgs is a lane harness's own arguments after its full access, by kind (none today).
 var LaneArgs = map[string][]string{}
 
-// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 2 (a var only so a test's
+// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 3 (a var only so a test's
 // engine of another version can speak another, in its own process, as the Python tests patch the module constant).
-var ForwardInterface = func() int { return 2 }
+// 3 (#407): a start is retry-safe (the caller's pending pointer and start nonce, the target's `created: false`, its
+// origin fetch and base refusal), so a start and a pending start's resolution need it on both sides.
+var ForwardInterface = func() int { return 3 }
+
+// ForwardInterfaceFloor is the oldest interface a target still serves, for every command but a start: a machine one
+// version behind keeps answering for the lanes it already runs (docs/orchestration.md, Cutover).
+const ForwardInterfaceFloor = 2

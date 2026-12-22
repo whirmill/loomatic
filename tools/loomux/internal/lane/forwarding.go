@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ import (
 
 const (
 	pointerKind  = ".forward"
+	pendingKind  = ".forward-pending"
 	hostsTimeout = 30.0
 	waitSlackS   = 120.0
 	textMax      = 2_000_000
@@ -184,6 +186,52 @@ func WritePointer(lane string, target Target, identity *jsonvalue.Object, coordi
 	return writeJSON(path, data)
 }
 
+// PendingPath is the lane's pending pointer here: a start forwarded to another machine that has not confirmed yet.
+func PendingPath(lane string) string { return StatePath(lane, pendingKind) }
+
+// PendingPointer is the lane's pending pointer here (machine, target, nonce, branch, cwd); nil for none.
+func PendingPointer(lane string) *jsonvalue.Object {
+	if !LaneName.MatchString(lane) {
+		return nil
+	}
+	data := readJSON(PendingPath(lane))
+	if data != nil && data.Truthy("machine") && data.Truthy("nonce") {
+		return data
+	}
+	return nil
+}
+
+// PendingPointers is every pending pointer here, by lane name.
+func PendingPointers() []LaneRecordPair {
+	var out []LaneRecordPair
+	for _, found := range shared.LaneRecords(pendingKind, nil) {
+		if data := PendingPointer(found.Lane); data != nil {
+			out = append(out, LaneRecordPair{found.Lane, data})
+		}
+	}
+	return out
+}
+
+// WritePending writes the lane's pending pointer before its start is forwarded: until a status there confirms the
+// lane or its absence, it holds the name and the branch here.
+func WritePending(lane string, target Target, nonce, branch, cwd, coordinator string) error {
+	data := jsonvalue.NewObject("machine", target.Label, "backend", strOrNone(target.Backend), "target",
+		strOrNone(target.SSHTarget), "nonce", nonce, "branch", strOrNone(branch), "cwd", cwd, "coordinator",
+		strOrNone(coordinator), "pending", jsonvalue.Round(now(), 3))
+	path := PendingPath(lane)
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+		return err
+	}
+	return writeJSON(path, data)
+}
+
+// DropPending removes the lane's pending pointer (only the start nonce names).
+func DropPending(lane, nonce string) {
+	if current := PendingPointer(lane); current != nil && jsonvalue.Eq(current.Value("nonce"), nonce) {
+		os.Remove(PendingPath(lane))
+	}
+}
+
 // DropPointer removes the lane's pointer (only the instance record names, when given) and the cursors kept here.
 func DropPointer(lane string, record *jsonvalue.Object) bool {
 	current := Pointer(lane)
@@ -243,6 +291,20 @@ type Command struct {
 	Held    bool
 	Caller  *jsonvalue.Object
 	Who     string
+	// Interface is the forwarding interface the command needs (0: its default, commandInterface).
+	Interface int
+}
+
+// commandInterface is the interface a command is sent with: what it asks for, else this machine's for a start and
+// the floor for any other command, so a target one version behind still answers for the lanes it runs.
+func commandInterface(command *Command) int {
+	if command.Interface != 0 {
+		return command.Interface
+	}
+	if len(command.Argv) > 0 && command.Argv[0] == "start" {
+		return ForwardInterface()
+	}
+	return min(ForwardInterface(), ForwardInterfaceFloor)
 }
 
 // NewCommand is Command(argv) with its defaults.
@@ -299,7 +361,7 @@ func callerObject() *jsonvalue.Object {
 }
 
 func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object {
-	data := jsonvalue.NewObject("interface", ForwardInterface(), "nonce", nonce, "argv", command.Argv, "backend",
+	data := jsonvalue.NewObject("interface", commandInterface(command), "nonce", nonce, "argv", command.Argv, "backend",
 		strOrNone(target.Backend), "caller", merge(callerObject(), jsonvalue.NewObject("target", target.Label),
 			command.Caller), "files", command.Files, "cursors", command.Cursors, "expect", command.Expect,
 		"start", command.Start, "held", command.Held)
@@ -315,9 +377,9 @@ func LauncherArgv() []string { return []string{Self()} }
 // forwardArgv is forwardArgvOf (a seam: the Python tests patch forwarding.forward_argv).
 var forwardArgv = forwardArgvOf
 
-// forwardArgvOf is the command that runs `lane forwarded` on the target: over SSH, or here.
-func forwardArgvOf(target Target) []string {
-	words := []string{"forwarded", "--interface", fmt.Sprint(ForwardInterface())}
+// forwardArgvOf is the command that runs `lane forwarded --interface iface` on the target: over SSH, or here.
+func forwardArgvOf(target Target, iface int) []string {
+	words := []string{"forwarded", "--interface", fmt.Sprint(iface)}
 	if target.Local {
 		return append(LauncherArgv(), words...)
 	}
@@ -369,7 +431,8 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		return nil, err
 	}
 	line := text + "\n"
-	argv := forwardArgv(target)
+	iface := commandInterface(command)
+	argv := forwardArgv(target, iface)
 	process := exec.Command(argv[0], argv[1:]...)
 	if target.Local {
 		process.Args[0] = "lane" // the multi-call program runs as `lane`
@@ -380,13 +443,13 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	// joined for at most ReaderJoinS). Made before its stdin pipe, so a failed one leaves no descriptor open.
 	stdoutPipe, stdoutWrite, err := newPipe()
 	if err != nil {
-		return nil, Fail("cannot reach %s: %s", target.Label, osErrorText(err))
+		return nil, notRun(Fail("cannot reach %s: %s", target.Label, osErrorText(err)))
 	}
 	stderrPipe, stderrWrite, err := newPipe()
 	if err != nil {
 		stdoutPipe.Close()
 		stdoutWrite.Close()
-		return nil, Fail("cannot reach %s: %s", target.Label, osErrorText(err))
+		return nil, notRun(Fail("cannot reach %s: %s", target.Label, osErrorText(err)))
 	}
 	defer stdoutPipe.Close()
 	defer stderrPipe.Close()
@@ -396,7 +459,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 	stdoutWrite.Close()
 	stderrWrite.Close()
 	if err != nil {
-		return nil, Fail("cannot reach %s: %s", target.Label, startErrorText(err, argv[0]))
+		return nil, notRun(Fail("cannot reach %s: %s", target.Label, startErrorText(err, argv[0])))
 	}
 	Current.Add(process)
 	var out, errOut strings.Builder
@@ -419,7 +482,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 					} else if data != nil && !data.Has("nonce") && (data.Value("error") == "interface" ||
 						data.Value("error") == "envelope") {
 						kept := jsonvalue.NewObject()
-						for _, key := range []string{"interface", "error", "theirs", "message"} {
+						for _, key := range []string{"interface", "error", "theirs", "message", "created"} {
 							if value, ok := data.Get(key); ok {
 								kept.Set(key, value)
 							}
@@ -504,9 +567,9 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		if number, ok := jsonvalue.Int(theirs); ok && number < int64(ForwardInterface()) {
 			lower = target.Label
 		}
-		return nil, Fail("%s speaks forwarding interface %s, this machine %d: sync the mux component on %s "+
+		return nil, notRun(Fail("%s speaks forwarding interface %s, this machine %d: sync the mux component on %s "+
 			"(installer/sync install --yes --skip-dependency-install there); nothing was done there", target.Label,
-			jsonvalue.Str(theirs), ForwardInterface(), lower)
+			jsonvalue.Str(theirs), ForwardInterface(), lower))
 	}
 	return answer, nil
 }
@@ -517,21 +580,48 @@ func reachedNothing(target Target, argv []string, answer *Answer) error {
 	if target.Local {
 		return Fail("%s here ended without an answer (exit %d): %s", Tool, answer.Code, orDefault(detail, "no output"))
 	}
+	// Output on stdout is the remote command's: it ran there, whatever ended the connection (#407).
+	silent := answer.Stdout == ""
 	if answer.Code == 255 {
-		return Unreachable(fmt.Sprintf("%s (%s) is not reachable over SSH: %s; nothing was done there", target.Label,
+		failure := Unreachable(fmt.Sprintf("%s (%s) is not reachable over SSH: %s; nothing was done there", target.Label,
 			target.SSHTarget, detail))
+		failure.NotRun = silent && SSHNeverConnected(answer.Stderr)
+		return failure
+	}
+	ran := func(failure *LaneError) *LaneError {
+		if silent {
+			return notRun(failure)
+		}
+		return failure
 	}
 	if shared.ZshMissing(argv, answer.Code, shared.ZshProbeS, nil) {
-		return Fail("%s; nothing was done there", shared.ZshMissingMessage(target.Label, target.SSHTarget))
+		return ran(Fail("%s; nothing was done there", shared.ZshMissingMessage(target.Label, target.SSHTarget)))
 	}
 	if answer.Code == 127 {
-		return Fail("no `lane` on %s's PATH (exit 127: %s): install the mux component there (installer/sync "+
-			"install --yes); nothing was done there", target.Label, detail)
+		return ran(Fail("no `lane` on %s's PATH (exit 127: %s): install the mux component there (installer/sync "+
+			"install --yes); nothing was done there", target.Label, detail))
 	}
 	if answer.Code == 2 && strings.Contains(detail, "invalid choice") && strings.Contains(detail, "forwarded") {
-		return Fail("the lane on %s predates forwarding: sync the mux component there (installer/sync install "+
-			"--yes --skip-dependency-install); nothing was done there", target.Label)
+		return ran(Fail("the lane on %s predates forwarding: sync the mux component there (installer/sync install "+
+			"--yes --skip-dependency-install); nothing was done there", target.Label))
 	}
 	return Fail("%s on %s ended without an answer (exit %d): %s", Tool, target.Label, answer.Code,
 		orDefault(detail, "no output"))
 }
+
+// notRun marks a failure that proves the target never ran the command.
+func notRun(failure *LaneError) *LaneError {
+	failure.NotRun = true
+	return failure
+}
+
+// sshBeforeSession are ssh's own messages of a connection that never reached a session: no remote command ran. A
+// connection closed or reset later (a dropped network mid-command) is none of them. Each starts a line, as ssh writes
+// it (`user@host: Permission denied (publickey).`, always a user@host), so a remote program's line that merely
+// contains one (`tool: Permission denied (os error 13)`) is no proof.
+var sshBeforeSession = regexp.MustCompile(`(?m)^(ssh: connect to host |ssh: Could not resolve hostname |[^\s:@]+@[^\s:]+: ` +
+	`Permission denied \(|Host key verification failed|kex_exchange_identification: |Connection timed out during ` +
+	`banner exchange)`)
+
+// SSHNeverConnected is whether an ssh exit 255's stderr shows it failed before any session.
+func SSHNeverConnected(stderrText string) bool { return sshBeforeSession.MatchString(stderrText) }
