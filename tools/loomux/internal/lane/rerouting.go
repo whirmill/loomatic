@@ -111,6 +111,9 @@ func RestartNote(name, why string, writes bool) string {
 // brief.
 func (p *parsed) reroute() (int, error) {
 	name := p.lane
+	if _, err := PlacementConfig("nothing was done"); err != nil { // its start would refuse it after the close
+		return 0, err
+	}
 	remote, err := CheckedLane(name)
 	if err != nil {
 		return 0, err

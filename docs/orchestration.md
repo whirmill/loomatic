@@ -614,6 +614,38 @@ pane or record is made. Every other command (status, send, wait, watch, read, re
 in both directions, so lanes already running across the cutover stay reachable; a pending pointer is resolved only by
 an updated machine. Sync every machine (`forge-task finish` runs the post-merge sync on each saved one), then start.
 
+### Placement
+
+Lane placement across saved machines (#407) is configured per machine in the `[placement]` table of
+`${XDG_CONFIG_HOME:-~/.config}/loomux/config.toml`, never in `routing.toml`, which travels between machines. Neutral
+example:
+
+```toml
+[placement]
+policy = "balanced"            # "off" when the table is absent
+
+[placement.machines.local]     # reserved name: this machine
+weight = 1
+arch = "arm64"
+
+[placement.machines.<label>]   # a label of `loomux hosts`
+weight = 2
+arch = "amd64"
+
+[placement.brake]              # optional; these are the defaults
+min_mem_available_pct = 15
+max_load_per_core = 1.5
+```
+
+One parser (the root `internal/placement`) serves `lane` and the overlay's `mux-config` check. It refuses an unknown
+key, policy or arch, a weight that is not a positive number, two labels that differ only in case, a spelling of `local`
+other than `local`, and a balanced policy without `[placement.machines.local]`; `policy` is required once the table
+exists. Every start and reroute here (not a start forwarded in) reads the table first and refuses an invalid one before
+anything is made or closed, naming the file and the key. **Placing starts is not implemented yet** (later pull requests
+of #407): a valid table changes no start, and no start makes an SSH call for it. `lane start --local` keeps a lane on
+this machine whatever placement decides (use it when the work needs this machine's services, data or files);
+`--local` with `--machine` is a usage error (exit 2).
+
 ### SSH, clones and memory
 
 - Forwarded commands and `loomux-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
@@ -621,7 +653,23 @@ an updated machine. Sync every machine (`forge-task finish` runs the post-merge 
   `/tmp/loomux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
 - Clones live in `$SOURCES_ROOT/<owner>/<repo>` (`~/Sources` unless the machine sets it), expanded on the target, never
   from the coordinator's value; `--wt-branch` makes the worktree there. Briefs and results live there under
-  `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
+  `~/.local/state/lane/<lane>/`.
+- **The clone locator (#407):** `lane locate <origin> [--machine M] [--json]` finds a repository's clone by its
+  normalized origin (`host/owner/repo`, lowercase: an https, ssh, git or scp-like URL, with or without user, port or
+  `.git`, matches the same clone), never by a directory's name: the primary checkouts (not worktrees) under that
+  machine's own `$SOURCES_ROOT/*/*`, over the forwarding channel (interface 3, like a start; a target without the
+  command is named for the sync). `<origin>` is a URL, `host/owner/repo` or the path of a checkout here. Exit 0 with the
+  one clone, 1 with none or several (all printed). Its Go API is `lane.LocateClone`, over the root `internal/clones`.
+- **`lane clone <origin> --machine M`** makes the clone a saved machine lacks, at `$SOURCES_ROOT/<owner>/<repo>` there
+  (an origin nested deeper, a GitLab subgroup, is refused: the locator would not find it). The clone URL and the
+  remotes come from this machine's clone of the origin (else give the URL); only forge remotes travel, network URLs on
+  the origin's host, never a local path, a file URL or another host such as one of the user's machines. It never
+  overwrites or moves an existing directory, even an empty one; an existing clone of the origin there is reported
+  (`created: false`), not cloned again. It verifies the clone's origin, then runs `git lfs pull` when a tracked
+  `.gitattributes` uses the LFS filter and `git submodule update --init --recursive` when `.gitmodules` exists; Git
+  never prompts (`GIT_TERMINAL_PROMPT=0`, SSH in batch mode). A failed clone leaves nothing; a later failure (a remote,
+  LFS, submodules) keeps the clone and says so (exit 1). Nothing untracked or ignored travels. `--timeout-min`
+  (default 30) bounds it. Only a root or a coordinator lane runs it; `lane start` never clones. Default branches catch up by fresh main and `forge-task finish`
   ([saved machines](loomux.md#forge-task-and-the-saved-machines)).
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane
