@@ -704,6 +704,11 @@ func startOnRoute(args *StartArgs, record, cwd, login string, coordinator, coord
 	if !claimed {
 		return taken()
 	}
+	// A start of the name forwarded from here while this one was admitted (it holds another admission lock) left its
+	// pointer or pending pointer: the name is taken (#407).
+	if Pointer(args.Name) != nil || PendingPointer(args.Name) != nil {
+		return Fail("%s", ExistingLane(args.Name))
+	}
 	reservation := -1
 	err = RecordsLocked(nil, true, func() error {
 		if err := os.MkdirAll(filepath.Dir(record), 0o777); err != nil {
@@ -870,7 +875,13 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if created != nil {
 		rootPane, _ = created.Object("root_pane").Value("pane_id").(string)
 	}
-	fmt.Fprintln(stdout, LaneFreshMain(cwd, args.Name, rootPane))
+	if envelope != nil && args.WtBranch != "" && args.Base != nil && *args.Base != "" &&
+		PrimaryBranch(cwd) == args.WtBranch {
+		// git-ff-default would move the very branch ForwardedBase found at --base's commit (#407).
+		fmt.Fprintf(stdout, "fresh main skipped (--base pins %s, the primary checkout's branch)\n", args.WtBranch)
+	} else {
+		fmt.Fprintln(stdout, LaneFreshMain(cwd, args.Name, rootPane))
+	}
 	if args.WtBranch != "" {
 		tree, err := MakeWorktree(cwd, args.WtBranch, args.Base)
 		if err != nil {
@@ -1179,6 +1190,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if Duplicate(args.Name) {
 			return taken()
 		}
+		// Under the machine's admission lock, before this start's own entry: of two starts of one branch there, the
+		// first is admitted and the second refused, never both (#407).
+		if holder := BranchHolder(args.Name, target.Label, args.Cwd, args.WtBranch); holder != "" {
+			return Fail("%s: --wt-branch %s in %s on %s is held by %s: one writer per branch; pick another branch, or "+
+				"resolve that start first (%s status)", args.Name, args.WtBranch, args.Cwd, target.Label, holder, Tool)
+		}
 		var err error
 		flight, err = ReserveWith(args.Name, target.Label, jsonvalue.NewObject("branch", strOrNone(args.WtBranch), "cwd",
 			args.Cwd))
@@ -1198,10 +1215,6 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	if reason := recorded(); reason != "" { // a start that ended while this one waited for the claim
 		return 0, Fail("%s", reason)
-	}
-	if holder := BranchHolder(args.Name, target.Label, args.Cwd, args.WtBranch); holder != "" {
-		return 0, Fail("%s: --wt-branch %s in %s on %s is held by %s: one writer per branch; pick another branch, or "+
-			"resolve that start first (%s status)", args.Name, args.WtBranch, args.Cwd, target.Label, holder, Tool)
 	}
 	nonce, coordinator := tokenHex(16), CoordinatorPane()
 	if Sub != nil {
@@ -1373,8 +1386,9 @@ func BranchHolder(lane, label, cwd, branch string) string {
 		return ""
 	}
 	same := func(record *jsonvalue.Object) bool {
-		return jsonvalue.Eq(record.Value("machine"), label) && jsonvalue.Eq(record.Value("branch"), branch) &&
-			jsonvalue.Eq(record.Value("cwd"), cwd)
+		where, ok := record.Value("cwd").(string)
+		return ok && jsonvalue.Eq(record.Value("machine"), label) && jsonvalue.Eq(record.Value("branch"), branch) &&
+			filepath.Clean(where) == filepath.Clean(cwd) // /repo and /repo/ are one checkout there
 	}
 	for _, row := range PendingPointers() {
 		if row.Lane != lane && same(row.Record) {

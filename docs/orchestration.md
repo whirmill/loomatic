@@ -576,17 +576,27 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   branch, a start nonce the target records as `start_nonce`). It holds the name and that branch on that machine against
   every other start. The pointer replaces it once a lane of that nonce runs there, even when its start then failed (a
   startup dialog: the lane is kept, never orphaned); it goes when nothing of it runs there. When ssh never connected,
-  there is no `lane` or zsh there, or the interfaces differ, nothing ran and it goes at once; after a timeout or a
-  connection dropped mid-command it stays: `lane status` (or `lane close <lane>`) asks the machine by name, keeps the
-  lane if it started there, drops the pointer if not, and keeps it pending while the machine does not answer or the
-  start still runs there. A start is never sent twice for one pending pointer.
+  there is no `lane` or zsh there, or the interfaces differ, nothing ran and it goes at once (only when the machine
+  wrote nothing on stdout: output there means it ran); after a timeout or a connection dropped mid-command it stays:
+  `lane status` (or `lane close <lane>`) asks the machine by name, keeps the lane if it started there, drops the pointer
+  if not, and keeps it pending while the machine does not answer or the start still runs there (from the moment its
+  envelope arrives, its checks and the admission lock's wait included, to its end: a record it may yet roll back is
+  confirmed only then). The resolution holds the name's claim, so a start of that name still running here is never
+  resolved under it ("a start or close of <lane> still runs here"). Two starts of one branch on one machine are
+  checked under that machine's admission lock: the first is admitted, the second refused; a local start admitted
+  meanwhile under this machine's lock is refused once a pointer or pending pointer holds the name. A start is never sent
+  twice for one pending pointer.
 - **What the target says:** a start refused before it made anything (billing, login, cwd, lane cap, pause, interface,
   base) carries `created: false` in its trailer, and the coordinator says "nothing was created there"; a start that got
   as far as a session, worktree or pane never carries it.
-- **Bases:** with `--wt-branch`, `--base origin/<ref>` is fetched there before the worktree is made (the clone's origin
-  refs may lag the coordinator's; a failed fetch with an older `origin/<ref>` there warns and uses it, none at all
-  refuses). A branch that already exists there at another commit than `--base`'s is refused, never moved and never
-  silently kept (drop `--base` to reuse it as it is); a local start still says `--base ignored`.
+- **Bases:** with `--wt-branch`, every `--base` check runs there before anything is made (so each refusal carries
+  `created: false`). `--base origin/<ref>` is fetched first, the branch's own `origin/<branch>` too (the clone's origin
+  refs may lag the coordinator's; a failed fetch with an older `origin/<ref>` there warns and uses it; a ref origin no
+  longer has refuses, even with a stale `origin/<ref>` left in the clone). A new branch that origin already has takes no
+  other `--base` (two candidate bases); a new branch's `--base` must name a commit there. A branch that already exists
+  there at another commit than `--base`'s is refused, never moved and never silently kept (drop `--base` to reuse it as
+  it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
+  main is skipped, so it stays at the commit `--base` named.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.

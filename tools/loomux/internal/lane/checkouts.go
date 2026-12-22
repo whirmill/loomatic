@@ -68,6 +68,20 @@ func PrimaryCheckout(path string) string {
 	return realpath(filepath.Dir(common))
 }
 
+// PrimaryBranch is the branch checked out in the primary checkout of the repository at path ("" for none).
+func PrimaryBranch(path string) string {
+	primary := PrimaryCheckout(path)
+	if primary == "" {
+		return ""
+	}
+	code, out, _, err := runText([]string{"git", "-C", primary, "symbolic-ref", "--quiet", "--short", "HEAD"},
+		10*time.Second, nil)
+	if err != nil || code != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // runGroup runs argv in a session of its own (so a timeout kills its whole group): exit code, stdout, stderr.
 func runGroup(argv []string, timeout time.Duration, env []string, stdoutTo bool) (int, string, string, bool, error) {
 	command := exec.Command(argv[0], argv[1:]...)
@@ -209,10 +223,12 @@ func commitOf(repo, rev string) string {
 	return strings.TrimSpace(out)
 }
 
-// ForwardedBase checks a forwarded --wt-branch start's --base before anything is made (#407). --base origin/<ref> is
-// fetched first: the coordinator named the base it sees, and this clone's origin refs may lag it. A branch that exists
-// here at another commit than --base's is refused: a forwarded start neither moves it nor ignores --base (a local
-// start still says "--base ignored").
+// ForwardedBase checks a forwarded --wt-branch start's --base before anything is made (#407), so its every refusal
+// says nothing was created. --base origin/<ref> is fetched first (its own branch's too): the coordinator named the base
+// it sees, this clone's origin refs may lag it, and a stale origin/<ref> origin no longer has is no base. A new branch
+// that origin already has takes no other --base (MakeWorktree tracks it); a new branch's --base must name a commit
+// here. A branch that exists here at another commit than --base's is refused: a forwarded start neither moves it nor
+// ignores --base (a local start still says "--base ignored").
 func ForwardedBase(repo, branch string, base *string) error {
 	if err := worktreeNames(branch, base); err != nil || base == nil || *base == "" {
 		return err
@@ -223,8 +239,8 @@ func ForwardedBase(repo, branch string, base *string) error {
 		return Fail("git show-ref %s in %s: %s", branch, repo, osErrorText(err))
 	}
 	existing := code == 0
-	// origin/<branch> itself is fetched by MakeWorktree when the branch is new here (it tracks it).
-	if ref, ok := strings.CutPrefix(*base, "origin/"); ok && ref != "" && (existing || ref != branch) {
+	own := *base == "origin/"+branch // a new branch's own origin/<branch>: MakeWorktree fetches it again and says why
+	if ref, ok := strings.CutPrefix(*base, "origin/"); ok && ref != "" {
 		found, note := OriginBranch(repo, ref)
 		if !found {
 			why := "origin has no branch " + ref
@@ -233,17 +249,25 @@ func ForwardedBase(repo, branch string, base *string) error {
 			}
 			return Fail("--base %s: %s in %s; nothing was created", *base, why, repo)
 		}
-		if note != "" {
+		if note != "" && (existing || !own) {
 			fmt.Fprintln(stdout, "warning: "+note)
 		}
 	}
-	if !existing {
-		return nil
-	}
-	tip, at := commitOf(repo, "refs/heads/"+branch), commitOf(repo, *base)
+	at := commitOf(repo, *base)
 	if at == "" {
 		return Fail("--base %s names no commit in %s; nothing was created", *base, repo)
 	}
+	if !existing {
+		if !own {
+			if tracked, _ := OriginBranch(repo, branch); tracked {
+				return Fail("--wt-branch %s exists on origin (origin/%s) and --base %s names another base: two "+
+					"candidate bases. Drop --base to track origin/%s, or pick another branch name; nothing was created",
+					branch, branch, *base, branch)
+			}
+		}
+		return nil
+	}
+	tip := commitOf(repo, "refs/heads/"+branch)
 	if tip != at {
 		return Fail("--wt-branch %s already exists in %s at %s, and --base %s is %s: a forwarded start neither moves "+
 			"the branch nor ignores --base. Drop --base to reuse the branch as it is, or pick another branch name; "+
