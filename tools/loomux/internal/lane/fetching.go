@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -28,13 +27,10 @@ type FetchArgs struct {
 // fetchGitS bounds each local git call of a fetch.
 const fetchGitS = 120.0
 
-// BundleMax bounds the bundle a fetch brings back, in bytes: 256 MiB (a module constant; the test kit's override).
-func BundleMax() int64 {
+// FetchBundleMax bounds the bundle a fetch brings back, in bytes: 256 MiB (a module constant; the test kit's override).
+func FetchBundleMax() int64 {
 	return int64(shared.ConstantFloat("mux_lane.fetching.BUNDLE_MAX_BYTES", 256<<20))
 }
-
-// commitID is a full commit id: the only revisions a fetch passes between machines.
-var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // commitIDs is the full commit ids of a list value.
 func commitIDs(value any) []string {
@@ -274,7 +270,7 @@ func containsAny(items []any, value string) bool {
 	return false
 }
 
-// errBundleMax is a bundle over BundleMax.
+// errBundleMax is a bundle over FetchBundleMax.
 var errBundleMax = errors.New("bundle over its bound")
 
 // cappedFile is a file that takes at most left more bytes (over: it refused some).
@@ -295,7 +291,7 @@ func (c *cappedFile) Write(data []byte) (int, error) {
 }
 
 // fetchBundle brings commit of the source's branch here: a bundle made there (negatives: commits this machine has),
-// streamed over SSH into a 0600 file of a scratch directory, at most BundleMax bytes, then fetched into
+// streamed over SSH into a 0600 file of a scratch directory, at most FetchBundleMax bytes, then fetched into
 // refs/heads/<branch> fast-forward only.
 func fetchBundle(lane string, source *fetchSource, repo, local, commit string, negatives []string) (int, error) {
 	branch, machine := source.branch, source.target.Label
@@ -313,14 +309,14 @@ func fetchBundle(lane string, source *fetchSource, repo, local, commit string, n
 	if err != nil {
 		return 0, Fail("cannot write the bundle here: %s; nothing fetched", osErrorText(err))
 	}
-	capped := &cappedFile{file: file, left: BundleMax()}
+	capped := &cappedFile{file: file, left: FetchBundleMax()}
 	made, err := shared.SSHRun(source.target.SSHTarget, remote, shared.SSHCall{Label: machine, Login: true, Held: true,
 		Timeout: ShortS(), Capture: true, Input: []byte{}, Stdout: capped})
 	closeErr := file.Close()
 	if capped.over {
-		bound := fmt.Sprintf("%d bytes", BundleMax())
-		if BundleMax()%(1<<20) == 0 {
-			bound = fmt.Sprintf("%d MiB", BundleMax()>>20)
+		bound := fmt.Sprintf("%d bytes", FetchBundleMax())
+		if FetchBundleMax()%(1<<20) == 0 {
+			bound = fmt.Sprintf("%d MiB", FetchBundleMax()>>20)
 		}
 		return 0, Fail("the bundle of %s from %s is over %s: bring that branch by hand (push it to its origin, "+
 			"then git fetch here); nothing fetched", branch, machine, bound)

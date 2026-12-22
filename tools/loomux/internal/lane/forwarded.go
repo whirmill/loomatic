@@ -44,6 +44,9 @@ type Envelope struct {
 	Nonce   string
 	Local   bool
 	Fetch   *jsonvalue.Object // a fetch's path, branch and the caller's commits (#407)
+	Paths   []string          // the files' scratch copies here, once materialized (a start's base bundle names one by index)
+	// Interface is the forwarding interface the caller sent it at (`lane forwarded --interface N`).
+	Interface int
 	// Payload is a command's own data object (env-files: wt-env's request), never materialized as a file nor read
 	// as words; nil without one.
 	Payload *jsonvalue.Object
@@ -233,6 +236,7 @@ func materialize(envelope *Envelope, scratch string) ([]string, error) {
 		}
 		paths = append(paths, path)
 	}
+	envelope.Paths = paths
 	var words []string
 	for _, word := range envelope.Argv {
 		if strings.HasPrefix(word, FileMark) {
@@ -374,8 +378,10 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
 	}
-	// An older caller's commands but a start and an env-files are still served (ForwardInterfaceFloor): those need
-	// this interface (an env-files is wt-env's, #411; review finding 4).
+	// An older caller's commands are still served (ForwardInterfaceFloor), but an env-files only at this interface
+	// (wt-env's, #411), and a start only at this interface or at 3 on 4: they differ by the base bundle and the
+	// branch's holders, which a caller sends only at 4 (ReceiveBaseBundle refuses a bundle sent at 3; holders, never
+	// sent at 3, are honored however they come: LeftBehindHolder). A newer caller's never.
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")
@@ -384,7 +390,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	if err != nil {
 		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
 	}
-	if older && envelope.Argv[0] == "start" {
+	envelope.Interface = iface
+	bundleOnly := iface == StartInterfaceFloor && ForwardInterface() == BundleInterface
+	if older && envelope.Argv[0] == "start" && !bundleOnly {
 		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
 	}
 	if older && envelope.Argv[0] == "env-files" {

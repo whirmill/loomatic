@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/jsonout"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -306,37 +307,10 @@ func (a *app) git(cwd string, optional bool, args ...string) (string, bool, erro
 	return strings.TrimRight(universalNewlines(done.stdout), "\n"), true, nil
 }
 
-var (
-	remotePattern = regexp.MustCompile(`^(?:` + ciRange + `[a-zA-Z0-9+.\-\x{130}\x{131}\x{17f}\x{212a}]*://)?(?:[^@/` +
-		spaceClass + `]+@)?([^/:` + spaceClass + `]+)(?::` + digitClass + `+)?[:/](.+?)(?:\.[gG][iIİı][tT])?/*$`)
-	remoteName = regexp.MustCompile(`^[a-z0-9._-]+(/[a-z0-9._-]+)+$`)
-)
-
-// ciRange is [a-z] under re.IGNORECASE: the 52 ASCII letters and İ, ı, ſ, K.
-const ciRange = `[a-zA-Z\x{130}\x{131}\x{17f}\x{212a}]`
-
-// normalizeRemote is `host/owner/repo`, lowercase, for a network remote; "" (None) for a local path or file URL.
-func normalizeRemote(url string) string {
-	raw := strip(url)
-	low := lower(raw)
-	if raw == "" || strings.HasPrefix(low, "file:") || strings.HasPrefix(low, "/") || strings.HasPrefix(low, ".") {
-		return ""
-	}
-	match := remotePattern.FindStringSubmatch(raw)
-	if match == nil {
-		return ""
-	}
-	name := lower(match[1] + "/" + match[2])
-	if !remoteName.MatchString(name) || strings.Contains(name, "..") {
-		return ""
-	}
-	for _, part := range strings.Split(name, "/") {
-		if part == "." {
-			return ""
-		}
-	}
-	return name
-}
+// normalizeRemote is host/owner/repo, lowercase, for a network remote; "" (None) for a local path, a file URL or no
+// network remote: the root clones package's, which lane and forge-task match an origin by too (#428). A store a
+// repository with such an origin already has under its former key is found through legacyOrigin (storeInfo).
+func normalizeRemote(url string) string { return clones.Normalize(url) }
 
 // headQuery is one rev-parse for the common dir, the worktree, the HEAD commit, origin's HEAD and the branch (see
 // the Python's HEAD_QUERY): it fails outside a worktree, on an unborn branch and with an ambiguous HEAD.
@@ -388,6 +362,7 @@ func (a *app) headQueryOf(cwd string) (*headBatch, error) {
 type Repo struct {
 	ID, CommonDir, Worktree string
 	Origin                  string // "" is None
+	LegacyOrigin            string // the pre-#428 key of the same remote (legacyOrigin), for storeInfo
 	Name                    string
 	Worktrees               []string
 	Commit, Branch          *string
@@ -472,7 +447,7 @@ func (a *app) repository(cwd string, recall bool) (*Repo, error) {
 	if err != nil {
 		return nil, err
 	}
-	repo.Origin = normalizeRemote(origin)
+	repo.Origin, repo.LegacyOrigin = normalizeRemote(origin), legacyOrigin(origin)
 	repo.Name = pathName(repo.Worktree)
 	repo.Worktrees = []string{}
 	for _, field := range strings.Split(trees, "\x00") {

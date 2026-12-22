@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -66,7 +67,7 @@ func parse(url string) parsed {
 
 // Normalize is host/owner/repo, lowercase, for a network remote URL (https, http, ssh, git, scp-like user@host:path,
 // or the bare host/owner/repo form; a port of the scheme form, a user and a .git suffix dropped); "" for a local path,
-// a file URL, another scheme (a remote helper's), or a host or user that starts with "-".
+// a file URL, another scheme (a remote helper's), a host or user that starts with "-", or a "." or ".." segment.
 func Normalize(url string) string {
 	parts := parse(url)
 	if !parts.ok || (parts.scheme != "" && !networkSchemes[strings.ToLower(parts.scheme)]) ||
@@ -74,7 +75,7 @@ func Normalize(url string) string {
 		return ""
 	}
 	name := strings.ToLower(parts.host + "/" + parts.path)
-	if !remoteName.MatchString(name) || strings.Contains(name, "..") {
+	if !remoteName.MatchString(name) || strings.Contains(name, "..") || slices.Contains(strings.Split(name, "/"), ".") {
 		return ""
 	}
 	return name

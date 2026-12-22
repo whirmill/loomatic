@@ -139,7 +139,7 @@ func TestEnvFilesPushWritesThereThroughTheForwardingChannelOnly(t *testing.T) {
 	if exists(filepath.Dir(clone) + "/escape.env") {
 		t.Error("written outside the clone there")
 	}
-	if !strings.Contains(fileText(f.calls), "ssh me@box: zsh -lc 'lane forwarded --interface 4'") {
+	if !strings.Contains(fileText(f.calls), "ssh me@box: zsh -lc 'lane forwarded --interface "+strconv.Itoa(ForwardInterface())+"'") {
 		t.Fatal("not over the forwarding channel", fileText(f.calls))
 	}
 	for _, argv := range f.sshArgvs() {
@@ -282,14 +282,14 @@ func TestEnvFilesNeedsTheCurrentInterfaceOnBothMachines(t *testing.T) {
 	request := map[string]any{"op": "push", "origin": "github.com/example-user/example-repo",
 		"files": []any{map[string]any{"path": ".env.local", "b64": base64.StdEncoding.EncodeToString([]byte("A=1\n"))}}}
 	crafted := f.envFilesThere(old, []string{"env-files"}, request)
-	if crafted.code == 0 || !strings.Contains(crafted.stdout+crafted.stderr, "speaks forwarding interface 4, the caller "+
+	if crafted.code == 0 || !strings.Contains(crafted.stdout+crafted.stderr, "speaks forwarding interface "+strconv.Itoa(ForwardInterface())+", the caller "+
 		strconv.Itoa(old)) || exists(clone+"/.env.local") {
 		t.Fatal("an older caller's env-files was served", crafted)
 	}
 	payload, _ := json.Marshal(pushRequest(false, map[string]string{".env.local": "A=1\n"}))
 	viaLane := runInput(t, f.bin+"/other-lane", []string{"env-files", "--machine=box2"},
 		f.env("FAKE_INTERFACE="+strconv.Itoa(old), "SOURCES_ROOT=", "GIT_ALLOW_PROTOCOL=file"), string(payload))
-	if viaLane.code == 0 || !strings.Contains(viaLane.stdout+viaLane.stderr, "speaks forwarding interface 4, this machine "+
+	if viaLane.code == 0 || !strings.Contains(viaLane.stdout+viaLane.stderr, "speaks forwarding interface "+strconv.Itoa(ForwardInterface())+", this machine "+
 		strconv.Itoa(old)) || exists(clone+"/.env.local") {
 		t.Fatal("an older lane's env-files was served", viaLane)
 	}

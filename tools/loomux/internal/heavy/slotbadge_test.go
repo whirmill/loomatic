@@ -165,8 +165,10 @@ func TestTheSlotBadgeIsClearedWhenTERMIsPassedOn(t *testing.T) {
 			h := newHeavy(t)
 			env, calls, records := slotBadges(t, h)
 			started := filepath.Join(h.base, "started")
-			holder := h.command([]string{"sh", "-c", fmt.Sprintf("touch '%s'; %s", started, h.holdCommand("")[2])},
-				env...)
+			// The shell marks the start itself and becomes the one process that holds the slot: a group SIGINT
+			// arriving while a child (a touch, a loop's sleep) ended on its own is waited out by bash, which then
+			// goes on (its cooperative exit on SIGINT), so the command lived on past the test (#425).
+			holder := h.command([]string{"sh", "-c", fmt.Sprintf(": > '%s'; exec sleep 30", started)}, env...)
 			holder.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own group, as a terminal's job
 			if err := holder.Start(); err != nil {
 				t.Fatal(err)

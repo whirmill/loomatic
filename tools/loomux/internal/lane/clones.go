@@ -87,7 +87,7 @@ func LocateClone(machine, origin string) (*CloneLocation, error) {
 		return nil, err
 	}
 	command := NewCommand("locate", "--json", "--", origin) // "--": an origin is never read as an option there
-	command.Interface = ForwardInterface()
+	command.Interface = startInterface()
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {
 		return nil, err
@@ -187,6 +187,55 @@ func LocateMain(text, machine string, asJSON bool) (int, error) {
 	return code, nil
 }
 
+// StartCwdOrigin is the normalized origin of a start's --cwd here (#407, a base bundle's question): the directory
+// resolved as the start resolves it (LoginCheck: ~, then against this process's working directory, symlinks
+// followed), and its origin read as ReceiveBaseBundle reads it, so no spelling of --cwd (relative, host/owner/repo
+// shaped, through a link) names another repository than the one the start would use. Always a path, never an origin;
+// the sources root is not consulted. The resolved path and the origin.
+func StartCwdOrigin(cwd string) (string, string, error) {
+	path := expandUser(cwd)
+	if !isDir(path) {
+		return "", "", Fail("%s is not a directory on this machine", cwd)
+	}
+	path = realpath(absPath(path))
+	if PrimaryCheckout(path) == "" {
+		return "", "", Fail("%s is no Git checkout here", cwd)
+	}
+	url := GitOrigin(path)
+	origin := clones.Normalize(url)
+	if origin == "" {
+		return "", "", Fail("%s has no network origin (remote.origin.url %s): a clone elsewhere is matched by it", cwd,
+			orDefault(jsonvalue.Quote(clones.Redact(url)), "unset"))
+	}
+	return path, origin, nil
+}
+
+// LocateStartCwd is `lane locate --start-cwd <cwd> [--json]`, the coordinator's question before a base bundle
+// leaves (BundleTarget): the repository a start's --cwd is in here, by StartCwdOrigin, in the trailer's "checkout"
+// ({machine, path, origin}). Exit 0, or 1 with the reason. Only here: --machine is refused.
+func LocateStartCwd(cwd, machine string, asJSON bool) (int, error) {
+	if machine != "" {
+		return 0, Fail("locate --start-cwd answers for this machine: --machine %s is refused", machine)
+	}
+	path, origin, err := StartCwdOrigin(cwd)
+	if err != nil {
+		return 0, err
+	}
+	answer := jsonvalue.NewObject("machine", ThisMachine(), "path", path, "origin", origin)
+	if Forwarded != nil {
+		answer.Set("machine", orDefault(Forwarded.Caller.Str("target"), ThisMachine()))
+		if ForwardResult != nil {
+			ForwardResult.Set("checkout", answer)
+		}
+	}
+	if asJSON {
+		fmt.Fprintln(stdout, jsonvalue.Dump(answer))
+	} else {
+		fmt.Fprintf(stdout, "%s %s\n", path, origin)
+	}
+	return 0, nil
+}
+
 // CloneArgs are `lane clone`'s arguments.
 type CloneArgs struct {
 	Origin, Machine string
@@ -283,7 +332,7 @@ func CloneMain(args CloneArgs) (int, error) {
 		return 0, err
 	}
 	command := NewCommand(argv...)
-	command.Interface = ForwardInterface()
+	command.Interface = startInterface()
 	command.Held = true // the clone there stops, and leaves nothing, once this call ends (an interrupt, a drop)
 	answer, err := Call(target, command, CallOptions{Timeout: args.TimeoutMin*60 + ShortS(), Relay: true})
 	if err != nil {

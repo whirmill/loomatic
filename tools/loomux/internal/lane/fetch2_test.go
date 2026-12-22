@@ -263,8 +263,13 @@ func TestACloseThatEndsAfterANewStartThereWritesNoRecordOverItsPointer(t *testin
 
 func TestATargetOnTheInterfaceBeforeHoldersIsRefusedAStart(t *testing.T) {
 	f := newForward(t)
+	// The branch is left on a third machine: the start carries that holder (start.holders), so it needs interface 4;
+	// a start carrying none is still sent at 3 (TestABundledStartFailsClosedOnAMachineOfAnOlderInterfaceEitherWay).
+	os.MkdirAll(f.lanes+"/.left-behind", 0o755)
+	writeJSONFile(t, f.lanes+"/.left-behind/box3.json", map[string]any{"lane": "fix-x", "machine": "box3", "branch": "feat/y",
+		"path": "/srv/wt-feat-y", "origin": nil, "origin_known": false, "commit": nil, "left": 1.0})
 	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}, func() {
-		refused := f.lane(startArgsOn("fix-y", f.worktree), "FAKE_INTERFACE=3")
+		refused := f.lane(startArgsOn("fix-y", f.worktree, "--wt-branch", "feat/y"), "FAKE_INTERFACE=3")
 		if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface 3, this machine 4: sync the mux "+
 			"component on box2") || exists(f.pendingPath("fix-y")) || exists(f.peer+"/fix-y") {
 			t.Error(refused)

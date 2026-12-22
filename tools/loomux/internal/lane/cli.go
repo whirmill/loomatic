@@ -84,6 +84,7 @@ type parsed struct {
 	fetch                                                                   FetchArgs
 	fetchRepoOpt                                                            *cli.Option
 	locateOrigin                                                            string
+	locateStartCwd                                                          bool
 	envMachine                                                              string
 	clone                                                                   CloneArgs
 }
@@ -288,6 +289,7 @@ func buildParser() *parsed {
 	locator.Arg(&p.locateOrigin, "origin", cli.One, "a remote URL, host/owner/repo or the path of a checkout here")
 	locator.String(&p.machine, "a saved machine (loomux hosts): look there", "--machine")
 	locator.Flag(&p.asJSON, "print the machine, origin, sources root and paths as JSON", "--json")
+	locator.Flag(&p.locateStartCwd, "", "--start-cwd").Suppress() // a base bundle's question (BundleTarget)
 
 	p.clone.TimeoutMin = CloneTimeoutMin
 	cloner := p.command("clone", "make a repository's missing clone on a saved machine", true)

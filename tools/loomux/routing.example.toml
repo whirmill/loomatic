@@ -39,6 +39,10 @@
 #   anthropic, gemini-*: google, gpt-* and o<N>: openai, whatever the harness; or a vendor path segment, e.g.
 #   <provider>/openai/<model>), else the table is refused. --for a lane on claude or codex without a model (or with
 #   one of no known family) takes that harness's vendor.
+# - Same-vendor fallback (#415): a review-class chain entry may carry same_vendor_fallback = true (meant for a
+#   higher-tier model). For work of its own vendor it is then not skipped but taken only once no cross-vendor
+#   subscription route is available, before any metered route (docs/principles.md, principle 8). Subscription
+#   entries of [[roles.<role>.routes]] only; pinned starts and the coverage check ignore it.
 # - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model, or a
 #   claude or codex one of no known family: its harness's, claude anthropic, codex openai, agy both google and
 #   anthropic), each review-class chain needs a subscription route of another vendor, else the table is refused
@@ -87,6 +91,13 @@ effort = "high"
 # [[roles.review.routes]]
 # kind = "agy"
 # model = "gemini-<model>"
+#
+# A same-vendor fallback, e.g. a higher-tier model of the first route's vendor, for when no other vendor's
+# subscription route is available:
+# [[roles.review.routes]]
+# kind = "claude"
+# model = "claude-<higher-tier model>"
+# same_vendor_fallback = true
 
 [roles.ops]      # operations: gates, suite reruns, read-only checks, surveys (class read, built in)
 about = "gates, suite reruns, read-only checks, surveys"

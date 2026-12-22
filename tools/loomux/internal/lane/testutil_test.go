@@ -28,8 +28,14 @@ var _ = testing.Verbose
 // runProgram runs program with args in environ: its exit code and output (bounded by 60 s).
 func runProgram(t *testing.T, program string, args []string, environ []string) laneRun {
 	t.Helper()
+	return runProgramIn(t, "", program, args, environ)
+}
+
+// runProgramIn is runProgram in the working directory dir ("": this process's).
+func runProgramIn(t *testing.T, dir, program string, args []string, environ []string) laneRun {
+	t.Helper()
 	command := exec.Command(program, args...)
-	command.Env = environ
+	command.Env, command.Dir = environ, dir
 	var out, errOut bytes.Buffer
 	command.Stdout, command.Stderr = &out, &errOut
 	timer := time.AfterFunc(60*time.Second, func() { command.Process.Kill() })

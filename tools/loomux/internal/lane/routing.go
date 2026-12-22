@@ -17,6 +17,7 @@ import (
 
 const (
 	fallbackKey      = "fallback"
+	sameVendorKey    = "same_vendor_fallback"
 	routesKey        = "routes"
 	MaxChain         = 6
 	billingKey       = "billing"
@@ -70,10 +71,15 @@ func (b Billing) lists(entry Listed) bool {
 // Route is one route of a role's chain ("" for a missing model or effort). EmptyEffort: an explicit --effort given
 // empty (Python's "" against None), which CheckBilling refuses as an unknown effort; a table's effort is never empty.
 // EmptyModel: an explicit --model given empty, kept given as Python's take keeps it (Pi refuses it; a forwarded
-// start passes it on instead of taking the role's model there).
+// start passes it on instead of taking the role's model there). SameVendorFallback: a review-class chain entry the
+// owner marked same_vendor_fallback = true (#415): of the authors' vendor, a walk takes it only once no cross-vendor
+// subscription entry is eligible, before any metered one; sameVendorSet: the entry names the key, true or false (only
+// a review-class role's subscription entry may).
 type Route struct {
 	Role, Kind, Model, Effort string
 	EmptyEffort, EmptyModel   bool
+	SameVendorFallback        bool
+	sameVendorSet             bool
 }
 
 // Same is whether two routes are the same harness, model and effort.
@@ -140,7 +146,7 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 			strings.Join(unknown, ", "))
 	}
 	for _, key := range entry.Keys() {
-		if key == fallbackKey {
+		if key == fallbackKey || key == sameVendorKey {
 			continue
 		}
 		text, ok := entry.Value(key).(string)
@@ -171,7 +177,17 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 				"there is the user's decision)", where, effort, maxEffort)
 		}
 	}
-	return Route{Role: role, Kind: kind, Model: model, Effort: effort}, nil
+	flagged, set := false, entry.Has(sameVendorKey)
+	if set {
+		value, isBool := entry.Value(sameVendorKey).(bool)
+		if !isBool {
+			return Route{}, Fail("%s: %s must be true or false, not %s", where, sameVendorKey,
+				jsonvalue.Repr(entry.Value(sameVendorKey)))
+		}
+		flagged = value
+	}
+	return Route{Role: role, Kind: kind, Model: model, Effort: effort, SameVendorFallback: flagged,
+		sameVendorSet: set}, nil
 }
 
 // orchestratorRefusal refuses an agy orchestrator model, which hands execution to other models inside the session: an
@@ -227,7 +243,7 @@ func checkedEntry(where, role string, value any, maxEffort string) ([]Route, err
 		var chain []Route
 		for number, item := range items {
 			route, err := checkedRoute(fmt.Sprintf("%s.routes] entry %d", trimBracket(where), number+1), role,
-				item.(*jsonvalue.Object), routeFields, maxEffort)
+				item.(*jsonvalue.Object), append(append([]string{}, routeFields...), sameVendorKey), maxEffort)
 			if err != nil {
 				return nil, err
 			}
@@ -311,6 +327,37 @@ func checkedOrder(where, role string, chain []Route) error {
 		}
 	}
 	return nil
+}
+
+// checkedSameVendor refuses same_vendor_fallback, true or false, outside a review-class role (only a review is ever of
+// its authors' vendor or not) or on a metered entry (the fallback is a subscription route taken before any metered
+// one, never a metered route moved ahead of the others).
+func checkedSameVendor(where, role, class string, chain []Route) error {
+	for number, route := range chain {
+		if !route.sameVendorSet {
+			continue
+		}
+		at := fmt.Sprintf("%s.routes] entry %d (%s)", trimBracket(where), number+1, route.Shown())
+		if class != ClassReview {
+			return Fail("%s: %s is a review-class role's key only (role %s is of class %s): it lets a review take a "+
+				"route of its authors' vendor as a fallback (docs/principles.md, principle 8)", at, sameVendorKey,
+				role, class)
+		}
+		if meteredEntry(route) {
+			return Fail("%s: %s is refused on a metered entry: the same-vendor fallback is a subscription route taken "+
+				"before every metered one (docs/principles.md, principle 8)", at, sameVendorKey)
+		}
+	}
+	return nil
+}
+
+// meteredEntry is whether a chain entry is billed per use.
+func meteredEntry(route Route) bool {
+	var pi *PiRoute
+	if route.Kind == "pi" {
+		pi = PiRouteOf(route.Model)
+	}
+	return MeteredRoute(route.Kind, pi)
 }
 
 func hasSpace(text string) bool { return strings.IndexFunc(text, unicode.IsSpace) >= 0 }
@@ -551,6 +598,9 @@ func ReadTable(path string) (Chains, Billing, error) {
 			if err := checkedReviewVendors(where, role, chain); err != nil {
 				return Chains{}, Billing{}, err
 			}
+		}
+		if err := checkedSameVendor(where, role, class, chain); err != nil {
+			return Chains{}, Billing{}, err
 		}
 		if legacy {
 			deprecated(where, path, role)

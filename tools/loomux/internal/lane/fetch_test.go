@@ -90,7 +90,7 @@ func TestALaneFetchBringsAForwardedWritersBranchBackFastForwardOnly(t *testing.T
 			t.Error(joined)
 		}
 	}
-	if remotes := gitOut(t, local, "remote"); remotes != "origin" {
+	if remotes := gitTrimmed(t, local, "remote"); remotes != "origin" {
 		t.Error("a remote was added:", remotes)
 	}
 }
@@ -102,8 +102,8 @@ func gitCommand(repo string, args ...string) *exec.Cmd {
 	return command
 }
 
-// gitOut is git's trimmed stdout in repo.
-func gitOut(t *testing.T, repo string, args ...string) string {
+// gitTrimmed is git's trimmed stdout in repo.
+func gitTrimmed(t *testing.T, repo string, args ...string) string {
 	t.Helper()
 	out, err := gitCommand(repo, args...).Output()
 	if err != nil {

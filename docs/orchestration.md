@@ -380,15 +380,36 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review model); a listed review model whose
   vendor cannot be told (an unknown family, or two vendors) is refused too. A chain left with none is refused, naming
   the authors. A forwarded start of a review-class role is checked again where it runs: it needs its authors, and a
-  model of a known vendor other than theirs (a coordinator older than #415 is refused there). The start record (and a
-  forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute` passes the authors again (`--author`) and
-  keeps `review_for` as recorded, never resolving `--for` again; a review recorded without authors is not rerouted
-  (start it again). The table is checked at load: every entry of a review-class chain must have its vendor told by its
-  model (no model, or one of an unknown family, is refused), and for each vendor the write-class and coordinator
-  chains can produce (a route without a model, or a `claude` or `codex` one of an unknown family: its harness's, agy
-  both Google and Anthropic) each review-class chain needs a subscription entry of another vendor, else the table is
-  refused naming that vendor (only for the review-class roles the table routes). A refused table stops every `--role`
-  start and `lane route`; an explicit `--kind` start's billing check reads `[billing]` alone, so it still runs.
+  model of a known vendor other than theirs (a coordinator older than #415 is refused there), except the same-vendor
+  fallback below. The start record (and a forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute`
+  passes the authors again (`--author`) and keeps `review_for` as recorded, never resolving `--for` again; a review
+  recorded without authors is not rerouted (start it again). The table is checked at load: every entry of a
+  review-class chain must have its vendor told by its model (no model, or one of an unknown family, is refused), and
+  for each vendor the write-class and coordinator chains can produce (a route without a model, or a `claude` or
+  `codex` one of an unknown family: its harness's, agy both Google and Anthropic) each review-class chain needs a
+  subscription entry of another vendor, else the table is refused naming that vendor (only for the review-class roles
+  the table routes). A refused table stops every `--role` start and `lane route`; an explicit `--kind` start's billing
+  check reads `[billing]` alone, so it still runs.
+- **The same-vendor fallback (owner, 2026-12-22; #415).** A review-class chain entry may carry
+  `same_vendor_fallback = true` (a boolean; the key, `true` or `false`, only on a review-class role's subscription
+  entry of a `[[roles.<role>.routes]]` chain, else the table is refused). The owner marks higher-tier models only; the
+  code ranks no tiers. Of the authors' vendor, such an entry is not skipped but deferred: the walk (start and `lane
+  reroute`) tries every other subscription entry first, in chain order, then the flagged ones, then the metered ones
+  (an unflagged metered entry of the authors' vendor is skipped among them), wherever the flagged entry sits in the
+  chain. So it is taken only when no cross-vendor subscription entry is eligible (each one marked, failed its login or
+  hit its quota at startup, or of the authors' vendor), and always before a metered route. An unflagged entry of their
+  vendor is skipped as above; of another vendor the flag changes nothing. Taken, its `FALLBACK:` line ends
+  `same-vendor fallback: no cross-vendor subscription route available` (also when it is entry 1), and the record's
+  `route` has `same_vendor_fallback: true` and that `note` (`lane status` and `lane result` say it). A route taken
+  after a flagged entry it passed over names it among the skips (`vendor <v> is the authors': deferred until no
+  cross-vendor subscription route is available`). `lane reroute` of a review that ran on a cross-vendor subscription entry walks back to a
+  flagged entry before it (one it ran on, or one before a fallback or metered entry it ran on, was tried already), and
+  the recovery hint names it (`walking back to route N, the same-vendor fallback its walk deferred` after the chain's
+  last route). Pinned paths refuse a flagged entry of the authors' vendor as any other; the coverage check never
+  counts it; a forwarded start accepts a route of the authors' vendor only when its envelope's `taken` says the
+  coordinator's walk took it as the fallback (`same_vendor_fallback: true`, routed, no explicit flag, no pin), and
+  never on `--resume` or a metered route whatever the envelope says; it refuses it otherwise. `lane route` shows the
+  flag on the entry.
 
 ### Gating pull requests: the develop flow
 
@@ -662,8 +683,9 @@ A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'`
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route, a command's own
 payload: `env-files`' wt-env request, never written to a file there); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one) and an `env-files` need interface 4 on both machines; every other command is sent as interface 2, which
-a target still serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
+a pending one), `lane locate` and `lane clone` need interface 3 on both machines; an `env-files`, and a start carrying
+a base bundle or holders of its branch, interface 4; every other command is sent as interface 2, which a target still
+serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
@@ -697,6 +719,29 @@ a target still serves, so a machine one version behind keeps answering for the l
   there at another commit than `--base`'s is refused, never moved and never silently kept (drop `--base` to reuse it as
   it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
   main is skipped, so it stays at the commit `--base` named.
+- **Unpushed bases travel by `git bundle` (#407):** when `--base` (not `origin/<ref>`) names a commit in the clone of
+  `lane start`'s working directory that no `origin/*` ref there contains, the coordinator sends the commits origin lacks
+  as a bundle in the start's envelope and the target gets `--base <commit id>`. The bundle comes only from the start's
+  own repository: that clone's origin must be a network remote, and before the bundle leaves, `lane locate --start-cwd
+  <--cwd>` on the target names the repository `--cwd` is in by its normalized origin (`host/owner/repo`, the clone
+  locator's), with `--cwd` resolved as the start resolves it there (`~`, then the target's working directory, links
+  followed) however it is spelled, never read as an origin, and without walking the sources root; another origin there, a `--cwd` that is no checkout there, or a target on an interface below 4 refuses the start, and
+  only that path went out, no commit (run `lane start` from a checkout of the start's repository). The bundle is read
+  from `git bundle create -`'s output, never a file, and never past its 5 MB bound. There the bundle must come from a
+  clone of the same origin, arrive at interface 4, carry that one commit and need at least one commit the clone has;
+  a `--wt-branch` already there at another commit is refused before the bundle is unpacked. `git bundle verify` checks
+  it, after one `git fetch origin` when the clone lacks a commit it needs (asked of the object store, never of git's
+  wording; a failed fetch is named in the refusal); `git fetch <bundle>` (no submodule recursion) puts it in
+  `refs/loomatic/bundles/<start nonce>`, and that ref goes as soon as the worktree is made, or when the start fails.
+  Each refusal there comes before anything is made (`created: false`); a refused bundle leaves no ref. Nothing is
+  pushed, no remote is added and no push or receive hook runs. Refused here, before the start is sent: a shallow clone,
+  unpushed submodule or Git LFS changes, a commit no origin commit precedes, a bundle above 5 MB, an origin that is no
+  network remote; push the base to origin or start the lane locally. A base origin already has (or one the working
+  directory's clone does not know) goes as typed, as before. The coordinator needs Git 2.40 or later (`git check-attr
+  --source`). A start killed by a signal (no stop handler runs in a forwarded start) can leave a short-lived
+  `refs/loomatic/tmp/*` ref in the coordinator's clone or `refs/loomatic/bundles/<nonce>` in the clone there (a retry
+  of the same start removes its own); they hold no work: list them with `git for-each-ref refs/loomatic/` and remove
+  them with `git update-ref -d <ref>`.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.
@@ -766,19 +811,31 @@ starts from or to it are refused before any SSH or pane; an unreadable marker is
 lanes (existing lanes and local starts are never refused); (3) sync every machine and check each succeeded; (4) `lane
 remote resume` on each; (5) run the change's live check (one that must run paused uses its own `XDG_STATE_HOME`).
 
-**Interface 4 (#407, one holder per branch).** A start's target refuses a branch another machine holds and reports
-its repository's origin; a target on interface 3 would ignore the holders and admit a second writer, so a start needs
-4 on both machines, refused as below until both run it ("box2 speaks forwarding interface 3, this machine 4"). Every
-other command keeps working in both directions; `lane fetch` needs the updated target, and `locate`, `clone` and
-`env-files`, sent with this machine's interface, need 4 too.
-
-**Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated coordinator to a
-machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding interface 2, this
-machine 3: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
+**Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated
+coordinator to a machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding
+interface 2, this machine 4: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
 updated machine is refused the same way, naming the coordinator to sync. Neither half-starts: no session, worktree,
 pane or record is made. Every other command (status, send, wait, watch, read, result, brief, put, close) keeps working
 in both directions, so lanes already running across the cutover stay reachable; a pending pointer is resolved only by
 an updated machine. Sync every machine (`forge-task finish` runs the post-merge sync on each saved one), then start.
+
+**Interface 4 (#407, one holder per branch).** A start's target refuses a branch another machine holds (the holders
+its coordinator sends, `start.holders`: left-behind records, pointers, pending starts and starts in flight) and reports
+its repository's origin. A target on interface 3 would ignore the holders and admit a second writer, so a start that
+carries any is sent at 4 and refused by a target on 3 before it is read ("box2 speaks forwarding interface 3, this
+machine 4: sync the mux component on box2"); a start whose holders are none is sent at 3 (a target on 3 reports no
+origin, so that lane's pointer, and its record once closed, hold the branch with the repository unknown: a start of
+the branch on another machine is refused, never admitted). `lane fetch` needs the updated target; every other command
+keeps working in both directions.
+
+**Interface 4 (#407, a base's bundle).** A start carrying no base bundle and no holders is still sent at interface 3,
+so machines on 3 and 4 start lanes on each other as before. A start whose base travels in a bundle needs 4 on both machines: the
+coordinator asks the target first (`lane locate`) and refuses before the bundle leaves when it speaks 3 ("box2 speaks
+forwarding interface 3, and a start with a base bundle needs 4 on both machines: sync the mux component on box2");
+a target on 3 refuses a start sent at 4 before reading it, and a target on 4 refuses a bundle sent at 3, so no
+machine ever ignores a bundle and starts from another commit. A machine on `main` before `lane locate` existed is
+named for the sync the same way.
+
 
 ### Placement
 
@@ -824,7 +881,7 @@ this machine whatever placement decides (use it when the work needs this machine
 - **The clone locator (#407):** `lane locate <origin> [--machine M] [--json]` finds a repository's clone by its
   normalized origin (`host/owner/repo`, lowercase: an https, ssh, git or scp-like URL, with or without user, port or
   `.git`, matches the same clone), never by a directory's name: the primary checkouts (not worktrees) under that
-  machine's own `$SOURCES_ROOT/*/*`, over the forwarding channel (interface 4, like a start; a target without the
+  machine's own `$SOURCES_ROOT/*/*`, over the forwarding channel (interface 3, like a start; a target without the
   command is named for the sync). `<origin>` is a URL, `host/owner/repo` or the path of a checkout here. Exit 0 with the
   one clone, 1 with none or several (all printed). Its Go API is `lane.LocateClone`, over the root `internal/clones`.
 - **`lane clone <origin> --machine M`** makes the clone a saved machine lacks, at `$SOURCES_ROOT/<owner>/<repo>` there
@@ -842,7 +899,7 @@ this machine whatever placement decides (use it when the work needs this machine
   names it when it cannot); interrupted before the clone is claimed as kept, nothing is kept, and a stop that comes
   first makes nothing. Only a root or a coordinator lane runs it; `lane start` never clones.
 - **`wt-env push|status --machine M` (#411):** a repository's development `.env` files sent to, or compared with, the
-  clone the locator finds there, through `lane env-files` (interface 4, like `locate`; a target without the command is
+  clone the locator finds there, through `lane env-files` (interface 4 on both machines; a target without the command is
   named for the sync): [Development .env files](#development-env-files).
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane

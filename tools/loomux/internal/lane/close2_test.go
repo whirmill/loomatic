@@ -202,8 +202,11 @@ func TestAnUnknownLaneIsRefusedWithoutForceAndWaitNeedsAKnownState(t *testing.T)
 		len(l.callsOf("pane close")) != 0 {
 		t.Fatal(refused)
 	}
-	late := l.lane([]string{"close", "lane-u", "--wait", "--timeout-min", "0.01"})
-	if late.code != 1 || !strings.Contains(late.stdout, "lane-u: its state is still unknown after 0.01 min") ||
+	// The fake's waits answer at once, so the budget is spent only by the lane's own calls before its second wait
+	// (closing.go's waitToClose and WaitState skip that wait once it is gone): a minute, not 0.6 s a slow (-race)
+	// machine spent before it (#425).
+	late := l.lane([]string{"close", "lane-u", "--wait", "--timeout-min", "1"})
+	if late.code != 1 || !strings.Contains(late.stdout, "lane-u: its state is still unknown after 1 min") ||
 		!regexp.MustCompile(`herdr agent wait lane-u --until idle --until done --until blocked --timeout \d+\n`).MatchString(fileText(l.calls)) ||
 		len(l.callsOf("pane close")) != 0 {
 		t.Fatal(late)
