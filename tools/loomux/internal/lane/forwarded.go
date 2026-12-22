@@ -26,7 +26,8 @@ const (
 
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
-	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true}
+	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true, "locate": true,
+	"clone": true, "env-files": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -43,6 +44,9 @@ type Envelope struct {
 	Nonce   string
 	Local   bool
 	Fetch   *jsonvalue.Object // a fetch's path, branch and the caller's commits (#407)
+	// Payload is a command's own data object (env-files: wt-env's request), never materialized as a file nor read
+	// as words; nil without one.
+	Payload *jsonvalue.Object
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -182,7 +186,15 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 	if !noncePattern.MatchString(nonce) {
 		return nil, envelopeError("the envelope carries no valid nonce")
 	}
-	return &Envelope{Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
+	var payload *jsonvalue.Object
+	if raw, has := data.Get("payload"); has && raw != nil {
+		object, isObject := raw.(*jsonvalue.Object)
+		if !isObject {
+			return nil, envelopeError("payload must be an object")
+		}
+		payload = object
+	}
+	return &Envelope{Payload: payload, Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
 		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: jsonvalue.Truthy(data.Value("held")),
 		Nonce: nonce, Local: data.Value("local") == true, Fetch: parts["fetch"]}, nil
 }
@@ -362,7 +374,8 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
 	}
-	// An older caller's commands but a start are still served (ForwardInterfaceFloor); a start needs this interface.
+	// An older caller's commands but a start and an env-files are still served (ForwardInterfaceFloor): those need
+	// this interface (an env-files is wt-env's, #411; review finding 4).
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")
@@ -373,6 +386,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	}
 	if older && envelope.Argv[0] == "start" {
 		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
+	}
+	if older && envelope.Argv[0] == "env-files" {
+		return interfaceRefusal(fmt.Sprintf(" (an env-files needs %d on both machines)", ForwardInterface()))
 	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
 		// In flight from here to its end, its checks and the admission lock's wait included (#407).
@@ -420,7 +436,7 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	Overlay = overlay
 	lanes := namedLanes(envelope)
 	if envelope.Held {
-		AtStop = append(AtStop, func() { forwardedCleanup(scratch, lanes) })
+		atStop(func() { forwardedCleanup(scratch, lanes) })
 		installStop(func(sig os.Signal) {
 			runAtStop()
 			os.Exit(128 + int(sig.(syscall.Signal)))

@@ -22,7 +22,12 @@ import (
 	"github.com/whirmill/loomatic/tools/helpers/internal/wthydrate"
 )
 
-func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "lane" { // the fake lane of push and status (remote_test.go)
+		os.Exit(fakeLane(os.Args[1:]))
+	}
+	os.Exit(gokit.Main(m))
+}
 
 const sentinel = "s3ntinel-VALUE-9f2c"
 

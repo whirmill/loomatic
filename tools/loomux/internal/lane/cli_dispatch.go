@@ -102,6 +102,12 @@ func (p *parsed) dispatch(command string) (int, error) {
 			p.watch.AsName = &p.asName
 		}
 		return WatchMain(&p.watch)
+	case "locate":
+		return LocateMain(p.locateOrigin, p.machine, p.asJSON)
+	case "clone":
+		return CloneMain(p.clone)
+	case "env-files":
+		return EnvFilesMain(p.envMachine)
 	case "checkpoint":
 		text, err := p.checkpointText()
 		if err != nil {
@@ -229,6 +235,11 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 	}
 	if _, err := StartRole(nil, ""); err != nil {
 		return 0, err
+	}
+	if Forwarded == nil { // this machine's placement table (#407); a forwarded start is never placed again
+		if _, err := PlacementConfig("nothing was started"); err != nil {
+			return 0, err
+		}
 	}
 	if envelope := Forwarded; envelope != nil {
 		if args.Machine != "" {

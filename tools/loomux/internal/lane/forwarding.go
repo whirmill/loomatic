@@ -295,6 +295,9 @@ type Command struct {
 	Interface int
 	// Fetch is a fetch's path, branch and this machine's commits (#407); nil for any other command.
 	Fetch *jsonvalue.Object
+	// Payload is the command's own data object in the envelope (env-files), on stdin only: never a word, never a file
+	// there.
+	Payload *jsonvalue.Object
 }
 
 // commandInterface is the interface a command is sent with: what it asks for, else this machine's for a start and
@@ -372,6 +375,9 @@ func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object
 	}
 	if command.Fetch != nil {
 		data.Set("fetch", command.Fetch)
+	}
+	if command.Payload != nil {
+		data.Set("payload", command.Payload)
 	}
 	return data
 }

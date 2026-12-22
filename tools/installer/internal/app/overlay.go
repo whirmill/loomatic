@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/whirmill/loomatic/internal/placement"
 	"github.com/whirmill/loomatic/tools/installer/internal/billing"
 	"github.com/whirmill/loomatic/tools/installer/internal/bsync"
 	"github.com/whirmill/loomatic/tools/installer/internal/contracts"
@@ -403,6 +404,11 @@ func CheckContent(name, source string, content []byte) error {
 		}) {
 			return runner.Errorf("overlay: %s (for %s) needs backend = \"rex\" or \"herdr\" (this machine's multiplexer "+
 				"outside a session; docs/loomux.md, Backend choice)", source, name)
+		}
+		if allowed.Check == "mux-config" {
+			if _, err := placement.Parse(text); err != nil { // lane's own rule: a table lane start would refuse
+				return runner.Errorf("overlay: %s (for %s): %v (docs/orchestration.md, Placement)", source, name, err)
+			}
 		}
 	case "billing":
 		if _, err := billing.ParseOverrides(text); err != nil {
