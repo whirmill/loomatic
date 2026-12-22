@@ -157,6 +157,26 @@ read, before merging and again under the wt-env lock right before the removal: r
 metadata (snapshots, records: key names and per-machine keyed digests); only the archived copies in `env-pending`
 hold them (0600).
 
+Between machines (delivery 2 of #411), this machine's primary checkout is the reference and nothing is ever pulled:
+`wt-env push --machine <label> [--overwrite] [<origin>...]` sends the files `hydrate` would copy (never a template, a
+staging or a production file) to the primary checkout of the same normalized origin on that saved machine (found
+there by the clone locator, [SSH, clones and memory](#ssh-clones-and-memory)); `<origin>` defaults to the current
+repository and may be a remote URL, `host/owner/repo` (this machine's one clone of it under `$SOURCES_ROOT`) or a
+checkout's path. It runs `lane env-files --machine <label>` (unlisted) with the request on its stdin, and lane sends it
+as the envelope's payload over the forwarding channel ([Forwarding](#forwarding)): the files travel on stdin only,
+never on a command line nor in a file there. The target checks every path itself (the selection by name, its own
+clone's ignore rules, an existing real directory, never a Git directory, a nested repository or a symbolic link) and
+writes byte for byte at mode 0600 inside that clone only; a file that differs there is kept (exit 1, its key names listed) unless
+`--overwrite`, which first keeps its earlier bytes there in
+`~/.local/state/loomatic/wt-env/backups/<origin>/<time>/<path>` (`<origin>` one directory, `/` written `%2F`; 0600;
+`<time>-1`, `-2`, ... never over an earlier backup), never beside the file, where it would itself look like an env
+file. Only a root or a coordinator lane pushes; never automatically, never from `lane start`.
+`wt-env status --machine <label> [<origin>...]` says per file `same`, `differs` (keys only here, only there, changed),
+`missing there` or `missing here` (its key names there), exit 3 when anything is not the same: it sends each file's and
+each value's HMAC-SHA256 with a one-time random key, the target compares and answers with states and key names only,
+so neither a value nor a digest comes back; the target reads only a file a push would write there (the same checks),
+any other is `refused`. `--json` prints either outcome as JSON alone on stdout (the files left out on stderr).
+
 ## 3. Assignment, result file and checkpoints
 
 A delegated root loads its own instructions, not the coordinator's conversation: whatever it must do or avoid is in its
@@ -637,10 +657,11 @@ remote sides run as `zsh -lc '…'`).
 ### Forwarding
 
 A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'` with one JSON envelope on stdin (the
-words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route); its last line,
+words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route, a command's own
+payload: `env-files`' wt-env request, never written to a file there); its last line,
 the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one) needs interface 3 on both machines; every other command is sent as interface 2, which a target still
-serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
+a pending one) and an `env-files` need interface 3 on both machines; every other command is sent as interface 2, which
+a target still serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
@@ -762,6 +783,9 @@ this machine whatever placement decides (use it when the work needs this machine
   (default 30) bounds it; an interrupted or timed-out clone stops its Git processes and removes the directory it made (or
   names it when it cannot); interrupted before the clone is claimed as kept, nothing is kept, and a stop that comes
   first makes nothing. Only a root or a coordinator lane runs it; `lane start` never clones.
+- **`wt-env push|status --machine M` (#411):** a repository's development `.env` files sent to, or compared with, the
+  clone the locator finds there, through `lane env-files` (interface 3, like `locate`; a target without the command is
+  named for the sync): [Development .env files](#development-env-files).
 - A remote lane has only its machine's logins, keys and identity; secrets never travel in a brief or a pane. One writer
   per worktree and external system holds across machines; a remote lane never delegates, except a coordinator lane
   within `LANE_MAX_DEPTH`.
