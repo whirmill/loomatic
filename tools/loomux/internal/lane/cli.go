@@ -159,6 +159,12 @@ func buildParser() *parsed {
 	p.resumeOpt = begin.String(&p.resume, "resume this harness session instead of a new one (claude --resume, pi "+
 		"--session, codex resume, agy --conversation); the other flags come from this start", "--resume").
 		Metavar("SESSION")
+	begin.Append(&p.start.For, "with --role review: the lanes whose work it reviews (comma-separated, repeatable); "+
+		"their recorded model's vendor is an author's, and no route of an author's vendor is taken", "--for").
+		Metavar("LANE[,LANE...]")
+	begin.Append(&p.start.Author, "with --role review: the authors' vendors (anthropic, google, openai, or another "+
+		"vendor's name; comma-separated, repeatable), e.g. the coordinator's own work's; no route of theirs is taken",
+		"--author").Metavar("VENDOR[,VENDOR...]")
 	begin.Flag(&p.start.ShareCwd, "with --wt-branch: allow another live lane in that worktree (read-only lanes; one "+
 		"writer per worktree), else refused; without it a shared cwd only warns", "--share-cwd")
 

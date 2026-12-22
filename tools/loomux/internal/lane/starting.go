@@ -302,6 +302,10 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		if index < plan.First {
 			continue
 		}
+		if why, ok := plan.Skip[index]; ok {
+			skipped = append(skipped, skip{route, why})
+			continue
+		}
 		if marker := activeMarker(route.Kind, route.Model, nil); marker != nil {
 			skipped = append(skipped, skip{route, MarkerText(marker)})
 			continue
@@ -1006,6 +1010,12 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	if args.Role != "" {
 		data.Set("role", args.Role)
 	}
+	if len(args.Authors) > 0 {
+		data.Set("authors", stringsAny(args.Authors))
+	}
+	if len(args.ReviewFor) > 0 {
+		data.Set("review_for", stringsAny(args.ReviewFor))
+	}
 	data.Update(LaneDepth(args.Role))
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
@@ -1182,6 +1192,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 			route.Set("routed", nil)
 		}
 		route.Set("explicit", explicit)
+		if len(args.Authors) > 0 {
+			route.Set("authors", stringsAny(args.Authors))
+		}
+		if len(args.ReviewFor) > 0 {
+			route.Set("review_for", stringsAny(args.ReviewFor))
+		}
 		if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
 			route.Set("brief", kept)
 		}
@@ -1291,6 +1307,10 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	} else {
 		args.KeepBrief = nil
 	}
+	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
+	if err := forwardedReviewRefusal(args); err != nil {
+		return err
+	}
 	if args.Role != "" {
 		var explicit []string
 		items, _ := jsonvalue.List(route.Value("explicit"))
@@ -1298,6 +1318,37 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 			explicit = append(explicit, jsonvalue.Str(item))
 		}
 		args.BillingPlan = &BillingPlan{Path: TablePath(), Routed: route.Value("routed") == true, Explicit: explicit}
+	}
+	return nil
+}
+
+// forwardedReviewRefusal is the target's own author check of a forwarded review start (#415), as orchestratorRefusal
+// is its own model check: a review start names its authors, and its model is of a known vendor other than theirs.
+func forwardedReviewRefusal(args *StartArgs) error {
+	if args.Role != ReviewRole {
+		return nil
+	}
+	if len(args.Authors) == 0 {
+		return Fail("the forwarded review start of %s names no authors (sent by a lane engine older than #415?): a "+
+			"review start needs them (--for or --author), so a route of their vendor is never taken; nothing was "+
+			"started here", args.Name)
+	}
+	for _, author := range args.Authors {
+		if !authorValue.MatchString(author) {
+			return Fail("the forwarded review start of %s names an invalid author %s (an author is a lowercase vendor "+
+				"name, as --author takes it); nothing was started here", args.Name, jsonvalue.Quote(author))
+		}
+	}
+	vendor := ModelVendor(args.Model)
+	switch {
+	case vendor == "" || vendor == VendorOther:
+		return Fail("the forwarded review start of %s: model %s is of no known vendor, so it cannot be told apart "+
+			"from the authors' %s (docs/principles.md, principle 8); nothing was started here", args.Name,
+			jsonvalue.Quote(args.Model), authorsNamed(args.Authors, args.ReviewFor))
+	case contains(args.Authors, vendor):
+		return Fail("the forwarded review start of %s: model %s is of the authors' %s: a review is never of its "+
+			"authors' vendor (docs/principles.md, principle 8); nothing was started here", args.Name, args.Model,
+			authorsNamed(args.Authors, args.ReviewFor))
 	}
 	return nil
 }

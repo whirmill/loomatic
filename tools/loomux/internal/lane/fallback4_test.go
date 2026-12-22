@@ -93,13 +93,13 @@ func treeOf(root string) []string {
 
 func TestRouteShowsEachChainAndTheEntryAStartTakesNowReadOnly(t *testing.T) {
 	c := newChainStart(t)
-	listed := "[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n\n"
-	table := c.routing(listed+reviewChain2+"\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n\n[roles.writer]\nkind = \"claude\"\n"+
+	listed := "[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-a\"\n\n"
+	table := c.routing(listed+reviewChain2+"\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n\n[roles.writer]\nkind = \"claude\"\n"+
 		"\n[roles.ops]\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n", true)
 	before := strings.Join(treeOf(c.base), "\n")
 	shown := c.lane([]string{"route"}, table)
 	for _, words := range []string{"role review (", "  1. pi / google-ai-ultra/gemini-4-neon / high  [subscription]  eligible <- next",
-		"  3. pi / openrouter-alt/vendor/model-a  [metered, allowed]  eligible", "a start --role review now takes entry 1", "role writer (",
+		"  3. pi / openrouter-alt/openai/model-a  [metered, allowed]  eligible", "a start --role review now takes entry 1", "role writer (",
 		"  1. pi / zai/glm-5  [metered, refused: metered route pi zai/glm-5", "a start --role ops now stops: entry 1 is refused by billing"} {
 		if shown.code != 0 || !strings.Contains(shown.stdout, words) {
 			t.Fatal(words, shown)

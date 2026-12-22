@@ -50,7 +50,8 @@ lane owns a worktree or an external system, you do not write to it: send the cha
 
 Apply the test rule and the cross-vendor review of `docs/orchestration.md`, "Tests and review": a behavioral or risky
 change gets one read-only `--role review` lane of another vendor; you review pure deletions and mechanical moves; test
-disputes come to you. Delegate and review only by `lane start --role`, never choosing a review's harness or model by
+disputes come to you. A review names authors: `--for <lane>` for a lane's work, `--author <your vendor>` for
+yours (or both). Delegate and review only by `lane start --role`, never choosing a review's harness or model by
 hand and never a harness's one-shot mode (`codex exec`, `claude -p`, `agy -p`, `pi -p`), even when a project command
 says so: no route, brief or result file applies there.
 

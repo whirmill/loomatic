@@ -21,7 +21,8 @@ type RoutePlan struct {
 	Pinned    int
 	First     int
 	FirstWhys []string
-	Listed    bool // a review's explicit --kind pi --model <listed review model> (#370)
+	Listed    bool           // a review's explicit --kind pi --model <listed review model> (#370)
+	Skip      map[int]string // entries (0-based) a walk skips: of the review's authors' vendor (#415)
 }
 
 // Primary is entry 1.
@@ -70,10 +71,97 @@ type RoleArgs struct {
 	WalkWhy             string
 	RoutePlan           *RoutePlan
 	BillingPlan         *BillingPlan
+	For, Author         []string // a review's --for and --author, as given
+	Authors, ReviewFor  []string // what Plan resolved them to: the authors' vendors and the --for lanes
+	KeptFor             []string // a reroute's recorded review_for: the --for lanes when none is given
 }
 
-// Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role.
+// Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role. A review's plan skips every entry
+// of its authors' vendor on the walk and refuses one on a pinned path (#415).
 func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
+	plan, err := rolePlan(args, path)
+	if err != nil || plan == nil || len(args.Authors) == 0 {
+		return plan, err
+	}
+	return plan, skipAuthors(args, plan)
+}
+
+// planAuthors resolves a review start's --for and --author into args.Authors and args.ReviewFor: a review start needs
+// one of them, any other start neither.
+func planAuthors(args *RoleArgs) error {
+	args.Authors, args.ReviewFor = nil, nil
+	given := len(args.For) > 0 || len(args.Author) > 0
+	if args.Role != ReviewRole {
+		if given {
+			return Fail("--for and --author name the authors of the work a review reviews: they go with --role %s only",
+				ReviewRole)
+		}
+		return nil
+	}
+	if !given {
+		return Fail("lane start --role %s needs the authors of the work it reviews: --for <lane>[,<lane>...] (the "+
+			"lanes that wrote it; their recorded model tells the vendor) and/or --author <vendor>[,<vendor>...] (%s, or "+
+			"another vendor's name; the coordinator names its own work's), so no route of their vendor is taken "+
+			"(docs/principles.md, principle 8); nothing was started", ReviewRole, strings.Join(KnownVendors, ", "))
+	}
+	vendors, lanes, err := ResolveAuthors(args.For, args.Author)
+	if err != nil {
+		return err
+	}
+	if len(lanes) == 0 {
+		lanes = args.KeptFor // a reroute's recorded --for lanes: kept as metadata, never resolved again
+	}
+	args.Authors, args.ReviewFor = vendors, lanes
+	return nil
+}
+
+// skipAuthors marks the walk's entries of the authors' vendor skipped, and refuses a plan that could only start one:
+// a pinned --route N, a listed review model, a pinned entry 1, or a chain whose every entry left is theirs.
+func skipAuthors(args *RoleArgs, plan *RoutePlan) error {
+	named := authorsNamed(args.Authors, args.ReviewFor)
+	same := func(index int) bool { return contains(args.Authors, ModelVendor(plan.Routes[index].Model)) }
+	never := "a review is never of its authors' vendor (docs/principles.md, principle 8); nothing was started"
+	switch {
+	case plan.Listed:
+		if vendor := ModelVendor(plan.Routes[0].Model); vendor == "" || vendor == VendorOther {
+			why := "is of no known family"
+			if vendor == "" {
+				why = "names two vendors"
+			}
+			return Fail("explicit --kind pi --model %s: that listed review model %s, so it cannot be told apart from "+
+				"the authors' %s: %s", plan.Routes[0].Model, why, named, never)
+		}
+		if same(0) {
+			return Fail("explicit --kind pi --model %s: that listed review model is of the authors' %s: %s",
+				plan.Routes[0].Model, named, never)
+		}
+	case plan.Mode == "pinned":
+		if same(plan.Pinned) {
+			return Fail("%s: route %d of role %s's chain in %s (%s) is of the authors' %s: %s", plan.OffReason,
+				plan.Pinned+1, plan.Role, plan.Path, plan.Routes[plan.Pinned].Shown(), named, never)
+		}
+	case plan.Mode == "off":
+		if same(0) {
+			return Fail("role %s: route 1 (%s) is of the authors' %s and no other route is walked to (%s): %s",
+				plan.Role, plan.Routes[0].Shown(), named, plan.OffReason, never)
+		}
+	default:
+		plan.Skip = map[int]string{}
+		for index := plan.First; index < len(plan.Routes); index++ {
+			if same(index) {
+				plan.Skip[index] = authorsWhy(ModelVendor(plan.Routes[index].Model))
+			}
+		}
+		if len(plan.Skip) == len(plan.Routes)-plan.First {
+			return Fail("role %s: every route of its chain in %s left to walk is of the authors' %s: %s", plan.Role,
+				plan.Path, named, never)
+		}
+	}
+	return nil
+}
+
+// rolePlan is Plan before the authors' vendor is skipped.
+func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if args.Fallback {
 		return nil, Fail("--fallback is retired (#221): `start --role` walks the role's route chain by itself, and " +
 			"--route N starts its entry N as it is (--route 2: the former declared fallback)")
@@ -82,6 +170,11 @@ func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 		if args.Route != nil || args.NoFallback {
 			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
 		}
+	}
+	if err := planAuthors(args); err != nil {
+		return nil, err
+	}
+	if args.Role == "" {
 		return nil, nil
 	}
 	if args.Route != nil && args.NoFallback {
