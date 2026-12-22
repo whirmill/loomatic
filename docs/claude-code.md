@@ -161,10 +161,12 @@ an earlier sync wrote is removed by hand ([cleanup.md](cleanup.md)). The cap is 
 [billing setting](orchestration.md#billing-settings) (`billing.local.toml`), and `lane start` refuses an
 effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off.
 
-Model: the baseline pins `"model": "claude-opus-5-5"`, the author's default (owner decision, 2026-12-22): the 5.6
-models fell short in the owner's trials, so every Claude use stays on 5.5 until they are reconsidered. An alias such as
-`opus` would follow the newest version (since Claude Code 2.1.354, Opus 5.6); a model ID in settings stays as written.
-`/model` still switches a session.
+Model: the baseline pins `"model": "claude-opus-5-5"`, the author's default: a root session coordinates, and Opus
+5.5 coordinates best. Opus 5.6 works well as a delegate under a detailed brief, so the author's machine-local
+[routing table](orchestration.md#the-routing-table) (`~/.config/loomux/routing.toml`, not shipped here; the example
+leaves `writer` on the harness default) sets writer lanes to it (owner decision, 2026-12-22, on trial). An alias
+such as `opus` would follow the newest version (since Claude Code 2.1.354, Opus 5.6); a model ID in settings stays
+as written. `/model` still switches a session.
 
 ## Lean context
 
