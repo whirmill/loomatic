@@ -730,7 +730,8 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   only that path went out, no commit (run `lane start` from a checkout of the start's repository). The bundle is read
   from `git bundle create -`'s output, never a file, and never past its 5 MB bound. There the bundle must come from a
   clone of the same origin, arrive at interface 4, carry that one commit and need at least one commit the clone has;
-  a `--wt-branch` already there at another commit is refused before the bundle is unpacked. `git bundle verify` checks
+  a `--wt-branch` already there at another commit, or a new one origin already has (two candidate bases), is refused
+  before the bundle is unpacked. `git bundle verify` checks
   it, after one `git fetch origin` when the clone lacks a commit it needs (asked of the object store, never of git's
   wording; a failed fetch is named in the refusal); `git fetch <bundle>` (no submodule recursion) puts it in
   `refs/loomatic/bundles/<start nonce>`, and that ref goes as soon as the worktree is made, or when the start fails.
@@ -883,15 +884,20 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   `--base` whose commit is on no `origin` branch known here, and a writer's such `--base` that cannot travel in a
   bundle (below). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
 - **A writer's base origin lacks travels in a bundle:** placement makes it once, from the `--cwd` clone here (never
-  the clone of `lane start`'s own working directory), before any machine is asked, with every rule of [unpushed
-  bases](#forwarding) (a shallow clone, submodule or Git LFS changes, no origin commit before it, above 5 MB, no
-  network origin: the start stays here and `PLACEMENT:` says why, never a refusal); the chosen machine gets `--base
+  the clone of `lane start`'s own working directory, for any placed start), right before the first saved machine is
+  asked (none when this machine takes the start first or the start is refused under the lock), with every rule of
+  [unpushed bases](#forwarding) (a shallow clone, submodule or Git LFS changes, no origin commit before it, above 5 MB, no
+  network origin: the start stays here, no saved machine is asked, and `PLACEMENT:` says why, never a refusal; the
+  holder, `--arch`, cap and `--force` rules still apply); the chosen machine gets `--base
   <commit id>` and the bundle after its `lane locate --start-cwd` answer. A machine that cannot take the bundle (another
   origin at that clone, an interface below 4, no answer) created nothing: the next machine of the order is tried.
 - **A placed writer** works in its worktree on that machine; its commits come back only with `lane fetch <lane>`
   (fast-forward only, [results back](#results-back-and-left-behind-records)); its close leaves a left-behind record
   that holds the branch there. `lane reroute` restarts it on its own machine (`--machine`, no placement and no probe),
-  in its kept worktree and branch, whose pointer replaces the close's record; a restart that machine refuses fails
+  in its kept worktree and branch, whose pointer replaces the close's record and keeps its `PLACEMENT:` record and
+  origin. This machine's `[billing]` decides its routes as at its placed start: the route the restart takes first,
+  refused here, is refused before the close, and each route forwarded is checked here first, whatever that machine's
+  `[billing]` allows (any placed lane's reroute, review and ops too); a restart that machine refuses fails
   after the close and names the kept worktree and branch, and `lane fetch` still brings it here.
 - **A taken name** (a record, pointer or pending pointer here, or another start of it in flight; for a start staying
   here, a live agent of that name too) is refused before any probe, reservation or `PLACEMENT:` record; of two starts

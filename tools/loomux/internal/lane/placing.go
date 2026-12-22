@@ -228,20 +228,30 @@ func originBase(repo string, base *string) (*string, string) {
 	return &commit, ""
 }
 
-// placedBase is the --base a placed start sends and the bundle it travels in, or why the start stays here: a base on
-// origin as originBase sends it; a writer's base origin lacks in a bundle of its --cwd clone here (#407), made once,
-// before any machine is asked (a base that cannot travel keeps the start here, never a refusal); a review or ops
-// lane's stays here.
-func placedBase(repo string, args *StartArgs) (*string, *BaseBundle, string) {
+// placedBase is the --base a placed start sends, whether it needs a bundle, or why the start stays here: a base on
+// origin as originBase sends it; a writer's base origin lacks travels in a bundle of its --cwd clone here (#407:
+// placedBundle, made only once a saved machine is about to be asked); a review or ops lane's stays here.
+func placedBase(repo string, args *StartArgs) (*string, bool, string) {
 	base, why := originBase(repo, args.Base)
 	if why == "" {
-		return base, nil, ""
+		return base, false, ""
 	}
 	if commitOf(repo, *args.Base) == "" { // no commit here: nothing to send
-		return nil, nil, why
+		return nil, false, why
 	}
 	if args.Class != ClassWrite {
-		return nil, nil, why + ": a review or ops lane's base travels only from origin"
+		return nil, false, why + ": a review or ops lane's base travels only from origin"
+	}
+	return nil, true, ""
+}
+
+// placedBundle is a placed writer's --base bundle of its --cwd clone here and the commit it sends, or why it stays
+// here: made once, right before the first saved machine is asked, never when this machine takes the start first; a
+// base that cannot travel keeps the start here, never a refusal, and asks no saved machine.
+func placedBundle(repo string, args *StartArgs) (*string, *BaseBundle, string) {
+	base, why := originBase(repo, args.Base)
+	if why == "" { // on origin since (a push meanwhile): sent as origin has it
+		return base, nil, ""
 	}
 	bundle, _, cannot := baseBundle(repo, args.WtBranch, *args.Base)
 	if cannot != "" {
@@ -516,10 +526,11 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 	if showRef(repo, "refs/heads/"+args.WtBranch) {
 		return stay("branch " + args.WtBranch + " is here")
 	}
-	base, bundle, why := placedBase(repo, args)
+	base, needsBundle, why := placedBase(repo, args)
 	if why != "" {
 		return stay(why)
 	}
+	var bundle *BaseBundle
 	var order []placement.Machine
 	var holderWhy string
 	err := PlacementLocked(func() error {
@@ -626,6 +637,13 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 			}
 			code, err, _ := try(machine, placedBalanced, balancedText(machine, holderWhy))
 			return code, err
+		}
+		if needsBundle { // the first saved machine asked: the bundle is made now, once
+			needsBundle = false
+			if base, bundle, why = placedBundle(repo, args); why != "" {
+				args.Force = force // as when it stays here before any machine is asked
+				return stay(why)
+			}
 		}
 		if p.flight == nil || p.at != machine.Label {
 			if err := p.reserve(machine.Label); err != nil {

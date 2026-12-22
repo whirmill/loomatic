@@ -433,6 +433,13 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 	if err := branchAt(repo, args.WtBranch, named, commit); err != nil {
 		return none, err
 	}
+	// A new branch origin already has takes no other base: refused now too, before the bundle is unpacked
+	// (ForwardedBase's own refusal).
+	if !showRef(repo, "refs/heads/"+args.WtBranch) {
+		if err := onOriginAlready(repo, args.WtBranch, named); err != nil {
+			return none, err
+		}
+	}
 	if shallow, err := gitOK(repo, "rev-parse", "--is-shallow-repository"); err != nil {
 		return none, refuse("%s", err.Error())
 	} else if strings.TrimSpace(shallow) == "true" {

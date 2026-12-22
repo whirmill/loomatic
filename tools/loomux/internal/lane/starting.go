@@ -1261,9 +1261,10 @@ func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]str
 // is forwarded, holds the name and the branch until the target answers; the pointer replaces it once a lane of this
 // start (its nonce) runs there, even when the start then failed, and it goes when nothing ran there. A timeout or a
 // dropped connection leaves it pending: `lane status` resolves it, never a second start. A --base commit origin lacks
-// travels in a bundle from the clone of this process's working directory (MakeBaseBundle; a placed start's from its
-// --cwd clone here, made by placement), only once the target says --cwd there is a clone of that clone's origin and it
-// speaks BundleInterface (bundleTargetWhy); a placed start's target that refuses it created nothing there.
+// travels in a bundle from the clone of this process's working directory (MakeBaseBundle; a placed start's only from
+// its --cwd clone here, made by placement), only once the target says --cwd there is a clone of that clone's origin
+// and it speaks BundleInterface (bundleTargetWhy); a placed start's target that refuses it created nothing there. A
+// placed start, and a placed lane's reroute, pass this machine's [billing] first.
 func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
@@ -1277,7 +1278,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return 0, err
 	}
 	bundle := args.BaseBundle // the --base commit origin lacks, sent in the start's envelope (#407)
-	if bundle == nil && args.WtBranch != "" && args.Base != nil {
+	// A placed start's bundle comes only from its --cwd clone, made by placement: never this process's own directory's
+	// (a base placement found on origin there needs none).
+	if !args.Placed && bundle == nil && args.WtBranch != "" && args.Base != nil {
 		here, _ := os.Getwd()
 		if bundle, err = MakeBaseBundle(here, args.WtBranch, *args.Base); err != nil {
 			return 0, err
@@ -1381,7 +1384,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 				return CheckAnswer{}, Fail("%s", reason)
 			}
 		}
-		if args.Placed { // placement never loosens this machine's [billing]: checked here before anything is forwarded
+		// Placement never loosens this machine's [billing]: checked here before anything is forwarded, at a placed
+		// start and at a placed lane's reroute (its PLACEMENT record kept, #407).
+		if args.Placed || args.Placement != nil {
 			if _, err := CheckBilling(&args.RoleArgs, nil); err != nil {
 				return CheckAnswer{}, err
 			}
