@@ -22,6 +22,30 @@ func chainLength(role string) (int, string) {
 	return len(chains.Get(role)), ""
 }
 
+// fallbackLeft is the same-vendor fallback routes (1-based) before the route (1-based index) a review ran on, which
+// its own walk deferred and `lane reroute` walks back to (#415); "" for none.
+func fallbackLeft(role string, record *jsonvalue.Object, index int) string {
+	authors := textList(record.Value("authors"))
+	if len(authors) == 0 {
+		return ""
+	}
+	chains, err := LoadTable(TablePath())
+	if err != nil {
+		return ""
+	}
+	var numbers []string
+	for _, entry := range deferredBefore(chains.Get(role), authors, index) {
+		numbers = append(numbers, fmt.Sprint(entry+1))
+	}
+	if len(numbers) == 0 {
+		return ""
+	}
+	if len(numbers) == 1 {
+		return "route " + numbers[0]
+	}
+	return "routes " + strings.Join(numbers, ", ")
+}
+
 // unrouted is a coordinator-class role with no route here (it starts on explicit --kind, --model and --effort).
 func unrouted(role string) bool {
 	path := TablePath()
@@ -73,7 +97,11 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 			of, ofKnown = int(number), true
 		}
 	}
-	if ofKnown && index >= of {
+	left := ""
+	if ofKnown {
+		left = fallbackLeft(role, record, index)
+	}
+	if ofKnown && index >= of && left == "" {
 		when := ""
 		if unreadable != "" {
 			when = " when it started (the routing table cannot be read here)"
@@ -105,8 +133,15 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 		send = fmt.Sprintf("resends its existing brief (%s, result %s)", jsonvalue.Str(record.Value("brief")),
 			jsonvalue.Str(record.Value("brief_result")))
 	}
-	return fmt.Sprintf("%s Recovery, never automatic: %s reroute %s (it closes %s, runs %s walking the chain from "+
-		"route %d on, and %s).", note, Tool, lane, lane, shared.Join(start), index+1, send)
+	walk := fmt.Sprintf("walking the chain from route %d on", index+1)
+	switch {
+	case left != "" && index >= of:
+		walk = fmt.Sprintf("walking back to %s, the same-vendor fallback its walk deferred", left)
+	case left != "":
+		walk += fmt.Sprintf(", with %s, the same-vendor fallback its walk deferred, before any metered route", left)
+	}
+	return fmt.Sprintf("%s Recovery, never automatic: %s reroute %s (it closes %s, runs %s %s, and %s).", note, Tool,
+		lane, lane, shared.Join(start), walk, send)
 }
 
 // QuotaOnFailure is a wait or watch told that lane failed with detail: the route's marker when that error is a quota

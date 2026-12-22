@@ -28,6 +28,9 @@ func originStore(root, origin string) *Store {
 
 func parseOrigin(value, option string) (string, error) {
 	origin := normalizeRemote(value)
+	if origin == "" && option == "--from" {
+		origin = legacyOrigin(value) // a store under a pre-#428 key the normalization no longer gives still moves
+	}
 	if origin == "" {
 		return "", valueError("%s must be a network origin: a remote URL or host/owner/repo", option)
 	}

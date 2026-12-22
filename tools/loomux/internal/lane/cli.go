@@ -83,6 +83,7 @@ type parsed struct {
 	sendAsOpt                                                               map[string]*cli.Option
 	locateOrigin                                                            string
 	locateStartCwd                                                          bool
+	envMachine                                                              string
 	clone                                                                   CloneArgs
 }
 
@@ -292,6 +293,10 @@ func buildParser() *parsed {
 
 	topic := p.command("help", "what several commands share, by topic", true)
 	topic.Arg(&p.topic, "topic", cli.Optional, "").Choices(append(append([]string{}, TopicsOrder...), "all")...)
+
+	// wt-env push and status's transport (#411): unlisted, the request on stdin, never words.
+	envFiles := p.command("env-files", "", false)
+	envFiles.String(&p.envMachine, "", "--machine")
 
 	inner := p.command("forwarded", "", false)
 	inner.Int(&p.iface, "", "--interface").Required()

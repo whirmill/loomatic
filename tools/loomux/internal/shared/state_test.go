@@ -143,6 +143,9 @@ func TestTailLinesReadsTheLastLinesAcrossABlockBoundary(t *testing.T) {
 // test_write_fully_writes_all_of_a_large_payload_to_a_pipe
 func TestWriteFullyWritesAllOfALargePayloadToAPipe(t *testing.T) {
 	reader, writer, _ := os.Pipe()
+	// Closed here, not left to a finalizer: a later GC closing it would change the descriptor count the kqueue watch
+	// tests take (#425).
+	defer reader.Close()
 	payload := make([]byte, 1<<20)
 	for index := range payload {
 		payload[index] = byte(index * 7)
@@ -162,6 +165,9 @@ func TestWriteFullyWritesAllOfALargePayloadToAPipe(t *testing.T) {
 // in parts (Go's File.Write goes on after each short write; no os.write to patch)
 func TestWriteFullyGoesOnAfterAShortWrite(t *testing.T) {
 	reader, writer, _ := os.Pipe()
+	// Closed here, not left to a finalizer: a later GC closing it would change the descriptor count the kqueue watch
+	// tests take (#425).
+	defer reader.Close()
 	payload := make([]byte, 200_000) // past a pipe's buffer
 	for index := range payload {
 		payload[index] = byte(index)

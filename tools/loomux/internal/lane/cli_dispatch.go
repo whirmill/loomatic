@@ -103,6 +103,8 @@ func (p *parsed) dispatch(command string) (int, error) {
 		return LocateMain(p.locateOrigin, p.machine, p.asJSON)
 	case "clone":
 		return CloneMain(p.clone)
+	case "env-files":
+		return EnvFilesMain(p.envMachine)
 	case "checkpoint":
 		text, err := p.checkpointText()
 		if err != nil {
