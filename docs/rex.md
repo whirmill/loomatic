@@ -231,7 +231,7 @@ tab tooltip comes from terminal escape sequences emitted directly by each agent:
   window has an explicit label (such as a lane tab named by `rex window new`), Rex shows that label
   as the tab header; otherwise it shows the terminal title.
 
-Verified across the four pinned harnesses (2026-12-05, rex 1.0.1; Pi ProgramStatusReporter verified unchanged on 1.9.0 on 2026-12-10, on 1.9.1 on 2026-12-11 on 1.10.0 on 2026-12-21 and on 1.11.0 on 2026-12-22):
+Verified across the four pinned harnesses (2026-12-05, rex 1.0.1; Pi ProgramStatusReporter verified unchanged on 1.9.0 on 2026-12-10, on 1.9.1 on 2026-12-11, on 1.10.0 on 2026-12-21 and on 1.11.0 on 2026-12-22):
 
 | Agent | Native OSC 7501 & title | Notes |
 |---|---|---|

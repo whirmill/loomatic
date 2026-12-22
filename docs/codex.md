@@ -122,7 +122,9 @@ Baseline highlights (`dotfiles/codex/.codex/config.toml` is authoritative):
   that deliberately bills an API key overrides it in `config.local.toml`.
 - `multi_agent` and `multi_agent_v2` are off. The `[agents]` values are inert
   metadata, not routing.
-- Native memories are off; Engram is the shared memory
+- Native memories are off, and so is `features.external_agent_memory_import` (on by default
+  since 0.179.0: the app-server would import Claude's memories without checking `memories`);
+  Engram is the shared memory
   ([shared Engram memory](pi-engram-memory.md)).
 - Lean developer prompt: `personality = "none"` (no built-in personality
   section), `features.plugins` and `features.apps` off (no plugin, connector or
