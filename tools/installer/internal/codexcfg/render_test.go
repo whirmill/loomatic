@@ -285,8 +285,8 @@ trust_level = "trusted"
 		what  string
 	}{{[]string{"approvals_reviewer"}, "user", "approval reviewer"}, {[]string{"approval_policy"}, "never", "approval policy"},
 		{[]string{"sandbox_mode"}, "danger-full-access", "sandbox mode"}, {[]string{"forced_login_method"}, "chatgpt", "login pin"},
-		{[]string{"model"}, "gpt-5.6-terra", "model"}, {[]string{"model_reasoning_effort"}, "high", "effort"},
-		{[]string{"plan_mode_reasoning_effort"}, "high", "plan effort"}, {[]string{"review_model"}, "gpt-5.6-terra", "review model"},
+		{[]string{"model"}, "gpt-6.1-terra", "model"}, {[]string{"model_reasoning_effort"}, "high", "effort"},
+		{[]string{"plan_mode_reasoning_effort"}, "high", "plan effort"}, {[]string{"review_model"}, "gpt-6.1-terra", "review model"},
 		{[]string{"personality"}, "none", "personality"}, {[]string{"features", "plugins"}, false, "plugins"},
 		{[]string{"features", "apps"}, false, "apps"}, {[]string{"features", "multi_agent"}, false, "multi_agent"},
 		{[]string{"features", "goals"}, true, "goals"}, {[]string{"features", "multi_agent_v2"}, false, "multi_agent_v2"},

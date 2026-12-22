@@ -99,11 +99,16 @@ func TestClaudeNativeContractAndExactWhitelist(t *testing.T) {
 		py.Equal(baseline.Value("forceLoginMethod"), "claudeai"), "model and effort")
 	check(py.Equal(baseline.Value("permissions"), py.NewObject("defaultMode", "bypassPermissions", "allow",
 		[]any{"Bash(gh pr merge *)"}, "deny", append([]any{"Agent"}, leanToolsDeny...))), "permissions")
-	check(py.Equal(baseline.Value("fallbackModel"), []any{}) && baseline.Value("fastMode") == false &&
+	// Claude Code never switches models by itself (principle 4): no fallback list, no switch on a flagged message,
+	// no switch when the provider refuses the model.
+	check(py.Equal(baseline.Value("fallbackModel"), []any{}) && baseline.Value("switchModelsOnFlag") == false &&
+		baseline.Value("fastMode") == false &&
 		baseline.Value("autoMemoryEnabled") == false && baseline.Value("attribution") == false, "billing and memory")
 	check(py.Equal(env.Value("ANTHROPIC_API_KEY"), "") && py.Equal(env.Value("ANTHROPIC_AUTH_TOKEN"), "") &&
 		py.Equal(env.Value("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY"), "1") &&
-		py.Equal(env.Value("CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS"), "1"), "env")
+		py.Equal(env.Value("CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS"), "1") &&
+		py.Equal(env.Value("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"), "1") &&
+		py.Equal(env.Value("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"), "1"), "env")
 	check(!baseline.Has("disableBundledSkills"), "disableBundledSkills")
 	check(py.Equal(py.Dict(py.Dict(py.Dict(baseline.Value("pluginConfigs")).Value("cc-plugin-agents-md@builtin")).Value("options")).Value(
 		"instructionFiles"), "claude-md-and-agents-md"), "agents-md plugin")
