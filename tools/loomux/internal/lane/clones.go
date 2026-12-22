@@ -223,6 +223,19 @@ func CloneMain(args CloneArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	credentials := func() (int, error) { // never sent over SSH nor printed
+		return 0, Fail("the clone URL of %s carries credentials (a user or password in it): give a URL without them "+
+			"(%s clone git@host:owner/repo.git --machine %s); nothing was done", origin, Tool, args.Machine)
+	}
+	// a URL given that Git does not clone from as written (an uppercase scheme) is refused, never replaced by this
+	// machine's clone's
+	if checkout == "" && url == "" && strings.Contains(args.Origin, "://") {
+		if clones.HasCredentials(args.Origin) {
+			return credentials()
+		}
+		return 0, Fail("%s is no clone URL Git reads as written: spell its scheme in lowercase (https://, ssh://, "+
+			"git://); nothing was done", jsonvalue.Quote(clones.Redact(args.Origin)))
+	}
 	several := 0
 	if checkout == "" {
 		here, err := localClones(origin)
@@ -235,9 +248,8 @@ func CloneMain(args CloneArgs) (int, error) {
 		}
 		several = len(here.Paths)
 	}
-	if clones.HasCredentials(url) { // never sent over SSH nor printed
-		return 0, Fail("the clone URL of %s carries credentials (a user or password in it): give a URL without them "+
-			"(%s clone git@host:owner/repo.git --machine %s); nothing was done", origin, Tool, args.Machine)
+	if clones.HasCredentials(url) {
+		return credentials()
 	}
 	if url == "" && several > 1 {
 		return 0, Fail("%d clones of %s here (%s): none is the one to take its clone URL from: give the URL or the "+
@@ -406,13 +418,15 @@ type cloneClaim struct {
 	err           error
 }
 
-// keep is the clone made: the directory stays whatever happens next.
-func (c *cloneClaim) keep() {
+// keep is the clone made: the directory stays whatever happens next. False when a stop removed it first: the stop
+// owns the process from then on.
+func (c *cloneClaim) keep() bool {
 	c.Lock()
 	defer c.Unlock()
 	if !c.settled {
 		c.settled, c.kept = true, true
 	}
+	return c.kept
 }
 
 // remove removes the claimed directory unless it was kept (once; a Git process killed a moment ago may still be
@@ -440,6 +454,9 @@ func (c *cloneClaim) left() string {
 	return "nothing was kept"
 }
 
+// cloneStage is a seam: the tests' stop that lands between the clone and its keep ("cloned").
+var cloneStage = func(stage string) {}
+
 // cloneHere is the target's side of `lane clone`: never over an existing directory or beside an existing clone of
 // the same origin, the forge remotes the coordinator sent, the origin verified, then LFS objects and submodules.
 func cloneHere(args CloneArgs) (int, error) {
@@ -451,7 +468,10 @@ func cloneHere(args CloneArgs) (int, error) {
 	}
 	var remotes []clones.Remote
 	for _, item := range args.Remotes {
-		name, remoteURL, _ := strings.Cut(item, "=")
+		name, remoteURL, found := strings.Cut(item, "=")
+		if !found { // never sent so by a coordinator: the whole item may be a URL with credentials
+			return 0, Fail("--with-remote %s is no NAME=URL; nothing was done", jsonvalue.Quote(clones.Redact(item)))
+		}
 		remote := clones.Remote{Name: name, URL: remoteURL}
 		if !clones.ForgeRemote(remote, origin) {
 			return 0, Fail("--with-remote %s is no forge remote of %s (a network URL on %s); nothing was done",
@@ -488,10 +508,20 @@ func cloneHere(args CloneArgs) (int, error) {
 	if err != nil {
 		return 0, Fail("%s; nothing was done", err)
 	}
+	// The claim and its cleanup are made under stopMu: a stop either came first (nothing is made, the stop owns the
+	// process) or finds the cleanup in AtStop.
+	stopMu.Lock()
+	if Stopping {
+		stopMu.Unlock()
+		awaitStop()
+		return 0, nil
+	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0o777); err != nil {
+		stopMu.Unlock()
 		return 0, Fail("cannot make %s: %s; nothing was done", filepath.Dir(destination), osErrorText(err))
 	}
 	if err := os.Mkdir(destination, 0o777); err != nil { // the claim: an existing path is never overwritten
+		stopMu.Unlock()
 		if errors.Is(err, os.ErrExist) {
 			return 0, Fail("%s exists on %s and is no clone of %s (its origin: %s): it is never overwritten or "+
 				"moved; nothing was done", destination, existing.Machine, origin, describeOrigin(destination))
@@ -512,11 +542,16 @@ func cloneHere(args CloneArgs) (int, error) {
 			fmt.Fprintf(stderr, "%s clone: stopped; the clone %s stays, finish it by hand\n", Tool, destination)
 		}
 	})
+	stopMu.Unlock()
 	deadline := time.Now().Add(time.Duration(args.TimeoutMin * float64(time.Minute)))
 	if _, err := cloneGit(deadline, "clone", "--quiet", "--", url, destination); err != nil {
 		return 0, Fail("%s; %s", err, claim.left())
 	}
-	claim.keep()
+	cloneStage("cloned")
+	if !claim.keep() { // a stop removed it meanwhile: nothing more touches it, the stop handler ends the process
+		awaitStop()
+		return 0, nil
+	}
 	report.Set("created", true)
 	if got := clones.Normalize(clones.OriginURL(destination)); got != origin {
 		return finish(1, destination, fmt.Sprintf("%s clone: %s was cloned into %s, but its origin reads as %s: "+

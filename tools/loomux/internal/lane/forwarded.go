@@ -419,7 +419,7 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	Overlay = overlay
 	lanes := namedLanes(envelope)
 	if envelope.Held {
-		AtStop = append(AtStop, func() { forwardedCleanup(scratch, lanes) })
+		atStop(func() { forwardedCleanup(scratch, lanes) })
 		installStop(func(sig os.Signal) {
 			runAtStop()
 			os.Exit(128 + int(sig.(syscall.Signal)))
