@@ -23,7 +23,27 @@ type RoutePlan struct {
 	FirstWhys []string
 	Listed    bool           // a review's explicit --kind pi --model <listed review model> (#370)
 	Skip      map[int]string // entries (0-based) a walk skips: of the review's authors' vendor (#415)
+	// Order is a review walk's entries (0-based) in the order it tries them, nil for the chain's from First: a
+	// same-vendor fallback entry (Deferred) goes after every other subscription entry and before the metered ones
+	// (#415).
+	Order    []int
+	Deferred map[int]bool
 }
+
+// WalkOrder is the entries (0-based) an auto plan's walk tries, in order.
+func (p *RoutePlan) WalkOrder() []int {
+	if p.Order != nil {
+		return p.Order
+	}
+	var out []int
+	for index := p.First; index < len(p.Routes); index++ {
+		out = append(out, index)
+	}
+	return out
+}
+
+// sameVendorWhy is what the FALLBACK: line and the record say of a same-vendor fallback taken (#415).
+const sameVendorWhy = "same-vendor fallback: no cross-vendor subscription route available"
 
 // Primary is entry 1.
 func (p *RoutePlan) Primary() Route { return p.Routes[0] }
@@ -71,6 +91,7 @@ type RoleArgs struct {
 	WalkFrom            int
 	WalkEarlier         []string
 	WalkWhy             string
+	WalkSkipped         []skip // a reroute's recorded skips (route and why), told apart by route on a reordered walk
 	RoutePlan           *RoutePlan
 	BillingPlan         *BillingPlan
 	For, Author         []string // a review's --for and --author, as given
@@ -151,18 +172,84 @@ func skipAuthors(args *RoleArgs, plan *RoutePlan) error {
 				plan.Role, plan.Routes[0].Shown(), named, plan.OffReason, never)
 		}
 	default:
-		plan.Skip = map[int]string{}
+		plan.Skip, plan.Deferred = map[int]string{}, map[int]bool{}
+		var walked, deferred, metered []int
+		for _, index := range deferredBefore(plan.Routes, args.Authors, plan.First) {
+			deferred = append(deferred, index)
+		}
 		for index := plan.First; index < len(plan.Routes); index++ {
-			if same(index) {
-				plan.Skip[index] = authorsWhy(ModelVendor(plan.Routes[index].Model))
+			route := plan.Routes[index]
+			switch {
+			case same(index) && route.SameVendorFallback:
+				deferred = append(deferred, index)
+			case same(index):
+				plan.Skip[index] = authorsWhy(ModelVendor(route.Model))
+				walked = append(walked, index)
+			case meteredEntry(route):
+				metered = append(metered, index)
+			default:
+				walked = append(walked, index)
 			}
 		}
-		if len(plan.Skip) == len(plan.Routes)-plan.First {
+		for _, index := range deferred {
+			plan.Deferred[index] = true
+		}
+		plan.Order = append(append(walked, deferred...), metered...)
+		if len(plan.Skip) == len(plan.Order) {
 			return Fail("role %s: every route of its chain in %s left to walk is of the authors' %s: %s", plan.Role,
 				plan.Path, named, never)
 		}
+		reordered := false
+		for index, route := range plan.Routes {
+			reordered = reordered || route.SameVendorFallback && same(index)
+		}
+		if reordered && plan.First > 0 {
+			// The lane's own walk may have tried its entries out of the chain's order: its skips are told apart by
+			// route, never by position.
+			plan.FirstWhys = earlierByRoute(plan, args.WalkSkipped)
+		}
 	}
 	return nil
+}
+
+// deferredBefore is a reroute's same-vendor fallback entries before the one the lane failed on (first-1, 0-based),
+// walked again: the lane's own walk deferred them and never tried them, as it ran on a cross-vendor subscription
+// entry. When it ran on a fallback or a metered entry, every earlier fallback was tried before it: none (#415).
+func deferredBefore(chain []Route, authors []string, first int) []int {
+	failed := first - 1
+	if failed < 0 || failed >= len(chain) {
+		return nil
+	}
+	theirs := func(route Route) bool { return contains(authors, ModelVendor(route.Model)) }
+	if theirs(chain[failed]) || meteredEntry(chain[failed]) {
+		return nil
+	}
+	var out []int
+	for index := 0; index < failed; index++ {
+		if chain[index].SameVendorFallback && theirs(chain[index]) {
+			out = append(out, index)
+		}
+	}
+	return out
+}
+
+// earlierByRoute is a reroute's whys of the entries before plan.First when its lane's walk was reordered: each
+// recorded skip found by its route (a chain's entries are distinct), "not taken before route N" for the others, the
+// reroute's own why last; a fallback entry walked again keeps none (it is walked, not skipped).
+func earlierByRoute(plan *RoutePlan, recorded []skip) []string {
+	failed := plan.FirstWhys[len(plan.FirstWhys)-1]
+	whys := make([]string, 0, plan.First)
+	for index := 0; index < plan.First-1; index++ {
+		why := fmt.Sprintf("not taken before route %d", plan.First)
+		for _, item := range recorded {
+			if item.route.Same(plan.Routes[index]) {
+				why = item.why
+				break
+			}
+		}
+		whys = append(whys, why)
+	}
+	return append(whys, failed)
 }
 
 // rolePlan is Plan before the authors' vendor is skipped.
@@ -249,7 +336,8 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return nil, Fail("--kind %s differs from role %s's kind %s in %s: its model and effort belong to that kind; "+
 			"drop --role and pass --kind/--model/--effort instead", args.Kind, role, first.Kind, path)
 	}
-	primary := Route{Role: role, Kind: first.Kind, Model: first.Model, Effort: first.Effort}
+	primary := Route{Role: role, Kind: first.Kind, Model: first.Model, Effort: first.Effort,
+		SameVendorFallback: first.SameVendorFallback}
 	if args.HasModel {
 		primary.Model, primary.EmptyModel = args.Model, args.Model == ""
 	}
@@ -269,7 +357,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	}
 	routes := append([]Route{primary}, chain[1:]...)
 	if args.WalkFrom > 0 {
-		if off != "" || args.WalkFrom >= len(chain) {
+		if off != "" || args.WalkFrom >= len(chain) && len(deferredBefore(chain, args.Authors, args.WalkFrom)) == 0 {
 			return nil, Fail("role %s's chain in %s has no route after route %d/%d: nothing to walk on to (--route N "+
 				"starts a given entry)", role, path, args.WalkFrom, len(chain))
 		}

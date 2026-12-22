@@ -22,6 +22,20 @@ func chainLength(role string) (int, string) {
 	return len(chains.Get(role)), ""
 }
 
+// fallbackLeft is whether a review that ran on the last route (1-based index) of its role's chain still has a
+// same-vendor fallback before it, which its own walk deferred and `lane reroute` walks to (#415).
+func fallbackLeft(role string, record *jsonvalue.Object, index int) bool {
+	authors := textList(record.Value("authors"))
+	if len(authors) == 0 {
+		return false
+	}
+	chains, err := LoadTable(TablePath())
+	if err != nil {
+		return false
+	}
+	return len(deferredBefore(chains.Get(role), authors, index)) > 0
+}
+
 // unrouted is a coordinator-class role with no route here (it starts on explicit --kind, --model and --effort).
 func unrouted(role string) bool {
 	path := TablePath()
@@ -73,7 +87,7 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 			of, ofKnown = int(number), true
 		}
 	}
-	if ofKnown && index >= of {
+	if ofKnown && index >= of && !fallbackLeft(role, record, index) {
 		when := ""
 		if unreadable != "" {
 			when = " when it started (the routing table cannot be read here)"

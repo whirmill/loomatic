@@ -2,7 +2,9 @@ package lane
 
 // Author-aware review (#415): a review start names the authors of the work it reviews (--for <lane>, --author
 // <vendor>), and no route of the authors' vendor is taken, on the walk or on a pinned path (docs/principles.md,
-// principle 8). The vendor of a route is its model's family, whatever the harness: agy serves gemini and claude models.
+// principle 8), but a chain entry marked same_vendor_fallback, which the walk takes only once no cross-vendor
+// subscription entry is eligible, before any metered one (owner, 2026-12-22). The vendor of a route is its model's
+// family, whatever the harness: agy serves gemini and claude models.
 
 import (
 	"fmt"

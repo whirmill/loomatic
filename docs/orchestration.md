@@ -358,7 +358,23 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review model); a listed review model whose
   vendor cannot be told (an unknown family, or two vendors) is refused too. A chain left with none is refused, naming
   the authors. A forwarded start of a review-class role is checked again where it runs: it needs its authors, and a
-  model of a known vendor other than theirs (a coordinator older than #415 is refused there). The start record (and a
+  model of a known vendor other than theirs (a coordinator older than #415 is refused there).
+- **The same-vendor fallback (owner, 2026-12-22; #415).** A review-class chain entry may carry
+  `same_vendor_fallback = true` (a boolean; on a review-class role's subscription entry of a
+  `[[roles.<role>.routes]]` chain only, else the table is refused). The owner marks higher-tier models only; the code
+  ranks no tiers. Of the authors' vendor, such an entry is not skipped but deferred: the walk (start and `lane
+  reroute`) tries every other subscription entry first, in chain order, then the flagged ones, then the metered ones,
+  wherever the flagged entry sits in the chain. So it is taken only when no cross-vendor subscription entry is
+  eligible (each one marked, failed its login or hit its quota at startup, or of the authors' vendor), and always
+  before a metered route. An unflagged entry of their vendor is skipped as above; of another vendor the flag changes
+  nothing. Taken, its `FALLBACK:` line ends `same-vendor fallback: no cross-vendor subscription route available`
+  (also when it is entry 1), and the record's `route` has `same_vendor_fallback: true` and that `note` (`lane status`
+  and `lane result` say it). `lane reroute` of a review that ran on a cross-vendor subscription entry walks back to a
+  flagged entry before it (one it ran on, or one before a fallback or metered entry it ran on, was tried already).
+  Pinned paths refuse a flagged entry of the authors' vendor as any other; the coverage check never counts it; a
+  forwarded start accepts a route of the authors' vendor only when its envelope's `taken` says the coordinator's walk
+  took it as the fallback (`same_vendor_fallback: true`, routed, no explicit flag, no pin), and refuses it otherwise.
+  `lane route` shows the flag on the entry. The start record (and a
   forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute` passes the authors again (`--author`) and
   keeps `review_for` as recorded, never resolving `--for` again; a review recorded without authors is not rerouted
   (start it again). The table is checked at load: every entry of a review-class chain must have its vendor told by its
