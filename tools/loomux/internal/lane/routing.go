@@ -73,11 +73,13 @@ func (b Billing) lists(entry Listed) bool {
 // EmptyModel: an explicit --model given empty, kept given as Python's take keeps it (Pi refuses it; a forwarded
 // start passes it on instead of taking the role's model there). SameVendorFallback: a review-class chain entry the
 // owner marked same_vendor_fallback = true (#415): of the authors' vendor, a walk takes it only once no cross-vendor
-// subscription entry is eligible, before any metered one.
+// subscription entry is eligible, before any metered one; sameVendorSet: the entry names the key, true or false (only
+// a review-class role's subscription entry may).
 type Route struct {
 	Role, Kind, Model, Effort string
 	EmptyEffort, EmptyModel   bool
 	SameVendorFallback        bool
+	sameVendorSet             bool
 }
 
 // Same is whether two routes are the same harness, model and effort.
@@ -175,8 +177,8 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 				"there is the user's decision)", where, effort, maxEffort)
 		}
 	}
-	flagged := false
-	if entry.Has(sameVendorKey) {
+	flagged, set := false, entry.Has(sameVendorKey)
+	if set {
 		value, isBool := entry.Value(sameVendorKey).(bool)
 		if !isBool {
 			return Route{}, Fail("%s: %s must be true or false, not %s", where, sameVendorKey,
@@ -184,7 +186,8 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 		}
 		flagged = value
 	}
-	return Route{Role: role, Kind: kind, Model: model, Effort: effort, SameVendorFallback: flagged}, nil
+	return Route{Role: role, Kind: kind, Model: model, Effort: effort, SameVendorFallback: flagged,
+		sameVendorSet: set}, nil
 }
 
 // orchestratorRefusal refuses an agy orchestrator model, which hands execution to other models inside the session: an
@@ -326,12 +329,12 @@ func checkedOrder(where, role string, chain []Route) error {
 	return nil
 }
 
-// checkedSameVendor refuses a same_vendor_fallback = true entry outside a review-class role (only a review is ever of
+// checkedSameVendor refuses same_vendor_fallback, true or false, outside a review-class role (only a review is ever of
 // its authors' vendor or not) or on a metered entry (the fallback is a subscription route taken before any metered
 // one, never a metered route moved ahead of the others).
 func checkedSameVendor(where, role, class string, chain []Route) error {
 	for number, route := range chain {
-		if !route.SameVendorFallback {
+		if !route.sameVendorSet {
 			continue
 		}
 		at := fmt.Sprintf("%s.routes] entry %d (%s)", trimBracket(where), number+1, route.Shown())

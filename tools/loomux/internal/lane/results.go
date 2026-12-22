@@ -144,7 +144,11 @@ func RouteText(role any, route *jsonvalue.Object) string {
 		how = "skipped " + strings.Join(parts, "; ")
 	}
 	if route.Value("same_vendor_fallback") == true {
-		how += "; " + sameVendorWhy
+		if len(skipped) == 0 && !route.Truthy("by") {
+			how = sameVendorWhy // as the FALLBACK: line says it: nothing skipped before it
+		} else {
+			how += "; " + sameVendorWhy
+		}
 	}
 	index, of := "?", "?"
 	if value, ok := route.Get("index"); ok {

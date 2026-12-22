@@ -235,6 +235,26 @@ func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 	return record
 }
 
+// withDeferred is a walk's skips as the start taking index reports them: with every same-vendor fallback before index
+// in the chain that the walk deferred and has not tried (left: the walk's entries after index), last, so a route
+// taken after one says why it was passed over (#415).
+func withDeferred(plan *RoutePlan, left []int, index int, skipped []skip) []skip {
+	passed := append([]skip{}, skipped...)
+	for _, later := range left {
+		if plan.Deferred[later] && later < index {
+			route := plan.Routes[later]
+			passed = append(passed, skip{route, deferredWhy(ModelVendor(route.Model))})
+		}
+	}
+	return passed
+}
+
+// deferredWhy is why a walk passed over a same-vendor fallback it deferred (#415).
+func deferredWhy(vendor string) string {
+	return "vendor " + vendor + " is the authors': deferred until no cross-vendor subscription route is available " +
+		"(principle 8)"
+}
+
 // sameVendorTaken is whether an auto walk takes index as its same-vendor fallback (#415).
 func sameVendorTaken(plan *RoutePlan, index int) bool {
 	return plan.Mode == "auto" && plan.Deferred[index]
@@ -316,7 +336,7 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 			skipped = append(skipped, skip{plan.Routes[index], why})
 		}
 	}
-	for _, index := range order {
+	for at, index := range order {
 		route := plan.Routes[index]
 		if why, ok := plan.Skip[index]; ok {
 			skipped = append(skipped, skip{route, why})
@@ -327,7 +347,8 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 			continue
 		}
 		Take(&args.RoleArgs, route)
-		args.RouteTaken = TakenRecord(plan, index, skipped)
+		passed := withDeferred(plan, order[at+1:], index, skipped)
+		args.RouteTaken = TakenRecord(plan, index, passed)
 		answer, err := check(args)
 		if err != nil {
 			switch {
@@ -343,8 +364,7 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 			}
 			return answer, err
 		}
-		shown, at := append([]skip{}, skipped...), index
-		err = goOn(answer, func() { announce(plan, at, shown, answer) })
+		err = goOn(answer, func() { announce(plan, index, passed, answer) })
 		if isKind(err, startupQuotaErr) {
 			fmt.Fprintf(stdout, "%s; the walk goes on\n", errText(err))
 			skipped = append(skipped, skip{route, asLane(err).Reason})
@@ -1541,7 +1561,7 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
-	if err := forwardedReviewRefusal(args, forwardedSameVendor(route)); err != nil {
+	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route)); err != nil {
 		return err
 	}
 	if args.Role != "" {
@@ -1557,8 +1577,13 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 
 // forwardedSameVendor is whether a forwarded start's envelope says the coordinator's walk took its route as the
 // same-vendor fallback (#415): its taken entry says so, on a routed start with no explicit flag and no pin; anything
-// else (an envelope from a binary before it, a pinned or explicit start) is no fallback, so fails closed.
-func forwardedSameVendor(route *jsonvalue.Object) bool {
+// else (an envelope from a binary before it, a pinned or explicit start) is no fallback, so fails closed. Whatever the
+// envelope says, the fallback is a fresh subscription route: never on --resume (a pin of its own harness) and never
+// a metered route (checkedSameVendor refuses the flag there in a table).
+func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object) bool {
+	if args.Resume != nil || meteredEntry(Route{Kind: args.Kind, Model: args.Model}) {
+		return false
+	}
 	taken, ok := route.Value("taken").(*jsonvalue.Object)
 	if !ok || taken.Value("same_vendor_fallback") != true || taken.Has("by") || route.Value("routed") != true {
 		return false

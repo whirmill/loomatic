@@ -182,6 +182,10 @@ func skipAuthors(args *RoleArgs, plan *RoutePlan) error {
 			switch {
 			case same(index) && route.SameVendorFallback:
 				deferred = append(deferred, index)
+			case same(index) && meteredEntry(route):
+				// Skipped where a walk reaches it: among the metered entries, after the deferred fallback.
+				plan.Skip[index] = authorsWhy(ModelVendor(route.Model))
+				metered = append(metered, index)
 			case same(index):
 				plan.Skip[index] = authorsWhy(ModelVendor(route.Model))
 				walked = append(walked, index)

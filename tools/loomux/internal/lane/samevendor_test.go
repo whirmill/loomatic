@@ -7,6 +7,7 @@ package lane
 // the coverage check never counts it.
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -390,5 +391,124 @@ func TestRouteShowsTheSameVendorFallbackFlag(t *testing.T) {
 	if asJSON.code != 0 || rows[0].(*jsonvalue.Object).Value("same_vendor_fallback") != true ||
 		rows[1].(*jsonvalue.Object).Has("same_vendor_fallback") {
 		t.Fatal(asJSON)
+	}
+}
+
+// Review fixes of #415 (PR B4).
+
+const deferredNote = "vendor anthropic is the authors': deferred until no cross-vendor subscription route is available " +
+	"(principle 8)"
+
+// A cross-vendor route taken after a flagged entry the walk deferred names it among the skips: the FALLBACK: line and
+// the record never fall back to "None" or "?".
+func TestARouteTakenAfterADeferredFallbackNamesItOnHerdr(t *testing.T) {
+	l, table := sameVendorStart(t, fableFallback+geminiReview+codexReview)
+	done := l.start("rev-a", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table)
+	want := "FALLBACK: role review: claude / claude-fable-5-2 / high -> route 2/3 pi / google-ai-ultra/gemini-4-neon: " +
+		"skipped claude / claude-fable-5-2 / high (" + deferredNote + ")"
+	if line := fallbackLine(done.stdout); done.code != 0 || line != want {
+		t.Fatalf("%q %s", line, done)
+	}
+	object, _ := jsonvalue.Loads(fileText(l.lanes() + "/rev-a/.meta/lane.json"))
+	route := object.(*jsonvalue.Object).Object("route")
+	if text := RouteText("review", route); text != "FALLBACK of role review: route 2/3, skipped claude / "+
+		"claude-fable-5-2 / high ("+deferredNote+")" || route.Has("same_vendor_fallback") {
+		t.Fatal(text)
+	}
+	// Taken after a skip too: the deferred entry comes last, after the walk's own skips.
+	l.markQuota(table, "pi/google-ai-ultra/gemini-4-neon")
+	done = l.start("rev-b", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table)
+	if line := fallbackLine(done.stdout); done.code != 0 || !strings.Contains(line, "-> route 3/3 codex / gpt-6.1-sol: "+
+		"skipped pi / google-ai-ultra/gemini-4-neon (quota marker ") || !strings.HasSuffix(line, "); claude / "+
+		"claude-fable-5-2 / high ("+deferredNote+")") {
+		t.Fatalf("%q %s", line, done)
+	}
+}
+
+// A record of a fallback taken with nothing skipped before it reads as the FALLBACK: line said it.
+func TestRouteTextOfAFallbackWithNoSkipNamesOnlyTheFallback(t *testing.T) {
+	route := jsonvalue.NewObject("index", 1, "of", 3, "skipped", []any{}, "same_vendor_fallback", true, "note",
+		sameVendorNote)
+	if text := RouteText("review", route); text != "FALLBACK of role review: route 1/3, "+sameVendorNote {
+		t.Fatal(text)
+	}
+}
+
+// Whatever the envelope says, a forwarded same-vendor route is never resumed nor metered.
+func TestAForwardedSameVendorFallbackIsNeverResumedNorMeteredOnHerdr(t *testing.T) {
+	f := newForward(t)
+	os.MkdirAll(f.base+"/peer-config/loomux", 0o755)
+	os.WriteFile(f.base+"/peer-config/loomux/routing.toml", []byte(peerRoutes+"\n[billing]\nmetered = \"allow\"\n"), 0o644)
+	start := map[string]any{"role": "review", "routed": true, "explicit": []any{}, "authors": []any{"anthropic"},
+		"taken": map[string]any{"index": 1, "of": 3, "skipped": []any{}, "same_vendor_fallback": true, "note": sameVendorNote}}
+	for _, test := range []struct{ argv []string }{
+		{[]string{"start", "fix-x", "--kind", "claude", "--model", "claude-fable-5-2", "--resume", "sess-1", "--cwd",
+			f.worktree}},
+		{[]string{"start", "fix-x", "--kind", "pi", "--model", "openrouter-alt/anthropic/claude-fable-5-2", "--cwd",
+			f.worktree}},
+	} {
+		model := test.argv[5]
+		f.nothingStarted(f.forwardedThere(test.argv, start, nil), "the forwarded review start of fix-x: model "+model+
+			" is of the authors' vendor anthropic")
+	}
+}
+
+// Rerouting back to a deferred fallback, the recovery hint names it, never a route past the chain's end.
+func TestRecoveryNamesTheDeferredFallbackItWalksBackToOnHerdr(t *testing.T) {
+	l, table := sameVendorStart(t, fableFallback+geminiReview+codexReview)
+	l.markQuota(table, "pi/google-ai-ultra/gemini-4-neon")
+	if done := l.start("rev-p", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table); done.code != 0 ||
+		l.record("rev-p")["kind"] != "codex" {
+		t.Fatal(done)
+	}
+	t.Setenv("XDG_CONFIG_HOME", l.base+"/config")
+	object, _ := jsonvalue.Loads(fileText(l.lanes() + "/rev-p/.meta/lane.json"))
+	if hint := Recovery("rev-p", object.(*jsonvalue.Object)); strings.Contains(hint, "route 4") ||
+		!strings.Contains(hint, "walking back to route 1, the same-vendor fallback its walk deferred, and ") {
+		t.Fatal(hint)
+	}
+	// Mid-chain: the walk goes on from the next route, the deferred fallback before any metered one.
+	m, mtable := sameVendorStart(t, fableFallback+geminiReview+codexReview+meteredReview)
+	if done := m.start("rev-q", []string{"--role", "review", "--author", "anthropic", "--cwd", m.cwd}, mtable); done.code != 0 ||
+		m.record("rev-q")["kind"] != "pi" {
+		t.Fatal(done)
+	}
+	t.Setenv("XDG_CONFIG_HOME", m.base+"/config")
+	object, _ = jsonvalue.Loads(fileText(m.lanes() + "/rev-q/.meta/lane.json"))
+	if hint := Recovery("rev-q", object.(*jsonvalue.Object)); !strings.Contains(hint, "walking the chain from route 3 "+
+		"on, with route 1, the same-vendor fallback its walk deferred, before any metered route, and ") {
+		t.Fatal(hint)
+	}
+}
+
+// The key is refused wherever it means nothing, false as well as true.
+func TestTheSameVendorFallbackKeyIsRefusedFalseToo(t *testing.T) {
+	r := newRoutingTables(t)
+	for _, test := range [][2]string{
+		{"[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = false\n",
+			"[roles.ops.routes] entry 1 (claude / claude-fable-5-2): same_vendor_fallback is a review-class role's " +
+				"key only (role ops is of class read)"},
+		{fallbackTable + geminiReview + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = " +
+			"\"openrouter-alt/openai/model-a\"\nsame_vendor_fallback = false\n",
+			"same_vendor_fallback is refused on a metered entry"},
+	} {
+		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
+			t.Errorf("%q: %v", test[0], err)
+		}
+	}
+}
+
+// An unflagged metered entry of the authors' vendor is skipped among the metered ones, after the deferred fallback.
+func TestAMeteredEntryOfTheAuthorsVendorIsSkippedAfterTheDeferredFallback(t *testing.T) {
+	r := newRoutingTables(t)
+	anthropicMetered := "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/anthropic/claude-fable-5-2\"\n\n" +
+		"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"anthropic/claude-fable-5-2\"\n\n"
+	plan, err := Plan(&RoleArgs{Role: "review", Author: []string{"anthropic"}},
+		r.table(fallbackTable+fableFallback+geminiReview+anthropicMetered+meteredReview))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, skipped := plan.Skip[2]; !equalInts(plan.WalkOrder(), []int{1, 0, 2, 3}) || !skipped {
+		t.Fatal(plan.WalkOrder(), plan.Skip)
 	}
 }
