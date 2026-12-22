@@ -72,7 +72,7 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return 0, QuotaMain(p.quota)
 	case "route":
-		return 0, RouteMain(p.role, p.asJSON)
+		return 0, RouteMain(p.role, p.routeRoleArg.Given(), p.asJSON)
 	case "read":
 		if p.linesOpt.Given() && p.lines <= 0 {
 			return 0, argError("--lines must be positive")
@@ -182,7 +182,7 @@ func (p *parsed) forwardLaneCommand(command string, record *jsonvalue.Object) (i
 func (p *parsed) startArgs() *StartArgs {
 	args := p.start
 	args.Kind, args.HasKind = p.kind, p.kindOpt.Given()
-	args.Role = p.role
+	args.Role, args.HasRole = p.role, p.roleOpt.Given()
 	args.Model, args.HasModel = p.model, p.modelOpt.Given()
 	args.Effort, args.HasEffort = p.effort, p.effortOpt.Given()
 	if p.routeOpt.Given() {
@@ -225,7 +225,14 @@ func (p *parsed) startMain(args *StartArgs) (int, error) {
 			return 0, err
 		}
 	}
-	if reason := DepthRefusal(args.Name, args.Role); reason != "" {
+	if Forwarded == nil && (args.Role != "" || args.HasRole) {
+		class, err := ResolveClass(args.Role, "")
+		if err != nil {
+			return 0, err
+		}
+		args.Class = class
+	}
+	if reason := DepthRefusal(args.Name, args.Class); reason != "" {
 		return 0, Fail("%s", reason)
 	}
 	if AsyncList() {

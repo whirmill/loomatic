@@ -18,7 +18,7 @@ start record names its backend and every command on it goes there.
   but a later entry of a role's declared route chain (metered only when listed; `FALLBACK:`, `lane route`); an
   unavailable or logged-out target is a blocker. A lane that failed on its quota is restarted only by your
   `lane reroute <name>`, which its failed outcome names.
-- `lane start <name> --role writer|review|ops --cwd <worktree>` routes by the machine's table
+- `lane start <name> --role <role> --cwd <worktree>` routes by the machine's table (`lane route`)
   (else `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win, but a review takes only its chain's
   routes, `--route N`, or `--kind pi --model <listed>`) and prints the model line: check it
   before prompting. Exit code 3 is a startup dialog: handle it as under Questions. Full access removes prompts, not limits.

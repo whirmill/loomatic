@@ -75,9 +75,9 @@ func AgentArgs(kind, model, effort string, trusted []string, window string) []st
 // AutocompactWindow is a non-coordinator Claude lane's context window on Opus (#142).
 const AutocompactWindow = "600k"
 
-// Autocompact is the lane's `--autocompact` window ("" for none).
-func Autocompact(kind, model, role string) string {
-	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && role != "coordinator" {
+// Autocompact is the lane's `--autocompact` window ("" for none); class is its role's class.
+func Autocompact(kind, model, class string) string {
+	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && class != ClassCoordinator {
 		return AutocompactWindow
 	}
 	return ""
@@ -547,20 +547,20 @@ func CapCheck(name string, force bool, report *jsonvalue.Object) (string, error)
 }
 
 // LaneDepth are the new lane's depth fields: one deeper than its coordinator (a coordinator lane, its `parent`, or a
-// root); `orchestrate` only with role coordinator.
-func LaneDepth(role string) *jsonvalue.Object {
+// root); `orchestrate` only with a coordinator-class role.
+func LaneDepth(class string) *jsonvalue.Object {
 	fields := jsonvalue.NewObject("depth", 1)
 	if Sub != nil {
 		fields = jsonvalue.NewObject("depth", Sub.Depth+1, "parent", Sub.Name)
 	}
-	if role == "coordinator" {
+	if class == ClassCoordinator {
 		fields.Set("orchestrate", true)
 	}
 	return fields
 }
 
-// DepthRefusal is why this start goes deeper than LANE_MAX_DEPTH allows ("" for none).
-func DepthRefusal(name, role string) string {
+// DepthRefusal is why this start goes deeper than LANE_MAX_DEPTH allows ("" for none); class is its role's class.
+func DepthRefusal(name, class string) string {
 	limit, ok := MaxDepth()
 	if !ok {
 		return fmt.Sprintf("%s: LANE_MAX_DEPTH is not a whole number >= 0; nothing was started (unset it for the "+
@@ -574,7 +574,7 @@ func DepthRefusal(name, role string) string {
 		return fmt.Sprintf("%s: %s is at depth %d, beyond LANE_MAX_DEPTH=%d, so it starts no lanes; start %s from a "+
 			"root coordinator or a coordinator lane above it", name, who, depth, limit, name)
 	}
-	if role == "coordinator" && depth+1 > limit {
+	if class == ClassCoordinator && depth+1 > limit {
 		where := ""
 		if Sub != nil {
 			where = "from a root coordinator, or "
@@ -935,7 +935,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if args.Resume != nil {
 		resume = *args.Resume
 	}
-	window := Autocompact(args.Kind, args.Model, args.Role)
+	window := Autocompact(args.Kind, args.Model, args.Class)
 	argv := []string{args.Kind}
 	if resume != "" {
 		resumed, err := ResumeArgv(args.Kind, resume)
@@ -1008,7 +1008,7 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 		data.Set("autocompact", window)
 	}
 	if args.Role != "" {
-		data.Set("role", args.Role)
+		data.Set("role", args.Role).Set("role_class", args.Class)
 	}
 	if len(args.Authors) > 0 {
 		data.Set("authors", stringsAny(args.Authors))
@@ -1016,7 +1016,7 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	if len(args.ReviewFor) > 0 {
 		data.Set("review_for", stringsAny(args.ReviewFor))
 	}
-	data.Update(LaneDepth(args.Role))
+	data.Update(LaneDepth(args.Class))
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
 	}
@@ -1181,7 +1181,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if args.ShareCwd {
 			argv = append(argv, "--share-cwd")
 		}
-		route := jsonvalue.NewObject("role", strOrNone(args.Role), "trust", trust)
+		route := jsonvalue.NewObject("role", strOrNone(args.Role), "role_class", strOrNone(args.Class), "trust", trust)
 		route.Update(ParentRoute())
 		route.Set("taken", nilObject(args.RouteTaken))
 		explicit := []any{}
@@ -1273,6 +1273,33 @@ func ParentRoute() *jsonvalue.Object {
 		"generation", record.Value("generation")))
 }
 
+// forwardedClass is a forwarded start's role class: the one its envelope names (the coordinator's table resolved it),
+// else the built-in role's (an envelope from a binary before classes); an unknown role, a role name or class out of
+// shape, a role named like a harness (as ReadTable refuses it), or one an anchor refuses, is refused.
+func forwardedClass(role, given any) (string, error) {
+	text, ok := role.(string)
+	class, named := given.(string)
+	if !named {
+		class = DefaultClasses[text]
+	}
+	_, harness := Access[text]
+	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && !harness &&
+		contains(RoleClasses, class) && (given == nil || named)
+	if known && (text == CoordinatorRole) != (class == ClassCoordinator) || known && text == ReviewRole &&
+		class != ClassReview {
+		known = false
+	}
+	if !known {
+		what := jsonvalue.Repr(role)
+		if given != nil {
+			what += " of class " + jsonvalue.Repr(given)
+		}
+		return "", Fail("the forwarded start names an unknown role %s (known: %s, or a role with a class: %s); nothing "+
+			"was started here", what, strings.Join(Roles, ", "), strings.Join(RoleClasses, ", "))
+	}
+	return class, nil
+}
+
 // ForwardedRoute is a forwarded start's route as the coordinator resolved it: its role label and chain entry for the
 // record, and what this machine's billing check needs.
 func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
@@ -1281,12 +1308,13 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	}
 	route := envelope.Start
 	role := route.Value("role")
+	args.Class = ""
 	if role != nil {
-		text, ok := role.(string)
-		if !ok || !contains(Roles, text) {
-			return Fail("the forwarded start names an unknown role %s (known: %s); nothing was started here",
-				jsonvalue.Repr(role), strings.Join(Roles, ", "))
+		class, err := forwardedClass(role, route.Value("role_class"))
+		if err != nil {
+			return err
 		}
+		args.Class = class
 	}
 	args.Role, _ = role.(string)
 	args.RoutePlan = nil
@@ -1322,10 +1350,11 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	return nil
 }
 
-// forwardedReviewRefusal is the target's own author check of a forwarded review start (#415), as orchestratorRefusal
-// is its own model check: a review start names its authors, and its model is of a known vendor other than theirs.
+// forwardedReviewRefusal is the target's own author check of a forwarded start of a review-class role (#415), as
+// orchestratorRefusal is its own model check: a review start names its authors, and its model is of a known vendor
+// other than theirs.
 func forwardedReviewRefusal(args *StartArgs) error {
-	if args.Role != ReviewRole {
+	if args.Class != ClassReview {
 		return nil
 	}
 	if len(args.Authors) == 0 {
