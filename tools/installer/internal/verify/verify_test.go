@@ -337,6 +337,8 @@ func TestAMovedHelperCallsForTheRuntimeCheckOfItsComponent(t *testing.T) {
 		"tools/helpers/internal/rexappsettings/rexappsettings.go")
 	expectSelected(t, []string{"worktrunk"}, "tools/helpers/cmd/wt-hydrate/main.go",
 		"tools/helpers/internal/wthydrate/wthydrate.go")
+	expectSelected(t, []string{"worktrunk"}, "tools/helpers/cmd/wt-env/main.go",
+		"tools/helpers/internal/wtenv/wtenv.go", "internal/envfiles/envfiles.go")
 	expectSelected(t, []string{"pi"}, "tools/helpers/bin/safe-run")
 	expectSelected(t, []string{"herdr"}, "tools/helpers/cmd/via-egress/main.go",
 		"tools/helpers/internal/viaegress/viaegress.go")

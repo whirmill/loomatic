@@ -149,6 +149,8 @@ type app struct {
 	sleep   func(time.Duration)
 	command string // the subcommand, for messages
 
+	archiveEnv, discardEnv bool // finish's .env guard (envguard.go)
+
 	pollSeconds      float64
 	openIssuesLimit  int
 	machineLocate    float64

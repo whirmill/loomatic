@@ -185,6 +185,13 @@ func TestInstallMergesHooksBesideEngramAndHerdrAndRepeatsCleanly(t *testing.T) {
 		t.Fatalf("wt-hydrate is not the go sync root's build: %v", err)
 	}
 	hydrated := statIdentity(t, hydrate)
+	// wt-env (#411): its own go sync root, built the same way.
+	wtEnv := filepath.Join(home, ".local/bin/wt-env")
+	if info, err := os.Lstat(wtEnv); err != nil || !info.Mode().IsRegular() ||
+		string(readFile(t, wtEnv)) != "fixture go build\n" || mode(t, wtEnv) != 0o755 {
+		t.Fatalf("wt-env is not the go sync root's build: %v", err)
+	}
+	envBuilt := statIdentity(t, wtEnv)
 	if mode(t, claude) != 0o600 {
 		t.Fatalf("settings mode %o", mode(t, claude))
 	}
@@ -195,6 +202,9 @@ func TestInstallMergesHooksBesideEngramAndHerdrAndRepeatsCleanly(t *testing.T) {
 	}
 	if statIdentity(t, hydrate) != hydrated { // the same build: left
 		t.Fatal("a repeat install rewrote wt-hydrate")
+	}
+	if statIdentity(t, wtEnv) != envBuilt {
+		t.Fatal("a repeat install rewrote wt-env")
 	}
 	if writes, err := worktrunkcfg.Plan(repo, home, false); err != nil || len(writes) > 0 {
 		t.Fatalf("a repeat plans writes: %v, %v", writes, err)
