@@ -650,7 +650,7 @@ func TestPiFormerPackageEntriesGoAndOtherFormsStay(t *testing.T) {
 
 func TestPiDroppedModelsGoFromBothKeys(t *testing.T) {
 	h := newCleanupHome(t)
-	path := h.writeJSON(piSettings, `{"enabledModels": ["zai/glm-5.3", "anthropic/claude-opus-5-5"],
+	path := h.writeJSON(piSettings, `{"enabledModels": ["zai/glm-5.3", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"],
 		"modelThinkingLevels": {"anthropic/claude-opus-5": "high", "anthropic/claude-opus-5-5": "high"}}`)
 	h.ok(cleanupBlockOf(t, ".enabledModels"))
 	h.expectJSON(path, `{"enabledModels": ["anthropic/claude-opus-5-5"],

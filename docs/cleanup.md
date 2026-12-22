@@ -709,7 +709,7 @@ The models the curated picker dropped: their `enabledModels` entry and their `mo
 
 ```sh
 jqi '["openai/gpt-6.1-sol", "openai/gpt-6-astra", "openai/gpt-5.6-terra", "anthropic/claude-opus-5",
-      "anthropic/claude-sonnet-5", "anthropic/claude-fable-5", "openrouter/xiaomi/mimo-v2.6-flash",
+      "anthropic/claude-sonnet-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-fable-5", "openrouter/xiaomi/mimo-v2.6-flash",
       "openrouter/qwen/qwen3-coder-next", "openai/gpt-6-luna", "zai/glm-5.3", "zai/glm-5.3-flash",
       "zai/glm-5.3-highspeed"] as $models
      | if (.enabledModels | type) == "array" then .enabledModels -= $models else . end
