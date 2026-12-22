@@ -464,3 +464,53 @@ func TestRepoPathRefusesAPathOutsideTheRepositoryAndAMissingCheckout(t *testing.
 		t.Errorf("outside a checkout: %q", message)
 	}
 }
+
+// A -race build turns the race detector's exit pause off for what it starts, before the caller's own options and never
+// over the caller's choice, however its GORACE separates or quotes them (as the race runtime reads it: a quoted value
+// is no option, the last of an option wins); any other build leaves GORACE alone.
+func TestRaceExitTurnsTheExitPauseOffOnlyInARaceBuild(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		environ []string
+		race    bool
+		want    []string
+	}{
+		{"not a race build", []string{"A=1"}, false, []string{"A=1"}},
+		{"not a race build, caller's GORACE", []string{"GORACE=halt_on_error=1"}, false, []string{"GORACE=halt_on_error=1"}},
+		{"no GORACE", []string{"A=1"}, true, []string{"A=1", "GORACE=atexit_sleep_ms=0"}},
+		{"empty GORACE", []string{"GORACE="}, true, []string{"GORACE=atexit_sleep_ms=0"}},
+		{"caller's options kept", []string{"GORACE=halt_on_error=1", "B=2"}, true,
+			[]string{"B=2", "GORACE=atexit_sleep_ms=0 halt_on_error=1"}},
+		{"caller's pause kept", []string{"GORACE=log_path=/tmp/r atexit_sleep_ms=50"}, true,
+			[]string{"GORACE=log_path=/tmp/r atexit_sleep_ms=50"}},
+		{"caller's pause after a comma", []string{"GORACE=halt_on_error=1,atexit_sleep_ms=50"}, true,
+			[]string{"GORACE=halt_on_error=1,atexit_sleep_ms=50"}},
+		{"caller's pause after a colon", []string{"GORACE=halt_on_error=1:atexit_sleep_ms=50"}, true,
+			[]string{"GORACE=halt_on_error=1:atexit_sleep_ms=50"}},
+		{"caller's pause after a tab", []string{"GORACE=halt_on_error=1\tatexit_sleep_ms=50"}, true,
+			[]string{"GORACE=halt_on_error=1\tatexit_sleep_ms=50"}},
+		{"caller's pause right after a quoted value", []string{"GORACE=log_path='/tmp/r'atexit_sleep_ms=50"}, true,
+			[]string{"GORACE=log_path='/tmp/r'atexit_sleep_ms=50"}},
+		{"a pause inside a quoted value is no option", []string{`GORACE=log_path="/tmp/r,atexit_sleep_ms=50"`}, true,
+			[]string{`GORACE=atexit_sleep_ms=0 log_path="/tmp/r,atexit_sleep_ms=50"`}},
+		{"a value that only starts like the option", []string{"GORACE=halt_on_error=atexit_sleep_ms=50"}, true,
+			[]string{"GORACE=atexit_sleep_ms=0 halt_on_error=atexit_sleep_ms=50"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := RaceExit(test.environ, test.race); !slices.Equal(got, test.want) {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+// Main applies RaceExit: in a -race build (go test -race ./tests/gokit), every process a test starts gets a GORACE
+// that sets the exit pause; a child of this binary that exits 0 then ends without the 1 s sleep.
+func TestMainTurnsTheRaceExitPauseOffForWhatATestStarts(t *testing.T) {
+	if raceEnabled && !slices.Contains(raceOptions(os.Getenv("GORACE")), RaceAtExit) {
+		t.Fatalf("a -race build's GORACE %q sets no %s", os.Getenv("GORACE"), RaceAtExit)
+	}
+	if got, _ := Lookup(Env(t), "GORACE"); got != os.Getenv("GORACE") {
+		t.Fatalf("Env's GORACE %q, not the run's %q", got, os.Getenv("GORACE"))
+	}
+}
