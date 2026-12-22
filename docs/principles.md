@@ -400,9 +400,10 @@ rent GPUs. They are not default components and spend money only when you start t
   phrases are invariants in `tests/repo/root_contracts_test.go`, except Pi's "xhigh/max", which is contract text
   only.
 - Claude Code: `dotfiles/claude/.claude/settings.json` sets `fastMode: false`, `forceLoginMethod: "claudeai"`,
-  `fallbackModel: []` and `maxEffortLevel: "high"`, and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `fallbackModel: []`, `switchModelsOnFlag: false` and `maxEffortLevel: "high"`, sets
+  `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` and `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (none overridable), and blanks `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL` and the Bedrock, Vertex and Foundry switches; `tools/installer/internal/app/claude_test.go` checks
-  the four settings and the API key and auth token, not the base URL or the three switches.
+  these settings and variables (and that a sync resets them) and the API key and auth token, not the base URL or the three switches.
 - Antigravity: `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` sets `useG1Credits: false`, checked in
   `tools/installer/internal/app/antigravity_test.go`.
 - Codex: `dotfiles/codex/.codex/config.toml` sets `forced_login_method = "chatgpt"`, so Codex accepts a ChatGPT-account
