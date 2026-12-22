@@ -15,7 +15,7 @@ import (
 )
 
 // misePackage is where an explicit install puts the pinned codex-package, linked from ~/.local/bin/codex.
-const misePackage = ".local/share/mise/installs/aqua-openai-codex/0.177.1"
+const misePackage = ".local/share/mise/installs/aqua-openai-codex/0.179.0"
 
 const fakeDaemonUpdate = `#!/bin/sh
 # Simulates ` + "`codex app-server daemon update --from-cli --yes`" + ` from a pinned package.
@@ -24,7 +24,7 @@ echo "$CODEX_HOME $*" > "$CODEX_HOME/../update-args"
 root="$CODEX_HOME/packages/app-server-daemon"
 release="$root/releases/local-abc-aarch64-apple-darwin"
 mkdir -p "$release/bin"
-printf '{"version": "0.177.1"}' > "$release/codex-package.json"
+printf '{"version": "0.179.0"}' > "$release/codex-package.json"
 ln -sfn "$release" "$root/current"
 rm -f "$root/auto-update-version"
 `
@@ -123,7 +123,7 @@ func (f *daemonFixture) daemon(t *testing.T, version string, latest, legacy bool
 
 func (f *daemonFixture) pinnedPackage(t *testing.T) string {
 	pkg := filepath.Join(f.home, misePackage)
-	writeFile(t, filepath.Join(pkg, "codex-package.json"), []byte(`{"version": "0.177.1"}`), 0o644)
+	writeFile(t, filepath.Join(pkg, "codex-package.json"), []byte(`{"version": "0.179.0"}`), 0o644)
 	writeFile(t, filepath.Join(pkg, "bin/codex"), []byte(fakeDaemonUpdate), 0o755)
 	if err := os.MkdirAll(filepath.Join(f.home, ".local/bin"), 0o777); err != nil {
 		t.Fatal(err)
@@ -178,13 +178,13 @@ func TestLatestChannelDaemonIsBackedUpAndPinnedOnce(t *testing.T) {
 		[]string{f.codex, "app-server", "daemon", "update", "--from-cli", "--yes"}) {
 		t.Fatalf("args %q", got)
 	}
-	for _, line := range []string{"Pinning the Codex app-server daemon package (0.170.0 on the latest channel) to 0.177.1 from " + pkg,
-		"Codex app-server daemon package pinned: 0.177.1"} {
+	for _, line := range []string{"Pinning the Codex app-server daemon package (0.170.0 on the latest channel) to 0.179.0 from " + pkg,
+		"Codex app-server daemon package pinned: 0.179.0"} {
 		if !strings.Contains(log, line) {
 			t.Fatalf("missing %q in %s", line, log)
 		}
 	}
-	if state := f.state(t); state.Version != "0.177.1" || state.FollowsLatest || !state.Exact {
+	if state := f.state(t); state.Version != "0.179.0" || state.FollowsLatest || !state.Exact {
 		t.Fatalf("%+v", state)
 	}
 	backup := filepath.Join(f.BackupDir, ".codex/packages/app-server-daemon")
@@ -205,7 +205,7 @@ func TestLatestChannelDaemonIsBackedUpAndPinnedOnce(t *testing.T) {
 
 func TestPinnedVersionStillOnTheLatestChannelIsReselected(t *testing.T) {
 	f := newDaemonFixture(t)
-	f.daemon(t, "0.177.1", true, false)
+	f.daemon(t, "0.179.0", true, false)
 	f.pinnedPackage(t)
 	if f.state(t).Exact {
 		t.Fatal("exact before the pin")
@@ -218,7 +218,7 @@ func TestPinnedVersionStillOnTheLatestChannelIsReselected(t *testing.T) {
 
 func TestLegacyDaemonOnTheStandalonePackageIsMigrated(t *testing.T) {
 	f := newDaemonFixture(t)
-	f.daemon(t, "0.177.1", true, true)
+	f.daemon(t, "0.179.0", true, true)
 	f.pinnedPackage(t)
 	if state := f.state(t); state.Package != filepath.Join(f.codex, "packages/standalone") || state.Exact {
 		t.Fatalf("%+v", state)
@@ -245,7 +245,7 @@ func TestTemporaryHomeDryRunFilesOnlyAndMissingPackageDoNotRun(t *testing.T) {
 	f.SkipDependencyInstall = true
 	expect(f.pin(t, true), "files-only syncs leave the daemon alone")
 	f.SkipDependencyInstall = false
-	expect(f.pin(t, true), "WARNING: no complete Codex 0.177.1 package")
+	expect(f.pin(t, true), "WARNING: no complete Codex 0.179.0 package")
 	if fileExists(filepath.Join(f.home, "update-args")) || fileExists(f.BackupDir) {
 		t.Fatal("something ran or was backed up")
 	}

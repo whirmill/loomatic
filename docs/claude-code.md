@@ -2,7 +2,7 @@
 
 Claude Code is a default Loomatic component alongside Pi, Codex and Antigravity, not a provider
 inside Pi. It uses the native CLI with the user's Claude subscription. The tested
-CLI is **2.1.341**; actual model/account availability is verified after user login.
+CLI is **2.1.354**; actual model/account availability is verified after user login.
 
 ## Install / sync
 
@@ -18,11 +18,11 @@ Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
 
 The pin is exact and identical on every machine. The CLI comes from the package lists
 ([package sources](package-sources.md)): `installer/mise.toml` names
-`aqua:anthropics/claude-code` 2.1.341, and an explicit install runs `mise install --locked`,
+`aqua:anthropics/claude-code` 2.1.354, and an explicit install runs `mise install --locked`,
 which downloads the official GitHub release tarball for macOS (arm64/x64) or Linux
 (x86_64/ARM64), checks it against the sha256 `installer/mise.lock` records (each tarball
-holds the very binary the 2.1.341 manifest at `downloads.claude.ai` names, checked when the
-pin moved to mise), installs it under mise's installs and links `~/.local/bin/claude` to it;
+holds the very binary the 2.1.354 manifest at `downloads.claude.ai` names, checked on every
+platform at this pin, 2026-12-22), installs it under mise's installs and links `~/.local/bin/claude` to it;
 no Homebrew cask and no remote shell installer. Other Linux architectures/libcs are not
 covered. A different `~/.local/bin/claude` (a native-installer link into
 `~/.local/share/claude/versions`, the former archive install's link into
@@ -89,10 +89,9 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   removes a setting it no longer manages (Antigravity and Pi alike, since stage
   8c, #171). Add the exact entry to remove to [cleanup.md](cleanup.md).
   Conflicting managed files are backed up; settings are private (0600).
-- `~/.claude/themes/merino-dark.json`: the custom theme Merino Dark, Rex's dark theme ([rex.md](rex.md)),
-  `base: dark` with overrides from its palette (accent `#58a6ff`, `#0d1117`-based diffs and message
-  backgrounds); the baseline's `"theme": "custom:merino-dark"` selects it. `/theme` still switches; a theme
-  picked there lasts until the next sync reasserts the baseline's.
+- `"theme": "dark"`: Claude Code's own dark theme (owner decision, 2026-12-22; #379's custom Merino Dark
+  is retired, and its leftover `~/.claude/themes/merino-dark.json` is removed by hand, [cleanup.md](cleanup.md)).
+  `/theme` still switches; a theme picked there lasts until the next sync reasserts the baseline's.
 - `attribution: false`: no `Co-Authored-By` trailer in commits and no "Generated
   with Claude Code" line in PRs; commits show only your identity and signature.
 - `permissions.defaultMode: "bypassPermissions"`: interactive sessions start

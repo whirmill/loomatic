@@ -569,6 +569,11 @@ func TestWhitelistAndPins(t *testing.T) {
 	for _, model := range []string{"google-ai-ultra/gemini-4-hydrogen", "google-ai-ultra/gemini-4-carbon"} {
 		checks[model] = slices.Contains(enabled, model) && levels[model] == "high"
 	}
+	// Claude 5.6 (Pi 1.11.0's anthropic provider) beside 5.5, which stays selectable (owner decision 2026-12-22).
+	for _, model := range []string{"anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6",
+		"anthropic/claude-opus-5-5", "anthropic/claude-sonnet-5-5"} {
+		checks[model+" enabled"] = slices.Contains(enabled, model)
+	}
 	for _, retired := range []string{"./packages/herdr-lane-wait", "./packages/pi-rex-status"} {
 		checks["no "+retired] = !slices.Contains(packages, any(retired))
 	}
@@ -592,7 +597,7 @@ func TestWhitelistAndPins(t *testing.T) {
 	}
 	// Pi's exact pin is installer/mise.toml's npm: key, on mise's node, with the pi component.
 	tools := table(tomlMap(t, "installer/mise.toml"), "tools")
-	checks["pi pin"] = table(tools, "npm:@earendil-works/pi-coding-agent")["version"] == "1.10.0"
+	checks["pi pin"] = table(tools, "npm:@earendil-works/pi-coding-agent")["version"] == "1.11.0"
 	checks["pi mise packages"] = slices.Equal(stringList(t, table(manifest, "components", "pi", "packages")["mise"]),
 		[]string{"node", "npm:@earendil-works/pi-coding-agent", "aqua:max-sixty/worktrunk"})
 	checks["retired pi-coding-agent"] = slices.Equal(stringList(t, table(manifest, "retired", "dependencies")["pi-coding-agent"]), []string{"pi"})

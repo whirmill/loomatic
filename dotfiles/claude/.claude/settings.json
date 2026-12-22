@@ -1,7 +1,7 @@
 {
   "model": "opus",
   "effortLevel": "high",
-  "theme": "custom:merino-dark",
+  "theme": "dark",
   "maxEffortLevel": "high",
   "fallbackModel": [],
   "fastMode": false,
@@ -32,6 +32,7 @@
     "deep-research": "user-invocable-only",
     "docs": "user-invocable-only",
     "docx": "user-invocable-only",
+    "eval-builder": "user-invocable-only",
     "fewer-permission-prompts": "user-invocable-only",
     "google-workspace": "user-invocable-only",
     "import-memory": "user-invocable-only",

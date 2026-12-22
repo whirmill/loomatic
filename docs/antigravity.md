@@ -3,7 +3,7 @@
 The Antigravity CLI (`agy`, Google) is the fourth root harness, beside Pi, Claude
 Code and Codex. Like them it is a **default** component (`antigravity`) on every
 platform, so a plain `installer/sync install` installs and syncs it; signing in with
-a Google account stays the user's step. The tested CLI is **1.5.28**.
+a Google account stays the user's step. The tested CLI is **1.6.1**.
 
 ## Account and models
 
@@ -34,19 +34,19 @@ installer/sync doctor --components antigravity
 ```
 
 The CLI comes from the package lists ([package sources](package-sources.md), F4):
-`installer/mise.toml` names the `http:antigravity-cli` key at 1.5.28 with each
+`installer/mise.toml` names the `http:antigravity-cli` key at 1.6.1 with each
 platform's official archive URL and SHA-256 (macOS and Linux glibc, x64/ARM64;
 recorded from the release manifest's SHA-512-verified download, kept by hand at
 each pin bump), and an explicit install runs `mise install --locked`, which checks
 the archive against them and `installer/mise.lock`, renames its `antigravity`
 executable to `agy` and installs it under mise's installs
-(`~/.local/share/mise/installs/http-antigravity-cli/1.5.28/agy`), linked from
+(`~/.local/share/mise/installs/http-antigravity-cli/1.6.1/agy`), linked from
 `~/.local/bin/agy`. It skips the upstream `agy install` shell setup: `~/.local/bin`
 is already on `PATH` through the managed zsh. The pin is exact and identical on
 every machine. A different `~/.local/bin/agy` (the upstream installer's plain copy,
 the former archive install's link into `~/.local/share/antigravity/<version>`)
 moves to the run's backup. `check_antigravity_runtime.py` accepts only an `agy`
-that links into mise's install and reports 1.5.28: mise does not reinstall a
+that links into mise's install and reports 1.6.1: mise does not reinstall a
 version it has, so a copy a self-update rewrote in place (self-update is off, see
 below) shows there as a version mismatch. The configuration-only sync installs
 nothing.
@@ -133,7 +133,7 @@ coordinator works through the `swarm`, `post_message`, `read_board` and
 `swarm_wait` tools; `run_workflow` runs a Python script that fans out agents),
 and no setting to turn them off. The `loomatic-root-only` group is a
 `PreToolUse` hook matching those tools (names read from agy 1.5.28's bundled
-binary and skills; the matcher grouped and anchored, `^(...)$`, so it matches
+binary and skills, all still present in 1.6.1's; the matcher grouped and anchored, `^(...)$`, so it matches
 the whole names however agy applies it) that always answers
 `{"decision":"deny", ...}`, pointing to delegation through Rex or Herdr instead.
 Whether agy runs `PreToolUse` hooks for the swarm and workflow tools as for its

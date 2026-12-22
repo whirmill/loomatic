@@ -24,7 +24,7 @@ const (
 	SessionGroup  = "loomatic-lane-session"
 	QuestionTools = "ask_question"
 	// SubagentTools are native subagents, the native swarm and native workflows, by tool name as agy 1.5.28 names
-	// them, grouped and anchored.
+	// them (unchanged in 1.6.1), grouped and anchored.
 	SubagentTools = "^(invoke_subagent|define_subagent|manage_subagents|send_message|" +
 		"swarm|post_message|read_board|swarm_wait|run_workflow)$"
 	Deny = `{"decision":"deny","reason":"Root-only harness: no native subagents. Delegate to a separate ` +

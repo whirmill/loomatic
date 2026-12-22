@@ -674,10 +674,10 @@ lifecycle](browser-tools-and-process-lifecycle.md). The installer describes each
 
 | Harness | Default model set in | Runbook |
 |---|---|---|
-| Pi 1.10.0 | `dotfiles/pi/.pi/agent/settings.json` | [Pi harness](pi-harness.md) |
-| Claude Code 2.1.341 | `dotfiles/claude/.claude/settings.json` | [Claude Code](claude-code.md) |
-| Codex 0.177.1 | `dotfiles/codex/.codex/config.toml` | [Codex](codex.md) |
-| Antigravity CLI 1.5.28 | `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` | [Antigravity](antigravity.md) |
+| Pi 1.11.0 | `dotfiles/pi/.pi/agent/settings.json` | [Pi harness](pi-harness.md) |
+| Claude Code 2.1.354 | `dotfiles/claude/.claude/settings.json` | [Claude Code](claude-code.md) |
+| Codex 0.179.0 | `dotfiles/codex/.codex/config.toml` | [Codex](codex.md) |
+| Antigravity CLI 1.6.1 | `dotfiles/antigravity/.gemini/antigravity-cli/settings.json` | [Antigravity](antigravity.md) |
 
 The shipped model and effort values are the author's choices; set your own in those files. Which models a harness
 offers depends on the account you sign in with. The bootstrap never logs in, buys usage, runs paid prompts or
@@ -685,7 +685,7 @@ starts/restarts Rex or Herdr; logins stay user-owned.
 
 ### Pinned harnesses
 
-Claude Code 2.1.341, Codex 0.177.1, Pi 1.10.0, Antigravity CLI (agy) 1.5.28 and Worktrunk 0.84.0 are exact pins, the
+Claude Code 2.1.354, Codex 0.179.0, Pi 1.11.0, Antigravity CLI (agy) 1.6.1 and Worktrunk 0.84.0 are exact pins, the
 same on macOS and Linux, always from the pinned official artifacts with self-updates off, so every machine runs the same
 versions. Claude Code, Codex, agy and Worktrunk (`aqua:max-sixty/worktrunk`, with the `worktrunk` component and every
 harness) come from `installer/mise.toml`: an explicit install runs `mise install --locked`, each archive checked against
