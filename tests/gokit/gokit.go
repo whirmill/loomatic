@@ -426,8 +426,8 @@ func tempDir(pattern string) (string, error) {
 
 // Main runs a package's tests in the hermetic environment: the process environment scrubbed (Scrub), HOME,
 // LOOMATIC_TEST_HOME and LANE_HEAVY_DIR in a temporary home made for the run and removed after it, the go telemetry
-// off in a directory of the run (GoTelemetryDir), Go's caches the caller's (goCaches). It returns the exit code for
-// os.Exit.
+// off in a directory of the run (GoTelemetryDir), Go's caches the caller's (goCaches), and in a -race build the race
+// detector's exit pause off for the processes it starts (RaceExit). It returns the exit code for os.Exit.
 func Main(m *testing.M) int {
 	home, err := tempDir("loomatic-test-home-")
 	if err != nil {
@@ -445,12 +445,36 @@ func Main(m *testing.M) int {
 		return 1
 	}
 	caches := goCaches(os.Environ(), runtime.GOOS)
-	if err := apply(With(Scrub(os.Environ()), append(caches, "HOME="+home, TestHome+"="+home,
-		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"), GoTelemetryDir+"="+telemetry)...)); err != nil {
+	if err := apply(RaceExit(With(Scrub(os.Environ()), append(caches, "HOME="+home, TestHome+"="+home,
+		"LANE_HEAVY_DIR="+filepath.Join(home, "lane-heavy"), GoTelemetryDir+"="+telemetry)...), raceEnabled)); err != nil {
 		os.Stderr.WriteString("gokit: cannot set the hermetic environment: " + err.Error() + "\n")
 		return 1
 	}
 	return m.Run()
+}
+
+// RaceAtExit is the race detector's option for its pause at a clean exit: a binary built with -race that exits 0
+// sleeps atexit_sleep_ms (1000 by default) for its other threads' race reports. A test binary that starts itself as
+// its fakes and commands (the lane package's thousands of children) spent most of its -race run in that sleep (#425:
+// nightly's go-loomux-lane-race passed its 100 minutes).
+const RaceAtExit = "atexit_sleep_ms"
+
+// RaceExit returns environ with the race detector's exit pause off (GORACE gets atexit_sleep_ms=0, after the caller's
+// own options) when race is set (this binary is built with -race) and the caller's GORACE does not choose one; it
+// returns environ unchanged otherwise. A race found still fails the child (its exit code 66); only the wait for a
+// report another thread may be writing as the process exits goes. Main applies it, so every process a test starts
+// with this process's environment (Env included) inherits it.
+func RaceExit(environ []string, race bool) []string {
+	if !race {
+		return environ
+	}
+	options, _ := Lookup(environ, "GORACE")
+	for _, option := range strings.Fields(options) {
+		if strings.HasPrefix(option, RaceAtExit+"=") {
+			return environ
+		}
+	}
+	return With(environ, "GORACE="+strings.TrimSpace(options+" "+RaceAtExit+"=0"))
 }
 
 // apply makes environ this process's whole environment.
