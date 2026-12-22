@@ -511,6 +511,10 @@ func TestLeanContextBaseline(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
+	// Claude Code 2.1.347 lists its /eval-builder skill to the model (check_claude_runtime.py on 2.1.354).
+	if !py.Equal(overrides.Value("eval-builder"), "user-invocable-only") {
+		t.Fatalf("eval-builder: %v", overrides.Value("eval-builder"))
+	}
 	selection, _ := skills.Load(repo)
 	for _, name := range selection.Every() {
 		if overrides.Has(name) {
