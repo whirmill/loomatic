@@ -58,7 +58,7 @@ type parsed struct {
 	lane, rerouteReason, file, source, putName, text, checkpointKind, topic string
 	rerouteRoute, lines                                                     int
 	linesOpt, rerouteReasonOpt, rerouteRouteOpt, fileOpt, putNameOpt        *cli.Option
-	textArg                                                                 *cli.Positional
+	textArg, routeRoleArg                                                   *cli.Positional
 	all, asJSON                                                             bool
 	brief                                                                   BriefArgs
 	briefResultOpt, branchOpt, forgeOpt, writesOpt, readOnlyOpt             *cli.Option
@@ -253,7 +253,7 @@ func buildParser() *parsed {
 	pruner.Flag(&p.asJSON, "print the rows as JSON", "--json")
 
 	routes := p.command("route", "show each role's route chain and the entry a start takes now", true)
-	routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+
+	p.routeRoleArg = routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+
 		"class and about)")
 	routes.Flag(&p.asJSON, "print the chains as JSON", "--json")
 

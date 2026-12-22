@@ -1275,15 +1275,16 @@ func ParentRoute() *jsonvalue.Object {
 
 // forwardedClass is a forwarded start's role class: the one its envelope names (the coordinator's table resolved it),
 // else the built-in role's (an envelope from a binary before classes); an unknown role, a role name or class out of
-// shape, or one an anchor refuses, is refused.
+// shape, a role named like a harness (as ReadTable refuses it), or one an anchor refuses, is refused.
 func forwardedClass(role, given any) (string, error) {
 	text, ok := role.(string)
 	class, named := given.(string)
 	if !named {
 		class = DefaultClasses[text]
 	}
-	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && contains(RoleClasses, class) &&
-		(given == nil || named)
+	_, harness := Access[text]
+	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && !harness &&
+		contains(RoleClasses, class) && (given == nil || named)
 	if known && (text == CoordinatorRole) != (class == ClassCoordinator) || known && text == ReviewRole &&
 		class != ClassReview {
 		known = false

@@ -62,6 +62,7 @@ type RoleArgs struct {
 	HasKind, HasModel   bool
 	HasEffort           bool
 	Role                string
+	HasRole             bool   // --role was given (an empty one too: refused as an unknown role, never dropped)
 	Class               string // the role's class, as Plan resolved it (a forwarded start: as its envelope names it)
 	Route               *int
 	NoFallback          bool
@@ -170,7 +171,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return nil, Fail("--fallback is retired (#221): `start --role` walks the role's route chain by itself, and " +
 			"--route N starts its entry N as it is (--route 2: the former declared fallback)")
 	}
-	if args.Role == "" {
+	if args.Role == "" && !args.HasRole {
 		if args.Route != nil || args.NoFallback {
 			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
 		}

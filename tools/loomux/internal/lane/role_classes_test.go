@@ -69,6 +69,12 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 	if class, ok := old.ClassOf("coordinator"); !ok || class != ClassCoordinator {
 		t.Error(class, ok) // a built-in role the table does not route
 	}
+	// A built-in role other than the anchors takes the class the table gives it.
+	moved, err := LoadTable(r.table("[roles.ops]\nclass = \"write\"\nkind = \"codex\"\n\n[roles.writer]\nclass = \"read\"\n" +
+		"kind = \"codex\"\n"))
+	if err != nil || moved.Class["ops"] != ClassWrite || moved.Class["writer"] != ClassRead {
+		t.Fatal(moved, err)
+	}
 	for _, test := range [][2]string{
 		{"[roles.engineer]\nclass = \"builder\"\nkind = \"codex\"\n",
 			"[roles.engineer]: class must be one of coordinator, write, read, review, not 'builder'"},
@@ -152,7 +158,7 @@ func TestAForwardedRoleCarriesItsClass(t *testing.T) {
 	}
 	for _, test := range [][2]any{{"engineer", nil}, {"admin", "boss"}, {"lead", "coordinator"},
 		{"coordinator", "write"}, {"review", "read"}, {"Engineer", "write"}, {"test-author", "write"}, {1, "write"},
-		{"engineer", 1}} {
+		{"engineer", 1}, {"claude", "write"}, {"codex", "review"}, {"agy", "read"}, {"pi", "write"}} {
 		if _, err := forwardedClass(test[0], test[1]); err == nil ||
 			!strings.Contains(errText(err), "the forwarded start names an unknown role") {
 			t.Errorf("%v: %v", test, err)
@@ -180,7 +186,7 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		t.Fatal(done)
 	}
 	if record := l.record("eng-a"); record["role"] != "engineer" || record["role_class"] != "write" ||
-		record["orchestrate"] != nil {
+		record["orchestrate"] != nil || record["autocompact"] != AutocompactWindow {
 		t.Fatal(record)
 	}
 	brief := l.brief("eng-a", "", []string{"--writes", "src/", "--branch", "feat/x"})
@@ -196,6 +202,12 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		"high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-a")["role_class"] != "coordinator" ||
 		l.record("sub-a")["orchestrate"] != true {
 		t.Fatal(done)
+	}
+	// A coordinator on Claude Opus keeps its whole window: the autocompact cap is a non-coordinator lane's.
+	if done := l.start("sub-b", []string{"--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
+		"--effort", "high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-b")["role_class"] != "coordinator" ||
+		l.record("sub-b")["autocompact"] != nil {
+		t.Fatal(done, l.record("sub-b"))
 	}
 	// The review-class role audit gets the whole review behavior.
 	for _, test := range []struct {
@@ -321,4 +333,125 @@ func TestAForwardedCustomRoleIsRecordedThereWithItsClass(t *testing.T) {
 		there["role_class"] != "write" || pointer["role_class"] != "write" {
 		t.Fatal(there, pointer)
 	}
+}
+
+// An explicit empty role is an unknown role, never a start or a listing without one (B3 review): argparse's choices
+// refused it before roles were the table's.
+func TestAnEmptyRoleIsRefusedAsUnknown(t *testing.T) {
+	l := newLifecycle(t)
+	table := l.routing(classesTable, true)
+	path := l.base + "/config/loomux/routing.toml"
+	for _, flags := range [][]string{{"--role", "", "--kind", "claude"}, {"--role", ""}, {"--role=", "--kind", "codex"}} {
+		done := l.start("eng-z", append(flags, "--cwd", l.cwd), table)
+		if done.code != 1 || !strings.Contains(done.stderr, "unknown role '': "+path+" declares no [roles.]") ||
+			len(l.callsOf("tab create")) != 0 || exists(l.lanes()+"/eng-z/.meta/lane.json") {
+			t.Errorf("%v: %s", flags, done)
+		}
+	}
+	for _, args := range [][]string{{"route", ""}, {"route", "", "--json"}} {
+		if shown := l.lane(args, table); shown.code != 1 || shown.stdout != "" ||
+			!strings.Contains(shown.stderr, "unknown role '': "+path+" declares no [roles.]") {
+			t.Errorf("%v: %s", args, shown)
+		}
+	}
+	// Without a table the empty role is refused naming the built-in ones.
+	done := l.start("eng-z", []string{"--role", "", "--kind", "claude", "--cwd", l.cwd}, l.routing("", false))
+	if done.code != 1 || !strings.Contains(done.stderr, "unknown role '': without a routing table") ||
+		exists(l.lanes()+"/eng-z/.meta/lane.json") {
+		t.Error(done)
+	}
+}
+
+// auditListed is a custom review-class role audit with a Pi route, two pay-per-use models listed for audit and one
+// listed for review alone.
+const auditListed = `[billing]
+metered = "listed"
+
+[[billing.listed]]
+role = "audit"
+provider = "openrouter-alt"
+model = "openai/gpt-6.2-sol"
+
+[[billing.listed]]
+role = "audit"
+provider = "openrouter-alt"
+model = "anthropic/claude-opus-5-5"
+
+[[billing.listed]]
+role = "review"
+provider = "openrouter-alt"
+model = "openai/gpt-6.3-astra"
+
+[roles.audit]
+class = "review"
+
+[[roles.audit.routes]]
+kind = "agy"
+model = "gemini-4-neon-high"
+
+[[roles.audit.routes]]
+kind = "pi"
+model = "google-ai-ultra/gemini-4-neon"
+effort = "high"
+`
+
+// A custom review-class role's listed models are taken as a review's are (#370 on audit, B3 review): `--kind pi
+// --model <listed for audit>` starts that route, metered and reported, never of the authors' vendor; a bare --model
+// of it is pointed to that form; a model listed for review only, or a harness off the chain, is refused.
+func TestACustomReviewRoleTakesItsListedModelsAsAReviewDoes(t *testing.T) {
+	l := newLifecycle(t)
+	path := l.base + "/config/loomux/routing.toml"
+	l.routing(auditListed, true)
+	plan, err := Plan(&RoleArgs{Role: "audit", Author: []string{"anthropic"}, Kind: "pi", HasKind: true,
+		Model: "openrouter-alt/openai/gpt-6.2-sol", HasModel: true}, path)
+	if err != nil || !plan.Listed || plan.Role != "audit" || plan.Routes[0].Model != "openrouter-alt/openai/gpt-6.2-sol" ||
+		plan.Routes[0].Effort != "high" {
+		t.Fatal(plan, err)
+	}
+	done := l.billingStart("aud-a", auditListed, true, "--role", "audit", "--author", "anthropic", "--kind", "pi",
+		"--model", "openrouter-alt/openai/gpt-6.2-sol")
+	if done.code != 0 || !strings.Contains(done.stdout, "billing: metered route pi openrouter-alt/openai/gpt-6.2-sol") ||
+		!strings.Contains(done.stdout, `allowed (metered = "listed"`) ||
+		!strings.Contains(done.stdout, "a [[billing.listed]] review model") ||
+		!strings.Contains(fileText(l.calls), "pi auth check --model openrouter-alt/openai/gpt-6.2-sol --json --no-refresh") {
+		t.Fatal(done)
+	}
+	if record := l.record("aud-a"); record["role_class"] != "review" || record["kind"] != "pi" ||
+		strings.Join(stringList(record["authors"]), ",") != "anthropic" {
+		t.Fatal(record)
+	}
+	for _, test := range []struct {
+		flags []string
+		words string
+	}{
+		{[]string{"--kind", "pi", "--model", "openrouter-alt/anthropic/claude-opus-5-5"}, "explicit --kind pi --model " +
+			"openrouter-alt/anthropic/claude-opus-5-5: that listed review model is of the authors' vendor anthropic"},
+		{[]string{"--model", "openrouter-alt/openai/gpt-6.2-sol"}, "--model openrouter-alt/openai/gpt-6.2-sol: a " +
+			"[[billing.listed]] review model starts only as --kind pi --model openrouter-alt/openai/gpt-6.2-sol (`lane " +
+			"route audit` shows the chain)"},
+		{[]string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.3-astra"}, "--kind pi --model " +
+			"openrouter-alt/openai/gpt-6.3-astra is no route of role audit's chain in " + path + " and no " +
+			"[[billing.listed]] review model"},
+		{[]string{"--kind", "claude", "--model", "claude-haiku-5-5"}, "--kind claude --model claude-haiku-5-5 is no " +
+			"route of role audit's chain"},
+	} {
+		l.refusedBefore(t, l.billingStart("aud-z", auditListed, true, append([]string{"--role", "audit", "--author",
+			"anthropic"}, test.flags...)...), test.words, "aud-z")
+	}
+}
+
+// A forwarded start of a custom review-class role is checked for its authors where it runs, as review's is (#415).
+func TestAForwardedCustomReviewRoleIsCheckedForItsAuthorsThere(t *testing.T) {
+	f := newForward(t)
+	audit := func(authors ...any) map[string]any {
+		start := map[string]any{"role": "audit", "role_class": "review", "routed": true, "explicit": []any{}}
+		if len(authors) > 0 {
+			start["authors"] = authors
+		}
+		return start
+	}
+	argv := []string{"start", "fix-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", f.worktree}
+	f.nothingStarted(f.forwardedThere(argv, audit(), nil), "the forwarded review start of fix-x names no authors")
+	f.nothingStarted(f.forwardedThere(argv, audit("anthropic"), nil),
+		"the forwarded review start of fix-x: model claude-opus-5-5 is of the authors' vendor anthropic")
 }

@@ -447,7 +447,8 @@ header. The code keys its behavior on the class, never on a role's name:
   another role no class, or an `about` that is no one-line string is refused when it loads.
 - **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
 - **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
-  with `lane route <role>`, then the overlay's table. `installer/sync` validates an overlay `routing.toml` with the
+  with `lane route` (the new binary lists the roles with their classes), then sync the overlay's table and check each
+  new role with `lane route <role>`. `installer/sync` validates an overlay `routing.toml` with the
   machine's installed `lane` before anything is written (it runs `lane route --json` on the overlay's table), so a
   table using roles that machine's `lane` does not know fails the sync instead of half-applying. Rollback: the
   overlay first, then the binary.

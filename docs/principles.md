@@ -314,10 +314,11 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   `headless_test.go`, the prefilter in `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). It denies only what it
   reads with certainty and fails open otherwise: a guard against a confused root, not a hostile one; Codex, Antigravity
   and Pi have no such hook ([background launches](loomux.md#background-launches)), the contract is the control there.
-  `lane start --role review` refuses an explicit `--kind`/`--model` off the review chain that is no listed review model
-  (only `--kind pi --model <listed>` starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming
-  `lane route review` (`reviewPin` in `tools/loomux/internal/lane/routing_plan.go`,
-  `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex); a start without `--role` is not a review to it.
+  A start of a review-class role (`lane start --role review`, or a machine's own role of class `review`) refuses an
+  explicit `--kind`/`--model` off that role's chain that is no model listed for it (only `--kind pi --model <listed>`
+  starts it, metered, when the chain has a Pi route: `listedReviewPick`), naming `lane route <role>` (`reviewPin` in
+  `tools/loomux/internal/lane/routing_plan.go`, `tools/loomux/internal/lane/review_pin_test.go` on Herdr and Rex, and
+  `role_classes_test.go` for a custom review-class role); a start without `--role` is not a review to it.
 - Limits: a plain role check, not a security boundary: the caller's environment names its lane (LOOMATIC_LANE), so
   a session that sets another lane's name, or edits its own record, passes it; a remote coordinator lane's role is
   its start record there (a forwarded start's, #220). It stops a confused delegate, not a hostile one (owner decision D1, #167: the lane authority

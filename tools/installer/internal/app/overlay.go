@@ -9,6 +9,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -420,11 +421,22 @@ const RoutingCheckTimeout = 30 * time.Second
 // CheckRouting has the machine's installed lane load an overlay routing table (`lane route --json` on a copy in a
 // temporary configuration directory, read-only) before anything is written (#415): a table naming roles, classes or
 // keys that lane does not know fails the sync instead of half-applying, so new roles roll out binary first. Without
-// an installed lane nothing reads the table yet (this sync builds it), so there is nothing to check.
-func CheckRouting(home, name, source string, content []byte) error {
+// an installed lane nothing reads the table yet (this sync builds it), so there is nothing to check; a lane that
+// cannot be told present (any other stat error) or is no file fails the sync, never skipping the check. lookup is the
+// installer's environment: the check runs with its PATH.
+func CheckRouting(home, name, source string, content []byte, lookup func(string) (string, bool)) error {
 	lane := filepath.Join(home, InstalledLane)
-	if info, err := os.Stat(lane); err != nil || info.IsDir() {
+	info, err := os.Stat(lane)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		why := "it is no file"
+		if err != nil {
+			why = err.Error()
+		}
+		return runner.Errorf("overlay: %s (for %s) cannot be checked by this machine's lane (%s): %s; nothing was "+
+			"written", source, name, lane, why)
 	}
 	scratch, err := os.MkdirTemp("", "loomatic-routing-")
 	if err != nil {
@@ -445,7 +457,8 @@ func CheckRouting(home, name, source string, content []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), RoutingCheckTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, lane, "route", "--json")
-	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "XDG_CONFIG_HOME=" + config,
+	path, _ := lookup("PATH")
+	cmd.Env = []string{"HOME=" + home, "PATH=" + path, "XDG_CONFIG_HOME=" + config,
 		"XDG_STATE_HOME=" + state, "TMPDIR=" + scratch}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = nil, &stderr
@@ -459,7 +472,8 @@ func CheckRouting(home, name, source string, content []byte) error {
 		}
 		return runner.Errorf("overlay: %s (for %s) is refused by this machine's lane (%s): %s; nothing was written. "+
 			"A table with roles or classes that lane does not know needs the newer binary first: sync without that "+
-			"table, check `lane route <role>`, then add it (docs/orchestration.md, Roles and classes)", source, name,
+			"table, check the binary with `lane route` (it lists the roles with their classes), then add the table "+
+			"and check `lane route <role>` (docs/orchestration.md, Roles and classes)", source, name,
 			lane, why)
 	}
 	return nil
@@ -721,7 +735,7 @@ func LoadOverlay(root, home, machine string, lookup func(string) (string, bool),
 			return nil, err
 		}
 		if allowed.Check == "routing" {
-			if err := CheckRouting(home, allowed.Name, source, content); err != nil {
+			if err := CheckRouting(home, allowed.Name, source, content, lookup); err != nil {
 				return nil, err
 			}
 		}

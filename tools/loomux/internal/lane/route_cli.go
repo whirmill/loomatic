@@ -60,8 +60,9 @@ func Survey(role string, chain []Route, billing Billing, path string) *jsonvalue
 		"stops", strOrNone(stops))
 }
 
-// RouteMain is `lane route [role] [--json]`.
-func RouteMain(role string, asJSON bool) error {
+// RouteMain is `lane route [role] [--json]`; one is whether a role was given (an empty one is refused as unknown,
+// never taken for every role).
+func RouteMain(role string, one, asJSON bool) error {
 	path := TablePath()
 	if !isFile(path) {
 		return Fail("no routing table on this machine to show: %s does not exist: copy %s from the Loomatic "+
@@ -73,7 +74,7 @@ func RouteMain(role string, asJSON bool) error {
 		return err
 	}
 	roles := chains.Order
-	if role != "" {
+	if one {
 		roles = []string{role}
 		class, err := RoleClass(chains, role, path)
 		if err != nil {
@@ -99,7 +100,7 @@ func RouteMain(role string, asJSON bool) error {
 	}
 	if len(views) == 0 {
 		fmt.Fprintf(stdout, "no roles in %s\n", path)
-	} else if role == "" {
+	} else if !one {
 		fmt.Fprintf(stdout, "roles in %s:\n", path)
 		for _, name := range roles {
 			line := fmt.Sprintf("  %s (%s)", name, chains.Class[name])
