@@ -872,6 +872,13 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if err != nil {
 		return up, err
 	}
+	if envelope != nil {
+		release, err := ReceiveBaseBundle(cwd, envelope, args)
+		if err != nil {
+			return up, err
+		}
+		defer release()
+	}
 	if envelope != nil && args.WtBranch != "" {
 		if err := ForwardedBase(cwd, args.WtBranch, args.Base); err != nil {
 			return up, err
@@ -1182,7 +1189,8 @@ func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]str
 // entry and the name's claim hold the name against any other start here; a pending pointer, written before anything
 // is forwarded, holds the name and the branch until the target answers; the pointer replaces it once a lane of this
 // start (its nonce) runs there, even when the start then failed, and it goes when nothing ran there. A timeout or a
-// dropped connection leaves it pending: `lane status` resolves it, never a second start.
+// dropped connection leaves it pending: `lane status` resolves it, never a second start. A --base commit origin lacks
+// travels in a bundle from the clone of this process's working directory (MakeBaseBundle).
 func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
@@ -1200,6 +1208,21 @@ func ForwardStart(args *StartArgs) (int, error) {
 	target, err := Resolve(args.Machine)
 	if err != nil {
 		return 0, err
+	}
+	var bundle *BaseBundle // the --base commit origin lacks, sent in the start's envelope (#407)
+	if args.WtBranch != "" && args.Base != nil {
+		here, _ := os.Getwd()
+		if bundle, err = MakeBaseBundle(here, args.WtBranch, *args.Base); err != nil {
+			return 0, err
+		}
+		if bundle != nil {
+			commits := fmt.Sprintf("%d commits", bundle.Commits)
+			if bundle.Commits == 1 {
+				commits = "1 commit"
+			}
+			fmt.Fprintf(stdout, "base %s (%s) is not on origin: it travels to %s in a bundle (%s, %d bytes)\n",
+				bundle.Ref, cut(bundle.Commit, 12), target.Label, commits, len(bundle.Data))
+		}
 	}
 	session := ""
 	if args.Workspace == "" {
@@ -1287,6 +1310,10 @@ func ForwardStart(args *StartArgs) (int, error) {
 			{"--wt-branch", nonEmpty(args.WtBranch, args.WtBranch != "")}, {"--base", args.Base}, {"--resume", args.Resume}}
 		for _, item := range optional {
 			if item.value != nil {
+				if item.flag == "--base" && bundle != nil {
+					argv = append(argv, item.flag, bundle.Commit) // the commit, never a name that may differ there
+					continue
+				}
 				argv = append(argv, item.flag, *item.value)
 			}
 		}
@@ -1318,6 +1345,11 @@ func ForwardStart(args *StartArgs) (int, error) {
 		}
 		route.Set("nonce", nonce)
 		command := NewCommand(argv...)
+		if bundle != nil {
+			command.File(BundleFile(bundle))
+			route.Set("base_bundle", jsonvalue.NewObject("file", len(command.Files)-1, "commit", bundle.Commit, "ref",
+				bundle.Ref, "origin", bundle.Origin))
+		}
 		command.Lanes, command.Start = []string{args.Name}, route
 		if session != "" {
 			command.Caller = jsonvalue.NewObject("session", session)

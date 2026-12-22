@@ -674,6 +674,16 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   there at another commit than `--base`'s is refused, never moved and never silently kept (drop `--base` to reuse it as
   it is); a local start still says `--base ignored`. When `--wt-branch` is the branch the primary checkout has, fresh
   main is skipped, so it stays at the commit `--base` named.
+- **Unpushed bases travel by `git bundle` (#407):** when `--base` (not `origin/<ref>`) names a commit in the clone of
+  `lane start`'s working directory that no `origin/*` ref there contains, the coordinator sends the commits origin lacks
+  as a bundle in the start's envelope and the target gets `--base <commit id>`. There the bundle must come from a clone
+  of the same origin, carry that one commit and need at least one commit the clone has; `git bundle verify` checks it
+  (after one `git fetch origin` when the clone lacks a commit it needs), `git fetch <bundle>` puts it in
+  `refs/loomatic/bundles/<start nonce>`, and that ref goes once the worktree is made or the start fails. Each refusal
+  there comes before anything is made (`created: false`); a refused bundle leaves no ref. Nothing is pushed, no remote is
+  added and no push or receive hook runs. Refused here, before any SSH: a shallow clone, unpushed submodule or Git LFS
+  changes, a commit no origin commit precedes, a bundle above 5 MB; push the base to origin or start the lane locally.
+  A base origin already has (or one the working directory's clone does not know) goes as typed, as before.
 - **Records:** the assignment record stays there, the caller's cursor here. A forwarded wait judges there, writes
   `delivered` and `failure` there, and sends the cursor and quota markers back, written here once delivered; a lost
   connection replays the result (a duplicate, never a loss). Its `.meta/remote-pid` counts the lane as armed there.
@@ -693,9 +703,9 @@ starts from or to it are refused before any SSH or pane; an unreadable marker is
 lanes (existing lanes and local starts are never refused); (3) sync every machine and check each succeeded; (4) `lane
 remote resume` on each; (5) run the change's live check (one that must run paused uses its own `XDG_STATE_HOME`).
 
-**Interface 3 (#407, the retry-safe start).** Until both machines run it: a start from an updated coordinator to a
-machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding interface 2, this
-machine 3: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
+**Interface 3 (#407, the retry-safe start and a base's bundle).** Until both machines run it: a start from an updated
+coordinator to a machine still on interface 2 is refused there before anything is read ("box2 speaks forwarding
+interface 2, this machine 3: sync the mux component on box2"), and its pending pointer goes; a start from a coordinator still on 2 to an
 updated machine is refused the same way, naming the coordinator to sync. Neither half-starts: no session, worktree,
 pane or record is made. Every other command (status, send, wait, watch, read, result, brief, put, close) keeps working
 in both directions, so lanes already running across the cutover stay reachable; a pending pointer is resolved only by

@@ -42,6 +42,7 @@ type Envelope struct {
 	Held    bool
 	Nonce   string
 	Local   bool
+	Paths   []string // the files' scratch copies here, once materialized (a start's base bundle names one by index)
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -220,6 +221,7 @@ func materialize(envelope *Envelope, scratch string) ([]string, error) {
 		}
 		paths = append(paths, path)
 	}
+	envelope.Paths = paths
 	var words []string
 	for _, word := range envelope.Argv {
 		if strings.HasPrefix(word, FileMark) {
