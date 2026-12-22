@@ -185,9 +185,13 @@ func (a *app) status(root string, repo *Repo) (object, error) {
 	if config != nil {
 		syncView = newObject("remote", get(config, "remote"), "last", nilObject(state), "personal", nilObject(personalState))
 	}
-	return newObject("home", root, "core_version", Version, "installed", binary != nil, "binary", binary,
+	result := newObject("home", root, "core_version", Version, "installed", binary != nil, "binary", binary,
 		"repository", repository, "enabled", on, "identity", identity, "sync", syncView,
-		"automatic_capture", "compaction-checkpoints", "extension", true, "server", false, "cloud", false), nil
+		"automatic_capture", "compaction-checkpoints", "extension", true, "server", false, "cloud", false)
+	if notice := formerKeyNotice(store, repo); notice != "" {
+		result.Set("notice", notice)
+	}
+	return result, nil
 }
 
 // nilObject is a possibly nil dict as a JSON value (null).

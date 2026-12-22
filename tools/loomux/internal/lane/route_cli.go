@@ -38,9 +38,13 @@ func Survey(role string, chain []Route, billing Billing, path string) *jsonvalue
 			}
 			markerField = kept
 		}
-		rows = append(rows, merge(jsonvalue.NewObject("index", index+1), route.Fields(), jsonvalue.NewObject(
+		row := merge(jsonvalue.NewObject("index", index+1), route.Fields(), jsonvalue.NewObject(
 			"billing", bill, "marker", markerField, "eligible", why == "eligible" || strings.HasPrefix(why, "marked"),
-			"why", why)))
+			"why", why))
+		if route.SameVendorFallback {
+			row.Set(sameVendorKey, true)
+		}
+		rows = append(rows, row)
 		if takeNow == 0 && stops == "" && !(marker != nil && walk) {
 			if jsonvalue.Eq(bill.Value("verdict"), "refused") {
 				stops = fmt.Sprintf("entry %d is refused by billing: %s", index+1, jsonvalue.Str(bill.Value("detail")))
@@ -134,6 +138,10 @@ func RouteMain(role string, one, asJSON bool) error {
 					billed = "metered, "
 				}
 				billed += "refused: " + jsonvalue.Str(bill.Value("detail"))
+			}
+			if row.Value(sameVendorKey) == true {
+				billed += "; same-vendor fallback: taken for its authors' vendor only once no cross-vendor " +
+					"subscription route is available"
 			}
 			mark := ""
 			if jsonvalue.Eq(row.Value("index"), view.Value("next")) {

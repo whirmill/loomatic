@@ -2,10 +2,15 @@ package forgetask
 
 // The port's own helpers where the Python had a standard-library or mirrored function: normalize_remote (its cases are
 // tests/repo/origin_normalization_test.go's expectedOrigins, plus edge forms, recorded from the former Python
-// forge.core; that test checks this table holds each URL with the same result as loomux's and Engram's), shlex,
+// forge.core; that test checks this table holds each URL with the same result as loomux's and Engram's; since #428
+// normalizeRemote is the root clones package's and also runs the table lane and Engram run, clonestest.Origins), shlex,
 // str.splitlines, pathlib's str(Path), format(x, "g").
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/whirmill/loomatic/internal/clones/clonestest"
+)
 
 func TestNormalizeRemoteMatchesThePythonMirror(t *testing.T) {
 	for _, entry := range [][2]string{
@@ -16,6 +21,12 @@ func TestNormalizeRemoteMatchesThePythonMirror(t *testing.T) {
 		{"/local/path", ""}, {"file:///x", ""}, {"", ""}, {"git@github.com:a/../b.git", ""},
 		{" git@github.com:o/r.git ", "github.com/o/r"}, {"HTTPS://GitHub.com/O/R.git//", "github.com/o/r"},
 		{"github.com/o", "github.com/o"}, {"git@host:o/r/", "host/o/r"}} {
+		equal(t, normalizeRemote(entry[0]), entry[1], entry[0])
+	}
+}
+
+func TestNormalizeRemoteMatchesLaneAndEngram(t *testing.T) {
+	for _, entry := range clonestest.Origins {
 		equal(t, normalizeRemote(entry[0]), entry[1], entry[0])
 	}
 }

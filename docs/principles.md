@@ -469,11 +469,14 @@ refuses secrets outright: secrets and logins stay in local files only.
 A project's development `.env` files are the one exception, by owner decision (2026-12-22, issue #411), replacing the
 earlier rule that secrets are never copied between machines: `wt-env` copies them from the primary checkout into a
 worktree on the same machine, and they may be copied between the owner's own saved machines over the existing SSH
-channel (`wt-env push`, delivery 2 of #411; never automatic). They never enter the repository, an overlay, a log or
-Loomatic's state metadata (the hydrate snapshots and the archive records): those record only key names and digests
-keyed with a per-machine random key (HMAC-SHA256, `~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a
-value nor a file's plain hash. The one place values are kept is `~/.local/state/loomatic/env-pending`: an archived
-diverged file, byte for byte the worktree's, mode 0600, which stays on its machine. Templates and files naming staging
+channel (`wt-env push`, delivery 2 of #411; never automatic, on stdin only, never a command line). They never enter
+the repository, an overlay, a log or Loomatic's state metadata (the hydrate snapshots and the archive records): those
+record only key names and digests keyed with a per-machine random key (HMAC-SHA256,
+`~/.local/state/loomatic/wt-env/digest.key`, mode 0600), never a value nor a file's plain hash (`wt-env status`
+compares with a one-time key, on the target, and gets back only states and key names). The places values are kept
+are `~/.local/state/loomatic/env-pending` (an archived diverged file, byte for byte the worktree's, mode 0600, which
+stays on its machine) and, on a machine a push overwrote a file on, `~/.local/state/loomatic/wt-env/backups` (the
+replaced bytes, mode 0600). Templates and files naming staging
 or production are never copied. No secret service is involved (Loomatic never runs 1Password's `op`).
 
 **Why.** Anyone can clone and install the repository without inheriting another person's identity, keys or
@@ -510,6 +513,18 @@ putting secrets in an overlay, even a private one.
   records no plain file hash (`TestJSONOutputHoldsNoPlainFileHash`). `tools/forge/internal/forgetask/envguard_test.go`:
   `forge-task finish` keeps a worktree whose diverged `.env` files are not archived or cannot be read, and fails closed
   without HOME or git (`TestEnvGuardFailsClosedWithoutHomeOrGit`).
+- Between machines (`wt-env push` and `status`): `tools/helpers/internal/wtenv/remote_test.go` sends only the selected
+  files, to lane on stdin, never on its command line (`TestPushSendsOnlyTheSelectedFilesThroughLaneStdin`), keeps a
+  differing file there without `--overwrite` (`TestPushKeepsADifferingFileThereUnlessOverwrite`), compares without
+  printing a value or a digest (`TestStatusComparesPerFileWithoutValues`) and never prints a URL's credentials;
+  `internal/envfiles/remote_test.go`: the target refuses a template, a staging or production name, a path its clone
+  does not ignore, a symbolic link, a nested repository or an escaping path, writes 0600 inside its clone only
+  (`TestServePushWritesOnlySelectedIgnoredFilesMode0600`), keeps a 0600 backup that never replaces an earlier one
+  (`TestServePushKeepsADifferingFileUnlessOverwriteAndBacksItUp`) and answers a status with no value or digest;
+  `tools/loomux/internal/lane/envfiles_test.go`: over the forwarding channel a sentinel value (and its encoded form)
+  reaches no SSH command line, output, log or state, only the clone and a backup there
+  (`TestEnvFilesPushWritesThereThroughTheForwardingChannelOnly`), and a worker lane cannot push
+  (`TestEnvFilesStatusAndRefusals`).
 
 ## 6. Fail closed where a mistake is expensive
 
@@ -641,6 +656,18 @@ expected-jobs guards, the GPU billing, deadline and stop guards, the lane billin
 installer's backups and refusals). Everything else above stands: a test for each behavioral change, the cross-vendor
 review, and no test weakened, skipped or deleted to make a change pass.
 
+*Same-vendor review fallback (owner, 2026-12-22; #415).* A narrow exception to "of another vendor": a review-class
+chain entry the owner marks `same_vendor_fallback = true` in the machine's routing table (meant for a higher-tier
+model of the authors' own vendor, e.g. a Fable model reviewing work an Opus model wrote; the code ranks no tiers) may
+review that vendor's work only as a fallback of the automatic walk (`lane start --role`, `lane reroute`): when every
+cross-vendor subscription entry of the chain is unavailable (a quota marker, a failed login, a startup quota error, or
+of the authors' vendor itself), and before any metered entry, wherever it sits in the chain. It never replaces an
+available cross-vendor review, a pinned path never takes it, the start says so (`same-vendor fallback: no
+cross-vendor subscription route available` on its `FALLBACK:` line and in its record), and it never counts toward the
+coverage check. The reason for the rule stands (errors correlated within a model family, and a model's preference for
+its own family's output); the exception trades it, only when no cross-vendor subscription route is left, for neither
+blocking the review nor paying per use for it.
+
 **Why.** A test that fails without the change proves the change does something and keeps it from silently
 regressing. A reviewer of another vendor reads the change and its test without the implementer's blind spots,
 so a test that encodes a wrong reading of the issue is caught there. A mutation shows that a replaced or merged
@@ -657,6 +684,9 @@ test can still fail where the change itself does not show it.
   record is needed only where tests of a kept behavior are replaced or merged.
 - A review of every change by another vendor: a pure deletion or a mechanical move has no new behavior to
   read, and the coordinator checks it against the plan.
+- A same-vendor review whenever its model is of a higher tier, or the code ranking tiers (#415): it would replace
+  an available cross-vendor review and let a table's tier guess decide; the owner marks the entries, and they are only
+  a fallback before metered routes.
 - A mutation per behavior for the Go port's one-to-one test rewrite (the derogation above): about 83k lines of
   Python tests move; a sampled mutation per ported file and one per guard, with the mapping, check that the rewrite can
   still fail.
@@ -673,7 +703,11 @@ test can still fail where the change itself does not show it.
   `ModelVendor` in `tools/loomux/internal/lane/authors.go`), keeps them across `lane reroute`, and refuses a routing
   table where a review-class chain has an entry of no known vendor or no subscription route of another vendor than one
   its write-class or coordinator routes can produce (`tools/loomux/internal/lane/authors_test.go`, on Herdr and Rex;
-  `role_classes_test.go` for a custom review role).
+  `role_classes_test.go` for a custom review role). The same-vendor fallback (owner, 2026-12-22): an entry marked
+  `same_vendor_fallback = true` (review-class subscription entries only, else the table is refused) of the authors'
+  vendor is deferred, not skipped, after every other subscription entry and before the metered ones; pinned paths and
+  the coverage check ignore the flag, and a forwarded start accepts such a route only when the coordinator's walk took
+  it as the fallback (`tools/loomux/internal/lane/samevendor_test.go`, on Herdr and Rex).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).
