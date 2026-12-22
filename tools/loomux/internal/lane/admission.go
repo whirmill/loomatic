@@ -151,7 +151,10 @@ type Flight struct {
 }
 
 // Reserve records this start attempt as in flight (under AdmissionLocked(label)), sweeping dead attempts' entries.
-func Reserve(lane, label string) (*Flight, error) {
+func Reserve(lane, label string) (*Flight, error) { return ReserveWith(lane, label, nil) }
+
+// ReserveWith is Reserve recording fields too (a forwarded start's branch and cwd there: #407).
+func ReserveWith(lane, label string, fields *jsonvalue.Object) (*Flight, error) {
 	FlightEntries(true)
 	token := make([]byte, 4)
 	rand.Read(token)
@@ -174,7 +177,11 @@ func Reserve(lane, label string) (*Flight, error) {
 	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
 		return fail(err)
 	}
-	data := jsonvalue.Dump(jsonvalue.NewObject("lane", lane, "pid", os.Getpid(), "machine", machine, "t", now()))
+	entry := jsonvalue.NewObject("lane", lane, "pid", os.Getpid(), "machine", machine, "t", now())
+	if fields != nil {
+		entry.Update(fields)
+	}
+	data := jsonvalue.Dump(entry)
 	if _, err := syscall.Write(fd, []byte(data)); err != nil {
 		return fail(err)
 	}

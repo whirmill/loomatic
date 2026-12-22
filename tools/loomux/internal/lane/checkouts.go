@@ -188,13 +188,74 @@ func UpstreamOf(repo, branch string) string {
 	return strings.TrimSpace(out)
 }
 
-// MakeWorktree is the Worktrunk worktree of branch in the repository at repo, on this machine.
-func MakeWorktree(repo, branch string, base *string) (*jsonvalue.Object, error) {
+// worktreeNames refuses a --wt-branch or --base this does not accept.
+func worktreeNames(branch string, base *string) error {
 	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") {
-		return nil, Fail("--wt-branch %s is no branch name this accepts (%s)", jsonvalue.Quote(branch), BranchNamePattern)
+		return Fail("--wt-branch %s is no branch name this accepts (%s)", jsonvalue.Quote(branch), BranchNamePattern)
 	}
 	if base != nil && (!BranchName.MatchString(*base) || strings.Contains(*base, "..")) {
-		return nil, Fail("--base %s is no ref this accepts (%s)", jsonvalue.Quote(*base), BranchNamePattern)
+		return Fail("--base %s is no ref this accepts (%s)", jsonvalue.Quote(*base), BranchNamePattern)
+	}
+	return nil
+}
+
+// commitOf is the commit rev names in repo ("" for none).
+func commitOf(repo, rev string) string {
+	code, out, _, err := runText([]string{"git", "-C", repo, "rev-parse", "--verify", "--quiet", rev + "^{commit}"},
+		30*time.Second, nil)
+	if err != nil || code != 0 {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// ForwardedBase checks a forwarded --wt-branch start's --base before anything is made (#407). --base origin/<ref> is
+// fetched first: the coordinator named the base it sees, and this clone's origin refs may lag it. A branch that exists
+// here at another commit than --base's is refused: a forwarded start neither moves it nor ignores --base (a local
+// start still says "--base ignored").
+func ForwardedBase(repo, branch string, base *string) error {
+	if err := worktreeNames(branch, base); err != nil || base == nil || *base == "" {
+		return err
+	}
+	code, _, _, err := runText([]string{"git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/" + branch},
+		30*time.Second, nil)
+	if err != nil {
+		return Fail("git show-ref %s in %s: %s", branch, repo, osErrorText(err))
+	}
+	existing := code == 0
+	// origin/<branch> itself is fetched by MakeWorktree when the branch is new here (it tracks it).
+	if ref, ok := strings.CutPrefix(*base, "origin/"); ok && ref != "" && (existing || ref != branch) {
+		found, note := OriginBranch(repo, ref)
+		if !found {
+			why := "origin has no branch " + ref
+			if note != "" {
+				why = note
+			}
+			return Fail("--base %s: %s in %s; nothing was created", *base, why, repo)
+		}
+		if note != "" {
+			fmt.Fprintln(stdout, "warning: "+note)
+		}
+	}
+	if !existing {
+		return nil
+	}
+	tip, at := commitOf(repo, "refs/heads/"+branch), commitOf(repo, *base)
+	if at == "" {
+		return Fail("--base %s names no commit in %s; nothing was created", *base, repo)
+	}
+	if tip != at {
+		return Fail("--wt-branch %s already exists in %s at %s, and --base %s is %s: a forwarded start neither moves "+
+			"the branch nor ignores --base. Drop --base to reuse the branch as it is, or pick another branch name; "+
+			"nothing was created", branch, repo, cut(tip, 12), *base, cut(at, 12))
+	}
+	return nil
+}
+
+// MakeWorktree is the Worktrunk worktree of branch in the repository at repo, on this machine.
+func MakeWorktree(repo, branch string, base *string) (*jsonvalue.Object, error) {
+	if err := worktreeNames(branch, base); err != nil {
+		return nil, err
 	}
 	tool, err := exec.LookPath("wt")
 	if err != nil {

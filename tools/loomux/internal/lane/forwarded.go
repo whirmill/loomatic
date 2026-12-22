@@ -84,8 +84,9 @@ func writeTrailer(data *jsonvalue.Object) {
 
 func refuse(code, message string, fields ...any) int {
 	fmt.Fprintf(stderr, "lane forwarded: %s\n", message)
-	writeTrailer(merge(jsonvalue.NewObject("interface", ForwardInterface(), "error", code, "message", message),
-		jsonvalue.NewObject(fields...)))
+	// created: false: nothing was made here (a caller may start elsewhere; #407)
+	writeTrailer(merge(jsonvalue.NewObject("interface", ForwardInterface(), "error", code, "message", message, "created",
+		false), jsonvalue.NewObject(fields...)))
 	return RefusedExit
 }
 
@@ -270,7 +271,7 @@ func staleLanes(envelope *Envelope) []string {
 // identityFields are what the caller's pointer keeps of this machine's record of a lane.
 var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "depth", "parent",
 	"orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
-	"brief_result", "brief_writer"}
+	"brief_result", "brief_writer", "start_nonce"}
 
 // recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
 func recordIdentity(lane string) any {
@@ -326,6 +327,9 @@ func namedLanes(envelope *Envelope) []string {
 	if envelope.Expect.Len() > 0 {
 		return envelope.Expect.Keys()
 	}
+	if envelope.Argv[0] == "status" { // a pending start's resolution: its records and starts in flight here
+		return envelope.Cursors.Keys()
+	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
 		return []string{envelope.Argv[1]}
 	}
@@ -351,15 +355,23 @@ func watchStdin() {
 
 // ForwardedMain is `lane forwarded --interface N`: the forwarded command's exit code; its trailer last on stdout.
 func ForwardedMain(iface int, run func([]string) int) int {
-	if iface != ForwardInterface() {
-		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d: sync "+
-			"the mux component on the machine with the lower number (installer/sync install --yes "+
-			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface), "theirs",
+	interfaceRefusal := func(needs string) int {
+		return refuse("interface", fmt.Sprintf("this machine's lane speaks forwarding interface %d, the caller %d%s: "+
+			"sync the mux component on the machine with the lower number (installer/sync install --yes "+
+			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
+	}
+	// An older caller's commands but a start are still served (ForwardInterfaceFloor); a start needs this interface.
+	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
+	if iface != ForwardInterface() && !older {
+		return interfaceRefusal("")
 	}
 	envelope, err := ReadEnvelope(readLine(0, EnvelopeMax))
 	if err != nil {
 		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
+	}
+	if older && envelope.Argv[0] == "start" {
+		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
 	}
 	Forwarded = envelope
 	if envelope.Backend != "" {
@@ -416,6 +428,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	defer func() {
 		trailer := merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult,
 			collect(lanes, ForwardResult.Value("send_ids")))
+		if envelope.Argv[0] == "status" {
+			trailer.Set("in_flight", stringsAny(startsInFlight(lanes)))
+		}
 		writeTrailer(trailer)
 	}()
 	code = run(argv)
@@ -478,4 +493,17 @@ func ParentFields(envelope *Envelope) *jsonvalue.Object {
 		return jsonvalue.NewObject()
 	}
 	return jsonvalue.NewObject("parent_machine", envelope.Machine(), "parent_generation", parent.Value("generation"))
+}
+
+// startsInFlight are the named lanes whose start is still running here: an in-flight entry, or a start record that
+// names no pane yet (a pending start's caller keeps its pointer pending meanwhile).
+func startsInFlight(lanes []string) []string {
+	found := []string{}
+	for _, lane := range lanes {
+		record := StartRecord(lane)
+		if Duplicate(lane) || (record != nil && !record.Truthy("pane_id")) {
+			found = append(found, lane)
+		}
+	}
+	return found
 }
