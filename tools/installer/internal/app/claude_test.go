@@ -194,12 +194,13 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	root := filepath.Join(home, ".claude")
 	custom := py.NewObject("theme", "dark",
 		"hooks", py.NewObject("Stop", []any{py.NewObject("hooks", []any{py.NewObject("type", "command", "command", "local-notify")})}),
-		"env", py.NewObject("LOCAL_ONLY", "yes", "ANTHROPIC_API_KEY", "opaque-fixture"),
+		"env", py.NewObject("LOCAL_ONLY", "yes", "ANTHROPIC_API_KEY", "opaque-fixture",
+			"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "0", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "0"),
 		"permissions", py.NewObject("defaultMode", "acceptEdits", "allow", []any{"Bash(git status *)"}, "deny", []any{"Read(secret)"}),
 		"pluginConfigs", py.NewObject("local@local", py.NewObject("options", py.NewObject("local", true)),
 			"cc-plugin-agents-md@builtin", py.NewObject("options", py.NewObject("other", true))),
 		"enabledPlugins", py.NewObject("local@local", true), "modelSettings", py.NewObject("local-model",
-			py.NewObject("effortLevel", "medium")), "model", "sonnet", "fallbackModel", []any{"haiku"})
+			py.NewObject("effortLevel", "medium")), "model", "sonnet", "fallbackModel", []any{"haiku"}, "switchModelsOnFlag", true)
 	settings := filepath.Join(root, "settings.json")
 	writeFile(t, settings, dumps(custom), 0o644)
 	protected := map[string]string{".claude.json": "opaque trust fixture", ".claude/.credentials.json": "opaque auth fixture",
@@ -247,6 +248,11 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	}
 	env := py.Dict(first.Value("env"))
 	plugins := py.Dict(first.Value("pluginConfigs"))
+	// A home that turned the model switches back on gets the baseline's values again.
+	if first.Value("switchModelsOnFlag") != false || !py.Equal(env.Value("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK"), "1") ||
+		!py.Equal(env.Value("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"), "1") {
+		t.Fatalf("model switches not reset: %s", py.Repr(first))
+	}
 	if !py.Equal(env.Value("LOCAL_ONLY"), "yes") || !py.Equal(env.Value("ANTHROPIC_API_KEY"), "") ||
 		!py.Equal(plugins.Value("local@local"), py.NewObject("options", py.NewObject("local", true))) ||
 		py.Dict(py.Dict(plugins.Value("cc-plugin-agents-md@builtin")).Value("options")).Value("other") != true || mode(t, settings) != 0o600 {
