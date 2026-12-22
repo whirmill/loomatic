@@ -5,8 +5,7 @@ package lane
 
 import (
 	"errors"
-	"os"
-	"strconv"
+	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
@@ -15,26 +14,32 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 )
 
+// startedPIDs is a provider.Running that records the pid of every process started.
+type startedPIDs []int
+
+func (s *startedPIDs) Add(command *exec.Cmd) { *s = append(*s, command.Process.Pid) }
+func (s *startedPIDs) Remove(*exec.Cmd)      {}
+
 // The Go stream has no self-pipe and no reader thread to defer: its reader goroutine reads the `rex events` process's
 // stdout. What the Python case guards, a stream given up in its constructor leaving nothing open behind it, is here:
-// its process is stopped and reaped, so its pipe has no writer left.
+// its process is stopped and reaped, so its pipe has no writer left. The pid is the stream's own record of what it
+// started: the fake may be given up before its shell runs a line, so it cannot be the one to report it (#418).
 func TestACloseBeforeTheReaderRunsLeavesNoPipeEndOpen(t *testing.T) {
 	dir := t.TempDir()
-	pidFile := dir + "/events.pid"
-	writeScript(t, dir+"/rex", "#!/bin/sh\necho $$ > '"+pidFile+"'\nexec sleep 30\n")
+	writeScript(t, dir+"/rex", "#!/bin/sh\nexec sleep 30\n")
 	t.Setenv("LOOMATIC_TEST_CONSTANTS", `{"mux_rex.provider.STREAM_READY_S": 0.3}`)
-	_, err := provider.NewRexStream([]string{streamBlock}, dir+"/rex", nil, nil, nil)
+	var started startedPIDs
+	_, err := provider.NewRexStream([]string{streamBlock}, dir+"/rex", nil, &started, nil)
 	var coded *provider.Error
 	if !errors.As(err, &coded) || coded.Code != provider.EventsUnavailable || !strings.Contains(err.Error(), "carried nothing") {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(pidFile)
-	pid, perr := strconv.Atoi(strings.TrimSpace(string(data)))
-	if perr != nil {
-		t.Fatal("no pid recorded:", perr)
+	if len(started) != 1 {
+		t.Fatal("not one process started:", started)
 	}
+	pid := started[0]
 	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-		syscall.Kill(pid, syscall.SIGKILL) // the pid this test recorded
+		syscall.Kill(pid, syscall.SIGKILL) // the process this test started
 		t.Error("the given-up stream's process is still there:", err)
 	}
 }
