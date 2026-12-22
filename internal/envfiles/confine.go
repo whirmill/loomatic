@@ -175,3 +175,30 @@ func Place(root *os.Root, rel string, data []byte) (bool, error) {
 	}
 	return true, nil
 }
+
+// Writable is why rel (slash-separated) cannot be written under root ("" when it can): its directory must be a real
+// one, reached through real directories only (never a symbolic link), and none of them another repository (a
+// `.git`). wt-env hydrate checks it in a worktree, a push's target in that machine's primary checkout.
+func Writable(root *os.Root, rel string) (string, error) {
+	if _, err := relParts(rel); err != nil {
+		return "", err
+	}
+	dir := path.Dir(rel)
+	real, err := RealDir(root, dir)
+	if err != nil {
+		return "", err
+	}
+	if !real {
+		return "its directory is absent here or reached through a symbolic link", nil
+	}
+	for ancestor := dir; ancestor != "."; ancestor = path.Dir(ancestor) {
+		_, err := root.Lstat(filepath.Join(filepath.FromSlash(ancestor), ".git"))
+		if err == nil {
+			return "its directory " + ancestor + " is another Git repository", nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
+}

@@ -26,7 +26,8 @@ const (
 
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
-	"read": true, "result": true, "close": true, "status": true, "put": true, "locate": true, "clone": true}
+	"read": true, "result": true, "close": true, "status": true, "put": true, "locate": true, "clone": true,
+	"env-files": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -42,6 +43,9 @@ type Envelope struct {
 	Held    bool
 	Nonce   string
 	Local   bool
+	// Payload is a command's own data object (env-files: wt-env's request), never materialized as a file nor read
+	// as words; nil without one.
+	Payload *jsonvalue.Object
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -181,7 +185,15 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 	if !noncePattern.MatchString(nonce) {
 		return nil, envelopeError("the envelope carries no valid nonce")
 	}
-	return &Envelope{Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
+	var payload *jsonvalue.Object
+	if raw, has := data.Get("payload"); has && raw != nil {
+		object, isObject := raw.(*jsonvalue.Object)
+		if !isObject {
+			return nil, envelopeError("payload must be an object")
+		}
+		payload = object
+	}
+	return &Envelope{Payload: payload, Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
 		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: jsonvalue.Truthy(data.Value("held")),
 		Nonce: nonce, Local: data.Value("local") == true}, nil
 }
