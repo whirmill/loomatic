@@ -1,5 +1,5 @@
 # helpers: the standalone helper commands, a Go unit of the port (#303, #308): the Go commands in cmd/ (via-egress,
-# wt-hydrate, rex-app-settings, focused-checks, browser-session, nightly-rerun and the uninstalled process census
+# wt-hydrate, wt-env (its selection and archive in the shared internal/envfiles), rex-app-settings, focused-checks, browser-session, nightly-rerun and the uninstalled process census
 # audit-codex-processes, docs/codex.md), their packages in internal/, and the shell commands in bin/ (safe-run,
 # agent-aware-ssh-sign, the rex CLI shim) with their Go tests in internal/scripts. The installer builds the Go commands
 # its components name with the pinned Go (installer/manifest.toml go sync roots) and copies the shell ones;

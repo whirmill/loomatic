@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -164,6 +165,12 @@ func (p *parsed) reroute() (int, error) {
 		return 0, Fail("%s: its record names no cwd; nothing was done", name)
 	}
 	argv := []string{"start", name, "--role", role, "--cwd", cwd}
+	if authors := textList(record.Value("authors")); len(authors) > 0 {
+		argv = append(argv, "--author", strings.Join(authors, ","))
+	} else if role == ReviewRole {
+		return 0, Fail("%s: its record names no authors (a review started before #415), so a restart could take a "+
+			"route of their vendor: close it and start the review again with --for or --author; nothing was done", name)
+	}
 	if branch != "" {
 		argv = append(argv, "--wt-branch", branch)
 	}
@@ -178,6 +185,7 @@ func (p *parsed) reroute() (int, error) {
 		return 0, &exitError{code}
 	}
 	args := again.startArgs()
+	args.KeptFor = textList(record.Value("review_for"))
 	if !p.rerouteRouteOpt.Given() {
 		args.WalkFrom = index
 	}
@@ -191,7 +199,10 @@ func (p *parsed) reroute() (int, error) {
 		left := planned.Routes[planned.First:]
 		var parts []string
 		all := len(left) > 0
-		for _, route := range left {
+		for offset, route := range left {
+			if _, theirs := planned.Skip[planned.First+offset]; theirs {
+				continue // an entry of the authors' vendor: never taken, whatever its marker
+			}
 			marker := ActiveMarker(route.Kind, route.Model, nil)
 			if marker == nil {
 				all = false

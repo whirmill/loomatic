@@ -391,19 +391,7 @@ func ReadTable(path string) (Chains, Billing, error) {
 		return Chains{}, Billing{}, Fail("--role needs a routing table and %s does not exist: copy %s from the "+
 			"Loomatic repository there and set your routes, or pass --kind/--model/--effort", path, RoutingExample)
 	}
-	data, err := readTOML(path)
-	if err != nil {
-		return Chains{}, Billing{}, Fail("%s: unreadable routing table (%s)", path, err)
-	}
-	if extra := sortedObjectKeys(data, []string{"roles", billingKey}); len(extra) > 0 {
-		return Chains{}, Billing{}, Fail("%s: unknown top-level key(s) %s; routes go in [roles.<role>], the billing "+
-			"settings in [billing]", path, strings.Join(extra, ", "))
-	}
-	billingValue := any(jsonvalue.NewObject())
-	if data.Has(billingKey) {
-		billingValue = data.Value(billingKey)
-	}
-	billing, err := checkedBilling(path, billingValue)
+	data, billing, err := readBilling(path)
 	if err != nil {
 		return Chains{}, Billing{}, err
 	}
@@ -441,9 +429,17 @@ func ReadTable(path string) (Chains, Billing, error) {
 		if err := checkedOrder(where, role, chain); err != nil {
 			return Chains{}, Billing{}, err
 		}
+		if role == ReviewRole {
+			if err := checkedReviewVendors(where, chain); err != nil {
+				return Chains{}, Billing{}, err
+			}
+		}
 		if legacy {
 			deprecated(where, path, role)
 		}
+	}
+	if err := checkedCoverage(path, chains); err != nil {
+		return Chains{}, Billing{}, err
 	}
 	return chains, billing, nil
 }
@@ -454,13 +450,33 @@ func LoadTable(path string) (Chains, error) {
 	return chains, err
 }
 
-// LoadBilling is the billing settings of the table at path; the defaults when there is no table.
+// LoadBilling is the billing settings of the table at path, [billing] alone checked (every start's billing check:
+// a [roles.*] error refuses --role starts and `lane route`, never an explicit --kind start); the defaults when there
+// is no table.
 func LoadBilling(path string) (Billing, error) {
 	if !isFile(path) {
 		return DefaultBilling(), nil
 	}
-	_, billing, err := ReadTable(path)
+	_, billing, err := readBilling(path)
 	return billing, err
+}
+
+// readBilling is the table at path and its [billing], checked: the table's top-level keys, then [billing] alone.
+func readBilling(path string) (*jsonvalue.Object, Billing, error) {
+	data, err := readTOML(path)
+	if err != nil {
+		return nil, Billing{}, Fail("%s: unreadable routing table (%s)", path, err)
+	}
+	if extra := sortedObjectKeys(data, []string{"roles", billingKey}); len(extra) > 0 {
+		return nil, Billing{}, Fail("%s: unknown top-level key(s) %s; routes go in [roles.<role>], the billing "+
+			"settings in [billing]", path, strings.Join(extra, ", "))
+	}
+	billingValue := any(jsonvalue.NewObject())
+	if data.Has(billingKey) {
+		billingValue = data.Value(billingKey)
+	}
+	billing, err := checkedBilling(path, billingValue)
+	return data, billing, err
 }
 
 // readTOML is tomllib.loads: the document as ordered objects (tables in the document's order).

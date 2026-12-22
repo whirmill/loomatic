@@ -139,6 +139,24 @@ only from the root lockfiles (`pnpm install --frozen-lockfile`, `npm ci`, `yarn 
 heavy slot (without `lane-heavy`: exit 69). Exit 1 a step failed, 2 usage, 75 the slot wait expired. Here: no
 `.worktreeinclude`; it runs `npm ci`.
 
+### Development .env files
+
+`wt-hydrate` never copies secrets, and `lane start` never hydrates them either. When a lane's task needs the project's
+development `.env` files, the coordinator runs `wt-env hydrate` in the lane's worktree (`--dry-run` plans only, #411):
+it copies the primary checkout's gitignored, untracked `.env`, `.env.*` and `*.env` files byte for byte at mode 0600,
+never over an existing file, never a template (`.example`, `.sample`, `.template`, `.tpl`, `.dist`) or a staging or
+production file, and only where the worktree's Git ignores the path. A worktree may then change them: `wt-env check`
+lists by key name what it added or changed and the template keys it lacks (exit 3 when it holds keys the primary
+checkout does not), `wt-env archive` keeps its diverged files in
+`~/.local/state/loomatic/env-pending/<org>/<repo>/<branch>/<path>` (each of `<org>`, `<repo>` and `<branch>` one
+directory, `/` written `%2F`: `feat%2Fx`, a GitLab `group%2Fsub`; an earlier archive kept as
+`<path>.replaced-<time>`, then `-1`, `-2`, never overwritten), and `wt-env pending` lists them for the owner to apply
+by hand. `forge-task finish` refuses to remove a worktree whose diverged `.env` files are not archived, or cannot be
+read, before merging and again under the wt-env lock right before the removal: rerun it with `--archive-env` or
+`--discard-env`. No read or write goes through a symbolic link. Values are never printed, logged or recorded in state
+metadata (snapshots, records: key names and per-machine keyed digests); only the archived copies in `env-pending`
+hold them (0600).
+
 ## 3. Assignment, result file and checkpoints
 
 A delegated root loads its own instructions, not the coordinator's conversation: whatever it must do or avoid is in its
@@ -319,11 +337,35 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
 - **Replaced or merged tests of a kept behavior:** one mutation per behavior (never committed), recorded with the
   command and the failing assertion in the PR; the reviewer or coordinator audits it.
 - **Never weakened:** no test is weakened, skipped or deleted to make a change pass; disputes go to the coordinator.
-- **Cross-vendor review:** a behavioral or risky change gets one read-only reviewer of another vendor (route `review` to
-  another vendor than `writer`; review the `review` vendor's own work with `--route N`, another vendor's entry of the
-  review chain), started by `lane start --role review`, never with a harness or model chosen by hand. It runs
-  `--read-only` in its own [pinned worktree](#the-worktree), reading the diff, tests and acceptance criteria, never the
-  writer's transcript. Pure deletions and mechanical moves: the coordinator. A metered route needs the user's decision.
+- **Cross-vendor review:** a behavioral or risky change gets one read-only reviewer of another vendor, started by
+  `lane start --role review`, never with a harness or model chosen by hand. It runs `--read-only` in its own
+  [pinned worktree](#the-worktree), reading the diff, tests and acceptance criteria, never the writer's transcript.
+  Pure deletions and mechanical moves: the coordinator. A metered route needs the user's decision.
+- **The review's authors (#415).** `lane start --role review` names the authors of the work it reviews: `--for
+  <lane>[,<lane>...]` (the lanes that wrote it) and/or `--author <vendor>[,<vendor>...]` (`anthropic`, `google`,
+  `openai`, or any other name: another vendor, e.g. a self-hosted model); with neither it is refused, and the two go
+  with `--role review` only. The coordinator passes `--for` with the writer lanes, `--author` with its own vendor for
+  its own work. A vendor is told by the model's family whatever the harness (`claude-*` and the Claude aliases `opus`,
+  `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`: google; `gpt-*` and the o-series `o1`, `o3`, `o4-mini`: openai;
+  agy serves both Gemini and Claude models; a context suffix such as `opus[1m]` is ignored), or by a vendor path
+  segment (`openrouter/openai/...`, `anthropic/claude-...`); a provider's own name (`google-ai-ultra`, `openai-codex`)
+  is none. `--for` reads the lane's recorded harness and model: its start record here, its pointer for a lane on
+  another machine, else its newest archive (`<state dir>/.archive/<lane>-*`). A lane on `claude` or `codex` with no
+  model, or one of an unknown family, is that harness's vendor (anthropic, openai); on agy or Pi a lane recorded with
+  no model is refused (pass `--author`), one of an unknown family is an "other" author, which no known route matches.
+  Every chain entry of an author's vendor is skipped on the walk (`FALLBACK: … (vendor <v> is the authors' …)`), and
+  refused on a pinned path (`--route N`, `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review
+  model); a listed review model whose vendor cannot be told (an unknown family, or two vendors) is refused too. A chain
+  left with none is refused, naming the authors. A forwarded review start is checked again where it runs: it needs
+  its authors, and a model of a known vendor other than theirs (a coordinator older than #415 is refused there). The
+  start record (and a forwarded lane's pointer) keeps `authors` and `review_for`; `lane reroute` passes the authors
+  again (`--author`) and keeps `review_for` as recorded, never resolving `--for` again; a review recorded without
+  authors is not rerouted (start it again). The table is checked at load: every `review` entry's vendor must be told
+  by its model (no model, or one of an unknown family, is refused), and for each vendor the `writer` and
+  `coordinator` chains can produce (a route without a model, or a `claude` or `codex` one of an unknown family: its
+  harness's, agy both Google and Anthropic) the review chain needs a subscription entry of another vendor, else the
+  table is refused naming that vendor (only when the table routes `review`). A refused table stops every `--role`
+  start and `lane route`; an explicit `--kind` start's billing check reads `[billing]` alone, so it still runs.
 
 ### Gating pull requests: the develop flow
 
@@ -418,7 +460,8 @@ model = "<model>"
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
   listed route started by its role from the table; `allow`: all, printing `billing:`). With `--machine`, that machine's
-  `[billing]` decides.
+  `[billing]` decides. It reads the table's `[billing]` alone: a `[roles.*]` error refuses `--role` starts (and `lane
+  route`), never an explicit `--kind` start.
 - A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
   entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
 
@@ -462,11 +505,11 @@ Entry 1 is the primary, the others declared fallbacks, in order; the table entry
 ```toml
 [[roles.review.routes]]
 kind = "agy"
-model = "<model>"                # agy model IDs carry the effort
+model = "gemini-<model>"         # agy model IDs carry the effort; a review model's family tells its vendor
 
 [[roles.review.routes]]
 kind = "pi"
-model = "<provider>/<model>"     # metered: must be in [[billing.listed]] for review
+model = "<provider>/openai/<model>"  # metered: must be in [[billing.listed]] for review
 effort = "high"
 ```
 
@@ -480,7 +523,9 @@ effort = "high"
   1; `--route` and `--no-fallback` need `--role` and exclude each other and `--resume`; `--fallback` is retired. For
   `review`, an explicit `--kind`/`--model` off the chain is refused unless it is `--kind pi --model <listed review
   model>` with a Pi route in the chain (a bare `--model <listed>` is refused naming that form): a review's harness and
-  model are never chosen by hand (the owner's decision, #370; other roles keep their explicit flags).
+  model are never chosen by hand (the owner's decision, #370; other roles keep their explicit flags). A review also
+  names its authors (`--for`/`--author`), whose vendor's entries it skips or refuses
+  ([tests and review](#tests-and-review), #415).
 - **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
   set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
   Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
