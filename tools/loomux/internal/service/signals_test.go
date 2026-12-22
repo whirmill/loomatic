@@ -326,3 +326,30 @@ func TestTheRunnerNamesASignalInItsExitLineAndSaysAStop(t *testing.T) {
 	matches(`^started .* \(run 2\) in /srv$`, lines[5])
 	want(t, lines[len(lines)-1], "exited with code 0; not run again (stopped by loomux-service stop)")
 }
+
+// test: a Ctrl-C that reaches the runner just before the command exits (ssh exits 255 at once) is the exit check's,
+// however late the runner's signal goroutine notes it: interrupted by hand, never run again, with --respawn or without
+func TestACtrlCJustBeforeTheExitIsTheExitChecksHoweverLateItIsNoted(t *testing.T) {
+	for _, respawn := range []bool{true, false} {
+		t.Run(map[bool]string{true: "respawn", false: "once"}[respawn], func(t *testing.T) {
+			home(t)
+			svc, fake, out := service(t)
+			noExec(svc)
+			fields := []any{"health", "up"}
+			if respawn {
+				fields = append(fields, "respawn", 0.1)
+			}
+			_, runToken := recordRun(svc, fake, "ssh", fields...)
+			noting = func() { time.Sleep(300 * time.Millisecond) }
+			t.Cleanup(func() { noting = nil })
+			runRunner(svc, "ssh", runToken, "sh", "-c", "kill -INT $PPID; exit 255")
+			record := svc.Store.Read("ssh")
+			want(t, []string{record.Str("health"), jsonvalue.Str(record.Value("exits"))}, []string{"interrupted", "1"})
+			stdout, _ := out.take()
+			contains(t, stdout, "exited with code 255; not run again (interrupted by hand)")
+			if strings.Contains(stdout, "runs again") {
+				t.Fatal(stdout)
+			}
+		})
+	}
+}
