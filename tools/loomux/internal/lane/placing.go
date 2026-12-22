@@ -308,10 +308,17 @@ func holderOf(lane, origin, branch string) (machine, who string, inFlight, ok bo
 	return machine, who, false, true
 }
 
-// branchHeld refuses a start of a branch another start holds: one holder per branch, whatever the reservations do.
-func branchHeld(args *StartArgs, who string) error {
-	return Fail("%s: --wt-branch %s is held by %s: one holder per branch; nothing was started (start it again once "+
-		"that start has settled, or pick another branch)", args.Name, args.WtBranch, who)
+// branchHeld refuses a start of a branch another start holds: one holder per branch, whatever the reservations do. A
+// start in flight is waited for; a settled holder is named with its machine (machine "" is this one).
+func branchHeld(args *StartArgs, who, machine string, inFlight bool) error {
+	then := "start it again once that start has settled, or pick another branch"
+	if !inFlight && machine != "" {
+		then = fmt.Sprintf("it holds it on %s: start it there (--machine %s), or pick another branch", machine, machine)
+	} else if !inFlight {
+		then = "it holds it here: start it here (--local), or pick another branch"
+	}
+	return Fail("%s: --wt-branch %s is held by %s: one holder per branch; nothing was started (%s)", args.Name,
+		args.WtBranch, who, then)
 }
 
 // openLanes are the lanes counted here per machine of the table: this machine's (live and in flight) and each saved
@@ -377,7 +384,7 @@ func (p *placing) reserveLocked(label string) error {
 	}
 	if machine, who, inFlight, ok := holderOf(p.args.Name, p.origin, p.args.WtBranch); ok &&
 		(inFlight || (!p.stays && !strings.EqualFold(machine, label))) {
-		return branchHeld(p.args, who)
+		return branchHeld(p.args, who, machine, inFlight)
 	}
 	reason := placedNameRecorded(p.args.Name) // a saved machine: a live agent of the name here holds only this one
 	if label == "" {
@@ -386,18 +393,23 @@ func (p *placing) reserveLocked(label string) error {
 	if reason != "" {
 		return Fail("%s", reason)
 	}
-	if p.flight != nil {
-		Release(p.flight)
-		p.flight = nil
-	}
 	fields := jsonvalue.NewObject("placing", placingToken, "branch", strOrNone(p.args.WtBranch), "origin",
 		strOrNone(p.origin))
-	if label == "" { // its checkout here: branchHolders tells its repository by it, as of Start's own entry
-		fields.Set("cwd", expandUser(p.args.Cwd))
+	if label == "" && p.args.Cwd != "" { // its checkout here, absolute as Start's own entry's: never a path another
+		// process would read against its own working directory
+		fields.Set("cwd", realpath(absPath(expandUser(p.args.Cwd))))
 	}
+	// The new reservation first, then the old one's release: this start is in flight all along, never counted out
+	// (AdmissionCount, Duplicate) between its two entries; a failed move keeps the old one.
 	flight, err := ReserveWith(p.args.Name, label, fields)
+	if err != nil {
+		return err
+	}
+	if p.flight != nil {
+		Release(p.flight)
+	}
 	p.flight, p.at = flight, label
-	return err
+	return nil
 }
 
 func (p *placing) release() {
@@ -523,9 +535,8 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 	if p.origin == "" {
 		return stay("no network origin")
 	}
-	if showRef(repo, "refs/heads/"+args.WtBranch) {
-		return stay("branch " + args.WtBranch + " is here")
-	}
+	// A branch here is asked under the placement lock, after its holder (#407): after `lane fetch` its branch is here
+	// too while its left-behind record holds it on its machine, where the start goes.
 	base, needsBundle, why := placedBase(repo, args)
 	if why != "" {
 		return stay(why)
@@ -539,7 +550,7 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		}
 		if machine, who, inFlight, ok := holderOf(args.Name, p.origin, args.WtBranch); ok {
 			if inFlight { // its machine is not settled: refused, never a second holder wherever that one lands
-				return branchHeld(args, who)
+				return branchHeld(args, who, machine, true)
 			}
 			if machine == "" {
 				holderWhy = "branch " + args.WtBranch + " is held here by " + who
