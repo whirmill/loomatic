@@ -73,7 +73,7 @@ func ModelVendor(model string) string {
 	return ""
 }
 
-// harnessVendors are the vendors a harness's own default model can be, for a writer or coordinator route without a
+// harnessVendors are the vendors a harness's own default model can be, for a write or coordinator route without a
 // model (the coverage check only): agy serves gemini and claude models.
 var harnessVendors = map[string][]string{"claude": {VendorAnthropic}, "codex": {VendorOpenAI},
 	"agy": {VendorGoogle, VendorAnthropic}}
@@ -90,9 +90,9 @@ func routeVendors(route Route) []string {
 	return []string{VendorOther}
 }
 
-// checkedReviewVendors refuses a review chain entry whose vendor cannot be told from its model: a start could not
-// skip its authors' vendor on it.
-func checkedReviewVendors(where string, chain []Route) error {
+// checkedReviewVendors refuses a review-class role's chain entry whose vendor cannot be told from its model: a start
+// could not skip its authors' vendor on it.
+func checkedReviewVendors(where, role string, chain []Route) error {
 	for number, route := range chain {
 		if vendor := ModelVendor(route.Model); vendor == "" || vendor == VendorOther {
 			why := "it names no model"
@@ -104,22 +104,35 @@ func checkedReviewVendors(where string, chain []Route) error {
 			}
 			return Fail("%s: role %s's route %d (%s): %s, so its vendor cannot be told and a review start could not "+
 				"skip its authors' vendor on it: name a model of a known family (claude-* anthropic, gemini-* google, "+
-				"gpt-* openai, or a vendor path segment such as openrouter/openai/...)", where, ReviewRole, number+1,
+				"gpt-* openai, or a vendor path segment such as openrouter/openai/...)", where, role, number+1,
 				route.Shown(), why)
 		}
 	}
 	return nil
 }
 
-// checkedCoverage refuses a table whose review chain has no subscription entry of another vendor than one the
-// writer or coordinator chains can produce: that work could then only be reviewed by its own vendor or a metered
-// route. Only with a review route: without one every review start is refused anyway.
+// checkedCoverage refuses a table where a review-class role's chain has no subscription entry of another vendor than
+// one a write-class or coordinator-class chain can produce: that work could then only be reviewed by its own vendor
+// or a metered route. Each review-class role is checked; without one every review start is refused anyway.
 func checkedCoverage(path string, chains Chains) error {
-	if !chains.Has(ReviewRole) {
-		return nil
+	var producers []string
+	for _, role := range chains.Order {
+		if class := chains.Class[role]; class == ClassWrite || class == ClassCoordinator {
+			producers = append(producers, role)
+		}
 	}
-	review := chains.Get(ReviewRole)
-	for _, role := range []string{"writer", "coordinator"} {
+	for _, reviewer := range chains.OfClass(ClassReview) {
+		if err := checkedCovers(path, chains, reviewer, producers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkedCovers is checkedCoverage for one review-class role.
+func checkedCovers(path string, chains Chains, reviewer string, producers []string) error {
+	review := chains.Get(reviewer)
+	for _, role := range producers {
 		for number, route := range chains.Get(role) {
 			for _, vendor := range routeVendors(route) {
 				if vendor == "" {
@@ -130,7 +143,7 @@ func checkedCoverage(path string, chains Chains) error {
 					return Fail("%s: vendor %s (role %s's route %d, %s) is not covered: role %s's chain has no "+
 						"subscription route of another vendor, so that work could only be reviewed by its own vendor "+
 						"or a metered route; add one to [[roles.%s.routes]] (docs/principles.md, principle 8)", path,
-						vendor, role, number+1, route.Shown(), ReviewRole, ReviewRole)
+						vendor, role, number+1, route.Shown(), reviewer, reviewer)
 				}
 			}
 		}

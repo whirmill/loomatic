@@ -72,26 +72,26 @@ func RouteMain(role string, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	var roles []string
+	roles := chains.Order
 	if role != "" {
 		roles = []string{role}
+		class, err := RoleClass(chains, role, path)
+		if err != nil {
+			return err
+		}
 		if !chains.Has(role) {
-			if contains(ExplicitRoles, role) {
+			if class == ClassCoordinator {
 				return Fail("%s has no [roles.%s]: role %s starts on explicit --kind, --model and --effort, with no "+
 					"chain", path, role, role)
 			}
 			return Fail("%s has no [roles.%s]", path, role)
 		}
-	} else {
-		for _, name := range Roles {
-			if chains.Has(name) {
-				roles = append(roles, name)
-			}
-		}
 	}
 	views := []any{}
 	for _, name := range roles {
-		views = append(views, Survey(name, chains.Get(name), billing, path))
+		view := Survey(name, chains.Get(name), billing, path)
+		view.Set("class", chains.Class[name]).Set("about", strOrNone(chains.About[name]))
+		views = append(views, view)
 	}
 	if asJSON {
 		fmt.Fprintln(stdout, jsonvalue.DumpIndent(views, 2, false))
@@ -99,6 +99,15 @@ func RouteMain(role string, asJSON bool) error {
 	}
 	if len(views) == 0 {
 		fmt.Fprintf(stdout, "no roles in %s\n", path)
+	} else if role == "" {
+		fmt.Fprintf(stdout, "roles in %s:\n", path)
+		for _, name := range roles {
+			line := fmt.Sprintf("  %s (%s)", name, chains.Class[name])
+			if about := chains.About[name]; about != "" {
+				line += ": " + about
+			}
+			fmt.Fprintln(stdout, line)
+		}
 	}
 	for _, item := range views {
 		view := item.(*jsonvalue.Object)

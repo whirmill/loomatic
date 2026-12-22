@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -198,11 +199,54 @@ const AsyncRefusal = "refused: this runs as `... &` inside a compound shell comm
 	"(LANE_ASYNC_OK=1 skips this check for a harness that ignores both " +
 	"signals itself.)"
 
-// Roles are the roles a routing table may route; RetiredRoles those it may no longer, with the issue.
+// Roles are the built-in role names: a table may route them with no class key (DefaultClasses), and without a table
+// they are the only roles; every other role is a [roles.<name>] of the machine's table with its class (#415).
+// RetiredRoles are names a table may no longer route, with the issue.
 var (
 	Roles        = []string{"writer", "review", "ops", "coordinator"}
 	RetiredRoles = map[string]string{"test-author": "#155", "harness-verify": "#155"}
 )
+
+// The role classes the code keys its behavior on (#415): a role is routing-table data, its class what it does.
+const (
+	ClassCoordinator = "coordinator" // a coordinator lane: explicit-only start without a route, nesting
+	ClassWrite       = "write"       // writes in its worktree; its routes' vendors are what a review must cover
+	ClassRead        = "read"        // read-only work (ops)
+	ClassReview      = "review"      // a review: its chain only, named authors, their vendor skipped, coverage
+)
+
+// The two anchor role names (contracts, hooks and tests use them): role coordinator is class coordinator, the one
+// role of that class, and role review, when present, is class review.
+const (
+	CoordinatorRole = "coordinator"
+	ReviewRole      = "review"
+)
+
+var (
+	// RoleClasses are the classes a role declares, `class = "<class>"`.
+	RoleClasses = []string{ClassCoordinator, ClassWrite, ClassRead, ClassReview}
+	// DefaultClasses are the built-in roles' classes: a table written before classes declares none.
+	DefaultClasses = map[string]string{"writer": ClassWrite, "review": ClassReview, "ops": ClassRead,
+		"coordinator": ClassCoordinator}
+	// RoleName is a role's name.
+	RoleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+)
+
+// RoleNamePattern is RoleName as messages print it.
+const RoleNamePattern = "[a-z][a-z0-9-]*"
+
+// RecordClass is a lane record's role class: its role_class, else its role's built-in class (a lane recorded before
+// classes); "" without a role or for an unknown one.
+func RecordClass(record *jsonvalue.Object) string {
+	if record == nil {
+		return ""
+	}
+	if class, ok := record.Value("role_class").(string); ok && contains(RoleClasses, class) {
+		return class
+	}
+	role, _ := record.Value("role").(string)
+	return DefaultClasses[role]
+}
 
 // MaxDepth is LANE_MAX_DEPTH, read at each start; ok false when it is not a whole number >= 0.
 func MaxDepth() (int, bool) {

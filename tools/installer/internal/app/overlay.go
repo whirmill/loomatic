@@ -8,12 +8,15 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/billing"
@@ -53,7 +56,7 @@ var (
 type AllowedTarget struct {
 	Name       string // as written in the manifest
 	Mode       os.FileMode
-	Check      string      // profile, mux-config, billing, toml or text
+	Check      string      // profile, mux-config, routing, billing, toml or text
 	Dependents [][2]string // (component, installed marker relative to the home)
 	XDGConfig  string      // the path under ${XDG_CONFIG_HOME:-~/.config} its reader uses
 }
@@ -79,7 +82,7 @@ func billingDependents() [][2]string {
 // AllowedTargets are the files an overlay may install, in their stable order.
 var AllowedTargets = []AllowedTarget{
 	{"~/" + contracts.ProfilePath, 0o644, "profile", contractDependents(), ""},
-	{"~/.config/loomux/routing.toml", 0o644, "toml", nil, "loomux/routing.toml"},
+	{"~/.config/loomux/routing.toml", 0o644, "routing", nil, "loomux/routing.toml"},
 	{"~/.config/loomux/config.toml", 0o644, "mux-config", nil, "loomux/config.toml"},
 	{"~/.codex/config.local.toml", 0o600, "toml", [][2]string{{harness.Codex.Key, harness.Codex.Settings}}, ""},
 	{"~/" + billing.Local, 0o644, "billing", billingDependents(), ""},
@@ -389,7 +392,7 @@ func CheckContent(name, source string, content []byte) error {
 		if _, err := contracts.ParseProfile(text, source); err != nil {
 			return runner.Errorf("overlay: %v", err)
 		}
-	case "toml", "mux-config":
+	case "toml", "mux-config", "routing":
 		data, err := py.LoadsTOML(text)
 		if err != nil {
 			return runner.Errorf("overlay: %s (for %s) is not valid TOML (%v)", source, name, err)
@@ -404,6 +407,60 @@ func CheckContent(name, source string, content []byte) error {
 		if _, err := billing.ParseOverrides(text); err != nil {
 			return runner.Errorf("overlay: %s (for %s): %v", source, name, err)
 		}
+	}
+	return nil
+}
+
+// InstalledLane is the machine's `lane` (the mux component's link to loomux), relative to the home.
+const InstalledLane = ".local/bin/lane"
+
+// RoutingCheckTimeout bounds the installed lane's check of an overlay routing table.
+const RoutingCheckTimeout = 30 * time.Second
+
+// CheckRouting has the machine's installed lane load an overlay routing table (`lane route --json` on a copy in a
+// temporary configuration directory, read-only) before anything is written (#415): a table naming roles, classes or
+// keys that lane does not know fails the sync instead of half-applying, so new roles roll out binary first. Without
+// an installed lane nothing reads the table yet (this sync builds it), so there is nothing to check.
+func CheckRouting(home, name, source string, content []byte) error {
+	lane := filepath.Join(home, InstalledLane)
+	if info, err := os.Stat(lane); err != nil || info.IsDir() {
+		return nil
+	}
+	scratch, err := os.MkdirTemp("", "loomatic-routing-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	config, state := filepath.Join(scratch, "config"), filepath.Join(scratch, "state")
+	table := filepath.Join(config, "loomux", "routing.toml")
+	if err := os.MkdirAll(filepath.Dir(table), 0o700); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(table, content, 0o600); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), RoutingCheckTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, lane, "route", "--json")
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "XDG_CONFIG_HOME=" + config,
+		"XDG_STATE_HOME=" + state, "TMPDIR=" + scratch}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = nil, &stderr
+	if err := cmd.Run(); err != nil {
+		why := strings.TrimSpace(strings.ReplaceAll(stderr.String(), table, source))
+		if why == "" {
+			why = err.Error()
+		}
+		if len(why) > 800 {
+			why = why[:800] + "..."
+		}
+		return runner.Errorf("overlay: %s (for %s) is refused by this machine's lane (%s): %s; nothing was written. "+
+			"A table with roles or classes that lane does not know needs the newer binary first: sync without that "+
+			"table, check `lane route <role>`, then add it (docs/orchestration.md, Roles and classes)", source, name,
+			lane, why)
 	}
 	return nil
 }
@@ -662,6 +719,11 @@ func LoadOverlay(root, home, machine string, lookup func(string) (string, bool),
 		}
 		if err := CheckContent(allowed.Name, source, content); err != nil {
 			return nil, err
+		}
+		if allowed.Check == "routing" {
+			if err := CheckRouting(home, allowed.Name, source, content); err != nil {
+				return nil, err
+			}
 		}
 		target, err := ResolveTarget(allowed.Name, home, lookup)
 		if err != nil {

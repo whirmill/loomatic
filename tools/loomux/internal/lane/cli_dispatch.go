@@ -225,7 +225,14 @@ func (p *parsed) startMain(args *StartArgs) (int, error) {
 			return 0, err
 		}
 	}
-	if reason := DepthRefusal(args.Name, args.Role); reason != "" {
+	if Forwarded == nil && args.Role != "" {
+		class, err := ResolveClass(args.Role, "")
+		if err != nil {
+			return 0, err
+		}
+		args.Class = class
+	}
+	if reason := DepthRefusal(args.Name, args.Class); reason != "" {
 		return 0, Fail("%s", reason)
 	}
 	if AsyncList() {

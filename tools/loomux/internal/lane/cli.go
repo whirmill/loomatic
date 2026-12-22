@@ -131,10 +131,11 @@ func buildParser() *parsed {
 	kinds := sortedStringKeys(Access)
 	p.kindOpt = begin.String(&p.kind, "the harness (required without --role)", "--kind").Choices(kinds...)
 	p.roleOpt = begin.String(&p.role, "take --kind, --model and --effort from this role's route in the routing table "+
-		"(${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml); explicit --model/--effort win and pin it, an explicit --kind "+
+		"(${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml; any [roles.<name>] there, `lane route` lists them, or a "+
+		"built-in one: writer, review, ops, coordinator); explicit --model/--effort win and pin it, an explicit --kind "+
 		"must be the role's (coordinator without a route: explicit --kind, --model and --effort, all three); it walks "+
 		"the role's route chain, skipping an entry on a failed login check or a quota marker, always printed "+
-		"(FALLBACK:)", "--role").Choices(Roles...)
+		"(FALLBACK:)", "--role").Metavar("ROLE")
 	p.routeOpt = begin.Int(&p.route, "with --role: start entry N of the role's route chain as it is (no walk)",
 		"--route").Metavar("N")
 	noFallback := begin.Flag(&p.start.NoFallback, "with --role: start entry 1 only, never walk the chain (a failed "+
@@ -159,12 +160,12 @@ func buildParser() *parsed {
 	p.resumeOpt = begin.String(&p.resume, "resume this harness session instead of a new one (claude --resume, pi "+
 		"--session, codex resume, agy --conversation); the other flags come from this start", "--resume").
 		Metavar("SESSION")
-	begin.Append(&p.start.For, "with --role review: the lanes whose work it reviews (comma-separated, repeatable); "+
-		"their recorded model's vendor is an author's, and no route of an author's vendor is taken", "--for").
-		Metavar("LANE[,LANE...]")
-	begin.Append(&p.start.Author, "with --role review: the authors' vendors (anthropic, google, openai, or another "+
-		"vendor's name; comma-separated, repeatable), e.g. the coordinator's own work's; no route of theirs is taken",
-		"--author").Metavar("VENDOR[,VENDOR...]")
+	begin.Append(&p.start.For, "with --role review (or another review-class role): the lanes whose work it reviews "+
+		"(comma-separated, repeatable); their recorded model's vendor is an author's, and no route of an author's "+
+		"vendor is taken", "--for").Metavar("LANE[,LANE...]")
+	begin.Append(&p.start.Author, "with --role review (or another review-class role): the authors' vendors "+
+		"(anthropic, google, openai, or another vendor's name; comma-separated, repeatable), e.g. the coordinator's "+
+		"own work's; no route of theirs is taken", "--author").Metavar("VENDOR[,VENDOR...]")
 	begin.Flag(&p.start.ShareCwd, "with --wt-branch: allow another live lane in that worktree (read-only lanes; one "+
 		"writer per worktree), else refused; without it a shared cwd only warns", "--share-cwd")
 
@@ -252,7 +253,8 @@ func buildParser() *parsed {
 	pruner.Flag(&p.asJSON, "print the rows as JSON", "--json")
 
 	routes := p.command("route", "show each role's route chain and the entry a start takes now", true)
-	routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table)").Choices(Roles...)
+	routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+
+		"class and about)")
 	routes.Flag(&p.asJSON, "print the chains as JSON", "--json")
 
 	quotas := p.command("quota", "list, mark or clear the quota markers start --role skips", true)

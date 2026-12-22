@@ -204,7 +204,7 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 		flags   []string
 		words   string
 	}{
-		{lifecycleRoutes, true, []string{"--role", "reviewer"}, "invalid choice: 'reviewer'"},
+		{lifecycleRoutes, true, []string{"--role", "reviewer"}, "unknown role 'reviewer': "},
 		{"", false, []string{"--role", "writer"}, "--role needs a routing table"},
 		{writer, true, []string{"--role", "ops"}, "has no [roles.ops]"},
 		{writer + "effort = \"xhigh\"\n", true, []string{"--role", "writer"}, "effort xhigh is refused"},
@@ -217,7 +217,7 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 		{"[roles.writer]\nmodel = \"opus\"\n", true, []string{"--role", "writer"}, "kind is required"},
 		{"[roles.writer]\nkind = \"gemini\"\n", true, []string{"--role", "writer"}, "unknown kind gemini"},
 		{"[roles.review]\nkind = \"pi\"\n", true, []string{"--role", "review", "--author", "other"}, "a pi route needs a model"},
-		{writer + "[roles.lead]\nkind = \"claude\"\n", true, []string{"--role", "writer"}, "[roles.lead]: unknown role"},
+		{writer + "[roles.lead]\nkind = \"claude\"\n", true, []string{"--role", "writer"}, "[roles.lead]: role lead has no class"},
 		{"fallback = true\n" + writer, true, []string{"--role", "writer"}, "unknown top-level key(s) fallback"},
 		{"[roles.writer\n", true, []string{"--role", "writer"}, "unreadable routing table"},
 		{lifecycleRoutes, true, []string{"--role", "writer", "--kind", "codex"}, "--kind codex differs from role writer's kind claude"},

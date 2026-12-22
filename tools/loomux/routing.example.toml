@@ -5,6 +5,11 @@
 # --kind, --model and --effort and prints the route it used.
 #
 # Rules:
+# - Roles are data (#415): every [roles.<name>] is a role (a name matching [a-z][a-z0-9-]*, never a harness's), with
+#   `class` = "coordinator", "write", "read" or "review" (what lane does with it) and an optional one-line `about`
+#   (`lane route` lists both). The built-in roles may omit their class: writer is write, review review, ops read,
+#   coordinator coordinator. Role coordinator is the one coordinator-class role, and role review stays a review.
+#   A review-class role (review, or your own such as an audit role) gets everything below said of the review.
 # - A role is one route, [roles.<role>] with `kind` (agy, claude, codex or pi), optional `model` and `effort`, or
 #   an ordered route chain, [[roles.<role>.routes]] (the same keys per entry; below): entry 1 is its primary, the
 #   others its declared fallbacks, at most 6 entries, never two identical. A role is never both; any other key
@@ -21,7 +26,8 @@
 # - An agy model whose name contains "orchestrator" is refused, here and with an explicit --model: it switches models
 #   inside a session.
 # - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
-# - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort.
+# - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort. Without a
+#   [roles.coordinator], --role coordinator starts on explicit --kind, --model and --effort.
 # - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin entry 1 (no walk); an explicit
 #   --kind must be the role's own.
@@ -32,9 +38,9 @@
 #   every review route of the authors' vendor. So each review route names a model of a known family (claude-*:
 #   anthropic, gemini-*: google, gpt-*: openai, whatever the harness; or a vendor path segment, e.g.
 #   <provider>/openai/<model>), else the table is refused.
-# - Coverage check: for each vendor the writer and coordinator routes can produce (a route without a model: its
-#   harness's, claude anthropic, codex openai, agy both google and anthropic), the review chain needs a subscription
-#   route of another vendor, else the table is refused naming that vendor.
+# - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model: its
+#   harness's, claude anthropic, codex openai, agy both google and anthropic), each review-class chain needs a
+#   subscription route of another vendor, else the table is refused naming that vendor.
 #
 # The values below are a neutral starting point: every role runs on its harness's own default model, except the
 # review route, which names its model's family. Replace <model> with the model you actually use.
@@ -57,7 +63,8 @@ max_effort = "high"
 # provider = "<provider>"
 # model = "<model>"
 
-[roles.writer]   # implementation lanes
+[roles.writer]   # implementation lanes (class write, built in)
+about = "implementation in its own worktree"
 kind = "codex"
 effort = "high"
 
@@ -77,10 +84,26 @@ effort = "high"
 # kind = "agy"
 # model = "claude-<model>"
 
-[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys
+[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys (class read, built in)
+about = "gates, suite reruns, read-only checks, surveys"
 kind = "codex"
 effort = "medium"
 
 [roles.coordinator]   # coordinator lanes (sub-coordinators): one project's lanes, started from a root
+about = "one project's lanes, started from a root"
 kind = "codex"
 effort = "high"
+
+# Your own roles: any [roles.<name>] with its class, e.g. a write role for another kind of work, and a second
+# review-class role (its own chain; a start names its authors with --for/--author and the coverage check applies):
+# [roles.editor]
+# class = "write"
+# about = "documentation and copy"
+# kind = "codex"
+# effort = "medium"
+#
+# [roles.audit]
+# class = "review"
+# about = "security audits"
+# kind = "claude"
+# model = "claude-<model>"

@@ -43,7 +43,7 @@ syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backen
 ## 2. Starting a lane
 
 Read the installed skill and the multiplexer's own (`rex` skill, `herdr --skill`) first, and require `REX_BLOCK` or
-`HERDR_ENV=1`. `lane start <name> --role writer|review|ops --cwd <repo> --wt-branch <type>/<slug>` places and starts a
+`HERDR_ENV=1`. `lane start <name> --role <role> --cwd <repo> --wt-branch <type>/<slug>` places and starts a
 lane in one command (the role is [routed](#7-routing-and-spend); without one, `--kind agy|claude|codex|pi`, `--model`,
 `--effort`):
 
@@ -55,7 +55,7 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
   `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
 - **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
-  `--autocompact 600k` unless its role is `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
+  `--autocompact 600k` unless its role is of class `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
   --dangerously-bypass-hook-trust`; agy `--dangerously-skip-permissions` ([Antigravity](antigravity.md#lanes)); Pi as
   configured. Scope still comes from the assignment: no paid smoke prompts, login automation, fallback beyond a declared
   chain or trust beyond [workspace trust](#workspace-trust).
@@ -326,21 +326,22 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
 - **The review's authors (#415).** `lane start --role review` names the authors of the work it reviews: `--for
   <lane>[,<lane>...]` (the lanes that wrote it) and/or `--author <vendor>[,<vendor>...]` (`anthropic`, `google`,
   `openai`, or any other name: another vendor, e.g. a self-hosted model); with neither it is refused, and the two go
-  with `--role review` only. The coordinator passes `--for` with the writer lanes, `--author` with its own vendor for
-  its own work. A vendor is told by the model's family whatever the harness (`claude-*` and the Claude aliases `opus`,
-  `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`: google; `gpt-*`: openai; agy serves both Gemini and Claude
-  models), or by a vendor path segment (`openrouter/openai/...`, `anthropic/claude-...`); a provider's own name
-  (`google-ai-ultra`, `openai-codex`) is none. `--for` reads the lane's recorded model: its start record here, its
-  pointer for a lane on another machine, else its newest archive (`<state dir>/.archive/<lane>-*`); a lane recorded with
-  no model is refused (pass `--author`), one of an unknown family is an "other" author, which no known route matches.
-  Every chain entry of an author's vendor is skipped on the walk (`FALLBACK: … (vendor <v> is the authors' …)`), and
-  refused on a pinned path (`--route N`, `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review
-  model); a chain left with none is refused, naming the authors. The start record (and a forwarded lane's pointer)
-  keeps `authors` and `review_for`, and `lane reroute` passes them again; a review recorded without them is not
-  rerouted (start it again). The table is checked at load: every `review` entry's vendor must be told by its model
-  (no model, or one of an unknown family, is refused), and for each vendor the `writer` and `coordinator` chains can
-  produce (a route without a model: its harness's, agy both Google and Anthropic) the review chain needs a subscription
-  entry of another vendor, else the table is refused naming that vendor (only when the table routes `review`).
+  with a review-class role only (`--role review`, or another one of class `review`). The coordinator passes `--for`
+  with the writer lanes, `--author` with its own vendor for its own work. A vendor is told by the model's family
+  whatever the harness (`claude-*` and the Claude aliases `opus`, `sonnet`, `haiku`, `fable`: anthropic; `gemini-*`:
+  google; `gpt-*`: openai; agy serves both Gemini and Claude models), or by a vendor path segment
+  (`openrouter/openai/...`, `anthropic/claude-...`); a provider's own name (`google-ai-ultra`, `openai-codex`) is none.
+  `--for` reads the lane's recorded model: its start record here, its pointer for a lane on another machine, else its
+  newest archive (`<state dir>/.archive/<lane>-*`); a lane recorded with no model is refused (pass `--author`), one of
+  an unknown family is an "other" author, which no known route matches. Every chain entry of an author's vendor is
+  skipped on the walk (`FALLBACK: … (vendor <v> is the authors' …)`), and refused on a pinned path (`--route N`,
+  `--no-fallback`, explicit `--model`/`--effort`, `--resume`, a listed review model); a chain left with none is refused,
+  naming the authors. The start record (and a forwarded lane's pointer) keeps `authors` and `review_for`, and `lane
+  reroute` passes them again; a review recorded without them is not rerouted (start it again). The table is checked at
+  load: every entry of a review-class chain must have its vendor told by its model (no model, or one of an unknown
+  family, is refused), and for each vendor the write-class and coordinator chains can produce (a route without a
+  model: its harness's, agy both Google and Anthropic) each review-class chain needs a subscription entry of another
+  vendor, else the table is refused naming that vendor (only for the review-class roles the table routes).
 
 ### Gating pull requests: the develop flow
 
@@ -396,6 +397,35 @@ effort above `max_effort`. Roles without a route start with explicit flags.
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`) |
 | `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
 | `coordinator` | a [coordinator lane](#coordinator-lanes) |
+
+### Roles and classes
+
+Roles are routing-table data (#415): every `[roles.<name>]` of the machine's table is a role (its name
+`[a-z][a-z0-9-]*`, never a harness's: `lane quota mark <role|key>` must tell them apart), so a machine can define,
+say, `engineer`, `builder`, `editor`, `audit`, `research` and `ops`. Each declares `class` and an optional one-line
+`about`; `lane route` (no argument) lists the roles with both, and `lane brief` writes `Role: <name> (<class>)` in the
+header. The code keys its behavior on the class, never on a role's name:
+
+| Class | What lane does with a role of it |
+|---|---|
+| `write` | a writer: its worktree writes; its routes' vendors are what every review-class chain must cover |
+| `read` | read-only work, as `ops` |
+| `review` | everything said of `review` here: its chain only (#370), `--for`/`--author` required, the authors' vendor skipped or refused, a chain told apart by vendor, the coverage check, the authors kept on `reroute` (#415); each such role with its own chain and `[[billing.listed]]` entries |
+| `coordinator` | a [coordinator lane](#coordinator-lanes): explicit `--kind`/`--model`/`--effort` without a route, the nesting rules |
+
+- **Compatibility.** The built-in names keep working with no `class` key: `writer` is `write`, `review` `review`, `ops`
+  `read`, `coordinator` `coordinator`, so a table written before classes loads unchanged; without a table they are the
+  roles there are (today's behavior). A lane recorded before classes takes its class from these defaults; a new record
+  stores it (`role_class`), and a forwarded start carries it to the machine it runs on.
+- **Anchors.** Contracts, hooks and tests name two roles: `coordinator` is of class `coordinator` and the only role of
+  it, and `review`, when present, is of class `review`. A table that breaks either, names an unknown class, gives
+  another role no class, or an `about` that is no one-line string is refused when it loads.
+- **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
+- **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
+  with `lane route <role>`, then the overlay's table. `installer/sync` validates an overlay `routing.toml` with the
+  machine's installed `lane` before anything is written (it runs `lane route --json` on the overlay's table), so a
+  table using roles that machine's `lane` does not know fails the sync instead of half-applying. Rollback: the
+  overlay first, then the binary.
 
 ```sh
 lane start <slug> --role writer --cwd <repo> --wt-branch <type>/<slug>
