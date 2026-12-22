@@ -162,9 +162,11 @@ an earlier sync wrote is removed by hand ([cleanup.md](cleanup.md)). The cap is 
 effort above the routing table's `max_effort`. The fallback chain is empty and fast mode is off.
 
 Model: the baseline pins `"model": "claude-opus-5-5"`, the author's default: a root session coordinates, and Opus
-5.5 coordinates best; Opus 5.6 works well as a delegate under a detailed brief, so the writer lanes the routing table
-starts use it (owner decision, 2026-12-22, on trial). An alias such as `opus` would follow the newest version (since
-Claude Code 2.1.354, Opus 5.6); a model ID in settings stays as written. `/model` still switches a session.
+5.5 coordinates best. Opus 5.6 works well as a delegate under a detailed brief, so the author's machine-local
+[routing table](orchestration.md#the-routing-table) (`~/.config/loomux/routing.toml`, not shipped here; the example
+leaves `writer` on the harness default) sets writer lanes to it (owner decision, 2026-12-22, on trial). An alias
+such as `opus` would follow the newest version (since Claude Code 2.1.354, Opus 5.6); a model ID in settings stays
+as written. `/model` still switches a session.
 
 ## Lean context
 

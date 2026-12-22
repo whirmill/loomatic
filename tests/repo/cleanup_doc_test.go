@@ -650,14 +650,15 @@ func TestPiFormerPackageEntriesGoAndOtherFormsStay(t *testing.T) {
 
 func TestPiDroppedModelsGoFromBothKeys(t *testing.T) {
 	h := newCleanupHome(t)
-	// Sonnet 5.5 goes; Opus 5.5, Opus 5.6 and Sonnet 5.6, the baseline's models, stay.
+	// Sonnet 5.5 goes; Opus 5.5, Opus 5.6 and Sonnet 5.6, the baseline's models, stay in both keys.
 	path := h.writeJSON(piSettings, `{"enabledModels": ["zai/glm-5.3", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5",
 		"anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6"],
 		"modelThinkingLevels": {"anthropic/claude-opus-5": "high", "anthropic/claude-opus-5-5": "high",
-		"anthropic/claude-sonnet-5-5": "high", "anthropic/claude-opus-5-6": "high"}}`)
+		"anthropic/claude-sonnet-5-5": "high", "anthropic/claude-opus-5-6": "high", "anthropic/claude-sonnet-5-6": "high"}}`)
 	h.ok(cleanupBlockOf(t, ".enabledModels"))
 	h.expectJSON(path, `{"enabledModels": ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6"],
-		"modelThinkingLevels": {"anthropic/claude-opus-5-5": "high", "anthropic/claude-opus-5-6": "high"}}`)
+		"modelThinkingLevels": {"anthropic/claude-opus-5-5": "high", "anthropic/claude-opus-5-6": "high",
+		"anthropic/claude-sonnet-5-6": "high"}}`)
 }
 
 func TestPiSettingsWithoutTheKeyStayAsTheyAre(t *testing.T) {
