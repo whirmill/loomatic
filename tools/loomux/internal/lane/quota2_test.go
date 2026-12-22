@@ -130,7 +130,7 @@ func TestAFallbackEntryWithItsOwnMarkerIsSkippedToo(t *testing.T) {
 	q := newQuotaCommand(t)
 	q.quota([]string{"mark", "review", "--hours", "1"})
 	q.quota([]string{"mark", "agy/gemini-4-neon-high", "--hours", "2"})
-	start := []string{"--role", "review", "--cwd", q.cwd}
+	start := []string{"--role", "review", "--author", "other", "--cwd", q.cwd}
 	refused := q.start("rev-q", start, q.table)
 	if refused.code != 1 || !strings.Contains(refused.stderr, "role review: every route of its chain is skipped: pi / google-ai-ultra/"+
 		"gemini-4-neon / high (quota marker pi/google-ai-ultra/gemini-4-neon until") || !regexp.MustCompile(`; agy / gemini-4-neon-high `+

@@ -15,10 +15,14 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-const billingListed = "\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"vendor/model-a\"\n"
+const billingListed = "\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-a\"\n"
 
-const billingRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\neffort = \"high\"\n\n" +
-	"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n\n" +
+const billingRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\neffort = \"high\"\n\n" +
+	"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n"
+
+// billingOthers is billingRoutes without its review route, with a writer: a metered-only review chain covers no
+// writer or coordinator vendor, so a table holding both is refused (#415).
+const billingOthers = "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n\n" +
 	"[roles.writer]\nkind = \"claude\"\neffort = \"high\"\n"
 
 func billingTable(metered, extra, routes string) string {
@@ -47,7 +51,7 @@ func (l *lifecycle) refusedBefore(t *testing.T, done laneRun, words, lane string
 func TestEachMeteredModeOnAnApprovedAndAnUnapprovedRoute(t *testing.T) {
 	l := newLifecycle(t)
 	subscription := []string{"--role", "ops"}
-	listed := []string{"--role", "review"}
+	listed := []string{"--role", "review", "--author", "other"}
 	unlisted := []string{"--kind", "pi", "--model", "zai/glm-5.3-flash", "--effort", "high"}
 	for _, mode := range []struct {
 		name     string
@@ -76,11 +80,12 @@ func TestEachMeteredModeOnAnApprovedAndAnUnapprovedRoute(t *testing.T) {
 
 func TestTheListedReviewRoutePassesAndItsVariantsAreRefused(t *testing.T) {
 	l := newLifecycle(t)
-	listed := billingTable("listed", billingListed, billingRoutes+"\n[roles.coordinator]\nkind = \"pi\"\nmodel = \"openrouter-alt/vendor/model-a\"\n")
-	done := l.billingStart("rev-a", listed, true, "--role", "review")
+	listed := billingTable("listed", billingListed, billingRoutes)
+	coordinator := billingTable("listed", billingListed, billingOthers+"\n[roles.coordinator]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n")
+	done := l.billingStart("rev-a", listed, true, "--role", "review", "--author", "other")
 	record := l.record("rev-a")
-	if done.code != 0 || !strings.Contains(fileText(l.calls), "pi auth check --model openrouter-alt/vendor/model-a --json --no-refresh") ||
-		record["kind"] != "pi" || record["model"] != "openrouter-alt/vendor/model-a" || record["role"] != "review" {
+	if done.code != 0 || !strings.Contains(fileText(l.calls), "pi auth check --model openrouter-alt/openai/model-a --json --no-refresh") ||
+		record["kind"] != "pi" || record["model"] != "openrouter-alt/openai/model-a" || record["role"] != "review" {
 		t.Fatal(done)
 	}
 	for _, test := range []struct {
@@ -89,14 +94,18 @@ func TestTheListedReviewRoutePassesAndItsVariantsAreRefused(t *testing.T) {
 	}{
 		{[]string{"--role", "coordinator"}, "no [[billing.listed]] has role coordinator"},
 		// an unlisted model off the chain: refused earlier, as a review model chosen by hand (#370)
-		{[]string{"--role", "review", "--model", "openrouter-alt/vendor/model-b"}, "is no route of role review's chain"},
+		{[]string{"--role", "review", "--author", "other", "--model", "openrouter-alt/openai/model-b"}, "is no route of role review's chain"},
 		// a bare --model of a listed review model: refused earlier, naming --kind pi --model (#370 review)
-		{[]string{"--role", "review", "--model", "openrouter-alt/vendor/model-a"}, "starts only as --kind pi --model"},
-		{[]string{"--role", "review", "--effort", "medium"}, "explicit --effort override"},
-		{[]string{"--kind", "pi", "--model", "openrouter-alt/vendor/model-a"}, "started without --role"},
-		{[]string{"--role", "review", "--resume", "s-1"}, "--resume is never a listed route"},
+		{[]string{"--role", "review", "--author", "other", "--model", "openrouter-alt/openai/model-a"}, "starts only as --kind pi --model"},
+		{[]string{"--role", "review", "--author", "other", "--effort", "medium"}, "explicit --effort override"},
+		{[]string{"--kind", "pi", "--model", "openrouter-alt/openai/model-a"}, "started without --role"},
+		{[]string{"--role", "review", "--author", "other", "--resume", "s-1"}, "--resume is never a listed route"},
 	} {
-		l.refusedBefore(t, l.billingStart("lane-z", listed, true, test.flags...), test.words, "lane-z")
+		table := listed
+		if test.flags[1] == "coordinator" {
+			table = coordinator
+		}
+		l.refusedBefore(t, l.billingStart("lane-z", table, true, test.flags...), test.words, "lane-z")
 	}
 }
 
@@ -118,9 +127,9 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 	}
 	// On a role's route too: Take keeps the --effort given empty, so the check refuses it (re-review #1).
 	for _, role := range []string{"writer", "ops"} {
-		l.refusedBefore(t, l.billingStart("lane-z", billingRoutes, true, "--role", role, "--effort", ""), "unknown effort  (known: ", "lane-z")
+		l.refusedBefore(t, l.billingStart("lane-z", billingOthers, true, "--role", role, "--effort", ""), "unknown effort  (known: ", "lane-z")
 	}
-	raised := "[billing]\nmax_effort = \"xhigh\"\n" + billingRoutes + "\n[roles.coordinator]\nkind = \"claude\"\neffort = \"xhigh\"\n"
+	raised := "[billing]\nmax_effort = \"xhigh\"\n" + billingOthers + "\n[roles.coordinator]\nkind = \"claude\"\neffort = \"xhigh\"\n"
 	for _, test := range []struct {
 		name  string
 		flags []string
@@ -156,13 +165,13 @@ func TestAChainEntryPassesTheSameValidator(t *testing.T) {
 	legacy := "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\n" +
 		"kind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon:xhigh\"\n"
 	for _, text := range []string{reviewChain, legacy} {
-		l.refusedBefore(t, l.billingStart("lane-z", text, true, "--role", "review", "--route", "2"),
+		l.refusedBefore(t, l.billingStart("lane-z", text, true, "--role", "review", "--author", "other", "--route", "2"),
 			"pi thinking suffix xhigh is above max_effort high", "lane-z")
 	}
 	if marked := l.lane([]string{"quota", "mark", "agy/gemini-4-neon-high", "--hours", "1"}, l.routing(reviewChain, true)); marked.code != 0 {
 		t.Fatal(marked)
 	}
-	l.refusedBefore(t, l.billingStart("lane-z", reviewChain, true, "--role", "review"), "pi thinking suffix xhigh is above max_effort high",
+	l.refusedBefore(t, l.billingStart("lane-z", reviewChain, true, "--role", "review", "--author", "other"), "pi thinking suffix xhigh is above max_effort high",
 		"lane-z")
 }
 
@@ -179,11 +188,11 @@ func billingChain(mode, listed string, entries ...string) string {
 
 func TestAListedMeteredEntryIsTakenByTheWalkAndReportedWithItsBilling(t *testing.T) {
 	l := newLifecycle(t)
-	text := billingChain("listed", billingListed, "agy gemini-4-neon-high", "pi openrouter-alt/vendor/model-a")
+	text := billingChain("listed", billingListed, "agy gemini-4-neon-high", "pi openrouter-alt/openai/model-a")
 	if marked := l.lane([]string{"quota", "mark", "review", "--hours", "1"}, l.routing(text, true)); marked.code != 0 {
 		t.Fatal(marked)
 	}
-	done := l.billingStart("rev-m", text, true, "--role", "review")
+	done := l.billingStart("rev-m", text, true, "--role", "review", "--author", "other")
 	lines := strings.Split(done.stdout, "\n")
 	at := -1
 	for index, line := range lines {
@@ -192,16 +201,16 @@ func TestAListedMeteredEntryIsTakenByTheWalkAndReportedWithItsBilling(t *testing
 		}
 	}
 	if done.code != 0 || at < 0 || !strings.Contains(lines[at], "FALLBACK: role review: agy / gemini-4-neon-high -> route 2/2 pi / "+
-		"openrouter-alt/vendor/model-a: skipped agy / gemini-4-neon-high (quota marker agy/gemini-4-neon-high until") ||
-		!strings.HasPrefix(lines[at+1], "billing: metered route pi openrouter-alt/vendor/model-a ") ||
+		"openrouter-alt/openai/model-a: skipped agy / gemini-4-neon-high (quota marker agy/gemini-4-neon-high until") ||
+		!strings.HasPrefix(lines[at+1], "billing: metered route pi openrouter-alt/openai/model-a ") ||
 		!strings.Contains(lines[at+1], `allowed (metered = "listed"`) ||
-		!strings.HasPrefix(lines[at+2], "role review route 2/2: pi / openrouter-alt/vendor/model-a") {
+		!strings.HasPrefix(lines[at+2], "role review route 2/2: pi / openrouter-alt/openai/model-a") {
 		t.Fatal(done)
 	}
 	record := l.record("rev-m")
 	route := record["route"].(map[string]any)
 	skipped := anyList(route["skipped"])
-	if record["kind"] != "pi" || record["model"] != "openrouter-alt/vendor/model-a" || route["index"] != 2.0 || route["of"] != 2.0 ||
+	if record["kind"] != "pi" || record["model"] != "openrouter-alt/openai/model-a" || route["index"] != 2.0 || route["of"] != 2.0 ||
 		len(skipped) != 1 || jsonvalue.Dump(skipped[0].(map[string]any)["route"]) != `{"kind": "agy", "model": "gemini-4-neon-high"}` {
 		t.Errorf("%v", record)
 	}

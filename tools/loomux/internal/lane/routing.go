@@ -441,9 +441,17 @@ func ReadTable(path string) (Chains, Billing, error) {
 		if err := checkedOrder(where, role, chain); err != nil {
 			return Chains{}, Billing{}, err
 		}
+		if role == ReviewRole {
+			if err := checkedReviewVendors(where, chain); err != nil {
+				return Chains{}, Billing{}, err
+			}
+		}
 		if legacy {
 			deprecated(where, path, role)
 		}
+	}
+	if err := checkedCoverage(path, chains); err != nil {
+		return Chains{}, Billing{}, err
 	}
 	return chains, billing, nil
 }

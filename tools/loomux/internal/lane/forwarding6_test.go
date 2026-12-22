@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	forwardRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter/vendor/model-a\"\n"
-	forwardListed = "\n[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter\"\nmodel = \"vendor/model-a\"\n"
+	forwardRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter/openai/model-a\"\n"
+	forwardListed = "\n[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter\"\nmodel = \"openai/model-a\"\n"
 	forwardDenied = "\n[billing]\nmetered = \"listed\"\n"
 )
 
@@ -58,14 +58,14 @@ func (f *forward) failedThere(key, line string) {
 }
 
 func (f *forward) roleStartThere(extra ...string) laneRun {
-	return f.lane([]string{"start", "fix-x", "--role", "review", "--cwd", f.worktree, "--machine", "box2"}, append([]string{f.peerConfig()}, extra...)...)
+	return f.lane([]string{"start", "fix-x", "--role", "review", "--author", "other", "--cwd", f.worktree, "--machine", "box2"}, append([]string{f.peerConfig()}, extra...)...)
 }
 
 func TestBillingListedHereButNotThereIsRefusedThereWithNothingMade(t *testing.T) {
 	f := newForward(t)
 	f.tables(forwardRoutes+forwardListed, peerRoutes+forwardDenied)
 	refused := f.roleStartThere()
-	if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") ||
+	if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/openai/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") ||
 		exists(f.base+"/pi.log") || !f.noTabThere() || exists(f.lanes+"/fix-x/.meta/forward.json") {
 		t.Error(refused)
 	}
@@ -75,11 +75,11 @@ func TestBillingListedThereButNotHereStartsWithTheRouteResolvedHere(t *testing.T
 	f := newForward(t)
 	f.tables(forwardRoutes+forwardDenied, peerRoutes+forwardListed)
 	started := f.roleStartThere()
-	if started.code != 0 || !strings.Contains(started.stdout, "billing: metered route pi openrouter/vendor/model-a") {
+	if started.code != 0 || !strings.Contains(started.stdout, "billing: metered route pi openrouter/openai/model-a") {
 		t.Fatal(started)
 	}
 	record := f.peerRecord("fix-x")
-	if record["kind"] != "pi" || record["model"] != "openrouter/vendor/model-a" || record["role"] != "review" || strings.TrimSpace(strings.Split(fileText(f.base+"/pi.log"), ":")[0]) != "box2" ||
+	if record["kind"] != "pi" || record["model"] != "openrouter/openai/model-a" || record["role"] != "review" || strings.TrimSpace(strings.Split(fileText(f.base+"/pi.log"), ":")[0]) != "box2" ||
 		strings.Count(strings.TrimSpace(fileText(f.base+"/pi.log")), "\n") != 0 {
 		t.Error(record, fileText(f.base+"/pi.log"))
 	}
@@ -87,7 +87,7 @@ func TestBillingListedThereButNotHereStartsWithTheRouteResolvedHere(t *testing.T
 
 func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 	f := newForward(t)
-	for _, extra := range [][]string{{"--kind", "pi", "--model", "openrouter/vendor/model-a"}, {"--role", "review", "--model", "openrouter/vendor/model-a"}} {
+	for _, extra := range [][]string{{"--kind", "pi", "--model", "openrouter/openai/model-a"}, {"--role", "review", "--author", "other", "--model", "openrouter/openai/model-a"}} {
 		// Not listed here, so the review's bare --model of route 1's model is no listed review model here (#370 review:
 		// a listed one is refused here, naming --kind pi --model) and reaches the billing check there.
 		f.tables(forwardRoutes+forwardDenied, forwardRoutes+forwardListed)
@@ -99,7 +99,7 @@ func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 		if extra[0] == "--kind" {
 			why = "it was started without --role"
 		}
-		if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, why) ||
+		if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openrouter/openai/model-a") || !strings.Contains(refused.stderr, why) ||
 			!strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") {
 			t.Error(extra, refused)
 		}
@@ -114,9 +114,9 @@ func TestAMeteredRouteWithoutItsListedRoleIsRefusedThere(t *testing.T) {
 func TestAReviewModelChosenByHandIsRefusedHereBeforeForwarding(t *testing.T) {
 	f := newForward(t)
 	f.tables(forwardRoutes+forwardListed, forwardRoutes+forwardListed)
-	for model, words := range map[string]string{"openrouter/vendor/model-a": "starts only as --kind pi --model openrouter/vendor/model-a",
-		"openrouter/vendor/model-b": "--model openrouter/vendor/model-b is no route of role review's chain"} {
-		refused := f.lane([]string{"start", "fix-x", "--role", "review", "--model", model, "--cwd", f.worktree, "--machine", "box2"},
+	for model, words := range map[string]string{"openrouter/openai/model-a": "starts only as --kind pi --model openrouter/openai/model-a",
+		"openrouter/openai/model-b": "--model openrouter/openai/model-b is no route of role review's chain"} {
+		refused := f.lane([]string{"start", "fix-x", "--role", "review", "--author", "other", "--model", model, "--cwd", f.worktree, "--machine", "box2"},
 			f.peerConfig())
 		if refused.code == 0 || !strings.Contains(refused.stderr, words) || !strings.Contains(refused.stderr, "`lane route review`") ||
 			len(f.peerCalls()) != 0 || exists(f.base+"/pi.log") || exists(f.lanes+"/fix-x/.meta/forward.json") {
@@ -130,8 +130,8 @@ func TestAReviewModelChosenByHandIsRefusedHereBeforeForwarding(t *testing.T) {
 func TestARoleStartWithAnEmptyEffortIsForwardedAndRefusedThere(t *testing.T) {
 	f := newForward(t)
 	f.tables(forwardRoutes+forwardListed, forwardRoutes+forwardListed)
-	refused := f.lane([]string{"start", "fix-x", "--role", "review", "--effort", "", "--cwd", f.worktree, "--machine", "box2"}, f.peerConfig())
-	if refused.code != 1 || !strings.Contains(refused.stderr, "route pi / openrouter/vendor/model-a: unknown effort  (known: ") ||
+	refused := f.lane([]string{"start", "fix-x", "--role", "review", "--author", "other", "--effort", "", "--cwd", f.worktree, "--machine", "box2"}, f.peerConfig())
+	if refused.code != 1 || !strings.Contains(refused.stderr, "route pi / openrouter/openai/model-a: unknown effort  (known: ") ||
 		exists(f.base+"/pi.log") || !f.noTabThere() || exists(f.lanes+"/fix-x/.meta/forward.json") || exists(f.peer+"/fix-x/.meta/lane.json") {
 		t.Error(refused)
 	}
@@ -202,7 +202,7 @@ func TestAQuotaBannerAtStartupThereRollsBackThereMarksHereAndWalksOn(t *testing.
 func TestAPinnedStartThereOnAStartupQuotaBannerStopsWithTheMarkerHere(t *testing.T) {
 	f := newForward(t)
 	f.tables(fallbackRoutes, peerRoutes)
-	refused := f.lane([]string{"start", "fix-y", "--role", "review", "--route", "1", "--cwd", f.worktree, "--machine", "box2"}, f.peerConfig(),
+	refused := f.lane([]string{"start", "fix-y", "--role", "review", "--author", "other", "--route", "1", "--cwd", f.worktree, "--machine", "box2"}, f.peerConfig(),
 		"FAKE_BANNER=⎿ Usage limit reached", "FAKE_BANNER_KIND=claude")
 	if refused.code != 1 || !strings.Contains(refused.stderr, "came up on a quota or credit error before any prompt: rolled back (no pane, no record)") ||
 		exists(f.lanes+"/fix-y/.meta/forward.json") || exists(f.peer+"/fix-y/.meta/lane.json") {
@@ -317,19 +317,19 @@ func TestAReroutedLaneThereKeepsItsBriefThereForSendBriefAndASecondReroute(t *te
 
 func TestAListedMeteredEntryReachedOverMachineIsBilledThere(t *testing.T) {
 	f := newForward(t)
-	here := forwardListed + "\n" + chainOf("claude claude-a", "pi openrouter/vendor/model-a")
+	here := forwardListed + "\n" + chainOf("claude claude-a", "pi openrouter/openai/model-a")
 	f.tables(here, peerRoutes+forwardDenied)
 	refused := f.roleStartThere("FAKE_PEER_LOGGED_OUT=1")
 	if refused.code != 1 || !strings.Contains(refused.stderr, "role review: skipped claude / claude-a (login check failed: box2: claude is not logged in") ||
-		!strings.Contains(refused.stderr, "metered route pi openrouter/vendor/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") ||
+		!strings.Contains(refused.stderr, "metered route pi openrouter/openai/model-a") || !strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") ||
 		strings.Contains(refused.stdout, "FALLBACK") || exists(f.base+"/pi.log") || exists(f.lanes+"/fix-x/.meta/forward.json") {
 		t.Fatal(refused)
 	}
 	f.tables(here, peerRoutes+forwardListed)
 	started := f.roleStartThere("FAKE_PEER_LOGGED_OUT=1")
 	record := f.peerRecord("fix-x")
-	if started.code != 0 || !strings.Contains(started.stdout, "FALLBACK: role review: claude / claude-a -> route 2/2 pi / openrouter/vendor/model-a: skipped") ||
-		!strings.Contains(started.stdout, "billing: metered route pi openrouter/vendor/model-a") || record["kind"] != "pi" || record["model"] != "openrouter/vendor/model-a" ||
+	if started.code != 0 || !strings.Contains(started.stdout, "FALLBACK: role review: claude / claude-a -> route 2/2 pi / openrouter/openai/model-a: skipped") ||
+		!strings.Contains(started.stdout, "billing: metered route pi openrouter/openai/model-a") || record["kind"] != "pi" || record["model"] != "openrouter/openai/model-a" ||
 		record["route"].(map[string]any)["index"] != 2.0 {
 		t.Error(started, record)
 	}
@@ -338,7 +338,7 @@ func TestAListedMeteredEntryReachedOverMachineIsBilledThere(t *testing.T) {
 func TestAMissingCwdThereNeverWalksToTheNextEntry(t *testing.T) {
 	f := newForward(t)
 	f.tables(fallbackRoutes, peerRoutes)
-	refused := f.lane([]string{"start", "fix-x", "--role", "review", "--cwd", f.base + "/nowhere", "--machine", "box2"}, f.peerConfig(), "FAKE_PEER_LOGGED_OUT=1")
+	refused := f.lane([]string{"start", "fix-x", "--role", "review", "--author", "other", "--cwd", f.base + "/nowhere", "--machine", "box2"}, f.peerConfig(), "FAKE_PEER_LOGGED_OUT=1")
 	if refused.code != 1 || !strings.Contains(refused.stderr, "is not a directory on this machine") || strings.Contains(refused.stdout+refused.stderr, "FALLBACK") ||
 		exists(f.base+"/pi.log") || exists(f.lanes+"/fix-x/.meta/forward.json") {
 		t.Error(refused)
@@ -392,7 +392,7 @@ func TestAFallbackFromPiToClaudeForwardsTheCoordinatorsTrust(t *testing.T) {
 	f.tables(chainOf("pi openai-codex/gpt-x", "claude claude-a"), peerRoutes)
 	laneCwd := f.base + "/lane-checkout"
 	gitRepo(t, laneCwd, "git@github.com:example-user/example-repo.git")
-	started := f.lane([]string{"start", "fix-x", "--role", "review", "--cwd", laneCwd, "--machine", "box2"}, f.peerConfig(), "FAKE_PEER_PI_LOGGED_OUT=1", "FAKE_TRUST=1")
+	started := f.lane([]string{"start", "fix-x", "--role", "review", "--author", "other", "--cwd", laneCwd, "--machine", "box2"}, f.peerConfig(), "FAKE_PEER_PI_LOGGED_OUT=1", "FAKE_TRUST=1")
 	if started.code != 0 || !strings.Contains(started.stdout, "FALLBACK: role review: pi / openai-codex/gpt-x -> route 2/2 claude / claude-a") ||
 		!strings.Contains(started.stdout, "workspace trust accepted: the coordinator's Claude (on mac) trusts "+origin) || !exists(f.base+"/trusted") ||
 		f.peerRecord("fix-x")["kind"] != "claude" {

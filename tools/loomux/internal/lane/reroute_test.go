@@ -35,7 +35,7 @@ func newRerouteHerdr(t *testing.T) *rerouteHerdr {
 }
 
 func (r *rerouteHerdr) startRole(name string, flags []string, env ...string) laneRun {
-	return r.start(name, append([]string{"--role", "review", "--cwd", r.cwd}, flags...), append([]string{r.table}, env...)...)
+	return r.start(name, append([]string{"--role", "review", "--author", "other", "--cwd", r.cwd}, flags...), append([]string{r.table}, env...)...)
 }
 
 func (r *rerouteHerdr) markers() []map[string]any {
@@ -180,7 +180,7 @@ func (r *rerouteHerdr) briefed(name string, ownership []string, env ...string) m
 func (r *rerouteHerdr) failOnQuota(name string) {
 	failed := r.lane([]string{"send", name, "go", "--foreground"}, r.table, "FAKE_SCREEN=banner", "FAKE_BANNER="+agyBanner)
 	if !strings.Contains(failed.stdout, "QUOTA: "+agyKey+" reports Antigravity individual quota") || !strings.Contains(failed.stdout,
-		"Recovery, never automatic: lane reroute "+name+" (it closes "+name+", runs lane start "+name+" --role review --cwd "+r.realCwd()+
+		"Recovery, never automatic: lane reroute "+name+" (it closes "+name+", runs lane start "+name+" --role review --cwd "+r.realCwd()+" --author other"+
 			" walking the chain from route 2 on, and resends its existing brief (") {
 		r.t.Fatal(failed)
 	}

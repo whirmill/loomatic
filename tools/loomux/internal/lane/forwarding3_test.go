@@ -307,7 +307,7 @@ func (f *forward) roleTable(here string) {
 }
 
 func (f *forward) roleStart(extra ...string) laneRun {
-	return f.lane([]string{"start", "fix-x", "--role", "review", "--cwd", f.worktree, "--machine", "box2"},
+	return f.lane([]string{"start", "fix-x", "--role", "review", "--author", "other", "--cwd", f.worktree, "--machine", "box2"},
 		append([]string{"FAKE_PEER_CONFIG=" + f.base + "/peer-config", "FAKE_PEER_LOGGED_OUT=1"}, extra...)...)
 }
 

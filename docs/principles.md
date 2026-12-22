@@ -644,6 +644,12 @@ test can still fail where the change itself does not show it.
   weaken, skip or delete tests to pass" are invariants in `tests/repo/root_contracts_test.go`).
 - The implementation, review, forge-pr-workflow and orchestration skills: the `Test:` line, the mutation
   record and the reviewer's audit. The reviewer and the coordinator check them; no code does.
+- The reviewer's vendor, in code (#415): `lane start --role review` needs the work's authors (`--for <lane>` or
+  `--author <vendor>`), skips every review route of their vendor on the walk and refuses one on a pinned path
+  (`skipAuthors` in `tools/loomux/internal/lane/routing_plan.go`, the vendor told by `ModelVendor` in
+  `tools/loomux/internal/lane/authors.go`), keeps them across `lane reroute`, and refuses a routing table whose review
+  chain has an entry of no known vendor or no subscription route of another vendor than one its writer or coordinator
+  routes can produce (`tools/loomux/internal/lane/authors_test.go`, on Herdr and Rex).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

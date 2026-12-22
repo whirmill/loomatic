@@ -41,7 +41,7 @@ var reviewPinRefusals = []struct {
 func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnHerdr(t *testing.T) {
 	l := newLifecycle(t)
 	for _, test := range reviewPinRefusals {
-		done := l.start("lane-z", append([]string{"--role", "review", "--cwd", l.cwd}, test.flags...),
+		done := l.start("lane-z", append([]string{"--role", "review", "--author", "other", "--cwd", l.cwd}, test.flags...),
 			l.routing(reviewPinRoutes, true))
 		if done.code == 0 || !strings.Contains(done.stderr, test.words) ||
 			!strings.Contains(done.stderr, "`lane route review`") || len(l.callsOf("tab create")) != 0 ||
@@ -51,8 +51,8 @@ func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnHerdr(t *testing.T) {
 	}
 	// Route 1's own kind or model is no choice by hand; another role keeps its explicit flags.
 	for name, flags := range map[string][]string{
-		"rev-kind":  {"--role", "review", "--kind", "claude"},
-		"rev-model": {"--role", "review", "--model", "claude-opus-5-5"},
+		"rev-kind":  {"--role", "review", "--author", "other", "--kind", "claude"},
+		"rev-model": {"--role", "review", "--author", "other", "--model", "claude-opus-5-5"},
 		"wr-model":  {"--role", "writer", "--model", "claude-haiku-5-5"},
 	} {
 		done := l.start(name, append(flags, "--cwd", l.cwd, "--share-cwd"), l.routing(reviewPinRoutes, true))
@@ -67,7 +67,7 @@ func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnRex(t *testing.T) {
 	config := f.tmp + "/config"
 	seed(t, config, map[string]string{"loomux/routing.toml": reviewPinRoutes})
 	for _, test := range reviewPinRefusals {
-		done := f.lane(append([]string{"start", "lane-z", "--role", "review", "--cwd", f.cwd}, test.flags...),
+		done := f.lane(append([]string{"start", "lane-z", "--role", "review", "--author", "other", "--cwd", f.cwd}, test.flags...),
 			"FAKE_AGENT_MODE=idle", "XDG_CONFIG_HOME="+config)
 		if _, err := os.Stat(f.lanes + "/lane-z/.meta/lane.json"); done.code == 0 ||
 			!strings.Contains(done.stderr, test.words) || !strings.Contains(done.stderr, "`lane route review`") ||
@@ -75,7 +75,7 @@ func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnRex(t *testing.T) {
 			t.Errorf("%v: %s", test.flags, done)
 		}
 	}
-	done := f.lane([]string{"start", "lane-r", "--role", "review", "--kind", "claude", "--cwd", f.cwd},
+	done := f.lane([]string{"start", "lane-r", "--role", "review", "--author", "other", "--kind", "claude", "--cwd", f.cwd},
 		"FAKE_AGENT_MODE=idle", "XDG_CONFIG_HOME="+config)
 	if done.code != 0 || !strings.Contains(done.stdout, "role review: claude / claude-opus-5-5 / high") {
 		t.Fatalf("%s%s", done, f.startEvidence("lane-r"))
@@ -86,25 +86,25 @@ func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnRex(t *testing.T) {
 // form, its thinking suffix aside; route 1's own model passes, an unlisted one is refused.
 func TestAListedReviewModelIsNoHandChoice(t *testing.T) {
 	r := newRoutingTables(t)
-	path := r.table("[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"vendor/model-c\"\n\n" +
+	path := r.table("[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-c\"\n\n" +
 		"[roles.review]\nkind = \"pi\"\nmodel = \"google/gemini-4-neon\"\neffort = \"high\"\n")
 	for model, words := range map[string]string{
-		"openrouter-alt/vendor/model-c":      "starts only as --kind pi --model openrouter-alt/vendor/model-c",
-		"openrouter-alt/vendor/model-c:high": "starts only as --kind pi --model openrouter-alt/vendor/model-c:high",
+		"openrouter-alt/openai/model-c":      "starts only as --kind pi --model openrouter-alt/openai/model-c",
+		"openrouter-alt/openai/model-c:high": "starts only as --kind pi --model openrouter-alt/openai/model-c:high",
 		"google/gemini-4-neon:medium":        "",
 		"openai-codex/gpt-6.3-luna":          "is no route of role review's chain",
-		"openrouter-alt/vendor/model-d":      "is no route of role review's chain",
+		"openrouter-alt/openai/model-d":      "is no route of role review's chain",
 	} {
-		_, err := Plan(&RoleArgs{Role: "review", Model: model, HasModel: true}, path)
+		_, err := Plan(&RoleArgs{Role: "review", Author: []string{"other"}, Model: model, HasModel: true}, path)
 		if (err == nil) != (words == "") || err != nil && (!strings.Contains(errText(err), words) ||
 			!strings.Contains(errText(err), "`lane route review`")) {
 			t.Errorf("%s: %v", model, err)
 		}
 	}
-	plan, err := Plan(&RoleArgs{Role: "review", Kind: "pi", HasKind: true, Model: "openrouter-alt/vendor/model-c",
+	plan, err := Plan(&RoleArgs{Role: "review", Author: []string{"other"}, Kind: "pi", HasKind: true, Model: "openrouter-alt/openai/model-c",
 		HasModel: true}, path)
-	if err != nil || !plan.Listed || plan.Routes[0].Model != "openrouter-alt/vendor/model-c" {
-		t.Errorf("--kind pi --model openrouter-alt/vendor/model-c: %v %v", plan, err)
+	if err != nil || !plan.Listed || plan.Routes[0].Model != "openrouter-alt/openai/model-c" {
+		t.Errorf("--kind pi --model openrouter-alt/openai/model-c: %v %v", plan, err)
 	}
 }
 
@@ -127,7 +127,7 @@ func TestAReviewModelOfALaterRouteOfRoute1sKindIsPointedToItsRoute(t *testing.T)
 		{RoleArgs{Model: "claude-opus-5-5", HasModel: true}, ""},
 		{RoleArgs{Kind: "claude", HasKind: true}, ""},
 	} {
-		test.args.Role = "review"
+		test.args.Role, test.args.Author = "review", []string{"other"}
 		plan, err := Plan(&test.args, path)
 		if test.words == "" {
 			if err != nil || plan.Routes[0].Model != "claude-opus-5-5" || plan.Routes[0].Effort != "high" {
@@ -149,25 +149,25 @@ func TestABareListedReviewModelIsRefusedNamingKindPiBeforeTheBillingCheck(t *tes
 	for _, test := range []struct {
 		text, model, words string
 	}{
-		{piFirst, "openrouter-alt/vendor/model-a", "starts only as --kind pi --model openrouter-alt/vendor/model-a"},
-		{billingTable("allow", billingListed, billingRoutes), "openrouter-alt/vendor/model-a", "starts only as --kind pi"},
+		{piFirst, "openrouter-alt/openai/model-a", "starts only as --kind pi --model openrouter-alt/openai/model-a"},
+		{billingTable("allow", billingListed, billingRoutes), "openrouter-alt/openai/model-a", "starts only as --kind pi"},
 		{reviewListedRoutes("listed", true), "openrouter-alt/openai/gpt-6.2-sol", "starts only as --kind pi --model"},
 		{reviewListedRoutes("listed", false), "openrouter-alt/openai/gpt-6.2-sol", "has no Pi route to take it"},
 	} {
-		done := l.billingStart("lane-z", test.text, true, "--role", "review", "--model", test.model)
+		done := l.billingStart("lane-z", test.text, true, "--role", "review", "--author", "other", "--model", test.model)
 		l.refusedBefore(t, done, test.words, "lane-z")
 		if !strings.Contains(done.stderr, "`lane route review`") || strings.Contains(done.stderr, "override") ||
 			strings.Contains(done.stderr, "is refused: metered") {
 			t.Errorf("%s: %s", test.model, done)
 		}
 	}
-	done := l.billingStart("rev-a", piFirst, true, "--role", "review", "--kind", "pi", "--model",
-		"openrouter-alt/vendor/model-a")
+	done := l.billingStart("rev-a", piFirst, true, "--role", "review", "--author", "other", "--kind", "pi", "--model",
+		"openrouter-alt/openai/model-a")
 	if done.code != 0 || !strings.Contains(done.stdout, `allowed (metered = "listed"`) ||
-		!strings.Contains(fileText(l.calls), "pi auth check --model openrouter-alt/vendor/model-a --json --no-refresh") {
+		!strings.Contains(fileText(l.calls), "pi auth check --model openrouter-alt/openai/model-a --json --no-refresh") {
 		t.Fatal(done)
 	}
-	l.refusedBefore(t, l.billingStart("lane-z", reviewListedRoutes("listed", false), true, "--role", "review", "--kind",
+	l.refusedBefore(t, l.billingStart("lane-z", reviewListedRoutes("listed", false), true, "--role", "review", "--author", "other", "--kind",
 		"pi", "--model", "openrouter-alt/openai/gpt-6.2-sol"), "has no Pi route to take it", "lane-z")
 }
 
@@ -192,7 +192,7 @@ func TestAReviewStartTakesAListedPiModelWhenTheChainHasAPiRoute(t *testing.T) {
 	listed := reviewListedRoutes("listed", true)
 	for name, model := range map[string]string{"rev-sol": "openrouter-alt/openai/gpt-6.2-sol",
 		"rev-astra": "openrouter-alt/openai/gpt-6.3-astra"} {
-		done := l.billingStart(name, listed, true, "--role", "review", "--kind", "pi", "--model", model)
+		done := l.billingStart(name, listed, true, "--role", "review", "--author", "other", "--kind", "pi", "--model", model)
 		if done.code != 0 {
 			t.Errorf("%s refused: %s", model, done)
 			continue
@@ -224,7 +224,7 @@ func TestAReviewStartTakesAListedPiModelWhenTheChainHasAPiRoute(t *testing.T) {
 		{reviewListedRoutes("listed", false), []string{"--kind", "pi", "--model", "openrouter-alt/openai/gpt-6.2-sol"},
 			"is a [[billing.listed]] review model, but role review's chain"},
 	} {
-		l.refusedBefore(t, l.billingStart("lane-z", test.text, true, append([]string{"--role", "review"}, test.flags...)...),
+		l.refusedBefore(t, l.billingStart("lane-z", test.text, true, append([]string{"--role", "review", "--author", "other"}, test.flags...)...),
 			test.words, "lane-z")
 	}
 }

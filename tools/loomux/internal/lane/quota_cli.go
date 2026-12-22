@@ -86,6 +86,9 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 			"is fixed (%s); %s route %s checks it.", unreadable, Tool, role)
 	}
 	start := []string{Tool, "start", lane, "--role", role, "--cwd", orDefault(record.Str("cwd"), "<cwd>")}
+	if authors := textList(record.Value("authors")); len(authors) > 0 {
+		start = append(start, "--author", strings.Join(authors, ","))
+	}
 	if record.Truthy("branch") {
 		start = append(start, "--wt-branch", jsonvalue.Str(record.Value("branch")))
 	}

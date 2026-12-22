@@ -23,7 +23,7 @@ func newChainStart(t *testing.T) *chainStart {
 }
 
 func (c *chainStart) roleStart(name string, flags []string, env ...string) laneRun {
-	return c.lane(append([]string{"start", name, "--role", "review", "--cwd", c.cwd}, flags...), append([]string{c.table}, env...)...)
+	return c.lane(append([]string{"start", name, "--role", "review", "--author", "other", "--cwd", c.cwd}, flags...), append([]string{c.table}, env...)...)
 }
 
 func (c *chainStart) mark(args []string, env ...string) laneRun {
