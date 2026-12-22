@@ -794,8 +794,10 @@ nothing it made there is lost when it closes or reroutes (#407).
   is refused while another machine holds it, and so is a start forwarded to another machine (the coordinator sends
   every holder of that branch in the start's envelope, `start.holders`, read after its own reservation; the target
   compares its own clone's origin and refuses with `created: false`). Of two starts of one branch to two machines at
-  once, at least the later one sees the other's reservation and is refused. A holder whose repository this machine
-  cannot tell (a pending or in-flight start there, an older pointer or record) refuses as if it were the same one. A
+  once, at least the later one sees the other's reservation and is refused. Each holder's repository is read from its
+  own record (a placed start's pending pointer or flight keeps its origin; a start in flight here, its absolute
+  checkout); a holder whose repository this machine cannot tell (an explicit `--machine` start pending or in flight
+  there, an older pointer or record) refuses as if it were the same one. A
   start on the holder's own machine is the target's to judge (one writer per worktree); once it runs there, its
   pointer replaces the record of that branch and path. A repository without a network origin is never matched across
   machines. A target's start record is taken only for the branch it was asked for, an absolute clean path and a
@@ -878,8 +880,8 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
 
 - **Stays here, with no SSH call:** policy off, `--local`, a role of another class (writer, coordinator) or none, no
   `--wt-branch`, `--resume`, an explicit `--workspace`, `lane remote pause` here, no network origin, a branch that
-  exists here (asked again under the placement lock, after the holders: a start here that made it meanwhile keeps it
-  here), and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
+  exists here and no other machine holds (asked under the placement lock, after the holders: a branch `lane fetch`
+  brought here still follows its left-behind record; a start here that made it meanwhile keeps it here), and a `--base` whose commit is on no `origin` branch known here (only commits on `origin` travel in this
   release). A `--base` on origin travels as its commit id; `origin/<ref>` as given (fetched there).
 - **A taken name** (a record, pointer or pending pointer here, or another start of it in flight; for a start staying
   here, a live agent of that name too) is refused before any probe, reservation or `PLACEMENT:` record; of two starts
@@ -890,7 +892,9 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   then refuses a second holder), one here keeps it here. When that machine creates nothing, cannot be asked or cannot
   be compared with, the start is refused: one holder per branch, never a second one elsewhere. **Another start of that
   branch in flight** (placed, or staying here with placement on) refuses it outright, before any probe or record: its
-  machine is not settled. Every move of a reservation checks the branch and the name again under the placement lock.
+  machine is not settled; a settled holder's refusal names its machine (`--machine`). Every move of a reservation
+  checks the branch and the name again under the placement lock, and keeps the old reservation until the new one is
+  made.
 - **A placement error fails closed:** when the `.env` files of the primary checkout here cannot be listed (or there is
   none), no saved machine is compared with (`not compared` in the line), and the holder, `--arch`, cap and `--force`
   rules decide before the start stays here.
