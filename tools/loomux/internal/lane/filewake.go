@@ -155,13 +155,13 @@ func (h *Held) CloseFiles() {
 }
 
 // followWake is a follow's file wake and the waker it sets: the held ones (kept across a watch's rounds), else its
-// own (closed by done).
-func followWake(trackers []*Tracker, held *Held) (wake *fileWake, waker *provider.Waker, done func()) {
+// own on the trackers' files and extra (closed by done).
+func followWake(trackers []*Tracker, held *Held, extra []string) (wake *fileWake, waker *provider.Waker, done func()) {
 	paths := wakePaths(trackers)
 	if held != nil {
 		return held.files(append(paths, held.Paths...)), held.Waker, func() {}
 	}
 	waker = provider.NewWaker()
-	wake = openFileWake(paths, waker)
+	wake = openFileWake(append(paths, extra...), waker)
 	return wake, waker, wake.Close
 }

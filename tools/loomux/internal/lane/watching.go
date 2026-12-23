@@ -196,6 +196,7 @@ type Watch struct {
 	notes    []string
 	dropped  map[string]bool
 	trackers map[string]*Tracker
+	keys     map[string]string // each tracker's send (SendKey)
 	waker    *provider.Waker
 	held     *Held
 	told     []told
@@ -212,7 +213,7 @@ func NewWatch(lanes []string, minutes float64, who string) *Watch {
 	unwoken := 2.0
 	return &Watch{Lanes: unique(lanes), Who: who, views: map[string]*View{}, Minutes: minutes,
 		deadline: laneNow().Add(seconds(minutes * 60)), dropped: map[string]bool{}, trackers: map[string]*Tracker{},
-		waker: waker, held: &Held{Waker: waker, UnwokenTick: &unwoken}, Lines: map[string]string{}}
+		keys: map[string]string{}, waker: waker, held: &Held{Waker: waker, UnwokenTick: &unwoken}, Lines: map[string]string{}}
 }
 
 // unique is list(dict.fromkeys(items)).
@@ -257,23 +258,31 @@ func (w *Watch) groups() []string {
 	return local
 }
 
-// tracker is this machine's lane, followed across polls and events; a new send starts a new tracker.
+// tracker is this machine's lane, followed across polls and events; a new send (or its submission's answer, or a
+// failed send's restore) starts a new tracker. One started while the watch runs has the send's resume guard (#444):
+// between Begin and Submit, or after an unconfirmed submission, the lane's settled screen is not its outcome.
 func (w *Watch) tracker(lane string) (*Tracker, error) {
 	tracker := w.trackers[lane]
-	if tracker == nil || tracker.Since != w.sent(lane) {
+	if key := w.key(lane); tracker == nil || w.keys[lane] != key {
 		view := ViewOf(lane, w.Who, nil, false)
 		w.views[lane] = view
 		made, err := SpecTracker(WatchSpec(lane, view))
 		if err != nil {
 			return nil, err
 		}
+		if tracker != nil {
+			made.Hold = ResumeHold(view.Marker(), laneNow())
+		}
 		tracker = made
-		w.trackers[lane] = tracker
+		w.trackers[lane], w.keys[lane] = tracker, key
 	}
 	return tracker, nil
 }
 
-func (w *Watch) sent(lane string) float64 { return SentTime(lane, nil) }
+// key is the lane's send as its record holds it now (SendKey; no provider call).
+func (w *Watch) key(lane string) string {
+	return SendKey(ViewOf(lane, DefaultCaller, nil, false).Record)
+}
 
 // watchEvent is one lane's outcome message, with its kind.
 type watchEvent struct{ kind, message string }
@@ -513,14 +522,12 @@ func (w *Watch) rounds() (string, int, error) {
 			return message, code, nil
 		}
 		var trackers []*Tracker
-		sends := map[string]float64{}
 		for _, lane := range local {
 			tracker, err := w.tracker(lane)
 			if err != nil {
 				return "", 0, err
 			}
 			trackers = append(trackers, tracker)
-			sends[tracker.Lane] = tracker.Since
 		}
 		seen := w.signature(local)
 		w.held.Paths = w.wakePaths(local)
@@ -533,8 +540,8 @@ func (w *Watch) rounds() (string, int, error) {
 			if !equalStrings(w.groups(), local) {
 				return true
 			}
-			for lane, since := range sends {
-				if w.sent(lane) != since {
+			for _, lane := range local {
+				if w.key(lane) != w.keys[lane] {
 					return true
 				}
 			}
@@ -561,7 +568,7 @@ func (w *Watch) rounds() (string, int, error) {
 				w.notes = append(w.notes, tracker.Lane+": "+tracker.Error)
 			}
 		}
-		if len(found) > 0 {
+		if found = w.settled(found); len(found) > 0 {
 			message, code := w.ended(w.localEvents(found))
 			return message, code, nil
 		}
@@ -570,6 +577,34 @@ func (w *Watch) rounds() (string, int, error) {
 			return message, code, nil
 		}
 	}
+}
+
+// watchSettling, when set, marks the running watch's pid markers settling (on) or not (#444).
+var watchSettling func(on bool)
+
+// settled is what the watch delivers of found: it marks itself settling, then drops each lane whose record holds
+// another send than the one its tracker judged (sent to, or restored, since: its next round follows that send). A
+// send that read the mark unset changed its record before this check; one that reads it set says no wait covers it.
+func (w *Watch) settled(found []Found) []Found {
+	if len(found) == 0 {
+		return found
+	}
+	if watchSettling != nil {
+		watchSettling(true)
+	}
+	var kept []Found
+	for _, item := range found {
+		if w.key(item.Tracker.Lane) == w.keys[item.Tracker.Lane] {
+			kept = append(kept, item)
+		} else {
+			Log(StatePath(item.Tracker.Lane, ".log"), fmt.Sprintf("watch: %s of the send before dropped: the record "+
+				"changed", item.Verdict.Kind))
+		}
+	}
+	if len(kept) == 0 && watchSettling != nil {
+		watchSettling(false)
+	}
+	return kept
 }
 
 // summaryLine is one event in the watch's closing summary: the lane, its outcome and what to run.
@@ -871,6 +906,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	release := func() {
 		for _, pidFile := range pidFiles {
+			markSettling(pidFile, false)
 			if record := readJSON(pidFile); record != nil {
 				if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
 					if _, isBool := record.Value("pid").(bool); !isBool {
@@ -902,6 +938,12 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	ReplacedMarkers = replaced
 	restore := installStop(stopped)
+	watchSettling = func(on bool) {
+		for _, pidFile := range pidFiles {
+			markSettling(pidFile, on)
+		}
+	}
+	defer func() { watchSettling = nil }()
 	for index, lane := range owned {
 		pidFile := pidFiles[index]
 		if os.MkdirAll(filepath.Dir(pidFile), 0o777) != nil {

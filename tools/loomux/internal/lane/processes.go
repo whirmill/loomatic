@@ -97,10 +97,12 @@ func runningRecord(raw string) *jsonvalue.Object {
 	return record
 }
 
-// Running is a live wait: its pid and the --until-file a wait from before #234 B9 recorded.
+// Running is a live wait: its pid, the --until-file a wait from before #234 B9 recorded, and whether it is settling
+// (delivering an outcome of the send it judged: it follows no later send, #444).
 type Running struct {
 	PID       int64
 	UntilFile any
+	Settling  bool
 }
 
 // stemOf is pid_path.name.rsplit(".", 1)[0].
@@ -136,7 +138,7 @@ func RunningWait(pidPath, lane string) *Running {
 		target = jsonvalue.Str(record.Value("lane"))
 	}
 	if WaitsOn(command, target) {
-		return &Running{pid, record.Value("until_file")}
+		return &Running{pid, record.Value("until_file"), settlingPid(pidPath, pid)}
 	}
 	if again, err := os.ReadFile(pidPath); err == nil && string(again) == raw {
 		os.Remove(pidPath)
@@ -161,12 +163,13 @@ func AnyWait(lane string) *Running {
 	return nil
 }
 
-// RunningWatchInfo is a live watch: {pid, lane, lanes, by}.
+// RunningWatchInfo is a live watch: {pid, lane, lanes, by}, and whether it is settling (delivering what it found).
 type RunningWatchInfo struct {
-	PID   int64
-	Lane  string
-	Lanes []string
-	By    string
+	PID      int64
+	Lane     string
+	Lanes    []string
+	By       string
+	Settling bool
 }
 
 // RunningWatch is the live watch armed on this lane, if it still runs; a stale pid file is removed.
@@ -208,7 +211,7 @@ func RunningWatch(pidPath, lane string) *RunningWatchInfo {
 			lanes = []string{target}
 		}
 		by, _ := record.Value("by").(string)
-		return &RunningWatchInfo{pid, target, lanes, by}
+		return &RunningWatchInfo{pid, target, lanes, by, settlingPid(pidPath, pid)}
 	}
 	if again, err := os.ReadFile(pidPath); err == nil && string(again) == raw {
 		os.Remove(pidPath)

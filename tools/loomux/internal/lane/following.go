@@ -120,6 +120,9 @@ type FollowOptions struct {
 	Stop   func() bool
 	Tick   *float64
 	Held   *Held
+	// Paths are files beyond the trackers' own whose change wakes a follow without a held subscription (a wait's
+	// assignment record, which Stop reads).
+	Paths []string
 }
 
 // FollowEvents judges the lanes on each state change of their panes, at the backstops and when a grace runs out:
@@ -156,7 +159,7 @@ func followOn(mux LaneBackend, trackers []*Tracker, deadline time.Time, options 
 			break
 		}
 	}
-	wake, waker, done := followWake(trackers, options.Held)
+	wake, waker, done := followWake(trackers, options.Held, options.Paths)
 	defer done()
 	reconnects := 0
 	for range 5*max(1, len(trackers)) + Reconnects {

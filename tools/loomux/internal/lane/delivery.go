@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -123,9 +124,21 @@ func (v *View) DeliveredElsewhere(sha string) bool {
 		!(v.CurrentCursor() && jsonvalue.Eq(v.Cursor.Value("result"), sha))
 }
 
-// PidPath is where this caller's armed wait on the target keeps its pid.
+// PidPath is where this caller's armed wait on the target keeps its pid: wait-<caller>.pid in the record's
+// directory; for a lane of another machine, in its directory here (#444: two callers' waits on it never replace each
+// other); the legacy `.pid` for a target without a record kept, and in a forwarded command (its own overlay).
 func (v *View) PidPath() (string, error) {
-	if v.Directory == "" || Forwarded != nil {
+	if Forwarded != nil {
+		return StatePath(v.Target, ".pid"), nil
+	}
+	if v.Directory == "" {
+		if Pointer(v.Target) != nil {
+			meta, err := LaneMeta(v.Target)
+			if err != nil {
+				return "", err
+			}
+			return WaitMarker(meta, v.Who)
+		}
 		return StatePath(v.Target, ".pid"), nil
 	}
 	return WaitMarker(v.Directory, v.Who)
@@ -212,6 +225,53 @@ func Reread(found *View) *View {
 	}
 	return &View{Target: found.Target, Who: found.Who, Directory: found.Directory, Where: found.Where, Record: record,
 		Cursor: cursor}
+}
+
+// SendKey is what tells one send in a record from another, and its submission's answer from none yet: its send_id,
+// sent and submitted ("" without a record). A delivery or a notice leaves it as it is.
+func SendKey(record *jsonvalue.Object) string {
+	if record == nil {
+		return ""
+	}
+	return jsonvalue.Dump(jsonvalue.NewObject("send_id", record.Value("send_id"), "sent", record.Value("sent"),
+		"submitted", record.Value("submitted")))
+}
+
+// RecordChange is whether the view's record holds another send (SendKey) than the one it was read with, checked on
+// its file's stat first (nothing is read while it stays the same): a send --no-wait, or a failed one's restore, while
+// a wait judges it (#444). Never for a view without a record kept.
+func RecordChange(view *View) func() bool {
+	if view.Directory == "" || view.Where == nil {
+		return func() bool { return false }
+	}
+	path, key, where := filepath.Join(view.Directory, RecordName), SendKey(view.Record), *view.Where
+	var seen fileStat // none: the first check reads the record
+	return func() bool {
+		now := statOf(path)
+		if seen != nil && now != nil && *now == *seen {
+			return false
+		}
+		seen = now
+		return SendKey(CurrentAssignment(view.Directory, where)) != key
+	}
+}
+
+// ResumeHold is a reloaded send's resume guard (Tracker.Hold, #444): none once its submission was confirmed; while
+// its submission has no answer yet (between Begin and Submit) until it could still be answered and then resume;
+// after an unconfirmed one, ResumeMS from now, as a wait's own resume guard.
+func ResumeHold(marker *jsonvalue.Object, now time.Time) *time.Time {
+	if !marker.Truthy("assigned") || SubmissionConfirmed(marker) {
+		return nil
+	}
+	until := now.Add(time.Duration(ResumeMS) * time.Millisecond)
+	if marker.Value("submitted") == nil {
+		sent := floatOf(marker.Value("time"))
+		answered := time.Unix(0, int64(sent*1e9)).Add(time.Duration(SubmitMS+ResumeMS) * time.Millisecond)
+		if answered.After(until) {
+			until = answered
+		}
+	}
+	return &until
 }
 
 // SentTime is when the target was last sent to (0 without a record; no provider call).
