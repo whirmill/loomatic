@@ -7,6 +7,7 @@ package shared
 // process's open descriptors (/dev/fd) instead of patching os.close.
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,7 +25,7 @@ func TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood(t *testing.T) {
 	os.Mkdir(directory, 0o755)
 	target := filepath.Join(directory, "job.json")
 	os.WriteFile(target, []byte("{}"), 0o644)
-	before := openDescriptors(t)
+	before := openDescriptorSet(t)
 	watch := newWatcher(t, []string{target}, "kqueue")
 	os.Remove(target)
 	os.Remove(directory)
@@ -38,8 +39,8 @@ func TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood(t *testing.T) {
 	if answers[len(answers)-1] != WatchBroken {
 		t.Fatalf("a removed watched directory must break the watch: %v", answers)
 	}
-	if watch.native != nil || openDescriptors(t) != before {
-		t.Fatal("a broken watch keeps descriptors")
+	if after := openDescriptorSet(t); watch.native != nil || !maps.Equal(after, before) {
+		t.Fatalf("a broken watch keeps descriptors: %v, before %v", after, before)
 	}
 	if watch.Next(0.3) != WatchBroken || watch.Next(0.3) != WatchBroken {
 		t.Fatal("a broken watch stays broken")
@@ -54,17 +55,26 @@ func TestABrokenKqueueWatchReleasesItsDescriptorsAndStaysBroken(t *testing.T) {
 	}
 	target := filepath.Join(t.TempDir(), "job.json")
 	os.WriteFile(target, []byte("{}"), 0o644)
-	before := openDescriptors(t)
+	before := openDescriptorSet(t)
 	watch := newWatcher(t, []string{target}, "kqueue")
-	if len(watch.native.directories) != 1 || len(watch.native.files) != 1 || openDescriptors(t) != before+3 {
-		t.Fatalf("not one kqueue, one directory and one file: %+v", watch.native)
+	owned := []int{watch.native.kq}
+	for fd := range watch.native.directories {
+		owned = append(owned, fd)
+	}
+	for _, file := range watch.native.files {
+		owned = append(owned, file.fd)
+	}
+	// what the watch opened is exactly its own kqueue, directory and file, and it closed nothing else
+	if after := openDescriptorSet(t); len(watch.native.directories) != 1 || len(watch.native.files) != 1 ||
+		!maps.Equal(after, withDescriptors(before, owned...)) {
+		t.Fatalf("not one kqueue, one directory and one file: %+v; open %v, before %v", watch.native, after, before)
 	}
 	unix.Close(watch.native.kq) // the kqueue fails: EBADF
 	if watch.Next(1) != WatchBroken {
 		t.Fatal("not broken")
 	}
-	if watch.native != nil || openDescriptors(t) != before {
-		t.Fatalf("descriptors kept: %d, before %d", openDescriptors(t), before)
+	if after := openDescriptorSet(t); watch.native != nil || !maps.Equal(after, before) {
+		t.Fatalf("descriptors kept: %v, before %v", after, before)
 	}
 	for range 3 {
 		began := time.Now()
@@ -84,11 +94,32 @@ func TestAMissingParentDirectoryReleasesWhatTheKqueueWatchOpened(t *testing.T) {
 	os.Mkdir(present, 0o755)
 	first := filepath.Join(present, "a.json")
 	os.WriteFile(first, []byte("{}"), 0o644)
-	before := openDescriptors(t)
+	before := openDescriptorSet(t)
 	watch := NewFileWatcher([]string{first, filepath.Join(base, "missing/b.json")}, false)
 	defer watch.Close()
-	if watch.Mode() != "poll" || watch.native != nil || openDescriptors(t) != before {
-		t.Fatalf("mode %s, native %v, descriptors %d (before %d)", watch.Mode(), watch.native, openDescriptors(t), before)
+	if after := openDescriptorSet(t); watch.Mode() != "poll" || watch.native != nil || !maps.Equal(after, before) {
+		t.Fatalf("mode %s, native %v, descriptors %v (before %v)", watch.Mode(), watch.native, after, before)
+	}
+}
+
+// The descriptor listing sees a kqueue: os.ReadDir("/dev/fd") skips one on macOS (openDescriptorSet, #425), so a
+// watch's kqueue, kept or closed, went uncounted.
+func TestTheDescriptorListingSeesAKqueue(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
+	before := openDescriptorSet(t)
+	kq, err := unix.Kqueue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := openDescriptorSet(t); !maps.Equal(after, withDescriptors(before, kq)) {
+		unix.Close(kq)
+		t.Fatalf("kqueue %d: open %v, before %v", kq, after, before)
+	}
+	unix.Close(kq)
+	if after := openDescriptorSet(t); !maps.Equal(after, before) {
+		t.Fatalf("kqueue %d closed: open %v, before %v", kq, after, before)
 	}
 }
 
