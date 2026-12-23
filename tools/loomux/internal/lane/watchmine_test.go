@@ -512,7 +512,7 @@ func TestAMineWatchOverMachinesReArmsALocalLaneSentToWhileItSettled(t *testing.T
 }
 
 func TestAMineWatchHoldsALaneItJoinsBetweenItsSendsBeginAndSubmit(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		sentWorking(t, e, "lane-b")
 		_, record, _, next := settledAndAside(t, e) // lane-a idle on its send before, settled and told

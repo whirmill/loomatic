@@ -406,7 +406,7 @@ func pushing(t *testing.T, e *engine, w *wakes) (change func(pane, state string)
 // Begin is swapped in and that turn ends (no settle: the guard is firm), then its unconfirmed submission, the lane
 // working and settling: the real outcome, delivered.
 func heldThroughTheSendBefore(t *testing.T, kind string) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		change := pushing(t, e, w)
 		pane, record, _, next := settledAndAside(t, e)

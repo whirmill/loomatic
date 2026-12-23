@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
@@ -382,6 +383,8 @@ type engine struct {
 	name string
 	base string
 	fake *fakeLane
+	// virtual: the engine runs in a synctest bubble (eachBackendVirtual), on its fake clock
+	virtual bool
 }
 
 // newFakeProvider is the in-memory fake of backend name.
@@ -418,7 +421,7 @@ func newEngine(t *testing.T, name string) *engine {
 	before := newBackend
 	newBackend = func(string) LaneBackend { return fake }
 	t.Cleanup(func() { newBackend = before; resetCtx() })
-	return &engine{t, name, base, fake}
+	return &engine{t: t, name: name, base: base, fake: fake}
 }
 
 // unsetenv drops a variable for the test, restored after it.
@@ -427,8 +430,16 @@ func unsetenv(t *testing.T, key string) {
 	os.Unsetenv(key)
 }
 
+// virtualRunStep is how far a virtual engine's clock moves before each command, about what one takes in real time: on
+// a clock that stands still while its goroutines work, two commands (two sends) would otherwise share one instant,
+// which the records' send times never do.
+const virtualRunStep = 10 * time.Millisecond
+
 // run is one `lane` command line in process: (exit status, stdout, stderr).
 func (e *engine) run(argv ...string) (int, string, string) {
+	if e.virtual {
+		time.Sleep(virtualRunStep) // the bubble's clock: no real time
+	}
 	var out, errs bytes.Buffer
 	keptOut, keptErr := stdout, stderr
 	stdout, stderr = &out, &errs
@@ -471,6 +482,23 @@ func (e *engine) bare(name, agent string) string {
 func eachBackend(t *testing.T, body func(t *testing.T, e *engine)) {
 	for _, name := range shared.BackendNames {
 		t.Run(name, func(t *testing.T) { body(t, newEngine(t, name)) })
+	}
+}
+
+// eachBackendVirtual is eachBackend with each backend's engine and body in a synctest bubble: their timers, sleeps and
+// --timeout-min deadlines run on the bubble's fake clock, which moves only once every goroutine of the bubble waits
+// on another of its goroutines or the clock (never while one is in a system call: fileWakes' default watcher is then
+// the stat poll, not inotify's poll(2) or kqueue's kevent).
+func eachBackendVirtual(t *testing.T, body func(t *testing.T, e *engine)) {
+	handleBrokenPipes() // Main's signal.Notify, made outside the bubble: inside it, the first one deadlocks the bubble
+	for _, name := range shared.BackendNames {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEngine(t, name)
+				e.virtual = true
+				body(t, e)
+			})
+		})
 	}
 }
 
