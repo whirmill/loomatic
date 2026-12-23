@@ -294,6 +294,20 @@ func objects(value any) []*jsonvalue.Object {
 	return out
 }
 
+// objectList is whether value is a JSON list of objects only.
+func objectList(value any) bool {
+	items, ok := jsonvalue.List(value)
+	if !ok {
+		return false
+	}
+	for _, item := range items {
+		if _, ok := item.(*jsonvalue.Object); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // OwnPane is the caller's Herdr pane: the one carrying its agent session, else HERDR_PANE_ID's.
 func (h *HerdrBackend) OwnPane() (*jsonvalue.Object, error) {
 	result, err := HerdrJSON(nil, "pane", "list")
@@ -341,6 +355,16 @@ func (h *HerdrBackend) ResolveWorkspace(target string) (string, error) {
 
 // Panes is the live panes; timeout: a tighter bound than CallS on its one call.
 func (h *HerdrBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
+	return h.panes(timeout, false)
+}
+
+// StrictPanes is Panes, with an answer that has no pane list an error (a check that fails closed: lane cleanup).
+func (h *HerdrBackend) StrictPanes() ([]*jsonvalue.Object, error) {
+	return h.panes(nil, true)
+}
+
+// panes is Panes; strict: an answer without a list of pane objects is an error, not no pane.
+func (h *HerdrBackend) panes(timeout *float64, strict bool) ([]*jsonvalue.Object, error) {
 	var bound *float64
 	if timeout != nil {
 		value := min(callBound([]string{"pane", "list"}), *timeout)
@@ -353,6 +377,9 @@ func (h *HerdrBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 	result, err := HerdrJSON(bound, "pane", "list")
 	if err != nil {
 		return nil, err
+	}
+	if strict && !objectList(result.Value("panes")) {
+		return nil, &LaneError{Message: "herdr pane list answered without a pane list", Code: 1}
 	}
 	return objects(result.Value("panes")), nil
 }

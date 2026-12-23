@@ -69,53 +69,80 @@ func sourceOf(args FetchArgs, ours string) (*fetchSource, error) {
 		return &fetchSource{target: TargetOf(pointer), path: pointer.Str("cwd"), branch: pointer.Str("branch"),
 			expect: Expected(pointer)}, nil
 	}
-	var found, elsewhere []*jsonvalue.Object
-	for _, record := range LeftBehind() {
-		if record.Str("lane") != lane || !matches(jsonvalue.Str(record.Value("machine")), record.Str("path"),
-			record.Str("branch")) {
-			continue
-		}
-		if theirs, known := recordOrigin(record); ours != "" && known && theirs != "" && theirs != ours {
-			elsewhere = append(elsewhere, record) // a clone of another repository: not this one's
-			continue
-		}
-		found = append(found, record)
+	file, err := pickLeftBehind(recordPick{lane: lane, branch: branch, machine: args.Machine, path: args.Path,
+		ours: ours, nothing: "nothing fetched", here: "its branch is here already"})
+	if err != nil {
+		return nil, err
 	}
-	if len(found) == 0 {
-		if pending := PendingPointer(lane); pending != nil {
-			return nil, Fail("its start on %s is not confirmed yet: %s status resolves it; nothing fetched", lane,
-				pending.Str("machine"))
-		}
-		if len(elsewhere) > 0 {
-			return nil, Fail("%s left %s of another repository than this clone's (%s): run it in that repository's "+
-				"clone, or pass --repo PATH; nothing fetched", lane, recordsText(elsewhere), ours)
-		}
-		if branch != "" || args.Machine != "" || args.Path != "" {
-			return nil, Fail("no left-behind record of %s matching --branch, --machine or --path here (%s prune lists "+
-				"them); nothing fetched", lane, Tool)
-		}
-		if StartRecord(lane) != nil {
-			return nil, Fail("%s runs on this machine: its branch is here already", lane)
-		}
-		return nil, Fail("no lane %s on another machine and no left-behind record of it here (%s prune lists them); "+
-			"nothing fetched", lane, Tool)
-	}
-	if len(found) > 1 {
-		branches := map[string]bool{}
-		for _, record := range found {
-			branches[record.Str("branch")] = true
-		}
-		if len(branches) > 1 {
-			return nil, Fail("%s left several branches behind (%s): pass --branch B; nothing fetched", lane,
-				recordsText(found))
-		}
-		return nil, Fail("%s left %s behind in several places (%s): pass --machine M or --path P; nothing fetched",
-			lane, found[0].Str("branch"), recordsText(found))
-	}
-	record := found[0]
+	record := file.record
 	return &fetchSource{target: Target{record.Str("machine"), record.Str("backend"), record.Str("target"), false},
 		path: record.Str("path"), branch: record.Str("branch"), origin: record.Str("origin"),
 		commit: record.Str("commit")}, nil
+}
+
+// recordPick is which left-behind record of a lane a command takes: narrowed by branch, machine and path, then to
+// the repository of ours (this machine's clone's origin); nothing ends each refusal, here says why a lane running on
+// this machine has no record.
+type recordPick struct {
+	lane, branch, machine, path, ours, nothing, here string
+}
+
+// pickLeftBehind is the one left-behind record of pick (with its file); several left: refused, each named.
+func pickLeftBehind(pick recordPick) (*leftBehindFile, error) {
+	lane, branch, nothing := pick.lane, pick.branch, pick.nothing
+	var found, elsewhere []leftBehindFile
+	for _, file := range leftBehindFiles() {
+		record := file.record
+		if record.Str("lane") != lane || (branch != "" && record.Str("branch") != branch) ||
+			(pick.machine != "" && jsonvalue.Str(record.Value("machine")) != pick.machine) ||
+			(pick.path != "" && filepath.Clean(record.Str("path")) != filepath.Clean(pick.path)) {
+			continue
+		}
+		if theirs, known := recordOrigin(record); pick.ours != "" && known && theirs != "" && theirs != pick.ours {
+			elsewhere = append(elsewhere, file) // a clone of another repository: not this one's
+			continue
+		}
+		found = append(found, file)
+	}
+	records := func(files []leftBehindFile) []*jsonvalue.Object {
+		var out []*jsonvalue.Object
+		for _, file := range files {
+			out = append(out, file.record)
+		}
+		return out
+	}
+	if len(found) == 0 {
+		if pending := PendingPointer(lane); pending != nil {
+			return nil, Fail("a start of %s on %s is not confirmed yet: %s status resolves it; %s", lane,
+				jsonvalue.Str(pending.Value("machine")), Tool, nothing)
+		}
+		if len(elsewhere) > 0 {
+			return nil, Fail("%s left %s of another repository than this clone's (%s): run it in that repository's "+
+				"clone, or pass --repo PATH; %s", lane, recordsText(records(elsewhere)), pick.ours, nothing)
+		}
+		if branch != "" || pick.machine != "" || pick.path != "" {
+			return nil, Fail("no left-behind record of %s matching --branch, --machine or --path here (%s prune lists "+
+				"them); %s", lane, Tool, nothing)
+		}
+		if StartRecord(lane) != nil {
+			return nil, Fail("%s runs on this machine: %s", lane, pick.here)
+		}
+		return nil, Fail("no lane %s on another machine and no left-behind record of it here (%s prune lists them); "+
+			"%s", lane, Tool, nothing)
+	}
+	if len(found) > 1 {
+		branches := map[string]bool{}
+		for _, file := range found {
+			branches[file.record.Str("branch")] = true
+		}
+		if len(branches) > 1 {
+			return nil, Fail("%s left several branches behind (%s): pass --branch B; %s", lane,
+				recordsText(records(found)), nothing)
+		}
+		return nil, Fail("%s left %s behind in several places (%s): pass --machine M or --path P; %s",
+			lane, found[0].record.Str("branch"), recordsText(records(found)), nothing)
+	}
+	return &found[0], nil
 }
 
 // recordsText is records as one line each, joined.
@@ -137,8 +164,7 @@ func gitHere(repo string, args ...string) (int, string, string, error) {
 func checkedOutIn(repo, branch string) (string, error) {
 	code, out, errOut, err := gitHere(repo, "worktree", "list", "--porcelain")
 	if err != nil || code != 0 {
-		return "", Fail("git worktree list in %s failed: %s", repo, orDefault(tail(collapseSpaces(errOut), 200),
-			errText(err)))
+		return "", Fail("git worktree list in %s failed: %s", repo, runFailure(errOut, code, err))
 	}
 	tree := ""
 	for _, line := range splitLines(out) {
@@ -163,7 +189,7 @@ func Fetch(args FetchArgs) (int, error) {
 	repo, ours := "", ""
 	if err != nil || code != 0 {
 		notRepo = Fail("%s is no Git checkout here (%s): run it in this machine's clone of the lane's repository, or "+
-			"pass --repo PATH; nothing fetched", where, orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
+			"pass --repo PATH; nothing fetched", where, runFailure(errOut, code, err))
 	} else {
 		repo = strings.TrimSpace(out)
 		ours = shared.NormalizeRemote(GitOrigin(repo))
@@ -334,7 +360,7 @@ func fetchBundle(lane string, source *fetchSource, repo, local, commit string, n
 	code, heads, errOut, err := gitHere(repo, "bundle", "list-heads", bundle, "refs/heads/"+branch)
 	if err != nil || code != 0 {
 		return 0, Fail("the bundle from %s is unreadable here: %s; nothing fetched", machine,
-			orDefault(tail(collapseSpaces(errOut), 300), errText(err)))
+			runFailure(errOut, code, err))
 	}
 	if strings.TrimSpace(heads) != commit+" refs/heads/"+branch {
 		return 0, Fail("%s moved on %s while it was fetched (now %s, checked at %s): run %s fetch %s again; nothing "+
@@ -357,7 +383,7 @@ func fetchInto(lane string, source *fetchSource, repo, from, local, commit strin
 		refspec)
 	if err != nil || code != 0 {
 		return 0, Fail("git fetch refused %s here (fast-forward only): %s; nothing changed here", branch,
-			orDefault(tail(collapseSpaces(errOut), 300), errText(err)))
+			runFailure(errOut, code, err))
 	}
 	if after := commitOf(repo, "refs/heads/"+branch); after != commit {
 		return 0, Fail("%s here is at %s after the fetch, not %s: check it by hand", branch, orDefault(cut(after, 12),
@@ -395,7 +421,7 @@ func FetchThere(lane string) (int, error) {
 		30*time.Second, nil)
 	if err != nil || code != 0 {
 		return 0, Fail("git status in %s on %s failed: %s; nothing fetched", path, ThisMachine(),
-			orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
+			runFailure(errOut, code, err))
 	}
 	if changed := len(splitLines(strings.TrimRight(out, "\n"))); strings.TrimSpace(out) != "" {
 		return 0, Fail("%s on %s has uncommitted changes (%d paths): commit them there first, then fetch again; "+

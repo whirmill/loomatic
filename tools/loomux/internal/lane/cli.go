@@ -83,6 +83,10 @@ type parsed struct {
 	sendAsOpt                                                               map[string]*cli.Option
 	fetch                                                                   FetchArgs
 	fetchRepoOpt                                                            *cli.Option
+	cleanup                                                                 CleanupArgs
+	cleanupRepoOpt                                                          *cli.Option
+	pruneRepo                                                               string
+	pruneRepoOpt                                                            *cli.Option
 	locateOrigin                                                            string
 	locateProbe                                                             bool
 	arch                                                                    string
@@ -209,6 +213,19 @@ func buildParser() *parsed {
 	p.fetchRepoOpt = fetcher.String(&p.fetch.Repo, "this machine's clone to fetch into (default: the current "+
 		"directory's)", "--repo").Metavar("PATH")
 
+	cleaner := p.command("cleanup", "remove a closed lane's left-behind worktree, losing nothing", true)
+	cleaner.Arg(&p.cleanup.Lane, "lane", cli.One, "a closed lane with a left-behind record")
+	cleaner.String(&p.cleanup.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
+	cleaner.String(&p.cleanup.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
+	cleaner.String(&p.cleanup.Path, "the worktree path there, when its records name several", "--path").Metavar("P")
+	p.cleanupRepoOpt = cleaner.String(&p.cleanup.Repo, "this machine's clone that must hold the branch's commits "+
+		"(default: the current directory's)", "--repo").Metavar("PATH")
+	archiveEnv := cleaner.Flag(&p.cleanup.ArchiveEnv, "archive its diverged development .env files there first "+
+		"(wt-env archive)", "--archive-env")
+	discardEnv := cleaner.Flag(&p.cleanup.DiscardEnv, "drop its diverged .env files with the worktree (they are lost)",
+		"--discard-env")
+	cleaner.Exclusive(archiveEnv, discardEnv)
+
 	listing := p.command("status", "name your own pane, list your lanes and what needs you", true)
 	listing.Flag(&p.all, "every recorded lane, not only yours (and your workspace's orphans)", "--all")
 	listing.Flag(&p.asJSON, "print the rows as JSON", "--json")
@@ -272,6 +289,9 @@ func buildParser() *parsed {
 		jsonvalue.FormatG(PruneDays)), "--days").Metavar("N")
 	pruner.Flag(&p.dryRun, "only list each archive and whether it would go", "--dry-run")
 	pruner.Flag(&p.asJSON, "print the rows as JSON", "--json")
+	p.pruneRepoOpt = pruner.String(&p.pruneRepo, "the clone whose private refs (refs/loomatic/bundles/*, "+
+		"refs/loomatic/tmp/*) a killed start left are swept (default: the current directory's, if any)", "--repo").
+		Metavar("PATH")
 
 	routes := p.command("route", "show each role's route chain and the entry a start takes now", true)
 	p.routeRoleArg = routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+

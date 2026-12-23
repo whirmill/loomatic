@@ -39,6 +39,9 @@ const (
 	bundleHeadMax = 1 << 20
 )
 
+// bundleRefMade is a seam: a test's prune while the coordinator's short-lived ref exists.
+var bundleRefMade = func(repo, ref string) {}
+
 var commitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // BaseBundle is a forwarded start's base in a bundle: the bundle, the commit, the --base it was named by, the
@@ -147,11 +150,18 @@ func baseBundle(repo, branch, base string) (*BaseBundle, string, string) {
 	} else if why != "" {
 		return nil, commit, why
 	}
-	ref := bundleTmpRefs + tokenHex(8)
+	token := tokenHex(8)
+	unlock, err := holdRefLock(token) // held past the ref's removal, so a prune never takes it meanwhile
+	if err != nil {
+		return nil, commit, errText(err)
+	}
+	defer unlock()
+	ref := bundleTmpRefs + token
 	if _, err := gitOK(repo, "update-ref", ref, commit, ""); err != nil {
 		return nil, commit, err.Error()
 	}
 	defer runText([]string{"git", "-C", repo, "update-ref", "-d", ref, commit}, seconds(bundleGitS), nil)
+	bundleRefMade(repo, ref)
 	bound := shared.ConstantInt("mux_lane.bundles.BUNDLE_MAX", BundleMax)
 	data, over, err := streamBundle(repo, ref, bound)
 	if err != nil {
@@ -422,11 +432,26 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 		return none, refuse("its bundle needs no commit of this clone, so nothing ties it to this repository")
 	}
 	ref := BundleRefs + nonce
+	// Its lock is held until the ref is removed (release), so a prune never removes it while this start uses it.
+	unlock, err := holdRefLock(nonce)
+	if err != nil {
+		return none, refuse("%s", errText(err))
+	}
+	handed := false
+	defer func() {
+		if !handed {
+			unlock()
+		}
+	}()
 	var once sync.Once
 	release := func() {
-		once.Do(func() { runText([]string{"git", "-C", repo, "update-ref", "-d", ref}, seconds(bundleGitS), nil) })
+		once.Do(func() {
+			runText([]string{"git", "-C", repo, "update-ref", "-d", ref}, seconds(bundleGitS), nil)
+			unlock()
+		})
 	}
 	if commitOf(repo, commit) == commit {
+		handed = true
 		return release, nil // already here (a pushed commit fetched since, or a start retried: its ref goes too)
 	}
 	// A branch there at another commit is refused now, before the bundle is unpacked (ForwardedBase's own refusal).
@@ -500,6 +525,7 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 		return none, refuse("its bundle's ref is not that commit here")
 	}
 	fmt.Fprintf(stdout, "base %s (%s) received in a bundle into %s\n", named, cut(commit, 12), ref)
+	handed = true
 	return release, nil
 }
 
