@@ -5,11 +5,15 @@ package shared
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/whirmill/loomatic/tests/gokit"
 )
 
 // nativeMode is the native watch this platform must have ("" for none: the stat poll only).
@@ -34,8 +38,41 @@ func watchModes() []string {
 var wakeBound = map[string]time.Duration{"kqueue": 800 * time.Millisecond, "inotify": 800 * time.Millisecond,
 	"poll": 1200 * time.Millisecond}
 
-// openDescriptors counts this process's open descriptors.
+// aloneEnv names the test a copy of this test binary runs alone (runsAlone).
+const aloneEnv = "SHARED_TEST_ALONE"
+
+// runsAlone runs the calling top-level test alone in a new copy of this test binary: there it returns true, so that
+// the test goes on; here it waits for that copy, fails with its output unless the copy ran the test and the test
+// passed, and returns false, so that the test returns. A descriptor count (openDescriptors) is exact only where
+// nothing else runs: in the package's process, what an earlier test left (a goroutine, a child's pipe, a file a
+// finalizer closes later) can open or close a descriptor between two counts (#425: on macOS the kqueue watch got
+// descriptors 4, 6 and 7, number 5 taken in between, and the counts were off).
+func runsAlone(t *testing.T) bool {
+	t.Helper()
+	if alone := os.Getenv(aloneEnv); alone == t.Name() {
+		return true
+	} else if alone != "" { // a copy started for another test: never one more copy
+		t.Fatalf("%s in the copy started for %s alone", t.Name(), alone)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+	child.Env = gokit.Env(t, aloneEnv+"="+t.Name())
+	out, err := child.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
+		t.Fatalf("%s alone in a new process: %v\n%s", t.Name(), err, out)
+	}
+	return false
+}
+
+// openDescriptors counts this process's open descriptors; only a test that runsAlone may count them.
 func openDescriptors(t *testing.T) int {
+	t.Helper()
+	if os.Getenv(aloneEnv) != t.Name() {
+		t.Fatalf("%s counts descriptors where other tests ran: start it with `if !runsAlone(t) { return }`", t.Name())
+	}
 	entries, err := os.ReadDir("/dev/fd")
 	if err != nil {
 		t.Fatal(err)
