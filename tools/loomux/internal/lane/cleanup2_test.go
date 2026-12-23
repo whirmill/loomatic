@@ -158,7 +158,7 @@ func TestALaneCleanupDropsTheRecordOfAWorktreeRemovedByHandOnlyWhenItsCommitsAre
 	local, env := w.goneHere(local)
 	done := w.lane([]string{"cleanup", "fix-x", "--repo", local}, env...)
 	if done.code != 0 || !strings.Contains(done.stdout, "fix-x: the worktree was already gone: "+w.tree+" on box2; branch feat/x kept there "+
-		"at "+commit[:12]+" (its commits are in feat/x in "+local+"); its record here dropped") || len(leftBehindHere(t, w.lanes)) != 0 {
+		"at "+commit[:12]+" (its commits are in feat/x in "+realpath(local)+"); its record here dropped") || len(leftBehindHere(t, w.lanes)) != 0 {
 		t.Fatal(done)
 	}
 	if revOf(t, w.repo, "refs/heads/feat/x") != commit || strings.Contains(fileText(w.calls), " remove ") {
@@ -276,7 +276,7 @@ func TestALaneCleanupTakesNoMalformedAnswerFromItsMachine(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			rig := newCleanupRig(t)
 			err, out := rig.run(test.check, test.remove)
-			said := strings.ReplaceAll(test.said, "LOCAL", rig.local)
+			said := strings.ReplaceAll(test.said, "LOCAL", realpath(rig.local)) // git names the checkout by its real path (macOS: /private/var)
 			if err == nil || !strings.Contains(errText(err), said) || !exists(rig.rec) {
 				t.Fatal(said, err, out)
 			}

@@ -418,3 +418,18 @@ func TestAPruneKeepsTheCoordinatorsBundleRefWhileItsBundleIsMade(t *testing.T) {
 		t.Fatal("its lock file is left", locks)
 	}
 }
+
+// A worker lane removes nothing on a saved machine, as it clones and sends .env files nowhere: only a root or a
+// coordinator lane runs cleanup.
+func TestALaneCleanupIsRefusedInsideAWorkerLane(t *testing.T) {
+	w, local, commit := closedWriter(t)
+	if fetched := w.fetch(local); fetched.code != 0 {
+		t.Fatal(fetched)
+	}
+	refused := w.lane([]string{"cleanup", "fix-x", "--repo", local}, append(append([]string{}, gitEnv...), "LOOMATIC_LANE=worker")...)
+	if refused.code == 0 || !strings.Contains(refused.stderr, "refused inside lane worker") ||
+		!strings.Contains(refused.stderr, "removes left-behind worktrees on saved machines") {
+		t.Fatal(refused)
+	}
+	w.kept(commit, refused)
+}

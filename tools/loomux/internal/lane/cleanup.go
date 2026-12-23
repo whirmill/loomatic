@@ -41,6 +41,9 @@ func Cleanup(args CleanupArgs) (int, error) {
 	if args.ArchiveEnv && args.DiscardEnv {
 		return 0, argError("--archive-env and --discard-env exclude each other")
 	}
+	if _, err := StartRole(nil, "removes left-behind worktrees on saved machines"); err != nil {
+		return 0, err
+	}
 	where := orDefault(args.Repo, ".")
 	code, out, errOut, err := gitHere(where, "rev-parse", "--show-toplevel")
 	var notRepo error
