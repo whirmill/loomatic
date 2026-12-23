@@ -225,6 +225,7 @@ func TestLocateFindsASubgroupCloneAtItsDepthByOrigin(t *testing.T) {
 	repo(t, root+"/group/sub/project/deeper", "origin", "git@gitlab.com:group/sub/project.git") // too deep
 	repo(t, root+"/group/sub/project", "origin", "git@gitlab.com:group/sub/other.git")          // the name lies
 	outer := repo(t, root+"/owner/outer", "origin", "git@github.com:owner/outer.git")
+	repo(t, outer+"/inner", "origin", "git@gitlab.com:group/sub/project.git")        // inside a working tree, at its depth
 	repo(t, outer+"/vendor/inner", "origin", "git@gitlab.com:group/sub/project.git") // inside a working tree
 	repo(t, root+"/.hidden/sub/project", "origin", "git@gitlab.com:group/sub/project.git")
 	repo(t, root+"/group/.hidden/project", "origin", "git@gitlab.com:group/sub/project.git")
@@ -414,6 +415,26 @@ func TestNormalizePinsTheSharedOriginTable(t *testing.T) {
 	for _, entry := range clonestest.Origins {
 		if got := Normalize(entry[0]); got != entry[1] {
 			t.Errorf("Normalize(%q) = %q, want %q", entry[0], got, entry[1])
+		}
+	}
+}
+
+// Depth is the number of directories below the sources root a clone of the origin sits at: owner and repo at least,
+// MaxDepth names at most (the boundary itself accepted).
+func TestDepthIsTheOriginsPathLengthWithinItsBounds(t *testing.T) {
+	for origin, want := range map[string]int{
+		"github.com/owner/repo":                                      2,
+		"gitlab.com/group/sub/project":                               3,
+		"gitlab.com/" + strings.Repeat("g/", MaxDepth-1) + "project": MaxDepth,
+	} {
+		if got, err := Depth(origin); err != nil || got != want {
+			t.Errorf("%s: %d %v", origin, got, err)
+		}
+	}
+	for _, origin := range []string{"github.com/repo", "gitlab.com/" + strings.Repeat("g/", MaxDepth) + "project",
+		"gitlab.com/group/../project"} {
+		if got, err := Depth(origin); err == nil {
+			t.Errorf("%s: %d", origin, got)
 		}
 	}
 }
