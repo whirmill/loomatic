@@ -6,6 +6,7 @@ package lane
 // forwarding fixture and on a Rex host, Git sealed (SOURCES_ROOT=, GIT_ALLOW_PROTOCOL=file).
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -372,5 +373,75 @@ func TestAPlacedWritersBundleIsMadeOnlyWhenASavedMachineIsAsked(t *testing.T) {
 	}
 	if made := strings.Count(fileText(log), "bundle create"); made != 1 {
 		t.Fatal("its bundle is made once, before box2 is asked", fileText(log))
+	}
+}
+
+// writerLocalOnly makes a commit origin lacks on branch local-only here, a base whose bundle is above a 10-byte bound.
+func (p *placed) writerLocalOnly() {
+	p.t.Helper()
+	gitIn(p.t, "-C", p.here, "checkout", "-q", "-b", "local-only")
+	fileCommit(p.t, p.here, "local.txt", "local\n", "only here")
+	gitIn(p.t, "-C", p.here, "checkout", "-q", "main")
+	p.constants["mux_lane.bundles.BUNDLE_MAX"] = 10
+}
+
+const tooBigBase = "--base local-only is not on origin and cannot travel in a bundle: its bundle is above the 10-byte bound"
+
+func TestAPlacedWriterWhoseBaseCannotTravelAfterThisMachineIsSkippedAtItsCapIsRefusedWithNoPlacement(t *testing.T) {
+	p := newPlaced(t, placementTable)
+	// one lane here, two on box2: a tie at 1:2, this machine first in the order
+	for _, lane := range []string{"cb-a", "cb-b", "cb-c"} {
+		if done := p.start(lane, "feat/"+lane); done.code != 0 {
+			t.Fatal(done)
+		}
+	}
+	if here, there := exists(p.lanes+"/cb-a/.meta/lane.json"), exists(p.peer+"/cb-c/.meta/lane.json"); !here || !there {
+		t.Fatal("one lane here, two on box2", here, there)
+	}
+	p.capHere()
+	p.writerLocalOnly()
+	calls := p.sshCalls()
+	done := p.lane([]string{"start", "cb-w", "--role", "writer", "--cwd", p.here, "--wt-branch", "feat/cb-w", "--base",
+		"local-only"}, p.sealed("FAKE_HERE_BUDGET=1")...)
+	if done.code != 1 || strings.Contains(done.stdout, "PLACEMENT:") || p.placeRows("cb-w") != 0 ||
+		!strings.Contains(done.stderr, "of its cap 1") ||
+		!strings.Contains(done.stderr, "placement: no other machine takes cb-w (mac: at its lane cap; box2: "+tooBigBase+")") ||
+		exists(p.lanes+"/cb-w/.meta/lane.json") || p.sshCalls() != calls {
+		t.Fatal("this machine's cap refuses the start no saved machine can take, with no PLACEMENT record", done)
+	}
+}
+
+func TestAPlacedWriterWhoseBaseCannotTravelAfterThisMachineIsSkippedInDistressNeverListsItAsSkipped(t *testing.T) {
+	p := newPlaced(t, placementTable)
+	p.health(false, healthJSON("arm64", 1, 2)) // this machine, first in the order, in distress: box2 is asked next
+	p.writerLocalOnly()
+	done := p.writer("bd-a", "feat/bd-a", "--base", "local-only")
+	lines := placementLine.FindAllStringSubmatch(done.stdout, -1)
+	if done.code != 0 || len(lines) != 1 || lines[0][2] != "mac" || lines[0][3] != "here: "+tooBigBase ||
+		lines[0][4] != "" || p.sshCalls() != 0 || !exists(p.lanes+"/bd-a/.meta/lane.json") {
+		t.Fatal("the line placing it here lists no machine as skipped, this one least of all", done)
+	}
+	record, _ := readMap(t, p.lanes+"/bd-a/.meta/lane.json")["placement"].(map[string]any)
+	if skipped, ok := record["skipped"].([]any); !ok || len(skipped) != 0 {
+		t.Fatal("its PLACEMENT record lists no machine as skipped", record)
+	}
+}
+
+func TestARerouteOfALaneWhosePointersPlacementIsMalformedIsRefusedWhateverItsType(t *testing.T) {
+	p := newPlaced(t, placementTable)
+	entry := p.meteredThere(false)
+	path := p.lanes + "/fix-x/.meta/forward.json"
+	kept := fileText(path)
+	for _, value := range []any{map[string]any{}, "", false, []any{}, 0, nil, "box2", []any{"box2"}, 1} {
+		pointer := p.pointer("fix-x")
+		pointer["placement"] = value
+		data, _ := json.Marshal(pointer)
+		os.WriteFile(path, data, 0o644)
+		done := p.lane([]string{"reroute", "fix-x"}, p.sealed(entry, "FAKE_RESTARTS=1")...)
+		if done.code == 0 || !strings.Contains(done.stderr, "fix-x: its pointer's PLACEMENT record is malformed; nothing was done") ||
+			p.forwardedMetered() || p.peerRecord("fix-x")["kind"] != "claude" || len(leftBehindHere(t, p.lanes)) != 0 {
+			t.Fatal("a malformed placement is refused, never read as an unplaced lane's", value, done, p.peerRecord("fix-x"))
+		}
+		os.WriteFile(path, []byte(kept), 0o644)
 	}
 }

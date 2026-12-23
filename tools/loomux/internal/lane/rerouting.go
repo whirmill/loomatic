@@ -210,9 +210,11 @@ func (p *parsed) reroute() (int, error) {
 	args := again.startArgs()
 	// A placed lane's restart stays placed (#407): its PLACEMENT record and origin go on to the new pointer, and this
 	// machine's [billing] is checked before anything is forwarded, as at its placed start (ForwardStart).
-	placed := remote != nil && remote.Truthy("placement")
+	// a placement key of any other value than a non-empty object is malformed, whatever its type: refused (fail
+	// closed), never read as an unplaced lane's, which this machine's [billing] would not guard
+	value, placed := remote.Get("placement") // remote nil: no key
 	if placed {
-		if kept, ok := remote.Value("placement").(*jsonvalue.Object); ok {
+		if kept, ok := value.(*jsonvalue.Object); ok && kept.Len() > 0 {
 			args.Placement = kept
 		} else {
 			return 0, Fail("%s: its pointer's PLACEMENT record is malformed; nothing was done", name)

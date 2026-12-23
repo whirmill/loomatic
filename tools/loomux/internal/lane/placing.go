@@ -652,6 +652,13 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		if needsBundle { // the first saved machine asked: the bundle is made now, once
 			needsBundle = false
 			if base, bundle, why = placedBundle(repo, args); why != "" {
+				// no saved machine can take it: this machine, if asked already, was first in the order (it decides)
+				if atCap != nil { // at its cap: refused, with no PLACEMENT record
+					p.skip(machine.Label, why)
+					fmt.Fprintf(stderr, "placement: no other machine takes %s (%s)\n", args.Name, skippedLine(p.skipped))
+					return 0, AdmissionRefusal(*atCap)
+				}
+				p.skipped = nil    // it stays here: never listed as skipped on the line that places it here
 				args.Force = force // as when it stays here before any machine is asked
 				return stay(why)
 			}

@@ -889,8 +889,9 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   the clone of `lane start`'s own working directory, for any placed start), right before the first saved machine is
   asked (none when this machine takes the start first or the start is refused under the lock), with every rule of
   [unpushed bases](#forwarding) (a shallow clone, submodule or Git LFS changes, no origin commit before it, above 5 MB, no
-  network origin: the start stays here, no saved machine is asked, and `PLACEMENT:` says why, never a refusal; the
-  holder, `--arch`, cap and `--force` rules still apply); the chosen machine gets `--base
+  network origin: the start stays here, no saved machine is asked, and `PLACEMENT:` says why, never a refusal, and
+  lists no machine as skipped; the holder, `--arch`, cap and `--force` rules still apply: this machine skipped at its
+  cap refuses it with no `PLACEMENT:` record); the chosen machine gets `--base
   <commit id>` and the bundle after its `lane locate --start-cwd` answer. A machine that cannot take the bundle (another
   origin at that clone, an interface below 4, no answer) created nothing: the next machine of the order is tried.
 - **A placed writer** works in its worktree on that machine; its commits come back only with `lane fetch <lane>`
@@ -900,7 +901,8 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   origin. This machine's `[billing]` decides its routes as at its placed start: the route the restart takes first,
   refused here, is refused before the close, and each route forwarded is checked here first, whatever that machine's
   `[billing]` allows (any placed lane's reroute, review and ops too); a restart that machine refuses fails
-  after the close and names the kept worktree and branch, and `lane fetch` still brings it here.
+  after the close and names the kept worktree and branch, and `lane fetch` still brings it here. A pointer whose
+  `placement` is anything but a non-empty record (any type, `null` included) is refused, nothing done (fail closed).
 - **A taken name** (a record, pointer or pending pointer here, or another start of it in flight; for a start staying
   here, a live agent of that name too) is refused before any probe, reservation or `PLACEMENT:` record; of two starts
   of one name at once, one goes on and the other is refused.
