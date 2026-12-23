@@ -222,7 +222,7 @@ func (f *forward) racing(op string, words ...string) (*spawned, string) {
 	pausedNow = func() *jsonvalue.Object {
 		found := real()
 		if other == nil {
-			other = spawnProgram(f.t, f.laneBin, append([]string{"remote"}, words...), os.Environ(), false)
+			other = spawnProgram(f.t, f.laneBin, append([]string{"remote"}, words...), os.Environ())
 			waitUntil(2*time.Second, func() bool { return !other.running() })
 		}
 		return found

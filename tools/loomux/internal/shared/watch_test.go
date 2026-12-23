@@ -5,14 +5,19 @@ package shared
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 )
@@ -52,8 +57,8 @@ const (
 // the test goes on; here it waits for that copy, fails with its output unless the copy ran the test and the test
 // passed, and returns false, so that the test returns. A descriptor count (openDescriptors) is exact only where
 // nothing else runs: in the package's process, what an earlier test left (a goroutine, a child's pipe, a file a
-// finalizer closes later) can open or close a descriptor between two counts (#425: on macOS the kqueue watch got
-// descriptors 4, 6 and 7, number 5 taken in between, and the counts were off).
+// finalizer closes later) can open or close a descriptor between two counts. (The macOS miscount of #425 was not
+// that but the listing's: openDescriptorSet.)
 func runsAlone(t *testing.T) bool {
 	t.Helper()
 	if strings.Contains(t.Name(), "/") { // -test.run splits on "/": a subtest's pattern would match its siblings
@@ -90,17 +95,57 @@ func runsAlone(t *testing.T) bool {
 	return false
 }
 
-// openDescriptors counts this process's open descriptors; only a test that runsAlone may count them.
-func openDescriptors(t *testing.T) int {
+// openDescriptorSet is this process's open descriptors, by number; only a test that runsAlone may list them. It
+// lists /dev/fd by name only, closes the listing, then keeps each number fcntl still finds open. Not os.ReadDir: on
+// macOS it lstats each /dev/fd/N (the entries have no type) and, since Go 1.27, skips the ones answering EBADF, which
+// devfs answers for a kqueue (go.dev/issue/80143, os/dir_darwin.go); the runtime's and the watch's kqueues went
+// uncounted, a watch of one kqueue, one directory and one file counted 2 (#425). The fcntl pass leaves out the
+// listing's own descriptors (darwin's fdopendir works on a duplicate), which are closed by then.
+func openDescriptorSet(t *testing.T) map[int]bool {
 	t.Helper()
 	if os.Getenv(aloneEnv) != t.Name() {
 		t.Fatalf("%s counts descriptors where other tests ran: start it with `if !runsAlone(t) { return }`", t.Name())
 	}
-	entries, err := os.ReadDir("/dev/fd")
+	listing, err := os.Open("/dev/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(entries)
+	names, err := listing.Readdirnames(-1)
+	listing.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := map[int]bool{}
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
+		if err != nil || fd < 0 {
+			t.Fatalf("/dev/fd lists %q", name)
+		}
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err == nil {
+			open[fd] = true
+		} else if !errors.Is(err, unix.EBADF) {
+			t.Fatalf("descriptor %d: %v", fd, err)
+		}
+	}
+	return open
+}
+
+// openDescriptors counts this process's open descriptors (openDescriptorSet).
+func openDescriptors(t *testing.T) int {
+	t.Helper()
+	return len(openDescriptorSet(t))
+}
+
+// withDescriptors is open plus the descriptors added; nil when one of them is already in open or repeated.
+func withDescriptors(open map[int]bool, added ...int) map[int]bool {
+	all := maps.Clone(open)
+	for _, fd := range added {
+		if all[fd] {
+			return nil
+		}
+		all[fd] = true
+	}
+	return all
 }
 
 func newWatcher(t *testing.T, paths []string, mode string) *FileWatcher {

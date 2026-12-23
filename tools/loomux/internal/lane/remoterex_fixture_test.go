@@ -5,11 +5,9 @@ package lane
 // REX_HOST_ZSH, ssh dropping the caller's pane and lane variables as sshd does.
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -48,15 +46,7 @@ func newRemoteRex(t *testing.T) *remoteRex {
 	s.writeJSON(r.peerState, map[string]any{"session": nil, "sessions": []any{}, "prefix": "p", "serial": 0, "windows": []any{}, "pids": []any{},
 		"dir": r.peerDir, "log": r.peerLog, "blocks": map[string]any{}})
 	s.fixed = append(s.fixed, "FAKE_REX_PEER_STATE="+r.peerState, "FAKE_PEER_XDG="+r.peerHome, "FAKE_SSH_LOG="+r.sshLog)
-	t.Cleanup(func() { // the host's fake agents this test started: their process groups, by the PIDs its state recorded
-		state := map[string]any{}
-		json.Unmarshal([]byte(fileText(r.peerState)), &state)
-		for _, pid := range anyList(state["pids"]) {
-			if number, ok := pid.(float64); ok && number > 1 {
-				syscall.Kill(-int(number), syscall.SIGKILL)
-			}
-		}
-	})
+	t.Cleanup(func() { stopRexPanes(t, r.peerState) }) // the host's panes this test started, their fake agents with them
 	return r
 }
 
