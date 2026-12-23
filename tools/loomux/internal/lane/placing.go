@@ -1,10 +1,11 @@
 package lane
 
-// Placement (#407): where `lane start` runs a review or ops lane, this machine or a saved one of the [placement]
-// table, by the lanes counted here per weight, skipping a machine in distress (the brake), of another architecture
-// (--arch) or whose clone lacks the development .env files the primary checkout here has. It only chooses the machine:
-// the route, model, harness and billing are the start's, and this machine's [billing] is checked before anything is
-// forwarded. A start that stays here makes no SSH call.
+// Placement (#407): where `lane start` runs a review, ops or writer lane, this machine or a saved one of the
+// [placement] table, by the lanes counted here per weight, skipping a machine in distress (the brake), of another
+// architecture (--arch) or whose clone lacks the development .env files the primary checkout here has. It only chooses
+// the machine: the route, model, harness and billing are the start's, and this machine's [billing] is checked before
+// anything is forwarded. A start that stays here makes no SSH call. A writer's --base origin lacks travels in a bundle
+// from its --cwd clone here; its branch comes back with `lane fetch`.
 
 import (
 	"encoding/json"
@@ -187,9 +188,9 @@ func stayHere(args *StartArgs, config *placement.Config) string {
 	case args.Class == ClassCoordinator:
 		return "role class coordinator"
 	case args.Class == "":
-		return "no role: review and ops roles are placed"
-	case args.Class != ClassReview && args.Class != ClassRead:
-		return "role class " + args.Class + ": review and ops roles are placed, writers not yet"
+		return "no role: review, ops and writer roles are placed"
+	case args.Class != ClassReview && args.Class != ClassRead && args.Class != ClassWrite:
+		return "role class " + args.Class + ": review, ops and writer roles are placed"
 	case args.WtBranch == "":
 		return "no --wt-branch"
 	case args.Resume != nil:
@@ -208,9 +209,9 @@ func showRef(repo, ref string) bool {
 	return err == nil && code == 0
 }
 
-// originBase is the --base a placed start sends, or why its base is not on origin (it then stays here): origin/<ref>
-// as given (fetched there), another ref as the commit it names here when origin's branches known here contain it;
-// none when the branch is new from the default branch or is origin's.
+// originBase is the --base a placed start sends, or why its base is not on origin (it then stays here, or a writer's
+// travels in a bundle: placedBase): origin/<ref> as given (fetched there), another ref as the commit it names here when
+// origin's branches known here contain it; none when the branch is new from the default branch or is origin's.
 func originBase(repo string, base *string) (*string, string) {
 	if base == nil || *base == "" || strings.HasPrefix(*base, "origin/") {
 		return base, ""
@@ -222,9 +223,44 @@ func originBase(repo string, base *string) (*string, string) {
 	code, out, _, err := runText([]string{"git", "-C", repo, "for-each-ref", "--count=1", "--contains", commit,
 		"--format=%(refname)", "refs/remotes/origin/"}, 30*time.Second, nil)
 	if err != nil || code != 0 || strings.TrimSpace(out) == "" {
-		return nil, "--base " + *base + " is not on origin: a commit only here travels in a later release"
+		return nil, "--base " + *base + " is not on origin"
 	}
 	return &commit, ""
+}
+
+// placedBase is the --base a placed start sends, whether it needs a bundle, or why the start stays here: a base on
+// origin as originBase sends it; a writer's base origin lacks travels in a bundle of its --cwd clone here (#407:
+// placedBundle, made only once a saved machine is about to be asked); a review or ops lane's stays here.
+func placedBase(repo string, args *StartArgs) (*string, bool, string) {
+	base, why := originBase(repo, args.Base)
+	if why == "" {
+		return base, false, ""
+	}
+	if commitOf(repo, *args.Base) == "" { // no commit here: nothing to send
+		return nil, false, why
+	}
+	if args.Class != ClassWrite {
+		return nil, false, why + ": a review or ops lane's base travels only from origin"
+	}
+	return nil, true, ""
+}
+
+// placedBundle is a placed writer's --base bundle of its --cwd clone here and the commit it sends, or why it stays
+// here: made once, right before the first saved machine is asked, never when this machine takes the start first; a
+// base that cannot travel keeps the start here, never a refusal, and asks no saved machine.
+func placedBundle(repo string, args *StartArgs) (*string, *BaseBundle, string) {
+	base, why := originBase(repo, args.Base)
+	if why == "" { // on origin since (a push meanwhile): sent as origin has it
+		return base, nil, ""
+	}
+	bundle, _, cannot := baseBundle(repo, args.WtBranch, *args.Base)
+	if cannot != "" {
+		return nil, nil, why + " and cannot travel in a bundle: " + cannot
+	}
+	if bundle == nil {
+		return nil, nil, why
+	}
+	return &bundle.Commit, bundle, ""
 }
 
 // holderOf is the machine holding branch of origin for another start than lane, read from branchHolders: the one
@@ -501,10 +537,11 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 	}
 	// A branch here is asked under the placement lock, after its holder (#407): after `lane fetch` its branch is here
 	// too while its left-behind record holds it on its machine, where the start goes.
-	base, why := originBase(repo, args.Base)
+	base, needsBundle, why := placedBase(repo, args)
 	if why != "" {
 		return stay(why)
 	}
+	var bundle *BaseBundle
 	var order []placement.Machine
 	var holderWhy string
 	err := PlacementLocked(func() error {
@@ -575,8 +612,8 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 		args.Placement = p.record(found.target.Label, reason, text)
 		announcePlacement(args.Name, args.Placement)
 		saved := *args
-		args.Machine, args.Cwd, args.Base, args.Placed, args.Origin = found.target.Label, found.location.Path(), base,
-			true, p.origin
+		args.Machine, args.Cwd, args.Base, args.Placed, args.Origin, args.BaseBundle = found.target.Label,
+			found.location.Path(), base, true, p.origin, bundle
 		code, err = ForwardStart(args)
 		var fallback *placedFallbackError
 		if !errors.As(err, &fallback) {
@@ -611,6 +648,20 @@ func StartPlaced(args *StartArgs, config *placement.Config) (int, error) {
 			}
 			code, err, _ := try(machine, placedBalanced, balancedText(machine, holderWhy))
 			return code, err
+		}
+		if needsBundle { // the first saved machine asked: the bundle is made now, once
+			needsBundle = false
+			if base, bundle, why = placedBundle(repo, args); why != "" {
+				// no saved machine can take it: this machine, if asked already, was first in the order (it decides)
+				if atCap != nil { // at its cap: refused, with no PLACEMENT record
+					p.skip(machine.Label, why)
+					fmt.Fprintf(stderr, "placement: no other machine takes %s (%s)\n", args.Name, skippedLine(p.skipped))
+					return 0, AdmissionRefusal(*atCap)
+				}
+				p.skipped = nil    // it stays here: never listed as skipped on the line that places it here
+				args.Force = force // as when it stays here before any machine is asked
+				return stay(why)
+			}
 		}
 		if p.flight == nil || p.at != machine.Label {
 			if err := p.reserve(machine.Label); err != nil {

@@ -208,6 +208,21 @@ func (p *parsed) reroute() (int, error) {
 		return 0, &exitError{code}
 	}
 	args := again.startArgs()
+	// A placed lane's restart stays placed (#407): its PLACEMENT record and origin go on to the new pointer, and this
+	// machine's [billing] is checked before anything is forwarded, as at its placed start (ForwardStart).
+	// a placement key of any other value than a non-empty object is malformed, whatever its type: refused (fail
+	// closed), never read as an unplaced lane's, which this machine's [billing] would not guard
+	value, placed := remote.Get("placement") // remote nil: no key
+	if placed {
+		if kept, ok := value.(*jsonvalue.Object); ok && kept.Len() > 0 {
+			args.Placement = kept
+		} else {
+			return 0, Fail("%s: its pointer's PLACEMENT record is malformed; nothing was done", name)
+		}
+		if origin, ok := remote.Value("origin").(string); ok {
+			args.Origin = origin
+		}
+	}
 	args.KeptFor = textList(record.Value("review_for"))
 	if !p.rerouteRouteOpt.Given() {
 		args.WalkFrom = index
@@ -241,6 +256,12 @@ func (p *parsed) reroute() (int, error) {
 				joinSemicolon(parts), Tool, name)
 		}
 	}
+	if placed { // the route its restart takes first, refused by this machine's [billing], is refused before the close
+		if err := placedRerouteBilling(planned, args.RoleArgs); err != nil {
+			return 0, Fail("%s: %s; this machine's [billing] decides a placed lane's routes: nothing was done", name,
+				strings.TrimSuffix(errText(err), "."))
+		}
+	}
 	if _, err := StartRole(nil, ""); err != nil {
 		return 0, err
 	}
@@ -266,6 +287,34 @@ func (p *parsed) reroute() (int, error) {
 		}
 	}
 	return p.restart(name, record, remote, args, argv, why)
+}
+
+// placedRerouteBilling is this machine's [billing] refusal of the route a placed lane's restart takes first (the pinned
+// one, else the first its walk does not skip), checked before the close; nil when it passes. ForwardStart checks each
+// route it forwards again (a route skipped there moves the walk on).
+func placedRerouteBilling(planned *RoutePlan, args RoleArgs) error {
+	if planned != nil {
+		args.RoutePlan = planned
+		if planned.Mode != "auto" {
+			Take(&args, planned.Routes[planned.Pinned])
+		} else {
+			first := -1
+			for _, index := range planned.WalkOrder() {
+				route := planned.Routes[index]
+				if _, theirs := planned.Skip[index]; theirs || ActiveMarker(route.Kind, route.Model, nil) != nil {
+					continue
+				}
+				first = index
+				break
+			}
+			if first < 0 {
+				return nil // every route skipped: the start refuses it before anything is forwarded
+			}
+			Take(&args, planned.Routes[first])
+		}
+	}
+	_, err := CheckBilling(&args, nil)
+	return err
 }
 
 func joinSemicolon(parts []string) string {

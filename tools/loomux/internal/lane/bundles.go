@@ -94,72 +94,81 @@ func bundleRefusal(base, commit, why string) error {
 // MakeBaseBundle is the bundle a forwarded --wt-branch start's --base travels in (#407); nil when it needs none: no
 // --base or an origin/<ref> one (fetched there), no clone at repo (lane start's working directory) with an origin, a
 // base that names no commit here, or a commit an origin ref here already contains. Refused, with nothing sent: an
-// origin that is no network remote (the start's repository there is matched by it, BundleTarget), a shallow clone,
+// origin that is no network remote (the start's repository there is matched by it, bundleTargetWhy), a shallow clone,
 // unpushed submodule or Git LFS changes, a commit no origin commit precedes, a bundle above BundleMax. The bundle is
 // read from git's stdout, never a file, and never more than the bound.
 func MakeBaseBundle(repo, branch, base string) (*BaseBundle, error) {
+	bundle, commit, why := baseBundle(repo, branch, base)
+	if why != "" {
+		return nil, bundleRefusal(base, commit, why)
+	}
+	return bundle, nil
+}
+
+// baseBundle is MakeBaseBundle's bundle, or the commit and why it cannot travel (placement keeps such a start here).
+func baseBundle(repo, branch, base string) (*BaseBundle, string, string) {
 	if base == "" || strings.HasPrefix(base, "origin/") || worktreeNames(branch, &base) != nil {
-		return nil, nil
+		return nil, "", ""
 	}
 	url := GitOrigin(repo)
 	if url == "" {
-		return nil, nil
+		return nil, "", ""
 	}
 	commit := commitOf(repo, base)
 	if commit == "" {
-		return nil, nil
+		return nil, "", ""
 	}
 	held, err := gitOK(repo, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit,
 		"refs/remotes/origin/")
 	if err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	}
 	if strings.TrimSpace(held) != "" {
-		return nil, nil
+		return nil, "", ""
 	}
 	origin := clones.Normalize(url)
 	if origin == "" {
-		return nil, bundleRefusal(base, commit, fmt.Sprintf("this clone's origin %s is no network remote, so the "+
-			"start's repository there cannot be matched to it", jsonvalue.Quote(clones.Redact(url))))
+		return nil, commit, fmt.Sprintf("this clone's origin %s is no network remote, so the start's repository "+
+			"there cannot be matched to it", jsonvalue.Quote(clones.Redact(url)))
 	}
 	if shallow, err := gitOK(repo, "rev-parse", "--is-shallow-repository"); err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	} else if strings.TrimSpace(shallow) == "true" {
-		return nil, bundleRefusal(base, commit, "this clone is shallow")
+		return nil, commit, "this clone is shallow"
 	}
 	unpushed := []string{commit, "--not", "--remotes=origin"}
 	counted, err := gitOK(repo, append([]string{"rev-list", "--count"}, unpushed...)...)
 	if err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	}
 	count, _ := strconv.Atoi(strings.TrimSpace(counted))
 	if why, err := unpushedContent(repo, commit, unpushed); err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	} else if why != "" {
-		return nil, bundleRefusal(base, commit, why)
+		return nil, commit, why
 	}
 	ref := bundleTmpRefs + tokenHex(8)
 	if _, err := gitOK(repo, "update-ref", ref, commit, ""); err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	}
 	defer runText([]string{"git", "-C", repo, "update-ref", "-d", ref, commit}, seconds(bundleGitS), nil)
 	bound := shared.ConstantInt("mux_lane.bundles.BUNDLE_MAX", BundleMax)
 	data, over, err := streamBundle(repo, ref, bound)
 	if err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	}
 	head, err := ReadBundleHead(data)
 	if err == nil && len(head.Prerequisites) == 0 {
-		return nil, bundleRefusal(base, commit, "no commit of origin precedes it here (a bundle of the whole history "+
-			"would prove no relation to the clone there)")
+		return nil, commit, "no commit of origin precedes it here (a bundle of the whole history would prove no " +
+			"relation to the clone there)"
 	}
 	if over {
-		return nil, bundleRefusal(base, commit, fmt.Sprintf("its bundle is above the %d-byte bound", bound))
+		return nil, commit, fmt.Sprintf("its bundle is above the %d-byte bound", bound)
 	}
 	if err != nil {
-		return nil, bundleRefusal(base, commit, err.Error())
+		return nil, commit, err.Error()
 	}
-	return &BaseBundle{Data: data, Commit: commit, Ref: base, Origin: origin, Repo: repo, Commits: count}, nil
+	return &BaseBundle{Data: data, Commit: commit, Ref: base, Origin: origin, Repo: repo, Commits: count}, "", ""
 }
 
 // bundleTimer runs fire after d unless the stop it returns is called first (time.AfterFunc; a seam: a test fires it
@@ -218,16 +227,16 @@ func streamBundle(repo, ref string, bound int) ([]byte, bool, error) {
 	return data, false, nil
 }
 
-// BundleTarget is whether a base bundle may leave for target (#407), asked before it does: `lane locate --start-cwd
+// bundleTargetWhy is whether a base bundle may leave for target (#407), asked before it does: `lane locate --start-cwd
 // <cwd>` there names the repository the start's --cwd is in by its normalized origin (StartCwdOrigin: --cwd resolved
 // as the start resolves it, however it is spelled, and never read as an origin; the sources root is not walked),
 // which must be the origin of the clone the bundle comes from, so no commit of another repository travels; and the
 // target must speak BundleInterface, so none that would ignore the bundle gets it (a target on 3 refuses the unknown
 // --start-cwd and says its interface). Only that path goes out, no commit.
-func BundleTarget(target Target, cwd string, bundle *BaseBundle) error {
-	refuse := func(format string, values ...any) error {
-		return bundleRefusal(bundle.Ref, bundle.Commit, fmt.Sprintf(format, values...))
-	}
+// It is why the bundle may not leave ("" when it may): ForwardStart refuses the start (bundleRefusal), or a placed
+// start counts it as created nothing there.
+func bundleTargetWhy(target Target, cwd string, bundle *BaseBundle) string {
+	refuse := fmt.Sprintf
 	command := NewCommand("locate", "--start-cwd", "--json", "--", cwd) // "--": a path is never read as an option there
 	command.Interface = startInterface()
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
@@ -256,7 +265,7 @@ func BundleTarget(target Target, cwd string, bundle *BaseBundle) error {
 		return refuse("--cwd %s on %s is a clone of %s, and this bundle would come from %s, a clone of %s: run "+
 			"lane start from a checkout of %s", cwd, target.Label, there, bundle.Repo, bundle.Origin, there)
 	}
-	return nil
+	return ""
 }
 
 // unpushedContent is why the commits origin lacks cannot travel in a bundle ("" when they can): a submodule commit or
@@ -423,6 +432,13 @@ func ReceiveBaseBundle(repo string, envelope *Envelope, args *StartArgs) (func()
 	// A branch there at another commit is refused now, before the bundle is unpacked (ForwardedBase's own refusal).
 	if err := branchAt(repo, args.WtBranch, named, commit); err != nil {
 		return none, err
+	}
+	// A new branch origin already has takes no other base: refused now too, before the bundle is unpacked
+	// (ForwardedBase's own refusal).
+	if !showRef(repo, "refs/heads/"+args.WtBranch) {
+		if err := onOriginAlready(repo, args.WtBranch, named); err != nil {
+			return none, err
+		}
 	}
 	if shallow, err := gitOK(repo, "rev-parse", "--is-shallow-repository"); err != nil {
 		return none, refuse("%s", err.Error())
