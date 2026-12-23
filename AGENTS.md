@@ -12,7 +12,8 @@ harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 copies. Installer: `installer/` (entry point `installer/sync`, a shell wrapper that builds the Go installer with the
 pinned Go; `installer/bootstrap` for a new machine; manifest `installer/manifest.toml`; the Node probes
 `installer/checks`), its code `tools/installer` (the runtime probes in `internal/checks`); repository tests and gate scripts: `tests/repo/`; runbooks: `docs/`.
-Go (the port, #303): one module at the root (`go.mod`, `go.sum`; no `vendor/`), shared packages in `internal/`; a
+Go (the port, #303): one module at the root (`go.mod`, `go.sum`; no `vendor/`), shared packages in `internal/` (`cli`,
+`jsonout`, `jsonvalue`, `clones`, `placement`, `envfiles`); a
 unit's commands in `tools/<unit>/cmd/<binary>/`, its packages in `tools/<unit>/internal/`, its CI closure in
 `tools/<unit>/unit.toml`; the Go test kit `tests/gokit`; the staged-homes comparison `tests/stagedhomes`.
 The Codex runtime is not vendored.
