@@ -213,9 +213,7 @@ func buildParser() *parsed {
 	p.fetchRepoOpt = fetcher.String(&p.fetch.Repo, "this machine's clone to fetch into (default: the current "+
 		"directory's)", "--repo").Metavar("PATH")
 
-	// Unlisted in the index, which keeps to 32 lines: `lane help all`, `fetch --help` and `prune --help` name it.
-	cleaner := p.command("cleanup", "remove the worktree a closed lane left on another machine, when nothing is lost",
-		false)
+	cleaner := p.command("cleanup", "remove a closed lane's left-behind worktree, losing nothing", true)
 	cleaner.Arg(&p.cleanup.Lane, "lane", cli.One, "a closed lane with a left-behind record")
 	cleaner.String(&p.cleanup.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
 	cleaner.String(&p.cleanup.Machine, "the machine, when its records are on several", "--machine").Metavar("M")

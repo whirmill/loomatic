@@ -489,6 +489,11 @@ func CwdTaken(name, cwd string, down []string) (string, error) {
 			return "lane " + row.Lane, nil
 		}
 	}
+	return jobIn(cwd)
+}
+
+// jobIn is the running loomux-job here whose cwd is cwd or inside it ("" for none).
+func jobIn(cwd string) (string, error) {
 	jobs, err := RunningJobs()
 	if err != nil {
 		return "", err

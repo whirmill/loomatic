@@ -454,8 +454,9 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 
 // prunedRefs is what a prune's sweep of one clone's private refs judged (#407); nil when it swept none.
 type prunedRefs struct {
-	Repo string
-	Refs []*PrivateRef
+	Repo  string
+	Refs  []*PrivateRef
+	Error string // why the clone's private refs could not be listed ("" when they were)
 }
 
 // pruneReport is PruneReport with the private refs a prune swept.
@@ -501,7 +502,11 @@ func pruneReport(done *Pruned, days float64, asJSON, dryRun bool, swept *prunedR
 				refs = append(refs, jsonvalue.NewObject("ref", found.Ref, "commit", found.Commit, "removed", found.Removed,
 					"failed", found.Failed, "reason", found.Reason))
 			}
-			data.Set("private_refs", jsonvalue.NewObject("repo", swept.Repo, "refs", refs))
+			private := jsonvalue.NewObject("repo", swept.Repo, "refs", refs)
+			if swept.Error != "" {
+				private.Set("error", swept.Error) // not swept: no list of what is there
+			}
+			data.Set("private_refs", private)
 		}
 		fmt.Fprintln(stdout, jsonvalue.DumpIndent(data, 2, false))
 		return
@@ -580,11 +585,12 @@ func PruneCommand(days float64, dryRun, asJSON bool, repo string, given bool) (i
 	code := 0
 	if clone != "" {
 		refs, err := SweepPrivateRefs(clone, dryRun)
+		swept = &prunedRefs{Repo: clone, Refs: refs}
 		if err != nil {
 			fmt.Fprintf(stderr, "%s prune: the private refs of %s were not swept: %s\n", Tool, clone, errText(err))
+			swept.Error = errText(err)
 			code = 1
 		}
-		swept = &prunedRefs{clone, refs}
 		for _, found := range refs {
 			if found.Failed {
 				code = 1

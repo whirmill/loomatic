@@ -113,8 +113,8 @@ func pickLeftBehind(pick recordPick) (*leftBehindFile, error) {
 	}
 	if len(found) == 0 {
 		if pending := PendingPointer(lane); pending != nil {
-			return nil, Fail("its start on %s is not confirmed yet: %s status resolves it; %s", lane,
-				pending.Str("machine"), nothing)
+			return nil, Fail("a start of %s on %s is not confirmed yet: %s status resolves it; %s", lane,
+				jsonvalue.Str(pending.Value("machine")), Tool, nothing)
 		}
 		if len(elsewhere) > 0 {
 			return nil, Fail("%s left %s of another repository than this clone's (%s): run it in that repository's "+
@@ -164,8 +164,7 @@ func gitHere(repo string, args ...string) (int, string, string, error) {
 func checkedOutIn(repo, branch string) (string, error) {
 	code, out, errOut, err := gitHere(repo, "worktree", "list", "--porcelain")
 	if err != nil || code != 0 {
-		return "", Fail("git worktree list in %s failed: %s", repo, orDefault(tail(collapseSpaces(errOut), 200),
-			errText(err)))
+		return "", Fail("git worktree list in %s failed: %s", repo, runFailure(errOut, code, err))
 	}
 	tree := ""
 	for _, line := range splitLines(out) {
@@ -190,7 +189,7 @@ func Fetch(args FetchArgs) (int, error) {
 	repo, ours := "", ""
 	if err != nil || code != 0 {
 		notRepo = Fail("%s is no Git checkout here (%s): run it in this machine's clone of the lane's repository, or "+
-			"pass --repo PATH; nothing fetched", where, orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
+			"pass --repo PATH; nothing fetched", where, runFailure(errOut, code, err))
 	} else {
 		repo = strings.TrimSpace(out)
 		ours = shared.NormalizeRemote(GitOrigin(repo))
@@ -361,7 +360,7 @@ func fetchBundle(lane string, source *fetchSource, repo, local, commit string, n
 	code, heads, errOut, err := gitHere(repo, "bundle", "list-heads", bundle, "refs/heads/"+branch)
 	if err != nil || code != 0 {
 		return 0, Fail("the bundle from %s is unreadable here: %s; nothing fetched", machine,
-			orDefault(tail(collapseSpaces(errOut), 300), errText(err)))
+			runFailure(errOut, code, err))
 	}
 	if strings.TrimSpace(heads) != commit+" refs/heads/"+branch {
 		return 0, Fail("%s moved on %s while it was fetched (now %s, checked at %s): run %s fetch %s again; nothing "+
@@ -384,7 +383,7 @@ func fetchInto(lane string, source *fetchSource, repo, from, local, commit strin
 		refspec)
 	if err != nil || code != 0 {
 		return 0, Fail("git fetch refused %s here (fast-forward only): %s; nothing changed here", branch,
-			orDefault(tail(collapseSpaces(errOut), 300), errText(err)))
+			runFailure(errOut, code, err))
 	}
 	if after := commitOf(repo, "refs/heads/"+branch); after != commit {
 		return 0, Fail("%s here is at %s after the fetch, not %s: check it by hand", branch, orDefault(cut(after, 12),
@@ -422,7 +421,7 @@ func FetchThere(lane string) (int, error) {
 		30*time.Second, nil)
 	if err != nil || code != 0 {
 		return 0, Fail("git status in %s on %s failed: %s; nothing fetched", path, ThisMachine(),
-			orDefault(tail(collapseSpaces(errOut), 200), errText(err)))
+			runFailure(errOut, code, err))
 	}
 	if changed := len(splitLines(strings.TrimRight(out, "\n"))); strings.TrimSpace(out) != "" {
 		return 0, Fail("%s on %s has uncommitted changes (%d paths): commit them there first, then fetch again; "+

@@ -10,9 +10,11 @@ package lane
 // branch is never deleted. The record goes only after the removal succeeded.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,6 +56,10 @@ func Cleanup(args CleanupArgs) (int, error) {
 		return 0, Fail("%s runs on %s: close it first (%s close %s keeps its worktree and branch there and records "+
 			"them), then clean up; nothing removed", lane, jsonvalue.Str(pointer.Value("machine")), Tool, lane)
 	}
+	if pending := PendingPointer(lane); pending != nil {
+		return 0, Fail("a start of %s on %s is not confirmed yet: %s status resolves it, then clean up; nothing removed",
+			lane, jsonvalue.Str(pending.Value("machine")), Tool)
+	}
 	file, err := pickLeftBehind(recordPick{lane: lane, branch: args.Branch, machine: args.Machine, path: args.Path,
 		ours: ours, nothing: "nothing removed", here: "it left no worktree on another machine"})
 	if err != nil {
@@ -72,18 +78,20 @@ func Cleanup(args CleanupArgs) (int, error) {
 		return 0, cleanupOriginRefusal(lane, machine, theirs, repo, ours)
 	}
 	target := Target{machine, record.Str("backend"), record.Str("target"), false}
+	// origin: its machine checks its clone's against it too, and finds the clone by it when the worktree is gone.
 	spec := jsonvalue.NewObject("path", path, "branch", branch, "remove", false, "archive_env", args.ArchiveEnv,
-		"discard_env", args.DiscardEnv)
+		"discard_env", args.DiscardEnv, "origin", strOrNone(ours))
 	info, code, err := cleanupCall(target, lane, spec)
 	if err != nil || code != 0 {
 		return code, err
 	}
-	commit := info.Str("commit")
-	if !commitID.MatchString(commit) {
-		return 0, Fail("%s named no commit of %s; nothing removed", machine, branch)
+	if err := cleanupAnswered(info, machine, path, branch, ""); err != nil {
+		return 0, err
 	}
-	theirs := info.Str("origin")
-	if theirs != "" && ours != theirs {
+	commit := info.Str("commit")
+	// The answer's origin is a string or null; a networked repository on either side must be the same on both.
+	theirs, isText := info.Value("origin").(string)
+	if (!isText && info.Value("origin") != nil) || theirs != ours {
 		return 0, cleanupOriginRefusal(lane, machine, theirs, repo, ours)
 	}
 	if theirs == "" && !args.RepoGiven {
@@ -91,7 +99,7 @@ func Cleanup(args CleanupArgs) (int, error) {
 			"it with --repo PATH; nothing removed", lane, machine)
 	}
 	holder := containedHere(repo, commit)
-	if holder == "" && !info.Truthy("on_origin") {
+	if holder == "" && info.Value("on_origin") != true {
 		return 0, Fail("%s on %s is at %s, and neither a branch or origin/* ref of %s here nor origin there (as %s "+
 			"knows it) has that commit: %s fetch %s brings it here first; nothing removed", branch, machine,
 			cut(commit, 12), repo, machine, Tool, lane)
@@ -101,7 +109,7 @@ func Cleanup(args CleanupArgs) (int, error) {
 	if err != nil || code != 0 {
 		return code, err
 	}
-	if !info.Truthy("removed") || info.Str("commit") != commit {
+	if info.Value("removed") != true || cleanupAnswered(info, machine, path, branch, commit) != nil {
 		return 0, Fail("%s did not confirm the removal of %s; its record is kept here", machine, path)
 	}
 	for _, line := range textList(info.Value("env")) {
@@ -112,9 +120,27 @@ func Cleanup(args CleanupArgs) (int, error) {
 		where = holder + " in " + repo
 	}
 	kept := dropLeftBehind(file)
-	fmt.Fprintf(stdout, "%s: removed the worktree %s on %s; branch %s kept there at %s (its commits are in %s); %s\n",
-		lane, path, machine, branch, cut(commit, 12), where, kept)
+	did := "removed the worktree"
+	if info.Value("gone") == true {
+		did = "the worktree was already gone:"
+	}
+	fmt.Fprintf(stdout, "%s: %s %s on %s; branch %s kept there at %s (its commits are in %s); %s\n",
+		lane, did, path, machine, branch, cut(commit, 12), where, kept)
 	return 0, nil
+}
+
+// cleanupAnswered refuses an answer of machine's that is not about path and branch, names no commit (or, with commit,
+// another one), or has a field of the wrong type: a malformed answer never counts as a check.
+func cleanupAnswered(info *jsonvalue.Object, machine, path, branch, commit string) error {
+	got := info.Str("commit")
+	_, gone := info.Value("gone").(bool)
+	_, onOrigin := info.Value("on_origin").(bool)
+	if info.Str("path") != path || info.Str("branch") != branch || !commitID.MatchString(got) ||
+		(commit != "" && got != commit) || (info.Value("gone") != nil && !gone) || !onOrigin {
+		return Fail("%s answered the cleanup of %s in %s with %s, which this does not take; nothing removed", machine,
+			branch, path, jsonvalue.Quote(cut(jsonvalue.Dump(info), 300)))
+	}
+	return nil
 }
 
 // runFailure is why a command failed: its stderr's tail, else its error, else its exit code (an error is never
@@ -139,13 +165,19 @@ func cleanupHere() string {
 
 // cleanupOriginRefusal is a cleanup judged from a clone of another repository.
 func cleanupOriginRefusal(lane, machine, theirs, repo, ours string) error {
-	return Fail("%s's repository on %s has origin %s, %s here has %s: run it in this machine's clone of %s, or pass "+
-		"--repo PATH; nothing removed", lane, machine, theirs, repo, orDefault(ours, "no network origin"), theirs)
+	named := func(origin string) string {
+		if origin == "" {
+			return "no network origin"
+		}
+		return "origin " + origin
+	}
+	return Fail("%s's repository on %s has %s, %s here has %s: run it in this machine's clone of that repository, or "+
+		"pass --repo PATH; nothing removed", lane, machine, named(theirs), repo, named(ours))
 }
 
 // cleanupCall forwards one cleanup step to target: its answer's cleanup object, or the exit code its machine's
 // refusal ended with (its reason on stderr, from there).
-func cleanupCall(target Target, lane string, spec *jsonvalue.Object) (*jsonvalue.Object, int, error) {
+var cleanupCall = func(target Target, lane string, spec *jsonvalue.Object) (*jsonvalue.Object, int, error) {
 	command := NewCommand("cleanup", lane)
 	command.Payload = spec
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS() + cleanupRemoveS, Relay: true})
@@ -187,6 +219,10 @@ func containedHere(repo, commit string) string {
 func dropLeftBehind(file *leftBehindFile) string {
 	said := "its record here dropped"
 	RecordsLocked(nil, true, func() error {
+		if _, err := os.Lstat(file.path); errors.Is(err, os.ErrNotExist) {
+			said = "its record here was already dropped"
+			return nil
+		}
 		now := readJSON(file.path)
 		if now == nil || jsonvalue.Dump(now) != jsonvalue.Dump(file.record) {
 			said = "its record here changed meanwhile and is kept (" + Tool + " prune lists it)"
@@ -222,12 +258,29 @@ func CleanupThere(lane string) (int, error) {
 	if remove && !commitID.MatchString(expected) {
 		return 0, Fail("the forwarded cleanup names no valid commit to remove at; nothing removed")
 	}
-	if info, err := os.Stat(path); err != nil || !info.IsDir() {
-		return 0, Fail("%s is no directory on %s (removed by hand?): nothing to clean up; the record is kept", path,
-			cleanupHere())
+	origin, isText := spec.Value("origin").(string)
+	if (!isText && spec.Value("origin") != nil) || (origin != "" && shared.NormalizeRemote(origin) != origin) {
+		return 0, Fail("the forwarded cleanup names origin %s, which this does not accept; nothing removed",
+			jsonvalue.Quote(jsonvalue.Dump(spec.Value("origin"))))
+	}
+	// Lstat: a link is never followed (the record names the worktree's own path); a parent link is.
+	info, err := os.Lstat(path)
+	gone := errors.Is(err, os.ErrNotExist)
+	if !gone && (err != nil || !info.IsDir()) {
+		why := "no directory"
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			why = "a link, never followed"
+		} else if err != nil {
+			why = "unreadable (" + osErrorText(err) + ")"
+		}
+		return 0, Fail("%s on %s is %s: nothing removed; the record is kept", path, cleanupHere(), why)
 	}
 	return 0, AdmissionLocked("", func() error {
-		checked, err := cleanupChecks(lane, path, branch)
+		check := cleanupChecks
+		if gone {
+			check = cleanupGone
+		}
+		checked, err := check(lane, path, branch, origin)
 		if err != nil {
 			return err
 		}
@@ -235,16 +288,20 @@ func CleanupThere(lane string) (int, error) {
 			return Fail("%s on %s moved to %s since it was checked at %s: run %s cleanup %s again; nothing removed",
 				branch, cleanupHere(), cut(checked.commit, 12), cut(expected, 12), Tool, lane)
 		}
-		lines, unlock, err := cleanupEnv(path, remove, archive, discard)
-		if err != nil {
-			return err
+		lines, unlock := []string(nil), func() {}
+		if !gone {
+			if lines, unlock, err = cleanupEnv(path, remove, archive, discard); err != nil {
+				return err
+			}
 		}
 		defer unlock()
 		answer := jsonvalue.NewObject("path", path, "branch", branch, "commit", checked.commit, "origin",
-			strOrNone(shared.NormalizeRemote(GitOrigin(path))), "on_origin", onOrigin(path, checked.commit))
+			strOrNone(checked.origin), "on_origin", onOrigin(checked.clone, checked.commit), "gone", gone)
 		if remove {
-			if err := removeWorktree(checked.primary, path, branch, checked.commit); err != nil {
-				return err
+			if !gone {
+				if err := removeWorktree(checked.primary, checked.listed, branch, checked.commit); err != nil {
+					return err
+				}
 			}
 			answer.Set("removed", true).Set("env", stringsAny(lines))
 		}
@@ -253,13 +310,58 @@ func CleanupThere(lane string) (int, error) {
 	})
 }
 
-// cleanupChecked is what the checks of a worktree found: its branch's commit and its primary checkout.
-type cleanupChecked struct{ commit, primary string }
+// cleanupChecked is what the checks of a worktree found: its branch's commit, its primary checkout, the worktree as
+// its repository lists it, the clone that has the branch (the worktree, or the primary checkout once it is gone) and
+// that clone's normalized origin.
+type cleanupChecked struct{ commit, primary, listed, clone, origin string }
+
+// cleanupGone checks a worktree that is no longer there (removed by hand): its record may go only when the clone of
+// origin here (found by this machine's sources root) still has the branch, not checked out elsewhere, and no start of
+// it or in that path is in flight; the coordinator then checks the branch's commits are saved.
+func cleanupGone(lane, path, branch, origin string) (*cleanupChecked, error) {
+	here := cleanupHere()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil, Fail("%s on %s is there again: run %s cleanup %s again; nothing removed", path, here, Tool, lane)
+	}
+	if err := cleanupInFlight(path, branch); err != nil {
+		return nil, err
+	}
+	if origin == "" {
+		return nil, Fail("%s is gone on %s (removed by hand?) and its repository has no network origin to find its "+
+			"clone there by: nothing removed; the record is kept", path, here)
+	}
+	found, err := localClones(origin)
+	if err != nil {
+		return nil, Fail("%s is gone on %s (removed by hand?) and its clone of %s cannot be found there (%s): nothing "+
+			"removed; the record is kept", path, here, origin, errText(err))
+	}
+	clone := found.Path()
+	if clone == "" {
+		return nil, Fail("%s is gone on %s (removed by hand?) and %d clones of %s are under %s there, not one: nothing "+
+			"removed; the record is kept", path, here, len(found.Paths), origin, found.Root)
+	}
+	tree, err := checkedOutIn(clone, branch)
+	if err != nil {
+		return nil, Fail("%s on %s: %s; nothing removed; the record is kept", path, here, errText(err))
+	}
+	if tree != "" && filepath.Clean(tree) != filepath.Clean(path) && realpath(tree) != realpath(path) {
+		return nil, Fail("%s is gone on %s, but its branch %s is checked out in %s there (moved?): nothing removed; the "+
+			"record is kept", path, here, branch, tree)
+	}
+	commit := commitOf(clone, "refs/heads/"+branch)
+	if commit == "" {
+		return nil, Fail("%s is gone on %s and so is its branch %s in %s: whether its commits were saved cannot be told "+
+			"there; nothing removed; the record is kept", path, here, branch, clone)
+	}
+	return &cleanupChecked{commit: commit, primary: clone, clone: clone,
+		origin: shared.NormalizeRemote(GitOrigin(clone))}, nil
+}
 
 // cleanupChecks refuses a worktree whose removal would lose something or disturb someone: not the root of a linked
 // worktree with branch checked out, uncommitted or untracked changes, a start of that branch or in it in flight, a
-// lane, loomux-job or loomux-service in it (one whose state cannot be told refuses too).
-func cleanupChecks(lane, path, branch string) (*cleanupChecked, error) {
+// lane, loomux-job or loomux-service in it (one whose state cannot be told refuses too), a clone of another origin
+// than origin ("" for any).
+func cleanupChecks(lane, path, branch, origin string) (*cleanupChecked, error) {
 	here := cleanupHere()
 	code, out, errOut, err := runText([]string{"git", "-C", path, "rev-parse", "--show-toplevel"}, 30*time.Second, nil)
 	if err != nil || code != 0 {
@@ -274,6 +376,15 @@ func cleanupChecks(lane, path, branch string) (*cleanupChecked, error) {
 	if primary == "" || primary == realpath(path) {
 		return nil, Fail("%s on %s is its repository's primary checkout, which a cleanup never removes; nothing "+
 			"removed", path, here)
+	}
+	listed, err := linkedWorktree(primary, path, branch)
+	if err != nil {
+		return nil, err
+	}
+	theirs := shared.NormalizeRemote(GitOrigin(path))
+	if origin != "" && theirs != origin {
+		return nil, Fail("%s on %s is a clone of %s, not of %s; nothing removed", path, here,
+			orDefault(theirs, "no network origin"), origin)
 	}
 	code, out, _, err = runText([]string{"git", "-C", path, "symbolic-ref", "-q", "HEAD"}, 30*time.Second, nil)
 	if head := strings.TrimSpace(out); err != nil || code != 0 || head != "refs/heads/"+branch {
@@ -308,13 +419,16 @@ func cleanupChecks(lane, path, branch string) (*cleanupChecked, error) {
 		return nil, Fail("%s on %s has untracked files (%d paths): commit or remove them there first; nothing removed",
 			path, here, untracked)
 	}
-	for _, row := range FlightEntries(false) {
-		if row.Entry.Str("branch") == branch || Within(row.Entry.Value("cwd"), path) {
-			return nil, Fail("a start of %s is in flight on %s with branch %s or in %s: clean up once it ended; nothing "+
-				"removed", row.Lane, here, branch, path)
-		}
+	if err := cleanupInFlight(path, branch); err != nil {
+		return nil, err
 	}
-	holder, err := CwdTaken("", path, nil)
+	holder, err := laneIn(path)
+	if err != nil {
+		return nil, err
+	}
+	if holder == "" {
+		holder, err = jobIn(path)
+	}
 	if err == nil && holder == "" {
 		holder, err = ServiceIn(path)
 	}
@@ -328,7 +442,83 @@ func cleanupChecks(lane, path, branch string) (*cleanupChecked, error) {
 	if holder != "" {
 		return nil, Fail("%s works in %s on %s: clean up once it ends; nothing removed", holder, path, here)
 	}
-	return &cleanupChecked{commit, primary}, nil
+	return &cleanupChecked{commit: commit, primary: primary, listed: listed, clone: path, origin: theirs}, nil
+}
+
+// cleanupInFlight refuses while a start of branch, or in path, is in flight here.
+func cleanupInFlight(path, branch string) error {
+	for _, row := range FlightEntries(false) {
+		if row.Entry.Str("branch") == branch || Within(row.Entry.Value("cwd"), path) {
+			return Fail("a start of %s is in flight on %s with branch %s or in %s: clean up once it ended; nothing "+
+				"removed", row.Lane, cleanupHere(), branch, path)
+		}
+	}
+	return nil
+}
+
+// laneIn is the lane recorded here in path or below it whose pane is live ("" for none); a lane whose pane cannot be
+// told (no pane recorded, or its multiplexer cannot be asked) refuses: it may still work there.
+func laneIn(path string) (string, error) {
+	here := NewLocalPanes(nil)
+	for _, row := range LaneRecords(".lane") {
+		if row.Record.Truthy("machine") || !Within(row.Record.Value("cwd"), path) {
+			continue // a lane on another machine, or elsewhere here
+		}
+		backend := orDefault(RecordBackend(row.Record), "herdr")
+		pane, _ := row.Record.Value("pane_id").(string)
+		live := here.Live(backend)
+		if pane == "" || live == nil {
+			why := "its " + backend + " panes cannot be listed"
+			if pane == "" {
+				why = "its record names no pane"
+			}
+			return "", Fail("cannot tell whether lane %s still works in %s on %s (%s): close it there (%s close %s), "+
+				"then clean up; nothing removed", row.Lane, jsonvalue.Str(row.Record.Value("cwd")), cleanupHere(), why,
+				Tool, row.Lane)
+		}
+		if live[pane] {
+			return "lane " + row.Lane, nil
+		}
+	}
+	return "", nil
+}
+
+// linkedWorktree is path as its repository (primary checkout) lists it among its linked worktrees, with branch
+// checked out; a path it does not list (a directory that only points at the repository), the main worktree or a
+// locked one refuses.
+func linkedWorktree(primary, path, branch string) (string, error) {
+	here := cleanupHere()
+	code, out, errOut, err := runText([]string{"git", "-C", primary, "worktree", "list", "--porcelain"}, 30*time.Second,
+		nil)
+	if err != nil || code != 0 {
+		return "", Fail("git worktree list in %s on %s failed: %s; nothing removed", primary, here,
+			runFailure(errOut, code, err))
+	}
+	for index, stanza := range strings.Split(strings.TrimSpace(out), "\n\n") {
+		lines := splitLines(stanza)
+		listed, ok := "", false
+		if len(lines) > 0 {
+			listed, ok = strings.CutPrefix(lines[0], "worktree ")
+		}
+		if !ok || realpath(listed) != realpath(path) {
+			continue
+		}
+		if index == 0 {
+			break // the main worktree
+		}
+		for _, line := range lines[1:] {
+			if line == "locked" || strings.HasPrefix(line, "locked ") {
+				return "", Fail("%s on %s is locked (git worktree lock): unlock it there first if it may go; nothing "+
+					"removed", path, here)
+			}
+		}
+		if !contains(lines[1:], "branch refs/heads/"+branch) {
+			return "", Fail("%s on %s is listed without %s checked out: it is no longer that lane's worktree; nothing "+
+				"removed", path, here, branch)
+		}
+		return listed, nil
+	}
+	return "", Fail("%s on %s is not a linked worktree its repository %s lists: nothing removed", path, here, primary)
 }
 
 // onOrigin is whether an origin/* ref of the clone at path (as it last fetched origin) contains commit.

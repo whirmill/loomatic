@@ -109,8 +109,10 @@ func SweepPrivateRefs(repo string, dryRun bool) ([]*PrivateRef, error) {
 		}
 		found := &PrivateRef{Ref: ref, Commit: commit}
 		out = append(out, found)
-		token := ref[strings.LastIndex(ref, "/")+1:]
-		if !refToken.MatchString(token) || !strings.HasPrefix(ref, privatePrefixOf(ref)+token) {
+		// Exactly <namespace><token>: a token has no "/", so a nested ref is never one lane makes.
+		prefix := privatePrefixOf(ref)
+		token, ok := strings.CutPrefix(ref, prefix)
+		if prefix == "" || !ok || !refToken.MatchString(token) {
 			found.Reason = "kept: not a name lane makes (remove it by hand: git update-ref -d " + ref + ")"
 			continue
 		}

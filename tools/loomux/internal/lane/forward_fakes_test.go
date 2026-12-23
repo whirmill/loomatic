@@ -92,6 +92,10 @@ func herdrForwardMain(args []string) int {
 		fmt.Println(string(data))
 		return 0
 	case cmd == "pane list":
+		if os.Getenv("FAKE_PANE_LIST_FAIL") != "" && os.Getenv("FAKE_ON_PEER") != "" { // box2's Herdr does not answer
+			fmt.Fprintln(os.Stderr, "herdr: cannot reach the server")
+			return 1
+		}
 		if os.Getenv("FAKE_BAD_PANE_LIST") != "" && os.Getenv("FAKE_ON_PEER") != "" {
 			return forwardOut(map[string]any{})
 		}

@@ -334,8 +334,9 @@ it, so prunes never collide; it never touches a live lane's directory, the usage
 also lists the worktrees and branches closed lanes left on other machines ([left-behind
 records](#results-back-and-left-behind-records)) and removes none of them (`lane cleanup` removes one's worktree). In
 the current directory's clone (or `--repo PATH`, which must be one) it removes the private refs a start killed by a
-signal left, `refs/loomatic/bundles/*` and `refs/loomatic/tmp/*`, that no running start holds (`--dry-run` lists
-them; `--json`: `private_refs`).
+signal left, `refs/loomatic/bundles/<token>` and `refs/loomatic/tmp/<token>` (a hex token; a nested or other ref
+there is kept and named), that no running start holds (`--dry-run` lists them; `--json`: `private_refs`, with `error`
+when they could not be listed).
 
 ### Maintenance and session resume
 
@@ -808,10 +809,12 @@ nothing it made there is lost when it closes or reroutes (#407).
 - **`lane cleanup <lane> [--branch B] [--machine M] [--path P] [--repo PATH] [--archive-env | --discard-env]`**
   removes the worktree a closed lane left on another machine (its record, picked as `lane fetch` picks one; a lane
   still running there is refused: close it first), only when nothing would be lost. Its machine checks first (a
-  forwarded `cleanup`, which changes nothing there): the path is the root of a linked worktree (never the primary
-  checkout) with the record's branch checked out; no uncommitted change and no untracked file
-  (`--untracked-files=normal`); no start of that branch or in it in flight, no lane, running `loomux-job` or
-  `loomux-service` that is not stopped, gone or exited in it (one whose state cannot be told refuses); and its
+  forwarded `cleanup`, which changes nothing there): the path is no link and is the root of a linked worktree its
+  repository lists (never the primary checkout, nor a locked one) with the record's branch checked out, in a clone of
+  this clone's origin; no uncommitted change and no untracked file (`--untracked-files=normal`); no start of that
+  branch or in it in flight, no lane recorded in it or below it whose pane is live, no running `loomux-job` or
+  `loomux-service` that is not stopped, gone or exited in it (one whose state cannot be told refuses: a lane whose
+  multiplexer cannot list its panes or whose record names none, too); and its
   development `.env` files do not differ from the primary checkout's unless archived (#411: `--archive-env` archives
   them there first, as `wt-env archive` does, and staging or production files still refuse; `--discard-env` drops them
   with the worktree, and says so; only paths and key names are ever named). Here every commit of the branch must be on a
@@ -821,8 +824,12 @@ nothing it made there is lost when it closes or reroutes (#407).
   refused: run it again), holds the worktree's `wt-env` lock, and removes it with `wt remove --foreground
   --no-delete-branch --no-hooks <path>`, then checks it is no longer listed and the branch is still at that commit.
   The branch is never deleted, nothing is pushed. The record goes only after the removal succeeded (kept, and said so,
-  if it changed meanwhile); a removal that failed keeps it. A worktree removed by hand is refused (its record stays).
-  A machine without `lane cleanup` refuses it (sync it).
+  if it changed meanwhile); a removal that failed keeps it. An answer of the wrong path or branch, or with a field of
+  the wrong type, is refused. A worktree removed by hand: its machine finds the clone of the repository's origin
+  under its sources root, and the record goes once that clone still has the branch (not checked out elsewhere, no
+  start of it in flight) and its commits are here or on origin there, as above; otherwise (no network origin, no or
+  several clones, the branch gone too) the record stays. A pending start of that lane refuses it (`lane status`
+  resolves it). A machine without `lane cleanup` refuses it (sync it).
 
 ### Cutover
 
