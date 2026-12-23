@@ -791,7 +791,9 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   ./tests/stagedhomes/cmd/compare-staged-homes --base <base> [--head HEAD]` (the Go environment above; exit 0 equal,
   1 different, 2 an install failed; usage in `--help` and `tests/stagedhomes`' package comment).
 - CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_node-unit.yml`
-  and `_go-unit.yml` with what each installs and why, `nightly.yml`, `nightly-rerun.yml`).
+  and `_go-unit.yml` with what each installs and why, `on-demand.yml`, `nightly-rerun.yml`). None is scheduled:
+  `on-demand` runs when dispatched, on standard runners only ([when](orchestration.md#gating-pull-requests-the-develop-flow);
+  `tests/repo/ci_on_demand_test.go`).
   `tests/repo/ci_paths_test.go` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
   `tools/<unit>/unit.toml`, with the Go module's files; its `reads` include the docs its suites compare)
   and to `.agents/forge.toml`'s `[[expected_jobs]]`; a change to any other doc runs only `pr-gate`. The workflows have

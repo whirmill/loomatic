@@ -3,7 +3,9 @@
 # kit (tests/pi-testkit) and the Go step (go mod download and verify, gofmt, go vet, the shared packages, tests/gokit,
 # the staged-homes comparison tests/stagedhomes and the repository tests, Go since #312: tests/repo, the root
 # contracts, skills, Codex and third-party gates, the real manifest's dry run, the CI path closures of
-# ci_paths_test.go; tests/dotfiles, the configuration behavior tests, shell included; tests/pi-testkit's Go side).
+# ci_paths_test.go; tests/dotfiles, the configuration behavior tests, shell included; tests/pi-testkit's Go side), go
+# vet for darwin/arm64 too (no workflow is scheduled, #459: the darwin-only code compiles on every promotion), then
+# `installer/sync install` and `verify` on a clean fixture home.
 # Each unit's suites run in its unit-<name>.yml workflow when a change reaches the unit (all of them on a promotion pull
 # request, which changes everything); forge-task finish requires those through .agents/forge.toml's [[expected_jobs]].
 # The job name `pr-gate` is the check the main ruleset and
@@ -103,3 +105,44 @@ jobs:
           go build ./...
           go vet ./...
           go test -count=1 ./internal/... ./tests/gokit/... ./tests/stagedhomes/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...
+
+      # The darwin-only files and tests (build tags, *_darwin.go) type-check and vet from here; running them is
+      # on-demand.yml's.
+      - name: go vet for darwin/arm64
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOWORK: "off"
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: arm64
+        run: go vet ./...
+
+      # A clean-home install and its probes (#459; on-demand.yml runs the same steps on the other platform). The pinned Go
+      # (installer/mise.toml go), linked where the installer resolves it in the fixture home
+      # (<MISE_DATA_DIR>/installs/go/<version>): the configuration-only sync builds a component's go sync roots with it,
+      # offline from the module cache, so the runner's caches are named for it (its HOME is the fixture's).
+      - name: Expose the pinned Go to the fixture home
+        run: |
+          installs="$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"
+          mkdir -p "$installs"
+          ln -s "$(go env GOROOT)" "$installs/1.27.5" # installer/mise.toml go
+          "$installs/1.27.5/bin/go" version
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+      # The default components without their dependencies, no Rex or Herdr agent setup. Then the runtime probes against
+      # it: the runner installs no harness, so each is reported skipped (never passing); this proves the entry point and
+      # the probes' selection.
+      - name: Install into a fixture home
+        env:
+          LOOMATIC_REX_AGENT_SETUP: "0"
+          LOOMATIC_HERDR_AGENT_SETUP: "0"
+        run: |
+          home="$RUNNER_TEMP/fixture-home"
+          mkdir -p "$home"
+          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" installer/sync install --yes \
+            --skip-dependency-install --home "$home"
+      - name: Verify the fixture home
+        run: |
+          home="$RUNNER_TEMP/fixture-home"
+          HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" PATH="$home/.local/bin:$PATH" installer/sync verify

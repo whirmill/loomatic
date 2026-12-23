@@ -1,6 +1,6 @@
 // Package repo holds the repository-level tests in Go (the Go port's stage 8, #312): the ports of tests/repo's Python
 // suites, which they replaced, one *_test.go per Python file (named after it without its test_ prefix), checking the
-// same repository properties. pr-gate runs them on every pull request (its Go step) and nightly's go-core on Ubuntu and
+// same repository properties. pr-gate runs them on every pull request (its Go step) and on-demand's go-core on Ubuntu and
 // macOS. Hermetic through tests/gokit: a temporary home for the run, the scrubbed environment; every process a test
 // starts gets gokit.Env.
 package repo

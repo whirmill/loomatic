@@ -13,8 +13,9 @@ package repo
 // canonical block form, failing on any other), that closure and the unit's [[expected_jobs]] entry of
 // .agents/forge.toml must be equal. The workflows run every test of their unit, pr-gate always runs Go and Node only
 // (the Go repository tests included: tests/repo, tests/dotfiles and tests/pi-testkit in its Go step), a change to a doc
-// no unit reads runs no unit, no pull request workflow names macOS, and nightly.yml runs every unit on Ubuntu and
-// macOS (go-core: the shared packages, the Go test kit and the Go repository tests, on both); no workflow runs Python.
+// no unit reads runs no unit, no pull request workflow names macOS, and on-demand.yml's scope=full runs every unit on
+// Ubuntu and macOS (go-core: the shared packages, the Go test kit and the Go repository tests, on both); no workflow
+// runs Python. on-demand.yml's triggers, inputs, runners and macOS subset: ci_on_demand_test.go.
 
 import (
 	"encoding/json"
@@ -33,9 +34,9 @@ var (
 	ciGoFiles   = []string{"go.mod", "go.sum", "internal", "tests/gokit"} // the module, its shared packages, the kit
 	// What a Node unit running a Go unit's command builds it from: the module and its shared packages.
 	ciGoBuildFiles = []string{"go.mod", "go.sum", "internal"}
-	// nightly's job for the shared packages, the Go test kit, the staged-homes comparison and the Go repository tests,
-	// on Ubuntu and macOS.
-	goCoreJob      = "go-core"
+	// on-demand's job for the shared packages, the Go test kit, the staged-homes comparison and the Go repository tests,
+	// on each runner.
+	goCoreJobs     = map[string]string{"ubuntu-latest": "go-core", "macos-latest": "go-core-macos"}
 	goCorePackages = []string{"./internal/...", "./tests/gokit/...", "./tests/stagedhomes/...", "./tests/repo/...",
 		"./tests/dotfiles/...", "./tests/pi-testkit/..."}
 	ciReusable = map[string]string{"node": "_node-unit.yml", "go": "_go-unit.yml"}
@@ -333,13 +334,13 @@ func pullRequestPaths(text, name string) ([]string, error) {
 }
 
 type ciJob struct {
-	id, name, uses, condition, runsOn, matrixOS string
-	inputs                                      map[string]string
+	id, name, uses, condition, runsOn, matrixOS, timeout string
+	inputs                                               map[string]string
 }
 
 var (
 	ciJobHeader = regexp.MustCompile(`^  ([\w-]+):$`)
-	ciJobField  = regexp.MustCompile(`^    (name|uses|if|runs-on): (.+)$`)
+	ciJobField  = regexp.MustCompile(`^    (name|uses|if|runs-on|timeout-minutes): (.+)$`)
 	ciMatrixOS  = regexp.MustCompile(`^        os: (.+)$`)
 	ciJobInput  = regexp.MustCompile(`^      ([\w-]+): (.+)$`)
 )
@@ -377,6 +378,8 @@ func ciJobs(t testing.TB, text, name string) []ciJob {
 				job.condition = value
 			case "runs-on":
 				job.runsOn = value
+			case "timeout-minutes":
+				job.timeout = value
 			}
 			within = false
 		} else if match := ciMatrixOS.FindStringSubmatch(line); match != nil {
@@ -457,7 +460,7 @@ func checkoutCI(t *testing.T) ciRepo { return ciRepo{t, repoRoot(t)} }
 func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 	r := checkoutCI(t)
 	// The dotfiles' configuration tests (tests/dotfiles) are Go since #312, no unit of their own: pr-gate's Go step
-	// runs them on every pull request, nightly's go-core on Ubuntu and macOS (goCorePackages).
+	// runs them on every pull request, on-demand's go-core jobs on Ubuntu and macOS (goCorePackages).
 	if !slices.Contains(goCorePackages, "./tests/dotfiles/...") {
 		t.Error("the dotfiles' configuration tests are not in go-core")
 	}
@@ -470,7 +473,7 @@ func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 	files := names(t, filepath.Join(r.root, ".github/workflows"))
 	// No _python-unit.yml since #312: no unit runs Python. release.yml (#330) runs on pushes to main only, no pull request
 	// check: no [[expected_jobs]] entry.
-	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "nightly.yml", "nightly-rerun.yml", "release.yml"}
+	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "on-demand.yml", "nightly-rerun.yml", "release.yml"}
 	for _, name := range want {
 		expected = append(expected, "unit-"+name+".yml")
 	}
@@ -765,7 +768,9 @@ func TestPRGateAlwaysRunsOnReadyPullRequestsIntoMain(t *testing.T) {
 		// tests (zsh for tests/dotfiles').
 		"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`,
 		"go mod download", "go mod verify", "gofmt -l", "go build ./...", "go vet ./...",
-		"go test -count=1 " + strings.Join(goCorePackages, " "), "sudo apt-get install -y -q zsh"} {
+		"go test -count=1 " + strings.Join(goCorePackages, " "), "sudo apt-get install -y -q zsh",
+		// The darwin-only code vets on every promotion: no workflow is scheduled (#459).
+		"          GOOS: darwin\n          GOARCH: arm64\n        run: go vet ./...\n"} {
 		if !strings.Contains(text, step) {
 			t.Errorf("pr-gate lacks %q", step)
 		}
@@ -808,15 +813,61 @@ func reusableTimeout(t *testing.T, file string) int {
 	return minutes
 }
 
-func nightlyJobs(t *testing.T) map[string]ciJob {
+func onDemandJobs(t *testing.T) map[string]ciJob {
 	found := map[string]ciJob{}
-	for _, job := range ciJobs(t, workflow(t, "nightly.yml"), "nightly.yml") {
+	for _, job := range ciJobs(t, workflow(t, "on-demand.yml"), "on-demand.yml") {
 		found[job.id] = job
 	}
 	return found
 }
 
-func TestLoomuxRunsShardedByGoPackageTheSameInNightlyWithARaceJob(t *testing.T) {
+// ciScopes are on-demand.yml's scopes, the default first.
+var ciScopes = []string{"macos", "linux", "full"}
+
+var scopeCondition = regexp.MustCompile(`^inputs\.scope (==|!=) '([a-z]+)'$`)
+
+// scopeJobs is the jobs of on-demand.yml a scope runs, by runner; every job is conditioned on the scope alone.
+func scopeJobs(t *testing.T, scope string) map[string][]ciJob {
+	t.Helper()
+	on := map[string][]ciJob{"ubuntu-latest": nil, "macos-latest": nil}
+	for _, job := range ciJobs(t, workflow(t, "on-demand.yml"), "on-demand.yml") {
+		match := scopeCondition.FindStringSubmatch(job.condition)
+		if match == nil || !slices.Contains(ciScopes, match[2]) {
+			t.Fatalf("on-demand.yml %s: its condition %q is not on the scope", job.id, job.condition)
+		}
+		if (match[1] == "==") != (match[2] == scope) {
+			continue
+		}
+		for _, runner := range jobOSes(t, job) {
+			if _, ok := on[runner]; !ok {
+				t.Errorf("on-demand.yml %s: runner %s", job.id, runner)
+			}
+			on[runner] = append(on[runner], job)
+		}
+	}
+	return on
+}
+
+// jobMinutes is a job's timeout: its own, or that of the reusable workflow it calls (its input, else the default).
+func jobMinutes(t *testing.T, job ciJob) int {
+	t.Helper()
+	value := job.timeout
+	if job.uses != "" {
+		if value = job.inputs["timeout-minutes"]; value == "" {
+			return reusableTimeout(t, filepath.Base(job.uses))
+		}
+	}
+	minutes, err := strconv.Atoi(value)
+	if err != nil {
+		t.Errorf("%s: no timeout-minutes (%q)", job.id, value)
+	}
+	return minutes
+}
+
+// ciLongestJob is the longest timeout of an on-demand macOS or race job, in minutes (#459).
+const ciLongestJob = 60
+
+func TestLoomuxRunsShardedByGoPackageTheSameOnDemandWithARaceJob(t *testing.T) {
 	called := ciJobs(t, workflow(t, "unit-loomux.yml"), "unit-loomux.yml")
 	shards := map[string][]string{}
 	for _, job := range called {
@@ -831,24 +882,24 @@ func TestLoomuxRunsShardedByGoPackageTheSameInNightlyWithARaceJob(t *testing.T) 
 	if slices.ContainsFunc(shards["loomux-tools"], func(item string) bool { return strings.HasSuffix(item, "/...") }) {
 		t.Error("loomux-tools lists its packages")
 	}
-	nightly := nightlyJobs(t)
+	onDemand := onDemandJobs(t)
 	for _, job := range called {
-		twin, ok := nightly["go-"+job.id]
+		twin, ok := onDemand["go-"+job.id]
 		if !ok || !slices.Equal(strings.Fields(twin.inputs["packages"]), shards[job.id]) || twin.inputs["test-timeout"] != job.inputs["test-timeout"] {
-			t.Errorf("nightly.yml: go-%s", job.id)
+			t.Errorf("on-demand.yml: go-%s", job.id)
 		}
 	}
-	race := nightly["go-loomux-lane-race"]
+	race := onDemand["go-loomux-lane-race"]
 	if !slices.Equal(strings.Fields(race.inputs["packages"]), shards["loomux-lane"]) || race.inputs["race"] != "true" ||
 		!slices.Equal(jobOSes(t, race), []string{"ubuntu-latest"}) {
 		t.Error("go-loomux-lane-race")
 	}
 	timeout, _ := strconv.Atoi(race.inputs["timeout-minutes"])
-	if timeout <= reusableTimeout(t, "_go-unit.yml") {
-		t.Error("the race job's timeout is not longer than the default")
+	if timeout <= reusableTimeout(t, "_go-unit.yml") || timeout > ciLongestJob {
+		t.Errorf("the race job's timeout is not longer than the default, or longer than %d minutes", ciLongestJob)
 	}
 	raceMinutes, _ := strconv.Atoi(strings.TrimSuffix(race.inputs["test-timeout"], "m"))
-	laneMinutes, _ := strconv.Atoi(strings.TrimSuffix(nightly["go-loomux-lane"].inputs["test-timeout"], "m"))
+	laneMinutes, _ := strconv.Atoi(strings.TrimSuffix(onDemand["go-loomux-lane"].inputs["test-timeout"], "m"))
 	if raceMinutes <= laneMinutes || raceMinutes >= timeout {
 		t.Error("the race job's go test timeout is not between the lane job's and its own")
 	}
@@ -896,23 +947,11 @@ func spawnsPython(t *testing.T, pkg string) bool {
 	return false
 }
 
-func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T) {
+func TestTheFullScopeRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T) {
 	r := checkoutCI(t)
 	units := r.mustUnits()
-	text := workflow(t, "nightly.yml")
-	if strings.Contains(text, "pull_request") {
-		t.Error("nightly.yml runs on pull requests")
-	}
-	called := ciJobs(t, text, "nightly.yml")
-	on := map[string][]ciJob{"ubuntu-latest": nil, "macos-latest": nil}
-	for _, job := range called {
-		if job.uses == "" && job.runsOn != "${{ matrix.os }}" {
-			t.Errorf("%s: neither reusable nor on the matrix", job.id)
-		}
-		for _, runner := range jobOSes(t, job) {
-			on[runner] = append(on[runner], job)
-		}
-	}
+	text := workflow(t, "on-demand.yml")
+	on := scopeJobs(t, "full")
 	// macOS runners are scarce (stage 17, #240): verify as its own job, the Node packages in one, the Go units in one
 	// and go-core.
 	goUnits := map[string]ciUnit{}
@@ -926,7 +965,7 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T
 		macos = append(macos, job.id)
 	}
 	slices.Sort(macos)
-	want := []string{"verify", "node-units-macos", goCoreJob}
+	want := []string{"verify-macos", "node-units-macos", goCoreJobs["macos-latest"]}
 	if len(goUnits) > 0 {
 		want = append(want, "go-units-macos")
 	}
@@ -976,7 +1015,8 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T
 			maps.Copy(ubuntuChecks, checks)
 		}
 	}
-	// macOS: the same checks per package as its Ubuntu job, and the job's timeout the sum of its parts'.
+	// macOS: the same checks per package as its Ubuntu job, and the job's timeout the sum of its parts', at most
+	// ciLongestJob.
 	var nodeGroup ciJob
 	for _, job := range on["macos-latest"] {
 		if job.id == "node-units-macos" {
@@ -987,11 +1027,11 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T
 	if !maps.EqualFunc(nodeGroupChecks, ubuntuChecks, slices.Equal) {
 		t.Errorf("node-units-macos checks %v, Ubuntu's %v", nodeGroupChecks, ubuntuChecks)
 	}
-	if minutes, _ := strconv.Atoi(nodeGroup.inputs["timeout-minutes"]); minutes != len(nodeGroupChecks)*reusableTimeout(t, "_node-unit.yml") {
-		t.Error("node-units-macos: its timeout is not the sum of its parts'")
+	if minutes, _ := strconv.Atoi(nodeGroup.inputs["timeout-minutes"]); minutes != min(len(nodeGroupChecks)*reusableTimeout(t, "_node-unit.yml"), ciLongestJob) {
+		t.Errorf("node-units-macos: its timeout is not the sum of its parts', at most %d", ciLongestJob)
 	}
 	// tests/dotfiles' configuration tests are Go since #312 (go-core, with zsh).
-	if goCore := slices.IndexFunc(on["macos-latest"], func(job ciJob) bool { return job.id == goCoreJob }); goCore < 0 ||
+	if goCore := slices.IndexFunc(on["macos-latest"], func(job ciJob) bool { return job.id == goCoreJobs["macos-latest"] }); goCore < 0 ||
 		on["macos-latest"][goCore].inputs["zsh"] != "true" {
 		t.Error("go-core on macOS lacks zsh")
 	}
@@ -1004,37 +1044,37 @@ func TestNightlyRunsEveryUnitOnUbuntuOneJobEachAndOnMacOSInFourJobs(t *testing.T
 	joined := strings.Join(steps, "\n")
 	// No ruff job since #312 (Loomatic lints no Python of its own; TestNoWorkflowRunsPython).
 	if !strings.Contains(joined, "installer/sync verify") || strings.Contains(joined, "sync.py") {
-		t.Error("nightly does not verify")
+		t.Error("on-demand does not verify")
 	}
 }
 
-// goJobsFollowTheDesign is what breaks nightly's Go design: on Ubuntu the _go-unit.yml jobs of each Go unit (go-<unit>
+// goJobsFollowTheDesign is what breaks the Go design of on-demand's scope=full: on Ubuntu the _go-unit.yml jobs of each Go unit (go-<unit>
 // or go-<unit>-<shard>) run exactly its packages, each in one job, beside its -race jobs (inside the unit); on macOS
-// one go-units-macos job runs every Go unit's packages, its timeout the sum of its units'; on both, the go-core job
-// runs goCorePackages; no other job calls _go-unit.yml.
+// one go-units-macos job runs every Go unit's packages, its timeout the sum of its units', at most ciLongestJob; on
+// each, its go-core job (goCoreJobs) runs goCorePackages; no other job calls _go-unit.yml.
 func (r ciRepo) goJobsFollowTheDesign(goUnits map[string]ciUnit, on map[string][]ciJob) []string {
 	var problems []string
 	called := "./.github/workflows/_go-unit.yml"
 	for _, runner := range []string{"ubuntu-latest", "macos-latest"} {
 		var core [][]string
 		for _, job := range on[runner] {
-			if job.id == goCoreJob && job.uses == called {
+			if job.id == goCoreJobs[runner] && job.uses == called {
 				core = append(core, strings.Fields(job.inputs["packages"]))
 			}
 		}
 		if len(core) != 1 || !slices.Equal(core[0], goCorePackages) {
-			problems = append(problems, fmt.Sprintf("%s: one job on %s running %s", goCoreJob, runner, strings.Join(goCorePackages, " ")))
+			problems = append(problems, fmt.Sprintf("%s: one job on %s running %s", goCoreJobs[runner], runner, strings.Join(goCorePackages, " ")))
 		}
 	}
 	macos := map[string]ciJob{}
 	for _, job := range on["macos-latest"] {
-		if job.uses == called && job.id != goCoreJob {
+		if job.uses == called && job.id != goCoreJobs["macos-latest"] {
 			macos[job.id] = job
 		}
 	}
 	owned := map[string][]ciJob{}
 	for _, job := range on["ubuntu-latest"] {
-		if job.uses != called || job.id == goCoreJob {
+		if job.uses != called || job.id == goCoreJobs["ubuntu-latest"] {
 			continue
 		}
 		var matched []string
@@ -1094,39 +1134,29 @@ func (r ciRepo) goJobsFollowTheDesign(goUnits map[string]ciUnit, on map[string][
 				problems = append(problems, "go-units-macos: "+name+"'s packages are not all run")
 			}
 		}
-		if minutes, _ := strconv.Atoi(group.inputs["timeout-minutes"]); minutes != len(goUnits)*reusableTimeout(r.t, "_go-unit.yml") {
-			problems = append(problems, "go-units-macos: its timeout is not the sum of its units'")
+		if minutes, _ := strconv.Atoi(group.inputs["timeout-minutes"]); minutes != min(len(goUnits)*reusableTimeout(r.t, "_go-unit.yml"), ciLongestJob) {
+			problems = append(problems, fmt.Sprintf("go-units-macos: its timeout is not the sum of its units', at most %d", ciLongestJob))
 		}
 	}
 	return problems
 }
 
-func TestNightlySetsUpWhatEachUnitWorkflowSetsUp(t *testing.T) {
-	// nightly runs each unit's suites as its pull request workflow does (#310): the pinned Go and its modules (`go`)
+func TestOnDemandSetsUpWhatEachUnitWorkflowSetsUp(t *testing.T) {
+	// on-demand runs each unit's suites as its pull request workflow does (#310): the pinned Go and its modules (`go`)
 	// wherever that workflow's job has them; the pinned Node (`node`) wherever a Go unit's shard has it.
-	nightly := ciJobs(t, workflow(t, "nightly.yml"), "nightly.yml")
-	var ubuntu []ciJob
-	for _, job := range nightly {
-		if slices.Contains(jobOSes(t, job), "ubuntu-latest") {
-			ubuntu = append(ubuntu, job)
-		}
-	}
-	find := func(id string) (ciJob, bool) {
-		index := slices.IndexFunc(nightly, func(job ciJob) bool { return job.id == id })
-		if index < 0 {
-			return ciJob{}, false
-		}
-		return nightly[index], true
-	}
+	onDemand := onDemandJobs(t)
+	ubuntu := scopeJobs(t, "linux")["ubuntu-latest"]
 	for name, unit := range checkoutCI(t).mustUnits() {
 		for _, job := range ciJobs(t, workflow(t, "unit-"+name+".yml"), "unit-"+name+".yml") {
 			if unit.kind == "go" {
-				twin, ok := find("go-" + job.id)
+				twin, ok := onDemand["go-"+job.id]
 				if !ok || twin.inputs["node"] != job.inputs["node"] {
-					t.Errorf("nightly.yml go-%s: node", job.id)
+					t.Errorf("on-demand.yml go-%s: node", job.id)
 				}
-				if macos, _ := find("go-units-macos"); job.inputs["node"] == "true" && macos.inputs["node"] != "true" {
-					t.Errorf("nightly.yml go-units-macos: node (%s)", name)
+				for _, id := range []string{"go-units-macos", "go-darwin"} {
+					if job.inputs["node"] == "true" && onDemand[id].inputs["node"] != "true" {
+						t.Errorf("on-demand.yml %s: node (%s)", id, name)
+					}
 				}
 				continue
 			}
@@ -1138,11 +1168,11 @@ func TestNightlySetsUpWhatEachUnitWorkflowSetsUp(t *testing.T) {
 				}
 			}
 			if len(twins) == 0 {
-				t.Errorf("nightly.yml: no Ubuntu job runs %q", job.inputs[key])
+				t.Errorf("on-demand.yml: no Ubuntu job runs %q", job.inputs[key])
 			}
 			for _, twin := range twins {
 				if twin.inputs["go"] != job.inputs["go"] {
-					t.Errorf("nightly.yml %s: go as unit-%s.yml", twin.id, name)
+					t.Errorf("on-demand.yml %s: go as unit-%s.yml", twin.id, name)
 				}
 			}
 		}
@@ -1187,7 +1217,7 @@ func expectProblems(t *testing.T, got []string, want ...string) {
 	}
 }
 
-func TestTheNightlyGoDesignOnASyntheticUnit(t *testing.T) {
+func TestTheFullScopesGoDesignOnASyntheticUnit(t *testing.T) {
 	r := syntheticRepo(t)
 	goUnits := map[string]ciUnit{}
 	for name, unit := range r.mustUnits() {
@@ -1198,15 +1228,15 @@ func TestTheNightlyGoDesignOnASyntheticUnit(t *testing.T) {
 	timeout := reusableTimeout(t, "_go-unit.yml")
 	core := strings.Join(goCorePackages, " ")
 	ubuntu := []ciJob{goJob("go-demo", "./tools/demo/...", 0, "ubuntu-latest"), goJob("go-other", "./tools/other/...", 0, "ubuntu-latest"),
-		goJob(goCoreJob, core, 0, "ubuntu-latest")}
+		goJob(goCoreJobs["ubuntu-latest"], core, 0, "ubuntu-latest")}
 	macos := []ciJob{goJob("go-units-macos", "./tools/demo/... ./tools/other/...", 2*timeout, "macos-latest"),
-		goJob(goCoreJob, core, 0, "macos-latest")}
+		goJob(goCoreJobs["macos-latest"], core, 0, "macos-latest")}
 	design := func(ubuntu, macos []ciJob) []string {
 		return r.goJobsFollowTheDesign(goUnits, map[string][]ciJob{"ubuntu-latest": ubuntu, "macos-latest": macos})
 	}
 	expectProblems(t, design(ubuntu, macos))
 	expectProblems(t, design(ubuntu, []ciJob{goJob("go-units-macos", "./tools/demo/... ./tools/other/...", timeout, "macos-latest"), macos[1]}),
-		"go-units-macos: its timeout is not the sum of its units'")
+		"go-units-macos: its timeout is not the sum of its units', at most 60")
 	expectProblems(t, design(ubuntu, []ciJob{goJob("go-units-macos", "./tools/demo/...", 2*timeout, "macos-latest"), macos[1]}),
 		"go-units-macos: other's packages are not all run")
 	expectProblems(t, design([]ciJob{ubuntu[0], ubuntu[2]}, macos), "Ubuntu: no go-other job")
@@ -1225,18 +1255,13 @@ func TestTheNightlyGoDesignOnASyntheticUnit(t *testing.T) {
 	expectProblems(t, design(slices.Concat(shards, []ciJob{outside}, ubuntu[1:]), macos), "go-demo: a -race job runs packages outside the unit")
 }
 
-func TestNightlyRunsTheSharedGoPackagesTheTestKitAndTheRepositoryTestsOnUbuntuAndMacOS(t *testing.T) {
-	// pr-gate runs them on Ubuntu only: nightly's go-core runs them on both, with or without Go units.
+func TestTheFullScopeRunsTheSharedGoPackagesTheTestKitAndTheRepositoryTestsOnUbuntuAndMacOS(t *testing.T) {
+	// pr-gate runs them on Ubuntu only: on-demand's go-core jobs run them on both, with or without Go units.
 	r := checkoutCI(t)
-	on := map[string][]ciJob{"ubuntu-latest": nil, "macos-latest": nil}
-	for _, job := range ciJobs(t, workflow(t, "nightly.yml"), "nightly.yml") {
-		for _, runner := range jobOSes(t, job) {
-			on[runner] = append(on[runner], job)
-		}
-	}
+	on := scopeJobs(t, "full")
 	var macosCore [][]string
 	for _, job := range on["macos-latest"] {
-		if job.id == goCoreJob {
+		if job.id == goCoreJobs["macos-latest"] {
 			macosCore = append(macosCore, strings.Fields(job.inputs["packages"]))
 		}
 	}
@@ -1261,11 +1286,10 @@ func TestNightlyRunsTheSharedGoPackagesTheTestKitAndTheRepositoryTestsOnUbuntuAn
 	ubuntu := []ciJob{goJob("go-demo", "./tools/demo/...", 0, ""), goJob("go-other", "./tools/other/...", 0, "")}
 	macos := []ciJob{goJob("go-units-macos", "./tools/demo/... ./tools/other/...", 2*timeout, "")}
 	core := strings.Join(goCorePackages, " ")
-	missing := []string{"go-core: one job on ubuntu-latest running " + core, "go-core: one job on macos-latest running " + core}
+	missing := []string{"go-core: one job on ubuntu-latest running " + core, "go-core-macos: one job on macos-latest running " + core}
 	expectProblems(t, synthetic.goJobsFollowTheDesign(syntheticUnits, map[string][]ciJob{"ubuntu-latest": ubuntu, "macos-latest": macos}), missing...)
-	partial := goJob(goCoreJob, "./internal/...", 0, "")
 	expectProblems(t, synthetic.goJobsFollowTheDesign(syntheticUnits, map[string][]ciJob{
-		"ubuntu-latest": append(slices.Clone(ubuntu), partial), "macos-latest": append(slices.Clone(macos), partial)}), missing...)
+		"ubuntu-latest": append(slices.Clone(ubuntu), goJob(goCoreJobs["ubuntu-latest"], "./internal/...", 0, "")), "macos-latest": append(slices.Clone(macos), goJob(goCoreJobs["macos-latest"], "./internal/...", 0, ""))}), missing...)
 }
 
 func TestTheDocReadFinderSeesAGoSuitesReads(t *testing.T) {
@@ -1477,7 +1501,7 @@ func TestAGoUnitWorkflowRunsEveryPackageOfItsUnit(t *testing.T) {
 	}
 }
 
-// The repository's own nightly/pr-gate go-core packages exist (a renamed directory would leave a pattern matching
+// The repository's own on-demand/pr-gate go-core packages exist (a renamed directory would leave a pattern matching
 // nothing).
 func TestTheGoCorePackagesExist(t *testing.T) {
 	for _, item := range goCorePackages {

@@ -647,7 +647,8 @@ Without the pinned Go the component builds nothing and links nothing (#308): a m
 installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
 with Go replaces them; a hook line runs loomux when it is there, else nothing (never the former Python notifier, #311). A Rex-only machine needs only
 this component: the Herdr provider is in the same binary. Tests: each package's `*_test.go`, run by `unit-loomux.yml`
-(the lane package in one job, the others in another) and nightly (with the lane package under `-race`).
+(the lane package in one job, the others in another) and by `on-demand.yml` when dispatched (`scope=linux`
+adds the lane package under `-race`; `scope=macos` runs the packages with macOS code, the lane package with `lane=true`).
 
 The engine's closed sets of states are typed strings in `tools/loomux/internal/lane/kinds.go`: `Outcome` (the verdict
 `Judge` gives one observation of a lane) and `Submitted` (what a send's submission showed), so the records and rows

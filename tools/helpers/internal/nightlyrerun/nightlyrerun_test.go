@@ -257,7 +257,7 @@ func TestMainRequestsNoRerunForATestFailureOrASecondAttempt(t *testing.T) {
 
 func TestMainReadsTheRunsCurrentAttemptAndActsOnNothingAfterARerun(t *testing.T) {
 	outsideSummary(t)
-	// A rerun of nightly-rerun's own first run: its event still says attempt 1, the nightly run is at attempt 2.
+	// A rerun of nightly-rerun's own first run: its event still says attempt 1, the on-demand run is at attempt 2.
 	gh := &fakeGh{jobs: append(slices.Clone(passedJobs), unacquired...),
 		annotations: map[int][]any{10: notAcquired, 11: notAcquired}, current: 2}
 	code, stdout, _ := runMainWith(gh, nil, "--repo", repo, "--run-id", fmt.Sprint(run), "--attempt", "1")
@@ -329,16 +329,16 @@ func TestAnUnwritableStepSummaryFailsTheCommand(t *testing.T) {
 	}
 }
 
-// nightly-rerun.yml runs after the nightly with the minimal token (the workflow is checked where it calls the rerun;
+// nightly-rerun.yml runs after on-demand.yml with the minimal token (the workflow is checked where it calls the rerun;
 // the command line it runs keeps the three arguments, whichever implementation it names).
-func TestTheWorkflowRunsAfterTheNightlyWithTheMinimalToken(t *testing.T) {
+func TestTheWorkflowRunsAfterOnDemandWithTheMinimalToken(t *testing.T) {
 	data, err := os.ReadFile("../../../../.github/workflows/nightly-rerun.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(data)
 	lines := strings.Split(text, "\n")
-	for _, want := range []string{"\non:\n  workflow_run:\n    workflows: [nightly]\n    types: [completed]\n\n",
+	for _, want := range []string{"\non:\n  workflow_run:\n    workflows: [on-demand]\n    types: [completed]\n\n",
 		"\npermissions:\n  actions: write\n  checks: read\n  contents: read\n\njobs:\n", "GH_TOKEN: ${{ github.token }}",
 		"RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}"} {
 		if !strings.Contains(text, want) {
@@ -355,7 +355,7 @@ func TestTheWorkflowRunsAfterTheNightlyWithTheMinimalToken(t *testing.T) {
 	}
 	if got := strings.Join(strings.Fields(strings.Join(lines[start:end], " ")), " "); start == 0 || got !=
 		"${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1"+
-			" && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')"+
+			" && github.event.workflow_run.event == 'workflow_dispatch'"+
 			" && github.event.workflow_run.head_repository.full_name == github.repository }}" {
 		t.Errorf("the job's condition is %q", got)
 	}

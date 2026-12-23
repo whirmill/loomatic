@@ -1,10 +1,10 @@
 # One Go unit's checks (the Go port, #303/#304): called by the unit-<name>.yml pull request workflows of the units ported
-# to Go (Ubuntu) and by nightly.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
+# to Go (Ubuntu) and by on-demand.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
 # version, which tests/repo/go_module_test.go keeps equal) with its module cache keyed on go.sum, downloads the modules
 # go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
 # test (with -race when asked: cgo on for that step only) on the unit's package patterns with GOTOOLCHAIN=local (no
 # toolchain download), GOFLAGS=-mod=readonly (go.mod and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
-# commit is checked out (not the merge ref); a scheduled run checks out the default branch.
+# commit is checked out (not the merge ref); a dispatched run checks out its ref.
 name: _go-unit
 
 on:
@@ -12,7 +12,7 @@ on:
     inputs:
       packages:
         description: >-
-          The unit's Go package patterns, space-separated (./tools/<unit>/...; nightly's go-core: ./internal/...
+          The unit's Go package patterns, space-separated (./tools/<unit>/...; on-demand's go-core: ./internal/...
           ./tests/gokit/...): gofmt, go vet and go test run on them
         required: true
         type: string
@@ -38,7 +38,7 @@ on:
         default: "10m"
       race:
         description: >-
-          Run go test with the race detector (-race, with cgo on, which it needs on Linux; nightly's loomux-lane-race)
+          Run go test with the race detector (-race, with cgo on, which it needs on Linux; on-demand's go-loomux-lane-race)
         required: false
         type: boolean
         default: false

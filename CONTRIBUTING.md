@@ -44,7 +44,7 @@ temporary home, never your real one).
 Feature pull requests target `develop` and run no CI: the focused tests, the tests of each unit the change reaches,
 `tests/repo` and the review gate them. A `develop -> main` promotion pull request (one per plan stage) runs `pr-gate`
 (Ubuntu, Go and Node only: the lock check and the repository tests) and each unit workflow its change reaches once it is ready
-for review; a draft runs no CI. Every unit also runs nightly on macOS and Linux (`nightly`)
-([validation](docs/bootstrap.md#validation)). Repository conventions (layout,
-commit messages, where changes go) are in [AGENTS.md](AGENTS.md) and
+for review; a draft runs no CI. No CI is scheduled: the `on-demand` workflow, dispatched by hand, runs the packages with
+macOS code on macOS, or every unit on Linux or on both ([validation](docs/bootstrap.md#validation)). Repository
+conventions (layout, commit messages, where changes go) are in [AGENTS.md](AGENTS.md) and
 [docs/repository-map.md](docs/repository-map.md).

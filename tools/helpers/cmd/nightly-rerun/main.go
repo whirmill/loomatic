@@ -1,4 +1,4 @@
-// Command nightly-rerun reruns a nightly run's failed jobs once when no runner acquired them (nightly-rerun.yml):
+// Command nightly-rerun reruns an on-demand CI run's failed jobs once when no runner acquired them (nightly-rerun.yml):
 //
 //	nightly-rerun --repo OWNER/NAME --run-id ID --attempt N [--dry-run]
 //
