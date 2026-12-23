@@ -26,7 +26,8 @@ const (
 
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
-	"read": true, "result": true, "close": true, "status": true, "put": true}
+	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true, "locate": true,
+	"clone": true, "env-files": true, "cleanup": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -42,6 +43,13 @@ type Envelope struct {
 	Held    bool
 	Nonce   string
 	Local   bool
+	Fetch   *jsonvalue.Object // a fetch's path, branch and the caller's commits (#407)
+	Paths   []string          // the files' scratch copies here, once materialized (a start's base bundle names one by index)
+	// Interface is the forwarding interface the caller sent it at (`lane forwarded --interface N`).
+	Interface int
+	// Payload is a command's own data object (env-files: wt-env's request), never materialized as a file nor read
+	// as words; nil without one.
+	Payload *jsonvalue.Object
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -142,7 +150,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 		return nil, envelopeError("unknown backend %s", jsonvalue.Repr(backend))
 	}
 	parts := map[string]*jsonvalue.Object{}
-	for _, name := range []string{"caller", "cursors", "expect", "start"} {
+	for _, name := range []string{"caller", "cursors", "expect", "start", "fetch"} {
 		value := data.Value(name)
 		if !jsonvalue.Truthy(value) {
 			parts[name] = jsonvalue.NewObject()
@@ -150,7 +158,7 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 		}
 		object, isObject := value.(*jsonvalue.Object)
 		if !isObject {
-			return nil, envelopeError("caller, cursors, expect and start must be objects")
+			return nil, envelopeError("caller, cursors, expect, start and fetch must be objects")
 		}
 		parts[name] = object
 	}
@@ -181,9 +189,17 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 	if !noncePattern.MatchString(nonce) {
 		return nil, envelopeError("the envelope carries no valid nonce")
 	}
-	return &Envelope{Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
+	var payload *jsonvalue.Object
+	if raw, has := data.Get("payload"); has && raw != nil {
+		object, isObject := raw.(*jsonvalue.Object)
+		if !isObject {
+			return nil, envelopeError("payload must be an object")
+		}
+		payload = object
+	}
+	return &Envelope{Payload: payload, Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
 		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: jsonvalue.Truthy(data.Value("held")),
-		Nonce: nonce, Local: data.Value("local") == true}, nil
+		Nonce: nonce, Local: data.Value("local") == true, Fetch: parts["fetch"]}, nil
 }
 
 // jsonErrorText is a JSON decoding error as Python's json.JSONDecodeError says it (in short).
@@ -220,6 +236,7 @@ func materialize(envelope *Envelope, scratch string) ([]string, error) {
 		}
 		paths = append(paths, path)
 	}
+	envelope.Paths = paths
 	var words []string
 	for _, word := range envelope.Argv {
 		if strings.HasPrefix(word, FileMark) {
@@ -271,7 +288,7 @@ func staleLanes(envelope *Envelope) []string {
 // identityFields are what the caller's pointer keeps of this machine's record of a lane.
 var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "role_class", "depth",
 	"parent", "orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
-	"brief_result", "brief_writer", "authors", "review_for", "start_nonce"}
+	"brief_result", "brief_writer", "authors", "review_for", "start_nonce", "origin"}
 
 // recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
 func recordIdentity(lane string) any {
@@ -361,7 +378,10 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
 	}
-	// An older caller's commands but a start are still served (ForwardInterfaceFloor); a start needs this interface.
+	// An older caller's commands are still served (ForwardInterfaceFloor), but an env-files only at this interface
+	// (wt-env's, #411), and a start only at this interface or at 3 on 4: they differ by the base bundle and the
+	// branch's holders, which a caller sends only at 4 (ReceiveBaseBundle refuses a bundle sent at 3; holders, never
+	// sent at 3, are honored however they come: LeftBehindHolder). A newer caller's never.
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")
@@ -370,8 +390,13 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	if err != nil {
 		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
 	}
-	if older && envelope.Argv[0] == "start" {
+	envelope.Interface = iface
+	bundleOnly := iface == StartInterfaceFloor && ForwardInterface() == BundleInterface
+	if older && envelope.Argv[0] == "start" && !bundleOnly {
 		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
+	}
+	if older && envelope.Argv[0] == "env-files" {
+		return interfaceRefusal(fmt.Sprintf(" (an env-files needs %d on both machines)", ForwardInterface()))
 	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
 		// In flight from here to its end, its checks and the admission lock's wait included (#407).
@@ -419,7 +444,7 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	Overlay = overlay
 	lanes := namedLanes(envelope)
 	if envelope.Held {
-		AtStop = append(AtStop, func() { forwardedCleanup(scratch, lanes) })
+		atStop(func() { forwardedCleanup(scratch, lanes) })
 		installStop(func(sig os.Signal) {
 			runAtStop()
 			os.Exit(128 + int(sig.(syscall.Signal)))

@@ -214,10 +214,14 @@ func PendingPointers() []LaneRecordPair {
 
 // WritePending writes the lane's pending pointer before its start is forwarded: until a status there confirms the
 // lane or its absence, it holds the name and the branch here.
-func WritePending(lane string, target Target, nonce, branch, cwd, coordinator string) error {
+// extra: fields kept with it (a placed start's origin and PLACEMENT record).
+func WritePending(lane string, target Target, nonce, branch, cwd, coordinator string, extra ...*jsonvalue.Object) error {
 	data := jsonvalue.NewObject("machine", target.Label, "backend", strOrNone(target.Backend), "target",
 		strOrNone(target.SSHTarget), "nonce", nonce, "branch", strOrNone(branch), "cwd", cwd, "coordinator",
 		strOrNone(coordinator), "pending", jsonvalue.Round(now(), 3))
+	for _, fields := range extra {
+		data = merge(fields, data)
+	}
 	path := PendingPath(lane)
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err
@@ -293,16 +297,21 @@ type Command struct {
 	Who     string
 	// Interface is the forwarding interface the command needs (0: its default, commandInterface).
 	Interface int
+	// Fetch is a fetch's path, branch and this machine's commits (#407); nil for any other command.
+	Fetch *jsonvalue.Object
+	// Payload is the command's own data object in the envelope (env-files), on stdin only: never a word, never a file
+	// there.
+	Payload *jsonvalue.Object
 }
 
-// commandInterface is the interface a command is sent with: what it asks for, else this machine's for a start and
-// the floor for any other command, so a target one version behind still answers for the lanes it runs.
+// commandInterface is the interface a command is sent with: what it asks for, else StartInterfaceFloor for a start
+// and the floor for any other command, so a target one version behind still answers for the lanes it runs.
 func commandInterface(command *Command) int {
 	if command.Interface != 0 {
 		return command.Interface
 	}
 	if len(command.Argv) > 0 && command.Argv[0] == "start" {
-		return ForwardInterface()
+		return startInterface() // a start with a base bundle asks for BundleInterface (ForwardStart)
 	}
 	return min(ForwardInterface(), ForwardInterfaceFloor)
 }
@@ -367,6 +376,12 @@ func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object
 		"start", command.Start, "held", command.Held)
 	if target.Local {
 		data.Set("local", true)
+	}
+	if command.Fetch != nil {
+		data.Set("fetch", command.Fetch)
+	}
+	if command.Payload != nil {
+		data.Set("payload", command.Payload)
 	}
 	return data
 }

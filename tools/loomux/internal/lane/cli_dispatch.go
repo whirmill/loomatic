@@ -8,8 +8,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/internal/placement"
 )
 
 func errorsAs(err error, target any) bool { return errors.As(err, target) }
@@ -57,11 +59,23 @@ func (p *parsed) dispatch(command string) (int, error) {
 		return Close(p.closeArgs)
 	case "status":
 		return Status(p.all, p.asJSON), nil
+	case "fetch":
+		if Forwarded != nil {
+			return FetchThere(p.fetch.Lane)
+		}
+		p.fetch.RepoGiven = p.fetchRepoOpt.Given()
+		return Fetch(p.fetch)
+	case "cleanup":
+		if Forwarded != nil {
+			return CleanupThere(p.cleanup.Lane)
+		}
+		p.cleanup.RepoGiven = p.cleanupRepoOpt.Given()
+		return Cleanup(p.cleanup)
 	case "prune":
 		if math.IsInf(p.days, 0) || math.IsNaN(p.days) || p.days < 0 {
 			return 0, argError("--days must be a finite number, not negative")
 		}
-		return PruneMain(p.days, p.dryRun, p.asJSON), nil
+		return PruneCommand(p.days, p.dryRun, p.asJSON, p.pruneRepo, p.pruneRepoOpt.Given())
 	case "quota":
 		p.quota.Hours, p.quota.Until = nil, nil
 		if p.hoursOpt.Given() {
@@ -96,6 +110,15 @@ func (p *parsed) dispatch(command string) (int, error) {
 			p.watch.AsName = &p.asName
 		}
 		return WatchMain(&p.watch)
+	case "locate":
+		if p.locateStartCwd {
+			return LocateStartCwd(p.locateOrigin, p.machine, p.asJSON)
+		}
+		return LocateMain(p.locateOrigin, p.machine, p.asJSON, p.locateProbe)
+	case "clone":
+		return CloneMain(p.clone)
+	case "env-files":
+		return EnvFilesMain(p.envMachine)
 	case "checkpoint":
 		text, err := p.checkpointText()
 		if err != nil {
@@ -197,7 +220,7 @@ func (p *parsed) startArgs() *StartArgs {
 		base := p.base
 		args.Base = &base
 	}
-	args.Workspace, args.Machine, args.WtBranch = p.workspace, p.machine, p.wtBranch
+	args.Workspace, args.Machine, args.WtBranch, args.Arch = p.workspace, p.machine, p.wtBranch, p.arch
 	return &args
 }
 
@@ -223,6 +246,21 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 	}
 	if _, err := StartRole(nil, ""); err != nil {
 		return 0, err
+	}
+	config := placement.Off()
+	if Forwarded == nil { // this machine's placement table (#407); a forwarded start is never placed again
+		var err error
+		if config, err = PlacementConfig("nothing was started"); err != nil {
+			return 0, err
+		}
+	}
+	if args.Arch != "" {
+		arch, ok := placement.NormalizeArch(args.Arch)
+		if !ok {
+			return 0, argError("--arch %s is not one of %s", jsonvalue.Quote(args.Arch),
+				strings.Join(placement.Arches, ", "))
+		}
+		args.Arch = arch
 	}
 	if envelope := Forwarded; envelope != nil {
 		if args.Machine != "" {
@@ -273,10 +311,7 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 		return 0, argError("--resume takes one session ID (or Pi session path): letters, digits and ._:@+=/~-, not " +
 			"starting with -")
 	}
-	if args.Machine != "" {
-		return ForwardStart(args)
-	}
-	return Start(args)
+	return StartPlaced(args, config)
 }
 
 // sendOrWait is send and wait: a refusal before anything is armed is told and exits 1.

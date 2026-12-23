@@ -32,6 +32,27 @@ const Source = "loomatic:mux-service"
 // HangupGraceS is how long the runner waits for its own SIGHUP after the command died of one.
 const HangupGraceS = 1.0
 
+// noting, when set (tests), runs as the signals goroutine is about to note a SIGINT: a delay there is the scheduling
+// delay of a loaded machine between the signal reaching the runner and its goroutine noting it.
+var noting func()
+
+// settleSignal is the mark the runner sends itself so that its signals goroutine notes every signal that reached it
+// before (settle): SIGURG, ignored by default and already the Go runtime's own (its preemption), so neither its
+// disposition nor its meaning changes. Pending signals reach a Go program lowest number first (the kernel's delivery,
+// the runtime's queue), SIGINT, SIGHUP and SIGTERM all below it. A known residual window (#425): the runtime's own
+// preemption SIGURG, delivered within microseconds of a SIGINT (between the runtime's queue taking the SIGURG and its
+// handler queueing the SIGINT, or on another thread while that handler runs), can answer a settle before that SIGINT
+// is noted; the check is then as it was before settle, never a lost signal, a crash or a deadlock. The runner listens
+// for the mark only while it settles, so the runtime's SIGURGs reach os/signal only then.
+const settleSignal = syscall.SIGURG
+
+// SettleS bounds a settle: a mark that never comes (a signal queue full) leaves the exit check as it was; the next
+// settle sends its own (a variable for the tests).
+var SettleS = 2.0
+
+// markSelf sends the runner its settle mark (a test replaces it).
+var markSelf = func() { syscall.Kill(os.Getpid(), settleSignal) }
+
 // out serializes the runner's own lines and its status reports.
 var out sync.Mutex
 
@@ -289,7 +310,8 @@ type Runner struct {
 	mu         sync.Mutex
 	interrupts []float64
 	hungUp     atomic.Bool
-	wake       chan struct{} // a SIGINT or SIGHUP was noted (one pending wake-up at most): pause looks again
+	wake       chan struct{}      // a SIGINT or SIGHUP was noted (one pending wake-up at most): pause looks again
+	settles    chan chan struct{} // settle's asks: each closed once the signals before it are noted
 	child      atomic.Pointer[exec.Cmd]
 	lane       Record
 }
@@ -297,7 +319,7 @@ type Runner struct {
 // NewRunner is the runner of this run of name.
 func (c *Core) NewRunner(name, runToken string, command []string) *Runner {
 	return &Runner{core: c, name: name, token: runToken, command: command, notices: NewNotices(c, name),
-		ids: c.Provider.OwnIDs(), wake: make(chan struct{}, 1)}
+		ids: c.Provider.OwnIDs(), wake: make(chan struct{}, 1), settles: make(chan chan struct{})}
 }
 
 // woken tells a pause to look at the interrupts and the hangup again (a wake-up already pending is enough).
@@ -364,37 +386,96 @@ func (r *Runner) awaitHangup() {
 	}
 }
 
+// settle returns once every signal that reached the runner before it is noted: a Ctrl-C that reached it just before
+// the command exited (ssh exits 255 on it at once) is the exit check's, however late the signals goroutine runs. It
+// asks that goroutine, which sends the runner settleSignal and, on that mark, notes what came before it first. Without
+// the signals goroutine, or past SettleS, it returns as the check was before it.
+func (r *Runner) settle() {
+	bound := time.NewTimer(time.Duration(SettleS * float64(time.Second)))
+	defer bound.Stop()
+	ask := make(chan struct{})
+	select {
+	case r.settles <- ask:
+	case <-bound.C:
+		return
+	}
+	select {
+	case <-ask:
+	case <-bound.C:
+	}
+}
+
 // signals handles SIGINT (noted: the command decides how to end), SIGTERM (forwarded) and SIGHUP (its pane closed:
-// noted and forwarded) until stop is called.
+// noted and forwarded) until stop is called, and answers settle.
 func (r *Runner) signals() (stop func()) {
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-	quit := make(chan struct{})
+	marks := make(chan os.Signal, 1) // listened to only while a settle waits (fresh below)
+	quit, done := make(chan struct{}), make(chan struct{})
+	handle := func(got os.Signal) {
+		switch got {
+		case syscall.SIGINT:
+			if noting != nil {
+				noting()
+			}
+			r.mu.Lock()
+			r.interrupts = append(r.interrupts, Now())
+			r.mu.Unlock()
+			r.woken()
+		case syscall.SIGTERM:
+			r.forward(syscall.SIGTERM)
+		case syscall.SIGHUP:
+			r.hungUp.Store(true)
+			r.forward(syscall.SIGHUP)
+			r.woken()
+		}
+	}
 	go func() {
+		defer close(done)
+		defer signal.Stop(marks)
+		// The one ask a mark answers: settle's latest. An earlier one is dropped, its settle past SettleS and gone.
+		var pending chan struct{}
 		for {
 			select {
 			case got := <-ch:
-				switch got {
-				case syscall.SIGINT:
-					r.mu.Lock()
-					r.interrupts = append(r.interrupts, Now())
-					r.mu.Unlock()
-					r.woken()
-				case syscall.SIGTERM:
-					r.forward(syscall.SIGTERM)
-				case syscall.SIGHUP:
-					r.hungUp.Store(true)
-					r.forward(syscall.SIGHUP)
-					r.woken()
+				handle(got)
+			case ask := <-r.settles:
+				// Each ask gets its own mark, sent below. Stop returns once every mark already delivered is in marks
+				// (an earlier ask's late one, the runtime's own SIGURG), the drain drops them, and only then does
+				// marks listen again: no mark sent before this ask answers it.
+				signal.Stop(marks)
+				select {
+				case <-marks:
+				default:
 				}
+				signal.Notify(marks, settleSignal)
+				pending = ask
+				markSelf()
+			case <-marks:
+				if pending == nil {
+					continue
+				}
+				// The os/signal loop queued every signal delivered before the mark in ch before the mark in marks.
+				for queued := true; queued; {
+					select {
+					case got := <-ch:
+						handle(got)
+					default:
+						queued = false
+					}
+				}
+				close(pending)
+				pending = nil
+				signal.Stop(marks)
 			case <-quit:
 				return
 			}
 		}
 	}()
-	return func() {
+	return func() { // returns once the goroutine is done: no signal is handled after it
 		signal.Stop(ch)
 		close(quit)
+		<-done
 	}
 }
 
@@ -438,6 +519,7 @@ func (r *Runner) Run() int {
 		if code == 128+int(syscall.SIGHUP) {
 			r.awaitHangup()
 		}
+		r.settle() // a Ctrl-C that reached the runner before the exit is this check's, however late it is noted
 		if r.hungUp.Load() {
 			break
 		}

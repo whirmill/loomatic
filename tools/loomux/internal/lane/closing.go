@@ -545,7 +545,12 @@ func Close(args CloseArgs) (int, error) {
 					return closed, "", errSkip
 				}
 			}
-			return closeOne(name, StartRecord(name), args, map[string]bool{})
+			snapshot := StartRecord(name)
+			closed, message, err := closeOne(name, snapshot, args, map[string]bool{})
+			if closed {
+				reportLeftBehind(name, snapshot)
+			}
+			return closed, message, err
 		}()
 		if err == errSkip {
 			if !closed {

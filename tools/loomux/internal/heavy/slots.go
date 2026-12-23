@@ -461,3 +461,6 @@ var writeJSON = shared.WriteJSON
 
 // guard, set only by this package's tests, refuses a slot directory before any access to it (nil: none).
 var guard func(directory string) error
+
+// LoadAverage is this machine's 1, 5 and 15-minute load averages (zeros when unknown).
+func LoadAverage() [3]float64 { return loadAverage() }

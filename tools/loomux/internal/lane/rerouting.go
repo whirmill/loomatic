@@ -97,6 +97,26 @@ func EarlierWhys(record *jsonvalue.Object) []string {
 	return whys
 }
 
+// earlierSkips are the routes the lane's own start skipped, each with why (a walk reordered by a same-vendor
+// fallback, #415, tells them apart by route).
+func earlierSkips(record *jsonvalue.Object) []skip {
+	var out []skip
+	items, _ := RouteOf(record).Value("skipped").([]any)
+	for _, item := range items {
+		object, ok := item.(*jsonvalue.Object)
+		if !ok {
+			continue
+		}
+		fields, _ := object.Value("route").(*jsonvalue.Object)
+		if fields == nil {
+			continue
+		}
+		route := Route{Kind: fields.Str("kind"), Model: fields.Str("model"), Effort: fields.Str("effort")}
+		out = append(out, skip{route, object.Str("reason")})
+	}
+	return out
+}
+
 // RestartNote is what the resent kickoff adds: the previous lane stopped on its quota; a writer runs `git status`.
 func RestartNote(name, why string, writes bool) string {
 	note := fmt.Sprintf(" The previous lane %s stopped on its route's quota or credit limit (%s) and was closed; you "+
@@ -112,6 +132,9 @@ func RestartNote(name, why string, writes bool) string {
 // brief.
 func (p *parsed) reroute() (int, error) {
 	name := p.lane
+	if _, err := PlacementConfig("nothing was done"); err != nil { // its start would refuse it after the close
+		return 0, err
+	}
 	remote, err := CheckedLane(name)
 	if err != nil {
 		return 0, err
@@ -185,22 +208,39 @@ func (p *parsed) reroute() (int, error) {
 		return 0, &exitError{code}
 	}
 	args := again.startArgs()
+	// A placed lane's restart stays placed (#407): its PLACEMENT record and origin go on to the new pointer, and this
+	// machine's [billing] is checked before anything is forwarded, as at its placed start (ForwardStart).
+	// a placement key of any other value than a non-empty object is malformed, whatever its type: refused (fail
+	// closed), never read as an unplaced lane's, which this machine's [billing] would not guard
+	value, placed := remote.Get("placement") // remote nil: no key
+	if placed {
+		if kept, ok := value.(*jsonvalue.Object); ok && kept.Len() > 0 {
+			args.Placement = kept
+		} else {
+			return 0, Fail("%s: its pointer's PLACEMENT record is malformed; nothing was done", name)
+		}
+		if origin, ok := remote.Value("origin").(string); ok {
+			args.Origin = origin
+		}
+	}
 	args.KeptFor = textList(record.Value("review_for"))
 	if !p.rerouteRouteOpt.Given() {
 		args.WalkFrom = index
 	}
 	args.WalkWhy = fmt.Sprintf("lane reroute: %s failed on route %d: %s", name, index, why)
 	args.WalkEarlier = EarlierWhys(record)
+	args.WalkSkipped = earlierSkips(record)
 	planned, err := Plan(&args.RoleArgs, "")
 	if err != nil {
 		return 0, err
 	}
 	if planned != nil && planned.Mode == "auto" {
-		left := planned.Routes[planned.First:]
+		left := planned.WalkOrder()
 		var parts []string
 		all := len(left) > 0
-		for offset, route := range left {
-			if _, theirs := planned.Skip[planned.First+offset]; theirs {
+		for _, index := range left {
+			route := planned.Routes[index]
+			if _, theirs := planned.Skip[index]; theirs {
 				continue // an entry of the authors' vendor: never taken, whatever its marker
 			}
 			marker := ActiveMarker(route.Kind, route.Model, nil)
@@ -214,6 +254,12 @@ func (p *parsed) reroute() (int, error) {
 			return 0, Fail("%s: every route of role %s after route %d has a quota marker: %s; nothing was done (%s reroute "+
 				"%s once one clears, or --route N starts a marked entry anyway)", name, role, index,
 				joinSemicolon(parts), Tool, name)
+		}
+	}
+	if placed { // the route its restart takes first, refused by this machine's [billing], is refused before the close
+		if err := placedRerouteBilling(planned, args.RoleArgs); err != nil {
+			return 0, Fail("%s: %s; this machine's [billing] decides a placed lane's routes: nothing was done", name,
+				strings.TrimSuffix(errText(err), "."))
 		}
 	}
 	if _, err := StartRole(nil, ""); err != nil {
@@ -241,6 +287,34 @@ func (p *parsed) reroute() (int, error) {
 		}
 	}
 	return p.restart(name, record, remote, args, argv, why)
+}
+
+// placedRerouteBilling is this machine's [billing] refusal of the route a placed lane's restart takes first (the pinned
+// one, else the first its walk does not skip), checked before the close; nil when it passes. ForwardStart checks each
+// route it forwards again (a route skipped there moves the walk on).
+func placedRerouteBilling(planned *RoutePlan, args RoleArgs) error {
+	if planned != nil {
+		args.RoutePlan = planned
+		if planned.Mode != "auto" {
+			Take(&args, planned.Routes[planned.Pinned])
+		} else {
+			first := -1
+			for _, index := range planned.WalkOrder() {
+				route := planned.Routes[index]
+				if _, theirs := planned.Skip[index]; theirs || ActiveMarker(route.Kind, route.Model, nil) != nil {
+					continue
+				}
+				first = index
+				break
+			}
+			if first < 0 {
+				return nil // every route skipped: the start refuses it before anything is forwarded
+			}
+			Take(&args, planned.Routes[first])
+		}
+	}
+	_, err := CheckBilling(&args, nil)
+	return err
 }
 
 func joinSemicolon(parts []string) string {
@@ -314,8 +388,13 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 			return 0, FailCode(3, "%s was closed and restarted on its role's next route, but stopped before any prompt: "+
 				"%s. Handle that first, %s", name, failure.Message, then)
 		}
-		return 0, FailCode(failure.Code, "%s was closed, but its restart failed: %s. Its worktree is kept; start it "+
-			"again yourself (%s)", name, failure.Message, shared.Join(append([]string{Tool}, argv...)))
+		kept := "Its worktree is kept"
+		if remote != nil && remote.Truthy("branch") {
+			kept = fmt.Sprintf("Its worktree and branch are kept on %s, recorded here (%s prune lists them; %s fetch %s "+
+				"brings the branch here)", jsonvalue.Str(remote.Value("machine")), Tool, Tool, name)
+		}
+		return 0, FailCode(failure.Code, "%s was closed, but its restart failed: %s. %s; start it again yourself (%s)",
+			name, failure.Message, kept, shared.Join(append([]string{Tool}, argv...)))
 	}
 	if started != 0 {
 		return started, nil

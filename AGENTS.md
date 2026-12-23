@@ -12,7 +12,8 @@ harness by `skills/selection.toml`). Root contracts: edit `contracts/`, then
 copies. Installer: `installer/` (entry point `installer/sync`, a shell wrapper that builds the Go installer with the
 pinned Go; `installer/bootstrap` for a new machine; manifest `installer/manifest.toml`; the Node probes
 `installer/checks`), its code `tools/installer` (the runtime probes in `internal/checks`); repository tests and gate scripts: `tests/repo/`; runbooks: `docs/`.
-Go (the port, #303): one module at the root (`go.mod`, `go.sum`; no `vendor/`), shared packages in `internal/`; a
+Go (the port, #303): one module at the root (`go.mod`, `go.sum`; no `vendor/`), shared packages in `internal/` (`cli`,
+`jsonout`, `jsonvalue`, `clones`, `placement`, `envfiles`); a
 unit's commands in `tools/<unit>/cmd/<binary>/`, its packages in `tools/<unit>/internal/`, its CI closure in
 `tools/<unit>/unit.toml`; the Go test kit `tests/gokit`; the staged-homes comparison `tests/stagedhomes`.
 The Codex runtime is not vendored.
@@ -55,7 +56,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    replaced or merged tests of a kept behavior get one recorded mutation per behavior. Behavioral or risky
    changes get one read-only reviewer of another vendor; pure deletions and mechanical moves, the coordinator.
    Implementers may write their own tests, never weaken, skip or delete one to make a change pass; disputes go
-   to the coordinator. Go port derogation (#303, owner): its one-to-one rewritten tests need recorded mutations
+   to the coordinator. Narrow exception (#415, owner): a review route flagged `same_vendor_fallback` may be of the
+   authors' vendor only when no cross-vendor subscription route is left, before any metered one (docs/principles.md).
+   Go port derogation (#303, owner): its one-to-one rewritten tests need recorded mutations
    only on a sample, at least one per ported test file plus one per security, billing, fail-closed or
    irreversible-action guard, with an old -> new test mapping in each PR.
 

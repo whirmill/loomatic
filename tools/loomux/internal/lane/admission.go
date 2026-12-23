@@ -35,13 +35,18 @@ func safeFlight(name string) string { return unsafeFlight.ReplaceAllString(name,
 
 // AdmissionLocked holds the admission lock of target machine label ("" for this one) around body.
 func AdmissionLocked(label string, body func() error) error {
-	directory := FlightsDir()
-	if err := os.MkdirAll(directory, 0o777); err != nil {
-		return err
-	}
 	name := "lock"
 	if label != "" {
 		name = "machine-" + safeFlight(label) + ".lock"
+	}
+	return lockedIn(name, body)
+}
+
+// lockedIn holds the lock file name of the admission directory around body (bounded by LockWaitS).
+func lockedIn(name string, body func() error) error {
+	directory := FlightsDir()
+	if err := os.MkdirAll(directory, 0o777); err != nil {
+		return err
 	}
 	path := filepath.Join(directory, name)
 	fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_CLOEXEC, 0o644)
@@ -134,10 +139,11 @@ func InFlight(label, skip string) []FlightEntry {
 	return found
 }
 
-// Duplicate is whether another start attempt of lane is in flight here.
+// Duplicate is whether another start attempt of lane is in flight here; this process's placement reservation is
+// its own start's, never a duplicate of it (#407).
 func Duplicate(lane string) bool {
 	for _, row := range FlightEntries(false) {
-		if row.Lane == lane {
+		if row.Lane == lane && (placingToken == "" || !jsonvalue.Eq(row.Entry.Value("placing"), placingToken)) {
 			return true
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
@@ -361,23 +362,6 @@ func ServiceLane(given *jsonvalue.Object, env Env) *jsonvalue.Object {
 // CallSEnv is the raw call bound: LANE_CALL_S, else LOOMUX_CALL_S, else "".
 func CallSEnv(env Env) string { return FirstEnv(CallSNames, "", env) }
 
-var (
-	remotePattern = regexp.MustCompile(`(?i)^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/](.+?)(?:\.git)?/*$`)
-	remoteName    = regexp.MustCompile(`^[a-z0-9._-]+(/[a-z0-9._-]+)+$`)
-)
-
-// NormalizeRemote is host/owner/repo, lowercase, for a network remote; "" for a local path or file URL.
-func NormalizeRemote(url string) string {
-	if url == "" || strings.HasPrefix(url, "file:") || strings.HasPrefix(url, "/") || strings.HasPrefix(url, ".") {
-		return ""
-	}
-	match := remotePattern.FindStringSubmatch(strings.TrimSpace(url))
-	if match == nil {
-		return ""
-	}
-	name := strings.ToLower(match[1] + "/" + match[2])
-	if !remoteName.MatchString(name) || strings.Contains(name, "..") {
-		return ""
-	}
-	return name
-}
+// NormalizeRemote is host/owner/repo, lowercase, for a network remote; "" for a local path or file URL (the root
+// clones package's, which lane's clone locator matches by).
+func NormalizeRemote(url string) string { return clones.Normalize(url) }

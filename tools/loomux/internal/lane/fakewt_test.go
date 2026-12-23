@@ -7,6 +7,11 @@ if [ -n "$FAKE_WT_GATE" ]; then
   : > "$FAKE_WT_GATE.reached"; i=0
   while [ ! -e "$FAKE_WT_GATE" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done
 fi
+if [ "$3" = remove ]; then # wt -C <primary> remove ... <path>: git's own removal, which refuses a dirty worktree
+  for last; do :; done
+  if [ -n "$FAKE_WT_REMOVE_FAIL" ]; then echo "wt: cannot remove $last" >&2; exit 1; fi
+  exec git -C "$2" worktree remove "$last"
+fi
 branch=""; prev=""
 for a; do
   case "$a" in -*) ;; *) case "$prev" in -C|--base|--format) ;; *) [ "$a" = switch ] || branch="$a" ;; esac ;; esac

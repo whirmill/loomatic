@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -278,6 +280,26 @@ func TestACodexThreadIsWokenHereNeverThere(t *testing.T) {
 	if armed.code != 0 || !strings.Contains(armed.stdout, "wakes Codex thread thread-1") {
 		t.Fatal(armed)
 	}
+	// The detached wait releases its pid marker before it wakes the thread and records the delivery in fix-x/.meta
+	// (sending.go's waitArmed): the test waits for that process itself to end, or the removal of its temporary
+	// directory races with those writes ("directory not empty", #425).
+	var waitPID int
+	armedLine := regexp.MustCompile(`armed lane=fix-x .*?pid=(\d+)`)
+	waitUntil(30*time.Second, func() bool {
+		if match := armedLine.FindStringSubmatch(fileText(f.lanes + "/fix-x/.meta/log")); match != nil {
+			waitPID, _ = strconv.Atoi(match[1])
+		}
+		return waitPID != 0
+	})
+	if waitPID == 0 {
+		t.Fatal("no detached wait armed")
+	}
+	t.Cleanup(func() {
+		if !waitUntil(30*time.Second, func() bool { return !processAlive(waitPID) }) {
+			syscall.Kill(waitPID, syscall.SIGKILL)
+			waitUntil(10*time.Second, func() bool { return !processAlive(waitPID) })
+		}
+	})
 	time.Sleep(time.Second)
 	os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	log := f.base + "/codex.log"
@@ -303,6 +325,9 @@ func TestACodexThreadIsWokenHereNeverThere(t *testing.T) {
 	waitUntil(30*time.Second, func() bool { return !exists(f.lanes + "/fix-x/.meta/pid") })
 	if exists(f.lanes + "/fix-x/.meta/pid") {
 		t.Error("the detached wait here never ended")
+	}
+	if !waitUntil(30*time.Second, func() bool { return !processAlive(waitPID) }) {
+		t.Error("the detached wait here never exited")
 	}
 }
 

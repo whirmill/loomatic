@@ -16,7 +16,8 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-// forwardSSH and forwardZsh are fake_forwarding.py's FORWARD_SSH and FORWARD_ZSH, unchanged.
+// forwardSSH and forwardZsh are fake_forwarding.py's FORWARD_SSH and FORWARD_ZSH; forwardSSH's one addition: me@box3
+// (FAKE_BOX3's saved machine, box2's peer) is never logged out, so a placement can find it after box2 (#407).
 const forwardSSH = `#!/bin/sh
 if [ -n "$FAKE_SSH_ARGV" ]; then printf '%s\037' "$@" >> "$FAKE_SSH_ARGV"; echo >> "$FAKE_SSH_ARGV"; fi
 for last; do :; done
@@ -25,6 +26,7 @@ while [ $# -gt 1 ]; do case "$1" in -o) shift 2 ;; *) target="$1"; shift ;; esac
 echo "ssh $target: $last" >> "$FAKE_LOG"
 if [ -n "$FAKE_SSH_DOWN" ]; then echo "ssh: connect to host box port 22: Connection refused" >&2; exit 255; fi
 if [ "$target" = "me@gone" ]; then echo "ssh: connect to host gone port 22: Connection refused" >&2; exit 255; fi
+if [ "$target" = "me@box3" ]; then unset FAKE_PEER_LOGGED_OUT; fi
 peer_home="${FAKE_PEER_HOME:-$HOME}"
 peer_config="${FAKE_PEER_CONFIG:-$XDG_CONFIG_HOME}"
 peer_depth="${FAKE_PEER_LANE_MAX_DEPTH:-${LANE_MAX_DEPTH:-}}"
@@ -112,10 +114,17 @@ func (f *forward) env(extra ...string) []string {
 	return gokit.With(kept, extra...)
 }
 
-// lane runs `lane args` here (bounded by 60 s); extra: KEY=VALUE entries.
+// lane runs `lane args` here (bounded by 60 s); extra: KEY=VALUE entries. Its working directory is the test's home,
+// no clone: a forwarded start's base bundle is made only from a clone there (#407), never from this repository.
 func (f *forward) lane(args []string, extra ...string) laneRun {
 	f.t.Helper()
-	return runProgram(f.t, f.laneBin, args, f.env(extra...))
+	return f.laneIn(f.base, args, extra...)
+}
+
+// laneIn is lane run in the working directory dir.
+func (f *forward) laneIn(dir string, args []string, extra ...string) laneRun {
+	f.t.Helper()
+	return runProgramIn(f.t, dir, f.laneBin, args, f.env(extra...))
 }
 
 func (f *forward) spawn(args []string, extra ...string) *spawned {

@@ -307,8 +307,22 @@ func validKey(key string) bool {
 }
 
 // parse reads KEY=value lines (an `export ` prefix, comments and blank lines allowed; a quoted value may span
-// lines); values are hashed, never kept.
-func parse(data []byte) parsed {
+// lines); values are hashed (SHA-256, in memory only), never kept.
+func parse(data []byte) parsed { return parseWith(data, sha256.Sum256) }
+
+// keyedHash is HMAC-SHA256 with key, as parseWith's hash: a value's digest that may cross to a saved machine (status).
+func keyedHash(key []byte) func([]byte) [32]byte {
+	return func(value []byte) [32]byte {
+		mac := hmac.New(sha256.New, key)
+		mac.Write(value)
+		var sum [32]byte
+		copy(sum[:], mac.Sum(nil))
+		return sum
+	}
+}
+
+// parseWith is parse with each value hashed by hash.
+func parseWith(data []byte, hash func([]byte) [32]byte) parsed {
 	result := parsed{values: map[string][32]byte{}}
 	lines := strings.Split(string(data), "\n")
 	for index := 0; index < len(lines); index++ {
@@ -335,7 +349,7 @@ func parse(data []byte) parsed {
 		if !result.has(key) {
 			result.order = append(result.order, key)
 		}
-		result.values[key] = sha256.Sum256([]byte(value))
+		result.values[key] = hash([]byte(value))
 	}
 	return result
 }

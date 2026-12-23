@@ -51,6 +51,14 @@ func Rex(argv []string) int {
 			kept = append(kept, word)
 		}
 	}
+	if os.Getenv("FAKE_REX_PEER_LS_FAIL") != "" && host != "local" && len(kept) > 0 && kept[0] == "ls" {
+		fmt.Fprintln(os.Stderr, "Error: the Rex server did not answer") // box2's listing fails (a fail-closed check)
+		return 4
+	}
+	if os.Getenv("FAKE_REX_PEER_BAD_LS") != "" && host != "local" && len(kept) > 1 && kept[0] == "ls" && kept[1] == "--json" {
+		fmt.Println("{}") // box2's listing exits 0 without a session list (a fail-closed check)
+		return 0
+	}
 	statePath := os.Getenv("FAKE_REX_STATE")
 	if host != "local" {
 		statePath = os.Getenv("FAKE_REX_PEER_STATE")

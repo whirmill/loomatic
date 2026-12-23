@@ -449,6 +449,18 @@ func AfterClose() string {
 
 // PruneReport prints what a prune did.
 func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
+	pruneReport(done, days, asJSON, dryRun, nil)
+}
+
+// prunedRefs is what a prune's sweep of one clone's private refs judged (#407); nil when it swept none.
+type prunedRefs struct {
+	Repo  string
+	Refs  []*PrivateRef
+	Error string // why the clone's private refs could not be listed ("" when they were)
+}
+
+// pruneReport is PruneReport with the private refs a prune swept.
+func pruneReport(done *Pruned, days float64, asJSON, dryRun bool, swept *prunedRefs) {
 	verb := "removed"
 	removed := done.Removed
 	if dryRun {
@@ -478,10 +490,29 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 			}
 			rows = append(rows, row)
 		}
-		fmt.Fprintln(stdout, jsonvalue.DumpIndent(jsonvalue.NewObject("archive", ArchiveDir(), "days", days, "dry_run",
-			dryRun, "archives", rows), 2, false))
+		left := []any{}
+		for _, record := range LeftBehind() {
+			left = append(left, record)
+		}
+		data := jsonvalue.NewObject("archive", ArchiveDir(), "days", days, "dry_run", dryRun, "archives", rows,
+			"left_behind", left)
+		if swept != nil {
+			refs := []any{}
+			for _, found := range swept.Refs {
+				refs = append(refs, jsonvalue.NewObject("ref", found.Ref, "commit", found.Commit, "removed", found.Removed,
+					"failed", found.Failed, "reason", found.Reason))
+			}
+			private := jsonvalue.NewObject("repo", swept.Repo, "refs", refs)
+			if swept.Error != "" {
+				private.Set("error", swept.Error) // not swept: no list of what is there
+			}
+			data.Set("private_refs", private)
+		}
+		fmt.Fprintln(stdout, jsonvalue.DumpIndent(data, 2, false))
 		return
 	}
+	defer listPrivateRefs(swept)
+	defer listLeftBehind()
 	if len(done.Entries) == 0 {
 		fmt.Fprintf(stdout, "no archived lane directories in %s\n", ArchiveDir())
 		return
@@ -507,7 +538,73 @@ func PruneReport(done *Pruned, days float64, asJSON, dryRun bool) {
 		ArchiveDir(), verb, len(removed), jsonvalue.FormatG(days))
 }
 
-// PruneMain is `lane prune`.
+// listLeftBehind prints the worktrees and branches closed lanes left on other machines (#407): prune never removes
+// them, nor their records.
+func listLeftBehind() {
+	records := LeftBehind()
+	if len(records) == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "left behind on other machines (kept: a close never removes a worktree or branch; %s fetch "+
+		"<lane> brings a branch here):\n", Tool)
+	for _, record := range records {
+		fmt.Fprintln(stdout, "  "+leftBehindText(record))
+	}
+}
+
+// listPrivateRefs prints the private refs a prune swept, after the archives and the records.
+func listPrivateRefs(swept *prunedRefs) {
+	if swept == nil || len(swept.Refs) == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "private refs a killed start left in %s (each held by its start while it runs):\n", swept.Repo)
+	for _, found := range swept.Refs {
+		fmt.Fprintf(stdout, "  %s at %s: %s\n", found.Ref, cut(found.Commit, 12), found.Reason)
+	}
+}
+
+// PruneCommand is `lane prune`: the archives, then the private refs of the clone at repo (given: --repo), else of the
+// current directory's clone, if any (#407).
+func PruneCommand(days float64, dryRun, asJSON bool, repo string, given bool) (int, error) {
+	clone, err := pruneRepo(repo, given)
+	if err != nil {
+		return 0, err
+	}
+	done, err := Prune(days, nil, nil, dryRun)
+	if err != nil {
+		var notDir *errNotDirectory
+		if errors.As(err, &notDir) {
+			fmt.Fprintf(stderr, "%s prune: %s: the archive is no real directory: a link is never followed; nothing "+
+				"pruned\n", Tool, notDir.Path)
+			return 1, nil
+		}
+		fmt.Fprintf(stderr, "%s prune: %s\n", Tool, errText(err))
+		return 1, nil
+	}
+	var swept *prunedRefs
+	code := 0
+	if clone != "" {
+		refs, err := SweepPrivateRefs(clone, dryRun)
+		swept = &prunedRefs{Repo: clone, Refs: refs}
+		if err != nil {
+			fmt.Fprintf(stderr, "%s prune: the private refs of %s were not swept: %s\n", Tool, clone, errText(err))
+			swept.Error = errText(err)
+			code = 1
+		}
+		for _, found := range refs {
+			if found.Failed {
+				code = 1
+			}
+		}
+	}
+	pruneReport(done, days, asJSON, dryRun, swept)
+	if len(done.Failed) > 0 {
+		code = 1
+	}
+	return code, nil
+}
+
+// PruneMain is `lane prune` without a clone's private refs.
 func PruneMain(days float64, dryRun, asJSON bool) int {
 	done, err := Prune(days, nil, nil, dryRun)
 	if err != nil {

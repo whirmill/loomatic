@@ -304,6 +304,17 @@ func (r *RexBackend) ResolveWorkspace(target string) (string, error) {
 
 // Panes is every block of every session; timeout bounds the listing together.
 func (r *RexBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
+	return r.panes(timeout, false)
+}
+
+// StrictPanes is Panes, with an answer that has no session or block list an error (a check that fails closed: lane
+// cleanup).
+func (r *RexBackend) StrictPanes() ([]*jsonvalue.Object, error) {
+	return r.panes(nil, true)
+}
+
+// panes is Panes; strict: an answer without a list of session or block objects is an error, not no pane.
+func (r *RexBackend) panes(timeout *float64, strict bool) ([]*jsonvalue.Object, error) {
 	var deadline time.Time
 	if timeout != nil {
 		deadline = time.Now().Add(seconds(*timeout))
@@ -326,6 +337,9 @@ func (r *RexBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	if strict && !objectList(sessions.Value("sessions")) {
+		return nil, rexError("rex ls answered without a session list", 1, "")
+	}
 	rows := []*jsonvalue.Object{}
 	items, _ := jsonvalue.List(sessions.Value("sessions"))
 	for _, item := range items {
@@ -344,6 +358,9 @@ func (r *RexBackend) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 				continue
 			}
 			return nil, err
+		}
+		if strict && !objectList(found.Value("blocks")) {
+			return nil, rexError("rex block ls answered without a block list", 1, "")
 		}
 		for _, row := range objects(found.Value("blocks")) {
 			rows = append(rows, jsonvalue.NewObject("pane_id", row.Value("block_id"), "label", row.Value("label")))

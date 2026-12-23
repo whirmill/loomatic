@@ -81,6 +81,18 @@ type parsed struct {
 	resultLines                                                             int
 	resultFileOpt                                                           *cli.Option
 	sendAsOpt                                                               map[string]*cli.Option
+	fetch                                                                   FetchArgs
+	fetchRepoOpt                                                            *cli.Option
+	cleanup                                                                 CleanupArgs
+	cleanupRepoOpt                                                          *cli.Option
+	pruneRepo                                                               string
+	pruneRepoOpt                                                            *cli.Option
+	locateOrigin                                                            string
+	locateProbe                                                             bool
+	arch                                                                    string
+	locateStartCwd                                                          bool
+	envMachine                                                              string
+	clone                                                                   CloneArgs
 }
 
 // command adds a subcommand with its own text (CommandHelp) as the epilog of its --help.
@@ -150,6 +162,11 @@ func buildParser() *parsed {
 		"ID; an unknown one is refused. Default: your own pane's workspace (with --machine: the workspace there "+
 		"labeled like yours, created without focus when missing)", "--workspace")
 	p.machineOpt = begin.String(&p.machine, machineHelp(), "--machine")
+	local := begin.Flag(&p.start.Local, "start the lane on this machine, never placed on another one (#407; with "+
+		"placement: when the work needs this machine's services, data or files)", "--local")
+	begin.Exclusive(p.machineOpt, local)
+	begin.String(&p.arch, "run only on a machine of this architecture (amd64 or arm64; x86_64 and aarch64 are read as "+
+		"them): native, never emulated; refused when none is available (#407)", "--arch").Metavar("ARCH")
 	begin.Flag(&p.start.Force, "start even when the target machine's lanes reach its lane cap (lane-heavy's lane "+
 		"budget; recorded in the usage log); never lifts a taken name or worktree", "--force")
 	p.wtBranchOpt = begin.String(&p.wtBranch, "--cwd is the repository: start in BRANCH's Worktrunk worktree there, "+
@@ -187,6 +204,27 @@ func buildParser() *parsed {
 		"from the entry after the failed one)", "--route").Metavar("N")
 	p.rerouteReasonOpt = again.String(&p.rerouteReason, "why, when its last outcome is no recorded quota or credit "+
 		"failure (else refused)", "--reason").Metavar("TEXT")
+
+	fetcher := p.command("fetch", "bring a lane's branch here from its machine, fast-forward only", true)
+	fetcher.Arg(&p.fetch.Lane, "lane", cli.One, "a lane on another machine, running or closed (a left-behind record)")
+	fetcher.String(&p.fetch.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
+	fetcher.String(&p.fetch.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
+	fetcher.String(&p.fetch.Path, "the worktree path there, when its records name several", "--path").Metavar("P")
+	p.fetchRepoOpt = fetcher.String(&p.fetch.Repo, "this machine's clone to fetch into (default: the current "+
+		"directory's)", "--repo").Metavar("PATH")
+
+	cleaner := p.command("cleanup", "remove a closed lane's left-behind worktree, losing nothing", true)
+	cleaner.Arg(&p.cleanup.Lane, "lane", cli.One, "a closed lane with a left-behind record")
+	cleaner.String(&p.cleanup.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
+	cleaner.String(&p.cleanup.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
+	cleaner.String(&p.cleanup.Path, "the worktree path there, when its records name several", "--path").Metavar("P")
+	p.cleanupRepoOpt = cleaner.String(&p.cleanup.Repo, "this machine's clone that must hold the branch's commits "+
+		"(default: the current directory's)", "--repo").Metavar("PATH")
+	archiveEnv := cleaner.Flag(&p.cleanup.ArchiveEnv, "archive its diverged development .env files there first "+
+		"(wt-env archive)", "--archive-env")
+	discardEnv := cleaner.Flag(&p.cleanup.DiscardEnv, "drop its diverged .env files with the worktree (they are lost)",
+		"--discard-env")
+	cleaner.Exclusive(archiveEnv, discardEnv)
 
 	listing := p.command("status", "name your own pane, list your lanes and what needs you", true)
 	listing.Flag(&p.all, "every recorded lane, not only yours (and your workspace's orphans)", "--all")
@@ -246,11 +284,14 @@ func buildParser() *parsed {
 		"once", "--kind").Choices(CheckpointKinds...)
 
 	p.days = PruneDays
-	pruner := p.command("prune", "remove this machine's archives of closed lanes older than N days", true)
+	pruner := p.command("prune", "remove this machine's closed-lane archives older than N days", true)
 	cli.Func(pruner, &p.days, floatValue, fmt.Sprintf("remove the archives closed more than N days ago (default %s)",
 		jsonvalue.FormatG(PruneDays)), "--days").Metavar("N")
 	pruner.Flag(&p.dryRun, "only list each archive and whether it would go", "--dry-run")
 	pruner.Flag(&p.asJSON, "print the rows as JSON", "--json")
+	p.pruneRepoOpt = pruner.String(&p.pruneRepo, "the clone whose private refs (refs/loomatic/bundles/*, "+
+		"refs/loomatic/tmp/*) a killed start left are swept (default: the current directory's, if any)", "--repo").
+		Metavar("PATH")
 
 	routes := p.command("route", "show each role's route chain and the entry a start takes now", true)
 	p.routeRoleArg = routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+
@@ -268,8 +309,30 @@ func buildParser() *parsed {
 	quotas.Flag(&p.quota.UntilCleared, "mark: until quota clear lifts it", "--until-cleared")
 	quotas.Flag(&p.quota.JSON, "list: print the markers as JSON", "--json")
 
+	locator := p.command("locate", "find a repository's clone by its origin, here or on a machine", true)
+	locator.Arg(&p.locateOrigin, "origin", cli.One, "a remote URL, host/owner/repo or the path of a checkout here")
+	locator.String(&p.machine, "a saved machine (loomux hosts): look there", "--machine")
+	locator.Flag(&p.asJSON, "print the machine, origin, sources root and paths as JSON", "--json")
+	locator.Flag(&p.locateProbe, "with --json: add the machine's health (architecture, cores, load, memory) and the "+
+		"development .env file names of the one clone (names only), as placement asks (#407)", "--probe")
+	locator.Flag(&p.locateStartCwd, "", "--start-cwd").Suppress() // a base bundle's question (bundleTargetWhy)
+
+	p.clone.TimeoutMin = CloneTimeoutMin
+	cloner := p.command("clone", "make a repository's missing clone on a saved machine", true)
+	cloner.Arg(&p.clone.Origin, "origin", cli.One, "a remote URL, host/owner/repo or the path of a checkout here (the "+
+		"clone URL and forge remotes come from this machine's clone)")
+	cloner.String(&p.clone.Machine, "the saved machine (loomux hosts) to clone on", "--machine")
+	cli.Func(cloner, &p.clone.TimeoutMin, floatValue, fmt.Sprintf("bound for the clone, its LFS objects and "+
+		"submodules (default %s)", jsonvalue.FormatG(CloneTimeoutMin)), "--timeout-min").Metavar("TIMEOUT_MIN")
+	cloner.Flag(&p.clone.JSON, "print the outcome as JSON", "--json")
+	cloner.Append(&p.clone.Remotes, "", "--with-remote").Suppress()
+
 	topic := p.command("help", "what several commands share, by topic", true)
 	topic.Arg(&p.topic, "topic", cli.Optional, "").Choices(append(append([]string{}, TopicsOrder...), "all")...)
+
+	// wt-env push and status's transport (#411): unlisted, the request on stdin, never words.
+	envFiles := p.command("env-files", "", false)
+	envFiles.String(&p.envMachine, "", "--machine")
 
 	inner := p.command("forwarded", "", false)
 	inner.Int(&p.iface, "", "--interface").Required()

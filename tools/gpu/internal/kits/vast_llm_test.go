@@ -373,7 +373,8 @@ func TestVastVllmNightlyWheelsRuntime(t *testing.T) {
 
 func TestVastRuntimeLabelFollowsTheRuntimeKindFirst(t *testing.T) {
 	// Opus 3: a stray VLLM_WHEELS never turns a llama.cpp build into "nightly wheel".
-	script := "source <(sed -n '/^runtime_label() {/,/^}/p' " + gputest.Quote(filepath.Join(vastKit, "vast-llm")) + "); " +
+	// eval, not `source <(...)`: macOS's bash 3.2 can read the process substitution before sed wrote it (#425).
+	script := "eval \"$(sed -n '/^runtime_label() {/,/^}/p' " + gputest.Quote(filepath.Join(vastKit, "vast-llm")) + ")\"; " +
 		"RUNTIME=r CUDA_ARCH='86;89'; " +
 		"RUNTIME_KIND=llama.cpp VLLM_WHEELS=abcdef0123456789; runtime_label; " +
 		"RUNTIME_KIND=vllm; runtime_label; VLLM_WHEELS=''; runtime_label"

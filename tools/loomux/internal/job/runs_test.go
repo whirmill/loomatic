@@ -867,11 +867,16 @@ func TestAStopBeforeTheRunnerStartsRunsNothingAndALateRunnerHonorsIt(t *testing.
 }
 
 // test_the_job_writes_to_a_terminal_colors_in_the_pane_plain_lines_in_the_log
+//
+// The script ends in `exec sleep 600`: a shell left waiting on a bare `sleep 600` (macOS's bash 3.2 forks the last
+// command; Linux's bash 5 execs it) can outlive its child's SIGTERM by the stop (macOS's killpg signals the newest
+// member first) and print "Terminated: 15 sleep 600" after the expected last lines.
 func TestTheJobWritesToATerminalColorsInThePanePlainLinesInTheLog(t *testing.T) {
 	r := newRuns(t)
 	script := `if [ -t 1 ] && [ -t 2 ]; then printf '\033[1;32mgreen\033[0m\n'; else echo 'no tty'; fi; ` +
 		`exec 3>&1; set -- $(stty size <&3); echo "size $2 $1"; echo "NO_COLOR=${NO_COLOR:-(unset)}"; ` +
-		`echo "pagers $PAGER $GIT_PAGER"; printf 'progress 10%%\rprogress 100%%\n'; echo 'on stderr' >&2; sleep 600`
+		`echo "pagers $PAGER $GIT_PAGER"; printf 'progress 10%%\rprogress 100%%\n'; echo 'on stderr' >&2; ` +
+		`exec sleep 600`
 	r.runJob("tty", []string{"sh", "-c", script}, nil, "NO_COLOR=1", "PAGER=less", "GIT_PAGER=less")
 	pane := r.record("tty").Str("pane_id")
 	r.waitFor("the job's output in its pane", func() bool { return strings.Contains(r.output(pane), "on stderr") })

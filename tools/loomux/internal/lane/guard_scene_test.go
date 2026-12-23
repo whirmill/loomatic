@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
@@ -16,7 +17,8 @@ import (
 )
 
 // guardFake is the fake provider with the members a test patches: its name, ID keys, child environment and agent
-// state calls.
+// state calls. agents guards the panes' agent states: a test changes one from a timer while the guard, settling,
+// asks for it (the fake itself is not safe for concurrent use; a real provider answers from another process).
 type guardFake struct {
 	*fakes.Provider
 	name       string
@@ -24,6 +26,7 @@ type guardFake struct {
 	childEnv   func() ([]provider.KV, error)
 	namedState func(string) (string, error)
 	paneState  func(string) (string, error)
+	agents     sync.Mutex
 }
 
 func (g *guardFake) Name() string {
@@ -51,6 +54,8 @@ func (g *guardFake) NamedAgentState(name string) (string, error) {
 	if g.namedState != nil {
 		return g.namedState(name)
 	}
+	g.agents.Lock()
+	defer g.agents.Unlock()
 	return g.Provider.NamedAgentState(name)
 }
 
@@ -58,6 +63,8 @@ func (g *guardFake) AgentState(id string) (string, error) {
 	if g.paneState != nil {
 		return g.paneState(id)
 	}
+	g.agents.Lock()
+	defer g.agents.Unlock()
 	return g.Provider.AgentState(id)
 }
 
@@ -110,7 +117,12 @@ func (s *guardScene) pane(id, label, agent, name string) *fakes.Pane {
 	return pane
 }
 
-func (s *guardScene) setAgent(id, state string) { s.fake.Panes[id].Agent = &state }
+// setAgent sets a pane's agent state, under the fake's agents lock: tests call it from a timer during a settle.
+func (s *guardScene) setAgent(id, state string) {
+	s.fake.agents.Lock()
+	defer s.fake.agents.Unlock()
+	s.fake.Panes[id].Agent = &state
+}
 
 func (s *guardScene) file(name, suffix string) string {
 	path := filepath.Join(s.lanes, name, ".meta", guardLaneFiles[suffix])

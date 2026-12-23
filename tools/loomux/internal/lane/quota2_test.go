@@ -108,6 +108,9 @@ func TestMarkUntilATimeUntilClearedAndUpTo35Days(t *testing.T) {
 
 func TestMarkUntilATimeWithAnOffsetOrZ(t *testing.T) {
 	q := newQuotaCommand(t)
+	// Each until is seconds from asked, the time its ISO string is written, not from the check after the mark and list
+	// (several seconds on a slow, -race machine, #425).
+	asked := float64(time.Now().Unix())
 	for _, test := range []struct {
 		until string
 		at    float64
@@ -116,7 +119,7 @@ func TestMarkUntilATimeWithAnOffsetOrZ(t *testing.T) {
 			t.Fatal(marked)
 		}
 		rows := jsonRows(t, q.quota([]string{"list", "--json"}).stdout)
-		if len(rows) != 1 || math.Abs(rows[0]["until"].(float64)-(float64(time.Now().Unix())+test.at)) > 5 {
+		if len(rows) != 1 || math.Abs(rows[0]["until"].(float64)-(asked+test.at)) > 5 {
 			t.Errorf("%s: %v", test.until, rows)
 		}
 	}

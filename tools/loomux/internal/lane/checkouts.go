@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/entries"
 	"github.com/whirmill/loomatic/tools/loomux/internal/job"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/service"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -259,19 +261,32 @@ func ForwardedBase(repo, branch string, base *string) error {
 	}
 	if !existing {
 		if !own {
-			if tracked, _ := OriginBranch(repo, branch); tracked {
-				return Fail("--wt-branch %s exists on origin (origin/%s) and --base %s names another base: two "+
-					"candidate bases. Drop --base to track origin/%s, or pick another branch name; nothing was created",
-					branch, branch, *base, branch)
-			}
+			return onOriginAlready(repo, branch, *base)
 		}
 		return nil
 	}
+	return branchAt(repo, branch, *base, at)
+}
+
+// onOriginAlready refuses a forwarded start of a new branch origin already has with another --base: two candidate
+// bases (MakeWorktree would track origin's).
+func onOriginAlready(repo, branch, base string) error {
+	if tracked, _ := OriginBranch(repo, branch); tracked {
+		return Fail("--wt-branch %s exists on origin (origin/%s) and --base %s names another base: two "+
+			"candidate bases. Drop --base to track origin/%s, or pick another branch name; nothing was created",
+			branch, branch, base, branch)
+	}
+	return nil
+}
+
+// branchAt is the refusal of a forwarded start whose --wt-branch exists in repo at another commit than at, the commit
+// --base names (nil when the branch is absent or there).
+func branchAt(repo, branch, base, at string) error {
 	tip := commitOf(repo, "refs/heads/"+branch)
-	if tip != at {
+	if tip != "" && tip != at {
 		return Fail("--wt-branch %s already exists in %s at %s, and --base %s is %s: a forwarded start neither moves "+
 			"the branch nor ignores --base. Drop --base to reuse the branch as it is, or pick another branch name; "+
-			"nothing was created", branch, repo, cut(tip, 12), *base, cut(at, 12))
+			"nothing was created", branch, repo, cut(tip, 12), base, cut(at, 12))
 	}
 	return nil
 }
@@ -422,6 +437,35 @@ func RunningJobs() ([]*jsonvalue.Object, error) {
 	return out, nil
 }
 
+// ServiceIn is the loomux-service working in path here ("" for none): a record of either backend whose cwd lies in
+// path, its state neither stopped, gone nor exited. A LaneError when a state cannot be told (fail closed).
+func ServiceIn(path string) (string, error) {
+	for _, backend := range JobBackends {
+		core := entries.Service(backend)
+		for _, name := range core.Store.Names() {
+			data := core.Store.Read(name)
+			if data == nil || !Within(data.Value("cwd"), path) {
+				continue
+			}
+			state, _, err := serviceState(core, name, data)
+			if err != nil {
+				return "", Fail("loomux-service %s (%s) status failed: %s", name, backend, errText(err))
+			}
+			if state == "stopped" || strings.HasPrefix(state, "gone") || strings.HasPrefix(state, "exited") {
+				continue
+			}
+			return fmt.Sprintf("loomux-service %s (%s, %s in %s; stop: LOOMUX_BACKEND=%s loomux-service stop %s)", name,
+				backend, state, jsonvalue.Str(data.Value("cwd")), backend, name), nil
+		}
+	}
+	return "", nil
+}
+
+// serviceState is a service record's state (service.Core.StateOf; a seam).
+var serviceState = func(core *service.Core, name string, data service.Record) (string, bool, error) {
+	return core.StateOf(name, data)
+}
+
 // Within is whether path, resolved, is tree (resolved) or lies inside it.
 func Within(path any, tree string) bool {
 	text, ok := path.(string)
@@ -452,6 +496,11 @@ func CwdTaken(name, cwd string, down []string) (string, error) {
 			return "lane " + row.Lane, nil
 		}
 	}
+	return jobIn(cwd)
+}
+
+// jobIn is the running loomux-job here whose cwd is cwd or inside it ("" for none).
+func jobIn(cwd string) (string, error) {
 	jobs, err := RunningJobs()
 	if err != nil {
 		return "", err

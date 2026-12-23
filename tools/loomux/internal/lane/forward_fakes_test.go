@@ -81,10 +81,21 @@ func herdrForwardMain(args []string) int {
 		if os.Getenv("FAKE_NO_SAVED_SESSION") == "" {
 			box["session"] = saved
 		}
-		data, _ := json.Marshal([]any{box, map[string]any{"id": "def", "label": "off", "target": "me@off", "enabled": false, "session": "default"}})
+		hosts := []any{box, map[string]any{"id": "def", "label": "off", "target": "me@off", "enabled": false, "session": "default"}}
+		if os.Getenv("FAKE_BOX3") != "" { // a third saved machine: box2's peer, reached as me@box3 (placement, #407)
+			hosts = append(hosts, map[string]any{"id": "ghi", "label": "box3", "target": "me@box3", "enabled": true, "session": saved})
+		}
+		if os.Getenv("FAKE_SAVED_LOCAL") != "" { // a saved machine labeled like this one's reserved name
+			hosts = append(hosts, map[string]any{"id": "jkl", "label": "Local", "target": "me@local", "enabled": true, "session": saved})
+		}
+		data, _ := json.Marshal(hosts)
 		fmt.Println(string(data))
 		return 0
 	case cmd == "pane list":
+		if os.Getenv("FAKE_PANE_LIST_FAIL") != "" && os.Getenv("FAKE_ON_PEER") != "" { // box2's Herdr does not answer
+			fmt.Fprintln(os.Stderr, "herdr: cannot reach the server")
+			return 1
+		}
 		if os.Getenv("FAKE_BAD_PANE_LIST") != "" && os.Getenv("FAKE_ON_PEER") != "" {
 			return forwardOut(map[string]any{})
 		}
@@ -101,6 +112,9 @@ func herdrForwardMain(args []string) int {
 			rows = append(rows, map[string]any{"pane_id": id, "workspace_id": "w9", "agent_session": nil, "label": label})
 		}
 		if also := os.Getenv("FAKE_PEER_ALSO"); where != "local" && also != "" {
+			rows = append(rows, map[string]any{"pane_id": also, "workspace_id": "w9", "agent_session": nil})
+		}
+		if also := os.Getenv("FAKE_LOCAL_ALSO"); where == "local" && also != "" { // the lanes started here (their pane)
 			rows = append(rows, map[string]any{"pane_id": also, "workspace_id": "w9", "agent_session": nil})
 		}
 		return forwardOut(map[string]any{"panes": orEmptyList(rows)})

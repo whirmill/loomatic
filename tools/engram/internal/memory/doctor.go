@@ -56,8 +56,12 @@ func (a *app) doctor(root string, repo *Repo, scope string, staleDays int) (obje
 	}
 	counts := newObject()
 	var notes []note
+	notice := ""
 	for _, selected := range scopes {
 		store := storeInfo(root, repo, selected, false)
+		if selected == "project" {
+			notice = formerKeyNotice(store, repo)
+		}
 		rows := &Listing{app: a}
 		if exists(store.Dir) {
 			if rows, err = a.listing(root, store, nil); err != nil {
@@ -78,9 +82,13 @@ func (a *app) doctor(root string, repo *Repo, scope string, staleDays int) (obje
 	if err != nil {
 		return nil, err
 	}
-	return newObject("enabled", true, "read_only", true, "repository", repo.Name, "worktree", repo.Worktree,
+	result := newObject("enabled", true, "read_only", true, "repository", repo.Name, "worktree", repo.Worktree,
 		"notes", counts, "stale_days", staleDays, "dead_paths", dead, "unknown_commits", commits,
-		"stale_topics", staleTopics(notes, staleDays, a.now()), "near_duplicates", nearDuplicates(notes)), nil
+		"stale_topics", staleTopics(notes, staleDays, a.now()), "near_duplicates", nearDuplicates(notes))
+	if notice != "" {
+		result.Set("notice", notice)
+	}
+	return result, nil
 }
 
 // pureParts is PurePosixPath(path).parts.
@@ -446,6 +454,9 @@ func report(result object) string {
 	}
 	lines := []string{fmt.Sprintf("Engram doctor (read-only) for %s: %s notes.", str(get(result, "repository")),
 		strings.Join(parts, ", "))}
+	if result.Has("notice") {
+		lines = append(lines, "Note: "+str(get(result, "notice"))+".")
+	}
 	field := func(item any, key string) string { return str(get(item.(object), key)) }
 	sections := []struct {
 		key, heading string
