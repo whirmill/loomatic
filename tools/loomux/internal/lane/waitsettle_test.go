@@ -1,11 +1,12 @@
 package lane
 
-// #444 PR 1, after its review: a wait or watch settling (delivering an outcome of the send before) is never replaced,
-// the newer one takes its marker over and it ends as replaced only if it stops settling; a wait or watch released
-// while a send --no-wait checks it is no wait of its; a fan-out watch is settling from its first group's outcome, its
-// local child marks its markers too; a send's resume guard between Begin and Submit holds through the send before's
-// turn, a reloaded wait follows its record through it, and a guard that lifts or ends lets the real outcome through;
-// a watch's tracker keeps the send it judged; a stale marker's settling mark goes with it.
+// #444 PR 1, after its reviews: a new wait or watch replaces a running one, settling or not; a wait or watch settling
+// (delivering an outcome of the send before) when its lane is sent to re-arms that lane in its outcome, once its
+// markers are gone; a wait or watch released while a send --no-wait checks it is no wait of its; a fan-out watch is
+// settling from its first group's outcome, its local child marks its markers too; a send's resume guard between Begin
+// and Submit holds through the send before's turn, a reloaded wait follows its record through it, and a guard that
+// lifts or ends lets the real outcome through; a watch's tracker keeps the send it judged; a stale marker's settling
+// mark goes with it.
 
 import (
 	"fmt"
@@ -43,7 +44,7 @@ func exitedWithin(sleeper *exec.Cmd, d time.Duration) bool {
 	return waitUntil(d, func() bool { return pidExited(sleeper.Process.Pid) })
 }
 
-func TestANewWaitOrWatchLeavesASettlingOneToDeliverAndTakesItsMarkerOver(t *testing.T) {
+func TestANewWaitOrWatchReplacesARunningOneSettlingOrNot(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -59,121 +60,27 @@ func TestANewWaitOrWatchLeavesASettlingOneToDeliverAndTakesItsMarkerOver(t *test
 			{"wait", wait, []string{"lane", "wait", "lane-a", "--foreground"}, nil},
 			{"watch", watch, []string{"lane", "watch", "lane-a", "--foreground"}, []any{"lanes", []any{"lane-a"}, "by", own}},
 		} {
-			current := sendKeyAt(c.marker, "lane-a")
-			for _, settling := range []string{"on a send the lane was sent to since", "on the record's send", ""} {
+			for _, settling := range []bool{true, false} {
 				sleeper := groupSleeper(t, c.argv...)
 				pid := sleeper.Process.Pid
 				writeJSONFile(t, c.marker, jsonvalue.NewObject(append([]any{"pid", pid, "lane", "lane-a"}, c.fields...)...))
-				owed := settling == "on a send the lane was sent to since"
-				if settling != "" {
-					key := current
-					if owed {
-						key = SendKey(jsonvalue.NewObject("send_id", "the send before", "sent", 1.0))
-					}
-					writeJSONFile(t, SettlingMarker(c.marker), jsonvalue.NewObject("pid", pid, "keys",
-						jsonvalue.NewObject("lane-a", key)))
+				if settling {
+					writeJSONFile(t, SettlingMarker(c.marker), jsonvalue.NewObject("pid", pid))
 				}
-				os.WriteFile(result, []byte(fmt.Sprintf("%s %s\nRESULT: done\n", c.name, settling)), 0o644)
+				os.WriteFile(result, []byte(fmt.Sprintf("%s %v\nRESULT: done\n", c.name, settling)), 0o644)
 				code, out, errs := e.run(c.name, "lane-a", "--foreground", "--timeout-min", "0.02")
 				if code != 0 || !strings.Contains(out, "RESULT: done") {
-					t.Fatalf("%s (settling %q): %d %s %s", c.name, settling, code, out, errs)
+					t.Fatalf("%s (settling %v): %d %s %s", c.name, settling, code, out, errs)
 				}
 				replaced := jsonvalue.ReadObject(ReplacedMarker(c.marker))
-				told, _ := jsonvalue.Int(replaced.Value("pid"))
-				if owed && (exitedWithin(sleeper, 500*time.Millisecond) || told != int64(pid)) {
-					t.Errorf("the %s settling %s: stopped %v, told %v", c.name, settling, !processAlive(pid), replaced)
-				}
-				if !owed && !exitedWithin(sleeper, 5*time.Second) {
-					t.Errorf("the %s settling %q still runs: the newer one delivers the same outcome", c.name, settling)
+				if told, _ := jsonvalue.Int(replaced.Value("pid")); told != int64(pid) || !exitedWithin(sleeper, 5*time.Second) {
+					t.Errorf("the %s (settling %v) still runs or was not told: %v", c.name, settling, replaced)
 				}
 				os.Remove(ReplacedMarker(c.marker))
 				os.Remove(SettlingMarker(c.marker))
 			}
 		}
 	})
-}
-
-func TestHerdrAWaitArmedWhileTheFirstSettlesLeavesItToDeliverTheSendBefore(t *testing.T) {
-	f := newHerdrCLIFixture(t)
-	result := f.newTask("lane-v", "x")
-	os.WriteFile(result, []byte("first pass\nRESULT: done\n"), 0o644)
-	hold := f.base + "/settle-hold"
-	first := f.spawn([]string{"wait", "lane-v", "--foreground", "--timeout-min", "1"}, "FAKE_HOLD="+hold)
-	if !waitUntil(15*time.Second, func() bool {
-		return strings.Contains(strings.Join(f.lines(), "\n"), "herdr agent wait lane-v --until idle")
-	}) {
-		t.Fatalf("the wait never settled: %q", f.lines())
-	}
-	if sent := f.lane([]string{"send", "lane-v", "and the docs", "--no-wait"}); sent.code != 0 ||
-		!strings.Contains(sent.stdout, "No wait covers it") {
-		t.Fatal(sent)
-	}
-	second := f.spawn([]string{"wait", "lane-v", "--foreground", "--timeout-min", "1"}) // as the send says: arm one
-	markers := f.waitPids()
-	if len(markers) != 1 {
-		t.Fatalf("wait markers %v", markers)
-	}
-	marker := markers[0]
-	if !waitUntil(15*time.Second, func() bool {
-		pid, _ := jsonvalue.Int(jsonvalue.ReadObject(marker).Value("pid"))
-		return pid == int64(second.command.Process.Pid)
-	}) {
-		t.Fatalf("the second wait never armed: %v\n%s", jsonvalue.ReadObject(marker), fileText(f.state+"/lane/lane-v/.meta/log"))
-	}
-	time.Sleep(500 * time.Millisecond)
-	if !first.running() {
-		t.Fatalf("the settling wait was stopped: %s", first.wait(t, time.Second))
-	}
-	os.WriteFile(hold, nil, 0o644)
-	done := first.wait(t, 15*time.Second)
-	if done.code != 0 || !strings.Contains(done.stdout, result+" ends with 'RESULT: done'") {
-		t.Errorf("the first wait: %s", done)
-	}
-	time.Sleep(500 * time.Millisecond)
-	if !second.running() {
-		t.Errorf("the second wait ended: %s", second.wait(t, time.Second))
-	}
-	if pid, _ := jsonvalue.Int(jsonvalue.ReadObject(marker).Value("pid")); pid != int64(second.command.Process.Pid) {
-		t.Errorf("marker %v", jsonvalue.ReadObject(marker))
-	}
-	if exists(strings.TrimSuffix(marker, ".pid") + ".replaced") {
-		t.Error("the delivered wait left its replaced marker")
-	}
-}
-
-func TestAWaitOrWatchThatStopsSettlingEndsAsTheReplacementItDeferred(t *testing.T) {
-	dir := t.TempDir()
-	saved := ReplacedMarkers
-	t.Cleanup(func() { ReplacedMarkers = saved; stopMu.Lock(); Stopping, Delivering = false, false; stopMu.Unlock() })
-	var got []os.Signal
-	var mu sync.Mutex
-	restore := installStop(func(sig os.Signal) { mu.Lock(); got = append(got, sig); mu.Unlock() })
-	defer restore()
-	marker := dir + "/wait-x.replaced"
-	ReplacedMarkers = []string{dir + "/other.replaced", marker}
-	for _, c := range []struct {
-		name       string
-		pid        int
-		delivering bool
-		want       int
-	}{{"another process named", os.Getpid() + 1, false, 0}, {"delivering", os.Getpid(), true, 0},
-		{"named, settled no more", os.Getpid(), false, 1}} {
-		writeJSONFile(t, marker, jsonvalue.NewObject("pid", c.pid, "by", "lane wait"))
-		stopMu.Lock()
-		Stopping, Delivering = false, c.delivering
-		stopMu.Unlock()
-		mu.Lock()
-		got = nil
-		mu.Unlock()
-		stopIfReplaced()
-		if len(got) != c.want || (c.want == 1 && got[0] != syscall.SIGTERM) {
-			t.Errorf("%s: handler ran %v", c.name, got)
-		}
-	}
-	dropReplaced()
-	if exists(marker) {
-		t.Error("a delivered wait's replaced marker stays")
-	}
 }
 
 func TestARunningWaitOrWatchReleasedWhilePsRunsIsNoneAndAReplacedOneIsTheNewer(t *testing.T) {
@@ -568,6 +475,143 @@ func TestAWaitWithoutEventsHoldsTheSendItFollowsBetweenBeginAndSubmit(t *testing
 		r.wait(t, 20*time.Second)
 		if !strings.Contains(r.out, "timed out") || strings.Contains(r.out, "settled") {
 			t.Errorf("between Begin and Submit: %d %s %s", r.code, r.out, r.errs)
+		}
+	})
+}
+
+// aNewerSend is the record data with a send after the one it holds (as a send --no-wait's Begin writes it).
+func aNewerSend(t *testing.T, data []byte) []byte {
+	t.Helper()
+	record := jsonvalue.DecodeObject(string(data))
+	if record.Len() == 0 {
+		t.Fatalf("no record: %s", data)
+	}
+	sent, _ := jsonvalue.Float(record.Value("sent"))
+	record.Set("send_id", "a-newer-send")
+	record.Set("sent", sent+1)
+	record.Set("submitted", nil)
+	return []byte(jsonvalue.Dump(record))
+}
+
+func TestAWaitOrWatchSentToWhileSettlingReArmsThatLane(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.lane("lane-a", "idle")
+		result := e.assign("lane-a", "")
+		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
+		record := RecordFile("lane-a")
+		before := readBytes(t, record)
+		meta, _ := LaneMeta("lane-a")
+		savedWait, savedAfter, savedAny := waitMessage, afterWatch, anyForwarded
+		t.Cleanup(func() {
+			waitMessage, afterWatch, anyForwarded = savedWait, savedAfter, savedAny
+			Forwarded, Overlay, ForwardResult = nil, "", nil
+		})
+		var settling bool
+		send := func(marker string) { // a send --no-wait while it settles: it reads the mark set
+			settling = settlingPid(marker, int64(os.Getpid()))
+			swapFile(t, record, aNewerSend(t, before))
+		}
+		wait, _ := WaitMarker(meta, e.fake.Own)
+		waitMessage = func(lane string, minutes float64, note string, closeOnDone, checkpoints bool,
+			snapshot *jsonvalue.Object, view *View) string {
+			message := savedWait(lane, minutes, note, closeOnDone, checkpoints, snapshot, view)
+			send(wait)
+			return message
+		}
+		code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.02")
+		if code != 0 || !settling || !strings.Contains(out, "RESULT: done") ||
+			!strings.Contains(out, "lane-a was sent to while this wait delivered the outcome above: re-arm with "+
+				"lane wait lane-a.") {
+			t.Errorf("the wait (settling %v): %d %s %s", settling, code, out, errs)
+		}
+		swapFile(t, record, before)
+		waitMessage = savedWait
+		if code, out, _ := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.02"); code != 0 ||
+			strings.Contains(out, "was sent to while") {
+			t.Errorf("a wait not sent to while it settled: %s", out)
+		}
+
+		watch, _ := WatchMarker(meta, e.fake.Own)
+		for _, child := range []bool{false, true} {
+			swapFile(t, record, before)
+			os.WriteFile(result, []byte(fmt.Sprintf("watch %v\nRESULT: done\n", child)), 0o644)
+			anyForwarded = func([]string) bool {
+				if child { // a fan-out's local child: its trailer re-arms the lane for its parent
+					Forwarded, Overlay, ForwardResult = &Envelope{Local: true}, t.TempDir(), jsonvalue.NewObject()
+				}
+				return false
+			}
+			afterWatch = func() { send(watch) } // its markers were placed before it ran as a child
+			code, out, errs := e.run("watch", "lane-a", "--foreground", "--timeout-min", "0.02")
+			if code != 0 || !settling || !strings.Contains(out, "RESULT: done") ||
+				!strings.Contains(out, "\nRe-arm: lane watch lane-a --timeout-min 0.02") ||
+				strings.Contains(out, "nothing left to watch") {
+				t.Errorf("the watch (child %v, settling %v): %d %s %s", child, settling, code, out, errs)
+			}
+			if child {
+				rearm, _ := jsonvalue.List(ForwardResult.Value("rearm"))
+				left, _ := ForwardResult.Value("settled").(*jsonvalue.Object)
+				if len(rearm) != 1 || rearm[0] != "lane-a" || left == nil || left.Len() != 0 {
+					t.Errorf("the child's trailer: %v", ForwardResult)
+				}
+			}
+			Forwarded, Overlay, ForwardResult = nil, "", nil
+		}
+	})
+}
+
+func TestAFanOutWatchReArmsALocalLaneSentToWhileItSettled(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.lane("here-a", "idle")
+		e.assign("here-a", "")
+		e.lane("here-c", "idle")
+		e.assign("here-c", "")
+		record := RecordFile("here-a")
+		before := readBytes(t, record)
+		judged := SendKey(jsonvalue.DecodeObject(string(before)))
+		other := SendKey(jsonvalue.DecodeObject(string(readBytes(t, RecordFile("here-c")))))
+		meta, _ := LaneMeta("here-a")
+		parent, _ := WatchMarker(meta, e.fake.Own)
+		remote := jsonvalue.NewObject("machine", "box2", "backend", "herdr", "target", "box2")
+		savedPointer, savedCall, savedAny, savedFan := fanOutPointer, fanOutCall, anyForwarded, fanOutWatch
+		t.Cleanup(func() {
+			fanOutPointer, fanOutCall, anyForwarded, fanOutWatch = savedPointer, savedCall, savedAny, savedFan
+		})
+		fanOutPointer = func(lane string) *jsonvalue.Object {
+			if strings.HasPrefix(lane, "far") {
+				return remote
+			}
+			return nil
+		}
+		fanOutCall = func(target Target, command *Command, _ CallOptions) (*Answer, error) {
+			if target.Local { // the local child delivers here-a's and here-c's settled outcomes
+				return &Answer{Code: 0, Stdout: "lane watch: here-a: RESULT: done\nRe-arm: nothing left to watch",
+					Trailer: jsonvalue.NewObject("rearm", []any{}, "settled",
+						jsonvalue.NewObject("here-a", judged, "here-c", other))}, nil
+			}
+			return &Answer{Code: 0, Trailer: jsonvalue.NewObject("rearm", []any{"far-b"})}, nil
+		}
+		anyForwarded = func([]string) bool { return true }
+		for _, sent := range []bool{false, true} {
+			swapFile(t, record, before)
+			settling := false
+			fanOutWatch = func(lanes []string, minutes float64) (string, int, []*Pending) {
+				message, code, pending := FanOutWatch(lanes, minutes)
+				settling = settlingPid(parent, int64(os.Getpid()))
+				if sent { // a send --no-wait to here-a while the parent settled: it reads the parent's mark
+					swapFile(t, record, aNewerSend(t, before))
+				}
+				return message, code, pending
+			}
+			code, out, errs := e.run("watch", "here-a", "far-b", "here-c", "--foreground", "--timeout-min", "1")
+			want := "Re-arm: lane watch far-b --timeout-min 1"
+			if sent {
+				want = "Re-arm: lane watch here-a far-b --timeout-min 1"
+			}
+			if code != 0 || !settling || !strings.HasSuffix(strings.TrimSpace(out), want) ||
+				strings.Count(out, "Re-arm:") != 1 {
+				t.Errorf("sent %v (settling %v): %d %s %s", sent, settling, code, out, errs)
+			}
 		}
 	})
 }

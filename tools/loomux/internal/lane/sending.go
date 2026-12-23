@@ -259,9 +259,6 @@ func SendOrWait(args *SendArgs) (int, error) {
 	}
 	if replaced != nil {
 		Log(path, fmt.Sprintf("replaced the earlier wait pid=%d", *replaced))
-	} else if running != nil && settlingOwed(pidPath, running.PID) {
-		Log(path, fmt.Sprintf("the earlier wait pid=%d is delivering an outcome of the send before: left to it, "+
-			"not replaced", running.PID))
 	}
 	// thread: the copy re-runs this argv, which may name none (CODEX_THREAD_ID resolved it here; the Python's forked
 	// child kept it in memory).
@@ -365,14 +362,16 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue
 
 // Coverage is what a send --no-wait says of the caller's wait or watch on the lane (never another caller's), read
 // once the record holds the send (#444): it carries on (it follows the record's send), unless it is settling, already
-// delivering an outcome of the send before: then no wait covers this one.
+// delivering an outcome of the send before: then it wakes the caller with that outcome, and the caller re-arms (the
+// wait's message, the watch's Re-arm line, names the lane: its record moved while it settled).
 func Coverage(lane, who, pidPath string) string {
 	settling := ""
 	if running := RunningWait(pidPath, lane); running != nil {
 		if !running.Settling {
 			return fmt.Sprintf(" The armed wait (pid %d) carries on.", running.PID)
 		}
-		settling = fmt.Sprintf("your wait (pid %d)", running.PID)
+		settling = fmt.Sprintf(" Your wait (pid %d) is delivering the outcome of the send before and will wake you: "+
+			"when it does, re-arm: %s.", running.PID, RearmCommand(lane))
 	}
 	if LaneName.MatchString(lane) && Pointer(lane) == nil {
 		if meta, err := LaneMeta(lane); err == nil {
@@ -380,14 +379,14 @@ func Coverage(lane, who, pidPath string) string {
 				if running := RunningWatch(marker, lane); running != nil && !running.Settling {
 					return fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
 				} else if running != nil && settling == "" {
-					settling = fmt.Sprintf("your watch (pid %d)", running.PID)
+					settling = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and "+
+						"will wake you: when it does, re-arm with its Re-arm line (it names %s).", running.PID, lane)
 				}
 			}
 		}
 	}
 	if settling != "" {
-		return fmt.Sprintf(" No wait covers it: %s is already delivering an outcome of the send before; arm one: %s "+
-			"wait %s, or %s watch.", settling, Tool, lane, Tool)
+		return settling
 	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
 }
@@ -468,11 +467,10 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	restore := installStop(stopped)
 	os.MkdirAll(filepath.Dir(pidPath), 0o777)
 	writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
-	waitSettling = func(on bool) {
+	var settled *View // the settling round's view: the send it delivers an outcome of (#444)
+	waitSettling = func(on bool, view *View) {
 		markSettling(Moved(pidPath), on)
-		if !on {
-			stopIfReplaced() // a wait that stops settling honours the replacement it deferred (#444)
-		}
+		settled = view
 	}
 	defer func() { waitSettling = nil }()
 	ArmLive(args.Lane)
@@ -506,9 +504,13 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	}
 	Log(path, message)
 	releasePid()
+	if settled != nil && SentSince(settled) { // sent to while it settled: that send said this wait wakes the caller
+		rearm := SentWhileSettling(args.Lane)
+		Log(path, rearm)
+		message += "\n" + rearm
+	}
 	beginDelivering()
 	defer func() {
-		dropReplaced()
 		restore()
 		endDelivering()
 		clearCall()
@@ -541,20 +543,23 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	return exitCode, nil
 }
 
+// SentWhileSettling is what a settling wait adds to its outcome once its markers are gone, when its lane's record
+// holds a newer send than the one it delivers an outcome of: a send --no-wait told the caller it re-arms then (#444).
+func SentWhileSettling(lane string) string {
+	return fmt.Sprintf("%s lane %s was sent to while this wait delivered the outcome above: re-arm with %s.", MuxLabel(),
+		lane, RearmCommand(lane))
+}
+
 // SettlingMarker is where the wait or watch whose pid marker is at path says it is settling: delivering an outcome of
 // the send it judged, it follows no later send (#444). Its own file, so a replacement writing the pid marker is never
 // raced by a rewrite of it.
 func SettlingMarker(path string) string { return path + ".settling" }
 
-// markSettling sets (on) or clears this process's settling marker beside the pid marker at path: set, it names the
-// sends it delivers an outcome of (settlingKeys); one already set by this process is kept (a fan-out watch's local
-// child set it first, with the sends it judged).
+// markSettling sets (on) or clears this process's settling marker beside the pid marker at path.
 func markSettling(path string, on bool) {
 	marker := SettlingMarker(path)
 	if on {
-		if !settlingPid(path, int64(os.Getpid())) {
-			writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid(), "keys", settlingKeys(path)))
-		}
+		writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid()))
 		return
 	}
 	if record := readJSON(marker); record != nil {
@@ -586,54 +591,13 @@ func markSettlingFor(path string, pid int64, on bool) {
 	marker := SettlingMarker(path)
 	if on {
 		if !settlingPid(path, pid) {
-			writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid(), "keys", settlingKeys(path)))
+			writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid()))
 		}
 		return
 	}
 	if by, ok := jsonvalue.Int(readJSON(marker).Value("by")); ok && by == int64(os.Getpid()) {
 		os.Remove(marker)
 	}
-}
-
-// settlingKeys are the sends (SendKey) of the lanes the pid marker at path names ("lanes", else "lane"), as their
-// records hold them now: what a settling wait or watch delivers an outcome of.
-func settlingKeys(path string) *jsonvalue.Object {
-	record := readJSON(path)
-	lanes := jsonvalue.Strings(record.Value("lanes"))
-	if len(lanes) == 0 && record.Truthy("lane") {
-		lanes = []string{jsonvalue.Str(record.Value("lane"))}
-	}
-	keys := jsonvalue.NewObject()
-	for _, lane := range lanes {
-		keys.Set(lane, sendKeyAt(path, lane))
-	}
-	return keys
-}
-
-// sendKeyAt is lane's send (SendKey) as a settling mark beside the pid marker at path names it: the record beside the
-// marker (a wait's marker sits in its record's directory), else the lane's record (a watch's, as Watch.key reads it).
-func sendKeyAt(path, lane string) string {
-	if record := readJSON(filepath.Join(filepath.Dir(path), RecordName)); record != nil {
-		return SendKey(record)
-	}
-	return SendKey(ViewOf(lane, DefaultCaller, nil, false).Record)
-}
-
-// settlingOwed is whether the wait or watch pid, whose pid marker is at path, is settling on a send its lane's record
-// no longer holds: a newer one follows the record's send and would never deliver that outcome, so it is left to
-// deliver it (ReplaceRunning, WatchMain: #444). One settling on the record's send is replaced as before: the newer one
-// delivers the same outcome.
-func settlingOwed(path string, pid int64) bool {
-	if !settlingPid(path, pid) {
-		return false
-	}
-	keys, _ := readJSON(SettlingMarker(path)).Value("keys").(*jsonvalue.Object)
-	for _, lane := range keys.Keys() {
-		if sendKeyAt(path, lane) != jsonvalue.Str(keys.Value(lane)) {
-			return true
-		}
-	}
-	return false
 }
 
 // settlingPid is whether the settling marker beside the pid marker at path names pid.

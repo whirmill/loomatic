@@ -3,10 +3,10 @@ package lane
 // #444 PR 1: a running wait follows a send --no-wait to its lane (the record's send: its result file, its baseline),
 // and a wait or watch holds a settled lane between a send's Begin and its submission's answer, after an unconfirmed
 // one, and judges the original assignment again once a failed send restored it; send --no-wait says which of the
-// caller's waits or watches carries on, and that none does once it is delivering an outcome of the send before; a
-// wait on a lane of another machine keeps a marker of its caller's own. On the Rex and Herdr fakes in process (the
-// sends made before the run, their records swapped in while it runs, as a concurrent send writes them), the Herdr
-// CLI fake and the forwarding fixtures of both backends.
+// caller's waits or watches carries on, or that it delivers an outcome of the send before and wakes the caller to
+// re-arm; a wait on a lane of another machine keeps a marker of its caller's own. On the Rex and Herdr fakes in
+// process (the sends made before the run, their records swapped in while it runs, as a concurrent send writes them),
+// the Herdr CLI fake and the forwarding fixtures of both backends.
 
 import (
 	"fmt"
@@ -258,8 +258,8 @@ func TestSendNoWaitSaysWhichOfTheCallersWaitsCarriesOn(t *testing.T) {
 			t.Error("the caller's watch:", out)
 		}
 		writeJSONFile(t, SettlingMarker(watch), jsonvalue.NewObject("pid", watcher))
-		if out := send(); !strings.Contains(out, fmt.Sprintf("No wait covers it: your watch (pid %d) is already "+
-			"delivering an outcome of the send before", watcher)) {
+		if out := send(); !strings.Contains(out, fmt.Sprintf("Your watch (pid %d) is delivering the outcome of the "+
+			"send before and will wake you: when it does, re-arm with its Re-arm line (it names lane-a).", watcher)) {
 			t.Error("the caller's settling watch:", out)
 		}
 		wait, _ := WaitMarker(meta, own)
@@ -269,14 +269,14 @@ func TestSendNoWaitSaysWhichOfTheCallersWaitsCarriesOn(t *testing.T) {
 			t.Error("the caller's wait:", out)
 		}
 		writeJSONFile(t, SettlingMarker(wait), jsonvalue.NewObject("pid", waiter))
-		if out := send(); !strings.Contains(out, fmt.Sprintf("No wait covers it: your wait (pid %d) is already "+
-			"delivering", waiter)) {
+		if out := send(); !strings.Contains(out, fmt.Sprintf("Your wait (pid %d) is delivering the outcome of the "+
+			"send before and will wake you: when it does, re-arm: lane wait lane-a.", waiter)) {
 			t.Error("the caller's settling wait:", out)
 		}
 	})
 }
 
-func TestHerdrSendNoWaitSaysAWaitSettlingAnEarlierResultCoversItNot(t *testing.T) {
+func TestHerdrSendNoWaitSaysAWaitSettlingAnEarlierResultWakesTheCallerToReArm(t *testing.T) {
 	f := newHerdrCLIFixture(t)
 	result := f.newTask("lane-v", "x")
 	os.WriteFile(result, []byte("first pass\nRESULT: done\n"), 0o644)
@@ -291,9 +291,11 @@ func TestHerdrSendNoWaitSaysAWaitSettlingAnEarlierResultCoversItNot(t *testing.T
 	os.WriteFile(hold, nil, 0o644)
 	done := waiting.wait(t, 15*time.Second)
 	pid := waiting.command.Process.Pid
-	if sent.code != 0 || !strings.Contains(sent.stdout, fmt.Sprintf("No wait covers it: your wait (pid %d) is already "+
-		"delivering an outcome of the send before; arm one: lane wait lane-v, or lane watch.", pid)) ||
-		strings.Contains(sent.stdout, "carries on") || done.code != 0 || !strings.Contains(done.stdout, "ends with 'RESULT: done'") {
+	if sent.code != 0 || !strings.Contains(sent.stdout, fmt.Sprintf("Your wait (pid %d) is delivering the outcome of "+
+		"the send before and will wake you: when it does, re-arm: lane wait lane-v.", pid)) ||
+		strings.Contains(sent.stdout, "carries on") || done.code != 0 || !strings.Contains(done.stdout, "ends with 'RESULT: done'") ||
+		!strings.Contains(done.stdout, "lane-v was sent to while this wait delivered the outcome above: re-arm with "+
+			"lane wait lane-v.") {
 		t.Errorf("send %s\nwait %s", sent, done)
 	}
 	found, _ := os.ReadDir(f.state + "/lane/lane-v/.meta")

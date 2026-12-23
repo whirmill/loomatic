@@ -325,8 +325,9 @@ func WaitMessage(lane string, minutes float64, note string, closeOnDone, checkpo
 }
 
 // waitSettling, when set, marks the running wait's pid marker settling (on) or not: from then on it delivers an outcome
-// of the send it judged, so a send --no-wait it does not follow says no wait covers it (#444).
-var waitSettling func(on bool)
+// of the send it judged, so a send --no-wait it does not follow says the wait delivers that outcome (#444); view is
+// the settling round's (the send it judged), nil when not settling.
+var waitSettling func(on bool, view *View)
 
 // LaneWaitMessage lets the lane resume, runs the bounded wait and describes its outcome. A send to the lane while it
 // waits (send --no-wait, or a failed send's restore) changes its record: the wait follows the record's send from
@@ -361,11 +362,11 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 	// record before this check (the wait follows it); one that reads it set says no wait covers it.
 	settled := func() bool {
 		if waitSettling != nil {
-			waitSettling(true)
+			waitSettling(true, view)
 		}
 		if changed() {
 			if waitSettling != nil {
-				waitSettling(false)
+				waitSettling(false, nil)
 			}
 			return false
 		}

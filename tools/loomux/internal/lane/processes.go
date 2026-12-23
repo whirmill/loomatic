@@ -336,9 +336,7 @@ func WatchReplacedBy(lanes []string, markers []string) string {
 	return found
 }
 
-// ReplaceRunning stops the earlier wait on this lane (its whole process group), telling it what replaced it; one
-// settling on a send its lane was sent to since (settlingOwed, #444) is told, never stopped: it delivers its outcome,
-// and the new wait takes its pid marker over.
+// ReplaceRunning stops the earlier wait on this lane (its whole process group), telling it what replaced it.
 func ReplaceRunning(pidPath string, running *Running, by string) (*int64, error) {
 	if running == nil {
 		return nil, nil
@@ -350,9 +348,6 @@ func ReplaceRunning(pidPath string, running *Running, by string) (*int64, error)
 	}
 	if err := writeJSON(replaced, jsonvalue.NewObject("pid", pid, "by", by)); err != nil {
 		return nil, err
-	}
-	if settlingOwed(pidPath, pid) { // delivering an outcome of the send before: never stopped (#444)
-		return nil, nil // its replaced marker stays: it ends as replaced if it stops settling instead (stopIfReplaced)
 	}
 	pgid, err := sysGetpgid(int(pid))
 	if err == nil {

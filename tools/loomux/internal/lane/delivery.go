@@ -256,6 +256,17 @@ func RecordChange(view *View) func() bool {
 	}
 }
 
+// SentSince is whether the view's lane record holds another send (SendKey) now than the one it was read with: a send
+// while a wait or watch settled on that one (#444). Never for a view without a record kept, nor once the record is
+// gone (a lane closed on done).
+func SentSince(view *View) bool {
+	if view == nil || view.Directory == "" || view.Where == nil {
+		return false
+	}
+	now := CurrentAssignment(view.Directory, *view.Where)
+	return now != nil && SendKey(now) != SendKey(view.Record)
+}
+
 // ResumeHold is a reloaded send's resume guard (Tracker.Hold, #444): none once its submission was confirmed; while
 // its submission has no answer yet (between Begin and Submit) until it could still be answered and then resume;
 // after an unconfirmed one, ResumeMS from now, as a wait's own resume guard.

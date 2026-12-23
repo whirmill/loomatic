@@ -193,41 +193,6 @@ func stopLoop(channel chan os.Signal) {
 	}
 }
 
-// stopIfReplaced runs the stop handler, as SIGTERM would, when a replacement marker names this process: a wait or
-// watch a newer one left running while it settled (ReplaceRunning, WatchMain: #444) and that stopped settling (its
-// lane was sent to before it could deliver) ends as replaced, never as a second wait on the lane. Never while it
-// delivers, and at most once (Stopping).
-func stopIfReplaced() {
-	named := false
-	for _, marker := range ReplacedMarkers {
-		if pid, ok := jsonvalue.Int(readJSON(marker).Value("pid")); ok && pid == int64(os.Getpid()) {
-			named = true
-		}
-	}
-	if !named {
-		return
-	}
-	stopMu.Lock()
-	if len(stopHandlers) == 0 || Delivering || Stopping {
-		stopMu.Unlock()
-		return
-	}
-	Stopping = true
-	handler := stopHandlers[len(stopHandlers)-1]
-	stopMu.Unlock()
-	handler.run(syscall.SIGTERM)
-}
-
-// dropReplaced removes the replacement markers that name this process: a newer wait or watch left it running while it
-// settled, and it delivered (#444).
-func dropReplaced() {
-	for _, marker := range ReplacedMarkers {
-		if pid, ok := jsonvalue.Int(readJSON(marker).Value("pid")); ok && pid == int64(os.Getpid()) {
-			os.Remove(marker)
-		}
-	}
-}
-
 // beginDelivering sets Delivering (a stop signal from now on is a no-op); a stop already under way owns the process:
 // this goroutine waits for its exit.
 func beginDelivering() {

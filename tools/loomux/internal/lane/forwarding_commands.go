@@ -626,6 +626,7 @@ collect:
 		kept  any
 	}
 	var reporting []reportingEntry
+	settled := map[string]string{} // the local group's settled outcomes: lane: the send it judged
 	first := finished[0]
 	isFirst := func(item groupDone) bool { return item.label == first.label }
 	for _, item := range finished {
@@ -669,6 +670,13 @@ collect:
 				}
 			}
 		}
+		if delivered, ok := answer.Trailer.Value("settled").(*jsonvalue.Object); ok && item.label == "" {
+			for _, lane := range delivered.Keys() { // this machine's lanes: the parent's markers a send reads (#444)
+				if key, ok := delivered.Value(lane).(string); ok {
+					settled[lane] = key
+				}
+			}
+		}
 		reporting = append(reporting, reportingEntry{len(messages), kept})
 		messages = append(messages, strings.TrimRight(answer.Stdout, "\n"))
 		pending = append(pending, &Pending{answer, item.group, nil, item.label == "", Caller})
@@ -698,6 +706,7 @@ collect:
 				names = append(names, lane)
 			}
 		}
+		closing = &watchClosing{names, true, settled, minutes}
 		if len(names) > 0 {
 			messages = append(messages, fmt.Sprintf("Re-arm: %s watch %s --timeout-min %s", Tool,
 				strings.Join(names, " "), jsonvalue.FormatG(minutes)))
@@ -705,6 +714,9 @@ collect:
 			messages = append(messages, fmt.Sprintf("Re-arm: nothing left to watch (every lane settled or is gone): "+
 				"read the results, then close the accepted lanes (%s close <lane>).", Tool))
 		}
+	}
+	if !allLists {
+		closing = &watchClosing{nil, false, settled, minutes}
 	}
 	var shown []string
 	for _, message := range messages {
