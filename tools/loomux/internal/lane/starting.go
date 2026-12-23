@@ -31,6 +31,7 @@ type StartArgs struct {
 	Placement                               *jsonvalue.Object // the PLACEMENT record, kept in the lane's records
 	Placed                                  bool              // forwarded by placement: a start that created nothing there falls back here
 	Origin                                  string            // a placed start's normalized origin
+	BaseBundle                              *BaseBundle       // a placed start's --base bundle, made from its --cwd clone here
 	RouteTaken                              *jsonvalue.Object
 	KeepBrief                               *jsonvalue.Object
 	Announce                                func()
@@ -1260,8 +1261,10 @@ func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]str
 // is forwarded, holds the name and the branch until the target answers; the pointer replaces it once a lane of this
 // start (its nonce) runs there, even when the start then failed, and it goes when nothing ran there. A timeout or a
 // dropped connection leaves it pending: `lane status` resolves it, never a second start. A --base commit origin lacks
-// travels in a bundle from the clone of this process's working directory (MakeBaseBundle), only once the target says
-// --cwd there is a clone of that clone's origin and it speaks BundleInterface (BundleTarget).
+// travels in a bundle from the clone of this process's working directory (MakeBaseBundle; a placed start's only from
+// its --cwd clone here, made by placement), only once the target says --cwd there is a clone of that clone's origin
+// and it speaks BundleInterface (bundleTargetWhy); a placed start's target that refuses it created nothing there. A
+// placed start, and a placed lane's reroute, pass this machine's [billing] first.
 func ForwardStart(args *StartArgs) (int, error) {
 	if flat := FlatRecordNote(args.Name); flat != "" {
 		return 0, Fail("%s: %s", args.Name, flat)
@@ -1274,16 +1277,22 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var bundle *BaseBundle // the --base commit origin lacks, sent in the start's envelope (#407)
-	if args.WtBranch != "" && args.Base != nil {
+	bundle := args.BaseBundle // the --base commit origin lacks, sent in the start's envelope (#407)
+	// A placed start's bundle comes only from its --cwd clone, made by placement: never this process's own directory's
+	// (a base placement found on origin there needs none).
+	if !args.Placed && bundle == nil && args.WtBranch != "" && args.Base != nil {
 		here, _ := os.Getwd()
 		if bundle, err = MakeBaseBundle(here, args.WtBranch, *args.Base); err != nil {
 			return 0, err
 		}
-		if bundle != nil {
-			if err := BundleTarget(target, args.Cwd, bundle); err != nil {
-				return 0, err
+	}
+	if bundle != nil {
+		if why := bundleTargetWhy(target, args.Cwd, bundle); why != "" {
+			if args.Placed { // only the question of which repository --cwd is went there: nothing was created
+				return 0, &placedFallbackError{fmt.Sprintf("%s: its base cannot travel there in a bundle: %s",
+					target.Label, why)}
 			}
+			return 0, bundleRefusal(bundle.Ref, bundle.Commit, why)
 		}
 	}
 	session := ""
@@ -1375,7 +1384,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 				return CheckAnswer{}, Fail("%s", reason)
 			}
 		}
-		if args.Placed { // placement never loosens this machine's [billing]: checked here before anything is forwarded
+		// Placement never loosens this machine's [billing]: checked here before anything is forwarded, at a placed
+		// start and at a placed lane's reroute (its PLACEMENT record kept, #407).
+		if args.Placed || args.Placement != nil {
 			if _, err := CheckBilling(&args.RoleArgs, nil); err != nil {
 				return CheckAnswer{}, err
 			}

@@ -261,15 +261,22 @@ func ForwardedBase(repo, branch string, base *string) error {
 	}
 	if !existing {
 		if !own {
-			if tracked, _ := OriginBranch(repo, branch); tracked {
-				return Fail("--wt-branch %s exists on origin (origin/%s) and --base %s names another base: two "+
-					"candidate bases. Drop --base to track origin/%s, or pick another branch name; nothing was created",
-					branch, branch, *base, branch)
-			}
+			return onOriginAlready(repo, branch, *base)
 		}
 		return nil
 	}
 	return branchAt(repo, branch, *base, at)
+}
+
+// onOriginAlready refuses a forwarded start of a new branch origin already has with another --base: two candidate
+// bases (MakeWorktree would track origin's).
+func onOriginAlready(repo, branch, base string) error {
+	if tracked, _ := OriginBranch(repo, branch); tracked {
+		return Fail("--wt-branch %s exists on origin (origin/%s) and --base %s names another base: two "+
+			"candidate bases. Drop --base to track origin/%s, or pick another branch name; nothing was created",
+			branch, branch, base, branch)
+	}
+	return nil
 }
 
 // branchAt is the refusal of a forwarded start whose --wt-branch exists in repo at another commit than at, the commit

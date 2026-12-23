@@ -315,7 +315,7 @@ func buildParser() *parsed {
 	locator.Flag(&p.asJSON, "print the machine, origin, sources root and paths as JSON", "--json")
 	locator.Flag(&p.locateProbe, "with --json: add the machine's health (architecture, cores, load, memory) and the "+
 		"development .env file names of the one clone (names only), as placement asks (#407)", "--probe")
-	locator.Flag(&p.locateStartCwd, "", "--start-cwd").Suppress() // a base bundle's question (BundleTarget)
+	locator.Flag(&p.locateStartCwd, "", "--start-cwd").Suppress() // a base bundle's question (bundleTargetWhy)
 
 	p.clone.TimeoutMin = CloneTimeoutMin
 	cloner := p.command("clone", "make a repository's missing clone on a saved machine", true)

@@ -253,7 +253,7 @@ Tests: `tools/loomux/internal/dispatch/hosts_test.go`; its consumer, `tools/forg
 ### Lane placement
 
 `lane start` reads the registry when this machine's `config.toml` has a `[placement]` table (#407): its weighted order
-places review and ops lanes on this machine or a saved one, each choice printed as one `PLACEMENT: <lane> on <machine>
+places review, ops and writer lanes on this machine or a saved one, each choice printed as one `PLACEMENT: <lane> on <machine>
 (<why>); skipped ...` line and logged as a `place` row of the usage log; `--arch amd64|arm64` keeps only machines of
 that architecture (native, never emulated), `--local` keeps the lane here and `--machine` always wins. A saved machine
 labeled `local` (the table's name for this machine) refuses every start. Rex and Herdr place alike (the saved

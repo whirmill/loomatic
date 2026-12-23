@@ -241,14 +241,24 @@ func holder(kind, lane string, machine any, branch, path, origin string, known b
 // localOrigin is this machine's repository at path: its normalized network origin, known (a path here).
 func localOrigin(path string) (string, bool) { return shared.NormalizeRemote(GitOrigin(path)), true }
 
-// flightOrigin is the repository of a start in flight here: its checkout's origin, else the normalized origin its
-// entry records (a placement's reservation), else unknown; never the origin of whatever directory this process is in.
-func flightOrigin(entry *jsonvalue.Object) (string, bool) {
-	if cwd := entry.Str("cwd"); cwd != "" {
-		return localOrigin(cwd)
-	}
+// recordedOrigin is the normalized origin an entry records (a placed start's flight or pending pointer), known; none
+// recorded (an explicit --machine start's), null or malformed is unknown: it may be any repository (fail closed).
+func recordedOrigin(entry *jsonvalue.Object) (string, bool) {
 	if origin, valid := originOf(entry); valid && origin != "" {
 		return origin, true
+	}
+	return "", false
+}
+
+// flightOrigin is the repository of a start in flight here: the normalized origin its entry records (a placement's
+// reservation), else its absolute checkout's origin, else unknown; never the origin of whatever directory this
+// process is in (a relative cwd is unknown).
+func flightOrigin(entry *jsonvalue.Object) (string, bool) {
+	if origin, known := recordedOrigin(entry); known {
+		return origin, true
+	}
+	if cwd := entry.Str("cwd"); cwd != "" && filepath.IsAbs(cwd) {
+		return localOrigin(cwd)
 	}
 	return "", false
 }
@@ -281,8 +291,9 @@ func branchHolders(branch, lane string) []*jsonvalue.Object {
 	}
 	for _, row := range PendingPointers() {
 		if row.Lane != lane && row.Record.Str("branch") == branch {
+			origin, known := recordedOrigin(row.Record) // a placed start's; an explicit --machine one's is unknown
 			out = append(out, holder(holderPending, row.Lane, row.Record.Value("machine"), branch,
-				row.Record.Str("cwd"), "", false))
+				row.Record.Str("cwd"), origin, known))
 		}
 	}
 	for _, row := range FlightEntries(false) {
@@ -290,8 +301,9 @@ func branchHolders(branch, lane string) []*jsonvalue.Object {
 			continue
 		}
 		if row.Entry.Truthy("machine") {
+			origin, known := recordedOrigin(row.Entry) // a placed start's; an explicit --machine one's is unknown
 			out = append(out, holder(holderFlight, row.Lane, row.Entry.Value("machine"), branch, row.Entry.Str("cwd"),
-				"", false))
+				origin, known))
 		} else {
 			origin, known := flightOrigin(row.Entry)
 			out = append(out, holder(holderFlight, row.Lane, self, branch, row.Entry.Str("cwd"), origin, known))

@@ -246,7 +246,7 @@ func StartCwdOrigin(cwd string) (string, string, error) {
 }
 
 // LocateStartCwd is `lane locate --start-cwd <cwd> [--json]`, the coordinator's question before a base bundle
-// leaves (BundleTarget): the repository a start's --cwd is in here, by StartCwdOrigin, in the trailer's "checkout"
+// leaves (bundleTargetWhy): the repository a start's --cwd is in here, by StartCwdOrigin, in the trailer's "checkout"
 // ({machine, path, origin}). Exit 0, or 1 with the reason. Only here: --machine is refused.
 func LocateStartCwd(cwd, machine string, asJSON bool) (int, error) {
 	if machine != "" {
