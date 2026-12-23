@@ -164,7 +164,7 @@ func settledAndAside(t *testing.T, e *engine, args ...string) (string, string, [
 }
 
 func TestAWatchHoldsASettledLaneUntilTheSendsSubmissionAnswersAndAfterARestore(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		_, record, before, next := settledAndAside(t, e)
 		opened := w.count()

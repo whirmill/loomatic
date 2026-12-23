@@ -119,7 +119,8 @@ type wakes struct {
 }
 
 // fileWakes makes e's streams silent, the checkpoint backstop and watch tick checkpoint and tick seconds, and the
-// watchers open's (nil: this OS's, a stat poll standing in as native where it has no native one), counted.
+// watchers open's (nil: this OS's, a stat poll standing in as native where it has no native one or on a virtual engine,
+// whose clock a native watcher's system call would stop), counted.
 func fileWakes(t *testing.T, e *engine, checkpoint, tick float64, open func([]string) fileWatcher) *wakes {
 	w := &wakes{}
 	setConstants(t, map[string]any{"mux_lane.config.CHECKPOINT_BACKSTOP_S": checkpoint,
@@ -134,7 +135,7 @@ func fileWakes(t *testing.T, e *engine, checkpoint, tick float64, open func([]st
 	}
 	if open == nil {
 		open = func(paths []string) fileWatcher {
-			watcher := shared.NewFileWatcher(paths, false)
+			watcher := shared.NewFileWatcher(paths, e.virtual)
 			if watcher.Mode() == "poll" {
 				return standIn{watcher}
 			}
@@ -147,6 +148,13 @@ func fileWakes(t *testing.T, e *engine, checkpoint, tick float64, open func([]st
 		return &countedWatcher{fileWatcher: open(paths), closed: &w.closed}
 	}
 	t.Cleanup(func() { laneFileWatcher = before })
+	if e.virtual { // the bubble ends only once its goroutines did: each wake's closes its watcher as it ends
+		t.Cleanup(func() {
+			if !w.allClosed() {
+				t.Errorf("watchers opened %d, closed %d", w.opened.Load(), w.closed.Load())
+			}
+		})
+	}
 	return w
 }
 
@@ -187,6 +195,9 @@ func (e *engine) background(argv ...string) *ran {
 		r.at = time.Now()
 		close(r.done)
 	}()
+	if e.virtual { // the bubble ends only once its goroutines did: a run the test left ends at its own timeout
+		e.t.Cleanup(func() { <-r.done })
+	}
 	return r
 }
 
