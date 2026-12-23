@@ -80,6 +80,20 @@ if (( ZSH_HAS_TTY )) && (( ${+functions[antidote]} )); then
   antidote home >/dev/null
   ZSH="$REPLY/github.com/ohmyzsh/ohmyzsh"
   ZSH_CACHE_DIR="$ZSH/cache/"
+  # compinit's audit refuses group- or other-writable directories, which antidote would clone under a umask of 002:
+  # its commands that write (`antidote load` rebuilds through `antidote bundle`; install, update) run in a subshell
+  # without those bits, and so is its home made, which load would make in this shell. The session's umask stays, and
+  # a start with nothing to clone forks nothing. ~/.zshrc sourced again wraps a freshly sourced antidote again, and
+  # leaves one still wrapped as it is: copied onto _loomatic_antidote, the wrapper would call itself forever.
+  [[ -d "$REPLY" ]] || (umask go-w; command mkdir -p -- "$REPLY")
+  if [[ "${functions[antidote]}" != *_loomatic_antidote* ]] && functions -c antidote _loomatic_antidote; then
+    antidote() {
+      case "${1:-}" in
+        load | home | init | path | list | help | -* | "") _loomatic_antidote "$@" ;;
+        *) (umask go-w; _loomatic_antidote "$@") ;;
+      esac
+    }
+  fi
   # Plugins call compdef before the one compinit below: queue each call, replayed after it.
   typeset -ga _loomatic_compdefs=()
   compdef() { _loomatic_compdefs+=("${(j: :)${(q)@}}"); }
