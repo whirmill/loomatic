@@ -30,6 +30,10 @@ func init() {
 		time.Sleep(30 * time.Second)
 		return 0
 	}
+	forwardFakes["sleeper"] = func([]string) int { // a process of this run's for its end
+		time.Sleep(30 * time.Second)
+		return 0
+	}
 	forwardFakes["regrouped-sleeper"] = func([]string) int {
 		if syscall.Setpgid(0, 0) != nil {
 			return 1
@@ -57,11 +61,11 @@ func TestProcessesOfRefusesALeaderThisTestDidNotStart(t *testing.T) {
 	}
 }
 
-// started runs `sleep 30` in a session of its own with environ (and startedEntry), once its exec is done, killed and
-// reaped with the test.
-func started(t *testing.T, environ []string) *exec.Cmd {
+// started runs argv in a session of its own with environ (and startedEntry), once its exec is done (startedWith),
+// killed and reaped with the test.
+func started(t *testing.T, argv, environ []string) *exec.Cmd {
 	t.Helper()
-	command := exec.Command("/bin/sh", "-c", "sleep 30; :", "", "")
+	command := exec.Command(argv[0], argv[1:]...)
 	command.Env = append([]string{startedEntry}, environ...)
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
@@ -71,9 +75,8 @@ func started(t *testing.T, environ []string) *exec.Cmd {
 		command.Process.Kill()
 		command.Wait()
 	})
-	// Start returns once the exec began: until it set the new stack up Linux shows no environment, or this process's.
-	if !waitUntil(5*time.Second, func() bool { return slices.Contains(processEnviron(command.Process.Pid), startedEntry) }) {
-		t.Fatalf("pid %d never showed its own environment", command.Process.Pid)
+	if !waitUntil(5*time.Second, func() bool { return startedWith(command.Process.Pid, argv) }) {
+		t.Fatalf("pid %d never showed its own start", command.Process.Pid)
 	}
 	return command
 }
@@ -81,18 +84,46 @@ func started(t *testing.T, environ []string) *exec.Cmd {
 // startedEntry is the environment entry a started process shows once its exec is done (never this process's).
 const startedEntry = "LANE_TEST_STARTED=1"
 
-func TestProcessEnvironIsTheEnvironmentAProcessStartedWith(t *testing.T) {
-	command := started(t, []string{"PATH=" + gokit.SystemPath(), "PROBE_ONE=1", "PROBE_TWO=two words"})
-	environ := processEnviron(command.Process.Pid)
-	for _, entry := range []string{"PROBE_ONE=1", "PROBE_TWO=two words"} { // never the environment itself in a failure
-		if !slices.Contains(environ, entry) {
-			t.Errorf("%q not in the environment read (%d entries)", entry, len(environ))
+// sleepArgv is a process that never runs this binary (a program of its own on macOS, where /bin/sh is a shim that
+// starts another shell).
+var sleepArgv = []string{"/bin/sleep", "30"}
+
+// ownArgv is this binary as the sleeper fake, its arguments (ignored) an empty one included; they also tell its start
+// from this process's arguments.
+func ownArgv(t *testing.T) []string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []string{self, "sleeper", "", "two words", ""}
+}
+
+func TestProcessArgsAreTheExecutableAndArgumentsAProcessStartedWith(t *testing.T) {
+	for _, argv := range [][]string{ownArgv(t), sleepArgv} {
+		command := started(t, argv, []string{laneFakeEnv + "=sleeper", "PATH=" + gokit.SystemPath()})
+		executable, shown := processArgs(command.Process.Pid)
+		want, err := os.Stat(argv[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, err := os.Stat(executable); err != nil || !os.SameFile(info, want) {
+			t.Errorf("the executable read %q is not %s (%v)", executable, argv[0], err)
+		}
+		if !slices.Equal(shown, argv) { // its arguments only: never an environment entry in a failure
+			t.Errorf("%d arguments read, want %q", len(shown), argv)
 		}
 	}
-	for _, argument := range []string{"", "-c", "sleep 30; :"} { // its arguments, an empty one included, are not
-		if slices.Contains(environ, argument) {
-			t.Errorf("argument %q in the environment read", argument)
-		}
+}
+
+func TestOwnProcessIsAProcessOfThisRun(t *testing.T) {
+	ours := started(t, ownArgv(t), []string{laneFakeEnv + "=sleeper", runMark()})
+	foreign := started(t, sleepArgv, []string{"PATH=" + gokit.SystemPath()})
+	if !ownProcess(ours.Process.Pid) {
+		t.Error("this binary started with this run's mark is not this run's")
+	}
+	if ownProcess(foreign.Process.Pid) {
+		t.Error("a sleep started without this run's mark is this run's")
 	}
 }
 
@@ -100,8 +131,8 @@ func TestEndProcessesSparesASessionNotStartedWithThisRunsMark(t *testing.T) {
 	if home := os.Getenv(gokit.TestHome); home == "" || runMark() != gokit.TestHome+"="+home {
 		t.Fatalf("the run mark %q, not this run's home (gokit.Main sets %s)", runMark(), gokit.TestHome)
 	}
-	foreign := started(t, []string{"PATH=" + gokit.SystemPath()})
-	ours := started(t, []string{"PATH=" + gokit.SystemPath(), runMark()})
+	foreign := started(t, sleepArgv, []string{"PATH=" + gokit.SystemPath()})
+	ours := started(t, ownArgv(t), []string{laneFakeEnv + "=sleeper", runMark()})
 	if err := endProcesses(foreign.Process.Pid, true, false, 2*time.Second); err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -207,7 +206,8 @@ func endProcesses(leader int, session, held bool, timeout time.Duration) error {
 }
 
 // runMark marks what this test binary started: the run's own temporary home (gokit.Main sets it, after the package's
-// variables), which its fixtures' environments carry to every child; "" without one.
+// variables), which its fixtures' environments carry to every child; "" without one. Linux reads it in a process's
+// environment (ownProcess); macOS cannot, and takes the processes that run this binary instead.
 var runMark = sync.OnceValue(func() string {
 	if home := os.Getenv(gokit.TestHome); home != "" {
 		return gokit.TestHome + "=" + home
@@ -215,16 +215,11 @@ var runMark = sync.OnceValue(func() string {
 	return ""
 })
 
-// ownProcess is whether pid was started with this run's mark (processEnviron); never without a mark.
-func ownProcess(pid int) bool {
-	return runMark() != "" && slices.Contains(processEnviron(pid), runMark())
-}
-
 // processesOf are the processes of leader's session (or process group) that this test binary started, itself never.
 // Only leader's descendants carry its pid as their session or group while one of them lives (no pid is reused while
 // a session or group of that number exists), but once they all ended leader's pid may name another's: all of them are
-// this binary's while leader is known to be (held: this test's unreaped child, or started with this run's mark), else
-// only those started with that mark. A leader of 1 or less, this process or its own session or group is refused: a
+// this binary's while leader is known to be (held: this test's unreaped child, or one of this run's: ownProcess), else
+// only this run's. A leader of 1 or less, this process or its own session or group is refused: a
 // kill of every process the user owns, or the test's own.
 func processesOf(leader int, session, held bool) ([]int, error) {
 	if leader <= 1 || leader == os.Getpid() || leader == syscall.Getpgrp() {

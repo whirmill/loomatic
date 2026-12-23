@@ -174,7 +174,7 @@ func (s *spawned) stop(t *testing.T) {
 // end kills the run's session and reaps the run, then waits for the rest of its session that is this binary's to end
 // (processesOf), up to timeout. While the run is unreaped its pid is its own, so the whole session goes first: a child
 // that moved to a group of its own and holds the run's output pipes would keep its reap waiting. A run reaped before
-// (one that ended during the test) is not trusted by its pid any more: only the processes started with this run's mark.
+// (one that ended during the test) is not trusted by its pid any more: only this run's processes (ownProcess).
 func (s *spawned) end(timeout time.Duration) error {
 	pid := s.command.Process.Pid
 	deadline := time.Now().Add(timeout)
