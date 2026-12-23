@@ -63,8 +63,11 @@ func WaitsOn(command, lane string) bool {
 		regexp.MustCompile(`\blane\b.*\sforwarded\s+--interface\b`).MatchString(command)
 }
 
-// psCommand is `ps -ww -o command= -p PID`'s output (ok false when ps cannot run).
-func psCommand(pid int64) (string, bool) {
+// psCommand is psCommandOf (a seam: a test releases a wait's markers while ps runs).
+var psCommand = psCommandOf
+
+// psCommandOf is `ps -ww -o command= -p PID`'s output (ok false when ps cannot run).
+func psCommandOf(pid int64) (string, bool) {
 	code, out, _, err := runText([]string{"ps", "-ww", "-o", "command=", "-p", fmt.Sprint(pid)}, 10*time.Second, nil)
 	_ = code
 	if err != nil {
@@ -97,10 +100,12 @@ func runningRecord(raw string) *jsonvalue.Object {
 	return record
 }
 
-// Running is a live wait: its pid and the --until-file a wait from before #234 B9 recorded.
+// Running is a live wait: its pid, the --until-file a wait from before #234 B9 recorded, and whether it is settling
+// (delivering an outcome of the send it judged: it follows no later send, #444).
 type Running struct {
 	PID       int64
 	UntilFile any
+	Settling  bool
 }
 
 // stemOf is pid_path.name.rsplit(".", 1)[0].
@@ -117,31 +122,58 @@ func RunningWait(pidPath, lane string) *Running {
 	if lane == "" {
 		lane = stemOf(pidPath)
 	}
-	data, err := os.ReadFile(pidPath)
-	if err != nil {
+	for range markerReads {
+		data, err := os.ReadFile(pidPath)
+		if err != nil {
+			return nil
+		}
+		raw := string(data)
+		record := runningRecord(raw)
+		if record == nil {
+			return nil
+		}
+		pid, _ := jsonvalue.Int(record.Value("pid"))
+		command, ok := psCommand(pid)
+		if !ok {
+			return nil
+		}
+		target := lane
+		if record.Truthy("lane") {
+			target = jsonvalue.Str(record.Value("lane"))
+		}
+		if WaitsOn(command, target) {
+			settling := settlingPid(pidPath, pid)
+			if !settling && !markerHolds(pidPath, raw) {
+				continue // released (or replaced) while ps ran: its settling mark went with it (#444)
+			}
+			return &Running{pid, record.Value("until_file"), settling}
+		}
+		removeStale(pidPath, raw, pid)
 		return nil
-	}
-	raw := string(data)
-	record := runningRecord(raw)
-	if record == nil {
-		return nil
-	}
-	pid, _ := jsonvalue.Int(record.Value("pid"))
-	command, ok := psCommand(pid)
-	if !ok {
-		return nil
-	}
-	target := lane
-	if record.Truthy("lane") {
-		target = jsonvalue.Str(record.Value("lane"))
-	}
-	if WaitsOn(command, target) {
-		return &Running{pid, record.Value("until_file")}
-	}
-	if again, err := os.ReadFile(pidPath); err == nil && string(again) == raw {
-		os.Remove(pidPath)
 	}
 	return nil
+}
+
+// markerReads is how many times a running wait or watch's pid marker is read when it changes under the check.
+const markerReads = 3
+
+// markerHolds is whether the pid marker at path still holds raw: a wait or watch removes its marker before its
+// settling mark (releasePid, release), so a settling mark read unset beside a marker that still holds raw was unset.
+func markerHolds(path, raw string) bool {
+	again, err := os.ReadFile(path)
+	return err == nil && string(again) == raw
+}
+
+// removeStale removes the pid marker at path when it still holds raw, the marker of pid, a process gone or no longer
+// a wait: its settling mark too, when it names pid (#444).
+func removeStale(path, raw string, pid int64) {
+	if !markerHolds(path, raw) {
+		return
+	}
+	os.Remove(path)
+	if settlingPid(path, pid) {
+		os.Remove(SettlingMarker(path))
+	}
 }
 
 // AnyWait is a live wait armed on this lane here by any caller.
@@ -161,12 +193,13 @@ func AnyWait(lane string) *Running {
 	return nil
 }
 
-// RunningWatchInfo is a live watch: {pid, lane, lanes, by}.
+// RunningWatchInfo is a live watch: {pid, lane, lanes, by}, and whether it is settling (delivering what it found).
 type RunningWatchInfo struct {
-	PID   int64
-	Lane  string
-	Lanes []string
-	By    string
+	PID      int64
+	Lane     string
+	Lanes    []string
+	By       string
+	Settling bool
 }
 
 // RunningWatch is the live watch armed on this lane, if it still runs; a stale pid file is removed.
@@ -174,44 +207,49 @@ func RunningWatch(pidPath, lane string) *RunningWatchInfo {
 	if lane == "" {
 		lane = stemOf(pidPath)
 	}
-	data, err := os.ReadFile(pidPath)
-	if err != nil {
-		return nil
-	}
-	raw := string(data)
-	value, err := jsonvalue.DecodeString(raw)
-	record, ok := value.(*jsonvalue.Object)
-	if err != nil || !ok {
-		return nil
-	}
-	pid, ok := jsonvalue.Int(record.Value("pid"))
-	if _, isBool := record.Value("pid").(bool); !ok || isBool {
-		return nil
-	}
-	target := lane
-	if record.Truthy("lane") {
-		target = jsonvalue.Str(record.Value("lane"))
-	}
-	command, ok := psCommand(pid)
-	if !ok {
-		return nil
-	}
-	if WaitsOn(command, target) {
-		var lanes []string
-		items, _ := jsonvalue.List(record.Value("lanes"))
-		for _, item := range items {
-			if text, ok := item.(string); ok && text != "" {
-				lanes = append(lanes, text)
+	for range markerReads {
+		data, err := os.ReadFile(pidPath)
+		if err != nil {
+			return nil
+		}
+		raw := string(data)
+		value, err := jsonvalue.DecodeString(raw)
+		record, ok := value.(*jsonvalue.Object)
+		if err != nil || !ok {
+			return nil
+		}
+		pid, ok := jsonvalue.Int(record.Value("pid"))
+		if _, isBool := record.Value("pid").(bool); !ok || isBool {
+			return nil
+		}
+		target := lane
+		if record.Truthy("lane") {
+			target = jsonvalue.Str(record.Value("lane"))
+		}
+		command, ok := psCommand(pid)
+		if !ok {
+			return nil
+		}
+		if WaitsOn(command, target) {
+			settling := settlingPid(pidPath, pid)
+			if !settling && !markerHolds(pidPath, raw) {
+				continue // released (or replaced) while ps ran: its settling mark went with it (#444)
 			}
+			var lanes []string
+			items, _ := jsonvalue.List(record.Value("lanes"))
+			for _, item := range items {
+				if text, ok := item.(string); ok && text != "" {
+					lanes = append(lanes, text)
+				}
+			}
+			if len(lanes) == 0 {
+				lanes = []string{target}
+			}
+			by, _ := record.Value("by").(string)
+			return &RunningWatchInfo{pid, target, lanes, by, settling}
 		}
-		if len(lanes) == 0 {
-			lanes = []string{target}
-		}
-		by, _ := record.Value("by").(string)
-		return &RunningWatchInfo{pid, target, lanes, by}
-	}
-	if again, err := os.ReadFile(pidPath); err == nil && string(again) == raw {
-		os.Remove(pidPath)
+		removeStale(pidPath, raw, pid)
+		return nil
 	}
 	return nil
 }

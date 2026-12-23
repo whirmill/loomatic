@@ -239,7 +239,19 @@ acceptance.
   reported ("may still have been delivered") and waited on; a lane at a dialog gets nothing.
 - **Replacement.** A new wait of the same caller on the same target replaces the running one, which exits 5: not an
   event, no re-arm. The caller is the wait's terminal (`REX_BLOCK`, `HERDR_PANE_ID`), else `--as NAME`, else `default`;
-  another caller's wait is never replaced.
+  another caller's wait is never replaced, and one already delivering an outcome (settling) is replaced as any other.
+- **A send to a waited lane** (#444). `send --no-wait` keeps the caller's running wait or watch on the lane: both
+  follow the lane's assignment record, so from the send on they judge it (its result file, baseline and resume phase)
+  and never end on an outcome of the send before; a failed send's restored record is judged again as it was. The send
+  says which of the caller's waits carries on, or, when that wait is settling (already delivering an earlier outcome;
+  a watch over lanes here and on other machines from its first outcome), that it will wake the caller with that
+  outcome: do not arm one then (it would replace it), re-arm once it wakes you. Its outcome says so: a wait whose
+  lane's record holds a newer send adds `re-arm with lane wait <lane>`, a watch's `Re-arm:` line names every lane
+  whose record moved while it settled. Between the send's start and its submission's answer, the lane's settled screen is still the send before's turn,
+  even if it was seen working: a wait or watch following the send holds it back until the submission answers, or at
+  most its submit and resume time. A wait on another machine's lane keeps a marker per caller here, so two callers'
+  waits never replace each other. Without the event bus, a wait with no result file sees the send only once its
+  settle wait ends.
 - **Resume phase.** A wait first allows up to 20 s for the lane to start working, unless the send's submission was
   confirmed, so a wait armed right after answering a dialog never ends on the stale `blocked`.
 - **Never background a lane command with `&`**: a harness wakes on the exit of the command it runs, so such a wait

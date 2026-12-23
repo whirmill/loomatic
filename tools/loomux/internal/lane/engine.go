@@ -193,7 +193,23 @@ type Tracker struct {
 	Sighted         bool
 	judgedFiles     []fileStat
 	judged          bool
+	// Hold is a reloaded send's resume guard (#444): until then, unless the lane was seen working or blocked since,
+	// a settled lane (settled, failed, quiet, idle on a job) is the screen before the prompt, not the send's outcome.
+	Hold *time.Time
+	// HoldFirm is a hold of a send whose submission has no answer yet (between Begin and Submit): the lane seen working
+	// or blocked is then still the send before's turn, so only the hold's end lifts it.
+	HoldFirm bool
 }
+
+// HoldSend sets the tracker's resume guard for the send marker holds, read at now (ResumeHold): a firm one while its
+// submission has no answer yet.
+func (t *Tracker) HoldSend(marker *jsonvalue.Object, now time.Time) {
+	t.Hold = ResumeHold(marker, now)
+	t.HoldFirm = t.Hold != nil && marker.Value("submitted") == nil
+}
+
+// heldBack are the outcomes a resume guard holds back: a settled lane's.
+var heldBack = map[Outcome]bool{OutcomeSettled: true, OutcomeFailed: true, OutcomeQuiet: true, OutcomeIdleOnJob: true}
 
 // TrackerOptions are a Tracker's keyword arguments.
 type TrackerOptions struct {
@@ -260,6 +276,9 @@ func (t *Tracker) See(state, failure, pane string, when *time.Time, note string,
 	if pane != "" {
 		t.Pane = pane
 	}
+	if (state == "working" || state == "blocked") && !t.HoldFirm {
+		t.Hold = nil // the prompt is in: the guard is over
+	}
 	t.State, t.Error, t.Note = state, failure, note
 	if contains(SettledStates, state) {
 		if t.quietFrom == nil {
@@ -325,6 +344,10 @@ func (t *Tracker) Due() *time.Time {
 			copied := moment
 			due = &copied
 		}
+	}
+	if t.Hold != nil && (due == nil || t.Hold.Before(*due)) {
+		copied := *t.Hold // judged again once the guard is over
+		due = &copied
 	}
 	return due
 }
@@ -462,6 +485,12 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 		look.Dialog = t.Note
 	}
 	verdict := Judge(look)
+	if t.Hold != nil && !now.Before(*t.Hold) {
+		t.Hold = nil
+	}
+	if t.Hold != nil && verdict.Ends && heldBack[verdict.Kind] {
+		return Verdict{OutcomeIdle, false, t.State, nil} // not reported: the send's own outcome is still to come
+	}
 	if verdict.Ends && Once[verdict.Kind] {
 		t.Reported[string(verdict.Kind)] = true
 	}

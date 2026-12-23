@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -196,6 +197,7 @@ type Watch struct {
 	notes    []string
 	dropped  map[string]bool
 	trackers map[string]*Tracker
+	keys     map[string]string // each tracker's send (SendKey)
 	waker    *provider.Waker
 	held     *Held
 	told     []told
@@ -212,7 +214,7 @@ func NewWatch(lanes []string, minutes float64, who string) *Watch {
 	unwoken := 2.0
 	return &Watch{Lanes: unique(lanes), Who: who, views: map[string]*View{}, Minutes: minutes,
 		deadline: laneNow().Add(seconds(minutes * 60)), dropped: map[string]bool{}, trackers: map[string]*Tracker{},
-		waker: waker, held: &Held{Waker: waker, UnwokenTick: &unwoken}, Lines: map[string]string{}}
+		keys: map[string]string{}, waker: waker, held: &Held{Waker: waker, UnwokenTick: &unwoken}, Lines: map[string]string{}}
 }
 
 // unique is list(dict.fromkeys(items)).
@@ -257,23 +259,34 @@ func (w *Watch) groups() []string {
 	return local
 }
 
-// tracker is this machine's lane, followed across polls and events; a new send starts a new tracker.
+// tracker is this machine's lane, followed across polls and events; a new send (or its submission's answer, or a
+// failed send's restore) starts a new tracker. One started while the watch runs has the send's resume guard (#444):
+// between Begin and Submit, or after an unconfirmed submission, the lane's settled screen is not its outcome.
 func (w *Watch) tracker(lane string) (*Tracker, error) {
 	tracker := w.trackers[lane]
-	if tracker == nil || tracker.Since != w.sent(lane) {
-		view := ViewOf(lane, w.Who, nil, false)
+	if key := w.key(lane); tracker == nil || w.keys[lane] != key {
+		view := watchView(lane, w.Who, nil, false)
 		w.views[lane] = view
 		made, err := SpecTracker(WatchSpec(lane, view))
 		if err != nil {
 			return nil, err
 		}
+		if tracker != nil {
+			made.HoldSend(view.Marker(), laneNow())
+		}
 		tracker = made
-		w.trackers[lane] = tracker
+		w.trackers[lane], w.keys[lane] = tracker, SendKey(view.Record) // the send it judges, read once
 	}
 	return tracker, nil
 }
 
-func (w *Watch) sent(lane string) float64 { return SentTime(lane, nil) }
+// watchView is ViewOf as a watch's tracker reads it (a seam: a test sends to the lane between its two reads).
+var watchView = ViewOf
+
+// key is the lane's send as its record holds it now (SendKey; no provider call).
+func (w *Watch) key(lane string) string {
+	return SendKey(ViewOf(lane, DefaultCaller, nil, false).Record)
+}
 
 // watchEvent is one lane's outcome message, with its kind.
 type watchEvent struct{ kind, message string }
@@ -513,14 +526,12 @@ func (w *Watch) rounds() (string, int, error) {
 			return message, code, nil
 		}
 		var trackers []*Tracker
-		sends := map[string]float64{}
 		for _, lane := range local {
 			tracker, err := w.tracker(lane)
 			if err != nil {
 				return "", 0, err
 			}
 			trackers = append(trackers, tracker)
-			sends[tracker.Lane] = tracker.Since
 		}
 		seen := w.signature(local)
 		w.held.Paths = w.wakePaths(local)
@@ -533,8 +544,8 @@ func (w *Watch) rounds() (string, int, error) {
 			if !equalStrings(w.groups(), local) {
 				return true
 			}
-			for lane, since := range sends {
-				if w.sent(lane) != since {
+			for _, lane := range local {
+				if w.key(lane) != w.keys[lane] {
 					return true
 				}
 			}
@@ -561,7 +572,7 @@ func (w *Watch) rounds() (string, int, error) {
 				w.notes = append(w.notes, tracker.Lane+": "+tracker.Error)
 			}
 		}
-		if len(found) > 0 {
+		if found = w.settled(found); len(found) > 0 {
 			message, code := w.ended(w.localEvents(found))
 			return message, code, nil
 		}
@@ -570,6 +581,141 @@ func (w *Watch) rounds() (string, int, error) {
 			return message, code, nil
 		}
 	}
+}
+
+// watchClosing is what a watch's closing block re-arms, for watchArmed's check once its markers are gone (#444).
+type watchClosing struct {
+	rearm   []string          // the lanes its Re-arm line names
+	line    bool              // whether its message has one Re-arm line of its own (a fan-out's: every group's)
+	settled map[string]string // lane: the send (SendKey) of the settled outcome it delivers, lanes of this machine
+	minutes float64
+}
+
+// closing is the running watch's closing block (Watch.ended, FanOutWatch), nil before it ends on an outcome.
+var closing *watchClosing
+
+// keysObject is keys as a JSON object (a trailer's "settled").
+func keysObject(keys map[string]string) *jsonvalue.Object {
+	lanes := make([]string, 0, len(keys))
+	for lane := range keys {
+		lanes = append(lanes, lane)
+	}
+	sort.Strings(lanes)
+	object := jsonvalue.NewObject()
+	for _, lane := range lanes {
+		object.Set(lane, keys[lane])
+	}
+	return object
+}
+
+// sentWhileSettling re-arms, in message, every lane of the watch whose settled outcome it delivers and whose record
+// holds a newer send now: a send --no-wait while the watch settled told the caller its Re-arm line names that lane
+// (#444). Read once the watch's markers are gone: a send that read it settling changed its record before.
+func (c *watchClosing) sentWhileSettling(message string, lanes []string) string {
+	if c == nil {
+		return message
+	}
+	var moved []string
+	for _, lane := range lanes {
+		key, ok := c.settled[lane]
+		if !ok {
+			continue
+		}
+		if now := ViewOf(lane, DefaultCaller, nil, false).Record; now != nil && SendKey(now) != key {
+			moved = append(moved, lane)
+			Log(StatePath(lane, ".log"), "watch: sent to while it delivered a settled outcome: re-armed")
+		}
+	}
+	if len(moved) == 0 {
+		return message
+	}
+	named := map[string]bool{}
+	for _, lane := range append(append([]string(nil), c.rearm...), moved...) {
+		named[lane] = true
+	}
+	var names []string
+	for _, lane := range lanes {
+		if named[lane] {
+			names = append(names, lane)
+		}
+	}
+	if ForwardResult != nil {
+		ForwardResult.Set("rearm", stringsAny(names))
+		for _, lane := range moved {
+			delete(c.settled, lane)
+		}
+		ForwardResult.Set("settled", keysObject(c.settled))
+	}
+	line := fmt.Sprintf("Re-arm: %s watch %s --timeout-min %s", Tool, strings.Join(names, " "),
+		jsonvalue.FormatG(c.minutes))
+	if !c.line {
+		return message + "\n" + line
+	}
+	shown := splitLines(message)
+	for index := len(shown) - 1; index >= 0; index-- {
+		if strings.HasPrefix(shown[index], "Re-arm:") {
+			shown[index] = line
+			return strings.Join(shown, "\n")
+		}
+	}
+	return message + "\n" + line
+}
+
+// watchSettling, when set, marks the running watch's pid markers settling (on) or not (#444).
+var watchSettling func(on bool)
+
+// parentPid is this process's parent (a seam): the watch a local child runs for.
+var parentPid = os.Getppid
+
+// localParentMarkers are, in a fan-out's local child (a watch over lanes here and on other machines runs this
+// machine's lanes in one, its markers in its overlay), its parent watch's pid markers of lanes: the caller's, naming
+// the parent. The child marks them settling too, before it re-checks the records: a send --no-wait to one of them
+// reads them, never the child's (#444).
+func localParentMarkers(lanes []string) []string {
+	if Forwarded == nil || !Forwarded.Local {
+		return nil
+	}
+	parent := int64(parentPid())
+	var found []string
+	for _, lane := range lanes {
+		meta, err := LaneMeta(lane)
+		if err != nil {
+			continue
+		}
+		marker, err := WatchMarker(meta, Caller)
+		if err != nil {
+			continue
+		}
+		if pid, ok := jsonvalue.Int(readJSON(marker).Value("pid")); ok && pid == parent {
+			found = append(found, marker)
+		}
+	}
+	return found
+}
+
+// settled is what the watch delivers of found: it marks itself settling, then drops each lane whose record holds
+// another send than the one its tracker judged (sent to, or restored, since: its next round follows that send). A
+// send that read the mark unset changed its record before this check; one that reads it set says no wait covers it.
+func (w *Watch) settled(found []Found) []Found {
+	if len(found) == 0 {
+		return found
+	}
+	if watchSettling != nil {
+		watchSettling(true)
+	}
+	var kept []Found
+	for _, item := range found {
+		if w.key(item.Tracker.Lane) == w.keys[item.Tracker.Lane] {
+			kept = append(kept, item)
+		} else {
+			Log(StatePath(item.Tracker.Lane, ".log"), fmt.Sprintf("watch: %s of the send before dropped: the record "+
+				"changed", item.Verdict.Kind))
+		}
+	}
+	if len(kept) == 0 && watchSettling != nil {
+		watchSettling(false)
+	}
+	return kept
 }
 
 // summaryLine is one event in the watch's closing summary: the lane, its outcome and what to run.
@@ -623,8 +769,16 @@ func (w *Watch) ended(events []watchEvent) (string, int) {
 			others = append(others, lane)
 		}
 	}
+	delivered := map[string]string{}
+	for _, lane := range w.Lanes {
+		if key, ok := w.keys[lane]; ok && settled[lane] && !w.dropped[lane] {
+			delivered[lane] = key
+		}
+	}
+	closing = &watchClosing{others, true, delivered, w.Minutes}
 	if ForwardResult != nil {
 		ForwardResult.Set("rearm", stringsAny(others))
+		ForwardResult.Set("settled", keysObject(delivered))
 	}
 	plural := "s"
 	if len(w.told) == 1 {
@@ -871,13 +1025,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	release := func() {
 		for _, pidFile := range pidFiles {
-			if record := readJSON(pidFile); record != nil {
-				if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
-					if _, isBool := record.Value("pid").(bool); !isBool {
-						os.Remove(pidFile)
-					}
-				}
-			}
+			releaseMarker(pidFile)
 		}
 	}
 	stopped := func(sig os.Signal) {
@@ -902,6 +1050,15 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	ReplacedMarkers = replaced
 	restore := installStop(stopped)
+	watchSettling = func(on bool) {
+		for _, pidFile := range pidFiles {
+			markSettling(pidFile, on)
+		}
+		for _, marker := range localParentMarkers(lanes) { // a fan-out's local child: its parent's markers too
+			markSettlingFor(marker, int64(parentPid()), on)
+		}
+	}
+	defer func() { watchSettling = nil }()
 	for index, lane := range owned {
 		pidFile := pidFiles[index]
 		if os.MkdirAll(filepath.Dir(pidFile), 0o777) != nil {
@@ -925,7 +1082,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 			UsageRecord("arm", "target", lane, "caller", Caller, "kind", LaneRecord(lane).Value("kind"))
 		}
 	}
-	WatchLines, watchLineOrder = map[string]string{}, nil
+	WatchLines, watchLineOrder, closing = map[string]string{}, nil, nil
 	var pending []*Pending
 	var message string
 	var code int
@@ -947,6 +1104,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		clearCall()
 		return 0, err
 	}
+	message = closing.sentWhileSettling(message, lanes)
 	own, ended := WatchLines, watchLineOrder
 	for _, lane := range lanes { // each lane's own event; the others name the lanes that ended this watch
 		line, ok := own[lane]
