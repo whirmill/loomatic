@@ -225,6 +225,105 @@ func TestTheAccessOnlyShellPathFailsClosed(t *testing.T) {
 	}
 }
 
+// writeRecordText writes text as home's install record.
+func writeRecordText(t *testing.T, home, text string) string {
+	t.Helper()
+	record := filepath.Join(home, ".local/state/loomatic/installed.json")
+	if err := os.MkdirAll(filepath.Dir(record), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+// A record that still holds a former full install's pinned selection (#454) does not stop the shell path: it keeps
+// the pin, as the Go installer does under access-only (a later full install reapplies it), and writes the same record
+// and home as the Go installer, then changes nothing on a repeat.
+func TestTheAccessOnlyShellPathKeepsAFormerFullInstallsPin(t *testing.T) {
+	repo := fixtureRepo(t)
+	pin := "  \"pinned_components\": [\n    \"zsh\",\n    \"git\",\n    \"mux\",\n    \"nvim\"\n  ],\n"
+	repoLine := "  \"repo\": " + py.MustDumps(repo, py.DumpOptions{}) + ",\n"
+	for name, text := range map[string]string{
+		// The record of #454: an access-only install's, the pin a former full install left.
+		"access-only": "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n" + pin +
+			"  \"profile\": \"access-only\",\n" + repoLine + "  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n",
+		// A full install's own record (with a release binary source, which access-only drops).
+		"full": "{\n  \"binary_source\": \"release\",\n  \"components\": [\n    \"git\",\n    \"zsh\"\n  ],\n" +
+			"  \"format\": 1,\n" + pin + "  \"profile\": \"full\",\n" + repoLine +
+			"  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			goHome, shellHome, env := accessOnlyHomes(t)
+			records := map[string]string{"go": writeRecordText(t, goHome, text), "shell": writeRecordText(t, shellHome, text)}
+			for _, args := range [][]string{{"install", "--yes", "--profile", "access-only"}, {"install", "--yes"}} {
+				goRun := runSync(t, repo, env(goHome), args...)
+				shellRun := shellInstall(t, repo, env(shellHome), args...)
+				if goRun.code != 0 || shellRun.code != 0 {
+					t.Fatalf("%v: go %d, shell %d\n%s\n%s", args, goRun.code, shellRun.code, goRun.stderr,
+						shellRun.stderr)
+				}
+				if got, want := normalized(shellRun, shellHome), normalized(goRun, goHome); got != want {
+					t.Fatalf("%v output differs:\nshell:\n%s\ngo:\n%s", args, got, want)
+				}
+				if got, want := homeTree(t, shellHome), homeTree(t, goHome); !slices.Equal(got, want) {
+					t.Fatalf("%v home differs:\nshell %q\ngo    %q", args, got, want)
+				}
+				for which, record := range records {
+					data, err := os.ReadFile(record)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !strings.Contains(string(data), "  \"format\": 1,\n"+pin+"  \"profile\": \"access-only\",\n") {
+						t.Fatalf("%v: the %s record lost the pin:\n%s", args, which, data)
+					}
+				}
+			}
+		})
+	}
+}
+
+// What the shell path still refuses in a record, before it writes anything (#454): an overlay (the Go installer
+// refuses it too, until --overlay none forgets it), skipped Go commands (which entries stay needs the Go installer's
+// marker rules; dropping one would enable a skill whose command was never built) and a pin it cannot carry as the Go
+// installer writes it.
+func TestTheAccessOnlyShellPathRefusesARecordItCannotCarry(t *testing.T) {
+	repo := fixtureRepo(t)
+	head := "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n"
+	tail := "  \"profile\": \"access-only\",\n  \"repo\": \"/repo\",\n  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n"
+	for name, test := range map[string]struct{ record, message string }{
+		"overlay": {head + "  \"overlay\": {\n    \"path\": \"/overlay\"\n  },\n" + tail,
+			"remembers an overlay"},
+		"go_skipped": {head + "  \"go_skipped\": [\n    \"engram-memory\"\n  ],\n" + tail,
+			"lists components recorded without their Go commands"},
+		"a compact record": {`{"components": ["bash-login", "zsh"], "format": 1, "pinned_components": ["zsh"], ` +
+			`"profile": "access-only", "repo": "/repo", "time": "2026-12-12T10:00:00+00:00"}` + "\n",
+			"holds a pinned selection the access-only shell path cannot carry"},
+		"a pin that is no list of names": {head + "  \"pinned_components\": \"zsh\",\n" + tail,
+			"holds a pinned selection the access-only shell path cannot carry"},
+		"an empty pin": {head + "  \"pinned_components\": [],\n" + tail,
+			"holds a pinned selection the access-only shell path cannot carry"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, home, env := accessOnlyHomes(t)
+			record := writeRecordText(t, home, test.record)
+			result := shellInstall(t, repo, env(home), "install", "--yes", "--profile", "access-only")
+			if result.code != 1 || !strings.Contains(result.stderr, "bootstrap error: "+record+" "+test.message) ||
+				!strings.Contains(result.stderr, "installer/sync install --yes") {
+				t.Fatalf("%d\n%s", result.code, result.stderr)
+			}
+			if data, _ := os.ReadFile(record); string(data) != test.record {
+				t.Fatalf("the record changed:\n%s", data)
+			}
+			entries, _ := os.ReadDir(home)
+			if len(entries) != 1 || entries[0].Name() != ".local" {
+				t.Fatalf("written: %v", entries)
+			}
+		})
+	}
+}
+
 // The shell path's lists are the manifest's file sync roots of zsh and bash-login (in order, .hushlogin on macOS
 // only) and the profile's manual prerequisites.
 func TestTheAccessOnlyShellPathFollowsTheManifestAndTheProfile(t *testing.T) {
