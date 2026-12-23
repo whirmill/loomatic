@@ -311,11 +311,18 @@ every machine, still without an ending outcome.
 **One watch per coordinator** (#444): `lane watch --mine` names no lane. It follows every open lane whose coordinator
 is the caller's pane (as `lane status` counts its own: no orphan, no lane of a sub-coordinator below it), here and on
 other machines, and looks about once a second for lanes started or forwarded since: a lane started while it runs joins
-it (before its first send it owes nothing, so it never fires on a fresh lane) and its outcome comes from the same watch;
-on another machine the watch of that machine starts again with its new lanes (the forwarded watch it was, so no
-interface change; a stopped one delivered nothing, its outcome comes from the next). A closed lane is dropped (noted
-`closed: dropped`); once none is left it exits 0 with `none of your lanes is open any more`, and armed with none it
-exits 0 at once. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a background wait is never replaced:
+it once its start is done (not while its record is still `starting`: a bare pane or a startup dialog is no outcome;
+before its first send it owes nothing, so it never fires on a fresh lane) and its outcome comes from the same watch; a
+start forwarded here by another machine's coordinator is never the caller's, whatever its pane id. On another machine
+the watch of that machine starts again with its new lanes (the forwarded watch it was; a
+stopped one delivered nothing, its outcome comes from the next, reported once per machine). Each machine's watch,
+this machine's included, carries the optional envelope field `hold_sends` (the interface is unchanged: a target that
+does not know it watches as before): its first look at a send made within its submit and resume time whose submission has no answer
+yet, or no confirmation, holds the lane as the watch that saw the send would, so a machine's watch started again never
+takes the screen before the prompt for the send's outcome. A machine whose watch fails (not a refusal) is reported (exit 1) and its lanes stay in the `Re-arm:`
+line. A closed lane is dropped (noted `closed: dropped`); once none is left it exits 0 with `none of your lanes is open
+any more`, and armed with none it exits 0 at once. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a
+background wait is never replaced:
 
 1. start the lanes (foreground), then arm one background `lane watch --mine`;
 2. every later start, and every send to one of your lanes with `--no-wait`, runs in the foreground: the send says
@@ -324,7 +331,10 @@ exits 0 at once. Its `Re-arm:` line is `lane watch --mine` again. The pattern, s
 
 Another `lane watch --mine` of the caller replaces it (exit 5), settling or not; so does an explicit `lane watch <a> <b>
 …` naming every lane it follows, while one naming fewer is refused (it would drop the others). A lane sent to while it
-delivered its outcome is named in its `Re-arm:` line (`still to report: <lanes>`), local or on another machine. An explicit watch stays the form for
+delivered its outcome is named in its `Re-arm:` line (`still to report: <lanes>`), local or on another machine (this
+machine notes the last send it forwarded to each lane there, before the send reads the watch's markers), and so is a
+lane started after its last look. A `send --no-wait` to another machine's lane names the caller's wait on it here, or
+its `--mine` watch here, carrying on or settling, instead of that machine's `No wait is armed`. An explicit watch stays the form for
 lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
 (one per lane).
 

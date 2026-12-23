@@ -55,13 +55,22 @@ func mineOf(record *jsonvalue.Object, panes []string) bool {
 	return ok && coordinator != "" && contains(panes, coordinator)
 }
 
+// mineHere is whether a start record of this machine is an open lane of panes': its coordinator is one of them on this
+// machine (not a start forwarded from another one, whose pane ids repeat: w1:p1 on every Herdr server), and its harness
+// is up (a start still `starting` has a bare pane: its agent missing, or a startup dialog `start` answers, is no
+// outcome). The start's last write, which drops `starting`, moves mineStamp: the watch joins it then.
+func mineHere(record *jsonvalue.Object, panes []string) bool {
+	return !record.Truthy("machine") && !record.Truthy("coordinator_machine") && !record.Truthy("starting") &&
+		mineOf(record, panes)
+}
+
 // MineLanes are the open lanes whose coordinator is one of panes, as `lane status` counts its own (no orphan, no
-// lane of a sub-coordinator below it): this machine's start records and the pointers to lanes on other machines,
-// sorted.
+// lane of a sub-coordinator below it): this machine's start records (mineHere) and the pointers to lanes on other
+// machines, sorted.
 func MineLanes(panes []string) []string {
 	found := map[string]bool{}
 	for _, pair := range LaneRecords(".lane") {
-		if !pair.Record.Truthy("machine") && mineOf(pair.Record, panes) {
+		if mineHere(pair.Record, panes) {
 			found[pair.Lane] = true
 		}
 	}
@@ -109,14 +118,47 @@ func MineCoverage(lane, who string) *RunningWatchInfo {
 		return nil
 	}
 	panes := jsonvalue.Strings(readJSON(marker).Value("panes"))
-	record := watchPointer(lane)
-	if record == nil && exists(StatePath(lane, ".lane")) {
-		record = LaneRecord(lane)
-	}
-	if record == nil || !mineOf(record, panes) {
+	if record := watchPointer(lane); record != nil {
+		if mineOf(record, panes) {
+			return running
+		}
 		return nil
 	}
-	return running
+	if exists(StatePath(lane, ".lane")) && mineHere(LaneRecord(lane), panes) {
+		return running
+	}
+	return nil
+}
+
+// forwardedSendName is the file, in a lane of another machine's directory here, that holds the last send this machine
+// forwarded it.
+const forwardedSendName = "forwarded-send.json"
+
+// NoteForwardedSend records sendID as the last send this machine forwarded to lane, before the send reads the
+// caller's watch markers: a --mine watch over machines that delivers the lane's settled outcome then re-arms it
+// (watchClosing.sentWhileSettling).
+func NoteForwardedSend(lane, sendID string) {
+	meta, err := LaneMeta(lane)
+	if err != nil || sendID == "" {
+		return
+	}
+	writeJSON(filepath.Join(meta, forwardedSendName), jsonvalue.NewObject("send_id", sendID))
+}
+
+// ForwardedSend is the last send this machine forwarded to lane ("" for none recorded).
+func ForwardedSend(lane string) string {
+	meta, err := LaneMeta(lane)
+	if err != nil {
+		return ""
+	}
+	id, _ := readJSON(filepath.Join(meta, forwardedSendName)).Value("send_id").(string)
+	return id
+}
+
+// sendIDOf is the send id a SendKey holds ("" for none).
+func sendIDOf(key string) string {
+	id, _ := jsonvalue.DecodeObject(key).Value("send_id").(string)
+	return id
 }
 
 // mineFollow is what a --mine watch keeps across the rounds of its watch on this machine.
@@ -257,6 +299,14 @@ func outcomeOf(answer *Answer) bool {
 	return ok
 }
 
+// watchFailed is whether a machine's watch failed there rather than ended: not reached, refused, or an exit with
+// no outcome (its trailer names no re-arm: a lane error there). A watch that ends with no outcome and exit 0 has
+// no lane left there.
+func watchFailed(item groupDone) bool {
+	answer := item.answer
+	return item.err != "" || answer == nil || answer.Refused() != "" || (answer.Code != 0 && !outcomeOf(answer))
+}
+
 // fanOutMine is a --mine watch over machines: one `watch --foreground` per machine (this machine's lanes in a local
 // child), each started again with its new lanes when they change (a lane started there, or closed); the first outcome
 // ends the others. A stopped watch's outcome was never delivered: its cursors stay, the next watch reports it.
@@ -293,6 +343,7 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 		argv := append(append([]string{"watch"}, names...), "--foreground", "--timeout-min", jsonvalue.FormatG(left))
 		command := NewCommand(append(argv, asCaller(Caller)...)...)
 		command.Lanes, command.Expect, command.Held, command.Who = names, expect, true, Caller
+		command.HoldSends = true // started again whenever its lanes change: its first looks hold a send in flight
 		launched++
 		go func() {
 			started := func(process *exec.Cmd, stdin io.WriteCloser) {
@@ -364,6 +415,8 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 	ticker := time.NewTicker(seconds(MinePollS))
 	defer ticker.Stop()
 	var finished []groupDone
+	told := map[string]bool{} // the machines whose outcome it reports: one each (a watch stopped as it answered, and the
+	// one started after it, may both answer with the same undelivered outcome)
 	ending := "" // why it ends without an outcome: "timeout" or "empty"
 	for finished == nil && ending == "" {
 		select {
@@ -371,9 +424,9 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 			received++
 			group := groups[item.done.label]
 			running := group != nil && group.gen == item.gen && !group.ended
-			failed := item.done.err != "" || (item.done.answer != nil && item.done.answer.Refused() != "")
-			if outcomeOf(item.done.answer) || (running && failed) {
+			if outcomeOf(item.done.answer) || (running && watchFailed(item.done)) {
 				finished = []groupDone{item.done}
+				told[item.done.label] = true
 				if running {
 					delete(groups, item.done.label)
 				}
@@ -434,8 +487,9 @@ gather:
 		select {
 		case item := <-done:
 			received++
-			if finished != nil && outcomeOf(item.done.answer) {
+			if finished != nil && outcomeOf(item.done.answer) && !told[item.done.label] {
 				finished = append(finished, item.done)
+				told[item.done.label] = true
 			}
 		case <-collect:
 			break gather
@@ -459,7 +513,7 @@ gather:
 	for _, lane := range current {
 		rearm[lane] = true
 	}
-	settled := map[string]string{} // the local child's settled outcomes: lane: the send it judged (FanOutWatch's)
+	settled := map[string]string{} // the settled outcomes it delivers: lane: the send its machine's watch judged
 	for _, item := range finished {
 		where := orDefault(item.label, "this machine")
 		if item.err != "" {
@@ -468,11 +522,23 @@ gather:
 			continue
 		}
 		answer := item.answer
+		if answer == nil {
+			messages = append(messages, fmt.Sprintf("%s watch on %s: no answer; its lanes (%s) are not watched", Tool,
+				where, strings.Join(item.group, ", ")))
+			code = 1
+			continue
+		}
 		if answer.Refused() != "" {
 			for _, lane := range item.group {
 				delete(rearm, lane)
 			}
 			messages = append(messages, fmt.Sprintf("%s watch on %s: %s", Tool, where, LastError(answer)))
+			code = 1
+			continue
+		}
+		if !outcomeOf(answer) { // it failed there (watchFailed): its lanes are still to watch
+			messages = append(messages, fmt.Sprintf("%s watch on %s: %s; its lanes (%s) are not watched", Tool, where,
+				LastError(answer), strings.Join(item.group, ", ")))
 			code = 1
 			continue
 		}
@@ -485,9 +551,10 @@ gather:
 				delete(rearm, lane)
 			}
 		}
-		if delivered, ok := answer.Trailer.Value("settled").(*jsonvalue.Object); ok && item.label == "" {
-			for _, lane := range delivered.Keys() { // this machine's lanes: the markers here a send reads (#444)
-				if key, ok := delivered.Value(lane).(string); ok {
+		if delivered, ok := answer.Trailer.Value("settled").(*jsonvalue.Object); ok {
+			// the markers here a send reads (#444); a lane of another machine's: the send its machine judged
+			for _, lane := range delivered.Keys() {
+				if key, ok := delivered.Value(lane).(string); ok && contains(item.group, lane) {
 					settled[lane] = key
 				}
 			}

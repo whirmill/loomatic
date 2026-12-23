@@ -322,6 +322,10 @@ func mineAcrossMachines(t *testing.T, m mineMachines) {
 		if sent.code != 0 || !strings.Contains(sent.stdout, fmt.Sprintf("Your watch (pid %d) carries on.", pid)) {
 			t.Errorf("send to %s: %s", name, sent)
 		}
+		// the send this machine forwarded, as the watch re-arms a lane sent to while it delivered its outcome
+		if noted, _ := jsonvalue.ReadObject(m.lanes + "/" + name + "/.meta/" + forwardedSendName).Value("send_id").(string); noted == "" {
+			t.Errorf("no forwarded send noted for %s", name)
+		}
 		time.Sleep(3 * time.Second) // its machine's watch (re)started
 		if !watch.running() {
 			t.Fatalf("it ended after %s: %s", name, watch.wait(t, time.Second))

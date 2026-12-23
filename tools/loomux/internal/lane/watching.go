@@ -267,7 +267,8 @@ func (w *Watch) groups() []string {
 
 // tracker is this machine's lane, followed across polls and events; a new send (or its submission's answer, or a
 // failed send's restore) starts a new tracker. One started while the watch runs has the send's resume guard (#444):
-// between Begin and Submit, or after an unconfirmed submission, the lane's settled screen is not its outcome.
+// between Begin and Submit, or after an unconfirmed submission, the lane's settled screen is not its outcome; a first
+// one too in a --mine watch's per-machine watch while that send is recent (recentHold).
 func (w *Watch) tracker(lane string) (*Tracker, error) {
 	tracker := w.trackers[lane]
 	if key := w.key(lane); tracker == nil || w.keys[lane] != key {
@@ -279,11 +280,33 @@ func (w *Watch) tracker(lane string) (*Tracker, error) {
 		}
 		if tracker != nil || (w.mine != nil && w.mine.adopted[lane]) {
 			made.HoldSend(view.Marker(), laneNow())
+		} else if Forwarded != nil && Forwarded.HoldSends {
+			recentHold(made, view.Marker(), laneNow())
 		}
 		tracker = made
 		w.trackers[lane], w.keys[lane] = tracker, SendKey(view.Record) // the send it judges, read once
 	}
 	return tracker, nil
+}
+
+// recentHold is the first tracker's resume guard of a --mine watch's per-machine watch (Envelope.HoldSends: it is
+// started again whenever a lane there starts or closes, its trackers first ones, #444): a send made within
+// SubmitMS+ResumeMS whose submission is unanswered (between Begin and Submit) or unconfirmed holds its lane as the
+// tracker that saw the send would, never past that bound; an older send is judged at once. Any other watch judges a
+// lane at its first look as it is.
+func recentHold(tracker *Tracker, marker *jsonvalue.Object, now time.Time) {
+	sent := floatOf(marker.Value("time"))
+	if sent <= 0 {
+		return
+	}
+	bound := time.Unix(0, int64(sent*1e9)).Add(time.Duration(SubmitMS+ResumeMS) * time.Millisecond)
+	if !now.Before(bound) {
+		return
+	}
+	tracker.HoldSend(marker, now)
+	if tracker.Hold != nil && tracker.Hold.After(bound) {
+		tracker.Hold = &bound
+	}
 }
 
 // watchView is ViewOf as a watch's tracker reads it (a seam: a test sends to the lane between its two reads).
@@ -633,9 +656,12 @@ func keysObject(keys map[string]string) *jsonvalue.Object {
 
 // sentWhileSettling re-arms, in message, every lane of the watch whose settled outcome it delivers and whose record
 // holds a newer send now: a send --no-wait while the watch settled told the caller its Re-arm line names that lane
-// (#444). Read once the watch's markers are gone: a send that read it settling changed its record before. A --mine
-// watch's (mine) re-arm is `lane watch --mine` again, naming those lanes.
-func (c *watchClosing) sentWhileSettling(message string, lanes []string, mine bool) string {
+// (#444). Read once the watch's markers are gone: a send that read it settling changed its record before. A lane of
+// another machine (a --mine watch's: its machine's watch judged it) moved when this machine forwarded it another send
+// since (ForwardedSend, written before that send read the markers). A --mine watch's (mine: the caller's panes) re-arm
+// is `lane watch --mine` again, naming those lanes and every lane of the caller's it never followed: started, or
+// forwarded, after its last look (a send --no-wait to it said this watch carries on).
+func (c *watchClosing) sentWhileSettling(message string, lanes []string, mine []string) string {
 	if c == nil {
 		return message
 	}
@@ -645,12 +671,23 @@ func (c *watchClosing) sentWhileSettling(message string, lanes []string, mine bo
 		if !ok {
 			continue
 		}
+		if Pointer(lane) != nil {
+			if now := ForwardedSend(lane); now != "" && now != sendIDOf(key) {
+				moved = append(moved, lane)
+				Log(StatePath(lane, ".log"), "watch: sent to while it delivered a settled outcome: re-armed")
+			}
+			continue
+		}
 		if now := ViewOf(lane, DefaultCaller, nil, false).Record; now != nil && SendKey(now) != key {
 			moved = append(moved, lane)
 			Log(StatePath(lane, ".log"), "watch: sent to while it delivered a settled outcome: re-armed")
 		}
 	}
-	if len(moved) == 0 {
+	var started []string
+	if mine != nil {
+		started = minus(MineLanes(mine), lanes)
+	}
+	if len(moved) == 0 && len(started) == 0 {
 		return message
 	}
 	named := map[string]bool{}
@@ -663,6 +700,7 @@ func (c *watchClosing) sentWhileSettling(message string, lanes []string, mine bo
 			names = append(names, lane)
 		}
 	}
+	names = append(names, started...)
 	if ForwardResult != nil {
 		ForwardResult.Set("rearm", stringsAny(names))
 		for _, lane := range moved {
@@ -672,7 +710,7 @@ func (c *watchClosing) sentWhileSettling(message string, lanes []string, mine bo
 	}
 	line := fmt.Sprintf("Re-arm: %s watch %s --timeout-min %s", Tool, strings.Join(names, " "),
 		jsonvalue.FormatG(c.minutes))
-	if mine {
+	if mine != nil {
 		line = mineRearm(names, c.minutes)
 	}
 	if !c.line {
@@ -697,13 +735,18 @@ var parentPid = os.Getppid
 // localParentMarkers are, in a fan-out's local child (a watch over lanes here and on other machines runs this
 // machine's lanes in one, its markers in its overlay), its parent watch's pid markers of lanes: the caller's, naming
 // the parent. The child marks them settling too, before it re-checks the records: a send --no-wait to one of them
-// reads them, never the child's (#444).
+// reads them, never the child's (#444). A --mine parent's own marker too: a send reads it for any lane of the caller's.
 func localParentMarkers(lanes []string) []string {
 	if Forwarded == nil || !Forwarded.Local {
 		return nil
 	}
 	parent := int64(parentPid())
 	var found []string
+	if mine, err := MineMarker(Caller); err == nil {
+		if pid, ok := jsonvalue.Int(readJSON(mine).Value("pid")); ok && pid == parent {
+			found = append(found, mine)
+		}
+	}
 	for _, lane := range lanes {
 		meta, err := LaneMeta(lane)
 		if err != nil {
@@ -1169,7 +1212,8 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		}
 		os.Exit(0)
 	}
-	_, _, ReplacedMarkers = set.snapshot()
+	_, _, replaced := set.snapshot()
+	setReplacedMarkers(replaced)
 	restore := installStop(stopped)
 	watchSettling = func(on bool) {
 		_, pidFiles, _ := set.snapshot()
@@ -1262,7 +1306,8 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 			}
 		}
 		set.mu.Unlock()
-		_, _, ReplacedMarkers = set.snapshot()
+		_, _, replaced := set.snapshot()
+		setReplacedMarkers(replaced)
 		for _, marker := range gone {
 			releaseMarker(marker)
 		}
@@ -1303,7 +1348,11 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		return 0, err
 	}
 	lanes, _, _ = set.snapshot()
-	message = closing.sentWhileSettling(message, lanes, args.Mine)
+	var panes []string // a --mine watch's: the caller's
+	if args.Mine {
+		panes = append([]string{}, args.panes...)
+	}
+	message = closing.sentWhileSettling(message, lanes, panes)
 	own, ended := WatchLines, watchLineOrder
 	for _, lane := range lanes { // each lane's own event; the others name the lanes that ended this watch
 		line, ok := own[lane]

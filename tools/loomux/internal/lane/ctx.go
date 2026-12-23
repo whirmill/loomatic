@@ -230,11 +230,26 @@ func stoppedWith(code int) {
 	if !known || !installed {
 		return
 	}
-	for _, marker := range ReplacedMarkers {
+	for _, marker := range replacedMarkers() {
 		if namesThisProcess(marker) {
 			raiseStop(sig)
 		}
 	}
+}
+
+// setReplacedMarkers sets ReplacedMarkers under stopMu: a --mine watch changes them while the calls of its per-machine
+// watches read them on their own goroutines (stoppedWith).
+func setReplacedMarkers(markers []string) {
+	stopMu.Lock()
+	ReplacedMarkers = markers
+	stopMu.Unlock()
+}
+
+// replacedMarkers is a copy of ReplacedMarkers, read under stopMu.
+func replacedMarkers() []string {
+	stopMu.Lock()
+	defer stopMu.Unlock()
+	return append([]string(nil), ReplacedMarkers...)
 }
 
 // raiseStop raises sig in this process; the stop handler ends it (a seam: the Python test catches the signal).
