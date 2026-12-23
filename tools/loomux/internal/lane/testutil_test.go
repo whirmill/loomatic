@@ -7,9 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -165,4 +169,61 @@ func writeJob(t *testing.T, root, name, lane, state, backend string, pid int, lo
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || err == syscall.EPERM
+}
+
+// stopProcesses kills every process of leader's session (session: the leader ran setsid) or else of its process
+// group, then waits up to timeout for their end: the leader and what it started, one that moved to a group of its own
+// included (a foreground wait's ownGroup: the peer side of a forwarded wait, a `lane forwarded` run under the fake
+// ssh, survives a kill of its caller's group, sees the caller's stdin close and writes its stop under the test's
+// directories; on macOS still at their removal, "directory not empty", #425). Only the leader's descendants carry its
+// pid as their session or group. It fails the test when one is left or the processes cannot be listed.
+func stopProcesses(t *testing.T, leader int, session bool, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		members, err := processesOf(leader, session)
+		if err != nil {
+			t.Errorf("the processes of %d: %v", leader, err)
+			return
+		}
+		if len(members) == 0 {
+			return
+		}
+		for _, pid := range members {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+		if !time.Now().Before(deadline) {
+			t.Errorf("processes %v of %d still run %v after their kill", members, leader, timeout)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// processesOf are the processes whose session (or process group) is leader's pid, this one never.
+func processesOf(leader int, session bool) ([]int, error) {
+	out, err := exec.Command("ps", "-A", "-o", "pid=").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	var members []int
+	for _, field := range strings.Fields(string(out)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			return nil, fmt.Errorf("ps listed %q", field)
+		}
+		if pid <= 0 || pid == os.Getpid() {
+			continue
+		}
+		var of int
+		if session {
+			of, err = unix.Getsid(pid)
+		} else {
+			of, err = unix.Getpgid(pid)
+		}
+		if err == nil && of == leader {
+			members = append(members, pid)
+		}
+	}
+	return members, nil
 }

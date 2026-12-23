@@ -101,6 +101,13 @@ func (f *rexFixture) killSpawned() {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
 	}
+	// The fake Rex runs each pane's command in a session of its own (a lane runner, its harness): all of it ends
+	// before the temporary directory goes.
+	for _, pid := range pids {
+		if pid > 0 {
+			stopProcesses(f.t, pid, true, 10*time.Second)
+		}
+	}
 }
 
 func (f *rexFixture) env(extra ...string) []string {
@@ -294,7 +301,7 @@ func (f *rexFixture) spawn(args []string, extra ...string) *spawned {
 		f.t.Fatal(err)
 	}
 	go func() { s.done <- s.command.Wait() }()
-	f.t.Cleanup(func() { syscall.Kill(-s.command.Process.Pid, syscall.SIGKILL) })
+	f.t.Cleanup(func() { s.stop(f.t, true) })
 	return s
 }
 
