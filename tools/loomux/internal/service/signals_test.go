@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -356,7 +357,10 @@ func TestACtrlCJustBeforeTheExitIsTheExitChecksHoweverLateItIsNoted(t *testing.T
 }
 
 // settleHooks gives a test a short SettleS and counts the runner's marks; a mark numbered in skip is never sent (it
-// never comes), the others are sent as the runner sends them, after before's signals.
+// never comes), the others are sent as the runner sends them, once before's signals reached the runner. A signal that
+// kill sent but whose handler still runs on another thread can reach the runtime's queue after a mark sent at once
+// (the residual window of settleSignal, #425): each is awaited on a channel of its own, which the os/signal loop
+// fills in the same pass as the runner's, before it can take the mark.
 func settleHooks(t *testing.T, bound float64, skip map[int32]bool, before ...syscall.Signal) *atomic.Int32 {
 	t.Helper()
 	savedMark, savedBound := markSelf, SettleS
@@ -368,7 +372,14 @@ func settleHooks(t *testing.T, bound float64, skip map[int32]bool, before ...sys
 			return
 		}
 		for _, signum := range before {
+			arrived := make(chan os.Signal, 1)
+			signal.Notify(arrived, signum)
 			syscall.Kill(os.Getpid(), signum)
+			select {
+			case <-arrived:
+			case <-time.After(5 * time.Second): // never came: the test's assertion reports it
+			}
+			signal.Stop(arrived)
 		}
 		savedMark()
 	}
@@ -414,7 +425,7 @@ func TestASettlePastItsBoundLeavesTheNextOneItsOwnMark(t *testing.T) {
 }
 
 // test: a mark that reached the runner before a settle asked (a timed-out settle's late mark) never answers it: the
-// settle returns on its own mark, once the signals sent before that mark are noted
+// settle returns on its own mark, once the signals that reached the runner before that mark are noted
 func TestAMarkSentBeforeASettleNeverAnswersIt(t *testing.T) {
 	for round := range 6 { // the old code took the early mark about one round in two
 		t.Run(fmt.Sprint(round), func(t *testing.T) {

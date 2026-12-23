@@ -39,11 +39,13 @@ var noting func()
 // settleSignal is the mark the runner sends itself so that its signals goroutine notes every signal that reached it
 // before (settle): SIGURG, ignored by default and already the Go runtime's own (its preemption), so neither its
 // disposition nor its meaning changes. Pending signals reach a Go program lowest number first (the kernel's delivery,
-// the runtime's queue), SIGINT, SIGHUP and SIGTERM all below it. A known residual window (#425): the runtime's own
-// preemption SIGURG, delivered within microseconds of a SIGINT (between the runtime's queue taking the SIGURG and its
-// handler queueing the SIGINT, or on another thread while that handler runs), can answer a settle before that SIGINT
-// is noted; the check is then as it was before settle, never a lost signal, a crash or a deadlock. The runner listens
-// for the mark only while it settles, so the runtime's SIGURGs reach os/signal only then.
+// the runtime's queue), SIGINT, SIGHUP and SIGTERM all below it, and one in the runtime's queue before the mark is
+// noted before settle returns. A known residual window (#425): a signal still in its handler on another thread when
+// the mark comes (sent within microseconds of it, or that thread descheduled there under load), or the runtime's own
+// preemption SIGURG delivered within microseconds of a SIGINT, can reach the runtime's queue after the mark and so
+// answer a settle before that SIGINT is noted; the check is then as it was before settle, never a lost signal, a crash
+// or a deadlock. The runner listens for the mark only while it settles, so the runtime's SIGURGs reach os/signal only
+// then.
 const settleSignal = syscall.SIGURG
 
 // SettleS bounds a settle: a mark that never comes (a signal queue full) leaves the exit check as it was; the next
