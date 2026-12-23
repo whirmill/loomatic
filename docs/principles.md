@@ -656,6 +656,13 @@ expected-jobs guards, the GPU billing, deadline and stop guards, the lane billin
 installer's backups and refusals). Everything else above stands: a test for each behavioral change, the cross-vendor
 review, and no test weakened, skipped or deleted to make a change pass.
 
+*Derogation for the lane test layering (owner, 2026-12-23; issue #458, until its plan and follow-ups complete).* It
+covers only the lane tests (`tools/loomux/internal/lane`) that this plan moves, to virtual time or from a process
+fixture to the in-process engine, with an old -> new test mapping in each pull request. Those moved tests need a
+recorded mutation only on a sample instead of one per behavior: at least one per converted test file, plus one per
+security, billing, fail-closed or irreversible-action guard. Wrapping an unchanged engine test in virtual time replaces
+nothing: it needs one mutation for the helper. Everything else above stands.
+
 *Same-vendor review fallback (owner, 2026-12-22; #415).* A narrow exception to "of another vendor": a review-class
 chain entry the owner marks `same_vendor_fallback = true` in the machine's routing table (meant for a higher-tier
 model of the authors' own vendor, e.g. a Fable model reviewing work an Opus model wrote; the code ranks no tiers) may

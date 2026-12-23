@@ -61,6 +61,11 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Go port derogation (#303, owner): its one-to-one rewritten tests need recorded mutations
    only on a sample, at least one per ported test file plus one per security, billing, fail-closed or
    irreversible-action guard, with an old -> new test mapping in each PR.
+   Lane test layering derogation (#458, owner): the lane tests its plan moves (to virtual time or from a process
+   fixture to the in-process engine), and only those, need recorded mutations only on a sample, at least one per
+   converted test file plus one per security, billing, fail-closed or irreversible-action guard, with an old -> new
+   test mapping in each PR; wrapping an unchanged engine test in virtual time replaces nothing and needs one mutation
+   for the helper.
 
 ## Commands
 
