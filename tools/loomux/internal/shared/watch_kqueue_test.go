@@ -17,6 +17,9 @@ import (
 
 // test_removing_a_watched_directory_breaks_the_kqueue_watch_for_good
 func TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	directory := filepath.Join(t.TempDir(), "records")
 	os.Mkdir(directory, 0o755)
 	target := filepath.Join(directory, "job.json")
@@ -46,6 +49,9 @@ func TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood(t *testing.T) {
 // test_a_broken_kqueue_watch_releases_its_descriptors_and_stays_broken (kqueue error: its kqueue closed under it;
 // directory deleted: TestRemovingAWatchedDirectoryBreaksTheKqueueWatchForGood; revoked: same branch, goneFlags)
 func TestABrokenKqueueWatchReleasesItsDescriptorsAndStaysBroken(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	target := filepath.Join(t.TempDir(), "job.json")
 	os.WriteFile(target, []byte("{}"), 0o644)
 	before := openDescriptors(t)
@@ -70,6 +76,9 @@ func TestABrokenKqueueWatchReleasesItsDescriptorsAndStaysBroken(t *testing.T) {
 
 // test_a_missing_parent_directory_releases_what_the_kqueue_watch_opened
 func TestAMissingParentDirectoryReleasesWhatTheKqueueWatchOpened(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	base := t.TempDir()
 	present := filepath.Join(base, "present")
 	os.Mkdir(present, 0o755)
