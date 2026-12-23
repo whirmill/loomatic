@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -425,6 +426,113 @@ func TestCLIInstallUnderUmask002HardensTreeAndSatisfiesCompaudit(t *testing.T) {
 	if zshErr == nil {
 		if after := compaudit(t, fpath...); after.code != 0 || strings.TrimSpace(after.stdout) != "" || strings.TrimSpace(after.stderr) != "" {
 			t.Errorf("compaudit still flags: %d %s%s", after.code, after.stdout, after.stderr)
+		}
+	}
+}
+
+// cloningAntidote is antidote's public behavior with its real git clones: `load` makes its home in the calling shell and
+// rebuilds an absent static bundle through `antidote bundle`, which clones the missing plugins in a subprocess, then
+// sources it; `update` makes directories in the clones.
+const cloningAntidote = `antidote() {
+  local ahome=$HOME/antidote-home
+  case $1 in
+    home) typeset -g REPLY=$ahome; print -r -- $REPLY ;;
+    load)
+      print -r -- load >> $HOME/antidote-calls
+      if [[ ! -e $HOME/.zsh_plugins.zsh ]]; then
+        mkdir -p $ahome
+        antidote bundle < $2 > $HOME/.zsh_plugins.zsh
+      fi
+      source $HOME/.zsh_plugins.zsh ;;
+    bundle)
+      print -r -- bundle >> $HOME/antidote-calls
+      sh -c 'while read -r name; do
+        [ -d "$1/github.com/$name" ] || git clone -q "https://github.com/$name" "$1/github.com/$name" || exit 1
+        echo "fpath+=(\"$1/github.com/$name/src\")"
+      done' sh $ahome ;;
+    update) sh -c 'mkdir -p "$1/github.com/fixture/completions/src/updated"' sh $ahome ;;
+  esac
+}
+`
+
+func TestPluginsAntidoteClonesAreNeverGroupOrOtherWritable(t *testing.T) {
+	// The first interactive shell's clones and `antidote update` under a umask of 002 (and 000, which compaudit flags
+	// whatever the user's group) leave nothing for compinit to ask about, without a sync; the session keeps its umask, a
+	// stricter one stays stricter, and a second start clones nothing. LOOMATIC_TEST_ANTIDOTE adds the real antidote.
+	need(t, "git")
+	antidotes := map[string]string{"stub": ""}
+	if installed := realAntidote(); installed != "" {
+		antidotes["real"] = installed
+	}
+	for name, checkout := range antidotes {
+		for _, umask := range []string{"002", "000", "077"} {
+			t.Run(name+" umask "+umask, func(t *testing.T) {
+				home := tempRoot(t)
+				env := compinitFixture(t, home, cloningAntidote, "")
+				if checkout != "" {
+					copyTree(t, checkout, filepath.Join(home, ".antidote"))
+				}
+				bundles := filepath.Join(home, "antidote-home")
+				env["ANTIDOTE_HOME"] = bundles
+				list := "fixture/completions\n"
+				if checkout != "" {
+					list = "fixture/completions path:src kind:fpath\n"
+				}
+				writeFile(t, filepath.Join(home, ".zsh_plugins.txt"), list, 0o644)
+				// The plugin's repository, local: git maps GitHub's address to it.
+				origin := filepath.Join(home, "origin/fixture/completions")
+				writeFile(t, filepath.Join(origin, "src/_cloned"), "#compdef cloned\n_values word cloned-word\n", 0o644)
+				gitConfig := filepath.Join(home, "gitconfig")
+				writeFile(t, gitConfig, "[url \"file://"+home+"/origin/\"]\n\tinsteadOf = https://github.com/\n"+
+					"[user]\n\tname = fixture\n\temail = fixture@example.invalid\n[commit]\n\tgpgsign = false\n", 0o644)
+				env["GIT_CONFIG_GLOBAL"] = gitConfig
+				if done := runDetached(t, origin, env.list(), "", "/bin/sh", "-c",
+					"git init -q . && git add . && git commit -qm fixture"); done.code != 0 {
+					t.Fatalf("the plugin's repository: %s%s", done.stdout, done.stderr)
+				}
+				session := func(typed ...string) string {
+					output, code := onPty(t, "/bin/sh", []string{"-c", `umask "$1"; exec "$2" -i`, "sh", umask, zshPath(t)}, env, home,
+						strings.Join(append(typed, "exit"), "\n")+"\n", 40*time.Second)
+					if code != 0 || strings.Contains(output, "insecure") {
+						t.Errorf("the session: exit %d: %s", code, output)
+					}
+					return output
+				}
+				audit := `autoload -Uz compaudit; compaudit && print -r -- "audit:${:-clean}"`
+				output := session(`print -r -- "umask:$(umask)"`, `print -r -- "comp:${_comps[cloned]}"`, audit)
+				for _, want := range []string{"umask:" + umask, "comp:_cloned", "audit:clean"} {
+					if !strings.Contains(output, want) {
+						t.Errorf("no %q in the first session: %s", want, output)
+					}
+				}
+				assertClones := func(when string) {
+					t.Helper()
+					cloned := realDirectoriesUnder(t, bundles)
+					if len(cloned) < 4 {
+						t.Fatalf("%s: nothing was cloned: %v", when, cloned)
+					}
+					for _, directory := range cloned {
+						assertHardened(t, directory)
+						if umask == "077" && modeOf(t, directory) != 0o700 {
+							t.Errorf("%s: %s: umask 077 was loosened (mode %o)", when, directory, modeOf(t, directory))
+						}
+					}
+				}
+				assertClones("first shell")
+				if output := session("antidote update --bundles", audit); !strings.Contains(output, "audit:clean") {
+					t.Errorf("the audit after the update: %s", output)
+				}
+				assertClones("update")
+				if checkout != "" {
+					return // the stub's records below
+				}
+				if !exists(filepath.Join(bundles, "github.com/fixture/completions/src/updated")) {
+					t.Error("the update did not run")
+				}
+				if calls := lines(readFile(t, filepath.Join(home, "antidote-calls"))); !slices.Equal(calls, []string{"load", "bundle", "load"}) {
+					t.Errorf("antidote calls %v", calls)
+				}
+			})
 		}
 	}
 }

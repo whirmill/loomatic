@@ -49,9 +49,14 @@ antidote's home (`~/Library/Caches/antidote` on macOS, `~/.cache/antidote`
 elsewhere), under the managed fpath entries in the home (`~/.docker/completions`)
 and from their parent (`~/.docker`; compaudit checks it too). It never follows a symlink,
 never touches anything outside the home or regular files' modes, never
-creates an absent directory, and a dry run only reports it. Plugins antidote
-clones later (the first interactive shell, `antidote update --bundles`) get the umask's
-mode until the next sync.
+creates an absent directory, and a dry run only reports it.
+
+What antidote clones later never needs that sync: `~/.zshrc` wraps `antidote` so its
+writing commands (the first interactive shell's bundle, `antidote install`, `antidote
+update`) run in a subshell with `umask go-w`, and makes antidote's home the same way.
+The session keeps its own umask, a stricter one (077) stays stricter, and a start with
+nothing to clone does no extra work. Clones made before this wrapper, or by an antidote
+run outside the managed `~/.zshrc`, keep their modes until the next sync.
 
 ## direnv
 
