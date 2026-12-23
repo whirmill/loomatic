@@ -74,8 +74,8 @@ and where each rule is enforced are in [principles](docs/principles.md).
 | macOS (Apple Silicon) | primary | the author's workstation; every change is gated there |
 | Linux (glibc x64/ARM64; apt, dnf, pacman or yay) | secondary | bootstraps and runs the toolkit; Linux-only issues are fixed when observed |
 
-Windows is not supported. CI runs the hermetic gate on Linux for ready pull requests into main, and on both macOS
-and Linux nightly ([validation](#validation)).
+Windows is not supported. CI runs the hermetic gate on Linux for ready pull requests into main, and on macOS
+and Linux when a maintainer dispatches it ([validation](#validation)).
 
 ## Quick start
 

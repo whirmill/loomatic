@@ -32,7 +32,7 @@ unit's CI closure.
 
 Each package's `*_test.go`, hermetic through `tests/gokit`; `internal/fakes` is the in-memory fake provider (and its
 running panes), `internal/fakecli` the fake Rex and Herdr CLIs. The CI (`unit-loomux.yml`) runs the lane package in one
-job and the others in another; nightly also runs the lane package under the race detector. From the repository root,
+job and the others in another; `on-demand.yml` with `scope=linux` also runs the lane package under the race detector. From the repository root,
 with the Go environment of AGENTS.md:
 
 ```sh

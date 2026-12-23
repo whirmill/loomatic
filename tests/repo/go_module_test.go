@@ -2,7 +2,7 @@ package repo
 
 // The port of test_go_module.py (#312): the Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the
 // approved dependencies, offline builds. The Go of installer/mise.toml is the one CI sets up (actions/setup-go, pinned
-// by commit SHA, in _go-unit.yml, pr-gate.yml, nightly.yml, nightly-rerun.yml, release.yml (aliased in its
+// by commit SHA, in _go-unit.yml, pr-gate.yml, on-demand.yml, nightly-rerun.yml, release.yml (aliased in its
 // reproduce job; no cache: a release builds from freshly downloaded modules only) and, behind its `go` input,
 // _node-unit.yml); go.mod's `go` directive is the pin's language version; it requires directly
 // only the dependencies the owner approved, go.sum pins every one, no Loomatic Go file imports another module, none is
@@ -25,7 +25,7 @@ var (
 	setupGo        = regexp.MustCompile(`(?m)^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$`)
 	setupGoVersion = regexp.MustCompile(`(?m)^\s+go-version: "([^"]+)" # installer/mise\.toml go$`)
 	goEnvSettings  = []string{"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`}
-	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "nightly.yml", "_node-unit.yml", "nightly-rerun.yml", "release.yml"}
+	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "on-demand.yml", "_node-unit.yml", "nightly-rerun.yml", "release.yml"}
 	// approvedModules are the owner's approved dependencies (principle 2): a new one is a new owner decision.
 	approvedModules = []string{"github.com/BurntSushi/toml", "golang.org/x/sys", "golang.org/x/term", "modernc.org/sqlite"}
 )
@@ -129,29 +129,39 @@ func TestTheNodeUnitSetsUpGoBehindItsGoInput(t *testing.T) {
 	}
 }
 
-func TestTheNightlyVerifyJobExposesThePinnedGoWhereTheInstallerResolvesIt(t *testing.T) {
-	// The configuration-only sync into its fixture home builds a default component's go sync roots: the installer
-	// resolves the pinned Go at <MISE_DATA_DIR>/installs/go/<version>/bin/go (the wrapper installer/sync, to build
-	// itself, and the installer's mise Go for the sync roots).
-	text := workflow(t, "nightly.yml")
-	start := strings.Index(text, "\n  verify:\n")
-	if start < 0 {
-		t.Fatal("nightly.yml has no verify job")
-	}
-	verify := text[start:]
-	if versions := setupGoVersion.FindAllStringSubmatch(verify, -1); !setupGo.MatchString(verify) || len(versions) != 1 || versions[0][1] != pinnedGo(t) {
-		t.Error("the verify job does not set up the pinned Go")
-	}
-	home := `"$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"`
-	for _, part := range []string{"installs=" + home,
-		`ln -s "$(go env GOROOT)" "$installs/` + pinnedGo(t) + `" # installer/mise.toml go`,
-		`MISE_DATA_DIR="$home/.local/share/mise" installer/sync install --yes`} {
-		if !strings.Contains(verify, part) {
-			t.Errorf("the verify job lacks %s", part)
+func TestTheFixtureHomeInstallsExposeThePinnedGoWhereTheInstallerResolvesIt(t *testing.T) {
+	// pr-gate's steps (Ubuntu) and on-demand's verify-macos job. The configuration-only sync into the fixture home builds
+	// a default component's go sync roots: the installer resolves the pinned Go at
+	// <MISE_DATA_DIR>/installs/go/<version>/bin/go (the wrapper installer/sync, to build itself, and the installer's mise
+	// Go for the sync roots), offline from the runner's caches.
+	for file, header := range map[string]string{"pr-gate.yml": "\n  pr-gate:\n", "on-demand.yml": "\n  verify-macos:\n"} {
+		text := workflow(t, file)
+		start := strings.Index(text, header)
+		if start < 0 {
+			t.Errorf("%s has no job %s", file, strings.TrimSpace(header))
+			continue
 		}
-	}
-	if expose, install := strings.Index(verify, "Expose the pinned Go"), strings.Index(verify, "Install into a fixture home"); expose < 0 || install < 0 || expose > install {
-		t.Error("the verify job exposes the pinned Go after its install")
+		verify := text[start:]
+		if versions := setupGoVersion.FindAllStringSubmatch(verify, -1); !setupGo.MatchString(verify) || len(versions) != 1 || versions[0][1] != pinnedGo(t) {
+			t.Errorf("%s: the verify job does not set up the pinned Go", file)
+		}
+		home := `"$RUNNER_TEMP/fixture-home/.local/share/mise/installs/go"`
+		for _, part := range []string{"installs=" + home,
+			`ln -s "$(go env GOROOT)" "$installs/` + pinnedGo(t) + `" # installer/mise.toml go`,
+			`echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"`, `echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"`,
+			`MISE_DATA_DIR="$home/.local/share/mise" installer/sync install --yes`} {
+			if !strings.Contains(verify, part) {
+				t.Errorf("%s: the verify job lacks %s", file, part)
+			}
+		}
+		download, expose := strings.Index(verify, "go mod download\n"), strings.Index(verify, "- name: Expose the pinned Go")
+		install, probes := strings.Index(verify, "- name: Install into a fixture home"), strings.Index(verify, "- name: Verify the fixture home")
+		if download < 0 || expose < 0 || install < max(download, expose) || probes < install {
+			t.Errorf("%s: not the modules and the pinned Go, then the install, then its verify", file)
+		}
+		if script := stepScript(t, file, "Verify the fixture home"); !strings.HasSuffix(script, " installer/sync verify\n") {
+			t.Errorf("%s: the verify step runs %q", file, script)
+		}
 	}
 }
 

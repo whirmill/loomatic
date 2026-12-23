@@ -1,7 +1,7 @@
 package repo
 
 // The port of test_ci_reusable_steps.py (#312): the reusable unit workflows' multi-unit steps (stage 17, #240): the
-// macOS nightly runs several units in one job. _node-unit.yml's Manifest and Node tests steps take one package per line
+// on-demand macOS run has several units in one job. _node-unit.yml's Manifest and Node tests steps take one package per line
 // of `package`, with its own `node-tests` word (#312: the Python steps and _python-unit.yml retired). Every line runs
 // even when an earlier one failed, and the step fails if any did. Each step's `run:` script is run as GitHub runs it
 // (`bash --noprofile --norc -eo pipefail`) against fake node and npm that log their arguments and fail for a path named

@@ -335,7 +335,7 @@ auto-creation; a fake `loomux-job` that really runs the job checks the environme
 allowlist, never an unrelated secret). The SDK check also
 covers a failed deletion and stale completions, and loads the provider and the
 extension without inference, authentication or network. **They are not end-to-end
-GPU tests**. The source-only gate runs in CI (`unit-gpu` on Ubuntu, `nightly` on
-macOS and Ubuntu) and locally. The one live end-to-end run (the A100
+GPU tests**. The source-only gate runs in CI (`unit-gpu` on Ubuntu, `on-demand` with
+`scope=full` on macOS and Ubuntu) and locally. The one live end-to-end run (the A100
 profile, [section 4](#4-first-model-a-paid-start-manual-only)) is the only check of real Colab access and the remote GPU cycle;
 the other profiles, long conversations and tool calling remain unverified.

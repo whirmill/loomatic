@@ -1,5 +1,5 @@
-// Package nightlyrerun reruns a nightly run's failed jobs once when no runner acquired them (stage 17, #240;
-// nightly-rerun.yml), the port of .github/scripts/nightly_rerun.py: `gh run rerun <id> --failed` only on the run's
+// Package nightlyrerun reruns an on-demand CI run's failed jobs once when no runner acquired them (stage 17,
+// #240; nightly-rerun.yml, after on-demand.yml, the scheduled nightly until #459), the port of .github/scripts/nightly_rerun.py: `gh run rerun <id> --failed` only on the run's
 // first attempt and only when every failed job is one no runner acquired (ended cancelled or failed with no steps, no
 // runner and GitHub's "was not acquired by Runner" annotation); never for a job that started, never more than once
 // per run.
@@ -23,7 +23,7 @@ import (
 )
 
 // Description is the command's help description.
-const Description = "Rerun a nightly run's failed jobs once when no runner acquired them (stage 17, #240; " +
+const Description = "Rerun an on-demand CI run's failed jobs once when no runner acquired them (stage 17, #240; " +
 	"nightly-rerun.yml)."
 
 // NotAcquired is GitHub's annotation text on a job no runner acquired.

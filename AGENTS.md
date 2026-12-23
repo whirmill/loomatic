@@ -61,6 +61,11 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Go port derogation (#303, owner): its one-to-one rewritten tests need recorded mutations
    only on a sample, at least one per ported test file plus one per security, billing, fail-closed or
    irreversible-action guard, with an old -> new test mapping in each PR.
+   Lane test layering derogation (#458, owner): the lane tests its plan moves (to virtual time or from a process
+   fixture to the in-process engine), and only those, need recorded mutations only on a sample, at least one per
+   converted test file plus one per security, billing, fail-closed or irreversible-action guard, with an old -> new
+   test mapping in each PR; wrapping an unchanged engine test in virtual time replaces nothing and needs one mutation
+   for the helper.
 
 ## Commands
 
@@ -111,9 +116,10 @@ on the workstation, and the review. Each plan stage reaches main with one `devel
 promotion pull request, which needs `installer/sync verify --changed` on the workstation plus CI green on its head
 commit: `pr-gate` (always, Go and Node only: the lock check, the test kits, the Go module's shared packages and the
 repository tests) and every unit workflow the change reaches (Ubuntu;
-`.agents/forge.toml`'s `[[expected_jobs]]`); `nightly` runs every unit on macOS and Linux; `installer/sync verify
---changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report a failed Linux job
-too. Fix Linux issues when observed.
+`.agents/forge.toml`'s `[[expected_jobs]]`). No workflow is scheduled: `on-demand` runs only when dispatched (`scope`
+`macos`, `linux` or `full`, the develop flow says when; macOS on the free `macos-latest` only, never a larger runner).
+`installer/sync verify --changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report
+a failed Linux job too. Fix Linux issues when observed.
 
 ## Commits and pull requests
 
