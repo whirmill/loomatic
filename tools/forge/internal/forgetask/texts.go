@@ -93,7 +93,9 @@ var helpTexts = []struct{ name, text string }{
              prints nothing), in parallel over
              SSH (BatchMode, ConnectTimeout 5 s, bounded): find the checkouts
              of the same repository by normalized origin under that machine's
-             $SOURCES_ROOT/*/* (default ~/Sources, see zsh env.zsh) and at
+             $SOURCES_ROOT at the origin's depth (default ~/Sources, see zsh
+             env.zsh; */* for host/owner/repo, */*/* for a GitLab subgroup's
+             host/group/subgroup/repo, never inside another checkout) and at
              this checkout's path if it exists there, and
              run ` + "`" + `git-ff-default` + "`" + ` on them (fast-forward only, on the default
              branch). One ` + "`" + `Machine` + "`" + ` line each, skipped with the reason when

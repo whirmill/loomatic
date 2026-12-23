@@ -295,7 +295,9 @@ machine's backend first (with none chosen, neither comes first):
   whose `enabled` is not a boolean, is skipped with the reason; disabled entries stay disabled.
 - After its own fast-forward, finish asks each enabled machine in parallel over SSH (`ssh -o BatchMode=yes -o
   ConnectTimeout=5 <target> zsh -lc …`, on its own connection) for its checkouts of the repository (by normalized
-  origin, under that machine's `$SOURCES_ROOT/*/*` and at the coordinator checkout's path; paths are never mapped),
+  origin, under that machine's `$SOURCES_ROOT` at the origin's depth, `*/*` for `host/owner/repo` and `*/*/*` for a
+  GitLab subgroup's `host/group/subgroup/repo`, walked as the clone locator walks it (never a checkout, a hidden
+  directory or a link on the way; #443), and at the coordinator checkout's path; paths are never mapped),
   runs `git-ff-default` on them (a checkout in use there is skipped) and prints one `Machine  <label>: …` line each,
   skipped with the reason when the machine is disabled, unreachable, or has no checkout or `git-ff-default`. It never
   fails the finish; no saved machine prints nothing. The `[post_merge]` command runs on the same machines.

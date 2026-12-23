@@ -81,6 +81,29 @@ func TestFinishFindsCheckoutsUnderEachMachinesSourcesRoot(t *testing.T) {
 	truth(t, f.git(filepath.Join(base, "home-m2/Code/o/r"), "rev-parse", "HEAD") != merged)
 }
 
+// Acceptance (#443): a GitLab subgroup's checkout on a saved machine is found at its origin's depth under that
+// machine's sources root (its group directory named otherwise), by normalized origin; a shallower clone of the same
+// origin and one inside another checkout's working tree are not.
+func TestFinishFindsASubgroupCheckoutAtItsOriginsDepth(t *testing.T) {
+	f := newFixture(t)
+	base := f.machinesOf("git@gitlab.com:g/sub/r.git", []machineSpec{{"m1", "Sources/g-dir/sub/r", true},
+		{"m2", "Sources/g/r", true}, {"m3", "Sources/o/outer", true}}, nil)
+	outer := filepath.Join(base, "home-m3/Sources/o/outer")
+	f.git(outer, "remote", "set-url", "origin", "git@github.com:o/outer.git")
+	f.git(base, "clone", "-q", "git@gitlab.com:g/sub/r.git", filepath.Join(outer, "r"))
+	result := f.finish()
+	code(t, result, 0)
+	merged := f.mergedOID()
+	contains(t, result.stdout, "Machine  m1: ~/Sources/g-dir/sub/r: main fast-forwarded 2 commits (origin/main)\n")
+	equal(t, f.git(filepath.Join(base, "home-m1/Sources/g-dir/sub/r"), "rev-parse", "HEAD"), merged)
+	for _, label := range []string{"m2", "m3"} {
+		contains(t, result.stdout, "Machine  "+label+": skipped (no checkout of gitlab.com/g/sub/r under ~/Sources or at "+
+			f.main+")\n")
+	}
+	truth(t, f.git(filepath.Join(base, "home-m2/Sources/g/r"), "rev-parse", "HEAD") != merged)
+	truth(t, f.git(filepath.Join(outer, "r"), "rev-parse", "HEAD") != merged)
+}
+
 func TestFinishReachesThisMachinesBackendFirstAndEachSSHTargetOnce(t *testing.T) {
 	// With Rex chosen here: m1 is a Rex host and a Herdr machine (one line, as the Rex host); m2 is only a Herdr
 	// machine; box3 has no ssh:// endpoint, and m-off is disabled in Rex.

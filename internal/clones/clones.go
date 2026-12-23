@@ -207,6 +207,14 @@ func segments(origin string) ([]string, error) {
 	return parts, nil
 }
 
+// Depth is how many directories below a sources root a clone of origin sits (its path's names below the host: 2 for
+// host/owner/repo, 3 for host/group/subgroup/repo): the depth Locate walks, for a caller that walks elsewhere (forge-task
+// finish's scan of a saved machine, a shell command there).
+func Depth(origin string) (int, error) {
+	parts, err := segments(origin)
+	return len(parts), err
+}
+
 // Locate is every primary checkout under root at the depth of origin's path (root/*/* for host/owner/repo,
 // root/*/*/* for host/group/subgroup/repo) whose normalized origin is origin (itself normalized), in path order.
 // The directories on the way are any visible ones (a clone is matched by its origin, never by a name), never a
