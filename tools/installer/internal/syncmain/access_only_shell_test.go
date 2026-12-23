@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/app"
@@ -244,18 +245,25 @@ func writeRecordText(t *testing.T, home, text string) string {
 func TestTheAccessOnlyShellPathKeepsAFormerFullInstallsPin(t *testing.T) {
 	repo := fixtureRepo(t)
 	pin := "  \"pinned_components\": [\n    \"zsh\",\n    \"git\",\n    \"mux\",\n    \"nvim\"\n  ],\n"
+	onePin := "  \"pinned_components\": [\n    \"zsh\"\n  ],\n"
 	repoLine := "  \"repo\": " + py.MustDumps(repo, py.DumpOptions{}) + ",\n"
-	for name, text := range map[string]string{
+	accessOnly := func(pin string) string {
+		return "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n" + pin +
+			"  \"profile\": \"access-only\",\n" + repoLine + "  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n"
+	}
+	for name, test := range map[string]struct{ text, pin string }{
 		// The record of #454: an access-only install's, the pin a former full install left.
-		"access-only": "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n" + pin +
-			"  \"profile\": \"access-only\",\n" + repoLine + "  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n",
+		"access-only": {accessOnly(pin), pin},
+		// A pin of one name (no line ends with a comma).
+		"a one-name pin": {accessOnly(onePin), onePin},
 		// A full install's own record (with a release binary source, which access-only drops).
-		"full": "{\n  \"binary_source\": \"release\",\n  \"components\": [\n    \"git\",\n    \"zsh\"\n  ],\n" +
+		"full": {"{\n  \"binary_source\": \"release\",\n  \"components\": [\n    \"git\",\n    \"zsh\"\n  ],\n" +
 			"  \"format\": 1,\n" + pin + "  \"profile\": \"full\",\n" + repoLine +
-			"  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n",
+			"  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n", pin},
 	} {
 		t.Run(name, func(t *testing.T) {
 			goHome, shellHome, env := accessOnlyHomes(t)
+			text, pin := test.text, test.pin
 			records := map[string]string{"go": writeRecordText(t, goHome, text), "shell": writeRecordText(t, shellHome, text)}
 			for _, args := range [][]string{{"install", "--yes", "--profile", "access-only"}, {"install", "--yes"}} {
 				goRun := runSync(t, repo, env(goHome), args...)
@@ -287,7 +295,7 @@ func TestTheAccessOnlyShellPathKeepsAFormerFullInstallsPin(t *testing.T) {
 // What the shell path still refuses in a record, before it writes anything (#454): an overlay (the Go installer
 // refuses it too, until --overlay none forgets it), skipped Go commands (which entries stay needs the Go installer's
 // marker rules; dropping one would enable a skill whose command was never built) and a pin it cannot carry as the Go
-// installer writes it.
+// installer writes it. Each key is looked for in any layout (#454 review: a newline between the key and its colon).
 func TestTheAccessOnlyShellPathRefusesARecordItCannotCarry(t *testing.T) {
 	repo := fixtureRepo(t)
 	head := "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n"
@@ -304,10 +312,26 @@ func TestTheAccessOnlyShellPathRefusesARecordItCannotCarry(t *testing.T) {
 			"holds a pinned selection the access-only shell path cannot carry"},
 		"an empty pin": {head + "  \"pinned_components\": [],\n" + tail,
 			"holds a pinned selection the access-only shell path cannot carry"},
+		"an empty pin on two lines": {head + "  \"pinned_components\": [\n  ],\n" + tail,
+			"holds a pinned selection the access-only shell path cannot carry"},
+		"a pin as the last key": {head + strings.TrimSuffix(tail, "\n}\n") + ",\n  \"pinned_components\": [\n" +
+			"    \"zsh\"\n  ]\n}\n", "holds a pinned selection the access-only shell path cannot carry"},
+		"two pins": {head + "  \"pinned_components\": [\n    \"zsh\"\n  ],\n  \"pinned_components\": [\n" +
+			"    \"git\"\n  ],\n" + tail, "holds a pinned selection the access-only shell path cannot carry"},
+		"a compact overlay": {`{"components": ["bash-login", "zsh"], "format": 1, "overlay": {"path": "/overlay"}, ` +
+			`"profile": "access-only", "repo": "/repo", "time": "2026-12-12T10:00:00+00:00"}` + "\n",
+			"remembers an overlay"},
+		"an overlay whose colon is on the next line": {head + "  \"overlay\"\n  : {\n    \"path\": \"/overlay\"\n" +
+			"  },\n" + tail, "remembers an overlay"},
+		"go_skipped whose colon is on the next line": {head + "  \"go_skipped\"\n  : [\n    \"engram-memory\"\n" +
+			"  ],\n" + tail, "lists components recorded without their Go commands"},
+		"a pin whose colon is on the next line": {head + "  \"pinned_components\"\n  : [\n    \"zsh\"\n  ],\n" + tail,
+			"holds a pinned selection the access-only shell path cannot carry"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, home, env := accessOnlyHomes(t)
 			record := writeRecordText(t, home, test.record)
+			before := homeTree(t, home)
 			result := shellInstall(t, repo, env(home), "install", "--yes", "--profile", "access-only")
 			if result.code != 1 || !strings.Contains(result.stderr, "bootstrap error: "+record+" "+test.message) ||
 				!strings.Contains(result.stderr, "installer/sync install --yes") {
@@ -316,9 +340,133 @@ func TestTheAccessOnlyShellPathRefusesARecordItCannotCarry(t *testing.T) {
 			if data, _ := os.ReadFile(record); string(data) != test.record {
 				t.Fatalf("the record changed:\n%s", data)
 			}
-			entries, _ := os.ReadDir(home)
-			if len(entries) != 1 || entries[0].Name() != ".local" {
-				t.Fatalf("written: %v", entries)
+			if after := homeTree(t, home); !slices.Equal(after, before) {
+				t.Fatalf("the home changed:\nbefore %q\nafter  %q", before, after)
+			}
+		})
+	}
+}
+
+// A record it cannot read is refused, never treated as one without an overlay, a pin or skipped Go commands and
+// rewritten (#454 review).
+func TestTheAccessOnlyShellPathRefusesARecordItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	repo := fixtureRepo(t)
+	_, home, env := accessOnlyHomes(t)
+	text := "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n" +
+		"  \"overlay\": {\n    \"path\": \"/overlay\"\n  },\n  \"profile\": \"access-only\",\n  \"repo\": \"/repo\",\n" +
+		"  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n"
+	record := writeRecordText(t, home, text)
+	before := homeTree(t, home)
+	if err := os.Chmod(record, 0); err != nil {
+		t.Fatal(err)
+	}
+	result := shellInstall(t, repo, env(home), "install", "--yes", "--profile", "access-only")
+	info, err := os.Lstat(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(record, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if result.code != 1 || result.stderr != "bootstrap error: cannot read "+record+"\n" {
+		t.Fatalf("%d\n%s\n%s", result.code, result.stdout, result.stderr)
+	}
+	if info.Mode().Perm() != 0 {
+		t.Fatalf("the record was replaced: %v", info.Mode())
+	}
+	if after := homeTree(t, home); !slices.Equal(after, before) {
+		t.Fatalf("the home changed:\nbefore %q\nafter  %q", before, after)
+	}
+}
+
+// The record is read under the install lock, as the Go installer reads it: what a run holding the lock wrote while the
+// shell path waited (a pin, an overlay) is what the shell path keeps or refuses, never a stale read (#454 review).
+func TestTheAccessOnlyShellPathReadsTheRecordUnderTheLock(t *testing.T) {
+	repo := fixtureRepo(t)
+	head := "{\n  \"components\": [\n    \"bash-login\",\n    \"zsh\"\n  ],\n  \"format\": 1,\n"
+	tail := "  \"profile\": \"access-only\",\n  \"repo\": " + py.MustDumps(repo, py.DumpOptions{}) + ",\n" +
+		"  \"time\": \"2026-12-12T10:00:00+00:00\"\n}\n"
+	pin := "  \"pinned_components\": [\n    \"zsh\",\n    \"git\"\n  ],\n"
+	for name, test := range map[string]struct {
+		written string
+		code    int
+	}{
+		"a pin":      {head + pin + tail, 0},
+		"an overlay": {head + "  \"overlay\": {\n    \"path\": \"/overlay\"\n  },\n" + tail, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, home, env := accessOnlyHomes(t)
+			record := writeRecordText(t, home, head+tail)
+			held, err := app.AcquireInstallLock(home, func(string) {}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			released := false
+			defer func() {
+				if !released {
+					held.Release()
+				}
+			}()
+			output := filepath.Join(t.TempDir(), "output")
+			stdout, err := os.Create(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdout.Close()
+			var stderr bytes.Buffer
+			command := exec.Command("/bin/sh", filepath.Join(repo, "installer/bootstrap"), "install", "--yes",
+				"--profile", "access-only")
+			command.Env = gokit.With(env(home), "LOOMATIC_INSTALL_LOCK_TIMEOUT=60")
+			command.Dir, command.Stdout, command.Stderr = t.TempDir(), stdout, &stderr
+			if err := command.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				if data, _ := os.ReadFile(output); bytes.Contains(data, []byte("waiting up to 60s for ")) {
+					break
+				}
+				if time.Now().After(deadline) {
+					_ = command.Process.Kill()
+					_ = command.Wait()
+					t.Fatalf("the shell path never waited on the lock:\n%s", stderr.String())
+				}
+			}
+			// What the run holding the lock writes before it releases the lock.
+			if err := os.WriteFile(record, []byte(test.written), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			held.Release()
+			released = true
+			err = command.Wait()
+			code := 0
+			if exit, ok := err.(*exec.ExitError); ok {
+				code = exit.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code != test.code {
+				t.Fatalf("exit %d, want %d\n%s\nrecord:\n%s", code, test.code, stderr.String(), data)
+			}
+			if test.code == 0 && !strings.Contains(string(data), "  \"format\": 1,\n"+pin+"  \"profile\": \"access-only\",\n") {
+				t.Fatalf("the record lost the pin written while the run waited:\n%s", data)
+			}
+			if test.code != 0 {
+				if !strings.Contains(stderr.String(), "bootstrap error: "+record+" remembers an overlay") {
+					t.Fatalf("%s", stderr.String())
+				}
+				if string(data) != test.written {
+					t.Fatalf("the record changed:\n%s", data)
+				}
+				if _, err := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(err) {
+					t.Fatalf("written on refusal: %v", err)
+				}
 			}
 		})
 	}

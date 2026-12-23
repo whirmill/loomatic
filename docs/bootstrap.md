@@ -87,9 +87,10 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
   a symbolic link at any path it would write or on the way
   there from the home (a link to nothing too; the state, backup and lock paths included) refused before it writes
   anything, rather than reconciled, so it never writes outside the home. It keeps a recorded pin as the Go installer
-  does (#454) and refuses, before it writes anything, a record it cannot carry: one that remembers an overlay, one that
-  lists components recorded without their Go commands (`go_skipped`: which entries stay takes the Go installer), and a
-  pin not written as the Go installer writes it (two-space JSON, one component name a line).
+  does (#454) and refuses, before it writes anything, a record it cannot carry, read under the install lock as the Go
+  installer reads it: one it cannot read, one that remembers an overlay, one that lists components recorded without
+  their Go commands (`go_skipped`: which entries stay takes the Go installer), and a pin not written as the Go installer
+  writes it (two-space JSON, one component name a line).
   `forge-task finish` skips the machine, with that reason (`[post_merge.skip]`): update it by hand (`git pull`, then
   the same install).
 
