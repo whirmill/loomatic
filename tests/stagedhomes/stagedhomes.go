@@ -1,7 +1,7 @@
 // Package stagedhomes is compare-staged-homes (tests/stagedhomes/cmd/compare-staged-homes), the developer check that
 // a restructuring leaves every installed home unchanged: the Go port of tests/repo/compare_staged_homes.py (#312),
 // which it replaced. It lives under tests/ beside the Go test kit because it is a test tool, never installed (no
-// component names it) and run from a checkout with `go run`; its tests run in pr-gate's Go step and nightly's go-core.
+// component names it) and run from a checkout with `go run`; its tests run in pr-gate's Go step and on-demand's go-core.
 //
 // Each revision (default origin/main, then HEAD) in turn is exported with `git archive` (committed files only) into one
 // temporary source directory and installed with `installer/sync install --yes --skip-dependency-install --home <one

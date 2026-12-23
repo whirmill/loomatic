@@ -111,9 +111,10 @@ on the workstation, and the review. Each plan stage reaches main with one `devel
 promotion pull request, which needs `installer/sync verify --changed` on the workstation plus CI green on its head
 commit: `pr-gate` (always, Go and Node only: the lock check, the test kits, the Go module's shared packages and the
 repository tests) and every unit workflow the change reaches (Ubuntu;
-`.agents/forge.toml`'s `[[expected_jobs]]`); `nightly` runs every unit on macOS and Linux; `installer/sync verify
---changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report a failed Linux job
-too. Fix Linux issues when observed.
+`.agents/forge.toml`'s `[[expected_jobs]]`). No workflow is scheduled: `on-demand` runs only when dispatched (`scope`
+`macos`, `linux` or `full`, the develop flow says when; macOS on the free `macos-latest` only, never a larger runner).
+`installer/sync verify --changed` runs on main after a promotion. Pending, skipped or failed CI is never passing; report
+a failed Linux job too. Fix Linux issues when observed.
 
 ## Commits and pull requests
 

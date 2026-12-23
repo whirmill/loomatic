@@ -1,0 +1,384 @@
+package repo
+
+// on-demand.yml (#459): CI beyond the pull request workflows runs only when dispatched, never on a schedule, and macOS
+// only on the standard (free) runner. Its triggers and inputs, the jobs each scope runs, every workflow's runner labels,
+// no input inside a script, the macOS jobs' timeouts, and the macOS subset (go-darwin), which covers every package
+// directory with darwin code, computed from the tree. The units' coverage of scope=full: ci_paths_test.go.
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"maps"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// codeLines is a workflow's lines without its comments.
+func codeLines(text string) []string {
+	var found []string
+	for _, line := range strings.Split(text, "\n") {
+		code, _, _ := strings.Cut(line, " #")
+		if trimmed := strings.TrimSpace(code); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			found = append(found, strings.TrimRight(code, " \t"))
+		}
+	}
+	return found
+}
+
+// onBlock is the code of a workflow's `on:` block, one trigger per `  <event>:`; any other form fails.
+func onBlock(t testing.TB, text, name string) []string {
+	t.Helper()
+	lines := codeLines(text)
+	start := slices.Index(lines, "on:")
+	if start < 0 {
+		t.Fatalf("%s: no `on:` block in the canonical form", name)
+	}
+	end := start + 1
+	for end < len(lines) && strings.HasPrefix(lines[end], " ") {
+		end++
+	}
+	return lines[start+1 : end]
+}
+
+var ciTrigger = regexp.MustCompile(`^  ([\w-]+):`)
+
+func triggers(t testing.TB, text, name string) []string {
+	t.Helper()
+	var found []string
+	for _, line := range onBlock(t, text, name) {
+		if match := ciTrigger.FindStringSubmatch(line); match != nil {
+			found = append(found, match[1])
+		} else if !strings.HasPrefix(line, "    ") {
+			t.Errorf("%s: a trigger not in the canonical form: %q", name, line)
+		}
+	}
+	return found
+}
+
+func workflowFiles(t testing.TB) []string {
+	t.Helper()
+	var found []string
+	for _, file := range glob(t, repoRoot(t), ".github/workflows/*") {
+		found = append(found, filepath.Base(file))
+	}
+	if len(found) == 0 {
+		t.Fatal("no workflow")
+	}
+	return found
+}
+
+func TestNoWorkflowIsScheduled(t *testing.T) {
+	for _, file := range workflowFiles(t) {
+		if slices.Contains(triggers(t, workflow(t, file), file), "schedule") {
+			t.Errorf("%s has a schedule", file)
+		}
+	}
+}
+
+func TestOnDemandRunsOnlyWhenDispatchedWithItsTwoInputs(t *testing.T) {
+	text := workflow(t, "on-demand.yml")
+	if name := workflowName(t, text); name != "on-demand" {
+		t.Errorf("name %s", name)
+	}
+	if found := triggers(t, text, "on-demand.yml"); !slices.Equal(found, []string{"workflow_dispatch"}) {
+		t.Errorf("triggers: %v", found)
+	}
+	header, field := regexp.MustCompile(`^      ([\w-]+):$`), regexp.MustCompile(`^        ([\w-]+): (.+)$`)
+	inputs := map[string]map[string]string{}
+	current := ""
+	for _, line := range onBlock(t, text, "on-demand.yml") {
+		if match := header.FindStringSubmatch(line); match != nil {
+			current = match[1]
+			inputs[current] = map[string]string{}
+		} else if match := field.FindStringSubmatch(line); match != nil && current != "" {
+			if match[1] != "description" {
+				inputs[current][match[1]] = match[2]
+			}
+		} else if line != "  workflow_dispatch:" && line != "    inputs:" {
+			t.Errorf("an input not in the canonical form: %q", line)
+		}
+	}
+	// No runner input (#459, owner: no paid runner), no free-form string.
+	want := map[string]map[string]string{
+		"scope": {"required": "false", "type": "choice", "options": "[" + strings.Join(ciScopes, ", ") + "]", "default": "macos"},
+		"lane":  {"required": "false", "type": "boolean", "default": "false"},
+	}
+	if !maps.EqualFunc(inputs, want, maps.Equal) {
+		t.Errorf("inputs: %v", inputs)
+	}
+}
+
+func TestEachScopeRunsItsJobs(t *testing.T) {
+	ids := func(jobs []ciJob) []string {
+		var found []string
+		for _, job := range jobs {
+			found = append(found, job.id)
+		}
+		slices.Sort(found)
+		return found
+	}
+	macos, linux, full := scopeJobs(t, "macos"), scopeJobs(t, "linux"), scopeJobs(t, "full")
+	if len(macos["ubuntu-latest"]) > 0 || !slices.Equal(ids(macos["macos-latest"]), []string{"go-darwin", "verify-macos"}) {
+		t.Errorf("scope=macos runs %v on Ubuntu, %v on macOS", ids(macos["ubuntu-latest"]), ids(macos["macos-latest"]))
+	}
+	if len(linux["macos-latest"]) > 0 || len(linux["ubuntu-latest"]) == 0 {
+		t.Errorf("scope=linux runs %v on macOS, %v on Ubuntu", ids(linux["macos-latest"]), ids(linux["ubuntu-latest"]))
+	}
+	if !slices.Equal(ids(full["ubuntu-latest"]), ids(linux["ubuntu-latest"])) {
+		t.Errorf("scope=full's Ubuntu jobs %v are not scope=linux's", ids(full["ubuntu-latest"]))
+	}
+}
+
+var (
+	ciRunnerLabel    = regexp.MustCompile(`(?i)\b(?:macos|ubuntu|windows)-[\w.-]+`)
+	ciStandardRunner = regexp.MustCompile(`^(?:macos-(?:latest|\d+)|ubuntu-(?:latest|\d+\.\d+)(?:-arm)?)$`)
+	ciRunnerField    = regexp.MustCompile(`^\s+(?:- )?(runs-on|os|runner):(?: (.+))?$`)
+	ciRunnerValue    = regexp.MustCompile(`^\$\{\{ (?:matrix\.os|matrix\.runner|inputs\.os) \}\}$`)
+)
+
+// nonStandardRunners is what a workflow's code runs on besides GitHub's standard runners: a label of another form (a
+// larger runner's -large, -xlarge or -4-cores), and a runs-on, os or runner value that is neither a standard label (or a
+// list of them) nor the matrix's or the os input's.
+func nonStandardRunners(text string) []string {
+	var found []string
+	for _, line := range codeLines(text) {
+		for _, label := range ciRunnerLabel.FindAllString(line, -1) {
+			if !ciStandardRunner.MatchString(label) {
+				found = append(found, label)
+			}
+		}
+		match := ciRunnerField.FindStringSubmatch(line)
+		if match == nil || match[2] == "" && match[1] != "runs-on" { // `os:` alone declares the reusable workflows' input
+			continue
+		}
+		if ciRunnerValue.MatchString(match[2]) {
+			continue
+		}
+		for _, item := range strings.Split(strings.Trim(match[2], "[]"), ",") {
+			if label := strings.Trim(strings.TrimSpace(item), `"'`); !ciStandardRunner.MatchString(label) && !slices.Contains(found, label) {
+				found = append(found, label)
+			}
+		}
+	}
+	return found
+}
+
+func TestEveryWorkflowRunsOnStandardRunnersOnly(t *testing.T) {
+	// A larger runner is billed, for a public repository too (#459, owner: never).
+	for _, file := range workflowFiles(t) {
+		if found := nonStandardRunners(workflow(t, file)); len(found) > 0 {
+			t.Errorf("%s: runners that are not GitHub's standard ones: %q", file, found)
+		}
+	}
+	for _, line := range codeLines(workflow(t, "on-demand.yml")) {
+		for _, label := range ciRunnerLabel.FindAllString(line, -1) {
+			if label != "macos-latest" && label != "ubuntu-latest" {
+				t.Errorf("on-demand.yml: runner %s", label)
+			}
+		}
+	}
+}
+
+func TestTheRunnerFinderSeesLargerRunners(t *testing.T) {
+	text := "jobs:\n  a: # macos-latest-xlarge: a comment\n    runs-on: macos-latest-xlarge\n  b:\n    runs-on: my-fast-runner\n" +
+		"  c:\n    runs-on:\n      group: big\n  d:\n    runs-on: ${{ inputs.runner }}\n  e:\n    strategy:\n      matrix:\n" +
+		"        os: [ubuntu-latest, macos-15-large]\n    runs-on: ${{ matrix.os }}\n  f:\n    with:\n      os: macos-latest\n" +
+		"  g:\n    with:\n      os: ${{ inputs.x && 'macos-26-xlarge' || 'macos-latest' }}\n"
+	want := []string{"macos-latest-xlarge", "my-fast-runner", "", "${{ inputs.runner }}", "macos-15-large", "macos-26-xlarge",
+		"${{ inputs.x && 'macos-26-xlarge' || 'macos-latest' }}"}
+	if got := nonStandardRunners(text); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+var (
+	ciRun        = regexp.MustCompile(`^(\s*(?:- )?)run:(?: (.*))?$`)
+	ciExpression = regexp.MustCompile(`\$\{\{.*?\}\}`)
+	ciInputs     = regexp.MustCompile(`\binputs\b`)
+)
+
+// inputsInScripts is the lines of a workflow's `run:` scripts (their comments too: the expression is replaced there as
+// well) with an expression that names the inputs.
+func inputsInScripts(text string) []string {
+	var found []string
+	lines := strings.Split(text, "\n")
+	for index := 0; index < len(lines); index++ {
+		match := ciRun.FindStringSubmatch(lines[index])
+		if match == nil {
+			continue
+		}
+		script := []string{match[2]}
+		for index+1 < len(lines) {
+			next := lines[index+1]
+			if strings.TrimSpace(next) != "" && len(next)-len(strings.TrimLeft(next, " ")) <= len(match[1]) {
+				break
+			}
+			script = append(script, next)
+			index++
+		}
+		for _, line := range script {
+			if slices.ContainsFunc(ciExpression.FindAllString(line, -1), ciInputs.MatchString) {
+				found = append(found, strings.TrimSpace(line))
+			}
+		}
+	}
+	return found
+}
+
+func TestNoScriptInterpolatesAnInput(t *testing.T) {
+	// An input reaches a script through `env:`, never as code.
+	for _, file := range workflowFiles(t) {
+		if found := inputsInScripts(workflow(t, file)); len(found) > 0 {
+			t.Errorf("%s: inputs inside a run: script: %q", file, found)
+		}
+	}
+}
+
+func TestTheScriptFinderSeesAnInputInEachForm(t *testing.T) {
+	text := "    steps:\n      - run: echo ${{ inputs.a }}\n      - name: B\n        env:\n          B: ${{ inputs.b }}\n        run: |\n" +
+		"          echo \"$B\"\n\n          echo ${{ github.event.inputs.c }}\n        if: ${{ inputs.d }}\n" +
+		"      - if: ${{ inputs.e }}\n        run: >-\n          echo ${{ format('{0}', inputs.f) }}\n"
+	want := []string{"echo ${{ inputs.a }}", "echo ${{ github.event.inputs.c }}", "echo ${{ format('{0}', inputs.f) }}"}
+	if got := inputsInScripts(text); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestTheMacOSJobsEndWithinAnHour(t *testing.T) {
+	jobs := 0
+	for _, scope := range ciScopes {
+		for _, job := range scopeJobs(t, scope)["macos-latest"] {
+			jobs++
+			if minutes := jobMinutes(t, job); minutes <= 0 || minutes > ciLongestJob {
+				t.Errorf("%s: %d minutes", job.id, minutes)
+			}
+		}
+	}
+	if jobs == 0 {
+		t.Error("no macOS job")
+	}
+}
+
+var (
+	darwinFile = regexp.MustCompile(`_darwin[^/]*\.go$`)
+	darwinTag  = regexp.MustCompile(`(?m)^//go:build .*\bdarwin\b`)
+)
+
+// darwinCode is why a Go file has darwin code: its name, its build constraint or a reference to runtime.GOOS; "" for
+// none.
+func darwinCode(t testing.TB, name, source string) string {
+	t.Helper()
+	if darwinFile.MatchString(name) {
+		return "its name"
+	}
+	if darwinTag.MatchString(source) {
+		return "a darwin build tag"
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), name, source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeName := ""
+	for _, spec := range file.Imports {
+		if value, _ := strconv.Unquote(spec.Path.Value); value == "runtime" {
+			runtimeName = "runtime"
+			if spec.Name != nil {
+				runtimeName = spec.Name.Name
+			}
+		}
+	}
+	found := ""
+	ast.Inspect(file, func(node ast.Node) bool {
+		if selector, ok := node.(*ast.SelectorExpr); ok && selector.Sel.Name == "GOOS" {
+			if base, ok := selector.X.(*ast.Ident); ok && runtimeName != "" && base.Name == runtimeName {
+				found = "runtime.GOOS"
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func TestTheDarwinCodeFinderSeesEachForm(t *testing.T) {
+	for _, check := range []struct{ name, source, want string }{
+		{"a_darwin.go", "package a\n", "its name"},
+		{"a_darwin_test.go", "package a\n", "its name"},
+		{"a_darwin_arm64.go", "package a\n", "its name"},
+		{"a.go", "//go:build freebsd || darwin\n\npackage a\n", "a darwin build tag"},
+		{"a.go", "package a\n\nimport \"runtime\"\n\nvar os = runtime.GOOS\n", "runtime.GOOS"},
+		{"a.go", "package a\n\nimport goruntime \"runtime\"\n\nvar os = goruntime.GOOS\n", "runtime.GOOS"},
+		{"a.go", "package a\n\nimport \"runtime\"\n\n// runtime.GOOS is darwin here.\nvar os = \"runtime.GOOS\" + runtime.GOARCH\n", ""},
+		{"a_linux.go", "//go:build linux\n\npackage a\n", ""},
+	} {
+		if got := darwinCode(t, check.name, check.source); got != check.want {
+			t.Errorf("%s %q: %q, want %q", check.name, check.source, got, check.want)
+		}
+	}
+}
+
+// darwinSubsetExceptions are the package directories with darwin code go-darwin does not run by default, each with why.
+// A new one is a decision: the package then runs on macOS only in scope=full.
+var darwinSubsetExceptions = map[string]string{
+	"tools/engram/internal/memory": "runtime.GOOS only picks the release archive from a table (binary.go)",
+	"tools/loomux/internal/lane":   "most of the macOS time: the lane input adds it",
+}
+
+// laneExpression is the end of go-darwin's packages: the lane package behind its input.
+const laneExpression = "${{ inputs.lane && './tools/loomux/internal/lane' || '' }}"
+
+func TestTheMacOSSubsetCoversEveryPackageWithDarwinCode(t *testing.T) {
+	r := checkoutCI(t)
+	job, ok := onDemandJobs(t)["go-darwin"]
+	if !ok {
+		t.Fatal("on-demand.yml has no go-darwin job")
+	}
+	literal, isLast := strings.CutSuffix(job.inputs["packages"], " "+laneExpression)
+	if job.uses != "./.github/workflows/_go-unit.yml" || !isLast || strings.Contains(literal, "${{") {
+		t.Fatalf("go-darwin: the packages, then the lane package behind its input: %q", job.inputs["packages"])
+	}
+	patterns := strings.Fields(literal)
+	covers := func(item, directory string) bool {
+		base, recursive := strings.CutSuffix(strings.TrimPrefix(item, "./"), "/...")
+		return directory == base || recursive && within(directory, base)
+	}
+	covered := func(directory string) bool {
+		return slices.ContainsFunc(patterns, func(item string) bool { return covers(item, directory) })
+	}
+	directories, darwin := map[string]bool{}, map[string]string{}
+	for _, file := range loomaticGoFiles(t) {
+		directory := path.Dir(file)
+		directories[directory] = true
+		if why := darwinCode(t, file, readFile(t, filepath.Join(r.root, file))); why != "" && darwin[directory] == "" {
+			darwin[directory] = path.Base(file) + ": " + why
+		}
+	}
+	for _, directory := range slices.Sorted(maps.Keys(darwin)) {
+		if darwinSubsetExceptions[directory] == "" && !covered(directory) {
+			t.Errorf("%s has darwin code (%s): add it to go-darwin, or to darwinSubsetExceptions with why", directory, darwin[directory])
+		}
+	}
+	for directory := range darwinSubsetExceptions {
+		if darwin[directory] == "" || covered(directory) {
+			t.Errorf("darwinSubsetExceptions: %s has no darwin code or runs in go-darwin", directory)
+		}
+	}
+	// A pattern of a moved or deleted package would fail go test on the runner only.
+	for _, item := range patterns {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(directories)), func(directory string) bool { return covers(item, directory) }) {
+			t.Errorf("go-darwin: %s matches no package", item)
+		}
+	}
+	// What the finder cannot see: go-core's packages, whole as in scope=full, and the package of the darwin-only
+	// command rex-app-settings.
+	for _, item := range append(slices.Clone(goCorePackages), "./tools/helpers/internal/rexappsettings") {
+		if !slices.Contains(patterns, item) {
+			t.Errorf("go-darwin does not run %s", item)
+		}
+	}
+}

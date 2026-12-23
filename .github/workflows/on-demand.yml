@@ -1,33 +1,73 @@
-# nightly: every unit on Ubuntu and macOS (stage 7f, #174; it replaces ci.yml's full-gate), at 04:23 UTC and on demand:
-# the repository tests and test kits (Go since #312, tests/dotfiles' configuration tests too, in go-core) and each
-# Node unit, through the same reusable workflows the pull request workflows call; and `installer/sync verify` on a
-# fixture home. No Python: Loomatic runs none (#312). It catches drift in runner images and upstream tools, and the
-# macOS parity the pull request workflows (Ubuntu only) do not run. Ubuntu runs one job per unit; macOS, whose hosted
-# runners are scarce (stage 17, #240: jobs not acquired after multiple attempts), runs verify as its own job and the
-# Node packages in one job, each job's timeout the sum of its parts'; the Go module's shared packages and test kit run
-# on both (go-core), and the Go units one job each on Ubuntu (go-<unit>; loomux in its two shards and its lane package
-# under -race too) and together on macOS (go-units-macos).
-# nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them.
+# on-demand: CI beyond the pull request workflows, only when dispatched (#459; it replaces the scheduled nightly of stage
+# 7f, #174): `gh workflow run on-demand.yml [--ref develop] [-f scope=...] [-f lane=true]`. It tests the dispatched ref.
+# When to run which scope: docs/orchestration.md, the develop flow; never a required check.
+# - scope=macos (the default): the macOS subset. go-darwin runs the Go packages with darwin-only code
+#   (tests/repo/ci_on_demand_test.go computes them from the tree), the lane package only with lane=true; verify-macos
+#   installs into a clean fixture home and runs `installer/sync verify` on it (pr-gate does the same on Ubuntu).
+# - scope=linux: every unit on Ubuntu, one job each through the same reusable workflows the pull request workflows call
+#   (loomux in its two shards and its lane package under -race too), and go-core: the Go module's shared packages, the
+#   test kits and the repository tests.
+# - scope=full: the Ubuntu jobs, and every unit on macOS in four jobs, whose hosted runners are scarce (stage 17, #240:
+#   jobs not acquired after multiple attempts): the Node packages in one, the Go units in one, go-core and verify-macos.
+# macOS runs only on the standard macos-latest runner, free for a public repository: never a larger (paid) one (#459,
+# owner). Its jobs end within 60 minutes. The inputs reach only `if:` and `with:`, never a `run:` script.
+# nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them. No Python: Loomatic runs none (#312).
 # No secret, login or model call.
-name: nightly
+name: on-demand
 
 on:
-  schedule:
-    - cron: "23 4 * * *"
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "macos: the packages with darwin code; linux: every unit on Ubuntu; full: every unit on both"
+        required: false
+        type: choice
+        options: [macos, linux, full]
+        default: macos
+      lane:
+        description: "With scope=macos: also the loomux lane package (about 15 minutes more)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# Per scope: a promotion may need two scopes of one ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.scope }}
   cancel-in-progress: false
 
 jobs:
+  # The macOS subset: the packages holding darwin-only code (a *_darwin*.go file, a darwin build tag, runtime.GOOS) or
+  # whose tests drive macOS-only tools (rexappsettings), with go-core's. tests/repo/ci_on_demand_test.go fails when a
+  # package with darwin code is neither here nor in its commented exceptions. The lane package, most of the time, only
+  # when asked.
+  go-darwin:
+    name: go-darwin (macos-latest)
+    if: inputs.scope == 'macos'
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: >-
+        ./internal/... ./tests/gokit/... ./tests/stagedhomes/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...
+        ./tools/installer/...
+        ./tools/helpers/internal/rexappsettings
+        ./tools/helpers/internal/scripts
+        ./tools/loomux/internal/heavy
+        ./tools/loomux/internal/job
+        ./tools/loomux/internal/pty
+        ./tools/loomux/internal/shared
+        ${{ inputs.lane && './tools/loomux/internal/lane' || '' }}
+      os: macos-latest
+      node: true
+      test-timeout: "25m"
+      timeout-minutes: 45
+
   # macOS: the Node packages in one job, one line each with the checks its own Ubuntu job runs. Timeout: their 30
-  # minutes each.
+  # minutes each, at most 60.
   node-units-macos:
     name: node-units (macos-latest)
+    if: inputs.scope == 'full'
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: |
@@ -38,10 +78,11 @@ jobs:
         tests/pi-testkit node-tests
       os: macos-latest
       go: true
-      timeout-minutes: 150
+      timeout-minutes: 60
 
   pi-engram-memory:
     name: pi-engram-memory (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +95,7 @@ jobs:
 
   pi-gpu:
     name: pi-gpu (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -66,6 +108,7 @@ jobs:
 
   pi-loomatic-core:
     name: pi-loomatic-core (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +122,7 @@ jobs:
 
   pi-render:
     name: pi-render (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +135,7 @@ jobs:
 
   pi-testkit:
     name: pi-testkit (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -102,15 +147,16 @@ jobs:
       node-tests: true
 
   # The Go module's shared packages, the Go test kit and the Go repository tests (internal/, tests/gokit; the Go port,
-  # #303; tests/stagedhomes, tests/repo, tests/dotfiles, tests/pi-testkit, #312) on Ubuntu and macOS: pr-gate runs
-  # them on Ubuntu only, and their platform code (x/term, the pure-Go sqlite driver, the kit's temporary directories)
-  # needs macOS too. Each Go unit's packages run in its go-<unit> job and in go-units-macos.
+  # #303; tests/stagedhomes, tests/repo, tests/dotfiles, tests/pi-testkit, #312) on Ubuntu, as pr-gate runs them, and
+  # on macOS (go-core-macos; go-darwin in scope=macos), which their platform code (x/term, the pure-Go sqlite driver, the
+  # kit's temporary directories) needs. Each Go unit's packages run in its go-<unit> job and in go-units-macos.
   go-core:
     name: go-core (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     uses: ./.github/workflows/_go-unit.yml
     with:
       packages: "./internal/... ./tests/gokit/... ./tests/stagedhomes/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/..."
@@ -119,9 +165,20 @@ jobs:
       zsh: true
       node: true
 
+  go-core-macos:
+    name: go-core (macos-latest)
+    if: inputs.scope == 'full'
+    uses: ./.github/workflows/_go-unit.yml
+    with:
+      packages: "./internal/... ./tests/gokit/... ./tests/stagedhomes/... ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/..."
+      os: macos-latest
+      zsh: true
+      node: true
+
   # The Go units (the Go port, #303): on Ubuntu one job each, as its pull request workflow runs it.
   go-discord:
     name: go-discord (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +190,7 @@ jobs:
 
   go-engram:
     name: go-engram (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -144,6 +202,7 @@ jobs:
 
   go-forge:
     name: go-forge (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -156,6 +215,7 @@ jobs:
 
   go-gpu:
     name: go-gpu (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -168,6 +228,7 @@ jobs:
 
   go-installer:
     name: go-installer (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -180,6 +241,7 @@ jobs:
 
   go-helpers:
     name: go-helpers (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -192,6 +254,7 @@ jobs:
   # loomux's shards, as unit-loomux.yml runs them (tests/repo/ci_paths_test.go): the lane package, then every other.
   go-loomux-lane:
     name: go-loomux-lane (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -205,6 +268,7 @@ jobs:
 
   go-loomux-tools:
     name: go-loomux-tools (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -238,6 +302,7 @@ jobs:
   # longer go test timeout and job timeout than the plain shard's (-race slows it several times).
   go-loomux-lane-race:
     name: go-loomux-lane-race (${{ matrix.os }})
+    if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
@@ -248,12 +313,13 @@ jobs:
       os: ${{ matrix.os }}
       zsh: true
       race: true
-      test-timeout: "100m"
-      timeout-minutes: 120
+      test-timeout: "45m"
+      timeout-minutes: 60
 
-  # macOS: every Go unit's packages in one job. Timeout: the units' 30 minutes each.
+  # macOS: every Go unit's packages in one job, which runs 20 to 26 minutes.
   go-units-macos:
     name: go-units (macos-latest)
+    if: inputs.scope == 'full'
     uses: ./.github/workflows/_go-unit.yml
     with:
       packages: >-
@@ -262,15 +328,13 @@ jobs:
       os: macos-latest
       node: true
       test-timeout: "25m"
-      timeout-minutes: 210
+      timeout-minutes: 60
 
-  verify:
-    name: verify (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # The clean-home install and its probes on macOS, in both scopes that run macOS; Ubuntu's are steps of pr-gate.
+  verify-macos:
+    name: verify (macos-latest)
+    if: inputs.scope != 'linux'
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -304,7 +368,7 @@ jobs:
           echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
       # A fixture home: the default components without their dependencies, no Rex or Herdr agent setup. Then the
       # runtime probes against it: the runner installs no harness, so each is reported skipped (never passing); this
-      # proves the entry point and the probes' selection on both platforms.
+      # proves the entry point and the probes' selection.
       - name: Install into a fixture home
         env:
           LOOMATIC_REX_AGENT_SETUP: "0"

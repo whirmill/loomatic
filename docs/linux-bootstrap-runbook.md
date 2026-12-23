@@ -3,7 +3,7 @@
 [`installer/sync`](../installer/sync) (with [`installer/bootstrap`](../installer/bootstrap) first) is the reproducible path for a
 fresh Linux machine. Linux is the secondary tier: Linux-only issues are fixed when
 they are observed. CI's pull request workflows run on Linux (`pr-gate` and the
-unit workflows), and the `nightly` one on macOS and Linux. Run the workstation gate on the Linux machine itself after a
+unit workflows), and the `on-demand` one, when dispatched, on macOS, Linux or both. Run the workstation gate on the Linux machine itself after a
 change made there.
 
 ## What the script does

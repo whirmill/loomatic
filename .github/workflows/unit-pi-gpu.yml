@@ -3,7 +3,7 @@
 # A ready pull request into main runs it when a change reaches the unit's closure: these paths, which
 # tests/repo/ci_paths_test.go keeps equal to the closure its manifests declare (the unit's directory, its `reads`, the
 # members it depends on and the files its workflow installs from) and to the unit's [[expected_jobs]] entry of
-# .agents/forge.toml. Ubuntu only; nightly.yml runs it on every platform. Drafts run nothing.
+# .agents/forge.toml. Ubuntu only; on-demand.yml runs it on both platforms. Drafts run nothing.
 name: unit-pi-gpu
 
 on:

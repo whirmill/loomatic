@@ -456,7 +456,7 @@ func Main(m *testing.M) int {
 // RaceAtExit is the race detector's option for its pause at a clean exit: a binary built with -race that exits 0
 // sleeps atexit_sleep_ms (1000 by default) for its other threads' race reports. A test binary that starts itself as
 // its fakes and commands (the lane package's thousands of children) spent most of its -race run in that sleep (#425:
-// nightly's go-loomux-lane-race passed its 100 minutes).
+// the go-loomux-lane-race job passed its 100 minutes).
 const RaceAtExit = "atexit_sleep_ms"
 
 // RaceExit returns environ with the race detector's exit pause off (GORACE gets atexit_sleep_ms=0 before the caller's

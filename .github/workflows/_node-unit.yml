@@ -1,10 +1,10 @@
 # One Node unit's checks (stage 7f, #174): a Pi package (pi-packages/<name>) or the Node test kit (tests/pi-testkit),
-# called by the unit-<name>.yml pull request workflows (Ubuntu) and by nightly.yml (Ubuntu and macOS; on macOS every
+# called by the unit-<name>.yml pull request workflows (Ubuntu) and by on-demand.yml (Ubuntu and macOS; on macOS every
 # package in one job, one `package` line each, with its own `node-tests` word). `npm ci` installs the root lock
 # (package-lock.json, the npm workspace of package.json); a Pi package's manifest check packs it without writing it;
 # `node --test` runs its hermetic test_*.mjs (no installed Pi SDK) when `node-tests` is on, so no workflow runs an empty
 # `node --test`. No Python (#312: no Node test runs it). No secret, login or model call. The pull request's head commit
-# is checked out (not the merge ref); a scheduled run checks out the default branch.
+# is checked out (not the merge ref); a dispatched run checks out its ref.
 name: _node-unit
 
 on:

@@ -475,14 +475,24 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
   ./tests/dotfiles/... ./tests/pi-testkit/...`), under `lane-heavy`, and the review. `forge-task finish` merges it with the head pinned (a pending, failed
   or canceled check stops it); no issue closes, no machine syncs.
 - **The promotion** runs CI on its head: `pr-gate` (the ruleset's required check, Go and Node only: the lock check,
-  repository tests, test kits; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs
+  repository tests, test kits, a clean-home install and its `verify`; an up-to-date branch) and every reached unit workflow (`[[expected_jobs]]`). The coordinator runs
   `installer/sync verify --changed` under `lane-heavy` (`[verify] passed` or `FAILED at <probe>`; its Herdr probe is
   offline, the server's checks are `verify --live`'s). Its `forge-task finish` closes the stage's issues and runs the
   `[post_merge]` sync on the saved machines (printing the install command where a package list changed; access-only
   machines skipped, [Profiles](bootstrap.md#profiles)).
-- **`nightly`** runs every unit on macOS and Ubuntu; `nightly-rerun` reruns jobs no runner acquired, never a test failure
-  ([validation](bootstrap.md#validation)). **After a promotion** `verify --changed` runs on `main`; a failure stops the
-  next promotion.
+- **`on-demand`** is the CI beyond that: no workflow is scheduled, and it is never a required check. The coordinator
+  dispatches it on `develop` (`gh workflow run on-demand.yml --ref develop -f scope=<scope>`) and reads its result before
+  the promotion:
+  - `scope=linux` (every unit on Ubuntu, the lane package under `-race` too) before a promotion reaching
+    `tools/loomux/**`;
+  - `scope=macos` (the default: the packages with macOS code and a clean-home install; `-f lane=true` adds the lane
+    package) before one reaching a package of that subset (`go-darwin` in `on-demand.yml`), `installer/**` or
+    `dotfiles/zsh/**`;
+  - `scope=full` is every unit on both, the former nightly; no promotion needs it.
+
+  macOS runs on the free `macos-latest` only, never a larger (paid) runner. `nightly-rerun` reruns jobs no runner
+  acquired, never a test failure ([validation](bootstrap.md#validation)).
+- **After a promotion** `verify --changed` runs on `main`; a failure stops the next promotion.
 
 Pending, skipped or failed CI is never passing.
 
