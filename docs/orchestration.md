@@ -818,22 +818,25 @@ nothing it made there is lost when it closes or reroutes (#407).
   this clone's origin; no uncommitted change and no untracked file (`--untracked-files=normal`); no start of that
   branch or in it in flight, no lane recorded in it or below it whose pane is live, no running `loomux-job` or
   `loomux-service` that is not stopped, gone or exited in it (one whose state cannot be told refuses: a lane whose
-  multiplexer cannot list its panes or whose record names none, too); and its
+  multiplexer cannot list its panes, answers without a pane list or whose record names none, a lane record that cannot
+  be read or names no working directory, too); and its
   development `.env` files do not differ from the primary checkout's unless archived (#411: `--archive-env` archives
   them there first, as `wt-env archive` does, and staging or production files still refuse; `--discard-env` drops them
   with the worktree, and says so; only paths and key names are ever named). Here every commit of the branch must be on a
   branch or an `origin/*` ref of this clone (the current directory's, or `--repo`; `lane fetch` brings them), or on an
   `origin/*` ref there; the clone's normalized origin must be the repository's there. Then its machine checks it all
-  again under its start admission lock, with the branch at the commit judged here (a branch that moved meanwhile is
+  again under its start admission lock (whether the path is a link or gone is judged under it too), with the branch at the commit judged here (a branch that moved meanwhile is
   refused: run it again), holds the worktree's `wt-env` lock, and removes it with `wt remove --foreground
   --no-delete-branch --no-hooks <path>`, then checks it is no longer listed and the branch is still at that commit.
   The branch is never deleted, nothing is pushed. The record goes only after the removal succeeded (kept, and said so,
   if it changed meanwhile); a removal that failed keeps it. An answer of the wrong path or branch, or with a field of
   the wrong type, is refused. A worktree removed by hand: its machine finds the clone of the repository's origin
-  under its sources root, and the record goes once that clone still has the branch (not checked out elsewhere, no
-  start of it in flight) and its commits are here or on origin there, as above; otherwise (no network origin, no or
-  several clones, the branch gone too) the record stays. A pending start of that lane refuses it (`lane status`
-  resolves it). A machine without `lane cleanup` refuses it (sync it).
+  under its sources root, and the record goes once that clone still has the branch (checked out in no other worktree,
+  one added with `--force` included; the gone worktree not locked with `git worktree lock`, as one on a volume not
+  mounted is), no start of it in flight and no lane, `loomux-job` or `loomux-service` recorded in that path (checked
+  as above), and its commits are here or on origin there, as above; otherwise (no network origin, no or several
+  clones, the branch gone too) the record stays. A pending start of that lane refuses it (`lane status` resolves it).
+  Refused inside a worker lane. A machine without `lane cleanup` refuses it (sync it).
 
 ### Cutover
 
