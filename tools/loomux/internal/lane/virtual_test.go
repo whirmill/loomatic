@@ -35,12 +35,18 @@ const virtualRunStep = 10 * time.Millisecond
 // virtualStreamPollS is how often a virtual engine's event stream looks for the fake's pending events while it waits.
 const virtualStreamPollS = 0.01
 
-// eachBackendVirtual is eachBackend with each backend's engine and body in a synctest bubble (virtualize).
+// eachBackendVirtual is eachBackend with each backend's engine and body in a synctest bubble (virtualize); with
+// LANE_TEST_REALTIME=1, eachBackend.
 func eachBackendVirtual(t *testing.T, body func(t *testing.T, e *engine)) {
 	if os.Getenv(realTimeEnv) == "1" {
 		eachBackend(t, body)
 		return
 	}
+	eachBackendInBubble(t, body)
+}
+
+// eachBackendInBubble is eachBackendVirtual whatever LANE_TEST_REALTIME says: the tests of the bubble itself.
+func eachBackendInBubble(t *testing.T, body func(t *testing.T, e *engine)) {
 	beforeBubble()
 	for _, name := range shared.BackendNames {
 		t.Run(name, func(t *testing.T) {
@@ -159,6 +165,7 @@ func osTest(t *testing.T, reason string) {
 }
 
 func TestAVirtualEngineRunsOnTheBubblesClockAndTheRealTimeSwitchTakesItOff(t *testing.T) {
+	t.Setenv(realTimeEnv, "")
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		start := time.Now()
 		e.run("status") // any command: it steps the clock
@@ -175,7 +182,7 @@ func TestAVirtualEngineRunsOnTheBubblesClockAndTheRealTimeSwitchTakesItOff(t *te
 }
 
 func TestEachSendBeginOnAVirtualEngineIsAStepLaterThanTheOneBefore(t *testing.T) {
-	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+	eachBackendInBubble(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "idle")
 		var sent []float64
 		for range 2 {
@@ -191,7 +198,7 @@ func TestEachSendBeginOnAVirtualEngineIsAStepLaterThanTheOneBefore(t *testing.T)
 }
 
 func TestAVirtualEnginesEventStreamWaitsOnTheClockForAnEventOrItsWaker(t *testing.T) {
-	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+	eachBackendInBubble(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "working")
 		stream, err := e.fake.Events([]string{pane})
 		if err != nil {
@@ -223,7 +230,7 @@ func TestAVirtualEnginesEventStreamWaitsOnTheClockForAnEventOrItsWaker(t *testin
 func TestAVirtualEngineFreesWhatItsRunsWaitOnBeforeJoiningThem(t *testing.T) {
 	// the test ends while its run waits on a channel only an unblock closes, registered before the run started: the
 	// join frees it first (a cleanup of the test would run after the join, LIFO: a deadlock of the bubble)
-	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+	eachBackendInBubble(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "working")
 		e.assign("lane-a", "")
 		e.fake.Streams = false // the wait polls the pane's state

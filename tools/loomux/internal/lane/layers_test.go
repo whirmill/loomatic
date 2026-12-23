@@ -33,6 +33,9 @@ type testFunc struct {
 // waitKeys are the real-time waits: a ran's stillRunning, waitUntil and time.Sleep.
 var waitKeys = []string{"(ran).stillRunning", "waitUntil", "time.Sleep"}
 
+// bubbles run their body in a synctest bubble.
+var bubbles = map[string]bool{"eachBackendVirtual": true, "eachBackendInBubble": true}
+
 // virtualOnly are the helpers that wait only on a virtual engine's clock: not followed.
 var virtualOnly = map[string]bool{"(engine).step": true}
 
@@ -156,7 +159,7 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 					}
 				}
 			case *ast.CallExpr:
-				if callee, ok := x.Fun.(*ast.Ident); ok && callee.Name == "eachBackendVirtual" && !inBubble {
+				if callee, ok := x.Fun.(*ast.Ident); ok && bubbles[callee.Name] && !inBubble {
 					f.virtual = true // its body is on virtual time: its calls apart
 					into, inBubble = f.bubbled, true
 					for _, arg := range x.Args {
