@@ -485,9 +485,9 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
   the promotion:
   - `scope=linux` (every unit on Ubuntu, the lane package under `-race` too) before a promotion reaching
     `tools/loomux/**`;
-  - `scope=macos` (the default: the packages with macOS code and a clean-home install; `-f lane=true` adds the lane
-    package) before one reaching a package of that subset (`go-darwin` in `on-demand.yml`), `installer/**` or
-    `dotfiles/zsh/**`;
+  - `scope=macos` (the default: the packages with macOS code and a clean-home install) before one reaching a package of
+    that subset (`go-darwin` in `on-demand.yml`), `installer/**` or `dotfiles/zsh/**`, and with `-f lane=true`, which
+    adds the lane package, before one reaching `tools/loomux/internal/lane`;
   - `scope=full` is every unit on both, the former nightly; no promotion needs it.
 
   macOS runs on the free `macos-latest` only, never a larger (paid) runner. `nightly-rerun` reruns jobs no runner

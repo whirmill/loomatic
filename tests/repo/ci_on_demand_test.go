@@ -138,32 +138,74 @@ func TestEachScopeRunsItsJobs(t *testing.T) {
 var (
 	ciRunnerLabel    = regexp.MustCompile(`(?i)\b(?:macos|ubuntu|windows)-[\w.-]+`)
 	ciStandardRunner = regexp.MustCompile(`^(?:macos-(?:latest|\d+)|ubuntu-(?:latest|\d+\.\d+)(?:-arm)?)$`)
-	ciRunnerField    = regexp.MustCompile(`^\s+(?:- )?(runs-on|os|runner):(?: (.+))?$`)
 	ciRunnerValue    = regexp.MustCompile(`^\$\{\{ (?:matrix\.os|matrix\.runner|inputs\.os) \}\}$`)
+	ciKey            = regexp.MustCompile(`^(\s*(?:- )?)["']?([\w-]+)["']?:(?: (.+))?$`)
+	// ciFlowRunner is a runner key inside a flow mapping (`include: [{os: x}]`), a form no workflow uses.
+	ciFlowRunner = regexp.MustCompile(`[{,]\s*["']?(?:runs-on|os|runner)["']?\s*:`)
 )
 
 // nonStandardRunners is what a workflow's code runs on besides GitHub's standard runners: a label of another form (a
 // larger runner's -large, -xlarge or -4-cores), and a runs-on, os or runner value that is neither a standard label (or a
-// list of them) nor the matrix's or the os input's.
+// flow list of them) nor the matrix's or the os input's. It fails closed on the forms it does not read: a key without a
+// value on its line (a block list, a runner group), a flow mapping, a matrix computed by an expression. The one bare key
+// allowed is a reusable workflow's input (on.workflow_call.inputs), whose default must then be a standard label.
 func nonStandardRunners(text string) []string {
 	var found []string
+	add := func(value string) {
+		if !slices.Contains(found, value) {
+			found = append(found, value)
+		}
+	}
+	type key struct {
+		name   string
+		indent int
+	}
+	var path []key
+	inputDefault := map[string]string{} // a runner input of the reusable workflow: its default
 	for _, line := range codeLines(text) {
 		for _, label := range ciRunnerLabel.FindAllString(line, -1) {
 			if !ciStandardRunner.MatchString(label) {
-				found = append(found, label)
+				add(label)
 			}
 		}
-		match := ciRunnerField.FindStringSubmatch(line)
-		if match == nil || match[2] == "" && match[1] != "runs-on" { // `os:` alone declares the reusable workflows' input
+		if ciFlowRunner.MatchString(line) {
+			add(strings.TrimSpace(line))
+		}
+		match := ciKey.FindStringSubmatch(line)
+		if match == nil {
 			continue
 		}
-		if ciRunnerValue.MatchString(match[2]) {
-			continue
+		indent, name, value := len(match[1]), match[2], match[3]
+		for len(path) > 0 && path[len(path)-1].indent >= indent {
+			path = path[:len(path)-1]
 		}
-		for _, item := range strings.Split(strings.Trim(match[2], "[]"), ",") {
-			if label := strings.Trim(strings.TrimSpace(item), `"'`); !ciStandardRunner.MatchString(label) && !slices.Contains(found, label) {
-				found = append(found, label)
+		path = append(path, key{name, indent})
+		var names []string
+		for _, item := range path {
+			names = append(names, item.name)
+		}
+		input, inInputs := strings.CutPrefix(strings.Join(names, "."), "on.workflow_call.inputs.")
+		switch {
+		case inInputs && (input == "os" || input == "runner") && value == "":
+			inputDefault[input] = ""
+		case inInputs && (input == "os.default" || input == "runner.default"):
+			inputDefault[strings.TrimSuffix(input, ".default")] = strings.Trim(value, `"'`)
+		case name == "matrix" && value != "":
+			add(value)
+		case name == "runs-on" || name == "os" || name == "runner":
+			if ciRunnerValue.MatchString(value) {
+				continue
 			}
+			for _, item := range strings.Split(strings.Trim(value, "[]"), ",") {
+				if label := strings.Trim(strings.TrimSpace(item), `"'`); !ciStandardRunner.MatchString(label) {
+					add(label)
+				}
+			}
+		}
+	}
+	for _, input := range slices.Sorted(maps.Keys(inputDefault)) {
+		if value := inputDefault[input]; !ciStandardRunner.MatchString(value) {
+			add("inputs." + input + " default: " + value)
 		}
 	}
 	return found
@@ -174,6 +216,12 @@ func TestEveryWorkflowRunsOnStandardRunnersOnly(t *testing.T) {
 	for _, file := range workflowFiles(t) {
 		if found := nonStandardRunners(workflow(t, file)); len(found) > 0 {
 			t.Errorf("%s: runners that are not GitHub's standard ones: %q", file, found)
+		}
+	}
+	// The reusable workflows run where their os input says: its default is a standard runner's label.
+	for _, file := range ciReusable {
+		if !regexp.MustCompile(`(?m)^      os:\n(?:        .+\n)*?        default: ubuntu-latest$`).MatchString(workflow(t, file)) {
+			t.Errorf("%s: its os input does not default to ubuntu-latest", file)
 		}
 	}
 	for _, line := range codeLines(workflow(t, "on-demand.yml")) {
@@ -195,15 +243,42 @@ func TestTheRunnerFinderSeesLargerRunners(t *testing.T) {
 	if got := nonStandardRunners(text); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	// Custom labels no prefix gives away, and the forms the finder does not read: it fails closed on them.
+	job := func(matrix string) string {
+		return "jobs:\n  a:\n    strategy:\n      matrix:\n" + matrix + "    runs-on: ${{ matrix.os }}\n"
+	}
+	input := "on:\n  workflow_call:\n    inputs:\n      os:\n        type: string\n"
+	uses := "jobs:\n  a:\n    runs-on: ${{ inputs.os }}\n"
+	for _, check := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"a flow list", job("        os: [ubuntu-latest, self-hosted]\n"), []string{"self-hosted"}},
+		{"a block list", job("        os:\n          - ubuntu-latest\n          - paid-mac-8core\n"), []string{""}},
+		{"a block list of runner", job("        runner:\n          - self-hosted\n"), []string{""}},
+		{"an include entry", job("        include:\n          - os: paid-mac-8core\n"), []string{"paid-mac-8core"}},
+		{"a flow mapping", job("        include: [{os: self-hosted}]\n"), []string{"include: [{os: self-hosted}]"}},
+		{"a computed matrix", "jobs:\n  a:\n    strategy:\n      matrix: ${{ fromJSON(inputs.m) }}\n    runs-on: ${{ matrix.os }}\n",
+			[]string{"${{ fromJSON(inputs.m) }}"}},
+		{"a dispatch input", "on:\n  workflow_dispatch:\n    inputs:\n      os:\n        default: ubuntu-latest\n" + uses, []string{""}},
+		{"a reusable input", input + "        default: ubuntu-latest\n" + uses, nil},
+		{"a reusable input's default", input + "        default: self-hosted\n" + uses, []string{"inputs.os default: self-hosted"}},
+		{"a reusable input without a default", input + uses, []string{"inputs.os default: "}},
+	} {
+		if got := nonStandardRunners(check.text); !slices.Equal(got, check.want) {
+			t.Errorf("%s: got %q, want %q", check.name, got, check.want)
+		}
+	}
 }
 
 var (
-	ciRun        = regexp.MustCompile(`^(\s*(?:- )?)run:(?: (.*))?$`)
-	ciExpression = regexp.MustCompile(`\$\{\{.*?\}\}`)
+	ciRun = regexp.MustCompile(`^(\s*(?:- )?)run:(?: (.*))?$`)
+	// ciExpression is an expression, over several lines too; a quoted string in it may hold braces.
+	ciExpression = regexp.MustCompile(`\$\{\{(?:'[^']*'|[^'])*?\}\}`)
 	ciInputs     = regexp.MustCompile(`\binputs\b`)
 )
 
-// inputsInScripts is the lines of a workflow's `run:` scripts (their comments too: the expression is replaced there as
+// inputsInScripts is the lines (joined, for an expression over several) of a workflow's `run:` scripts (their comments too: the expression is replaced there as
 // well) with an expression that names the inputs.
 func inputsInScripts(text string) []string {
 	var found []string
@@ -222,10 +297,16 @@ func inputsInScripts(text string) []string {
 			script = append(script, next)
 			index++
 		}
-		for _, line := range script {
-			if slices.ContainsFunc(ciExpression.FindAllString(line, -1), ciInputs.MatchString) {
-				found = append(found, strings.TrimSpace(line))
+		code := strings.Join(script, "\n")
+		for _, span := range ciExpression.FindAllStringIndex(code, -1) {
+			if !ciInputs.MatchString(code[span[0]:span[1]]) {
+				continue
 			}
+			start, end := strings.LastIndex(code[:span[0]], "\n")+1, len(code)
+			if next := strings.Index(code[span[1]:], "\n"); next >= 0 {
+				end = span[1] + next
+			}
+			found = append(found, strings.Join(strings.Fields(code[start:end]), " "))
 		}
 	}
 	return found
@@ -243,8 +324,11 @@ func TestNoScriptInterpolatesAnInput(t *testing.T) {
 func TestTheScriptFinderSeesAnInputInEachForm(t *testing.T) {
 	text := "    steps:\n      - run: echo ${{ inputs.a }}\n      - name: B\n        env:\n          B: ${{ inputs.b }}\n        run: |\n" +
 		"          echo \"$B\"\n\n          echo ${{ github.event.inputs.c }}\n        if: ${{ inputs.d }}\n" +
-		"      - if: ${{ inputs.e }}\n        run: >-\n          echo ${{ format('{0}', inputs.f) }}\n"
-	want := []string{"echo ${{ inputs.a }}", "echo ${{ github.event.inputs.c }}", "echo ${{ format('{0}', inputs.f) }}"}
+		"      - if: ${{ inputs.e }}\n        run: >-\n          echo ${{ format('{0}', inputs.f) }}\n" +
+		"      - run: |\n          echo ${{\n            inputs.g\n          }} end\n          echo ${{ github.sha }} inputs\n" +
+		"      - run: echo ${{ format('}}', inputs.h) }}\n"
+	want := []string{"echo ${{ inputs.a }}", "echo ${{ github.event.inputs.c }}", "echo ${{ format('{0}', inputs.f) }}",
+		"echo ${{ inputs.g }} end", "echo ${{ format('}}', inputs.h) }}"}
 	if got := inputsInScripts(text); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
