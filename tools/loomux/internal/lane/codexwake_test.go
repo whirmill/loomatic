@@ -83,7 +83,7 @@ func queueCalls(calls string) []string {
 
 func TestACodexQueueTimeoutNotifiesAndLeavesTheResultUnread(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
-		e.constants(map[string]any{"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 0.4})
+		e.constants(map[string]any{"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 2.0}) // room for a new script's first exec (macOS checks it first: 0.2-0.3 s)
 		calls := e.fakeCodexOn("exec sleep 10")
 		pane, path := e.finishedPane()
 		began := time.Now()
@@ -91,7 +91,7 @@ func TestACodexQueueTimeoutNotifiesAndLeavesTheResultUnread(t *testing.T) {
 		log := fileText(e.statePath(pane, ".log"))
 		if code != 0 || time.Since(began) > 5*time.Second || !strings.HasPrefix(fileText(calls), "queue --thread t-1 --message ") ||
 			!strings.Contains(fileText(calls), "RESULT: done") || e.noticeTitles() != "Lane "+pane+" needs its coordinator" ||
-			!strings.Contains(log, "codex queue timed out after 0.4 s") || !strings.Contains(log, "fell back to a") {
+			!strings.Contains(log, "codex queue timed out after 2 s") || !strings.Contains(log, "fell back to a") {
 			t.Fatalf("%d %s %s %v\n%s", code, out, errs, time.Since(began), log)
 		}
 		record, cursor := e.recordAndCursor(pane)

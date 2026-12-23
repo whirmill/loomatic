@@ -1034,20 +1034,25 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
 - Forwarded commands and `loomux-service --machine` use their own SSH connection (`ControlMaster=no`); other short calls
   of `shared.SSHArgv` share a master (`ControlPersist=60`, sockets in `~/.local/state/loomux-ssh` or
   `/tmp/loomux-ssh-<uid>`); `ssh -O check|exit` inspects or ends one.
-- Clones live in `$SOURCES_ROOT/<owner>/<repo>` (`~/Sources` unless the machine sets it), expanded on the target, never
+- Clones live in `$SOURCES_ROOT/<owner>/<repo>`, a GitLab subgroup's in `$SOURCES_ROOT/<group>/<subgroup>/.../<repo>`
+  (#443; `~/Sources` unless the machine sets it), expanded on the target, never
   from the coordinator's value; `--wt-branch` makes the worktree there. Briefs and results live there under
   `~/.local/state/lane/<lane>/`. Default branches catch up by fresh main and `forge-task finish`
   ([saved machines](loomux.md#forge-task-and-the-saved-machines)).
 - **The clone locator (#407):** `lane locate <origin> [--machine M] [--json [--probe]]` finds a repository's clone by its
-  normalized origin (`host/owner/repo`, lowercase: an https, ssh, git or scp-like URL, with or without user, port or
-  `.git`, matches the same clone), never by a directory's name: the primary checkouts (not worktrees) under that
-  machine's own `$SOURCES_ROOT/*/*`, over the forwarding channel (interface 3, like a start; a target without the
+  normalized origin (`host/owner/repo`, or `host/group/subgroup/.../repo`, lowercase: an https, ssh, git or scp-like
+  URL, with or without user, port or `.git`, matches the same clone), never by a directory's name: the primary
+  checkouts (not worktrees) under that machine's own `$SOURCES_ROOT` at the origin's depth (`*/*` for
+  `host/owner/repo`, `*/*/*` for `host/group/subgroup/repo`, at most 22 levels; the walk never enters a checkout, a
+  hidden directory or a symbolic link, and finds no clone of a subgroup's origin at another depth), over the
+  forwarding channel (interface 3, like a start; a target without the
   command is named for the sync). `<origin>` is a URL, `host/owner/repo` or the path of a checkout here. Exit 0 with the
   one clone, 1 with none or several (all printed). Its Go API is `lane.LocateClone`, over the root `internal/clones`.
   `--json --probe` adds the machine's health and its one clone's development `.env` file names (names only), as
   placement asks.
 - **`lane clone <origin> --machine M`** makes the clone a saved machine lacks, at `$SOURCES_ROOT/<owner>/<repo>` there
-  (an origin nested deeper, a GitLab subgroup, is refused: the locator would not find it). The clone URL and the
+  (a GitLab subgroup's at `$SOURCES_ROOT/<group>/<subgroup>/.../<repo>`, #443, where the locator finds it; a hidden
+  name, or a symbolic link, a file or another checkout on the way, is refused). The clone URL and the
   remotes come from this machine's clone of the origin (else give the URL; a URL given with credentials or a scheme
   Git does not read as written, such as `HTTPS://`, is refused, never replaced by that clone's); only forge remotes
   travel, network URLs on the origin's host, never a local path, a file URL or another host such as one of the user's

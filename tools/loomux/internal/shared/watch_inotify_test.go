@@ -31,6 +31,9 @@ func brokenWithin(watch *FileWatcher) []WatchResult {
 }
 
 func TestRemovingOrRenamingAWatchedDirectoryBreaksTheInotifyWatchForGood(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	for _, step := range []struct {
 		label string
 		gone  func(directory string)
@@ -57,6 +60,9 @@ func TestRemovingOrRenamingAWatchedDirectoryBreaksTheInotifyWatchForGood(t *test
 }
 
 func TestABrokenInotifyWatchReleasesItsDescriptorAndStaysBroken(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	base := t.TempDir()
 	first, second := filepath.Join(base, "a/one.json"), filepath.Join(base, "b/two.json")
 	os.Mkdir(filepath.Dir(first), 0o755)
@@ -93,6 +99,9 @@ func firstWD(watch *FileWatcher, name string) int {
 }
 
 func TestAMissingParentDirectoryReleasesWhatTheInotifyWatchOpened(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	base := t.TempDir()
 	present := filepath.Join(base, "present")
 	os.Mkdir(present, 0o755)
@@ -107,6 +116,9 @@ func TestAMissingParentDirectoryReleasesWhatTheInotifyWatchOpened(t *testing.T) 
 }
 
 func TestClosingTheInotifyWatchReleasesItsDescriptor(t *testing.T) {
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
+	}
 	before := openDescriptors(t)
 	watch := newWatcher(t, []string{filepath.Join(t.TempDir(), "job.json")}, "inotify")
 	if openDescriptors(t) != before+1 {
@@ -261,6 +273,9 @@ func TestDrainingTheInotifyQueueStopsAtTheDeadline(t *testing.T) {
 func TestATargetFileInotifyRefusesFallsBackToTheStatPoll(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads an unreadable file")
+	}
+	if !runsAlone(t) { // it counts this process's descriptors
+		return
 	}
 	directory := t.TempDir()
 	target := filepath.Join(directory, "job.json")

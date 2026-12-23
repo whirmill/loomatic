@@ -930,7 +930,13 @@ type machineSpec struct {
 // repository; sourcesRoot: label -> its SOURCES_ROOT, relative to its home. It returns the fixture's base.
 func (f *fixture) machines(specs []machineSpec, sourcesRoot map[string]string) string {
 	f.t.Helper()
-	url := "git@github.com:o/r.git" // a network origin (matched by name) that resolves to the bare origin
+	return f.machinesOf("git@github.com:o/r.git", specs, sourcesRoot)
+}
+
+// machinesOf is machines with url as the network origin (matched by name) that resolves to the bare origin: a GitLab
+// subgroup's, for one.
+func (f *fixture) machinesOf(url string, specs []machineSpec, sourcesRoot map[string]string) string {
+	f.t.Helper()
 	f.write(filepath.Join(f.base, ".gitconfig"), fmt.Sprintf("[url %q]\n\tinsteadOf = %s\n", f.origin, url))
 	f.git(f.main, "remote", "set-url", "origin", url)
 	ffBin, plainBin := filepath.Join(f.base, "remote-bin"), filepath.Join(f.base, "plain-bin")

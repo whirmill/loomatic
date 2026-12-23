@@ -171,6 +171,48 @@ func TestCloneMakesTheMissingCloneThereWithTheForgeRemotesOnly(t *testing.T) {
 	}
 }
 
+// Acceptance (#443): a GitLab subgroup's repository is cloned there at $SOURCES_ROOT/<group>/<subgroup>/<repo>, found
+// there by `lane locate` at that depth, and never cloned through a link on the way.
+func TestCloneMakesASubgroupCloneThereAtItsNestedPath(t *testing.T) {
+	f := newForward(t)
+	const url = "git@gitlab.com:group/sub/project.git"
+	bare, seed := f.base+"/forge/project.git", f.base+"/project-seed"
+	gitIn(t, "init", "-q", "--bare", "-b", "main", bare)
+	gitIn(t, "clone", "-q", bare, seed)
+	os.WriteFile(seed+"/README", []byte("subgroup\n"), 0o644)
+	gitIn(t, "-C", seed, "add", ".")
+	gitIn(t, "-C", seed, "commit", "-q", "-m", "one")
+	gitIn(t, "-C", seed, "push", "-q", "origin", "HEAD:main")
+	config := "[url \"" + bare + "\"]\n\tinsteadOf = git@gitlab.com:group/sub/project.git\n" +
+		"[url \"" + bare + "\"]\n\tinsteadOf = git@gitlab.com:evil/sub/project.git\n[protocol \"file\"]\n\tallow = always\n"
+	for _, home := range []string{f.base + "/home", f.peerHome} {
+		os.WriteFile(home+"/.gitconfig", []byte(config), 0o644)
+	}
+	cloned := f.lane([]string{"clone", url, "--machine", "box2"}, sealed()...)
+	destination := f.peerHome + "/Sources/group/sub/project"
+	if cloned.code != 0 || !strings.Contains(cloned.stdout, "lane clone: cloned "+url+" into "+destination+" on box2") ||
+		fileText(destination+"/README") != "subgroup\n" || remotesOf(t, destination)["origin"] != url {
+		t.Fatal(cloned)
+	}
+	found := f.lane([]string{"locate", "https://gitlab.com/group/sub/project", "--machine", "box2", "--json"}, sealed()...)
+	data := map[string]any{}
+	if json.Unmarshal([]byte(found.stdout), &data); found.code != 0 || data["origin"] != "gitlab.com/group/sub/project" ||
+		!slices.Equal(anyList(data["paths"]), []any{destination}) {
+		t.Fatal("the subgroup clone is not found there", found)
+	}
+	again := f.lane([]string{"clone", url, "--machine", "box2", "--json"}, sealed()...)
+	if json.Unmarshal([]byte(again.stdout), &data); again.code != 0 || data["created"] != false || data["path"] != destination {
+		t.Fatal("the existing subgroup clone is cloned again", again)
+	}
+	elsewhere := t.TempDir()
+	os.Symlink(elsewhere, f.peerHome+"/Sources/evil")
+	linked := f.lane([]string{"clone", "git@gitlab.com:evil/sub/project.git", "--machine", "box2"}, sealed()...)
+	if entries, _ := os.ReadDir(elsewhere); linked.code != 1 || len(entries) != 0 ||
+		!strings.Contains(linked.stderr, f.peerHome+"/Sources/evil is a symbolic link") {
+		t.Fatal("a clone went through a link on the way", linked, entries)
+	}
+}
+
 func TestCloneNeverOverwritesOrMovesAnExistingDirectory(t *testing.T) {
 	f := newForward(t)
 	forge(t, f.base, f.base+"/home", f.peerHome)
@@ -546,10 +588,10 @@ func TestCloneCoverage(t *testing.T) {
 	if inside.code != 1 || !strings.Contains(inside.stderr, "refused inside lane lane-x") || strings.Contains(fileText(f.calls), "ssh ") {
 		t.Fatal("a worker lane never clones", inside)
 	}
-	nested := f.lane([]string{"clone", "git@gitlab.com:group/sub/project.git", "--machine", "box2"}, sealed()...)
-	if nested.code != 1 || !strings.Contains(nested.stderr, "gitlab.com/group/sub/project is nested deeper than host/owner/repo") ||
-		exists(f.peerHome+"/Sources/group") || exists(f.peerHome+"/Sources/sub") {
-		t.Fatal("a subgroup is refused there, nothing made", nested)
+	hidden := f.lane([]string{"clone", "git@gitlab.com:group/.git/project.git", "--machine", "box2"}, sealed()...)
+	if hidden.code != 1 || !strings.Contains(hidden.stderr, `gitlab.com/group/.git/project: ".git" is no directory name for a clone`) ||
+		exists(f.peerHome+"/Sources/group") {
+		t.Fatal("a hidden subgroup segment is refused there, nothing made", hidden)
 	}
 	gitRepo(t, f.base+"/home/Sources/example-user/example-repo", exampleOrigin)
 	gitRepo(t, f.base+"/home/Sources/fork/example-repo", exampleOrigin)

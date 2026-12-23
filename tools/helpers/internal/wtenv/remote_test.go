@@ -387,3 +387,25 @@ func TestPushNamesTheOriginItsCheckoutRecordsNotItsInsteadOfRewrite(t *testing.T
 		t.Fatalf("not sent: %s", f.stderr)
 	}
 }
+
+// Acceptance (#443): a push from a GitLab subgroup's checkout lands in its clone there, at the origin's depth under the
+// target's sources root (its group directory named otherwise), found by the clone locator.
+func TestPushReachesASubgroupCloneThere(t *testing.T) {
+	f := setUp(t)
+	p := f.withPeer()
+	selected := f.primaryFiles()
+	const url = "git@gitlab.com:acme/team/widget.git"
+	run(t, f.env, f.primary, "remote", "set-url", "origin", url)
+	clone := filepath.Join(filepath.Dir(p.clone), "..", "acme-dir", "team", "widget")
+	run(t, f.env, filepath.Dir(f.home), "init", "-q", "-b", "main", clone)
+	run(t, f.env, clone, "remote", "add", "origin", "https://gitlab.com/acme/team/widget")
+	f.write(clone, ".gitignore", ".env\n.env.*\n*.env\n")
+	f.write(clone, "apps/web/README", "web\n")
+	f.expect(f.wtenv(f.tree, "push", "--machine", "box2"), 0)
+	if got := f.read(clone, ".env"); got != selected[".env"] {
+		t.Fatalf("not sent to the subgroup clone: %q %s", got, f.stderr)
+	}
+	if exists(filepath.Join(p.clone, ".env")) {
+		t.Fatal("sent to the clone of another origin")
+	}
+}
