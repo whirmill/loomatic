@@ -50,6 +50,8 @@ type Envelope struct {
 	// Payload is a command's own data object (env-files: wt-env's request), never materialized as a file nor read
 	// as words; nil without one.
 	Payload *jsonvalue.Object
+	// HoldSends is a --mine watch's per-machine watch's (Command.HoldSends, #444).
+	HoldSends bool
 }
 
 // Machine is the caller's machine, as this target names it in messages.
@@ -199,7 +201,8 @@ func ReadEnvelope(raw []byte) (*Envelope, error) {
 	}
 	return &Envelope{Payload: payload, Argv: argv, Backend: textOf(backend), Caller: parts["caller"], Files: files,
 		Cursors: parts["cursors"], Expect: parts["expect"], Start: parts["start"], Held: jsonvalue.Truthy(data.Value("held")),
-		Nonce: nonce, Local: data.Value("local") == true, Fetch: parts["fetch"]}, nil
+		Nonce: nonce, Local: data.Value("local") == true, Fetch: parts["fetch"],
+		HoldSends: data.Value("hold_sends") == true}, nil
 }
 
 // jsonErrorText is a JSON decoding error as Python's json.JSONDecodeError says it (in short).

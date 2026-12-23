@@ -4,12 +4,17 @@ package shared
 // macOS and the BSDs, inotify on Linux).
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/whirmill/loomatic/tests/gokit"
 )
 
 // nativeMode is the native watch this platform must have ("" for none: the stat poll only).
@@ -34,8 +39,63 @@ func watchModes() []string {
 var wakeBound = map[string]time.Duration{"kqueue": 800 * time.Millisecond, "inotify": 800 * time.Millisecond,
 	"poll": 1200 * time.Millisecond}
 
-// openDescriptors counts this process's open descriptors.
+// aloneEnv names the test a copy of this test binary runs alone (runsAlone).
+const aloneEnv = "SHARED_TEST_ALONE"
+
+// aloneLimit bounds a copy's run (runsAlone), aloneMargin is left of the test's own deadline for its report.
+const (
+	aloneLimit  = 5 * time.Minute
+	aloneMargin = 4 * time.Second
+)
+
+// runsAlone runs the calling top-level test alone in a new copy of this test binary: there it returns true, so that
+// the test goes on; here it waits for that copy, fails with its output unless the copy ran the test and the test
+// passed, and returns false, so that the test returns. A descriptor count (openDescriptors) is exact only where
+// nothing else runs: in the package's process, what an earlier test left (a goroutine, a child's pipe, a file a
+// finalizer closes later) can open or close a descriptor between two counts (#425: on macOS the kqueue watch got
+// descriptors 4, 6 and 7, number 5 taken in between, and the counts were off).
+func runsAlone(t *testing.T) bool {
+	t.Helper()
+	if strings.Contains(t.Name(), "/") { // -test.run splits on "/": a subtest's pattern would match its siblings
+		t.Fatalf("%s: runsAlone runs top-level tests only", t.Name())
+	}
+	if alone := os.Getenv(aloneEnv); alone == t.Name() {
+		return true
+	} else if alone != "" { // a copy started for another test: never one more copy
+		t.Fatalf("%s in the copy started for %s alone", t.Name(), alone)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The copy is bounded: its own -test.timeout (so a hang prints the copy's stacks), within this test's deadline,
+	// and killed a little later if it still runs, never left behind.
+	limit := aloneLimit
+	if deadline, ok := t.Deadline(); ok && time.Until(deadline)-aloneMargin < limit {
+		limit = time.Until(deadline) - aloneMargin
+	}
+	if limit <= 0 {
+		t.Fatalf("%s: no time left to run it alone", t.Name())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit+aloneMargin/2)
+	defer cancel()
+	child := exec.CommandContext(ctx, self, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v",
+		"-test.timeout="+limit.String())
+	child.WaitDelay = time.Second
+	child.Env = gokit.Env(t, aloneEnv+"="+t.Name())
+	out, err := child.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
+		t.Fatalf("%s alone in a new process: %v\n%s", t.Name(), err, out)
+	}
+	return false
+}
+
+// openDescriptors counts this process's open descriptors; only a test that runsAlone may count them.
 func openDescriptors(t *testing.T) int {
+	t.Helper()
+	if os.Getenv(aloneEnv) != t.Name() {
+		t.Fatalf("%s counts descriptors where other tests ran: start it with `if !runsAlone(t) { return }`", t.Name())
+	}
 	entries, err := os.ReadDir("/dev/fd")
 	if err != nil {
 		t.Fatal(err)
