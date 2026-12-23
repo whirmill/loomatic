@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/whirmill/loomatic/internal/clones"
 	"github.com/whirmill/loomatic/internal/jsonout"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -342,10 +343,30 @@ func (a *app) skippedByRecord(target string, skip *MachineSkip) (string, error) 
 	return "", nil
 }
 
+// locateScript is the zsh command that lists a machine's primary checkouts that may be origin's, each with its
+// origin URL (matched here, by normalized origin): under $SOURCES_ROOT at clones.Depth(origin), level by level, every
+// visible directory on the way that is no checkout (its own zsh options, so no globdots or word splitting of the
+// user's), then localPath. The "#root" line is the root, ~ for $HOME. An origin without a depth (fewer than owner
+// and repo, or deeper than clones.MaxDepth) has no walk: only localPath.
+func locateScript(origin, localPath string) string {
+	walk := ``
+	if depth, err := clones.Depth(origin); err == nil {
+		walk = `dirs=("$root"); repeat ` + strconv.Itoa(depth-1) + `; do next=(); for p in $dirs; do ` +
+			`for c in "$p"/*(N/); do [[ -e $c/.git || -L $c/.git ]] || next+=("$c"); done; done; dirs=($next); done; ` +
+			`for p in $dirs; do found+=("$p"/*(N/)); done; `
+	}
+	return `() { emulate -L zsh; local root=${SOURCES_ROOT:-$HOME/Sources} p c; local -a dirs next found; ` +
+		`print -r -- "#root"$'\t'"${root/#$HOME/~}"; ` + walk + `found+=(` + shellQuote(localPath) + `); ` +
+		`for p in $found; do [[ -d $p/.git && ! -L $p/.git ]] && ` +
+		`print -r -- "$p"$'\t'"$(git -C "$p" config --get remote.origin.url)"; done; }; true`
+}
+
 // machineFastForward runs git-ff-default on target's checkouts of origin: its lines, or why it was skipped; then the
 // [post_merge] command when there is one. With the checkouts it synced (none when it or its post-merge command was
-// skipped). The checkouts are found on that machine, under its own $SOURCES_ROOT/*/* (~/Sources when unset) and at
-// this checkout's path when that exists there, by normalized origin.
+// skipped). The checkouts are found on that machine, under its own $SOURCES_ROOT (~/Sources when unset) at the
+// origin's depth (clones.Depth: */* for host/owner/repo, */*/* for host/group/subgroup/repo; on the way never a
+// checkout, a hidden directory or a link, as clones.Locate walks) and at this checkout's path when that exists there,
+// primary checkouts matched by normalized origin, never by name.
 func (a *app) machineFastForward(target, origin, localPath, merged string, postMerge *PostMerge,
 	skip *MachineSkip) (string, []string, error) {
 	if skip != nil {
@@ -357,11 +378,7 @@ func (a *app) machineFastForward(target, origin, localPath, merged string, postM
 			return reason, nil, nil
 		}
 	}
-	locate := `root=${SOURCES_ROOT:-$HOME/Sources}; print -r -- "#root"$'\t'"${root/#$HOME/~}"; ` +
-		`for d in $root/*/*(N/) ` + shellQuote(localPath) + `; do ` +
-		`[[ -d $d/.git ]] && print -r -- "$d"$'\t'"$(git -C "$d" config --get remote.origin.url)"; ` +
-		`done; true`
-	found, err := a.ssh(target, locate, a.machineLocate, "", false)
+	found, err := a.ssh(target, locateScript(origin, localPath), a.machineLocate, "", false)
 	if err != nil {
 		return "", nil, err
 	}

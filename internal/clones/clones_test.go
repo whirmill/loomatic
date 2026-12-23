@@ -162,19 +162,95 @@ func TestLocateNeverSaysNoneForAnUnreadableRoot(t *testing.T) {
 	}
 }
 
-func TestDestinationIsRootOwnerRepo(t *testing.T) {
-	if got, err := Destination("/src", "github.com/example-user/example-repo"); err != nil ||
-		got != "/src/example-user/example-repo" {
-		t.Fatal(got, err)
+func TestDestinationIsTheOriginsPathUnderRoot(t *testing.T) {
+	for origin, want := range map[string]string{
+		"github.com/example-user/example-repo":  "/src/example-user/example-repo",
+		"gitlab.com/group/sub/project":          "/src/group/sub/project",
+		"gitlab.com/group/sub/deeper/project-x": "/src/group/sub/deeper/project-x",
+	} {
+		if got, err := Destination("/src", origin); err != nil || got != want {
+			t.Errorf("%s: %q %v", origin, got, err)
+		}
 	}
-	for _, origin := range []string{"gitlab.com/group/sub/project", "github.com/a/.hidden", "github.com/a",
-		"git@github.com:a/b.git"} {
+	tooDeep := "gitlab.com/" + strings.Repeat("g/", MaxDepth) + "project"
+	for _, origin := range []string{"github.com/a/.hidden", "gitlab.com/group/.git/project", "gitlab.com/.ssh/sub/project",
+		"github.com/a", "git@github.com:a/b.git", "gitlab.com/group/../project", "gitlab.com/group/./project", tooDeep} {
 		if got, err := Destination("/src", origin); err == nil {
 			t.Errorf("%q: %q", origin, got)
 		}
 	}
-	if _, err := Destination("/src", "gitlab.com/group/sub/project"); !strings.Contains(fmtErr(err), "nested deeper") {
+	if _, err := Destination("/src", "gitlab.com/group/.git/project"); !strings.Contains(fmtErr(err),
+		`".git" is no directory name for a clone`) {
 		t.Error(err)
+	}
+	if _, err := Destination("/src", tooDeep); !strings.Contains(fmtErr(err), "nested deeper than 22 levels") {
+		t.Error(err)
+	}
+}
+
+// A directory on a subgroup clone's way is a plain directory: never a link (the clone would land outside the root), a
+// file or another repository's working tree (the locator never looks there).
+func TestDestinationRefusesALinkAFileOrACheckoutOnTheWay(t *testing.T) {
+	root := filepath.Join(gokit.Home(t), "Sources")
+	os.MkdirAll(root+"/plain/sub", 0o755)
+	elsewhere := t.TempDir()
+	os.Symlink(elsewhere, root+"/linked")
+	os.WriteFile(root+"/file", nil, 0o644)
+	repo(t, root+"/group/sub", "origin", "git@github.com:group/sub.git")
+	if got, err := Destination(root, "gitlab.com/plain/sub/project"); err != nil || got != root+"/plain/sub/project" {
+		t.Fatal(got, err)
+	}
+	for origin, refusal := range map[string]string{
+		"gitlab.com/linked/sub/project": root + "/linked is a symbolic link",
+		"gitlab.com/file/sub/project":   root + "/file is no directory",
+		"gitlab.com/group/sub/project":  root + "/group/sub is a checkout",
+		"gitlab.com/group/sub/a/b":      root + "/group/sub is a checkout",
+	} {
+		if got, err := Destination(root, origin); !strings.Contains(fmtErr(err), refusal) {
+			t.Errorf("%s: %q %v", origin, got, err)
+		}
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatal("something was made through the link", entries)
+	}
+}
+
+// Acceptance (#443): a GitLab subgroup's clone is found at its origin's depth, by origin and never by name; the walk
+// never enters a checkout, a hidden directory or a link, and an unreadable directory on the way is no "none".
+func TestLocateFindsASubgroupCloneAtItsDepthByOrigin(t *testing.T) {
+	root := filepath.Join(gokit.Home(t), "Sources")
+	const origin = "gitlab.com/group/sub/project"
+	match := repo(t, root+"/group-dir/subgroup/renamed", "origin", "git@gitlab.com:Group/Sub/project.git")
+	repo(t, root+"/group/project", "origin", "git@gitlab.com:group/sub/project.git")            // too shallow
+	repo(t, root+"/group/sub/project/deeper", "origin", "git@gitlab.com:group/sub/project.git") // too deep
+	repo(t, root+"/group/sub/project", "origin", "git@gitlab.com:group/sub/other.git")          // the name lies
+	outer := repo(t, root+"/owner/outer", "origin", "git@github.com:owner/outer.git")
+	repo(t, outer+"/inner", "origin", "git@gitlab.com:group/sub/project.git")        // inside a working tree, at its depth
+	repo(t, outer+"/vendor/inner", "origin", "git@gitlab.com:group/sub/project.git") // inside a working tree
+	repo(t, root+"/.hidden/sub/project", "origin", "git@gitlab.com:group/sub/project.git")
+	repo(t, root+"/group/.hidden/project", "origin", "git@gitlab.com:group/sub/project.git")
+	linkedTarget := repo(t, t.TempDir()+"/sub/project", "origin", "git@gitlab.com:group/sub/project.git")
+	os.Symlink(filepath.Dir(filepath.Dir(linkedTarget)), root+"/linked")
+	found, err := Locate(root, origin)
+	if err != nil || !slices.Equal(found, []string{match}) {
+		t.Fatalf("%q %v", found, err)
+	}
+	if found, err := Locate(root, "gitlab.com/group/sub/deeper/project"); err != nil || found != nil {
+		t.Fatalf("a deeper origin, none at its depth: %q %v", found, err)
+	}
+	if found, err := Locate(root, "github.com/owner/outer"); err != nil || !slices.Equal(found, []string{outer}) {
+		t.Fatalf("the two-level clone beside them: %q %v", found, err)
+	}
+	if _, err := Locate(root, "gitlab.com/"+strings.Repeat("g/", MaxDepth)+"project"); err == nil {
+		t.Fatal("an origin deeper than MaxDepth is walked")
+	}
+	if os.Geteuid() != 0 {
+		os.MkdirAll(root+"/locked/sub", 0o755)
+		os.Chmod(root+"/locked", 0o000)
+		defer os.Chmod(root+"/locked", 0o755)
+		if found, err := Locate(root, origin); err == nil {
+			t.Fatal("an unreadable group directory reads as none", found)
+		}
 	}
 }
 
@@ -339,6 +415,26 @@ func TestNormalizePinsTheSharedOriginTable(t *testing.T) {
 	for _, entry := range clonestest.Origins {
 		if got := Normalize(entry[0]); got != entry[1] {
 			t.Errorf("Normalize(%q) = %q, want %q", entry[0], got, entry[1])
+		}
+	}
+}
+
+// Depth is the number of directories below the sources root a clone of the origin sits at: owner and repo at least,
+// MaxDepth names at most (the boundary itself accepted).
+func TestDepthIsTheOriginsPathLengthWithinItsBounds(t *testing.T) {
+	for origin, want := range map[string]int{
+		"github.com/owner/repo":                                      2,
+		"gitlab.com/group/sub/project":                               3,
+		"gitlab.com/" + strings.Repeat("g/", MaxDepth-1) + "project": MaxDepth,
+	} {
+		if got, err := Depth(origin); err != nil || got != want {
+			t.Errorf("%s: %d %v", origin, got, err)
+		}
+	}
+	for _, origin := range []string{"github.com/repo", "gitlab.com/" + strings.Repeat("g/", MaxDepth) + "project",
+		"gitlab.com/group/../project"} {
+		if got, err := Depth(origin); err == nil {
+			t.Errorf("%s: %d", origin, got)
 		}
 	}
 }
