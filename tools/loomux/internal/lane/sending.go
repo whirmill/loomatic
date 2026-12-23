@@ -259,6 +259,9 @@ func SendOrWait(args *SendArgs) (int, error) {
 	}
 	if replaced != nil {
 		Log(path, fmt.Sprintf("replaced the earlier wait pid=%d", *replaced))
+	} else if running != nil && settlingOwed(pidPath, running.PID) {
+		Log(path, fmt.Sprintf("the earlier wait pid=%d is delivering an outcome of the send before: left to it, "+
+			"not replaced", running.PID))
 	}
 	// thread: the copy re-runs this argv, which may name none (CODEX_THREAD_ID resolved it here; the Python's forked
 	// child kept it in memory).
@@ -445,15 +448,7 @@ var (
 // waitArmed arms the wait (its pid marker, its stop handler), waits and delivers the outcome.
 func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View, snapshot *jsonvalue.Object, note,
 	resultPath, pidPath, path string, checkpoints bool) (int, error) {
-	releasePid := func() {
-		marker := Moved(pidPath)
-		markSettling(marker, false)
-		if data := readJSON(marker); data != nil {
-			if pid, ok := jsonvalue.Int(data.Value("pid")); ok && pid == int64(os.Getpid()) {
-				os.Remove(marker)
-			}
-		}
-	}
+	releasePid := func() { releaseMarker(Moved(pidPath)) }
 	stopped := func(sig os.Signal) {
 		Current.Terminate()
 		message := StoppedMessage(args.Lane, pidPath)
@@ -473,7 +468,12 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	restore := installStop(stopped)
 	os.MkdirAll(filepath.Dir(pidPath), 0o777)
 	writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
-	waitSettling = func(on bool) { markSettling(Moved(pidPath), on) }
+	waitSettling = func(on bool) {
+		markSettling(Moved(pidPath), on)
+		if !on {
+			stopIfReplaced() // a wait that stops settling honours the replacement it deferred (#444)
+		}
+	}
 	defer func() { waitSettling = nil }()
 	ArmLive(args.Lane)
 	if remote == nil {
@@ -508,6 +508,7 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	releasePid()
 	beginDelivering()
 	defer func() {
+		dropReplaced()
 		restore()
 		endDelivering()
 		clearCall()
@@ -545,18 +546,94 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 // raced by a rewrite of it.
 func SettlingMarker(path string) string { return path + ".settling" }
 
-// markSettling sets (on) or clears this process's settling marker beside the pid marker at path.
+// markSettling sets (on) or clears this process's settling marker beside the pid marker at path: set, it names the
+// sends it delivers an outcome of (settlingKeys); one already set by this process is kept (a fan-out watch's local
+// child set it first, with the sends it judged).
 func markSettling(path string, on bool) {
 	marker := SettlingMarker(path)
 	if on {
-		writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid()))
+		if !settlingPid(path, int64(os.Getpid())) {
+			writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid(), "keys", settlingKeys(path)))
+		}
 		return
 	}
 	if record := readJSON(marker); record != nil {
 		if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
-			os.Remove(marker)
+			removeMarker(marker)
 		}
 	}
+}
+
+// removeMarker is os.Remove for a wait's or watch's markers (a seam: a test reads the order they go in).
+var removeMarker = os.Remove
+
+// releaseMarker removes this process's pid marker at path, then its settling mark: a settling mark read unset beside a
+// pid marker that still holds the same record was unset (RunningWait, RunningWatch: #444).
+func releaseMarker(path string) {
+	if record := readJSON(path); record != nil {
+		if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
+			if _, isBool := record.Value("pid").(bool); !isBool {
+				removeMarker(path)
+			}
+		}
+	}
+	markSettling(path, false)
+}
+
+// markSettlingFor sets (on) or clears, for pid, the settling marker beside another process's pid marker at path: a
+// local watch child's of its parent's (#444). It never overwrites a mark already naming pid, and clears only its own.
+func markSettlingFor(path string, pid int64, on bool) {
+	marker := SettlingMarker(path)
+	if on {
+		if !settlingPid(path, pid) {
+			writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid(), "keys", settlingKeys(path)))
+		}
+		return
+	}
+	if by, ok := jsonvalue.Int(readJSON(marker).Value("by")); ok && by == int64(os.Getpid()) {
+		os.Remove(marker)
+	}
+}
+
+// settlingKeys are the sends (SendKey) of the lanes the pid marker at path names ("lanes", else "lane"), as their
+// records hold them now: what a settling wait or watch delivers an outcome of.
+func settlingKeys(path string) *jsonvalue.Object {
+	record := readJSON(path)
+	lanes := jsonvalue.Strings(record.Value("lanes"))
+	if len(lanes) == 0 && record.Truthy("lane") {
+		lanes = []string{jsonvalue.Str(record.Value("lane"))}
+	}
+	keys := jsonvalue.NewObject()
+	for _, lane := range lanes {
+		keys.Set(lane, sendKeyAt(path, lane))
+	}
+	return keys
+}
+
+// sendKeyAt is lane's send (SendKey) as a settling mark beside the pid marker at path names it: the record beside the
+// marker (a wait's marker sits in its record's directory), else the lane's record (a watch's, as Watch.key reads it).
+func sendKeyAt(path, lane string) string {
+	if record := readJSON(filepath.Join(filepath.Dir(path), RecordName)); record != nil {
+		return SendKey(record)
+	}
+	return SendKey(ViewOf(lane, DefaultCaller, nil, false).Record)
+}
+
+// settlingOwed is whether the wait or watch pid, whose pid marker is at path, is settling on a send its lane's record
+// no longer holds: a newer one follows the record's send and would never deliver that outcome, so it is left to
+// deliver it (ReplaceRunning, WatchMain: #444). One settling on the record's send is replaced as before: the newer one
+// delivers the same outcome.
+func settlingOwed(path string, pid int64) bool {
+	if !settlingPid(path, pid) {
+		return false
+	}
+	keys, _ := readJSON(SettlingMarker(path)).Value("keys").(*jsonvalue.Object)
+	for _, lane := range keys.Keys() {
+		if sendKeyAt(path, lane) != jsonvalue.Str(keys.Value(lane)) {
+			return true
+		}
+	}
+	return false
 }
 
 // settlingPid is whether the settling marker beside the pid marker at path names pid.

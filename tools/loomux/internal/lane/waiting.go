@@ -92,7 +92,7 @@ func eventFileWait(lane, path string, marker *jsonvalue.Object, deadline time.Ti
 	if err != nil {
 		return WaitAnswer{}, err
 	}
-	tracker.Hold = on.hold
+	tracker.Hold, tracker.HoldFirm = on.hold, on.firm
 	found, why, err := FollowEvents([]*Tracker{tracker}, deadline, FollowOptions{Strict: true, Stop: on.stop,
 		Paths: on.paths})
 	Reported, ReportedKnown = sortedKeys(tracker.Reported), true
@@ -114,6 +114,7 @@ type fileWaitOn struct {
 	stop  func() bool
 	paths []string
 	hold  *time.Time
+	firm  bool // the hold is firm (Tracker.HoldFirm)
 }
 
 // FileWait waits until the result file is complete ("result") or the lane is blocked (without a file: until it
@@ -140,7 +141,7 @@ func fileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, on fil
 		}
 		Log(StatePath(lane, ".log"), fmt.Sprintf("no %s events (%s); %s", mux.Label(), errText(err), what))
 	}
-	if path == "" {
+	if path == "" && on.hold == nil { // a held one polls below: a settled screen before the prompt is not its outcome
 		state, failure, err := waitingState(lane, nil, timeoutMS)
 		return WaitAnswer{state, nilIfEmpty(failure)}, err
 	}
@@ -148,7 +149,7 @@ func fileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, on fil
 	if err != nil {
 		return WaitAnswer{}, err
 	}
-	tracker.Hold = on.hold
+	tracker.Hold, tracker.HoldFirm = on.hold, on.firm
 	defer func() { Reported, ReportedKnown = sortedKeys(tracker.Reported), true }()
 	for {
 		tracker.Refresh()
@@ -397,13 +398,17 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 		}
 		return done(Finished(view, lane, resultFile, marker, note, closeOnDone, nil, snapshot, seen))
 	}
-	var hold *time.Time
-	if reloaded { // the resume guard below, and the same guard once the lane is followed (Herdr keeps no LookTime)
-		hold = ResumeHold(marker, laneNow())
+	// A reloaded round's resume guard is the followed tracker's (Herdr keeps no LookTime), never the resume phase
+	// below: that one sees the lane's state only, not its record, results or checkpoints, and before the submission
+	// answers the lane working is the send before's turn (#444).
+	held := &Tracker{}
+	if reloaded {
+		held.HoldSend(marker, laneNow())
 	}
+	hold := held.Hold
 	resumed := ""
 	var failure any
-	if !SubmissionConfirmed(marker) {
+	if !SubmissionConfirmed(marker) && hold == nil {
 		state, why, err := waitingState(lane, []string{"working"}, min(ResumeMS, timeout))
 		if err != nil {
 			return "", false, err
@@ -433,7 +438,7 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 	state := ""
 	if failure == nil || failure == "timeout" {
 		if resultFile != "" || spec != nil || view.Assigned() {
-			on := fileWaitOn{stop: changed, hold: hold}
+			on := fileWaitOn{stop: changed, hold: hold, firm: held.HoldFirm}
 			if view.Directory != "" {
 				on.paths = []string{filepath.Join(view.Directory, RecordName)}
 			}

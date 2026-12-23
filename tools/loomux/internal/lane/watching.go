@@ -264,20 +264,23 @@ func (w *Watch) groups() []string {
 func (w *Watch) tracker(lane string) (*Tracker, error) {
 	tracker := w.trackers[lane]
 	if key := w.key(lane); tracker == nil || w.keys[lane] != key {
-		view := ViewOf(lane, w.Who, nil, false)
+		view := watchView(lane, w.Who, nil, false)
 		w.views[lane] = view
 		made, err := SpecTracker(WatchSpec(lane, view))
 		if err != nil {
 			return nil, err
 		}
 		if tracker != nil {
-			made.Hold = ResumeHold(view.Marker(), laneNow())
+			made.HoldSend(view.Marker(), laneNow())
 		}
 		tracker = made
-		w.trackers[lane], w.keys[lane] = tracker, key
+		w.trackers[lane], w.keys[lane] = tracker, SendKey(view.Record) // the send it judges, read once
 	}
 	return tracker, nil
 }
+
+// watchView is ViewOf as a watch's tracker reads it (a seam: a test sends to the lane between its two reads).
+var watchView = ViewOf
 
 // key is the lane's send as its record holds it now (SendKey; no provider call).
 func (w *Watch) key(lane string) string {
@@ -582,6 +585,35 @@ func (w *Watch) rounds() (string, int, error) {
 // watchSettling, when set, marks the running watch's pid markers settling (on) or not (#444).
 var watchSettling func(on bool)
 
+// parentPid is this process's parent (a seam): the watch a local child runs for.
+var parentPid = os.Getppid
+
+// localParentMarkers are, in a fan-out's local child (a watch over lanes here and on other machines runs this
+// machine's lanes in one, its markers in its overlay), its parent watch's pid markers of lanes: the caller's, naming
+// the parent. The child marks them settling too, before it re-checks the records: a send --no-wait to one of them
+// reads them, never the child's (#444).
+func localParentMarkers(lanes []string) []string {
+	if Forwarded == nil || !Forwarded.Local {
+		return nil
+	}
+	parent := int64(parentPid())
+	var found []string
+	for _, lane := range lanes {
+		meta, err := LaneMeta(lane)
+		if err != nil {
+			continue
+		}
+		marker, err := WatchMarker(meta, Caller)
+		if err != nil {
+			continue
+		}
+		if pid, ok := jsonvalue.Int(readJSON(marker).Value("pid")); ok && pid == parent {
+			found = append(found, marker)
+		}
+	}
+	return found
+}
+
 // settled is what the watch delivers of found: it marks itself settling, then drops each lane whose record holds
 // another send than the one its tracker judged (sent to, or restored, since: its next round follows that send). A
 // send that read the mark unset changed its record before this check; one that reads it set says no wait covers it.
@@ -864,10 +896,17 @@ func WatchMain(args *WatchArgs) (int, error) {
 		}
 		replacement := fmt.Sprintf("%s watch %s", Tool, strings.Join(lanes, " "))
 		for _, pid := range order {
-			var markers []string
+			var markers, pidFiles []string
 			for _, lane := range same[pid] {
 				marker, _ := WatchMarkerOf(lane)
-				markers = append(markers, ReplacedMarker(marker))
+				markers, pidFiles = append(markers, ReplacedMarker(marker)), append(pidFiles, marker)
+			}
+			if watchSettlingOn(pid, pidFiles, markers, replacement) {
+				for _, lane := range same[pid] {
+					Log(StatePath(lane, ".log"), fmt.Sprintf("watch pid=%d is delivering an outcome of the send "+
+						"before: left to it, not replaced by pid=%d", pid, os.Getpid()))
+				}
+				continue
 			}
 			if ReplaceWatch(int(pid), same[pid], replacement, 5.0, markers) != nil {
 				for _, lane := range same[pid] {
@@ -890,6 +929,24 @@ func WatchMain(args *WatchArgs) (int, error) {
 	return watchArmed(args, lanes, foreign, owner, logPath)
 }
 
+// watchSettlingOn is whether the earlier watch pid is settling, delivering an outcome of a send its lane was sent to
+// since (settlingOwed, #444): it is told it was replaced (markers), never stopped; it ends as replaced if it stops settling instead (stopIfReplaced),
+// and the new watch takes its pid markers over. Told first, then checked: a watch marking itself settling after this
+// check is stopped as before.
+func watchSettlingOn(pid int64, pidFiles, markers []string, by string) bool {
+	for _, marker := range markers {
+		if os.MkdirAll(filepath.Dir(marker), 0o777) == nil {
+			writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", by))
+		}
+	}
+	for _, pidFile := range pidFiles {
+		if settlingOwed(pidFile, pid) {
+			return true
+		}
+	}
+	return false
+}
+
 // watchArmed arms the watch (its pid markers, its stop handler), follows the lanes and delivers the outcome.
 func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner, logPath string) (int, error) {
 	var owned, pidFiles, replaced []string
@@ -906,14 +963,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	release := func() {
 		for _, pidFile := range pidFiles {
-			markSettling(pidFile, false)
-			if record := readJSON(pidFile); record != nil {
-				if pid, ok := jsonvalue.Int(record.Value("pid")); ok && pid == int64(os.Getpid()) {
-					if _, isBool := record.Value("pid").(bool); !isBool {
-						os.Remove(pidFile)
-					}
-				}
-			}
+			releaseMarker(pidFile)
 		}
 	}
 	stopped := func(sig os.Signal) {
@@ -941,6 +991,12 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	watchSettling = func(on bool) {
 		for _, pidFile := range pidFiles {
 			markSettling(pidFile, on)
+		}
+		for _, marker := range localParentMarkers(lanes) { // a fan-out's local child: its parent's markers too
+			markSettlingFor(marker, int64(parentPid()), on)
+		}
+		if !on {
+			stopIfReplaced() // a watch that stops settling honours the replacement it deferred (#444)
 		}
 	}
 	defer func() { watchSettling = nil }()
@@ -1005,6 +1061,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	beginDelivering()
 	defer func() {
+		dropReplaced()
 		restore()
 		endDelivering()
 		clearCall()

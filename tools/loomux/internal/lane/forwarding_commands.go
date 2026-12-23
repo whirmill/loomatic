@@ -593,6 +593,9 @@ func FanOutWatch(lanes []string, minutes float64) (string, int, []*Pending) {
 		}(label, entry)
 	}
 	finished := []groupDone{<-done}
+	if watchSettling != nil { // it delivers that outcome from now on: a send --no-wait reads it settling (#444)
+		watchSettling(true)
+	}
 	lock.Lock()
 	ending, ended = finished[0].label, true
 	for label := range running {
