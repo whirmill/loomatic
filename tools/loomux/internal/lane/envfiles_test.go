@@ -158,6 +158,25 @@ func TestEnvFilesPushWritesThereThroughTheForwardingChannelOnly(t *testing.T) {
 	f.sentinelOnlyIn(clone+"/.env", clone+"/apps/web/.env")
 }
 
+// Acceptance (#443): wt-env push's transport reaches a GitLab subgroup's clone there, at its origin's depth under
+// that machine's sources root (its group directory named otherwise), never a shallower clone of the same origin.
+func TestEnvFilesPushReachesASubgroupCloneThere(t *testing.T) {
+	f := newForward(t)
+	const url = "git@gitlab.com:group/sub/project.git"
+	clone := gitRepo(t, f.peerHome+"/Sources/group-dir/sub/project", url)
+	os.WriteFile(clone+"/.gitignore", []byte(".env\n"), 0o644)
+	shallow := gitRepo(t, f.peerHome+"/Sources/group/project", url)
+	request := &envfiles.Request{Op: envfiles.OpPush, Origin: "gitlab.com/group/sub/project",
+		Files: []envfiles.Outgoing{{Path: ".env", Data: []byte("TOKEN=" + envSentinel + "\n")}}}
+	done := f.envFiles(request)
+	answer := envAnswer(t, done)
+	if done.code != 0 || answer.Clone != clone || envOutcomes(answer)[".env"].State != envfiles.Written ||
+		fileText(clone+"/.env") != "TOKEN="+envSentinel+"\n" || exists(shallow+"/.env") {
+		t.Fatal(done, answer)
+	}
+	f.sentinelOnlyIn(clone + "/.env")
+}
+
 // A differing file there is kept without --overwrite (exit 1, key names listed); with it, the earlier bytes are kept
 // in that machine's backups (0600) and the value is only there and in the clone.
 func TestEnvFilesPushOverwritesThereOnlyWithOverwriteKeepingABackup(t *testing.T) {
