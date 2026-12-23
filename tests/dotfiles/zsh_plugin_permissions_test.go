@@ -432,7 +432,7 @@ func TestCLIInstallUnderUmask002HardensTreeAndSatisfiesCompaudit(t *testing.T) {
 
 // cloningAntidote is antidote's public behavior with its real git clones: `load` makes its home in the calling shell and
 // rebuilds an absent static bundle through `antidote bundle`, which clones the missing plugins in a subprocess, then
-// sources it; `update` makes directories in the clones.
+// sources it; `update` pulls the clones.
 const cloningAntidote = `antidote() {
   local ahome=$HOME/antidote-home
   case $1 in
@@ -450,7 +450,7 @@ const cloningAntidote = `antidote() {
         [ -d "$1/github.com/$name" ] || git clone -q "https://github.com/$name" "$1/github.com/$name" || exit 1
         echo "fpath+=(\"$1/github.com/$name/src\")"
       done' sh $ahome ;;
-    update) sh -c 'mkdir -p "$1/github.com/fixture/completions/src/updated"' sh $ahome ;;
+    update) git -C $ahome/github.com/fixture/completions pull -q ;;
   esac
 }
 `
@@ -470,6 +470,9 @@ func TestPluginsAntidoteClonesAreNeverGroupOrOtherWritable(t *testing.T) {
 				home := tempRoot(t)
 				env := compinitFixture(t, home, cloningAntidote, "")
 				if checkout != "" {
+					if err := os.RemoveAll(filepath.Join(home, ".antidote")); err != nil { // the stub never stands in for it
+						t.Fatal(err)
+					}
 					copyTree(t, checkout, filepath.Join(home, ".antidote"))
 				}
 				bundles := filepath.Join(home, "antidote-home")
@@ -486,10 +489,13 @@ func TestPluginsAntidoteClonesAreNeverGroupOrOtherWritable(t *testing.T) {
 				writeFile(t, gitConfig, "[url \"file://"+home+"/origin/\"]\n\tinsteadOf = https://github.com/\n"+
 					"[user]\n\tname = fixture\n\temail = fixture@example.invalid\n[commit]\n\tgpgsign = false\n", 0o644)
 				env["GIT_CONFIG_GLOBAL"] = gitConfig
-				if done := runDetached(t, origin, env.list(), "", "/bin/sh", "-c",
-					"git init -q . && git add . && git commit -qm fixture"); done.code != 0 {
-					t.Fatalf("the plugin's repository: %s%s", done.stdout, done.stderr)
+				commit := func(script string) {
+					t.Helper()
+					if done := runDetached(t, origin, env.list(), "", "/bin/sh", "-c", script); done.code != 0 {
+						t.Fatalf("the plugin's repository: %s%s", done.stdout, done.stderr)
+					}
 				}
+				commit("git init -q . && git add . && git commit -qm fixture")
 				session := func(typed ...string) string {
 					output, code := onPty(t, "/bin/sh", []string{"-c", `umask "$1"; exec "$2" -i`, "sh", umask, zshPath(t)}, env, home,
 						strings.Join(append(typed, "exit"), "\n")+"\n", 40*time.Second)
@@ -519,20 +525,79 @@ func TestPluginsAntidoteClonesAreNeverGroupOrOtherWritable(t *testing.T) {
 					}
 				}
 				assertClones("first shell")
+				// A new directory upstream, which the update makes in the clone.
+				writeFile(t, filepath.Join(origin, "src/updated/_updated"), "#compdef updated\n", 0o644)
+				commit("git add . && git commit -qm updated")
 				if output := session("antidote update --bundles", audit); !strings.Contains(output, "audit:clean") {
 					t.Errorf("the audit after the update: %s", output)
 				}
 				assertClones("update")
+				if !exists(filepath.Join(bundles, "github.com/fixture/completions/src/updated/_updated")) {
+					t.Error("the update did not pull the new directory")
+				}
 				if checkout != "" {
 					return // the stub's records below
-				}
-				if !exists(filepath.Join(bundles, "github.com/fixture/completions/src/updated")) {
-					t.Error("the update did not run")
 				}
 				if calls := lines(readFile(t, filepath.Join(home, "antidote-calls"))); !slices.Equal(calls, []string{"load", "bundle", "load"}) {
 					t.Errorf("antidote calls %v", calls)
 				}
 			})
 		}
+	}
+}
+
+func TestZshrcSourcedAgainNeverWrapsAntidotesWrapper(t *testing.T) {
+	// `source ~/.zshrc` in a running shell: an antidote.zsh sourced again is wrapped again, and an antidote that is not
+	// (its list gone, or loaded from elsewhere) keeps its one wrapper, which copied onto itself would recurse forever.
+	zshPath(t)
+	stub := func(version string) string {
+		return `antidote() {
+  case $1 in
+    home) typeset -g REPLY=$HOME/antidote-home; print -r -- $REPLY ;;
+    mask) print -r -- "mask:` + version + `:$(umask)" ;;
+  esac
+}
+`
+	}
+	const again = `source ~/.zshrc; antidote mask; print -r -- "session:$(umask)"`
+	for _, check := range []struct {
+		name, before string // before is typed ahead of the second source
+		elsewhere    bool   // ~/.zshenv defines antidote, and no antidote.zsh is where ~/.zshrc looks
+		version      string // the antidote that answers after it
+	}{
+		{"antidote.zsh sourced again", "mv ~/antidote-second.zsh ~/.antidote/antidote.zsh", false, "second"},
+		{"the plugin list gone", "rm ~/.zsh_plugins.txt", false, "first"},
+		{"antidote loaded from elsewhere", "true", true, "first"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			home := tempRoot(t)
+			env := compinitFixture(t, home, stub("first"), "")
+			writeFile(t, filepath.Join(home, "antidote-second.zsh"), stub("second"), 0o644)
+			if check.elsewhere {
+				if err := os.RemoveAll(filepath.Join(home, ".antidote")); err != nil {
+					t.Fatal(err)
+				}
+				zshenv := filepath.Join(home, ".zshenv")
+				writeFile(t, zshenv, readFile(t, zshenv)+stub("first"), 0o644)
+			}
+			// A low FUNCNEST: a recursion, which forks at each level, ends at once with zsh's error.
+			output := runTtySession(t, env, home, []string{"FUNCNEST=50", "umask 002", "antidote mask", check.before, again, again})
+			if strings.Contains(output, "maximum nested function level") {
+				t.Errorf("the wrapper calls itself: %s", output)
+			}
+			var masks []string
+			for _, line := range lines(strings.ReplaceAll(output, "\r", "")) {
+				if strings.HasPrefix(line, "mask:") || strings.HasPrefix(line, "session:") {
+					masks = append(masks, line)
+				}
+			}
+			want := []string{"mask:first:022", "mask:" + check.version + ":022", "session:002", "mask:" + check.version + ":022", "session:002"}
+			if !slices.Equal(masks, want) {
+				t.Errorf("antidote answers %q, not %q: %s", masks, want, output)
+			}
+			if runs := compinitRuns(home); len(runs) != 3 { // each source reaches the end of ~/.zshrc
+				t.Errorf("compinit runs %v", runs)
+			}
+		})
 	}
 }
