@@ -359,18 +359,19 @@ access_only() {
 			"run installer/sync install with the pinned Go for anything else" ;;
 		esac
 	done
+	was=''
+	# The profile the record names, if another: the Go installer's "(was NAME)" (an unreadable one fails, locked).
+	[ -f "$record" ] && [ -r "$record" ] &&
+		was=$(sed -n 's/^  "profile": "\([A-Za-z0-9._-]*\)",\{0,1\}$/\1/p' "$record" | sed -n 1p)
 	if [ "$from_record" = yes ]; then
 		log 'Profile: access-only (the install record names it; --profile full leaves it)'
+	elif [ -n "$was" ] && [ "$was" != access-only ]; then
+		log "Profile: access-only (was $was)"
 	else
 		log 'Profile: access-only'
 	fi
 	log 'Profile access-only: no package step runs (no package list, fetch or root command); a missing manual' \
 		'prerequisite is named with its step'
-	if [ -f "$record" ] && grep -Eq '^  "(overlay|pinned_components|go_skipped)":' "$record"; then
-		fail "$record names an overlay, a pinned selection or skipped Go commands: the access-only shell path" \
-			"keeps none of them; run installer/sync install --yes with the pinned Go"
-	fi
-
 	# Nothing is written before every path the run may write is checked: the lock's, then (under the lock) the
 	# targets, the local template, antidote's static bundle, the backups, the marker and the record.
 	refuse_links "$lock_file"
@@ -392,6 +393,35 @@ access_only() {
 	for file in backups/x bash-login.installed installed.json; do
 		refuse_links "$state/$file"
 	done
+	# What the record holds beyond the profile's own fields, as the Go installer's access-only install treats it
+	# (WriteInstallRecord, restrictedInstall; #454), read under the lock as the Go installer reads it (a run that held
+	# the lock may have changed it while this one waited). A pinned selection stays as it is: a later full install
+	# reapplies it. An overlay is refused (the Go installer refuses it too, until --overlay none forgets it), and so are
+	# skipped Go commands: which go_skipped entries stay takes the Go installer's marker rules, and dropping one would
+	# enable a skill whose command was never built. The quoted key is looked for anywhere (a quote inside a JSON string
+	# is escaped), so a record in another layout is never rewritten without it; one it cannot read is never rewritten.
+	pin=''
+	if [ -f "$record" ]; then
+		[ -r "$record" ] || fail "cannot read $record"
+		grep -q '"overlay"' "$record" && fail "$record remembers an overlay, which the access-only" \
+			'profile does not apply: forget it with installer/sync install --yes --overlay none (the pinned Go)'
+		grep -q '"go_skipped"' "$record" && fail "$record lists components recorded without their Go" \
+			'commands (go_skipped), which the access-only shell path cannot reconcile: run installer/sync install' \
+			'--yes with the pinned Go'
+		if grep -q '"pinned_components"' "$record"; then
+			# Carried as the Go installer writes it (two-space JSON): the key on its line, one component name a line.
+			pin=$(awk '
+				state == 0 && $0 == "  \"pinned_components\": [" { state = 1; print; next }
+				state == 1 && /^    "[A-Za-z0-9._-]+",$/ { print; next }
+				state == 1 && /^    "[A-Za-z0-9._-]+"$/ { state = 2; print; next }
+				state == 2 && $0 == "  ]," { state = 3; print; next }
+				state == 1 || state == 2 || /"pinned_components"/ { state = 4 }
+				END { exit (state != 3) }
+			' "$record") || fail "$record holds a pinned selection the access-only shell path cannot carry as the Go" \
+				'installer writes it (pinned_components, one component name a line): run installer/sync install --yes' \
+				'with the pinned Go'
+		fi
+	fi
 
 	new_backup_dir
 	for file in $zsh_files; do
@@ -449,7 +479,9 @@ access_only() {
 
 	time=$(date +%Y-%m-%dT%H:%M:%S%z | sed 's/\([0-9][0-9]\)$/:\1/')
 	render() {
-		printf '{\n  "components": [\n    "bash-login",\n    "zsh"\n  ],\n  "format": 1,\n  "profile": "access-only",\n'
+		printf '{\n  "components": [\n    "bash-login",\n    "zsh"\n  ],\n  "format": 1,\n'
+		[ -z "$pin" ] || printf '%s\n' "$pin"
+		printf '  "profile": "access-only",\n'
 		printf '  "repo": %s,\n  "time": %s\n}\n' "$(json_string "$root")" "$(json_string "$1")"
 	}
 	write=yes

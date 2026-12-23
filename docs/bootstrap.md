@@ -75,16 +75,22 @@ configuration-only sync among them) reapply it, and `--profile NAME` changes it.
   name only those two; `--dependencies`, `--pin-selection`, `--unpin-selection`, `--mux-backend` and an overlay are
   refused before anything is written. Its backend is Rex only (the profile's `mux_backend = "rex"`, the owner's
   selection; no Herdr TUI or herdr-core). Each missing manual step (zsh, antidote, the Rex Linux server) is one `Manual
-  step:` line. The record lists only what the profile syncs (a former full install's components leave it). Where the
-  pinned Go is missing, `installer/sync install` under this profile (`--profile access-only`, or a record naming it and
-  no `--profile`) runs `installer/bootstrap`'s pure-shell path (owner, #311): no mise, Go or download; the same files,
-  backups, record and manual steps as the Go installer (`tools/installer/internal/syncmain`'s comparison test), `--yes`,
+  step:` line. The record lists only what the profile syncs (a former full install's components leave it); a pinned
+  selection stays in it, unused, for a later full install to reapply, and a remembered overlay is refused until
+  `--overlay none` forgets it. Where the pinned Go is missing, `installer/sync install` under this profile
+  (`--profile access-only`, or a record naming it and no `--profile`) runs `installer/bootstrap`'s pure-shell path
+  (owner, #311): no mise, Go or download; the same files, backups, record and manual steps as the Go installer
+  (`tools/installer/internal/syncmain`'s comparison test), `--yes`,
   `--profile` and `--skip-dependency-install` (a no-op there) only (not `--home`: it installs into `$HOME`), the
   home's install lock held as the Go installer holds it (with `perl`, else `flock(1)` with GNU `stat` and `/dev/fd`;
   without them, or with a directory or an unopenable file at the lock's path, it fails before waiting or writing), and
   a symbolic link at any path it would write or on the way
   there from the home (a link to nothing too; the state, backup and lock paths included) refused before it writes
-  anything, rather than reconciled, so it never writes outside the home.
+  anything, rather than reconciled, so it never writes outside the home. It keeps a recorded pin as the Go installer
+  does (#454) and refuses, before it writes anything, a record it cannot carry, read under the install lock as the Go
+  installer reads it: one it cannot read, one that remembers an overlay, one that lists components recorded without
+  their Go commands (`go_skipped`: which entries stay takes the Go installer), and a pin not written as the Go installer
+  writes it (two-space JSON, one component name a line).
   `forge-task finish` skips the machine, with that reason (`[post_merge.skip]`): update it by hand (`git pull`, then
   the same install).
 
