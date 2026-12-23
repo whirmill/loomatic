@@ -706,7 +706,7 @@ collect:
 				names = append(names, lane)
 			}
 		}
-		closing = &watchClosing{names, true, settled, minutes}
+		closing = &watchClosing{rearm: names, line: true, settled: settled, minutes: minutes}
 		if len(names) > 0 {
 			messages = append(messages, fmt.Sprintf("Re-arm: %s watch %s --timeout-min %s", Tool,
 				strings.Join(names, " "), jsonvalue.FormatG(minutes)))
@@ -716,7 +716,7 @@ collect:
 		}
 	}
 	if !allLists {
-		closing = &watchClosing{nil, false, settled, minutes}
+		closing = &watchClosing{settled: settled, minutes: minutes}
 	}
 	var shown []string
 	for _, message := range messages {

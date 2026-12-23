@@ -229,8 +229,9 @@ func SendOrWait(args *SendArgs) (int, error) {
 		Log(path, fmt.Sprintf("sent to %s on %s", args.Lane, machine))
 		sendID, _ := submitted.Trailer.Object("send_ids").Value(args.Lane).(string)
 		DropStaleCursors(args.Lane, sendID)
+		NoteForwardedSend(args.Lane, sendID) // before it reads the caller's markers here (#444)
 		if noWait {
-			fmt.Fprintln(stdout, strings.TrimRight(submitted.Stdout, "\n"))
+			fmt.Fprintln(stdout, remoteCoverage(args.Lane, who, pidPath, strings.TrimRight(submitted.Stdout, "\n")))
 			return 0, nil
 		}
 	} else if args.Command == "send" && args.NewResult {
@@ -385,10 +386,63 @@ func Coverage(lane, who, pidPath string) string {
 			}
 		}
 	}
+	if running := MineCoverage(lane, who); running != nil && !running.Settling && !laneWatchSettling(lane, who,
+		running.PID) { // before it saw the lane too
+		return fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
+	} else if running != nil && settling == "" {
+		settling = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and will wake you: "+
+			"when it does, re-arm with its Re-arm line (%s watch --mine follows %s).", running.PID, Tool, lane)
+	}
 	if settling != "" {
 		return settling
 	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
+}
+
+// laneWatchSettling is whether the lane's watch marker of who here names pid settling: a --mine watch whose lane
+// marker says it delivers an outcome does, whatever its own marker says.
+func laneWatchSettling(lane, who string, pid int64) bool {
+	if !LaneName.MatchString(lane) {
+		return false
+	}
+	meta, err := LaneMeta(lane)
+	if err != nil {
+		return false
+	}
+	marker, err := WatchMarker(meta, who)
+	if err != nil {
+		return false
+	}
+	running := RunningWatch(marker, lane)
+	return running != nil && running.PID == pid && running.Settling
+}
+
+// remoteCoverage is what a send --no-wait to a lane of another machine says: its machine's line, which knows no wait
+// or watch of this one, unless the caller's own wait here on the lane (pidPath, its directory here: a forwarded wait
+// follows the record's send there) or --mine watch here follows it, or that watch is settling (it delivers an outcome
+// and wakes the caller, its Re-arm line naming the lane).
+func remoteCoverage(lane, who, pidPath, text string) string {
+	at := strings.Index(text, " No wait is armed: ")
+	if at < 0 {
+		return text
+	}
+	covered := ""
+	if running := RunningWait(pidPath, lane); running != nil && !running.Settling {
+		covered = fmt.Sprintf(" The armed wait (pid %d) carries on.", running.PID)
+	} else if running := MineCoverage(lane, who); running != nil && !running.Settling {
+		covered = fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
+	} else if running != nil {
+		covered = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and will wake you: "+
+			"when it does, re-arm with its Re-arm line (%s watch --mine follows %s).", running.PID, Tool, lane)
+	}
+	if covered == "" {
+		return text
+	}
+	rest := text[at:]
+	if end := strings.Index(rest, "\n"); end >= 0 {
+		return text[:at] + covered + rest[end:]
+	}
+	return text[:at] + covered
 }
 
 // checkpointSpecChecked is checkpoint_spec(..., fresh=True, watched=checkpoints), its LaneError returned.
@@ -493,8 +547,10 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	var pending *Pending
 	var message string
 	forwardedCode := 0
+	noted := "" // a forwarded wait's: the last send this machine forwarded the lane as it armed (#444)
 	if remote != nil {
-		message, forwardedCode, pending = ForwardWait(args.Lane, args.TimeoutMin, args.CloseOnDone, args.AsName, remote)
+		noted = ForwardedSend(args.Lane)
+		message, forwardedCode, pending = forwardWait(args.Lane, args.TimeoutMin, args.CloseOnDone, args.AsName, remote)
 	} else {
 		message = waitMessage(args.Lane, args.TimeoutMin, note, args.CloseOnDone, checkpoints, snapshot, view)
 		path, pidPath = Moved(path), Moved(pidPath)
@@ -504,7 +560,8 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	}
 	Log(path, message)
 	releasePid()
-	if settled != nil && SentSince(settled) { // sent to while it settled: that send said this wait wakes the caller
+	if (settled != nil && SentSince(settled)) || forwardedSentSince(args.Lane, noted, pending, message) {
+		// sent to while it settled: that send said this wait wakes the caller
 		rearm := SentWhileSettling(args.Lane)
 		Log(path, rearm)
 		message += "\n" + rearm
@@ -541,6 +598,35 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 		pending.Take()
 	}
 	return exitCode, nil
+}
+
+// forwardWait is ForwardWait (a seam: a test answers a forwarded wait as its machine would).
+var forwardWait = ForwardWait
+
+// forwardedSentSince is whether a forwarded wait on lane (noted: the send this machine last forwarded it as the wait
+// armed) delivers the outcome of another send than one this machine forwarded it since: a send --no-wait while its
+// answer came back (its machine's wait released without seeing it) read the caller's wait here and said it carries
+// on (remoteCoverage, #444). Its machine's own line when it saw that send is never repeated.
+func forwardedSentSince(lane, noted string, pending *Pending, message string) bool {
+	if pending == nil || pending.Answer == nil || pending.Answer.Trailer == nil ||
+		strings.Contains(message, fmt.Sprintf(" lane %s was sent to while this wait delivered", lane)) {
+		return false
+	}
+	now := ForwardedSend(lane)
+	if now == "" || now == noted {
+		return false
+	}
+	items, _ := jsonvalue.List(pending.Answer.Trailer.Value("deliveries"))
+	for _, item := range items {
+		row, ok := item.(*jsonvalue.Object)
+		if !ok || jsonvalue.Str(row.Value("target")) != lane {
+			continue
+		}
+		if delivered, ok := row.Value("send_id").(string); ok && delivered != "" {
+			return delivered != now
+		}
+	}
+	return false
 }
 
 // SentWhileSettling is what a settling wait adds to its outcome once its markers are gone, when its lane's record

@@ -243,6 +243,9 @@ func DropPointer(lane string, record *jsonvalue.Object) bool {
 		return false
 	}
 	os.Remove(PointerPath(lane))
+	if meta, err := LaneMeta(lane); err == nil { // the last send it forwarded there (#444): no lane to re-arm now
+		os.Remove(filepath.Join(meta, forwardedSendName))
+	}
 	DropKeptCursors(lane)
 	return true
 }
@@ -302,6 +305,10 @@ type Command struct {
 	// Payload is the command's own data object in the envelope (env-files), on stdin only: never a word, never a file
 	// there.
 	Payload *jsonvalue.Object
+	// HoldSends asks a forwarded watch to hold, on its first look, a lane whose recent send has no answered or
+	// confirmed submission (recentHold): a --mine watch's per-machine watch, started again as its lanes change (#444).
+	// An optional envelope field: a target that does not know it watches as before.
+	HoldSends bool
 }
 
 // commandInterface is the interface a command is sent with: what it asks for, else StartInterfaceFloor for a start
@@ -376,6 +383,9 @@ func envelopeOf(command *Command, target Target, nonce string) *jsonvalue.Object
 		"start", command.Start, "held", command.Held)
 	if target.Local {
 		data.Set("local", true)
+	}
+	if command.HoldSends {
+		data.Set("hold_sends", true)
 	}
 	if command.Fetch != nil {
 		data.Set("fetch", command.Fetch)
