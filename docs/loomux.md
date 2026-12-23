@@ -259,6 +259,23 @@ that architecture (native, never emulated), `--local` keeps the lane here and `-
 labeled `local` (the table's name for this machine) refuses every start. Rex and Herdr place alike (the saved
 machine's backend forwards the start). The rules: [placement](orchestration.md#placement).
 
+The commands around a lane on another machine (#407), the same on Rex and Herdr; each one's rules are behind its link:
+
+| Command | What it does |
+|---|---|
+| `lane put <lane> <file> [--name N]` | copies a local file (at most 1 MB) into the lane's directory on its machine and prints that path |
+| `lane fetch <lane>` | brings the lane's branch into this machine's clone, fast-forward only ([results back](orchestration.md#results-back-and-left-behind-records)) |
+| `lane cleanup <lane>` | removes the worktree a closed lane left on another machine, only when nothing would be lost; the branch stays ([left-behind records](orchestration.md#results-back-and-left-behind-records)) |
+| `lane prune` | lists the left-behind records and never removes them ([lane directories](orchestration.md#lane-directories-and-prune)) |
+| `lane locate <origin> [--machine M]` | finds a repository's clone by its normalized origin ([clones](orchestration.md#ssh-clones-and-memory)) |
+| `lane clone <origin> --machine M` | makes the clone a saved machine lacks; `lane start` never clones ([clones](orchestration.md#ssh-clones-and-memory)) |
+
+`--machine` names a saved machine of the backend that runs the command; on `fetch` and `cleanup` it only picks among
+several left-behind records. A start whose base origin lacks travels there as a `git bundle` over the same SSH channel
+([forwarding](orchestration.md#forwarding)).
+A lane that needs development `.env` files gets them from [`wt-env`](orchestration.md#development-env-files), never
+from placement.
+
 ### forge-task and the saved machines
 
 `forge-task finish` reads the saved machines afresh on every run through one list,
