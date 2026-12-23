@@ -70,8 +70,8 @@ says so (no route, brief or result file there).
   the `lane_wait` tool): it submits and waits as your root contract's Processes says; then end the turn.
 - A `send` to a working lane replaces your own wait on it (not another pane's), which exits 5 in Claude Code: not an
   event, no re-arm. `send --no-wait` only submits.
-- Several lanes: `send --no-wait` each, then one `lane watch <a> <b> ...` (one background command; Pi has none: one
-  `lane_wait` per lane). Any outcome wakes it; a re-arm replaces your watch.
+- Several lanes: one background `lane watch --mine` (all yours, new ones too), each send to them foreground with
+  `--no-wait`; re-arm it only once it ended (Pi: one `lane_wait` per lane).
 - Never end a turn with a working lane and no armed wait; never prompt your own pane to wake yourself; never a second
   watch or polling loop on one thing (a CI watch may run beside a lane wait).
 - When a wait returns, read all its output and do as it says: each result via `lane result <name>`, else the pane

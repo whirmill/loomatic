@@ -230,7 +230,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 		sendID, _ := submitted.Trailer.Object("send_ids").Value(args.Lane).(string)
 		DropStaleCursors(args.Lane, sendID)
 		if noWait {
-			fmt.Fprintln(stdout, strings.TrimRight(submitted.Stdout, "\n"))
+			fmt.Fprintln(stdout, remoteCoverage(args.Lane, who, strings.TrimRight(submitted.Stdout, "\n")))
 			return 0, nil
 		}
 	} else if args.Command == "send" && args.NewResult {
@@ -385,10 +385,31 @@ func Coverage(lane, who, pidPath string) string {
 			}
 		}
 	}
+	if running := MineCoverage(lane, who); running != nil && !running.Settling { // before it saw the lane too
+		return fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
+	} else if running != nil && settling == "" {
+		settling = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and will wake you: "+
+			"when it does, re-arm with its Re-arm line (%s watch --mine follows %s).", running.PID, Tool, lane)
+	}
 	if settling != "" {
 		return settling
 	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
+}
+
+// remoteCoverage is what a send --no-wait to a lane of another machine says: its machine's line, which knows no
+// watch of this one, unless the caller's --mine watch here follows the lane.
+func remoteCoverage(lane, who, text string) string {
+	running := MineCoverage(lane, who)
+	at := strings.Index(text, " No wait is armed: ")
+	if running == nil || running.Settling || at < 0 {
+		return text
+	}
+	rest := text[at:]
+	if end := strings.Index(rest, "\n"); end >= 0 {
+		return text[:at] + fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID) + rest[end:]
+	}
+	return text[:at] + fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
 }
 
 // checkpointSpecChecked is checkpoint_spec(..., fresh=True, watched=checkpoints), its LaneError returned.

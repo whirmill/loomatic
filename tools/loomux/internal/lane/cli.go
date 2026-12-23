@@ -267,7 +267,10 @@ func buildParser() *parsed {
 
 	p.watch.TimeoutMin = 60
 	watcher := p.command("watch", "wait on several lanes: the first event of any of them, at once", true)
-	watcher.Args(&p.watch.Lanes, "lanes", cli.Some, "")
+	watcher.Args(&p.watch.Lanes, "lanes", cli.Any, "the lanes (or --mine)")
+	watcher.Flag(&p.watch.Mine, "every open lane whose coordinator is your pane, here and on other machines, the "+
+		"lanes you start or first send to while it runs included, the closed ones dropped (one watch per "+
+		"coordinator: send to its lanes with --no-wait)", "--mine")
 	cli.Func(watcher, &p.watch.TimeoutMin, floatValue, "bound (default 60)", "--timeout-min").Metavar("TIMEOUT_MIN")
 	p.asNameOpt = watcher.String(&p.asName, "who reads the outcomes, outside a pane (default: your pane, else "+
 		"\"default\")", "--as").Metavar("NAME")

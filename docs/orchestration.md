@@ -247,7 +247,8 @@ acceptance.
   a watch over lanes here and on other machines from its first outcome), that it will wake the caller with that
   outcome: do not arm one then (it would replace it), re-arm once it wakes you. Its outcome says so: a wait whose
   lane's record holds a newer send adds `re-arm with lane wait <lane>`, a watch's `Re-arm:` line names every lane
-  whose record moved while it settled. Between the send's start and its submission's answer, the lane's settled screen is still the send before's turn,
+  whose record moved while it settled. The caller's `lane watch --mine` covers every lane of its pane, on any
+  machine, even before it saw the lane. Between the send's start and its submission's answer, the lane's settled screen is still the send before's turn,
   even if it was seen working: a wait or watch following the send holds it back until the submission answers, or at
   most its submit and resume time. A wait on another machine's lane keeps a marker per caller here, so two callers'
   waits never replace each other. Without the event bus, a wait with no result file sees the send only once its
@@ -306,6 +307,26 @@ nothing is held back to batch it. It counts as armed for `status` and laneguard,
 replaced by the same caller's covering watch (exit 5). Other machines' lanes get one forwarded watch each; the first
 outcome anywhere ends the rest. Output ends with `Summary (N events):` and one `Re-arm:` line naming every lane, on
 every machine, still without an ending outcome.
+
+**One watch per coordinator** (#444): `lane watch --mine` names no lane. It follows every open lane whose coordinator
+is the caller's pane (as `lane status` counts its own: no orphan, no lane of a sub-coordinator below it), here and on
+other machines, and looks about once a second for lanes started or forwarded since: a lane started while it runs joins
+it (before its first send it owes nothing, so it never fires on a fresh lane) and its outcome comes from the same watch;
+on another machine the watch of that machine starts again with its new lanes (the forwarded watch it was, so no
+interface change; a stopped one delivered nothing, its outcome comes from the next). A closed lane is dropped (noted
+`closed: dropped`); once none is left it exits 0 with `none of your lanes is open any more`, and armed with none it
+exits 0 at once. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a background wait is never replaced:
+
+1. start the lanes (foreground), then arm one background `lane watch --mine`;
+2. every later start, and every send to one of your lanes with `--no-wait`, runs in the foreground: the send says
+   `Your watch (pid N) carries on`, and the running watch follows the new lane and the send;
+3. re-arm only when the watch ends: read its outcomes, act, then `lane watch --mine` again.
+
+Another `lane watch --mine` of the caller replaces it (exit 5), settling or not; so does an explicit `lane watch <a> <b>
+…` naming every lane it follows, while one naming fewer is refused (it would drop the others). A lane sent to while it
+delivered its outcome is named in its `Re-arm:` line (`still to report: <lanes>`), local or on another machine. An explicit watch stays the form for
+lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
+(one per lane).
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.
@@ -677,7 +698,8 @@ on the user's request:
    account and model they choose. Authority is restated by the user, never inherited.
 3. **Adopt:** `lane status --all`; per lane `lane result`, its checkpoints, its [usage-log timeline](#reading-the-usage-log)
    and its brief; drive them as they are.
-4. **Re-arm** one `lane watch` over the working lanes: the new root is its own caller, so the watch replaces no wait
+4. **Re-arm** one `lane watch` over the working lanes, by name (their coordinator is the old pane, so `--mine` does not
+   follow them): the new root is its own caller, so the watch replaces no wait
    or watch the old pane left (those stay that caller's), and laneguard still notifies the old pane. Then accept and
    close as usual.
 
