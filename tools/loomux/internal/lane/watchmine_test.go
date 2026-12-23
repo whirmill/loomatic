@@ -228,6 +228,19 @@ func mineReplacements(t *testing.T, m mineScene) {
 		!strings.Contains(narrow.stderr, "already follows lane-x, lane-y, lane-x included") || !second.running() {
 		t.Error("narrower:", narrow)
 	}
+	// a narrower watch that misses the --mine marker (read as it changed, ps failing) reads lane-x's own: it names
+	// every lane the --mine watch follows, so it is refused too
+	if markers, _ := filepath.Glob(m.lanes + "/.watch-mine/watch-*.pid"); len(markers) != 1 ||
+		os.Rename(markers[0], markers[0]+".aside") != nil {
+		t.Error("the --mine marker:", markers)
+	} else {
+		narrow := m.lane([]string{"watch", "lane-x", "--foreground", "--timeout-min", "0.02"})
+		os.Rename(markers[0]+".aside", markers[0])
+		if narrow.code != 1 || !strings.Contains(narrow.stderr, "already watches lane-x, lane-y, which partially "+
+			"overlaps lane-x") || !second.running() {
+			t.Error("narrower, the --mine marker missed:", narrow)
+		}
+	}
 	if union := m.lane([]string{"watch", "lane-x", "lane-y", "--foreground", "--timeout-min", "0.05"}); union.code != 0 ||
 		!strings.Contains(union.stdout, "no event from lane-x, lane-y") {
 		t.Error("union:", union)

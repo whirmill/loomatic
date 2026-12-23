@@ -547,8 +547,10 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	var pending *Pending
 	var message string
 	forwardedCode := 0
+	noted := "" // a forwarded wait's: the last send this machine forwarded the lane as it armed (#444)
 	if remote != nil {
-		message, forwardedCode, pending = ForwardWait(args.Lane, args.TimeoutMin, args.CloseOnDone, args.AsName, remote)
+		noted = ForwardedSend(args.Lane)
+		message, forwardedCode, pending = forwardWait(args.Lane, args.TimeoutMin, args.CloseOnDone, args.AsName, remote)
 	} else {
 		message = waitMessage(args.Lane, args.TimeoutMin, note, args.CloseOnDone, checkpoints, snapshot, view)
 		path, pidPath = Moved(path), Moved(pidPath)
@@ -558,7 +560,8 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	}
 	Log(path, message)
 	releasePid()
-	if settled != nil && SentSince(settled) { // sent to while it settled: that send said this wait wakes the caller
+	if (settled != nil && SentSince(settled)) || forwardedSentSince(args.Lane, noted, pending, message) {
+		// sent to while it settled: that send said this wait wakes the caller
 		rearm := SentWhileSettling(args.Lane)
 		Log(path, rearm)
 		message += "\n" + rearm
@@ -595,6 +598,35 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 		pending.Take()
 	}
 	return exitCode, nil
+}
+
+// forwardWait is ForwardWait (a seam: a test answers a forwarded wait as its machine would).
+var forwardWait = ForwardWait
+
+// forwardedSentSince is whether a forwarded wait on lane (noted: the send this machine last forwarded it as the wait
+// armed) delivers the outcome of another send than one this machine forwarded it since: a send --no-wait while its
+// answer came back (its machine's wait released without seeing it) read the caller's wait here and said it carries
+// on (remoteCoverage, #444). Its machine's own line when it saw that send is never repeated.
+func forwardedSentSince(lane, noted string, pending *Pending, message string) bool {
+	if pending == nil || pending.Answer == nil || pending.Answer.Trailer == nil ||
+		strings.Contains(message, fmt.Sprintf(" lane %s was sent to while this wait delivered", lane)) {
+		return false
+	}
+	now := ForwardedSend(lane)
+	if now == "" || now == noted {
+		return false
+	}
+	items, _ := jsonvalue.List(pending.Answer.Trailer.Value("deliveries"))
+	for _, item := range items {
+		row, ok := item.(*jsonvalue.Object)
+		if !ok || jsonvalue.Str(row.Value("target")) != lane {
+			continue
+		}
+		if delivered, ok := row.Value("send_id").(string); ok && delivered != "" {
+			return delivered != now
+		}
+	}
+	return false
 }
 
 // SentWhileSettling is what a settling wait adds to its outcome once its markers are gone, when its lane's record

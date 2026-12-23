@@ -320,8 +320,10 @@ this machine's included, carries the optional envelope field `hold_sends` (the i
 does not know it watches as before): its first look at a send made within its submit and resume time whose submission has no answer
 yet, or no confirmation, holds the lane as the watch that saw the send would, so a machine's watch started again never
 takes the screen before the prompt for the send's outcome. A machine whose watch fails (not a refusal) is reported (exit 1) and its lanes stay in the `Re-arm:`
-line. A closed lane is dropped (noted `closed: dropped`); once none is left it exits 0 with `none of your lanes is open
-any more`, and armed with none it exits 0 at once. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a
+line. A closed lane is dropped (noted `closed: dropped`; a lane its machine no longer records is never named again, though
+its pointer here stays); once none is left it exits 0 with `none of your lanes is open any more`, and armed with none
+it exits 0 at once. Ending with no outcome (none left, or its timeout), it removes its markers before its machines'
+watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a
 background wait is never replaced:
 
 1. start the lanes (foreground), then arm one background `lane watch --mine`;
@@ -330,11 +332,15 @@ background wait is never replaced:
 3. re-arm only when the watch ends: read its outcomes, act, then `lane watch --mine` again.
 
 Another `lane watch --mine` of the caller replaces it (exit 5), settling or not; so does an explicit `lane watch <a> <b>
-…` naming every lane it follows, while one naming fewer is refused (it would drop the others). A lane sent to while it
+…` naming every lane it follows, while one naming fewer is refused (it would drop the others): the watch writes its
+own marker before a joined lane's, and every lane marker it keeps names every lane it follows. A lane sent to while it
 delivered its outcome is named in its `Re-arm:` line (`still to report: <lanes>`), local or on another machine (this
 machine notes the last send it forwarded to each lane there, before the send reads the watch's markers), and so is a
 lane started after its last look. A `send --no-wait` to another machine's lane names the caller's wait on it here, or
-its `--mine` watch here, carrying on or settling, instead of that machine's `No wait is armed`. An explicit watch stays the form for
+its `--mine` watch here, carrying on or settling, instead of that machine's `No wait is armed`; that wait, when this
+machine forwarded the lane a send while it ran other than the one whose outcome it brings back, adds `re-arm with lane
+wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
+marks it made on its parent's markers. An explicit watch stays the form for
 lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
 (one per lane).
 

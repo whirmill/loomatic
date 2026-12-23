@@ -478,6 +478,9 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 	if finished != nil && watchSettling != nil { // it delivers that outcome from now on, as FanOutWatch (#444)
 		watchSettling(true)
 	}
+	if ending != "" && watchRelease != nil { // no outcome: it covers no send while its machines' watches end (#444)
+		watchRelease()
+	}
 	for _, group := range groups {
 		end(group)
 	}
@@ -580,7 +583,7 @@ gather:
 	if tail != "" {
 		messages = append(messages, strings.TrimSpace(tail))
 	}
-	closing = &watchClosing{rearm: names, line: true, settled: settled, minutes: minutes}
+	closing = &watchClosing{rearm: names, line: true, settled: settled, minutes: minutes, gone: gone}
 	messages = append(messages, mineRearm(names, minutes))
 	var shown []string
 	for _, message := range messages {
