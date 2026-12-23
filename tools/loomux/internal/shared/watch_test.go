@@ -4,6 +4,7 @@ package shared
 // macOS and the BSDs, inotify on Linux).
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,6 +42,12 @@ var wakeBound = map[string]time.Duration{"kqueue": 800 * time.Millisecond, "inot
 // aloneEnv names the test a copy of this test binary runs alone (runsAlone).
 const aloneEnv = "SHARED_TEST_ALONE"
 
+// aloneLimit bounds a copy's run (runsAlone), aloneMargin is left of the test's own deadline for its report.
+const (
+	aloneLimit  = 5 * time.Minute
+	aloneMargin = 4 * time.Second
+)
+
 // runsAlone runs the calling top-level test alone in a new copy of this test binary: there it returns true, so that
 // the test goes on; here it waits for that copy, fails with its output unless the copy ran the test and the test
 // passed, and returns false, so that the test returns. A descriptor count (openDescriptors) is exact only where
@@ -49,6 +56,9 @@ const aloneEnv = "SHARED_TEST_ALONE"
 // descriptors 4, 6 and 7, number 5 taken in between, and the counts were off).
 func runsAlone(t *testing.T) bool {
 	t.Helper()
+	if strings.Contains(t.Name(), "/") { // -test.run splits on "/": a subtest's pattern would match its siblings
+		t.Fatalf("%s: runsAlone runs top-level tests only", t.Name())
+	}
 	if alone := os.Getenv(aloneEnv); alone == t.Name() {
 		return true
 	} else if alone != "" { // a copy started for another test: never one more copy
@@ -58,7 +68,20 @@ func runsAlone(t *testing.T) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := exec.Command(self, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+	// The copy is bounded: its own -test.timeout (so a hang prints the copy's stacks), within this test's deadline,
+	// and killed a little later if it still runs, never left behind.
+	limit := aloneLimit
+	if deadline, ok := t.Deadline(); ok && time.Until(deadline)-aloneMargin < limit {
+		limit = time.Until(deadline) - aloneMargin
+	}
+	if limit <= 0 {
+		t.Fatalf("%s: no time left to run it alone", t.Name())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit+aloneMargin/2)
+	defer cancel()
+	child := exec.CommandContext(ctx, self, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v",
+		"-test.timeout="+limit.String())
+	child.WaitDelay = time.Second
 	child.Env = gokit.Env(t, aloneEnv+"="+t.Name())
 	out, err := child.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" (") {
