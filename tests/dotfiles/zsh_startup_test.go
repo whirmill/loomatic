@@ -129,13 +129,18 @@ var offlineBundles = map[string]map[string]string{
 	"github.com/romkatv/powerlevel10k":             {"powerlevel10k.zsh-theme": "print -r -- p10k >> \"$HOME/plugin-log\"\n"},
 }
 
-// realAntidote is a checkout of antidote to copy (read only), named by LOOMATIC_TEST_ANTIDOTE, else "".
+// realAntidote is a checkout of antidote to copy (read only), named by LOOMATIC_TEST_ANTIDOTE, else "". A link
+// (~/.local/share/antidote on the full profile) is resolved: copyTree would copy nothing from it.
 func realAntidote() string {
 	named := os.Getenv("LOOMATIC_TEST_ANTIDOTE")
-	if named != "" && exists(filepath.Join(named, "antidote.zsh")) {
-		return named
+	if named == "" || !exists(filepath.Join(named, "antidote.zsh")) {
+		return ""
 	}
-	return ""
+	resolved, err := filepath.EvalSymlinks(named)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 // compinitFixture: the real compinit, logging each run; a fixturecmd with its own completion; a wt whose shell init
