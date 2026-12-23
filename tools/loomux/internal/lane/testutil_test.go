@@ -7,8 +7,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tests/gokit"
 )
 
 // mustObject is a JSON object literal.
@@ -171,48 +174,77 @@ func processAlive(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
-// stopProcesses kills every process of leader's session (session: the leader ran setsid) or else of its process
-// group, then waits up to timeout for their end: the leader and what it started, one that moved to a group of its own
-// included (a foreground wait's ownGroup: the peer side of a forwarded wait, a `lane forwarded` run under the fake
-// ssh, survives a kill of its caller's group, sees the caller's stdin close and writes its stop under the test's
-// directories; on macOS still at their removal, "directory not empty", #425). Only the leader's descendants carry its
-// pid as their session or group. It fails the test when one is left or the processes cannot be listed.
+// stopProcesses ends what leader started that is still this test binary's, in leader's session (session: it ran
+// setsid) or else its process group, and waits up to timeout for their end: the leader and what it started, one that
+// moved to a group of its own included (a foreground wait's ownGroup: the peer side of a forwarded wait, a `lane
+// forwarded` run under the fake ssh, survives a kill of its caller's group, sees the caller's stdin close and writes
+// its stop under the test's directories; on macOS still at their removal, "directory not empty", #425). It fails the
+// test when one is left, leader is refused or the processes cannot be listed (processesOf).
 func stopProcesses(t *testing.T, leader int, session bool, timeout time.Duration) {
 	t.Helper()
+	if err := endProcesses(leader, session, false, timeout); err != nil {
+		t.Error(err)
+	}
+}
+
+// endProcesses kills the processes of leader's session or group that are this binary's (processesOf; held: leader is
+// this test's unreaped child) until none is left, an error past timeout.
+func endProcesses(leader int, session, held bool, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for {
-		members, err := processesOf(leader, session)
-		if err != nil {
-			t.Errorf("the processes of %d: %v", leader, err)
-			return
-		}
-		if len(members) == 0 {
-			return
+		members, err := processesOf(leader, session, held)
+		if err != nil || len(members) == 0 {
+			return err
 		}
 		for _, pid := range members {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
 		if !time.Now().Before(deadline) {
-			t.Errorf("processes %v of %d still run %v after their kill", members, leader, timeout)
-			return
+			return fmt.Errorf("processes %v of %d still run %v after their kill", members, leader, timeout)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-// processesOf are the processes whose session (or process group) is leader's pid, this one never.
-func processesOf(leader int, session bool) ([]int, error) {
+// runMark marks what this test binary started: the run's own temporary home (gokit.Main sets it, after the package's
+// variables), which its fixtures' environments carry to every child; "" without one.
+var runMark = sync.OnceValue(func() string {
+	if home := os.Getenv(gokit.TestHome); home != "" {
+		return gokit.TestHome + "=" + home
+	}
+	return ""
+})
+
+// ownProcess is whether pid was started with this run's mark (processEnviron); never without a mark.
+func ownProcess(pid int) bool {
+	return runMark() != "" && slices.Contains(processEnviron(pid), runMark())
+}
+
+// processesOf are the processes of leader's session (or process group) that this test binary started, itself never.
+// Only leader's descendants carry its pid as their session or group while one of them lives (no pid is reused while
+// a session or group of that number exists), but once they all ended leader's pid may name another's: all of them are
+// this binary's while leader is known to be (held: this test's unreaped child, or started with this run's mark), else
+// only those started with that mark. A leader of 1 or less, this process or its own session or group is refused: a
+// kill of every process the user owns, or the test's own.
+func processesOf(leader int, session, held bool) ([]int, error) {
+	if leader <= 1 || leader == os.Getpid() || leader == syscall.Getpgrp() {
+		return nil, fmt.Errorf("refused to end the processes of %d: not a run of this test's", leader)
+	}
+	if own, err := unix.Getsid(0); err != nil || leader == own {
+		return nil, fmt.Errorf("refused to end the processes of %d: not a run of this test's", leader)
+	}
 	out, err := exec.Command("ps", "-A", "-o", "pid=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
+	all := held || ownProcess(leader)
 	var members []int
 	for _, field := range strings.Fields(string(out)) {
 		pid, err := strconv.Atoi(field)
 		if err != nil {
 			return nil, fmt.Errorf("ps listed %q", field)
 		}
-		if pid <= 0 || pid == os.Getpid() {
+		if pid <= 1 || pid == os.Getpid() {
 			continue
 		}
 		var of int
@@ -221,7 +253,7 @@ func processesOf(leader int, session bool) ([]int, error) {
 		} else {
 			of, err = unix.Getpgid(pid)
 		}
-		if err == nil && of == leader {
+		if err == nil && of == leader && (all || ownProcess(pid)) {
 			members = append(members, pid)
 		}
 	}

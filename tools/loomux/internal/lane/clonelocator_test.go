@@ -537,7 +537,7 @@ func TestAnInterruptedCloneThereStopsItsGitAndLeavesNothing(t *testing.T) {
 	hangingGit(t, f.bin)
 	destination := f.peerHome + "/Sources/example-user/example-repo"
 	clone := spawnProgram(t, f.laneBin, []string{"clone", exampleOrigin, "--machine", "box2"},
-		f.env(sealed("FAKE_GIT_MODE=hang")...), true)
+		f.env(sealed("FAKE_GIT_MODE=hang")...))
 	child := gitChild(t, f.base)
 	if !exists(destination + "/.git/partial") {
 		t.Fatal("the clone never wrote there")

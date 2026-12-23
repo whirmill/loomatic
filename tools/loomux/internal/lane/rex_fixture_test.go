@@ -80,32 +80,20 @@ func (f *rexFixture) writeJSON(path string, value any) {
 	}
 }
 
-// killSpawned ends the windows' process groups and the harnesses' own.
-func (f *rexFixture) killSpawned() {
-	var pids []int
-	for _, item := range anyList(f.rexState()["pids"]) {
-		if number, ok := item.(float64); ok {
-			pids = append(pids, int(number))
-		}
-	}
-	if data, err := os.ReadFile(filepath.Join(f.tmp, "harness.pids")); err == nil {
-		for _, field := range strings.Fields(string(data)) {
-			var pid int
-			fmt.Sscan(field, &pid)
-			pids = append(pids, pid)
-		}
-	}
-	for _, pid := range pids {
-		if pid > 0 {
-			syscall.Kill(-pid, syscall.SIGKILL)
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-	// The fake Rex runs each pane's command in a session of its own (a lane runner, its harness): all of it ends
-	// before the temporary directory goes.
-	for _, pid := range pids {
-		if pid > 0 {
-			stopProcesses(f.t, pid, true, 10*time.Second)
+// killSpawned ends the windows' sessions (stopRexPanes).
+func (f *rexFixture) killSpawned() { stopRexPanes(f.t, f.state) }
+
+// stopRexPanes ends the sessions of the panes a fake Rex state recorded: the fake runs each pane's command in a session
+// of its own (a lane runner, the harness it starts in its own group), all of which ends before the temporary
+// directories go. Its harnesses' pids are never killed by number: a harness ended early, reaped by its runner, may
+// have left its pid to another's process; the session's stop reaches every harness still running (processesOf).
+func stopRexPanes(t *testing.T, state string) {
+	t.Helper()
+	recorded := map[string]any{}
+	json.Unmarshal([]byte(fileText(state)), &recorded)
+	for _, item := range anyList(recorded["pids"]) {
+		if number, ok := item.(float64); ok && number > 1 {
+			stopProcesses(t, int(number), true, 10*time.Second)
 		}
 	}
 }
@@ -301,7 +289,7 @@ func (f *rexFixture) spawn(args []string, extra ...string) *spawned {
 		f.t.Fatal(err)
 	}
 	go func() { s.done <- s.command.Wait() }()
-	f.t.Cleanup(func() { s.stop(f.t, true) })
+	f.t.Cleanup(func() { s.stop(f.t) })
 	return s
 }
 

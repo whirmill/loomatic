@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -138,44 +139,67 @@ func waitFor15(condition func() bool) { waitUntil(15*time.Second, condition) }
 // spawn starts `lane <args>` in the background (killed with the test).
 func (f *herdrCLIFixture) spawn(args []string, extra ...string) *spawned {
 	f.t.Helper()
-	return spawnProgram(f.t, f.laneBin, args, f.env(extra...), false)
+	return spawnProgram(f.t, f.laneBin, args, f.env(extra...))
 }
 
-// spawnProgram starts program in the background (in a session of its own with setsid), killed with the test.
-func spawnProgram(t *testing.T, program string, args, environ []string, setsid bool) *spawned {
+// spawnProgram starts program in the background in a session of its own (setsid), ended with the test (stop); its
+// environment carries this run's mark (runMark) for that end, unless it names a test home of its own.
+func spawnProgram(t *testing.T, program string, args, environ []string) *spawned {
 	t.Helper()
 	s := &spawned{done: make(chan error, 1)}
 	s.command = exec.Command(program, args...)
 	s.command.Env = environ
-	s.command.Stdout, s.command.Stderr = &s.out, &s.errOut
-	if setsid {
-		s.command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if _, named := gokit.Lookup(environ, gokit.TestHome); !named && runMark() != "" {
+		s.command.Env = append(slices.Clip(environ), runMark())
 	}
+	s.command.Stdout, s.command.Stderr = &s.out, &s.errOut
+	s.command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := s.command.Start(); err != nil {
 		t.Fatal(err)
 	}
 	go func() { s.done <- s.command.Wait() }()
-	t.Cleanup(func() { s.stop(t, setsid) })
+	t.Cleanup(func() { s.stop(t) })
 	return s
 }
 
-// stop kills the spawned run and everything it started (in its session when it ran setsid, else in the group it may
-// have made its own) and reaps it, before the test's temporary directories are removed: a lane still writing its
-// state there made that removal fail ("directory not empty", #425).
-func (s *spawned) stop(t *testing.T, setsid bool) {
+// stop ends the spawned run and everything of its session (end) before the test's temporary directories are removed:
+// a lane still writing its state there made that removal fail ("directory not empty", #425).
+func (s *spawned) stop(t *testing.T) {
 	t.Helper()
+	if err := s.end(10 * time.Second); err != nil {
+		t.Errorf("spawned %v: %v", s.command.Args, err)
+	}
+}
+
+// end kills the run's session and reaps the run, then waits for the rest of its session that is this binary's to end
+// (processesOf), up to timeout. While the run is unreaped its pid is its own, so the whole session goes first: a child
+// that moved to a group of its own and holds the run's output pipes would keep its reap waiting. A run reaped before
+// (one that ended during the test) is not trusted by its pid any more: only the processes started with this run's mark.
+func (s *spawned) end(timeout time.Duration) error {
 	pid := s.command.Process.Pid
-	if setsid {
-		syscall.Kill(-pid, syscall.SIGKILL)
+	deadline := time.Now().Add(timeout)
+	for s.running() {
+		s.command.Process.Kill() // by its handle: never another process once reaped
+		members, err := processesOf(pid, true, true)
+		if err != nil {
+			return err
+		}
+		if !s.running() { // reaped meanwhile: listed again by the mark only
+			break
+		}
+		for _, member := range members {
+			syscall.Kill(member, syscall.SIGKILL)
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("pid %d not reaped %v after its kill", pid, timeout)
+		}
+		select {
+		case err := <-s.done:
+			s.done <- err
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
-	s.command.Process.Kill()
-	select {
-	case err := <-s.done:
-		s.done <- err
-	case <-time.After(10 * time.Second):
-		t.Errorf("spawned %v (pid %d) not reaped 10 s after its kill", s.command.Args, pid)
-	}
-	stopProcesses(t, pid, setsid, 10*time.Second)
+	return endProcesses(pid, true, false, max(time.Until(deadline), time.Second))
 }
 
 // laneInput runs `lane <args>` with input on its stdin.

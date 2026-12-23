@@ -96,7 +96,7 @@ func (l *lifecycle) lane(args []string, extra ...string) laneRun {
 
 func (l *lifecycle) spawn(args []string, extra ...string) *spawned {
 	l.t.Helper()
-	return spawnProgram(l.t, l.laneBin, args, l.env(extra...), false)
+	return spawnProgram(l.t, l.laneBin, args, l.env(extra...))
 }
 
 func (l *lifecycle) lanes() string { return l.base + "/xdg/lane" }
