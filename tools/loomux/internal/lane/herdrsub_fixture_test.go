@@ -302,27 +302,7 @@ func (s *herdrSub) rexBesideHerdr() (string, []string) {
 	writeJSONFile(s.t, rexState, map[string]any{"session": rexSession, "serial": 0, "windows": []any{}, "pids": []any{},
 		"dir": rexDir, "log": rexLog, "blocks": map[string]any{rexCaller: map[string]any{"window_id": "window:00",
 			"session": rexSession, "label": "coordinator"}}})
-	s.t.Cleanup(func() {
-		state := map[string]any{}
-		json.Unmarshal([]byte(fileText(rexState)), &state)
-		var pids []int
-		for _, item := range anyList(state["pids"]) {
-			if number, ok := item.(float64); ok {
-				pids = append(pids, int(number))
-			}
-		}
-		for _, field := range strings.Fields(fileText(rexDir + "/harness.pids")) {
-			var pid int
-			fmt.Sscan(field, &pid)
-			pids = append(pids, pid)
-		}
-		for _, pid := range pids {
-			if pid > 0 {
-				syscall.Kill(-pid, syscall.SIGKILL)
-				syscall.Kill(pid, syscall.SIGKILL)
-			}
-		}
-	})
+	s.t.Cleanup(func() { stopRexPanes(s.t, rexState) })
 	environ, err := gokit.Constants(nil, map[string]any{"mux_lane.backend_rex.QUIET_READY_S": 0.5,
 		"mux_lane.backend_rex.PASTE_SETTLE_S": 0.05, "mux_lane.api.HEAVY_BIN": s.base + "/heavy-status"})
 	if err != nil {

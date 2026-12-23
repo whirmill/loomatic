@@ -133,7 +133,7 @@ func TestRemoteCoordinatorLaneSeesWakesForAndCascadeClosesItsNestedLanes(t *test
 	}
 	self, _ := os.Executable()
 	watch := spawnProgram(t, self, []string{r.panePids, subPane, r.laneBin, "watch", "child-c", "--foreground", "--timeout-min", "0.5"},
-		gokit.With(r.env(r.hereEnv(subEnv...)...), laneFakeEnv+"=in-herdr-pane"), true)
+		gokit.With(r.env(r.hereEnv(subEnv...)...), laneFakeEnv+"=in-herdr-pane"))
 	deadline := time.Now().Add(15 * time.Second)
 	for !exists(watchMarkerPath(r.peer, "child-c")) && watch.running() {
 		if time.Now().After(deadline) {
