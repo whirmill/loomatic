@@ -66,7 +66,7 @@ func TestAReconnectRescansAfterSubscribing(t *testing.T) {
 }
 
 func TestIdleOnAnInstanceFilteredMuxJobSuppressesSettle(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("lane-j", "idle")
 		e.run("send", "lane-j", "task", "--no-wait")
 		e.setAgent(e.fake.NamedAgent("lane-j"), "idle")

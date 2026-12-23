@@ -45,6 +45,7 @@ func exitedWithin(sleeper *exec.Cmd, d time.Duration) bool {
 }
 
 func TestANewWaitOrWatchReplacesARunningOneSettlingOrNot(t *testing.T) {
+	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -223,6 +224,7 @@ func TestAFanOutWatchIsSettlingFromItsFirstGroupsOutcome(t *testing.T) {
 }
 
 func TestAFanOutsLocalChildMarksItsParentsWatchMarkersSettling(t *testing.T) {
+	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -448,7 +450,7 @@ func TestAWaitHoldsThroughTheSendBeforesTurnThenDeliversTheSendsOutcome(t *testi
 }
 
 func TestAWaitWithoutEventsHoldsTheSendItFollowsBetweenBeginAndSubmit(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		_, record, _, next := settledAndAside(t, e)
 		e.fake.Streams = false // no event stream: the wait polls
 		var begun atomic.Bool
@@ -494,7 +496,7 @@ func aNewerSend(t *testing.T, data []byte) []byte {
 }
 
 func TestAWaitOrWatchSentToWhileSettlingReArmsThatLane(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
 		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)

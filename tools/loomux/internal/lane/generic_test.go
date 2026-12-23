@@ -187,7 +187,7 @@ func TestGenericACheckpointOutsideAKnownPaneNamesTheProvidersPaneVariable(t *tes
 }
 
 func TestGenericSendForegroundSubmitsAndWaitsForTheAgentToSettle(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
 		e.fake.onLook = func(lane string, restore bool, record *jsonvalue.Object) Look {

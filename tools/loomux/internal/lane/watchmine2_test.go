@@ -55,7 +55,7 @@ func farLane(t *testing.T, e *engine, lane string) string {
 }
 
 func TestAMineWatchJoinsALaneOnlyOnceItsStartIsDone(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		sentWorking(t, e, "lane-a")
 		// lane-b's start, its harness not up: a startup dialog on its pane, its record still `starting`
@@ -90,6 +90,7 @@ func TestAMineWatchJoinsALaneOnlyOnceItsStartIsDone(t *testing.T) {
 }
 
 func TestAMineWatchNeverTakesAStartForwardedFromAnotherMachinesCoordinator(t *testing.T) {
+	osTest(t, "a real process stands for the caller's --mine watch (mineMarkerOf): lane reads its command line with ps")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		// started here for a coordinator on other-box whose pane id is the same as the caller's here
 		e.lane("lane-f", "idle")
@@ -110,7 +111,7 @@ func TestAMineWatchNeverTakesAStartForwardedFromAnotherMachinesCoordinator(t *te
 func TestAMineWatchReArmsALaneStartedAfterItsLastLook(t *testing.T) {
 	for _, far := range []bool{false, true} {
 		t.Run(fmt.Sprintf("far=%v", far), func(t *testing.T) {
-			eachBackend(t, func(t *testing.T, e *engine) {
+			eachBackendVirtual(t, func(t *testing.T, e *engine) {
 				e.lane("lane-a", "idle")
 				result := e.assign("lane-a", "")
 				os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
@@ -158,7 +159,7 @@ func asMineGeneration(t *testing.T, hold *bool) {
 func TestAMineWatchsMachineWatchStartedAgainHoldsAnUnansweredOrUnconfirmedSend(t *testing.T) {
 	// a --mine watch's per-machine watch is a new `lane watch` each time a lane there starts or closes: its trackers
 	// are first ones, armed on a send another watch saw begin
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		_, record, _, next := settledAndAside(t, e) // lane-a idle on its send before, settled and told
 		hold := new(bool)
@@ -227,6 +228,7 @@ func TestAMineWatchsMachineWatchesAskForTheHoldInTheirEnvelope(t *testing.T) {
 }
 
 func TestARemoteSendNoWaitNamesTheCallersWaitOrSettlingWatchHere(t *testing.T) {
+	osTest(t, "a real process stands for a wait or watch: lane reads its command line with ps")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		farLane(t, e, "far-b")
 		there := "Herdr lane far-b: sent (--no-wait). No wait is armed: lane wait far-b, or lane watch.\nmore"
@@ -294,6 +296,7 @@ func TestAMineWatchOverMachinesReArmsARemoteLaneSentToWhileItsOutcomeCame(t *tes
 }
 
 func TestAFanOutsLocalChildMarksItsMineParentsMarkerSettling(t *testing.T) {
+	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -327,6 +330,7 @@ func TestAFanOutsLocalChildMarksItsMineParentsMarkerSettling(t *testing.T) {
 }
 
 func TestSendNoWaitTrustsTheLanesSettlingMarkerOverTheSameMineWatchs(t *testing.T) {
+	osTest(t, "a real process stands for the caller's --mine watch (mineMarkerOf): lane reads its command line with ps")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
@@ -368,14 +372,16 @@ func mineFanOut(t *testing.T, e *engine, answer func(local bool, call int, lanes
 }
 
 func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		farLane(t, e, "far-b")
 		startC := e.statePath("here-c", ".lane")
 		second := make(chan struct{}) // the local watch started again with here-c
 		answered := make(chan struct{})
-		var once sync.Once
+		var once, again sync.Once
+		restarted := func() { again.Do(func() { close(second) }) }
+		e.unblock(restarted)
 		outcome := func() *Answer {
 			return &Answer{Code: 0, Stdout: "lane watch: lane here-a: its result ends with 'RESULT: done'\nRe-arm: x",
 				Trailer: jsonvalue.NewObject("rearm", []any{}, "settled", jsonvalue.NewObject())}
@@ -391,7 +397,7 @@ func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
 				defer once.Do(func() { close(answered) })
 				return outcome(), nil
 			}
-			close(second)
+			restarted()
 			time.Sleep(100 * time.Millisecond)
 			return outcome(), nil // the same undelivered outcome
 		}, func() {
@@ -405,7 +411,7 @@ func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
 }
 
 func TestAMineWatchOverMachinesReportsAMachinesFailedWatch(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		farLane(t, e, "far-b")
@@ -430,12 +436,15 @@ func TestAMineWatchOverMachinesReportsAMachinesFailedWatch(t *testing.T) {
 func TestAMineWatchsStopMarkersAreReadUnderItsLock(t *testing.T) {
 	// run with -race: a --mine watch over machines changes its replacement markers (onSet) while its machines'
 	// calls read them (stoppedWith, a stopped call's)
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		farLane(t, e, "far-b")
 		startC := e.statePath("here-c", ".lane")
 		stop := make(chan struct{})
+		var stopped sync.Once
+		halt := func() { stopped.Do(func() { close(stop) }) }
+		e.unblock(halt)
 		code, out, errs := mineFanOut(t, e, func(local bool, call int, lanes []string) (*Answer, error) {
 			if local && call == 1 {
 				for {
@@ -459,7 +468,7 @@ func TestAMineWatchsStopMarkersAreReadUnderItsLock(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 			startedAt(t, e, startC) // its markers change while the first local call reads them
 			time.Sleep(2500 * time.Millisecond)
-			close(stop)
+			halt()
 		})
 		if code != 0 || !strings.Contains(out, "far-b: CHECKPOINT") {
 			t.Errorf("%d %s %s", code, out, errs)

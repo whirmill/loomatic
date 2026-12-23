@@ -60,7 +60,7 @@ func TestAResultIsJudgedByItsAssignmentNotItsFileTime(t *testing.T) {
 }
 
 func TestAnOldResultLineIsNeverTakenAsFresh(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		e.setAgent(pane, "idle")
 		os.WriteFile(path, []byte(waitResult), 0o644)
@@ -114,7 +114,7 @@ func addendumWaitsForTheLanesAnswer(t *testing.T, e *engine, pane, path, old str
 }
 
 func TestAMidFlightAddendumNeverEndsOnTheResultBeforeIt(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		os.WriteFile(path, []byte("first pass\nRESULT: done\n"), 0o644)
 		addendumWaitsForTheLanesAnswer(t, e, pane, path, "first pass")
@@ -122,7 +122,7 @@ func TestAMidFlightAddendumNeverEndsOnTheResultBeforeIt(t *testing.T) {
 }
 
 func TestASecondCallerAnsweringAResultNeverGetsItBack(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		e.setAgent(pane, "idle")
 		os.WriteFile(path, []byte("RESULT: BLOCKED which port?\n"), 0o644)
@@ -135,7 +135,7 @@ func TestASecondCallerAnsweringAResultNeverGetsItBack(t *testing.T) {
 }
 
 func TestTheDefaultCallerAnsweringAResultNeverGetsItBack(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		runAsCaller(t, e, "")
 		pane, path := task(t, e, "bare-a")
 		e.setAgent(pane, "idle")

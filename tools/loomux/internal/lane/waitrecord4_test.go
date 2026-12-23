@@ -83,7 +83,7 @@ func TestACheckpointRecordedBeforeTheLaneExitsIsGivenBeforeGone(t *testing.T) {
 }
 
 func TestAnUnnamedBarePaneWithNoResultFileIsJudgedByTheEngine(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.fake.AddPane("editor", "")
 		e.setAgent(pane, "idle")
 		e.run("send", pane, "task", "--no-wait")
@@ -117,7 +117,7 @@ func TestABarePaneNamedLikeALaneFiltersMuxJobsByItsPane(t *testing.T) {
 }
 
 func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLanes(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		remote := jsonvalue.NewObject("machine", "box2", "backend", "herdr", "target", "box2")
 		savedPointer, savedCall := fanOutPointer, fanOutCall
 		t.Cleanup(func() { fanOutPointer, fanOutCall = savedPointer, savedCall })

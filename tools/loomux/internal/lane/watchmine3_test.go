@@ -20,7 +20,7 @@ import (
 )
 
 func TestAForwardedWaitReArmsALaneSentToWhileItsAnswerCameBack(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		farLane(t, e, "far-b")
 		saved := forwardWait
 		t.Cleanup(func() { forwardWait = saved })
@@ -78,6 +78,7 @@ func dropStopHandlers(t *testing.T) {
 }
 
 func TestAFanOutsLocalChildStoppedClearsTheSettlingMarksItMadeOnItsMineParent(t *testing.T) {
+	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -128,7 +129,7 @@ func TestAFanOutsLocalChildStoppedClearsTheSettlingMarksItMadeOnItsMineParent(t 
 }
 
 func TestAMineWatchWritesItsOwnMarkerFirstAndEveryLanesAsItJoinsOne(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		sentWorking(t, e, "lane-a")
 		sentWorking(t, e, "lane-b")
@@ -190,7 +191,7 @@ func TestAMineWatchWritesItsOwnMarkerFirstAndEveryLanesAsItJoinsOne(t *testing.T
 }
 
 func TestAMineWatchOverMachinesEndingWithNoOutcomeCoversNoSendWhileItsMachinesEnd(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		pointer := farLane(t, e, "far-b")
@@ -199,7 +200,7 @@ func TestAMineWatchOverMachinesEndingWithNoOutcomeCoversNoSendWhileItsMachinesEn
 		release := make(chan struct{})
 		var once sync.Once
 		free := func() { once.Do(func() { close(release) }) }
-		t.Cleanup(free)
+		e.unblock(free)
 		var gathered bool
 		code, out, errs := mineFanOut(t, e, func(local bool, call int, lanes []string) (*Answer, error) {
 			<-release // its machine's watch ends slowly once stopped
@@ -228,7 +229,7 @@ func TestAMineWatchOverMachinesEndingWithNoOutcomeCoversNoSendWhileItsMachinesEn
 }
 
 func TestAMineWatchOverMachinesNeverReArmsALaneDroppedAsGoneThere(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		farLane(t, e, "far-b") // closed on box2 by hand: its pointer here stays

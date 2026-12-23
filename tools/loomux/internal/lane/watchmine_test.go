@@ -61,7 +61,7 @@ func sentWorking(t *testing.T, e *engine, lane string) (string, string) {
 }
 
 func TestAMineWatchJoinsALaneStartedAndSentToWhileItRuns(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		sentWorking(t, e, "lane-a")
 		// another coordinator's lane, its result written: a watch of it would end at once
@@ -110,7 +110,7 @@ func TestAMineWatchJoinsALaneStartedAndSentToWhileItRuns(t *testing.T) {
 }
 
 func TestAMineWatchDropsClosedLanesAndEndsWhenNoneIsLeft(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		code, out, errs := e.run("watch", "--mine", "--foreground", "--timeout-min", "0.05")
 		if code != 0 || !strings.Contains(out, "none of your lanes is open (coordinator "+e.fake.Own+"): nothing to watch") {
@@ -138,6 +138,7 @@ func TestAMineWatchDropsClosedLanesAndEndsWhenNoneIsLeft(t *testing.T) {
 }
 
 func TestSendNoWaitSaysTheCallersMineWatchCarriesOn(t *testing.T) {
+	osTest(t, "a real process stands for a wait or watch: lane reads its command line with ps")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
@@ -397,6 +398,7 @@ func TestAHerdrMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testin
 }
 
 func TestANewMineWatchReplacesAnEarlierMineWatchSettlingOrNot(t *testing.T) {
+	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
