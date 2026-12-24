@@ -6,9 +6,10 @@
 #
 # Rules:
 # - Roles are data (#415): every [roles.<name>] is a role (a name matching [a-z][a-z0-9-]*, never a harness's), with
-#   `class` = "coordinator", "write", "read" or "review" (what lane does with it) and an optional one-line `about`
-#   (`lane route` lists both). The built-in roles may omit their class: writer is write, review review, ops read,
-#   coordinator coordinator. Role coordinator is the one coordinator-class role, and role review stays a review.
+#   `class` = "coordinator", "write", "read", "review" or "advise" (what lane does with it) and an optional one-line
+#   `about` (`lane route` lists both). The built-in roles may omit their class: writer is write, review review, ops
+#   read, coordinator coordinator, advisor advise. Role coordinator is the one coordinator-class role, role advisor
+#   the one advise-class role, and role review stays a review.
 #   A review-class role (review, or your own such as an audit role) gets everything below said of the review.
 # - A role is one route, [roles.<role>] with `kind` (agy, claude, codex or pi), optional `model` and `effort`, or
 #   an ordered route chain, [[roles.<role>.routes]] (the same keys per entry; below): entry 1 is its primary, the
@@ -27,7 +28,8 @@
 #   inside a session.
 # - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
 # - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort. Without a
-#   [roles.coordinator], --role coordinator starts on explicit --kind, --model and --effort.
+#   [roles.coordinator], --role coordinator starts on explicit --kind, --model and --effort; so does --role advisor
+#   without a [roles.advisor].
 # - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin entry 1 (no walk); an explicit
 #   --kind must be the role's own.
@@ -106,6 +108,12 @@ effort = "medium"
 
 [roles.coordinator]   # coordinator lanes (sub-coordinators): one project's lanes, started from a root
 about = "one project's lanes, started from a root"
+kind = "codex"
+effort = "high"
+
+[roles.advisor]   # an advisor: thinks with the owner, advises the coordinator; read-only, no authority
+class = "advise"
+about = "advises the coordinator and relays the owner's decisions; read-only"
 kind = "codex"
 effort = "high"
 

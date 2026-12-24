@@ -42,14 +42,19 @@ var helpTexts = []struct{ name, text string }{
         which belongs to the release. Already in that status: nothing is done
         (no comment either) and it says so. It needs a linked Project.`},
 	{`open`, `open    Open a draft PR for the current branch, which must already be pushed
-        to the owning remote, with a ` + "`" + `Refs #N` + "`" + ` (or ` + "`" + `Closes #N` + "`" + `) line, and
-        comment its link on the issue. An open PR for the branch is reused.
+        to the owning remote, and comment its link on the issue. The body's first
+        line is ` + "`" + `Refs #N` + "`" + ` (or ` + "`" + `Closes #N` + "`" + `), then a blank line and --body-file;
+        nothing is added when its first line is already exactly that. An open
+        PR for the branch is reused.
         The base is --base, else the configured ` + "`" + `develop` + "`" + ` branch, else the
         default branch (a develop -> default promotion PR is opened by hand).
         PRs are not added to the Project.`},
 	{`ready`, `ready   Run only after the user asked for review: mark the draft PR ready,
-        move every issue it closes or refers to (` + "`" + `Refs #N` + "`" + `) to the ` + "`" + `ready` + "`" + `
-        status, and comment the PR link on them.`},
+        move the issues it links to the ` + "`" + `ready` + "`" + ` status and comment the
+        PR link on them. Into the configured ` + "`" + `develop` + "`" + ` branch the
+        issues are those GitHub lists as closing and those the body's link
+        lines name, read as finish reads them (see finish); into any other,
+        those GitHub lists as closing and every ` + "`" + `Refs #N` + "`" + ` in the body.`},
 	{`finish`, `finish  Run only after the user asked to finish this PR. In order, stopping at
         the first step that needs a human:
           1. the PR targets the default branch (or the configured ` + "`" + `develop` + "`" + `
@@ -140,7 +145,18 @@ var helpTexts = []struct{ name, text string }{
         failed or canceled stops; step 4 merges directly (no merge queue); steps 5 to 7 are
         replaced by a fast-forward of the local develop worktree (or a fetch
         of <remote>/develop): no issue is closed and no machine or post_merge
-        runs, since the default branch has not changed. The change reaches it
+        runs, since the default branch has not changed. With [status]
+        ` + "`" + `integrated` + "`" + ` (see config), each open issue the PR links takes that
+        Status: those GitHub lists as closing and those its link lines name
+        (GitHub lists none on such a base). A link line is a whole line
+        ` + "`" + `Refs #N` + "`" + ` or ` + "`" + `Closes #N` + "`" + ` (or close, closed, fix, fixes, fixed,
+        resolve, resolves, resolved; any case), not indented, nothing else on
+        it, read as the body's first line or in the run of such lines that ends
+        it. That ending run is skipped when any line before it starts a fence
+        or holds a comment or <pre> opener, closed or not. A link written
+        anywhere else is not read: put it on the first line, or set that Status
+        by hand. A failure is reported in its line, never fatal. The change
+        reaches the default branch
         with the stage's promotion PR (develop -> default branch), finished
         as any PR into the default branch except that the long-lived develop
         branch survives it: --delete-branches and deleteBranchOnMerge stop
@@ -190,7 +206,10 @@ finish --config-from-head.
   planned = "Backlog"      # track; unset: track adds the issue without a Status
   start = "In progress"    # default; ` + "`" + `ready` + "`" + ` unset means no change at ready
   ready = "Review"
-  merged = "Done"          # e.g. "Da rilasciare" when merge is not release
+  merged = "Done"          # an issue the merge into the default branch closes
+  integrated = "Ready to release"
+                           # finish into ` + "`" + `develop` + "`" + `: each open issue the PR closes
+                           # or refers to; unset: no change
                            # further keys are steps for ` + "`" + `status` + "`" + `; never ` + "`" + `done` + "`" + `
   [post_merge]             # after finish's fast-forwards: run in the checkout
   command = "make sync"    # here and on each saved machine (zsh -lc

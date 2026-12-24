@@ -19,6 +19,8 @@ syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backen
   subagent profile.
 - **The coordinator** owns authority, questions, verification and integration. A root session is a scoped assignment,
   not permission to start a backlog. Lanes never delegate, except a [coordinator lane](#8-coordinators).
+- **An advisor** ([advisors](#advisors)) thinks with the user and advises the coordinator: read-only, no authority,
+  and its read is no review.
 - **Delegation is a lane** ([#370](https://github.com/whirmill/loomatic/issues/370)). A root delegates or reviews only
   by `lane start --role`: running another harness non-interactively (`codex exec|e|review`, `claude -p|--print|--bg`,
   `agy -p|--print|--prompt`, `pi -p|--print|--mode json|rpc`), directly or as a `loomux-job`, skips the role's route,
@@ -30,7 +32,8 @@ syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backen
   are the controls; the strongest guarantee is a credential the lane does not have (logins and credentials are the
   user's). Production data writes need explicit authority from the user, the brief or the project, and a read-only
   database role is the control that holds ([principle 6](principles.md#6-fail-closed-where-a-mistake-is-expensive)).
-  Code keeps one role check: only a root and a coordinator lane start lanes.
+  Code keeps two role checks: only a root and a coordinator lane start lanes, and an [advisor lane](#advisors) runs
+  only lane's read commands and `checkpoint`.
 - **The skill.** The `orchestration` component (default) installs it as real files in `~/.agents/skills/orchestration/`
   (Pi, Codex, agy) and `~/.claude/skills/orchestration/`; a partial sync of pi/claude/codex needs `orchestration`
   added. Bootstrap never launches a root or incurs inference. A running session adopts a new configuration after a
@@ -52,7 +55,8 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
 - **Unique names.** A name with a start record, or a live agent of that name, is refused; the record is created
   exclusively and a failed start removes only what it created. A remote lane's name is unique on both machines.
 - **Lane marker.** `LOOMATIC_LANE` and `LOOMATIC_LANE_GENERATION` go into the lane's environment; hooks, `loomux-job`,
-  `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
+  `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane. An owner-facing lane
+  also gets `LOOMATIC_LANE_REPORTS_TO=user`, which lets its questions through to the [root notifier](notify.md).
 - **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
   `--autocompact 600k` unless its role is of class `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
@@ -62,6 +66,9 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
 - **Startup.** `start` checks the target CLI's login, runs [fresh main](#fresh-main), and prints the model line from the
   lane's screen: check it before briefing. Exit 3 is a startup dialog or sign-in, left untouched: read it in full and
   handle it as a question.
+- **Advisors** ([advisors](#advisors)). `--role advisor` starts an advisor lane, placed elsewhere only with
+  `--machine`. `--role coordinator --owner-facing` (from a root, on this machine only) starts a coordinator lane that
+  answers to the user in its own pane.
 - **Bounded calls.** Every multiplexer call (`LANE_CALL_S`) and forwarded command is bounded, so a wedged server ends a
   wait with the re-arm text.
 - In zsh pass optional flags as an array (`${m:+--machine $m}` is one word): `args=(start x --kind claude --cwd "$wt");
@@ -187,6 +194,9 @@ never loads the skill; a coordinator lane does) and a new result file; a writer 
 
 - **Forge line.** A root's own contract grants issue, push and draft-PR authority, so the brief limits it: without
   `--forge` a writer commits locally only and a reader does nothing.
+- **Advisor and owner-facing briefs.** An advisor lane's brief is `--read-only` (`--writes` is refused), its
+  ownership line `advisor: read-only`, with its own standing rules in place of the usual ones. An owner-facing
+  coordinator lane's brief says `Started by`, tells it to ask and answer to the user, and sends nothing up.
 - **Services and secrets.** Name shared or rate-limited services and how to use them; ask for minimal, masked reads
   where data holds secrets (a transcript keeps what a lane prints).
 - **Files.** `lane put <lane> <file>` copies a file (1 MB at most) into the lane's directory; `send --file PATH` sends a
@@ -220,12 +230,16 @@ keeps it, so every wait, a re-armed `lane wait <lane>` included, waits on it.
 
 A lane hands a mid-task decision over with `lane checkpoint "<text>"` (or `--file PATH`) in its own pane and keeps
 working (refused, exit 1, in a pane that is no lane). It appends to `<lane>/.meta/checkpoints` on its machine and
-notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer) or
-`alert` (something broke or is at risk); every kind wakes the wait at once. An armed `send`, `wait` or `watch`, a remote
+notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer),
+`alert` (something broke or is at risk) or `decision` ([an advisor's](#advisors): the user's words, quoted, then what
+they change); every kind wakes the wait at once. An advisor lane records only `decision` or `alert`, and no other
+lane records `decision`. The command says whether a wait is armed on the lane. `lane checkpoints <lane> [--kind K]
+[--json]` prints the lane's log, read on its machine, and delivers nothing. An armed `send`, `wait` or `watch`, a remote
 lane's included, ends on one recorded since the last send with `<Herdr|Rex> lane <lane>: CHECKPOINT <text> (still
 <state>); re-arm: lane wait <lane> …` and exit 4 (shared only with a job notice; neither settles the lane), each once
 per caller. A final `RESULT:` line
-wins and lists the checkpoints since the send.
+wins and lists the checkpoints since the send. An advisor lane's are counted by a cursor per caller instead, so one
+recorded before any send, or after a delivered result, still reaches the caller once.
 
 ## 4. Sending, waiting and watching
 
@@ -344,6 +358,11 @@ marks it made on its parent's markers. An explicit watch stays the form for
 lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
 (one per lane).
 
+**Advisor and owner-facing lanes** ([advisors](#advisors)). `watch --mine` keeps following an open advisor lane, one
+that owes nothing too: it ends on its decision or alert (exit 4, a decision headed `OWNER DECISION`), or on a
+consultation's result while one is owed; the pane settling after the user's turns is no outcome. An explicit `wait`
+or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator lane.
+
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.
 
@@ -362,12 +381,16 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   (`--wait` waits up to 10 min) and an `unknown` one (it may work; `--wait` waits for it to settle); a harness whose
   screen ends on its own error line is FAILED and closes as idle. `--force` closes either (logged `forced`; with
   `--cascade`, also for the lanes closed first). A remote lane's close runs on its machine.
+- **Advisor lanes** stay open between consultations: `--close-on-done` is refused for one and `lane close` ends it.
+  No lane becomes an advisor in place: start a new one and hand it the files.
 - **Jobs** are not tied to a lane: `close` lists the running `loomux-job`s it started, with their stop commands, and leaves
   them; a running job keeps its worktree from another writer and from `forge-task finish` ([loomux-job](loomux.md#loomux-job)).
 - **Status.** `lane status` names the caller's own pane, then its lanes and its workspace's orphans (`--all` every
   record, `--json`): pane, branch, state, armed wait, the result's last line, `not told yet:` and the last event.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
   ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait).
+  An advisor lane's `not told yet:` counts its decisions and alerts. An owner-facing coordinator lane owes the root
+  nothing: it is marked only `[WAITING FOR INPUT]`, and neither it nor the lanes under it draw a warning.
 - Keep a lane open only for a follow-up needing its context that turn; deferred work goes in a task-owned file. Never
   close a user pane, a tab, a shared workspace, the session or a multiplexer server.
 
@@ -528,6 +551,7 @@ effort above `max_effort`. Roles without a route start with explicit flags.
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`) |
 | `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
 | `coordinator` | a [coordinator lane](#coordinator-lanes) |
+| `advisor` | an [advisor lane](#advisors): read-only advice and the user's decisions, relayed |
 
 ### Roles and classes
 
@@ -543,13 +567,14 @@ header. The code keys its behavior on the class, never on a role's name:
 | `read` | read-only work, as `ops` |
 | `review` | everything said of `review` here: its chain only (#370), `--for`/`--author` required, the authors' vendor skipped or refused, a chain told apart by vendor, the coverage check, the authors kept on `reroute` (#415); each such role with its own chain and `[[billing.listed]]` entries |
 | `coordinator` | a [coordinator lane](#coordinator-lanes): explicit `--kind`/`--model`/`--effort` without a route, the nesting rules |
+| `advise` | an [advisor lane](#advisors): explicit `--kind`/`--model`/`--effort` without a route, never placed unasked, its own brief and checkpoint kinds; no review route, no vendor to cover |
 
 - **Compatibility.** The built-in names keep working with no `class` key: `writer` is `write`, `review` `review`, `ops`
-  `read`, `coordinator` `coordinator`, so a table written before classes loads unchanged; without a table they are the
+  `read`, `coordinator` `coordinator`, `advisor` `advise`, so a table written before classes loads unchanged; without a table they are the
   roles there are (today's behavior). A lane recorded before classes takes its class from these defaults; a new record
   stores it (`role_class`), and a forwarded start carries it to the machine it runs on.
-- **Anchors.** Contracts, hooks and tests name two roles: `coordinator` is of class `coordinator` and the only role of
-  it, and `review`, when present, is of class `review`. A table that breaks either, names an unknown class, gives
+- **Anchors.** Contracts, hooks and tests name three roles: `coordinator` is of class `coordinator` and the only role of
+  it, `advisor` likewise of class `advise`, and `review`, when present, is of class `review`. A table that breaks any of them, names an unknown class, gives
   another role no class, or an `about` that is no one-line string is refused when it loads.
 - **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
 - **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
@@ -705,6 +730,40 @@ as deep as `LANE_MAX_DEPTH` allows and never with broader authority.
   name, machine and depth there and sees, wakes for and cascade-closes it from here (a forwarded close goes one hop).
 - **Limits:** a plain role check, not a boundary (a lane can fake its environment or record); a forwarded command trusts
   its SSH caller. A crashed sub's lanes are orphans the root drives directly.
+
+### Advisors
+
+An advisor keeps the coordinator free: the user talks with the advisor, which reads the coordinator's state when it
+needs it, and only the user's decision (or an alert) reaches the coordinator. It changes nothing, holds no authority
+and is no reviewer: its read never stands for the [cross-vendor review](#tests-and-review). The advisor pulls and
+nothing is pushed to it: it arms no wait or watch, and the coordinator sends it no progress or routine review, only a
+pointed consultation (`lane send <name> --new-result`), at a step the plan names or when the user asks. Two
+topologies:
+
+- **A root starts an advisor lane:** `lane start <name> --role advisor --cwd <repo>`, routed by `[roles.advisor]`,
+  else explicit `--kind`, `--model` and `--effort`. The user talks to it in its pane. Each consultation has its own
+  result file. When the user decides something the coordinator must know, it runs `lane checkpoint --kind decision`;
+  if that says no wait is armed, it tells the user, and the coordinator's `lane status` shows `not told yet: N
+  decision(s)` until a wait or watch delivers it.
+- **A root that advises starts an owner-facing coordinator lane:** `lane start <name> --role coordinator
+  --owner-facing --cwd <repo>`, from a root only and on this machine only (no `--machine`). The lane asks and reports
+  to the user in its own pane and runs its lanes as a [coordinator lane](#coordinator-lanes) does. The root arms no
+  wait on it and reads it on demand (`status`, `result`, `checkpoints`, `read`); a new direction goes with `lane send
+  <name> --no-wait`, the user's words quoted. Nothing wakes the root, laneguard included.
+
+What holds:
+
+- **In an advisor lane's pane** lane runs only `status`, `read`, `result`, `checkpoints`, `route`, `locate`, `help` and
+  `checkpoint`; the rest is refused (a role check, not a boundary). Its `lane status` lists its coordinator's lanes,
+  forwarded and nested ones included, as that coordinator was told them, with no warnings and nothing written (`--all`:
+  every lane), and what it reads is delivered to nobody.
+- **A relayed decision** is evidence, not authority. Within what the coordinator may already decide (order, scope, a
+  plan's shape) it acts and cites the checkpoint; one the contract reserves to the user (a principle weakened, paid
+  usage, billing, secrets, merge, release, irreversible forge actions) it confirms with the user through its own
+  question tool first, quoting the checkpoint. The same holds for a direction sent to an owner-facing lane.
+- **Depth and authority.** Neither topology broadens authority. An owner-facing coordinator lane is at depth 1, so by
+  default it starts plain lanes and no coordinator lane. An advisor lane counts against the [lane
+  cap](#admission-the-lane-cap).
 
 ### Who drives a lane
 
@@ -1219,7 +1278,8 @@ with the dialog's kind and text, Pi `error` with the provider's message), follow
 decide, and without a report the screen and processes do (`gone`, `blocked` on a known startup dialog, else `unknown`).
 A prompt is pasted as one input; agy's sign-in is reported as blocked kind `auth` (exit 3, `login_required`). Rex has no notification call: notices are OSC 9 on the
 caller's Rex terminal plus a stderr line, and Program Activity shows each lane's state. Rex runs no hook on a block's
-state, so there is no lane guard: the armed waits are the only safety net. On a Rex host (`--machine`, an `ssh://`
+state, so there is no lane guard: the armed waits are the only safety net (an [advisor's](#advisors) decision reaches
+a coordinator only through its armed watch, else at its next wait, watch or status). On a Rex host (`--machine`, an `ssh://`
 endpoint) the host's `lane` opens the window in its session named like yours. Every rex call uses `--autostart=false`.
 
 ### lane on Herdr

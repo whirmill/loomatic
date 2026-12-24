@@ -204,6 +204,13 @@ func beforeLoomux(home string) func(string) string {
 	}
 }
 
+// preOwnerFacing is a managed hook command as a sync before the owner-facing lanes' notify gate (#490) wrote it.
+// Frozen: never edit.
+func preOwnerFacing(command string) string {
+	return strings.ReplaceAll(command, `{ [ -z "${LOOMATIC_LANE:-}" ] || [ "${LOOMATIC_LANE_REPORTS_TO:-}" = user ]; } && `,
+		`[ -z "${LOOMATIC_LANE:-}" ] && `)
+}
+
 func preFailClosedNotifyCommand(home, kind string) string {
 	target := filepath.Join(home, Notifier)
 	return preLoomuxNotifyGate(target) + ` || exit 0; python3 '` + target + `' hook ` + kind + ` >/dev/null 2>&1; exit 0`

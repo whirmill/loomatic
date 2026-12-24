@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 func TestAGoneCoordinatorPaneNamesItsOpenLanesOnce(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "coordinator": "w1:p1"})
 	s.record("far", ".lane", map[string]any{"pane_id": "w2:p2", "coordinator": "w1:p1", "machine": "box2"})
@@ -30,7 +30,6 @@ func TestAGoneCoordinatorPaneNamesItsOpenLanesOnce(t *testing.T) {
 }
 
 func TestAnIdleCoordinatorWithLanesNobodyWaitsOnNotifiesOncePerSpell(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.coordinate(map[string]string{"fix-db": "working", "fix-ui": "blocked", "fix-old": "idle", "fix-new": "done"}, map[string]map[string]any{
@@ -63,7 +62,6 @@ func TestAnIdleCoordinatorWithLanesNobodyWaitsOnNotifiesOncePerSpell(t *testing.
 }
 
 func TestAResultAnnouncedToTheUserIsStillUnreadForItsCoordinator(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.coordinate(map[string]string{"fix-new": "done"}, map[string]map[string]any{"fix-new": {"pane_id": "w1:p8", "result_file": result}})
@@ -174,7 +172,6 @@ func TestALaneOnAnotherMachineIsNamedAsFarAsLocalRecordsAllow(t *testing.T) {
 }
 
 func TestInternalErrorsInTheCoordinatorCheckAreSilent(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.coordinate(map[string]string{"fix-db": "working"}, map[string]map[string]any{"fix-db": {"pane_id": "w1:p5"}})
 	s.fake.paneState = func(string) (string, error) { return "", errors.New("herdr: not found") }
@@ -200,6 +197,7 @@ func TestAGoneServicePaneGoesToMuxServiceClosedForTheProvider(t *testing.T) {
 	for _, name := range []string{"herdr", "rex"} {
 		t.Run(name, func(t *testing.T) {
 			s := newGuardScene(t)
+			s.expectService()
 			keys := map[string][]string{"herdr": {"pane_id", "tab_id", "workspace_id"}, "rex": {"block_id", "window_id", "session_id"}}[name]
 			s.fake.name, s.fake.idKeys = name, keys
 			s.fake.childEnv = func() ([]provider.KV, error) {
@@ -229,6 +227,7 @@ func TestAGoneServicePaneGoesToMuxServiceClosedForTheProvider(t *testing.T) {
 func TestADeliberatelyStoppedOrGoneServiceAndOtherPanesAreNotPassedOn(t *testing.T) {
 	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
+	s.expectService()
 	s.fake.name = "herdr"
 	record := s.services + "/tunnel.json"
 	s.fire("w1:p6", "", "pane.closed")
@@ -251,9 +250,7 @@ func TestADeliberatelyStoppedOrGoneServiceAndOtherPanesAreNotPassedOn(t *testing
 	if len(s.servicesCalled()) != 0 {
 		t.Fatal(s.servicesCalled())
 	}
-	setConstants(t, map[string]any{"mux_lane.guard.SERVICE_BIN": "/nonexistent"})
-	t.Setenv("HOME", s.base)
-	t.Setenv("PATH", "/nonexistent")
+	s.noServiceTool()
 	s.fire("w1:p6", "", "pane.closed")
 	if len(s.servicesCalled()) != 0 {
 		t.Error(s.servicesCalled())
@@ -261,11 +258,24 @@ func TestADeliberatelyStoppedOrGoneServiceAndOtherPanesAreNotPassedOn(t *testing
 }
 
 func TestAProviderWithoutServiceRecordsStillTellsAGoneCoordinator(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "coordinator": "w1:p6"})
 	if told := s.fire("w1:p6", "", "pane.closed"); len(told) != 1 || told[0].title != "Coordinator pane w1:p6 is gone with 1 open lane(s)" ||
 		len(s.servicesCalled()) != 0 {
 		t.Error(told)
+	}
+}
+
+func TestAGuardSceneNamesItsOwnInertStandInAsTheServiceTool(t *testing.T) {
+	s := newGuardScene(t)
+	info, err := os.Stat(s.serviceBn)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 != 0 || filepath.Dir(s.serviceBn) != s.base {
+		t.Fatalf("the stand-in %s: %v %v", s.serviceBn, info, err)
+	}
+	if named := shared.ConstantString("mux_lane.guard.SERVICE_BIN", ServiceBin); named != s.serviceBn || serviceTool() != s.serviceBn {
+		t.Fatalf("SERVICE_BIN %q, the guard's tool %q: want the stand-in %q", named, serviceTool(), s.serviceBn)
+	}
+	if !strings.Contains(fileText(s.serviceBn), "exit 70") || s.fake.serviceRuns != 0 || len(s.servicesCalled()) != 0 {
+		t.Error(fileText(s.serviceBn), s.fake.serviceRuns, s.servicesCalled())
 	}
 }

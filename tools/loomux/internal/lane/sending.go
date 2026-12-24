@@ -148,6 +148,10 @@ func SendOrWait(args *SendArgs) (int, error) {
 		return 1, nil
 	}
 	snapshot := StartRecord(args.Lane)
+	if args.CloseOnDone && (AdviseRecord(snapshot) || AdviseRecord(remote)) {
+		return 0, Fail("--close-on-done is refused for an advisor lane (class %s): an advisor stays open between "+
+			"consultations; end it with %s close %s; nothing was sent or armed", ClassAdvise, Tool, args.Lane)
+	}
 	UseRecord(snapshot)
 	view := &View{Target: args.Lane, Who: who}
 	if remote == nil {
@@ -395,6 +399,9 @@ func Coverage(lane, who, pidPath string) string {
 	}
 	if settling != "" {
 		return settling
+	}
+	if LaneName.MatchString(lane) && OwnerFacing(StartRecord(lane)) {
+		return " It answers to the owner in its pane: arm no wait on it."
 	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
 }

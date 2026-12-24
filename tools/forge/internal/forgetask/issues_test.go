@@ -166,7 +166,7 @@ func TestTrackStopsBeforeCreatingOnMissingStatusOrMilestone(t *testing.T) {
 	result := f.runTool("track", "--title", "Later", "--body-file", f.bodyFile(""))
 	code(t, result, 1)
 	contains(t, result.stderr, "needs a human: Project 'Work' has no Status option 'Someday' (available: Backlog, "+
-		"In progress, Review, Da rilasciare, Done)")
+		"In progress, Review, Ready to release, Done)")
 	f.config("[status]\nplanned = \"Backlog\"\n", false, "")
 	result = f.runTool("track", "--title", "Later", "--body-file", f.bodyFile(""), "--milestone", "M9")
 	code(t, result, 1)
@@ -185,16 +185,16 @@ func TestTrackWithoutProject(t *testing.T) {
 
 func TestStatusMovesToAConfiguredStepAndCommentsOnlyWhenAsked(t *testing.T) {
 	f := newFixture(t)
-	f.config("[status]\nplanned = \"Backlog\"\nverify = \"Da rilasciare\"\n", false, "")
+	f.config("[status]\nplanned = \"Backlog\"\nverify = \"Ready to release\"\n", false, "")
 	result := f.runTool("status", "7", "planned")
 	code(t, result, 0)
 	contains(t, result.stdout, "Project  Work: Backlog (was not in the Project)")
 	equal(t, f.state()["comments"], []any{})
 	result = f.runTool("status", "7", "verify", "--comment", "waiting for the release")
 	code(t, result, 0)
-	contains(t, result.stdout, "Work: Da rilasciare (was Backlog)")
+	contains(t, result.stdout, "Work: Ready to release (was Backlog)")
 	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_rel"})
-	equal(t, f.state()["comments"], []any{[]any{"7", "Status Da rilasciare: waiting for the release"}})
+	equal(t, f.state()["comments"], []any{[]any{"7", "Status Ready to release: waiting for the release"}})
 }
 
 func TestStatusAlreadySetDoesNothing(t *testing.T) {
@@ -222,7 +222,7 @@ func TestStatusRefusesMissingKeyDoneAndMissingOption(t *testing.T) {
 	result := f.runTool("status", "7", "planned")
 	code(t, result, 1)
 	contains(t, result.stderr, "needs a human: Project 'Work' has no Status option 'Icebox' (available: Backlog, "+
-		"In progress, Review, Da rilasciare, Done); Status options are never created here")
+		"In progress, Review, Ready to release, Done); Status options are never created here")
 	equal(t, statusOf(f), jsonMap{})
 	f.update(jsonMap{"projects": []any{}})
 	contains(t, f.runTool("status", "7", "start").stderr, "links no Project")
@@ -330,6 +330,75 @@ func TestReadyMarksThePRAndMovesClosingAndReferencedIssues(t *testing.T) {
 	contains(t, comments[0].([]any)[1].(string), "Ready for review: https://github.com/o/r/pull/9")
 }
 
+// commented is the issues ready commented on #9's run, in order of number.
+func commented(f *fixture) []string {
+	var numbers []string
+	for _, comment := range f.state()["comments"].([]any) {
+		numbers = append(numbers, comment.([]any)[0].(string))
+	}
+	slices.Sort(numbers)
+	return numbers
+}
+
+func TestReadyOnADevelopPRReadsOnlyLinkLines(t *testing.T) {
+	// GitHub lists no closing issue on a PR into a non-default branch, so the body's link lines are all there is.
+	for name, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"closes on the first line":        {"Closes #8\n\nWork.\n", []string{"8"}},
+		"closes in the ending run":        {"Work.\n\nCloses #8\n", []string{"8"}},
+		"inside a fence":                  {"Work.\n\n```\nRefs #8\n```\n", nil},
+		"ending run after a closed fence": {"Work.\n\n```\nx\n```\n\nRefs #8\n", nil},
+		"extra text on the line":          {"Refs #8 (PR 1 of 2)\n\nWork.\n", nil},
+		"the middle of the body":          {"Work.\n\nRefs #8\n\nMore.\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.config("develop = \"develop\"\n", false, "")
+			f.edit(func(state jsonMap) {
+				copyIssue(state, "8", "Task")
+				pr(state)["baseRefName"] = "develop"
+				pr(state)["closingIssuesReferences"] = []any{}
+				pr(state)["body"] = c.body
+			})
+			result := f.runTool("ready", "9")
+			code(t, result, 0)
+			equal(t, commented(f), c.want, c.body)
+		})
+	}
+}
+
+func TestReadyIntoTheDefaultBranchReadsRefsAnywhereAndOnlyGitHubsClosing(t *testing.T) {
+	f := newFixture(t)
+	f.config("develop = \"develop\"\n", false, "")
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		copyIssue(state, "9", "Other")
+		pr(state)["body"] = "Work, Refs #8 (PR 1 of 2).\n\nCloses #9\n"
+	})
+	result := f.runTool("ready", "9")
+	code(t, result, 0)
+	equal(t, commented(f), []string{"7", "8"})
+}
+
+func TestReadySkipsZeroAndOverRangeNumbers(t *testing.T) {
+	for _, base := range []string{"main", "develop"} {
+		t.Run(base, func(t *testing.T) {
+			f := newFixture(t)
+			f.config("develop = \"develop\"\n", false, "")
+			f.edit(func(state jsonMap) {
+				copyIssue(state, "8", "Task")
+				pr(state)["baseRefName"] = base
+				pr(state)["body"] = "Refs #12345678901234567890\n\nRefs #0\n\nRefs #98765432109876543210\nRefs #8\n"
+			})
+			result := f.runTool("ready", "9")
+			code(t, result, 0)
+			equal(t, commented(f), []string{"7", "8"})
+		})
+	}
+}
+
 func TestReadyWithoutAReadyStatusOnlyComments(t *testing.T) {
 	f := newFixture(t)
 	result := f.runTool("ready", "9")
@@ -371,7 +440,7 @@ func TestAConfiguredMergedStatusAndFurtherKeys(t *testing.T) {
 	f := newFixture(t)
 	f.config("[status]\nshipped = \"\"\n", false, "")
 	contains(t, f.runTool("ready", "9").stderr, "[status] values must be Project Status names (shipped)")
-	f.config("[status]\nmerged = \"Da rilasciare\"\nshipped = \"Done\"\n", false, "")
+	f.config("[status]\nmerged = \"Ready to release\"\nshipped = \"Done\"\n", false, "")
 	result := f.finish()
 	code(t, result, 0)
 	equal(t, statusOf(f)["ITEM_I_7"], "opt_rel")
@@ -409,10 +478,39 @@ func TestOpenDraftWithRefsAndIssueComment(t *testing.T) {
 	code(t, result, 0)
 	opened := f.state()["prs"].(jsonMap)["20"].(jsonMap)
 	equal(t, opened["isDraft"], true)
-	contains(t, opened["body"].(string), "\nRefs #7\n")
+	equal(t, opened["body"], "Refs #7\n\n## Outcome\n\nDo it.\n")
 	equal(t, opened["closingIssuesReferences"], []any{})
 	equal(t, f.state()["comments"], []any{[]any{"7", "Draft PR: https://github.com/o/r/pull/20"}})
 	truth(t, !f.anyCall(func(c []string) bool { return strings.Contains(joined(c), "addProjectV2ItemById") }))
+}
+
+func TestOpenWritesTheLinkAsTheFirstLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		body  string
+		flags []string
+		want  string
+	}{
+		"refs":                          {"## Outcome\n\nDo it.\n", nil, "Refs #7\n\n## Outcome\n\nDo it.\n"},
+		"closes":                        {"## Outcome\n\nDo it.\n", []string{"--closes"}, "Closes #7\n\n## Outcome\n\nDo it.\n"},
+		"the first line already is it":  {"Refs #7\n\nDo it.\n", nil, "Refs #7\n\nDo it.\n"},
+		"the first line already closes": {"Closes #7\n\nDo it.\n", []string{"--closes"}, "Closes #7\n\nDo it.\n"},
+		"the whole body is it":          {"Refs #7", nil, "Refs #7"},
+		"the first line only starts with it": {"Refs #7 (PR 1 of 2)\n\nDo it.\n", nil,
+			"Refs #7\n\nRefs #7 (PR 1 of 2)\n\nDo it.\n"},
+		"another line starts with it": {"Do it.\n\nRefs #7 (PR 1 of 2)\n", nil,
+			"Refs #7\n\nDo it.\n\nRefs #7 (PR 1 of 2)\n"},
+		"a later line is exactly it": {"Do it.\n\nRefs #7\n", nil, "Refs #7\n\nDo it.\n\nRefs #7\n"},
+		"the other keyword is first": {"Refs #7\n\nDo it.\n", []string{"--closes"}, "Closes #7\n\nRefs #7\n\nDo it.\n"},
+		"a longer number is first":   {"Refs #70\n", nil, "Refs #7\n\nRefs #70\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.edit(func(state jsonMap) { delete(state["prs"].(jsonMap), "9") })
+			args := []string{"open", "--issue", "7", "--title", "Change", "--body-file", f.bodyFile(c.body)}
+			code(t, f.runTool(append(args, c.flags...)...), 0)
+			equal(t, f.state()["prs"].(jsonMap)["20"].(jsonMap)["body"], c.want)
+		})
+	}
 }
 
 // open reads --body-file as Path.read_text() reads it: relative to the working directory, with universal newlines.
@@ -422,7 +520,7 @@ func TestOpenReadsARelativeBodyFileWithUniversalNewlines(t *testing.T) {
 	f.write(filepath.Join(f.feat, "notes/body.md"), "## Outcome\r\n\r\nDo it.\rRefs #7\r\n")
 	result := f.runTool("open", "--issue", "7", "--title", "Change", "--body-file", "notes/body.md")
 	code(t, result, 0)
-	equal(t, f.state()["prs"].(jsonMap)["20"].(jsonMap)["body"], "## Outcome\n\nDo it.\nRefs #7\n")
+	equal(t, f.state()["prs"].(jsonMap)["20"].(jsonMap)["body"], "Refs #7\n\n## Outcome\n\nDo it.\nRefs #7\n")
 }
 
 func TestOpenClosesAndReuseAndUnpushed(t *testing.T) {

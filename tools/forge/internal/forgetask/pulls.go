@@ -255,6 +255,83 @@ func (a *app) viewPR(repo *Repo, number int) (any, error) {
 
 var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 
+// linkLine is a whole body line that links an issue, as forge-task open writes it.
+var linkLine = regexp.MustCompile(`(?i)^(?:refs|closes|close|closed|fixes|fix|fixed|resolves|resolve|resolved) #([1-9][0-9]*)$`)
+
+// codeSign is a line after which a link line may be code: it starts a fence, or holds a comment or <pre> opener.
+var codeSign = regexp.MustCompile("(?i)^\\s*(?:```|~~~)|<!--|<pre")
+
+// integratedNumbers is the issues a PR into the develop branch links, for ready and the integrated step: those GitHub
+// lists as closing and those the body's link lines name (GitHub lists none from the body on such a base).
+func integratedNumbers(repo *Repo, pr any) []int {
+	numbers := append(closingNumbers(repo, pr), linkLineNumbers(prBody(pr))...)
+	slices.Sort(numbers)
+	return slices.Compact(numbers)
+}
+
+// linkLineNumbers reads the body's first line, which is never code, and the run of link lines that ends it unless a
+// codeSign comes before it, closed or not: pairing openers with closers can be defeated. No Markdown is read; a link
+// written elsewhere is missed, its Status then set by hand.
+func linkLineNumbers(body string) []int {
+	lines := strings.Split(translateNewlines(body), "\n")
+	end := len(lines)
+	for end > 0 && pyStrip(lines[end-1]) == "" {
+		end--
+	}
+	start := end
+	for start > 0 && linkLine.MatchString(lines[start-1]) {
+		start--
+	}
+	read := []string{lines[0]}
+	if !slices.ContainsFunc(lines[:start], codeSign.MatchString) {
+		read = append(read, lines[start:end]...)
+	}
+	var numbers []int
+	for _, line := range read {
+		if match := linkLine.FindStringSubmatch(line); match != nil {
+			if number, ok := issueNumber(match[1]); ok {
+				numbers = append(numbers, number)
+			}
+		}
+	}
+	return numbers
+}
+
+// issueNumber is the issue the digits of a body name. Zero and out of range name none: a body's text never stops a
+// command halfway.
+func issueNumber(digits string) (int, bool) {
+	number, err := strconv.Atoi(digits)
+	return number, err == nil && number > 0
+}
+
+func prBody(pr any) string {
+	if value := get(pr, "body"); truthy(value) {
+		return asStr(value)
+	}
+	return ""
+}
+
+// readyNumbers is the issues ready moves. Into the develop branch: those of the integrated step. Into any other:
+// GitHub's closing ones and every `Refs #N` in the body.
+func readyNumbers(repo *Repo, pr any) []int {
+	if repo.Develop != "" && itemStr(pr, "baseRefName") == repo.Develop {
+		return integratedNumbers(repo, pr)
+	}
+	numbers := closingNumbers(repo, pr)
+	for _, match := range refsPattern.FindAllStringSubmatch(prBody(pr), -1) {
+		if number, ok := issueNumber(match[1]); ok {
+			numbers = append(numbers, number)
+		}
+	}
+	var unique []int
+	for _, number := range numbers {
+		if !slices.Contains(unique, number) {
+			unique = append(unique, number)
+		}
+	}
+	return unique
+}
+
 func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	pr, err := a.viewPR(repo, args.PR)
 	if err != nil {
@@ -272,20 +349,7 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	} else {
 		lines = append(lines, "Ready    already ready for review")
 	}
-	numbers := closingNumbers(repo, pr)
-	body := ""
-	if value := get(pr, "body"); truthy(value) {
-		body = asStr(value)
-	}
-	for _, match := range refsPattern.FindAllStringSubmatch(body, -1) {
-		numbers = append(numbers, pyInt(match[1]))
-	}
-	var unique []int
-	for _, number := range numbers {
-		if !slices.Contains(unique, number) {
-			unique = append(unique, number)
-		}
-	}
+	numbers := readyNumbers(repo, pr)
 	status, hasStatus := repo.Status.get("ready")
 	var project any
 	if hasStatus {
@@ -293,7 +357,7 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 			return nil, err
 		}
 	}
-	for _, number := range unique {
+	for _, number := range numbers {
 		issue, err := a.viewIssue(repo, number)
 		if err != nil {
 			return nil, err
@@ -313,7 +377,7 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 		}
 		lines = append(lines, fmt.Sprintf("Issue    #%d commented; %s", number, moved))
 	}
-	if len(unique) == 0 {
+	if len(numbers) == 0 {
 		lines = append(lines, "Issue    the PR closes or refers to no issue")
 	}
 	return lines, nil

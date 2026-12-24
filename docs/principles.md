@@ -40,7 +40,7 @@ the four files the harnesses load. A rule such as "never background a command wi
 same in Claude Code, Codex, Pi and Antigravity.
 
 **Why.** Whichever harness you start, it behaves under the same limits, and a rule changes in one place. The
-contracts are also always loaded, so they are kept small: every rendered contract must stay under 6,400 bytes.
+contracts are also always loaded, so they are kept small: every rendered contract must stay under 6,500 bytes.
 The same care for always-on context shows elsewhere: the claude.ai connectors and Codex's plugins and apps are
 off ([principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis)), and Claude Code denies a few built-in tools no one
 uses here ([lean tools](claude-code.md#lean-tools)).
@@ -211,6 +211,17 @@ Claude Code can give a review to a Codex lane; the review runs in a pane you can
 its findings come back as a file the coordinator checks; a behavioral or risky change gets such a read-only
 reviewer of another vendor ([principle 8](#8-tested-changes-and-cross-vendor-review)).
 
+**What: the advisor, and two panes you choose** (owner decision, #470). An *advisor* root or lane (`lane start
+--role advisor`, or the root the user tells to advise) thinks with the owner, advises the coordinator and relays the
+owner's decisions, quoted. It changes nothing, holds no authority and is no reviewer: its read never counts as the
+cross-vendor review of [principle 8](#8-tested-changes-and-cross-vendor-review). The user may be expected in two
+panes they chose: an advisor's, and a coordinator lane's started `--owner-facing`, which asks them there and is not
+accepted by the root that started it. The coordinator stays free to coordinate: the owner keeps talking with the
+advisor, which reads the coordinator's state when it needs it, and only a decision of the owner (or an alert)
+reaches the coordinator. A relayed decision is evidence, not authority: the coordinator confirms with the owner,
+through its own question tool, one the contract reserves to them
+([advisors](orchestration.md#advisors)).
+
 **What: Rex and Herdr as peers.** **Goal, partly in place** (owner decision, narrowed to code parity with one
 backend per machine, #239): the root-session rules above hold today; this half does not fully match the code yet
 (see Status). Code parity, not install parity. Orchestration works the same on both multiplexers: `lane`,
@@ -243,6 +254,12 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 - Native subagents and agent teams in every harness, custom schedulers and API bridges between harnesses (named
   in the contract). The written record keeps the rule and the reasons above, not a separate comparison with each
   native feature.
+- For the advisor (#470): a `read`-class role named `advisor` (the code keys on the class, never the name, and an
+  advisor needs its own brief, checkpoint kind, watch, no `--close-on-done` and no placement); a decision log beside
+  the result file (the checkpoint log is already append-only, timed and forwarded); a relayed decision as full
+  authority (a lane can fake its record or its text); two roots the owner opens with no lane for the reverse topology
+  (the owner asked for the advisor to launch the coordinator); a new skill for advising
+  ([principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis)).
 - Promoting a running lane to coordinator in place: a new root takes over instead
   ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)).
 - For sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable,
@@ -278,6 +295,13 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   invariants in `tests/repo/root_contracts_test.go`, which also keeps the retired "delegation never broadens
   authority or nests" out; so is `contracts/common/processes.md`'s "Rex or Herdr, one per machine, owns terminals
   and notifications".
+- The advisor (#470): the contract's "holds no authority and is no reviewer", "unless they chose it" and "Send an
+  advisor only a pointed consultation" are invariants in `tests/repo/root_contracts_test.go`. In code, class `advise`
+  is role `advisor`'s alone, its lane runs only lane's read commands and `checkpoint` (`AdvisorRefusal` in
+  `tools/loomux/internal/lane/cli.go`, a role check like the start's, not a boundary), and `--owner-facing` is refused
+  outside a local start of a coordinator lane by a root (`OwnerFacingRefusal` in `starting.go`); the lane package's
+  `advisor*_test.go` and `owner_facing*_test.go` check them. That an advisor changes nothing otherwise is the
+  contract's and its brief's, not code's.
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `tools/installer/internal/app/claude_test.go` checks all three.
@@ -656,7 +680,7 @@ expected-jobs guards, the GPU billing, deadline and stop guards, the lane billin
 installer's backups and refusals). Everything else above stands: a test for each behavioral change, the cross-vendor
 review, and no test weakened, skipped or deleted to make a change pass.
 
-*Derogation for the lane test layering (owner, 2026-12-23; issue #458, until its plan and follow-ups complete).* It
+*Derogation for the lane test layering (owner, 2026-12-23; issue #458; ended 2026-12-24, owner, when the plan closed with #469: it covered only the plan's PRs #464-#486, and every later change to these tests follows the general rule above).* It
 covers only the lane tests (`tools/loomux/internal/lane`) that this plan moves, to virtual time or from a process
 fixture to the in-process engine, with an old -> new test mapping in each pull request. Those moved tests need a
 recorded mutation only on a sample instead of one per behavior: at least one per converted test file, plus one per

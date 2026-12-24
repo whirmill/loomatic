@@ -187,6 +187,8 @@ func stayHere(args *StartArgs, config *placement.Config) string {
 		return "--local"
 	case args.Class == ClassCoordinator:
 		return "role class coordinator"
+	case args.Class == ClassAdvise: // the owner talks to it here (#470): placed only with --machine
+		return "role class advise"
 	case args.Class == "":
 		return "no role: review, ops and writer roles are placed"
 	case args.Class != ClassReview && args.Class != ClassRead && args.Class != ClassWrite:

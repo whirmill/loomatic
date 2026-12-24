@@ -742,7 +742,7 @@ func neutralDir(t *testing.T) string {
 func project() jsonMap {
 	options := []any{}
 	for _, pair := range [][2]string{{"opt_back", "Backlog"}, {"opt_prog", "In progress"}, {"opt_rev", "Review"},
-		{"opt_rel", "Da rilasciare"}, {"opt_done", "Done"}} {
+		{"opt_rel", "Ready to release"}, {"opt_done", "Done"}} {
 		options = append(options, jsonMap{"id": pair[0], "name": pair[1]})
 	}
 	return jsonMap{"id": "PVT_1", "title": "Work", "field": jsonMap{"id": "F_1", "options": options}}

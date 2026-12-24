@@ -189,8 +189,16 @@ const (
 	BranchNamePattern = "[A-Za-z0-9][A-Za-z0-9._/-]{0,199}"
 )
 
-// CheckpointKinds are a checkpoint's kinds, the default first.
-var CheckpointKinds = []string{"summary", "question", "alert"}
+// CheckpointKinds are a checkpoint's kinds, the default first. A decision (#470) carries the owner's own words, quoted
+// by an advisor lane: the only kind an advise-class lane records besides an alert (AdviseKinds), and only there.
+var CheckpointKinds = []string{"summary", "question", "alert", "decision"}
+
+// Decision is the checkpoint kind of an owner's decision an advisor relays.
+const Decision = "decision"
+
+// AdviseKinds are the checkpoint kinds an advise-class lane records: only a decision or an alert goes to the
+// coordinator from an advisor (nothing before a decision: no summary of a preference, a draft or progress).
+var AdviseKinds = []string{Decision, "alert"}
 
 const AsyncRefusal = "refused: this runs as `... &` inside a compound shell command (SIGINT and SIGQUIT are ignored, " +
 	"as a shell starts an asynchronous list), so its outcome would wake nobody: the harness wakes on " +
@@ -203,7 +211,7 @@ const AsyncRefusal = "refused: this runs as `... &` inside a compound shell comm
 // they are the only roles; every other role is a [roles.<name>] of the machine's table with its class (#415).
 // RetiredRoles are names a table may no longer route, with the issue.
 var (
-	Roles        = []string{"writer", "review", "ops", "coordinator"}
+	Roles        = []string{"writer", "review", "ops", "coordinator", "advisor"}
 	RetiredRoles = map[string]string{"test-author": "#155", "harness-verify": "#155"}
 )
 
@@ -213,27 +221,45 @@ const (
 	ClassWrite       = "write"       // writes in its worktree; its routes' vendors are what a review must cover
 	ClassRead        = "read"        // read-only work (ops)
 	ClassReview      = "review"      // a review: its chain only, named authors, their vendor skipped, coverage
+	ClassAdvise      = "advise"      // an advisor (#470): read-only, no authority, no review; explicit-only start, never placed
 )
 
-// The two anchor role names (contracts, hooks and tests use them): role coordinator is class coordinator, the one
-// role of that class, and role review, when present, is class review.
+// The anchor role names (contracts, hooks and tests use them): role coordinator is class coordinator, the one role of
+// that class; role review, when present, is class review; role advisor is class advise, the one role of that class.
 const (
 	CoordinatorRole = "coordinator"
 	ReviewRole      = "review"
+	AdvisorRole     = "advisor"
 )
 
 var (
 	// RoleClasses are the classes a role declares, `class = "<class>"`.
-	RoleClasses = []string{ClassCoordinator, ClassWrite, ClassRead, ClassReview}
+	RoleClasses = []string{ClassCoordinator, ClassWrite, ClassRead, ClassReview, ClassAdvise}
 	// DefaultClasses are the built-in roles' classes: a table written before classes declares none.
 	DefaultClasses = map[string]string{"writer": ClassWrite, "review": ClassReview, "ops": ClassRead,
-		"coordinator": ClassCoordinator}
+		"coordinator": ClassCoordinator, "advisor": ClassAdvise}
 	// RoleName is a role's name.
 	RoleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
 // RoleNamePattern is RoleName as messages print it.
 const RoleNamePattern = "[a-z][a-z0-9-]*"
+
+// ExplicitOnly is whether a role of class starts on explicit --kind, --model and --effort when the table does not
+// route it (a coordinator lane, an advisor lane): never on another role's route.
+func ExplicitOnly(class string) bool { return class == ClassCoordinator || class == ClassAdvise }
+
+// AdviseRecord is whether a start record is an advisor lane's (class advise).
+func AdviseRecord(record *jsonvalue.Object) bool { return RecordClass(record) == ClassAdvise }
+
+// ReportsToUser is a start record's reports_to: an owner-facing coordinator lane (lane start --owner-facing, #470). It
+// answers to the owner in its own pane; the root that started it advises, accepts nothing and arms no wait on it.
+const ReportsToUser = "user"
+
+// OwnerFacing is whether a start record is an owner-facing coordinator lane's.
+func OwnerFacing(record *jsonvalue.Object) bool {
+	return record != nil && record.Value("reports_to") == ReportsToUser
+}
 
 // RecordClass is a lane record's role class: its role_class, else its role's built-in class (a lane recorded before
 // classes); "" without a role or for an unknown one.

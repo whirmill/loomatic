@@ -2,6 +2,14 @@ package lane
 
 // The Scene of tools/mux/tests/lane/test_lane_guard.py: a state directory with lane fix-auth in pane w1:p4, a
 // service record and the in-memory fake provider, the guard run in process.
+//
+// SERVICE_BIN (#469): the guard hands a gone service pane to mux_lane.guard.SERVICE_BIN only when it names a file, else
+// to the loomux-service on PATH or in ~/.local/bin, the machine's real one. So every scene names a file of its own:
+// an inert stand-in (no execute bit: an exec of it fails before anything runs, and writing it starts nothing, so a
+// scene needs no os layer), which a test that hands a service pane on replaces with the working script
+// (expectService, a script it writes: an os-layer test). fire fails a test whose SERVICE_BIN is not that file (or
+// whose guard would take another, unless the test chose none: noServiceTool) and one whose guard ran the service
+// (the fake's ChildEnv, which the guard asks right before running it) without expectService.
 
 import (
 	"encoding/json"
@@ -14,6 +22,7 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 // guardFake is the fake provider with the members a test patches: its name, ID keys, child environment and agent
@@ -27,6 +36,8 @@ type guardFake struct {
 	namedState func(string) (string, error)
 	paneState  func(string) (string, error)
 	agents     sync.Mutex
+	// serviceRuns counts the guard's runs of the service tool: it asks ChildEnv for the tool's PATH right before one.
+	serviceRuns int
 }
 
 func (g *guardFake) Name() string {
@@ -44,6 +55,7 @@ func (g *guardFake) IDKeys() []string {
 }
 
 func (g *guardFake) ChildEnv() ([]provider.KV, error) {
+	g.serviceRuns++
 	if g.childEnv != nil {
 		return g.childEnv()
 	}
@@ -77,7 +89,17 @@ type guardScene struct {
 	base, state, lanes, services, log, serviceBn string
 	fake                                         *guardFake
 	serial                                       int
+	serviceExpected                              bool // expectService: SERVICE_BIN is the working script
+	serviceless                                  bool // noServiceTool: the guard has no service tool at all
 }
+
+// guardStandIn is the inert SERVICE_BIN of a scene (no execute bit: never run); were it run anyway, it would fail
+// with this message and record the call.
+const guardStandIn = "#!/bin/sh\necho \"guard scene stand-in run unexpectedly: $*\" >> \"$FAKE_LOG.unexpected\"\n" +
+	"echo 'guard scene: loomux-service stand-in run by a test that does not expect the service' >&2\nexit 70\n"
+
+// guardService is the working SERVICE_BIN of expectService: it records each call in FAKE_LOG.
+const guardService = "#!/bin/sh\necho \"$* LOOMUX_BACKEND=${LOOMUX_BACKEND:-} PATH=${PATH%%:*}\" >> \"$FAKE_LOG\"\n"
 
 func newGuardScene(t *testing.T) *guardScene {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
@@ -88,7 +110,9 @@ func newGuardScene(t *testing.T) *guardScene {
 	t.Setenv("XDG_STATE_HOME", s.state)
 	t.Setenv("LANE_GUARD_SETTLE_S", "0")
 	t.Setenv("FAKE_LOG", s.log)
-	writeScript(t, s.serviceBn, "#!/bin/sh\necho \"$* LOOMUX_BACKEND=${LOOMUX_BACKEND:-} PATH=${PATH%%:*}\" >> \"$FAKE_LOG\"\n")
+	if err := os.WriteFile(s.serviceBn, []byte(guardStandIn), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	setConstants(t, map[string]any{"mux_lane.guard.SERVICE_BIN": s.serviceBn})
 	resetCtx()
 	loadConfig()
@@ -98,6 +122,41 @@ func newGuardScene(t *testing.T) *guardScene {
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "kind": "codex"})
 	writeJSONFile(t, s.services+"/tunnel.json", map[string]any{"pane_id": "w1:p6", "command": []string{"ssh", "-N", "box"}})
 	return s
+}
+
+// expectService makes the scene's SERVICE_BIN the working script, which records each call (servicesCalled): the
+// test hands a gone service pane on to loomux-service closed.
+// After noServiceTool, it names the script as SERVICE_BIN again.
+func (s *guardScene) expectService() {
+	os.Remove(s.serviceBn) // a write keeps an existing file's mode: the stand-in's, no execute bit
+	writeScript(s.t, s.serviceBn, guardService)
+	setConstants(s.t, map[string]any{"mux_lane.guard.SERVICE_BIN": s.serviceBn})
+	s.serviceExpected, s.serviceless = true, false
+}
+
+// noServiceTool leaves the guard no service tool: SERVICE_BIN, PATH and ~/.local/bin name none. With no tool the
+// guard never runs the service: fire's witness is back on, after an expectService too.
+func (s *guardScene) noServiceTool() {
+	setConstants(s.t, map[string]any{"mux_lane.guard.SERVICE_BIN": "/nonexistent"})
+	s.t.Setenv("HOME", s.base)
+	s.t.Setenv("PATH", "/nonexistent")
+	s.serviceless, s.serviceExpected = true, false
+}
+
+// checkServiceTool fails the test unless the guard's service tool is the scene's SERVICE_BIN, a file in the scene
+// (none at all after noServiceTool): never a loomux-service on PATH or in ~/.local/bin.
+func (s *guardScene) checkServiceTool() {
+	s.t.Helper()
+	named, tool := shared.ConstantString("mux_lane.guard.SERVICE_BIN", ServiceBin), serviceTool()
+	if s.serviceless {
+		if tool != "" {
+			s.t.Fatalf("noServiceTool: the guard would run %q", tool)
+		}
+		return
+	}
+	if named != s.serviceBn || !isFile(named) || tool != named {
+		s.t.Fatalf("SERVICE_BIN %q (the scene's %q, a file: %v): the guard would run %q", named, s.serviceBn, isFile(named), tool)
+	}
 }
 
 // pane puts a pane in the fake's table (agent, name: "" for none).
@@ -211,8 +270,17 @@ func (s *guardScene) fire(pane, status, kind string) []guardNotice {
 		kind = "pane.agent_status_changed"
 	}
 	s.fake.Notices = nil
+	s.checkServiceTool()
+	runs := s.fake.serviceRuns
 	if code := Hook(s.fake, kind, pane, status); code != 0 {
 		s.t.Fatal(code)
+	}
+	if s.fake.serviceRuns != runs && !s.serviceExpected {
+		s.t.Errorf("%s %s: the guard ran SERVICE_BIN %s, in a test that does not expect the service (expectService)",
+			kind, pane, s.serviceBn)
+	}
+	if exists(s.log + ".unexpected") {
+		s.t.Errorf("%s %s: the stand-in ran: %q", kind, pane, fileText(s.log+".unexpected"))
 	}
 	var out []guardNotice
 	for _, notice := range s.fake.Notices {

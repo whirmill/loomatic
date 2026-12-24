@@ -1,4 +1,4 @@
-# Global AGENTS
+# AGENTS
 
 Defaults: config.toml; preserve explicit user model/account choices.
 Never use xhigh/max effort or a model/provider/API-billing fallback without an
@@ -14,7 +14,7 @@ Use `wt`, never Codex Desktop worktrees.
 
 {{common/work.md}}
 Plan mode is read-only; native Goals only on request. review_model does not
-prove the effective effort: check the client. Claim no cost/latency win without
+prove effective effort: check the client. Claim no cost/latency win without
 quality/retry evidence.
 
 {{common/tools.md}}

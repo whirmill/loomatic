@@ -144,7 +144,7 @@ func parser(args *Args) *cli.Parser {
 	t.String(&args.Milestone, "an open milestone of the repository, by title", "--milestone")
 	st := command("status", "move an issue to the Project status of a configured step (never `done`)")
 	st.IntArg(&args.IssueNumber, "issue", "")
-	st.Arg(&args.Step, "step", cli.One, "a key of [status] in the config: planned, start, ready, merged or another")
+	st.Arg(&args.Step, "step", cli.One, "a key of [status] in the config: planned, start, ready, integrated, merged or another")
 	comment = st.String(&args.Comment, "also comment TEXT on the issue (only when the status changes)", "--comment").
 		Metavar("TEXT")
 	o := command("open", "open a draft PR for the current branch, linked both ways")

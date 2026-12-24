@@ -31,6 +31,7 @@ a lane's start record names.
 - `start` refuses a taken name or `--wt-branch` worktree, a branch another machine holds, a machine at its lane cap
   (`--force` lifts only the cap). Only a `--role coordinator` lane starts lanes, as deep as `LANE_MAX_DEPTH` allows
   (default 1: its lanes start none). Read `lane-heavy status` before opening lanes.
+- Advisors: `lane help advisor`.
 
 ## Machines
 
@@ -57,7 +58,7 @@ worktree or external system a lane owns: send it the change, or close it first.
 
 ## Tests and review
 
-Apply the test and cross-vendor review rules of the doc's "Tests and review": a behavioral or risky
+By the doc's "Tests and review", a behavioral or risky
 change gets one read-only `--role review` lane of another vendor (the authors' only by a declared, reported
 `same_vendor_fallback` route); pure deletions and mechanical moves are yours, as are test disputes. A review names authors: `--for <lane>` for a lane's work, `--author <your vendor>` for
 yours (or both). Delegate and review only by `lane start --role`, never choosing a review's harness or model by

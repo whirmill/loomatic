@@ -182,8 +182,9 @@ func ArchivedNote(lane, path string) string {
 	return fmt.Sprintf("%s (%s result %s --file <a file there> reads one)", note, Tool, lane)
 }
 
-// ShowResult is `lane result`: the lane's result file read on its machine.
-func ShowResult(lane, path string, lines int) error {
+// ShowResult is `lane result`: the lane's result file read on its machine; noDeliver (an advisor's read, #470): a
+// complete one is delivered to nobody (no record, cursor or usage-log write).
+func ShowResult(lane, path string, lines int, noDeliver bool) error {
 	record := UseLaneRecord(lane)
 	var start *jsonvalue.Object
 	if record.Len() > 0 {
@@ -227,10 +228,43 @@ func ShowResult(lane, path string, lines int) error {
 	if len(rows) > 0 {
 		fmt.Fprintln(stdout, strings.Join(rows, "\n"))
 	}
-	if line != "" {
+	if line != "" && !noDeliver {
 		if sha := Digest(path); sha != "" {
-			DeliveryRead(found, sha, line, path)
+			var told *jsonvalue.Object
+			if currentResult(found, path, sha) { // never an older result's: the send's checkpoints are not its
+				told = untoldCheckpoints(found)
+			}
+			DeliveryRead(found, sha, line, path, told)
 		}
 	}
 	return nil
+}
+
+// untoldCheckpoints prints the checkpoints the caller was not told since the send, as a wait's result does
+// ("Checkpoints since the send"), and is the counts its cursor takes with the result (#476: a later wait or watch never
+// tells them again); nil for none, for an advisor lane, whose own told cursor counts them (#470), and for a caller with
+// no cursor (DefaultCaller, a forwarded read's too): it could not keep them told, so it tells none.
+func untoldCheckpoints(found *View) *jsonvalue.Object {
+	spec, ok := found.Marker().Value("checkpoints").(*jsonvalue.Object)
+	if !ok || spec.Len() == 0 || AdviseLane(found.Target) || found.Who == DefaultCaller {
+		return nil
+	}
+	var counts *jsonvalue.Object
+	func() {
+		defer recoverLane()
+		news := CheckpointNews(spec)
+		if texts, _ := jsonvalue.List(news.Value("texts")); len(texts) > 0 {
+			fmt.Fprintf(stdout, "Checkpoints since the send: %s.\n", CheckpointText(texts))
+			counts = merge(spec, jsonvalue.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
+		}
+	}()
+	return counts
+}
+
+// currentResult is whether path, of digest sha, is the current send's result: the assignment's result file, written
+// since that send (not BeforeSend).
+func currentResult(found *View, path, sha string) bool {
+	recorded := found.ResultPath()
+	return recorded != "" && filepath.Clean(expandUser(path)) == filepath.Clean(expandUser(recorded)) &&
+		!BeforeSend(found.Marker(), sha)
 }

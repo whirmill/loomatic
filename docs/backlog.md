@@ -32,7 +32,7 @@ claude.ai skills are user-invocable only and its connectors off per launch
 ([lean context](claude-code.md#lean-context)), Codex runs with plugins and apps
 off (`features.plugins = false`, `features.apps = false`,
 [Codex](codex.md)), the four root contracts are rendered from `contracts/`
-under 6,400 bytes each (`contractBudget` in `tests/repo/root_contracts_test.go`), and the
+under 6,500 bytes each (`contractBudget` in `tests/repo/root_contracts_test.go`), and the
 skill descriptions every session loads have a budget per harness in
 `tests/repo/skill_sizes_test.go`. Hooks are cheap (Worktrunk and Herdr hooks about
 50 ms per event; the Engram recall about 200 ms once per session, about 4 KB).
