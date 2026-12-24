@@ -277,7 +277,7 @@ func Status(all, asJSON bool) int {
 		}
 		object := jsonvalue.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
 			"kind", record.Value("kind"), "model", record.Value("model"), "effort", record.Value("effort"),
-			"branch", record.Value("branch"), "role", record.Value("role"), "class", record.Value("role_class"),
+			"branch", record.Value("branch"), "role", record.Value("role"), "class", strOrNone(RecordClass(record)),
 			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
 			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
 			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed,

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // statusRow is lane's row of a `status --json` output (nil when it lists none).
@@ -71,5 +73,47 @@ func TestAForwardedStatusRowShowsTheModelEffortAndClassItsStartResolved(t *testi
 			"\n  runs: model claude-a, effort high; role advisor, class advise\n") {
 			t.Errorf("down %v: %s", down, text)
 		}
+	}
+}
+
+// The review of #502: a record without role_class (a lane recorded before classes) shows its role's class as
+// RecordClass reads it, here and from a pointer; a model or effort the start was not given reads "harness default".
+func TestAStatusRowShowsTheRecordsClassAndTheHarnessDefault(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing("[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n")
+		if code, out, errs := e.start(checks, "lane-w", "--role", "writer"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		e.updateStart("lane-w", func(data *jsonvalue.Object) { data.Delete("role_class") })
+		if code, out, errs := e.start(checks, "lane-m", "--kind", "claude", "--model", "claude-haiku-5-5"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		code, out, errs := e.run("status", "--json", "--all")
+		if row := statusRow(t, out, "lane-w"); code != 0 || row == nil || row["class"] != "write" {
+			t.Fatalf("%d %v %s", code, row, errs)
+		}
+		if row := statusRow(t, out, "lane-m"); row == nil || row["model"] != "claude-haiku-5-5" || row["effort"] != nil ||
+			row["class"] != nil {
+			t.Fatalf("%v", row)
+		}
+		code, out, errs = e.run("status", "--all")
+		if code != 0 || !strings.Contains(out, "\n  runs: model claude-opus-5-5, effort high; role writer, class write\n") ||
+			!strings.Contains(out, "\n  runs: model claude-haiku-5-5, effort harness default\n") {
+			t.Fatalf("%d %s %s", code, out, errs)
+		}
+	})
+}
+
+func TestAForwardedStatusRowFromAPointerWithoutRoleClassShowsItsRolesClass(t *testing.T) {
+	f := newForward(t)
+	f.start("adv-x", []string{"--role", "advisor", "--model", "claude-a", "--effort", "high"})
+	pointer := f.lanes + "/adv-x/.meta/forward.json"
+	record := readMap(t, pointer)
+	delete(record, "role_class")
+	writeLaneJSON(t, pointer, record)
+	shown := f.lane([]string{"status", "--json"}, "FAKE_SSH_DOWN=1")
+	if row := statusRow(t, shown.stdout, "adv-x"); shown.code != 0 || row == nil || row["class"] != "advise" {
+		t.Fatalf("%v: %v", row, shown)
 	}
 }

@@ -370,9 +370,12 @@ func pointerRows(coordinators, quiet map[string]bool, who string) ([]*jsonvalue.
 				}
 				row = remoteRowDefaults(pair.Lane, pair.Record, state)
 			}
-			for _, field := range [][2]string{{"model", "model"}, {"effort", "effort"}, {"class", "role_class"}} {
-				if !row.Has(field[0]) { // a machine one version behind lists none of them (#498): the pointer's
-					row.Set(field[0], pair.Record.Value(field[1]))
+			// A machine one version behind lists none of them (#498): the pointer's (its class as RecordClass reads it).
+			fields := []string{"model", "effort", "class"}
+			values := []any{pair.Record.Value("model"), pair.Record.Value("effort"), strOrNone(RecordClass(pair.Record))}
+			for index, field := range fields {
+				if !row.Has(field) {
+					row.Set(field, values[index])
 				}
 			}
 			armed := AnyWait(pair.Lane) != nil || row.Truthy("wait_armed")
