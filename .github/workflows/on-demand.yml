@@ -389,9 +389,9 @@ jobs:
   # A release's darwin-arm64 archive on a Mac (#482): release.yml cross-compiles it on Ubuntu and never waits on macOS,
   # so it runs here, in scope=macos, when dispatched, never in the release path. The release of the dispatched tag
   # (`--ref vX.Y.Z`), else the latest one: its SHA256SUMS line and its attestation (this repository's release.yml on
-  # main, for the tag's commit) checked before anything is extracted, then each bin/ entry, a signed Mach-O arm64
-  # executable or a relative link to one, answers --help in an empty environment. No checkout: no code of the dispatched
-  # ref runs.
+  # main, for the tag's commit) checked before anything is extracted; then every bin/ entry, a signed Mach-O arm64
+  # executable or a relative link to one beside it, is checked before any runs, and each answers --help in an empty
+  # environment. No checkout: no code of the dispatched ref runs.
   release-smoke-macos:
     name: release-smoke (macos-latest)
     if: inputs.scope == 'macos'
@@ -411,46 +411,64 @@ jobs:
           else
             version="$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
           fi
-          if ! grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' <<<"$version"; then
+          if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::no release to smoke-test (${version:-none})"
             exit 1
           fi
           name="loomatic-$version-darwin-arm64"
-          release="$RUNNER_TEMP/release" smoke="$RUNNER_TEMP/smoke" home="$RUNNER_TEMP/home"
-          mkdir "$release" "$smoke" "$home"
+          release="$RUNNER_TEMP/release" smoke="$RUNNER_TEMP/smoke" home="$RUNNER_TEMP/home" empty="$RUNNER_TEMP/empty"
+          mkdir "$release" "$smoke" "$home" "$empty"
           gh release download "$version" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p "$name.tar.gz" -D "$release"
-          (cd "$release" && grep -E "^[0-9a-f]{64}  $name\.tar\.gz\$" SHA256SUMS | shasum -a 256 -c -)
+          # The archive's own SHA256SUMS line, its name matched literally.
+          listed="$(awk -v name="$name.tar.gz" '$2 == name { print $1 }' "$release/SHA256SUMS")"
+          published="$(shasum -a 256 "$release/$name.tar.gz" | cut -d ' ' -f 1)"
+          if ! [[ "$listed" =~ ^[0-9a-f]{64}$ ]] || [ "$listed" != "$published" ]; then
+            echo "::error::$name.tar.gz ($published) is not the one SHA256SUMS lists (${listed:-none})"
+            exit 1
+          fi
           commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$version" --jq .sha)"
           gh attestation verify "$release/$name.tar.gz" -R "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners
           tar -xzf "$release/$name.tar.gz" -C "$smoke"
-          if [ "$(ls "$smoke")" != "$name" ] || [ "$(ls "$smoke/$name")" != bin ]; then
+          if [ "$(ls -A "$smoke")" != "$name" ] || [ "$(ls -A "$smoke/$name")" != bin ]; then
             echo "::error::$name.tar.gz is not one $name/bin/ directory"
             exit 1
           fi
+          # Every entry checked before any runs (a link runs its target).
           bin="$smoke/$name/bin" count=0
           for path in "$bin"/*; do
             entry="${path##*/}"
             if [ -L "$path" ]; then
               target="$(readlink "$path")"
-              if [ "${target#*/}" != "$target" ] || [ ! -f "$bin/$target" ]; then
+              if [ "${target#*/}" != "$target" ] || [ ! -f "$bin/$target" ] || [ -L "$bin/$target" ]; then
                 echo "::error::$entry links to $target, not a command beside it"
                 exit 1
               fi
             else
               kind="$(file -b "$path")"
               case "$kind" in
-                "Mach-O 64-bit"*arm64*) ;;
+                "Mach-O 64-bit executable arm64"* | "Mach-O 64-bit arm64 executable"*) ;;
                 *) echo "::error::$entry is $kind, not a Mach-O arm64 executable"; exit 1 ;;
               esac
-              codesign --verify "$path"
+              if ! codesign --verify "$path"; then
+                echo "::error::$entry has no valid code signature"
+                exit 1
+              fi
             fi
-            if ! env -i HOME="$home" PATH=/usr/bin:/bin "$path" --help >/dev/null; then
+            count=$((count + 1))
+          done
+          for path in "$bin"/*; do
+            entry="${path##*/}"
+            # loomatic-sync looks for its checkout before it reads any argument (tools/installer/internal/syncmain):
+            # it gets one as installer/sync gives it, LOOMATIC_SYNC_ROOT, here an empty directory --help never reads.
+            # (${root:+...}, not an array: macOS's bash 3.2 under set -u.)
+            root=
+            if [ "$entry" = loomatic-sync ]; then root="$empty"; fi
+            if ! env -i HOME="$home" PATH=/usr/bin:/bin ${root:+"LOOMATIC_SYNC_ROOT=$root"} "$path" --help >/dev/null; then
               echo "::error::$entry --help failed on macOS"
               exit 1
             fi
             echo "$entry: ok"
-            count=$((count + 1))
           done
           echo "::notice::$version darwin-arm64: $count entries run on macOS"

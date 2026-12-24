@@ -23,6 +23,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -267,7 +268,7 @@ func TestTheReleaseBuildsThreePlatformsOnUbuntuWithoutACache(t *testing.T) {
 	if !strings.Contains(text, "\nenv:\n") || !strings.Contains(text, "\n  CGO_ENABLED: \"0\"\n") {
 		t.Error(`release.yml: no workflow-level CGO_ENABLED: "0"`)
 	}
-	for _, banned := range []string{"GOOS:", "GOARCH:", "CGO_ENABLED=", "cache: true", "actions/cache"} {
+	for _, banned := range []string{"GOOS:", "GOARCH:", "CGO_ENABLED:", "CGO_ENABLED=", "cache: true", "actions/cache"} {
 		if strings.Contains(build, banned) {
 			t.Errorf("build: %s", banned)
 		}
@@ -828,6 +829,7 @@ func TestThePackageIsTheSameArchiveWhateverTheUmask(t *testing.T) {
 	// A go that answers linux-amd64 and builds a file naming its command: never the machine's go.
 	writeExecutable(t, filepath.Join(bin, "go"), "#!/bin/sh\ncase \"$1 $2\" in\n'env GOOS') echo linux ;;\n'env GOARCH') echo amd64 ;;\n"+
 		"'build -trimpath') [ \"$3 $4\" = '-buildvcs=false -o' ] || exit 9; printf 'binary %s\\n' \"${5##*/}\" >\"$5\" ;;\n*) exit 9 ;;\nesac\n")
+	gnuTar(t, bin)
 	archives := map[string][]byte{}
 	for _, umask := range []string{"022", "077"} {
 		temp := filepath.Join(home, "temp-"+umask)
@@ -877,6 +879,33 @@ func tarListing(t *testing.T, data []byte) string {
 	return strings.Join(lines, "\n")
 }
 
+// gnuTar links a GNU tar from the test's PATH into bin as tar: tar, else gtar (macOS's tar is bsdtar; GitHub's macOS
+// images have GNU tar as gtar, Homebrew's gnu-tar). The package step refuses any other tar. Without one the test fails
+// on Linux, whose tar is GNU's, and is skipped, saying so, elsewhere.
+func gnuTar(t *testing.T, bin string) {
+	t.Helper()
+	for _, name := range []string{"tar", "gtar"} {
+		found, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		if out, err := exec.Command(found, "--version").Output(); err == nil && strings.Contains(string(out), "GNU tar") {
+			if err := os.MkdirAll(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(found, filepath.Join(bin, "tar")); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	if runtime.GOOS == "linux" {
+		t.Fatal("no GNU tar on PATH (tar or gtar): release.yml's package step needs it")
+	}
+	t.Skipf("no GNU tar on PATH (tar or gtar) on %s: release.yml's package step, which runs on Ubuntu, refuses any other "+
+		"tar (Homebrew: gnu-tar)", runtime.GOOS)
+}
+
 // packageRun runs release.yml's package step for platform in a fixture repository (one commit), with PATH's bin
 // holding the go (and any tar) the caller writes there through setup. It returns the archive's regular files (name ->
 // content), the step's output and its error.
@@ -904,6 +933,9 @@ func packageRun(t *testing.T, platform string, setup func(bin string)) (map[stri
 		}
 	}
 	setup(bin)
+	if _, err := os.Lstat(filepath.Join(bin, "tar")); err != nil {
+		gnuTar(t, bin)
+	}
 	out, err := runScript(t, repo, env, script)
 	if err != nil {
 		return nil, out, err
@@ -986,7 +1018,8 @@ func TestThePackageCrossCompilesThePlatformsGOOSAndGOARCH(t *testing.T) {
 }
 
 // smokeArchive is a darwin-arm64 release archive of version: a loomatic-<version>-darwin-arm64/bin/ directory holding
-// entries (name -> a script's text, or "-> <target>" for a symlink).
+// entries (name -> a script's text, or "-> <target>" for a symlink; a name starting with "/" is put at the archive's
+// top level instead).
 func smokeArchive(t *testing.T, version string, entries map[string]string) []byte {
 	t.Helper()
 	var buffer bytes.Buffer
@@ -999,14 +1032,17 @@ func smokeArchive(t *testing.T, version string, entries map[string]string) []byt
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(entries)) {
-		text := entries[name]
+		text, member := entries[name], top+"bin/"+name
+		if outside, ok := strings.CutPrefix(name, "/"); ok {
+			member = outside
+		}
 		if target, ok := strings.CutPrefix(text, "-> "); ok {
-			if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: top + "bin/" + name, Linkname: target, Mode: 0o777}); err != nil {
+			if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: member, Linkname: target, Mode: 0o777}); err != nil {
 				t.Fatal(err)
 			}
 			continue
 		}
-		if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: top + "bin/" + name, Mode: 0o755, Size: int64(len(text))}); err != nil {
+		if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: member, Mode: 0o755, Size: int64(len(text))}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := writer.Write([]byte(text)); err != nil {
@@ -1022,85 +1058,186 @@ func smokeArchive(t *testing.T, version string, entries map[string]string) []byt
 	return buffer.Bytes()
 }
 
+// smokeLoomaticSync is a loomatic-sync that, as tools/installer/cmd/loomatic-sync does, needs its checkout before it
+// reads any argument: LOOMATIC_SYNC_ROOT, else LOOMATIC_REPO, else the first directory up from its own or the working
+// directory holding go.mod and installer/manifest.toml; without one it fails as syncmain.Main does. With one, --help
+// records its run in ran.
+func smokeLoomaticSync(ran string) string {
+	return "#!/bin/sh\nroot=${LOOMATIC_SYNC_ROOT:-$LOOMATIC_REPO}\n" +
+		"for start in \"$(dirname \"$0\")\" \"$PWD\"; do\n  [ -n \"$root\" ] && break\n  dir=$start\n" +
+		"  while :; do\n    if [ -f \"$dir/go.mod\" ] && [ -f \"$dir/installer/manifest.toml\" ]; then root=$dir; break; fi\n" +
+		"    [ \"$dir\" = / ] && break\n    dir=$(dirname \"$dir\")\n  done\ndone\n" +
+		"if [ -z \"$root\" ]; then echo 'sync: cannot find the Loomatic checkout' >&2; exit 1; fi\n" +
+		"[ \"$1\" = --help ] || exit 7\necho loomatic-sync >>'" + ran + "'\n"
+}
+
+func TestTheMacOSSmokeFakeLoomaticSyncFindsItsCheckoutAsTheRealOne(t *testing.T) {
+	// The fake above follows the real entry point: these lines change together.
+	main := readRepo(t, "tools/installer/cmd/loomatic-sync/main.go")
+	for _, needed := range []string{"root := os.Getenv(syncmain.ProgVariable), os.Getenv(syncmain.RootVariable)",
+		"root = os.Getenv(\"LOOMATIC_REPO\")", "root = syncmain.FindRoot(filepath.Dir(self), cwd)"} {
+		if !strings.Contains(main, needed) {
+			t.Errorf("loomatic-sync's main.go: no %q", needed)
+		}
+	}
+	syncmain := readRepo(t, "tools/installer/internal/syncmain/syncmain.go")
+	if !strings.Contains(syncmain, "RootVariable = \"LOOMATIC_SYNC_ROOT\"") ||
+		!regexp.MustCompile(`(?s)if root == "" \{\n\t\tfmt.Fprintln\(stderr, "sync: cannot find the Loomatic checkout.*return 1\n\t\}`).MatchString(syncmain) {
+		t.Error("syncmain: no LOOMATIC_SYNC_ROOT or no failure without a checkout")
+	}
+}
+
+func TestTheMacOSSmokeJobHoldsOnlyReadPermissionsAndRunsNoCheckout(t *testing.T) {
+	job := releaseJobs(t, workflow(t, "on-demand.yml"))["release-smoke-macos"]
+	if got := jobPermissions(job); !slices.Equal(got, []string{"attestations: read", "contents: read"}) {
+		t.Errorf("release-smoke-macos: permissions %v", got)
+	}
+	for _, banned := range []string{"uses:", "actions/checkout", "write", "secrets."} {
+		if strings.Contains(job, banned) {
+			t.Errorf("release-smoke-macos: %s", banned)
+		}
+	}
+	for _, needed := range []string{"    if: inputs.scope == 'macos'\n", "    runs-on: macos-latest\n",
+		"          GH_TOKEN: ${{ github.token }}\n", `env -i HOME="$home" PATH=/usr/bin:/bin `} {
+		if !strings.Contains(job, needed) {
+			t.Errorf("release-smoke-macos: no %q", needed)
+		}
+	}
+}
+
 func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T) {
 	// on-demand.yml's release-smoke-macos (#482): release.yml builds darwin-arm64 on Ubuntu, this job runs it on a Mac.
 	script := releaseStepScript(t, releaseJobs(t, workflow(t, "on-demand.yml"))["release-smoke-macos"],
 		"      - name: Check and run the release's darwin-arm64 archive\n")
 	const sha = "0123456789abcdef0123456789abcdef01234567"
-	cases := []struct {
-		name     string
-		refType  string // GITHUB_REF_TYPE: tag smoke-tests the dispatched tag, anything else the latest release
-		entries  map[string]string
-		listed   string // the archive SHA256SUMS lists, "" for the real one
-		kind     string // what `file -b` says of each executable
-		accepted bool
-		ran      []string
-		problem  string
-	}{
-		{"the latest release", "branch", nil, "", "Mach-O 64-bit executable arm64", true, []string{"lane", "loomux"}, ""},
-		{"the dispatched tag", "tag", nil, "", "Mach-O 64-bit executable arm64", true, []string{"lane", "loomux"}, ""},
-		{"an archive SHA256SUMS does not list", "branch", nil, "another archive", "Mach-O 64-bit executable arm64", false, nil, ""},
-		{"a Linux binary", "branch", nil, "", "ELF 64-bit LSB executable, ARM aarch64", false, nil, "not a Mach-O arm64 executable"},
-		{"an entry whose --help fails", "branch", map[string]string{"loomux": "#!/bin/sh\nexit 3\n"}, "",
-			"Mach-O 64-bit executable arm64", false, nil, "--help failed on macOS"},
-		{"a link out of bin/", "branch", map[string]string{"lane": "-> ../../outside"}, "", "Mach-O 64-bit executable arm64", false,
-			nil, "not a command beside it"},
+	const macho = "Mach-O 64-bit executable arm64"
+	type smokeCase struct {
+		name      string
+		refType   string            // GITHUB_REF_TYPE: tag smoke-tests GITHUB_REF_NAME, anything else the latest release
+		refName   string            // GITHUB_REF_NAME ("" v0.3.0)
+		latest    string            // what gh release view prints ("" v0.2.0)
+		entries   map[string]string // replacing or added to the archive's default bin/ entries
+		sums      func(archive, name string) string
+		kind      string // what `file -b` says of each executable ("" Mach-O arm64)
+		unsigned  bool   // codesign --verify fails
+		forged    bool   // gh attestation verify fails
+		problem   string // "" accepted; else the step fails saying it, before running any entry unless running
+		extracted bool   // a failure after the archive is extracted
+		running   bool   // a failure while the entries run, all of them checked
+	}
+	other := func(archive, name string) string { return sha256Line("another archive", name) }
+	unnamed := func(archive, name string) string {
+		return sha256Line(archive, strings.TrimSuffix(name, ".tar.gz")+".tgz")
+	}
+	// A name its dots match only as a pattern's: the archive's line is matched literally.
+	pattern := func(archive, name string) string { return sha256Line(archive, strings.ReplaceAll(name, ".", "X")) }
+	cases := []smokeCase{
+		{name: "the latest release", refType: "branch"},
+		{name: "the dispatched tag", refType: "tag"},
+		{name: "SHA256SUMS listing another archive under its name", refType: "branch", sums: other,
+			problem: "is not the one SHA256SUMS lists"},
+		{name: "SHA256SUMS not naming the archive", refType: "branch", sums: unnamed, problem: "is not the one SHA256SUMS lists (none)"},
+		{name: "SHA256SUMS naming another file the name matches as a pattern", refType: "branch", sums: pattern,
+			problem: "is not the one SHA256SUMS lists (none)"},
+		{name: "an attestation that does not verify", refType: "branch", forged: true, problem: "no attestation for this archive"},
+		{name: "a dispatched tag that is no version", refType: "tag", refName: "v0.3", problem: "no release to smoke-test (v0.3)"},
+		{name: "a latest release that is no version", refType: "branch", latest: "nightly", problem: "no release to smoke-test (nightly)"},
+		{name: "a hidden file beside the directory", refType: "branch", entries: map[string]string{"/._loomatic": "x"},
+			extracted: true, problem: "is not one loomatic-v0.2.0-darwin-arm64/bin/ directory"},
+		{name: "a Linux binary", refType: "branch", kind: "ELF 64-bit LSB executable, ARM aarch64", extracted: true,
+			problem: "not a Mach-O arm64 executable"},
+		{name: "a Mach-O library", refType: "branch", kind: "Mach-O 64-bit dynamically linked shared library arm64", extracted: true,
+			problem: "not a Mach-O arm64 executable"},
+		{name: "a binary without a valid signature", refType: "branch", unsigned: true, extracted: true,
+			problem: "has no valid code signature"},
+		{name: "a link out of bin/", refType: "branch", entries: map[string]string{"lane": "-> ../../outside"}, extracted: true,
+			problem: "not a command beside it"},
+		{name: "a link to a link", refType: "branch", entries: map[string]string{"lane": "-> loomux-job", "loomux-job": "-> loomux"},
+			extracted: true, problem: "lane links to loomux-job, not a command beside it"},
+		{name: "an entry whose --help fails", refType: "branch", entries: map[string]string{"zz-broken": "#!/bin/sh\nexit 3\n"},
+			extracted: true, running: true, problem: "zz-broken --help failed on macOS"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			home := scriptHome(t)
 			temp, server, bin := filepath.Join(home, "temp"), filepath.Join(home, "server"), filepath.Join(home, "bin")
-			ran, verified := filepath.Join(home, "ran"), filepath.Join(home, "verified")
-			version := map[string]string{"tag": "v0.3.0"}[c.refType]
-			if version == "" {
-				version = "v0.2.0"
+			ran, verified, calls := filepath.Join(home, "ran"), filepath.Join(home, "verified"), filepath.Join(home, "calls")
+			version := "v0.2.0"
+			refName := c.refName
+			if refName == "" {
+				refName = "v0.3.0"
+			}
+			if c.refType == "tag" {
+				version = refName
+			}
+			latest := c.latest
+			if latest == "" {
+				latest = "v0.2.0"
 			}
 			name := "loomatic-" + version + "-darwin-arm64.tar.gz"
 			entries := map[string]string{
-				"loomux": "#!/bin/sh\n[ \"$1\" = --help ] && [ -z \"$GH_TOKEN\" ] || exit 7\necho \"${0##*/}\" >>'" + ran + "'\n",
-				"lane":   "-> loomux",
+				"loomux":        "#!/bin/sh\n[ \"$1\" = --help ] && [ -z \"$GH_TOKEN\" ] || exit 7\necho \"${0##*/}\" >>'" + ran + "'\n",
+				"lane":          "-> loomux",
+				"loomatic-sync": smokeLoomaticSync(ran),
 			}
 			for entry, text := range c.entries {
 				entries[entry] = text
 			}
 			archive := string(smokeArchive(t, version, entries))
 			writeFile(t, filepath.Join(server, name), archive)
-			listed := archive
-			if c.listed != "" {
-				listed = c.listed
+			sums := sha256Line(archive, name)
+			if c.sums != nil {
+				sums = c.sums(archive, name)
 			}
-			writeFile(t, filepath.Join(server, "SHA256SUMS"), sha256Line(listed, name)+sha256Line("x", "loomatic-"+version+"-linux-amd64.tar.gz"))
+			writeFile(t, filepath.Join(server, "SHA256SUMS"), sums+sha256Line("x", "loomatic-"+version+"-linux-amd64.tar.gz"))
 			if err := os.MkdirAll(temp, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			// gh: the latest release is v0.2.0; release download copies the requested assets into -D; api resolves the
-			// tag; attestation verify records its arguments.
-			writeExecutable(t, filepath.Join(bin, "gh"), "#!/bin/sh\nset -e\ncase \"$1 $2\" in\n"+
-				"'release view') [ \"$*\" = 'release view -R whirmill/loomatic --json tagName --jq .tagName' ] || exit 9; echo v0.2.0 ;;\n"+
+			attestation := "printf '%s\\n' \"$@\" >'" + verified + "'"
+			if c.forged {
+				attestation = "echo 'no attestation for this archive' >&2; exit 1"
+			}
+			// gh: each call recorded; release view prints the latest release; release download copies the requested
+			// assets into -D; api resolves the tag; attestation verify records its arguments.
+			writeExecutable(t, filepath.Join(bin, "gh"), "#!/bin/sh\nset -e\necho \"$1 $2\" >>'"+calls+"'\ncase \"$1 $2\" in\n"+
+				"'release view') [ \"$*\" = 'release view -R whirmill/loomatic --json tagName --jq .tagName' ] || exit 9; echo "+latest+" ;;\n"+
 				"'release download')\n  [ \"$3 $4 $5\" = '"+version+" -R whirmill/loomatic' ] || exit 9\n  shift 5\n  dir= assets=\n"+
 				"  while [ $# -gt 0 ]; do case \"$1\" in -D) dir=$2; shift ;; -p) assets=\"$assets $2\"; shift ;; *) exit 9 ;; esac; shift; done\n"+
 				"  mkdir -p \"$dir\"\n  for asset in $assets; do cp '"+server+"'/\"$asset\" \"$dir/$asset\"; done ;;\n"+
 				"'api repos/whirmill/loomatic/commits/"+version+"') echo "+sha+" ;;\n"+
-				"'attestation verify') printf '%s\\n' \"$@\" >'"+verified+"' ;;\n*) exit 9 ;;\nesac\n")
-			writeExecutable(t, filepath.Join(bin, "file"), "#!/bin/sh\n[ \"$1\" = -b ] || exit 9\necho '"+c.kind+"'\n")
-			writeExecutable(t, filepath.Join(bin, "codesign"), "#!/bin/sh\n[ \"$1\" = --verify ] && [ -f \"$2\" ]\n")
-			// macOS's shasum, as sha256sum (not every Linux has shasum on the system PATH).
-			writeExecutable(t, filepath.Join(bin, "shasum"), "#!/bin/sh\n[ \"$*\" = '-a 256 -c -' ] || exit 9\nexec sha256sum -c -\n")
+				"'attestation verify') "+attestation+" ;;\n*) exit 9 ;;\nesac\n")
+			kind := c.kind
+			if kind == "" {
+				kind = macho
+			}
+			writeExecutable(t, filepath.Join(bin, "file"), "#!/bin/sh\n[ \"$1\" = -b ] && [ -f \"$2\" ] || exit 9\necho '"+kind+"'\n")
+			signed := "[ \"$1\" = --verify ] && [ -f \"$2\" ]"
+			if c.unsigned {
+				signed = "echo \"$2: code object is not signed at all\" >&2; exit 1"
+			}
+			writeExecutable(t, filepath.Join(bin, "codesign"), "#!/bin/sh\n"+signed+"\n")
+			// macOS's shasum: the host's, else one from sha256sum (not every Linux has shasum on the system PATH).
+			if found, err := exec.LookPath("shasum"); err == nil {
+				if err := os.Symlink(found, filepath.Join(bin, "shasum")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeExecutable(t, filepath.Join(bin, "shasum"), "#!/bin/sh\n[ \"$1 $2\" = '-a 256' ] || exit 9\nexec sha256sum \"$3\"\n")
+			}
 			out, err := runScript(t, home, gokit.Env(t, "PATH="+gokit.SystemPathSbin(bin), "RUNNER_TEMP="+temp,
-				"GITHUB_REPOSITORY=whirmill/loomatic", "GITHUB_REF_TYPE="+c.refType, "GITHUB_REF_NAME=v0.3.0", "GH_TOKEN=none"), script)
-			if (err == nil) != c.accepted {
-				t.Fatalf("error %v, want accepted=%v\n%s", err, c.accepted, out)
+				"GITHUB_REPOSITORY=whirmill/loomatic", "GITHUB_REF_TYPE="+c.refType, "GITHUB_REF_NAME="+refName, "GH_TOKEN=none"), script)
+			if (err == nil) != (c.problem == "") {
+				t.Fatalf("error %v, want accepted=%v\n%s", err, c.problem == "", out)
 			}
-			if c.problem != "" && !strings.Contains(out, c.problem) {
-				t.Errorf("no %q in\n%s", c.problem, out)
-			}
-			got := []string(nil)
+			var got []string
 			if isFile(ran) {
 				got = strings.Fields(readFile(t, ran))
+				slices.Sort(got)
 			}
-			if c.accepted {
-				if slices.Sort(got); !slices.Equal(got, c.ran) {
-					t.Errorf("ran %v, want %v", got, c.ran)
+			extracted := isDir(filepath.Join(temp, "smoke", strings.TrimSuffix(name, ".tar.gz")))
+			if c.problem == "" {
+				if want := []string{"lane", "loomatic-sync", "loomux"}; !slices.Equal(got, want) {
+					t.Errorf("ran %v, want %v", got, want)
 				}
 				want := []string{"attestation", "verify", filepath.Join(temp, "release", name), "-R", "whirmill/loomatic",
 					"--signer-workflow", "whirmill/loomatic/.github/workflows/release.yml", "--source-ref", "refs/heads/main",
@@ -1108,9 +1245,24 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 				if verifiedArgs := strings.Split(strings.TrimSuffix(readFile(t, verified), "\n"), "\n"); !slices.Equal(verifiedArgs, want) {
 					t.Errorf("gh %v, want gh %v", verifiedArgs, want)
 				}
+				return
 			}
-			if c.listed != "" && (isFile(verified) || isDir(filepath.Join(temp, "smoke", strings.TrimSuffix(name, ".tar.gz")))) {
-				t.Error("verified or extracted an archive SHA256SUMS does not list")
+			if !strings.Contains(out, c.problem) {
+				t.Errorf("no %q in\n%s", c.problem, out)
+			}
+			if len(got) > 0 && !c.running {
+				t.Errorf("ran %v before failing", got)
+			}
+			if extracted != c.extracted {
+				t.Errorf("extracted %v, want %v", extracted, c.extracted)
+			}
+			if c.sums != nil && isFile(verified) {
+				t.Error("verified the attestation of an archive SHA256SUMS does not list")
+			}
+			if strings.Contains(c.problem, "no release to smoke-test") && isFile(calls) {
+				if made := readFile(t, calls); made != "" && made != "release view\n" {
+					t.Errorf("gh calls before refusing the version: %q", made)
+				}
 			}
 		})
 	}
