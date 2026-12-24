@@ -3,8 +3,8 @@ package forgetask
 // What of a PR body's Markdown GitHub reads closing keywords in. This is not a Markdown parser: where a shape is
 // ambiguous without one, more is hidden, since a Status left unmoved is set by hand and an unrelated issue must not
 // move. Accepted misses: a keyword on a line indented four columns or more (nested list lines too); after an indented
-// literal fence or "<!--"; after a line dedented below its fence, or an unclosed fence in a list item; and between a
-// literal "<!--" in prose and a later "-->".
+// literal fence or "<!--"; after a line dedented below its fence, or an unclosed fence in a list item; between a literal
+// "<!--" in prose and a later "-->"; and after a raw <pre> or <code> tag.
 
 import (
 	"regexp"
@@ -18,6 +18,10 @@ var (
 	fenceClose = regexp.MustCompile("^([ \\t]*(?:>[ \\t]*)*)(`{3,}|~{3,})[ \\t]*$")
 	// blockStart is a line no inline code span continues into: blank, a heading, a list item or a comment.
 	blockStart = regexp.MustCompile(`^[ \t]*(?:$|#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|<!--)`)
+	// quoteMarkers is the quote prefix of a line.
+	quoteMarkers = regexp.MustCompile(`^(?:[ \t]{0,3}>[ \t]?)+`)
+	// htmlCode opens a raw HTML code element.
+	htmlCode = regexp.MustCompile(`^(?i)<(?:pre|code)\b`)
 	// indentedLine is a line of an indented code block, also inside a quote.
 	indentedLine = regexp.MustCompile(`(?m)^(?:[ ]{0,3}>[ \t]?)*(?: {4}| {0,3}\t).*$`)
 )
@@ -66,6 +70,8 @@ func withoutSpans(body string) string {
 			}
 			out.WriteString("<!--")
 			index += len("<!--")
+		case htmlCode.MatchString(rest):
+			return out.String()
 		case rest[0] == '`':
 			run := len(rest) - len(strings.TrimLeft(rest, "`"))
 			if end, ok := codeSpanEnd(text, index+run, run); ok {
@@ -146,8 +152,10 @@ func fencedBlock(text string, index int) (int, bool) {
 		}
 		// Dedented below its opener, a line may have left the list item that held the block, or the opener was
 		// indented code: what follows could be a new block, so hide the rest.
-		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-		if !quoted && pyStrip(line) != "" && columns(indent) < columns(prefix) {
+		// Both are measured inside their quote.
+		inner := quoteMarkers.ReplaceAllString(line, "")
+		indent := inner[:len(inner)-len(strings.TrimLeft(inner, " \t"))]
+		if pyStrip(inner) != "" && columns(indent) < columns(quoteMarkers.ReplaceAllString(prefix, "")) {
 			return len(text), true
 		}
 		// The same character, at least as long, and not indented into the block's content.

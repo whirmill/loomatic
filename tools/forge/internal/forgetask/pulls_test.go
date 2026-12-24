@@ -79,6 +79,14 @@ func TestBodyClosingNumbersReadsOnlyWhatGitHubWouldLink(t *testing.T) {
 		"indented opener, arrow in a fence":   {"Example:\n\n    <!--\n\n```\na --> b\nCloses #7\n```\n", none},
 		"comment block may hold a fence":      {"<!--\n```\n-->\nCloses #8", []int{8}},
 
+		"indented literal fence in a quote": {"> Example:\n>\n>     ```\n>\n> ```\n> Closes #7\n> ```\n", none},
+		"bare fence after a quoted list's":  {"> - ```\n> ```\n> Closes #7\n> ```\n", none},
+		"a quote marker may drop its space": {"> ```\n>```\n> Closes #7", []int{7}},
+		"raw HTML pre":                      {"<pre>\nCloses #7\n</pre>\n", none},
+		"raw HTML code":                     {"see <CODE class=\"x\">Closes #7</CODE>", none},
+		"a tag named in inline code":        {"`<pre>` Closes #8", []int{8}},
+		"another tag":                       {"<predicate> Closes #8", []int{8}},
+
 		// Indented code.
 		"indented code block":       {"Example:\n\n    Closes #7\n\nCloses #8", []int{8}},
 		"tab-indented code block":   {"Example:\n\n\tCloses #7\n", none},
