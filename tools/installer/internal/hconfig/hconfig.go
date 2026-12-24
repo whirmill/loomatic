@@ -281,7 +281,10 @@ func laneDeny(kind, reason string) string {
 // patterns, judged in a lane too), then hands it to `loomux --as=bg-guard [<harness>]` and prints its answer. It fails
 // closed: without the binary, or when loomux exits non-zero (it never does on its own: a crash, a signal, a binary
 // that cannot run), it denies; for Antigravity, whose hook must always answer, an empty answer is denied too (for
-// Claude Code and Codex an empty answer with exit 0 is loomux's allow). It always exits 0.
+// Claude Code and Codex an empty answer with exit 0 is loomux's allow). It always exits 0 and stays silent on stderr
+// when loomux is killed: dash and ash print a job notice ("Killed") on their own stderr for a pipeline killed by a
+// signal, so the pipeline runs with the shell's stderr on /dev/null and loomux's own stderr on the original one
+// (fd 3); its stdout, the answer, is untouched.
 func laneGuardPart(loomux, kind string, extra []string) string {
 	pass, argument, answered := "", "", ""
 	if kind == "agy" {
@@ -292,8 +295,9 @@ func laneGuardPart(loomux, kind string, extra []string) string {
 		argument = " " + kind
 	}
 	return `i=$(cat); case $i in ` + strings.Join(append(append([]string{}, laneCandidates...), extra...), "|") +
-		`) ;; *) ` + pass + `exit 0;; esac; if ` + executable(loomux) + `; then o=$(printf '%s\n' "$i" | '` + loomux +
-		`' --as=bg-guard` + argument + `)` + answered + ` && { [ -z "$o" ] || printf '%s\n' "$o"; exit 0; }; ` +
+		`) ;; *) ` + pass + `exit 0;; esac; if ` + executable(loomux) + `; then o=$({ printf '%s\n' "$i" | '` + loomux +
+		`' --as=bg-guard` + argument + ` 2>&3 3>&-; } 3>&2 2>/dev/null)` + answered +
+		` && { [ -z "$o" ] || printf '%s\n' "$o"; exit 0; }; ` +
 		`printf '%s\n' ` + laneDeny(kind, laneGuardFault(loomux, "gave no answer")) + `; exit 0; fi; ` +
 		`printf '%s\n' ` + laneDeny(kind, laneGuardFault(loomux, "is not installed")) + `; exit 0`
 }
