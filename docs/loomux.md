@@ -516,9 +516,9 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 | Harness | Guard against a background launch | Why |
 |---|---|---|
 | Claude Code | `loomux --as=bg-guard`, a `PreToolUse` hook on `^Bash$` in `~/.claude/settings.json` (claude component) | `run_in_background` is an explicit flag: the hook denies it unless the command is one allowed wait |
-| Codex | none | no explicit background flag (`unified_exec` yields on its own), and a new hook would raise Codex's trust prompt on every machine |
-| Antigravity | none | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
-| Pi | none needed | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
+| Codex | none (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | no explicit background flag (`unified_exec` yields on its own) |
+| Antigravity | none (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
+| Pi | none needed (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
 
 `bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It
 first denies a non-interactive harness run, foreground or background ([below](#non-interactive-harness-runs)); then it denies
@@ -556,6 +556,41 @@ names a harness as a word: `codex`, `claude`, `agy` or `pi` after a character th
 `my-api` or `claude-tools` does not count, nor a name the shell assembles (`c\odex`, `co''dex`, `$H`), which is left to
 the contract. A future Claude Code that renames `run_in_background` makes the
 background check a silent no-op: check the field on a pin bump.
+
+#### The lane guard
+
+In a delegated lane the same entry is also the lane guard ([#478](https://github.com/whirmill/loomatic/issues/478),
+owner decision 2026-12-24; [principle 2](principles.md#2-lean-tools-shell-first-nothing-extra-plain-clis)), for every
+harness the routing table uses: Claude Code through the `bg-guard` hook line above (`loomux --as=bg-guard`), Codex
+through a PreToolUse hook in `~/.codex/hooks.json` (orchestration component; `--as=bg-guard codex`), Antigravity
+through the `loomatic-lane-guard` PreToolUse group on `run_command` (`--as=bg-guard agy`), and Pi through
+loomatic-core's `lane-guard.ts` (`--as=bg-guard pi`). Each hook returns at once outside a lane (no `LOOMATIC_LANE` or
+`LOOMATIC_LANE_GENERATION`), with `LOOMUX_BG_GUARD=0`, or for a payload with neither `git` nor `&`; otherwise loomux
+reads the shell command with the headless check's reader (simple commands, the nested ones in `$(...)`, backticks,
+subshells, `sh -c` strings and `eval` included, here-document bodies skipped as data; the same wrappers) and refuses:
+
+| Form (`lane brief --git-grant`) | Refused |
+|---|---|
+| `reset-hard` | `git reset --hard` |
+| `discard` | `git checkout --` (a path form), `git checkout -f|--force|.`, `git restore` without `--staged` or with `--worktree`, `git switch -f|--discard-changes` |
+| `clean` | `git clean -f|--force` (not with `-n`/`--dry-run`) |
+| `stash-drop` | `git stash drop`, `git stash clear` |
+| `branch-delete` | `git branch -D`, `--delete --force` (`-df`) |
+| `force-push` | `git push --force|-f|--force-with-lease|--mirror`, a `+refspec` |
+| none | a backgrounding `&` (not `&&`, `|&`, `&>`, `>&N`, `;&`, quoted, in a here-document or in `((...))`/`$((...))`) |
+
+A form passes only when the lane's start record (`<state dir>/<lane>/.meta/lane.json`, by `LOOMATIC_LANE`) lists it
+in `git_grant`, which `lane brief --git-grant <form>` writes (an empty list without one; a forwarded lane's brief
+writes it there; a restart or reroute drops it). It fails closed in a lane: no lane name, no readable record, a record
+of another `generation`, no `git_grant` or a malformed one refuses the form; so does a payload it cannot read, nesting
+past its depth, an internal error or, in the hook, a missing loomux binary. A root session is never judged by it, and
+Claude Code's root checks are unchanged (in a lane they run after it). The git options are read as git reads them
+(global options before the subcommand, long options by unique prefix, short clusters); a word holding an expansion is
+read as written, so `git push $FLAGS`, an alias, a script or a git the shell assembles passes: friction against
+mistakes, never a security boundary. Codex's hook has no matcher (loomux judges only a shell tool's `tool_input.command`
+by its `tool_name`: `Bash`, `shell`, `local_shell`, `exec_command`); a root Codex asks once to trust it, lanes bypass
+hook trust. Tests: `tools/loomux/internal/bgguard/laneguard_test.go`, `tools/installer/internal/hconfig/lane_guard_hooks_test.go`,
+`pi-packages/pi-loomatic-core/test/test_pi_lane_guard.mjs`, `tools/loomux/internal/lane/gitgrant_test.go`.
 
 #### Non-interactive harness runs
 
@@ -631,7 +666,7 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 The binary's name picks the command (a link keeps it), and an internal entry comes as a first argument
 `--as=<entry>`: the job and service runners (`rex-job`, `herdr-job`, `rex-service`, `herdr-service`), the hooks
 (`loomux-notify`: the [root notifier](notify.md)'s harness hooks and its sender; `lane-session`: a lane's own Codex or
-agy session; `bg-guard`: Claude Code's background-launch guard; `lane-runner`: the Rex lane runner; the Herdr
+agy session; `bg-guard`: Claude Code's background-launch guard and, for every harness, the lane guard; `lane-runner`: the Rex lane runner; the Herdr
 plugins' entries) and `provider-smoke` (the runtime probe's
 read-only provider calls). Its packages: `dispatch` (the backend choice and `loomux hosts`, the
 [machine registry](#machine-registry)), `provider` (the Rex and Herdr providers, the one Rex CLI client: which `rex` to

@@ -268,6 +268,7 @@ func buildParser() *parsed {
 	briefer.Append(&p.brief.Service, "a shared or rate-limited service and how this lane may use it (repeatable)",
 		"--service").Metavar("RULE")
 	p.forgeOpt = briefer.String(&p.brief.Forge, "the Git and forge authority it carries", "--forge").Metavar("TEXT")
+	briefer.Append(&p.brief.GitGrant, gitGrantHelp, "--git-grant").Choices(shared.GitForms...).Metavar("FORM")
 	p.briefResultOpt = briefer.String(&p.brief.Result, "absolute result path on the lane's machine (default: a new "+
 		"one in its directory)", "--result").Metavar("PATH")
 	requiredGroup(briefer, "[--writes WHAT | --read-only]", "(--writes WHAT | --read-only)")

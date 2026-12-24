@@ -41,11 +41,14 @@ type heredoc struct {
 
 // reader splits a command into simple commands, the nested ones included.
 type reader struct {
-	s        string
-	i        int
-	depth    int
-	commands [][]word
-	pending  []heredoc
+	s          string
+	i          int
+	depth      int
+	commands   [][]word
+	pending    []heredoc
+	arith      int  // inside a `((...))` arithmetic command: an `&` there is a bitwise and
+	background bool // a backgrounding `&` read (the lane check, #478; the headless check ignores it)
+	deep       bool // nesting past maxDepth was not read
 }
 
 // Headless is the harness run command makes non-interactively ("codex exec", "claude -p", ...), "" for none it reads
@@ -74,6 +77,7 @@ func (r *reader) list(term byte) {
 	defer func() { r.depth-- }()
 	if r.depth > maxDepth {
 		r.i = len(r.s)
+		r.deep = true
 		return
 	}
 	var words []word
@@ -107,14 +111,25 @@ func (r *reader) list(term byte) {
 		case c == '<' || c == '>' || c == '&' && r.next(1) == '>':
 			r.redirect()
 		case c == ';' || c == '&' || c == '|':
+			start := r.i
 			for r.i < len(r.s) && strings.IndexByte(";&|", r.s[r.i]) >= 0 {
 				r.i++
 			}
+			if r.s[start:r.i] == "&" && r.arith == 0 { // not &&, |&, ;& or ;;&
+				r.background = true
+			}
 			end()
 		case c == '(':
+			arith := r.next(1) == '('
+			if arith {
+				r.arith++
+			}
 			r.i++
 			end()
 			r.list(')') // a subshell (or an arithmetic command: nothing in it is a harness run)
+			if arith {
+				r.arith--
+			}
 		case c == ')':
 			r.i++
 			end()
@@ -350,7 +365,12 @@ var reserved = map[string]bool{"!": true, "{": true, "then": true, "do": true, "
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
 
 // run is the harness run one simple command makes non-interactively, through its wrappers; "" for none.
-func run(words []word, depth int) string {
+func run(words []word, depth int) string { return walk(words, depth, headless, harness) }
+
+// walk follows one simple command through its wrappers (assignments, reserved words, env, command, exec, nohup, nice,
+// time, timeout, lane-heavy, loomux-job run, loomux-service start) to its command: a shell's -c string goes to nested,
+// any other command to leaf, whose answer it returns; "" where it reads no command with certainty.
+func walk(words []word, depth int, nested func(string, int) string, leaf func(string, []word) string) string {
 	for len(words) > 0 {
 		for len(words) > 0 && (assignment.MatchString(words[0].text) || words[0].certain && reserved[words[0].text]) {
 			words = words[1:]
@@ -389,9 +409,9 @@ func run(words []word, depth int) string {
 			}
 			words = afterDashes(args)
 		case shells[name]:
-			return shellString(args, depth)
+			return shellString(args, depth, nested)
 		default:
-			return harness(name, args)
+			return leaf(name, args)
 		}
 	}
 	return ""
@@ -497,9 +517,9 @@ func afterEnv(args []word) []word {
 	return nil
 }
 
-// shellString is the harness run a shell's -c string makes (`sh -c`, `bash -lc`, `zsh -o x -c`): the first operand
-// after options whose short cluster holds a c.
-func shellString(args []word, depth int) string {
+// shellString is what nested answers for a shell's -c string (`sh -c`, `bash -lc`, `zsh -o x -c`): the first operand
+// after options whose short cluster holds a c; "" without one.
+func shellString(args []word, depth int, nested func(string, int) string) string {
 	command := false
 	for k := 0; k < len(args); k++ {
 		text := args[k].text
@@ -508,7 +528,7 @@ func shellString(args []word, depth int) string {
 			k++
 		case text == "--":
 			if command && k+1 < len(args) {
-				return headless(args[k+1].text, depth+1)
+				return nested(args[k+1].text, depth+1)
 			}
 			return ""
 		case len(text) > 1 && (text[0] == '-' || text[0] == '+') && !strings.HasPrefix(text, "--"):
@@ -518,7 +538,7 @@ func shellString(args []word, depth int) string {
 		case strings.HasPrefix(text, "--"):
 		default:
 			if command {
-				return headless(text, depth+1)
+				return nested(text, depth+1)
 			}
 			return ""
 		}

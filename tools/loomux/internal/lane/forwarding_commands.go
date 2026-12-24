@@ -97,7 +97,8 @@ func ForwardBrief(args BriefArgs, record *jsonvalue.Object) (int, error) {
 	for _, flag := range []struct {
 		name   string
 		values []string
-	}{{"--writes", args.Writes}, {"--skill", args.Skill}, {"--check", args.Check}, {"--service", args.Service}} {
+	}{{"--writes", args.Writes}, {"--skill", args.Skill}, {"--check", args.Check}, {"--service", args.Service},
+		{"--git-grant", args.GitGrant}} {
 		for _, value := range flag.values {
 			command.Argv = append(command.Argv, flag.name, value)
 		}

@@ -340,6 +340,12 @@ The lane authority guard's `lane-authority.ts` is retired (#167;
 The root notifier (`root-notify.ts`) runs the loomux binary, and sends nothing without it (#311: never the former
 Python notifier); a lane registers `lane_wait` too.
 
+In a delegated lane, loomatic-core's `lane-guard.ts` (#478) hands each `bash` call that names git or holds an `&` to
+the [lane guard](loomux.md#the-lane-guard) (`loomux --as=bg-guard pi`) and blocks it with the guard's reason: a
+backgrounding `&`, or a destructive git form the lane's brief does not grant. It fails closed in a lane (no binary,
+a guard that fails, times out or answers no `{"block": ...}`: blocked); a root session spawns nothing.
+`pi-packages/pi-loomatic-core/test/test_pi_lane_guard.mjs` tests it.
+
 Use task-owned Rex or Herdr panes with explicit IDs and --no-focus; no nested
 tmux. Shared project service sessions remain shared, not task-owned.
 Record owned process/pane/window IDs, verify release and report scoped stop
