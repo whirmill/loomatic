@@ -119,8 +119,8 @@ func TestStatusWarnsOfAnAdvisorLaneWithUntoldCheckpointsThatNothingFollows(t *te
 		kindCheckpoint(t, log, pane, "alert", "the host is down")
 		code, out, errs = e.run("status")
 		if code != 0 || !strings.Contains(out, "[ADVICE NOT TOLD]") ||
-			!strings.Contains(out, "  warning: adv-a has 2 checkpoint(s) you were not told and no wait or watch follows it "+
-				"(a wait on another lane does not): arm lane watch --mine or lane wait adv-a as its own background command; "+
+			!strings.Contains(out, "  warning: adv-a has 2 checkpoint(s) you were not told and no wait or watch of yours follows "+
+				"it (a wait on another lane, another caller's or one settling on an earlier outcome does not): arm lane watch --mine or lane wait adv-a as its own background command; "+
 				"lane checkpoints adv-a only shows them") {
 			t.Fatalf("untold: %d %s %s", code, out, errs)
 		}

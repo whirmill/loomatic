@@ -236,7 +236,8 @@ they change) or `message` (an advisor's, only on the user's explicit request: th
 no decision, no authority, #504); every kind wakes the wait at once. An advisor lane records only `decision`,
 `message` or `alert`, and no other lane records `decision` or `message`. The command says whether a wait is armed on
 the lane (read before it writes the row, which may end that wait at once: #500; in an advisor lane only a wait or
-watch that tells its coordinator counts, not another caller's nor one settling on an outcome it already judged) and,
+watch that tells its coordinator counts, not another caller's nor one settling on an outcome it already judged, and
+for a coordinator on another machine only its forwarded one) and,
 in an advisor lane with none armed, how many of its checkpoints its coordinator was not told yet (#507; a coordinator
 on another machine is named, its count kept there). `lane checkpoints <lane> [--kind K]
 [--json]` prints the lane's log, read on its machine, and delivers nothing. An armed `send`, `wait` or `watch`, a remote

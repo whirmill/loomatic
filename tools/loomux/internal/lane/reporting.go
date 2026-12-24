@@ -645,21 +645,27 @@ func adviceFlags(lane string, untold int, armed bool) ([]string, []string) {
 		return nil, nil
 	}
 	return []string{AdviceNotTold}, []string{fmt.Sprintf("%s has %d checkpoint(s) you were not told%s (a wait on "+
-		"another lane does not): arm %s watch --mine or %s wait %s as its own background command; %s checkpoints %s "+
+		"another lane, another caller's or one settling on an earlier outcome does not): arm %s watch --mine or %s wait %s as its own background command; %s checkpoints %s "+
 		"only shows them", lane, untold, adviceUnfollowed, Tool, Tool, lane, Tool, lane)}
 }
 
 // adviceUnfollowed names the advice warning among a row's warnings.
-const adviceUnfollowed = " and no wait or watch follows it"
+const adviceUnfollowed = " and no wait or watch of yours follows it"
+
+// pointerArmed is the forwarded status row of lane on another machine as the caller who sees it here (#509 review):
+// wait_armed with any wait armed here on it, the advice mark and warning dropped when one here follows it for who.
+func pointerArmed(lane, who string, row *jsonvalue.Object) *jsonvalue.Object {
+	return forwardedArmed(row, AnyWait(lane) != nil, CallerWait(lane, who) != nil)
+}
 
 // forwardedArmed is a forwarded status row with wait_armed as this machine sees it: a wait armed here (local) or there.
-// One armed here that its machine did not see yet follows the lane, so the advice mark and warning go (#509 review).
-func forwardedArmed(row *jsonvalue.Object, local bool) *jsonvalue.Object {
-	there := row.Truthy("wait_armed")
-	if local && !there {
+// One armed here that follows the lane for the caller (follows: CallerWait, not another caller's nor a settling one)
+// tells its untold checkpoints, so the advice mark and warning its machine gave go.
+func forwardedArmed(row *jsonvalue.Object, local, follows bool) *jsonvalue.Object {
+	if follows {
 		row = withoutAdviceNotTold(row)
 	}
-	return row.Set("wait_armed", local || there)
+	return row.Set("wait_armed", local || row.Truthy("wait_armed"))
 }
 
 // withoutAdviceNotTold is a forwarded status row without the advice mark and warning its machine gave (#509 review):

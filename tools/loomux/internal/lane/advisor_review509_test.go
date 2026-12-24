@@ -201,12 +201,97 @@ func TestAForwardedRowDropsTheAdviceMarkWhenAWaitHereFollowsTheLane(t *testing.T
 			"warnings", []any{"adv-a has 1 checkpoint(s) you were not told" + adviceUnfollowed + " (a wait ...)", "other"})
 	}
 	dump := func(row *jsonvalue.Object) string { return jsonvalue.Dump(row) }
-	here := forwardedArmed(row(), true)
+	here := forwardedArmed(row(), true, true)
 	if !here.Truthy("wait_armed") || strings.Contains(dump(here), AdviceNotTold) || strings.Contains(dump(here), adviceUnfollowed) ||
 		!strings.Contains(dump(here), "result unread") || !strings.Contains(dump(here), "\"other\"") {
 		t.Errorf("armed here: %s", dump(here))
 	}
-	if none := forwardedArmed(row(), false); none.Truthy("wait_armed") || !strings.Contains(dump(none), AdviceNotTold) {
+	if none := forwardedArmed(row(), false, false); none.Truthy("wait_armed") || !strings.Contains(dump(none), AdviceNotTold) {
 		t.Errorf("armed nowhere: %s", dump(none))
 	}
+	// armed there too (a wait of the lane's machine's own caller): one here that follows it still drops the mark
+	there := row().Set("wait_armed", true)
+	if both := forwardedArmed(there, true, true); strings.Contains(dump(both), AdviceNotTold) {
+		t.Errorf("armed there and here: %s", dump(both))
+	}
+}
+
+// Round 2: a pointer row's advice mark goes only with a wait here that follows the lane for the caller; wait_armed
+// counts any (pointerArmed, as pointerRows calls it).
+func TestAPointerRowKeepsTheAdviceMarkForASettlingOrAnotherCallersWaitHere(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.lane("adv-r", "idle")
+		who := e.fake.Own
+		meta := filepath.Dir(e.statePath("adv-r", ".checkpoints"))
+		os.MkdirAll(meta, 0o755)
+		row := func() *jsonvalue.Object {
+			return jsonvalue.NewObject("lane", "adv-r", "wait_armed", false, "marks", []any{AdviceNotTold},
+				"warnings", []any{"adv-r has 1 checkpoint(s) you were not told" + adviceUnfollowed})
+		}
+		liveMarkers(t, 4242, 4343)
+		other := filepath.Join(meta, WaitPrefix+"other.pid")
+		writeJSONFile(t, other, jsonvalue.NewObject("pid", 4242, "lane", "adv-r"))
+		if got := pointerArmed("adv-r", who, row()); !got.Truthy("wait_armed") || !strings.Contains(jsonvalue.Dump(got), AdviceNotTold) {
+			t.Errorf("another caller's: %s", jsonvalue.Dump(got))
+		}
+		os.Remove(other)
+		own := filepath.Join(meta, WaitPrefix+who+".pid")
+		writeJSONFile(t, own, jsonvalue.NewObject("pid", 4343, "lane", "adv-r"))
+		writeJSONFile(t, SettlingMarker(own), jsonvalue.NewObject("pid", 4343))
+		if got := pointerArmed("adv-r", who, row()); !got.Truthy("wait_armed") || !strings.Contains(jsonvalue.Dump(got), AdviceNotTold) {
+			t.Errorf("settling: %s", jsonvalue.Dump(got))
+		}
+		os.Remove(SettlingMarker(own))
+		if got := pointerArmed("adv-r", who, row()); !got.Truthy("wait_armed") || strings.Contains(jsonvalue.Dump(got), AdviceNotTold) {
+			t.Errorf("its own: %s", jsonvalue.Dump(got))
+		}
+	})
+}
+
+// Round 2: an advisor whose coordinator is on another machine is armed only by a marker naming no caller (a forwarded
+// wait's .remote-pid), never by a local pane's wait-<who> or watch-<who>, whose ID may repeat there.
+func TestARemoteCoordinatorIsArmedOnlyByAForwardedWait(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, _ := toldAdvisor(t, e, "adv-a")
+		coordinator := jsonvalue.Str(StartRecord("adv-a").Value("coordinator"))
+		e.updateStart("adv-a", func(data *jsonvalue.Object) { data.Set("coordinator_machine", "mac") })
+		meta := filepath.Dir(e.statePath("adv-a", ".checkpoints"))
+		liveMarkers(t, 4242, 4343)
+		writeJSONFile(t, filepath.Join(meta, WatchPrefix+coordinator+".pid"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		record := func(text string) string {
+			back := inLanePane(t, e, "adv-a", pane)
+			defer back()
+			code, out, errs := e.run("checkpoint", text, "--kind", "decision")
+			if code != 0 {
+				t.Fatal(code, out, errs)
+			}
+			return out
+		}
+		if out := record("the owner: \"A\""); !strings.Contains(out, "; no wait is armed on the lane") {
+			t.Errorf("a local pane's watch: %s", out)
+		}
+		writeJSONFile(t, e.statePath("adv-a", ".remote-pid"), jsonvalue.NewObject("pid", 4343, "lane", "adv-a"))
+		if out := record("the owner: \"B\""); !strings.Contains(out, "; a wait is armed on the lane: it wakes its coordinator now.") {
+			t.Errorf("a forwarded wait: %s", out)
+		}
+	})
+}
+
+// Round 2: local status says why a wait armed on an advisor lane leaves it marked: another caller's.
+func TestLocalStatusSaysAnotherCallersWaitLeavesTheAdviceMark(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, log := toldAdvisor(t, e, "adv-a")
+		kindCheckpoint(t, log, pane, "decision", "the owner: \"A\"")
+		liveMarkers(t, 4242)
+		meta := filepath.Dir(log)
+		writeJSONFile(t, filepath.Join(meta, WaitPrefix+"other.pid"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		code, out, errs := e.run("status")
+		if code != 0 || !strings.Contains(out, "[ADVICE NOT TOLD]") || !strings.Contains(out, "no wait or watch of yours "+
+			"follows it (a wait on another lane, another caller's or one settling on an earlier outcome does not)") ||
+			strings.Contains(out, "(no wait armed)") {
+			t.Errorf("%d %s %s", code, out, errs)
+		}
+	})
 }
