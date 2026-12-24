@@ -46,18 +46,19 @@ func fallbackLeft(role string, record *jsonvalue.Object, index int) string {
 	return "routes " + strings.Join(numbers, ", ")
 }
 
-// unrouted is a coordinator-class role with no route here (it starts on explicit --kind, --model and --effort).
+// unrouted is a coordinator- or advise-class role with no route here (it starts on explicit --kind, --model and
+// --effort).
 func unrouted(role string) bool {
 	path := TablePath()
 	if !isFile(path) {
-		return DefaultClasses[role] == ClassCoordinator
+		return ExplicitOnly(DefaultClasses[role])
 	}
 	chains, err := LoadTable(path)
 	if err != nil {
 		return false
 	}
 	class, _ := chains.ClassOf(role)
-	return class == ClassCoordinator && !chains.Has(role)
+	return ExplicitOnly(class) && !chains.Has(role)
 }
 
 // Recovery is the one command that restarts a failed lane on its role's chain (`lane reroute`), with what it does.

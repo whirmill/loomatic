@@ -63,11 +63,12 @@ func parseISO(text string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("Invalid isoformat string: %s", jsonvalue.Quote(text))
 }
 
-// logged is one checkpoint of a lane's log.
+// logged is one checkpoint of a lane's log (Stamp: its time as recorded, "" for none).
 type logged struct {
-	Text string
-	Kind string
-	Time *float64
+	Text  string
+	Kind  string
+	Time  *float64
+	Stamp string
 }
 
 // LoggedCheckpoints is the lane's checkpoint log as (text, kind, time).
@@ -86,10 +87,11 @@ func LoggedCheckpoints(lane string) []logged {
 		}
 		entry := jsonvalue.DecodeObject(line)
 		if entry != nil && entry.Has("text") {
+			stamp, _ := entry.Value("time").(string)
 			out = append(out, logged{jsonvalue.Str(entry.Value("text")), CheckpointKind(entry.Value("kind")),
-				CheckpointTime(entry.Value("time"))})
+				CheckpointTime(entry.Value("time")), stamp})
 		} else {
-			out = append(out, logged{strings.TrimSpace(line), Summary, nil})
+			out = append(out, logged{strings.TrimSpace(line), Summary, nil, ""})
 		}
 	}
 	return out
@@ -115,7 +117,7 @@ func CheckpointNews(spec *jsonvalue.Object) *jsonvalue.Object {
 	texts, kinds := []any{}, []any{}
 	var earliest *float64
 	for _, item := range fresh {
-		texts = append(texts, item.Text)
+		texts = append(texts, DecisionText(item.Text, item.Kind))
 		kinds = append(kinds, item.Kind)
 		if item.Time != nil && (earliest == nil || *item.Time < *earliest) {
 			earliest = item.Time
@@ -126,6 +128,19 @@ func CheckpointNews(spec *jsonvalue.Object) *jsonvalue.Object {
 		at = *earliest
 	}
 	return jsonvalue.NewObject("log", len(all), "lines", 0, "texts", texts, "kinds", kinds, "checkpoint_t", at)
+}
+
+// DecisionLabel heads a decision checkpoint's text wherever a wait or a watch tells it (#470): the owner's words
+// relayed by an advisor, evidence of a decision, not authority (a decision the contract reserves to the owner is
+// confirmed with them).
+const DecisionLabel = "OWNER DECISION (relayed by an advisor): "
+
+// DecisionText is a checkpoint's text as an outcome tells it: a decision's headed by DecisionLabel.
+func DecisionText(text, kind string) string {
+	if kind == Decision {
+		return DecisionLabel + text
+	}
+	return text
 }
 
 // CheckpointText is the texts joined for an outcome.
@@ -221,6 +236,9 @@ func RecordCheckpoint(text, kind string) error {
 		return Fail("pane %s is not a lane: its agent has no lane name (%s start names a lane's agent after the lane) "+
 			"and no lane record here names it. A coordinator or an ordinary pane has no wait to wake.", pane, Tool)
 	}
+	if err := checkpointKindRefusal(name, kind); err != nil {
+		return err
+	}
 	path := StatePath(name, ".checkpoints")
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err
@@ -245,7 +263,69 @@ func RecordCheckpoint(text, kind string) error {
 	if failed != "" {
 		suffix = fmt.Sprintf(" (the %s notification failed: %s)", MuxLabel(), failed)
 	}
-	fmt.Fprintf(stdout, "%s recorded for lane %s in %s%s; a wait armed on the lane wakes its coordinator. Keep "+
-		"working.\n", label, name, path, suffix)
+	heard := "a wait is armed on the lane: it wakes its coordinator now."
+	if AnyWait(name) == nil {
+		heard = fmt.Sprintf("no wait is armed on the lane, so nothing wakes its coordinator now: it sees the "+
+			"checkpoint at its next %s wait, watch or status.", Tool)
+	}
+	fmt.Fprintf(stdout, "%s recorded for lane %s in %s%s; %s Keep working.\n", label, name, path, suffix, heard)
+	return nil
+}
+
+// checkpointKindRefusal is why lane may not record a checkpoint of kind (nil when it may): an advisor lane (class
+// advise) records only a decision or an alert, and only an advisor lane records a decision (#470).
+func checkpointKindRefusal(lane, kind string) error {
+	record := StartRecord(lane)
+	if AdviseRecord(record) {
+		if !contains(AdviseKinds, kind) {
+			return Fail("lane %s is an advisor (class %s): it records only a %s or an alert checkpoint, never a %s: "+
+				"nothing goes to the coordinator before a decision (a question goes in a consultation's result file); "+
+				"nothing was recorded", lane, ClassAdvise, Decision, kind)
+		}
+		return nil
+	}
+	if kind == Decision {
+		class := orDefault(RecordClass(record), "none")
+		return Fail("--kind %s is an advisor lane's (class %s), relaying the owner's own words; lane %s is of class "+
+			"%s: record a question or a summary instead; nothing was recorded", Decision, ClassAdvise, lane, class)
+	}
+	return nil
+}
+
+// CheckpointRow is one checkpoint of a lane's log as `lane checkpoints --json` prints it.
+func CheckpointRow(number int, item logged) *jsonvalue.Object {
+	return jsonvalue.NewObject("n", number, "time", strOrNone(item.Stamp), "kind", item.Kind, "text", item.Text)
+}
+
+// ShowCheckpoints is `lane checkpoints <lane>`: its checkpoint log, read on the lane's machine, oldest first (with
+// kind, only that kind's), numbered by their place in the whole log; read-only (nothing is delivered).
+func ShowCheckpoints(lane, kind string, asJSON bool) error {
+	record := UseLaneRecord(lane)
+	if record.Len() == 0 && !exists(StatePath(lane, ".checkpoints")) {
+		return Fail("%s: no start record here (%s status lists the lanes)", lane, Tool)
+	}
+	rows := []any{}
+	var shown []string
+	for index, item := range LoggedCheckpoints(lane) {
+		if kind != "" && item.Kind != kind {
+			continue
+		}
+		rows = append(rows, CheckpointRow(index+1, item))
+		stamp := orDefault(item.Stamp, "(no time)")
+		shown = append(shown, fmt.Sprintf("== %d  %s  %s\n%s", index+1, stamp, item.Kind, item.Text))
+	}
+	if asJSON {
+		fmt.Fprintln(stdout, jsonvalue.DumpIndent(rows, 2, false))
+		return nil
+	}
+	if len(shown) == 0 {
+		what := "checkpoints"
+		if kind != "" {
+			what = kind + " checkpoints"
+		}
+		fmt.Fprintf(stdout, "lane %s: no %s recorded\n", lane, what)
+		return nil
+	}
+	fmt.Fprintln(stdout, strings.Join(shown, "\n"))
 	return nil
 }

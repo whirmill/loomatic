@@ -53,6 +53,14 @@ func Status(all, asJSON bool) int {
 	if mine != "" {
 		sub, _ = CoordinatorLane(mine)
 	}
+	// An advisor lane reads the coordinator's state (#470): its --all lists every lane, as a root's does, its warnings
+	// left to the coordinator they are for.
+	reader := false
+	if mine != "" && mine != UnnamedLane && all {
+		if record, _, _ := RoleRecord(mine); AdviseRecord(record) {
+			mine, reader = "", true
+		}
+	}
 	var records []treeRow
 	for _, pair := range LaneRecords(".lane") {
 		records = append(records, treeRow{name: pair.Lane, record: pair.Record})
@@ -213,6 +221,11 @@ func Status(all, asJSON bool) int {
 			job = situation.Job
 		}
 		toldResult, owed := deliveryOwed(assigned.Record.Value("delivered"), fresh, sha, situation, marker)
+		if AdviseRecord(record) && LaneName.MatchString(name) {
+			if untold := UntoldDecisions(name, marker); untold > 0 {
+				owed = append(owed, fmt.Sprintf("%d decision(s)", untold))
+			}
+		}
 		marks := []string{}
 		if row.orphaned {
 			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", jsonvalue.Str(row.coordinator)))
@@ -222,7 +235,7 @@ func Status(all, asJSON bool) int {
 		}
 		flags, warnings := LaneFlags(name, state, armed, fresh, resultFile, assigned.Sent())
 		marks = append(marks, flags...)
-		if mine != "" && (sub == nil || name == mine) {
+		if mine != "" && (sub == nil || name == mine) || reader {
 			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
 		}
 		heavyRows := []any{}
@@ -545,6 +558,26 @@ func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, mar
 		}
 	}
 	return toldResult, owed
+}
+
+// UntoldDecisions is how many decision checkpoints of an advisor lane its caller was not told yet (#470): those
+// after the checkpoints its marker last told it (all of them before any).
+func UntoldDecisions(lane string, marker *jsonvalue.Object) int {
+	spec, _ := marker.Value("checkpoints").(*jsonvalue.Object)
+	if spec.Len() == 0 {
+		spec = jsonvalue.NewObject("lane", lane, "log", 0)
+	}
+	count := 0
+	func() {
+		defer recoverLane()
+		kinds, _ := jsonvalue.List(CheckpointNews(spec).Value("kinds"))
+		for _, kind := range kinds {
+			if kind == Decision {
+				count++
+			}
+		}
+	}()
+	return count
 }
 
 // LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed.

@@ -1666,7 +1666,7 @@ func forwardedClass(role, given any) (string, error) {
 	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && !harness &&
 		contains(RoleClasses, class) && (given == nil || named)
 	if known && (text == CoordinatorRole) != (class == ClassCoordinator) || known && text == ReviewRole &&
-		class != ClassReview {
+		class != ClassReview || known && (text == AdvisorRole) != (class == ClassAdvise) {
 		known = false
 	}
 	if !known {

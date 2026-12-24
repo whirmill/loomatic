@@ -312,6 +312,11 @@ func Brief(args BriefArgs) error {
 		return Fail("%s has no section headed %s (`## Objective`, `## Acceptance`)", args.Task,
 			strings.Join(missing, " or "))
 	}
+	advisor := AdviseRecord(record)
+	if advisor && len(args.Writes) > 0 {
+		return Fail("%s is an advisor lane (class %s): it changes nothing but its result files and checkpoints, so "+
+			"its brief is --read-only, never --writes; nothing was written", args.Lane, ClassAdvise)
+	}
 	cwd := record.Str("cwd")
 	branch := args.Branch
 	if branch == "" {
@@ -351,6 +356,9 @@ func Brief(args BriefArgs) error {
 	if len(args.Writes) > 0 {
 		ownership = "writer"
 	}
+	if advisor {
+		ownership = "advisor: read-only"
+	}
 	machine := ""
 	if remote {
 		machine = record.Str("machine_label")
@@ -371,8 +379,12 @@ func Brief(args BriefArgs) error {
 			fmt.Fprintf(&text, "- %s: %s\n", field[0], field[1])
 		}
 	}
+	rules := StandingRules
+	if advisor {
+		rules = AdvisorRules
+	}
 	text.WriteString("\n" + task + "\n\n## Standing rules\n\n" +
-		strings.ReplaceAll(ToolWords(StandingRules), "{result}", result) + "\n")
+		strings.ReplaceAll(ToolWords(rules), "{result}", result) + "\n")
 	if record.Value("orchestrate") == true {
 		text.WriteString(ToolWords(CoordinatorRule) + "\n")
 	}

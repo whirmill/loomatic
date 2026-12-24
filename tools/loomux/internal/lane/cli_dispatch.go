@@ -35,7 +35,8 @@ func (p *parsed) dispatch(command string) (int, error) {
 		fmt.Fprintln(stdout, jsonvalue.Dump(jsonvalue.NewObject("error", "protocol", "protocol", RetiredProtocol)))
 		return 0, nil
 	}
-	if (command == "read" || command == "result" || command == "put" || command == "brief") && Forwarded == nil {
+	if (command == "read" || command == "result" || command == "put" || command == "brief" ||
+		command == "checkpoints") && Forwarded == nil {
 		lane := p.lane
 		if command == "brief" {
 			lane = p.brief.Lane
@@ -99,6 +100,8 @@ func (p *parsed) dispatch(command string) (int, error) {
 		return 0, ShowResult(p.lane, p.file, p.resultLines)
 	case "put":
 		return 0, Put(p.lane, p.source, p.putName)
+	case "checkpoints":
+		return 0, ShowCheckpoints(p.lane, p.checkpointsKind, p.asJSON)
 	case "brief":
 		if err := p.briefChecks(); err != nil {
 			return 0, err
@@ -194,6 +197,15 @@ func (p *parsed) forwardLaneCommand(command string, record *jsonvalue.Object) (i
 		return ForwardResultCommand(p.lane, record, p.file, p.resultLines)
 	case "put":
 		return ForwardPut(p.lane, record, p.source, p.putName)
+	case "checkpoints":
+		argv := []string{"checkpoints", p.lane}
+		if p.checkpointsKind != "" {
+			argv = append(argv, "--kind", p.checkpointsKind)
+		}
+		if p.asJSON {
+			argv = append(argv, "--json")
+		}
+		return LaneCommand(p.lane, record, argv, nil, 0)
 	}
 	if p.briefResultOpt.Given() && !filepath.IsAbs(p.brief.Result) {
 		return 0, argError("--result must be an absolute path on the lane's machine")
