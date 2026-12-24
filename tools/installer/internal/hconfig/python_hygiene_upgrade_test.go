@@ -299,6 +299,30 @@ var duringRename = map[[2]string]string{
 	{"session", "agy"}:   "d31652e545ecc6fd6399893f47c5c5e3d9dd12ac79c83adb5391a7f68af562b1",
 }
 
+// A sync replaces the notifier's hooks of the sync before the owner-facing lanes' gate (#490), never doubling them.
+func TestAHomeSyncedBeforeTheOwnerFacingGateGetsTheNewNotifyHooks(t *testing.T) {
+	h := newHygiene(t)
+	notify := must(hconfig.NotifyHooks(h.home))
+	old := py.NewObject()
+	for _, event := range notify.Keys() {
+		group := inForm(notify.Value(event), hconfig.PreOwnerFacingFixture)
+		if firstCommand(py.NewObject("g", group), "g") == firstCommand(notify, event) {
+			t.Fatalf("%s: the earlier form is the current one", event)
+		}
+		old.Set(event, []any{group})
+	}
+	settings := filepath.Join(h.home, ".claude/settings.json")
+	writeJSON(t, settings, py.NewObject("hooks", old))
+	syncTwice(t, h.home, "claude", "orchestration")
+	got := commands(t, settings)
+	if want := []string{firstCommand(notify, "PreToolUse"), must(hconfig.BgGuardCommand(h.home))}; !reflect.DeepEqual(got["PreToolUse"], want) {
+		t.Errorf("PreToolUse %v", got["PreToolUse"])
+	}
+	if want := []string{firstCommand(notify, "Notification")}; !reflect.DeepEqual(got["Notification"], want) {
+		t.Errorf("Notification %v", got["Notification"])
+	}
+}
+
 // The lane session and root notifier groups a sync during the rename wrote (either lane name: the form every machine
 // has before this change) are the newest earlier form, replaced by the current ones (LOOMATIC_LANE alone), never
 // doubled, beside local groups; a second sync changes nothing. The dual form is pinned byte for byte to what that

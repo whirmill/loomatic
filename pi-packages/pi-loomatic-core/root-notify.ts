@@ -4,8 +4,8 @@
  * When the question tool (ask_user_question, @juicesharp/rpiv-ask-user-question) is called, this bridge hands its
  * arguments to the mux component's notifier (`~/.local/bin/loomux --as=loomux-notify hook pi`), the one the Claude
  * Code, Codex and Antigravity hooks share: it keeps the questions and options only, and a detached sender posts them
- * to the machine-local ntfy server. Nothing happens in a delegated lane (inLane), without the notifier installed, or
- * until `loomux notify on` writes `enabled = true` to loomux's notify.toml (checked here before any spawn). The spawn is detached and unawaited: the question opens at once,
+ * to the machine-local ntfy server. Nothing happens in a delegated lane (inLane) but an owner-facing one (ownerFacing,
+ * #490), without the notifier installed, or until `loomux notify on` writes `enabled = true` to loomux's notify.toml (checked here before any spawn). The spawn is detached and unawaited: the question opens at once,
  * and a notifier failure never reaches the session (the notifier logs it once in its own state directory). Without
  * the loomux binary nothing is sent (#311: no former Python notifier).
  */
@@ -35,6 +35,12 @@ export function inLane(env: NodeJS.ProcessEnv): boolean {
 		Boolean(value) && (key === "DOTFILES_LANE" || key.startsWith("DOTFILES_LANE_")));
 }
 
+/** Whether this lane answers to the owner in its own pane (#490): lane start sets LOOMATIC_LANE_REPORTS_TO=user for
+ * `--owner-facing` only. The notifier then checks the lane's record, and stays silent when it does not say so. */
+export function ownerFacing(env: NodeJS.ProcessEnv): boolean {
+	return Boolean(env.LOOMATIC_LANE) && env.LOOMATIC_LANE_REPORTS_TO === "user";
+}
+
 export const QUESTION_TOOL = "ask_user_question";
 /** The loomux binary (mux component); its notifier entry is `--as=loomux-notify`. */
 const LOOMUX_REL = ".local/bin/loomux";
@@ -60,9 +66,10 @@ export function configPath(env: NodeJS.ProcessEnv): string {
 	return join(env.XDG_CONFIG_HOME || join(home(env), ".config"), "loomux", "notify.toml");
 }
 
-/** Whether this session may notify now: a root (no lane: inLane), the loomux binary installed, switched on. */
+/** Whether this session may notify now: a root (no lane: inLane) or an owner-facing lane, the loomux binary
+ * installed, switched on. */
 export function shouldNotify(env: NodeJS.ProcessEnv, loomux = loomuxPath(env)): boolean {
-	if (inLane(env)) return false;
+	if (inLane(env) && !ownerFacing(env)) return false;
 	if (!usableExecutable(loomux)) return false;
 	try {
 		return ENABLED.test(readFileSync(configPath(env), "utf8"));

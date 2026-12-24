@@ -1079,6 +1079,9 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		}
 	}
 	env := [][2]string{{shared.LaneVar, args.Name}, {shared.LaneVar + "_GENERATION", generation}}
+	if args.OwnerFacing {
+		env = append(env, [2]string{shared.LaneReportsToVar, ReportsToUser})
+	}
 	env = append(env, LaneEnvByKind[args.Kind]...)
 	var seeded []string
 	if contains(SessionTrust, args.Kind) {
