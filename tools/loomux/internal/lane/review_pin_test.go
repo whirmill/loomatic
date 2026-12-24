@@ -5,9 +5,10 @@ package lane
 // Herdr and on Rex alike; other roles keep their explicit flags.
 
 import (
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 const reviewPinRoutes = `[[roles.review.routes]]
@@ -38,48 +39,32 @@ var reviewPinRefusals = []struct {
 	{[]string{"--kind", "agy", "--model", "gemini-4-neon-high"}, "start it with --route 2"},
 }
 
-func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnHerdr(t *testing.T) {
-	l := newLifecycle(t)
-	for _, test := range reviewPinRefusals {
-		done := l.start("lane-z", append([]string{"--role", "review", "--author", "other", "--cwd", l.cwd}, test.flags...),
-			l.routing(reviewPinRoutes, true))
-		if done.code == 0 || !strings.Contains(done.stderr, test.words) ||
-			!strings.Contains(done.stderr, "`lane route review`") || len(l.callsOf("tab create")) != 0 ||
-			exists(l.lanes()+"/lane-z/.meta/lane.json") {
-			t.Errorf("%v: %s", test.flags, done)
+// One engine test for the Herdr and the Rex twin (#469).
+func TestAReviewStartRefusesAHarnessOrModelChosenByHand(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(reviewPinRoutes)
+		for _, test := range reviewPinRefusals {
+			code, out, errs := e.start(checks, "lane-z", append([]string{"--role", "review", "--author", "other"},
+				test.flags...)...)
+			e.refusedBefore(t, checks, code, out, errs, test.words, "lane-z")
+			if !strings.Contains(errs, "`lane route review`") {
+				t.Errorf("%v: %d %s %s", test.flags, code, out, errs)
+			}
 		}
-	}
-	// Route 1's own kind or model is no choice by hand; another role keeps its explicit flags.
-	for name, flags := range map[string][]string{
-		"rev-kind":  {"--role", "review", "--author", "other", "--kind", "claude"},
-		"rev-model": {"--role", "review", "--author", "other", "--model", "claude-opus-5-5"},
-		"wr-model":  {"--role", "writer", "--model", "claude-haiku-5-5"},
-	} {
-		done := l.start(name, append(flags, "--cwd", l.cwd, "--share-cwd"), l.routing(reviewPinRoutes, true))
-		if done.code != 0 || l.record(name)["kind"] != "claude" {
-			t.Errorf("%v: %s", flags, done)
+		// Route 1's own kind or model is no choice by hand; another role keeps its explicit flags.
+		for name, flags := range map[string][]string{
+			"rev-kind":  {"--role", "review", "--author", "other", "--kind", "claude"},
+			"rev-model": {"--role", "review", "--author", "other", "--model", "claude-opus-5-5"},
+			"wr-model":  {"--role", "writer", "--model", "claude-haiku-5-5"},
+		} {
+			code, out, errs := e.start(checks, name, flags...)
+			if code != 0 || jsonvalue.Str(e.startRecord(name).Value("kind")) != "claude" ||
+				(name == "rev-kind" && !strings.Contains(out, "role review: claude / claude-opus-5-5 / high")) {
+				t.Errorf("%v: %d %s %s", flags, code, out, errs)
+			}
 		}
-	}
-}
-
-func TestAReviewStartRefusesAHarnessOrModelChosenByHandOnRex(t *testing.T) {
-	f := newRexFixture(t)
-	config := f.tmp + "/config"
-	seed(t, config, map[string]string{"loomux/routing.toml": reviewPinRoutes})
-	for _, test := range reviewPinRefusals {
-		done := f.lane(append([]string{"start", "lane-z", "--role", "review", "--author", "other", "--cwd", f.cwd}, test.flags...),
-			"FAKE_AGENT_MODE=idle", "XDG_CONFIG_HOME="+config)
-		if _, err := os.Stat(f.lanes + "/lane-z/.meta/lane.json"); done.code == 0 ||
-			!strings.Contains(done.stderr, test.words) || !strings.Contains(done.stderr, "`lane route review`") ||
-			len(f.calls()) != 0 || err == nil {
-			t.Errorf("%v: %s", test.flags, done)
-		}
-	}
-	done := f.lane([]string{"start", "lane-r", "--role", "review", "--author", "other", "--kind", "claude", "--cwd", f.cwd},
-		"FAKE_AGENT_MODE=idle", "XDG_CONFIG_HOME="+config)
-	if done.code != 0 || !strings.Contains(done.stdout, "role review: claude / claude-opus-5-5 / high") {
-		t.Fatalf("%s%s", done, f.startEvidence("lane-r"))
-	}
+	})
 }
 
 // A listed review model is taken only as `--kind pi --model` (#370 review): a bare --model of it is refused naming that
