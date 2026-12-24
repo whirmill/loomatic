@@ -332,6 +332,7 @@ func TestAnErrorRootSettlesAsFailedAndBlockedKeepsItsNote(t *testing.T) {
 // StartAgent opens its stream through the rex_stream seam, as every other Rex wait (backend_rex.py's start_agent
 // builds the same RexStream the tests replace; review B of PR #323).
 func TestStartAgentOpensItsStreamThroughTheSeam(t *testing.T) {
+	osTest(t, "it writes a failing rex script on PATH, run as a real child process only should the seam be bypassed")
 	s := newRexSpy(t)
 	bin := t.TempDir()
 	writeScript(t, bin+"/rex", "#!/bin/sh\nexit 1\n") // never the real rex, should the seam be bypassed

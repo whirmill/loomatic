@@ -39,6 +39,7 @@ func TestTheRestartRunsOnTheLaunchersBackendNeverTheClosedRecords(t *testing.T) 
 }
 
 func TestQuotaHelpNamesEveryMarkerSource(t *testing.T) {
+	osTest(t, "it starts a real child process (runProgram)")
 	tmp := t.TempDir()
 	bin := t.TempDir()
 	laneBin := installLane(t, bin)

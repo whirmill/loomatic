@@ -31,6 +31,7 @@ func TestJobRowsAsksNoBackendWhoseOnlyRecordsAreUnderTheFormerDirectory(t *testi
 }
 
 func TestAGoneServicePaneOfTheFormerRexDirectoryIsNotPassedOn(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	keys := []string{"block_id", "window_id", "session_id"}
 	s.fake.name, s.fake.idKeys = "rex", keys

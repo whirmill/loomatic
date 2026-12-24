@@ -38,6 +38,7 @@ func docOf(t *testing.T, name string) string {
 }
 
 func TestRecordsLockedTimeoutTryLockedAndLockTrace(t *testing.T) {
+	osTest(t, "it starts a real child process (holdLockElsewhere)")
 	for _, name := range []string{"RecordsLocked", "TryLocked", "traceLock"} {
 		if doc := docOf(t, name); !strings.Contains(doc, "LOCK_TRACE=<path>") || strings.Contains(doc, "LANE_LOCK_TRACE") {
 			t.Errorf("%s: %q", name, doc)

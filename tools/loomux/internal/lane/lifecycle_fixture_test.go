@@ -40,6 +40,7 @@ effort = "high"
 `
 
 func newLifecycle(t *testing.T) *lifecycle {
+	inOSLayer(t)
 	base := gokit.Home(t)
 	l := &lifecycle{t: t, base: base, bin: base + "/bin", state: base + "/state.json", calls: base + "/calls.log",
 		cwd: base + "/worktree"}

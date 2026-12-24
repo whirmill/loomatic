@@ -191,6 +191,7 @@ func lastCheckpoint(t *testing.T, path string) map[string]any {
 }
 
 func TestCheckpointKindRecordsSummaryQuestionAlertDefaultAndRejectsInvalid(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newHerdrWatchWake)")
 	w := newHerdrWatchWake(t)
 	w.makeLane("lane-k", w.base+"/k.md", "working")
 	log := w.dir + "/lane-k/.meta/checkpoints"
@@ -217,6 +218,7 @@ func TestCheckpointKindRecordsSummaryQuestionAlertDefaultAndRejectsInvalid(t *te
 }
 
 func TestEveryOutcomeWakesAWatchAtOnce(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	w := newHerdrWatchWake(t)
 	atOnce := func(began time.Time, what string) {
 		if time.Since(began) >= 8*time.Second {

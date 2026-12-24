@@ -176,6 +176,10 @@ func TestMain(m *testing.M) {
 			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: HeavyLive}))
 		}
 	}
+	if why := checkTestLayer(os.Getenv(testLayerEnv)); why != "" {
+		fmt.Fprintln(os.Stderr, "lane tests:", why)
+		os.Exit(2)
+	}
 	os.Exit(gokit.Main(m))
 }
 

@@ -25,6 +25,7 @@ func (s *startedPIDs) Remove(*exec.Cmd)      {}
 // its process is stopped and reaped, so its pipe has no writer left. The pid is the stream's own record of what it
 // started: the fake may be given up before its shell runs a line, so it cannot be the one to report it (#418).
 func TestACloseBeforeTheReaderRunsLeavesNoPipeEndOpen(t *testing.T) {
+	osTest(t, "it signals a real process")
 	dir := t.TempDir()
 	writeScript(t, dir+"/rex", "#!/bin/sh\nexec sleep 30\n")
 	t.Setenv("LOOMATIC_TEST_CONSTANTS", `{"mux_rex.provider.STREAM_READY_S": 0.3}`)

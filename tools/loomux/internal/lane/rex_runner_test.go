@@ -39,6 +39,7 @@ func TestTheLaneNameIsTheRunnersMarker(t *testing.T) {
 // own_group (ForkExec sets the group in the child, before exec: no parent setpgid to race), so the race test below is
 // the whole of it.
 func TestTheParentAndChildSetpgidRaceNeverFailsAStart(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	command := exec.Command(os.Args[0])
 	command.Env = gokit.With(os.Environ(), groupRaceEnv+"=300")
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // no controlling terminal: never the user's
@@ -74,6 +75,7 @@ func rexProbe(t *testing.T, env map[string]string) map[string]any {
 }
 
 func TestBackendRexReadsTheNeutralNameFirst(t *testing.T) {
+	osTest(t, "it writes executable files for RexBin's check of a real file mode (no child process runs)")
 	neutral := t.TempDir() + "/neutral"
 	writeScript(t, neutral, "#!/bin/sh\n")
 	writeScript(t, t.TempDir()+"/service-rex", "")
@@ -111,6 +113,7 @@ func TestBackendRexTuningIsModuleConstantsOnlyTheTestSeamChanges(t *testing.T) {
 }
 
 func TestTheCallBoundReachesLaneUnderEachName(t *testing.T) {
+	osTest(t, "its process fixture (newRexFixture) starts after its in-process probes")
 	for _, name := range []string{"LANE_CALL_S", "LOOMUX_CALL_S"} {
 		if got := rexProbe(t, map[string]string{name: "3"})["CALL_S"]; got != 3.0 {
 			t.Errorf("%s: %v", name, got)
@@ -195,6 +198,7 @@ func TestTheRunnerGetsNoSeamUnlessBothItsVariablesAreSet(t *testing.T) {
 // The harness starts with SIGTTOU at its default, as lane_runner.py resets it in the child: the runner ignores it
 // only for its own tcsetpgrp, and an ignored signal would survive the exec (review B of PR #323).
 func TestTheHarnessDoesNotInheritAnIgnoredSIGTTOU(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	perl, err := exec.LookPath("perl")
 	if err != nil {
 		t.Skip("no perl to read the harness's SIGTTOU disposition")

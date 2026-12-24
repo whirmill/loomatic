@@ -28,6 +28,7 @@ type pruneFixture struct {
 }
 
 func newPruneFixture(t *testing.T) *pruneFixture {
+	inOSLayer(t)
 	base, _ := filepath.EvalSymlinks(t.TempDir())
 	p := &pruneFixture{t: t, base: base, dir: base + "/xdg/lane", archiveDir: base + "/xdg/lane/.archive", outside: base + "/outside"}
 	p.binPath = base + "/bin"

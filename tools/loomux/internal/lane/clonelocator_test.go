@@ -555,6 +555,7 @@ func TestAnInterruptedCloneThereStopsItsGitAndLeavesNothing(t *testing.T) {
 }
 
 func TestUsesLFSReadsAttributesNotCommentsNegationsOrLinks(t *testing.T) {
+	osTest(t, "it starts a real child process (gitIn)")
 	repo := gitRepo(t, filepath.Join(t.TempDir(), "repo"), "")
 	write := func(name, text string) {
 		os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0o755)
@@ -653,6 +654,7 @@ func runClone() bool {
 }
 
 func TestAStoppingCloneMakesNothingThere(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcessClone)")
 	sources, calls := inProcessClone(t)
 	stopMu.Lock()
 	Stopping = true // the stop handler owns the process from now on
@@ -666,6 +668,7 @@ func TestAStoppingCloneMakesNothingThere(t *testing.T) {
 }
 
 func TestAStopBetweenTheCloneAndItsKeepLeavesTheDirectoryToTheStop(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcessClone)")
 	sources, calls := inProcessClone(t)
 	cloneStage = func(stage string) {
 		if stage == "cloned" { // the stop lands now: its handler runs the clone's cleanup

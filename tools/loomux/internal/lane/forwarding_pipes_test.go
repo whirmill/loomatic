@@ -15,6 +15,7 @@ import (
 )
 
 func TestACallReturnsOnceItsCommandExitsThoughAChildHoldsItsOutput(t *testing.T) {
+	osTest(t, "it signals a real process")
 	pidfile := filepath.Join(t.TempDir(), "holder.pid")
 	spoofTarget(t, `read line
 nonce=$(printf '%s' "$line" | sed -n 's/.*"nonce": *"\([0-9a-f]*\)".*/\1/p')

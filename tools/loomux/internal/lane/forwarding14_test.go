@@ -161,6 +161,7 @@ func TestABaseBundleIsMadeWithoutATemporaryFile(t *testing.T) {
 }
 
 func TestABaseBundleIsReadNoFurtherThanItsBound(t *testing.T) {
+	osTest(t, "it starts a real child process (gitIn)")
 	r := newBundleRepos(t, t.TempDir())
 	gitIn(t, "-C", r.local, "checkout", "-q", "-b", "feat/big")
 	noise := make([]byte, 3<<20) // incompressible: its pack is as large

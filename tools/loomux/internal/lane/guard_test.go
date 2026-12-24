@@ -10,6 +10,7 @@ import (
 )
 
 func TestABlockedLaneWithoutAWaitNotifiesOncePerEvent(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	told := s.fire("w1:p4", "blocked", "")
 	if len(told) != 1 || told[0].title != "Lane fix-auth is blocked" ||
@@ -23,6 +24,7 @@ func TestABlockedLaneWithoutAWaitNotifiesOncePerEvent(t *testing.T) {
 }
 
 func TestAMovedLaneIsFoundByItsLabel(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.pane("w2:p9", "fix-auth", "", "")
 	if told := s.fire("w2:p9", "blocked", ""); len(told) != 1 {
@@ -31,6 +33,7 @@ func TestAMovedLaneIsFoundByItsLabel(t *testing.T) {
 }
 
 func TestAnArmedWaitOtherStatesAndOtherPanesStaySilent(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.arm("fix-auth", ".pid")
 	if told := s.fire("w1:p4", "blocked", ""); len(told) != 0 {
@@ -51,6 +54,7 @@ func TestAnArmedWaitOtherStatesAndOtherPanesStaySilent(t *testing.T) {
 }
 
 func TestAPidFileCountsOnlyForAWaitOnThatLane(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.arm("fix-auth", ".pid", "lane", "wait", "fix-auth-2")
 	if told := s.fire("w1:p4", "blocked", ""); len(told) != 1 {
@@ -67,6 +71,7 @@ func TestAPidFileCountsOnlyForAWaitOnThatLane(t *testing.T) {
 }
 
 func TestALaneForwardedFromAnotherMachineIsFoundByItsStartRecord(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	forwarded := map[string]any{"lane": "fix-db", "pane_id": "w3:p2", "machine_label": "box2", "coordinator": "w9:p1", "coordinator_machine": "mac"}
 	s.record("fix-db", ".lane", forwarded)
@@ -104,6 +109,7 @@ func TestALaneForwardedFromAnotherMachineIsFoundByItsStartRecord(t *testing.T) {
 }
 
 func TestAStartRecordOfALaneOnAnotherMachineNeverMatchesAPaneHere(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.record("far", ".lane", map[string]any{"pane_id": "w1:p9", "machine": "box2", "target": "me@box"})
 	s.pane("w1:p9", "far", "", "")
@@ -113,6 +119,7 @@ func TestAStartRecordOfALaneOnAnotherMachineNeverMatchesAPaneHere(t *testing.T) 
 }
 
 func TestTheRecordPaneWinsOverALabel(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.record("other", ".lane", map[string]any{"pane_id": "w1:p8"})
 	s.pane("w1:p8", "fix-auth", "", "")
@@ -122,6 +129,7 @@ func TestTheRecordPaneWinsOverALabel(t *testing.T) {
 }
 
 func TestAFreshResultNobodyWaitsForNotifiesOnce(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "kind": "codex", "result_file": s.base + "/start-result.md"})
@@ -156,6 +164,7 @@ func TestAFreshResultNobodyWaitsForNotifiesOnce(t *testing.T) {
 }
 
 func TestTheResultFileAsAnAddendumFoundItIsNeverAnnounced(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.coordinate(map[string]string{"fix-auth": "idle"}, map[string]map[string]any{"fix-auth": {"pane_id": "w1:p4", "kind": "codex"}})
@@ -173,6 +182,7 @@ func TestTheResultFileAsAnAddendumFoundItIsNeverAnnounced(t *testing.T) {
 }
 
 func TestALaterSendWithTheSameResultTextIsAnnouncedAgain(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result, second := s.base+"/result.md", s.base+"/result-2.md"
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "result_file": result})

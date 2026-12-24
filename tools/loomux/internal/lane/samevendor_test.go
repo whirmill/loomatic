@@ -132,6 +132,7 @@ func (l *lifecycle) markQuota(table string, keys ...string) {
 }
 
 func TestTheWalkTakesAnyEligibleCrossVendorSubscriptionRouteBeforeTheFlaggedOneOnHerdr(t *testing.T) {
+	osTest(t, "its process fixture (sameVendorStart: newLifecycle) starts in its loop")
 	for _, chain := range []string{fableFallback + opusReview + geminiReview + codexReview + meteredReview,
 		opusReview + geminiReview + fableFallback + codexReview + meteredReview} {
 		l, table := sameVendorStart(t, chain)

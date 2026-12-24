@@ -67,6 +67,7 @@ func (w *herdrWatchWake) runHere(spy *spyWriter, argv ...string) int {
 }
 
 func TestDeliveryOrderSpiesBothSites(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcess)")
 	w := inProcess(t)
 	for _, site := range [][]string{{"lane-wl", "watch"}, {"lane-tl", "wait"}} {
 		lane := site[0]
@@ -104,6 +105,7 @@ func (w *herdrWatchWake) closedElsewhere(lane string, reopen bool) string {
 }
 
 func TestAWatchNeverWritesIntoALaneAnotherProcessClosedMeanwhile(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcess)")
 	w := inProcess(t)
 	w.watchLane("lane-a", "", "working")
 	w.watchLane("lane-b", "", "working")
@@ -127,6 +129,7 @@ func TestAWatchNeverWritesIntoALaneAnotherProcessClosedMeanwhile(t *testing.T) {
 }
 
 func TestAWaitNeverWritesIntoALaneAnotherProcessClosedMeanwhile(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcess)")
 	w := inProcess(t)
 	for _, reopen := range []bool{false, true} {
 		lane := map[bool]string{false: "lane-c", true: "lane-r"}[reopen]
@@ -145,6 +148,7 @@ func TestAWaitNeverWritesIntoALaneAnotherProcessClosedMeanwhile(t *testing.T) {
 }
 
 func TestAWaitAfterOneThisProcessArchivedWritesIntoTheLaneReopenedSince(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcess)")
 	w := inProcess(t)
 	w.watchLane("lane-x", "", "working")
 	archived, err := archive(t, "lane-x", "first")
@@ -168,6 +172,7 @@ func TestAWaitAfterOneThisProcessArchivedWritesIntoTheLaneReopenedSince(t *testi
 type stoppedExit struct{ code int }
 
 func TestAWaitStoppedAfterItsCloseOnDoneArchivedTheLaneStopsInTheArchive(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (inProcess)")
 	w := inProcess(t)
 	w.watchLane("lane-s", w.base+"/lane-s.md", "idle")
 	var archives []string

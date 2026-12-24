@@ -68,6 +68,7 @@ console.log(JSON.stringify({
 `
 
 func TestPiLaneWaitRunsLocalLaneAndWakesWithCustomTypeLane(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("node is not on PATH: the Pi lane_wait test requires Node >= 23.6")
@@ -107,6 +108,7 @@ func TestPiLaneWaitRunsLocalLaneAndWakesWithCustomTypeLane(t *testing.T) {
 }
 
 func TestProcessScanAndLaneguardArmLaneWaitWatchAndRemoteLanes(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	for _, command := range []string{"python3 /Users/u/.local/bin/lane wait demo --foreground",
 		"python3 /Users/u/.local/bin/lane watch alpha demo --foreground", "python3 /Users/u/.local/bin/lane forwarded --interface 1"} {
 		if !WaitsOn(command, "demo") {
@@ -141,6 +143,7 @@ func TestProcessScanAndLaneguardArmLaneWaitWatchAndRemoteLanes(t *testing.T) {
 }
 
 func TestLaneguardHintsNameLaneWatchAndWait(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardHook)")
 	h := newGuardHook(t)
 	os.RemoveAll(h.lanes + "/fix-auth")
 	writeDemoRecord(t, h.lanes, map[string]any{"pane_id": "w1:p4", "coordinator": "w1:p1", "kind": "codex"}, false)
@@ -201,6 +204,7 @@ func isWordByte(b byte) bool {
 }
 
 func TestNoLegacyHerdrLaneNamesInTrackedFiles(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	repo := gokit.RepoPath(t, ".")
 	listed, err := exec.Command("git", "-C", repo, "ls-files", "-z").Output()
 	if err != nil {

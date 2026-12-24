@@ -26,6 +26,7 @@ func (w *herdrWatchWake) spawnWatchEnv(environ []string, args ...string) *spawne
 }
 
 func TestAWatchAsANamedCallerIsReplacedByItsOwnAndKeptBesideAnothers(t *testing.T) {
+	osTest(t, "it signals a real process ((herdrWatchWake).spawnWatchEnv)")
 	w := newWatchDelivery(t)
 	w.watchLane("lane-n", w.base+"/rn.md", "working")
 	environ := withoutKeys(w.env(), "HERDR_PANE_ID")
@@ -59,6 +60,7 @@ func TestAWatchAsANamedCallerIsReplacedByItsOwnAndKeptBesideAnothers(t *testing.
 }
 
 func TestWatchReplacementSupersetPartialOverlapForeignAndStagedResult(t *testing.T) {
+	osTest(t, "it signals a real process ((herdrWatchWake).spawnWatch)")
 	w := newWatchDelivery(t)
 	for _, lane := range []string{"lane-a", "lane-b", "lane-c"} {
 		w.watchLane(lane, w.base+"/r"+lane[len(lane)-1:]+".md", "working")
@@ -127,6 +129,7 @@ func TestWatchReplacementSupersetPartialOverlapForeignAndStagedResult(t *testing
 }
 
 func TestTwoLanesEndingTogetherAreOneOutputWithAPrunedRearm(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newWatchDelivery)")
 	w := newWatchDelivery(t)
 	ra, rb := w.base+"/a.md", w.base+"/b.md"
 	w.watchLane("lane-a", ra, "idle")
@@ -150,6 +153,7 @@ func TestTwoLanesEndingTogetherAreOneOutputWithAPrunedRearm(t *testing.T) {
 }
 
 func TestAResultToldWhileWorkingKeepsItsLaneInTheRearm(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newWatchDelivery)")
 	w := newWatchDelivery(t)
 	rw := w.base + "/w.md"
 	w.watchLane("lane-w", rw, "working")

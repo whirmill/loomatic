@@ -57,6 +57,7 @@ func dirNames(directory string) string {
 }
 
 func TestAReaderNeverSeesAPartialRecord(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	directory := stateDirFixture(t)
 	record := directory + "/lane-r/.meta/lane.json"
 	os.MkdirAll(filepath.Dir(record), 0o755)

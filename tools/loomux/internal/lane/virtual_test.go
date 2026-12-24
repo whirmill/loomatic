@@ -44,6 +44,7 @@ func eachBackendVirtual(t *testing.T, body func(t *testing.T, e *engine)) {
 
 // eachBackendInBubble is eachBackendVirtual whatever LANE_TEST_REALTIME says: the tests of the bubble itself.
 func eachBackendInBubble(t *testing.T, body func(t *testing.T, e *engine)) {
+	inEngineLayer(t)
 	beforeBubble()
 	for _, name := range shared.BackendNames {
 		t.Run(name, func(t *testing.T) {
@@ -140,21 +141,23 @@ func (s *waitingStream) Next(timeout float64) (*provider.Event, error) {
 }
 
 // realTime marks an engine test that waits on the real clock on purpose, for reason (a native watcher or its latency,
-// real file times compared with the clock, the state lock contended between goroutines).
+// real file times compared with the clock, the state lock contended between goroutines): the os layer's (inOSLayer).
 func realTime(t *testing.T, reason string) {
 	t.Helper()
 	if reason == "" {
 		t.Fatal("realTime needs its reason")
 	}
+	inOSLayer(t)
 }
 
 // osTest marks a test of an OS contract (a real child process, a script the engine runs, signals, sessions, locks
-// between processes): it runs on the real clock, and in the os layer once the layers are gated (#458 P3).
+// between processes): it runs on the real clock, and in the os layer (inOSLayer).
 func osTest(t *testing.T, reason string) {
 	t.Helper()
 	if reason == "" {
 		t.Fatal("osTest needs its reason")
 	}
+	inOSLayer(t)
 }
 
 func TestAVirtualEngineRunsOnTheBubblesClockAndTheRealTimeSwitchTakesItOff(t *testing.T) {

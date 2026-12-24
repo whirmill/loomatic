@@ -77,6 +77,7 @@ type forward struct {
 }
 
 func newForward(t *testing.T) *forward {
+	inOSLayer(t)
 	base := gokit.Home(t)
 	f := &forward{t: t, base: base, bin: base + "/bin", calls: base + "/calls.log", state: base + "/state", lanes: base + "/state/lane",
 		peer: base + "/peer-state/lane", peerHome: base + "/peer-home", worktree: base + "/remote worktree $HOME"}
