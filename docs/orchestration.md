@@ -52,7 +52,8 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
 - **Unique names.** A name with a start record, or a live agent of that name, is refused; the record is created
   exclusively and a failed start removes only what it created. A remote lane's name is unique on both machines.
 - **Lane marker.** `LOOMATIC_LANE` and `LOOMATIC_LANE_GENERATION` go into the lane's environment; hooks, `loomux-job`,
-  `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane.
+  `loomux-service` and `lane-heavy` key on them, and a harness restarted there is still the lane. An owner-facing lane
+  also gets `LOOMATIC_LANE_REPORTS_TO=user`, which lets its questions through to the [root notifier](notify.md).
 - **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
   `--autocompact 600k` unless its role is of class `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
