@@ -75,7 +75,7 @@ func rexProbe(t *testing.T, env map[string]string) map[string]any {
 }
 
 func TestBackendRexReadsTheNeutralNameFirst(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process")
+	osTest(t, "it writes executable files for RexBin's check of a real file mode (no child process runs)")
 	neutral := t.TempDir() + "/neutral"
 	writeScript(t, neutral, "#!/bin/sh\n")
 	writeScript(t, t.TempDir()+"/service-rex", "")
@@ -113,6 +113,7 @@ func TestBackendRexTuningIsModuleConstantsOnlyTheTestSeamChanges(t *testing.T) {
 }
 
 func TestTheCallBoundReachesLaneUnderEachName(t *testing.T) {
+	osTest(t, "its process fixture (newRexFixture) starts after its in-process probes")
 	for _, name := range []string{"LANE_CALL_S", "LOOMUX_CALL_S"} {
 		if got := rexProbe(t, map[string]string{name: "3"})["CALL_S"]; got != 3.0 {
 			t.Errorf("%s: %v", name, got)

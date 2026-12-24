@@ -319,8 +319,9 @@ func TestRuntimeReadersTakeTheNeutralNameFirst(t *testing.T) {
 }
 
 func TestAWedgedHerdrIsBoundedByEachCallName(t *testing.T) {
+	osTest(t, "a herdr script it writes runs as real sleep children, bounded by each call timeout")
 	slow := t.TempDir()
-	os.WriteFile(filepath.Join(slow, "herdr"), []byte("#!/bin/sh\nexec sleep 20\n"), 0o755)
+	writeScript(t, filepath.Join(slow, "herdr"), "#!/bin/sh\nexec sleep 20\n")
 	t.Setenv("PATH", slow+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, env := range []map[string]string{{"LANE_CALL_S": "0.5"}, {"LOOMUX_CALL_S": "0.5"},
 		{"LANE_CALL_S": "0.5", "LOOMUX_CALL_S": "60"}} {

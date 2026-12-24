@@ -83,6 +83,7 @@ func TestALaneCleanupRemovesALeftBehindWorktreeKeepsItsBranchAndDropsTheRecordAf
 }
 
 func TestALaneCleanupRefusesADirtyUntrackedBusyOrUnfetchedWorktreeAndKeepsItsRecord(t *testing.T) {
+	osTest(t, "its process fixture (closedWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name  string
 		fetch bool

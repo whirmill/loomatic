@@ -29,6 +29,7 @@ func (w *forwardWriter) peerLane(lane, cwd string, extra map[string]any) {
 }
 
 func TestALaneCleanupRefusesALaneThereBelowTheRootOrWhosePaneCannotBeTold(t *testing.T) {
+	osTest(t, "its process fixture (closedWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name  string
 		setup func(t *testing.T, w *forwardWriter) []string

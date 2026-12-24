@@ -172,7 +172,7 @@ func TestAWaitAfterOneThisProcessArchivedWritesIntoTheLaneReopenedSince(t *testi
 type stoppedExit struct{ code int }
 
 func TestAWaitStoppedAfterItsCloseOnDoneArchivedTheLaneStopsInTheArchive(t *testing.T) {
-	osTest(t, "it starts a real child process ((guardHook).run)")
+	osTest(t, "a script it writes runs as a real child process (inProcess)")
 	w := inProcess(t)
 	w.watchLane("lane-s", w.base+"/lane-s.md", "idle")
 	var archives []string

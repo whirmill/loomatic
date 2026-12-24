@@ -174,6 +174,7 @@ func TestAnOsc9NoticeIsBoundedInBytesSoOneWriteTakesItWhole(t *testing.T) {
 }
 
 func TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt(t *testing.T) {
+	osTest(t, "a kernel pseudo-terminal (pty.Open) whose buffer it fills, drained on the real clock")
 	// The Python mocks os.write (a short write, then EAGAIN); here the terminal's buffer is really full: the notice's
 	// write is short or refused until the reader drains it, within NoticeWriteS.
 	master, slave, err := pty.Open()

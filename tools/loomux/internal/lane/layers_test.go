@@ -3,7 +3,7 @@ package lane
 // The lane tests' layers (#458): an engine test that waits (stillRunning, time.Sleep, waitUntil, a timer, a ran's wait,
 // or a wait, watch or send --foreground it runs) runs on virtual time (eachBackendVirtual) or says why it waits in real
 // time (realTime, osTest), never both; and (#458 P3, the LANE_TEST_LAYER gate of testlayer_test.go) a test that reaches
-// an OS call outside a process fixture carries osTest, its first statement when it also starts the engine. Read from
+// an OS call starts with its gate: osTest, or (no engine) its process fixture, as its first statement. Read from
 // the package's own test files: each Test's calls are followed through the package's test helpers (a method call
 // through a variable of a known type to that type's method, a promoted one through the types it embeds, none for a
 // call of a function-valued field, else to every test method of that name); an eachBackendVirtual body is on virtual
@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,8 @@ type testFunc struct {
 	bubbled map[string]bool // the calls in its eachBackendVirtual bodies
 	virtual bool            // it calls eachBackendVirtual
 	marked  bool            // its body's first statement is a marker's call (realTimeMarkers)
+	osFirst bool            // that first statement is osTest's call
+	first   string          // the function its first statement (t.Helper apart) calls, x := f(t) included
 }
 
 // waitKeys are the real-time waits: a ran's stillRunning and wait, waitUntil, the time package's sleeps and timers,
@@ -160,6 +163,7 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 			for _, field := range list.List {
 				for _, name := range field.Names {
 					locals[name.Name] = true
+					delete(vars, name.Name) // a name declared again: its earlier type no longer holds
 					if named := typeName(field.Type); named != "" {
 						vars[name.Name] = named
 					}
@@ -170,6 +174,7 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 			for _, expr := range exprs {
 				if id, ok := expr.(*ast.Ident); ok {
 					locals[id.Name] = true
+					delete(vars, id.Name) // its type, if known, is set again below
 				}
 			}
 		}
@@ -184,6 +189,7 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 			case *ast.ValueSpec:
 				for _, name := range x.Names {
 					locals[name.Name] = true
+					delete(vars, name.Name)
 					if named := typeName(x.Type); named != "" {
 						vars[name.Name] = named
 					}
@@ -244,6 +250,9 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 							}
 						case imports[receiver.Name]:
 							into[receiver.Name+"."+selector.Sel.Name] = true
+							if receiver.Name == "os" && writesAnExecutable(selector.Sel.Name, x.Args) {
+								into[executableFile] = true
+							}
 						default:
 							into["."+selector.Sel.Name] = true
 						}
@@ -259,12 +268,30 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 			return true
 		}
 		ast.Inspect(d.Body, visit)
-		if len(d.Body.List) > 0 {
-			if first, ok := d.Body.List[0].(*ast.ExprStmt); ok {
-				if call, ok := first.X.(*ast.CallExpr); ok {
-					if callee, ok := call.Fun.(*ast.Ident); ok && slices.Contains(realTimeMarkers, callee.Name) {
-						f.marked = true
-					}
+		body := d.Body.List
+		if len(body) > 0 && simpleCall(exprOf(body[0])) == "t.Helper()" {
+			body = body[1:]
+		}
+		if len(body) > 0 {
+			var first ast.Expr
+			switch statement := body[0].(type) {
+			case *ast.ExprStmt:
+				first = statement.X
+			case *ast.AssignStmt:
+				if len(statement.Rhs) == 1 {
+					first = statement.Rhs[0]
+				}
+			case *ast.ReturnStmt: // a helper that returns its fixture
+				if len(statement.Results) >= 1 {
+					first = statement.Results[0]
+				}
+			}
+			if call, ok := first.(*ast.CallExpr); ok {
+				if callee, ok := call.Fun.(*ast.Ident); ok {
+					_, statement := body[0].(*ast.ExprStmt)
+					f.marked = statement && slices.Contains(realTimeMarkers, callee.Name)
+					f.osFirst = statement && callee.Name == "osTest"
+					f.first = callee.Name
 				}
 			}
 		}
@@ -380,31 +407,43 @@ func (g *testCallGraph) realTimeEngineTests() map[string][]string {
 	return found
 }
 
-// osCalls start, signal or lock real processes, or write a script for lane to run.
+// osCalls start, signal or lock real processes, open a kernel pseudo-terminal, or write a script (an executable file)
+// for lane to run.
 var osCalls = []string{"writeScript", "exec.Command", "exec.CommandContext", "os.StartProcess", "syscall.ForkExec",
-	"syscall.Kill", "syscall.Flock", "unix.Kill"}
+	"syscall.Kill", "syscall.Flock", "unix.Kill", "pty.Open", executableFile}
 
-// unmarkedOSTests are the tests that reach osCalls outside newEngine's own claude stub and the fixture constructors
-// (a fixture's methods count), on virtual time or not, with no osTest and no fixture to gate them into the os layer: an
-// OS contract run on the real clock (a child's wait is a system call: a bubble's clock would stop). An engine test
-// needs osTest even for the OS calls of a fixture beside it.
-func (g *testCallGraph) unmarkedOSTests() []string {
-	stopEngine, stopFixtures := map[string]bool{"newEngine": true}, map[string]bool{"newEngine": true}
-	for _, name := range fixtureConstructors {
-		stopFixtures[name] = true
+// executableFile stands for an os.WriteFile or os.OpenFile whose literal mode has an execute bit: a script written by
+// hand, as writeScript does. Not os.Chmod: the tests chmod directories back to 0o755 (an execute bit, no script).
+const executableFile = "an executable file written (os.WriteFile or os.OpenFile)"
+
+// writesAnExecutable is whether the os function called with args sets a literal mode with an execute bit.
+func writesAnExecutable(function string, args []ast.Expr) bool {
+	at := map[string]int{"WriteFile": 2, "OpenFile": 2}
+	index, ok := at[function]
+	if !ok || len(args) <= index {
+		return false
 	}
+	literal, ok := args[index].(*ast.BasicLit)
+	if !ok || literal.Kind != token.INT {
+		return false
+	}
+	mode, err := strconv.ParseUint(literal.Value, 0, 32)
+	return err == nil && mode&0o111 != 0
+}
+
+// unmarkedOSTests are the tests that reach osCalls (newEngine's own claude stub apart), on virtual time or not, without
+// a gate as their first statement: osTest, or (a test that starts no engine) a fixture constructor, whose own gate puts
+// the test in the os layer before anything runs. Any other test that reaches an OS call, a fixture's methods included,
+// is an OS contract run on the real clock (a child's wait is a system call: a bubble's clock would stop) that would
+// start, in the logic layer, what comes before its gate: a late osTest, one in a subtest, OS work before a fixture, or
+// a fixture only in a subtest.
+func (g *testCallGraph) unmarkedOSTests() []string {
+	stop := map[string]bool{"newEngine": true}
 	var found []string
 	for _, test := range g.tests {
-		everything := g.reachFrom(test, true, nil)
-		if everything["osTest"] {
+		f := g.funcs[test]
+		if f.osFirst || (g.fixtureFirst(test) && !engineTest(g.reachFrom(test, true, nil))) {
 			continue
-		}
-		stop := stopEngine
-		if !engineTest(everything) {
-			if reachesAny(everything, fixtureConstructors) {
-				continue
-			}
-			stop = stopFixtures
 		}
 		if reachesAny(g.reachFrom(test, true, stop), osCalls) {
 			found = append(found, test)
@@ -412,6 +451,30 @@ func (g *testCallGraph) unmarkedOSTests() []string {
 	}
 	sort.Strings(found)
 	return found
+}
+
+// fixtureFirst is whether key's first statement starts a process fixture: it calls a fixture constructor, osTest, or a
+// helper whose own first statement does (newRemoteRex's newRexSub, whose first is newRexFixture).
+func (g *testCallGraph) fixtureFirst(key string) bool {
+	for range 32 { // a chain of helpers, never a cycle
+		f := g.funcs[key]
+		if f == nil || f.first == "" {
+			return false
+		}
+		if slices.Contains(fixtureConstructors, f.first) || f.first == "osTest" {
+			return true
+		}
+		key = f.first
+	}
+	return false
+}
+
+// exprOf is a statement's expression (nil for any other statement).
+func exprOf(statement ast.Stmt) ast.Expr {
+	if expression, ok := statement.(*ast.ExprStmt); ok {
+		return expression.X
+	}
+	return nil
 }
 
 // engineTest is whether a test reaching everything starts the in-process engine.
@@ -506,8 +569,9 @@ func TestEveryEngineTestThatWaitsIsOnVirtualTimeOrSaysWhyNot(t *testing.T) {
 func TestEveryTestReachingTheOSWithoutAFixtureSaysSo(t *testing.T) {
 	g := readTestCallGraph(t, ".")
 	for _, name := range g.unmarkedOSTests() {
-		t.Errorf("%s reaches real processes (a child, a signal, a lock or a script it wrote) outside a process "+
-			"fixture: mark it osTest(t, why), on the real clock and in the os layer", name)
+		t.Errorf("%s reaches real processes (a child, a signal, a lock, a pseudo-terminal or a script it wrote) "+
+			"without a gate first: make osTest(t, why) (or, with no engine, its process fixture) its first statement, "+
+			"on the real clock and in the os layer", name)
 	}
 	for _, name := range g.engineBesideAFixture() {
 		t.Errorf("%s starts the engine beside a process fixture: mark it osTest(t, why) or realTime(t, why), its first "+
@@ -616,7 +680,7 @@ func writeText(t *testing.T, path, text string) {
 func TestTheLayerScanFollowsHelpersAndStopsAtABubble(t *testing.T) {
 	dir := t.TempDir()
 	writeText(t, filepath.Join(dir, "a_test.go"), `package lane
-import ("os/exec"; "testing"; "time")
+import ("os"; "os/exec"; "testing"; "time"; "example.com/pty")
 type ran struct{}
 func (r *ran) stillRunning(d time.Duration) bool { return true }
 func waitUntil(d time.Duration, f func() bool) bool { time.Sleep(d); return f() }
@@ -654,6 +718,30 @@ func TestAMarkedBareScript(t *testing.T) { osTest(t, "a script"); writeScript(ni
 func TestAnEngineBesideAFixture(t *testing.T) { newLifecycle(t); eachBackend(t, func(t *testing.T, e *engine) {}) }
 func TestAMarkerAfterTheEngine(t *testing.T) { e := newEngine(t, "rex"); _ = e; osTest(t, "a script") }
 func TestAMarkerInASubtest(t *testing.T) { t.Run("x", func(t *testing.T) { osTest(t, "the marker's own test") }) }
+func TestALateOSTest(t *testing.T) { writeScript(nil, "x", ""); osTest(t, "late") }
+func TestOSTestOnlyInASubtest(t *testing.T) { exec.Command("x").Run(); t.Run("x", func(t *testing.T) { osTest(t, "x") }) }
+func TestOSBeforeAFixture(t *testing.T) { exec.Command("x").Run(); newLifecycle(t) }
+func TestAFixtureOnlyInASubtest(t *testing.T) { t.Run("x", func(t *testing.T) { newLifecycle(t).lane() }) }
+func lifecycleOf(t *testing.T) *lifecycle { t.Helper(); return newLifecycle(t) }
+func TestAFixtureThroughAHelperFirst(t *testing.T) { l := lifecycleOf(t); l.lane() }
+func TestAPseudoTerminal(t *testing.T) { pty.Open() }
+func TestAnExecutableWritten(t *testing.T) { os.WriteFile("x", nil, 0o755) }
+func TestAPlainFileWritten(t *testing.T) { os.WriteFile("x", nil, 0o644) }
+func TestADirectoryChmodded(t *testing.T) { os.Chmod("d", 0o755) }
+type spy struct{ *quiet; run func() } // a field beside an embedded type: the field, not the fallback
+type hook struct{}
+type quiet struct{}
+func (q *quiet) look() {}
+func (h *hook) run() { writeScript(nil, "hook", "") }
+type outer struct{ *hook }
+func newSpy(t *testing.T) *spy { return &spy{run: func() {}} }
+func TestAFieldCall(t *testing.T) { s := newSpy(t); s.run() }
+func TestAPromotedMethod(t *testing.T) { o := &outer{}; o.run() }
+func TestAShadowedName(t *testing.T) { s := newSpy(t); for _, s := range []*hook{{}} { s.run() } }
+type loud struct{}
+func (l *loud) look() { writeScript(nil, "loud", "") }
+type calm struct{ *quiet }
+func TestAPromotedQuietMethod(t *testing.T) { c := &calm{}; c.look() }
 `)
 	g := readTestCallGraph(t, dir)
 	found := g.realTimeEngineTests()
@@ -664,8 +752,9 @@ func TestAMarkerInASubtest(t *testing.T) { t.Run("x", func(t *testing.T) { osTes
 	if marked := g.markedInABubble(); len(marked) != 1 || marked[0] != "TestMarkedInABubble" {
 		t.Errorf("marked in a bubble %v", marked)
 	}
-	if scripts := g.unmarkedOSTests(); !slices.Equal(scripts, []string{"TestABareScript", "TestAScriptInABubble",
-		"TestAnEngineBesideAFixture"}) {
+	if scripts := g.unmarkedOSTests(); !slices.Equal(scripts, []string{"TestABareScript", "TestAFixtureOnlyInASubtest",
+		"TestALateOSTest", "TestAPromotedMethod", "TestAPseudoTerminal", "TestAScriptInABubble", "TestAShadowedName",
+		"TestAnEngineBesideAFixture", "TestAnExecutableWritten", "TestOSBeforeAFixture", "TestOSTestOnlyInASubtest"}) {
 		t.Errorf("scripts %v", scripts)
 	}
 	if beside := g.engineBesideAFixture(); !slices.Equal(beside, []string{"TestAnEngineBesideAFixture"}) {

@@ -182,6 +182,7 @@ func holdFlightOf(t *testing.T, lanes, lane, machine string) {
 }
 
 func TestAStartToAMachineIsRefusedWhileAThirdMachineHoldsItsBranch(t *testing.T) {
+	osTest(t, "its process fixture (newForwardWriter) starts after its first statement")
 	pointer := func(origin any) map[string]any {
 		found := map[string]any{"machine": "box3", "backend": "herdr", "target": "me@box3", "pane_id": "w1:p9",
 			"generation": "g3", "started": 1.0, "kind": "claude", "branch": "feat/x", "cwd": "/srv/wt-feat-x", "forwarded": 1.0}
@@ -489,6 +490,7 @@ func TestAFetchIsBoundedAndBringsNothingOverSSHWhenItsCommitIsHereAlready(t *tes
 }
 
 func TestALaneFetchRefusesAServiceUntrackedFilesItsStatusHidesAndASameNamedLaneInItsWorktree(t *testing.T) {
+	osTest(t, "its process fixture (fetchWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name  string
 		setup func(t *testing.T, w *forwardWriter)
