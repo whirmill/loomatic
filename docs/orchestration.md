@@ -709,10 +709,12 @@ effort = "high"
   and its date form `… resets Dec 27 at 11pm (Europe/Rome)` (seen in `/usage`, not yet in a quota error). A clock time
   is the next such moment in the zone it names, which must be byte for byte in the checked-in tz table
   (`quota_zones.go`: UTC and `Area/Location` names, no abbreviation, offset or other casing), and a repeated DST hour
-  takes its later instant. A reset is held at least 5 min, never cut short, and one further than its limit allows (agy 7
-  days, Claude's weekly 8) is unknown; the latest of a message's units wins. **Any other message holds until cleared**,
-  whatever its class: Codex's, Pi's, Claude's short window, a reworded or wrapped banner, and a message with a unit that
-  names a reset no template reads (fail closed; a new form becomes a row from its recorded sample). A marker keeps each
+  takes its later instant. A reset is held at least 5 min, never cut short; a matched unit with a field out of range or
+  a reset further than its limit allows (agy 7 days, Claude's weekly 8) makes the message's reset unknown, and the
+  latest of a message's units wins. **Any other message holds until cleared**, whatever its class: Codex's, Pi's,
+  Claude's short window, a reworded or wrapped banner, and a message whose unread units name a reset (`reset`, `try
+  again`), read joined with their spaces collapsed, so a `try again` split across lines or by a tab still counts (fail
+  closed; a new form becomes a row from its recorded sample). A marker keeps each
   limit it records (`limits`: a short window, a weekly or monthly quota, a credit), each with its own reset, the later
   of two of the same limit: while two are spent the later reset holds the route, and a marker taken from a forwarded
   wait or watch is merged so with the one here. Only a newer message of the same limit replaces that limit's hold until

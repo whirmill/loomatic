@@ -425,7 +425,9 @@ var resetTemplates = []resetTemplate{
 // leadGlyphs are each harness's mark before its error text: the template reads the text after it.
 var leadGlyphs = map[string][]string{"agy": {"⚠\ufe0f", "⚠"}, "claude": {"⎿"}, "codex": {"■"}}
 
-// resetTripwire is a unit that names a reset no template read: the message's reset is unknown.
+// resetTripwire is text no template read that names a reset: the message's reset is unknown. It is matched on every
+// unread unit joined and its spaces collapsed, so a "try again" split across lines or by a tab, a run of spaces or a
+// no-break space still trips it (#510 round 3 review, S1).
 var resetTripwire = regexp.MustCompile(`(?i)reset|try again`)
 
 // loadZone loads a listed zone (a test's own, to prove the list decides alone).
@@ -542,12 +544,14 @@ func epochPtr(moment time.Time) *float64 {
 }
 
 // StatedReset is when the message (a quota error of kind's, from source, of class) says its limit resets, epoch
-// seconds: the latest of its units' listed resets; nil when it states none in a listed form, or a unit names a reset
-// no template reads in full (fail closed: that one could be the latest).
+// seconds: the latest of its units' listed resets; nil when it states none in a listed form, a unit a template matches
+// has a field it cannot read or a reset beyond its horizon, or the units no template matched name a reset (fail
+// closed: that one could be the latest).
 func StatedReset(kind, source, class, detail string, at float64) *float64 {
 	var latest *float64
+	var unread []string
 	for _, line := range strings.Split(detail, "\n") {
-		unit, read := unitOf(kind, line), false
+		unit, matched := unitOf(kind, line), false
 		for _, template := range resetTemplates {
 			if template.Kind != kind || template.Class != class || !slices.Contains(template.Sources, source) {
 				continue
@@ -556,17 +560,22 @@ func StatedReset(kind, source, class, detail string, at float64) *float64 {
 			if fields == nil {
 				continue
 			}
-			if reset := template.Read(fields[1:], at); reset != nil && *reset-at <= template.HorizonS {
-				read = true
-				if latest == nil || *reset > *latest {
-					latest = reset
-				}
+			reset := template.Read(fields[1:], at)
+			if reset == nil || *reset-at > template.HorizonS {
+				return nil // its own row's reset, unreadable: never left to the tripwire (#510 round 3 review, N1)
 			}
+			if latest == nil || *reset > *latest {
+				latest = reset
+			}
+			matched = true
 			break
 		}
-		if !read && resetTripwire.MatchString(unit) {
-			return nil
+		if !matched {
+			unread = append(unread, unit)
 		}
+	}
+	if resetTripwire.MatchString(collapseSpaces(strings.Join(unread, " "))) {
+		return nil
 	}
 	return latest
 }

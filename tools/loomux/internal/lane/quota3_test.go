@@ -8,6 +8,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -156,7 +158,8 @@ func TestAResetIsReadOnlyInAListedTemplateInFull(t *testing.T) {
 		"5 (UTC)", "5pm", "12am", "Monday at 9am (UTC)", "December 27 at 11pm (Europe/Rome)", "Dec 27th at 11pm (Europe/Rome)",
 		"Dec 27, at 11pm (Europe/Rome)", "dec 27 at 11pm (Europe/Rome)", "Dec 27 11pm (Europe/Rome)",
 		"Dec 27, 2026 at 11pm (UTC)", "in 2h", "in 3 hours", "12am (Europe/Rome) and resets 5pm UTC",
-		"12am (Europe/Rome) · try again later", "12am (Europe/Rome) (UTC)", ""}
+		"12am (Europe/Rome) · try again later", "12am (Europe/Rome) (UTC)", "Dec 27 at 11pm (Europe/Rome).",
+		"Dec 27 at 11pm (Europe/Rome) or later", ""}
 	type frame struct{ kind, source, class, readable string }
 	var misses []struct {
 		frame
@@ -290,6 +293,45 @@ func TestTheLatestResetOfAMessagesUnitsWins(t *testing.T) {
 	}
 	for _, text := range []string{rexAgyQuota + "\nResets in 2h 30min", later + "\nTry again in 3 days", rexAgyQuota + "\nThe reset failed"} {
 		if got := StatedReset("agy", Structured, Window, text, 1_000_000); got != nil {
+			t.Errorf("%q: %v", text, *got)
+		}
+	}
+	// The tripwire reads the unread units joined, their spaces collapsed (#510 round 3 review, S1): a "try again" split
+	// across lines, by a run of spaces, a tab or a no-break space, before or after the readable unit.
+	for _, tail := range []string{"Weekly limit reached. Please try\nagain in 3 days.", "Please try\n\n  again in 3 days.",
+		"Try  again in 3 days.", "Try\tagain in 3 days.", "Try\u00a0again in 3 days.", "Try \u2003 again in 3 days."} {
+		for _, text := range []string{rexAgyQuota + "\n" + tail, tail + "\n" + rexAgyQuota} {
+			if got := StatedReset("agy", Structured, Window, text, 1_000_000); got != nil {
+				t.Errorf("%q: %v", text, *got)
+			}
+		}
+	}
+}
+
+// A unit its row matches but cannot read (a field out of range, a reset beyond the row's horizon) voids the message's
+// reset by itself, whatever its wording (#510 round 3 review, N1): a row whose words name no reset (the tripwire's) is
+// no way around it.
+func TestAMatchedUnitItsRowCannotReadVoidsTheReset(t *testing.T) {
+	saved := resetTemplates
+	t.Cleanup(func() { resetTemplates = saved })
+	resetTemplates = append(slices.Clone(saved), resetTemplate{Kind: "agy", Class: Window, Sources: []string{Structured},
+		Pattern: regexp.MustCompile(`^Available in ` + agyDuration + `\.$`), Read: readDuration, HorizonS: 3600,
+		Recorded: "a test row whose words name no reset"})
+	at := 1_000_000.0
+	if got := StatedReset("agy", Structured, Window, rexAgyQuota+"\nAvailable in 30m0s.", at); got == nil || *got != at+20_091 {
+		t.Fatalf("a readable test unit beside the banner: %v", got)
+	}
+	for _, unit := range []string{"Available in 2h0m0s.", "Available in 5h60m0s.", "Available in 0h0m60s."} {
+		for _, text := range []string{unit, rexAgyQuota + "\n" + unit, unit + "\n" + rexAgyQuota} {
+			if got := StatedReset("agy", Structured, Window, text, at); got != nil {
+				t.Errorf("%q: %v", text, *got)
+			}
+		}
+	}
+	// and the listed rows: a field out of range or beyond the horizon beside a readable unit
+	for _, text := range []string{rexAgyQuota + "\n" + strings.Replace(rexAgyQuota, "5h34m51s", "5h60m0s", 1),
+		rexAgyQuota + "\n" + strings.Replace(rexAgyQuota, "5h34m51s", "168h0m1s", 1)} {
+		if got := StatedReset("agy", Structured, Window, text, at); got != nil {
 			t.Errorf("%q: %v", text, *got)
 		}
 	}
