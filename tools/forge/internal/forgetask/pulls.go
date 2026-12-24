@@ -255,25 +255,41 @@ func (a *app) viewPR(repo *Repo, number int) (any, error) {
 
 var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 
-// closingKeyword is GitHub's closing keywords before #N or owner/name#N.
-var closingKeyword = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+([\w.-]+/[\w.-]+)?#(\d+)`)
+// closingKeyword is GitHub's closing keywords before #N or owner/name#N, on one line.
+var closingKeyword = regexp.MustCompile(
+	`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+([\w.-]+/[\w.-]+)?#([1-9]\d*)\b`)
 
-// linkedIssues is the issues the PR closes (closingIssuesReferences) or refers to (`Refs #N`), once each.
-func linkedIssues(repo *Repo, pr any) []int {
+// linkedIssues is the issues the PR closes (closingIssuesReferences) or refers to (`Refs #N`), once each; number
+// reads each referred one.
+func linkedIssues(repo *Repo, pr any, number func(string) (int, bool)) []int {
 	numbers := closingNumbers(repo, pr)
 	for _, match := range refsPattern.FindAllStringSubmatch(prBody(pr), -1) {
-		numbers = append(numbers, pyInt(match[1]))
+		if value, ok := number(match[1]); ok {
+			numbers = append(numbers, value)
+		}
 	}
 	return uniqueNumbers(numbers)
+}
+
+// anyNumber is ready's reading of a referred number: one out of range is an error.
+func anyNumber(text string) (int, bool) { return pyInt(text), true }
+
+// issueNumber reads an issue number where nothing may stop: not ok when it is zero or out of range.
+func issueNumber(text string) (int, bool) {
+	number, err := strconv.Atoi(text)
+	return number, err == nil && number > 0
 }
 
 // bodyClosingNumbers is this repository's issues the body names with a closing keyword. GitHub reads the keywords
 // only in a PR into the default branch: closingIssuesReferences is empty for any other base.
 func bodyClosingNumbers(repo *Repo, pr any) []int {
 	var numbers []int
-	for _, match := range closingKeyword.FindAllStringSubmatch(prBody(pr), -1) {
-		if match[1] == "" || strings.EqualFold(match[1], repo.Slug) {
-			numbers = append(numbers, pyInt(match[2]))
+	for _, match := range closingKeyword.FindAllStringSubmatch(renderedText(prBody(pr)), -1) {
+		if match[1] != "" && !strings.EqualFold(match[1], repo.Slug) {
+			continue
+		}
+		if number, ok := issueNumber(match[2]); ok {
+			numbers = append(numbers, number)
 		}
 	}
 	return numbers
@@ -313,7 +329,7 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	} else {
 		lines = append(lines, "Ready    already ready for review")
 	}
-	unique := linkedIssues(repo, pr)
+	unique := linkedIssues(repo, pr, anyNumber)
 	status, hasStatus := repo.Status.get("ready")
 	var project any
 	if hasStatus {

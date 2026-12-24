@@ -1,0 +1,72 @@
+package forgetask
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
+)
+
+func TestBodyClosingNumbersReadsOnlyWhatGitHubWouldLink(t *testing.T) {
+	none := []int(nil)
+	for name, c := range map[string]struct {
+		body string
+		want []int
+	}{
+		"punctuation ends the number": {"Closes #7. (fixes #8), Resolves #9", []int{7, 8, 9}},
+		"letters after the number":    {"Closes #123abc and resolves o/r#8x", none},
+		"underscore after the number": {"Fixes #7_old", none},
+		"zero":                        {"Closes #0, fixes #07", none},
+		"tab and colon":               {"Closes:\t#7", []int{7}},
+		"this repository qualified":   {"fixes O/R#8 closes other/repo#9", []int{8}},
+
+		"heading then the number":    {"## Fixes\n\n#7 is tracked separately", none},
+		"colon then the next line":   {"What this fixes:\n#7", none},
+		"CRLF between them":          {"Fixes:\r\n#7", none},
+		"same line in a CRLF body":   {"Work.\r\nCloses #7\r\n", []int{7}},
+		"backtick fence":             {"```\nCloses #7\n```\n", none},
+		"tilde fence with an info":   {"~~~sh\nCloses #7\n~~~\n", none},
+		"CRLF fence":                 {"```\r\nCloses #7\r\n```\r\nCloses #8\r\n", []int{8}},
+		"after a fence":              {"```\nx\n```\nCloses #8", []int{8}},
+		"unclosed fence":             {"```\nCloses #7", none},
+		"shorter run does not close": {"````\n```\nCloses #7\n````\nCloses #8", []int{8}},
+		"other character":            {"```\n~~~\nCloses #7\n```", none},
+		"indented run is content":    {"```\n    ```\nCloses #7\n```\nCloses #8", []int{8}},
+		"fence in a list item":       {"- ```\n  Closes #7\n  ```\nCloses #8", []int{8}},
+		"fence under a list item":    {"1. step\n\n    ```\n    Closes #7\n    ```\n", none},
+		"fence in a quote":           {"> ```\n> Closes #7\n> ```\n", none},
+		"the quote ends its fence":   {"> ```\n> x\n\nCloses #8", []int{8}},
+		"emphasis is no list marker": {"**```**\nCloses #8", []int{8}},
+		"inline triple backticks":    {"```foo``` Closes #8", []int{8}},
+
+		"inline code":                  {"write `Fixes #7` to close", none},
+		"double backticks":             {"``a ` Fixes #7``", none},
+		"code over two lines":          {"`a\nCloses #7\nb`", none},
+		"between two code spans":       {"`a`\nCloses #8\n`b`", []int{8}},
+		"unmatched backtick":           {"a ` b Closes #8", []int{8}},
+		"escaped backticks":            {"\\`Closes #8\\`", []int{8}},
+		"a blank line ends a span":     {"a ` b\n\nCloses #8\n\nc ` d", []int{8}},
+		"a list item ends a span":      {"- a ` b\n- Closes #8\n- c ` d", []int{8}},
+		"a heading ends a span":        {"a ` b\n## Closes #8\nc ` d", []int{8}},
+		"code does not join the words": {"Closes `x` #7", none},
+
+		"comment":                    {"<!-- Closes #7 -->", none},
+		"comment over lines":         {"<!--\nCloses #7\n-->\nCloses #8", []int{8}},
+		"unclosed comment block":     {"  <!-- template\nCloses #7", none},
+		"unclosed comment in a line": {"an arrow <!-- here\nCloses #8", []int{8}},
+		"empty comment":              {"<!--> Closes #8", []int{8}},
+		"after a comment":            {"<!-- a -->Closes #8<!-- b -->", []int{8}},
+		"comment opener in code":     {"`<!--` Closes #8 `-->`", []int{8}},
+		"backtick in a comment":      {"<!-- ` --> Closes #8 `", []int{8}},
+		"fence in a comment":         {"<!-- ``` -->\nCloses #8", []int{8}},
+		"comment opener in a fence":  {"```\n<!--\n```\nCloses #8", []int{8}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := json.Marshal(map[string]string{"body": c.body})
+			must(t, err)
+			pr, err := jsonvalue.Decode(data)
+			must(t, err)
+			equal(t, bodyClosingNumbers(&Repo{Slug: "o/r"}, pr), c.want, c.body)
+		})
+	}
+}

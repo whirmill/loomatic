@@ -934,21 +934,65 @@ func TestFinishIntoDevelopReportsAFailingIntegratedStatusAndKeepsTheMerge(t *tes
 	truth(t, !f.exists(f.feat))
 }
 
+func TestFinishIntoDevelopSkipsAnOverRangeNumberAndKeepsTheMerge(t *testing.T) {
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		pr(state)["body"] = "Fixes #12345678901234567890\nRefs #98765432109876543210\nRefs #0\nRefs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #7 Work: Ready to release\n")
+	contains(t, result.stdout, "Issue    #8 Work: Ready to release\n")
+	contains(t, result.stdout, "Promote  ")
+	notContains(t, result.stdout, "Issue    #0")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_rel", "ITEM_I_8": "opt_rel"})
+	truth(t, !f.exists(f.feat))
+}
+
+func TestFinishIntoDevelopReportsAnAmbiguousProjectPerIssueAndKeepsTheMerge(t *testing.T) {
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.update(jsonMap{"projects": []any{project(), project()}})
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		pr(state)["body"] = "Refs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	for _, number := range []string{"7", "8"} {
+		contains(t, result.stdout, "Issue    #"+number+" Status 'Ready to release' not set: o/r links several Projects")
+	}
+	contains(t, result.stdout, "Promote  ")
+	equal(t, statusOf(f), jsonMap{})
+	truth(t, !f.exists(f.feat))
+}
+
 func TestFinishIntoDevelopWithoutTheStepOrAProjectSetsNoStatus(t *testing.T) {
-	for name, setup := range map[string]func(f *fixture){
-		"no step": func(f *fixture) { f.develop(false, "") },
-		"no project": func(f *fixture) {
+	for name, c := range map[string]struct {
+		setup func(f *fixture)
+		asks  bool // whether GitHub is asked for the Project at all
+	}{
+		"no step": {func(f *fixture) { f.develop(false, "") }, false},
+		"no issues": {func(f *fixture) {
+			f.developStatus(integratedStep)
+			f.edit(func(state jsonMap) { pr(state)["closingIssuesReferences"] = []any{} })
+		}, false},
+		"no project": {func(f *fixture) {
 			f.developStatus(integratedStep)
 			f.update(jsonMap{"projects": []any{}})
-		},
+		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			setup(f)
+			c.setup(f)
 			result := f.finish()
 			code(t, result, 0)
 			notContains(t, result.stdout, "Issue    #")
 			equal(t, statusOf(f), jsonMap{})
+			equal(t, f.called("api", "graphql"), c.asks, "asked for the Project")
+			truth(t, !f.called("issue", "view"))
 		})
 	}
 }
