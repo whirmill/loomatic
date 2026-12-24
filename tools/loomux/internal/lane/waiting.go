@@ -319,6 +319,7 @@ func WaitMessage(lane string, minutes float64, note string, closeOnDone, checkpo
 		if !isLane(err) {
 			panic(err)
 		}
+		LeftWorking = true
 		return fmt.Sprintf("%s lane %s: %s.%s The lane itself was not touched and may still work: check %s (%s), "+
 			"then re-arm with %s.", MuxLabel(), lane, errText(err), note, MuxLabel(), ServerStatusCommand(""),
 			RearmCommand(lane))
@@ -547,9 +548,11 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 	}
 	switch {
 	case errorText == "timeout":
+		LeftWorking = true
 		return fmt.Sprintf("%s lane %s: the %s-minute wait timed out.%s Inspect the lane, then re-arm with %s or "+
 			"report; never drop it.", MuxLabel(), lane, jsonvalue.FormatG(minutes), note, rearm), false, nil
 	case errorText != "" && strings.HasPrefix(errorText, unresponsive):
+		LeftWorking = true
 		return fmt.Sprintf("%s lane %s: %s did not answer in time (%s).%s The lane itself was not touched and may "+
 			"still work: check the server (%s), then re-arm with %s.", MuxLabel(), lane, MuxLabel(), unresponsive, note,
 			ServerStatusCommand(""), rearm), false, nil

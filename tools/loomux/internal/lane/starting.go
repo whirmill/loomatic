@@ -873,6 +873,9 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
 			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing))
 	}
+	if line := startGap(args.Name, args.OwnerFacing); line != "" {
+		fmt.Fprintln(stdout, line)
+	}
 	return nil
 }
 
@@ -1577,6 +1580,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	fmt.Fprintf(stdout, "forwarded to %s (%s): %s commands on %s run there; this machine keeps its pointer and your "+
 		"cursors\n", target.Label, label, Tool, args.Name)
+	if line := startGap(args.Name, args.OwnerFacing); line != "" {
+		fmt.Fprintln(stdout, line)
+	}
 	return 0, nil
 }
 

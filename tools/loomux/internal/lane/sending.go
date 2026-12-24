@@ -74,7 +74,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 	if args.TimeoutMin <= 0 {
 		return 0, argError("--timeout-min must be positive")
 	}
-	Delivery, Checkpointed, Notice = nil, false, false
+	Delivery, Checkpointed, Notice, LeftWorking = nil, false, false, false
 	clearCall()
 	who, err := CallerName(CallerEnv(), args.AsName)
 	if err != nil {
@@ -235,7 +235,11 @@ func SendOrWait(args *SendArgs) (int, error) {
 		DropStaleCursors(args.Lane, sendID)
 		NoteForwardedSend(args.Lane, sendID) // before it reads the caller's markers here (#444)
 		if noWait {
-			fmt.Fprintln(stdout, remoteCoverage(args.Lane, who, pidPath, strings.TrimRight(submitted.Stdout, "\n")))
+			text := remoteCoverage(args.Lane, who, pidPath, strings.TrimRight(submitted.Stdout, "\n"))
+			fmt.Fprintln(stdout, text)
+			if line := NoNetLine(args.Lane); line != "" && strings.Contains(text, " No wait is armed: ") {
+				fmt.Fprintln(stdout, line)
+			}
 			return 0, nil
 		}
 	} else if args.Command == "send" && args.NewResult {
@@ -358,8 +362,11 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue
 		return 1, true, nil
 	}
 	if noWait {
-		fmt.Fprintf(stdout, "%s lane %s: sent (--no-wait).%s%s\n", MuxLabel(), args.Lane, *note,
-			Coverage(args.Lane, who, pidPath))
+		coverage := Coverage(args.Lane, who, pidPath)
+		fmt.Fprintf(stdout, "%s lane %s: sent (--no-wait).%s%s\n", MuxLabel(), args.Lane, *note, coverage)
+		if line := NoNetLine(args.Lane); line != "" && strings.HasPrefix(coverage, " No wait is armed: ") {
+			fmt.Fprintln(stdout, line)
+		}
 		return 0, true, nil
 	}
 	return 0, false, nil
@@ -572,6 +579,10 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 		rearm := SentWhileSettling(args.Lane)
 		Log(path, rearm)
 		message += "\n" + rearm
+	}
+	if line := waitGap(args.Lane, who, pending); line != "" {
+		Log(path, line)
+		message += "\n" + line
 	}
 	beginDelivering()
 	defer func() {

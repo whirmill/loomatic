@@ -704,6 +704,9 @@ collect:
 				}
 			}
 		}
+		if answer.Trailer.Truthy(leftWorkingField) { // its machine's watch timed out: its lanes still work (#479)
+			LeftWorking = true
+		}
 		reporting = append(reporting, reportingEntry{len(messages), kept})
 		messages = append(messages, strings.TrimRight(answer.Stdout, "\n"))
 		pending = append(pending, &Pending{answer, item.group, nil, item.label == "", Caller})

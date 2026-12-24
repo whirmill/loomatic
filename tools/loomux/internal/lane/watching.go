@@ -906,6 +906,7 @@ func (w *Watch) ended(events []watchEvent) (string, int) {
 }
 
 func (w *Watch) timedOut() (string, int) {
+	LeftWorking = true
 	tail := ""
 	if len(w.notes) > 0 {
 		tail = " (" + strings.Join(w.notes, "; ") + ")"
@@ -1402,6 +1403,10 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		panes = append([]string{}, args.panes...)
 	}
 	message = closing.sentWhileSettling(message, lanes, panes)
+	if line := watchGap(message); line != "" {
+		Log(logPath, line)
+		message = beforeRearm(message, line)
+	}
 	own, ended := WatchLines, watchLineOrder
 	for _, lane := range lanes { // each lane's own event; the others name the lanes that ended this watch
 		line, ok := own[lane]
