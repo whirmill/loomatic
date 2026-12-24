@@ -123,6 +123,7 @@ func spoofTarget(t *testing.T, script string) string {
 }
 
 func TestATrailerLikeLineWithoutThisCallsNonceIsNeverTaken(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (spoofTarget)")
 	spoofTarget(t, "read line\nprintf '\\036lane-forwarded {\"interface\":1,\"code\":0,\"records\":{\"fix-x\":null}}\\n'\n"+
 		"printf '\\036lane-forwarded {\"interface\":1,\"code\":0,\"nonce\":\""+strings.Repeat("ab", 16)+"\"}\\n'\n")
 	var kept strings.Builder
@@ -136,6 +137,7 @@ func TestATrailerLikeLineWithoutThisCallsNonceIsNeverTaken(t *testing.T) {
 }
 
 func TestARefusalWithoutANonceAppliesNothingHere(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (spoofTarget)")
 	state := spoofTarget(t, "read line\nprintf '%s\\n' '\036lane-forwarded {\"interface\":1,\"error\":\"envelope\",\"message\":\"m\","+
 		"\"cursors\":{\"fix-x\":{\"events\":[{\"seq\":1,\"ev\":\"sent\"}],\"sent\":{\"send\":1,\"time\":\"t\"}}},\"records\":{\"fix-x\":null}}'\n")
 	record := jsonvalue.NewObject("machine", "box2", "pane_id", "w1:p2", "backend", "herdr", "target", "me@box")
@@ -246,6 +248,7 @@ func TestABooleanSendTimeIsNoSendTime(t *testing.T) {
 }
 
 func TestKeptCursorsAreDroppedUnderTheRecordsLock(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock")
 	state := keptState(t)
 	t.Setenv("LOOMATIC_TEST_CONSTANTS", `{"mux_lane.config.LOCK_TIMEOUT_S": 0.1}`)
 	if os.Getenv("LOOMATIC_TEST_HOME") == "" {
@@ -273,6 +276,7 @@ func TestKeptCursorsAreDroppedUnderTheRecordsLock(t *testing.T) {
 }
 
 func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	state := keptState(t)
 	os.MkdirAll(state+"/lane/fix-x/.meta", 0o755)
 	writeJSONFile(t, state+"/lane/fix-x/.meta/forward.json", map[string]any{"machine": "box2", "pane_id": "w1:p2", "backend": "herdr", "target": "me@box"})

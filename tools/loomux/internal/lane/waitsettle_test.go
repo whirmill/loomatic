@@ -166,6 +166,7 @@ func TestAWaitOrWatchReleasesItsPidMarkerBeforeItsSettlingMark(t *testing.T) {
 }
 
 func TestAStaleWaitOrWatchMarkerGoesWithItsSettlingMark(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	dir := t.TempDir()
 	dead := exec.Command("true")
 	if err := dead.Run(); err != nil {

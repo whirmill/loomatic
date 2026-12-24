@@ -41,6 +41,7 @@ func markerPath(lanes, lane string) string {
 }
 
 func TestAStatusTrailerCountsAStartThatEndsWhileItReadsTheRecordsAsInFlight(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock (lockFile)")
 	for _, test := range []struct {
 		name string
 		// before is the state at the trailer's start; sampled and collected change it after each stage.

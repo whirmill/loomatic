@@ -295,6 +295,7 @@ func TestTheCallBoundIsOneSettingUnderTwoNames(t *testing.T) {
 }
 
 func TestRuntimeReadersTakeTheNeutralNameFirst(t *testing.T) {
+	osTest(t, "it starts a real child process (asyncChild)")
 	t.Setenv("LANE_LOCK_TIMEOUT_S", "7")
 	if got := lockTimeout(); got != 10 {
 		t.Errorf("the former setting is ignored: %v", got)

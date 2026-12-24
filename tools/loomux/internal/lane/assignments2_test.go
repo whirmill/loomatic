@@ -189,6 +189,7 @@ func usageLines(t *testing.T, path string) []map[string]any {
 }
 
 func TestTheUsageLogAppendsOneLinePerEventUnderConcurrency(t *testing.T) {
+	osTest(t, "it starts a real child process (usageWriters)")
 	home := stateHome(t)
 	usageWriters(t, home, 8, 150, 0)
 	log := home + "/events.jsonl"
@@ -215,6 +216,7 @@ func TestTheUsageLogAppendsOneLinePerEventUnderConcurrency(t *testing.T) {
 }
 
 func TestTheUsageLogRotatesOnceAtItsBound(t *testing.T) {
+	osTest(t, "it starts a real child process (usageWriters)")
 	home := stateHome(t)
 	saved := UsageMaxBytes
 	UsageMaxBytes = 1000

@@ -70,6 +70,7 @@ func startHolder(t *testing.T, mode string, args []string, extra ...string) (*ex
 }
 
 func TestTheLockIsReentrantAndStillExcludesOtherProcesses(t *testing.T) {
+	osTest(t, "it starts a real child process (startHolder)")
 	directory := stateDirFixture(t, "HERDR_PANE_ID=w1:p1")
 	record := directory + "/lane-l.lane"
 	writeJSON(record, jsonvalue.NewObject("events", []any{}))
@@ -88,6 +89,7 @@ func TestTheLockIsReentrantAndStillExcludesOtherProcesses(t *testing.T) {
 }
 
 func TestTheLockTraceRecordsWaitsAndHoldsOnlyWhenAsked(t *testing.T) {
+	osTest(t, "it starts a real child process (startHolder)")
 	directory := stateDirFixture(t, "HERDR_PANE_ID=w1:p1")
 	record := directory + "/lane-l.lane"
 	trace := filepath.Dir(directory) + "/lock trace.jsonl"
@@ -144,6 +146,7 @@ func TestTheLockTraceRecordsWaitsAndHoldsOnlyWhenAsked(t *testing.T) {
 }
 
 func TestALockTraceRowIsWrittenBeforeTheLockIsReleased(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock")
 	directory := stateDirFixture(t, "HERDR_PANE_ID=w1:p1")
 	trace := filepath.Dir(directory) + "/trace.jsonl"
 	environ, _ := gokit.Constants(os.Environ(), map[string]any{"mux_lane.state.LOCK_TRACE": trace})

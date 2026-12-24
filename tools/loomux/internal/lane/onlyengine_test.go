@@ -95,6 +95,7 @@ func remoteWords(t *testing.T, argv []any) []string {
 }
 
 func TestForwardedWireRunsLaneForwardedWithItsInterfaceAndBackend(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	for _, backend := range []string{"rex", "herdr"} {
 		t.Run(backend, func(t *testing.T) {
 			root, _ := filepath.EvalSymlinks(t.TempDir())
@@ -163,6 +164,7 @@ func forwardedTrailer(t *testing.T, done laneRun) map[string]any {
 }
 
 func TestForwardedCommandOnAnUnchosenMachineDrivesALaneThroughItsRecordsBackend(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	for _, test := range [][3]string{{"rex", "herdr", "screen-from-rex\n"}, {"herdr", "rex", "screen-from-herdr\n"}} {
 		t.Run(test[0], func(t *testing.T) {
 			root, _ := filepath.EvalSymlinks(t.TempDir())
@@ -189,6 +191,7 @@ func TestForwardedCommandOnAnUnchosenMachineDrivesALaneThroughItsRecordsBackend(
 }
 
 func TestARetiredRemoteCallIsToldToSync(t *testing.T) {
+	osTest(t, "it starts a real child process (runProgram)")
 	root := t.TempDir()
 	home := root + "/home"
 	os.MkdirAll(home, 0o755)
@@ -205,6 +208,7 @@ func TestARetiredRemoteCallIsToldToSync(t *testing.T) {
 }
 
 func TestRemotePauseResumeAndStatusAreNeverTakenForTheRetiredProtocol(t *testing.T) {
+	osTest(t, "it starts a real child process (cleanEnv)")
 	root := t.TempDir()
 	home := root + "/home"
 	os.MkdirAll(home, 0o755)

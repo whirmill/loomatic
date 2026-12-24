@@ -137,6 +137,7 @@ func (c *rexCalls) running() [][]string {
 }
 
 func TestACallNamingItsBlockRunsWithoutTheCallersScope(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	c := newRexCalls(t)
 	if got, err := RexJSON(0, false, "block", "inspect", "block:02-lane", "--json"); err != nil || got.Len() != 0 {
 		t.Fatal(got, err)
@@ -150,6 +151,7 @@ func TestACallNamingItsBlockRunsWithoutTheCallersScope(t *testing.T) {
 }
 
 func TestACallAboutTheCallerKeepsItsScope(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	c := newRexCalls(t)
 	RexRun([]string{"block", "inspect", "block:01-caller", "--json"}, 0, true, "", nil)
 	RexRun([]string{"whoami", "--json"}, 0, true, "", nil)
@@ -175,6 +177,7 @@ func rexFailure(err error) string {
 }
 
 func TestRexJSONReadsAnObjectAndNamesOutputThatIsNotJSON(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	newRexCalls(t)
 	for out, want := range map[string]string{`{"a": 1}`: `{"a": 1}`, "": "{}", "[1]": "{}"} {
 		t.Setenv("FAKE_REX_OUT", out)
@@ -190,6 +193,7 @@ func TestRexJSONReadsAnObjectAndNamesOutputThatIsNotJSON(t *testing.T) {
 }
 
 func TestEachExitStatusMapsToItsError(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	c := newRexCalls(t)
 	failure := func(mode string, args ...string) string {
 		t.Setenv("FAKE_REX_MODE", mode)
@@ -220,6 +224,7 @@ func TestEachExitStatusMapsToItsError(t *testing.T) {
 }
 
 func TestACallPastItsBoundIsKilledReapedAndUnresponsive(t *testing.T) {
+	osTest(t, "it signals a real process")
 	c := newRexCalls(t)
 	t.Setenv("FAKE_REX_MODE", "hang")
 	outcome := make(chan error, 1)
@@ -250,6 +255,7 @@ func TestACallPastItsBoundIsKilledReapedAndUnresponsive(t *testing.T) {
 }
 
 func TestACallThatCannotStartAndAMissingRex(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	c := newRexCalls(t)
 	t.Setenv("LANE_REX", c.tmp+"/absent")
 	_, err := RexRun([]string{"ls", "--json"}, 0, false, "", nil)
@@ -269,6 +275,7 @@ func TestACallThatCannotStartAndAMissingRex(t *testing.T) {
 }
 
 func TestAFinishedCallGoesThroughStoppedWith(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	newRexCalls(t)
 	t.Setenv("FAKE_REX_MODE", "term")
 	saved := finishedCall
@@ -283,6 +290,7 @@ func TestAFinishedCallGoesThroughStoppedWith(t *testing.T) {
 }
 
 func TestTheEventStreamRunsThroughTheClient(t *testing.T) {
+	osTest(t, "it signals a real process")
 	c := newRexCalls(t)
 	stream, err := newRexStream([]string{"block:02-lane"}, "")
 	if err != nil {
@@ -319,6 +327,7 @@ func openFDs() []string {
 }
 
 func TestAnEventStreamThatCannotStartIsUnavailable(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newRexCalls)")
 	c := newRexCalls(t)
 	absent := c.tmp + "/absent"
 	for _, test := range []struct {
@@ -351,6 +360,7 @@ func TestAnEventStreamThatCannotStartIsUnavailable(t *testing.T) {
 }
 
 func TestBoundedCall(t *testing.T) {
+	osTest(t, "it signals a real process")
 	fake := filepath.Join(t.TempDir(), "rex")
 	writeScript(t, fake, "#!/bin/sh\necho \"$*\"; echo oops >&2; echo $$ > \"$0.pid\"\n"+
 		"[ \"$2\" = hang ] && exec sleep 30; exit 5\n")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestAResultTheRecordMovedPastBeforeItsAnnouncementStaysSilent(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "result_file": result})
@@ -60,6 +61,7 @@ func TestAResultTheRecordMovedPastBeforeItsAnnouncementStaysSilent(t *testing.T)
 }
 
 func TestALaneWithNoAssignmentRecordIsNeverAnnounced(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "kind": "codex", "result_file": result})
@@ -74,6 +76,7 @@ func TestALaneWithNoAssignmentRecordIsNeverAnnounced(t *testing.T) {
 }
 
 func TestALaneWhoseWaitIsArmedOrThatWorksAgainDuringTheSettleStaysSilent(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	t.Setenv("LANE_GUARD_SETTLE_S", "1.5")
 	pid := s.sleeper("lane", "wait", "fix-auth")
@@ -97,6 +100,7 @@ func TestALaneWhoseWaitIsArmedOrThatWorksAgainDuringTheSettleStaysSilent(t *test
 }
 
 func TestALaneStateIsAskedByItsAgentNameFirstThenByItsRecordedPane(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.pane("w1:p4", "fix-auth", "working", "")
 	if told := s.fire("w1:p4", "blocked", ""); len(told) != 0 {
@@ -109,6 +113,7 @@ func TestALaneStateIsAskedByItsAgentNameFirstThenByItsRecordedPane(t *testing.T)
 }
 
 func TestAProvidersRefusalWithACodeIsNoStateAndOneWithoutEndsTheRunSilently(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.fake.namedState = func(string) (string, error) { return "", provider.Coded("no such agent", "agent_not_found") }
 	if told := s.fire("w1:p4", "blocked", ""); len(told) != 1 {

@@ -395,6 +395,7 @@ func TestAPruneThereKeepsTheBundleRefOfAStartStillRunning(t *testing.T) {
 }
 
 func TestAPruneKeepsTheCoordinatorsBundleRefWhileItsBundleIsMade(t *testing.T) {
+	osTest(t, "it starts a real child process (gitOut)")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	r := newBundleRepos(t, t.TempDir())

@@ -156,6 +156,7 @@ func readerRexRunner(t *testing.T, folder string, flat bool) bool {
 }
 
 func TestStateDirReaderSeesLaneAndIgnoresHerdrLane(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (readerGitFF)")
 	for _, reader := range []struct {
 		name  string
 		probe func(*testing.T, string, bool) bool

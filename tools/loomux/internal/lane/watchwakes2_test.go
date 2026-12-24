@@ -122,6 +122,7 @@ func TestStandingRulesTellLanesWhenToUseQuestionAndAlert(t *testing.T) {
 }
 
 func TestWatchAndCheckpointHelpDocumentKindsAndNoBatching(t *testing.T) {
+	osTest(t, "it starts a real child process (runProgram)")
 	bin := t.TempDir()
 	laneBin := installLane(t, bin)
 	environ := gokit.Env(t, "HERDR_ENV=1", testChildEnv+"=1", backendEnv+"=")

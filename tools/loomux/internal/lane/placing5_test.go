@@ -212,6 +212,7 @@ func TestARexPlacedHolderOnTheHostIsToldByItsOrigin(t *testing.T) {
 
 // Finding 4: the .env files' listing is bounded like every other git call: a wedged git fails, never hangs.
 func TestTheEnvListingsGitIsBounded(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	bin := t.TempDir()
 	writeScript(t, bin+"/git", "#!/bin/sh\nexec sleep 30\n")
 	t.Setenv("PATH", gokit.SystemPath(bin))

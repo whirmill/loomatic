@@ -254,6 +254,7 @@ func (r *cleanupRig) run(check, remove map[string]any) (error, string) {
 }
 
 func TestALaneCleanupTakesNoMalformedAnswerFromItsMachine(t *testing.T) {
+	osTest(t, "it starts a real child process (newCleanupRig)")
 	elsewhere := strings.Repeat("1234abcd", 5) // a commit neither here nor on origin there
 	for _, test := range []struct {
 		name          string
@@ -296,6 +297,7 @@ func TestALaneCleanupTakesNoMalformedAnswerFromItsMachine(t *testing.T) {
 }
 
 func TestALaneCleanupRefusesWhileAStartOfThatLaneIsUnconfirmed(t *testing.T) {
+	osTest(t, "it starts a real child process (newCleanupRig)")
 	rig := newCleanupRig(t)
 	os.MkdirAll(filepath.Dir(PendingPath("fix-x")), 0o755)
 	writeJSONFile(t, PendingPath("fix-x"), map[string]any{"machine": "box2", "nonce": strings.Repeat("ab", 16), "branch": "feat/x"})
@@ -320,6 +322,7 @@ func TestDroppingARecordAlreadyGoneSaysSo(t *testing.T) {
 }
 
 func TestALanePruneKeepsNestedRefsUnderItsPrivateNamespaces(t *testing.T) {
+	osTest(t, "it starts a real child process (gitOut)")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	repo := gitRepo(t, t.TempDir()+"/repo", "")
 	tip := commitIn(t, repo, "one")
@@ -346,6 +349,7 @@ func TestALanePruneKeepsNestedRefsUnderItsPrivateNamespaces(t *testing.T) {
 }
 
 func TestALanePruneJSONSaysWhenTheClonesPrivateRefsCouldNotBeListed(t *testing.T) {
+	osTest(t, "it starts a real child process (commitIn)")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	repo := gitRepo(t, t.TempDir()+"/repo", "")
 	commitIn(t, repo, "one")
@@ -379,6 +383,7 @@ func silentGit(t *testing.T, failing string) {
 }
 
 func TestAFetchSaysAGitThatFailedSilentlyInsteadOfPanicking(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (silentGit)")
 	noPanic := func(t *testing.T, call func() error) error {
 		t.Helper()
 		var err error

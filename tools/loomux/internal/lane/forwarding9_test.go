@@ -19,6 +19,7 @@ const (
 )
 
 func newForwardedRex(t *testing.T) *remoteRex {
+	inOSLayer(t)
 	r := newRemoteRex(t)
 	r.constants["mux_lane.forwarding.MACHINE_LABEL"] = "mac"
 	return r
