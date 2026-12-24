@@ -78,7 +78,7 @@ try {
 	]) {
 		writeFileSync(loomux, guard(answer), { mode: 0o755 });
 		const reason = await guardCommand("git reset --hard", base, { env: lane() });
-		assert.match(reason ?? "", /lane guard .* refuses git/, name);
+		assert.match(reason ?? "", /lane guard .* refuses this call/, name);
 	}
 	writeFileSync(loomux, guard("exec sleep 5"), { mode: 0o755 });
 	assert.match(await guardCommand("git reset --hard", base, { env: lane(), timeoutMs: 300 }) ?? "", /timed out/);
@@ -86,7 +86,7 @@ try {
 	assert.match(await guardCommand("git reset --hard", base, { env: lane() }) ?? "", /is not installed/);
 	assert.equal(await guardCommand("ls", base, { env: lane() }), undefined, "no candidate: no guard needed");
 
-	// The extension registers only tool_call, judges bash calls only, and blocks with the guard's reason.
+	// The extension registers only tool_call, judges bash and job_run calls only, and blocks with the guard's reason.
 	writeFileSync(loomux, guard(blockAnswer), { mode: 0o755 });
 	const handlers = new Map();
 	register({ on: (event, handler) => handlers.set(event, handler) });
@@ -107,6 +107,7 @@ try {
 			undefined, "another tool");
 		const unread = await handlers.get("tool_call")({ toolName: BASH_TOOL, input: {} }, { cwd: base });
 		assert.equal(unread.block, true, "a bash call without a command is refused in a lane");
+		assert.match(unread.reason, /could not read the call and refuses this call/, "the unread call's own wording");
 		assert.equal(runs().length, 1);
 		// #478 review: job_run's command (a string or an argv) is judged too.
 		clear();

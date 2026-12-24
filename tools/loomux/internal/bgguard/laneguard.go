@@ -110,9 +110,11 @@ func (s *laneScan) command(words []word, depth int) {
 	})
 }
 
-// xargsValued are xargs's options that take the next word (GNU and BSD): its command follows its options.
-var xargsValued = set("-I -i -L -l -n -P -s -d -E -e -a -J -R -S --max-args --max-procs --max-chars --delimiter " +
-	"--eof --arg-file --replace --max-lines --process-slot-var")
+// xargsValued are xargs's options that take the next word (GNU and BSD): its command follows its options. GNU's
+// optional-value -i, -l, -e, --replace, --max-lines and --eof take a value only attached (-i{}, --replace={}), so a
+// bare one is a flag and the next word is the command (#478 review round 2).
+var xargsValued = set("-I -L -n -P -s -d -E -a -J -R -S --max-args --max-procs --max-chars --delimiter " +
+	"--arg-file --process-slot-var")
 
 // afterXargs is xargs's command words past its options (`-x V`, `-xV`, `--long=V`, flags, an ending `--`).
 func afterXargs(args []word) []word {

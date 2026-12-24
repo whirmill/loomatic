@@ -48,9 +48,11 @@ func setGitGrant(data *jsonvalue.Object, forms []string) {
 // GrantAuthority refuses a brief that grants destructive git (forms) unless its caller may grant (#478 review B1): a
 // root coordinator, or a coordinator lane for a lane it started (the target's record names it as its parent). A worker
 // lane, a lane granting itself and a coordinator lane granting a lane it did not start are refused, before anything is
-// written or forwarded. record is the target's start record here or its pointer (nil: none); a brief without a grant
-// needs no authority.
-func GrantAuthority(target string, record *jsonvalue.Object, forms []string) error {
+// written or forwarded. record is the target's start record here or, when pointer, its pointer (nil: none); a brief
+// without a grant needs no authority. A child is one this incarnation of the coordinator lane started: IsChild for a
+// record here (its parent, its coordinator pane, not started for another machine), the parent and the coordinator pane
+// for a pointer; so a coordinator lane restarted under the same name in another pane grants none of its predecessor's.
+func GrantAuthority(target string, record *jsonvalue.Object, pointer bool, forms []string) error {
 	if len(forms) == 0 {
 		return nil
 	}
@@ -69,10 +71,15 @@ func GrantAuthority(target string, record *jsonvalue.Object, forms []string) err
 	if caller == target {
 		return refuse("a lane cannot grant itself")
 	}
-	if sub, why := CoordinatorLane(caller); sub == nil {
+	sub, why := CoordinatorLane(caller)
+	if sub == nil {
 		return refuse("it is no coordinator lane (" + why + ")")
 	}
-	if parentName(record) != caller {
+	child := record != nil && IsChild(sub.Name, sub.Pane, record)
+	if pointer {
+		child = record != nil && parentName(record) == sub.Name && jsonvalue.Eq(record.Value("coordinator"), sub.Pane)
+	}
+	if !child {
 		return refuse(target + " is not a lane it started")
 	}
 	return nil

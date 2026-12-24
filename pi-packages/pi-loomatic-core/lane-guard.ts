@@ -48,7 +48,7 @@ export function laneMarked(env: NodeJS.ProcessEnv): boolean {
 
 /** The refusal when the guard cannot answer: it fails closed in a lane. */
 export function guardFailed(loomux: string, why: string): string {
-	return `In a lane, the lane guard (${loomux}) ${why} and refuses git and \`&\` commands: run ` +
+	return `In a lane, the lane guard (${loomux}) ${why} and refuses this call: run ` +
 		"`installer/sync install --yes --components mux` on this machine, or ask your coordinator.";
 }
 

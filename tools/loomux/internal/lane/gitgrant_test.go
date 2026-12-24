@@ -5,6 +5,7 @@ package lane
 // form is a usage error; a forwarded lane's brief carries the grant to the record on the lane's machine.
 
 import (
+	"encoding/json"
 	"os"
 	"reflect"
 	"strings"
@@ -118,5 +119,41 @@ func TestAWorkerLaneCannotGrantALaneThereEither(t *testing.T) {
 	}
 	if after := f.peerRecord("fix-x"); !reflect.DeepEqual(after, before) {
 		t.Fatal("the record there changed", before, after)
+	}
+}
+
+// #478 review round 2 nit 2: a grant needs a child of this incarnation of the coordinator lane. A lane whose record
+// names the parent but another coordinator pane (the coordinator lane restarted under the same name), here or behind a
+// pointer, is refused, with its record unchanged.
+func TestARestartedCoordinatorLaneGrantsNoneOfItsPredecessorsLanes(t *testing.T) {
+	s := newHerdrSub(t)
+	_, subEnv := s.startSub("sub-a", nil)
+	_, _ = s.startChild(subEnv, "child-1", nil)
+	path := s.lanesDir + "/child-1/.meta/lane.json"
+	record := map[string]any{}
+	json.Unmarshal([]byte(fileText(path)), &record)
+	record["coordinator"] = "w1:p-old" // started by sub-a's previous pane
+	writeJSONFile(t, path, record)
+	before := fileText(path)
+	grant := func(target string) laneRun {
+		return s.lane([]string{"brief", target, "--task", s.task, "--read-only", "--git-grant", "reset-hard"}, subEnv...)
+	}
+	if done := grant("child-1"); done.code == 0 || !strings.Contains(done.stderr, "child-1 is not a lane it started") {
+		t.Fatal("record here:", done)
+	}
+	if fileText(path) != before {
+		t.Fatal("lane.json changed")
+	}
+	// A pointer naming sub-a as its parent but another coordinator pane.
+	pointer := s.lanesDir + "/far-1/.meta/forward.json"
+	os.MkdirAll(s.lanesDir+"/far-1/.meta", 0o755)
+	writeJSONFile(t, pointer, map[string]any{"machine": "box2", "pane_id": "w9:p9", "parent": "sub-a",
+		"coordinator": "w1:p-old"})
+	pointerBefore := fileText(pointer)
+	if done := grant("far-1"); done.code == 0 || !strings.Contains(done.stderr, "far-1 is not a lane it started") {
+		t.Fatal("pointer:", done)
+	}
+	if fileText(pointer) != pointerBefore {
+		t.Fatal("the pointer changed")
 	}
 }

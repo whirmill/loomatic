@@ -442,7 +442,14 @@ func TestLaneFormsReadsTheReviewedForms(t *testing.T) {
 		"git branch | grep feat/ | xargs git branch -D":         shared.GitBranchDelete,
 		"git diff --name-only | xargs -I {} git checkout -- {}": shared.GitDiscard,
 		"xargs -n1 -P 4 git clean -f":                           shared.GitClean,
-		"git --attr-source HEAD reset --hard":                   shared.GitResetHard,
+		// round 2 nit 1: GNU's optional-value flags take no separate word
+		"git diff --name-only | xargs -i git checkout -- {}": shared.GitDiscard,
+		"git branch | xargs -l git branch -D":                shared.GitBranchDelete,
+		"xargs -e git reset --hard":                          shared.GitResetHard,
+		"xargs --replace git clean -f":                       shared.GitClean,
+		"xargs -i{} git checkout -- {}":                      shared.GitDiscard,
+		"xargs --max-lines git push -f":                      shared.GitForcePush,
+		"git --attr-source HEAD reset --hard":                shared.GitResetHard,
 	} {
 		forms, background, deep := LaneForms(command)
 		if !slices.Equal(forms, []string{want}) || background || deep {

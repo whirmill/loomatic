@@ -56,7 +56,7 @@ func (p *parsed) dispatch(command string) (int, error) {
 			if target == nil {
 				target = readJSON(StatePath(lane, ".lane"))
 			}
-			if err := GrantAuthority(lane, target, p.brief.GitGrant); err != nil {
+			if err := GrantAuthority(lane, target, record != nil, p.brief.GitGrant); err != nil {
 				return 0, err
 			}
 		}
