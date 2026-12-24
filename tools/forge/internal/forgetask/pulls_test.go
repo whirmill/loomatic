@@ -167,7 +167,7 @@ func TestIntegratedNumbersReadsTheLinkOpenWrites(t *testing.T) {
 	}{
 		{"## Outcome\n\nDo it.\n", nil, []int{7}},
 		{"## Outcome\n\nDo it.\n", []string{"--closes"}, []int{7}},
-		{"## Outcome\n\n```\nx\n```\n", nil, nil}, // the accepted miss, until #488 writes the link first
+		{"## Outcome\n\n```\nx\n```\n", nil, []int{7}}, // read although a fence follows: the link is first
 	} {
 		f := newFixture(t)
 		f.edit(func(state jsonMap) { delete(state["prs"].(jsonMap), "9") })
