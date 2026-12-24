@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -261,12 +262,12 @@ func parseShardList(text string) (shardList, error) {
 			return shardList{}, fmt.Errorf("line %d: %q, want \"<shard> <seconds> <test>\"", number+1, line)
 		}
 		shard, err := strconv.Atoi(fields[0])
-		if err != nil || shard < 1 || shard > list.count {
+		if err != nil || fields[0] != strconv.Itoa(shard) || shard < 1 || shard > list.count {
 			return shardList{}, fmt.Errorf("line %d: shard %q, want 1 to %d", number+1, fields[0], list.count)
 		}
 		seconds, err := strconv.ParseFloat(fields[1], 64)
-		if err != nil || seconds < 0 {
-			return shardList{}, fmt.Errorf("line %d: seconds %q", number+1, fields[1])
+		if err != nil || seconds < 0 || math.IsInf(seconds, 0) || math.IsNaN(seconds) {
+			return shardList{}, fmt.Errorf("line %d: seconds %q, want a finite number, at least 0", number+1, fields[1])
 		}
 		name := fields[2]
 		if !strings.HasPrefix(name, "Test") || strings.Contains(name, "/") {
@@ -331,6 +332,11 @@ func shardOf(test string, count int) int {
 			return shard
 		}
 	}
+	return hashShard(top, count)
+}
+
+// hashShard is the shard (1 to count) of a test the shard list does not know: the FNV-1a hash of its name modulo count.
+func hashShard(top string, count int) int {
 	hash := fnv.New32a()
 	hash.Write([]byte(top))
 	return int(hash.Sum32()%uint32(count)) + 1
@@ -385,6 +391,20 @@ func TestEveryOSTestRunsInExactlyOneShard(t *testing.T) {
 	if _, listed := list.shards[unknown]; listed {
 		t.Fatalf("%s is listed", unknown)
 	}
+	// The gate takes a listed test's shard from the list, not from the hash: each listed test in its listed shard, and
+	// the list differing from the hash for some test (else the lookup could be gone unnoticed).
+	differs := 0
+	for test, listed := range list.shards {
+		if got := shardOf(test, list.count); got != listed {
+			t.Errorf("%s: shard %d, the list's %d", test, got, listed)
+		}
+		if hashShard(test, list.count) != listed {
+			differs++
+		}
+	}
+	if differs == 0 {
+		t.Errorf("every listed test is in its hash's shard: the list's own assignment is not proven")
+	}
 	unlisted := 0
 	for _, test := range append(osTests, unknown) {
 		if _, listed := list.shards[test]; !listed {
@@ -422,7 +442,8 @@ func TestTheShardListAndValueRefuseWhatChoosesNoShard(t *testing.T) {
 	}
 	for _, text := range []string{"", "1 1 TestA\n", "shards 0\n", "shards x\n", "shards 3 \n", "shards 2\n3 1 TestA\n",
 		"shards 2\n0 1 TestA\n", "shards 2\n1 1 TestA\n2 1 TestA\n", "shards 2\n1 -1 TestA\n", "shards 2\n1 1 TestA/x\n",
-		"shards 2\n1 1 Example\n", "shards 2\n1 1\n"} {
+		"shards 2\n1 1 Example\n", "shards 2\n1 1\n", "shards 2\n01 1 TestA\n", "shards 2\n+1 1 TestA\n",
+		"shards 2\n1 NaN TestA\n", "shards 2\n1 Inf TestA\n", "shards 2\n1 +Inf TestA\n", "shards 03\n"} {
 		if _, err := parseShardList(text); err == nil {
 			t.Errorf("%q: accepted", text)
 		}
@@ -454,6 +475,22 @@ func testTimings(output string) map[string]float64 {
 		}
 	}
 	return found
+}
+
+// timingsCoverage is why timings cannot rebalance osTests ("" when they can): none at all, or timings for fewer than
+// half of them (the output of another package, a filtered run or a truncated file).
+func timingsCoverage(timings map[string]float64, osTests []string) string {
+	matched := 0
+	for _, test := range osTests {
+		if _, ok := timings[test]; ok {
+			matched++
+		}
+	}
+	if len(timings) == 0 || 2*matched < len(osTests) {
+		return fmt.Sprintf("timings for %d of the %d os tests (%d tests timed in all): want at least half", matched,
+			len(osTests), len(timings))
+	}
+	return ""
 }
 
 // balanceShards assigns tests to count shards greedily: the longest first (by name when equal), each to the shard
@@ -554,6 +591,9 @@ func TestRebalanceTheOSShards(t *testing.T) {
 			seconds[test] = timings[test]
 		}
 	}
+	if why := timingsCoverage(timings, slices.Collect(maps.Keys(seconds))); why != "" {
+		t.Fatalf("no rebalance: %s", why)
+	}
 	list := balanceShards(seconds, count)
 	if err := os.MkdirAll(filepath.Dir(osShardsFile), 0o755); err != nil {
 		t.Fatal(err)
@@ -566,4 +606,41 @@ func TestRebalanceTheOSShards(t *testing.T) {
 		totals[shard-1] += seconds[name]
 	}
 	t.Logf("%s: %d os tests in %d shards, seconds per shard %.1f", osShardsFile, len(list.shards), count, totals)
+}
+
+func TestARebalanceRefusesTimingsThatCoverTooFewOSTests(t *testing.T) {
+	osTests := []string{"TestA", "TestB", "TestC", "TestD"}
+	for _, check := range []struct {
+		name    string
+		timings map[string]float64
+		refused bool
+	}{
+		{"none", map[string]float64{}, true},
+		{"another package's", map[string]float64{"TestX": 1, "TestY": 2}, true},
+		{"one of four", map[string]float64{"TestA": 1, "TestX": 2}, true},
+		{"half", map[string]float64{"TestA": 1, "TestB": 0}, false},
+		{"all", map[string]float64{"TestA": 1, "TestB": 2, "TestC": 3, "TestD": 4}, false},
+	} {
+		if why := timingsCoverage(check.timings, osTests); (why != "") != check.refused {
+			t.Errorf("%s: %q, want refused %v", check.name, why, check.refused)
+		}
+	}
+}
+
+func TestAnUnusableLaneTestShardFailsThePackage(t *testing.T) {
+	osTest(t, "runs this test binary as a child with each unusable value")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct{ layer, shard string }{{"", "bad"}, {"", "1/4"}, {logicLayer, "bad"}} {
+		cmd := exec.Command(self, "-test.run=^$")
+		cmd.Env = gokit.Env(t, testLayerEnv+"="+check.layer, testShardEnv+"="+check.shard)
+		out, err := cmd.CombinedOutput()
+		exit, _ := err.(*exec.ExitError)
+		if exit == nil || exit.ExitCode() != 2 || !strings.Contains(string(out), testShardEnv+"="+strconv.Quote(check.shard)) {
+			t.Errorf("%s=%q %s=%q: %v\n%s\nwant exit 2 naming the value", testLayerEnv, check.layer, testShardEnv,
+				check.shard, err, out)
+		}
+	}
 }

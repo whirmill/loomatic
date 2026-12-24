@@ -450,7 +450,10 @@ func laneShardCount(t *testing.T) int {
 	if match == nil {
 		t.Fatalf("%s/testdata/os_shards.txt: no \"shards <n>\" line", lanePackage)
 	}
-	count, _ := strconv.Atoi(match[1])
+	count, err := strconv.Atoi(match[1])
+	if err != nil || count < 1 || strconv.Itoa(count) != match[1] {
+		t.Fatalf("%s/testdata/os_shards.txt: shards %q, want a count of at least 1", lanePackage, match[1])
+	}
 	return count
 }
 
