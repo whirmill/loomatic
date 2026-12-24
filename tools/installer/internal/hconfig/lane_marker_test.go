@@ -176,6 +176,36 @@ func TestTheRootNotifierRunsForARootSessionOnly(t *testing.T) {
 	}
 }
 
+// An owner-facing lane (#490) passes each notify gate as a root does: its marker is exactly "user"; with any other value
+// the lane stays silent before loomux runs. Without a lane's name the marker changes nothing.
+func TestTheRootNotifierRunsForAnOwnerFacingLane(t *testing.T) {
+	f := newLaneFixture(t)
+	for harness, command := range notifyCommands(t, f.home) {
+		for _, c := range []struct {
+			reportsTo string
+			runs      bool
+		}{{"user", true}, {"", false}, {"block:01", false}, {"user ", false}, {"users", false}} {
+			t.Run(harness+"/"+c.reportsTo, func(t *testing.T) {
+				stdout, python, loomux := f.run(t, command, []string{"LOOMATIC_LANE=own-a",
+					"LOOMATIC_LANE_REPORTS_TO=" + c.reportsTo})
+				want := ""
+				if c.runs {
+					want = "--as=loomux-notify hook " + harness
+					if harness == "codex" {
+						want += ` {"type": "agent-turn-complete"}`
+					}
+				}
+				if python || loomux != want {
+					t.Fatalf("ran %q (want %q), python3 %v", loomux, want, python)
+				}
+				if harness == "agy" && strings.TrimSpace(stdout) != hconfig.AgyPass {
+					t.Fatalf("stdout %q", stdout)
+				}
+			})
+		}
+	}
+}
+
 // Only the loomux notify.toml switches the notifier on: the former ~/.config/mux one, read until v0.2.0 (#310's
 // compatibility release), is not; without an executable loomux binary no hook runs anything, never the former Python
 // hooks on the recorded interpreter or on a python3 on PATH (#311 cutover), and Antigravity's hooks still answer.

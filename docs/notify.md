@@ -2,7 +2,8 @@
 
 When a root session (a coordinator, or any root that never delegated) asks you a
 question, the root notifier can send it to an [ntfy](https://docs.ntfy.sh/) topic,
-so it reaches your phone or any other ntfy client. Delegated lanes never notify.
+so it reaches your phone or any other ntfy client. Delegated lanes never notify,
+except an owner-facing coordinator lane (`lane start --role coordinator --owner-facing`), which notifies as a root does.
 You answer in the session itself: open Rex (or Herdr) and look for the session the
 notification names. Away from the desk, do it from the phone with the Rex mobile
 app, or with an SSH client (for example Termius) on the machine running Herdr.

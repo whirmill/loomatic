@@ -10,6 +10,7 @@ import (
 
 	"github.com/whirmill/loomatic/internal/cli"
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/lane"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 	"golang.org/x/term"
 )
@@ -100,17 +101,30 @@ func hookSafely(harness, raw string, d Deps) (code int) {
 	return hook(harness, raw, d)
 }
 
-// inLane is whether this process runs in a delegated lane, as shared.LaneCaller counts one (a lane variable, a former
-// lane's, or a lane record here naming the caller's pane).
-func inLane(env shared.Env) bool {
-	_, ok := shared.LaneCaller(env)
-	return ok
+// silentLane is whether this process runs in a delegated lane, as shared.LaneCaller counts one (a lane variable, a
+// former lane's, or a lane record here naming the caller's pane), that answers to a coordinator: every lane but an
+// owner-facing coordinator lane (lane start --owner-facing), which asks the owner in its own pane and so notifies as a
+// root does (#490).
+func silentLane(env shared.Env) bool {
+	name, ok := shared.LaneCaller(env)
+	return ok && !ownerFacing(name, env)
 }
 
-// hook is a harness hook: forward a root's question, never a lane's. It always exits 0 and prints nothing.
+// ownerFacing is whether this machine's start record of lane name is an owner-facing coordinator lane's. It fails
+// closed: no name, no readable record, or another machine's lane (a pointer) is an ordinary lane.
+func ownerFacing(name string, env shared.Env) bool {
+	if !shared.LaneDirName.MatchString(name) {
+		return false
+	}
+	record := shared.ReadJSON(shared.LaneFile(name, ".lane", env))
+	return lane.OwnerFacing(record) && !record.Truthy("machine")
+}
+
+// hook is a harness hook: forward the question of a root or an owner-facing lane, never another lane's. It always
+// exits 0 and prints nothing.
 func hook(harness, raw string, d Deps) int {
 	env := d.Env
-	if inLane(env) {
+	if silentLane(env) {
 		return 0
 	}
 	config, err := loadConfig(configPath(env))
@@ -210,7 +224,7 @@ func Command(argv []string, d Deps) int {
 		return code
 	}
 	action := parser.Chosen().Name()
-	if action != "status" && inLane(env) {
+	if action != "status" && silentLane(env) {
 		fmt.Fprintf(stderr, "%s: refused inside a lane: notifications are the root sessions'; ask the coordinator\n",
 			prog)
 		return 1
@@ -251,8 +265,8 @@ func Command(argv []string, d Deps) int {
 		if token(config, env) != "" {
 			found = "found"
 		}
-		fmt.Fprintf(stdout, "%s: on, server %s, token %s (%s); root sessions forward their questions (lanes never)\n",
-			prog, config.host(), found, config.TokenEnv)
+		fmt.Fprintf(stdout, "%s: on, server %s, token %s (%s); root sessions and owner-facing lanes forward their "+
+			"questions (other lanes never)\n", prog, config.host(), found, config.TokenEnv)
 		return 0
 	case "off":
 		if _, err := os.Stat(configPath(env)); err != nil {
@@ -292,7 +306,7 @@ func Command(argv []string, d Deps) int {
 		}
 		return 0
 	}
-	// test: sent even while off (that is how a new server is tried), never from a lane
+	// test: sent even while off (that is how a new server is tried), never from a lane that answers to a coordinator
 	if problems := config.problems(); len(problems) > 0 {
 		fmt.Fprintf(stderr, "%s: cannot test: %s\n", prog, strings.Join(problems, "; "))
 		return 2

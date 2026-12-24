@@ -420,3 +420,45 @@ func TestTheGuardLeavesAnOwnerFacingCoordinatorLaneToTheOwner(t *testing.T) {
 		}
 	}
 }
+
+// #490: only an owner-facing lane's environment says whom it answers to, on its start and on its reroute: the harness
+// hooks' notify gates pass on it.
+func TestOnlyAnOwnerFacingLanesEnvironmentSaysItReportsToTheOwner(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
+			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
+		checks := e.logins()
+		marker := func(lane string) (string, bool) {
+			t.Helper()
+			env := e.table(e.fake.NamedAgent(lane)).Env
+			if env["LOOMATIC_LANE"] != lane {
+				t.Fatalf("%s: environment %v", lane, env)
+			}
+			value, ok := env["LOOMATIC_LANE_REPORTS_TO"]
+			return value, ok
+		}
+		if code, out, errs := e.start(checks, "own-a", "--role", "coordinator", "--owner-facing"); code != 0 {
+			t.Fatalf("%d %s %s", code, out, errs)
+		}
+		if value, _ := marker("own-a"); value != "user" {
+			t.Errorf("owner-facing: LOOMATIC_LANE_REPORTS_TO=%q", value)
+		}
+		if code, out, errs := e.start(checks, "sub-a", "--role", "coordinator"); code != 0 {
+			t.Fatalf("%d %s %s", code, out, errs)
+		}
+		if value, ok := marker("sub-a"); ok {
+			t.Errorf("a plain coordinator lane: LOOMATIC_LANE_REPORTS_TO=%q", value)
+		}
+		e.setAgent(e.fake.NamedAgent("own-a"), "idle")
+		if code, out, errs := e.run("brief", "own-a", "--task", briefTask(t, e.base), "--read-only"); code != 0 {
+			t.Fatalf("brief: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("reroute", "own-a", "--reason", "a test"); code != 0 {
+			t.Fatalf("reroute: %d %s %s", code, out, errs)
+		}
+		if value, _ := marker("own-a"); value != "user" {
+			t.Errorf("rerouted: LOOMATIC_LANE_REPORTS_TO=%q", value)
+		}
+	})
+}

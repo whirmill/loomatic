@@ -84,6 +84,22 @@ try {
 	await settle();
 	assert.equal(runs().length, 0, "a Pi lane must spawn nothing");
 
+	// An owner-facing lane (#490) hands its question over as a root does: the marker is exactly "user", beside the
+	// lane's name; any other value, or the marker without a name, spawns nothing.
+	for (const lane of [
+		{ LOOMATIC_LANE: "own-a", LOOMATIC_LANE_REPORTS_TO: "" },
+		{ LOOMATIC_LANE: "own-a", LOOMATIC_LANE_REPORTS_TO: "block:01" },
+		{ LOOMATIC_LANE: "own-a", LOOMATIC_LANE_REPORTS_TO: "user " },
+		{ LOOMATIC_LANE_SHIMS: "/tmp/fake-shims", LOOMATIC_LANE_REPORTS_TO: "user" },
+	]) assert.equal(shouldNotify(env(lane)), false, JSON.stringify(lane));
+	const owner = { LOOMATIC_LANE: "own-a", LOOMATIC_LANE_REPORTS_TO: "user" };
+	assert.equal(shouldNotify(env(owner)), true, "an owner-facing lane notifies");
+	assert.equal(notifyQuestion(ask, base, { env: env(owner) }), true);
+	await until(() => runs().length === 1);
+	assert.deepEqual(runs().map((run) => [run.args, run.stdin]),
+		[[["loomux", "--as=loomux-notify", "hook", "pi"], { input: ask, cwd: base }]]);
+	clear();
+
 	// The helpers moved from lane-authority.ts (#167). inLane: LOOMATIC_LANE, the shims of a lane started before the
 	// guard's retirement, and the pre-rename DOTFILES_LANE*; an empty value is no lane.
 	assert.equal(inLane({ LOOMATIC_LANE: "lane-pi" }), true);
@@ -139,7 +155,7 @@ try {
 	Object.assign(process.env, env());
 	// Inherited lane state must not make this synthetic Pi root look like a lane.
 	for (const marker of ["LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "LOOMATIC_LANE_PYTHON",
-		"LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SERVICE"]) delete process.env[marker];
+		"LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SERVICE", "LOOMATIC_LANE_REPORTS_TO"]) delete process.env[marker];
 	delete process.env.REX_BLOCK;
 	try {
 		const reply = await handlers.get("tool_call")({ toolName: "bash", input: { command: "ls" } }, { cwd: base });

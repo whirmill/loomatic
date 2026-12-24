@@ -23,9 +23,10 @@ forced_login_method = "chatgpt"
 check_for_update_on_startup = false
 # Root notifier (mux component: `loomux --as=loomux-notify`, docs/notify.md): at each turn end Codex runs this with the
 # turn as JSON ($1); it forwards a turn that ends on a question to ntfy only in a root session (LOOMATIC_LANE unset)
-# after `loomux notify on` (loomux's notify.toml), and returns at once otherwise (one grep). Without the loomux binary
-# nothing runs (#311: no former Python notifier). A `notify` in config.local.toml replaces it.
-notify = ["sh", "-c", "c=\"${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml\"; [ -z \"${LOOMATIC_LANE:-}\" ] && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true' \"$c\" 2>/dev/null || exit 0; b=\"$HOME/.local/bin/loomux\"; [ -f \"$b\" ] && [ -x \"$b\" ] || exit 0; exec \"$b\" --as=loomux-notify hook codex \"$1\" >/dev/null 2>&1", "loomux-notify"]
+# or an owner-facing lane (LOOMATIC_LANE_REPORTS_TO=user, #490; loomux checks its record), after `loomux notify on`
+# (loomux's notify.toml), and returns at once otherwise (one grep). Without the loomux binary nothing runs (#311: no
+# former Python notifier). A `notify` in config.local.toml replaces it.
+notify = ["sh", "-c", "c=\"${XDG_CONFIG_HOME:-$HOME/.config}/loomux/notify.toml\"; { [ -z \"${LOOMATIC_LANE:-}\" ] || [ \"${LOOMATIC_LANE_REPORTS_TO:-}\" = user ]; } && grep -qE '^[[:space:]]*enabled[[:space:]]*=[[:space:]]*true' \"$c\" 2>/dev/null || exit 0; b=\"$HOME/.local/bin/loomux\"; [ -f \"$b\" ] && [ -x \"$b\" ] || exit 0; exec \"$b\" --as=loomux-notify hook codex \"$1\" >/dev/null 2>&1", "loomux-notify"]
 
 #model = "openai/gpt-5-codex"
 #model_provider = "openrouter"
