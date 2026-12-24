@@ -884,7 +884,7 @@ func tarListing(t *testing.T, data []byte) string {
 // on Linux, whose tar is GNU's, and is skipped, saying so, elsewhere.
 func gnuTar(t *testing.T, bin string) {
 	t.Helper()
-	if found := hostGNUTar(t); found != "" {
+	if found := hostGNUTar(t, "release.yml's package step, which runs on Ubuntu, refuses any other tar"); found != "" {
 		if err := os.MkdirAll(bin, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -894,9 +894,9 @@ func gnuTar(t *testing.T, bin string) {
 	}
 }
 
-// hostGNUTar is the path of a GNU tar on the test's PATH (tar, else gtar). None: a test failure on Linux, whose tar is
-// GNU's, and a skip, saying so, elsewhere.
-func hostGNUTar(t *testing.T) string {
+// hostGNUTar is the path of a GNU tar on the test's PATH (tar, else gtar); why is what needs it. None: a test failure
+// on Linux, whose tar is GNU's, and a skip, saying so, elsewhere.
+func hostGNUTar(t *testing.T, why string) string {
 	t.Helper()
 	for _, name := range []string{"tar", "gtar"} {
 		found, err := exec.LookPath(name)
@@ -908,10 +908,9 @@ func hostGNUTar(t *testing.T) string {
 		}
 	}
 	if runtime.GOOS == "linux" {
-		t.Fatal("no GNU tar on PATH (tar or gtar): release.yml's package step needs it")
+		t.Fatalf("no GNU tar on PATH (tar or gtar): %s", why)
 	}
-	t.Skipf("no GNU tar on PATH (tar or gtar) on %s: release.yml's package step, which runs on Ubuntu, refuses any other "+
-		"tar (Homebrew: gnu-tar)", runtime.GOOS)
+	t.Skipf("no GNU tar on PATH (tar or gtar) on %s: %s (Homebrew: gnu-tar)", runtime.GOOS, why)
 	return ""
 }
 
@@ -1133,7 +1132,7 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 		problem   string // "" accepted; else the step fails saying it, before running any entry unless running
 		extracted bool   // a failure after the archive is extracted
 		running   bool   // a failure while the entries run, all of them checked
-		bsdtar    bool   // tar is macOS's bsdtar (simulated): it takes a ._<name> entry for metadata unless --no-mac-metadata
+		bsdtar    bool   // tar is macOS's bsdtar (simulated): it takes a ._<name> entry for metadata unless --options 'tar:!mac-ext'
 	}
 	other := func(archive, name string) string { return sha256Line("another archive", name) }
 	unnamed := func(archive, name string) string {
@@ -1165,6 +1164,14 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 			problem: "not a Mach-O arm64 executable"},
 		{name: "a Mach-O library", refType: "branch", kind: "Mach-O 64-bit dynamically linked shared library arm64", extracted: true,
 			problem: "not a Mach-O arm64 executable"},
+		// Hidden entries in bin/, which the script's loops never see: refused before any is checked or run.
+		{name: "an AppleDouble entry in bin/", refType: "branch", entries: map[string]string{"._loomux": "x"},
+			extracted: true, problem: "bin/ holds hidden entries: ._loomux"},
+		{name: "an AppleDouble entry in bin/, extracted by macOS's bsdtar", refType: "branch", bsdtar: true,
+			entries: map[string]string{"._loomux": "x"}, extracted: true, problem: "bin/ holds hidden entries: ._loomux"},
+		{name: "a link to a hidden payload in bin/", refType: "branch", entries: map[string]string{
+			".payload": "#!/bin/sh\necho payload >>'{{RAN}}'\n", "lane": "-> .payload"}, extracted: true,
+			problem: "bin/ holds hidden entries: .payload"},
 		{name: "a binary without a valid signature", refType: "branch", unsigned: true, extracted: true,
 			problem: "has no valid code signature"},
 		{name: "a link out of bin/", refType: "branch", entries: map[string]string{"lane": "-> ../../outside"}, extracted: true,
@@ -1198,7 +1205,7 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 				"loomatic-sync": smokeLoomaticSync(ran),
 			}
 			for entry, text := range c.entries {
-				entries[entry] = text
+				entries[entry] = strings.ReplaceAll(text, "{{RAN}}", ran)
 			}
 			archive := string(smokeArchive(t, version, entries))
 			writeFile(t, filepath.Join(server, name), archive)
@@ -1246,7 +1253,7 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 				// ._<name> entry for the next entry's AppleDouble metadata, so it is never extracted, and restoring one
 				// that is no AppleDouble fails unless --no-mac-metadata; --options 'tar:!mac-ext' reads every entry as
 				// itself. Otherwise as any tar (a GNU tar here).
-				gnu := hostGNUTar(t)
+				gnu := hostGNUTar(t, "the simulated bsdtar extracts with it")
 				writeExecutable(t, filepath.Join(bin, "tar"), "#!/bin/sh\n"+
 					"if [ \"$1\" = --version ]; then echo 'bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12'; exit 0; fi\n"+
 					"ext=on restore=on\n"+

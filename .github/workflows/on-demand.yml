@@ -441,8 +441,20 @@ jobs:
             echo "::error::$name.tar.gz is not one $name/bin/ directory"
             exit 1
           fi
-          # Every entry checked before any runs (a link runs its target).
           bin="$smoke/$name/bin" count=0
+          # No hidden entry in bin/: the loops' glob skips them, so a ._ file or a payload a link runs would go unchecked.
+          hidden=
+          for path in "$bin"/.*; do
+            entry="${path##*/}"
+            if [ "$entry" != . ] && [ "$entry" != .. ] && { [ -e "$path" ] || [ -L "$path" ]; }; then
+              hidden="$hidden $entry"
+            fi
+          done
+          if [ -n "$hidden" ]; then
+            echo "::error::bin/ holds hidden entries:$hidden"
+            exit 1
+          fi
+          # Every entry checked before any runs (a link runs its target).
           for path in "$bin"/*; do
             entry="${path##*/}"
             if [ -L "$path" ]; then
