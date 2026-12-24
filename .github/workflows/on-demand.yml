@@ -254,17 +254,20 @@ jobs:
       packages: "./tools/helpers/..."
       os: ${{ matrix.os }}
 
-  # loomux's shards, as unit-loomux.yml runs them (tests/repo/ci_paths_test.go): the lane package, then every other.
+  # loomux's shards, as unit-loomux.yml runs them (tests/repo/ci_paths_test.go): the lane package (its os test layer in
+  # three shards, #505), then every other.
   go-loomux-lane:
-    name: go-loomux-lane (${{ matrix.os }})
+    name: go-loomux-lane (${{ matrix.os }}, ${{ matrix.shard }})
     if: inputs.scope != 'macos'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
+        shard: ["1/3", "2/3", "3/3"]
     uses: ./.github/workflows/_go-unit.yml
     with:
       packages: "./tools/loomux/internal/lane"
+      lane-shard: ${{ matrix.shard }}
       os: ${{ matrix.os }}
       zsh: true
       test-timeout: "25m"

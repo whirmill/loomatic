@@ -334,18 +334,20 @@ func pullRequestPaths(text, name string) ([]string, error) {
 }
 
 type ciJob struct {
-	id, name, uses, condition, runsOn, matrixOS, timeout string
-	inputs                                               map[string]string
+	id, name, uses, condition, runsOn, matrixOS, matrixShard, timeout string
+	inputs                                                            map[string]string
 }
 
 var (
 	ciJobHeader = regexp.MustCompile(`^  ([\w-]+):$`)
 	ciJobField  = regexp.MustCompile(`^    (name|uses|if|runs-on|timeout-minutes): (.+)$`)
 	ciMatrixOS  = regexp.MustCompile(`^        os: (.+)$`)
-	ciJobInput  = regexp.MustCompile(`^      ([\w-]+): (.+)$`)
+	// ciMatrixShard is the lane package's os-layer shards (#505): a matrix's shard list.
+	ciMatrixShard = regexp.MustCompile(`^        shard: (.+)$`)
+	ciJobInput    = regexp.MustCompile(`^      ([\w-]+): (.+)$`)
 )
 
-// ciJobs is the jobs of a workflow: `  <id>:` with its name, uses, if, runs-on, its matrix's os and its `with:`
+// ciJobs is the jobs of a workflow: `  <id>:` with its name, uses, if, runs-on, its matrix's os and shard and its `with:`
 // inputs, a value on its line or a block scalar (`>-` folded: its lines joined by spaces; `|` literal: by newlines)
 // on the more indented lines.
 func ciJobs(t testing.TB, text, name string) []ciJob {
@@ -384,6 +386,8 @@ func ciJobs(t testing.TB, text, name string) []ciJob {
 			within = false
 		} else if match := ciMatrixOS.FindStringSubmatch(line); match != nil {
 			found[len(found)-1].matrixOS = strings.TrimSpace(match[1])
+		} else if match := ciMatrixShard.FindStringSubmatch(line); match != nil {
+			found[len(found)-1].matrixShard = strings.TrimSpace(match[1])
 		} else if line == "    with:" {
 			within = true
 		} else if match := ciJobInput.FindStringSubmatch(line); within && match != nil {
@@ -408,6 +412,46 @@ func ciJobs(t testing.TB, text, name string) []ciJob {
 		}
 	}
 	return found
+}
+
+// ciShardExpression is how a job's name, and its lane-shard input, read its matrix's shard.
+const ciShardExpression = "${{ matrix.shard }}"
+
+// matrixShards is a job's matrix shard values (a flow list, each quoted or not); none without a shard matrix.
+func matrixShards(job ciJob) []string {
+	if job.matrixShard == "" {
+		return nil
+	}
+	var found []string
+	for _, item := range strings.Split(strings.Trim(job.matrixShard, "[]"), ",") {
+		found = append(found, strings.Trim(strings.TrimSpace(item), `"'`))
+	}
+	return found
+}
+
+// ciJobNames is a job's names as the runs' jobs API gives them: one per matrix shard (its name's shard expression
+// replaced by the value), else its name.
+func ciJobNames(job ciJob) []string {
+	shards := matrixShards(job)
+	if len(shards) == 0 {
+		return []string{job.name}
+	}
+	var names []string
+	for _, shard := range shards {
+		names = append(names, strings.ReplaceAll(job.name, ciShardExpression, shard))
+	}
+	return names
+}
+
+// laneShardCount is the shard count of the lane package's os-layer shard list (#505; its "shards <n>" line).
+func laneShardCount(t *testing.T) int {
+	t.Helper()
+	match := regexp.MustCompile(`(?m)^shards (\d+)$`).FindStringSubmatch(readRepo(t, lanePackage+"/testdata/os_shards.txt"))
+	if match == nil {
+		t.Fatalf("%s/testdata/os_shards.txt: no \"shards <n>\" line", lanePackage)
+	}
+	count, _ := strconv.Atoi(match[1])
+	return count
 }
 
 func reusableJobName(t *testing.T, file string) string {
@@ -595,7 +639,9 @@ func TestTheUnitWorkflowPathsTheClosureAndTheExpectedJobsAreEqual(t *testing.T) 
 		called := reusableJobName(t, ciReusable[unit.kind])
 		var jobs []string
 		for _, job := range ciJobs(t, text, file) {
-			jobs = append(jobs, job.name+" / "+called)
+			for _, name := range ciJobNames(job) {
+				jobs = append(jobs, name+" / "+called)
+			}
 		}
 		if !slices.Equal(entry.jobs, jobs) {
 			t.Errorf("%s: expected_jobs jobs %v, the workflow's %v", file, entry.jobs, jobs)
@@ -893,6 +939,40 @@ func TestLoomuxRunsShardedByGoPackageTheSameOnDemandWithARaceJob(t *testing.T) {
 	if !slices.Equal(strings.Fields(race.inputs["packages"]), shards["loomux-lane"]) || race.inputs["race"] != "true" ||
 		!slices.Equal(jobOSes(t, race), []string{"ubuntu-latest"}) {
 		t.Error("go-loomux-lane-race")
+	}
+	// The lane package's os layer in shards (#505): loomux-lane and its on-demand twin run one job per shard of the
+	// list's count, 1/n to n/n, each named by its shard and passing it as lane-shard; no other job takes a shard.
+	count := laneShardCount(t)
+	var want []string
+	for index := 1; index <= count; index++ {
+		want = append(want, fmt.Sprintf("%d/%d", index, count))
+	}
+	sharded := map[string]bool{"unit-loomux.yml loomux-lane": true, "on-demand.yml go-loomux-lane": true}
+	for _, file := range workflowFiles(t) {
+		for _, job := range ciJobs(t, workflow(t, file), file) {
+			where := file + " " + job.id
+			_, set := job.inputs["lane-shard"]
+			if !sharded[where] {
+				if set || job.matrixShard != "" {
+					t.Errorf("%s takes an os-layer shard of the lane package", where)
+				}
+				continue
+			}
+			delete(sharded, where)
+			if got := matrixShards(job); !slices.Equal(got, want) {
+				t.Errorf("%s: shards %q, want %q (the shard list's %d)", where, got, want, count)
+			}
+			if job.inputs["lane-shard"] != ciShardExpression || !strings.Contains(job.name, ciShardExpression) {
+				t.Errorf("%s: lane-shard %q, name %q: want both reading %s", where, job.inputs["lane-shard"], job.name,
+					ciShardExpression)
+			}
+			if names := ciJobNames(job); len(slices.Compact(slices.Sorted(slices.Values(names)))) != count {
+				t.Errorf("%s: names %q, one per shard", where, names)
+			}
+		}
+	}
+	if len(sharded) > 0 {
+		t.Errorf("no job %v", slices.Sorted(maps.Keys(sharded)))
 	}
 	timeout, _ := strconv.Atoi(race.inputs["timeout-minutes"])
 	if timeout <= reusableTimeout(t, "_go-unit.yml") || timeout > ciLongestJob {

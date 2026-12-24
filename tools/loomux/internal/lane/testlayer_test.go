@@ -6,11 +6,23 @@ package lane
 // A pure test (no engine, no fixture, no OS call of its own) carries no gate and runs in both. Any other value fails
 // the package in TestMain (checkTestLayer). TestEveryTestReachingTheOSWithoutAFixtureSaysSo (layers_test.go) keeps
 // the tests that reach an OS call outside a fixture marked, so that the logic layer starts no process of its own.
+//
+// CI runs the os layer in shards (#505): LANE_TEST_SHARD=i/n runs, of the os-layer tests, only those of shard i (each
+// gated in inOSLayer by its top-level test's name: testdata/os_shards.txt, generated from measured timings by
+// TestRebalanceTheOSShards, else a hash of the name), so that every os test runs in exactly one shard; the logic layer
+// and the pure tests run in every shard. Unset runs every os test (the workstation gate).
 
 import (
 	"fmt"
+	"hash/fnv"
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,13 +59,19 @@ var osMarked = struct {
 }{names: map[string]bool{}}
 
 // inOSLayer skips t unless this run takes the os layer (LANE_TEST_LAYER os or unset), and marks it (with its
-// subtests) as of the os layer: an engine it starts runs there too. A marker (osTest, realTime) or a fixture
-// constructor calls it before anything else.
+// subtests) as of the os layer: an engine it starts runs there too. With LANE_TEST_SHARD it skips t too unless its
+// top-level test is of that shard (shardOf). A marker (osTest, realTime) or a fixture constructor calls it before
+// anything else.
 func inOSLayer(t *testing.T) {
 	t.Helper()
 	layer := currentTestLayer(t)
 	if layer == logicLayer {
 		t.Skipf("%s=%s: an os-layer test (a process fixture, osTest or realTime)", testLayerEnv, layer)
+	}
+	if index, count := currentTestShard(t); count > 0 {
+		if shard := shardOf(t.Name(), count); shard != index {
+			t.Skipf("%s=%d/%d: an os-layer test of shard %d", testShardEnv, index, count, shard)
+		}
 	}
 	osMarked.Lock()
 	osMarked.names[t.Name()] = true
@@ -106,6 +124,7 @@ func layerOutcome(t *testing.T, layer string, gate func(*testing.T), engine bool
 	var outcome, engineOutcome string
 	t.Run(layer, func(t *testing.T) {
 		t.Setenv(testLayerEnv, layer)
+		t.Setenv(testShardEnv, "") // the shard gate's own tests set it (shardOutcome)
 		defer func() {
 			outcome = map[bool]string{true: "skipped", false: "ran"}[t.Skipped()]
 		}()
@@ -188,4 +207,363 @@ func TestAnUnknownLaneTestLayerFailsThePackage(t *testing.T) {
 	if exit == nil || exit.ExitCode() != 2 || !strings.Contains(string(out), testLayerEnv+`="everything"`) {
 		t.Errorf("%s=everything: %v\n%s\nwant exit 2 naming the value", testLayerEnv, err, out)
 	}
+}
+
+// testShardEnv chooses the os layer's shard a run takes ("i/n", n the shard list's count), or unset for every os test.
+const testShardEnv = "LANE_TEST_SHARD"
+
+// osShardsFile is the os tests' shard list (a path from the package's directory, where go test runs it), written by
+// TestRebalanceTheOSShards: a "shards <n>" line, then "<shard> <seconds> <test>" per os test.
+const osShardsFile = "testdata/os_shards.txt"
+
+// rebalanceEnv asks TestRebalanceTheOSShards for a new shard list of that many shards; timingsEnv names the output of
+// an earlier `go test -v` or `go test -json` run of the os layer to take the timings from instead of running it.
+const (
+	rebalanceEnv = "LANE_TEST_SHARD_REBALANCE"
+	timingsEnv   = "LANE_TEST_SHARD_TIMINGS"
+)
+
+// shardList is the os tests' assignment: count shards, each listed test (a top-level name) in its shard (1-based), with
+// the seconds it took when measured.
+type shardList struct {
+	count   int
+	shards  map[string]int
+	seconds map[string]float64
+}
+
+// osShards is the checked-in shard list, read once.
+var osShards = sync.OnceValues(func() (shardList, error) {
+	data, err := os.ReadFile(osShardsFile)
+	if err != nil {
+		return shardList{}, err
+	}
+	return parseShardList(string(data))
+})
+
+// parseShardList reads a shard list: comments (#) and blank lines aside, its "shards <n>" line first, then one
+// "<shard> <seconds> <test>" line per test, each test once, each shard between 1 and n.
+func parseShardList(text string) (shardList, error) {
+	list := shardList{shards: map[string]int{}, seconds: map[string]float64{}}
+	for number, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		if list.count == 0 {
+			count, err := strconv.Atoi(strings.TrimPrefix(line, "shards "))
+			if err != nil || count < 1 || line != "shards "+strconv.Itoa(count) {
+				return shardList{}, fmt.Errorf("line %d: %q, want its first line \"shards <n>\" (n at least 1)", number+1, line)
+			}
+			list.count = count
+			continue
+		}
+		if len(fields) != 3 {
+			return shardList{}, fmt.Errorf("line %d: %q, want \"<shard> <seconds> <test>\"", number+1, line)
+		}
+		shard, err := strconv.Atoi(fields[0])
+		if err != nil || shard < 1 || shard > list.count {
+			return shardList{}, fmt.Errorf("line %d: shard %q, want 1 to %d", number+1, fields[0], list.count)
+		}
+		seconds, err := strconv.ParseFloat(fields[1], 64)
+		if err != nil || seconds < 0 {
+			return shardList{}, fmt.Errorf("line %d: seconds %q", number+1, fields[1])
+		}
+		name := fields[2]
+		if !strings.HasPrefix(name, "Test") || strings.Contains(name, "/") {
+			return shardList{}, fmt.Errorf("line %d: %q is no top-level test", number+1, name)
+		}
+		if _, twice := list.shards[name]; twice {
+			return shardList{}, fmt.Errorf("line %d: %s listed twice", number+1, name)
+		}
+		list.shards[name], list.seconds[name] = shard, seconds
+	}
+	if list.count == 0 {
+		return shardList{}, fmt.Errorf("no \"shards <n>\" line")
+	}
+	return list, nil
+}
+
+// checkTestShard is the shard value chooses (count 0 when unset) and why it cannot choose one ("" when it can): i/n
+// with n the shard list's count and i from 1 to n.
+func checkTestShard(value string, list shardList, listErr error) (int, int, string) {
+	if value == "" {
+		return 0, 0, ""
+	}
+	index, count, err := 0, 0, error(nil)
+	first, second, ok := strings.Cut(value, "/")
+	if ok {
+		if index, err = strconv.Atoi(first); err == nil {
+			count, err = strconv.Atoi(second)
+		}
+	}
+	switch {
+	case !ok || err != nil || first != strconv.Itoa(index) || second != strconv.Itoa(count) || count < 1 ||
+		index < 1 || index > count:
+		return 0, 0, fmt.Sprintf("%s=%q: want i/n, i from 1 to n (the os layer's shard i of n), or unset (every os "+
+			"test)", testShardEnv, value)
+	case listErr != nil:
+		return 0, 0, fmt.Sprintf("%s=%q: the shard list %s: %v", testShardEnv, value, osShardsFile, listErr)
+	case count != list.count:
+		return 0, 0, fmt.Sprintf("%s=%q: the shard list %s has %d shards (rebalance it with %s=%d, "+
+			"TestRebalanceTheOSShards)", testShardEnv, value, osShardsFile, list.count, rebalanceEnv, count)
+	}
+	return index, count, ""
+}
+
+// currentTestShard is LANE_TEST_SHARD as a test reads it (index and count, count 0 when unset); a value that cannot
+// choose a shard fails t.
+func currentTestShard(t *testing.T) (int, int) {
+	t.Helper()
+	list, err := osShards()
+	index, count, why := checkTestShard(os.Getenv(testShardEnv), list, err)
+	if why != "" {
+		t.Fatal(why)
+	}
+	return index, count
+}
+
+// shardOf is the shard (1 to count) of test, a test's or subtest's name, by its top-level test: the shard list's when
+// it lists that test, else (a test the list does not know yet) the FNV-1a hash of its name modulo count.
+func shardOf(test string, count int) int {
+	top, _, _ := strings.Cut(test, "/")
+	if list, err := osShards(); err == nil && list.count == count {
+		if shard, ok := list.shards[top]; ok {
+			return shard
+		}
+	}
+	hash := fnv.New32a()
+	hash.Write([]byte(top))
+	return int(hash.Sum32()%uint32(count)) + 1
+}
+
+// shardOutcome is whether inOSLayer let a new subtest of t run with LANE_TEST_SHARD set to shard ("ran" or "skipped").
+func shardOutcome(t *testing.T, shard string) string {
+	var outcome string
+	t.Run("shard", func(t *testing.T) {
+		t.Setenv(testLayerEnv, "")
+		t.Setenv(testShardEnv, shard)
+		defer func() { outcome = map[bool]string{true: "skipped", false: "ran"}[t.Skipped()] }()
+		inOSLayer(t)
+	})
+	return outcome
+}
+
+func TestTheShardGateRunsAnOSTestInItsOwnShardOnly(t *testing.T) {
+	list, err := osShards()
+	if err != nil {
+		t.Fatalf("%s: %v", osShardsFile, err)
+	}
+	own := shardOf(t.Name(), list.count)
+	for index := 1; index <= list.count; index++ {
+		want := map[bool]string{true: "ran", false: "skipped"}[index == own]
+		if got := shardOutcome(t, fmt.Sprintf("%d/%d", index, list.count)); got != want {
+			t.Errorf("%s=%d/%d: an os-layer test of shard %d %s, want %s", testShardEnv, index, list.count, own, got, want)
+		}
+	}
+	if got := shardOutcome(t, ""); got != "ran" {
+		t.Errorf("%s unset: an os-layer test %s, want ran (every os test)", testShardEnv, got)
+	}
+}
+
+func TestEveryOSTestRunsInExactlyOneShard(t *testing.T) {
+	list, err := osShards()
+	if err != nil {
+		t.Fatalf("%s: %v", osShardsFile, err)
+	}
+	g := readTestCallGraph(t, ".")
+	var osTests []string
+	for _, test := range g.tests {
+		if g.layerOf(test) == osLayer {
+			osTests = append(osTests, test)
+		}
+	}
+	if len(osTests) < 100 {
+		t.Fatalf("the census finds %d os tests: too few, the scan is broken", len(osTests))
+	}
+	// A test the list does not know yet (a new one) runs in one shard too, by its name's hash, the same every time.
+	unknown := "TestANewOSTestTheShardListDoesNotKnowYet"
+	if _, listed := list.shards[unknown]; listed {
+		t.Fatalf("%s is listed", unknown)
+	}
+	unlisted := 0
+	for _, test := range append(osTests, unknown) {
+		if _, listed := list.shards[test]; !listed {
+			unlisted++
+		}
+		// The shards whose value inOSLayer's gate runs test in, as it decides: each value i/n it accepts, the test's
+		// shard (shardOf) equal to i.
+		var shards []int
+		for index := 1; index <= list.count; index++ {
+			value := fmt.Sprintf("%d/%d", index, list.count)
+			got, count, why := checkTestShard(value, list, nil)
+			if why != "" || got != index || count != list.count {
+				t.Fatalf("%s=%s refused: %s", testShardEnv, value, why)
+			}
+			if shardOf(test, count) == got {
+				shards = append(shards, index)
+			}
+		}
+		if len(shards) != 1 {
+			t.Errorf("%s runs in shards %v of %d, want exactly one", test, shards, list.count)
+		}
+		for _, name := range []string{test + "/a subtest", test + "/a subtest/deeper"} {
+			if shardOf(name, list.count) != shardOf(test, list.count) {
+				t.Errorf("%s: its subtest %s takes another shard", test, name)
+			}
+		}
+	}
+	t.Logf("%d os tests in %d shards, %d not in %s (by name hash)", len(osTests), list.count, unlisted-1, osShardsFile)
+}
+
+func TestTheShardListAndValueRefuseWhatChoosesNoShard(t *testing.T) {
+	list, err := parseShardList("# a list\nshards 3\n1 2.5 TestA\n3 0 TestB\n")
+	if err != nil || list.count != 3 || list.shards["TestA"] != 1 || list.shards["TestB"] != 3 || list.seconds["TestA"] != 2.5 {
+		t.Fatalf("a valid list: %+v, %v", list, err)
+	}
+	for _, text := range []string{"", "1 1 TestA\n", "shards 0\n", "shards x\n", "shards 3 \n", "shards 2\n3 1 TestA\n",
+		"shards 2\n0 1 TestA\n", "shards 2\n1 1 TestA\n2 1 TestA\n", "shards 2\n1 -1 TestA\n", "shards 2\n1 1 TestA/x\n",
+		"shards 2\n1 1 Example\n", "shards 2\n1 1\n"} {
+		if _, err := parseShardList(text); err == nil {
+			t.Errorf("%q: accepted", text)
+		}
+	}
+	for value, want := range map[string][2]int{"": {0, 0}, "1/3": {1, 3}, "3/3": {3, 3}} {
+		if index, count, why := checkTestShard(value, list, nil); why != "" || index != want[0] || count != want[1] {
+			t.Errorf("%q: %d/%d, %q", value, index, count, why)
+		}
+	}
+	for _, value := range []string{"0/3", "4/3", "1/2", "1/4", "1", "1/", "/3", "a/3", "1/3/1", " 1/3", "01/3", "-1/3"} {
+		if _, _, why := checkTestShard(value, list, nil); !strings.Contains(why, testShardEnv) {
+			t.Errorf("%q: %q, want a refusal naming %s", value, why, testShardEnv)
+		}
+	}
+	if _, _, why := checkTestShard("1/3", shardList{}, fmt.Errorf("missing")); !strings.Contains(why, osShardsFile) {
+		t.Errorf("an unreadable list: %q", why)
+	}
+}
+
+// timingLine is a top-level test's result line in go test -v output (in -json output, inside an Output field).
+var timingLine = regexp.MustCompile(`--- (?:PASS|FAIL|SKIP): (Test[^\s/"\\]*) \(([0-9.]+)s\)`)
+
+// testTimings is each top-level test's seconds in go test -v or -json output (the last when listed twice).
+func testTimings(output string) map[string]float64 {
+	found := map[string]float64{}
+	for _, match := range timingLine.FindAllStringSubmatch(output, -1) {
+		if seconds, err := strconv.ParseFloat(match[2], 64); err == nil {
+			found[match[1]] = seconds
+		}
+	}
+	return found
+}
+
+// balanceShards assigns tests to count shards greedily: the longest first (by name when equal), each to the shard
+// with the least seconds so far (the lowest when equal).
+func balanceShards(seconds map[string]float64, count int) shardList {
+	list := shardList{count: count, shards: map[string]int{}, seconds: seconds}
+	names := slices.Sorted(maps.Keys(seconds))
+	sort.SliceStable(names, func(a, b int) bool { return seconds[names[a]] > seconds[names[b]] })
+	totals := make([]float64, count)
+	for _, name := range names {
+		least := 0
+		for shard := range totals {
+			if totals[shard] < totals[least] {
+				least = shard
+			}
+		}
+		totals[least] += seconds[name]
+		list.shards[name] = least + 1
+	}
+	return list
+}
+
+// format is the list as osShardsFile holds it, its tests by name.
+func (list shardList) format() string {
+	var b strings.Builder
+	b.WriteString("# The lane package's os-layer tests by CI shard (LANE_TEST_SHARD=i/n, #505): \"<shard> <seconds> " +
+		"<test>\",\n# the seconds measured on the os layer. Generated, do not edit: rebalance with\n#   " +
+		rebalanceEnv + "=<n> lane-heavy go test -count=1 -timeout 60m -run '^TestRebalanceTheOSShards$' " +
+		"./tools/loomux/internal/lane\n# (testlayer_test.go). A test not listed here runs in the shard its name's " +
+		"hash gives.\n")
+	fmt.Fprintf(&b, "shards %d\n", list.count)
+	for _, name := range slices.Sorted(maps.Keys(list.shards)) {
+		fmt.Fprintf(&b, "%d %.2f %s\n", list.shards[name], list.seconds[name], name)
+	}
+	return b.String()
+}
+
+func TestTheShardBalanceIsGreedyDeterministicAndReadBack(t *testing.T) {
+	output := "=== RUN   TestA\n--- PASS: TestA (5.00s)\n    --- PASS: TestA/sub (4.00s)\n" +
+		`{"Action":"output","Test":"TestB","Output":"--- FAIL: TestB (4.00s)\n"}` + "\n" +
+		"partial--- SKIP: TestC (3.00s)\n--- PASS: TestD (2.50s)\n--- PASS: TestE (2.50s)\nok\n"
+	timings := testTimings(output)
+	if want := map[string]float64{"TestA": 5, "TestB": 4, "TestC": 3, "TestD": 2.5, "TestE": 2.5}; !maps.Equal(timings, want) {
+		t.Fatalf("timings %v, want %v", timings, want)
+	}
+	list := balanceShards(timings, 2)
+	// A (5) -> 1 [5 0]; B (4) -> 2 [5 4]; C (3) -> 2 [5 7]; D (2.5, before E by name) -> 1 [7.5 7]; E (2.5) -> 2.
+	if want := map[string]int{"TestA": 1, "TestB": 2, "TestC": 2, "TestD": 1, "TestE": 2}; !maps.Equal(list.shards, want) {
+		t.Errorf("shards %v, want %v", list.shards, want)
+	}
+	back, err := parseShardList(list.format())
+	if err != nil || !maps.Equal(back.shards, list.shards) || back.count != 2 {
+		t.Errorf("read back: %+v, %v", back, err)
+	}
+	if again := balanceShards(timings, 2); !maps.Equal(again.shards, list.shards) {
+		t.Errorf("a second balance differs: %v", again.shards)
+	}
+}
+
+// TestRebalanceTheOSShards writes osShardsFile from measured timings, only when asked (LANE_TEST_SHARD_REBALANCE=<n>):
+// it runs this package's os layer as a child (or reads LANE_TEST_SHARD_TIMINGS, an earlier run's go test -v or -json
+// output) and assigns every os test the census finds (TestEveryOSTestRunsInExactlyOneShard's) to n shards, the longest
+// first. One command, from the repository: LANE_TEST_SHARD_REBALANCE=3 lane-heavy go test -count=1 -timeout 60m -run
+// '^TestRebalanceTheOSShards$' ./tools/loomux/internal/lane
+func TestRebalanceTheOSShards(t *testing.T) {
+	osTest(t, "runs this package's os layer as a child to time its tests")
+	value := os.Getenv(rebalanceEnv)
+	if value == "" {
+		t.Skipf("set %s=<n> to rebalance %s", rebalanceEnv, osShardsFile)
+	}
+	count, err := strconv.Atoi(value)
+	if err != nil || count < 1 {
+		t.Fatalf("%s=%q: want a shard count", rebalanceEnv, value)
+	}
+	var output []byte
+	if file := os.Getenv(timingsEnv); file != "" {
+		if output, err = os.ReadFile(file); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		self, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(self, "-test.v", "-test.count=1", "-test.timeout=45m",
+			"-test.skip=^TestRebalanceTheOSShards$")
+		cmd.Env = gokit.Env(t, testLayerEnv+"="+osLayer, testShardEnv+"=", rebalanceEnv+"=", timingsEnv+"=")
+		if output, err = cmd.CombinedOutput(); err != nil {
+			tail := output[max(0, len(output)-4000):]
+			t.Fatalf("the os layer failed (%v), no rebalance:\n%s", err, tail)
+		}
+	}
+	timings := testTimings(string(output))
+	g := readTestCallGraph(t, ".")
+	seconds := map[string]float64{}
+	for _, test := range g.tests {
+		if g.layerOf(test) == osLayer {
+			seconds[test] = timings[test]
+		}
+	}
+	list := balanceShards(seconds, count)
+	if err := os.MkdirAll(filepath.Dir(osShardsFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(osShardsFile, []byte(list.format()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	totals := make([]float64, count)
+	for name, shard := range list.shards {
+		totals[shard-1] += seconds[name]
+	}
+	t.Logf("%s: %d os tests in %d shards, seconds per shard %.1f", osShardsFile, len(list.shards), count, totals)
 }

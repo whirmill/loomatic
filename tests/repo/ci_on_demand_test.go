@@ -689,3 +689,62 @@ func TestTheGoTestStepExportsTheLaneLayerOnlyWhenGiven(t *testing.T) {
 		}
 	}
 }
+
+// ciLaneShardSet is LANE_TEST_SHARD as a key (an env: block or flow mapping) or assigned (a script, $GITHUB_ENV).
+var ciLaneShardSet = regexp.MustCompile(`\bLANE_TEST_SHARD["']?\s*[:=]`)
+
+func TestOnlyTheGoTestScriptSetsTheLaneTestShard(t *testing.T) {
+	// #505: a workflow's, job's or step's env: would shard the os layer of callers that ask for no shard.
+	script := strings.Split(stepScript(t, "_go-unit.yml", "go test"), "\n")
+	exports := 0
+	for _, file := range workflowFiles(t) {
+		for _, line := range codeLines(workflow(t, file)) {
+			if !ciLaneShardSet.MatchString(line) {
+				continue
+			}
+			if file == "_go-unit.yml" && slices.Contains(script, strings.TrimPrefix(line, "          ")) {
+				exports++
+			} else {
+				t.Errorf("%s sets LANE_TEST_SHARD outside _go-unit.yml's go test script: %q", file, strings.TrimSpace(line))
+			}
+		}
+	}
+	if exports != 1 {
+		t.Errorf("_go-unit.yml's go test script sets LANE_TEST_SHARD on %d lines, want 1", exports)
+	}
+}
+
+func TestTheGoTestStepExportsTheLaneShardOnlyWhenGiven(t *testing.T) {
+	text := workflow(t, "_go-unit.yml")
+	if !regexp.MustCompile(`(?m)^      lane-shard:\n(?:        .+\n)*?        default: ""$`).MatchString(text) {
+		t.Error("_go-unit.yml: its lane-shard input does not default to empty")
+	}
+	if value := stepEnv(t, text, "go test")["LANE_SHARD"]; value != "${{ inputs.lane-shard }}" {
+		t.Errorf("_go-unit.yml: the go test step's own env: does not read lane-shard: LANE_SHARD %q", value)
+	}
+	for _, check := range []struct{ shard, layer, race, stale, want string }{
+		{"", "", "false", "", "unset unset: test -count=1 -timeout 10m ./a"},
+		{"2/3", "", "false", "", "2/3 unset: test -count=1 -timeout 10m ./a"},
+		{"2/3", "os", "true", "", "2/3 os: test -race -count=1 -timeout 10m ./a"},
+		// A shard the runner's environment already holds (an earlier step's $GITHUB_ENV) never reaches go test.
+		{"", "", "false", "1/3", "unset unset: test -count=1 -timeout 10m ./a"},
+		{"3/3", "", "false", "1/3", "3/3 unset: test -count=1 -timeout 10m ./a"},
+	} {
+		dir := t.TempDir()
+		fake := filepath.Join(dir, "bin", "go")
+		writeFile(t, fake, "#!/bin/sh\necho \"${LANE_TEST_SHARD-unset} ${LANE_TEST_LAYER-unset}: $*\" >> \"$FAKE_LOG\"\n")
+		if err := os.Chmod(fake, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{"PACKAGES=./a", "TEST_TIMEOUT=10m", "RACE=" + check.race, "LANE_LAYER=" + check.layer,
+			"LANE_SHARD=" + check.shard}
+		if check.stale != "" {
+			env = append(env, "LANE_TEST_SHARD="+check.stale)
+		}
+		code, calls, output := runStep(t, dir, "_go-unit.yml", "go test", env...)
+		if code != 0 || !slices.Equal(calls, []string{check.want}) {
+			t.Errorf("lane-shard %q, lane-layer %q, race %s, stale shard %q: exit %d, calls %q, want %q: %s", check.shard,
+				check.layer, check.race, check.stale, code, calls, check.want, output)
+		}
+	}
+}

@@ -647,9 +647,16 @@ Without the pinned Go the component builds nothing and links nothing (#308): a m
 installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
 with Go replaces them; a hook line runs loomux when it is there, else nothing (never the former Python notifier, #311). A Rex-only machine needs only
 this component: the Herdr provider is in the same binary. Tests: each package's `*_test.go`, run by `unit-loomux.yml`
-(the lane package in one job, the others in another) and by `on-demand.yml` when dispatched (`scope=linux`
+(the lane package in three jobs, the others in another) and by `on-demand.yml` when dispatched (`scope=linux`
 adds the lane package under `-race`; `scope=macos` runs the packages with macOS code, and with `lane=true`
 the lane package's os test layer only, `LANE_TEST_LAYER=os`, through `_go-unit.yml`'s `lane-layer` input).
+The lane package's three jobs (`loomux-lane`, on-demand's `go-loomux-lane`) each run one shard of its os test layer
+(#505: `LANE_TEST_SHARD=i/3` through `_go-unit.yml`'s `lane-shard` input) and the whole logic layer and pure tests: its
+`testdata/os_shards.txt`, generated from measured timings, puts each os test in one shard, and a test it does not list
+yet runs in the shard its name's hash gives (`TestEveryOSTestRunsInExactlyOneShard`). Unset, every os test runs (the
+workstation gate). Rebalance, after slow tests are added or the shard count changes (then the matrices and
+`.agents/forge.toml`'s job names too), with `LANE_TEST_SHARD_REBALANCE=3 lane-heavy go test -count=1 -timeout 60m -run
+'^TestRebalanceTheOSShards$' ./tools/loomux/internal/lane` (it runs the os layer once to time it).
 
 The engine's closed sets of states are typed strings in `tools/loomux/internal/lane/kinds.go`: `Outcome` (the verdict
 `Judge` gives one observation of a lane) and `Submitted` (what a send's submission showed), so the records and rows
