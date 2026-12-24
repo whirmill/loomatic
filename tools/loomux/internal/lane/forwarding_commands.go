@@ -516,6 +516,7 @@ func ForwardWait(lane string, timeoutMin float64, closeOnDone bool, asName *stri
 		if !isLane(err) {
 			panic(err)
 		}
+		LeftWorking = true // its machine did not answer: the lane may still work (#479)
 		return fmt.Sprintf("%s wait %s on %s: %s. Not a lane result: check %s, then re-arm with %s wait %s.", Tool, lane,
 			target.Label, errText(err), target.Label, Tool, lane), 1, nil
 	}
@@ -659,6 +660,7 @@ collect:
 	for _, item := range finished {
 		where := orDefault(item.label, "this machine")
 		if item.err != "" {
+			LeftWorking = true // that machine's lanes are not watched and may still work (#479)
 			if item.answer == nil && isFirst(item) {
 				messages = append(messages, fmt.Sprintf("%s watch on %s: %s", Tool, where, item.err))
 				if code == -1 {

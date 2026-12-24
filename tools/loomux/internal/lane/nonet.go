@@ -41,10 +41,10 @@ func NoNetLine(lanes ...string) string {
 		shared.PaneStateHook.Flag, subject, Tool)
 }
 
-// startGap is a start's line: an owner-facing lane is nobody's to wait on, and a --mine watch of the caller's that
-// follows the new lane covers it.
-func startGap(lane string, ownerFacing bool) string {
-	if ownerFacing {
+// startGap is a start's line: an owner-facing lane is nobody's to wait on, a --mine watch of the caller's that
+// follows the new lane covers it, and a reroute that resends the lane's brief next says it after that send (resends).
+func startGap(lane string, ownerFacing, resends bool) string {
+	if ownerFacing || resends {
 		return ""
 	}
 	if running := MineCoverage(lane, DeliveryCaller(nil)); running != nil && !running.Settling {
@@ -69,7 +69,8 @@ func waitGap(lane, who string, pending *Pending) string {
 	if !left {
 		return ""
 	}
-	if running := MineCoverage(lane, who); running != nil && !running.Settling {
+	if running := MineCoverage(lane, who); running != nil && !running.Settling && !laneWatchSettling(lane, who,
+		running.PID) { // as Coverage: a --mine watch whose lane marker says it settles covers nothing
 		return ""
 	}
 	return NoNetLine(lane)
@@ -96,12 +97,12 @@ func watchGap(message string) string {
 	return ""
 }
 
-// beforeRearm is a watch's message with line put before its first Re-arm: line, at its end without one: the message
-// still ends with the re-arm command.
+// beforeRearm is a watch's message with line put just before its last Re-arm: line (as watchClosing.sentWhileSettling
+// finds it), at its end without one: the message still ends with the re-arm command.
 func beforeRearm(message, line string) string {
 	lines := splitLines(message)
-	for index, text := range lines {
-		if strings.HasPrefix(text, "Re-arm:") {
+	for index := len(lines) - 1; index >= 0; index-- {
+		if strings.HasPrefix(lines[index], "Re-arm:") {
 			return strings.Join(append(append(append([]string{}, lines[:index]...), line), lines[index:]...), "\n")
 		}
 	}

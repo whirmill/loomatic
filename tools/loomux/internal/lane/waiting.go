@@ -568,6 +568,7 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 	if failure != nil {
 		shown = jsonvalue.Str(failure)
 	}
+	LeftWorking = true // it neither settled nor exited: the lane may still work (#479)
 	return fmt.Sprintf("%s lane %s: the wait failed (%s).%s Inspect the lane and its pane.", MuxLabel(), lane, shown,
 		note), false, nil
 }

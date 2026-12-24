@@ -983,7 +983,7 @@ func WatchMain(args *WatchArgs) (int, error) {
 	if args.TimeoutMin <= 0 {
 		return 0, argError("--timeout-min must be positive")
 	}
-	Delivery = nil
+	Delivery, LeftWorking = nil, false
 	clearCall()
 	who, err := CallerName(CallerEnv(), args.AsName)
 	if err != nil {

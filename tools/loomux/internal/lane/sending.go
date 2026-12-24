@@ -579,6 +579,7 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 		rearm := SentWhileSettling(args.Lane)
 		Log(path, rearm)
 		message += "\n" + rearm
+		LeftWorking = true // the lane works on that send with no wait armed (#479)
 	}
 	if line := waitGap(args.Lane, who, pending); line != "" {
 		Log(path, line)

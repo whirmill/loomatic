@@ -1300,9 +1300,30 @@ decide, and without a report the screen and processes do (`gone`, `blocked` on a
 A prompt is pasted as one input; agy's sign-in is reported as blocked kind `auth` (exit 3, `login_required`). Rex has no notification call: notices are OSC 9 on the
 caller's Rex terminal plus a stderr line, and Program Activity shows each lane's state. Rex runs no hook on a block's
 state, so there is no lane guard: the armed waits are the only safety net (an [advisor's](#advisors) decision or message reaches
-a coordinator only through its armed watch, else at its next wait or watch; status only counts it). Where that net opens, `lane` says so (see
-[lanes nobody waits on](#lane-on-herdr)). On a Rex host (`--machine`, an `ssh://`
+a coordinator only through its armed watch, else at its next wait or watch; status only counts it). Where that net opens, `lane` says so
+([lanes nobody waits on, on Rex](#lanes-nobody-waits-on-on-rex)). On a Rex host (`--machine`, an `ssh://`
 endpoint) the host's `lane` opens the window in its session named like yours. Every rex call uses `--autostart=false`.
+
+#### Lanes nobody waits on, on Rex
+
+Decided 2026-12-24 (#479): a declared gap, no Rex-side notifier. The armed `lane wait` or `watch` is the net: Rex runs no
+server hook on a block's state (capability `pane-state-hook`, [loomux.md](loomux.md#capability-differences)), and an
+emulating supervisor was retired. A Rex-side notifier is reopened only if Rex ships a server hook on a block's state.
+Until then `lane` prints the gap where it opens, keyed on the caller's machine backend lacking `pane-state-hook` (on
+Herdr [laneguard](#lane-on-herdr) is the net and nothing is printed): one line, `Rex runs no hook on a lane's state ...`,
+naming `lane watch --mine`, at most once per command:
+
+- after a `lane start` (not an owner-facing one) and after a `reroute` (once, after its brief's send when it resends one);
+- after a `send --no-wait` that no wait or watch of the caller's covers;
+- when a wait ends with its lane still working: a timeout, a checkpoint, a job notice, a server or machine that did not
+  answer, a send made while it delivered the outcome before;
+- when a watch ends with a `Re-arm: lane watch ...` line (its lanes still to watch: working, or blocked, failed or quiet
+  ones to act on and watch again; the line goes just before that `Re-arm:` line, which stays last), or times out, or a
+  machine it forwarded to did not answer.
+
+A `--mine` watch of the caller's that follows the lane (and is not settling) silences it for a start, a send and an
+ended wait. For a lane on another machine only the caller's machine prints it: a forwarded wait or watch reports
+`left_working` in its trailer. It is a notice: no command exits 69 for it.
 
 ### lane on Herdr
 
@@ -1320,14 +1341,3 @@ next `send`, `wait` or `watch`. The [autoname plugin](herdr.md#naming-every-root
 - a coordinator pane that exits with open lanes, which the next coordinator's `lane status` lists as orphans;
 - a service pane that closes: `loomux-service closed` with `LOOMUX_BACKEND=herdr` notifies with the restart command unless it
   was stopped ([persistent services](herdr.md#persistent-services)).
-
-On Rex (#479, decided 2026-12-24: a declared gap, no Rex-side notifier) the armed `lane wait` or `watch` is the net:
-Rex runs no server hook on a block's state (capability `pane-state-hook`, [loomux.md](loomux.md#capability-differences)),
-and an emulating supervisor was retired. A Rex-side notifier is reopened
-only if Rex ships a server hook on a block's state. Until then the gap is printed where it opens, keyed on the caller's
-backend lacking `pane-state-hook` (on Herdr, laneguard is the net and nothing is printed): one line naming
-`lane watch --mine` (`Rex runs no hook on a lane's state ...`) after a `lane start` (not an owner-facing one), a
-`send --no-wait` that no wait or watch of the caller's covers, and a wait or watch that ends with its lanes still working
-(a timeout, a checkpoint, a job notice, a watch's `Re-arm:` line). A `--mine` watch of the caller's that follows the lane
-silences it for a start, a send and an ended wait. For a lane on another machine the caller's machine prints it, never
-the lane's (a forwarded wait or watch reports `left_working` in its trailer). It is a notice: no command exits 69 for it.
