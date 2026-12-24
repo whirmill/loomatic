@@ -100,7 +100,7 @@ func TestAStructuredQuotaErrorAtStartupRollsBackKeepsTheWorktreeAndWalksOn(t *te
 	if record["kind"] != "agy" || record["cwd"] != tree || record["branch"] != "feat/x" || record["route"].(map[string]any)["index"] != 2.0 ||
 		!isDir(tree) || strings.Join(s.laneBlocks(), ",") != record["pane_id"] || len(markers) != 1 ||
 		markers[0]["key"] != "pi/google-ai-ultra/gemini-4-neon" || markers[0]["source"] != "start" || markers[0]["origin"] != "structured" ||
-		math.Abs(markers[0]["until"].(float64)-(float64(time.Now().Unix())+5*3600+18*60)) > 120 {
+		markers[0]["until"] != nil { // its "Resets in 5h 18m" is no listed template: until cleared (#510 round 3)
 		t.Errorf("%v %v", record, markers)
 	}
 }

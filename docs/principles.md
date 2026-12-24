@@ -411,7 +411,8 @@ was sent, so no running lane moves; the owner's decision, #221); anything
 else (a billing refusal, a missing CLI, a timeout, a crash or a network error) stops the start, and so does every
 entry skipped. `--route N` starts entry N as it is; `--no-fallback`, explicit `--model`/`--effort` and `--resume`
 pin entry 1. Quota markers come only from the very error that failed a lane
-(or that a start's harness came up on before any prompt), matched against that harness's own quota texts: Pi's structured error, which Rex receives as the program status, or the harness's error
+(or that a start's harness came up on before any prompt), matched against that harness's own quota texts: Pi's structured error and agy's
+quota error (without the screen's `⚠`, #503), which Rex receives as the program status, or the harness's error
 line at the bottom of its screen (`config.ERROR_LINE`), which must start with the harness's glyph (agy's `⚠`,
 Codex's `■`, Claude's `⎿`), so never the lane's prose or the indented lines of its tools' output; or from
 `lane quota mark` by hand. How each text was verified is written beside it in `quota.DETECTORS`: agy's banner,
@@ -423,8 +424,14 @@ first output line starts with Claude's usage-limit text, on the last lines of a 
 bound: that screen already makes the lane FAILED without any marker, and the marker only moves the next
 `lane start --role` past that route to the next one you declared, with a `FALLBACK:` line naming it; the remedy is
 `lane quota clear claude`. A test names it as the known residual, so a change to it is a deliberate one. A marker holds
-until the reset time the message gives (at most 35 days), else for its class: a usage window 5 h, a monthly
-allowance 24 h, a pay-per-use key out of credits until `lane quota clear`; a per-minute throttle sets none.
+until the reset the message states (#480), read only from the messages `quota.go` lists (agy's banner, Claude's weekly
+limit), each matched in full with its fields range-checked and its zone byte for byte in a checked-in tz table (#510):
+never a guess. The latest the message states wins, held at least 5 min and never cut short; one further than its limit
+allows is unknown. Any other message, or one with a reset no listed form reads, holds it until `lane quota clear`,
+whatever its class. A marker keeps each limit it records (a short window, a weekly quota) with its own reset, and the
+later reset holds the route; only a newer message of the same limit replaces that limit's hold until cleared, and
+nothing else shortens a marker. A hold until cleared says so where it skips a route, naming `lane quota clear`, and
+`lane quota` shows the harness's message. A per-minute throttle sets none.
 `lane quota` shows each marker's source and the exact line. Markers may come from the screen's error line by your
 decision (#221), since a false marker only moves a start to a route you declared, and says so. A start on any entry
 but 1 prints one `FALLBACK:` line naming every skip and the route taken once it runs

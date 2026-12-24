@@ -20,7 +20,7 @@ func Survey(role string, chain []Route, billing Billing, path string) *jsonvalue
 		var why string
 		switch {
 		case marker != nil && walk:
-			why = "skipped: quota marker until " + UntilText(marker.Value("until"), nil)
+			why = "skipped: quota marker " + HoldText(marker)
 		case jsonvalue.Eq(bill.Value("verdict"), "refused"):
 			why = "stops the start: billing refused"
 		case marker != nil:

@@ -704,13 +704,38 @@ effort = "high"
   names its authors (`--for`/`--author`), whose vendor's entries it skips or refuses
   ([tests and review](#tests-and-review), #415).
 - **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
-  set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
-  Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
-  limit`, Claude `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
+  set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (the error Rex's root
+  record holds for Pi and agy, agy's without the screen's `⚠` (#503), or the harness error line that made it FAILED:
+  agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage limit`, Claude `⎿ You've hit your weekly limit`
+  (weekly), `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
   startup; never from prose, indented tool output or a throttle (one known residual, a Claude tool result shown after
-  the same `⎿`: [principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)). A marker holds until the reset the message names (5 min to 35
-  days), else 5 h (`LANE_QUOTA_HOURS`) for a window, 24 h monthly, until cleared for credit. `lane quota mark <role|key>
-  [--hours N | --until <ISO> | --until-cleared]` and `lane quota clear [<role|key>]` set and lift one.
+  the same `⎿`: [principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)). A lane on
+  another machine is judged there and its marker written here, on the coordinator's machine, whose `lane route` walks
+  the next start; its failure stays in its assignment record there, which `lane reroute` reads.
+- **A marker holds until the reset its message states, in the listed messages only** (#480, #510): a reset is read only
+  from a message `quota.go`'s `resetTemplates` lists, each matched in full (the record's `msg` on Rex, the screen's
+  error line; each line a unit, after outer spaces and the harness's glyph), its fields range-checked. The list: agy's
+  `Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.` (Go's
+  duration format; screen and Rex record), Claude's weekly `You've hit your weekly limit · resets 12am (Europe/Rome)`
+  and its date form `… resets Dec 27 at 11pm (Europe/Rome)` (seen in `/usage`, not yet in a quota error). A clock time
+  is the next such moment in the zone it names, which must be byte for byte in the checked-in tz table
+  (`quota_zones.go`: UTC and `Area/Location` names, no abbreviation, offset or other casing), and a repeated DST hour
+  takes its later instant. A reset is held at least 5 min, never cut short; a matched unit with a field out of range or
+  a reset further than its limit allows (agy 7 days, Claude's weekly 8) makes the message's reset unknown, and the
+  latest of a message's units wins. **Any other message holds until cleared**, whatever its class: Codex's, Pi's,
+  Claude's short window, a reworded or wrapped banner, and a message whose unread units name a reset (`reset`, `try
+  again`), read joined with their spaces collapsed, so a `try again` split across lines or by a tab still counts (fail
+  closed; a new form becomes a row from its recorded sample). A marker keeps each
+  limit it records (`limits`: a short window, a weekly or monthly quota, a credit), each with its own reset, the later
+  of two of the same limit: while two are spent the later reset holds the route, and a marker taken from a forwarded
+  wait or watch is merged so with the one here. Only a newer message of the same limit replaces that limit's hold until
+  cleared: with the reset it states (the owner, #480), or with none, as the newer hold; nothing else shortens a marker
+  (not another limit's reset, an older message, nor a hand hold). A hold until cleared is loud: `lane route` and a
+  start's skip say `held until cleared` and name `lane quota clear <key>` and `lane quota mark <key> --until <ISO>`, and
+  `lane quota` shows the harness's message (its line only, at most 300 runes). Routes keep their own markers: agy's and
+  Pi's Gemini routes count apart (the owner, #480), and agy's message does not say which of its buckets (5-hour or
+  weekly) ran out. `lane quota mark <role|key> [--hours N | --until <ISO> | --until-cleared]` (default
+  `LANE_QUOTA_HOURS`) sets one by hand, replacing the route's marker, and `lane quota clear [<role|key>]` lifts one.
 - **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
   machine. It needs a recorded quota failure (else `--reason TEXT`) of a `--role` lane and a free later entry, never
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
@@ -1230,7 +1255,7 @@ A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools 
 | `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
 | `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
 | `LANE_PRUNE_DAYS` | 14 | the retention of closed lanes' archived directories (`lane prune`, `close`) |
-| `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
+| `LANE_QUOTA_HOURS` | 5 | `lane quota mark`'s hold without `--hours`, `--until` or `--until-cleared` (a message's marker never takes it) |
 | `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
 
 `lane-heavy` reads its own three: `LANE_HEAVY_DIR` (the slot directory), `LANE_HEAVY_MAX` (slots, default `max(2,

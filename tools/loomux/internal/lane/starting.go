@@ -203,8 +203,7 @@ func absPath(path string) string {
 
 // MarkerText is why a quota marker skips a route.
 func MarkerText(marker *jsonvalue.Object) string {
-	return fmt.Sprintf("quota marker %s until %s (%s quota clear %s lifts it)", jsonvalue.Str(marker.Value("key")),
-		UntilText(marker.Value("until"), nil), Tool, jsonvalue.Str(marker.Value("key")))
+	return fmt.Sprintf("quota marker %s %s", jsonvalue.Str(marker.Value("key")), HoldText(marker))
 }
 
 // skip is one entry a walk skipped, with why.
