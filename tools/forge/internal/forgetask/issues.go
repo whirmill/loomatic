@@ -347,8 +347,9 @@ func (a *app) openPR(repo *Repo, args *Args) ([]string, error) {
 		raise(osErrorKind(readErr), "%s", pyOSError(readErr))
 	}
 	body := translateNewlines(string(data))
-	if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(link) + `\b`).MatchString(body) {
-		body = strings.TrimRight(body, "\n") + "\n\n" + link + "\n"
+	// First, where it is never code: linkLineNumbers always reads the first line.
+	if first, _, _ := strings.Cut(body, "\n"); first != link {
+		body = link + "\n\n" + body
 	}
 	handle, createErr := os.CreateTemp(a.tempDir(), "tmp*.md")
 	if createErr != nil {

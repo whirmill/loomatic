@@ -91,6 +91,7 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 		"CRLF fence":                          {"```\r\nCloses #7\r\n```\r\nCloses #8\r\n", none},
 		"after a fence":                       {"```\nx\n```\nCloses #8", none},
 		"unclosed fence":                      {"```\nCloses #7", none},
+		"bare CR before fence":                {"x\r```\nCloses #8", none},
 		"shorter run does not close":          {"````\n```\nCloses #7\n````\nCloses #8", none},
 		"other character":                     {"```\n~~~\nCloses #7\n```", none},
 		"indented run is content":             {"```\n    ```\nCloses #7\n```\nCloses #8", none},
@@ -167,7 +168,7 @@ func TestIntegratedNumbersReadsTheLinkOpenWrites(t *testing.T) {
 	}{
 		{"## Outcome\n\nDo it.\n", nil, []int{7}},
 		{"## Outcome\n\nDo it.\n", []string{"--closes"}, []int{7}},
-		{"## Outcome\n\n```\nx\n```\n", nil, nil}, // the accepted miss, until #488 writes the link first
+		{"## Outcome\n\n```\nx\n```\n", nil, []int{7}}, // read although a fence follows: the link is first
 	} {
 		f := newFixture(t)
 		f.edit(func(state jsonMap) { delete(state["prs"].(jsonMap), "9") })

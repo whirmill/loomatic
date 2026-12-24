@@ -42,14 +42,19 @@ var helpTexts = []struct{ name, text string }{
         which belongs to the release. Already in that status: nothing is done
         (no comment either) and it says so. It needs a linked Project.`},
 	{`open`, `open    Open a draft PR for the current branch, which must already be pushed
-        to the owning remote, with a ` + "`" + `Refs #N` + "`" + ` (or ` + "`" + `Closes #N` + "`" + `) line, and
-        comment its link on the issue. An open PR for the branch is reused.
+        to the owning remote, and comment its link on the issue. The body's first
+        line is ` + "`" + `Refs #N` + "`" + ` (or ` + "`" + `Closes #N` + "`" + `), then a blank line and --body-file;
+        nothing is added when its first line is already exactly that. An open
+        PR for the branch is reused.
         The base is --base, else the configured ` + "`" + `develop` + "`" + ` branch, else the
         default branch (a develop -> default promotion PR is opened by hand).
         PRs are not added to the Project.`},
 	{`ready`, `ready   Run only after the user asked for review: mark the draft PR ready,
-        move every issue it closes or refers to (` + "`" + `Refs #N` + "`" + `) to the ` + "`" + `ready` + "`" + `
-        status, and comment the PR link on them.`},
+        move the issues it links to the ` + "`" + `ready` + "`" + ` status and comment the
+        PR link on them. Into the configured ` + "`" + `develop` + "`" + ` branch the
+        issues are those GitHub lists as closing and those the body's link
+        lines name, read as finish reads them (see finish); into any other,
+        those GitHub lists as closing and every ` + "`" + `Refs #N` + "`" + ` in the body.`},
 	{`finish`, `finish  Run only after the user asked to finish this PR. In order, stopping at
         the first step that needs a human:
           1. the PR targets the default branch (or the configured ` + "`" + `develop` + "`" + `
