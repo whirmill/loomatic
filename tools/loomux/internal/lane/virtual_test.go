@@ -216,13 +216,10 @@ func TestAVirtualEnginesEventStreamWaitsOnTheClockForAnEventOrItsWaker(t *testin
 		if event, _ := stream.Next(60); event != nil || time.Since(start) != time.Second {
 			t.Errorf("woken: %v after %v, want nil after 1s", event, time.Since(start))
 		}
-		go func() {
-			time.Sleep(2 * time.Second)
-			e.fake.Pending = append(e.fake.Pending, &provider.Event{Kind: "changed", Panes: []string{pane}})
-		}()
+		e.fake.Pending = append(e.fake.Pending, &provider.Event{Kind: "changed", Panes: []string{pane}})
 		start = time.Now()
-		if event, _ := stream.Next(60); event == nil || time.Since(start) > 2*time.Second+seconds(virtualStreamPollS) {
-			t.Errorf("an event: %v after %v", event, time.Since(start))
+		if event, _ := stream.Next(60); event == nil || time.Since(start) != 0 {
+			t.Errorf("a pending event: %v after %v, want it at once", event, time.Since(start))
 		}
 	})
 }
