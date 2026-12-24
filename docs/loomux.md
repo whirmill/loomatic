@@ -648,7 +648,8 @@ installed, the former Python launchers and `~/.local/lib/mux` included (leftover
 with Go replaces them; a hook line runs loomux when it is there, else nothing (never the former Python notifier, #311). A Rex-only machine needs only
 this component: the Herdr provider is in the same binary. Tests: each package's `*_test.go`, run by `unit-loomux.yml`
 (the lane package in one job, the others in another) and by `on-demand.yml` when dispatched (`scope=linux`
-adds the lane package under `-race`; `scope=macos` runs the packages with macOS code, the lane package with `lane=true`).
+adds the lane package under `-race`; `scope=macos` runs the packages with macOS code, and with `lane=true`
+the lane package's os test layer only, `LANE_TEST_LAYER=os`, through `_go-unit.yml`'s `lane-layer` input).
 
 The engine's closed sets of states are typed strings in `tools/loomux/internal/lane/kinds.go`: `Outcome` (the verdict
 `Judge` gives one observation of a lane) and `Submitted` (what a send's submission showed), so the records and rows

@@ -2,8 +2,9 @@
 # 7f, #174): `gh workflow run on-demand.yml [--ref develop] [-f scope=...] [-f lane=true]`. It tests the dispatched ref.
 # When to run which scope: docs/orchestration.md, the develop flow; never a required check.
 # - scope=macos (the default): the macOS subset. go-darwin runs the Go packages with darwin-only code
-#   (tests/repo/ci_on_demand_test.go computes them from the tree), the lane package only with lane=true; verify-macos
-#   installs into a clean fixture home and runs `installer/sync verify` on it (pr-gate does the same on Ubuntu).
+#   (tests/repo/ci_on_demand_test.go computes them from the tree), the lane package only with lane=true and then only its
+#   os test layer (LANE_TEST_LAYER=os, #468: its logic layer has no platform code to test); verify-macos installs into
+#   a clean fixture home and runs `installer/sync verify` on it (pr-gate does the same on Ubuntu).
 # - scope=linux: every unit on Ubuntu, one job each through the same reusable workflows the pull request workflows call
 #   (loomux in its two shards and its lane package under -race too), and go-core: the Go module's shared packages, the
 #   test kits and the repository tests.
@@ -25,7 +26,7 @@ on:
         options: [macos, linux, full]
         default: macos
       lane:
-        description: "With scope=macos: also the loomux lane package (about 15 minutes more)"
+        description: "With scope=macos: also the loomux lane package's os test layer (about 15 minutes more)"
         required: false
         type: boolean
         default: false
@@ -42,7 +43,7 @@ jobs:
   # The macOS subset: the packages holding darwin-only code (a *_darwin*.go file, a darwin build tag, runtime.GOOS) or
   # whose tests drive macOS-only tools (rexappsettings), with go-core's. tests/repo/ci_on_demand_test.go fails when a
   # package with darwin code is neither here nor in its commented exceptions. The lane package, most of the time, only
-  # when asked.
+  # when asked, and only its os test layer (lane-layer, a literal; no other package reads it).
   go-darwin:
     name: go-darwin (macos-latest)
     if: inputs.scope == 'macos'
@@ -58,6 +59,7 @@ jobs:
         ./tools/loomux/internal/pty
         ./tools/loomux/internal/shared
         ${{ inputs.lane && './tools/loomux/internal/lane' || '' }}
+      lane-layer: os
       os: macos-latest
       node: true
       test-timeout: "25m"

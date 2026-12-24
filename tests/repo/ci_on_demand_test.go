@@ -3,13 +3,14 @@ package repo
 // on-demand.yml (#459): CI beyond the pull request workflows runs only when dispatched, never on a schedule, and macOS
 // only on the standard (free) runner. Its triggers and inputs, the jobs each scope runs, every workflow's runner labels,
 // no input inside a script, the macOS jobs' timeouts, and the macOS subset (go-darwin), which covers every package
-// directory with darwin code, computed from the tree. The units' coverage of scope=full: ci_paths_test.go.
+// directory with darwin code, computed from the tree, and runs the lane package's os test layer only (#468). The units' coverage of scope=full: ci_paths_test.go.
 
 import (
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -410,7 +411,7 @@ func TestTheDarwinCodeFinderSeesEachForm(t *testing.T) {
 // A new one is a decision: the package then runs on macOS only in scope=full.
 var darwinSubsetExceptions = map[string]string{
 	"tools/engram/internal/memory": "runtime.GOOS only picks the release archive from a table (binary.go)",
-	"tools/loomux/internal/lane":   "most of the macOS time: the lane input adds it",
+	"tools/loomux/internal/lane":   "most of the macOS time: the lane input adds it (its os test layer)",
 }
 
 // laneExpression is the end of go-darwin's packages: the lane package behind its input.
@@ -463,6 +464,74 @@ func TestTheMacOSSubsetCoversEveryPackageWithDarwinCode(t *testing.T) {
 	for _, item := range append(slices.Clone(goCorePackages), "./tools/helpers/internal/rexappsettings") {
 		if !slices.Contains(patterns, item) {
 			t.Errorf("go-darwin does not run %s", item)
+		}
+	}
+}
+
+// runsLanePackage is whether a job's go test patterns reach the lane package, behind an input's expression too.
+func runsLanePackage(job ciJob) bool {
+	return slices.ContainsFunc(strings.Fields(job.inputs["packages"]), func(item string) bool {
+		base, recursive := strings.CutSuffix(strings.TrimPrefix(strings.Trim(item, "'"), "./"), "/...")
+		return base == "tools/loomux/internal/lane" || recursive && within("tools/loomux/internal/lane", base)
+	})
+}
+
+func TestTheMacOSScopeRunsTheLanePackagesOSLayerOnly(t *testing.T) {
+	// #468: the logic layer (the in-process engine on virtual time) has no platform code to test on macOS.
+	jobs := 0
+	for _, job := range scopeJobs(t, "macos")["macos-latest"] {
+		if !runsLanePackage(job) {
+			continue
+		}
+		jobs++
+		layer := job.inputs["lane-layer"]
+		if strings.Contains(layer, "${{") {
+			t.Errorf("%s: lane-layer is not a literal: %q", job.id, layer)
+		} else if layer != "os" {
+			t.Errorf("%s runs the lane package without the os layer: lane-layer %q", job.id, layer)
+		}
+	}
+	if jobs == 0 {
+		t.Error("no scope=macos job runs the lane package")
+	}
+	// Everywhere else the lane package runs whole: the pull request workflow, scope=linux and scope=full.
+	others := ciJobs(t, workflow(t, "unit-loomux.yml"), "unit-loomux.yml")
+	for _, scope := range []string{"linux", "full"} {
+		for _, on := range scopeJobs(t, scope) {
+			others = append(others, on...)
+		}
+	}
+	for _, job := range others {
+		if layer, set := job.inputs["lane-layer"]; set {
+			t.Errorf("%s runs one layer of the lane package: lane-layer %q", job.id, layer)
+		}
+	}
+}
+
+func TestTheGoTestStepExportsTheLaneLayerOnlyWhenGiven(t *testing.T) {
+	text := workflow(t, "_go-unit.yml")
+	if !regexp.MustCompile(`(?m)^      lane-layer:\n(?:        .+\n)*?        default: ""$`).MatchString(text) {
+		t.Error("_go-unit.yml: its lane-layer input does not default to empty")
+	}
+	if !slices.Contains(codeLines(text), "          LANE_LAYER: ${{ inputs.lane-layer }}") {
+		t.Error("_go-unit.yml: the go test step does not read lane-layer")
+	}
+	for _, check := range []struct{ layer, race, want string }{
+		{"", "false", "unset: test -count=1 -timeout 10m ./a ./b"},
+		{"os", "false", "os: test -count=1 -timeout 10m ./a ./b"},
+		{"", "true", "unset: test -race -count=1 -timeout 10m ./a ./b"},
+		{"os", "true", "os: test -race -count=1 -timeout 10m ./a ./b"},
+	} {
+		dir := t.TempDir()
+		fake := filepath.Join(dir, "bin", "go")
+		writeFile(t, fake, "#!/bin/sh\necho \"${LANE_TEST_LAYER-unset}: $*\" >> \"$FAKE_LOG\"\n")
+		if err := os.Chmod(fake, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		code, calls, output := runStep(t, dir, "_go-unit.yml", "go test", "PACKAGES=./a ./b", "TEST_TIMEOUT=10m",
+			"RACE="+check.race, "LANE_LAYER="+check.layer)
+		if code != 0 || !slices.Equal(calls, []string{check.want}) {
+			t.Errorf("lane-layer %q, race %s: exit %d, calls %q, want %q: %s", check.layer, check.race, code, calls, check.want, output)
 		}
 	}
 }
