@@ -10,20 +10,24 @@
 # minor (a plan stage), one whose title is a Conventional Commit `fix` (`fix: ...`, `fix(scope): ...`) the patch.
 # Release notes: GitHub's generated notes, the pull requests merged since that tag, after a line naming the promotion.
 #
-# Build: native GitHub-hosted runners only (darwin-arm64, linux-amd64, linux-arm64; no emulation, no cross-compiled
-# darwin), the Go pinned in installer/mise.toml without any cache (a release never builds from a restored module or
-# build cache), the modules downloaded and checked against go.sum, every Go command installer/manifest.toml builds
-# (COMMANDS) and the names it links to them (LINKS), plus the installer loomatic-sync; tests/repo/release_workflow_test.go
-# checks both lists against the manifest. Assets: one loomatic-<version>-<os>-<arch>.tar.gz per platform (one
-# top-level directory with bin/ inside, the layout mise's github: backend strips and puts on PATH), SHA256SUMS in
-# sha256sum's format, and a build provenance attestation of each archive. Each build leg uploads only its platform's
-# archive and checksum; attest and release each download every platform's artifact into its own directory and check
-# that they are exactly the three archives of the version, each matching its checksum, before attesting or publishing
-# anything, and release publishes only a SHA256SUMS byte for byte the one attest checked. The archive is reproducible:
-# fixed modes and mtimes (the commit's time), umask 022, numeric owner 0, sorted ustar entries, gzip -n; the reproduce
-# job rebuilds linux-amd64 from the same commit with the same steps (YAML aliases of the build's), downloads the
-# published archive and compares it byte for byte with the rebuild and SHA256SUMS, and verifies its attestation for
-# this commit.
+# Build: GitHub-hosted Ubuntu runners only, never macOS (#482, owner): linux-amd64 and linux-arm64 on their native
+# runners, darwin-arm64 cross-compiled on ubuntu-24.04 (CGO off, GOOS and GOARCH explicit), so a promotion's release
+# never waits on the scarce free macOS runner. The cross-compiled darwin-arm64 binaries of v0.13.0 are byte for byte the
+# ones its macos-15 leg built (#482; only the archive's tar headers differed, bsdtar's against GNU tar's). No emulation.
+# The dispatched on-demand job release-smoke-macos (scope=macos) runs a release's darwin-arm64 archive on macos-latest;
+# nothing in this workflow waits on macOS. The Go pinned in installer/mise.toml without any cache (a release never
+# builds from a restored module or build cache), the modules downloaded and checked against go.sum, every Go command
+# installer/manifest.toml builds (COMMANDS) and the names it links to them (LINKS), plus the installer loomatic-sync;
+# tests/repo/release_workflow_test.go checks both lists against the manifest. Assets: one
+# loomatic-<version>-<os>-<arch>.tar.gz per platform (one top-level directory with bin/ inside, the layout mise's
+# github: backend strips and puts on PATH), SHA256SUMS in sha256sum's format, and a build provenance attestation of each
+# archive. Each build leg uploads only its platform's archive and checksum; attest and release each download every
+# platform's artifact into its own directory and check that they are exactly the three archives of the version, each
+# matching its checksum, before attesting or publishing anything, and release publishes only a SHA256SUMS byte for byte
+# the one attest checked. The archive is reproducible: fixed modes and mtimes (the commit's time), umask 022, numeric
+# owner 0, sorted ustar entries by GNU tar, gzip -n; the reproduce job rebuilds linux-amd64 and darwin-arm64 on
+# ubuntu-24.04 from the same commit with the same steps (YAML aliases of the build's), downloads each published archive
+# and compares it byte for byte with the rebuild and SHA256SUMS, and verifies its attestation for this commit.
 #
 # Permissions: none at the top; per job only what it needs (contents: write only in release, id-token and
 # attestations: write only in attest). One release at a time (the concurrency group, never cancelling one in
@@ -147,8 +151,9 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # Cross-compiled (#482): the package step sets GOOS and GOARCH from the platform.
           - platform: darwin-arm64
-            runner: macos-15
+            runner: ubuntu-24.04
           - platform: linux-amd64
             runner: ubuntu-24.04
           - platform: linux-arm64
@@ -183,12 +188,13 @@ jobs:
         name: Build and package
         run: |
           set -euo pipefail
-          # Fixed modes whatever the caller's umask: macOS symlinks take theirs from it (chmod below sets the rest).
+          # Fixed modes whatever the caller's umask (chmod below sets them; Linux symlinks are always 0777).
           umask 022
-          # Native only: the runner's own platform, never a cross-compiled or emulated one.
-          native="$(go env GOOS)-$(go env GOARCH)"
-          if [ "$native" != "$PLATFORM" ]; then
-            echo "::error::this runner builds $native, not $PLATFORM"
+          # The platform's GOOS and GOARCH, explicit (darwin-arm64 is cross-compiled, #482), checked against go's own.
+          export GOOS="${PLATFORM%-*}" GOARCH="${PLATFORM#*-}"
+          target="$(go env GOOS)-$(go env GOARCH)"
+          if [ "$target" != "$PLATFORM" ]; then
+            echo "::error::go builds $target, not $PLATFORM"
             exit 1
           fi
           name="loomatic-$VERSION-$PLATFORM"
@@ -196,9 +202,8 @@ jobs:
           out="$RUNNER_TEMP/out"
           rm -rf "$stage" "$out"
           mkdir -p "$stage/$name/bin" "$out"
-          goos="${PLATFORM%-*}"
           while read -r command package only; do
-            if [ -z "$command" ] || { [ -n "$only" ] && [ "$only" != "$goos" ]; }; then
+            if [ -z "$command" ] || { [ -n "$only" ] && [ "$only" != "$GOOS" ]; }; then
               continue
             fi
             go build -trimpath -buildvcs=false -o "$stage/$name/bin/$command" "./$package"
@@ -214,22 +219,18 @@ jobs:
           stamp="$(TZ=UTC0 git log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd HEAD)"
           find "$stage/$name" -exec env TZ=UTC0 touch -h -t "$stamp" {} +
           (cd "$stage" && find "$name" -print | LC_ALL=C sort) >"$RUNNER_TEMP/entries"
+          # GNU tar only (Ubuntu's): another tar encodes the same entries' headers differently (bsdtar did, #482).
           case "$(tar --version 2>/dev/null)" in
-            *"GNU tar"*)
-              tar --format=ustar --no-recursion --owner=0 --group=0 --numeric-owner \
-                -C "$stage" -T "$RUNNER_TEMP/entries" -cf "$RUNNER_TEMP/$name.tar" ;;
+            *"GNU tar"*) ;;
             *)
-              COPYFILE_DISABLE=1 tar --format=ustar --no-recursion --uid 0 --gid 0 --uname "" --gname "" \
-                --no-xattrs --no-acls --no-fflags --no-mac-metadata \
-                -C "$stage" -T "$RUNNER_TEMP/entries" -cf "$RUNNER_TEMP/$name.tar" ;;
+              echo "::error::not GNU tar: the archive would not be the one the reproduce job rebuilds"
+              exit 1 ;;
           esac
+          tar --format=ustar --no-recursion --owner=0 --group=0 --numeric-owner \
+            -C "$stage" -T "$RUNNER_TEMP/entries" -cf "$RUNNER_TEMP/$name.tar"
           gzip -n -9 -c "$RUNNER_TEMP/$name.tar" >"$out/$name.tar.gz"
           cd "$out"
-          if command -v sha256sum >/dev/null; then
-            sha256sum "$name.tar.gz" >"$name.tar.gz.sha256"
-          else
-            shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256"
-          fi
+          sha256sum "$name.tar.gz" >"$name.tar.gz.sha256"
           cat "$name.tar.gz.sha256"
           tar -tvzf "$name.tar.gz"
 
@@ -349,16 +350,21 @@ jobs:
             "archives/archive-linux-arm64/loomatic-$VERSION-linux-arm64.tar.gz" \
             SHA256SUMS
 
+  # darwin-arm64 too, the cross-compiled leg (#482), on the build's own runner; linux-arm64 is built natively only.
   reproduce:
-    name: reproduce (linux-amd64)
+    name: reproduce (${{ matrix.platform }})
     needs: [plan, release]
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [darwin-arm64, linux-amd64]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       attestations: read
     env:
-      PLATFORM: linux-amd64
+      PLATFORM: ${{ matrix.platform }}
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - *checkout
