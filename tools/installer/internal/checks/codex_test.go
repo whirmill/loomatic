@@ -120,7 +120,7 @@ func TestCodexContractBudget(t *testing.T) {
 	root := codexRoot(t)
 	contract := filepath.Join(root, codexDir, "AGENTS.md")
 	writeText(t, contract, readText(t, contract)+strings.Repeat("x", AgentsMaxBytes))
-	if problems := CodexAgentsSourceProblems(root); !anyContains(problems, "below 6400 B") {
+	if problems := CodexAgentsSourceProblems(root); !anyContains(problems, "below 6500 B") {
 		t.Fatalf("%q", problems)
 	}
 }

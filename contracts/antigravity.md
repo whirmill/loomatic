@@ -1,6 +1,6 @@
-# Antigravity CLI root working contract
+# Antigravity CLI contract
 
-Native Antigravity CLI (`agy`) on the user's Google account {{runtime.antigravity}}; check with /model and
+Antigravity CLI (`agy`) on the user's Google account {{runtime.antigravity}}; check /model and
 /usage. Never connect a Google Cloud project, Pay As You Go, AI credits, API
 keys, xhigh/max effort or automatic model/provider fallback without an explicit
 user decision.
@@ -24,7 +24,7 @@ with `--foreground` in an async run_command.
 
 {{common/forge.md}}
 
-## Context and memory
+## Memory
 
 {{common/memory.md}}
 Before ending long work, pipe a summary to `loomem checkpoint`. Honor
