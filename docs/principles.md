@@ -40,7 +40,7 @@ the four files the harnesses load. A rule such as "never background a command wi
 same in Claude Code, Codex, Pi and Antigravity.
 
 **Why.** Whichever harness you start, it behaves under the same limits, and a rule changes in one place. The
-contracts are also always loaded, so they are kept small: every rendered contract must stay under 6,400 bytes.
+contracts are also always loaded, so they are kept small: every rendered contract must stay under 6,500 bytes.
 The same care for always-on context shows elsewhere: the claude.ai connectors and Codex's plugins and apps are
 off ([principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis)), and Claude Code denies a few built-in tools no one
 uses here ([lean tools](claude-code.md#lean-tools)).

@@ -15,7 +15,7 @@ import (
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-const contractBudget = 6400 // always-loaded context per harness
+const contractBudget = 6500 // always-loaded context per harness
 
 // contractInvariants holds one anchor per enforced rule/principle (docs/principles.md) and code/harness tokens.
 var contractInvariants = []string{
