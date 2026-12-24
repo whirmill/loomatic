@@ -212,7 +212,7 @@ type Tracker struct {
 	// or blocked is then still the send before's turn, so only the hold's end lifts it.
 	HoldFirm bool
 	// Listening is a wait's or watch's tracker of an advisor lane (#470): it keeps following it once its result was
-	// delivered, for the decision or alert it records next.
+	// delivered, for the decision, message or alert it records next.
 	Listening bool
 }
 

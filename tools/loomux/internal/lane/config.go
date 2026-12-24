@@ -190,15 +190,24 @@ const (
 )
 
 // CheckpointKinds are a checkpoint's kinds, the default first. A decision (#470) carries the owner's own words, quoted
-// by an advisor lane: the only kind an advise-class lane records besides an alert (AdviseKinds), and only there.
-var CheckpointKinds = []string{"summary", "question", "alert", "decision"}
+// by an advisor lane, and a message (#504) the owner's request to send the coordinator one, quoted: with an alert, the
+// only kinds an advise-class lane records (AdviseKinds), and a decision and a message only there (AdvisorOnlyKinds).
+var CheckpointKinds = []string{"summary", "question", "alert", "decision", "message"}
 
 // Decision is the checkpoint kind of an owner's decision an advisor relays.
 const Decision = "decision"
 
-// AdviseKinds are the checkpoint kinds an advise-class lane records: only a decision or an alert goes to the
-// coordinator from an advisor (nothing before a decision: no summary of a preference, a draft or progress).
-var AdviseKinds = []string{Decision, "alert"}
+// Message is the checkpoint kind of a message an advisor sends the coordinator on the owner's explicit request, their
+// request quoted (#504): no decision, no authority.
+const Message = "message"
+
+// AdviseKinds are the checkpoint kinds an advise-class lane records: only a decision, a message the owner asked for or
+// an alert goes to the coordinator from an advisor (nothing before a decision: no summary of a preference, a draft or
+// progress).
+var AdviseKinds = []string{Decision, Message, "alert"}
+
+// AdvisorOnlyKinds are the checkpoint kinds only an advise-class lane records.
+var AdvisorOnlyKinds = []string{Decision, Message}
 
 const AsyncRefusal = "refused: this runs as `... &` inside a compound shell command (SIGINT and SIGQUIT are ignored, " +
 	"as a shell starts an asynchronous list), so its outcome would wake nobody: the harness wakes on " +

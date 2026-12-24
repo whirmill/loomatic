@@ -239,7 +239,7 @@ func Finished(view *View, lane, path string, marker *jsonvalue.Object, note stri
 		news := CheckpointNews(spec)
 		if items, _ := jsonvalue.List(news.Value("texts")); len(items) > 0 {
 			texts = items
-			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
+			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(lane, texts))
 			counts = merge(spec, jsonvalue.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
 		}
 	}

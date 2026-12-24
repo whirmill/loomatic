@@ -35,9 +35,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges;
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
    one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance;
-   an advisor root or lane (`--role advisor`) advises and relays the owner's decisions, holds no authority and is no
-   reviewer, and the user may be expected in two panes they chose (an advisor's, an owner-facing coordinator lane's:
-   #470, owner). Rex and Herdr
+   an advisor root or lane (`--role advisor`) advises and relays the owner's decisions, and a message only on their
+   explicit request (#504, owner), holds no authority and is no reviewer, and the user may be expected in two panes
+   they chose (an advisor's, an owner-facing coordinator lane's: #470, owner). Rex and Herdr
    are peers in code, not in installs (goal, #141; no built-in default backend): core orchestration changes land on
    both through the provider interface, tested on both fakes; a native extra goes in `docs/loomux.md`'s capability
    table, and a command needing it on the other backend exits 69 naming the gap (in code for `loomux-service closed`;

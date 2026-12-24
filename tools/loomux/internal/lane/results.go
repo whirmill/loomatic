@@ -254,7 +254,7 @@ func untoldCheckpoints(found *View) *jsonvalue.Object {
 		defer recoverLane()
 		news := CheckpointNews(spec)
 		if texts, _ := jsonvalue.List(news.Value("texts")); len(texts) > 0 {
-			fmt.Fprintf(stdout, "Checkpoints since the send: %s.\n", CheckpointText(texts))
+			fmt.Fprintf(stdout, "Checkpoints since the send: %s.\n", CheckpointText(found.Target, texts))
 			counts = merge(spec, jsonvalue.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
 		}
 	}()

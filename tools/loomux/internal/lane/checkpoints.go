@@ -135,22 +135,60 @@ func CheckpointNews(spec *jsonvalue.Object) *jsonvalue.Object {
 // confirmed with them).
 const DecisionLabel = "OWNER DECISION (relayed by an advisor): "
 
-// DecisionText is a checkpoint's text as an outcome tells it: a decision's headed by DecisionLabel.
+// MessageLabel heads a message checkpoint's text wherever a wait or a watch tells it (#504): sent by an advisor on the
+// owner's explicit request, their request quoted; no decision and no authority.
+const MessageLabel = "ADVISOR MESSAGE (at the owner's request; no decision, no authority): "
+
+// DecisionText is a checkpoint's text as an outcome tells it: a decision's headed by DecisionLabel, a message's by
+// MessageLabel.
 func DecisionText(text, kind string) string {
-	if kind == Decision {
+	switch kind {
+	case Decision:
 		return DecisionLabel + text
+	case Message:
+		return MessageLabel + text
 	}
 	return text
 }
 
-// CheckpointText is the texts joined for an outcome.
-func CheckpointText(texts []any) string {
-	var parts []string
-	for _, text := range texts {
-		parts = append(parts, cut(collapseSpaces(jsonvalue.Str(text)), 500))
+// CheckpointText is lane's checkpoint texts as an outcome tells them. An advisor lane's are each told in full, one per
+// line: every one is marked told (#509 review). Another lane's are each cut at 500 runes and all at 1500, a cut
+// named with how many it reached and the command that prints them in full.
+func CheckpointText(lane string, texts []any) string {
+	if AdviseLane(lane) {
+		var lines []string
+		for _, text := range texts {
+			lines = append(lines, collapseSpaces(jsonvalue.Str(text)))
+		}
+		return orDefault(strings.Join(lines, "\n  "), "(empty)")
 	}
-	return orDefault(cut(strings.Join(parts, " | "), 1500), "(empty)")
+	var parts []string
+	reached, length := 0, 0
+	for index, text := range texts {
+		whole := collapseSpaces(jsonvalue.Str(text))
+		part := cut(whole, 500)
+		if index > 0 {
+			length += len([]rune(checkpointJoin))
+		}
+		length += len([]rune(part))
+		if part != whole || length > checkpointCut {
+			reached++
+		}
+		parts = append(parts, part)
+	}
+	shown := orDefault(cut(strings.Join(parts, checkpointJoin), checkpointCut), "(empty)")
+	if reached > 0 {
+		shown += fmt.Sprintf(" [cut: %d of %d checkpoint(s) shown in part or not at all; %s checkpoints %s prints "+
+			"them in full]", reached, len(texts), Tool, lane)
+	}
+	return shown
 }
+
+// checkpointJoin and checkpointCut join another lane's checkpoint texts in an outcome and cut them.
+const (
+	checkpointJoin = " | "
+	checkpointCut  = 1500
+)
 
 // CheckpointSpec is what this wait watches for checkpoints, with its baseline; nil for a lane with no name, or when
 // watched is false.
@@ -192,7 +230,7 @@ func CheckpointMessage(lane string, found *jsonvalue.Object, note string) string
 	Checkpointed = true
 	texts, _ := jsonvalue.List(found.Value("texts"))
 	return fmt.Sprintf("%s lane %s: CHECKPOINT %s (still %s); re-arm: %s.%s The lane keeps working: act on the "+
-		"checkpoint, then re-arm.", MuxLabel(), lane, CheckpointText(texts), orDefault(found.Str("state"), "unknown"),
+		"checkpoint, then re-arm.", MuxLabel(), lane, CheckpointText(lane, texts), orDefault(found.Str("state"), "unknown"),
 		RearmCommand(lane), note)
 }
 
@@ -239,6 +277,13 @@ func RecordCheckpoint(text, kind string) error {
 	if err := checkpointKindRefusal(name, kind); err != nil {
 		return err
 	}
+	// Read before the row is written (#500): the row wakes an armed wait or watch, which may end, and release its
+	// marker, before this run looks. An advisor lane's: only one that tells its coordinator this row (CallerWait).
+	armed := AnyWait(name) != nil
+	record := StartRecord(name)
+	if AdviseRecord(record) {
+		armed = CallerWait(name, textOf(record.Value("coordinator"))) != nil
+	}
 	path := StatePath(name, ".checkpoints")
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err
@@ -264,30 +309,54 @@ func RecordCheckpoint(text, kind string) error {
 		suffix = fmt.Sprintf(" (the %s notification failed: %s)", MuxLabel(), failed)
 	}
 	heard := "a wait is armed on the lane: it wakes its coordinator now."
-	if AnyWait(name) == nil {
-		heard = fmt.Sprintf("no wait is armed on the lane, so nothing wakes its coordinator now: it sees the "+
-			"checkpoint at its next %s wait, watch or status.", Tool)
+	if !armed {
+		heard = fmt.Sprintf("no wait is armed on the lane, so nothing wakes its coordinator now: it is told the "+
+			"checkpoint at its next %s wait or watch (%s status and %s checkpoints only show it).", Tool, Tool, Tool)
 	}
-	fmt.Fprintf(stdout, "%s recorded for lane %s in %s%s; %s Keep working.\n", label, name, path, suffix, heard)
+	fmt.Fprintf(stdout, "%s recorded for lane %s in %s%s; %s Keep working.%s\n", label, name, path, suffix, heard,
+		untoldNote(name, record, armed))
 	return nil
 }
 
+// untoldNote is what an advisor lane's checkpoint adds with no wait armed for its coordinator (#507): how many of its
+// checkpoints that coordinator was not told yet, so the advisor can tell the owner; "" for another lane, with a wait
+// armed (it hands over every one not told, this one included) and for none. A coordinator on another machine keeps
+// its told cursor there, so it is only named.
+func untoldNote(lane string, record *jsonvalue.Object, armed bool) string {
+	if !AdviseRecord(record) || armed {
+		return ""
+	}
+	if machine := textOf(record.Value("coordinator_machine")); machine != "" {
+		return fmt.Sprintf(" Its coordinator is on %s, which keeps what it was told: %s status there counts what "+
+			"it was not told.", machine, Tool)
+	}
+	coordinator := textOf(record.Value("coordinator"))
+	if coordinator == "" {
+		return ""
+	}
+	if untold := UntoldAdvice(lane, coordinator).Total; untold > 0 {
+		return fmt.Sprintf(" Its coordinator was not told %d checkpoint(s) of this lane yet.", untold)
+	}
+	return ""
+}
+
 // checkpointKindRefusal is why lane may not record a checkpoint of kind (nil when it may): an advisor lane (class
-// advise) records only a decision or an alert, and only an advisor lane records a decision (#470).
+// advise) records only a decision, a message or an alert, and only an advisor lane records a decision (#470) or a
+// message (#504).
 func checkpointKindRefusal(lane, kind string) error {
 	record := StartRecord(lane)
 	if AdviseRecord(record) {
 		if !contains(AdviseKinds, kind) {
-			return Fail("lane %s is an advisor (class %s): it records only a %s or an alert checkpoint, never a %s: "+
-				"nothing goes to the coordinator before a decision (a question goes in a consultation's result file); "+
-				"nothing was recorded", lane, ClassAdvise, Decision, kind)
+			return Fail("lane %s is an advisor (class %s): it records only a %s, a %s or an alert checkpoint, never a "+
+				"%s: nothing goes to the coordinator before a decision or the owner's request (a question goes in a "+
+				"consultation's result file); nothing was recorded", lane, ClassAdvise, Decision, Message, kind)
 		}
 		return nil
 	}
-	if kind == Decision {
+	if contains(AdvisorOnlyKinds, kind) {
 		class := orDefault(RecordClass(record), "none")
 		return Fail("--kind %s is an advisor lane's (class %s), relaying the owner's own words; lane %s is of class "+
-			"%s: record a question or a summary instead; nothing was recorded", Decision, ClassAdvise, lane, class)
+			"%s: record a question or a summary instead; nothing was recorded", kind, ClassAdvise, lane, class)
 	}
 	return nil
 }

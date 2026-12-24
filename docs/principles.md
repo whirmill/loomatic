@@ -96,6 +96,20 @@ toolkit is installed, the shared skills have agents run gitleaks and glances non
 without a gap that the existing tools cannot fill, and an explicit decision by the user. Service tooling (a
 database client, a cloud CLI) stays in the project that needs it.
 
+One hook was added this way (owner decision 2026-12-24, #478): the *lane guard*. The gap: in one plan, delegated
+lanes backgrounded commands with `&` twice and ran a destructive `git checkout --` that dropped a lane's own
+uncommitted edits, while nothing but contract text stopped either. It extends Claude Code's existing `bg-guard` hook
+(`loomux --as=bg-guard`) rather than adding a second mechanism, and is wired for every harness the routing table uses
+(a Codex and an Antigravity PreToolUse hook, a Pi `tool_call` bridge in loomatic-core). It acts in a delegated lane
+only: it refuses a backgrounding `&` and the destructive git forms (`git reset --hard`; `git checkout --|-f|.`, `git
+restore` of the worktree, `git switch -f`; `git clean -f`; `git stash drop|clear`; `git branch -D`; `git push
+--force|--force-with-lease|-f|--mirror` or a `+refspec`) unless the lane's record grants the form (`lane brief
+--git-grant <form>`, which only a root or the coordinator lane that started the lane may give; a lane never grants
+itself), and fails closed: no readable record, no grant list or a guard it cannot run refuses. A root
+session keeps its behavior exactly. It reads shell text, so it is friction against mistakes, not a security boundary
+(an alias, a script or a git the shell assembles passes it), as the retired lane authority guard was
+([principle 6](#6-fail-closed-where-a-mistake-is-expensive)).
+
 *One implementation language, standard library first.* Loomatic's own code is Go (owner decision 2026-12-18,
 epic #303): one module at the repository root (`go.mod`), each unit's commands under `tools/<unit>/cmd/` and its
 packages under `tools/<unit>/internal/`, built locally by the installer with the Go pinned in `installer/mise.toml`
@@ -188,6 +202,11 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
 - Claude Code: the shell exports `ENABLE_CLAUDEAI_MCP_SERVERS=false` unless you set it yourself, and lanes
   always start without the claude.ai connectors ([lean context](claude-code.md#lean-context)); a project that
   needs an MCP server configures it in that project.
+- The lane guard (#478): `tools/loomux/internal/bgguard` (`laneguard.go`; `laneguard_test.go`: each refused form per
+  harness adapter, a granted form, `&`, the fail-closed cases, the root unchanged), its hook commands in
+  `tools/installer/internal/hconfig` (`lane_guard_hooks_test.go`), the Pi bridge
+  (`pi-packages/pi-loomatic-core/test/test_pi_lane_guard.mjs`) and the grant `lane brief --git-grant` records
+  (`tools/loomux/internal/lane/gitgrant_test.go`).
 - The contract has no sentence that ranks CLIs over MCP servers: the preference follows from "Plain CLIs with
   JSON/noninteractive flags", "No extra or updated tools, skills, MCPs, plugins or hooks without an identified
   gap" and "connectors grant no external write" (`contracts/common/tools.md`). Pi and Antigravity have no
@@ -213,13 +232,15 @@ reviewer of another vendor ([principle 8](#8-tested-changes-and-cross-vendor-rev
 
 **What: the advisor, and two panes you choose** (owner decision, #470). An *advisor* root or lane (`lane start
 --role advisor`, or the root the user tells to advise) thinks with the owner, advises the coordinator and relays the
-owner's decisions, quoted. It changes nothing, holds no authority and is no reviewer: its read never counts as the
+owner's decisions, quoted, and, only on the owner's explicit request in a turn they started, a message to the
+coordinator, their request quoted (owner decision, #504). It changes nothing, holds no authority and is no reviewer: its read never counts as the
 cross-vendor review of [principle 8](#8-tested-changes-and-cross-vendor-review). The user may be expected in two
 panes they chose: an advisor's, and a coordinator lane's started `--owner-facing`, which asks them there and is not
 accepted by the root that started it. The coordinator stays free to coordinate: the owner keeps talking with the
-advisor, which reads the coordinator's state when it needs it, and only a decision of the owner (or an alert)
-reaches the coordinator. A relayed decision is evidence, not authority: the coordinator confirms with the owner,
-through its own question tool, one the contract reserves to them
+advisor, which reads the coordinator's state when it needs it, and only a decision of the owner, a message they
+asked the advisor to send (or an alert) reaches the coordinator. A relayed decision is evidence, not authority: the
+coordinator confirms with the owner, through its own question tool, one the contract reserves to them; a message is
+no decision and carries no authority, and the advisor never sends one on its own initiative
 ([advisors](orchestration.md#advisors)).
 
 **What: Rex and Herdr as peers.** **Goal, partly in place** (owner decision, narrowed to code parity with one
@@ -260,6 +281,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   authority (a lane can fake its record or its text); two roots the owner opens with no lane for the reverse topology
   (the owner asked for the advisor to launch the coordinator); a new skill for advising
   ([principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis)).
+- For the advisor's message (#504): a message on the advisor's own initiative (it would push progress or drafts to
+  the coordinator, which #470 keeps free); typing into the coordinator's pane (no lane types into a pane it does not
+  own); a message taken as a decision (it carries the owner's request, not their decision, and no authority).
 - Promoting a running lane to coordinator in place: a new root takes over instead
   ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)).
 - For sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable,
@@ -300,7 +324,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   is role `advisor`'s alone, its lane runs only lane's read commands and `checkpoint` (`AdvisorRefusal` in
   `tools/loomux/internal/lane/cli.go`, a role check like the start's, not a boundary), and `--owner-facing` is refused
   outside a local start of a coordinator lane by a root (`OwnerFacingRefusal` in `starting.go`); the lane package's
-  `advisor*_test.go` and `owner_facing*_test.go` check them. That an advisor changes nothing otherwise is the
+  `advisor*_test.go` and `owner_facing*_test.go` check them; only an advisor lane records a `decision` or a `message`
+  (`checkpointKindRefusal` in `checkpoints.go`), a message told as `ADVISOR MESSAGE ... no decision, no authority`
+  (`advisor_message_test.go`). That an advisor changes nothing otherwise is the
   contract's and its brief's, not code's.
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
@@ -564,10 +590,12 @@ the rest needs the owner's approval. The costly mistakes are three:
   ([principle 5](#5-secrets-and-machine-local-data-stay-on-the-machine-defaults-stay-neutral)); credentials are never exposed.
 - **Irreversible forge actions.** Merge, ready promotion, deploy, release, tags, force, reset and branch deletion
   need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
-  required checks), and by the owner's approval elsewhere.
+  required checks), and by the owner's approval elsewhere; in a delegated lane, git's own destructive forms (a force
+  push, `reset --hard`, `branch -D`, ...) also need the brief's grant, which the lane guard checks (#478).
 
 The managed hooks run their Go commands (`~/.local/bin/loomem hook`, `~/.local/bin/loomux`); a hook that
-refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. No hook runs a
+refuses (Engram's, and the lane guard's in a lane) refuses when its command is not built, with one line naming the
+explicit install. No hook runs a
 Python (#311 cutover: no former Python hook is kept or run).
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.
@@ -578,7 +606,9 @@ granted with `lane start --allow`. It was friction against mistakes, never a sec
 command a check; the owner accepted the risks without it (a lane that ignores its brief could merge a green pull
 request, force-push or delete the default branch of a private repository without server rules, reach production
 through the environment it inherits, push to a non-owning remote, run `forge-task ready`/`finish` or background
-with `&`). The contract text and the owner's review are the controls. The always-allow stub that stayed at the
+with `&`). The contract text and the owner's review are the controls. Of those risks, the force push and the `&` in
+a lane are again refused, with the other destructive git forms, by the narrow lane guard the owner added on
+2026-12-24 (#478, [principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis)); the rest stays accepted. The always-allow stub that stayed at the
 guard's installed path in `~/.local/lib/mux` for the sessions started before that sync went with mux's Python (#310):
 [cleanup.md](cleanup.md) removes it.
 
@@ -642,8 +672,11 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
 - `contracts/common/tools.md` and `contracts/common/processes.md`; "Never background with `&`", "Persistent
   services use `loomux-service`", "Never kill shared sessions or processes by name" and "close a terminal you do
   not own, the user's included" are invariants in `tests/repo/root_contracts_test.go`.
-- No code refuses `&` any more: the lane authority guard that did is retired (#167), so the contract is the
-  control.
+- At the root no code refuses `&` (the lane authority guard that did is retired, #167): the contract is the control.
+  In a delegated lane the lane guard (#478, [principle 2](#2-lean-tools-shell-first-nothing-extra-plain-clis))
+  refuses a backgrounding `&`, and a destructive git form (`git reset --hard`, `git checkout --`, `git clean -f`,
+  `git stash drop`, `git branch -D`, a force push) the lane's brief does not grant, for Claude Code, Codex,
+  Antigravity and Pi alike; it fails closed (`tools/loomux/internal/bgguard/laneguard_test.go`).
 - Claude Code inside Rex or Herdr: the `bg-guard` PreToolUse hook (`tools/loomux/internal/bgguard`, wired by
   `tools/installer/internal/claudecfg` through `hconfig.LoomuxHooks`) denies a `run_in_background` launch that is no
   lane or job wait (and a non-interactive harness run, principle 3); it fails open (`tools/loomux/internal/bgguard/bgguard_test.go`,

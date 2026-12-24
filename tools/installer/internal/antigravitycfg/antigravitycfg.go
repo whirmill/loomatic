@@ -1,6 +1,6 @@
 // Package antigravitycfg is the Antigravity CLI (agy) root harness: exact source whitelist, settings leaves and hook
 // groups (the Python's antigravity_config.py). settings.json gets only the baseline's top-level leaves; hooks.json
-// gets four named groups this component owns (loomatic-*); Rex's rex skill stub is copied into the skills only while
+// gets five named groups this component owns (loomatic-*); Rex's rex skill stub is copied into the skills only while
 // Rex has set itself up in this home. Every other key and group is kept.
 package antigravitycfg
 
@@ -22,7 +22,10 @@ const (
 	RootOnlyGroup = "loomatic-root-only"
 	NotifyGroup   = "loomatic-root-notify"
 	SessionGroup  = "loomatic-lane-session"
-	QuestionTools = "ask_question"
+	// LaneGuardGroup is the lane guard (#478): PreToolUse on run_command, judged by loomux in a lane only.
+	LaneGuardGroup = "loomatic-lane-guard"
+	CommandTools   = "^run_command$"
+	QuestionTools  = "ask_question"
 	// SubagentTools are native subagents, the native swarm and native workflows, by tool name as agy 1.5.28 names
 	// them (unchanged in 1.6.1), grouped and anchored.
 	SubagentTools = "^(invoke_subagent|define_subagent|manage_subagents|send_message|" +
@@ -101,6 +104,10 @@ func ManagedHooks(home string) (*py.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	guard, err := hconfig.LaneGuardCommand(home, "agy")
+	if err != nil {
+		return nil, err
+	}
 	return py.NewObject(
 		EngramGroup, py.NewObject("SessionStart", []any{command(engram, 30)}),
 		RootOnlyGroup, py.NewObject("PreToolUse", []any{py.NewObject("matcher", SubagentTools, "hooks",
@@ -108,6 +115,8 @@ func ManagedHooks(home string) (*py.Object, error) {
 		NotifyGroup, py.NewObject("PreToolUse", []any{py.NewObject("matcher", QuestionTools, "hooks",
 			[]any{command(notify, 10)})}),
 		SessionGroup, py.NewObject("PreInvocation", []any{command(session, 10)}),
+		LaneGuardGroup, py.NewObject("PreToolUse", []any{py.NewObject("matcher", CommandTools, "hooks",
+			[]any{command(guard, 10)})}),
 	), nil
 }
 
