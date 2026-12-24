@@ -134,7 +134,7 @@ jobs:
           RACE: ${{ inputs.race }}
           LANE_LAYER: ${{ inputs.lane-layer }}
         run: |
-          if [ -n "$LANE_LAYER" ]; then export LANE_TEST_LAYER="$LANE_LAYER"; fi
+          if [ -n "$LANE_LAYER" ]; then export LANE_TEST_LAYER="$LANE_LAYER"; else unset LANE_TEST_LAYER; fi
           read -r -a patterns <<< "$PACKAGES"
           if [ "$RACE" = "true" ]; then
             CGO_ENABLED=1 go test -race -count=1 -timeout "$TEST_TIMEOUT" "${patterns[@]}"

@@ -26,7 +26,7 @@ on:
         options: [macos, linux, full]
         default: macos
       lane:
-        description: "With scope=macos: also the loomux lane package's os test layer (about 15 minutes more)"
+        description: "With scope=macos: also the loomux lane package's os test layer (estimate, not measured: up to about 15 minutes more, the whole package's time before P2)"
         required: false
         type: boolean
         default: false
