@@ -273,7 +273,7 @@ func integratedNumbers(repo *Repo, pr any) []int {
 // codeSign comes before it, closed or not: pairing openers with closers can be defeated. No Markdown is read; a link
 // written elsewhere is missed, its Status then set by hand.
 func linkLineNumbers(body string) []int {
-	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	lines := strings.Split(translateNewlines(body), "\n")
 	end := len(lines)
 	for end > 0 && pyStrip(lines[end-1]) == "" {
 		end--
