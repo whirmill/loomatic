@@ -332,8 +332,8 @@ func TestACheckpointWithNoWaitArmedSaysSoAndStatusListsTheDecisionUntilTold(t *t
 		back := inLanePane(t, e, "adv-a", pane)
 		code, out, errs := e.run("checkpoint", "the owner: \"ship it\". It ends the plan.", "--kind", "decision")
 		back()
-		if code != 0 || !strings.Contains(out, "; no wait is armed on the lane, so nothing wakes its coordinator now: it sees "+
-			"the checkpoint at its next lane wait, watch or status. Keep working.") {
+		if code != 0 || !strings.Contains(out, "; no wait is armed on the lane, so nothing wakes its coordinator now: it is "+
+			"told the checkpoint at its next lane wait or watch (lane status and lane checkpoints only show it). Keep working.") {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}
 		for range 2 { // status tells nothing: it lists the decision until a wait or watch tells it

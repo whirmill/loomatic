@@ -268,11 +268,32 @@ func RecordCheckpoint(text, kind string) error {
 	}
 	heard := "a wait is armed on the lane: it wakes its coordinator now."
 	if !armed {
-		heard = fmt.Sprintf("no wait is armed on the lane, so nothing wakes its coordinator now: it sees the "+
-			"checkpoint at its next %s wait, watch or status.", Tool)
+		heard = fmt.Sprintf("no wait is armed on the lane, so nothing wakes its coordinator now: it is told the "+
+			"checkpoint at its next %s wait or watch (%s status and %s checkpoints only show it).", Tool, Tool, Tool)
 	}
-	fmt.Fprintf(stdout, "%s recorded for lane %s in %s%s; %s Keep working.\n", label, name, path, suffix, heard)
+	fmt.Fprintf(stdout, "%s recorded for lane %s in %s%s; %s Keep working.%s\n", label, name, path, suffix, heard,
+		untoldNote(name))
 	return nil
+}
+
+// untoldNote is what an advisor lane's checkpoint adds (#507): how many of its checkpoints its coordinator was not
+// told yet, so the advisor can tell the owner; "" for another lane. A coordinator on another machine keeps its told
+// cursor there, so it is only named.
+func untoldNote(lane string) string {
+	record := StartRecord(lane)
+	if !AdviseRecord(record) {
+		return ""
+	}
+	coordinator := textOf(record.Value("coordinator"))
+	if machine := textOf(record.Value("coordinator_machine")); machine != "" {
+		return fmt.Sprintf(" Its coordinator is on %s, which keeps what it was told: %s status there counts what "+
+			"it was not told.", machine, Tool)
+	}
+	if coordinator == "" {
+		return ""
+	}
+	return fmt.Sprintf(" Its coordinator was not told %d checkpoint(s) of this lane yet.",
+		UntoldAdvice(lane, coordinator).Total)
 }
 
 // checkpointKindRefusal is why lane may not record a checkpoint of kind (nil when it may): an advisor lane (class

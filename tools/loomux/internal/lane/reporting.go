@@ -234,8 +234,9 @@ func Status(all, asJSON bool) int {
 			job = situation.Job
 		}
 		toldResult, owed := deliveryOwed(assigned.Record.Value("delivered"), fresh, sha, situation, marker)
+		untold := 0
 		if AdviseRecord(record) && LaneName.MatchString(name) { // its own count, sent to or not (#470)
-			owed = adviceOwed(owed, name, who)
+			owed, untold = adviceOwed(owed, name, who)
 		}
 		marks := []string{}
 		if row.orphaned {
@@ -251,6 +252,9 @@ func Status(all, asJSON bool) int {
 			flags, warnings = ownerFacingFlags(state), []string{}
 		}
 		marks = append(marks, flags...)
+		if adviceMarks, adviceWarnings := adviceFlags(name, untold, armed); !OwnerFacing(record) {
+			marks, warnings = append(marks, adviceMarks...), append(warnings, adviceWarnings...)
+		}
 		if mine != "" && (sub == nil || name == mine) || reader || ownerLanes[name] {
 			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
 		}
@@ -613,22 +617,36 @@ func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, mar
 	return toldResult, owed
 }
 
-// adviceOwed is an advisor lane's owed list: its untold decisions and alerts counted, in place of "checkpoint".
-func adviceOwed(owed []string, lane, who string) []string {
-	decisions, alerts := UntoldAdvice(lane, who)
+// adviceOwed is an advisor lane's owed list: its untold checkpoints counted by kind (AdviseKinds' order), in place of
+// "checkpoint"; and how many there are.
+func adviceOwed(owed []string, lane, who string) ([]string, int) {
+	untold := UntoldAdvice(lane, who)
 	kept := []string{}
 	for _, item := range owed {
 		if item != "checkpoint" {
 			kept = append(kept, item)
 		}
 	}
-	if decisions > 0 {
-		kept = append(kept, fmt.Sprintf("%d decision(s)", decisions))
+	for _, kind := range AdviseKinds {
+		if count := untold.Kinds[kind]; count > 0 {
+			kept = append(kept, fmt.Sprintf("%d %s(s)", count, kind))
+		}
 	}
-	if alerts > 0 {
-		kept = append(kept, fmt.Sprintf("%d alert(s)", alerts))
+	return kept, untold.Total
+}
+
+// AdviceNotTold is the status mark of an advisor lane whose untold checkpoints nothing armed on it follows (#507): a
+// wait on another lane does not, and reading them tells nothing.
+const AdviceNotTold = "ADVICE NOT TOLD"
+
+// adviceFlags are the status mark and warning of an advisor lane with untold checkpoints and nothing armed on it.
+func adviceFlags(lane string, untold int, armed bool) ([]string, []string) {
+	if untold == 0 || armed {
+		return nil, nil
 	}
-	return kept
+	return []string{AdviceNotTold}, []string{fmt.Sprintf("%s has %d checkpoint(s) you were not told and no wait or "+
+		"watch follows it (a wait on another lane does not): arm %s watch --mine or %s wait %s as its own background "+
+		"command; %s checkpoints %s only shows them", lane, untold, Tool, Tool, lane, Tool, lane)}
 }
 
 // LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed.

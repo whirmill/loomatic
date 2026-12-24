@@ -103,19 +103,22 @@ func shippedTold(lane string) int {
 	return int(number)
 }
 
-// UntoldAdvice is how many decisions and alerts of advisor lane who was not told yet.
-func UntoldAdvice(lane, who string) (decisions, alerts int) {
+// Untold is what an advisor lane's caller was not told yet: its checkpoints by kind, and their total.
+type Untold struct {
+	Kinds map[string]int
+	Total int
+}
+
+// UntoldAdvice is what of advisor lane who was not told yet: every checkpoint after its told cursor.
+func UntoldAdvice(lane, who string) Untold {
+	untold := Untold{Kinds: map[string]int{}}
 	func() {
 		defer recoverLane()
 		kinds, _ := jsonvalue.List(CheckpointNews(AdviseSpec(lane, who)).Value("kinds"))
 		for _, kind := range kinds {
-			switch kind {
-			case Decision:
-				decisions++
-			case "alert":
-				alerts++
-			}
+			untold.Kinds[jsonvalue.Str(kind)]++
+			untold.Total++
 		}
 	}()
-	return decisions, alerts
+	return untold
 }

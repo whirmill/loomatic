@@ -233,7 +233,9 @@ working (refused, exit 1, in a pane that is no lane). It appends to `<lane>/.met
 notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer),
 `alert` (something broke or is at risk) or `decision` ([an advisor's](#advisors): the user's words, quoted, then what
 they change); every kind wakes the wait at once. An advisor lane records only `decision` or `alert`, and no other
-lane records `decision`. The command says whether a wait is armed on the lane. `lane checkpoints <lane> [--kind K]
+lane records `decision`. The command says whether a wait is armed on the lane (read before it writes the row, which
+may end that wait at once: #500) and, in an advisor lane, how many of its checkpoints its coordinator was not told yet
+(#507). `lane checkpoints <lane> [--kind K]
 [--json]` prints the lane's log, read on its machine, and delivers nothing. An armed `send`, `wait` or `watch`, a remote
 lane's included, ends on one recorded since the last send with `<Herdr|Rex> lane <lane>: CHECKPOINT <text> (still
 <state>); re-arm: lane wait <lane> …` and exit 4 (shared only with a job notice; neither settles the lane), each once
@@ -393,7 +395,9 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   caller's own cursors, which its forwarded status carries: a checkpoint after a result it was told is still owed.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
   ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait).
-  An advisor lane's `not told yet:` counts its decisions and alerts. An owner-facing coordinator lane owes the root
+  An advisor lane's `not told yet:` counts its decisions and alerts; with any and no wait or watch armed on it, it is
+  marked `[ADVICE NOT TOLD]` (a wait on another lane does not follow it, and reading its checkpoints tells nothing,
+  #507). An owner-facing coordinator lane owes the root
   nothing: it is marked only `[WAITING FOR INPUT]`, and neither it nor the lanes under it draw a warning.
 - Keep a lane open only for a follow-up needing its context that turn; deferred work goes in a task-owned file. Never
   close a user pane, a tab, a shared workspace, the session or a multiplexer server.
@@ -747,8 +751,11 @@ topologies:
 - **A root starts an advisor lane:** `lane start <name> --role advisor --cwd <repo>`, routed by `[roles.advisor]`,
   else explicit `--kind`, `--model` and `--effort`. The user talks to it in its pane. Each consultation has its own
   result file. When the user decides something the coordinator must know, it runs `lane checkpoint --kind decision`;
-  if that says no wait is armed, it tells the user, and the coordinator's `lane status` shows `not told yet: N
-  decision(s)` until a wait or watch delivers it.
+  if that says no wait is armed, it tells the user, with the count it prints of the checkpoints the coordinator was
+  not told yet; the coordinator's `lane status` shows `not told yet: N decision(s)` and, with nothing armed on the
+  lane, `[ADVICE NOT TOLD]` until a wait or watch delivers them. Reading them (`lane checkpoints`, `lane status`)
+  tells nothing; a wait or watch delivers every untold one at once, a burst recorded after the last watch ended
+  included (#507).
 - **A root that advises starts an owner-facing coordinator lane:** `lane start <name> --role coordinator
   --owner-facing --cwd <repo>`, from a root only and on this machine only (no `--machine`). The lane asks and reports
   to the user in its own pane and runs its lanes as a [coordinator lane](#coordinator-lanes) does. The root arms no
@@ -1283,7 +1290,7 @@ decide, and without a report the screen and processes do (`gone`, `blocked` on a
 A prompt is pasted as one input; agy's sign-in is reported as blocked kind `auth` (exit 3, `login_required`). Rex has no notification call: notices are OSC 9 on the
 caller's Rex terminal plus a stderr line, and Program Activity shows each lane's state. Rex runs no hook on a block's
 state, so there is no lane guard: the armed waits are the only safety net (an [advisor's](#advisors) decision reaches
-a coordinator only through its armed watch, else at its next wait, watch or status). On a Rex host (`--machine`, an `ssh://`
+a coordinator only through its armed watch, else at its next wait or watch; status only counts it). On a Rex host (`--machine`, an `ssh://`
 endpoint) the host's `lane` opens the window in its session named like yours. Every rex call uses `--autostart=false`.
 
 ### lane on Herdr
