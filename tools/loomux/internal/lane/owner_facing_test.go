@@ -358,6 +358,48 @@ func TestARerouteKeepsAnOwnerFacingCoordinatorLaneOwnerFacing(t *testing.T) {
 	})
 }
 
+func TestARerouteThatSentNoPromptPrintsAnOwnerFacingLanesSendWithNoWait(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
+			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
+		checks := e.logins()
+		saved := rerouteStart
+		defer func() { rerouteStart = saved }()
+		dialog := func(p *parsed, args *StartArgs) (int, error) { // it restarts, then stops at a startup dialog
+			if code, err := saved(p, args); code != 0 || err != nil {
+				t.Fatal(code, err)
+			}
+			return 0, FailCode(3, "a startup dialog")
+		}
+		for lane, noWait := range map[string]string{"own-a": " --no-wait", "sub-a": ""} { // sub-a: a plain coordinator lane
+			flags := []string{"--role", "coordinator"}
+			if noWait != "" {
+				flags = append(flags, "--owner-facing")
+			}
+			reroute := func(code int, words string) {
+				t.Helper()
+				e.setAgent(e.fake.NamedAgent(lane), "idle")
+				if got, out, errs := e.run("reroute", lane, "--reason", "a test", "--route", "2"); got != code || !strings.Contains(out+errs, words) {
+					t.Errorf("%s: %d, not %d with %q: %s %s", lane, got, code, words, out, errs)
+				}
+			}
+			if code, out, errs := e.start(checks, lane, flags...); code != 0 {
+				t.Fatalf("%s: %d %s %s", lane, code, out, errs)
+			}
+			prompt := "send its prompt again yourself (lane send " + lane + " <its prompt>" + noWait + ")\n"
+			reroute(0, lane+" restarted; it had no brief from lane brief: "+prompt)
+			rerouteStart = dialog
+			reroute(3, "then "+prompt)
+			if code, out, errs := e.run("brief", lane, "--task", briefTask(t, e.base), "--read-only"); code != 0 {
+				t.Fatalf("brief %s: %d %s %s", lane, code, out, errs)
+			}
+			reroute(3, "then resend its brief with the restart note: lane send "+lane+" --brief"+noWait+"\n")
+			rerouteStart = saved
+		}
+	})
+}
+
 func TestTheGuardLeavesAnOwnerFacingCoordinatorLaneToTheOwner(t *testing.T) {
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
