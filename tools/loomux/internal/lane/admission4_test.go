@@ -142,6 +142,7 @@ func herdrPane(pane, tab, label string) map[string]any {
 }
 
 func TestLaneHeavyStatusCountsLanesOnHerdr(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process ((heavyBreakdown).herdr)")
 	h := newHeavyBreakdown(t)
 	h.herdr([]any{herdrPane("w1:p1", "w1:t1", "coord-1"), herdrPane("w1:p2", "w1:t2", "lane-a"), herdrPane("w1:p3", "w1:t3", "lane-b"),
 		herdrPane("w1:p9", "w1:t9", "coord-2"), herdrPane("w1:p10", "w1:t10", "lane-c"), herdrPane("w1:p11", "w1:t11", "lane-orphan"),
@@ -160,6 +161,7 @@ func TestLaneHeavyStatusCountsLanesOnHerdr(t *testing.T) {
 }
 
 func TestLaneHeavyStatusCountsLanesOnRexAndCrossBackend(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process ((heavyBreakdown).herdr)")
 	h := newHeavyBreakdown(t)
 	if err := fakecli.Install(h.bin, "rex"); err != nil {
 		t.Fatal(err)
@@ -190,6 +192,7 @@ func TestLaneHeavyStatusCountsLanesOnRexAndCrossBackend(t *testing.T) {
 }
 
 func TestAStartWhosePaneLivesAndWhoseEntryIsHeldCountsOnce(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock")
 	h := newHeavyBreakdown(t)
 	h.herdr([]any{herdrPane("w1:p1", "w1:t1", "coord"), herdrPane("w1:p2", "w1:t2", "lane-a")})
 	h.record("lane-a", map[string]any{"pane_id": "w1:p2", "tab_id": "w1:t2", "workspace_id": "w1", "kind": "claude", "cwd": h.tmp, "coordinator": "w1:p1",
@@ -211,6 +214,7 @@ func TestAStartWhosePaneLivesAndWhoseEntryIsHeldCountsOnce(t *testing.T) {
 }
 
 func TestLaneHeavyStatusEmptyStateDegradesGracefully(t *testing.T) {
+	osTest(t, "it starts a real child process ((heavyBreakdown).counts)")
 	h := newHeavyBreakdown(t)
 	h.counts(0)
 }

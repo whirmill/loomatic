@@ -145,6 +145,7 @@ func listingEnv(t *testing.T, callS, script string) {
 }
 
 func TestAFailedServerIsDownAndATimedOutOneIsNot(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	base := t.TempDir()
 	hang, fail := base+"/hang", base+"/fail"
 	writeScript(t, hang, "#!/bin/sh\nexec sleep 30\n")
@@ -275,6 +276,7 @@ func TestLaneHeavyStatusCountsWithinTheSameBound(t *testing.T) {
 }
 
 func TestHerdrAndRexListingsHonorTheBoundOverTheirOwnCallBound(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	hang := t.TempDir() + "/hang"
 	writeScript(t, hang, "#!/bin/sh\nexec sleep 30\n")
 	for _, name := range []string{"herdr", "rex"} {

@@ -409,6 +409,7 @@ func newFakeProvider(name string) *fakeLane {
 }
 
 func newEngine(t *testing.T, name string) *engine {
+	inEngineLayer(t)
 	base := t.TempDir()
 	fake := newFakeProvider(name)
 	if name == "rex" {
@@ -518,6 +519,7 @@ func (e *engine) bare(name, agent string) string {
 
 // eachBackend runs body once per backend name.
 func eachBackend(t *testing.T, body func(t *testing.T, e *engine)) {
+	inEngineLayer(t)
 	for _, name := range shared.BackendNames {
 		t.Run(name, func(t *testing.T) { body(t, newEngine(t, name)) })
 	}

@@ -83,6 +83,7 @@ func TestALaneCleanupRemovesALeftBehindWorktreeKeepsItsBranchAndDropsTheRecordAf
 }
 
 func TestALaneCleanupRefusesADirtyUntrackedBusyOrUnfetchedWorktreeAndKeepsItsRecord(t *testing.T) {
+	osTest(t, "its process fixture (closedWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name  string
 		fetch bool
@@ -395,6 +396,7 @@ func TestAPruneThereKeepsTheBundleRefOfAStartStillRunning(t *testing.T) {
 }
 
 func TestAPruneKeepsTheCoordinatorsBundleRefWhileItsBundleIsMade(t *testing.T) {
+	osTest(t, "it starts a real child process (gitOut)")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	r := newBundleRepos(t, t.TempDir())

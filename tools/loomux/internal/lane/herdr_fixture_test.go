@@ -27,6 +27,7 @@ type herdrCLIFixture struct {
 }
 
 func newHerdrCLIFixture(t *testing.T) *herdrCLIFixture {
+	inOSLayer(t)
 	base := gokit.Home(t)
 	f := &herdrCLIFixture{t: t, base: base, bin: base + "/bin", calls: base + "/calls.log", state: base + "/state"}
 	os.MkdirAll(f.bin, 0o755)

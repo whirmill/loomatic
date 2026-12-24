@@ -35,6 +35,7 @@ func originRepos(t *testing.T) (string, string, string) {
 }
 
 func TestAFetchDecidesAndADeletedBranchIsNoBase(t *testing.T) {
+	osTest(t, "it starts a real child process (gitIn)")
 	base, upstream, repo := originRepos(t)
 	check := func(repo, branch string, found bool, note string) {
 		t.Helper()
@@ -53,6 +54,7 @@ func TestAFetchDecidesAndADeletedBranchIsNoBase(t *testing.T) {
 }
 
 func TestADeletedBranchIsNoBaseInAnyLocale(t *testing.T) {
+	osTest(t, "it starts a real child process (originRepos)")
 	_, _, repo := originRepos(t)
 	t.Setenv("LANG", "fr_FR.UTF-8")
 	t.Setenv("LC_ALL", "fr_FR.UTF-8")
@@ -63,6 +65,7 @@ func TestADeletedBranchIsNoBaseInAnyLocale(t *testing.T) {
 }
 
 func TestAnUnreachableOriginFallsBackToTheFetchedRef(t *testing.T) {
+	osTest(t, "it starts a real child process (gitIn)")
 	base, _, repo := originRepos(t)
 	gitIn(t, "-C", repo, "update-ref", "refs/remotes/origin/feat/o", "HEAD")
 	gitIn(t, "-C", repo, "remote", "set-url", "origin", filepath.Join(base, "gone"))

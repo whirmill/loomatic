@@ -74,6 +74,7 @@ func TestJudgeAndTrackerDeliveredStatePrecedence(t *testing.T) {
 }
 
 func TestLiveGapReplayAndRearmMatrix(t *testing.T) {
+	osTest(t, "it signals a real process ((herdrWatchWake).spawnWatch)")
 	w := newWatchDelivery(t)
 	r1 := w.base + "/r1.md"
 	w.watchLane("lane-gap", r1, "working")

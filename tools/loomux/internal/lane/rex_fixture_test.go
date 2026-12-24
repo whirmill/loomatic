@@ -36,6 +36,7 @@ type rexFixture struct {
 
 func newRexFixture(t *testing.T) *rexFixture {
 	t.Helper()
+	inOSLayer(t)
 	tmp, err := os.MkdirTemp("/tmp", "lane-rex-") // short: Unix socket paths
 	if err != nil {
 		t.Fatal(err)

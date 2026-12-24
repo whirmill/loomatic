@@ -98,6 +98,7 @@ func TestConcurrentPlacedStartsOfOneBranchNeverHoldItOnTwoMachines(t *testing.T)
 // TestAReservationChecksTheBranchAndTheNameAgain: every move of a placement's reservation asks again, under the lock,
 // who holds its branch and whether its name was recorded meanwhile.
 func TestAReservationChecksTheBranchAndTheNameAgain(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock (heldPlacing)")
 	state := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", state)

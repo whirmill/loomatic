@@ -174,6 +174,7 @@ func TestAnOsc9NoticeIsBoundedInBytesSoOneWriteTakesItWhole(t *testing.T) {
 }
 
 func TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt(t *testing.T) {
+	osTest(t, "a kernel pseudo-terminal (pty.Open) whose buffer it fills, drained on the real clock")
 	// The Python mocks os.write (a short write, then EAGAIN); here the terminal's buffer is really full: the notice's
 	// write is short or refused until the reader drains it, within NoticeWriteS.
 	master, slave, err := pty.Open()
@@ -270,6 +271,7 @@ func TestTheRexBlocksTerminalIsItsProgramsOrTheOutermostUpTheChain(t *testing.T)
 }
 
 func TestRexNamesTheBlocksProgramOrNothing(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	tmp := t.TempDir()
 	os.MkdirAll(tmp+"/bin", 0o755)
 	writeScript(t, tmp+"/bin/rex", "#!/bin/sh\necho \"$*\" > \"$PROBE_REX_ARGS\"\nprintf %s \"$PROBE_REX_OUT\"\n"+
@@ -314,6 +316,7 @@ func noticeEnv(t *testing.T, extra map[string]string) {
 }
 
 func TestOnlyARexTerminalCallerGetsATerminalNotice(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	// The Python mocks process_table and rex_block_program; here a fake rex on PATH logs every call, and the cases
 	// that must look for no terminal must not call it. The cases with a table go through BlockTerminal(table).
 	tmp := t.TempDir()
@@ -376,6 +379,7 @@ func TestOnlyARexTerminalCallerGetsATerminalNotice(t *testing.T) {
 }
 
 func TestARememberedTerminalWhoseAnchorIsGoneOrElsewhereGetsNothing(t *testing.T) {
+	osTest(t, "it starts a real child process (runProgram)")
 	terminal := newTerminal(t)
 	gone := runProgram(t, "/bin/sh", []string{"-c", "echo $$"}, os.Environ())
 	mine := runProgram(t, "ps", []string{"-o", "lstart=", "-p", fmt.Sprint(os.Getpid())}, append(os.Environ(), "LC_ALL=C"))
@@ -394,6 +398,7 @@ func TestARememberedTerminalWhoseAnchorIsGoneOrElsewhereGetsNothing(t *testing.T
 }
 
 func TestARememberedTerminalWhoseAnchorStartedAtAnotherTimeGetsNothing(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	// The Python mocks subprocess.run for ps; here a fake ps on PATH answers the terminal and a start time.
 	terminal := newTerminal(t)
 	started := "Mon Dec  7 09:00:00 2026"
@@ -427,6 +432,7 @@ func TestAWriteThatTakesNothingOrAFdPastSelectEndsOrNaps(t *testing.T) {
 }
 
 func TestOnlyACharacterDeviceUnderDevIsOpened(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	terminal := newTerminal(t)
 	tmp := t.TempDir()
 	plain := tmp + "/plain"
@@ -546,6 +552,7 @@ func runDetachedProgram(t *testing.T, program string, environ []string) laneRun 
 }
 
 func TestACommandWithNoTerminalReachesItsRexBlocksTerminal(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (runPtyProbe)")
 	for _, rex := range []string{"block", "fails"} {
 		if shown, _ := runPtyProbe(t, "walk probe: from a shell tool", false, "pipe", rex); !bytes.Contains(shown,
 			[]byte("\x1b]9;walk probe: from a shell tool\x07")) {
@@ -555,6 +562,7 @@ func TestACommandWithNoTerminalReachesItsRexBlocksTerminal(t *testing.T) {
 }
 
 func TestACommandInAToolsOwnPtyReachesTheRexBlocksTerminal(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (runPtyProbe)")
 	for _, rex := range []string{"block", "fails"} {
 		if shown, _ := runPtyProbe(t, "pty probe: from a tool pty", false, "pty", rex); !bytes.Contains(shown,
 			[]byte("\x1b]9;pty probe: from a tool pty\x07")) {
@@ -564,6 +572,7 @@ func TestACommandInAToolsOwnPtyReachesTheRexBlocksTerminal(t *testing.T) {
 }
 
 func TestADetachedProcessUsesTheTerminalRememberedBeforeItDetached(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (runPtyProbe)")
 	for _, test := range [][2]string{{"pipe", "block"}, {"pty", "block"}, {"pty", "fails"}} {
 		shown, verdict := runPtyProbe(t, "detached probe: a wait woke nobody", true, test[0], test[1])
 		if verdict != "sent" || !bytes.Contains(shown, []byte("\x1b]9;detached probe: a wait woke nobody\x07")) {
@@ -573,6 +582,7 @@ func TestADetachedProcessUsesTheTerminalRememberedBeforeItDetached(t *testing.T)
 }
 
 func TestABlockWhoseProgramIsNotTheCallersAncestorGetsNothing(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (runPtyProbe)")
 	for _, remember := range []bool{false, true} {
 		shown, verdict := runPtyProbe(t, "stranger probe", remember, "pty", "other")
 		if bytes.Contains(shown, []byte("\x1b]9;")) || (remember && verdict != "not sent") {

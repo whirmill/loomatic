@@ -70,6 +70,7 @@ func TestHerdrBackendWithoutHerdrLaneStartSendWaitCloseAndHelp(t *testing.T) {
 }
 
 func TestLaneEnvNeutralWorksAndHerdrLaneAliasesIgnored(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	home, bin := root+"/home", root+"/bin"
 	os.MkdirAll(home, 0o755)

@@ -46,6 +46,7 @@ func startedWith(pid int, argv []string) bool {
 }
 
 func TestProcessEnvironIsTheEnvironmentAProcessStartedWith(t *testing.T) {
+	osTest(t, "it starts a real child process (started)")
 	argv := ownArgv(t)
 	command := started(t, argv, []string{laneFakeEnv + "=sleeper", "PROBE_ONE=1", "PROBE_TWO=two words"})
 	environ := processEnviron(command.Process.Pid)
@@ -63,6 +64,7 @@ func TestProcessEnvironIsTheEnvironmentAProcessStartedWith(t *testing.T) {
 
 // On Linux this binary is not this run's without the mark: another run of the same binary is not this one.
 func TestOwnProcessNeedsThisRunsMarkOnLinux(t *testing.T) {
+	osTest(t, "it starts a real child process (started)")
 	unmarked := started(t, ownArgv(t), []string{laneFakeEnv + "=sleeper"})
 	if ownProcess(unmarked.Process.Pid) {
 		t.Error("this binary started without this run's mark is this run's")

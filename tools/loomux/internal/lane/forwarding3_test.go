@@ -93,6 +93,7 @@ func (f *forward) clearMarker() {
 }
 
 func TestAMarkerThereThatCannotBeReadIsAPauseNamingTheProblem(t *testing.T) {
+	osTest(t, "its process fixture (newForward) starts after its root check")
 	if os.Geteuid() == 0 {
 		t.Skip("root reads an unsearchable directory")
 	}
@@ -143,6 +144,7 @@ func TestResumeOnAnUnusableStateDirectoryFailsAndNeverSaysNotPaused(t *testing.T
 }
 
 func TestResumeLiftsAMarkerItCanRemoveAndNamesOneItCannot(t *testing.T) {
+	osTest(t, "its process fixture (newForward) starts after its root check")
 	if os.Geteuid() == 0 {
 		t.Skip("root removes from a read-only directory")
 	}

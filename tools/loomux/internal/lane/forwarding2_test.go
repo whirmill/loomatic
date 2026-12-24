@@ -18,6 +18,7 @@ type forwardWriter struct {
 }
 
 func newForwardWriter(t *testing.T) *forwardWriter {
+	inOSLayer(t)
 	f := newForward(t)
 	writeScript(t, f.bin+"/wt", fakeWT)
 	return &forwardWriter{f, gitRepo(t, f.base+"/repo", ""), f.base + "/wt-feat-x"}

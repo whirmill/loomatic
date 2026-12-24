@@ -36,6 +36,7 @@ type quotaFixture struct {
 }
 
 func newQuotaFixture(t *testing.T) *quotaFixture {
+	inOSLayer(t)
 	base := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", base)
 	t.Setenv("XDG_CONFIG_HOME", base+"/config")

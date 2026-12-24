@@ -195,6 +195,7 @@ func TestThePluginKeepsItsIDEventsLauncherAndOneInstalledRoot(t *testing.T) {
 }
 
 func TestABlockedLaneWithNoWaitIsAHerdrNotification(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardHook)")
 	h := newGuardHook(t)
 	shown := h.fire("w1:p4", "blocked", "", "")
 	if len(shown) != 1 || !strings.HasPrefix(shown[0], "herdr notification show Lane fix-auth is blocked --body No lane "+
@@ -206,6 +207,7 @@ func TestABlockedLaneWithNoWaitIsAHerdrNotification(t *testing.T) {
 }
 
 func TestAGoneServicePaneGoesToMuxServiceClosedOnHerdrUnlessStoppedDeliberately(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardHook)")
 	h := newGuardHook(t)
 	record := h.svcs + "/tunnel.json"
 	os.WriteFile(record, []byte(`{"pane_id": "w1:p6", "token": "generation", "command": ["ssh", "-N", "box"]}`), 0o644)
@@ -228,6 +230,7 @@ func TestAGoneServicePaneGoesToMuxServiceClosedOnHerdrUnlessStoppedDeliberately(
 }
 
 func TestALongNoticeReachesHerdrUncut(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	h := newGuardHook(t)
 	result := h.base + "/" + strings.Repeat("long-result-file-name-", 6) + "result.md"
 	h.assign("fix-auth", result, map[string]any{"pane_id": "w1:p4", "result_file": result})
@@ -244,6 +247,7 @@ func TestALongNoticeReachesHerdrUncut(t *testing.T) {
 }
 
 func TestAGoneCoordinatorPaneIsToldOnceForBothEvents(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardHook)")
 	h := newGuardHook(t)
 	os.WriteFile(h.lanes+"/fix-auth/.meta/lane.json", []byte(`{"pane_id": "w1:p4", "coordinator": "w1:p1"}`), 0o644)
 	shown := h.fire("w1:p1", "", "pane_exited", "")
@@ -257,6 +261,7 @@ func TestAGoneCoordinatorPaneIsToldOnceForBothEvents(t *testing.T) {
 }
 
 func TestAResultAWaitDeliveredKeepsALateIdleEventSilent(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	h := newGuardHook(t)
 	result := h.base + "/result.md"
 	record := h.assign("fix-auth", result, map[string]any{"pane_id": "w1:p4", "result_file": h.base + "/start-result.md"})
@@ -282,6 +287,7 @@ func TestAResultAWaitDeliveredKeepsALateIdleEventSilent(t *testing.T) {
 }
 
 func TestAResultToldOnlyToTheUserIsStillUnreadForItsCoordinator(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	h := newGuardHook(t)
 	result := h.base + "/result.md"
 	record := h.assign("fix-new", result, map[string]any{"pane_id": "w1:p8", "coordinator": "w1:p1", "result_file": result})
@@ -308,6 +314,7 @@ func TestAResultToldOnlyToTheUserIsStillUnreadForItsCoordinator(t *testing.T) {
 // The Python's third case (a plugin copied alone, with no lane library anywhere) has no Go counterpart: the engine is
 // in the binary, never looked up.
 func TestFailuresAndAMissingLibraryAreSilent(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process (newGuardHook)")
 	h := newGuardHook(t)
 	if got := h.fire("w1:p4", "blocked", "", "", "HERDR_BIN_PATH="+h.base+"/no-herdr"); len(got) != 0 {
 		t.Errorf("%q", got)
@@ -320,6 +327,7 @@ func TestFailuresAndAMissingLibraryAreSilent(t *testing.T) {
 // The plugin's command, as Herdr runs it: the installed loomux binary's laneguard entry with the event on stdin, and a
 // silent success while loomux is not installed (a Go-less home keeps the plugin linked, #308) or is no executable file.
 func TestThePluginCommandRunsTheInstalledLoomuxOrNothing(t *testing.T) {
+	osTest(t, "it starts a real child process")
 	var manifest struct {
 		Events []struct {
 			Command []string `toml:"command"`

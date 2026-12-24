@@ -13,6 +13,7 @@ import (
 )
 
 func TestAWedgedHerdrIsABoundedError(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	slow := t.TempDir()
 	writeScript(t, slow+"/herdr", "#!/bin/sh\nsleep 20\n")
 	t.Setenv("LANE_CALL_S", "0.5")

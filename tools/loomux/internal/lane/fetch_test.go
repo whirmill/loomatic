@@ -113,6 +113,7 @@ func gitTrimmed(t *testing.T, repo string, args ...string) string {
 }
 
 func TestALaneFetchRefusesADirtyOrBusyWorktreeADivergedBranchAndOneCheckedOutHere(t *testing.T) {
+	osTest(t, "its process fixture (fetchWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name  string
 		setup func(t *testing.T, w *forwardWriter, local string)

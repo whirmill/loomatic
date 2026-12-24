@@ -119,6 +119,7 @@ func TestABaseBundlesQuestionThereWalksNoSourcesRoot(t *testing.T) {
 }
 
 func TestABaseBundlesDeadlineIsOffBeforeGitIsReaped(t *testing.T) {
+	osTest(t, "it starts a real child process (gitIn)")
 	r := newBundleRepos(t, t.TempDir())
 	tip := unpushed(t, r.local)
 	gitIn(t, "-C", r.local, "update-ref", "refs/test/tip", tip)

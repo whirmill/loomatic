@@ -12,6 +12,7 @@ import (
 )
 
 func TestAChildStartedUnderTheStateLockDoesNotKeepIt(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	resetCtx()
 	var child *exec.Cmd

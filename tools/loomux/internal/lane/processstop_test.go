@@ -45,6 +45,7 @@ func init() {
 }
 
 func TestProcessesOfRefusesALeaderThisTestDidNotStart(t *testing.T) {
+	osTest(t, "it starts a real child process (processesOf)")
 	own, err := unix.Getsid(0)
 	if err != nil {
 		t.Fatal(err)
@@ -100,6 +101,7 @@ func ownArgv(t *testing.T) []string {
 }
 
 func TestProcessArgsAreTheExecutableAndArgumentsAProcessStartedWith(t *testing.T) {
+	osTest(t, "it starts a real child process (started)")
 	for _, argv := range [][]string{ownArgv(t), sleepArgv} {
 		command := started(t, argv, []string{laneFakeEnv + "=sleeper", "PATH=" + gokit.SystemPath()})
 		executable, shown := processArgs(command.Process.Pid)
@@ -117,6 +119,7 @@ func TestProcessArgsAreTheExecutableAndArgumentsAProcessStartedWith(t *testing.T
 }
 
 func TestOwnProcessIsAProcessOfThisRun(t *testing.T) {
+	osTest(t, "it starts a real child process (started)")
 	ours := started(t, ownArgv(t), []string{laneFakeEnv + "=sleeper", runMark()})
 	foreign := started(t, sleepArgv, []string{"PATH=" + gokit.SystemPath()})
 	if !ownProcess(ours.Process.Pid) {
@@ -128,6 +131,7 @@ func TestOwnProcessIsAProcessOfThisRun(t *testing.T) {
 }
 
 func TestEndProcessesSparesASessionNotStartedWithThisRunsMark(t *testing.T) {
+	osTest(t, "it signals a real process (endProcesses)")
 	if home := os.Getenv(gokit.TestHome); home == "" || runMark() != gokit.TestHome+"="+home {
 		t.Fatalf("the run mark %q, not this run's home (gokit.Main sets %s)", runMark(), gokit.TestHome)
 	}
@@ -155,6 +159,7 @@ func TestEndProcessesSparesASessionNotStartedWithThisRunsMark(t *testing.T) {
 }
 
 func TestASpawnedRunsEndKillsAChildHoldingItsPipesBeforeItsReap(t *testing.T) {
+	osTest(t, "it starts a real child process (processesOf)")
 	self, _ := os.Executable()
 	flag := t.TempDir() + "/regrouped"
 	run := spawnProgram(t, self, nil, gokit.Env(t, laneFakeEnv+"=pipe-holder", "PIPE_HOLDER_FLAG="+flag))

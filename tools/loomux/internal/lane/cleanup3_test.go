@@ -20,6 +20,7 @@ import (
 )
 
 func TestALaneCleanupOfAWorktreeRemovedByHandRefusesALockAnotherCheckoutOrALaneThere(t *testing.T) {
+	osTest(t, "its process fixture (closedWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name          string
 		before, after func(t *testing.T, v *forwardWriter)
@@ -62,6 +63,7 @@ func TestALaneCleanupOfAWorktreeRemovedByHandRefusesALockAnotherCheckoutOrALaneT
 }
 
 func TestALaneCleanupRefusesALaneRecordThereThatCannotBeReadOrNamesNoDirectoryOrAPaneListWithoutPanes(t *testing.T) {
+	osTest(t, "its process fixture (closedWriter: newForwardWriter) starts in each subtest of its table")
 	for _, test := range []struct {
 		name  string
 		setup func(t *testing.T, w *forwardWriter) []string

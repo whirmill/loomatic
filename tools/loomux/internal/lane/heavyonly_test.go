@@ -24,6 +24,7 @@ func legacyHeavyIn(text string) string {
 }
 
 func TestHeavyReportAndHermeticGuardUseLaneHeavyEnvOnly(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process")
 	root := t.TempDir()
 	fake := root + "/fake-heavy"
 	writeScript(t, fake, "#!/bin/sh\necho '{\"max\": 77, \"lane_budget\": 33, \"load\": [0.1], \"cores\": 8, \"slots\": []}'\n")
