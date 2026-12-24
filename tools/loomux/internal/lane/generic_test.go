@@ -93,7 +93,7 @@ func TestGenericSendToAGoneLaneFailsNamingIt(t *testing.T) {
 }
 
 func TestGenericWaitEndsWithTheResultOnceTheAgentSettles(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "working")
 		e.table(pane).Steps = []string{"idle"}
 		result := e.assign("lane-a", "")
@@ -110,7 +110,7 @@ func TestGenericWaitEndsWithTheResultOnceTheAgentSettles(t *testing.T) {
 }
 
 func TestGenericWaitOnABlockedAgentEndsWithItsDialog(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "blocked", func(p *fakes.Pane) { p.Note = strPtr("allow edits?") })
 		if code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05"); code != 0 ||
 			!strings.HasPrefix(out, e.fake.label+" lane lane-a settled: blocked. The dialog says: 'allow edits?'.") {
@@ -121,7 +121,7 @@ func TestGenericWaitOnABlockedAgentEndsWithItsDialog(t *testing.T) {
 
 func TestGenericWatchEndsOnTheFirstLaneWithAResultAndReArmsTheRest(t *testing.T) {
 	for _, streams := range []bool{true, false} {
-		eachBackend(t, func(t *testing.T, e *engine) {
+		eachBackendVirtual(t, func(t *testing.T, e *engine) {
 			first, second := e.lane("lane-a", "idle"), e.lane("lane-b", "working")
 			os.WriteFile(e.assign("lane-a", ""), []byte("RESULT: done\n"), 0o644)
 			e.assign("lane-b", "")
@@ -187,7 +187,7 @@ func TestGenericACheckpointOutsideAKnownPaneNamesTheProvidersPaneVariable(t *tes
 }
 
 func TestGenericSendForegroundSubmitsAndWaitsForTheAgentToSettle(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
 		e.fake.onLook = func(lane string, restore bool, record *jsonvalue.Object) Look {

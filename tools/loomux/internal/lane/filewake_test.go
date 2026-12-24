@@ -133,28 +133,28 @@ func fileWakes(t *testing.T, e *engine, checkpoint, tick float64, open func([]st
 		w.mu.Unlock()
 		return stream, nil
 	}
+	before := laneFileWatcher
+	switch {
+	case open == nil && e.virtual: // the engine's own: the stat poll standing in, counted and joined (virtualize)
+		open = before
+	case e.virtual: // the test's own, counted and joined by the engine as well: its wake ends before the bubble does
+		own := open
+		open = func(paths []string) fileWatcher { return e.counted(own(paths)) }
+	}
 	if open == nil {
 		open = func(paths []string) fileWatcher {
-			watcher := shared.NewFileWatcher(paths, e.virtual)
+			watcher := shared.NewFileWatcher(paths, false)
 			if watcher.Mode() == "poll" {
 				return standIn{watcher}
 			}
 			return watcher
 		}
 	}
-	before := laneFileWatcher
 	laneFileWatcher = func(paths []string) fileWatcher {
 		w.opened.Add(1)
 		return &countedWatcher{fileWatcher: open(paths), closed: &w.closed}
 	}
 	t.Cleanup(func() { laneFileWatcher = before })
-	if e.virtual { // the bubble ends only once its goroutines did: each wake's closes its watcher as it ends
-		t.Cleanup(func() {
-			if !w.allClosed() {
-				t.Errorf("watchers opened %d, closed %d", w.opened.Load(), w.closed.Load())
-			}
-		})
-	}
 	return w
 }
 
@@ -189,14 +189,23 @@ type ran struct {
 }
 
 func (e *engine) background(argv ...string) *ran {
+	e.t.Helper()
+	if beside := e.beside(argv); beside != "" {
+		e.refuse(beside)
+		r := &ran{code: -1, errs: beside, done: make(chan struct{})}
+		close(r.done)
+		return r
+	}
 	r := &ran{done: make(chan struct{})}
+	e.running.Add(1)
 	go func() {
-		r.code, r.out, r.errs = e.run(argv...)
+		r.code, r.out, r.errs = e.main(argv...)
 		r.at = time.Now()
+		e.running.Add(-1)
 		close(r.done)
 	}()
-	if e.virtual { // the bubble ends only once its goroutines did: a run the test left ends at its own timeout
-		e.t.Cleanup(func() { <-r.done })
+	if e.virtual { // the bubble ends only once its goroutines did: a run the test left, freed, ends at its own timeout
+		e.t.Cleanup(func() { e.released(); <-r.done })
 	}
 	return r
 }
@@ -224,6 +233,7 @@ func checkpoint(t *testing.T, path, pane, text string) {
 }
 
 func TestAFileWakeEndsAWaitOnACheckpointWithinTwoSeconds(t *testing.T) {
+	realTime(t, "the native watcher (inotify or kqueue) and its latency: a change seen within ~2 s")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		pane := e.lane("lane-a", "working")
@@ -247,6 +257,7 @@ func TestAFileWakeEndsAWaitOnACheckpointWithinTwoSeconds(t *testing.T) {
 }
 
 func TestAFileWakeEndsAWaitOnAResultWrittenWhileTheLaneWorks(t *testing.T) {
+	realTime(t, "the native watcher (inotify or kqueue) and its latency: a change seen within ~2 s")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		e.lane("lane-a", "working")
@@ -269,6 +280,7 @@ func TestAFileWakeEndsAWaitOnAResultWrittenWhileTheLaneWorks(t *testing.T) {
 }
 
 func TestAFileWakeRestartsAWatchsRoundOnASendToOneOfItsLanes(t *testing.T) {
+	realTime(t, "the native watcher (inotify or kqueue) and its latency: a change seen within ~2 s")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		e.lane("lane-a", "working")
@@ -309,7 +321,7 @@ func TestAFileWakeRestartsAWatchsRoundOnASendToOneOfItsLanes(t *testing.T) {
 }
 
 func TestAFileWakeRestartsAWatchsRoundOnACloseOfOneOfItsLanes(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		e.lane("lane-a", "working")
 		e.lane("lane-b", "working")
@@ -340,7 +352,7 @@ func TestAFileWakeRestartsAWatchsRoundOnACloseOfOneOfItsLanes(t *testing.T) {
 // was taken) whose watcher is open's (breaking once release is closed): it is judged at a 2.5 s checkpoint backstop (no earlier than 2.5 s after the
 // wait started), not at the write.
 func fallsBack(t *testing.T, open func(paths []string, release chan struct{}) fileWatcher, breaks bool) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		release := make(chan struct{})
 		w := fileWakes(t, e, 2.5, 60, func(paths []string) fileWatcher { return open(paths, release) })
 		pane := e.lane("lane-a", "working")
@@ -457,7 +469,7 @@ func TestAFileWakeJudgesOnlyTheLanesWhoseFilesChanged(t *testing.T) {
 // judge: the wait ends at that backstop, as without the wake (the file backstop is not raised while it watches).
 func backstopped(t *testing.T, result func(e *engine) string, open func([]string) fileWatcher, before func(path string),
 	change func(path string)) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 2.5, 60, open)
 		e.lane("lane-a", "working")
 		path := e.assign("lane-a", result(e))
@@ -529,6 +541,7 @@ func TestANewFileWakeStartsChanged(t *testing.T) {
 }
 
 func TestAWatchJudgesALaneWrittenWhileItsFileWakeReopens(t *testing.T) {
+	realTime(t, "its own native watcher, reopened between a round and its snapshot")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "working")
 		e.lane("lane-b", "working")
@@ -577,7 +590,7 @@ func TestAWatchJudgesALaneWrittenWhileItsFileWakeReopens(t *testing.T) {
 }
 
 func TestAWatchFallingBackToPollingClosesItsFileWatcher(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		e.fake.onEvents = func([]string) (provider.EventStream, error) { return nil, &eventsError{"no stream"} }
 		e.lane("lane-a", "working")
@@ -601,6 +614,7 @@ func TestAWatchFallingBackToPollingClosesItsFileWatcher(t *testing.T) {
 }
 
 func TestALaneWritingContinuouslyWakesItsWaitABoundedNumberOfTimes(t *testing.T) {
+	realTime(t, "the native watcher under a burst of writes: one wake per FileWakePauseS (the stat poll would bound it by its own poll)")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		e.lane("lane-a", "working")

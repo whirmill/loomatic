@@ -61,7 +61,7 @@ func checkpointLine(e *engine, lane, text string) {
 func (e *engine) setAgent(pane, state string) { e.table(pane).Agent = strPtr(state) }
 
 func TestWaitRearmsTheCurrentPathAndNeverAllocates(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		e.setAgent(pane, "idle")
 		os.WriteFile(path, []byte(waitResult), 0o644)
@@ -86,7 +86,7 @@ func TestWaitRearmsTheCurrentPathAndNeverAllocates(t *testing.T) {
 }
 
 func TestAResultReadOnceIsSilentOnALateIdle(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		os.WriteFile(path, []byte(waitResult), 0o644)
 		e.setAgent(pane, "idle")
@@ -108,7 +108,7 @@ func TestAResultReadOnceIsSilentOnALateIdle(t *testing.T) {
 }
 
 func TestAResultToldWhileTheLaneStillWorksLeavesItsSettleToTheNextWait(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		os.WriteFile(path, []byte(waitResult), 0o644)
 		e.setAgent(pane, "working")
@@ -130,7 +130,7 @@ func TestAResultToldWhileTheLaneStillWorksLeavesItsSettleToTheNextWait(t *testin
 }
 
 func TestAnAnnouncedResultIsReturnedByTheNextWait(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		e.setAgent(pane, "idle")
 		os.WriteFile(path, []byte(waitResult), 0o644)
@@ -146,7 +146,7 @@ func TestAnAnnouncedResultIsReturnedByTheNextWait(t *testing.T) {
 }
 
 func TestANewSendClearsAnnouncedAndDelivered(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		t.Setenv("LANE_GUARD_SETTLE_S", "0")
 		pane := e.lane("lane-a", "idle")
 		settle := func(path string) []string {
@@ -191,7 +191,7 @@ func TestANewSendClearsAnnouncedAndDelivered(t *testing.T) {
 }
 
 func TestStaleAssignmentDataIsRejectedAfterThePaneIDIsReused(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		e.setAgent(pane, "idle")
 		os.WriteFile(path, []byte(waitResult), 0o644)
@@ -208,7 +208,7 @@ func TestStaleAssignmentDataIsRejectedAfterThePaneIDIsReused(t *testing.T) {
 }
 
 func TestTwoCallersKeepTheirOwnCheckpointCursors(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("lane-c", "idle")
 		e.run("send", "lane-c", "task", "--no-wait")
 		checkpointLine(e, "lane-c", "half way")

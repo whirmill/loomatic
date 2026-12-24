@@ -67,7 +67,7 @@ func (r *ran) stillRunning(d time.Duration) bool {
 func TestARunningWaitFollowsASendNoWaitToItsLane(t *testing.T) {
 	for _, kind := range []string{"addendum", "new-result", "brief"} {
 		t.Run(kind, func(t *testing.T) {
-			eachBackend(t, func(t *testing.T, e *engine) {
+			eachBackendVirtual(t, func(t *testing.T, e *engine) {
 				w := fileWakes(t, e, 60, 60, nil)
 				pane := e.lane("lane-a", "idle")
 				if code, out, errs := e.run("send", "lane-a", "task", "--no-wait", "--new-result"); code != 0 {
@@ -189,7 +189,7 @@ func TestAWatchHoldsASettledLaneUntilTheSendsSubmissionAnswersAndAfterARestore(t
 }
 
 func TestAWaitFollowsASendThroughItsSubmissionAndARestoreWithoutAFalseSettle(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		w := fileWakes(t, e, 60, 60, nil)
 		_, record, before, next := settledAndAside(t, e, "--new-result")
 		result := jsonvalue.Str(jsonvalue.DecodeObject(string(next)).Value("result_path"))
@@ -230,6 +230,7 @@ func sleeperOn(t *testing.T, argv ...string) int {
 }
 
 func TestSendNoWaitSaysWhichOfTheCallersWaitsCarriesOn(t *testing.T) {
+	osTest(t, "a real process stands for a wait or watch: lane reads its command line with ps")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
