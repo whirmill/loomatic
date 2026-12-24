@@ -136,6 +136,9 @@ func Status(all, asJSON bool) int {
 	}
 	listing := &ProcessListing{}
 	who := DeliveryCaller(nil)
+	if shipped := ShippedCaller(); shipped != "" { // a status forwarded here: the caller its cursors name (#495)
+		who = shipped
+	}
 	if reader && callerName.MatchString(readFor) {
 		who = readFor // what its coordinator was told
 	}
@@ -308,12 +311,12 @@ func Status(all, asJSON bool) int {
 		var found []*jsonvalue.Object
 		var warnings []string
 		if reader { // read-only: no pending start resolved (no write, no SSH for it), no warning for the coordinator
-			found, warnings = pointerRows(coordinators, nil)
+			found, warnings = pointerRows(coordinators, nil, who)
 			for _, object := range found {
 				object.Set("warnings", []any{})
 			}
 		} else {
-			found, warnings = StatusRows(coordinators, ownerPanes)
+			found, warnings = StatusRows(coordinators, ownerPanes, who)
 		}
 		for _, object := range found {
 			rows = append(rows, object)
