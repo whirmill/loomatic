@@ -38,8 +38,8 @@ type Observation struct {
 	Failure         string
 	Dialog          string
 	ResultUnsettled bool
-	// Listening: an advisor lane a wait or watch follows (#470): a delivered result never hides a checkpoint recorded
-	// after it, and it never settles unless a consultation's result is owed
+	// Listening: an advisor lane a wait or watch follows (#470): it never settles unless a consultation's result is
+	// owed
 	Listening bool
 }
 
@@ -68,10 +68,10 @@ func HarnessError(lines []string) string {
 	return ""
 }
 
-// Judge is the lane's outcome, by precedence.
+// Judge is the lane's outcome, by precedence: a fresh result first, then checkpoints. A result already delivered
+// never hides a checkpoint recorded after it (#476, any lane: the caller's checkpoint baseline moved with the result).
 func Judge(look Observation) Verdict {
-	if look.Result != "" && !(look.Delivered && look.ResultUnsettled) &&
-		!(look.Listening && look.Delivered && len(look.Checkpoints) > 0) {
+	if look.Result != "" && !(look.Delivered && (look.ResultUnsettled || len(look.Checkpoints) > 0)) {
 		return Verdict{OutcomeResult, !look.Delivered, look.Result, nil}
 	}
 	if len(look.Checkpoints) > 0 {
