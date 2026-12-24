@@ -1,6 +1,7 @@
 // Package orchestrationcfg is root-session orchestration (Rex or Herdr): the shared skill and the Codex lane hooks
 // (the Python's orchestration_config.py). The skill is copied to the native skill roots; Codex gets the lane session
-// hook as a SessionStart hook in ~/.codex/hooks.json; Codex's other hooks are kept.
+// hook as a SessionStart hook and the lane guard (#478) as a PreToolUse hook in ~/.codex/hooks.json; Codex's other
+// hooks are kept.
 package orchestrationcfg
 
 import (
@@ -63,11 +64,11 @@ func Plan(repo, home string, preflight bool) ([]hconfig.Write, error) {
 		}
 		desired = append(desired, hconfig.Write{Path: filepath.Join(home, file.Target), Content: data, Mode: file.Mode})
 	}
-	hooks, err := hconfig.LaneSessionHooks(home)
+	hooks, err := hconfig.CodexLaneHooks(home)
 	if err != nil {
 		return nil, err
 	}
-	// Every earlier sync's form of the session hook goes (replaced, never doubled).
+	// Every earlier sync's form of the session hook and the lane guard goes (replaced, never doubled).
 	write, err := hconfig.HookFileWrite(home, CodexHooks, hooks, "Codex",
 		[]string{filepath.Join(home, hconfig.LaneSession), filepath.Join(home, hconfig.Loomux)})
 	if err != nil {

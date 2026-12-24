@@ -42,6 +42,15 @@ func sessionGroup(t *testing.T, home string) *py.Object {
 	return py.NewObject("hooks", []any{py.NewObject("type", "command", "timeout", int64(10), "command", command)})
 }
 
+// guardGroup is Codex's lane guard group (#478): PreToolUse, no matcher.
+func guardGroup(t *testing.T, home string) *py.Object {
+	command, err := hconfig.LaneGuardCommand(home, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return py.NewObject("hooks", []any{py.NewObject("type", "command", "timeout", int64(10), "command", command)})
+}
+
 func TestOneCanonicalSkillNativeRealFileTargets(t *testing.T) {
 	repo := fixtureRepo(t)
 	manifestData := loadManifest(t, repo)
@@ -85,8 +94,8 @@ func TestOneCanonicalSkillNativeRealFileTargets(t *testing.T) {
 	if string(readFile(t, filepath.Join(home, ".claude/settings.json"))) != claude {
 		t.Fatal("the claude settings changed")
 	}
-	// Codex keeps its other keys and gains the lane session hook.
-	want := py.NewObject("hooks", py.NewObject("PreToolUse", []any{mine}, "SessionStart",
+	// Codex keeps its other keys and gains the lane session hook and the lane guard.
+	want := py.NewObject("hooks", py.NewObject("PreToolUse", []any{mine, guardGroup(t, home)}, "SessionStart",
 		[]any{sessionGroup(t, home)}), "keep", int64(1))
 	if got := readJSON(t, filepath.Join(home, ".codex/hooks.json")); !py.Equal(got, want) {
 		t.Fatalf("hooks.json %s", py.Repr(got))
