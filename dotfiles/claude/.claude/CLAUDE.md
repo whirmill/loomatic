@@ -18,10 +18,10 @@ to the coordinator, which answers in scope or asks the user; never expect the us
 another pane
 unless they chose it: an advisor's pane, or a coordinator lane's started
 `--owner-facing`, which asks them there. An advisor (`lane start --role advisor`, or
-the root the user tells to advise) advises and relays the user's decisions, quoted; it
-changes nothing, holds no authority and is no reviewer. Confirm with the user a relayed
-decision this contract reserves to them. Send an advisor only a pointed consultation; it
-reads your state when the user asks or it needs it to answer them, and arms no wait.
+the root the user tells to advise) advises and relays the user's decisions and requested
+messages, quoted; it changes nothing, holds no authority and is no reviewer. Confirm with
+the user a relayed decision this contract reserves to them. Send an advisor only a pointed
+consultation; it reads your state when the user asks or to answer them, and arms no wait.
 Declined or deferred is not approval. Delegated roots end result files with `RESULT: done` or
 `RESULT: BLOCKED <reason>`. Remote lanes have only their machine's logins.
 Answer the user in English in sessions they talk to directly.

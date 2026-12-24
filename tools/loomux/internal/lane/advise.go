@@ -9,6 +9,8 @@ package lane
 
 import (
 	"path/filepath"
+	"slices"
+	"sort"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -103,19 +105,55 @@ func shippedTold(lane string) int {
 	return int(number)
 }
 
-// UntoldAdvice is how many decisions and alerts of advisor lane who was not told yet.
-func UntoldAdvice(lane, who string) (decisions, alerts int) {
+// Untold is what an advisor lane's caller was not told yet: its checkpoints by kind, and their total.
+type Untold struct {
+	Kinds map[string]int
+	Total int
+}
+
+// UntoldAdvice is what of advisor lane who was not told yet: every checkpoint after its told cursor.
+func UntoldAdvice(lane, who string) Untold {
+	untold := Untold{Kinds: map[string]int{}}
 	func() {
 		defer recoverLane()
 		kinds, _ := jsonvalue.List(CheckpointNews(AdviseSpec(lane, who)).Value("kinds"))
 		for _, kind := range kinds {
-			switch kind {
-			case Decision:
-				decisions++
-			case "alert":
-				alerts++
-			}
+			untold.Kinds[jsonvalue.Str(kind)]++
+			untold.Total++
 		}
 	}()
-	return decisions, alerts
+	return untold
+}
+
+// CallerWait is a live wait or watch armed on advisor lane here that tells who the checkpoint recorded next (#509
+// review): one of who's own markers, or one naming no caller (a forwarded wait's or watch's .remote-pid or .watch, a
+// legacy .pid), and not settling (a settling one delivers an outcome it already judged, not a later checkpoint); nil
+// when none. Another caller's wait tells that caller, not who. A who on another machine (a forwarded command, or a
+// coordinator the lane's record puts there) arms only the markers naming no caller: a wait-<who> or watch-<who> here
+// is a local pane's, whose ID may repeat across machines (Herdr's w1:p1).
+func CallerWait(lane, who string) *Running {
+	var paths []string
+	remote := ForwardedHere() || StartRecord(lane).Truthy("coordinator_machine")
+	if meta, err := LaneMeta(lane); err == nil && callerName.MatchString(who) && !remote {
+		paths = append(paths, filepath.Join(meta, WaitPrefix+who+".pid"), filepath.Join(meta, WatchPrefix+who+".pid"))
+	}
+	paths = append(paths, StatePath(lane, ".pid"), StatePath(lane, ".watch"), StatePath(lane, ".remote-pid"))
+	for _, path := range paths {
+		if found := RunningWait(path, lane); found != nil && !found.Settling {
+			return found
+		}
+	}
+	return nil
+}
+
+// otherKinds are the kinds of untold that are none of AdviseKinds (a line no kind names counts as a summary), sorted.
+func (untold Untold) otherKinds() []string {
+	var kinds []string
+	for kind := range untold.Kinds {
+		if !slices.Contains(AdviseKinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	sort.Strings(kinds)
+	return kinds
 }

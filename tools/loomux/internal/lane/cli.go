@@ -292,7 +292,7 @@ func buildParser() *parsed {
 	p.fileOpt2(mark)
 	mark.String(&p.checkpointKind, "summary (default: news a watch may batch), question (the coordinator must "+
 		"decide; you go on) or alert (something broke or is at risk): a question or an alert wakes every watch at "+
-		"once; decision (an advisor lane's only, with alert: the owner's words, quoted)", "--kind").
+		"once; decision and message (an advisor lane's only, with alert: the owner's words or request, quoted)", "--kind").
 		Choices(CheckpointKinds...)
 
 	logged := p.command("checkpoints", "print a lane's checkpoint log, read on the lane's machine", true)
@@ -486,7 +486,7 @@ func AdvisorRefusal(command string) string {
 		return ""
 	}
 	return fmt.Sprintf("refused inside advisor lane %s (class %s): an advisor runs only lane's read commands (%s) "+
-		"and checkpoint (a decision or an alert); it arms no wait or watch and drives no lane; nothing was done",
+		"and checkpoint (a decision, a message the owner asked for or an alert); it arms no wait or watch and drives no lane; nothing was done",
 		lane, ClassAdvise, strings.Join(AdvisorCommands[:len(AdvisorCommands)-1], ", "))
 }
 
