@@ -951,6 +951,24 @@ func TestFinishIntoDevelopSkipsAnOverRangeNumberAndKeepsTheMerge(t *testing.T) {
 	truth(t, !f.exists(f.feat))
 }
 
+func TestFinishIntoDevelopReadsNoReferredIssueFromCodeOrComments(t *testing.T) {
+	// Only #8 is a reference: every other number would move an unrelated issue.
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) {
+		for _, number := range []string{"8", "9", "10", "11", "12", "13", "14"} {
+			copyIssue(state, number, "Task "+number)
+		}
+		pr(state)["closingIssuesReferences"] = []any{}
+		pr(state)["body"] = "Refs #8\n\n```\nRefs #7\n```\n<!-- Refs #9 -->\nwrite `Refs #10` here\n" +
+			"Refs\n\n    code\n\n#11\nRefs #12abc\n\n    Refs #13\nRefs\n#14\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #8 Work: Ready to release\n")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_8": "opt_rel"})
+}
+
 func TestFinishIntoDevelopReportsAnAmbiguousProjectPerIssueAndKeepsTheMerge(t *testing.T) {
 	f := newFixture(t)
 	f.developStatus(integratedStep)

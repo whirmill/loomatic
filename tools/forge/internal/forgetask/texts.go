@@ -142,9 +142,9 @@ var helpTexts = []struct{ name, text string }{
         of <remote>/develop): no issue is closed and no machine or post_merge
         runs, since the default branch has not changed. With [status]
         ` + "`" + `integrated` + "`" + ` (see config), each open issue the PR closes (also by a
-        closing keyword on one line of its body, outside code and comments:
-        GitHub ignores the keywords on such a base) or refers to takes that
-        Status; a failure is reported in its line, never fatal. The change
+        closing keyword in its body: GitHub ignores the keywords on such a
+        base) or refers to takes that Status (both read on one line, outside
+        code and comments); a failure is reported in its line, never fatal. The change
         reaches the default branch
         with the stage's promotion PR (develop -> default branch), finished
         as any PR into the default branch except that the long-lived develop

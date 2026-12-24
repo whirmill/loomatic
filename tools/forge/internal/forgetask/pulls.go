@@ -259,11 +259,15 @@ var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 var closingKeyword = regexp.MustCompile(
 	`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+([\w.-]+/[\w.-]+)?#([1-9]\d*)\b`)
 
-// linkedIssues is the issues the PR closes (closingIssuesReferences) or refers to (`Refs #N`), once each; number
+// renderedRefs is the integrated step's stricter `Refs #N`, read in renderedText: on one line, the number ending at a
+// word boundary.
+var renderedRefs = regexp.MustCompile(`\bRefs[ \t]+#([1-9]\d*)\b`)
+
+// linkedIssues is the issues the PR closes (closingIssuesReferences) or that refs finds in body, once each; number
 // reads each referred one.
-func linkedIssues(repo *Repo, pr any, number func(string) (int, bool)) []int {
+func linkedIssues(repo *Repo, pr any, refs *regexp.Regexp, body string, number func(string) (int, bool)) []int {
 	numbers := closingNumbers(repo, pr)
-	for _, match := range refsPattern.FindAllStringSubmatch(prBody(pr), -1) {
+	for _, match := range refs.FindAllStringSubmatch(body, -1) {
 		if value, ok := number(match[1]); ok {
 			numbers = append(numbers, value)
 		}
@@ -278,6 +282,13 @@ func anyNumber(text string) (int, bool) { return pyInt(text), true }
 func issueNumber(text string) (int, bool) {
 	number, err := strconv.Atoi(text)
 	return number, err == nil && number > 0
+}
+
+// integratedNumbers is the issues the integrated step moves. It reads the body only where renderedText leaves it,
+// so code and comments move no issue; ready still reads `Refs` in the raw body (#488).
+func integratedNumbers(repo *Repo, pr any) []int {
+	referred := linkedIssues(repo, pr, renderedRefs, renderedText(prBody(pr)), issueNumber)
+	return uniqueNumbers(append(referred, bodyClosingNumbers(repo, pr)...))
 }
 
 // bodyClosingNumbers is this repository's issues the body names with a closing keyword. GitHub reads the keywords
@@ -329,7 +340,7 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	} else {
 		lines = append(lines, "Ready    already ready for review")
 	}
-	unique := linkedIssues(repo, pr, anyNumber)
+	unique := linkedIssues(repo, pr, refsPattern, prBody(pr), anyNumber)
 	status, hasStatus := repo.Status.get("ready")
 	var project any
 	if hasStatus {

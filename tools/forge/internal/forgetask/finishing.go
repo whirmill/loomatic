@@ -308,7 +308,7 @@ func (a *app) integratedIssues(repo *Repo, pr any) []string {
 	if !ok {
 		return nil
 	}
-	numbers := uniqueNumbers(append(linkedIssues(repo, pr, issueNumber), bodyClosingNumbers(repo, pr)...))
+	numbers := integratedNumbers(repo, pr)
 	if len(numbers) == 0 {
 		return nil
 	}
