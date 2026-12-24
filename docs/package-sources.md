@@ -130,7 +130,7 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   go sync root implies mise too (the Brewfile's or `linux-packages.txt`'s, as a component naming a mise key declares
   it). Its pin
   is the Go of CI too: `actions/setup-go` in `.github/workflows/_go-unit.yml`, `pr-gate.yml` and `on-demand.yml`
-  (whose fixture-home installs also link it as `installs/go/<version>`), `nightly-rerun.yml`, `release.yml` (without a
+  (whose fixture-home installs also link it as `installs/go/<version>`), `on-demand-rerun.yml`, `release.yml` (without a
   cache) and `_node-unit.yml` names the same version (`tests/repo/go_module_test.go`), and `go.mod`'s `go` directive is
   its language version. To move it, change the key, run `mise lock go` (format 4, never `--upgrade`) and update those
   six workflows and, for a new minor, `go.mod`.

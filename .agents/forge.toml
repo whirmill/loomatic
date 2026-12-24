@@ -87,7 +87,7 @@ workflow = ".github/workflows/unit-helpers.yml"
 jobs = ["helpers / go"]
 paths = [
     ".github/workflows/_go-unit.yml",
-    ".github/workflows/nightly-rerun.yml",
+    ".github/workflows/on-demand-rerun.yml",
     ".github/workflows/unit-helpers.yml",
     "dotfiles/rex/**",
     "go.mod",
