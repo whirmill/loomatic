@@ -861,6 +861,175 @@ func TestFinishIntoDevelopMergesWithoutChecksIssuesMachinesOrPostMerge(t *testin
 	truth(t, !f.exists(f.feat))
 }
 
+// integratedStep is a [status] table naming the step finish applies after a merge into develop.
+const integratedStep = "[status]\nintegrated = \"Ready to release\"\n"
+
+// developStatus is develop without a worktree, with the [status] table after the policy's top-level keys.
+func (f *fixture) developStatus(table string) {
+	f.develop(false, "")
+	f.config("", false, "develop = \"develop\"\n"+config+table)
+}
+
+func TestFinishIntoDevelopSetsTheIntegratedStatusOnClosingAndReferredIssues(t *testing.T) {
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		pr(state)["body"] = "Work.\n\nRefs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #7 Work: Ready to release\n")
+	contains(t, result.stdout, "Issue    #8 Work: Ready to release\n")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_rel", "ITEM_I_8": "opt_rel"})
+	equal(t, issue(f.state(), "7")["state"], "OPEN")
+	truth(t, !f.called("issue", "close"))
+}
+
+func TestFinishIntoDevelopReadsTheBodysClosingKeywordsGitHubIgnores(t *testing.T) {
+	// GitHub links no issue of a PR into a non-default branch: closingIssuesReferences is empty there.
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		copyIssue(state, "9", "Elsewhere")
+		pr(state)["closingIssuesReferences"] = []any{}
+		pr(state)["body"] = "Work.\n\nResolves other/repo#9\nThis closes #9 in prose.\n\nCloses #7\nfixes #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #7 Work: Ready to release\n")
+	contains(t, result.stdout, "Issue    #8 Work: Ready to release\n")
+	notContains(t, result.stdout, "Issue    #9")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_rel", "ITEM_I_8": "opt_rel"})
+}
+
+func TestFinishIntoDevelopLeavesTheStatusOfAClosedIssue(t *testing.T) {
+	// A rerun after the promotion must not move a Done issue back.
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) { issue(state, "7")["state"] = "CLOSED" })
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #7 not open; Status left as it is\n")
+	equal(t, statusOf(f), jsonMap{})
+}
+
+func TestFinishIntoDevelopReportsAFailingIntegratedStatusAndKeepsTheMerge(t *testing.T) {
+	f := newFixture(t)
+	f.developStatus("[status]\nintegrated = \"Shipped\"\n")
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		pr(state)["body"] = "Refs #404\nRefs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	for _, number := range []string{"7", "8"} {
+		contains(t, result.stdout, "Issue    #"+number+" Status 'Shipped' not set: Project 'Work' has no Status option")
+	}
+	contains(t, result.stdout, "Issue    #404 Status 'Shipped' not set: ")
+	contains(t, result.stdout, "Promote  ")
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), f.mergedOID())
+	equal(t, statusOf(f), jsonMap{})
+	truth(t, !f.exists(f.feat))
+}
+
+func TestFinishIntoDevelopSkipsAnOverRangeNumberAndKeepsTheMerge(t *testing.T) {
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		pr(state)["body"] = "Fixes #12345678901234567890\n\nRefs #0\n\nRefs #98765432109876543210\nRefs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #7 Work: Ready to release\n")
+	contains(t, result.stdout, "Issue    #8 Work: Ready to release\n")
+	contains(t, result.stdout, "Promote  ")
+	notContains(t, result.stdout, "Issue    #0")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_rel", "ITEM_I_8": "opt_rel"})
+	truth(t, !f.exists(f.feat))
+}
+
+func TestFinishIntoDevelopReadsNoReferredIssueFromCodeOrComments(t *testing.T) {
+	// Only #8 is a reference: every other number would move an unrelated issue.
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.edit(func(state jsonMap) {
+		for _, number := range []string{"8", "9", "10", "11", "12", "13", "14"} {
+			copyIssue(state, number, "Task "+number)
+		}
+		pr(state)["closingIssuesReferences"] = []any{}
+		pr(state)["body"] = "Refs #8\n\n```\nRefs #7\n```\n<!-- Refs #9 -->\nwrite `Refs #10` here\n" +
+			"Refs\n\n    code\n\n#11\nRefs #12abc\n\n    Refs #13\nRefs\n#14\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Issue    #8 Work: Ready to release\n")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_8": "opt_rel"})
+}
+
+func TestFinishIntoDevelopReportsAnAmbiguousProjectPerIssueAndKeepsTheMerge(t *testing.T) {
+	f := newFixture(t)
+	f.developStatus(integratedStep)
+	f.update(jsonMap{"projects": []any{project(), project()}})
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task")
+		pr(state)["body"] = "Refs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	for _, number := range []string{"7", "8"} {
+		contains(t, result.stdout, "Issue    #"+number+" Status 'Ready to release' not set: o/r links several Projects")
+	}
+	contains(t, result.stdout, "Promote  ")
+	equal(t, statusOf(f), jsonMap{})
+	truth(t, !f.exists(f.feat))
+}
+
+func TestFinishIntoDevelopWithoutTheStepOrAProjectSetsNoStatus(t *testing.T) {
+	for name, c := range map[string]struct {
+		setup func(f *fixture)
+		asks  bool // whether GitHub is asked for the Project at all
+	}{
+		"no step": {func(f *fixture) { f.develop(false, "") }, false},
+		"no issues": {func(f *fixture) {
+			f.developStatus(integratedStep)
+			f.edit(func(state jsonMap) { pr(state)["closingIssuesReferences"] = []any{} })
+		}, false},
+		"no project": {func(f *fixture) {
+			f.developStatus(integratedStep)
+			f.update(jsonMap{"projects": []any{}})
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			c.setup(f)
+			result := f.finish()
+			code(t, result, 0)
+			notContains(t, result.stdout, "Issue    #")
+			equal(t, statusOf(f), jsonMap{})
+			equal(t, f.called("api", "graphql"), c.asks, "asked for the Project")
+			truth(t, !f.called("issue", "view"))
+		})
+	}
+}
+
+func TestFinishIntoMainDoesNotApplyTheIntegratedStep(t *testing.T) {
+	f := newFixture(t)
+	f.config("", false, "develop = \"develop\"\n"+config+integratedStep)
+	f.git(f.main, "push", "-q", "origin", "main:develop")
+	f.edit(func(state jsonMap) {
+		copyIssue(state, "8", "Task") // referred only, so still open after the merge
+		pr(state)["body"] = "Refs #8\n"
+	})
+	result := f.finish()
+	code(t, result, 0)
+	contains(t, result.stdout, "Work: Done\n")
+	notContains(t, result.stdout, "Ready to release")
+	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_done"})
+}
+
 func TestFinishIntoDevelopRefusesAFailingOrPendingCheckAndKeepsThePreMergeStops(t *testing.T) {
 	f := newFixture(t)
 	f.develop(false, "")

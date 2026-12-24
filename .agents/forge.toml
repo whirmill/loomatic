@@ -192,11 +192,13 @@ paths = [
     "pi-packages/pi-render/**",
 ]
 
-# Project Status per step; the Loomatic Project has no release stage.
+# Project Status per step. In the develop flow, an issue waits in `integrated` after finish merges its PR into develop,
+# until the promotion PR into main (the release) closes it (`merged`).
 [status]
 planned = "Backlog"
 start = "In progress"
 ready = "In review"
+integrated = "Ready to release"
 merged = "Done"
 
 # After finish fast-forwards main here and on every saved Rex host and Herdr machine: the configuration-only sync of

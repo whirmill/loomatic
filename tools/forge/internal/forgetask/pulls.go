@@ -255,6 +255,53 @@ func (a *app) viewPR(repo *Repo, number int) (any, error) {
 
 var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 
+// linkLine is a whole body line that links an issue, as forge-task open writes it.
+var linkLine = regexp.MustCompile(`(?i)^(?:refs|closes|close|closed|fixes|fix|fixed|resolves|resolve|resolved) #([1-9][0-9]*)$`)
+
+// codeSign is a line after which a link line may be code: it starts a fence, or holds a comment or <pre> opener.
+var codeSign = regexp.MustCompile("(?i)^\\s*(?:```|~~~)|<!--|<pre")
+
+// integratedNumbers is the issues the integrated step moves: those GitHub links as closing and those the body's link
+// lines name. GitHub links none from the body of a PR into a non-default branch; ready reads `Refs` there (#488).
+func integratedNumbers(repo *Repo, pr any) []int {
+	body := ""
+	if value := get(pr, "body"); truthy(value) {
+		body = asStr(value)
+	}
+	numbers := append(closingNumbers(repo, pr), linkLineNumbers(body)...)
+	slices.Sort(numbers)
+	return slices.Compact(numbers)
+}
+
+// linkLineNumbers reads the body's first line, which is never code, and the run of link lines that ends it unless a
+// codeSign comes before it, closed or not: pairing openers with closers can be defeated. No Markdown is read; a link
+// written elsewhere is missed, its Status then set by hand.
+func linkLineNumbers(body string) []int {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	end := len(lines)
+	for end > 0 && pyStrip(lines[end-1]) == "" {
+		end--
+	}
+	start := end
+	for start > 0 && linkLine.MatchString(lines[start-1]) {
+		start--
+	}
+	read := []string{lines[0]}
+	if !slices.ContainsFunc(lines[:start], codeSign.MatchString) {
+		read = append(read, lines[start:end]...)
+	}
+	var numbers []int
+	for _, line := range read {
+		if match := linkLine.FindStringSubmatch(line); match != nil {
+			// Out of range: no issue, and nothing may stop after the merge.
+			if number, err := strconv.Atoi(match[1]); err == nil {
+				numbers = append(numbers, number)
+			}
+		}
+	}
+	return numbers
+}
+
 func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	pr, err := a.viewPR(repo, args.PR)
 	if err != nil {

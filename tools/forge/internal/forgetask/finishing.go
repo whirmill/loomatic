@@ -272,8 +272,9 @@ func (a *app) remoteSHAHook(remote, branch, cwd string) (string, error) {
 }
 
 // afterDevelopMerge: after a merge into the develop branch no issue is closed, no machine fast-forwarded and no
-// post_merge run (main has not changed); only this machine's develop is brought to the merge.
-func (a *app) afterDevelopMerge(repo *Repo, develop, defaultBranch, path, defaultPath, mergedSHA string) ([]string, error) {
+// post_merge run (main has not changed); only this machine's develop is brought to the merge, and the PR's issues get
+// the `integrated` Status.
+func (a *app) afterDevelopMerge(repo *Repo, pr any, develop, defaultBranch, path, defaultPath, mergedSHA string) ([]string, error) {
 	var where string
 	if path != "" {
 		local, err := a.fastForward(repo, develop, path, mergedSHA)
@@ -292,10 +293,54 @@ func (a *app) afterDevelopMerge(repo *Repo, develop, defaultBranch, path, defaul
 		}
 		where = fmt.Sprintf("%s/%s fetched at %s", repo.Remote, develop, cut(tip, 12))
 	}
-	return []string{"Develop  " + where,
+	lines := append([]string{"Develop  " + where}, a.integratedIssues(repo, pr)...)
+	return append(lines,
 		fmt.Sprintf("Issue    none closed, no machine fast-forwarded and no post_merge run: %s has not changed", defaultBranch),
 		fmt.Sprintf("Promote  the change reaches %s with the stage's promotion PR (%s -> %s)", defaultBranch, develop,
-			defaultBranch)}, nil
+			defaultBranch)), nil
+}
+
+// integratedIssues moves each open issue the PR closes or refers to into the `integrated` Status, one line each;
+// nothing without that step or a linked Project. The merge stands, so a failure is reported in its line, never
+// returned.
+func (a *app) integratedIssues(repo *Repo, pr any) []string {
+	status, ok := repo.Status.get("integrated")
+	if !ok {
+		return nil
+	}
+	numbers := integratedNumbers(repo, pr)
+	if len(numbers) == 0 {
+		return nil
+	}
+	project, projectErr := a.linkedProject(repo)
+	if projectErr == nil && project == nil {
+		return nil
+	}
+	var lines []string
+	for _, number := range numbers {
+		moved, err := "", projectErr
+		if err == nil {
+			moved, err = a.integrate(repo, project, number, status)
+		}
+		if err != nil {
+			moved = fmt.Sprintf("Status %s not set: %s", repr(status), cut(squash(err.Error()), 300))
+		}
+		lines = append(lines, fmt.Sprintf("Issue    #%d %s", number, moved))
+	}
+	return lines
+}
+
+// integrate sets one issue's Status. An issue that is not open keeps its own: a rerun after the promotion must not
+// move a Done issue back.
+func (a *app) integrate(repo *Repo, project any, number int, status string) (string, error) {
+	issue, err := a.viewIssue(repo, number)
+	if err != nil {
+		return "", err
+	}
+	if !pyEq(item(issue, "state"), "OPEN") {
+		return "not open; Status left as it is", nil
+	}
+	return a.setStatus(project, str(item(issue, "id")), status)
 }
 
 func (a *app) finish(repo *Repo, args *Args) ([]string, error) {
@@ -442,7 +487,7 @@ func (a *app) finish(repo *Repo, args *Args) ([]string, error) {
 	lines = append(lines, "Merged   "+merged)
 	mergedSHA := pyFields(merged)[0]
 	if develop != "" {
-		after, err := a.afterDevelopMerge(repo, develop, defaultBranch, developPath, defaultPath, mergedSHA)
+		after, err := a.afterDevelopMerge(repo, pr, develop, defaultBranch, developPath, defaultPath, mergedSHA)
 		if err != nil {
 			return nil, err
 		}
