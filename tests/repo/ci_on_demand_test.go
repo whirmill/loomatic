@@ -125,7 +125,7 @@ func TestEachScopeRunsItsJobs(t *testing.T) {
 		return found
 	}
 	macos, linux, full := scopeJobs(t, "macos"), scopeJobs(t, "linux"), scopeJobs(t, "full")
-	if len(macos["ubuntu-latest"]) > 0 || !slices.Equal(ids(macos["macos-latest"]), []string{"go-darwin", "verify-macos"}) {
+	if len(macos["ubuntu-latest"]) > 0 || !slices.Equal(ids(macos["macos-latest"]), []string{"go-darwin", "release-smoke-macos", "verify-macos"}) {
 		t.Errorf("scope=macos runs %v on Ubuntu, %v on macOS", ids(macos["ubuntu-latest"]), ids(macos["macos-latest"]))
 	}
 	if len(linux["macos-latest"]) > 0 || len(linux["ubuntu-latest"]) == 0 {

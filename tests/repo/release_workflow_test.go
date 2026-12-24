@@ -3,9 +3,10 @@ package repo
 // The release workflow (.github/workflows/release.yml, issue #330 part 1; docs/bootstrap.md, "Releases"): it runs only
 // on a push to main and releases only the merge of a develop -> main promotion, versioned from the previous vX.Y.Z tag
 // (minor, or patch for a `fix` title); it builds every Go command installer/manifest.toml builds, and their links, plus
-// the installer, natively on darwin-arm64, linux-amd64 and linux-arm64, into archives mise's github: backend can pick,
-// with SHA256SUMS and build provenance; each job holds only its permissions, releases never race, and a reproduce job
-// rebuilds one platform with the build's own steps and compares it with the release.
+// the installer, for darwin-arm64, linux-amd64 and linux-arm64 on GitHub's Ubuntu runners only (darwin-arm64
+// cross-compiled, #482), into archives mise's github: backend can pick, with SHA256SUMS and build provenance; each job
+// holds only its permissions, releases never race, and a reproduce job rebuilds darwin-arm64 and linux-amd64 with the
+// build's own steps and compares them with the release.
 
 import (
 	"archive/tar"
@@ -16,6 +17,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -220,19 +222,38 @@ func TestTheReleaseJobsHoldOnlyTheirPermissions(t *testing.T) {
 	}
 }
 
-func TestTheReleaseBuildsNativelyOnThreePlatformsWithoutACache(t *testing.T) {
+func TestTheReleaseBuildsThreePlatformsOnUbuntuWithoutACache(t *testing.T) {
 	text := workflow(t, releaseFile)
 	build := releaseJobs(t, text)["build"]
+	// darwin-arm64 cross-compiled on Ubuntu (#482, owner): a release never waits on the scarce free macOS runner.
 	matrix := "        include:\n" +
-		"          - platform: darwin-arm64\n            runner: macos-15\n" +
+		"          - platform: darwin-arm64\n            runner: ubuntu-24.04\n" +
 		"          - platform: linux-amd64\n            runner: ubuntu-24.04\n" +
 		"          - platform: linux-arm64\n            runner: ubuntu-24.04-arm\n" +
 		"    runs-on: ${{ matrix.runner }}\n"
-	if !strings.Contains(build, matrix) {
-		t.Error("build: not the three native platforms")
+	if !strings.Contains(strings.Join(codeLines(build), "\n")+"\n", matrix) {
+		t.Error("build: not darwin-arm64 and linux-amd64 on ubuntu-24.04, linux-arm64 on ubuntu-24.04-arm")
+	}
+	// Every job on GitHub's standard Ubuntu runners, these two labels only: none on macOS, none self-hosted or larger.
+	runner := regexp.MustCompile(`^\s*(?:- )?(?:runs-on|runner): (.+)$`)
+	runners := 0
+	for _, line := range codeLines(text) {
+		if match := runner.FindStringSubmatch(line); match != nil {
+			runners++
+			if value := match[1]; value != "ubuntu-24.04" && value != "ubuntu-24.04-arm" && value != "${{ matrix.runner }}" {
+				t.Errorf("release.yml: runner %s", value)
+			}
+		}
+		if strings.Contains(strings.ToLower(line), "macos") {
+			t.Errorf("release.yml: macOS in %q", line)
+		}
+	}
+	if runners == 0 {
+		t.Error("release.yml: no runner")
 	}
 	for _, needed := range []string{
-		`native="$(go env GOOS)-$(go env GOARCH)"`, `if [ "$native" != "$PLATFORM" ]; then`,
+		`export GOOS="${PLATFORM%-*}" GOARCH="${PLATFORM#*-}"`, `target="$(go env GOOS)-$(go env GOARCH)"`,
+		`if [ "$target" != "$PLATFORM" ]; then`,
 		"          go mod download\n          go mod verify\n",
 		`go build -trimpath -buildvcs=false -o "$stage/$name/bin/$command" "./$package"`,
 		"          cache: false\n",
@@ -241,7 +262,12 @@ func TestTheReleaseBuildsNativelyOnThreePlatformsWithoutACache(t *testing.T) {
 			t.Errorf("build: no %q", needed)
 		}
 	}
-	for _, banned := range []string{"GOOS:", "GOARCH:", "GOOS=", "GOARCH=", "cache: true", "actions/cache"} {
+	// No cgo (the cross-compiled darwin binaries are the native ones only without it), GOOS and GOARCH only from the
+	// platform.
+	if !strings.Contains(text, "\nenv:\n") || !strings.Contains(text, "\n  CGO_ENABLED: \"0\"\n") {
+		t.Error(`release.yml: no workflow-level CGO_ENABLED: "0"`)
+	}
+	for _, banned := range []string{"GOOS:", "GOARCH:", "CGO_ENABLED=", "cache: true", "actions/cache"} {
 		if strings.Contains(build, banned) {
 			t.Errorf("build: %s", banned)
 		}
@@ -326,8 +352,10 @@ func TestReleasesNeverRaceAndTheReproduceJobRebuildsWithTheBuildsSteps(t *testin
 	}
 	reproduce := jobs["reproduce"]
 	if !strings.Contains(reproduce, "    steps:\n      - *checkout\n      - *setup-go\n      - *modules\n      - *package\n") ||
-		!strings.Contains(reproduce, "      PLATFORM: linux-amd64\n") {
-		t.Error("reproduce: not the build's steps for linux-amd64")
+		!strings.Contains(reproduce, "    strategy:\n      fail-fast: false\n      matrix:\n        platform: [darwin-arm64, linux-amd64]\n"+
+			"    runs-on: ubuntu-24.04\n") ||
+		!strings.Contains(reproduce, "      PLATFORM: ${{ matrix.platform }}\n") {
+		t.Error("reproduce: not the build's steps for darwin-arm64 (cross-compiled, #482) and linux-amd64 on ubuntu-24.04")
 	}
 	// The comparison itself: TestTheReproduceJobChecksThePublishedArchive.
 	for _, needed := range []string{
@@ -847,4 +875,243 @@ func tarListing(t *testing.T, data []byte) string {
 		lines = append(lines, fmt.Sprintf("%s %o %d:%d %s %s", kind, header.Mode&0o777, header.Uid, header.Gid, header.Name, header.Linkname))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// packageRun runs release.yml's package step for platform in a fixture repository (one commit), with PATH's bin
+// holding the go (and any tar) the caller writes there through setup. It returns the archive's regular files (name ->
+// content), the step's output and its error.
+func packageRun(t *testing.T, platform string, setup func(bin string)) (map[string]string, string, error) {
+	t.Helper()
+	text := workflow(t, releaseFile)
+	script := releaseStepScript(t, releaseJobs(t, text)["build"], "      - &package\n")
+	home := scriptHome(t)
+	repo, bin, temp := filepath.Join(home, "repo"), filepath.Join(home, "bin"), filepath.Join(home, "temp")
+	env := gokit.Env(t, "HOME="+home, "PATH="+gokit.SystemPathSbin(bin), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid",
+		"GIT_AUTHOR_DATE=2026-12-19T12:00:00Z", "GIT_COMMITTER_DATE=2026-12-19T12:00:00Z",
+		"PLATFORM="+platform, "VERSION=v0.2.0", "RUNNER_TEMP="+temp,
+		"COMMANDS="+strings.Join(blockScalar(t, text, "  ", "COMMANDS"), "\n"), "LINKS="+strings.Join(blockScalar(t, text, "  ", "LINKS"), "\n"))
+	for _, dir := range []string{repo, bin, temp} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"commit", "-q", "--allow-empty", "-m", "release"}} {
+		command := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		command.Env = env
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	setup(bin)
+	out, err := runScript(t, repo, env, script)
+	if err != nil {
+		return nil, out, err
+	}
+	data, err := os.ReadFile(filepath.Join(temp, "out", "loomatic-v0.2.0-"+platform+".tar.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	reader := tar.NewReader(gz)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag == tar.TypeReg {
+			content, err := io.ReadAll(reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[path.Base(header.Name)] = string(content)
+		}
+	}
+	return files, out, nil
+}
+
+// crossGo is a go that, like the real one, answers and builds for GOOS and GOARCH when set, else for linux-amd64 (the
+// runner's own platform); each file it builds names its command and the platform it was built for.
+const crossGo = "#!/bin/sh\ncase \"$1 $2\" in\n'env GOOS') echo \"${GOOS:-linux}\" ;;\n'env GOARCH') echo \"${GOARCH:-amd64}\" ;;\n" +
+	"'build -trimpath') [ \"$3 $4\" = '-buildvcs=false -o' ] || exit 9\n  printf 'binary %s %s-%s\\n' \"${5##*/}\" \"${GOOS:-linux}\" \"${GOARCH:-amd64}\" >\"$5\" ;;\n" +
+	"*) exit 9 ;;\nesac\n"
+
+func TestThePackageCrossCompilesThePlatformsGOOSAndGOARCH(t *testing.T) {
+	// darwin-arm64 on an Ubuntu amd64 runner (#482), and linux-arm64: every command built for the platform, the
+	// darwin-only one only there.
+	for _, platform := range []string{"darwin-arm64", "linux-arm64"} {
+		t.Run(platform, func(t *testing.T) {
+			files, out, err := packageRun(t, platform, func(bin string) { writeExecutable(t, filepath.Join(bin, "go"), crossGo) })
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if _, ok := files["rex-app-settings"]; ok != (platform == "darwin-arm64") {
+				t.Errorf("rex-app-settings in the archive: %v", ok)
+			}
+			if len(files) < 2 {
+				t.Errorf("files %v", files)
+			}
+			for name, content := range files {
+				if want := "binary " + name + " " + platform + "\n"; content != want {
+					t.Errorf("%s: %q, want %q", name, content, want)
+				}
+			}
+		})
+	}
+	// A go that builds only its own platform whatever GOOS and GOARCH say: the step stops before building anything.
+	t.Run("a go that ignores GOOS and GOARCH", func(t *testing.T) {
+		native := "#!/bin/sh\ncase \"$1 $2\" in\n'env GOOS') echo linux ;;\n'env GOARCH') echo amd64 ;;\n*) exit 9 ;;\nesac\n"
+		_, out, err := packageRun(t, "darwin-arm64", func(bin string) { writeExecutable(t, filepath.Join(bin, "go"), native) })
+		if err == nil || !strings.Contains(out, "::error::go builds linux-amd64, not darwin-arm64") {
+			t.Errorf("error %v\n%s", err, out)
+		}
+	})
+	// Another tar (bsdtar encoded the same entries' headers differently, #482): the step refuses it.
+	t.Run("a tar that is not GNU tar", func(t *testing.T) {
+		_, out, err := packageRun(t, "darwin-arm64", func(bin string) {
+			writeExecutable(t, filepath.Join(bin, "go"), crossGo)
+			writeExecutable(t, filepath.Join(bin, "tar"), "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'bsdtar 3.7.4 - libarchive 3.7.4'; exit 0; fi\nexit 9\n")
+		})
+		if err == nil || !strings.Contains(out, "::error::not GNU tar") {
+			t.Errorf("error %v\n%s", err, out)
+		}
+	})
+}
+
+// smokeArchive is a darwin-arm64 release archive of version: a loomatic-<version>-darwin-arm64/bin/ directory holding
+// entries (name -> a script's text, or "-> <target>" for a symlink).
+func smokeArchive(t *testing.T, version string, entries map[string]string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	gz := gzip.NewWriter(&buffer)
+	writer := tar.NewWriter(gz)
+	top := "loomatic-" + version + "-darwin-arm64/"
+	for _, dir := range []string{top, top + "bin/"} {
+		if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir, Mode: 0o755}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		text := entries[name]
+		if target, ok := strings.CutPrefix(text, "-> "); ok {
+			if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: top + "bin/" + name, Linkname: target, Mode: 0o777}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := writer.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: top + "bin/" + name, Mode: 0o755, Size: int64(len(text))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T) {
+	// on-demand.yml's release-smoke-macos (#482): release.yml builds darwin-arm64 on Ubuntu, this job runs it on a Mac.
+	script := releaseStepScript(t, releaseJobs(t, workflow(t, "on-demand.yml"))["release-smoke-macos"],
+		"      - name: Check and run the release's darwin-arm64 archive\n")
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	cases := []struct {
+		name     string
+		refType  string // GITHUB_REF_TYPE: tag smoke-tests the dispatched tag, anything else the latest release
+		entries  map[string]string
+		listed   string // the archive SHA256SUMS lists, "" for the real one
+		kind     string // what `file -b` says of each executable
+		accepted bool
+		ran      []string
+		problem  string
+	}{
+		{"the latest release", "branch", nil, "", "Mach-O 64-bit executable arm64", true, []string{"lane", "loomux"}, ""},
+		{"the dispatched tag", "tag", nil, "", "Mach-O 64-bit executable arm64", true, []string{"lane", "loomux"}, ""},
+		{"an archive SHA256SUMS does not list", "branch", nil, "another archive", "Mach-O 64-bit executable arm64", false, nil, ""},
+		{"a Linux binary", "branch", nil, "", "ELF 64-bit LSB executable, ARM aarch64", false, nil, "not a Mach-O arm64 executable"},
+		{"an entry whose --help fails", "branch", map[string]string{"loomux": "#!/bin/sh\nexit 3\n"}, "",
+			"Mach-O 64-bit executable arm64", false, nil, "--help failed on macOS"},
+		{"a link out of bin/", "branch", map[string]string{"lane": "-> ../../outside"}, "", "Mach-O 64-bit executable arm64", false,
+			nil, "not a command beside it"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := scriptHome(t)
+			temp, server, bin := filepath.Join(home, "temp"), filepath.Join(home, "server"), filepath.Join(home, "bin")
+			ran, verified := filepath.Join(home, "ran"), filepath.Join(home, "verified")
+			version := map[string]string{"tag": "v0.3.0"}[c.refType]
+			if version == "" {
+				version = "v0.2.0"
+			}
+			name := "loomatic-" + version + "-darwin-arm64.tar.gz"
+			entries := map[string]string{
+				"loomux": "#!/bin/sh\n[ \"$1\" = --help ] && [ -z \"$GH_TOKEN\" ] || exit 7\necho \"${0##*/}\" >>'" + ran + "'\n",
+				"lane":   "-> loomux",
+			}
+			for entry, text := range c.entries {
+				entries[entry] = text
+			}
+			archive := string(smokeArchive(t, version, entries))
+			writeFile(t, filepath.Join(server, name), archive)
+			listed := archive
+			if c.listed != "" {
+				listed = c.listed
+			}
+			writeFile(t, filepath.Join(server, "SHA256SUMS"), sha256Line(listed, name)+sha256Line("x", "loomatic-"+version+"-linux-amd64.tar.gz"))
+			if err := os.MkdirAll(temp, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// gh: the latest release is v0.2.0; release download copies the requested assets into -D; api resolves the
+			// tag; attestation verify records its arguments.
+			writeExecutable(t, filepath.Join(bin, "gh"), "#!/bin/sh\nset -e\ncase \"$1 $2\" in\n"+
+				"'release view') [ \"$*\" = 'release view -R whirmill/loomatic --json tagName --jq .tagName' ] || exit 9; echo v0.2.0 ;;\n"+
+				"'release download')\n  [ \"$3 $4 $5\" = '"+version+" -R whirmill/loomatic' ] || exit 9\n  shift 5\n  dir= assets=\n"+
+				"  while [ $# -gt 0 ]; do case \"$1\" in -D) dir=$2; shift ;; -p) assets=\"$assets $2\"; shift ;; *) exit 9 ;; esac; shift; done\n"+
+				"  mkdir -p \"$dir\"\n  for asset in $assets; do cp '"+server+"'/\"$asset\" \"$dir/$asset\"; done ;;\n"+
+				"'api repos/whirmill/loomatic/commits/"+version+"') echo "+sha+" ;;\n"+
+				"'attestation verify') printf '%s\\n' \"$@\" >'"+verified+"' ;;\n*) exit 9 ;;\nesac\n")
+			writeExecutable(t, filepath.Join(bin, "file"), "#!/bin/sh\n[ \"$1\" = -b ] || exit 9\necho '"+c.kind+"'\n")
+			writeExecutable(t, filepath.Join(bin, "codesign"), "#!/bin/sh\n[ \"$1\" = --verify ] && [ -f \"$2\" ]\n")
+			// macOS's shasum, as sha256sum (not every Linux has shasum on the system PATH).
+			writeExecutable(t, filepath.Join(bin, "shasum"), "#!/bin/sh\n[ \"$*\" = '-a 256 -c -' ] || exit 9\nexec sha256sum -c -\n")
+			out, err := runScript(t, home, gokit.Env(t, "PATH="+gokit.SystemPathSbin(bin), "RUNNER_TEMP="+temp,
+				"GITHUB_REPOSITORY=whirmill/loomatic", "GITHUB_REF_TYPE="+c.refType, "GITHUB_REF_NAME=v0.3.0", "GH_TOKEN=none"), script)
+			if (err == nil) != c.accepted {
+				t.Fatalf("error %v, want accepted=%v\n%s", err, c.accepted, out)
+			}
+			if c.problem != "" && !strings.Contains(out, c.problem) {
+				t.Errorf("no %q in\n%s", c.problem, out)
+			}
+			got := []string(nil)
+			if isFile(ran) {
+				got = strings.Fields(readFile(t, ran))
+			}
+			if c.accepted {
+				if slices.Sort(got); !slices.Equal(got, c.ran) {
+					t.Errorf("ran %v, want %v", got, c.ran)
+				}
+				want := []string{"attestation", "verify", filepath.Join(temp, "release", name), "-R", "whirmill/loomatic",
+					"--signer-workflow", "whirmill/loomatic/.github/workflows/release.yml", "--source-ref", "refs/heads/main",
+					"--source-digest", sha, "--deny-self-hosted-runners"}
+				if verifiedArgs := strings.Split(strings.TrimSuffix(readFile(t, verified), "\n"), "\n"); !slices.Equal(verifiedArgs, want) {
+					t.Errorf("gh %v, want gh %v", verifiedArgs, want)
+				}
+			}
+			if c.listed != "" && (isFile(verified) || isDir(filepath.Join(temp, "smoke", strings.TrimSuffix(name, ".tar.gz")))) {
+				t.Error("verified or extracted an archive SHA256SUMS does not list")
+			}
+		})
+	}
 }
