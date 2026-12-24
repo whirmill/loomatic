@@ -75,8 +75,6 @@ var Detectors = []Detector{
 
 var (
 	perMinute = regexp.MustCompile(`(?i)per.?(?:minute|second)|Per(?:Minute|Second)`)
-	resetIn   = regexp.MustCompile(`(?i)\bresets? in ((?:\d+\s*[dhms]\s*)*\d+\s*[dhms])\b`)
-	tryAgain  = regexp.MustCompile(`(?i)\bTry again in ~?\s*(\d+)\s*min\b`)
 	unitPart  = regexp.MustCompile(`(?i)(\d+)\s*([dhms])`)
 	unitS     = map[string]float64{"d": 86_400, "h": 3_600, "m": 60, "s": 1}
 )
@@ -275,9 +273,18 @@ func later(a, b *jsonvalue.Object) bool {
 	return b.Value("until") != nil && floatOf(a.Value("until")) >= floatOf(b.Value("until"))
 }
 
+// statesItsReset is whether limit, a newer message of the same limit, states the reset kept's message did not: then it
+// replaces kept's hold until cleared (the owner, #480). Nothing else shortens a marker; a hold by hand is its own limit
+// (class mark, written by `lane quota mark` alone), the same limit as no message's, so no message replaces it.
+func statesItsReset(kept, limit *jsonvalue.Object) bool {
+	return kept.Value("until") == nil && limit.Value("until") != nil &&
+		floatOf(limit.Value("set")) >= floatOf(kept.Value("set"))
+}
+
 // MergeMarker is incoming kept with the limits of the route's marker here not yet reset (existing, nil for none): one
-// per limit (a short window, a weekly quota...), the later reset of the same one; its until is the latest of them, so
-// while both a short window and a weekly limit are spent the later reset wins (#480). Never shorter than either.
+// per limit (a short window, a weekly quota...), the later reset of the same one, but a newer message's stated reset
+// replaces the same limit's hold until cleared (statesItsReset); its until is the latest of them, so while both a short
+// window and a weekly limit are spent the later reset wins (#480).
 func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Object {
 	var limits []*jsonvalue.Object
 	for _, limit := range append(markerLimits(existing, at), markerLimits(incoming, at)...) {
@@ -290,7 +297,7 @@ func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Ob
 		switch {
 		case same < 0:
 			limits = append(limits, limit)
-		case !later(limits[same], limit):
+		case statesItsReset(limits[same], limit) || !later(limits[same], limit):
 			limits[same] = limit
 		}
 	}
@@ -305,31 +312,40 @@ func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Ob
 		}
 		rows = append(rows, limit)
 	}
-	return merged.Set("until", until).Set("limits", rows)
+	merged.Set("until", until).Set("limits", rows)
+	if !jsonvalue.Eq(until, incoming.Value("until")) { // another limit holds the route: its how says so (#510 review)
+		for _, limit := range limits {
+			if jsonvalue.Eq(limit.Value("until"), until) {
+				note := fmt.Sprintf("held longer by its earlier %s limit (%s)", jsonvalue.Str(limit.Value("cls")),
+					jsonvalue.Str(limit.Value("how")))
+				if how := incoming.Str("how"); how != "" {
+					note = how + "; " + note
+				}
+				merged.Set("how", note)
+				break
+			}
+		}
+	}
+	return merged
 }
 
-// WriteLimit records a limit a harness's message reported on this route (class, until nil: until cleared, how),
-// merged with its marker's other limits (MergeMarker): (the marker written, the how its until has).
-func WriteLimit(kind, model, class string, until *float64, how string, fields ...any) (*jsonvalue.Object, string,
-	error) {
+// WriteLimit records a limit a harness's message reported on this route (class, until nil: until cleared, how; message:
+// that message, kept on a limit held until cleared), merged with its marker's other limits (MergeMarker): (the marker
+// written, the how its until has).
+func WriteLimit(kind, model, class string, until *float64, how, message string, fields ...any) (*jsonvalue.Object,
+	string, error) {
 	at := now()
 	var untilValue any
 	if until != nil {
 		untilValue = jsonvalue.Round(*until, 3)
 	}
 	limit := jsonvalue.NewObject("cls", class, "until", untilValue, "how", how, "set", jsonvalue.Round(at, 3))
+	if until == nil && message != "" { // why it is held until cleared, in the harness's words (its line only)
+		limit.Set("message", HeldMessage(message))
+	}
 	incoming := jsonvalue.NewObject("cls", class, "until", untilValue, "how", how, "limits", []any{limit})
 	merged := MergeMarker(ActiveMarker(kind, model, &at), incoming, at)
-	held := how
-	if !jsonvalue.Eq(merged.Value("until"), untilValue) {
-		for _, item := range merged.Value("limits").([]any) {
-			if other := item.(*jsonvalue.Object); jsonvalue.Eq(other.Value("until"), merged.Value("until")) {
-				held = fmt.Sprintf("%s; held longer by its earlier %s limit (%s)", how, jsonvalue.Str(other.Value("cls")),
-					jsonvalue.Str(other.Value("how")))
-				break
-			}
-		}
-	}
+	held := jsonvalue.Str(merged.Value("how"))
 	var heldUntil *float64
 	if value := merged.Value("until"); value != nil {
 		number := floatOf(value)
@@ -339,68 +355,135 @@ func WriteLimit(kind, model, class string, until *float64, how string, fields ..
 	return data, held, err
 }
 
-// ResetS is the relative reset time the message gives, in seconds; nil for none.
-func ResetS(detail string) *float64 {
-	if found := resetIn.FindStringSubmatch(detail); found != nil {
-		total := 0.0
-		for _, part := range unitPart.FindAllStringSubmatch(found[1], -1) {
-			number, _ := strconv.ParseFloat(part[1], 64)
-			total += number * unitS[strings.ToLower(part[2])]
-		}
-		return &total
-	}
-	if found := tryAgain.FindStringSubmatch(detail); found != nil {
-		number, _ := strconv.ParseFloat(found[1], 64)
-		value := number * 60
-		return &value
-	}
-	return nil
+// HeldMessageMax bounds the message a limit held until cleared keeps (runes).
+const HeldMessageMax = 300
+
+// HeldMessage is a quota message as a limit held until cleared keeps it: its first line, spaces collapsed, at most
+// HeldMessageMax runes (the error line only: never the screen around it).
+func HeldMessage(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	return cut(collapseSpaces(line), HeldMessageMax)
 }
 
-// resetAt is a reset at a clock time (Claude's "resets 12am (Europe/Rome)", "Resets Dec 27 at 11pm (Europe/Rome)",
-// agy's "quota resets 10:24 PM"): an optional month and day, the hour with am/pm or minutes, an optional zone.
-var resetAt = regexp.MustCompile(`(?i)\bresets?\s+(?:at\s+|on\s+)?` +
-	`(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?` +
-	`(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?:\s*\(([A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*)\))?`)
-
-var months = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
-	"sep": 9, "oct": 10, "nov": 11, "dec": 12}
-
-// ResetAtTime is the next moment after at that the message's clock-time reset names (epoch seconds), in its zone, else
-// this machine's (the harness's: a wait or watch judges a lane on the lane's machine); nil when it names none, or a
-// zone, hour or date this machine cannot read (never a guess: no reset is known then).
-func ResetAtTime(detail string, at float64) *float64 {
-	var latest *float64
-	for _, found := range resetAt.FindAllStringSubmatch(detail, -1) {
-		if reset := clockReset(found, at); reset != nil && (latest == nil || *reset > *latest) {
-			latest = reset
+// HoldText is how long a marker holds a route, for a line that reads "quota marker <key> <this>": until its reset, or
+// loudly when it holds until cleared, naming the commands that lift it or set its reset.
+func HoldText(marker *jsonvalue.Object) string {
+	key := jsonvalue.Str(marker.Value("key"))
+	if marker.Value("until") != nil {
+		return fmt.Sprintf("until %s (%s quota clear %s lifts it)", UntilText(marker.Value("until"), nil), Tool, key)
+	}
+	for _, limit := range markerLimits(marker, now()) {
+		if limit.Value("until") == nil && jsonvalue.Eq(limit.Value("cls"), "mark") {
+			return fmt.Sprintf("until cleared (held until cleared by hand: %s quota clear %s lifts it)", Tool, key)
 		}
 	}
-	return latest
+	return fmt.Sprintf("until cleared (held until cleared: no reset its message stated could be read; %s quota clear %s "+
+		"lifts it, %s quota mark %s --until <ISO> sets its reset)", Tool, key, Tool, key)
 }
 
-func clockReset(found []string, at float64) *float64 {
-	month, day, hourText, minuteText, half, zone := found[1], found[2], found[3], found[4], found[5], found[6]
-	if half == "" && minuteText == "" {
-		return nil // "resets 5": no clock time
-	}
-	place := time.Local
-	if zone != "" {
-		loaded, err := time.LoadLocation(zone)
-		if err != nil {
-			return nil
+// A message's reset phrases (#480): each "reset(s) ..." and "try again in|at ..." is read exactly or not at all. A
+// relative one: "Resets in 5h34m51s", "Try again in ~42 min". A clock time: an optional date ("Dec 27 at"), the hour
+// with am/pm or minutes (and seconds), then a parenthesized zone this machine loads ("(Europe/Rome)"), else the end
+// of the text or punctuation (the lane's machine's zone). Anything else after "reset(s)" (an unparenthesized zone, a
+// zone or hour it cannot read, a weekday, a trailing token) is an unreadable phrase, and one makes the whole
+// message's reset unknown: never a guess (principle 6).
+var (
+	resetWord    = regexp.MustCompile(`(?i)\b(?:resets?|try again)\b`)
+	relativeTail = regexp.MustCompile(`(?i)^\s+in\s+((?:\d+\s*[dhms]\s*)*\d+\s*[dhms])\b`)
+	tryAgainTail = regexp.MustCompile(`(?i)^\s+in\s+~?\s*(\d+)\s*min(?:ute)?s?\b`)
+	clockLead    = regexp.MustCompile(`(?i)^\s+(?:(?:at|on)\s+)?`)
+	dateHead     = regexp.MustCompile(`(?i)^(january|february|march|april|may|june|july|august|september|october|` +
+		`november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?`)
+	clockHead = regexp.MustCompile(`^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?`)
+	halfHead  = regexp.MustCompile(`(?i)^\s*(a\.m\.|p\.m\.|am|pm)`)
+	zoneHead  = regexp.MustCompile(`^\s*\(([^()]*)\)`)
+	closeHead = regexp.MustCompile(`^\s*(?:$|[.,;!?·•|)\]—–])`)
+	atLead    = regexp.MustCompile(`(?i)^\s+at\s+`)
+	inLead    = regexp.MustCompile(`(?i)^\s+in\b`)
+	wordAfter = regexp.MustCompile(`^\s+\S`)
+)
+
+var months = map[string]time.Month{"jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4,
+	"april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9,
+	"september": 9, "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12}
+
+// resetPhrases are the message's stated resets: the relative ones in seconds, the clock-time ones as epoch seconds
+// (from at), and whether a reset phrase could not be read exactly.
+func resetPhrases(detail string, at float64) (relative, clock []float64, unreadable bool) {
+	for _, place := range resetWord.FindAllStringIndex(detail, -1) {
+		word, rest := strings.ToLower(detail[place[0]:place[1]]), detail[place[1]:]
+		if word == "try again" {
+			if found := tryAgainTail.FindStringSubmatch(rest); found != nil {
+				number, _ := strconv.ParseFloat(found[1], 64)
+				relative = append(relative, number*60)
+			} else if lead := atLead.FindString(rest); lead != "" {
+				if reset := clockPhrase(rest[len(lead):], at); reset != nil {
+					clock = append(clock, *reset)
+				} else {
+					unreadable = true
+				}
+			} else if inLead.MatchString(rest) {
+				unreadable = true // "try again in a minute"
+			} // a bare "try again" (or "try again later") states no time
+			continue
 		}
-		place = loaded
+		if !wordAfter.MatchString(rest) || closeHead.MatchString(rest) {
+			continue // "resets." or "reset," states no time
+		}
+		if inLead.MatchString(rest) {
+			found := relativeTail.FindStringSubmatch(rest)
+			if found == nil {
+				unreadable = true
+				continue
+			}
+			total := 0.0
+			for _, part := range unitPart.FindAllStringSubmatch(found[1], -1) {
+				number, _ := strconv.ParseFloat(part[1], 64)
+				total += number * unitS[strings.ToLower(part[2])]
+			}
+			relative = append(relative, total)
+			continue
+		}
+		if reset := clockPhrase(rest[len(clockLead.FindString(rest)):], at); reset != nil {
+			clock = append(clock, *reset)
+		} else {
+			unreadable = true
+		}
 	}
-	hour, _ := strconv.Atoi(hourText)
-	minute := 0
-	if minuteText != "" {
-		minute, _ = strconv.Atoi(minuteText)
+	return relative, clock, unreadable
+}
+
+// clockPhrase is the next moment after at that text (a reset phrase after its "reset(s) [at|on]") names, read
+// exactly; nil when any part of it cannot be.
+func clockPhrase(text string, at float64) *float64 {
+	month, day := time.Month(0), 0
+	if found := dateHead.FindStringSubmatch(text); found != nil {
+		month = months[strings.ToLower(found[1])]
+		day, _ = strconv.Atoi(found[2])
+		text = text[len(found[0]):]
 	}
-	if minute > 59 {
+	found := clockHead.FindStringSubmatch(text)
+	if found == nil {
 		return nil
 	}
-	switch half = strings.ToLower(strings.ReplaceAll(half, ".", "")); half {
+	text = text[len(found[0]):] // "12:345", "10:24:59:00": a trailing token, refused below
+	hour, _ := strconv.Atoi(found[1])
+	minute, second := 0, 0
+	if found[2] != "" {
+		minute, _ = strconv.Atoi(found[2])
+	}
+	if found[3] != "" {
+		second, _ = strconv.Atoi(found[3])
+	}
+	half := ""
+	if mark := halfHead.FindStringSubmatch(text); mark != nil { // "5 amounts": "ounts" is a trailing token, refused below
+		half = strings.ToLower(strings.ReplaceAll(mark[1], ".", ""))
+		text = text[len(mark[0]):]
+	}
+	if half == "" && found[2] == "" || minute > 59 || second > 59 {
+		return nil // "resets 5": no clock time
+	}
+	switch half {
 	case "am", "pm":
 		if hour < 1 || hour > 12 {
 			return nil
@@ -414,45 +497,127 @@ func clockReset(found []string, at float64) *float64 {
 			return nil
 		}
 	}
+	place := time.Local
+	if zone := zoneHead.FindStringSubmatch(text); zone != nil {
+		name := strings.TrimSpace(zone[1])
+		loaded, err := time.LoadLocation(name)
+		if name == "" || name == "Local" || err != nil {
+			return nil // "(Pacific Time)", "(UTC-08:00)": no zone this machine reads
+		}
+		place = loaded
+		if after := text[len(zone[0]):]; after != "" && isWordStart(after) {
+			return nil // "(UTC)x"
+		}
+	} else if !closeHead.MatchString(text) {
+		return nil // "5:00 PM UTC", "5pm today": a trailing token never read
+	}
 	moment := time.Unix(0, int64(at*1e9)).In(place)
-	var reset time.Time
-	if month == "" {
-		reset = time.Date(moment.Year(), moment.Month(), moment.Day(), hour, minute, 0, 0, place)
-		if !reset.After(moment) {
-			reset = time.Date(moment.Year(), moment.Month(), moment.Day()+1, hour, minute, 0, 0, place)
+	if month == 0 {
+		today := wallTime(place, moment.Year(), moment.Month(), moment.Day(), hour, minute, second)
+		if today == nil {
+			return nil // a wall time today's DST change skips
 		}
-	} else {
-		number, _ := strconv.Atoi(day)
-		named := months[strings.ToLower(month)]
-		reset = time.Date(moment.Year(), named, number, hour, minute, 0, 0, place)
-		if reset.Day() != number { // Feb 30: no such day
-			return nil
+		if today.After(moment) {
+			return epochPtr(*today)
 		}
-		if !reset.After(moment) {
-			reset = time.Date(moment.Year()+1, named, number, hour, minute, 0, 0, place)
+		tomorrow := moment.AddDate(0, 0, 1)
+		if next := wallTime(place, tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), hour, minute, second); next != nil {
+			return epochPtr(*next)
+		}
+		return nil
+	}
+	for _, year := range []int{moment.Year(), moment.Year() + 1} {
+		if time.Date(year, month, day, 12, 0, 0, 0, time.UTC).Day() != day {
+			continue // no such day that year ("Feb 29" of a common year)
+		}
+		reset := wallTime(place, year, month, day, hour, minute, second)
+		if reset == nil {
+			return nil // an hour that day's DST change skips
+		}
+		if reset.After(moment) {
+			return epochPtr(*reset)
 		}
 	}
-	value := float64(reset.UnixNano()) / 1e9
+	return nil // "Feb 30", or "Feb 29" with no leap day before next year's: no such day
+}
+
+// isWordStart is whether text starts with a letter or digit ("(UTC)x": a token glued to the zone).
+func isWordStart(text string) bool {
+	first := text[0]
+	return first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z' || first >= '0' && first <= '9'
+}
+
+// wallTime is that wall-clock time in place, its later instant when DST repeats that hour; nil when it does not exist
+// there (a day the month lacks, or an hour DST skips: time.Date would move it).
+func wallTime(place *time.Location, year int, month time.Month, day, hour, minute, second int) *time.Time {
+	reset := time.Date(year, month, day, hour, minute, second, 0, place)
+	if reset.Year() != year || reset.Month() != month || reset.Day() != day || reset.Hour() != hour ||
+		reset.Minute() != minute || reset.Second() != second {
+		return nil
+	}
+	if later := reset.Add(time.Hour); later.Day() == day && later.Hour() == hour && later.Minute() == minute {
+		reset = later // a repeated hour (DST ends): the later instant, never the earlier (time.Date promises neither)
+	}
+	return &reset
+}
+
+func epochPtr(moment time.Time) *float64 {
+	value := float64(moment.UnixNano()) / 1e9
 	return &value
 }
 
-// StatedReset is when the message says its limit resets (epoch seconds): the latest of its relative and clock-time
-// resets; nil when it states none.
-func StatedReset(detail string, at float64) *float64 {
-	var latest *float64
-	if parsed := ResetS(detail); parsed != nil {
-		value := at + *parsed
-		latest = &value
+// ResetS is the latest relative reset the message states, in seconds; nil for none, or for a message with a reset
+// phrase it cannot read.
+func ResetS(detail string) *float64 {
+	relative, _, unreadable := resetPhrases(detail, 0)
+	if unreadable || len(relative) == 0 {
+		return nil
 	}
-	if clock := ResetAtTime(detail, at); clock != nil && (latest == nil || *clock > *latest) {
-		latest = clock
+	latest := relative[0]
+	for _, value := range relative[1:] {
+		latest = max(latest, value)
+	}
+	return &latest
+}
+
+// ResetAtTime is the latest clock-time reset the message states (epoch seconds, the next such moment after at); nil
+// for none, or for a message with a reset phrase it cannot read.
+func ResetAtTime(detail string, at float64) *float64 {
+	_, clock, unreadable := resetPhrases(detail, at)
+	if unreadable || len(clock) == 0 {
+		return nil
+	}
+	latest := clock[0]
+	for _, value := range clock[1:] {
+		latest = max(latest, value)
+	}
+	return &latest
+}
+
+// StatedReset is when the message says its limit resets (epoch seconds): the latest of every reset it states; nil
+// when it states none, or a reset phrase it cannot read exactly (fail closed: that one could be the latest).
+func StatedReset(detail string, at float64) *float64 {
+	relative, clock, unreadable := resetPhrases(detail, at)
+	if unreadable || len(relative)+len(clock) == 0 {
+		return nil
+	}
+	var latest *float64
+	for _, value := range relative {
+		if reset := at + value; latest == nil || reset > *latest {
+			latest = &reset
+		}
+	}
+	for _, value := range clock {
+		if reset := value; latest == nil || reset > *latest {
+			latest = &reset
+		}
 	}
 	return latest
 }
 
 // Expiry is (until, how): the reset the message states, held at least QuotaMinS and never cut short; without one the
-// marker holds until cleared, whatever its class (fail closed, #480: a reset is known again from a later message or
-// the owner's `lane quota mark --until`).
+// marker holds until cleared, whatever its class (fail closed, #480): only a newer message of the same limit that states
+// its reset replaces that hold (MergeMarker), or the owner (`lane quota clear`, or `lane quota mark --until`).
 func Expiry(detail string, at float64, class string) (*float64, string) {
 	stated := StatedReset(detail, at)
 	if stated == nil {

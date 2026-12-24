@@ -141,7 +141,7 @@ func TestAStatedResetIsHeldExactlyNeverCutShort(t *testing.T) {
 }
 
 // Without a stated reset every class holds until cleared, LANE_QUOTA_HOURS or not (#480: fail closed; the floor is
-// never shorter than the old 24 h, and only the owner or a later message's reset lifts it).
+// never shorter than the old 24 h, and only the owner lifts it: a later message's reset never shortens it).
 func TestWithoutAResetEveryClassHoldsUntilCleared(t *testing.T) {
 	q := newQuotaFixture(t)
 	later := float64(time.Now().Unix()) + 400*86_400

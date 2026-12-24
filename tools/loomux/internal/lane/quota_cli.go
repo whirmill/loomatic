@@ -171,7 +171,7 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 	at := now()
 	until, how := Expiry(text, at, found.Class)
 	key := RouteKey(kind, model)
-	data, how, err := WriteLimit(kind, model, found.Class, until, how, "source", via, "origin", found.Source, "cls",
+	data, how, err := WriteLimit(kind, model, found.Class, until, how, text, "source", via, "origin", found.Source, "cls",
 		found.Class, "lane", lane, "machine", record.Value("machine"), "line", cut(text, 1000))
 	if err != nil {
 		return fmt.Sprintf(" QUOTA: %s reports %s, but its marker could not be written (%s): set it with %s quota "+
@@ -232,7 +232,7 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 	at := now()
 	until, how := Expiry(detail, at, found.Class)
 	key := RouteKey(kind, model)
-	data, how, err := WriteLimit(kind, model, found.Class, until, how, "source", "start", "origin", found.Source, "cls",
+	data, how, err := WriteLimit(kind, model, found.Class, until, how, detail, "source", "start", "origin", found.Source, "cls",
 		found.Class, "lane", lane, "machine", strOrNone(machine), "line", cut(detail, 1000))
 	if err != nil {
 		return fmt.Sprintf("startup quota error: %s reports %s (%s); its marker could not be written (%s): set it with "+
@@ -392,10 +392,17 @@ func QuotaMain(args QuotaArgs) error {
 				how = ": " + jsonvalue.Str(row.Value("how"))
 			}
 			fmt.Fprintf(stdout, "%s  %s  set by %s%s\n", jsonvalue.Str(row.Value("key")), state, origin, how)
-			if limits := markerLimits(row, at); len(limits) > 1 { // a short window and a weekly limit spent (#480)
+			limits := markerLimits(row, at)
+			if len(limits) > 1 { // a short window and a weekly limit spent (#480)
 				for _, limit := range limits {
 					fmt.Fprintf(stdout, "  limit %s: until %s (%s)\n", jsonvalue.Str(limit.Value("cls")),
 						UntilText(limit.Value("until"), &at), jsonvalue.Str(limit.Value("how")))
+				}
+			}
+			for _, limit := range limits { // held until cleared: the harness's own words (#480)
+				if message := limit.Str("message"); limit.Value("until") == nil && message != "" {
+					fmt.Fprintf(stdout, "  held until cleared (%s, no reset stated): %s\n", jsonvalue.Str(limit.Value("cls")),
+						message)
 				}
 			}
 			if row.Truthy("line") || row.Truthy("error") {

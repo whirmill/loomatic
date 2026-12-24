@@ -133,11 +133,15 @@ func TestTheMarkHoldIsClampedAndNoMessageMarkerTakesIt(t *testing.T) {
 	}
 }
 
-func TestOnlyAPiLanesStructuredErrorOnRexCounts(t *testing.T) {
+// Pi's and agy's errors in Rex's root record are structured (#503); no other harness's, nor off Rex.
+func TestOnlyPiAndAgyStructuredErrorsOnRexCount(t *testing.T) {
 	newQuotaRules(t)
 	pi := jsonvalue.NewObject("kind", "pi", "backend", "rex")
 	if SourceOf(pi, allowance) != Structured || SourceOf(jsonvalue.NewObject("kind", "pi"), allowance) != "" ||
-		SourceOf(jsonvalue.NewObject("kind", "claude", "backend", "rex"), allowance) != "" {
+		SourceOf(jsonvalue.NewObject("kind", "claude", "backend", "rex"), allowance) != "" ||
+		SourceOf(jsonvalue.NewObject("kind", "codex", "backend", "rex"), allowance) != "" ||
+		SourceOf(jsonvalue.NewObject("kind", "agy", "backend", "rex"), allowance) != Structured ||
+		SourceOf(jsonvalue.NewObject("kind", "agy", "backend", "herdr"), allowance) != "" {
 		t.Fatal("sources")
 	}
 	for _, line := range []string{"API Error: 429 quota exceeded", "■ quota exceeded"} {
@@ -299,7 +303,8 @@ func TestOnlyWaitAndWatchSetMarkers(t *testing.T) {
 			t.Fatal(err)
 		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
-			if ident, ok := node.(*ast.Ident); ok && (ident.Name == "QuotaOnFailure" || ident.Name == "WriteMarker") {
+			if ident, ok := node.(*ast.Ident); ok && (ident.Name == "QuotaOnFailure" || ident.Name == "WriteMarker" ||
+				ident.Name == "WriteLimit") {
 				callers[file] = true
 			}
 			return true
