@@ -35,6 +35,7 @@ type StartArgs struct {
 	BaseBundle                              *BaseBundle       // a placed start's --base bundle, made from its --cwd clone here
 	RouteTaken                              *jsonvalue.Object
 	KeepBrief                               *jsonvalue.Object
+	ResendsBrief                            bool // reroute: its send --brief --no-wait next says the no-net gap (#479)
 	Announce                                func()
 	AdmissionEvent                          *jsonvalue.Object
 	AdmissionDown                           []string
@@ -873,6 +874,9 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
 			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing))
 	}
+	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" {
+		fmt.Fprintln(stdout, line)
+	}
 	return nil
 }
 
@@ -1577,6 +1581,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	fmt.Fprintf(stdout, "forwarded to %s (%s): %s commands on %s run there; this machine keeps its pointer and your "+
 		"cursors\n", target.Label, label, Tool, args.Name)
+	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" {
+		fmt.Fprintln(stdout, line)
+	}
 	return 0, nil
 }
 

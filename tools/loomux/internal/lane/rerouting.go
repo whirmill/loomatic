@@ -361,6 +361,7 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 		}
 	}
 	args.KeepBrief = fields
+	args.ResendsBrief = fields != nil // its send says the no-net gap, once per command (#479)
 	backend := Backend
 	code, err := func() (int, error) {
 		defer func() { Backend = backend }()
