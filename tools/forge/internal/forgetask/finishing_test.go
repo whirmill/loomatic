@@ -894,7 +894,7 @@ func TestFinishIntoDevelopReadsTheBodysClosingKeywordsGitHubIgnores(t *testing.T
 		copyIssue(state, "8", "Task")
 		copyIssue(state, "9", "Elsewhere")
 		pr(state)["closingIssuesReferences"] = []any{}
-		pr(state)["body"] = "Work.\n\nCloses #7\nfixes: O/R#8\nResolves other/repo#9\n"
+		pr(state)["body"] = "Work.\n\nResolves other/repo#9\nThis closes #9 in prose.\n\nCloses #7\nfixes #8\n"
 	})
 	result := f.finish()
 	code(t, result, 0)
@@ -939,7 +939,7 @@ func TestFinishIntoDevelopSkipsAnOverRangeNumberAndKeepsTheMerge(t *testing.T) {
 	f.developStatus(integratedStep)
 	f.edit(func(state jsonMap) {
 		copyIssue(state, "8", "Task")
-		pr(state)["body"] = "Fixes #12345678901234567890\nRefs #98765432109876543210\nRefs #0\nRefs #8\n"
+		pr(state)["body"] = "Fixes #12345678901234567890\n\nRefs #0\n\nRefs #98765432109876543210\nRefs #8\n"
 	})
 	result := f.finish()
 	code(t, result, 0)

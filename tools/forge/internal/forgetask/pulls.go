@@ -255,72 +255,74 @@ func (a *app) viewPR(repo *Repo, number int) (any, error) {
 
 var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 
-// closingKeyword is GitHub's closing keywords before #N or owner/name#N, on one line.
-var closingKeyword = regexp.MustCompile(
-	`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+([\w.-]+/[\w.-]+)?#([1-9]\d*)\b`)
+// linkLine is a whole body line that links an issue, as forge-task open writes it.
+var linkLine = regexp.MustCompile(`(?i)^(?:refs|closes|close|closed|fixes|fix|fixed|resolves|resolve|resolved) #([1-9][0-9]*)$`)
 
-// renderedRefs is the integrated step's stricter `Refs #N`, read in renderedText: on one line, the number ending at a
-// word boundary.
-var renderedRefs = regexp.MustCompile(`\bRefs[ \t]+#([1-9]\d*)\b`)
+// fenceRun is the backticks or tildes that start a line, however it is indented.
+var fenceRun = regexp.MustCompile("^[ \\t]*(```+|~~~+)")
 
-// linkedIssues is the issues the PR closes (closingIssuesReferences) or that refs finds in body, once each; number
-// reads each referred one.
-func linkedIssues(repo *Repo, pr any, refs *regexp.Regexp, body string, number func(string) (int, bool)) []int {
-	numbers := closingNumbers(repo, pr)
-	for _, match := range refs.FindAllStringSubmatch(body, -1) {
-		if value, ok := number(match[1]); ok {
-			numbers = append(numbers, value)
-		}
-	}
-	return uniqueNumbers(numbers)
-}
-
-// anyNumber is ready's reading of a referred number: one out of range is an error.
-func anyNumber(text string) (int, bool) { return pyInt(text), true }
-
-// issueNumber reads an issue number where nothing may stop: not ok when it is zero or out of range.
-func issueNumber(text string) (int, bool) {
-	number, err := strconv.Atoi(text)
-	return number, err == nil && number > 0
-}
-
-// integratedNumbers is the issues the integrated step moves. It reads the body only where renderedText leaves it,
-// so code and comments move no issue; ready still reads `Refs` in the raw body (#488).
+// integratedNumbers is the issues the integrated step moves: those GitHub links as closing and those the body's link
+// lines name. GitHub links none from the body of a PR into a non-default branch; ready reads `Refs` there (#488).
 func integratedNumbers(repo *Repo, pr any) []int {
-	referred := linkedIssues(repo, pr, renderedRefs, renderedText(prBody(pr)), issueNumber)
-	return uniqueNumbers(append(referred, bodyClosingNumbers(repo, pr)...))
+	body := ""
+	if value := get(pr, "body"); truthy(value) {
+		body = asStr(value)
+	}
+	numbers := append(closingNumbers(repo, pr), linkLineNumbers(body)...)
+	slices.Sort(numbers)
+	return slices.Compact(numbers)
 }
 
-// bodyClosingNumbers is this repository's issues the body names with a closing keyword. GitHub reads the keywords
-// only in a PR into the default branch: closingIssuesReferences is empty for any other base.
-func bodyClosingNumbers(repo *Repo, pr any) []int {
+// linkLineNumbers reads the body's first line and the run of link lines that ends it, and nothing else: no Markdown is
+// read, so prose, code and comments move no issue. A link written elsewhere is missed, its Status then set by hand.
+func linkLineNumbers(body string) []int {
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	end := len(lines)
+	for end > 0 && pyStrip(lines[end-1]) == "" {
+		end--
+	}
+	start := end
+	for start > 0 && linkLine.MatchString(lines[start-1]) {
+		start--
+	}
+	read := []string{lines[0]}
+	if !leftOpen(lines[:start]) {
+		read = append(read, lines[start:end]...)
+	}
 	var numbers []int
-	for _, match := range closingKeyword.FindAllStringSubmatch(renderedText(prBody(pr)), -1) {
-		if match[1] != "" && !strings.EqualFold(match[1], repo.Slug) {
-			continue
-		}
-		if number, ok := issueNumber(match[2]); ok {
-			numbers = append(numbers, number)
+	for _, line := range read {
+		if match := linkLine.FindStringSubmatch(line); match != nil {
+			// Out of range: no issue, and nothing may stop after the merge.
+			if number, err := strconv.Atoi(match[1]); err == nil {
+				numbers = append(numbers, number)
+			}
 		}
 	}
 	return numbers
 }
 
-func prBody(pr any) string {
-	if value := get(pr, "body"); truthy(value) {
-		return asStr(value)
-	}
-	return ""
-}
-
-func uniqueNumbers(numbers []int) []int {
-	var unique []int
-	for _, number := range numbers {
-		if !slices.Contains(unique, number) {
-			unique = append(unique, number)
+// leftOpen reports that lines may leave a fence, comment or <pre> open, which would make what follows code: a fence run
+// seen an odd number of times, or an opener without its closer.
+func leftOpen(lines []string) bool {
+	fences := map[string]int{}
+	for _, line := range lines {
+		if match := fenceRun.FindStringSubmatch(line); match != nil {
+			fences[match[1]]++
 		}
 	}
-	return unique
+	for _, count := range fences {
+		if count%2 == 1 {
+			return true
+		}
+	}
+	text := strings.ToLower(strings.Join(lines, "\n"))
+	return unbalanced(text, "<!--", "-->") || unbalanced(text, "<pre", "</pre>")
+}
+
+// unbalanced: the counts differ, or the last opener follows the last closer.
+func unbalanced(text, opener, closer string) bool {
+	return strings.Count(text, opener) != strings.Count(text, closer) ||
+		strings.LastIndex(text, opener) > strings.LastIndex(text, closer)
 }
 
 func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
@@ -340,7 +342,20 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	} else {
 		lines = append(lines, "Ready    already ready for review")
 	}
-	unique := linkedIssues(repo, pr, refsPattern, prBody(pr), anyNumber)
+	numbers := closingNumbers(repo, pr)
+	body := ""
+	if value := get(pr, "body"); truthy(value) {
+		body = asStr(value)
+	}
+	for _, match := range refsPattern.FindAllStringSubmatch(body, -1) {
+		numbers = append(numbers, pyInt(match[1]))
+	}
+	var unique []int
+	for _, number := range numbers {
+		if !slices.Contains(unique, number) {
+			unique = append(unique, number)
+		}
+	}
 	status, hasStatus := repo.Status.get("ready")
 	var project any
 	if hasStatus {
