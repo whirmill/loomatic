@@ -58,10 +58,11 @@ func mineOf(record *jsonvalue.Object, panes []string) bool {
 // mineHere is whether a start record of this machine is an open lane of panes': its coordinator is one of them on this
 // machine (not a start forwarded from another one, whose pane ids repeat: w1:p1 on every Herdr server), and its harness
 // is up (a start still `starting` has a bare pane: its agent missing, or a startup dialog `start` answers, is no
-// outcome). The start's last write, which drops `starting`, moves mineStamp: the watch joins it then.
+// outcome). The start's last write, which drops `starting`, moves mineStamp: the watch joins it then. An owner-facing
+// coordinator lane is nobody's to watch (#470; local only, so no pointer names one).
 func mineHere(record *jsonvalue.Object, panes []string) bool {
 	return !record.Truthy("machine") && !record.Truthy("coordinator_machine") && !record.Truthy("starting") &&
-		mineOf(record, panes)
+		!OwnerFacing(record) && mineOf(record, panes)
 }
 
 // MineLanes are the open lanes whose coordinator is one of panes, as `lane status` counts its own (no orphan, no

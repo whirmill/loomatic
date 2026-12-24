@@ -27,6 +27,7 @@ type StartArgs struct {
 	Name, Cwd, Workspace, Machine, WtBranch string
 	Base                                    *string
 	Force, ShareCwd, Local                  bool
+	OwnerFacing                             bool              // --owner-facing: a coordinator lane that answers to the owner (#470)
 	Arch                                    string            // --arch: amd64 or arm64 ("" for any)
 	Placement                               *jsonvalue.Object // the PLACEMENT record, kept in the lane's records
 	Placed                                  bool              // forwarded by placement: a start that created nothing there falls back here
@@ -675,6 +676,23 @@ func DepthRefusal(name, class string) string {
 	return ""
 }
 
+// OwnerFacingRefusal is why this start may not be --owner-facing ("" when it may, or is not): only a coordinator lane
+// answers to the owner, only a root starts one, and only on its own machine in this version (#470). Read after
+// StartRole (Sub) and the role's class; nothing was started.
+func OwnerFacingRefusal(args *StartArgs) string {
+	switch {
+	case !args.OwnerFacing:
+		return ""
+	case args.Class != ClassCoordinator:
+		return "--owner-facing needs --role coordinator"
+	case args.Machine != "" || Forwarded != nil:
+		return "--owner-facing is local only in this version: no --machine"
+	case Sub != nil || CallerLane(nil) != "":
+		return "--owner-facing is started only from a root, not from a lane"
+	}
+	return ""
+}
+
 // Start is `lane start` here: typed here, or forwarded from another machine (then the coordinator is the one the
 // envelope names and, without --workspace, the lane opens in the session or workspace labeled like the
 // coordinator's).
@@ -846,14 +864,24 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 	if up.trust != "" {
 		fmt.Fprintln(stdout, up.trust)
 	}
-	if resumed != "" {
+	if resumed != "" && args.OwnerFacing {
+		fmt.Fprintln(stdout, "next: check the model line above; it answers to the owner in its pane: arm no wait on it")
+	} else if resumed != "" {
 		fmt.Fprintf(stdout, "next: check the model line above, then arm a wait or watch on it (%s watch %s)\n", Tool,
 			args.Name)
 	} else {
 		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
-			"--brief\n", Tool, args.Name, Tool, args.Name)
+			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing))
 	}
 	return nil
+}
+
+// noWaitFor is what a printed send command adds for an owner-facing lane: nobody waits on it.
+func noWaitFor(ownerFacing bool) string {
+	if ownerFacing {
+		return " --no-wait (it answers to the owner: arm no wait on it)"
+	}
+	return ""
 }
 
 // harnessUp is what a start that runs prints.
@@ -1137,6 +1165,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	}
 	if args.Role != "" {
 		data.Set("role", args.Role).Set("role_class", args.Class)
+	}
+	if args.OwnerFacing {
+		data.Set("reports_to", ReportsToUser)
 	}
 	if args.Placement != nil {
 		data.Set("placement", args.Placement)

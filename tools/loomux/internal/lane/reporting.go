@@ -234,10 +234,15 @@ func Status(all, asJSON bool) int {
 		if row.orphaned {
 			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", jsonvalue.Str(row.coordinator)))
 		}
-		if fresh && !armed && !toldResult {
+		if OwnerFacing(record) { // it owes the root that started it nothing (#470)
+			owed = nil
+		} else if fresh && !armed && !toldResult {
 			marks = append(marks, "result unread (no wait armed)")
 		}
 		flags, warnings := LaneFlags(name, state, armed, fresh, resultFile, assigned.Sent())
+		if OwnerFacing(record) {
+			flags, warnings = ownerFacingFlags(state), []string{}
+		}
 		marks = append(marks, flags...)
 		if mine != "" && (sub == nil || name == mine) || reader {
 			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
@@ -613,6 +618,15 @@ func LaneFlags(lane, state string, armed, fresh bool, resultFile string, sent fl
 			Tool, lane, rearm))
 	}
 	return marks, warnings
+}
+
+// ownerFacingFlags are the status marks of an owner-facing coordinator lane: the owner answers it in its pane and
+// nobody waits on it, so only a dialog or question open there is marked, with no warning.
+func ownerFacingFlags(state string) []string {
+	if state == "blocked" {
+		return []string{"WAITING FOR INPUT"}
+	}
+	return nil
 }
 
 // LaneSituation is the engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its

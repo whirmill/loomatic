@@ -358,7 +358,7 @@ func (g *Guard) laneChanged(pane, status string) {
 	if found == nil {
 		found = laneFor(pane, g.label(pane))
 	}
-	if found == nil || WaitArmed(found.lane) {
+	if found == nil || OwnerFacing(found.record) || WaitArmed(found.lane) { // owner-facing: the owner is in its pane
 		return
 	}
 	time.Sleep(seconds(SettleS(nil)))
@@ -388,7 +388,7 @@ func (g *Guard) unwaitedLanes(pane string) []unwaited {
 	for _, row := range rows {
 		record := row.Record
 		if !jsonvalue.Eq(record.Value("coordinator"), pane) || record.Truthy("coordinator_machine") ||
-			!LaneName.MatchString(row.Lane) || WaitArmed(row.Lane) {
+			!LaneName.MatchString(row.Lane) || OwnerFacing(record) || WaitArmed(row.Lane) {
 			continue
 		}
 		if record.Truthy("machine") {

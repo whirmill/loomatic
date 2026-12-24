@@ -200,6 +200,9 @@ func (p *parsed) reroute() (int, error) {
 	if remote != nil {
 		argv = append(argv, "--machine", jsonvalue.Str(remote.Value("machine")))
 	}
+	if OwnerFacing(record) {
+		argv = append(argv, "--owner-facing")
+	}
 	if p.rerouteRouteOpt.Given() {
 		argv = append(argv, "--route", strconv.Itoa(p.rerouteRoute))
 	}
@@ -264,6 +267,9 @@ func (p *parsed) reroute() (int, error) {
 	}
 	if _, err := StartRole(nil, ""); err != nil {
 		return 0, err
+	}
+	if refusal := OwnerFacingRefusal(args); refusal != "" { // before the close, not after it
+		return 0, Fail("%s", refusal)
 	}
 	if refusal := DepthRefusal(name, args.Class); refusal != "" {
 		return 0, Fail("%s", refusal)
@@ -412,7 +418,7 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 		return code, nil
 	}
 	sent := send.sendOrWait("send")
-	if sent == 0 {
+	if sent == 0 && !args.OwnerFacing {
 		fmt.Fprintf(stdout, "next: arm a wait on it: %s wait %s (Claude Code: its own run_in_background command)\n", Tool,
 			name)
 	}

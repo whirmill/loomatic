@@ -303,6 +303,9 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 		}
 		args.Class = class
 	}
+	if reason := OwnerFacingRefusal(args); reason != "" {
+		return 0, Fail("%s", reason)
+	}
 	if reason := DepthRefusal(args.Name, args.Class); reason != "" {
 		return 0, Fail("%s", reason)
 	}

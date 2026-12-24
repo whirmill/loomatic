@@ -382,10 +382,15 @@ func Brief(args BriefArgs) error {
 	rules := StandingRules
 	if advisor {
 		rules = AdvisorRules
+	} else if OwnerFacing(record) {
+		rules = OwnerFacingStandingRules
 	}
 	text.WriteString("\n" + task + "\n\n## Standing rules\n\n" +
 		strings.ReplaceAll(ToolWords(rules), "{result}", result) + "\n")
-	if record.Value("orchestrate") == true {
+	switch {
+	case OwnerFacing(record):
+		text.WriteString(OwnerFacingRule + "\n" + ToolWords(OwnerFacingCoordinatorRule) + "\n")
+	case record.Value("orchestrate") == true:
 		text.WriteString(ToolWords(CoordinatorRule) + "\n")
 	}
 	path, _, err := PutLocal(args.Lane, "brief-"+time.Now().Format("20060102-150405")+".md", []byte(text.String()))
@@ -407,9 +412,12 @@ func Brief(args BriefArgs) error {
 	if remote && record.Truthy("machine_label") {
 		where = " on " + jsonvalue.Str(record.Value("machine_label"))
 	}
-	fmt.Fprintf(stdout, "brief: %s%s\nresult: %s%s\nprompt: %s\nnext: %s send %s --brief --timeout-min <n> (Claude "+
-		"Code: its own run_in_background command; Pi: lane_wait with brief)\n", path, where, result, where,
-		Kickoff(record), Tool, args.Lane)
+	next := " --timeout-min <n> (Claude Code: its own run_in_background command; Pi: lane_wait with brief)"
+	if OwnerFacing(record) {
+		next = noWaitFor(true)
+	}
+	fmt.Fprintf(stdout, "brief: %s%s\nresult: %s%s\nprompt: %s\nnext: %s send %s --brief%s\n", path, where, result, where,
+		Kickoff(record), Tool, args.Lane, next)
 	return nil
 }
 
