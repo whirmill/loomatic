@@ -2,7 +2,7 @@
 # to Go (Ubuntu) and by on-demand.yml (Ubuntu and macOS; its go-core job runs the shared packages and the Go test kit). It sets up the Go pinned in installer/mise.toml (the same
 # version, which tests/repo/go_module_test.go keeps equal) with its module cache keyed on go.sum, downloads the modules
 # go.sum pins (verified against it and the checksum database), then runs gofmt (any file listed fails), go vet and go
-# test (with -race when asked: cgo on for that step only; with LANE_TEST_LAYER when lane-layer is given, #468) on the unit's package patterns with GOTOOLCHAIN=local (no
+# test (with -race when asked: cgo on for that step only; with LANE_TEST_LAYER when lane-layer is given, #468, and LANE_TEST_SHARD when lane-shard is, #505) on the unit's package patterns with GOTOOLCHAIN=local (no
 # toolchain download), GOFLAGS=-mod=readonly (go.mod and go.sum as committed), GOWORK=off and CGO_ENABLED=0. No secret, no login and no model call. The pull request's head
 # commit is checked out (not the merge ref); a dispatched run checks out its ref.
 name: _go-unit
@@ -53,6 +53,13 @@ on:
         description: >-
           The loomux lane package's test layer (logic or os), exported to go test as LANE_TEST_LAYER; empty: not
           exported, every test runs (on-demand's go-darwin: os)
+        required: false
+        type: string
+        default: ""
+      lane-shard:
+        description: >-
+          The loomux lane package's os-layer shard (i/n, n the count of its testdata/os_shards.txt), exported to go
+          test as LANE_TEST_SHARD; empty: not exported, every os test runs (unit-loomux's loomux-lane matrix, #505)
         required: false
         type: string
         default: ""
@@ -133,8 +140,10 @@ jobs:
           TEST_TIMEOUT: ${{ inputs.test-timeout }}
           RACE: ${{ inputs.race }}
           LANE_LAYER: ${{ inputs.lane-layer }}
+          LANE_SHARD: ${{ inputs.lane-shard }}
         run: |
           if [ -n "$LANE_LAYER" ]; then export LANE_TEST_LAYER="$LANE_LAYER"; else unset LANE_TEST_LAYER; fi
+          if [ -n "$LANE_SHARD" ]; then export LANE_TEST_SHARD="$LANE_SHARD"; else unset LANE_TEST_SHARD; fi
           read -r -a patterns <<< "$PACKAGES"
           if [ "$RACE" = "true" ]; then
             CGO_ENABLED=1 go test -race -count=1 -timeout "$TEST_TIMEOUT" "${patterns[@]}"
