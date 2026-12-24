@@ -129,9 +129,15 @@ exit 2
 // a 10 s deadline kills.
 func runGuard(t *testing.T, command, payload string, extra ...string) (int, string, string) {
 	t.Helper()
+	return runGuardIn(t, []string{"/bin/sh"}, command, payload, extra...)
+}
+
+// runGuardIn is runGuard under the shell argv (a shell path, or busybox and its applet), given -c and the command.
+func runGuardIn(t *testing.T, shell []string, command, payload string, extra ...string) (int, string, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd := exec.CommandContext(ctx, shell[0], append(append([]string{}, shell[1:]...), "-c", command)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Env = gokit.Env(t, append([]string{"PATH=" + gokit.SystemPath()}, extra...)...)

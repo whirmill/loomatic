@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 )
 
@@ -156,21 +157,55 @@ func TestInALaneWithoutLoomuxEachHarnessHookRefusesAForm(t *testing.T) {
 	}
 }
 
+// guardShells are the shells the hook commands are run under: /bin/sh (dash on Debian and Ubuntu, bash on Arch, bash
+// or zsh on macOS) and each of dash, ash, bash, zsh and busybox's sh found in the system directories.
+func guardShells() [][]string {
+	shells := [][]string{{"/bin/sh"}}
+	for _, name := range []string{"dash", "ash", "bash", "zsh", "busybox"} {
+		for _, dir := range gokit.SystemDirs {
+			if path := filepath.Join(dir, name); executableFile(path) {
+				shell := []string{path}
+				if name == "busybox" {
+					shell = append(shell, "sh")
+				}
+				shells = append(shells, shell)
+				break
+			}
+		}
+	}
+	return shells
+}
+
+func executableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0
+}
+
 // #478 review S3: a loomux that runs but exits non-zero (a crash, a signal, a binary that cannot run) is a denial for
 // every harness, and so is an empty answer for Antigravity, whose hook must always answer; for Claude Code and Codex
-// an empty answer with exit 0 is loomux's allow.
+// an empty answer with exit 0 is loomux's allow. On every shell the hook adds nothing to stderr (dash and ash print a
+// "Killed" job notice for a pipeline killed by a signal: promotion #515's CI), and loomux's own stderr still reaches
+// it.
 func TestInALaneAFailingLoomuxIsADenial(t *testing.T) {
 	home, loomux := spyHome(t)
-	for name, spy := range map[string]string{
-		"exit 1, silent":       "#!/bin/sh\ncat >/dev/null\nexit 1\n",
-		"killed":               "#!/bin/sh\ncat >/dev/null\nkill -9 $$\n",
-		"exit 2 with an allow": "#!/bin/sh\ncat >/dev/null\nprintf '{\"decision\":\"ask\"}\\n'\nexit 2\n",
-	} {
-		executable(t, loomux, spy)
-		for _, hook := range guardHooks(t, home) {
-			code, stdout, stderr := runGuard(t, hook.command, hook.payload("git reset --hard"), laneEnv...)
-			if code != 0 || stderr != "" || !strings.Contains(stdout, `"deny"`) || !strings.Contains(stdout, "gave no answer") {
-				t.Errorf("%s, %s: exit %d stdout %q stderr %q", name, hook.harness, code, stdout, stderr)
+	for _, shell := range guardShells() {
+		for name, spy := range map[string]string{
+			"exit 1, silent":       "#!/bin/sh\ncat >/dev/null\nexit 1\n",
+			"killed":               "#!/bin/sh\ncat >/dev/null\nkill -9 $$\n",
+			"exit 2 with an allow": "#!/bin/sh\ncat >/dev/null\nprintf '{\"decision\":\"ask\"}\\n'\nexit 2\n",
+			"exit 1, stderr":       "#!/bin/sh\ncat >/dev/null\nprintf 'LOOMUX-ERROR\\n' >&2\nexit 1\n",
+		} {
+			executable(t, loomux, spy)
+			want := ""
+			if name == "exit 1, stderr" {
+				want = "LOOMUX-ERROR\n"
+			}
+			for _, hook := range guardHooks(t, home) {
+				code, stdout, stderr := runGuardIn(t, shell, hook.command, hook.payload("git reset --hard"), laneEnv...)
+				if code != 0 || stderr != want || !strings.Contains(stdout, `"deny"`) ||
+					!strings.Contains(stdout, "gave no answer") {
+					t.Errorf("%v, %s, %s: exit %d stdout %q stderr %q", shell, name, hook.harness, code, stdout, stderr)
+				}
 			}
 		}
 	}
