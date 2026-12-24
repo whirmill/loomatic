@@ -82,6 +82,7 @@ func queueCalls(calls string) []string {
 }
 
 func TestACodexQueueTimeoutNotifiesAndLeavesTheResultUnread(t *testing.T) {
+	osTest(t, "lane runs a codex script (fakeCodexOn): a real child process")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.constants(map[string]any{"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 2.0}) // room for a new script's first exec (macOS checks it first: 0.2-0.3 s)
 		calls := e.fakeCodexOn("exec sleep 10")
@@ -134,6 +135,7 @@ func (e *engine) keyedLane(lane string) (string, Instance, string) {
 }
 
 func TestAWatchWhoseCodexWakeFallsBackLeavesTheResultUnread(t *testing.T) {
+	osTest(t, "lane runs a codex script (fakeCodexOn): a real child process")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		calls := e.fakeCodexOn("echo 'no app-server' >&2\nexit 1")
 		detachedWatch(t)
@@ -153,6 +155,7 @@ func TestAWatchWhoseCodexWakeFallsBackLeavesTheResultUnread(t *testing.T) {
 }
 
 func TestOnlyAQueueThatExits0DeliversAndAnUnshownNoticeRecordsNothing(t *testing.T) {
+	osTest(t, "lane runs a codex script (fakeCodexOn): a real child process")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		calls := e.fakeCodexOn("exit 1")
 		var asked []string
@@ -184,6 +187,7 @@ func TestOnlyAQueueThatExits0DeliversAndAnUnshownNoticeRecordsNothing(t *testing
 }
 
 func TestAWatchOverMachinesWhoseCodexWakeFallsBackAnnouncesItsLocalResults(t *testing.T) {
+	osTest(t, "lane runs a codex script (fakeCodexOn): a real child process")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		calls := e.fakeCodexOn("exit 1")
 		detachedWatch(t)

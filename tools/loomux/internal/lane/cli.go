@@ -416,8 +416,14 @@ func ShowHelp(topic string) int {
 // commands this process starts get the default disposition back at exec.
 var brokenPipes sync.Once
 
-func Main(argv []string, backend string) int {
+// handleBrokenPipes installs that handler once per process (a test calls it before a synctest bubble: the process's
+// first signal.Notify starts the runtime's signal goroutine, which must not belong to a bubble).
+func handleBrokenPipes() {
 	brokenPipes.Do(func() { signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) })
+}
+
+func Main(argv []string, backend string) int {
+	handleBrokenPipes()
 	resetCtx()
 	LauncherBackend, Tool = backend, "lane"
 	commandWords = append([]string{Tool}, argv...)

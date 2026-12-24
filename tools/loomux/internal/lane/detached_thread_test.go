@@ -13,6 +13,7 @@ import (
 )
 
 func TestADetachedWaitWakesTheThreadFromCodexThreadID(t *testing.T) {
+	osTest(t, "lane runs a codex script (fakeCodexOn): a real child process")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		calls := e.fakeCodexOn("exit 0")
 		pane, _ := e.finishedPane()

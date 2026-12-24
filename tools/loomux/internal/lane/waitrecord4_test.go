@@ -15,7 +15,7 @@ import (
 )
 
 func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fake := e.fake
 		wroteThenExited := func(pane, path string) {
 			os.WriteFile(path, []byte(waitResult), 0o644)
@@ -66,7 +66,7 @@ func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
 }
 
 func TestACheckpointRecordedBeforeTheLaneExitsIsGivenBeforeGone(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-x", "idle")
 		e.run("send", "lane-x", "task", "--no-wait")
 		e.fake.Drops, e.fake.OnDrop = 1, func() {
@@ -83,7 +83,7 @@ func TestACheckpointRecordedBeforeTheLaneExitsIsGivenBeforeGone(t *testing.T) {
 }
 
 func TestAnUnnamedBarePaneWithNoResultFileIsJudgedByTheEngine(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.fake.AddPane("editor", "")
 		e.setAgent(pane, "idle")
 		e.run("send", pane, "task", "--no-wait")
@@ -117,7 +117,7 @@ func TestABarePaneNamedLikeALaneFiltersMuxJobsByItsPane(t *testing.T) {
 }
 
 func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLanes(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		remote := jsonvalue.NewObject("machine", "box2", "backend", "herdr", "target", "box2")
 		savedPointer, savedCall := fanOutPointer, fanOutCall
 		t.Cleanup(func() { fanOutPointer, fanOutCall = savedPointer, savedCall })
@@ -169,7 +169,7 @@ func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLan
 }
 
 func TestADeliveryRowNamesItsBackendHarnessAndCheckpointKind(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("lane-u", "idle")
 		e.run("send", "lane-u", "task", "--no-wait")
 		checkpointLine(e, "lane-u", "half way")
@@ -192,7 +192,7 @@ func TestADeliveryRowNamesItsBackendHarnessAndCheckpointKind(t *testing.T) {
 }
 
 func TestAWatchOnALaneOfAnotherMachineIsToldItsReplacementApartFromAWait(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		var seen [][]string
 		saved := []any{watchPointer, anyForwarded, fanOutWatch, watchCheckedLane}
 		t.Cleanup(func() {

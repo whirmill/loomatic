@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +37,7 @@ type fakeLane struct {
 	onWaitState    func(target string, until []string, timeoutMS int) (string, string)
 	onPanes        func() []*jsonvalue.Object // Panes' rows, as a test writes them (malformed ones included)
 	onEvents       func(panes []string) (provider.EventStream, error)
+	virtual        bool // on a virtual engine: its streams' Next waits on the bubble's clock (waitingStream)
 }
 
 // Events is the fake's event stream, or the test's stand-in.
@@ -43,7 +46,11 @@ func (f *fakeLane) Events(panes []string) (provider.EventStream, error) {
 		f.record("events", strings.Join(panes, ","))
 		return f.onEvents(panes)
 	}
-	return f.Provider.Events(panes)
+	stream, err := f.Provider.Events(panes)
+	if f.virtual && err == nil {
+		return &waitingStream{stream.(*fakes.Stream)}, nil
+	}
+	return stream, err
 }
 
 func (f *fakeLane) ServerID() (string, error) {
@@ -382,6 +389,17 @@ type engine struct {
 	name string
 	base string
 	fake *fakeLane
+	// virtual: the engine runs in a synctest bubble (eachBackendVirtual), on its fake clock; watchers: the file
+	// watchers its runs opened there (virtual_test.go)
+	virtual  bool
+	watchers *wakes
+	// running: its background runs still going (e.run refuses to run beside one: Main's state is the process's)
+	running atomic.Int32
+	// unblocks: what frees its runs, run before a background run is joined (unblock)
+	mu       sync.Mutex
+	unblocks []func()
+	// onRefuse: what a refused run does instead of failing the test (refuse)
+	onRefuse func(why string)
 }
 
 // newFakeProvider is the in-memory fake of backend name.
@@ -418,7 +436,7 @@ func newEngine(t *testing.T, name string) *engine {
 	before := newBackend
 	newBackend = func(string) LaneBackend { return fake }
 	t.Cleanup(func() { newBackend = before; resetCtx() })
-	return &engine{t, name, base, fake}
+	return &engine{t: t, name: name, base: base, fake: fake}
 }
 
 // unsetenv drops a variable for the test, restored after it.
@@ -427,8 +445,39 @@ func unsetenv(t *testing.T, key string) {
 	os.Unsetenv(key)
 }
 
-// run is one `lane` command line in process: (exit status, stdout, stderr).
+// run is one `lane` command line in process: (exit status, stdout, stderr). Never beside a background run of the
+// engine: Main swaps the package's stdout and stderr and sets its context, one per process.
 func (e *engine) run(argv ...string) (int, string, string) {
+	e.t.Helper()
+	if beside := e.beside(argv); beside != "" {
+		e.refuse(beside)
+		return -1, "", beside
+	}
+	return e.main(argv...)
+}
+
+// refuse fails the test for why (onRefuse, when set, takes it instead: the guard's own test).
+func (e *engine) refuse(why string) {
+	e.t.Helper()
+	if e.onRefuse != nil {
+		e.onRefuse(why)
+		return
+	}
+	e.t.Fatal(why)
+}
+
+// beside is why argv cannot run now: a background run of this engine still goes ("" when none does).
+func (e *engine) beside(argv []string) string {
+	if running := e.running.Load(); running > 0 {
+		return fmt.Sprintf("lane %v run while %d background run(s) of this engine go: Main's state is one per process",
+			argv, running)
+	}
+	return ""
+}
+
+// main is Main on argv with this engine's backend, its output captured (after a virtual engine's step).
+func (e *engine) main(argv ...string) (int, string, string) {
+	e.step()
 	var out, errs bytes.Buffer
 	keptOut, keptErr := stdout, stderr
 	stdout, stderr = &out, &errs
@@ -537,6 +586,7 @@ func (e *engine) assign(lane, path string) string {
 		path = e.result(lane)
 	}
 	meta, _ := LaneMeta(lane)
+	e.step() // a send's Begin, as e.run's
 	if _, _, err := Begin(meta, where, lane, true, path, nil, nil); err != nil {
 		e.t.Fatal(err)
 	}

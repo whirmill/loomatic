@@ -64,8 +64,10 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Lane test layering derogation (#458, owner): the lane tests its plan moves (to virtual time or from a process
    fixture to the in-process engine), and only those, need recorded mutations only on a sample, at least one per
    converted test file plus one per security, billing, fail-closed or irreversible-action guard, with an old -> new
-   test mapping in each PR; wrapping an unchanged engine test in virtual time replaces nothing and needs one mutation
-   for the helper.
+   test mapping in each PR; a lane test put on virtual time counts as converted, each converted file's mutations
+   include one its converted tests kill on virtual time plus one per timing pattern they prove (hold or guard window,
+   send ordering, timeout expiry, latency bound, backstop), and for every recorded mutation no converted test that
+   fails in real time may pass on virtual time.
 
 ## Commands
 

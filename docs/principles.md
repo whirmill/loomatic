@@ -660,8 +660,11 @@ review, and no test weakened, skipped or deleted to make a change pass.
 covers only the lane tests (`tools/loomux/internal/lane`) that this plan moves, to virtual time or from a process
 fixture to the in-process engine, with an old -> new test mapping in each pull request. Those moved tests need a
 recorded mutation only on a sample instead of one per behavior: at least one per converted test file, plus one per
-security, billing, fail-closed or irreversible-action guard. Wrapping an unchanged engine test in virtual time replaces
-nothing: it needs one mutation for the helper. Everything else above stands.
+security, billing, fail-closed or irreversible-action guard. A lane test put on virtual time counts as converted. Each
+converted test file needs one recorded mutation that its converted tests kill on virtual time, plus one per timing
+pattern its tests prove (hold or guard window, send ordering, timeout expiry, latency bound, backstop). One mutation may
+serve several files when each has a converted test that kills it. For every recorded mutation, no converted test that
+fails in real time may pass on virtual time. Everything else above stands.
 
 *Same-vendor review fallback (owner, 2026-12-22; #415).* A narrow exception to "of another vendor": a review-class
 chain entry the owner marks `same_vendor_fallback = true` in the machine's routing table (meant for a higher-tier
