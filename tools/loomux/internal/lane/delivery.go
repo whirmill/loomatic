@@ -356,14 +356,19 @@ func Commit(delivered, announced bool) {
 	}
 }
 
-// DeliveryRead is `lane result` printing this complete result: whether the record took it.
-func DeliveryRead(found *View, sha, line, file string) bool {
+// DeliveryRead is `lane result` printing this complete result, with the checkpoints counts it printed (nil for none):
+// whether the record took it.
+func DeliveryRead(found *View, sha, line, file string, checkpoints *jsonvalue.Object) bool {
 	if !found.Assigned() {
 		return false
 	}
 	fields := jsonvalue.NewObject("sha256", sha, "line", line, "file", file, "via", "result")
 	if writeRecord(&staged{found, "read", fields}) {
-		advance(found, cursorFields("read", jsonvalue.NewObject("sha256", sha, "line", line)))
+		cursor := jsonvalue.NewObject("sha256", sha, "line", line)
+		if checkpoints != nil {
+			cursor.Set("checkpoints", checkpoints)
+		}
+		advance(found, cursorFields("read", cursor))
 		return true
 	}
 	return false

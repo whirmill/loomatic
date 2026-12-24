@@ -112,3 +112,86 @@ func TestANewSendsResultStillOutranksTheCheckpointsRecordedSinceIt(t *testing.T)
 		}
 	})
 }
+
+func TestStatusShowsACheckpointAfterADeliveredResultAsNotToldUntilAWaitTellsIt(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, result := sentWorking(t, e, "lane-a")
+		log := e.statePath("lane-a", ".checkpoints")
+		kindCheckpoint(t, log, pane, "summary", "the first half is done") // told with the result below
+		os.WriteFile(result, []byte("my work\nRESULT: done\n"), 0o644)
+		e.setAgent(pane, "idle")
+		if code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05"); code != 0 ||
+			!strings.Contains(out, "Checkpoints since the send: the first half is done.") {
+			t.Fatalf("its result: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("status"); code != 0 || strings.Contains(out, "not told yet") {
+			t.Fatalf("the result's own checkpoint owed: %d %s %s", code, out, errs)
+		}
+		kindCheckpoint(t, log, pane, "alert", "the disk is almost full")
+		for range 2 { // status tells nothing
+			if code, out, errs := e.run("status"); code != 0 || !strings.Contains(out, "  not told yet: checkpoint (no wait armed)\n") {
+				t.Fatalf("after the result: %d %s %s", code, out, errs)
+			}
+		}
+		if code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05"); code != 4 ||
+			!strings.Contains(out, "CHECKPOINT the disk is almost full") || strings.Contains(out, "the first half") {
+			t.Fatalf("its alert: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("status"); code != 0 || strings.Contains(out, "not told yet") {
+			t.Errorf("told: %d %s %s", code, out, errs)
+		}
+	})
+}
+
+func TestAResultReadTellsTheCheckpointsSinceTheSendOnceAndALaterWatchOnlyNewOnes(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, result := sentWorking(t, e, "lane-a")
+		log := e.statePath("lane-a", ".checkpoints")
+		kindCheckpoint(t, log, pane, "summary", "step 1 done")
+		os.WriteFile(result, []byte("my work\nRESULT: done\n"), 0o644)
+		e.setAgent(pane, "idle")
+		if code, out, errs := e.run("result", "lane-a"); code != 0 || !strings.Contains(out, "RESULT: done") ||
+			!strings.Contains(out, "Checkpoints since the send: step 1 done.") {
+			t.Fatalf("its read: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("status"); code != 0 || strings.Contains(out, "not told yet") {
+			t.Fatalf("still owed: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("result", "lane-a"); code != 0 || strings.Contains(out, "Checkpoints since the send") {
+			t.Fatalf("told again by a read: %d %s %s", code, out, errs)
+		}
+		for _, argv := range [][]string{{"wait", "lane-a"}, {"watch", "--mine"}} {
+			r := e.background(append(argv, "--foreground", "--timeout-min", "30")...)
+			if !r.stillRunning(20 * time.Second) {
+				t.Fatalf("%v: the read's checkpoint told again: %d %s %s", argv, r.code, r.out, r.errs)
+			}
+			text := "which base, round " + argv[0] + "?"
+			kindCheckpoint(t, log, pane, "question", text)
+			r.wait(t, time.Minute)
+			if r.code != 4 || !strings.Contains(r.out, "CHECKPOINT "+text) || strings.Contains(r.out, "step 1 done") {
+				t.Fatalf("%v: %d %s %s", argv, r.code, r.out, r.errs)
+			}
+		}
+	})
+}
+
+func TestAResultReadOfAnAdvisorLaneLeavesItsDecisionsToItsToldCursor(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, result := sentWorking(t, e, "adv-a")
+		e.updateStart("adv-a", func(data *jsonvalue.Object) { data.Set("role", "advisor").Set("role_class", "advise") })
+		kindCheckpoint(t, e.statePath("adv-a", ".checkpoints"), pane, "decision", "the owner: \"keep the limit\"")
+		os.WriteFile(result, []byte("my advice\nRESULT: done\n"), 0o644)
+		e.setAgent(pane, "idle")
+		if code, out, errs := e.run("result", "adv-a"); code != 0 || !strings.Contains(out, "RESULT: done") ||
+			strings.Contains(out, "Checkpoints since the send") {
+			t.Fatalf("its read: %d %s %s", code, out, errs)
+		}
+		code, out, errs := e.run("wait", "adv-a", "--foreground", "--timeout-min", "0.05")
+		if code != 4 || strings.Count(out, "the owner: \"keep the limit\"") != 1 {
+			t.Fatalf("its decision: %d %s %s", code, out, errs)
+		}
+	})
+}

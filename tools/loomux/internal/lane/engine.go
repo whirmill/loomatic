@@ -119,6 +119,13 @@ func Judge(look Observation) Verdict {
 	return Verdict{OutcomeIdle, false, look.State, nil}
 }
 
+// CallerDelivered is whether the caller was given the result of digest sha: its cursor's delivered result, as the
+// marker carries it (never the record's delivered, another caller's maybe; a caller with no cursor has none).
+func CallerDelivered(marker *jsonvalue.Object, sha string) bool {
+	prior, ok := marker.Value("delivered").(*jsonvalue.Object)
+	return ok && prior.Truthy("sha256") && jsonvalue.Eq(sha, prior.Value("sha256"))
+}
+
 // ResultUnsettledOf is whether this send's delivered result was told while the lane was still unsettled.
 func ResultUnsettledOf(marker *jsonvalue.Object) bool {
 	delivered, ok := marker.Value("delivered").(*jsonvalue.Object)
@@ -475,8 +482,7 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 			result = ""
 		}
 		if result != "" {
-			prior, ok := t.Marker.Value("delivered").(*jsonvalue.Object)
-			delivered = ok && prior.Truthy("sha256") && jsonvalue.Eq(sha, prior.Value("sha256"))
+			delivered = CallerDelivered(t.Marker, sha)
 		}
 	}
 	t.News = nil

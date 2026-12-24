@@ -230,8 +230,28 @@ func ShowResult(lane, path string, lines int, noDeliver bool) error {
 	}
 	if line != "" && !noDeliver {
 		if sha := Digest(path); sha != "" {
-			DeliveryRead(found, sha, line, path)
+			DeliveryRead(found, sha, line, path, untoldCheckpoints(found))
 		}
 	}
 	return nil
+}
+
+// untoldCheckpoints prints the checkpoints the caller was not told since the send, as a wait's result does
+// ("Checkpoints since the send"), and is the counts its cursor takes with the result (#476: a later wait or watch never
+// tells them again); nil for none, and for an advisor lane, whose own told cursor counts them (#470).
+func untoldCheckpoints(found *View) *jsonvalue.Object {
+	spec, ok := found.Marker().Value("checkpoints").(*jsonvalue.Object)
+	if !ok || spec.Len() == 0 || AdviseLane(found.Target) {
+		return nil
+	}
+	var counts *jsonvalue.Object
+	func() {
+		defer recoverLane()
+		news := CheckpointNews(spec)
+		if texts, _ := jsonvalue.List(news.Value("texts")); len(texts) > 0 {
+			fmt.Fprintf(stdout, "Checkpoints since the send: %s.\n", CheckpointText(texts))
+			counts = merge(spec, jsonvalue.NewObject("log", orZero(news.Value("log")), "lines", orZero(news.Value("lines"))))
+		}
+	}()
+	return counts
 }
