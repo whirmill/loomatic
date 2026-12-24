@@ -221,8 +221,8 @@ func Status(all, asJSON bool) int {
 				freshResult, _ = result.(string)
 			}
 			text, _ := pane.(string)
-			found := LaneSituation(name, text, agentState, agentError, resultFile != "", freshResult, marker, note,
-				listing)
+			found := LaneSituation(name, text, agentState, agentError, resultFile != "", freshResult,
+				fresh && CallerDelivered(marker, sha), marker, note, listing)
 			situation = &found
 		}
 		armed := AnyWait(name) != nil
@@ -661,9 +661,10 @@ func ownerFacingFlags(state string) []string {
 }
 
 // LaneSituation is the engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its
-// grace and nothing counts as reported. Its own job, checkpoints and screen are read here.
-func LaneSituation(lane, pane, state, failure string, hasFile bool, result string, marker *jsonvalue.Object,
-	note string, listing *ProcessListing) Verdict {
+// grace and nothing counts as reported. Its own job, checkpoints and screen are read here. delivered: the caller's
+// cursor holds this result (CallerDelivered), so a checkpoint recorded after it is the situation, as in a wait (#476).
+func LaneSituation(lane, pane, state, failure string, hasFile bool, result string, delivered bool,
+	marker *jsonvalue.Object, note string, listing *ProcessListing) Verdict {
 	since := floatOf(marker.Value("time"))
 	spec, _ := marker.Value("checkpoints").(*jsonvalue.Object)
 	texts := []any{}
@@ -694,7 +695,7 @@ func LaneSituation(lane, pane, state, failure string, hasFile bool, result strin
 	look := NewObservation(state)
 	look.Error, look.HasFile, look.Checkpoints, look.Owed = failure, hasFile, texts, since != 0
 	if hasFile {
-		look.Result = result
+		look.Result, look.Delivered = result, delivered && result != ""
 	}
 	quiet := math.Inf(1)
 	look.QuietS = &quiet
