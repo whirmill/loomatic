@@ -200,7 +200,7 @@ func TestAnAdvisorsBriefCarriesItsOwnRulesAndRefusesWrites(t *testing.T) {
 			"Read-only measurements are allowed: a test run under `lane-heavy`\n  as a `loomux-job`; no install, sync or service.", "Arm no wait or watch: between\n  the owner's messages you receive nothing but a consultation.",
 			"run `lane checkpoint --kind decision --file <file>`",
 			"Never record as a decision what\n  they did not say. Nothing goes to the coordinator before a decision",
-			"Your questions for the coordinator go in a consultation's result file. Outside one, only\n  a decision or an alert goes to it.",
+			"Your questions for the coordinator go in a consultation's result file. Outside one, only\n  a decision, a message the owner asked for or an alert goes to it.",
 			"If `lane checkpoint` says no wait is armed, tell the owner.", "You stay open between consultations."} {
 			if !strings.Contains(text, want) {
 				t.Errorf("missing %q", want)
@@ -221,8 +221,8 @@ func TestAnAdvisorLaneTakesOnlyDecisionAndAlertCheckpoints(t *testing.T) {
 		back := inLanePane(t, e, "adv-a", pane)
 		for _, kind := range []string{"summary", "question"} {
 			code, out, errs := e.run("checkpoint", "the owner prefers B", "--kind", kind)
-			if code != 1 || !strings.Contains(errs, "lane adv-a is an advisor (class advise): it records only a decision or "+
-				"an alert checkpoint, never a "+kind) || exists(log) {
+			if code != 1 || !strings.Contains(errs, "lane adv-a is an advisor (class advise): it records only a decision, a "+
+				"message or an alert checkpoint, never a "+kind) || exists(log) {
 				t.Errorf("%s: %d %s %s", kind, code, out, errs)
 			}
 		}

@@ -135,10 +135,18 @@ func CheckpointNews(spec *jsonvalue.Object) *jsonvalue.Object {
 // confirmed with them).
 const DecisionLabel = "OWNER DECISION (relayed by an advisor): "
 
-// DecisionText is a checkpoint's text as an outcome tells it: a decision's headed by DecisionLabel.
+// MessageLabel heads a message checkpoint's text wherever a wait or a watch tells it (#504): sent by an advisor on the
+// owner's explicit request, their request quoted; no decision and no authority.
+const MessageLabel = "ADVISOR MESSAGE (at the owner's request; no decision, no authority): "
+
+// DecisionText is a checkpoint's text as an outcome tells it: a decision's headed by DecisionLabel, a message's by
+// MessageLabel.
 func DecisionText(text, kind string) string {
-	if kind == Decision {
+	switch kind {
+	case Decision:
 		return DecisionLabel + text
+	case Message:
+		return MessageLabel + text
 	}
 	return text
 }
@@ -297,21 +305,22 @@ func untoldNote(lane string) string {
 }
 
 // checkpointKindRefusal is why lane may not record a checkpoint of kind (nil when it may): an advisor lane (class
-// advise) records only a decision or an alert, and only an advisor lane records a decision (#470).
+// advise) records only a decision, a message or an alert, and only an advisor lane records a decision (#470) or a
+// message (#504).
 func checkpointKindRefusal(lane, kind string) error {
 	record := StartRecord(lane)
 	if AdviseRecord(record) {
 		if !contains(AdviseKinds, kind) {
-			return Fail("lane %s is an advisor (class %s): it records only a %s or an alert checkpoint, never a %s: "+
-				"nothing goes to the coordinator before a decision (a question goes in a consultation's result file); "+
-				"nothing was recorded", lane, ClassAdvise, Decision, kind)
+			return Fail("lane %s is an advisor (class %s): it records only a %s, a %s or an alert checkpoint, never a "+
+				"%s: nothing goes to the coordinator before a decision or the owner's request (a question goes in a "+
+				"consultation's result file); nothing was recorded", lane, ClassAdvise, Decision, Message, kind)
 		}
 		return nil
 	}
-	if kind == Decision {
+	if contains(AdvisorOnlyKinds, kind) {
 		class := orDefault(RecordClass(record), "none")
 		return Fail("--kind %s is an advisor lane's (class %s), relaying the owner's own words; lane %s is of class "+
-			"%s: record a question or a summary instead; nothing was recorded", Decision, ClassAdvise, lane, class)
+			"%s: record a question or a summary instead; nothing was recorded", kind, ClassAdvise, lane, class)
 	}
 	return nil
 }
