@@ -15,7 +15,6 @@ import (
 )
 
 func TestAGoneCoordinatorPaneNamesItsOpenLanesOnce(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "coordinator": "w1:p1"})
 	s.record("far", ".lane", map[string]any{"pane_id": "w2:p2", "coordinator": "w1:p1", "machine": "box2"})
@@ -31,7 +30,6 @@ func TestAGoneCoordinatorPaneNamesItsOpenLanesOnce(t *testing.T) {
 }
 
 func TestAnIdleCoordinatorWithLanesNobodyWaitsOnNotifiesOncePerSpell(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.coordinate(map[string]string{"fix-db": "working", "fix-ui": "blocked", "fix-old": "idle", "fix-new": "done"}, map[string]map[string]any{
@@ -64,7 +62,6 @@ func TestAnIdleCoordinatorWithLanesNobodyWaitsOnNotifiesOncePerSpell(t *testing.
 }
 
 func TestAResultAnnouncedToTheUserIsStillUnreadForItsCoordinator(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	s.coordinate(map[string]string{"fix-new": "done"}, map[string]map[string]any{"fix-new": {"pane_id": "w1:p8", "result_file": result}})
@@ -175,7 +172,6 @@ func TestALaneOnAnotherMachineIsNamedAsFarAsLocalRecordsAllow(t *testing.T) {
 }
 
 func TestInternalErrorsInTheCoordinatorCheckAreSilent(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.coordinate(map[string]string{"fix-db": "working"}, map[string]map[string]any{"fix-db": {"pane_id": "w1:p5"}})
 	s.fake.paneState = func(string) (string, error) { return "", errors.New("herdr: not found") }
@@ -262,7 +258,6 @@ func TestADeliberatelyStoppedOrGoneServiceAndOtherPanesAreNotPassedOn(t *testing
 }
 
 func TestAProviderWithoutServiceRecordsStillTellsAGoneCoordinator(t *testing.T) {
-	osTest(t, "a script it writes runs as a real child process (newGuardScene)")
 	s := newGuardScene(t)
 	s.record("fix-auth", ".lane", map[string]any{"pane_id": "w1:p4", "coordinator": "w1:p6"})
 	if told := s.fire("w1:p6", "", "pane.closed"); len(told) != 1 || told[0].title != "Coordinator pane w1:p6 is gone with 1 open lane(s)" ||
