@@ -126,18 +126,21 @@ func newGuardScene(t *testing.T) *guardScene {
 
 // expectService makes the scene's SERVICE_BIN the working script, which records each call (servicesCalled): the
 // test hands a gone service pane on to loomux-service closed.
+// After noServiceTool, it names the script as SERVICE_BIN again.
 func (s *guardScene) expectService() {
 	os.Remove(s.serviceBn) // a write keeps an existing file's mode: the stand-in's, no execute bit
 	writeScript(s.t, s.serviceBn, guardService)
-	s.serviceExpected = true
+	setConstants(s.t, map[string]any{"mux_lane.guard.SERVICE_BIN": s.serviceBn})
+	s.serviceExpected, s.serviceless = true, false
 }
 
-// noServiceTool leaves the guard no service tool: SERVICE_BIN, PATH and ~/.local/bin name none.
+// noServiceTool leaves the guard no service tool: SERVICE_BIN, PATH and ~/.local/bin name none. With no tool the
+// guard never runs the service: fire's witness is back on, after an expectService too.
 func (s *guardScene) noServiceTool() {
 	setConstants(s.t, map[string]any{"mux_lane.guard.SERVICE_BIN": "/nonexistent"})
 	s.t.Setenv("HOME", s.base)
 	s.t.Setenv("PATH", "/nonexistent")
-	s.serviceless = true
+	s.serviceless, s.serviceExpected = true, false
 }
 
 // checkServiceTool fails the test unless the guard's service tool is the scene's SERVICE_BIN, a file in the scene
