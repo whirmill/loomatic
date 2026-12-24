@@ -450,11 +450,11 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 		message := fmt.Sprintf("%s lane %s: %s%s ends with %s (lane %s). %s", mux, lane, orDefault(file, "."), where,
 			jsonvalue.Quote(cut(verdict.Detail, 160)), unknown, ResultStep(lane, verdict.Detail, false))
 		if len(texts) > 0 {
-			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
+			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(lane, texts))
 		}
 		return kind, message
 	case OutcomeCheckpoint:
-		return kind, fmt.Sprintf("%s lane %s%s: CHECKPOINT %s (still %s).", mux, lane, where, CheckpointText(texts),
+		return kind, fmt.Sprintf("%s lane %s%s: CHECKPOINT %s (still %s).", mux, lane, where, CheckpointText(lane, texts),
 			unknown)
 	case OutcomeBlocked:
 		dialog := ""

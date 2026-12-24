@@ -26,6 +26,8 @@ var contractInvariants = []string{
 	"Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
 	// the advisor, and the two panes the user may be expected in (principle 3, #470)
 	"holds no authority and is no reviewer", "unless they chose it", "Send an advisor only a pointed consultation",
+	// the advisor's message, only on the user's request (principle 3, #504)
+	"decisions and requested messages, quoted",
 	// tested changes and cross-vendor review (principle 8)
 	"Execute coherent work directly.", "a test that fails without them, named in the PR",
 	"cross-vendor read-only review", "Never weaken, skip or delete tests to pass",

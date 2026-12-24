@@ -378,8 +378,7 @@ func pointerRows(coordinators, quiet map[string]bool, who string) ([]*jsonvalue.
 					row.Set(field, values[index])
 				}
 			}
-			armed := AnyWait(pair.Lane) != nil || row.Truthy("wait_armed")
-			row = merge(row, jsonvalue.NewObject("machine", label, "wait_armed", armed))
+			row = merge(forwardedArmed(row, AnyWait(pair.Lane) != nil), jsonvalue.NewObject("machine", label))
 			if quiet[textOf(pair.Record.Value("coordinator"))] {
 				row.Set("warnings", []any{})
 			}

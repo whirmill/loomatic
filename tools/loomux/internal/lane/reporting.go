@@ -252,7 +252,7 @@ func Status(all, asJSON bool) int {
 			flags, warnings = ownerFacingFlags(state), []string{}
 		}
 		marks = append(marks, flags...)
-		if adviceMarks, adviceWarnings := adviceFlags(name, untold, armed); !OwnerFacing(record) {
+		if adviceMarks, adviceWarnings := adviceFlags(name, untold, untold > 0 && CallerWait(name, who) != nil); !OwnerFacing(record) {
 			marks, warnings = append(marks, adviceMarks...), append(warnings, adviceWarnings...)
 		}
 		if mine != "" && (sub == nil || name == mine) || reader || ownerLanes[name] {
@@ -617,8 +617,8 @@ func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, mar
 	return toldResult, owed
 }
 
-// adviceOwed is an advisor lane's owed list: its untold checkpoints counted by kind (AdviseKinds' order), in place of
-// "checkpoint"; and how many there are.
+// adviceOwed is an advisor lane's owed list: its untold checkpoints counted by kind (AdviseKinds' order, then any other
+// kind, so that the count names every one the mark counts), in place of "checkpoint"; and how many there are.
 func adviceOwed(owed []string, lane, who string) ([]string, int) {
 	untold := UntoldAdvice(lane, who)
 	kept := []string{}
@@ -627,7 +627,7 @@ func adviceOwed(owed []string, lane, who string) ([]string, int) {
 			kept = append(kept, item)
 		}
 	}
-	for _, kind := range AdviseKinds {
+	for _, kind := range append(append([]string{}, AdviseKinds...), untold.otherKinds()...) {
 		if count := untold.Kinds[kind]; count > 0 {
 			kept = append(kept, fmt.Sprintf("%d %s(s)", count, kind))
 		}
@@ -635,8 +635,8 @@ func adviceOwed(owed []string, lane, who string) ([]string, int) {
 	return kept, untold.Total
 }
 
-// AdviceNotTold is the status mark of an advisor lane whose untold checkpoints nothing armed on it follows (#507): a
-// wait on another lane does not, and reading them tells nothing.
+// AdviceNotTold is the status mark of an advisor lane whose untold checkpoints nothing armed on it for the caller
+// follows (#507): a wait on another lane, another caller's or a settling one does not, and reading them tells nothing.
 const AdviceNotTold = "ADVICE NOT TOLD"
 
 // adviceFlags are the status mark and warning of an advisor lane with untold checkpoints and nothing armed on it.
@@ -644,9 +644,43 @@ func adviceFlags(lane string, untold int, armed bool) ([]string, []string) {
 	if untold == 0 || armed {
 		return nil, nil
 	}
-	return []string{AdviceNotTold}, []string{fmt.Sprintf("%s has %d checkpoint(s) you were not told and no wait or "+
-		"watch follows it (a wait on another lane does not): arm %s watch --mine or %s wait %s as its own background "+
-		"command; %s checkpoints %s only shows them", lane, untold, Tool, Tool, lane, Tool, lane)}
+	return []string{AdviceNotTold}, []string{fmt.Sprintf("%s has %d checkpoint(s) you were not told%s (a wait on "+
+		"another lane does not): arm %s watch --mine or %s wait %s as its own background command; %s checkpoints %s "+
+		"only shows them", lane, untold, adviceUnfollowed, Tool, Tool, lane, Tool, lane)}
+}
+
+// adviceUnfollowed names the advice warning among a row's warnings.
+const adviceUnfollowed = " and no wait or watch follows it"
+
+// forwardedArmed is a forwarded status row with wait_armed as this machine sees it: a wait armed here (local) or there.
+// One armed here that its machine did not see yet follows the lane, so the advice mark and warning go (#509 review).
+func forwardedArmed(row *jsonvalue.Object, local bool) *jsonvalue.Object {
+	there := row.Truthy("wait_armed")
+	if local && !there {
+		row = withoutAdviceNotTold(row)
+	}
+	return row.Set("wait_armed", local || there)
+}
+
+// withoutAdviceNotTold is a forwarded status row without the advice mark and warning its machine gave (#509 review):
+// a wait armed here on the lane, not yet seen there, follows it.
+func withoutAdviceNotTold(row *jsonvalue.Object) *jsonvalue.Object {
+	keep := func(field string, drop func(string) bool) {
+		items, ok := jsonvalue.List(row.Value(field))
+		if !ok {
+			return
+		}
+		kept := []any{}
+		for _, item := range items {
+			if text, ok := item.(string); !ok || !drop(text) {
+				kept = append(kept, item)
+			}
+		}
+		row.Set(field, kept)
+	}
+	keep("marks", func(text string) bool { return text == AdviceNotTold })
+	keep("warnings", func(text string) bool { return strings.Contains(text, adviceUnfollowed) })
+	return row
 }
 
 // LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed.

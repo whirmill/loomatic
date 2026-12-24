@@ -234,13 +234,16 @@ notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `qu
 `alert` (something broke or is at risk), `decision` ([an advisor's](#advisors): the user's words, quoted, then what
 they change) or `message` (an advisor's, only on the user's explicit request: their request, quoted, then the message;
 no decision, no authority, #504); every kind wakes the wait at once. An advisor lane records only `decision`,
-`message` or `alert`, and no other lane records `decision` or `message`. The command says whether a wait is armed on the lane (read before it writes the row, which
-may end that wait at once: #500) and, in an advisor lane, how many of its checkpoints its coordinator was not told yet
-(#507). `lane checkpoints <lane> [--kind K]
+`message` or `alert`, and no other lane records `decision` or `message`. The command says whether a wait is armed on
+the lane (read before it writes the row, which may end that wait at once: #500; in an advisor lane only a wait or
+watch that tells its coordinator counts, not another caller's nor one settling on an outcome it already judged) and,
+in an advisor lane with none armed, how many of its checkpoints its coordinator was not told yet (#507; a coordinator
+on another machine is named, its count kept there). `lane checkpoints <lane> [--kind K]
 [--json]` prints the lane's log, read on its machine, and delivers nothing. An armed `send`, `wait` or `watch`, a remote
 lane's included, ends on one recorded since the last send with `<Herdr|Rex> lane <lane>: CHECKPOINT <text> (still
 <state>); re-arm: lane wait <lane> …` and exit 4 (shared only with a job notice; neither settles the lane), each once
-per caller. A final `RESULT:` line
+per caller. An advisor lane's checkpoints are told each in full, one per line; another lane's are cut at 500 characters
+each and 1500 in all, a cut named (`[cut: N of M checkpoint(s) …; lane checkpoints <lane> prints them in full]`). A final `RESULT:` line
 wins and lists the checkpoints since the send. An advisor lane's are counted by a cursor per caller instead, so one
 recorded before any send, or after a delivered result, still reaches the caller once.
 

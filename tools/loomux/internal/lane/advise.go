@@ -9,6 +9,8 @@ package lane
 
 import (
 	"path/filepath"
+	"slices"
+	"sort"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -121,4 +123,34 @@ func UntoldAdvice(lane, who string) Untold {
 		}
 	}()
 	return untold
+}
+
+// CallerWait is a live wait or watch armed on advisor lane here that tells who the checkpoint recorded next (#509
+// review): one of who's own markers, or one naming no caller (a forwarded wait's or watch's .remote-pid or .watch, a
+// legacy .pid), and not settling (a settling one delivers an outcome it already judged, not a later checkpoint); nil
+// when none. Another caller's wait tells that caller, not who.
+func CallerWait(lane, who string) *Running {
+	var paths []string
+	if meta, err := LaneMeta(lane); err == nil && callerName.MatchString(who) {
+		paths = append(paths, filepath.Join(meta, WaitPrefix+who+".pid"), filepath.Join(meta, WatchPrefix+who+".pid"))
+	}
+	paths = append(paths, StatePath(lane, ".pid"), StatePath(lane, ".watch"), StatePath(lane, ".remote-pid"))
+	for _, path := range paths {
+		if found := RunningWait(path, lane); found != nil && !found.Settling {
+			return found
+		}
+	}
+	return nil
+}
+
+// otherKinds are the kinds of untold that are none of AdviseKinds (a line no kind names counts as a summary), sorted.
+func (untold Untold) otherKinds() []string {
+	var kinds []string
+	for kind := range untold.Kinds {
+		if !slices.Contains(AdviseKinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	sort.Strings(kinds)
+	return kinds
 }
