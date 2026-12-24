@@ -185,6 +185,114 @@ func TestStatusAndAMineWatchLeaveAnOwnerFacingCoordinatorLaneAlone(t *testing.T)
 	})
 }
 
+func TestARootsStatusWarnsOfNoLaneUnderAnOwnerFacingCoordinatorLane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		child := func(lane, agent, parent, pane string) string {
+			at := e.lane(lane, agent)
+			e.updateStart(lane, func(data *jsonvalue.Object) { data.Set("parent", parent).Set("coordinator", pane).Set("depth", 2) })
+			return at
+		}
+		own, plain := e.lane("own-a", "idle"), e.lane("sub-p", "idle")
+		ownerFacing(e, "own-a")
+		ownerFacing(e, "sub-p")
+		e.updateStart("sub-p", func(data *jsonvalue.Object) { data.Delete("reports_to") })
+		child("kid-w", "working", "own-a", own)
+		nested := child("kid-c", "blocked", "own-a", own)
+		child("kid-n", "working", "kid-c", nested)
+		child("kid-p", "working", "sub-p", plain)
+		warned := func(argv ...string) (string, map[string]bool) {
+			t.Helper()
+			code, out, errs := e.run(argv...)
+			_, listed, _ := e.run(append(argv, "--json")...)
+			if code != 0 {
+				t.Fatalf("%v: %d %s %s", argv, code, out, errs)
+			}
+			lanes := map[string]bool{}
+			for _, row := range jsonRows(t, listed) {
+				lanes[row["lane"].(string)] = len(row["warnings"].([]any)) > 0
+			}
+			return out, lanes
+		}
+		// the root sees them all as they are, and is asked to act on the plain coordinator's lane alone
+		for _, argv := range [][]string{{"status"}, {"status", "--all"}} {
+			out, lanes := warned(argv...)
+			for lane, want := range map[string]bool{"own-a": false, "kid-w": false, "kid-c": false, "kid-n": false, "kid-p": true} {
+				if got, shown := lanes[lane]; !shown || got != want {
+					t.Errorf("%v: %s shown %v, warned %v, not %v", argv, lane, shown, got, want)
+				}
+			}
+			if strings.Count(out, "[NO WAIT ARMED]") != 4 || strings.Count(out, "[WAITING FOR INPUT]") != 1 ||
+				!strings.Contains(out, "warning: 1 lane(s) need you: kid-p (see each warning above)") {
+				t.Errorf("%v: %s", argv, out)
+			}
+		}
+		// the owner-facing lane is their coordinator: its own status still warns of them
+		defer inLanePane(t, e, "own-a", own)()
+		if out, lanes := warned("status"); !lanes["kid-w"] || !lanes["kid-c"] || !lanes["kid-n"] || lanes["own-a"] ||
+			!strings.Contains(out, "warning: 3 lane(s) need you: ") {
+			t.Errorf("own-a's status: %v %s", lanes, out)
+		}
+	})
+}
+
+func TestARootsStatusWarnsOfNoLaneAnOwnerFacingCoordinatorLaneRunsOnAnotherMachine(t *testing.T) {
+	f := newForward(t)
+	f.start("fix-x", nil)
+	path := f.lanes + "/fix-x/.meta/forward.json"
+	pointer := readMap(t, path)
+	pointer["coordinator"], pointer["parent"] = "w9:p5", "own-a"
+	writeLaneJSON(t, path, pointer)
+	pending := f.pendingPath("pend-y")
+	writePending := func() {
+		writeLaneJSON(t, pending, map[string]any{"machine": "box2", "backend": "herdr", "target": "box2",
+			"nonce": "0123456789abcdef0123456789abcdef", "branch": nil, "cwd": f.worktree, "coordinator": "w9:p5", "pending": 1.0})
+	}
+	writePending()
+	own := map[string]any{"pane_id": "w9:p5", "tab_id": "w9:t5", "workspace_id": "w9", "kind": "claude", "cwd": f.base,
+		"coordinator": "w9:p1", "started": 1.0, "generation": "gen-own-a", "role": "coordinator", "role_class": "coordinator",
+		"orchestrate": true, "depth": 1, "reports_to": "user"}
+	writeLaneJSON(t, f.lanes+"/own-a/.meta/lane.json", own)
+	status := func(extra ...string) string {
+		t.Helper()
+		shown := f.lane([]string{"status"}, append(extra, "FAKE_STATE=working")...)
+		if shown.code != 0 || !strings.Contains(shown.stdout, "\nfix-x  ") || !strings.Contains(shown.stdout, "  on box2  ") {
+			t.Fatal(shown)
+		}
+		return shown.stdout
+	}
+	if out := status(); !strings.Contains(out, "[NO WAIT ARMED]") || strings.Contains(out, "warning:") || !exists(pending) {
+		t.Errorf("the root's: pending kept %v; %s", exists(pending), out)
+	}
+	if out := status("FAKE_SSH_DOWN=1"); !strings.Contains(out, "unknown: box2 not answering") || strings.Contains(out, "warning:") {
+		t.Errorf("the root's, box2 down: %s", out)
+	}
+	// its own status warns of it, and resolves its pending start
+	inPane := []string{"LOOMATIC_LANE=own-a", "HERDR_PANE_ID=w9:p5"}
+	if out := status(append(inPane, "FAKE_SSH_DOWN=1")...); !strings.Contains(out, "warning: on box2: ") {
+		t.Errorf("its own, box2 down: %s", out)
+	}
+	if out := status(inPane...); !strings.Contains(out, "need you: fix-x ") || exists(pending) {
+		t.Errorf("its own: pending kept %v; %s", exists(pending), out)
+	}
+	// a coordinator lane that answers to the root: the root is warned, as before
+	delete(own, "reports_to")
+	writeLaneJSON(t, f.lanes+"/own-a/.meta/lane.json", own)
+	writePending()
+	if out := status(); !strings.Contains(out, "need you: ") || !strings.Contains(out, "fix-x is working and no wait is armed") || exists(pending) {
+		t.Errorf("a plain coordinator lane's: pending kept %v; %s", exists(pending), out)
+	}
+}
+
+func TestAForwardedOwnerFacingStartIsRefusedWithNothingCreated(t *testing.T) {
+	f := newForward(t)
+	out := f.forwardedThere(append([]string{"start", "own-f", "--cwd", f.worktree, "--owner-facing"}, explicitCoordinator[2:]...),
+		map[string]any{"role": "coordinator", "role_class": "coordinator", "routed": nil, "explicit": []any{}}, nil)
+	if trailer := trailerOf(out); out.code != 1 || !strings.Contains(out.stderr+out.stdout, "--owner-facing is local only in this version: no --machine") ||
+		trailer == nil || trailer["created"] != false || exists(f.peer+"/own-f/.meta/lane.json") || !f.noTabThere() {
+		t.Fatal(out)
+	}
+}
+
 func TestAnOwnerFacingCoordinatorLaneStartsPlainLanesWithinTheDepth(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks := e.logins()
@@ -218,6 +326,9 @@ func TestARerouteKeepsAnOwnerFacingCoordinatorLaneOwnerFacing(t *testing.T) {
 		}
 		started := e.startRecord("own-a").Str("generation")
 		e.setAgent(e.fake.NamedAgent("own-a"), "idle")
+		if code, out, errs := e.run("brief", "own-a", "--task", briefTask(t, e.base), "--read-only"); code != 0 {
+			t.Fatalf("brief: %d %s %s", code, out, errs)
+		}
 		// a lane may not start it again, so it is refused before the close, not after it
 		e.lane("sub-a", "idle")
 		ownerFacing(e, "sub-a")
@@ -233,7 +344,16 @@ func TestARerouteKeepsAnOwnerFacingCoordinatorLaneOwnerFacing(t *testing.T) {
 		record := e.startRecord("own-a")
 		if code != 0 || record.Str("generation") == started || record.Value("model") != "claude-b" ||
 			record.Value("reports_to") != "user" {
-			t.Errorf("%d %s %s %v", code, out, errs, record)
+			t.Fatalf("%d %s %s %v", code, out, errs, record)
+		}
+		// its brief is sent again as an owner-facing lane's, and nobody is told to wait on it
+		prompts := e.table(e.fake.NamedAgent("own-a")).Prompts
+		if len(prompts) != 1 || !strings.HasPrefix(prompts[0], "You are a delegated root started by pane "+e.fake.Own+
+			", which advises; you answer to the owner. Read and follow ") || !strings.Contains(prompts[0], "you are its restart on another route") {
+			t.Errorf("prompts %q", prompts)
+		}
+		if !strings.Contains(out, "It answers to the owner in its pane: arm no wait on it.") || strings.Contains(out, "arm a wait on it") {
+			t.Errorf("reroute: %s", out)
 		}
 	})
 }
