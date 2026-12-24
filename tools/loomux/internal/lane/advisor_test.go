@@ -196,7 +196,8 @@ func TestAnAdvisorsBriefCarriesItsOwnRulesAndRefusesWrites(t *testing.T) {
 		text := fileText(path)
 		for _, want := range []string{"- Ownership: advisor: read-only\n", "- Role: advisor (advise)\n",
 			"- You are an advisor: you think with the owner and advise the coordinator. You hold no\n  authority",
-			"`lane status --all` first", "Arm no wait or watch: between\n  the owner's messages you receive nothing but a consultation.",
+			"`lane status` first (its lanes, wherever they run)",
+			"Read-only measurements are allowed: a test run under `lane-heavy`\n  as a `loomux-job`; no install, sync or service.", "Arm no wait or watch: between\n  the owner's messages you receive nothing but a consultation.",
 			"run `lane checkpoint --kind decision --file <file>`",
 			"Never record as a decision what\n  they did not say. Nothing goes to the coordinator before a decision",
 			"Your questions for the coordinator go in a consultation's result file. Outside one, only\n  a decision or an alert goes to it.",
@@ -387,9 +388,15 @@ func TestLaneCheckpointsPrintsTheLogByKind(t *testing.T) {
 		if code, out, errs := e.run("checkpoints", "ghost"); code != 1 || !strings.Contains(errs, "ghost: no start record here") {
 			t.Errorf("ghost: %d %s %s", code, out, errs)
 		}
-		// read-only: it tells nothing, a watch still tells them
-		if code, out, errs := e.run("watch", "adv-a", "--foreground", "--timeout-min", "0.05"); code != 0 && code != 4 {
+		// read-only: it tells nothing, a watch still tells them all, once (none was sent to adv-a: none is baselined away)
+		code, out, errs = e.run("watch", "adv-a", "--foreground", "--timeout-min", "0.05")
+		if code != 4 || !strings.Contains(out, "CHECKPOINT OWNER DECISION (relayed by an advisor): the owner: \"A\" It picks A. | "+
+			"the build broke | OWNER DECISION (relayed by an advisor): the owner: \"then B\" (still idle)") {
 			t.Errorf("watch: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("watch", "adv-a", "--foreground", "--timeout-min", "0.05"); code != 0 ||
+			strings.Contains(out, "CHECKPOINT") {
+			t.Errorf("told twice: %d %s %s", code, out, errs)
 		}
 	})
 }

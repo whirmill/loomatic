@@ -88,7 +88,7 @@ func noticeOf(marker *jsonvalue.Object) bool { return marker.Truthy("notice") }
 
 // eventFileWait is FileWait on the multiplexer's event stream.
 func eventFileWait(lane, path string, marker *jsonvalue.Object, deadline time.Time, on fileWaitOn) (WaitAnswer, error) {
-	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
+	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker), Listening: AdviseLane(lane)})
 	if err != nil {
 		return WaitAnswer{}, err
 	}
@@ -141,11 +141,13 @@ func fileWait(lane, path string, marker *jsonvalue.Object, timeoutMS int, on fil
 		}
 		Log(StatePath(lane, ".log"), fmt.Sprintf("no %s events (%s); %s", mux.Label(), errText(err), what))
 	}
-	if path == "" && on.hold == nil { // a held one polls below: a settled screen before the prompt is not its outcome
+	// a held one polls below: a settled screen before the prompt is not its outcome; an advisor lane's too (#470): it
+	// ends on its checkpoints, never on settling
+	if path == "" && on.hold == nil && !AdviseLane(lane) {
 		state, failure, err := waitingState(lane, nil, timeoutMS)
 		return WaitAnswer{state, nilIfEmpty(failure)}, err
 	}
-	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker)})
+	tracker, err := NewTracker(lane, path, marker, TrackerOptions{Notice: noticeOf(marker), Listening: AdviseLane(lane)})
 	if err != nil {
 		return WaitAnswer{}, err
 	}
@@ -375,6 +377,9 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 	marker := view.Marker()
 	resultFile := view.ResultPath()
 	spec := CheckpointSpec(lane, marker, false, checkpoints)
+	if spec != nil && AdviseLane(lane) { // every checkpoint after those this caller was told (#470)
+		spec = AdviseSpec(lane, view.Who)
+	}
 	if spec != nil {
 		marker.Set("checkpoints", spec)
 	} else {

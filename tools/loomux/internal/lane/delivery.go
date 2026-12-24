@@ -308,7 +308,7 @@ type staged struct {
 
 // Stage keeps what this outcome delivers until it was printed (Commit).
 func Stage(found *View, kind string, fields *jsonvalue.Object) {
-	if found.Assigned() {
+	if found.Assigned() || AdviseLane(found.Target) { // an advisor lane's told cursor needs no send (#470)
 		Delivery = append(Delivery, &staged{found, kind, fields})
 	}
 }
@@ -317,6 +317,18 @@ func Stage(found *View, kind string, fields *jsonvalue.Object) {
 func Commit(delivered, announced bool) {
 	items := Delivery
 	Delivery = nil
+	if delivered {
+		for _, item := range items {
+			tellAdvisorOf(item) // on the lane's machine: a forwarded wait or watch runs there
+		}
+		var assigned []*staged
+		for _, item := range items {
+			if item.View.Assigned() {
+				assigned = append(assigned, item)
+			}
+		}
+		items = assigned
+	}
 	if !delivered {
 		if announced && Forwarded == nil {
 			for _, item := range items {

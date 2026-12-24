@@ -182,8 +182,9 @@ func ArchivedNote(lane, path string) string {
 	return fmt.Sprintf("%s (%s result %s --file <a file there> reads one)", note, Tool, lane)
 }
 
-// ShowResult is `lane result`: the lane's result file read on its machine.
-func ShowResult(lane, path string, lines int) error {
+// ShowResult is `lane result`: the lane's result file read on its machine; noDeliver (an advisor's read, #470): a
+// complete one is delivered to nobody (no record, cursor or usage-log write).
+func ShowResult(lane, path string, lines int, noDeliver bool) error {
 	record := UseLaneRecord(lane)
 	var start *jsonvalue.Object
 	if record.Len() > 0 {
@@ -227,7 +228,7 @@ func ShowResult(lane, path string, lines int) error {
 	if len(rows) > 0 {
 		fmt.Fprintln(stdout, strings.Join(rows, "\n"))
 	}
-	if line != "" {
+	if line != "" && !noDeliver {
 		if sha := Digest(path); sha != "" {
 			DeliveryRead(found, sha, line, path)
 		}

@@ -38,7 +38,8 @@ type Observation struct {
 	Failure         string
 	Dialog          string
 	ResultUnsettled bool
-	// Listening: a watch's advisor lane (#470), whose delivered result never hides a checkpoint recorded after it
+	// Listening: an advisor lane a wait or watch follows (#470): a delivered result never hides a checkpoint recorded
+	// after it, and it never settles unless a consultation's result is owed
 	Listening bool
 }
 
@@ -88,7 +89,8 @@ func Judge(look Observation) Verdict {
 	if !contains(SettledStates, look.State) {
 		return Verdict{OutcomeWorking, false, look.State, nil}
 	}
-	if !look.Owed {
+	if !look.Owed || look.Listening && (!look.HasFile || look.Delivered) {
+		// an advisor lane owing no consultation's result (#470): the owner's turns in its pane are no outcome
 		return Verdict{OutcomeIdle, false, look.State, nil}
 	}
 	once := func(kind Outcome) bool { return !look.Reported[string(kind)] }
@@ -202,8 +204,8 @@ type Tracker struct {
 	// HoldFirm is a hold of a send whose submission has no answer yet (between Begin and Submit): the lane seen working
 	// or blocked is then still the send before's turn, so only the hold's end lifts it.
 	HoldFirm bool
-	// Listening is a watch's tracker of an advisor lane (#470): it keeps following it once its result was delivered,
-	// for the decision or alert it records next.
+	// Listening is a wait's or watch's tracker of an advisor lane (#470): it keeps following it once its result was
+	// delivered, for the decision or alert it records next.
 	Listening bool
 }
 

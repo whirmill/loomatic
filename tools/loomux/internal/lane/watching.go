@@ -50,8 +50,16 @@ func WatchSpec(lane string, view *View) *jsonvalue.Object {
 	if spec == nil {
 		checkpoints = jsonvalue.NewObject("lane", lane, "file", nil, "pattern", CheckpointPat, "log", 0, "lines", 0)
 	}
+	baseline := spec == nil
+	if AdviseLane(lane) { // every checkpoint after those this caller was told, sent to or not (#470)
+		who := Caller
+		if view != nil {
+			who = view.Who
+		}
+		checkpoints, baseline = AdviseSpec(lane, who), false
+	}
 	return jsonvalue.NewObject("lane", lane, "file", strOrNone(file), "marker", kept,
-		"result_unsettled", ResultUnsettledOf(marker), "checkpoints", checkpoints, "baseline", spec == nil,
+		"result_unsettled", ResultUnsettledOf(marker), "checkpoints", checkpoints, "baseline", baseline,
 		"notice", true)
 }
 

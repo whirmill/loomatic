@@ -97,7 +97,7 @@ func (p *parsed) dispatch(command string) (int, error) {
 		if p.resultLines <= 0 {
 			return 0, argError("--lines must be positive")
 		}
-		return 0, ShowResult(p.lane, p.file, p.resultLines)
+		return 0, ShowResult(p.lane, p.file, p.resultLines, p.noDeliver || advisorReads())
 	case "put":
 		return 0, Put(p.lane, p.source, p.putName)
 	case "checkpoints":
@@ -130,6 +130,16 @@ func (p *parsed) dispatch(command string) (int, error) {
 		return 0, CheckpointCommand(pyStrip(text), p.checkpointKind)
 	}
 	return 0, fmt.Errorf("unknown command %s", command)
+}
+
+// advisorReads is whether the caller is an advisor lane (#470): what it reads is delivered to nobody (its
+// coordinator is still told), here or forwarded.
+func advisorReads() bool {
+	if Forwarded != nil {
+		return false // the caller's machine told by --no-deliver
+	}
+	lane, _ := CallerAdvisor(nil)
+	return lane != ""
 }
 
 // briefGroup is brief's required group (--writes or --read-only), a usage error.
@@ -194,7 +204,7 @@ func (p *parsed) forwardLaneCommand(command string, record *jsonvalue.Object) (i
 		if p.resultLines <= 0 {
 			return 0, argError("--lines must be positive")
 		}
-		return ForwardResultCommand(p.lane, record, p.file, p.resultLines)
+		return ForwardResultCommand(p.lane, record, p.file, p.resultLines, p.noDeliver || advisorReads())
 	case "put":
 		return ForwardPut(p.lane, record, p.source, p.putName)
 	case "checkpoints":

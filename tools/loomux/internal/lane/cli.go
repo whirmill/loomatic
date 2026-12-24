@@ -57,6 +57,7 @@ type parsed struct {
 	closeArgs                                                               CloseArgs
 	lane, rerouteReason, file, source, putName, text, checkpointKind, topic string
 	checkpointsKind                                                         string
+	noDeliver                                                               bool
 	rerouteRoute, lines                                                     int
 	linesOpt, rerouteReasonOpt, rerouteRouteOpt, fileOpt, putNameOpt        *cli.Option
 	textArg, routeRoleArg                                                   *cli.Positional
@@ -242,6 +243,7 @@ func buildParser() *parsed {
 	p.resultLines = ResultLines
 	p.resultFileOpt = p.fileOpt
 	shown.Int(&p.resultLines, fmt.Sprintf("last N lines (default %d)", ResultLines), "--lines").Metavar("N")
+	shown.Flag(&p.noDeliver, "", "--no-deliver").Suppress() // an advisor's read, forwarded: nothing delivered (#470)
 
 	copier := p.command("put", "copy a local file into the lane's directory on its machine", true)
 	copier.Arg(&p.lane, "lane", cli.One, "")
@@ -469,18 +471,14 @@ func Main(argv []string, backend string) int {
 var AdvisorCommands = []string{"status", "read", "result", "checkpoints", "route", "locate", "help", "checkpoint"}
 
 // AdvisorRefusal is why command is refused in the caller's pane ("" when it is not): inside an advisor lane (class
-// advise, by LOOMATIC_LANE and its start record here) only AdvisorCommands run. A role check like StartRole's, no
+// advise, CallerAdvisor) only AdvisorCommands run. A role check like StartRole's, no
 // boundary: an advisor pulls what it reads and drives nothing.
 func AdvisorRefusal(command string) string {
 	if contains(AdvisorCommands, command) {
 		return ""
 	}
-	lane := shared.LaneVarValue("", nil)
-	if !LaneName.MatchString(lane) {
-		return ""
-	}
-	record, _, _ := RoleRecord(lane)
-	if !AdviseRecord(record) {
+	lane, _ := CallerAdvisor(nil)
+	if lane == "" {
 		return ""
 	}
 	return fmt.Sprintf("refused inside advisor lane %s (class %s): an advisor runs only lane's read commands (%s) "+
