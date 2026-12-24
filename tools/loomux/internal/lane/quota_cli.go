@@ -169,10 +169,10 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", nil, "error", "no model recorded"))
 	}
 	at := now()
-	until, how := Expiry(text, at, found.Class)
+	until, how := Expiry(kind, found.Source, text, at, found.Class)
 	key := RouteKey(kind, model)
-	data, how, err := WriteLimit(kind, model, found.Class, until, how, text, "source", via, "origin", found.Source, "cls",
-		found.Class, "lane", lane, "machine", record.Value("machine"), "line", cut(text, 1000))
+	data, how, err := WriteLimit(kind, model, found.Class, until, how, QuotaLine(kind, found.Source, text), "source", via,
+		"origin", found.Source, "cls", found.Class, "lane", lane, "machine", record.Value("machine"), "line", cut(text, 1000))
 	if err != nil {
 		return fmt.Sprintf(" QUOTA: %s reports %s, but its marker could not be written (%s): set it with %s quota "+
 				"mark %s.", key, found.Label, osErrorText(err), Tool, key) + Recovery(lane, record),
@@ -230,10 +230,11 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 			found.Label, line)
 	}
 	at := now()
-	until, how := Expiry(detail, at, found.Class)
+	until, how := Expiry(kind, found.Source, detail, at, found.Class)
 	key := RouteKey(kind, model)
-	data, how, err := WriteLimit(kind, model, found.Class, until, how, detail, "source", "start", "origin", found.Source, "cls",
-		found.Class, "lane", lane, "machine", strOrNone(machine), "line", cut(detail, 1000))
+	data, how, err := WriteLimit(kind, model, found.Class, until, how, QuotaLine(kind, found.Source, detail),
+		"source", "start", "origin", found.Source, "cls", found.Class, "lane", lane, "machine", strOrNone(machine), "line",
+		cut(detail, 1000))
 	if err != nil {
 		return fmt.Sprintf("startup quota error: %s reports %s (%s); its marker could not be written (%s): set it with "+
 			"%s quota mark %s", key, found.Label, line, osErrorText(err), Tool, key)

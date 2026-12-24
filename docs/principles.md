@@ -398,13 +398,14 @@ first output line starts with Claude's usage-limit text, on the last lines of a 
 bound: that screen already makes the lane FAILED without any marker, and the marker only moves the next
 `lane start --role` past that route to the next one you declared, with a `FALLBACK:` line naming it; the remedy is
 `lane quota clear claude`. A test names it as the known residual, so a change to it is a deliberate one. A marker holds
-until the reset the message states (#480): a relative one, or a clock time read exactly (its zone, else the lane's
-machine's), the latest the message states, at least 5 min and never cut short. A message with no reset, or with a reset
-phrase that cannot be read exactly (an unknown or unparenthesized zone, a trailing token), holds it until `lane quota
-clear`, whatever its class: never a guess. A marker keeps each limit it records (a short window, a weekly quota) with
-its own reset, and the later reset holds the route; only a newer message of the same limit that states its reset
-replaces that limit's hold until cleared, and nothing else shortens a marker. A hold until cleared says so where it
-skips a route, naming `lane quota clear`, and `lane quota` shows the harness's message. A per-minute throttle sets none.
+until the reset the message states (#480), read only from the messages `quota.go` lists (agy's banner, Claude's weekly
+limit), each matched in full with its fields range-checked and its zone byte for byte in a checked-in tz table (#510):
+never a guess. The latest the message states wins, held at least 5 min and never cut short; one further than its limit
+allows is unknown. Any other message, or one with a reset no listed form reads, holds it until `lane quota clear`,
+whatever its class. A marker keeps each limit it records (a short window, a weekly quota) with its own reset, and the
+later reset holds the route; only a newer message of the same limit replaces that limit's hold until cleared, and
+nothing else shortens a marker. A hold until cleared says so where it skips a route, naming `lane quota clear`, and
+`lane quota` shows the harness's message. A per-minute throttle sets none.
 `lane quota` shows each marker's source and the exact line. Markers may come from the screen's error line by your
 decision (#221), since a false marker only moves a start to a route you declared, and says so. A start on any entry
 but 1 prints one `FALLBACK:` line naming every skip and the route taken once it runs

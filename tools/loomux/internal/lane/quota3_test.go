@@ -1,13 +1,14 @@
 package lane
 
 // Quota markers' resets and limits (#480 step 1) and agy's quota error on Rex (#503): each harness's recorded quota
-// message, the reset it states (relative or a clock time), fail closed without one, a short window and a weekly limit
+// message, the reset it states in its listed template only, fail closed without one, a short window and a weekly limit
 // kept apart, and a remote lane's quota failure recorded on the forwarded wait and watch.
 
 import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -17,12 +18,10 @@ import (
 )
 
 // The recorded messages (#480, #503): agy's as Rex's root record held it (review-lane-status-502, tuxedo, 2026-12-24
-// 16:49; agy's own log has the same text), Claude's weekly limit (a Claude Code session's API error, 2026-11-30), and
-// agy's dialog of that same quota ("Wait until quota resets 10:24 PM").
+// 16:49; agy's own log has the same text) and Claude's weekly limit (a Claude Code session's API error, 2026-11-30).
 const (
 	rexAgyQuota  = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s."
 	claudeWeekly = "⎿ You've hit your weekly limit · resets 12am (Europe/Rome)"
-	agyDialog    = "Wait until quota resets 10:24 PM"
 )
 
 func rome(t *testing.T) *time.Location {
@@ -80,8 +79,16 @@ func TestClaudesWeeklyLimitHoldsUntilTheResetItStates(t *testing.T) {
 	}
 }
 
-// A clock-time reset is the next such moment after the message, in its zone (else this machine's); a zone, hour or
-// date this machine cannot read is no reset (never a guess), and the latest of a message's resets wins.
+// agy's banner with its reset (the recorded text, its Go duration), and Claude's weekly limit with its reset.
+func agyBanner2(reset string) string {
+	return "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in " + reset + "."
+}
+
+func claudeResets(reset string) string { return "⎿ You've hit your weekly limit · resets " + reset }
+
+// A Claude clock-time reset is the next such moment after the message, in the zone it names (#480); its date form
+// (observed in /usage) is that day's, this year's or the next's, within the weekly limit's horizon. The rows are
+// keyed by harness, source and class: the same text from another harness, source or limit states no reset.
 func TestAClockTimeResetIsTheNextSuchMomentInItsZone(t *testing.T) {
 	place := rome(t)
 	at := func(text string) float64 {
@@ -93,115 +100,203 @@ func TestAClockTimeResetIsTheNextSuchMomentInItsZone(t *testing.T) {
 	}
 	for _, test := range []struct {
 		text, now, want string
-	}{{claudeWeekly, "2026-11-30 06:38:22", "2026-12-01 00:00:00"}, {"Resets 1:30pm (Europe/Rome)", "2026-12-24 10:00:00", "2026-12-24 13:30:00"},
-		{"Resets 1:30pm (Europe/Rome)", "2026-12-24 13:30:00", "2026-12-25 13:30:00"},
-		{"Resets Dec 27 at 11pm (Europe/Rome)", "2026-12-24 17:00:00", "2026-12-27 23:00:00"},
-		{"Resets Dec 27 at 11pm (Europe/Rome)", "2026-12-28 09:00:00", "2027-12-27 23:00:00"},
-		{"resets 12pm (Europe/Rome)", "2026-12-24 17:00:00", "2026-12-25 12:00:00"},
-		{"resets 1:30pm (UTC)", "2026-12-24 10:00:00", "2026-12-24 14:30:00"}} {
-		got := ResetAtTime(test.text, at(test.now))
+	}{{claudeWeekly, "2026-11-30 06:38:22", "2026-12-01 00:00:00"},
+		{claudeResets("1:30pm (Europe/Rome)"), "2026-12-24 10:00:00", "2026-12-24 13:30:00"},
+		{claudeResets("1:30pm (Europe/Rome)"), "2026-12-24 13:30:00", "2026-12-25 13:30:00"},
+		{claudeResets("Dec 27 at 11pm (Europe/Rome)"), "2026-12-24 17:00:00", "2026-12-27 23:00:00"},
+		{claudeResets("12pm (Europe/Rome)"), "2026-12-24 17:00:00", "2026-12-25 12:00:00"},
+		{claudeResets("1:30pm (UTC)"), "2026-12-24 10:00:00", "2026-12-24 14:30:00"},
+		{"  " + claudeResets("11pm (America/Argentina/Buenos_Aires)") + " ", "2026-12-24 10:00:00", "2026-12-25 03:00:00"}} {
+		got := StatedReset("claude", Screen, Weekly, test.text, at(test.now))
 		if got == nil || *got != at(test.want) {
 			t.Errorf("%q at %s: %v, want %s", test.text, test.now, got, test.want)
 		}
 	}
-	for _, text := range []string{"resets 12am (Mars/Olympus)", "resets 13pm (UTC)", "resets 5 times", "resets Feb 30 at 1am (UTC)",
-		"Resets in 5h34m51s", "resets 10:61 (UTC)", "no reset here"} {
-		if got := ResetAtTime(text, at("2026-12-24 10:00:00")); got != nil {
+	for _, text := range []string{claudeResets("12am (Mars/Olympus)"), claudeResets("13pm (UTC)"), claudeResets("0am (UTC)"),
+		claudeResets("10:60pm (UTC)"), claudeResets("Feb 30 at 1am (UTC)"), claudeResets("Dec 0 at 1am (UTC)"),
+		claudeResets("Dec 32 at 1am (UTC)"), claudeResets("Jan 10 at 1am (UTC)"), "no reset here"} {
+		if got := StatedReset("claude", Screen, Weekly, text, at("2026-12-24 10:00:00")); got != nil {
 			t.Errorf("%q: %v", text, *got)
 		}
 	}
-	// agy's dialog names no zone: this machine's, the lane's (a wait or watch judges it there). Its reset is the one
-	// its quota message stated: at 16:49:15, "Resets in 5h34m51s" is 22:24:06.
-	local := time.Date(2026, 12, 24, 16, 49, 15, 0, time.Local)
-	dialog := ResetAtTime(agyDialog, epochOf(local))
-	stated := StatedReset(rexAgyQuota, epochOf(local))
-	if want := time.Date(2026, 12, 24, 22, 24, 0, 0, time.Local); dialog == nil || *dialog != epochOf(want) || stated == nil ||
-		math.Abs(*stated-*dialog) > 60 {
-		t.Errorf("dialog %v, stated %v", dialog, stated)
+	// a date past is next year's, beyond the weekly limit's horizon: unknown, never held a year (advice point 7)
+	if got := StatedReset("claude", Screen, Weekly, claudeResets("Dec 27 at 11pm (Europe/Rome)"), at("2026-12-28 09:00:00")); got != nil {
+		t.Errorf("a stale date: %v", *got)
 	}
-	if got := StatedReset("Resets in 1h. Weekly limit resets 1:30pm (UTC)", at("2026-12-24 10:00:00")); got == nil ||
-		*got != at("2026-12-24 14:30:00") {
-		t.Errorf("the later reset: %v", got)
+	for _, key := range [][3]string{{"claude", Screen, Window}, {"claude", Structured, Weekly}, {"agy", Screen, Weekly},
+		{"codex", Screen, Weekly}} {
+		if got := StatedReset(key[0], key[1], key[2], claudeWeekly, at("2026-12-24 10:00:00")); got != nil {
+			t.Errorf("%v: %v", key, *got)
+		}
 	}
-	if got := StatedReset("Resets in 30h. Window resets 1:30pm (UTC)", at("2026-12-24 10:00:00")); got == nil ||
-		*got != at("2026-12-24 10:00:00")+30*3600 {
-		t.Errorf("the later reset: %v", got)
+	if got := StatedReset("agy", Structured, Window, rexAgyQuota, 1_000_000); got == nil || *got != 1_000_000+5*3600+34*60+51 {
+		t.Errorf("agy's record: %v", got)
+	}
+	if got := StatedReset("agy", Screen, Window, "⚠\ufe0f "+rexAgyQuota, 1_000_000); got == nil || *got != 1_000_000+5*3600+34*60+51 {
+		t.Errorf("agy's banner with its variation selector: %v", got)
 	}
 }
 
-// Every reset phrase is read exactly or the message's reset is unknown (#510 review, B1): the review's cases and a
-// table of near misses each give no reset, alone and beside a reset that can be read (that one could be the
-// earlier), so their marker holds until cleared; exact phrases with seconds, a.m./p.m. or punctuation are read.
-func TestAResetPhraseItCannotReadExactlyIsNoReset(t *testing.T) {
+// A message states its reset only in a listed template, matched in full (#510 round 3): every case of the two reviews
+// and their near misses, in each row's own frame, states no reset, alone and as a second unit beside a readable one
+// (the tripwire), so its marker holds until cleared.
+func TestAResetIsReadOnlyInAListedTemplateInFull(t *testing.T) {
 	at := epochOf(time.Date(2026, 12, 24, 10, 0, 0, 0, rome(t)))
-	misses := []string{
-		// the review's
-		"resets 5pm (UTC-08:00)", "resets 12am (GMT-08:00)", "resets 12am (Pacific Time)", "resets 10:24:59 PM (UTC)x",
-		"Resets at 5:00 PM UTC", "Resets at 5:00 PM PT", "resets 5 amounts", "resets 12:345",
-		// near misses
-		"resets 5:00 PM (UTC", "resets 5:00 PM ()", "resets 5:00 PM (Local)", "resets 5:00 PM (utc)", "resets 5:00 PM (Europe/Nowhere)",
-		"resets 5:00 PM (Europe/Rome", "resets 5:00 PM Europe/Rome", "resets 5:00 PM CET", "resets 5:00 PM +01:00",
-		"resets 5:00 PM -0800", "resets 5:00 PMT", "resets 5:00 pmx", "resets 5:00 p.m (UTC)", "resets 5 o'clock",
-		"resets 5", "resets 17", "resets 13pm (UTC)", "resets 0am (UTC)", "resets 24:00 (UTC)", "resets 23:60 (UTC)",
-		"resets 10:24:60 (UTC)", "resets 10:24:59:00 (UTC)", "resets 10::24 (UTC)", "resets 10:2 PM (UTC)",
-		"resets 5pm today", "resets 5pm tomorrow", "resets Monday at 9am (UTC)", "resets weekly", "resets soon",
-		"resets Dec 27 (UTC)", "resets Dec 27, 2026 at 11pm (UTC)", "resets Dec at 11pm (UTC)", "resets Dex 27 at 11pm (UTC)",
-		"resets Feb 30 at 1am (UTC)", "resets Dec 32 at 1am (UTC)", "resets in 3 hours", "resets in 5 min", "resets in soon",
-		"resets in 5h34m51sx", "Try again at 3:05 PM PST", "Try again at three", "try again in a minute", "reset at 3pm EST",
-		"resets 12am (Europe/Rome) and resets 5pm UTC",
+	agyTails := []string{"2h 30min", "2h 30 minutes", "1d 5 hours", "2h and 30m", "1d, 12h", "5h + 30m", "5m-30m", "5m–30m",
+		"5m to 30m", "5m/30m", "5h٣٠m", "5m٥", "5h 34m 51s", "5H34M51S", "5h34m51.5s", "5h34m51sx", "5h60m0s", "5h0m60s",
+		"34m60s", "1d5h0m0s", "5h34m", "5h", "~42 min", "3 hours", "168h0m1s", ""}
+	claudeTails := []string{"5pm (UTC-08:00)", "12am (GMT-08:00)", "12am (Pacific Time)", "10:24:59 PM (UTC)x", "5:00 PM UTC",
+		"5:00 PM PT", "5 amounts", "12:345", "5pm (UTC) on Dec 27", "5pm (UTC) tomorrow", "5pm (UTC) - 8pm (UTC)",
+		"5pm (UTC)-8pm (UTC)", "5pm (UTC) to 8pm (UTC)", "5pm (UTC)-08:00", "5pm (UTC) -08:00", "5pm (UTC)٥",
+		"10:24:59.123 PM (UTC)", "22:24:59.500Z", "22:24:59.000 (UTC)", "5:00 PM, UTC", "5pm, Dec 27 (Europe/Rome)", "5pm–8pm",
+		"5pm – 8pm", "10:00–12:00", "5:00 PM (UTC", "5:00 PM ()", "5pm (Local)", "5pm (utc)", "5pm (europe/rome)",
+		"5pm (Europe/rome)", "5pm (Europe/Nowhere)", "5pm Europe/Rome", "5pm (CET)", "5pm (EST)", "5pm (Etc/UTC)",
+		"5pm (right/UTC)", "5pm (posix/Europe/Rome)", "5pm (localtime)", "5pm (Z)", "5pm (GMT+1)", "5pm (+01:00)", "5PM (UTC)",
+		"5 pm (UTC)", "5p.m. (UTC)", "5pm  (UTC)", "5pm(UTC)", "5pm (UTC).", "5:0pm (UTC)", "5:00:00pm (UTC)", "17:00 (UTC)",
+		"5 (UTC)", "5pm", "12am", "Monday at 9am (UTC)", "December 27 at 11pm (Europe/Rome)", "Dec 27th at 11pm (Europe/Rome)",
+		"Dec 27, at 11pm (Europe/Rome)", "dec 27 at 11pm (Europe/Rome)", "Dec 27 11pm (Europe/Rome)",
+		"Dec 27, 2026 at 11pm (UTC)", "in 2h", "in 3 hours", "12am (Europe/Rome) and resets 5pm UTC",
+		"12am (Europe/Rome) · try again later", "12am (Europe/Rome) (UTC)", ""}
+	type frame struct{ kind, source, class, readable string }
+	var misses []struct {
+		frame
+		text string
+	}
+	add := func(f frame, text string) {
+		misses = append(misses, struct {
+			frame
+			text string
+		}{f, text})
+	}
+	agyScreen, agyRecord := frame{"agy", Screen, Window, agyBanner2("1h0m0s")}, frame{"agy", Structured, Window, rexAgyQuota}
+	claude := frame{"claude", Screen, Weekly, claudeResets("11pm (Europe/Rome)")}
+	for _, tail := range agyTails {
+		add(agyScreen, agyBanner2(tail))
+		add(agyRecord, strings.TrimPrefix(agyBanner2(tail), "⚠ "))
+	}
+	for _, tail := range claudeTails {
+		add(claude, claudeResets(tail))
+	}
+	for _, text := range []string{agyBanner2("5h34m51s") + ".", strings.TrimSuffix(agyBanner2("5h34m51s"), "."),
+		"⚠ Individual quota reached. Resets in 5h34m51s.", "⚠ individual quota reached. please upgrade your subscription to " +
+			"increase your limits. resets in 5h34m51s.", "⚠ Individual quota reached.  Please upgrade your subscription to " +
+			"increase your limits. Resets in 5h34m51s.", agyBanner2("5h34m51s") + " Learn more", "Resets in 2h 30min", "⚠ Note: " + rexAgyQuota, "⚠ " + rexAgyQuota + " " + rexAgyQuota} {
+		add(agyScreen, text)
+	}
+	for _, text := range []string{claudeWeekly + ".", "⎿ You've hit your weekly limit - resets 12am (Europe/Rome)",
+		"⎿ You’ve hit your weekly limit · resets 12am (Europe/Rome)", "⎿ You've hit your weekly limit ∙ resets 12am (Europe/Rome)",
+		"⎿ You've hit your weekly limit · Resets 12am (Europe/Rome)", "⎿ You've hit your weekly limit, resets 12am (Europe/Rome)",
+		"⎿ You've hit your usage limit · resets 12am (Europe/Rome)", "⎿ You've hit your weekly limit · try again at 12am (UTC)",
+		"⎿ Note: You've hit your weekly limit · resets 12am (Europe/Rome)",
+		"⎿ Note: You've hit your weekly limit · resets Dec 27 at 5pm (UTC)", "⎿ " + claudeWeekly} {
+		add(claude, text)
 	}
 	for _, miss := range misses {
-		for _, text := range []string{miss, miss + ". Resets in 1h.", "Resets in 1h. " + miss} {
-			if got := StatedReset(text, at); got != nil {
-				t.Errorf("%q: %v (a guess)", text, *got)
+		readable := StatedReset(miss.kind, miss.source, miss.class, miss.readable, at)
+		if readable == nil {
+			t.Fatalf("%v: its readable unit", miss.frame)
+		}
+		for _, text := range []string{miss.text, miss.readable + "\n" + miss.text, miss.text + "\n" + miss.readable} {
+			if strings.TrimSpace(text) == "" {
+				continue
 			}
-			if until, how := Expiry(text, at, Window); until != nil || how != "no reset time given: window, held until cleared" {
-				t.Errorf("%q: %v %q", text, until, how)
+			if got := StatedReset(miss.kind, miss.source, miss.class, text, at); got != nil {
+				t.Errorf("%s %q: %v (a guess)", miss.kind, text, *got)
+			}
+			if until, how := Expiry(miss.kind, miss.source, text, at, miss.class); until != nil ||
+				how != "no reset time given: "+miss.class+", held until cleared" {
+				t.Errorf("%s %q: %v %q", miss.kind, text, until, how)
 			}
 		}
 	}
-	for _, test := range []struct{ text, want string }{{"Resets at 10:24:59 PM (UTC)", "2026-12-24 23:24:59"},
-		{"Resets Dec 27 at 11:00:00 PM (Europe/Rome)", "2026-12-27 23:00:00"}, {"resets 10:24 p.m. (UTC)", "2026-12-24 23:24:00"},
-		{"resets 22:24:59 (UTC)", "2026-12-24 23:24:59"}, {"resets 11am.", "2026-12-24 11:00:00"}, {"resets 11am · upgrade", "2026-12-24 11:00:00"},
-		{"Resets December 27th, at 11pm (Europe/Rome)", "2026-12-27 23:00:00"}, {"Your limit will reset at 3pm (Europe/Rome).", "2026-12-24 15:00:00"},
-		{"Try again at 3:05 PM (UTC)", "2026-12-24 16:05:00"}, {"Please try again. Resets in 1h.", "2026-12-24 11:00:00"},
-		{"Usage resets. Resets in 2h", "2026-12-24 12:00:00"}} {
-		place := rome(t)
-		if strings.Contains(test.text, "11am") && !strings.Contains(test.text, "(") {
-			place = time.Local // no zone: this machine's
-		}
-		want, _ := time.ParseInLocation("2006-01-02 15:04:05", test.want, rome(t))
-		if place == time.Local {
-			want = time.Date(2026, 12, 24, 11, 0, 0, 0, time.Local)
-			if !want.After(time.Unix(0, int64(at*1e9))) {
-				want = want.AddDate(0, 0, 1)
+	// no row of Pi's or Codex's: their resets, however plain, are none (no recorded sample, #480)
+	for _, test := range [][3]string{{"pi", Structured, Window}, {"pi", Structured, Monthly}, {"codex", Screen, Window},
+		{"claude", Screen, Window}} {
+		for _, text := range []string{"You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.",
+			"quota exceeded, resets in 45s", "■ You’ve hit your usage limit. Try again in 2 hours.", "⎿ You've hit your limit · resets 3pm",
+			rexAgyQuota, claudeWeekly} {
+			if got := StatedReset(test[0], test[1], test[2], text, at); got != nil {
+				t.Errorf("%v %q: %v", test, text, *got)
 			}
-		}
-		if got := StatedReset(test.text, at); got == nil || *got != epochOf(want) {
-			t.Errorf("%q: %v, want %s", test.text, got, want)
 		}
 	}
 }
 
-// The latest of a message's relative resets (#510 review, S1), never its first.
-func TestTheLatestRelativeResetWins(t *testing.T) {
-	for _, test := range []struct {
-		text    string
-		seconds float64
-	}{{"5-hour limit resets in 2h. Weekly limit resets in 4d.", 4 * 86_400}, {"Resets in 5m. Try again in 60 min.", 3600},
-		{"Try again in ~42 min. Resets in 30m", 42 * 60}, {"resets in 1h, resets in 3h, resets in 2h", 3 * 3600}} {
-		if got := ResetS(test.text); got == nil || *got != test.seconds {
-			t.Errorf("%q: %v", test.text, got)
+// A zone is a reset's only if it is byte for byte one of the checked-in table's, decided before any loader (#510
+// round 3, B2): with a loader that loads every name (macOS's case-insensitive zoneinfo loads "utc"), the unlisted
+// ones are still no reset; a listed one the loader refuses (no tzdata here) is none either.
+func TestAZoneIsListedByteForByteBeforeAnyLoader(t *testing.T) {
+	saved := loadZone
+	t.Cleanup(func() { loadZone = saved })
+	var loaded []string
+	loadZone = func(name string) (*time.Location, error) {
+		loaded = append(loaded, name)
+		return time.UTC, nil
+	}
+	at := epochOf(time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC))
+	for _, zone := range []string{"utc", "europe/rome", "Europe/rome", "EUROPE/ROME", "right/UTC", "posix/UTC", "CET", "EST", "GMT",
+		"Etc/UTC", "Etc/GMT+1", "localtime", "Local", "US/pacific", "Europe/Rome ", " UTC", "Z", "UTC+1"} {
+		if got := StatedReset("claude", Screen, Weekly, claudeResets("11pm ("+zone+")"), at); got != nil {
+			t.Errorf("%q: %v", zone, *got)
 		}
-		if got := StatedReset(test.text, 1_000_000); got == nil || *got != 1_000_000+test.seconds {
-			t.Errorf("%q: %v", test.text, got)
+	}
+	if len(loaded) != 0 {
+		t.Errorf("the loader asked for an unlisted zone: %v", loaded)
+	}
+	for _, zone := range []string{"UTC", "Europe/Rome", "US/Pacific", "America/Port-au-Prince", "Africa/Dar_es_Salaam"} {
+		if got := StatedReset("claude", Screen, Weekly, claudeResets("11pm ("+zone+")"), at); got == nil ||
+			*got != at+13*3600 {
+			t.Errorf("%q: %v", zone, got)
+		}
+	}
+	loadZone = func(string) (*time.Location, error) { return nil, os.ErrNotExist }
+	if got := StatedReset("claude", Screen, Weekly, claudeWeekly, at); got != nil {
+		t.Errorf("a listed zone this machine cannot load: %v", *got)
+	}
+}
+
+// The zone table is UTC and the tz database's Area/Location names only, sorted for its binary search, and each loads.
+func TestTheZoneTableIsSortedAndEveryEntryLoads(t *testing.T) {
+	if !sort.StringsAreSorted(ianaZones) || len(ianaZones) < 400 {
+		t.Fatal(len(ianaZones))
+	}
+	for index, name := range ianaZones {
+		if index > 0 && ianaZones[index-1] == name {
+			t.Error("twice:", name)
+		}
+		if name != "UTC" && (!strings.Contains(name, "/") || strings.HasPrefix(name, "Etc/") || strings.HasPrefix(name, "posix/") ||
+			strings.HasPrefix(name, "right/")) {
+			t.Error("not a listed name:", name)
+		}
+		if _, err := time.LoadLocation(name); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for _, name := range []string{"UTC", "Europe/Rome", "America/Argentina/Buenos_Aires", "US/Pacific"} {
+		if !zoneListed(name) {
+			t.Error("missing:", name)
+		}
+	}
+}
+
+// Several units of one message that each state a reset: the latest wins (#510 review, S1); a unit naming no reset is
+// none of them, and a unit naming one no template reads makes the whole message's reset unknown.
+func TestTheLatestResetOfAMessagesUnitsWins(t *testing.T) {
+	later := strings.Replace(rexAgyQuota, "5h34m51s", "58h18m25s", 1)
+	for _, text := range []string{rexAgyQuota + "\n" + later, later + "\n" + rexAgyQuota, rexAgyQuota + "\nError ID: 7f3c2a\n" + later} {
+		if got := StatedReset("agy", Structured, Window, text, 1_000_000); got == nil || *got != 1_000_000+209_905 {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+	for _, text := range []string{rexAgyQuota + "\nResets in 2h 30min", later + "\nTry again in 3 days", rexAgyQuota + "\nThe reset failed"} {
+		if got := StatedReset("agy", Structured, Window, text, 1_000_000); got != nil {
+			t.Errorf("%q: %v", text, *got)
 		}
 	}
 }
 
 // A clock time across DST, a leap day and the year's end (#510 review, S2): a repeated hour takes its later instant, an
-// hour DST skips and a leap day without one before next year are no reset, a date or a midnight after the year's end
-// is next year's.
+// hour DST skips and a day a year lacks are no reset, a date or a midnight after the year's end is next year's.
 func TestAClockResetAcrossDSTLeapDayAndYearEnd(t *testing.T) {
 	place := rome(t)
 	wall := func(text string) float64 {
@@ -212,21 +307,31 @@ func TestAClockResetAcrossDSTLeapDayAndYearEnd(t *testing.T) {
 		return epochOf(moment)
 	}
 	fallBack := epochOf(time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC)) // 02:30 CET, the repeated hour's later instant
+	// West of UTC time.Date gives a repeated hour's earlier instant (east of it, as in Rome, the later): 01:30 EST.
+	newYork := epochOf(time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC))
+	eastern, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, test := range []struct {
-		text string
-		at   float64
-		want *float64
-	}{{"resets 2:30am (Europe/Rome)", wall("2026-10-25 00:30"), &fallBack},
-		{"Resets Oct 25 at 2:30am (Europe/Rome)", wall("2026-10-20 12:00"), &fallBack},
-		{"Resets Mar 28 at 2:30am (Europe/Rome)", wall("2027-03-20 12:00"), nil}, // DST skips 02:00-03:00
-		{"Resets Feb 29 at 11pm (Europe/Rome)", wall("2028-02-29 23:30"), nil},   // next leap day: 2032
-		{"Resets Feb 29 at 11pm (Europe/Rome)", wall("2027-03-01 12:00"), ptr(wall("2028-02-29 23:00"))},
-		{"Resets Feb 29 at 11pm (Europe/Rome)", wall("2028-02-01 12:00"), ptr(wall("2028-02-29 23:00"))},
-		{"Resets Jan 2 at 11pm (Europe/Rome)", wall("2026-12-28 09:00"), ptr(wall("2027-01-02 23:00"))},
-		{"resets 12am (Europe/Rome)", wall("2026-12-31 23:30"), ptr(wall("2027-01-01 00:00"))}} {
-		got := StatedReset(test.text, test.at)
+		reset string
+		at    float64
+		want  *float64
+	}{{"2:30am (Europe/Rome)", wall("2026-10-25 00:30"), &fallBack},
+		{"Oct 25 at 2:30am (Europe/Rome)", wall("2026-10-20 12:00"), &fallBack},
+		{"1:30am (America/New_York)", epochOf(time.Date(2026, 11, 1, 0, 30, 0, 0, eastern)), &newYork},
+		{"Nov 1 at 1:30am (America/New_York)", wall("2026-10-28 12:00"), &newYork},
+		{"Mar 28 at 2:30am (Europe/Rome)", wall("2027-03-25 12:00"), nil}, // DST skips 02:00-03:00
+		{"2:30am (Europe/Rome)", wall("2027-03-28 00:30"), nil},
+		{"Feb 29 at 11pm (Europe/Rome)", wall("2028-02-25 12:00"), ptr(wall("2028-02-29 23:00"))},
+		{"Feb 29 at 11pm (Europe/Rome)", wall("2027-02-25 12:00"), nil}, // 2027 has none
+		{"Feb 29 at 11pm (Europe/Rome)", wall("2028-02-29 23:30"), nil}, // next leap day: 2032
+		{"Feb 29 at 11pm (Europe/Rome)", wall("2027-03-01 12:00"), nil}, // 2028's: beyond the horizon
+		{"Jan 2 at 11pm (Europe/Rome)", wall("2026-12-28 09:00"), ptr(wall("2027-01-02 23:00"))},
+		{"12am (Europe/Rome)", wall("2026-12-31 23:30"), ptr(wall("2027-01-01 00:00"))}} {
+		got := StatedReset("claude", Screen, Weekly, claudeResets(test.reset), test.at)
 		if (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
-			t.Errorf("%q at %v: %v, want %v", test.text, test.at, got, test.want)
+			t.Errorf("%q at %v: %v, want %v", test.reset, test.at, got, test.want)
 		}
 	}
 }
@@ -363,6 +468,29 @@ func TestAStatedResetReplacesOnlyTheSameLimitsHoldUntilCleared(t *testing.T) {
 	if untilOf() != nil {
 		t.Fatal("an older stated reset lifted a newer hold until cleared")
 	}
+	// a refreshed hold (#510 round 2, S1): a newer message stating no reset replaces the older hold, its set and its
+	// message, so the reset of a message between the two, taken later from another machine, never lifts it
+	os.RemoveAll(QuotaDir())
+	q.failed("codex", "herdr", quotaCodex, "")
+	forwarded := func(until any, set float64, message string) *jsonvalue.Object {
+		limit := jsonvalue.NewObject("cls", Window, "until", until, "how", "from there", "set", set)
+		if message != "" {
+			limit.Set("message", message)
+		}
+		return jsonvalue.NewObject("key", "codex", "kind", "codex", "until", until, "set", set, "cls", Window, "how", "from there",
+			"limits", []any{limit})
+	}
+	refreshed := now() + 10
+	applyQuota(jsonvalue.NewObject("quota", []any{forwarded(nil, refreshed, "■ You’ve hit your usage limit again")}))
+	limits, _ := jsonvalue.List(ActiveMarker("codex", "", nil).Value("limits"))
+	if len(limits) != 1 || floatOf(limits[0].(*jsonvalue.Object).Value("set")) != refreshed ||
+		limits[0].(*jsonvalue.Object).Str("message") != "■ You’ve hit your usage limit again" {
+		t.Fatal("a newer hold of the same limit is the one kept", limits)
+	}
+	applyQuota(jsonvalue.NewObject("quota", []any{forwarded(reset(), refreshed-5, "")}))
+	if untilOf() != nil {
+		t.Fatal("a reset older than the refreshed hold lifted it")
+	}
 	// a hold by hand is no message's to replace
 	os.RemoveAll(QuotaDir())
 	if _, err := WriteMarker("codex", "", nil, "source", "mark", "how", "until cleared, by hand"); err != nil {
@@ -390,6 +518,10 @@ func TestAHoldUntilClearedSaysSoAndKeepsItsMessage(t *testing.T) {
 	}
 	if kept := HeldMessage(quotaCodex + "\n  token: never this line"); kept != quotaCodex {
 		t.Error("only the message's line is kept:", kept)
+	}
+	if line := QuotaLine("pi", Structured, "429 Too Many Requests\ninsufficient_quota: you exceeded your plan\nrequest id: r-1"); line !=
+		"insufficient_quota: you exceeded your plan" {
+		t.Error("the line its detector matched is kept (#510 round 2, N2):", line)
 	}
 	loud := "until cleared (held until cleared: no reset its message stated could be read; lane quota clear codex lifts it, " +
 		"lane quota mark codex --until <ISO> sets its reset)"

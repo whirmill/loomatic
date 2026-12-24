@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,11 +74,7 @@ var Detectors = []Detector{
 	row("codex", Screen, Window, "Codex usage limit", `^■\s*You[’']ve hit your usage limit\b`, true),
 }
 
-var (
-	perMinute = regexp.MustCompile(`(?i)per.?(?:minute|second)|Per(?:Minute|Second)`)
-	unitPart  = regexp.MustCompile(`(?i)(\d+)\s*([dhms])`)
-	unitS     = map[string]float64{"d": 86_400, "h": 3_600, "m": 60, "s": 1}
-)
+var perMinute = regexp.MustCompile(`(?i)per.?(?:minute|second)|Per(?:Minute|Second)`)
 
 // QuotaMatch is what a failed lane's error is: its class, what it is, where it was read.
 type QuotaMatch struct{ Class, Label, Source string }
@@ -273,17 +270,17 @@ func later(a, b *jsonvalue.Object) bool {
 	return b.Value("until") != nil && floatOf(a.Value("until")) >= floatOf(b.Value("until"))
 }
 
-// statesItsReset is whether limit, a newer message of the same limit, states the reset kept's message did not: then it
-// replaces kept's hold until cleared (the owner, #480). Nothing else shortens a marker; a hold by hand is its own limit
+// replacesItsHold is whether limit, a newer message of the same limit, replaces kept's hold until cleared: with the
+// reset it states (the owner, #480), or with none, as the newer hold (its set and message: #510 round 2, S1, so an
+// older message's reset taken later never lifts it). Nothing else shortens a marker; a hold by hand is its own limit
 // (class mark, written by `lane quota mark` alone), the same limit as no message's, so no message replaces it.
-func statesItsReset(kept, limit *jsonvalue.Object) bool {
-	return kept.Value("until") == nil && limit.Value("until") != nil &&
-		floatOf(limit.Value("set")) >= floatOf(kept.Value("set"))
+func replacesItsHold(kept, limit *jsonvalue.Object) bool {
+	return kept.Value("until") == nil && floatOf(limit.Value("set")) >= floatOf(kept.Value("set"))
 }
 
 // MergeMarker is incoming kept with the limits of the route's marker here not yet reset (existing, nil for none): one
 // per limit (a short window, a weekly quota...), the later reset of the same one, but a newer message's stated reset
-// replaces the same limit's hold until cleared (statesItsReset); its until is the latest of them, so while both a short
+// replaces the same limit's hold until cleared (replacesItsHold); its until is the latest of them, so while both a short
 // window and a weekly limit are spent the later reset wins (#480).
 func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Object {
 	var limits []*jsonvalue.Object
@@ -297,7 +294,7 @@ func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Ob
 		switch {
 		case same < 0:
 			limits = append(limits, limit)
-		case statesItsReset(limits[same], limit) || !later(limits[same], limit):
+		case replacesItsHold(limits[same], limit) || !later(limits[same], limit):
 			limits[same] = limit
 		}
 	}
@@ -365,6 +362,18 @@ func HeldMessage(text string) string {
 	return cut(collapseSpaces(line), HeldMessageMax)
 }
 
+// QuotaLine is the line of a quota error that a detector of kind's from source matches (a structured msg may match on
+// a later line, #510 round 2 N2), else its first: the message a limit held until cleared keeps.
+func QuotaLine(kind, source, text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if Classify(kind, source, line) != nil {
+			return line
+		}
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	return line
+}
+
 // HoldText is how long a marker holds a route, for a line that reads "quota marker <key> <this>": until its reset, or
 // loudly when it holds until cleared, naming the commands that lift it or set its reset.
 func HoldText(marker *jsonvalue.Object) string {
@@ -381,170 +390,136 @@ func HoldText(marker *jsonvalue.Object) string {
 		"lifts it, %s quota mark %s --until <ISO> sets its reset)", Tool, key, Tool, key)
 }
 
-// A message's reset phrases (#480): each "reset(s) ..." and "try again in|at ..." is read exactly or not at all. A
-// relative one: "Resets in 5h34m51s", "Try again in ~42 min". A clock time: an optional date ("Dec 27 at"), the hour
-// with am/pm or minutes (and seconds), then a parenthesized zone this machine loads ("(Europe/Rome)"), else the end
-// of the text or punctuation (the lane's machine's zone). Anything else after "reset(s)" (an unparenthesized zone, a
-// zone or hour it cannot read, a weekday, a trailing token) is an unreadable phrase, and one makes the whole
-// message's reset unknown: never a guess (principle 6).
-var (
-	resetWord    = regexp.MustCompile(`(?i)\b(?:resets?|try again)\b`)
-	relativeTail = regexp.MustCompile(`(?i)^\s+in\s+((?:\d+\s*[dhms]\s*)*\d+\s*[dhms])\b`)
-	tryAgainTail = regexp.MustCompile(`(?i)^\s+in\s+~?\s*(\d+)\s*min(?:ute)?s?\b`)
-	clockLead    = regexp.MustCompile(`(?i)^\s+(?:(?:at|on)\s+)?`)
-	dateHead     = regexp.MustCompile(`(?i)^(january|february|march|april|may|june|july|august|september|october|` +
-		`november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?`)
-	clockHead = regexp.MustCompile(`^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?`)
-	halfHead  = regexp.MustCompile(`(?i)^\s*(a\.m\.|p\.m\.|am|pm)`)
-	zoneHead  = regexp.MustCompile(`^\s*\(([^()]*)\)`)
-	closeHead = regexp.MustCompile(`^\s*(?:$|[.,;!?·•|)\]—–])`)
-	atLead    = regexp.MustCompile(`(?i)^\s+at\s+`)
-	inLead    = regexp.MustCompile(`(?i)^\s+in\b`)
-	wordAfter = regexp.MustCompile(`^\s+\S`)
-)
-
-var months = map[string]time.Month{"jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3, "apr": 4,
-	"april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9,
-	"september": 9, "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12}
-
-// resetPhrases are the message's stated resets: the relative ones in seconds, the clock-time ones as epoch seconds
-// (from at), and whether a reset phrase could not be read exactly.
-func resetPhrases(detail string, at float64) (relative, clock []float64, unreadable bool) {
-	for _, place := range resetWord.FindAllStringIndex(detail, -1) {
-		word, rest := strings.ToLower(detail[place[0]:place[1]]), detail[place[1]:]
-		if word == "try again" {
-			if found := tryAgainTail.FindStringSubmatch(rest); found != nil {
-				number, _ := strconv.ParseFloat(found[1], 64)
-				relative = append(relative, number*60)
-			} else if lead := atLead.FindString(rest); lead != "" {
-				if reset := clockPhrase(rest[len(lead):], at); reset != nil {
-					clock = append(clock, *reset)
-				} else {
-					unreadable = true
-				}
-			} else if inLead.MatchString(rest) {
-				unreadable = true // "try again in a minute"
-			} // a bare "try again" (or "try again later") states no time
-			continue
-		}
-		if !wordAfter.MatchString(rest) || closeHead.MatchString(rest) {
-			continue // "resets." or "reset," states no time
-		}
-		if inLead.MatchString(rest) {
-			found := relativeTail.FindStringSubmatch(rest)
-			if found == nil {
-				unreadable = true
-				continue
-			}
-			total := 0.0
-			for _, part := range unitPart.FindAllStringSubmatch(found[1], -1) {
-				number, _ := strconv.ParseFloat(part[1], 64)
-				total += number * unitS[strings.ToLower(part[2])]
-			}
-			relative = append(relative, total)
-			continue
-		}
-		if reset := clockPhrase(rest[len(clockLead.FindString(rest)):], at); reset != nil {
-			clock = append(clock, *reset)
-		} else {
-			unreadable = true
-		}
-	}
-	return relative, clock, unreadable
+// A message states its reset only in a listed form (#480, #510 round 3): a template matches the whole unit the
+// detector handed over (the record's msg on Rex, the matched screen line; each line of a msg is a unit), from ^ to $,
+// after its outer spaces and that harness's lead glyph; its fields are ASCII and range-checked after the match. A unit
+// no template matches in full states no reset, and one that still names a reset ("reset", "try again": the tripwire)
+// makes the whole message's reset unknown. Nothing is read outside a template, and there is no fallback (principle 6):
+// a new or reworded message holds its route until cleared, loudly, until its recorded sample becomes a row here.
+type resetTemplate struct {
+	Kind, Class string
+	Sources     []string
+	Pattern     *regexp.Regexp
+	Read        func(fields []string, at float64) *float64
+	HorizonS    float64 // a reset further away than its limit allows is unknown, never clamped
+	Recorded    string  // where its sample was recorded
 }
 
-// clockPhrase is the next moment after at that text (a reset phrase after its "reset(s) [at|on]") names, read
-// exactly; nil when any part of it cannot be.
-func clockPhrase(text string, at float64) *float64 {
-	month, day := time.Month(0), 0
-	if found := dateHead.FindStringSubmatch(text); found != nil {
-		month = months[strings.ToLower(found[1])]
-		day, _ = strconv.Atoi(found[2])
-		text = text[len(found[0]):]
+const (
+	agyDuration = `(?:([0-9]{1,4})h)?(?:([0-9]{1,4})m)?([0-9]{1,4})s` // Go's duration format: 5h34m51s, 34m51s, 51s
+	claudeClock = `([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \(([^()]+)\)`  // 12am (Europe/Rome), 1:30pm (UTC)
+	claudeMonth = `(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}) at `
+)
+
+var resetTemplates = []resetTemplate{
+	{"agy", Window, []string{Screen, Structured}, regexp.MustCompile(`^Individual quota reached\. Please upgrade your ` +
+		`subscription to increase your limits\. Resets in ` + agyDuration + `\.$`), readDuration, 7 * 86_400,
+		"agy's banner and Rex's record of it (#503: review-lane-status-502, tuxedo, 2026-12-24; agy's own log)"},
+	{"claude", Weekly, []string{Screen}, regexp.MustCompile(`^You've hit your weekly limit · resets ` + claudeClock + `$`),
+		readClock, 8 * 86_400, "a Claude Code session's API error (tuxedo, 2026-11-30)"},
+	{"claude", Weekly, []string{Screen}, regexp.MustCompile(`^You've hit your weekly limit · resets ` + claudeMonth +
+		claudeClock + `$`), readDateClock, 8 * 86_400,
+		"observed in Claude Code's /usage (the owner's screenshots, #480), not yet in a quota error"},
+}
+
+// leadGlyphs are each harness's mark before its error text: the template reads the text after it.
+var leadGlyphs = map[string][]string{"agy": {"⚠\ufe0f", "⚠"}, "claude": {"⎿"}, "codex": {"■"}}
+
+// resetTripwire is a unit that names a reset no template read: the message's reset is unknown.
+var resetTripwire = regexp.MustCompile(`(?i)reset|try again`)
+
+// loadZone loads a listed zone (a test's own, to prove the list decides alone).
+var loadZone = time.LoadLocation
+
+var months = map[string]time.Month{"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8,
+	"Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
+
+// zoneListed is whether name is byte for byte a zone of the checked-in table (quota_zones.go), whatever this machine's
+// file system would load (macOS's case-insensitive one loads "utc").
+func zoneListed(name string) bool {
+	index := sort.SearchStrings(ianaZones, name)
+	return index < len(ianaZones) && ianaZones[index] == name
+}
+
+// unitOf is a line with its outer spaces and its harness's lead glyph removed.
+func unitOf(kind, line string) string {
+	unit := strings.TrimSpace(line)
+	for _, glyph := range leadGlyphs[kind] {
+		if rest, found := strings.CutPrefix(unit, glyph); found {
+			return strings.TrimSpace(rest)
+		}
 	}
-	found := clockHead.FindStringSubmatch(text)
-	if found == nil {
+	return unit
+}
+
+// number is a field's value (ASCII digits, at most four: its template's); -1 for an empty one.
+func number(field string) int {
+	if field == "" {
+		return -1
+	}
+	value, _ := strconv.Atoi(field)
+	return value
+}
+
+// readDuration is agy's "Resets in 5h34m51s" from at: minutes and seconds below 60 under a larger unit.
+func readDuration(fields []string, at float64) *float64 {
+	hours, minutes, seconds := number(fields[0]), number(fields[1]), number(fields[2])
+	if (hours >= 0 || minutes >= 0) && seconds > 59 || hours >= 0 && minutes > 59 {
 		return nil
 	}
-	text = text[len(found[0]):] // "12:345", "10:24:59:00": a trailing token, refused below
-	hour, _ := strconv.Atoi(found[1])
-	minute, second := 0, 0
-	if found[2] != "" {
-		minute, _ = strconv.Atoi(found[2])
+	reset := at + float64(max(hours, 0)*3_600+max(minutes, 0)*60+seconds)
+	return &reset
+}
+
+// readClock is Claude's "12am (Europe/Rome)": the next such moment after at.
+func readClock(fields []string, at float64) *float64 {
+	return nextMoment(0, 0, fields, at)
+}
+
+// readDateClock is Claude's "Dec 27 at 11pm (Europe/Rome)": that day's moment, this year's or the next's, after at.
+func readDateClock(fields []string, at float64) *float64 {
+	return nextMoment(months[fields[0]], number(fields[1]), fields[2:], at)
+}
+
+// nextMoment is the first moment after at of the clock (hour, minute, am|pm, zone) on that day (month 0: today, else
+// tomorrow); nil when the hour is no 1-12, the zone is not listed or does not load, or the wall time does not exist
+// there (a minute or a day out of range, a day the month lacks, an hour DST skips: wallTime).
+func nextMoment(month time.Month, day int, clock []string, at float64) *float64 {
+	hour, minute := number(clock[0]), max(number(clock[1]), 0)
+	if hour < 1 || hour > 12 || !zoneListed(clock[3]) {
+		return nil
 	}
-	if found[3] != "" {
-		second, _ = strconv.Atoi(found[3])
+	place, err := loadZone(clock[3])
+	if err != nil {
+		return nil
 	}
-	half := ""
-	if mark := halfHead.FindStringSubmatch(text); mark != nil { // "5 amounts": "ounts" is a trailing token, refused below
-		half = strings.ToLower(strings.ReplaceAll(mark[1], ".", ""))
-		text = text[len(mark[0]):]
-	}
-	if half == "" && found[2] == "" || minute > 59 || second > 59 {
-		return nil // "resets 5": no clock time
-	}
-	switch half {
-	case "am", "pm":
-		if hour < 1 || hour > 12 {
-			return nil
-		}
-		hour %= 12
-		if half == "pm" {
-			hour += 12
-		}
-	default:
-		if hour > 23 {
-			return nil
-		}
-	}
-	place := time.Local
-	if zone := zoneHead.FindStringSubmatch(text); zone != nil {
-		name := strings.TrimSpace(zone[1])
-		loaded, err := time.LoadLocation(name)
-		if name == "" || name == "Local" || err != nil {
-			return nil // "(Pacific Time)", "(UTC-08:00)": no zone this machine reads
-		}
-		place = loaded
-		if after := text[len(zone[0]):]; after != "" && isWordStart(after) {
-			return nil // "(UTC)x"
-		}
-	} else if !closeHead.MatchString(text) {
-		return nil // "5:00 PM UTC", "5pm today": a trailing token never read
+	hour %= 12
+	if clock[2] == "pm" {
+		hour += 12
 	}
 	moment := time.Unix(0, int64(at*1e9)).In(place)
 	if month == 0 {
-		today := wallTime(place, moment.Year(), moment.Month(), moment.Day(), hour, minute, second)
-		if today == nil {
-			return nil // a wall time today's DST change skips
-		}
-		if today.After(moment) {
-			return epochPtr(*today)
-		}
-		tomorrow := moment.AddDate(0, 0, 1)
-		if next := wallTime(place, tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), hour, minute, second); next != nil {
-			return epochPtr(*next)
+		for _, date := range []time.Time{moment, moment.AddDate(0, 0, 1)} {
+			reset := wallTime(place, date.Year(), date.Month(), date.Day(), hour, minute, 0)
+			if reset == nil {
+				return nil
+			}
+			if reset.After(moment) {
+				return epochPtr(*reset)
+			}
 		}
 		return nil
 	}
 	for _, year := range []int{moment.Year(), moment.Year() + 1} {
-		if time.Date(year, month, day, 12, 0, 0, 0, time.UTC).Day() != day {
-			continue // no such day that year ("Feb 29" of a common year)
-		}
-		reset := wallTime(place, year, month, day, hour, minute, second)
+		reset := wallTime(place, year, month, day, hour, minute, 0)
 		if reset == nil {
-			return nil // an hour that day's DST change skips
+			return nil
 		}
 		if reset.After(moment) {
 			return epochPtr(*reset)
 		}
 	}
-	return nil // "Feb 30", or "Feb 29" with no leap day before next year's: no such day
-}
-
-// isWordStart is whether text starts with a letter or digit ("(UTC)x": a token glued to the zone).
-func isWordStart(text string) bool {
-	first := text[0]
-	return first >= 'a' && first <= 'z' || first >= 'A' && first <= 'Z' || first >= '0' && first <= '9'
+	return nil
 }
 
 // wallTime is that wall-clock time in place, its later instant when DST repeats that hour; nil when it does not exist
@@ -566,50 +541,31 @@ func epochPtr(moment time.Time) *float64 {
 	return &value
 }
 
-// ResetS is the latest relative reset the message states, in seconds; nil for none, or for a message with a reset
-// phrase it cannot read.
-func ResetS(detail string) *float64 {
-	relative, _, unreadable := resetPhrases(detail, 0)
-	if unreadable || len(relative) == 0 {
-		return nil
-	}
-	latest := relative[0]
-	for _, value := range relative[1:] {
-		latest = max(latest, value)
-	}
-	return &latest
-}
-
-// ResetAtTime is the latest clock-time reset the message states (epoch seconds, the next such moment after at); nil
-// for none, or for a message with a reset phrase it cannot read.
-func ResetAtTime(detail string, at float64) *float64 {
-	_, clock, unreadable := resetPhrases(detail, at)
-	if unreadable || len(clock) == 0 {
-		return nil
-	}
-	latest := clock[0]
-	for _, value := range clock[1:] {
-		latest = max(latest, value)
-	}
-	return &latest
-}
-
-// StatedReset is when the message says its limit resets (epoch seconds): the latest of every reset it states; nil
-// when it states none, or a reset phrase it cannot read exactly (fail closed: that one could be the latest).
-func StatedReset(detail string, at float64) *float64 {
-	relative, clock, unreadable := resetPhrases(detail, at)
-	if unreadable || len(relative)+len(clock) == 0 {
-		return nil
-	}
+// StatedReset is when the message (a quota error of kind's, from source, of class) says its limit resets, epoch
+// seconds: the latest of its units' listed resets; nil when it states none in a listed form, or a unit names a reset
+// no template reads in full (fail closed: that one could be the latest).
+func StatedReset(kind, source, class, detail string, at float64) *float64 {
 	var latest *float64
-	for _, value := range relative {
-		if reset := at + value; latest == nil || reset > *latest {
-			latest = &reset
+	for _, line := range strings.Split(detail, "\n") {
+		unit, read := unitOf(kind, line), false
+		for _, template := range resetTemplates {
+			if template.Kind != kind || template.Class != class || !slices.Contains(template.Sources, source) {
+				continue
+			}
+			fields := template.Pattern.FindStringSubmatch(unit)
+			if fields == nil {
+				continue
+			}
+			if reset := template.Read(fields[1:], at); reset != nil && *reset-at <= template.HorizonS {
+				read = true
+				if latest == nil || *reset > *latest {
+					latest = reset
+				}
+			}
+			break
 		}
-	}
-	for _, value := range clock {
-		if reset := value; latest == nil || reset > *latest {
-			latest = &reset
+		if !read && resetTripwire.MatchString(unit) {
+			return nil
 		}
 	}
 	return latest
@@ -618,8 +574,8 @@ func StatedReset(detail string, at float64) *float64 {
 // Expiry is (until, how): the reset the message states, held at least QuotaMinS and never cut short; without one the
 // marker holds until cleared, whatever its class (fail closed, #480): only a newer message of the same limit that states
 // its reset replaces that hold (MergeMarker), or the owner (`lane quota clear`, or `lane quota mark --until`).
-func Expiry(detail string, at float64, class string) (*float64, string) {
-	stated := StatedReset(detail, at)
+func Expiry(kind, source, detail string, at float64, class string) (*float64, string) {
+	stated := StatedReset(kind, source, class, detail, at)
 	if stated == nil {
 		return nil, fmt.Sprintf("no reset time given: %s, held until cleared", class)
 	}

@@ -111,37 +111,56 @@ func TestABannerCountsOnlyForItsOwnHarnessAndSource(t *testing.T) {
 	}
 }
 
-func TestTheResetParsingTakesCompactUnits(t *testing.T) {
+// agy's reset is Go's duration format in its banner's template (#510 round 3): hours, minutes and seconds in that order,
+// minutes and seconds below 60 under a larger unit; any other spelling states no reset.
+func TestAgysResetIsGosDurationInItsTemplate(t *testing.T) {
 	for _, test := range []struct {
-		text    string
+		reset   string
 		seconds float64
-	}{{quotaAgy, 34*3600 + 46*60 + 5}, {"Resets in 58h18m25s.", 58*3600 + 18*60 + 25}, {"Resets in 5h 18m. Learn more", 5*3600 + 18*60},
-		{"(resets in 12d 4h)", 292 * 3600}, {"resets in 45s", 45}, {"Resets in 2d3h", 51 * 3600}, {"Try again in ~42 min.", 42 * 60},
-		{"no time here", -1}, {"resets in 3 hours", -1}} {
-		got := ResetS(test.text)
-		if (test.seconds < 0) != (got == nil) || (got != nil && *got != test.seconds) {
-			t.Errorf("%q: %v", test.text, got)
+	}{{"34h46m5s", 34*3600 + 46*60 + 5}, {"58h18m25s", 58*3600 + 18*60 + 25}, {"5h34m51s", 5*3600 + 34*60 + 51},
+		{"34m51s", 34*60 + 51}, {"51s", 51}, {"5h0m0s", 5 * 3600}, {"0s", 0}, {"167h59m59s", 7*86_400 - 1}} {
+		if got := StatedReset("agy", Screen, Window, agyBanner2(test.reset), 0); got == nil || *got != test.seconds {
+			t.Errorf("%q: %v", test.reset, got)
+		}
+	}
+	if got := StatedReset("agy", Screen, Window, quotaAgy, 0); got == nil || *got != 34*3600+46*60+5 {
+		t.Errorf("the recorded banner: %v", got)
+	}
+	for _, reset := range []string{"5h 18m", "12d 4h", "2d3h", "45 s", "3 hours", "5h60m0s", "5h0m60s", "34m60s", "168h0m1s"} {
+		if got := StatedReset("agy", Screen, Window, agyBanner2(reset), 0); got != nil {
+			t.Errorf("%q: %v", reset, *got)
+		}
+	}
+	for _, text := range []string{"Resets in 58h18m25s.", "(resets in 12d 4h)", "resets in 45s", "Try again in ~42 min.", "no time here"} {
+		if got := StatedReset("agy", Screen, Window, text, 0); got != nil {
+			t.Errorf("%q: %v", text, *got)
 		}
 	}
 }
 
-// A stated reset is held exactly, however far (no 35-day cut: it made a route eligible early), at least 5 min (#480).
+// A stated reset is held exactly within its limit's horizon (no 35-day cut: it made a route eligible early), at least
+// 5 min (#480); one beyond the horizon is unknown, held until cleared, never clamped (#510 round 3).
 func TestAStatedResetIsHeldExactlyNeverCutShort(t *testing.T) {
 	now := 1_000_000.0
 	check := func(text string, until float64, how string) {
-		got, why := Expiry(text, now, "window")
+		got, why := Expiry("agy", Screen, text, now, "window")
 		if got == nil || *got != until || (how != "" && why != how) {
 			t.Errorf("%q: %v %q", text, got, why)
 		}
 	}
 	check(quotaAgy, now+125_165, "reset time given")
-	check("Resets in 58h18m25s", now+209_905, "")
-	check("Resets in 40d", now+40*86_400, "reset time given")
-	check("Resets in 1m", now+300, "reset time given (in 60 s), held the 5 min minimum")
+	check(agyBanner2("58h18m25s"), now+209_905, "")
+	check(agyBanner2("167h59m59s"), now+7*86_400-1, "reset time given")
+	check(agyBanner2("1m0s"), now+300, "reset time given (in 60 s), held the 5 min minimum")
+	if got, why := Expiry("agy", Screen, agyBanner2("168h0m1s"), now, "window"); got != nil ||
+		why != "no reset time given: window, held until cleared" {
+		t.Errorf("beyond its horizon: %v %q", got, why)
+	}
 }
 
 // Without a stated reset every class holds until cleared, LANE_QUOTA_HOURS or not (#480: fail closed; the floor is
-// never shorter than the old 24 h, and only the owner lifts it: a later message's reset never shortens it).
+// never shorter than the old 24 h): only a newer message of the same limit that states its reset replaces that hold
+// (MergeMarker), or the owner (`lane quota clear`, `lane quota mark --until`).
 func TestWithoutAResetEveryClassHoldsUntilCleared(t *testing.T) {
 	q := newQuotaFixture(t)
 	later := float64(time.Now().Unix()) + 400*86_400

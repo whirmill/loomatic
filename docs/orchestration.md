@@ -701,22 +701,27 @@ effort = "high"
   the same `⎿`: [principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)). A lane on
   another machine is judged there and its marker written here, on the coordinator's machine, whose `lane route` walks
   the next start; its failure stays in its assignment record there, which `lane reroute` reads.
-- **A marker holds until the reset its message states** (#480): a relative one (agy's `Resets in 5h34m51s`, `Try again
-  in ~42 min`) from when the wait or watch read it, or a clock time (Claude's `resets 12am (Europe/Rome)`, `Resets Dec
-  27 at 11pm (Europe/Rome)`, agy's `quota resets 10:24 PM`): the next such moment, in the zone it names, else the lane's
-  machine's. The latest reset a message states wins; it is held at least 5 min and never cut short. **Without a stated
-  reset the marker holds until cleared**, whatever its class. Each reset phrase is read exactly or not at all: a zone
-  must be parenthesized and load (`(UTC-08:00)`, `(Pacific Time)`, `5:00 PM UTC` do not), seconds and am/pm are read
-  as written, and a repeated DST hour takes its later instant; one unreadable phrase makes the message's reset
-  unknown, so until cleared (fail closed). A marker keeps each limit it records (`limits`: a short window, a weekly or
-  monthly quota, a credit), each with its own reset, the later of two of the same limit: while two are spent the later
-  reset holds the route, and a marker taken from a forwarded wait or watch is merged so with the one here. Only a newer
-  message of the same limit that states its reset replaces that limit's hold until cleared (the owner, #480); nothing
-  else shortens a marker (not another limit's reset, an older message, nor a hand hold). A hold until cleared is loud:
-  `lane route` and a start's skip say `held until cleared` and name `lane quota clear <key>` and `lane quota mark <key>
-  --until <ISO>`, and `lane quota` shows the harness's message (its line only, at most 300 runes). Routes keep their
-  own markers: agy's and Pi's Gemini routes count apart (the owner, #480), and agy's message does not say which of its
-  buckets (5-hour or weekly) ran out. `lane quota mark <role|key> [--hours N | --until <ISO> | --until-cleared]` (default
+- **A marker holds until the reset its message states, in the listed messages only** (#480, #510): a reset is read only
+  from a message `quota.go`'s `resetTemplates` lists, each matched in full (the record's `msg` on Rex, the screen's
+  error line; each line a unit, after outer spaces and the harness's glyph), its fields range-checked. The list: agy's
+  `Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.` (Go's
+  duration format; screen and Rex record), Claude's weekly `You've hit your weekly limit · resets 12am (Europe/Rome)`
+  and its date form `… resets Dec 27 at 11pm (Europe/Rome)` (seen in `/usage`, not yet in a quota error). A clock time
+  is the next such moment in the zone it names, which must be byte for byte in the checked-in tz table
+  (`quota_zones.go`: UTC and `Area/Location` names, no abbreviation, offset or other casing), and a repeated DST hour
+  takes its later instant. A reset is held at least 5 min, never cut short, and one further than its limit allows (agy 7
+  days, Claude's weekly 8) is unknown; the latest of a message's units wins. **Any other message holds until cleared**,
+  whatever its class: Codex's, Pi's, Claude's short window, a reworded or wrapped banner, and a message with a unit that
+  names a reset no template reads (fail closed; a new form becomes a row from its recorded sample). A marker keeps each
+  limit it records (`limits`: a short window, a weekly or monthly quota, a credit), each with its own reset, the later
+  of two of the same limit: while two are spent the later reset holds the route, and a marker taken from a forwarded
+  wait or watch is merged so with the one here. Only a newer message of the same limit replaces that limit's hold until
+  cleared: with the reset it states (the owner, #480), or with none, as the newer hold; nothing else shortens a marker
+  (not another limit's reset, an older message, nor a hand hold). A hold until cleared is loud: `lane route` and a
+  start's skip say `held until cleared` and name `lane quota clear <key>` and `lane quota mark <key> --until <ISO>`, and
+  `lane quota` shows the harness's message (its line only, at most 300 runes). Routes keep their own markers: agy's and
+  Pi's Gemini routes count apart (the owner, #480), and agy's message does not say which of its buckets (5-hour or
+  weekly) ran out. `lane quota mark <role|key> [--hours N | --until <ISO> | --until-cleared]` (default
   `LANE_QUOTA_HOURS`) sets one by hand, replacing the route's marker, and `lane quota clear [<role|key>]` lifts one.
 - **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
   machine. It needs a recorded quota failure (else `--reason TEXT`) of a `--role` lane and a free later entry, never

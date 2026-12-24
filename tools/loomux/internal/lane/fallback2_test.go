@@ -7,13 +7,11 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -82,39 +80,41 @@ func TestThePatternTableMatchesPisOwnQuotaTextsOnly(t *testing.T) {
 }
 
 func untilOf(detail string, at float64) float64 {
-	until, _ := Expiry(detail, at, Window)
+	until, _ := Expiry("pi", Structured, detail, at, Window)
 	if until == nil {
 		return -1
 	}
 	return *until
 }
 
-// A marker holds until the reset its message states, at least 5 min; without one, until cleared, whatever
-// LANE_QUOTA_HOURS says (#480: fail closed, never the old 5 h window default).
+// A marker holds until the reset its message states in a listed template (agy's), at least 5 min; without one, or in a
+// form no template lists (Pi's: none is recorded), until cleared, whatever LANE_QUOTA_HOURS says (#480: fail closed,
+// never the old 5 h window default; #510 round 3: the listed messages only).
 func TestExpiryIsTheStatedResetElseUntilCleared(t *testing.T) {
 	newQuotaRules(t)
 	now := 1_000_000.0
-	if until, how := Expiry(unexplained, now, Window); untilOf(allowance, now) != now+5*3600+18*60 || until == nil || *until != now+292*3600 || how != "reset time given" {
-		t.Fatal(until, how)
+	agyUntil := func(reset string) float64 {
+		until, _ := Expiry("agy", Screen, agyBanner2(reset), now, Window)
+		if until == nil {
+			return -1
+		}
+		return *until
 	}
-	if untilOf("insufficient_quota. Resets in 2m", now) != now+300 || untilOf("insufficient_quota", now) != -1 {
+	if agyUntil("2m0s") != now+300 || agyUntil("0s") != now+300 || agyUntil("5h18m0s") != now+5*3600+18*60 ||
+		untilOf("insufficient_quota", now) != -1 {
 		t.Fatal("defaults")
 	}
 	t.Setenv("LANE_QUOTA_HOURS", "3")
-	if untilOf("insufficient_quota", now) != -1 {
+	if untilOf("insufficient_quota", now) != -1 || agyUntil("2m0s") != now+300 {
 		t.Fatal("LANE_QUOTA_HOURS")
 	}
 	unsetenv(t, "LANE_QUOTA_HOURS")
-	if until, how := Expiry(chatgptLimit, now, Window); until == nil || *until != now+42*60 || how != "reset time given" {
-		t.Fatal(until, how)
-	}
-	if untilOf("You have hit your ChatGPT usage limit. Try again in ~0 min.", now) != now+300 ||
-		untilOf("You have hit your ChatGPT usage limit. Try again in ~1500 min.", now) != now+1500*60 {
-		t.Fatal("openai-codex hints")
-	}
-	if reset := ResetS("quota exceeded, resets in 45s"); reset == nil || *reset != 45 || untilOf("quota exceeded, resets in 45s", now) != now+300 ||
-		untilOf("quota exceeded, resets in 0m", now) != now+300 {
-		t.Error(reset)
+	for _, text := range []string{allowance, unexplained, chatgptLimit, "insufficient_quota. Resets in 2m",
+		"You have hit your ChatGPT usage limit. Try again in ~0 min.", "You have hit your ChatGPT usage limit. Try again in ~1500 min.",
+		"quota exceeded, resets in 45s", "quota exceeded, resets in 0m"} {
+		if until, how := Expiry("pi", Structured, text, now, Window); until != nil || how != "no reset time given: window, held until cleared" {
+			t.Errorf("%q: %v %q", text, until, how)
+		}
 	}
 }
 
@@ -159,7 +159,7 @@ func TestAQuotaFailureSetsTheMarkerAndNamesTheRecovery(t *testing.T) {
 	key := "pi/google-ai-ultra/gemini-4-neon"
 	marker := ActiveMarker("pi", "google-ai-ultra/gemini-4-neon", nil)
 	if marker == nil || marker.Value("key") != key || marker.Value("source") != "wait" || marker.Value("lane") != "rev-a" || marker.Value("machine") != "box2" ||
-		math.Abs(floatOf(marker.Value("until"))-(float64(time.Now().Unix())+5*3600+18*60)) > 60 ||
+		marker.Value("until") != nil || // its "Resets in 5h 18m" is no listed template: until cleared (#510 round 3)
 		fields.Value("quota").(*jsonvalue.Object).Value("key") != key {
 		t.Fatal(marker, fields)
 	}
