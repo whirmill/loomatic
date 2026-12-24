@@ -74,30 +74,69 @@ func (s *laneScan) read(command string, depth int) {
 		s.deep = true
 		return
 	}
-	r := &reader{s: command, depth: depth}
+	r := &reader{s: command, depth: depth, lane: true}
 	r.list(0)
 	s.background = s.background || r.background
 	s.deep = s.deep || r.deep
-	nested := func(text string, depth int) string { s.read(text, depth); return "" }
 	for _, words := range r.commands {
-		walk(words, depth, nested, func(name string, args []word) string {
-			switch name {
-			case "git":
-				s.forms = append(s.forms, gitForms(args)...)
-			case "eval":
-				var parts []string
-				for _, arg := range args {
-					parts = append(parts, arg.text)
-				}
-				s.read(strings.Join(parts, " "), depth+1)
-			}
-			return ""
-		})
+		s.command(words, depth)
 	}
 }
 
+// command reads one simple command through its wrappers (walk, then eval and xargs).
+func (s *laneScan) command(words []word, depth int) {
+	if depth > maxDepth {
+		s.deep = true
+		return
+	}
+	nested := func(text string, depth int) string { s.read(text, depth); return "" }
+	walk(words, depth, true, nested, func(name string, args []word) string {
+		switch name {
+		case "git":
+			s.forms = append(s.forms, gitForms(args)...)
+		case "eval":
+			if len(args) > 0 && args[0].text == "--" {
+				args = args[1:]
+			}
+			var parts []string
+			for _, arg := range args {
+				parts = append(parts, arg.text)
+			}
+			s.read(strings.Join(parts, " "), depth+1)
+		case "xargs":
+			s.command(afterXargs(args), depth+1)
+		}
+		return ""
+	})
+}
+
+// xargsValued are xargs's options that take the next word (GNU and BSD): its command follows its options.
+var xargsValued = set("-I -i -L -l -n -P -s -d -E -e -a -J -R -S --max-args --max-procs --max-chars --delimiter " +
+	"--eof --arg-file --replace --max-lines --process-slot-var")
+
+// afterXargs is xargs's command words past its options (`-x V`, `-xV`, `--long=V`, flags, an ending `--`).
+func afterXargs(args []word) []word {
+	for len(args) > 0 {
+		text := args[0].text
+		switch {
+		case text == "--":
+			return args[1:]
+		case !strings.HasPrefix(text, "-") || text == "-":
+			return args
+		case xargsValued[text]:
+			if len(args) < 2 {
+				return nil
+			}
+			args = args[2:]
+		default: // a flag, an attached value (-I{}, -n1, --max-args=1)
+			args = args[1:]
+		}
+	}
+	return nil
+}
+
 // gitValued are git's global options that take the next word as their value (git --help).
-var gitValued = set("-C -c --git-dir --work-tree --namespace --config-env --super-prefix")
+var gitValued = set("-C -c --git-dir --work-tree --namespace --config-env --super-prefix --attr-source")
 
 // gitForms is the destructive forms one git command runs; args follow the git word.
 func gitForms(args []word) []string {
@@ -144,7 +183,14 @@ func gitForms(args []word) []string {
 			forms = append(forms, shared.GitResetHard)
 		}
 	case "checkout":
-		if dashes || slices.Contains(operands, ".") || has("--force", 'f', "bBt") || has("--pathspec-from-file", 0, "") {
+		// A new branch's name and start point are its operands (-b, -B, --orphan); otherwise two operands are always
+		// <tree-ish> <pathspec>..., which overwrite the worktree.
+		creates := has("", 'b', "t") || has("", 'B', "t") || has("--orphan", 0, "")
+		whole := slices.ContainsFunc(operands, func(operand string) bool {
+			return operand == "." || operand == "./" || operand == ":/"
+		})
+		if dashes || whole || len(operands) >= 2 && !creates || has("--force", 'f', "bBt") ||
+			has("--pathspec-from-file", 0, "") || has("--ours", '2', "bBt") || has("--theirs", '3', "bBt") {
 			forms = append(forms, shared.GitDiscard)
 		}
 	case "restore":
@@ -233,9 +279,9 @@ func LaneReason(command string, env shared.Env) string {
 	if problem == "" {
 		problem = "its record grants " + orNone(granted)
 	}
-	return fmt.Sprintf("Lane %s: %s is destructive git, refused in a lane unless its brief grants it (%s; needed: %s, "+
-		"recorded by `lane brief --git-grant <form>`). Do without it, or ask your coordinator in your result file or a "+
-		"question checkpoint.", name, strings.Join(words, " and "), problem, strings.Join(missing, ", "))
+	return fmt.Sprintf("Lane %s: %s is destructive git, refused in a lane unless its coordinator granted it (%s; "+
+		"needed: %s). A lane cannot grant itself: do without it, or ask your coordinator for the grant in your result "+
+		"file or a question checkpoint.", name, strings.Join(words, " and "), problem, strings.Join(missing, ", "))
 }
 
 func orNone(items []string) string {
@@ -246,8 +292,8 @@ func orNone(items []string) string {
 }
 
 // laneGrant is the forms the lane's record grants, and why it grants none when it cannot be read: no lane name, no
-// record, a record of another generation than LOOMATIC_LANE_GENERATION, no grant list (a lane briefed before #478)
-// or a malformed one.
+// record, a record whose generation is not LOOMATIC_LANE_GENERATION (either missing included), no grant list (a lane
+// briefed before #478) or a malformed one.
 func laneGrant(name string, env shared.Env) ([]string, string) {
 	if name == "" || !shared.LaneDirName.MatchString(name) {
 		return nil, "no lane name to read its record by"
@@ -256,10 +302,10 @@ func laneGrant(name string, env shared.Env) ([]string, string) {
 	if record == nil {
 		return nil, "no readable lane record"
 	}
-	if generation := shared.LaneVarValue("_GENERATION", env); generation != "" {
-		if recorded, ok := record.Value("generation").(string); ok && recorded != generation {
-			return nil, "the lane record is of another generation"
-		}
+	// Both sides must name the same generation: a record or an environment without one binds nothing.
+	generation := shared.LaneVarValue("_GENERATION", env)
+	if recorded, ok := record.Value("generation").(string); !ok || recorded == "" || recorded != generation {
+		return nil, "the lane record is not this lane's generation"
 	}
 	value, ok := record.Get(shared.GitGrantKey)
 	if !ok {

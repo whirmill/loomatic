@@ -51,6 +51,15 @@ func (p *parsed) dispatch(command string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+		if command == "brief" { // who may grant destructive git (#478), here or forwarded
+			target := record
+			if target == nil {
+				target = readJSON(StatePath(lane, ".lane"))
+			}
+			if err := GrantAuthority(lane, target, p.brief.GitGrant); err != nil {
+				return 0, err
+			}
+		}
 		if record != nil {
 			return p.forwardLaneCommand(command, record)
 		}

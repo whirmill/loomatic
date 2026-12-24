@@ -13,7 +13,8 @@ import (
 )
 
 // gitGrantHelp is `--git-grant`'s help.
-var gitGrantHelp = "a destructive git form the lane may run, refused in a lane otherwise (repeatable): " +
+var gitGrantHelp = "a destructive git form the lane may run, refused in a lane otherwise (repeatable; a root, or the " +
+	"coordinator lane that started it, grants): " +
 	strings.Join(shared.GitForms, ", ")
 
 // gitGrantField is the brief's line for the grant ("" for none: the line is left out).
@@ -42,4 +43,53 @@ func setGitGrant(data *jsonvalue.Object, forms []string) {
 		items = append(items, form)
 	}
 	data.Set(shared.GitGrantKey, items)
+}
+
+// GrantAuthority refuses a brief that grants destructive git (forms) unless its caller may grant (#478 review B1): a
+// root coordinator, or a coordinator lane for a lane it started (the target's record names it as its parent). A worker
+// lane, a lane granting itself and a coordinator lane granting a lane it did not start are refused, before anything is
+// written or forwarded. record is the target's start record here or its pointer (nil: none); a brief without a grant
+// needs no authority.
+func GrantAuthority(target string, record *jsonvalue.Object, forms []string) error {
+	if len(forms) == 0 {
+		return nil
+	}
+	caller := CallerLane(nil)
+	if _, marked := shared.LaneCaller(nil); caller == "" && marked {
+		caller = UnnamedLane // any lane marker (LOOMATIC_LANE_GENERATION, a service's, ...): a lane, never a root
+	}
+	if caller == "" {
+		return nil // a root coordinator
+	}
+	refuse := func(why string) error {
+		return Fail("refused inside lane %s: --git-grant %s; only a root coordinator, or a coordinator lane for a lane "+
+			"it started, grants destructive git. Ask your coordinator for it in your result file (RESULT: BLOCKED "+
+			"<question>) or with %s checkpoint --kind question; nothing was written", caller, why, Tool)
+	}
+	if caller == target {
+		return refuse("a lane cannot grant itself")
+	}
+	if sub, why := CoordinatorLane(caller); sub == nil {
+		return refuse("it is no coordinator lane (" + why + ")")
+	}
+	if parentName(record) != caller {
+		return refuse(target + " is not a lane it started")
+	}
+	return nil
+}
+
+// parentName is the coordinator lane a start record or pointer names as its parent: its "parent" (a name, or an
+// object with one); "" for none.
+func parentName(record *jsonvalue.Object) string {
+	if record == nil {
+		return ""
+	}
+	switch parent := record.Value("parent").(type) {
+	case string:
+		return parent
+	case *jsonvalue.Object:
+		name, _ := parent.Value("name").(string)
+		return name
+	}
+	return ""
 }

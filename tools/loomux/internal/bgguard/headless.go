@@ -49,6 +49,10 @@ type reader struct {
 	arith      int  // inside a `((...))` arithmetic command: an `&` there is a bitwise and
 	background bool // a backgrounding `&` read (the lane check, #478; the headless check ignores it)
 	deep       bool // nesting past maxDepth was not read
+	// lane is the lane check's stricter reading (#478 review): a backslash-newline is a line continuation (a blank),
+	// and `<<` inside `((...))` is a shift, not a here-document. The headless check keeps its reading (lane false),
+	// so a root's answers do not change.
+	lane bool
 }
 
 // Headless is the harness run command makes non-interactively ("codex exec", "claude -p", ...), "" for none it reads
@@ -96,6 +100,8 @@ func (r *reader) list(term byte) {
 			return
 		case c == ' ' || c == '\t' || c == '\r':
 			r.i++
+		case r.lane && c == '\\' && r.next(1) == '\n': // a line continuation: a blank, never an empty word
+			r.i += 2
 		case c == '\n':
 			r.i++
 			end()
@@ -108,6 +114,8 @@ func (r *reader) list(term byte) {
 			r.i += 2
 			r.list(')') // a process substitution: its commands run
 			words = append(words, word{text: "<(...)"})
+		case r.lane && r.arith > 0 && (c == '<' || c == '>'): // a comparison or a shift in ((...)), no redirection
+			r.i++
 		case c == '<' || c == '>' || c == '&' && r.next(1) == '>':
 			r.redirect()
 		case c == ';' || c == '&' || c == '|':
@@ -365,12 +373,13 @@ var reserved = map[string]bool{"!": true, "{": true, "then": true, "do": true, "
 var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
 
 // run is the harness run one simple command makes non-interactively, through its wrappers; "" for none.
-func run(words []word, depth int) string { return walk(words, depth, headless, harness) }
+func run(words []word, depth int) string { return walk(words, depth, false, headless, harness) }
 
 // walk follows one simple command through its wrappers (assignments, reserved words, env, command, exec, nohup, nice,
 // time, timeout, lane-heavy, loomux-job run, loomux-service start) to its command: a shell's -c string goes to nested,
-// any other command to leaf, whose answer it returns; "" where it reads no command with certainty.
-func walk(words []word, depth int, nested func(string, int) string, leaf func(string, []word) string) string {
+// any other command to leaf, whose answer it returns; "" where it reads no command with certainty. lane is the lane
+// check's stricter reading of a shell's options (shellString).
+func walk(words []word, depth int, lane bool, nested func(string, int) string, leaf func(string, []word) string) string {
 	for len(words) > 0 {
 		for len(words) > 0 && (assignment.MatchString(words[0].text) || words[0].certain && reserved[words[0].text]) {
 			words = words[1:]
@@ -409,7 +418,7 @@ func walk(words []word, depth int, nested func(string, int) string, leaf func(st
 			}
 			words = afterDashes(args)
 		case shells[name]:
-			return shellString(args, depth, nested)
+			return shellString(args, depth, lane, nested)
 		default:
 			return leaf(name, args)
 		}
@@ -518,8 +527,9 @@ func afterEnv(args []word) []word {
 }
 
 // shellString is what nested answers for a shell's -c string (`sh -c`, `bash -lc`, `zsh -o x -c`): the first operand
-// after options whose short cluster holds a c; "" without one.
-func shellString(args []word, depth int, nested func(string, int) string) string {
+// after options whose short cluster holds a c; "" without one. In the lane check's reading (lane), a short cluster
+// holding o or O (`-euo pipefail`, `-eo`) takes the next word as its option's name, as the shell does.
+func shellString(args []word, depth int, lane bool, nested func(string, int) string) string {
 	command := false
 	for k := 0; k < len(args); k++ {
 		text := args[k].text
@@ -534,6 +544,9 @@ func shellString(args []word, depth int, nested func(string, int) string) string
 		case len(text) > 1 && (text[0] == '-' || text[0] == '+') && !strings.HasPrefix(text, "--"):
 			if strings.IndexByte(text[1:], 'c') >= 0 {
 				command = true
+			}
+			if lane { // each o or O of the cluster takes the next word: `-euo pipefail -c`, `-euoc pipefail '...'`
+				k += strings.Count(text[1:], "o") + strings.Count(text[1:], "O")
 			}
 		case strings.HasPrefix(text, "--"):
 		default:

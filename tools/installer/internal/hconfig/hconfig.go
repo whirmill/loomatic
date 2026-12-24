@@ -257,9 +257,10 @@ const LaneMarked = `[ -n "${LOOMATIC_LANE:-}${LOOMATIC_LANE_GENERATION:-}" ]`
 // \u0026 escape some JSON encoders write); any other payload runs no form it refuses.
 var laneCandidates = []string{`*git*`, `*'&'*`, `*'\u0026'*`}
 
-// laneGuardAbsent is the lane guard's refusal when its binary is not installed (it fails closed in a lane).
-func laneGuardAbsent(loomux string) string {
-	return "In a lane, the lane guard (" + loomux + ") is not installed and refuses git and `&` commands: run " +
+// laneGuardFault is the lane guard's refusal when its binary is not installed, or ran without answering (it fails
+// closed in a lane): why names which.
+func laneGuardFault(loomux, why string) string {
+	return "In a lane, the lane guard (" + loomux + ") " + why + " and refuses this call: run " +
 		"`installer/sync install --yes --components mux` on this machine, or ask your coordinator."
 }
 
@@ -277,20 +278,24 @@ func laneDeny(kind, reason string) string {
 
 // laneGuardPart is the hook command's lane branch for one harness (#478): it reads the payload, returns at once
 // (Antigravity: its neutral answer) unless the payload is a lane candidate or matches extra (the root guard's own
-// patterns, judged in a lane too), then hands it to `loomux --as=bg-guard [<harness>]`; without the binary it denies
-// (fails closed). It always exits 0.
+// patterns, judged in a lane too), then hands it to `loomux --as=bg-guard [<harness>]` and prints its answer. It fails
+// closed: without the binary, or when loomux exits non-zero (it never does on its own: a crash, a signal, a binary
+// that cannot run), it denies; for Antigravity, whose hook must always answer, an empty answer is denied too (for
+// Claude Code and Codex an empty answer with exit 0 is loomux's allow). It always exits 0.
 func laneGuardPart(loomux, kind string, extra []string) string {
-	pass, argument := "", ""
+	pass, argument, answered := "", "", ""
 	if kind == "agy" {
 		pass = "printf '%s\\n' '" + AgyPass + "'; "
+		answered = ` && [ -n "$o" ]`
 	}
 	if kind != "claude" {
 		argument = " " + kind
 	}
 	return `i=$(cat); case $i in ` + strings.Join(append(append([]string{}, laneCandidates...), extra...), "|") +
-		`) ;; *) ` + pass + `exit 0;; esac; if ` + executable(loomux) + `; then printf '%s\n' "$i" | '` + loomux +
-		`' --as=bg-guard` + argument + `; exit 0; fi; printf '%s\n' ` + laneDeny(kind, laneGuardAbsent(loomux)) +
-		`; exit 0`
+		`) ;; *) ` + pass + `exit 0;; esac; if ` + executable(loomux) + `; then o=$(printf '%s\n' "$i" | '` + loomux +
+		`' --as=bg-guard` + argument + `)` + answered + ` && { [ -z "$o" ] || printf '%s\n' "$o"; exit 0; }; ` +
+		`printf '%s\n' ` + laneDeny(kind, laneGuardFault(loomux, "gave no answer")) + `; exit 0; fi; ` +
+		`printf '%s\n' ` + laneDeny(kind, laneGuardFault(loomux, "is not installed")) + `; exit 0`
 }
 
 // LaneGuardCommand is the lane guard's hook command for Codex (PreToolUse) or Antigravity (PreToolUse on

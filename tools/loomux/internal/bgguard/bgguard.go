@@ -177,13 +177,28 @@ func laneDecide(stdin io.Reader, harness string, env shared.Env) string {
 	return reason
 }
 
-// shellTools are the tool names whose call runs tool_input.command in a shell (Claude Code's Bash; Codex's shell tools
-// by the names its versions use); a call of any other named tool is no shell command.
-var shellTools = map[string]bool{"Bash": true, "bash": true, "shell": true, "local_shell": true, "exec_command": true,
-	"container.exec": true}
+// shellTools are the tool names whose call runs a shell command (Claude Code's Bash; Codex's shell tools by the names
+// its versions use: its 0.179 PreToolUse schema leaves tool_name and tool_input free, so every known name is read);
+// otherTools run none. For Codex, a call of any other name holding a command or cmd is read as one too (fail closed).
+var (
+	shellTools = map[string]bool{"Bash": true, "bash": true, "shell": true, "shell_command": true, "local_shell": true,
+		"exec_command": true, "unified_exec": true, "container.exec": true}
+	otherTools = map[string]bool{"apply_patch": true, "write_stdin": true}
+)
+
+// jsonString is raw as a JSON string: ok false for anything else (null, a number, an object).
+func jsonString(raw json.RawMessage) (string, bool) {
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return "", false
+	}
+	text, ok := value.(string)
+	return text, ok
+}
 
 // ShellCommand is the shell command a harness's payload runs and whether it runs one; an error for a payload that is
-// no JSON object of its shape. A Codex command given as an argument vector is joined, each word quoted.
+// no JSON object of its shape (a null where a string or an object belongs included: it fails closed in a lane). A
+// Codex command given as an argument vector is joined, each word quoted; Codex's command may be under command or cmd.
 func ShellCommand(harness string, data []byte) (string, bool, error) {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(data, &object) != nil || object == nil {
@@ -191,63 +206,80 @@ func ShellCommand(harness string, data []byte) (string, bool, error) {
 	}
 	switch harness {
 	case HarnessPi:
-		var command string
-		if json.Unmarshal(object["command"], &command) != nil {
+		command, ok := jsonString(object["command"])
+		if !ok {
 			return "", false, fmt.Errorf("no command in the payload")
 		}
 		return command, true, nil
 	case HarnessAgy:
 		var call struct {
-			Name string                     `json:"name"`
+			Name *string                    `json:"name"`
 			Args map[string]json.RawMessage `json:"args"`
 		}
-		if json.Unmarshal(object["toolCall"], &call) != nil {
+		if json.Unmarshal(object["toolCall"], &call) != nil || call.Name == nil {
 			return "", false, fmt.Errorf("malformed toolCall")
 		}
 		for _, key := range []string{"CommandLine", "command"} {
 			if raw, ok := call.Args[key]; ok {
-				var command string
-				if json.Unmarshal(raw, &command) != nil {
+				command, ok := jsonString(raw)
+				if !ok {
 					return "", false, fmt.Errorf("malformed toolCall.args.%s", key)
 				}
 				return command, true, nil
 			}
 		}
-		if call.Name == "run_command" {
+		if *call.Name == "run_command" {
 			return "", false, fmt.Errorf("run_command without a command")
 		}
 		return "", false, nil
 	}
+	known := true // no tool_name: Claude Code's Bash (the hook's matcher)
 	if raw, ok := object["tool_name"]; ok {
-		var name string
-		if json.Unmarshal(raw, &name) != nil {
+		name, ok := jsonString(raw)
+		if !ok {
 			return "", false, fmt.Errorf("malformed tool_name")
 		}
-		if !shellTools[name] {
+		switch {
+		case shellTools[name]:
+		case harness != HarnessCodex || otherTools[name] || strings.HasPrefix(name, "mcp__"):
 			return "", false, nil
+		default:
+			known = false // a Codex tool of another name: read it only when it names a command
 		}
 	}
 	var input map[string]json.RawMessage
 	if json.Unmarshal(object["tool_input"], &input) != nil || input == nil {
+		if !known {
+			return "", false, nil
+		}
 		return "", false, fmt.Errorf("malformed tool_input")
 	}
-	raw, ok := input["command"]
-	if !ok {
-		return "", false, fmt.Errorf("tool_input.command missing")
+	keys := []string{"command"}
+	if harness == HarnessCodex {
+		keys = append(keys, "cmd")
 	}
-	var command string
-	if json.Unmarshal(raw, &command) == nil {
-		return command, true, nil
-	}
-	var argv []string
-	if harness == HarnessCodex && json.Unmarshal(raw, &argv) == nil {
-		quoted := make([]string, len(argv))
-		for k, arg := range argv {
-			quoted[k] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	for _, key := range keys {
+		raw, ok := input[key]
+		if !ok {
+			continue
 		}
-		return strings.Join(quoted, " "), true, nil
+		if command, ok := jsonString(raw); ok {
+			return command, true, nil
+		}
+		var argv []string
+		if harness == HarnessCodex && json.Unmarshal(raw, &argv) == nil && argv != nil {
+			quoted := make([]string, len(argv))
+			for k, arg := range argv {
+				quoted[k] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+			}
+			return strings.Join(quoted, " "), true, nil
+		}
+		return "", false, fmt.Errorf("malformed tool_input.%s", key)
 	}
-	return "", false, fmt.Errorf("malformed tool_input.command")
+	if !known {
+		return "", false, nil
+	}
+	return "", false, fmt.Errorf("tool_input.command missing")
 }
 
 // Active is whether the guard applies: inside Rex or Herdr and not switched off.

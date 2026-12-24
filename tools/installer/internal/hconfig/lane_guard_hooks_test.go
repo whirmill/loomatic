@@ -155,3 +155,31 @@ func TestInALaneWithoutLoomuxEachHarnessHookRefusesAForm(t *testing.T) {
 		t.Errorf("root without loomux: exit %d stdout %q stderr %q", code, stdout, stderr)
 	}
 }
+
+// #478 review S3: a loomux that runs but exits non-zero (a crash, a signal, a binary that cannot run) is a denial for
+// every harness, and so is an empty answer for Antigravity, whose hook must always answer; for Claude Code and Codex
+// an empty answer with exit 0 is loomux's allow.
+func TestInALaneAFailingLoomuxIsADenial(t *testing.T) {
+	home, loomux := spyHome(t)
+	for name, spy := range map[string]string{
+		"exit 1, silent":       "#!/bin/sh\ncat >/dev/null\nexit 1\n",
+		"killed":               "#!/bin/sh\ncat >/dev/null\nkill -9 $$\n",
+		"exit 2 with an allow": "#!/bin/sh\ncat >/dev/null\nprintf '{\"decision\":\"ask\"}\\n'\nexit 2\n",
+	} {
+		executable(t, loomux, spy)
+		for _, hook := range guardHooks(t, home) {
+			code, stdout, stderr := runGuard(t, hook.command, hook.payload("git reset --hard"), laneEnv...)
+			if code != 0 || stderr != "" || !strings.Contains(stdout, `"deny"`) || !strings.Contains(stdout, "gave no answer") {
+				t.Errorf("%s, %s: exit %d stdout %q stderr %q", name, hook.harness, code, stdout, stderr)
+			}
+		}
+	}
+	executable(t, loomux, "#!/bin/sh\ncat >/dev/null\nexit 0\n") // silent, exit 0
+	for _, hook := range guardHooks(t, home) {
+		code, stdout, _ := runGuard(t, hook.command, hook.payload("git reset --hard"), laneEnv...)
+		denied := strings.Contains(stdout, `"deny"`) && strings.Contains(stdout, "gave no answer")
+		if code != 0 || (hook.harness == "agy") != denied || hook.harness != "agy" && stdout != "" {
+			t.Errorf("silent exit 0, %s: exit %d stdout %q", hook.harness, code, stdout)
+		}
+	}
+}

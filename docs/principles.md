@@ -104,7 +104,8 @@ uncommitted edits, while nothing but contract text stopped either. It extends Cl
 only: it refuses a backgrounding `&` and the destructive git forms (`git reset --hard`; `git checkout --|-f|.`, `git
 restore` of the worktree, `git switch -f`; `git clean -f`; `git stash drop|clear`; `git branch -D`; `git push
 --force|--force-with-lease|-f|--mirror` or a `+refspec`) unless the lane's record grants the form (`lane brief
---git-grant <form>`), and fails closed: no readable record, no grant list or a guard it cannot run refuses. A root
+--git-grant <form>`, which only a root or the coordinator lane that started the lane may give; a lane never grants
+itself), and fails closed: no readable record, no grant list or a guard it cannot run refuses. A root
 session keeps its behavior exactly. It reads shell text, so it is friction against mistakes, not a security boundary
 (an alias, a script or a git the shell assembles passes it), as the retired lane authority guard was
 ([principle 6](#6-fail-closed-where-a-mistake-is-expensive)).
@@ -586,7 +587,8 @@ the rest needs the owner's approval. The costly mistakes are three:
   push, `reset --hard`, `branch -D`, ...) also need the brief's grant, which the lane guard checks (#478).
 
 The managed hooks run their Go commands (`~/.local/bin/loomem hook`, `~/.local/bin/loomux`); a hook that
-refuses (Engram's) refuses when its command is not built, with one line naming the explicit install. No hook runs a
+refuses (Engram's, and the lane guard's in a lane) refuses when its command is not built, with one line naming the
+explicit install. No hook runs a
 Python (#311 cutover: no former Python hook is kept or run).
 
 **Why.** A wrong refusal costs a question; a wrong merge or a push to production costs much more.

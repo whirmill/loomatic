@@ -242,8 +242,9 @@ func TestEachHarnessRefusesEachUngrantedFormInALane(t *testing.T) {
 	for _, harness := range harnesses {
 		for _, item := range formCommands {
 			reason, ok := verdict(t, harness, env, harnessPayload(harness, item.command))
+			// The refusal sends the lane to its coordinator, never to `lane brief` (#478 review B1).
 			if !ok || !strings.Contains(reason, "needed: "+item.form) || !strings.Contains(reason, "Lane lane-a") ||
-				!strings.Contains(reason, "lane brief --git-grant") {
+				!strings.Contains(reason, "ask your coordinator for the grant") || strings.Contains(reason, "lane brief") {
 				t.Errorf("%s %q: %v %q", harness, item.command, ok, reason)
 			}
 		}
@@ -294,7 +295,17 @@ func TestTheLaneCheckFailsClosedWithoutAReadableGrant(t *testing.T) {
 		{"grant item not a string", "lane-a", map[string]any{"generation": "g1", shared.GitGrantKey: []any{1}}, nil,
 			"malformed"},
 		{"another generation", "lane-a", map[string]any{"generation": "g0", shared.GitGrantKey: []any{"reset-hard"}},
-			nil, "another generation"},
+			nil, "not this lane's generation"},
+		// #478 review S5: the generation binds both ways.
+		{"a record without a generation", "lane-a", map[string]any{shared.GitGrantKey: []any{"reset-hard"}}, nil,
+			"not this lane's generation"},
+		{"a record with a null generation", "lane-a", map[string]any{"generation": nil,
+			shared.GitGrantKey: []any{"reset-hard"}}, nil, "not this lane's generation"},
+		{"a record with a number generation", "lane-a", map[string]any{"generation": 1,
+			shared.GitGrantKey: []any{"reset-hard"}}, nil, "not this lane's generation"},
+		{"an environment without a generation", "lane-a", map[string]any{"generation": "g1",
+			shared.GitGrantKey: []any{"reset-hard"}}, map[string]string{"LOOMATIC_LANE_GENERATION": ""},
+			"not this lane's generation"},
 		{"no lane name", "lane-a", map[string]any{"generation": "g1", shared.GitGrantKey: []any{"reset-hard"}},
 			map[string]string{"LOOMATIC_LANE": ""}, "no lane name"},
 		{"a pre-rename lane", "lane-a", map[string]any{"generation": "g1", shared.GitGrantKey: []any{"reset-hard"}},
@@ -311,11 +322,6 @@ func TestTheLaneCheckFailsClosedWithoutAReadableGrant(t *testing.T) {
 				t.Errorf("%s, %s: %v %q", item.name, harness, ok, reason)
 			}
 		}
-	}
-	// A record without the generation still grants (a lane's own record always has one; no guess either way).
-	env := laneHome(t, "lane-a", map[string]any{shared.GitGrantKey: []any{"reset-hard"}})
-	if reason, ok := verdict(t, HarnessCodex, env, harnessPayload(HarnessCodex, "git reset --hard")); !ok || reason != "" {
-		t.Errorf("no generation: %v %q", ok, reason)
 	}
 }
 
@@ -408,5 +414,118 @@ func TestAnUnknownHarnessIsAllowedWithADiagnostic(t *testing.T) {
 		Stdout: &stdout, Stderr: &stderr, Env: env})
 	if code != 0 || stdout.String() != "" || !strings.Contains(stderr.String(), "unknown harness") {
 		t.Errorf("%d %q %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// #478 review S1, S2, S4 and nits: line continuations, clustered shell options, checkout's tree-ish and whole-tree
+// forms, eval --, xargs, --attr-source.
+func TestLaneFormsReadsTheReviewedForms(t *testing.T) {
+	for command, want := range map[string]string{
+		"git -C /some/long/worktree \\\n  reset --hard":         shared.GitResetHard,
+		"git \\\n  push --force origin feat/x":                  shared.GitForcePush,
+		"git stash \\\n  drop":                                  shared.GitStashDrop,
+		"\\\n  git reset --hard":                                shared.GitResetHard,
+		"git clean \\\n\t-fd":                                   shared.GitClean,
+		"bash -euo pipefail -c 'git reset --hard HEAD~1'":       shared.GitResetHard,
+		"bash -eo pipefail -c 'git clean -f'":                   shared.GitClean,
+		"bash -euoc pipefail 'git stash drop'":                  shared.GitStashDrop,
+		"bash -o pipefail -O extglob -c 'git push -f'":          shared.GitForcePush,
+		"git checkout HEAD tools/x.go":                          shared.GitDiscard,
+		"git checkout HEAD~1 a.go b.go":                         shared.GitDiscard,
+		"git checkout ./":                                       shared.GitDiscard,
+		"git checkout :/":                                       shared.GitDiscard,
+		"git checkout --ours a.go":                              shared.GitDiscard,
+		"git checkout --theirs a.go":                            shared.GitDiscard,
+		"git checkout -2 a.go":                                  shared.GitDiscard,
+		"git checkout -3 a.go":                                  shared.GitDiscard,
+		"eval -- 'git reset --hard'":                            shared.GitResetHard,
+		"git branch | grep feat/ | xargs git branch -D":         shared.GitBranchDelete,
+		"git diff --name-only | xargs -I {} git checkout -- {}": shared.GitDiscard,
+		"xargs -n1 -P 4 git clean -f":                           shared.GitClean,
+		"git --attr-source HEAD reset --hard":                   shared.GitResetHard,
+	} {
+		forms, background, deep := LaneForms(command)
+		if !slices.Equal(forms, []string{want}) || background || deep {
+			t.Errorf("LaneForms(%q) = %v %v %v, want [%s]", command, forms, background, deep, want)
+		}
+	}
+	for _, command := range []string{
+		"git checkout -b feat/x origin/main", "git checkout -B feat/x origin/feat/x", "git checkout --orphan gh-pages",
+		"git checkout -b feat/x", "git checkout main", "git checkout --track origin/feat/x",
+		"git status \\\n  --short", "bash -euo pipefail -c 'git status'", "xargs git log",
+		"(( x = 1 << 2 ))\ngit status", "(( x = 1 << 2 ))\necho done",
+	} {
+		forms, background, deep := LaneForms(command)
+		if len(forms) > 0 || background || deep {
+			t.Errorf("LaneForms(%q) = %v %v %v, want nothing", command, forms, background, deep)
+		}
+	}
+	// A shift in ((...)) is no here-document: the lines after it are still read.
+	if forms, _, _ := LaneForms("(( x = 1 << 2 ))\ngit reset --hard"); !slices.Equal(forms, []string{shared.GitResetHard}) {
+		t.Errorf("after a shift: %v", forms)
+	}
+}
+
+// The headless check, a root's, keeps its reading of continuations and clustered options (#478: no root change).
+func TestTheRootsHeadlessReadingIsUnchanged(t *testing.T) {
+	for command, want := range map[string]string{
+		"codex exec hi":                         "codex exec",
+		"bash -c 'codex exec hi'":               "codex exec",
+		"bash -euo pipefail -c 'codex exec hi'": "",
+		"\\\n  codex exec hi":                   "",
+	} {
+		if got := Headless(command); got != want {
+			t.Errorf("Headless(%q) = %q, want %q", command, got, want)
+		}
+	}
+}
+
+// #478 review S6 and nit 9: Codex's shell tools by every name and key, null fields fail closed in a lane.
+func TestCodexShellCommandsAreReadByEveryNameAndKey(t *testing.T) {
+	env := laneHome(t, "lane-a", map[string]any{"generation": "g1", shared.GitGrantKey: []any{}})
+	for name, input := range map[string]string{
+		"shell_command, command":   `{"tool_name":"shell_command","tool_input":{"command":"git reset --hard"}}`,
+		"exec_command, cmd":        `{"tool_name":"exec_command","tool_input":{"cmd":"git reset --hard"}}`,
+		"exec_command, cmd argv":   `{"tool_name":"exec_command","tool_input":{"cmd":["bash","-lc","git reset --hard"]}}`,
+		"unified_exec, command":    `{"tool_name":"unified_exec","tool_input":{"command":"git reset --hard"}}`,
+		"an unknown name with cmd": `{"tool_name":"run_it","tool_input":{"cmd":"git reset --hard"}}`,
+	} {
+		if reason, _ := verdict(t, HarnessCodex, env, input); !strings.Contains(reason, "needed: reset-hard") {
+			t.Errorf("%s: %q", name, reason)
+		}
+	}
+	for name, input := range map[string]string{
+		"a null command":    `{"tool_name":"Bash","tool_input":{"command":null}}`,
+		"a null cmd":        `{"tool_name":"exec_command","tool_input":{"cmd":null}}`,
+		"a null tool_name":  `{"tool_name":null,"tool_input":{"command":"ls"}}`,
+		"a null tool_input": `{"tool_name":"Bash","tool_input":null}`,
+		"a shell, no key":   `{"tool_name":"shell_command","tool_input":{"workdir":"/x"}}`,
+		"a number command":  `{"tool_name":"Bash","tool_input":{"command":1}}`,
+	} {
+		if reason, ok := verdict(t, HarnessCodex, env, input); !ok || !strings.HasPrefix(reason, laneUnread) {
+			t.Errorf("%s: %v %q", name, ok, reason)
+		}
+	}
+	// agy: a null toolCall, name or CommandLine is refused too; Pi: a null command.
+	for harness, input := range map[string]string{
+		HarnessAgy + " toolCall":    `{"toolCall":null}`,
+		HarnessAgy + " CommandLine": `{"toolCall":{"name":"run_command","args":{"CommandLine":null}}}`,
+		HarnessPi + " command":      `{"command":null}`,
+	} {
+		adapter, _, _ := strings.Cut(harness, " ")
+		if reason, ok := verdict(t, adapter, env, input); !ok || !strings.HasPrefix(reason, laneUnread) {
+			t.Errorf("%s: %v %q", harness, ok, reason)
+		}
+	}
+	// Tools that run no shell command, and git status, still pass.
+	for name, input := range map[string]string{
+		"apply_patch":                 `{"tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n git reset --hard"}}`,
+		"an mcp tool":                 `{"tool_name":"mcp__x__y","tool_input":{"cmd":"git reset --hard"}}`,
+		"an unknown name, no command": `{"tool_name":"view_image","tool_input":{"path":"git.png"}}`,
+		"exec_command git status":     `{"tool_name":"exec_command","tool_input":{"cmd":"git status && make"}}`,
+	} {
+		if reason, ok := verdict(t, HarnessCodex, env, input); !ok || reason != "" {
+			t.Errorf("%s: %v %q", name, ok, reason)
+		}
 	}
 }

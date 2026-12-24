@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const mod = await import(`${root}/pi-packages/pi-loomatic-core/lane-guard.ts`);
-const { default: register, guardCommand, laneMarked, BASH_TOOL } = mod;
+const { default: register, guardCommand, laneMarked, callCommand, BASH_TOOL, JOB_TOOL } = mod;
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-lane-guard-"));
 const home = path.join(base, "home");
@@ -40,6 +40,8 @@ try {
 	assert.equal(laneMarked(lane()), true);
 	assert.equal(laneMarked({ LOOMATIC_LANE_GENERATION: "g1" }), true);
 	assert.equal(laneMarked(rootEnv), false);
+	assert.equal(callCommand(JOB_TOOL, { command: ["git", "it's"] }), "'git' 'it'\\''s'");
+	assert.equal(callCommand(BASH_TOOL, { command: ["git"] }), null, "bash takes a string only");
 
 	// Each form in a lane goes to the guard, as `--as=bg-guard pi` with {command, cwd}, and is blocked by its answer.
 	writeFileSync(loomux, guard(blockAnswer), { mode: 0o755 });
@@ -106,6 +108,16 @@ try {
 		const unread = await handlers.get("tool_call")({ toolName: BASH_TOOL, input: {} }, { cwd: base });
 		assert.equal(unread.block, true, "a bash call without a command is refused in a lane");
 		assert.equal(runs().length, 1);
+		// #478 review: job_run's command (a string or an argv) is judged too.
+		clear();
+		assert.deepEqual(await handlers.get("tool_call")({ toolName: JOB_TOOL,
+			input: { name: "clean", command: "git clean -fdx" } }, { cwd: base }), { block: true, reason: "GUARD SAYS NO" });
+		assert.deepEqual(await handlers.get("tool_call")({ toolName: JOB_TOOL,
+			input: { name: "srv", command: ["sh", "-c", "npm run dev &"] } }, { cwd: base }),
+			{ block: true, reason: "GUARD SAYS NO" });
+		assert.deepEqual(runs().map((run) => run.stdin.command), ["git clean -fdx", "'sh' '-c' 'npm run dev &'"]);
+		assert.equal((await handlers.get("tool_call")({ toolName: JOB_TOOL, input: { name: "x", command: 7 } },
+			{ cwd: base })).block, true, "a job_run without a readable command is refused in a lane");
 	} finally {
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
 		Object.assign(process.env, saved);

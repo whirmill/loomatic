@@ -1,5 +1,5 @@
 /**
- * Lane guard for Pi (#478, docs/pi-harness.md): in a delegated lane, a bash command that names git or holds an `&` is
+ * Lane guard for Pi (#478, docs/pi-harness.md): in a delegated lane, a bash or job_run command that names git or holds an `&` is
  * handed to the mux component's guard (`~/.local/bin/loomux --as=bg-guard pi`, the one the Claude Code, Codex and
  * Antigravity hooks run), which refuses a backgrounding `&` and a destructive git form the lane's record does not
  * grant; the call is blocked with its reason. It fails closed in a lane: without the binary, or when the guard cannot
@@ -12,6 +12,24 @@ import { inLane, loomuxPath, usableExecutable } from "./root-notify.ts";
 
 /** Pi's shell tool. */
 export const BASH_TOOL = "bash";
+/** loomatic-core's job tool: its command (a string run by sh -c, or an argv) runs as a loomux-job (#478 review). */
+export const JOB_TOOL = "job_run";
+
+/** A shell word quoted for sh (an argv joined back into a command line). */
+function shellQuote(word: string): string {
+	return `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/** The shell command a bash or job_run call runs; null when it names none it can read (a lane refuses it). */
+export function callCommand(toolName: string, input: unknown): string | null {
+	const command = (input as { command?: unknown } | undefined)?.command;
+	if (typeof command === "string") return command;
+	if (toolName === JOB_TOOL && Array.isArray(command) && command.length > 0 &&
+		command.every((word) => typeof word === "string")) {
+		return command.map(shellQuote).join(" ");
+	}
+	return null;
+}
 /** A command the guard may refuse: one naming git or holding an `&` (the hooks' prefilter, laneCandidates). */
 const CANDIDATE = /git|&/;
 /** Below the hooks' 10 s timeout. */
@@ -89,11 +107,11 @@ export function guardCommand(command: string, cwd: string, options: GuardOptions
 
 export default function (pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
-		if (event.toolName !== BASH_TOOL) return;
-		const command = (event.input as { command?: unknown } | undefined)?.command;
+		if (event.toolName !== BASH_TOOL && event.toolName !== JOB_TOOL) return;
 		const env = process.env;
 		if (env.LOOMUX_BG_GUARD === "0" || !laneMarked(env)) return;
-		if (typeof command !== "string") {
+		const command = callCommand(event.toolName, event.input);
+		if (command === null) {
 			return { block: true, reason: guardFailed(loomuxPath(env), "could not read the call") };
 		}
 		const reason = await guardCommand(command, ctx.cwd);
