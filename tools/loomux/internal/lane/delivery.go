@@ -749,7 +749,8 @@ func DropStaleCursors(lane, sendID string) {
 	})
 }
 
-// DropKeptCursors drops every caller's cursor of a lane on another machine, kept here: its pointer is gone.
+// DropKeptCursors drops every caller's cursor of a lane on another machine, kept here: its pointer is gone. An
+// advisor lane's told cursors go too (#470): a new lane of that name must not inherit their count.
 func DropKeptCursors(lane string) {
 	directory, err := LaneMeta(lane)
 	if err != nil {
@@ -758,6 +759,10 @@ func DropKeptCursors(lane string) {
 	timeout := lockTimeout()
 	RecordsLocked(&timeout, true, func() error {
 		DropCursors(directory, "")
+		told, _ := filepath.Glob(filepath.Join(globEscape(directory), ToldPrefix+"*"))
+		for _, path := range told {
+			os.Remove(path)
+		}
 		if os.Remove(directory) == nil {
 			os.Remove(filepath.Dir(directory))
 		}
