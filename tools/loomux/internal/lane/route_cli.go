@@ -85,7 +85,7 @@ func RouteMain(role string, one, asJSON bool) error {
 			return err
 		}
 		if !chains.Has(role) {
-			if class == ClassCoordinator {
+			if ExplicitOnly(class) {
 				return Fail("%s has no [roles.%s]: role %s starts on explicit --kind, --model and --effort, with no "+
 					"chain", path, role, role)
 			}

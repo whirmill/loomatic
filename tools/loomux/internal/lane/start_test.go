@@ -281,7 +281,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(models, map[string][]string{"writer": {""}, "review": {"claude-<model>"}, "ops": {""},
-		"coordinator": {""}}) {
+		"coordinator": {""}, "advisor": {""}}) {
 		t.Errorf("models %v", models)
 	}
 	raw := fileText(example)

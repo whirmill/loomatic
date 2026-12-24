@@ -53,6 +53,13 @@ func Status(all, asJSON bool) int {
 	if mine != "" {
 		sub, _ = CoordinatorLane(mine)
 	}
+	// An advisor lane reads its coordinator's state (#470): its status lists what its coordinator's would (the lanes
+	// whose coordinator is the pane its record names, forwarded ones and those under coordinator lanes included; --all:
+	// every lane), as that coordinator was told them, read-only: no pending start resolved, no warning, nothing written.
+	reader, readFor := false, ""
+	if advisor, record := CallerAdvisor(here); advisor != "" {
+		mine, sub, reader, readFor = "", nil, true, textOf(record.Value("coordinator"))
+	}
 	var records []treeRow
 	for _, pair := range LaneRecords(".lane") {
 		records = append(records, treeRow{name: pair.Lane, record: pair.Record})
@@ -70,7 +77,7 @@ func Status(all, asJSON bool) int {
 		}
 		records = append(kept, below...)
 	}
-	filtered := !(all || mine != "" || own == nil)
+	filtered := !(all || mine != "" || own == nil) || reader && !all
 	var shown []treeRow
 	for _, row := range records {
 		record := row.record
@@ -91,7 +98,11 @@ func Status(all, asJSON bool) int {
 			}
 			ours := jsonvalue.Truthy(coordinator) && jsonvalue.Eq(here.Own(PaneBackend(coordinator)).Value("pane_id"),
 				coordinator)
-			if !ours && !((orphaned || !jsonvalue.Truthy(coordinator)) && jsonvalue.Eq(workspace, own.Value("workspace_id"))) {
+			if reader {
+				ours = readFor != "" && jsonvalue.Eq(coordinator, readFor) && !record.Truthy("coordinator_machine")
+			}
+			if !ours && (reader || !((orphaned || !jsonvalue.Truthy(coordinator)) &&
+				jsonvalue.Eq(workspace, own.Value("workspace_id")))) {
 				continue
 			}
 		}
@@ -121,6 +132,9 @@ func Status(all, asJSON bool) int {
 	shown = treeOrder(shown)
 	listing := &ProcessListing{}
 	who := DeliveryCaller(nil)
+	if reader && callerName.MatchString(readFor) {
+		who = readFor // what its coordinator was told
+	}
 	type paneKey struct{ label, backend string }
 	panes := map[paneKey]map[string]bool{}
 	panesRead := map[paneKey]bool{}
@@ -213,6 +227,9 @@ func Status(all, asJSON bool) int {
 			job = situation.Job
 		}
 		toldResult, owed := deliveryOwed(assigned.Record.Value("delivered"), fresh, sha, situation, marker)
+		if AdviseRecord(record) && LaneName.MatchString(name) { // its own count, sent to or not (#470)
+			owed = adviceOwed(owed, name, who)
+		}
 		marks := []string{}
 		if row.orphaned {
 			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", jsonvalue.Str(row.coordinator)))
@@ -222,7 +239,7 @@ func Status(all, asJSON bool) int {
 		}
 		flags, warnings := LaneFlags(name, state, armed, fresh, resultFile, assigned.Sent())
 		marks = append(marks, flags...)
-		if mine != "" && (sub == nil || name == mine) {
+		if mine != "" && (sub == nil || name == mine) || reader {
 			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
 		}
 		heavyRows := []any{}
@@ -264,10 +281,12 @@ func Status(all, asJSON bool) int {
 	var forwardedWarnings []string
 	if Forwarded == nil && !(mine != "" && sub == nil) {
 		var coordinators map[string]bool // every pointer: --all, or no caller pane
-		if mine != "" || (own != nil && !all) {
+		if mine != "" || (own != nil && !all) || (reader && !all) {
 			coordinators = map[string]bool{}
 			if sub != nil {
 				coordinators[sub.Pane] = true
+			} else if reader {
+				coordinators[readFor] = true
 			} else {
 				coordinators[jsonvalue.Str(own.Value("pane_id"))] = true
 			}
@@ -277,7 +296,16 @@ func Status(all, asJSON bool) int {
 				}
 			}
 		}
-		found, warnings := StatusRows(coordinators)
+		var found []*jsonvalue.Object
+		var warnings []string
+		if reader { // read-only: no pending start resolved (no write, no SSH for it), no warning for the coordinator
+			found, warnings = pointerRows(coordinators)
+			for _, object := range found {
+				object.Set("warnings", []any{})
+			}
+		} else {
+			found, warnings = StatusRows(coordinators)
+		}
 		for _, object := range found {
 			rows = append(rows, object)
 			rowObjects = append(rowObjects, object)
@@ -545,6 +573,24 @@ func deliveryOwed(delivered any, fresh bool, sha string, situation *Verdict, mar
 		}
 	}
 	return toldResult, owed
+}
+
+// adviceOwed is an advisor lane's owed list: its untold decisions and alerts counted, in place of "checkpoint".
+func adviceOwed(owed []string, lane, who string) []string {
+	decisions, alerts := UntoldAdvice(lane, who)
+	kept := []string{}
+	for _, item := range owed {
+		if item != "checkpoint" {
+			kept = append(kept, item)
+		}
+	}
+	if decisions > 0 {
+		kept = append(kept, fmt.Sprintf("%d decision(s)", decisions))
+	}
+	if alerts > 0 {
+		kept = append(kept, fmt.Sprintf("%d alert(s)", alerts))
+	}
+	return kept
 }
 
 // LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed.

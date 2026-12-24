@@ -137,10 +137,13 @@ func ForwardRead(lane string, record *jsonvalue.Object, lines int) (int, error) 
 }
 
 // ForwardResult is `result` of a forwarded lane.
-func ForwardResultCommand(lane string, record *jsonvalue.Object, path string, lines int) (int, error) {
+func ForwardResultCommand(lane string, record *jsonvalue.Object, path string, lines int, noDeliver bool) (int, error) {
 	argv := []string{"result", lane}
 	if path != "" {
 		argv = append(argv, "--file", path)
+	}
+	if noDeliver { // a target before #470 refuses the flag: it never delivers an advisor's read
+		argv = append(argv, "--no-deliver")
 	}
 	return LaneCommand(lane, record, append(argv, "--lines", fmt.Sprint(lines)), nil, 0)
 }

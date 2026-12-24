@@ -56,6 +56,8 @@ type parsed struct {
 	route                                                                   int
 	closeArgs                                                               CloseArgs
 	lane, rerouteReason, file, source, putName, text, checkpointKind, topic string
+	checkpointsKind                                                         string
+	noDeliver                                                               bool
 	rerouteRoute, lines                                                     int
 	linesOpt, rerouteReasonOpt, rerouteRouteOpt, fileOpt, putNameOpt        *cli.Option
 	textArg, routeRoleArg                                                   *cli.Positional
@@ -144,8 +146,9 @@ func buildParser() *parsed {
 	p.kindOpt = begin.String(&p.kind, "the harness (required without --role)", "--kind").Choices(kinds...)
 	p.roleOpt = begin.String(&p.role, "take --kind, --model and --effort from this role's route in the routing table "+
 		"(${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml; any [roles.<name>] there, `lane route` lists them, or a "+
-		"built-in one: writer, review, ops, coordinator); explicit --model/--effort win and pin it, an explicit --kind "+
-		"must be the role's (coordinator without a route: explicit --kind, --model and --effort, all three); it walks "+
+		"built-in one: writer, review, ops, coordinator, advisor); explicit --model/--effort win and pin it, an explicit "+
+		"--kind must be the role's (coordinator or advisor without a route: explicit --kind, --model and --effort, all "+
+		"three); it walks "+
 		"the role's route chain, skipping an entry on a failed login check or a quota marker, always printed "+
 		"(FALLBACK:)", "--role").Metavar("ROLE")
 	p.routeOpt = begin.Int(&p.route, "with --role: start entry N of the role's route chain as it is (no walk)",
@@ -205,7 +208,7 @@ func buildParser() *parsed {
 	p.rerouteReasonOpt = again.String(&p.rerouteReason, "why, when its last outcome is no recorded quota or credit "+
 		"failure (else refused)", "--reason").Metavar("TEXT")
 
-	fetcher := p.command("fetch", "bring a lane's branch here from its machine, fast-forward only", true)
+	fetcher := p.command("fetch", "fast-forward a lane's branch here from its machine", true)
 	fetcher.Arg(&p.fetch.Lane, "lane", cli.One, "a lane on another machine, running or closed (a left-behind record)")
 	fetcher.String(&p.fetch.Branch, "the branch, when the lane name left several behind", "--branch").Metavar("B")
 	fetcher.String(&p.fetch.Machine, "the machine, when its records are on several", "--machine").Metavar("M")
@@ -240,6 +243,7 @@ func buildParser() *parsed {
 	p.resultLines = ResultLines
 	p.resultFileOpt = p.fileOpt
 	shown.Int(&p.resultLines, fmt.Sprintf("last N lines (default %d)", ResultLines), "--lines").Metavar("N")
+	shown.Flag(&p.noDeliver, "", "--no-deliver").Suppress() // an advisor's read, forwarded: nothing delivered (#470)
 
 	copier := p.command("put", "copy a local file into the lane's directory on its machine", true)
 	copier.Arg(&p.lane, "lane", cli.One, "")
@@ -266,7 +270,7 @@ func buildParser() *parsed {
 	requiredGroup(briefer, "[--writes WHAT | --read-only]", "(--writes WHAT | --read-only)")
 
 	p.watch.TimeoutMin = 60
-	watcher := p.command("watch", "wait on several lanes: the first event of any of them, at once", true)
+	watcher := p.command("watch", "wait on several lanes: the first event of any, at once", true)
 	watcher.Args(&p.watch.Lanes, "lanes", cli.Any, "the lanes (or --mine)")
 	watcher.Flag(&p.watch.Mine, "every open lane whose coordinator is your pane, here and on other machines, the "+
 		"lanes you start or first send to while it runs included, the closed ones dropped (one watch per "+
@@ -284,7 +288,13 @@ func buildParser() *parsed {
 	p.fileOpt2(mark)
 	mark.String(&p.checkpointKind, "summary (default: news a watch may batch), question (the coordinator must "+
 		"decide; you go on) or alert (something broke or is at risk): a question or an alert wakes every watch at "+
-		"once", "--kind").Choices(CheckpointKinds...)
+		"once; decision (an advisor lane's only, with alert: the owner's words, quoted)", "--kind").
+		Choices(CheckpointKinds...)
+
+	logged := p.command("checkpoints", "print a lane's checkpoint log, read on the lane's machine", true)
+	logged.Arg(&p.lane, "lane", cli.One, "")
+	logged.String(&p.checkpointsKind, "only the checkpoints of this kind", "--kind").Choices(CheckpointKinds...)
+	logged.Flag(&p.asJSON, "print the checkpoints as JSON", "--json")
 
 	p.days = PruneDays
 	pruner := p.command("prune", "remove this machine's closed-lane archives older than N days", true)
@@ -447,10 +457,33 @@ func Main(argv []string, backend string) int {
 	if command == "help" {
 		return ShowHelp(p.topic)
 	}
+	if refusal := AdvisorRefusal(command); refusal != "" {
+		fmt.Fprintf(stderr, "%s %s: %s\n", Tool, command, refusal)
+		return 1
+	}
 	if code, done := p.plainCommand(command); done {
 		return code
 	}
 	return p.sendOrWait(command)
+}
+
+// AdvisorCommands are the commands an advisor lane runs (#470): lane's read commands and checkpoint.
+var AdvisorCommands = []string{"status", "read", "result", "checkpoints", "route", "locate", "help", "checkpoint"}
+
+// AdvisorRefusal is why command is refused in the caller's pane ("" when it is not): inside an advisor lane (class
+// advise, CallerAdvisor) only AdvisorCommands run. A role check like StartRole's, no
+// boundary: an advisor pulls what it reads and drives nothing.
+func AdvisorRefusal(command string) string {
+	if contains(AdvisorCommands, command) {
+		return ""
+	}
+	lane, _ := CallerAdvisor(nil)
+	if lane == "" {
+		return ""
+	}
+	return fmt.Sprintf("refused inside advisor lane %s (class %s): an advisor runs only lane's read commands (%s) "+
+		"and checkpoint (a decision or an alert); it arms no wait or watch and drives no lane; nothing was done",
+		lane, ClassAdvise, strings.Join(AdvisorCommands[:len(AdvisorCommands)-1], ", "))
 }
 
 // usageError prints a parser.error of the top parser: exit 2.

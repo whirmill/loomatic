@@ -148,6 +148,10 @@ func SendOrWait(args *SendArgs) (int, error) {
 		return 1, nil
 	}
 	snapshot := StartRecord(args.Lane)
+	if args.CloseOnDone && (AdviseRecord(snapshot) || AdviseRecord(remote)) {
+		return 0, Fail("--close-on-done is refused for an advisor lane (class %s): an advisor stays open between "+
+			"consultations; end it with %s close %s; nothing was sent or armed", ClassAdvise, Tool, args.Lane)
+	}
 	UseRecord(snapshot)
 	view := &View{Target: args.Lane, Who: who}
 	if remote == nil {

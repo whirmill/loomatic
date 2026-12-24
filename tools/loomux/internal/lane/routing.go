@@ -526,9 +526,15 @@ func checkedClass(where, role string, value any) (string, string, any, error) {
 	case role == ReviewRole && class != ClassReview:
 		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role, ClassReview,
 			class)
+	case role == AdvisorRole && class != ClassAdvise:
+		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role, ClassAdvise,
+			class)
 	case class == ClassCoordinator && role != CoordinatorRole:
 		return "", "", nil, Fail("%s: class %s is role %s's alone (one coordinator role); give role %s another class",
 			where, ClassCoordinator, CoordinatorRole, role)
+	case class == ClassAdvise && role != AdvisorRole:
+		return "", "", nil, Fail("%s: class %s is role %s's alone (one advisor role); give role %s another class",
+			where, ClassAdvise, AdvisorRole, role)
 	}
 	rest := entry.Copy()
 	for _, key := range roleKeys {

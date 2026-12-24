@@ -50,8 +50,16 @@ func WatchSpec(lane string, view *View) *jsonvalue.Object {
 	if spec == nil {
 		checkpoints = jsonvalue.NewObject("lane", lane, "file", nil, "pattern", CheckpointPat, "log", 0, "lines", 0)
 	}
+	baseline := spec == nil
+	if AdviseLane(lane) { // every checkpoint after those this caller was told, sent to or not (#470)
+		who := Caller
+		if view != nil {
+			who = view.Who
+		}
+		checkpoints, baseline = AdviseSpec(lane, who), false
+	}
 	return jsonvalue.NewObject("lane", lane, "file", strOrNone(file), "marker", kept,
-		"result_unsettled", ResultUnsettledOf(marker), "checkpoints", checkpoints, "baseline", spec == nil,
+		"result_unsettled", ResultUnsettledOf(marker), "checkpoints", checkpoints, "baseline", baseline,
 		"notice", true)
 }
 
@@ -75,9 +83,11 @@ func SpecTracker(spec *jsonvalue.Object) (*Tracker, error) {
 	if spec.Truthy("file") {
 		path = expandUser(jsonvalue.Str(spec.Value("file")))
 	}
+	lane := jsonvalue.Str(spec.Value("lane"))
 	options := TrackerOptions{NotOwed: !jsonvalue.Truthy(given.Value("time")), Notice: spec.Truthy("notice"),
-		ResultUnsettled: &unsettled, QuietS: numberOf(spec.Value("quiet_s")), IdleS: numberOf(spec.Value("idle_s"))}
-	tracker, err := NewTracker(jsonvalue.Str(spec.Value("lane")), path, marker, options)
+		ResultUnsettled: &unsettled, QuietS: numberOf(spec.Value("quiet_s")), IdleS: numberOf(spec.Value("idle_s")),
+		Listening: AdviseLane(lane)}
+	tracker, err := NewTracker(lane, path, marker, options)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +95,11 @@ func SpecTracker(spec *jsonvalue.Object) (*Tracker, error) {
 		tracker.Baseline()
 	}
 	return tracker, nil
+}
+
+// AdviseLane is whether lane is an advisor lane this machine runs (class advise in its start record here, #470).
+func AdviseLane(lane string) bool {
+	return LaneName.MatchString(lane) && AdviseRecord(StartRecord(lane))
 }
 
 // numberOf is a JSON number as a float (nil for anything else, a bool included).
@@ -842,7 +857,8 @@ func (w *Watch) ended(events []watchEvent) (string, int) {
 	text := strings.Join(messages, "\n") + tail
 	settled := map[string]bool{}
 	for _, item := range w.told {
-		if item.kind == "settled" || item.kind == "gone" || (item.kind == "result" && contains(SettledStates, item.state)) {
+		if item.kind == "gone" || (item.kind == "settled" || item.kind == "result" && contains(SettledStates,
+			item.state)) && !AdviseLane(item.lane) { // an open advisor lane is followed on (#470)
 			settled[item.lane] = true
 		}
 	}

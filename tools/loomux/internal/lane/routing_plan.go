@@ -296,7 +296,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return nil, err
 	}
 	chain, routed := chains.Of[role]
-	if !routed && class == ClassCoordinator {
+	if !routed && ExplicitOnly(class) {
 		return explicitPlan(args, role, path)
 	}
 	if !isFile(path) {

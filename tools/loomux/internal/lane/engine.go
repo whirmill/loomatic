@@ -38,6 +38,9 @@ type Observation struct {
 	Failure         string
 	Dialog          string
 	ResultUnsettled bool
+	// Listening: an advisor lane a wait or watch follows (#470): a delivered result never hides a checkpoint recorded
+	// after it, and it never settles unless a consultation's result is owed
+	Listening bool
 }
 
 // NewObservation is Look(state) with its defaults.
@@ -67,7 +70,8 @@ func HarnessError(lines []string) string {
 
 // Judge is the lane's outcome, by precedence.
 func Judge(look Observation) Verdict {
-	if look.Result != "" && !(look.Delivered && look.ResultUnsettled) {
+	if look.Result != "" && !(look.Delivered && look.ResultUnsettled) &&
+		!(look.Listening && look.Delivered && len(look.Checkpoints) > 0) {
 		return Verdict{OutcomeResult, !look.Delivered, look.Result, nil}
 	}
 	if len(look.Checkpoints) > 0 {
@@ -85,7 +89,8 @@ func Judge(look Observation) Verdict {
 	if !contains(SettledStates, look.State) {
 		return Verdict{OutcomeWorking, false, look.State, nil}
 	}
-	if !look.Owed {
+	if !look.Owed || look.Listening && (!look.HasFile || look.Delivered) {
+		// an advisor lane owing no consultation's result (#470): the owner's turns in its pane are no outcome
 		return Verdict{OutcomeIdle, false, look.State, nil}
 	}
 	once := func(kind Outcome) bool { return !look.Reported[string(kind)] }
@@ -199,6 +204,9 @@ type Tracker struct {
 	// HoldFirm is a hold of a send whose submission has no answer yet (between Begin and Submit): the lane seen working
 	// or blocked is then still the send before's turn, so only the hold's end lifts it.
 	HoldFirm bool
+	// Listening is a wait's or watch's tracker of an advisor lane (#470): it keeps following it once its result was
+	// delivered, for the decision or alert it records next.
+	Listening bool
 }
 
 // HoldSend sets the tracker's resume guard for the send marker holds, read at now (ResumeHold): a firm one while its
@@ -217,6 +225,7 @@ type TrackerOptions struct {
 	QuietS, IdleS   *float64
 	Notice          bool
 	ResultUnsettled *bool
+	Listening       bool
 }
 
 // NewTracker follows lane with its result file path and marker.
@@ -226,7 +235,8 @@ func NewTracker(lane, path string, marker *jsonvalue.Object, options TrackerOpti
 		return nil, err
 	}
 	t := &Tracker{Lane: lane, Path: path, Marker: marker, Backend: backend, Owed: !options.NotOwed,
-		NoticeOn: options.Notice, seedQuiet: options.QuietS, seedIdle: options.IdleS, Fresh: true}
+		NoticeOn: options.Notice, seedQuiet: options.QuietS, seedIdle: options.IdleS, Fresh: true,
+		Listening: options.Listening}
 	if spec, ok := marker.Value("checkpoints").(*jsonvalue.Object); ok && (spec.Truthy("lane") || spec.Truthy("file")) {
 		t.Spec = spec
 	}
@@ -477,7 +487,7 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 	look := Observation{State: t.State, Error: t.Error, HasFile: t.Path != "", Result: result, Delivered: delivered,
 		Checkpoints: texts, Owed: t.Owed, QuietS: t.QuietS(now), Reported: copySet(t.Reported), Screen: t.Screen,
 		Job: t.Job, GraceS: IdleGraceS, IdleS: t.IdleS(now), Notice: t.NoticeOn, NoticeS: JobNoticeS,
-		ResultUnsettled: t.ResultUnsettled}
+		ResultUnsettled: t.ResultUnsettled, Listening: t.Listening}
 	if contains(SettledStates, t.State) {
 		look.Failure = t.Note
 	}

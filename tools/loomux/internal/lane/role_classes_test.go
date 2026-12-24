@@ -57,7 +57,7 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 		len(chains.Get("audit")) != 3 {
 		t.Fatalf("%+v", chains)
 	}
-	if known := strings.Join(chains.Known(), ","); known != "engineer,audit,research,writer,review,ops,coordinator" {
+	if known := strings.Join(chains.Known(), ","); known != "engineer,audit,research,writer,review,ops,coordinator,advisor" {
 		t.Error(known)
 	}
 	// A table written before classes loads unchanged: the built-in names take their classes.
@@ -77,8 +77,8 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 	}
 	for _, test := range [][2]string{
 		{"[roles.engineer]\nclass = \"builder\"\nkind = \"codex\"\n",
-			"[roles.engineer]: class must be one of coordinator, write, read, review, not 'builder'"},
-		{"[roles.engineer]\nclass = 1\nkind = \"codex\"\n", "class must be one of coordinator, write, read, review, not 1"},
+			"[roles.engineer]: class must be one of coordinator, write, read, review, advise, not 'builder'"},
+		{"[roles.engineer]\nclass = 1\nkind = \"codex\"\n", "class must be one of coordinator, write, read, review, advise, not 1"},
 		{"[roles.engineer]\nkind = \"codex\"\n", "[roles.engineer]: role engineer has no class: add class = \"<class>\""},
 		{"[roles.engineer]\nclass = \"write\"\nabout = 1\nkind = \"codex\"\n", "about must be one line of text, not 1"},
 		{"[roles.engineer]\nclass = \"write\"\nabout = \"two\\nlines\"\nkind = \"codex\"\n", "about must be one line of text"},
@@ -103,7 +103,7 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 			"\n[roles.audit]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
 			"vendor anthropic (role engineer's route 1, claude) is not covered: role audit's chain"},
 		{"[[billing.listed]]\nrole = \"ghost\"\nprovider = \"p\"\nmodel = \"m\"\n\n" + classesTable,
-			"listed role ghost is unknown (known: engineer, audit, research, writer, review, ops, coordinator)"},
+			"listed role ghost is unknown (known: engineer, audit, research, writer, review, ops, coordinator, advisor)"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
 			t.Errorf("%q: %v", test[0], err)
@@ -223,7 +223,7 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		{[]string{"--role", "audit", "--author", "anthropic", "--route", "1"}, "--route 1: route 1 of role audit's chain " +
 			"in " + l.base + "/config/loomux/routing.toml (claude / claude-opus-5-5 / high) is of the authors' vendor anthropic"},
 		{[]string{"--role", "reviewer"}, "unknown role 'reviewer': " + l.base + "/config/loomux/routing.toml declares no " +
-			"[roles.reviewer] (roles: engineer, audit, research, writer, review, ops, coordinator)"},
+			"[roles.reviewer] (roles: engineer, audit, research, writer, review, ops, coordinator, advisor)"},
 	} {
 		done := l.start("aud-z", append(test.flags, "--cwd", l.cwd), table)
 		if done.code != 1 || !strings.Contains(done.stderr, test.words) || exists(l.lanes()+"/aud-z/.meta/lane.json") {
@@ -299,7 +299,7 @@ func TestRouteListsTheRolesWithTheirClassAndAbout(t *testing.T) {
 	}
 	if ghost := l.lane([]string{"route", "ghost"}, table); ghost.code != 1 || !strings.Contains(ghost.stderr,
 		"unknown role 'ghost': "+path+" declares no [roles.ghost] (roles: engineer, audit, research, writer, review, "+
-			"ops, coordinator)") {
+			"ops, coordinator, advisor)") {
 		t.Error(ghost)
 	}
 }

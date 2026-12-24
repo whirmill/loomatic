@@ -27,7 +27,7 @@ const (
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
 	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true, "locate": true,
-	"clone": true, "env-files": true, "cleanup": true}
+	"clone": true, "env-files": true, "cleanup": true, "checkpoints": true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
