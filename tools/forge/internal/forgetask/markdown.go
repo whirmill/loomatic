@@ -1,6 +1,10 @@
 package forgetask
 
-// What of a PR body's Markdown GitHub reads closing keywords in.
+// What of a PR body's Markdown GitHub reads closing keywords in. This is not a Markdown parser: where a shape is
+// ambiguous without one, more is hidden, since a Status left unmoved is set by hand and an unrelated issue must not
+// move. Accepted misses: a keyword on a line indented four columns or more (nested list lines too); after an indented
+// literal fence or "<!--"; after a line dedented below its fence, or an unclosed fence in a list item; and between a
+// literal "<!--" in prose and a later "-->".
 
 import (
 	"regexp"
@@ -14,14 +18,19 @@ var (
 	fenceClose = regexp.MustCompile("^([ \\t]*(?:>[ \\t]*)*)(`{3,}|~{3,})[ \\t]*$")
 	// blockStart is a line no inline code span continues into: blank, a heading, a list item or a comment.
 	blockStart = regexp.MustCompile(`^[ \t]*(?:$|#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d{1,9}[.)][ \t]|<!--)`)
+	// indentedLine is a line of an indented code block, also inside a quote.
+	indentedLine = regexp.MustCompile(`(?m)^(?:[ ]{0,3}>[ \t]?)*(?: {4}| {0,3}\t).*$`)
 )
 
 // removedMark stands for a removed span, so the text around it never joins into a keyword and its number.
 const removedMark = "\x00"
 
-// renderedText is the body without its fenced code blocks, inline code spans and HTML comments, where GitHub reads no
-// closing keyword.
-func renderedText(body string) string {
+// renderedText is the body without its code blocks, inline code spans and HTML comments, where GitHub reads no closing
+// keyword.
+func renderedText(body string) string { return indentedLine.ReplaceAllString(withoutSpans(body), "") }
+
+// withoutSpans is the body without its fenced code blocks, inline code spans and HTML comments.
+func withoutSpans(body string) string {
 	text := strings.ReplaceAll(body, "\r\n", "\n")
 	var out strings.Builder
 	for index := 0; index < len(text); {
@@ -38,13 +47,21 @@ func renderedText(body string) string {
 			out.WriteString(rest[:2])
 			index += 2
 		case strings.HasPrefix(rest, "<!--"):
+			before := text[strings.LastIndexByte(text[:index], '\n')+1 : index]
+			opensLine := pyStrip(before) == ""
 			if end := strings.Index(rest[2:], "-->"); end >= 0 {
+				length := 2 + end + len("-->")
+				// Only a comment block spans blocks. Any other "<!--" is literal there, and pairing it with a later
+				// "-->" could expose a code block's content.
+				if (!opensLine || columns(before) > 3) && breaksParagraph(rest[:length]) {
+					return out.String()
+				}
 				out.WriteString(removedMark)
-				index += 2 + end + len("-->")
+				index += length
 				continue
 			}
 			// Never closed: opening its line it hides the rest, inside one it is literal text.
-			if pyStrip(text[strings.LastIndexByte(text[:index], '\n')+1:index]) == "" {
+			if opensLine {
 				return out.String()
 			}
 			out.WriteString("<!--")
@@ -64,6 +81,35 @@ func renderedText(body string) string {
 		}
 	}
 	return out.String()
+}
+
+// columns is the column the leading whitespace and quote or list markers in text end at, a tab reaching the next
+// multiple of four.
+func columns(text string) int {
+	column := 0
+	for _, char := range text {
+		if char == '\t' {
+			column += 4 - column%4
+		} else {
+			column++
+		}
+	}
+	return column
+}
+
+// breaksParagraph reports a later line of span that no inline span continues into.
+func breaksParagraph(span string) bool {
+	for _, line := range strings.Split(span, "\n")[1:] {
+		if endsParagraph(line) {
+			return true
+		}
+	}
+	return false
+}
+
+func endsParagraph(line string) bool {
+	_, _, fence := opensFence(line)
+	return fence || blockStart.MatchString(line)
 }
 
 // lineAt is the line starting at index and where the next one starts.
@@ -98,9 +144,15 @@ func fencedBlock(text string, index int) (int, bool) {
 		if quoted && !strings.HasPrefix(strings.TrimLeft(line, " \t"), ">") {
 			return next, true
 		}
+		// Dedented below its opener, a line may have left the list item that held the block, or the opener was
+		// indented code: what follows could be a new block, so hide the rest.
+		indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+		if !quoted && pyStrip(line) != "" && columns(indent) < columns(prefix) {
+			return len(text), true
+		}
 		// The same character, at least as long, and not indented into the block's content.
 		if match := fenceClose.FindStringSubmatch(line); match != nil && strings.HasPrefix(match[2], fence) &&
-			len(match[1]) <= len(prefix)+3 {
+			columns(match[1]) <= columns(prefix)+3 {
 			return after, true
 		}
 		next = after
@@ -120,8 +172,7 @@ func codeSpanEnd(text string, index, run int) (int, bool) {
 				return index, true
 			}
 		case '\n':
-			line, _ := lineAt(text, index+1)
-			if _, _, fence := opensFence(line); fence || blockStart.MatchString(line) {
+			if line, _ := lineAt(text, index+1); endsParagraph(line) {
 				return 0, false
 			}
 			index++

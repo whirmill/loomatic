@@ -60,6 +60,33 @@ func TestBodyClosingNumbersReadsOnlyWhatGitHubWouldLink(t *testing.T) {
 		"backtick in a comment":      {"<!-- ` --> Closes #8 `", []int{8}},
 		"fence in a comment":         {"<!-- ``` -->\nCloses #8", []int{8}},
 		"comment opener in a fence":  {"```\n<!--\n```\nCloses #8", []int{8}},
+
+		// Fence indentation is counted in columns, a tab reaching the next multiple of four.
+		"tab-indented run is content":     {"```\n\t```\nCloses #7\n```\nCloses #8", []int{8}},
+		"space and tab run is content":    {"```\n \t```\nCloses #7\n```\nCloses #8", []int{8}},
+		"two tabs in a quote are content": {"> ```\n>\t\t```\n> Closes #7\n> ```\nCloses #8", []int{8}},
+		"one tab in a quote closes":       {"> ```\n>\t```\n> Closes #7\n", []int{7}},
+		"tab closes under a list item":    {"- ```\n  x\n\t```\nCloses #8", []int{8}},
+
+		// Ambiguous without a block parser: the rest is hidden, a missed Status being the safe failure.
+		"indented literal fence":          {"Example:\n\n    ```\n\n```\nCloses #7\n```\n", none},
+		"bare fence after a list's fence": {"- ```\n```\nCloses #7\n```\n", none},
+		"dedented under a list item":      {"- item\n\n  ```\n```\nCloses #7\n```\n", none},
+		"prose opener, arrow in a fence":  {"an arrow <!-- here\n\n```\na --> b\nCloses #7\n```\n", none},
+		"prose opener, arrow in a tilde":  {"an arrow <!-- here\n~~~\na --> b\nCloses #7\n~~~\n", none},
+
+		"unindented line ends a list's fence": {"- ```\nfoo\n  ```\nCloses #7\n  ```\n", none},
+		"indented opener, arrow in a fence":   {"Example:\n\n    <!--\n\n```\na --> b\nCloses #7\n```\n", none},
+		"comment block may hold a fence":      {"<!--\n```\n-->\nCloses #8", []int{8}},
+
+		// Indented code.
+		"indented code block":       {"Example:\n\n    Closes #7\n\nCloses #8", []int{8}},
+		"tab-indented code block":   {"Example:\n\n\tCloses #7\n", none},
+		"spaces and tab indented":   {"Example:\n\n  \tCloses #7\n", none},
+		"indented code in a quote":  {">     Closes #7\n", none},
+		"indented nested list line": {"- a\n    - Closes #7\n", none},
+		"three spaces are no code":  {"   Closes #7", []int{7}},
+		"quoted text is read":       {"> Closes #7", []int{7}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			data, err := json.Marshal(map[string]string{"body": c.body})
