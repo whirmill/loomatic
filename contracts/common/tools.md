@@ -1,18 +1,13 @@
 ## Tools
 
-Load an applicable skill before use. Shell first, with bounded output (`rg -l`/`-c`/`-m N`,
-`| head`, quiet/porcelain flags): rg/fd to search, `fzf --filter Q` for
-fuzzy names, no TUIs (batch flags or tell the user), jq and mikefarah/yq
-for JSON/YAML/TOML, ast-grep for structural search and rewrites. Plain CLIs
-with JSON/noninteractive flags: uv honoring the lockfile, ShellCheck, `shfmt -d`
-and actionlint on changed shell/workflows; static analyzers with local rules only,
-never remote rule registries or `--config auto`.
-No extra or updated tools, skills, MCPs, plugins or hooks without an identified
-gap and explicit authorization; service
-tooling stays project-scoped and connectors grant no external write. safe-run
-and read-only rules are no sandbox or confidentiality boundary. Login, account,
-credential and billing changes belong to the user.
-Write shell-neutral commands: quote `* ? [ ]` and URLs, avoid unquoted `$var`
-splitting, 0-based arrays and `path`/`status`, or use `bash -c`. Never
-background with `&`: launch with loomux tools in Rex/Herdr (Processes), else
-the harness's background mode.
+Load applicable skills first. Shell first, with bounded output (`rg -l`/`-c`/`-m N`, `| head`,
+quiet/porcelain flags): rg/fd search, `fzf --filter Q` fuzzy names, no TUIs (batch flags or tell
+the user), jq/mikefarah yq for JSON/YAML/TOML, ast-grep for structural search/rewrites. Plain
+CLIs with JSON/batch flags: uv honoring the lockfile, ShellCheck, `shfmt -d` and actionlint on
+changed shell/workflows; analyzers use local rules only, never remote registries or
+`--config auto`. No new or updated tools, skills, MCPs, plugins or hooks without a named gap and
+explicit authorization; service tooling is project-scoped; connectors grant no external write.
+safe-run/read-only rules are no sandbox or secrecy boundary. Login, account, credential and
+billing changes belong to the user. Shell-neutral commands: quote `* ? [ ]` and URLs; no
+unquoted `$var` splitting, 0-based arrays or `path`/`status`, else `bash -c`. Never background
+with `&`; outside Rex/Herdr use background mode.

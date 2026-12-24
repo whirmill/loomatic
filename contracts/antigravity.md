@@ -1,4 +1,4 @@
-# Antigravity CLI root working contract
+# Antigravity CLI contract
 
 Native Antigravity CLI (`agy`) on the user's Google account {{runtime.antigravity}}; check with /model and
 /usage. Never connect a Google Cloud project, Pay As You Go, AI credits, API

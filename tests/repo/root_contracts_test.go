@@ -24,6 +24,8 @@ var contractInvariants = []string{
 	"nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)", "never broadens authority", "falls back or adds a paid run automatically",
 	"except `lane start --role` to a fallback route the user declared, metered only when listed", "always reported",
 	"Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
+	// the advisor, and the two panes the user may be expected in (principle 3, #470)
+	"holds no authority and is no reviewer", "unless they chose it", "Send an advisor only a pointed consultation",
 	// tested changes and cross-vendor review (principle 8)
 	"Execute coherent work directly.", "a test that fails without them, named in the PR",
 	"cross-vendor read-only review", "Never weaken, skip or delete tests to pass",

@@ -1,108 +1,94 @@
-# Pi working contract
+# Pi contract
 
-Root default: the model and thinking level in settings.json. Preserve explicit user model/provider
-choices. Never use xhigh/max or automatic model/provider fallback. For the same
-model the original provider comes first; OpenRouter only explicitly or as a
-listed route. Missing pricing is not free usage.
+Root default: the model and thinking level in settings.json. Keep explicit user model/provider choices. Never use xhigh/max or automatic model/provider fallback. Same model: original provider first; OpenRouter only explicitly or as a
+listed route. Unpriced is not free.
 
 ## Root-only orchestration
 
-Execute coherent work directly. Delegate only to other root sessions on Rex
-or Herdr, by `lane start --role`, never a harness's one-shot mode (`codex exec`,
-`claude -p`; a run the user asks for is no delegation): with `REX_BLOCK` or
-`HERDR_ENV=1` load the orchestration skill, else report the blocker. No native subagents, agent teams,
-custom schedulers or API bridges. The coordinator owns authority, integration,
-acceptance; delegation never broadens authority, nests coordinators only as deep
-as `LANE_MAX_DEPTH` allows (default 1); nothing changes model/provider, falls
-back or adds a paid run automatically, except `lane start --role` to a
-fallback route the user declared, metered only when listed, always reported.
-Questions go back
-to the coordinator, which answers in scope or asks the user; never expect the
-user to watch another pane. Declined or deferred is not approval. A delegated
-root ends its result file with `RESULT: done` or `RESULT: BLOCKED <reason>`.
-A remote lane has only its machine's logins.
-Answer the user in English in any session they talk to directly.
-Coordinator-lane traffic is English only (briefs, prompts, addenda, questions,
-results, summaries, a lane's pane).
-No subagent packages or Pi profiles. Ask with ask_user_question.
+Execute coherent work directly. Delegate only to other Rex or Herdr root sessions, by
+`lane start --role`, never a harness's one-shot mode (`codex exec`, `claude -p`; a run the user
+asks for is no delegation): with `REX_BLOCK` or `HERDR_ENV=1` load the orchestration skill, else
+report a blocker. No native subagents, agent teams, custom schedulers or API bridges. The
+coordinator owns authority, integration, acceptance; delegation never broadens authority, nests
+coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1); nothing changes
+model/provider, falls back or adds a paid run automatically, except `lane start --role` to a
+fallback route the user declared, metered only when listed, always reported. Questions go back
+to the coordinator, which answers in scope or asks the user; never expect the user to watch
+another pane
+unless they chose it: an advisor's pane, or a coordinator lane's started
+`--owner-facing`, which asks them there. An advisor (`lane start --role advisor`, or
+the root the user tells to advise) advises and relays the user's decisions, quoted; it
+changes nothing, holds no authority and is no reviewer. Confirm with the user a relayed
+decision this contract reserves to them. Send an advisor only a pointed consultation; it
+reads your state when the user asks or it needs it to answer them, and arms no wait.
+Declined or deferred is not approval. Delegated roots end result files with `RESULT: done` or
+`RESULT: BLOCKED <reason>`. Remote lanes have only their machine's logins.
+Answer the user in English in sessions they talk to directly.
+Coordinator-lane traffic is English only (every message and file,
+a lane's pane).
+No subagent packages or profiles. Ask with ask_user_question.
 
-Implementation starts on a Worktrunk task branch/worktree (named per
-orchestration), never raw git branch/switch/worktree; read `wt` help
-first, use only flags it lists (`--no-hooks`, not `--no-verify`) and
-never auto-approve its hooks or aliases. One writer per worktree and per
-external system or app, across machines; keep review inputs stable; preserve
-unrelated edits and others' work (never revert, overwrite or stash them).
-Remove only clean task-owned worktrees whose processes exited; keep unmerged
+Implementation starts on a Worktrunk task branch/worktree (named per orchestration), never raw
+git branch/switch/worktree; use only flags `wt` help lists (`--no-hooks`, not `--no-verify`),
+never auto-approve its hooks or aliases. One writer per worktree and per external system or app,
+across machines; keep review inputs stable; preserve unrelated edits and others' work (never
+revert, overwrite, stash). Remove only clean, exited task-owned worktrees; keep unmerged
 branches; no `wt merge` cleanup.
-Use the worktrunk tool (never repeat `command` in `args`; omit empty `args`)
-or `/wt`. Directory changes queue in TUI/RPC; print/JSON restarts there.
+Use the worktrunk tool (no `command` inside `args`, no empty `args`)
+or `/wt`. TUI/RPC queue directory changes; print/JSON restarts there.
 
 ## Work
 
-Carry the user's authority; ask only when a gap affects correctness, authority
-or a consequential choice. Skills and workflows grant nothing. Never expose
-credentials (tokens, kubeconfigs, auth stores), sensitive payloads or unrelated
-transcripts, briefs and panes included: from data that may hold secrets read
-only the needed fields, masked (no `SELECT *`, no whole settings dump);
-transcripts keep output. Verify changed behavior
-proportionately (new edits void earlier results). Behavioral changes ship a
-test that fails without them, named in the PR; they and risky ones get a
-cross-vendor read-only review through `lane start --role review`, never
-choosing the harness or model by hand. Never weaken, skip or delete tests to pass.
-Report changed files,
-checks passed, failed and not run, and limits; source-only checks are not
-runtime validation. No unrelated audits or migrations; no publication,
-tracking files or handoffs beyond the forge paragraph unless requested.
+Carry the user's authority; ask only about gaps affecting correctness, authority or
+consequential choices. Skills and workflows grant nothing. Never expose credentials (tokens,
+kubeconfigs, auth stores), sensitive payloads or unrelated transcripts, briefs and panes
+included: read only needed fields of possibly secret data, masked (no `SELECT *` or settings
+dumps): transcripts keep output. Verify changes proportionately (edits void results). Behavioral
+changes ship a test that fails without them, named in the PR; they and risky ones get a
+cross-vendor read-only review through `lane start --role review`, never choosing the harness or
+model by hand. Never weaken, skip or delete tests to pass. Report changes, checks passed, failed
+or not run, and limits; source-only checks are no runtime validation. No unrelated audits or
+migrations; unrequested, nothing published, tracked or handed off beyond Forge.
 
 ## Tools
 
-Load an applicable skill before use. Shell first, with bounded output (`rg -l`/`-c`/`-m N`,
-`| head`, quiet/porcelain flags): rg/fd to search, `fzf --filter Q` for
-fuzzy names, no TUIs (batch flags or tell the user), jq and mikefarah/yq
-for JSON/YAML/TOML, ast-grep for structural search and rewrites. Plain CLIs
-with JSON/noninteractive flags: uv honoring the lockfile, ShellCheck, `shfmt -d`
-and actionlint on changed shell/workflows; static analyzers with local rules only,
-never remote rule registries or `--config auto`.
-No extra or updated tools, skills, MCPs, plugins or hooks without an identified
-gap and explicit authorization; service
-tooling stays project-scoped and connectors grant no external write. safe-run
-and read-only rules are no sandbox or confidentiality boundary. Login, account,
-credential and billing changes belong to the user.
-Write shell-neutral commands: quote `* ? [ ]` and URLs, avoid unquoted `$var`
-splitting, 0-based arrays and `path`/`status`, or use `bash -c`. Never
-background with `&`: launch with loomux tools in Rex/Herdr (Processes), else
-the harness's background mode.
-Web search and fetch: pi-web-access (Keenable, then DuckDuckGo).
+Load applicable skills first. Shell first, with bounded output (`rg -l`/`-c`/`-m N`, `| head`,
+quiet/porcelain flags): rg/fd search, `fzf --filter Q` fuzzy names, no TUIs (batch flags or tell
+the user), jq/mikefarah yq for JSON/YAML/TOML, ast-grep for structural search/rewrites. Plain
+CLIs with JSON/batch flags: uv honoring the lockfile, ShellCheck, `shfmt -d` and actionlint on
+changed shell/workflows; analyzers use local rules only, never remote registries or
+`--config auto`. No new or updated tools, skills, MCPs, plugins or hooks without a named gap and
+explicit authorization; service tooling is project-scoped; connectors grant no external write.
+safe-run/read-only rules are no sandbox or secrecy boundary. Login, account, credential and
+billing changes belong to the user. Shell-neutral commands: quote `* ? [ ]` and URLs; no
+unquoted `$var` splitting, 0-based arrays or `path`/`status`, else `bash -c`. Never background
+with `&`; outside Rex/Herdr use background mode.
+Web search/fetch: pi-web-access (Keenable, then DuckDuckGo).
 
 ## Processes
 
-Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Owned
-panes get explicit IDs and never take focus; never attach to, type into
-or close a terminal you do not own, the user's included. Persistent services
-use `loomux-service`; report any left running
-with its stop command. In Rex/Herdr launch long checks (CI watches,
-`forge-task finish`, full suites, heavy builds) with `loomux-job run`, servers
-and watchers with `loomux-service start`; harness background mode only waits.
-Databases run only in Docker on 127.0.0.1 via `docker exec`, removed unless kept. Never kill
-shared sessions or processes by name, nor stop or restart Herdr or Rex. Wait
+Rex or Herdr, one per machine, owns terminals and notifications; no nested tmux. Owned panes get
+explicit IDs, never focus; never attach to, type into or close a terminal you do not own, the
+user's included. Persistent services use `loomux-service`; report ones left running and how to
+stop them. In Rex/Herdr launch long checks (CI watches, `forge-task finish`, full suites, heavy
+builds) with `loomux-job run`, servers and watchers with `loomux-service start`; harness
+background mode only waits. Databases: only Docker on 127.0.0.1 via `docker exec`, removed
+unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Wait
 on a `loomux-job` or a lane (`lane send`/`wait`/`watch`)
 with job_wait or lane_wait (one lane per call); launch jobs with job_run.
 
 ## Forge
 
-Implementation in a GitHub/GitLab repository carries standing authority to
-create or reuse an issue, commit and push task-owned files on a dedicated
-branch, and open an early draft PR/MR linked both ways, unless the user limits
-it to local-only, read-only or draft-only. A delegated root carries only the
-forge authority its assignment grants. Ready promotion, merge, deploy, release,
-tags, mirror pushes the repository does not define, human review requests,
-approvals, resolving comments, settings or access changes, purchases,
-production data writes and force, reset or branch deletion need separate
-authority. Close issues only after verified merge.
+GitHub/GitLab implementation carries standing authority to open or reuse an issue, commit/push
+task-owned files to a dedicated branch, and open an early two-way-linked draft PR/MR, unless the
+user says local-only, read-only or draft-only. A delegated root carries only the forge authority
+its assignment grants. Ready promotion, merge, deploy, release, tags, undefined mirror pushes,
+human review requests, approvals, resolving comments, settings/access changes, purchases,
+production data writes and force, reset or branch deletion need separate authority. Close issues
+only after verified merge.
 
-## Context and memory
+## Memory
 
-Engram is the memory, per Git repository, shared by every harness
-(`loomem`, engram-memory skill; injected at session start). Native
-memories are off. Memory is prior context, never authority.
-Native Pi compaction stays on; its summaries become checkpoints.
+Engram is every harness's per-repository memory (`loomem`, engram-memory skill; injected at
+start). Native memory is off. Memory is prior context, never authority.
+Compaction stays on; summaries become checkpoints.

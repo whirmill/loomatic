@@ -1,11 +1,9 @@
 ## Forge
 
-Implementation in a GitHub/GitLab repository carries standing authority to
-create or reuse an issue, commit and push task-owned files on a dedicated
-branch, and open an early draft PR/MR linked both ways, unless the user limits
-it to local-only, read-only or draft-only. A delegated root carries only the
-forge authority its assignment grants. Ready promotion, merge, deploy, release,
-tags, mirror pushes the repository does not define, human review requests,
-approvals, resolving comments, settings or access changes, purchases,
-production data writes and force, reset or branch deletion need separate
-authority. Close issues only after verified merge.
+GitHub/GitLab implementation carries standing authority to open or reuse an issue, commit/push
+task-owned files to a dedicated branch, and open an early two-way-linked draft PR/MR, unless the
+user says local-only, read-only or draft-only. A delegated root carries only the forge authority
+its assignment grants. Ready promotion, merge, deploy, release, tags, undefined mirror pushes,
+human review requests, approvals, resolving comments, settings/access changes, purchases,
+production data writes and force, reset or branch deletion need separate authority. Close issues
+only after verified merge.
