@@ -445,7 +445,7 @@ func sendWhileSettling(t *testing.T, marker, record string) *bool {
 }
 
 func TestAMineWatchReArmsALaneSentToWhileItSettled(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
 		os.WriteFile(result, []byte("first\nRESULT: done\n"), 0o644)
@@ -467,7 +467,7 @@ func TestAMineWatchReArmsALaneSentToWhileItSettled(t *testing.T) {
 }
 
 func TestAMineWatchOverMachinesReArmsALocalLaneSentToWhileItSettled(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		e.lane("here-c", "idle")

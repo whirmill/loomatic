@@ -134,8 +134,12 @@ func fileWakes(t *testing.T, e *engine, checkpoint, tick float64, open func([]st
 		return stream, nil
 	}
 	before := laneFileWatcher
-	if open == nil && e.virtual { // the engine's own: the stat poll standing in, counted and joined (virtualize)
+	switch {
+	case open == nil && e.virtual: // the engine's own: the stat poll standing in, counted and joined (virtualize)
 		open = before
+	case e.virtual: // the test's own, counted and joined by the engine as well: its wake ends before the bubble does
+		own := open
+		open = func(paths []string) fileWatcher { return e.counted(own(paths)) }
 	}
 	if open == nil {
 		open = func(paths []string) fileWatcher {
@@ -187,7 +191,10 @@ type ran struct {
 func (e *engine) background(argv ...string) *ran {
 	e.t.Helper()
 	if beside := e.beside(argv); beside != "" {
-		e.t.Fatal(beside)
+		e.refuse(beside)
+		r := &ran{code: -1, errs: beside, done: make(chan struct{})}
+		close(r.done)
+		return r
 	}
 	r := &ran{done: make(chan struct{})}
 	e.running.Add(1)

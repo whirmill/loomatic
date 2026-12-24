@@ -78,7 +78,7 @@ func dropStopHandlers(t *testing.T) {
 }
 
 func TestAFanOutsLocalChildStoppedClearsTheSettlingMarksItMadeOnItsMineParent(t *testing.T) {
-	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
+	osTest(t, "a real process stands for the parent's watch: lane reads its pid and command line (ps)")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -234,9 +234,12 @@ func TestAMineWatchOverMachinesNeverReArmsALaneDroppedAsGoneThere(t *testing.T) 
 		e.assign("here-a", "")
 		farLane(t, e, "far-b") // closed on box2 by hand: its pointer here stays
 		gone := make(chan struct{})
+		var once sync.Once
+		leave := func() { once.Do(func() { close(gone) }) }
+		e.unblock(leave)
 		code, out, errs := mineFanOut(t, e, func(local bool, call int, lanes []string) (*Answer, error) {
 			if !local { // box2's watch: no lane of its left there
-				defer close(gone)
+				defer leave()
 				return &Answer{Code: 0, Stdout: "lane watch: far-b: no such lane here\n",
 					Trailer: jsonvalue.NewObject("interface", 1, "code", 0)}, nil
 			}

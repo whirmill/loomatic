@@ -32,9 +32,6 @@ const realTimeEnv = "LANE_TEST_REALTIME"
 // instant, which their records' times never do.
 const virtualRunStep = 10 * time.Millisecond
 
-// virtualStreamPollS is how often a virtual engine's event stream looks for the fake's pending events while it waits.
-const virtualStreamPollS = 0.01
-
 // eachBackendVirtual is eachBackend with each backend's engine and body in a synctest bubble (virtualize); with
 // LANE_TEST_REALTIME=1, eachBackend.
 func eachBackendVirtual(t *testing.T, body func(t *testing.T, e *engine)) {
@@ -72,10 +69,7 @@ func (e *engine) virtualize(t *testing.T) {
 	e.virtual, e.fake.virtual = true, true
 	e.watchers = &wakes{}
 	before := laneFileWatcher
-	laneFileWatcher = func(paths []string) fileWatcher {
-		e.watchers.opened.Add(1)
-		return &countedWatcher{fileWatcher: standIn{shared.NewFileWatcher(paths, true)}, closed: &e.watchers.closed}
-	}
+	laneFileWatcher = func(paths []string) fileWatcher { return e.counted(standIn{shared.NewFileWatcher(paths, true)}) }
 	t.Cleanup(func() { // after the test's own cleanups (its runs ended): each wake's goroutine closes its watcher
 		e.released()
 		if !e.watchers.allClosed() {
@@ -110,6 +104,12 @@ func (e *engine) released() {
 	}
 }
 
+// counted is watcher counted among e's own: virtualize joins every watcher opened on a virtual engine.
+func (e *engine) counted(watcher fileWatcher) fileWatcher {
+	e.watchers.opened.Add(1)
+	return &countedWatcher{fileWatcher: watcher, closed: &e.watchers.closed}
+}
+
 // step moves a virtual engine's clock virtualRunStep on (no real time); nothing on the real clock.
 func (e *engine) step() {
 	if e.virtual {
@@ -117,33 +117,26 @@ func (e *engine) step() {
 	}
 }
 
-// waitingStream is the fake's event stream on a virtual engine: its Next waits up to timeout for a pending event, its
+// waitingStream is the fake's event stream on a virtual engine: Next hands over a pending event, else waits for its
 // waker or the timeout on the bubble's clock, where the fake's own answers at once (a follower would spin with the
-// clock stopped).
+// clock stopped). The fake's pending events are a test's, set before a run: none comes while Next waits.
 type waitingStream struct{ *fakes.Stream }
 
 func (s *waitingStream) Next(timeout float64) (*provider.Event, error) {
-	deadline := time.Now().Add(seconds(max(0, timeout)))
-	for {
-		if event, err := s.Stream.Next(0); event != nil || err != nil {
-			return event, err
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return nil, nil
-		}
-		var woken <-chan struct{}
-		if s.Waker != nil {
-			woken = s.Waker.C()
-		}
-		timer := time.NewTimer(min(left, seconds(virtualStreamPollS)))
-		select {
-		case <-woken:
-			timer.Stop()
-			return nil, nil
-		case <-timer.C:
-		}
+	if event, err := s.Stream.Next(0); event != nil || err != nil {
+		return event, err
 	}
+	var woken <-chan struct{}
+	if s.Waker != nil {
+		woken = s.Waker.C()
+	}
+	timer := time.NewTimer(seconds(max(0, timeout)))
+	defer timer.Stop()
+	select {
+	case <-woken:
+	case <-timer.C:
+	}
+	return nil, nil
 }
 
 // realTime marks an engine test that waits on the real clock on purpose, for reason (a native watcher or its latency,
@@ -239,13 +232,36 @@ func TestAVirtualEngineFreesWhatItsRunsWaitOnBeforeJoiningThem(t *testing.T) {
 		}
 		e.unblock(func() { close(release) })
 		r := e.background("wait", "lane-a", "--foreground", "--timeout-min", "0.05")
-		if beside := e.beside([]string{"status"}); beside == "" {
-			t.Error("e.run would run beside the background run")
-		}
+		synctest.Wait() // the run waits on release
 		select {
 		case <-r.done:
 			t.Errorf("the run ended before it was freed: %d %s %s", r.code, r.out, r.errs)
 		default:
+		}
+		var refused []string
+		e.onRefuse = func(why string) { refused = append(refused, why) }
+		code, _, _ := e.run("status")
+		other := e.background("status")
+		if len(refused) != 2 || code != -1 || other.code != -1 {
+			t.Errorf("beside a background run: refused %q, run %d, background %d", refused, code, other.code)
+		}
+		e.onRefuse = nil
+	})
+}
+
+func TestAVirtualEngineJoinsTheWatchersOfATestsOwnOpenBeforeTheBubbleEnds(t *testing.T) {
+	// a test with its own watcher that ends without joining it (an early failure): the wake's goroutine, in that
+	// watcher's Next, ends before the bubble does (else the bubble panics: its goroutines outlive its root)
+	eachBackendInBubble(t, func(t *testing.T, e *engine) {
+		w := fileWakes(t, e, 60, 60, func([]string) fileWatcher {
+			return &firedWatcher{fire: make(chan struct{}), handled: make(chan struct{}, 1)}
+		})
+		e.lane("lane-a", "working")
+		e.assign("lane-a", "")
+		e.background("wait", "lane-a", "--foreground", "--timeout-min", "0.02")
+		w.stream(t, 0).quiet(t, 0)
+		if opened := e.watchers.opened.Load(); opened != w.opened.Load() || opened == 0 {
+			t.Errorf("the engine counts %d watchers, the test %d", opened, w.opened.Load())
 		}
 	})
 }

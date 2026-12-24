@@ -1,10 +1,13 @@
 package lane
 
-// The lane tests' layers (#458): an engine test that waits (stillRunning, time.Sleep, waitUntil) runs on virtual time
-// (eachBackendVirtual) or says why it waits in real time (realTime, osTest). Read from the package's own test files:
-// each Test's calls are followed through the package's test helpers (a method call through a variable of a known
-// type to that type's method, else to every test method of that name); an eachBackendVirtual body is on virtual time
-// and not followed further.
+// The lane tests' layers (#458): an engine test that waits (stillRunning, time.Sleep, waitUntil, a timer, a ran's wait,
+// or a wait, watch or send --foreground it runs) runs on virtual time (eachBackendVirtual) or says why it waits in real
+// time (realTime, osTest), never both. Read from the package's own test files: each Test's calls are followed through
+// the package's test helpers (a method call through a variable of a known type to that type's method, else to every
+// test method of that name); an eachBackendVirtual body is on virtual time and not followed further. Limits: names
+// are scoped per function, not per block (a local declared anywhere in a function hides a helper of that name in all
+// of it), and an engine command counts as a wait only with literal words (a command line built at run time is not
+// seen).
 
 import (
 	"go/ast"
@@ -12,6 +15,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -30,8 +34,37 @@ type testFunc struct {
 	virtual bool            // it calls eachBackendVirtual
 }
 
-// waitKeys are the real-time waits: a ran's stillRunning, waitUntil and time.Sleep.
-var waitKeys = []string{"(ran).stillRunning", "waitUntil", "time.Sleep"}
+// waitKeys are the real-time waits: a ran's stillRunning and wait, waitUntil, the time package's sleeps and timers,
+// and engineWait (a wait, a watch or a foreground send run by the engine: its --timeout-min is lane's own wait).
+var waitKeys = []string{"(ran).stillRunning", "(ran).wait", "waitUntil", "time.Sleep", "time.After", "time.NewTimer",
+	"time.NewTicker", "time.Tick", engineWait}
+
+// engineWait stands for a wait, watch or send --foreground the engine runs (e.run or e.background).
+const engineWait = "lane wait, watch or send --foreground"
+
+// engineWaits is whether call, an engine's run or background, runs lane's own wait: a wait, a watch or a foreground
+// send (its first argument a literal, --foreground among the literal others).
+func engineWaits(call *ast.CallExpr) bool {
+	var words []string
+	for _, arg := range call.Args {
+		if literal, ok := arg.(*ast.BasicLit); ok && literal.Kind == token.STRING {
+			words = append(words, strings.Trim(literal.Value, "`\""))
+		}
+	}
+	if len(words) == 0 || len(call.Args) == 0 {
+		return false
+	}
+	if first, ok := call.Args[0].(*ast.BasicLit); !ok || strings.Trim(first.Value, "`\"") != words[0] {
+		return false
+	}
+	switch words[0] {
+	case "wait", "watch":
+		return true
+	case "send":
+		return slices.Contains(words, "--foreground")
+	}
+	return false
+}
 
 // bubbles run their body in a synctest bubble.
 var bubbles = map[string]bool{"eachBackendVirtual": true, "eachBackendInBubble": true}
@@ -122,6 +155,9 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 			case *ast.ValueSpec:
 				for _, name := range x.Names {
 					locals[name.Name] = true
+					if named := typeName(x.Type); named != "" {
+						vars[name.Name] = named
+					}
 				}
 			case *ast.RangeStmt:
 				if x.Tok == token.DEFINE {
@@ -173,6 +209,10 @@ func readTestCallGraph(t *testing.T, dir string) *testCallGraph {
 						switch {
 						case vars[receiver.Name] != "":
 							into["("+vars[receiver.Name]+")."+selector.Sel.Name] = true
+							if vars[receiver.Name] == "engine" && (selector.Sel.Name == "run" ||
+								selector.Sel.Name == "background") && engineWaits(x) {
+								into[engineWait] = true
+							}
 						case imports[receiver.Name]:
 							into[receiver.Name+"."+selector.Sel.Name] = true
 						default:
@@ -262,7 +302,7 @@ func (g *testCallGraph) realTimeEngineTests() map[string][]string {
 	found := map[string][]string{}
 	for _, test := range g.tests {
 		reached := g.reach(test)
-		if !reached["newEngine"] || reachesAny(reached, realTimeMarkers) {
+		if !(reached["newEngine"] || reached["eachBackendVirtual"]) || reachesAny(reached, realTimeMarkers) {
 			continue
 		}
 		var waits []string
@@ -299,6 +339,19 @@ func (g *testCallGraph) osEngineTests() []string {
 	return found
 }
 
+// markedInABubble are the tests that run a body in a bubble and carry a real-time marker too: one or the other.
+func (g *testCallGraph) markedInABubble() []string {
+	var found []string
+	for _, test := range g.tests {
+		if everything := g.reachFrom(test, true, nil); everything["eachBackendVirtual"] &&
+			reachesAny(everything, realTimeMarkers) {
+			found = append(found, test)
+		}
+	}
+	sort.Strings(found)
+	return found
+}
+
 func reachesAny(set map[string]bool, keys []string) bool {
 	for _, key := range keys {
 		if set[key] {
@@ -319,6 +372,9 @@ func TestEveryEngineTestThatWaitsIsOnVirtualTimeOrSaysWhyNot(t *testing.T) {
 	for _, name := range names {
 		t.Errorf("%s runs the engine and waits in real time (%s): put its body under eachBackendVirtual, or mark it "+
 			"realTime(t, why) or osTest(t, why)", name, strings.Join(found[name], ", "))
+	}
+	for _, name := range g.markedInABubble() {
+		t.Errorf("%s runs in a bubble and carries realTime or osTest: one or the other", name)
 	}
 	for _, name := range g.osEngineTests() {
 		t.Errorf("%s runs the engine beside real processes (a child, a signal, a lock or a script it wrote): mark it "+
@@ -362,11 +418,20 @@ func TestAScriptInABubble(t *testing.T) { eachBackendVirtual(t, func(t *testing.
 func TestAScriptMarked(t *testing.T) { osTest(t, "a script"); eachBackend(t, func(t *testing.T, e *engine) { e.fakeTool() }) }
 func started() { writeScript(nil, "x", "") }
 func TestALocalNamedAsAHelper(t *testing.T) { eachBackendVirtual(t, func(t *testing.T, e *engine) { started := 1; _ = started }) }
+func TestMarkedInABubble(t *testing.T) { osTest(t, "a script"); eachBackendVirtual(t, func(t *testing.T, e *engine) {}) }
+func (e *engine) run(argv ...string) (int, string, string) { return 0, "", "" }
+func TestAnEngineWait(t *testing.T) { eachBackend(t, func(t *testing.T, e *engine) { e.run("wait", "lane-a", "--timeout-min", "0.1") }) }
+func TestANoWaitSend(t *testing.T) { eachBackend(t, func(t *testing.T, e *engine) { e.run("send", "lane-a", "x", "--no-wait") }) }
+func TestATimer(t *testing.T) { eachBackend(t, func(t *testing.T, e *engine) { <-time.After(time.Second) }) }
 `)
 	g := readTestCallGraph(t, dir)
 	found := g.realTimeEngineTests()
-	if len(found) != 2 || found["TestThroughAHelper"] == nil || found["TestSleeping"] == nil {
+	if len(found) != 4 || found["TestThroughAHelper"] == nil || found["TestSleeping"] == nil ||
+		found["TestAnEngineWait"] == nil || found["TestATimer"] == nil {
 		t.Errorf("found %v", found)
+	}
+	if marked := g.markedInABubble(); len(marked) != 1 || marked[0] != "TestMarkedInABubble" {
+		t.Errorf("marked in a bubble %v", marked)
 	}
 	if scripts := g.osEngineTests(); len(scripts) != 1 || scripts[0] != "TestAScriptInABubble" {
 		t.Errorf("scripts %v", scripts)

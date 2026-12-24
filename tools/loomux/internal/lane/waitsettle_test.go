@@ -224,7 +224,7 @@ func TestAFanOutWatchIsSettlingFromItsFirstGroupsOutcome(t *testing.T) {
 }
 
 func TestAFanOutsLocalChildMarksItsParentsWatchMarkersSettling(t *testing.T) {
-	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
+	osTest(t, "a real process stands for the parent's watch: lane reads its pid and command line (ps)")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -280,7 +280,7 @@ func TestALocalChildClearsOnlyTheParentsSettlingMarkItMade(t *testing.T) {
 }
 
 func TestAWatchTrackerKeepsTheSendItJudges(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		_, record, _, next := settledAndAside(t, e)
 		saved := watchView
 		t.Cleanup(func() { watchView = saved })
@@ -563,7 +563,7 @@ func TestAWaitOrWatchSentToWhileSettlingReArmsThatLane(t *testing.T) {
 }
 
 func TestAFanOutWatchReArmsALocalLaneSentToWhileItSettled(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		e.lane("here-c", "idle")

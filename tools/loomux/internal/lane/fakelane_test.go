@@ -398,6 +398,8 @@ type engine struct {
 	// unblocks: what frees its runs, run before a background run is joined (unblock)
 	mu       sync.Mutex
 	unblocks []func()
+	// onRefuse: what a refused run does instead of failing the test (refuse)
+	onRefuse func(why string)
 }
 
 // newFakeProvider is the in-memory fake of backend name.
@@ -448,9 +450,20 @@ func unsetenv(t *testing.T, key string) {
 func (e *engine) run(argv ...string) (int, string, string) {
 	e.t.Helper()
 	if beside := e.beside(argv); beside != "" {
-		e.t.Fatal(beside)
+		e.refuse(beside)
+		return -1, "", beside
 	}
 	return e.main(argv...)
+}
+
+// refuse fails the test for why (onRefuse, when set, takes it instead: the guard's own test).
+func (e *engine) refuse(why string) {
+	e.t.Helper()
+	if e.onRefuse != nil {
+		e.onRefuse(why)
+		return
+	}
+	e.t.Fatal(why)
 }
 
 // beside is why argv cannot run now: a background run of this engine still goes ("" when none does).

@@ -18,7 +18,7 @@ func stampAt(seconds float64) *provider.Stamp {
 }
 
 func TestPreSubmitIdleNeverSettlesTheWait(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-p", "idle")
 		e.run("send", "lane-p", "task", "--no-wait")
 		record, _ := recordOf(e, pane, "lane-p")
@@ -36,7 +36,7 @@ func TestPreSubmitIdleNeverSettlesTheWait(t *testing.T) {
 }
 
 func TestAReconnectRescansAfterSubscribing(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane, path := task(t, e, "bare-a")
 		e.fake.Drops = 1
 		e.fake.OnDrop = func() {
@@ -90,7 +90,7 @@ func TestIdleOnAnInstanceFilteredMuxJobSuppressesSettle(t *testing.T) {
 }
 
 func TestAQuotaFailureIsKeptForRerouteInTheAssignmentRecord(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-q", "idle")
 		e.run("send", "lane-q", "task", "--no-wait")
 		e.setAgent(pane, "idle")
@@ -119,7 +119,7 @@ func TestAQuotaFailureIsKeptForRerouteInTheAssignmentRecord(t *testing.T) {
 }
 
 func TestAPreSubmitIdleReadByALookNeverSettlesTheWait(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-l", "idle")
 		e.table(pane).Steps = []string{"idle"}
 		e.run("send", "lane-l", "task", "--no-wait")

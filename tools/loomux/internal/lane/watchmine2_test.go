@@ -192,7 +192,7 @@ func TestAMineWatchsMachineWatchStartedAgainHoldsAnUnansweredOrUnconfirmedSend(t
 }
 
 func TestAMineWatchsMachineWatchesAskForTheHoldInTheirEnvelope(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		farLane(t, e, "far-b")
@@ -261,7 +261,7 @@ func TestARemoteSendNoWaitNamesTheCallersWaitOrSettlingWatchHere(t *testing.T) {
 }
 
 func TestAMineWatchOverMachinesReArmsARemoteLaneSentToWhileItsOutcomeCame(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.lane("here-a", "idle")
 		e.assign("here-a", "")
 		farLane(t, e, "far-b")
@@ -296,7 +296,7 @@ func TestAMineWatchOverMachinesReArmsARemoteLaneSentToWhileItsOutcomeCame(t *tes
 }
 
 func TestAFanOutsLocalChildMarksItsMineParentsMarkerSettling(t *testing.T) {
-	osTest(t, "a real process stands for the earlier wait or watch: lane signals it when replaced")
+	osTest(t, "a real process stands for the parent's watch: lane reads its pid and command line (ps)")
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.lane("lane-a", "idle")
 		result := e.assign("lane-a", "")
@@ -381,7 +381,9 @@ func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
 		answered := make(chan struct{})
 		var once, again sync.Once
 		restarted := func() { again.Do(func() { close(second) }) }
+		answer := func() { once.Do(func() { close(answered) }) }
 		e.unblock(restarted)
+		e.unblock(answer)
 		outcome := func() *Answer {
 			return &Answer{Code: 0, Stdout: "lane watch: lane here-a: its result ends with 'RESULT: done'\nRe-arm: x",
 				Trailer: jsonvalue.NewObject("rearm", []any{}, "settled", jsonvalue.NewObject())}
@@ -394,7 +396,7 @@ func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
 			}
 			if call == 1 { // stopped as it answers: it answers after its successor started
 				<-second
-				defer once.Do(func() { close(answered) })
+				defer answer()
 				return outcome(), nil
 			}
 			restarted()
@@ -416,9 +418,12 @@ func TestAMineWatchOverMachinesReportsAMachinesFailedWatch(t *testing.T) {
 		e.assign("here-a", "")
 		farLane(t, e, "far-b")
 		failed := make(chan struct{})
+		var once sync.Once
+		fail := func() { once.Do(func() { close(failed) }) }
+		e.unblock(fail)
 		code, out, errs := mineFanOut(t, e, func(local bool, call int, lanes []string) (*Answer, error) {
 			if !local { // a lane error there: exit 1, no re-arm in its trailer
-				defer close(failed)
+				defer fail()
 				return &Answer{Code: 1, Stderr: "lane watch: the multiplexer there failed\n",
 					Trailer: jsonvalue.NewObject("interface", 1, "code", 1)}, nil
 			}
