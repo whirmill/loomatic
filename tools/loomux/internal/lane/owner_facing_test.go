@@ -89,7 +89,7 @@ func TestAnOwnerFacingCoordinatorsBriefTellsItToAskTheOwner(t *testing.T) {
 			path, _, _ := strings.Cut(strings.TrimPrefix(out, "brief: "), "\n")
 			return fileText(path), out
 		}
-		e.lane("own-a", "idle")
+		pane := e.lane("own-a", "idle")
 		ownerFacing(e, "own-a")
 		text, out := brief("own-a")
 		for _, want := range []string{rule, "- You are a coordinator lane: load the orchestration skill",
@@ -107,6 +107,16 @@ func TestAnOwnerFacingCoordinatorsBriefTellsItToAskTheOwner(t *testing.T) {
 		if !strings.Contains(out, "next: lane send own-a --brief --no-wait (it answers to the owner: arm no wait on it)\n") {
 			t.Error(out)
 		}
+		// its header and its prompt name the pane that started it as an adviser, not as its coordinator
+		started := "started by pane " + e.fake.Own + ", which advises; you answer to the owner. Read and follow "
+		if !strings.Contains(text, "\n- Started by: pane "+e.fake.Own+", which advises\n") || strings.Contains(text, "- Coordinator: ") ||
+			!strings.Contains(out, "\nprompt: You are a delegated root "+started) {
+			t.Errorf("%s\n%s", out, text)
+		}
+		if code, sent, errs := e.run("send", "own-a", "--brief", "--no-wait"); code != 0 ||
+			len(e.table(pane).Prompts) != 1 || !strings.Contains(e.table(pane).Prompts[0], "You are a delegated root "+started) {
+			t.Errorf("sent: %d %s %s %v", code, sent, errs, e.table(pane).Prompts)
+		}
 		// a coordinator lane that answers to its coordinator keeps every line
 		e.lane("sub-a", "idle")
 		ownerFacing(e, "sub-a")
@@ -116,6 +126,10 @@ func TestAnOwnerFacingCoordinatorsBriefTellsItToAskTheOwner(t *testing.T) {
 			if !strings.Contains(text, line) {
 				t.Errorf("sub-a lost %q", line)
 			}
+		}
+		if !strings.Contains(text, "\n- Coordinator: pane "+e.fake.Own+"\n") || strings.Contains(text, "Started by") ||
+			!strings.Contains(out, "\nprompt: You are a delegated root for coordinator pane "+e.fake.Own+". Read and follow ") {
+			t.Errorf("sub-a: %s\n%s", out, text)
 		}
 		if strings.Contains(text, "You answer to the owner") || !strings.Contains(out, "next: lane send sub-a --brief --timeout-min <n>") {
 			t.Errorf("sub-a: %s\n%s", out, text)
