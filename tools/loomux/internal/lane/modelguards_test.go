@@ -47,34 +47,22 @@ func orchestratorStarts(model string) [][]string {
 
 const agyOps = "[roles.ops]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 
-func TestAnExplicitAgyOrchestratorStartIsRefusedOnHerdr(t *testing.T) {
-	l := newLifecycle(t)
-	for _, model := range orchestrators {
-		for _, flags := range orchestratorStarts(model) {
-			done := l.billingStart("lane-z", agyOps, true, flags...)
-			l.refusedBefore(t, done, "lane start lane-z: agy model "+model+orchestratorWords, "lane-z")
-			if strings.Contains(fileText(l.calls), "agy models") {
-				t.Errorf("%v: a login check ran", flags)
+// One engine test for the Herdr and the Rex twin (#469): refused before any backend call, login check or record.
+func TestAnExplicitAgyOrchestratorStartIsRefused(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(agyOps)
+		for _, model := range orchestrators {
+			for _, flags := range orchestratorStarts(model) {
+				code, out, errs := e.start(checks, "lane-z", flags...)
+				e.refusedBefore(t, checks, code, out, errs, "lane start lane-z: agy model "+model+orchestratorWords, "lane-z")
 			}
 		}
-	}
-	if done := l.billingStart("lane-ok", agyOps, true, "--kind", "agy", "--model", "gemini-4-neon-high"); done.code != 0 {
-		t.Error(done)
-	}
-}
-
-func TestAnExplicitAgyOrchestratorStartIsRefusedOnRex(t *testing.T) {
-	f := newQuotaWaitRex(t)
-	f.writeRouting(agyOps)
-	for _, model := range orchestrators {
-		for _, flags := range orchestratorStarts(model) {
-			done := f.lane(append([]string{"start", "lane-z", "--cwd", f.cwd}, flags...), "FAKE_AGENT_MODE=idle")
-			if done.code == 0 || !strings.Contains(done.stderr, "lane start lane-z: agy model "+model+orchestratorWords) ||
-				len(newWindowCalls(f)) != 0 || exists(f.lanes+"/lane-z/.meta/lane.json") {
-				t.Errorf("%v: %s", flags, done)
-			}
+		if code, out, errs := e.start(checks, "lane-ok", "--kind", "agy", "--model", "gemini-4-neon-high"); code != 0 ||
+			strings.Join(checks.asked, "|") != "agy models" {
+			t.Error(code, out, errs, checks.asked)
 		}
-	}
+	})
 }
 
 func TestAnAgyOrchestratorStartIsRefusedHereBeforeForwarding(t *testing.T) {

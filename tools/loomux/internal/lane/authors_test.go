@@ -136,32 +136,24 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 	}
 }
 
-func TestAReviewStartWithoutItsAuthorsIsRefusedOnHerdr(t *testing.T) {
-	l := newLifecycle(t)
-	table := l.routing(authorsChain, true)
-	done := l.start("rev-z", []string{"--role", "review", "--cwd", l.cwd}, table)
-	if done.code != 1 || !strings.Contains(done.stderr, "lane start --role review needs the authors of the work it "+
-		"reviews: --for <lane>[,<lane>...]") || !strings.Contains(done.stderr, "--author <vendor>[,<vendor>...]") ||
-		len(l.callsOf("tab create")) != 0 || exists(l.lanes()+"/rev-z/.meta/lane.json") {
-		t.Error(done)
-	}
-	other := l.start("wr-z", []string{"--role", "writer", "--for", "wr-a", "--cwd", l.cwd}, table)
-	if other.code != 1 || !strings.Contains(other.stderr, "--for and --author name the authors of the work a review "+
-		"reviews: they go with --role review only") || len(l.callsOf("tab create")) != 0 {
-		t.Error(other)
-	}
-}
-
-func TestAReviewStartWithoutItsAuthorsIsRefusedOnRex(t *testing.T) {
-	f := newRexFixture(t)
-	config := f.tmp + "/config"
-	seed(t, config, map[string]string{"loomux/routing.toml": authorsChain})
-	done := f.lane([]string{"start", "rev-z", "--role", "review", "--cwd", f.cwd}, "FAKE_AGENT_MODE=idle",
-		"XDG_CONFIG_HOME="+config)
-	if _, err := os.Stat(f.lanes + "/rev-z/.meta/lane.json"); done.code != 1 || err == nil || len(f.calls()) != 0 ||
-		!strings.Contains(done.stderr, "needs the authors of the work it reviews: --for <lane>") {
-		t.Error(done)
-	}
+// One engine test for the Herdr and the Rex twin (#469): refused before any backend call, login check or record.
+func TestAReviewStartWithoutItsAuthorsIsRefused(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(authorsChain)
+		code, out, errs := e.start(checks, "rev-z", "--role", "review")
+		e.refusedBefore(t, checks, code, out, errs, "lane start --role review needs the authors of the work it "+
+			"reviews: --for <lane>[,<lane>...]", "rev-z")
+		if code != 1 || !strings.Contains(errs, "--author <vendor>[,<vendor>...]") {
+			t.Error(code, out, errs)
+		}
+		code, out, errs = e.start(checks, "wr-z", "--role", "writer", "--for", "wr-a")
+		e.refusedBefore(t, checks, code, out, errs, "--for and --author name the authors of the work a review "+
+			"reviews: they go with --role review only", "wr-z")
+		if code != 1 {
+			t.Error(code, out, errs)
+		}
+	})
 }
 
 func TestTheWalkSkipsTheAuthorsVendorNamedByForOnHerdr(t *testing.T) {
