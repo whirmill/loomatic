@@ -255,7 +255,15 @@ func Kickoff(record *jsonvalue.Object) string {
 	if record.Truthy("coordinator") {
 		who = "coordinator pane " + jsonvalue.Str(record.Value("coordinator"))
 	}
-	text := fmt.Sprintf("You are a delegated root for %s. Read and follow %s. Write your whole result to %s; its last "+
+	if OwnerFacing(record) { // no coordinator above it (#470)
+		who = "started by the pane that prompts you, which advises; you answer to the owner"
+		if record.Truthy("coordinator") {
+			who = "started by pane " + jsonvalue.Str(record.Value("coordinator")) + ", which advises; you answer to the owner"
+		}
+	} else {
+		who = "for " + who
+	}
+	text := fmt.Sprintf("You are a delegated root %s. Read and follow %s. Write your whole result to %s; its last "+
 		"line is `RESULT: done` or `RESULT: BLOCKED <reason>`.", who, jsonvalue.Str(record.Value("brief")),
 		jsonvalue.Str(record.Value("brief_result")))
 	if note, ok := record.Value("brief_note").(string); ok {
@@ -367,7 +375,11 @@ func Brief(args BriefArgs) error {
 	if name := record.Str("role"); name != "" {
 		role = fmt.Sprintf("%s (%s)", name, orDefault(RecordClass(record), "unknown class"))
 	}
-	fields := [][2]string{{"Coordinator", coordinator}, {"Machine", machine}, {"Role", role},
+	starter := "Coordinator"
+	if OwnerFacing(record) {
+		starter, coordinator = "Started by", coordinator+", which advises"
+	}
+	fields := [][2]string{{starter, coordinator}, {"Machine", machine}, {"Role", role},
 		{"Working directory", cwd}, {"Branch", branch}, {"Ownership", ownership},
 		{"You may write", strings.Join(args.Writes, "; ")}, {"Forge and Git authority", forge}, {"Load these skills", strings.Join(args.Skill, ", ")},
 		{"Checks to run", strings.Join(args.Check, "; ")},
@@ -382,10 +394,15 @@ func Brief(args BriefArgs) error {
 	rules := StandingRules
 	if advisor {
 		rules = AdvisorRules
+	} else if OwnerFacing(record) {
+		rules = OwnerFacingStandingRules
 	}
 	text.WriteString("\n" + task + "\n\n## Standing rules\n\n" +
 		strings.ReplaceAll(ToolWords(rules), "{result}", result) + "\n")
-	if record.Value("orchestrate") == true {
+	switch {
+	case OwnerFacing(record):
+		text.WriteString(OwnerFacingRule + "\n" + ToolWords(OwnerFacingCoordinatorRule) + "\n")
+	case record.Value("orchestrate") == true:
 		text.WriteString(ToolWords(CoordinatorRule) + "\n")
 	}
 	path, _, err := PutLocal(args.Lane, "brief-"+time.Now().Format("20060102-150405")+".md", []byte(text.String()))
@@ -407,9 +424,12 @@ func Brief(args BriefArgs) error {
 	if remote && record.Truthy("machine_label") {
 		where = " on " + jsonvalue.Str(record.Value("machine_label"))
 	}
-	fmt.Fprintf(stdout, "brief: %s%s\nresult: %s%s\nprompt: %s\nnext: %s send %s --brief --timeout-min <n> (Claude "+
-		"Code: its own run_in_background command; Pi: lane_wait with brief)\n", path, where, result, where,
-		Kickoff(record), Tool, args.Lane)
+	next := " --timeout-min <n> (Claude Code: its own run_in_background command; Pi: lane_wait with brief)"
+	if OwnerFacing(record) {
+		next = noWaitFor(true)
+	}
+	fmt.Fprintf(stdout, "brief: %s%s\nresult: %s%s\nprompt: %s\nnext: %s send %s --brief%s\n", path, where, result, where,
+		Kickoff(record), Tool, args.Lane, next)
 	return nil
 }
 

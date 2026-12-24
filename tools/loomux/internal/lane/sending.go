@@ -400,6 +400,9 @@ func Coverage(lane, who, pidPath string) string {
 	if settling != "" {
 		return settling
 	}
+	if LaneName.MatchString(lane) && OwnerFacing(StartRecord(lane)) {
+		return " It answers to the owner in its pane: arm no wait on it."
+	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
 }
 

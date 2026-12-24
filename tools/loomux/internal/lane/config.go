@@ -252,6 +252,15 @@ func ExplicitOnly(class string) bool { return class == ClassCoordinator || class
 // AdviseRecord is whether a start record is an advisor lane's (class advise).
 func AdviseRecord(record *jsonvalue.Object) bool { return RecordClass(record) == ClassAdvise }
 
+// ReportsToUser is a start record's reports_to: an owner-facing coordinator lane (lane start --owner-facing, #470). It
+// answers to the owner in its own pane; the root that started it advises, accepts nothing and arms no wait on it.
+const ReportsToUser = "user"
+
+// OwnerFacing is whether a start record is an owner-facing coordinator lane's.
+func OwnerFacing(record *jsonvalue.Object) bool {
+	return record != nil && record.Value("reports_to") == ReportsToUser
+}
+
 // RecordClass is a lane record's role class: its role_class, else its role's built-in class (a lane recorded before
 // classes); "" without a role or for an unknown one.
 func RecordClass(record *jsonvalue.Object) string {

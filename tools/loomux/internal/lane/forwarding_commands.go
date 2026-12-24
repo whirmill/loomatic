@@ -281,11 +281,13 @@ func resolvedText(lane string, pending *jsonvalue.Object, outcome string) string
 		"the branch are free)", lane, machine)
 }
 
-// resolvePendings resolves the pending starts of coordinators (nil: every one): one line each.
-func resolvePendings(coordinators map[string]bool) []string {
+// resolvePendings resolves the pending starts of coordinators (nil: every one) but those of the panes in quiet, whose
+// own status resolves them: one line each.
+func resolvePendings(coordinators, quiet map[string]bool) []string {
 	var lines []string
 	for _, row := range PendingPointers() {
-		if coordinators != nil && !coordinators[textOf(row.Record.Value("coordinator"))] {
+		pane := textOf(row.Record.Value("coordinator"))
+		if coordinators != nil && !coordinators[pane] || quiet[pane] {
 			continue
 		}
 		outcome, err := ResolvePending(row.Lane, row.Record)
@@ -299,15 +301,16 @@ func resolvePendings(coordinators map[string]bool) []string {
 }
 
 // StatusRows is the forwarded lanes' rows, one `status --json` per machine; (rows, warnings). Pending starts are
-// resolved first (their lines lead the warnings).
-func StatusRows(coordinators map[string]bool) ([]*jsonvalue.Object, []string) {
-	resolved := resolvePendings(coordinators)
-	rows, warnings := pointerRows(coordinators)
+// resolved first (their lines lead the warnings). The lanes of the panes in quiet are listed with no warning.
+func StatusRows(coordinators, quiet map[string]bool) ([]*jsonvalue.Object, []string) {
+	resolved := resolvePendings(coordinators, quiet)
+	rows, warnings := pointerRows(coordinators, quiet)
 	return rows, append(resolved, warnings...)
 }
 
-// pointerRows is the pointers' rows, one `status --json` per machine; (rows, warnings).
-func pointerRows(coordinators map[string]bool) ([]*jsonvalue.Object, []string) {
+// pointerRows is the pointers' rows, one `status --json` per machine; (rows, warnings). The lanes of the panes in quiet
+// warn of nothing: not in their rows, nor of a machine that only they run on (their rows say it does not answer).
+func pointerRows(coordinators, quiet map[string]bool) ([]*jsonvalue.Object, []string) {
 	groups := map[string][]LaneRecordPair{}
 	for _, row := range Pointers() {
 		if coordinators == nil || coordinators[textOf(row.Record.Value("coordinator"))] {
@@ -328,7 +331,10 @@ func pointerRows(coordinators map[string]bool) ([]*jsonvalue.Object, []string) {
 		for _, row := range lanes {
 			command.Lanes = append(command.Lanes, row.Lane)
 		}
-		failed := false
+		failed, warned := false, false
+		for _, row := range lanes {
+			warned = warned || !quiet[textOf(row.Record.Value("coordinator"))]
+		}
 		var found []any
 		answer, err := Call(TargetOf(lanes[0].Record), command, CallOptions{Timeout: ShortS()})
 		if err == nil {
@@ -340,7 +346,9 @@ func pointerRows(coordinators map[string]bool) ([]*jsonvalue.Object, []string) {
 			}
 		}
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("on %s: %s", label, errText(err)))
+			if warned {
+				warnings = append(warnings, fmt.Sprintf("on %s: %s", label, errText(err)))
+			}
 			found, failed = nil, true
 		}
 		byName := map[string]*jsonvalue.Object{}
@@ -359,7 +367,11 @@ func pointerRows(coordinators map[string]bool) ([]*jsonvalue.Object, []string) {
 				row = remoteRowDefaults(pair.Lane, pair.Record, state)
 			}
 			armed := AnyWait(pair.Lane) != nil || row.Truthy("wait_armed")
-			rows = append(rows, merge(row, jsonvalue.NewObject("machine", label, "wait_armed", armed)))
+			row = merge(row, jsonvalue.NewObject("machine", label, "wait_armed", armed))
+			if quiet[textOf(pair.Record.Value("coordinator"))] {
+				row.Set("warnings", []any{})
+			}
+			rows = append(rows, row)
 		}
 	}
 	return rows, warnings

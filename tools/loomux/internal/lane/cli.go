@@ -167,6 +167,9 @@ func buildParser() *parsed {
 	p.machineOpt = begin.String(&p.machine, machineHelp(), "--machine")
 	local := begin.Flag(&p.start.Local, "start the lane on this machine, never placed on another one (#407; with "+
 		"placement: when the work needs this machine's services, data or files)", "--local")
+	begin.Flag(&p.start.OwnerFacing, "with --role coordinator, from a root, on this machine only: the lane answers to "+
+		"the owner in its own pane (it asks and reports there), and you advise it: arm no wait on it, status warns of "+
+		"nothing (lane help advisor)", "--owner-facing")
 	begin.Exclusive(p.machineOpt, local)
 	begin.String(&p.arch, "run only on a machine of this architecture (amd64 or arm64; x86_64 and aarch64 are read as "+
 		"them): native, never emulated; refused when none is available (#407)", "--arch").Metavar("ARCH")

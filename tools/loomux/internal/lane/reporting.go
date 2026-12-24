@@ -130,6 +130,10 @@ func Status(all, asJSON bool) int {
 		}
 	}
 	shown = treeOrder(shown)
+	var ownerLanes, ownerPanes map[string]bool // told to their own coordinator, not to a root (#470)
+	if mine == "" && !reader {
+		ownerLanes, ownerPanes = ownerFacingTree()
+	}
 	listing := &ProcessListing{}
 	who := DeliveryCaller(nil)
 	if reader && callerName.MatchString(readFor) {
@@ -234,12 +238,17 @@ func Status(all, asJSON bool) int {
 		if row.orphaned {
 			marks = append(marks, fmt.Sprintf("orphaned (coordinator pane %s gone)", jsonvalue.Str(row.coordinator)))
 		}
-		if fresh && !armed && !toldResult {
+		if OwnerFacing(record) { // it owes the root that started it nothing (#470)
+			owed = nil
+		} else if fresh && !armed && !toldResult {
 			marks = append(marks, "result unread (no wait armed)")
 		}
 		flags, warnings := LaneFlags(name, state, armed, fresh, resultFile, assigned.Sent())
+		if OwnerFacing(record) {
+			flags, warnings = ownerFacingFlags(state), []string{}
+		}
 		marks = append(marks, flags...)
-		if mine != "" && (sub == nil || name == mine) || reader {
+		if mine != "" && (sub == nil || name == mine) || reader || ownerLanes[name] {
 			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
 		}
 		heavyRows := []any{}
@@ -299,12 +308,12 @@ func Status(all, asJSON bool) int {
 		var found []*jsonvalue.Object
 		var warnings []string
 		if reader { // read-only: no pending start resolved (no write, no SSH for it), no warning for the coordinator
-			found, warnings = pointerRows(coordinators)
+			found, warnings = pointerRows(coordinators, nil)
 			for _, object := range found {
 				object.Set("warnings", []any{})
 			}
 		} else {
-			found, warnings = StatusRows(coordinators)
+			found, warnings = StatusRows(coordinators, ownerPanes)
 		}
 		for _, object := range found {
 			rows = append(rows, object)
@@ -613,6 +622,42 @@ func LaneFlags(lane, state string, armed, fresh bool, resultFile string, sent fl
 			Tool, lane, rearm))
 	}
 	return marks, warnings
+}
+
+// ownerFacingTree is the lanes here under the owner-facing coordinator lanes, by name, and the panes that coordinate
+// them and the lanes on other machines (the owner-facing lanes' own and their coordinator lanes'): their coordinator
+// answers them, so a root's status shows their state and marks and warns of nothing.
+func ownerFacingTree() (map[string]bool, map[string]bool) {
+	var tops, rest []treeRow
+	for _, pair := range LaneRecords(".lane") {
+		row := treeRow{name: pair.Lane, record: pair.Record}
+		if OwnerFacing(pair.Record) {
+			tops = append(tops, row)
+		} else {
+			rest = append(rest, row)
+		}
+	}
+	names, panes := map[string]bool{}, map[string]bool{}
+	for _, row := range tops {
+		panes[textOf(row.record.Value("pane_id"))] = true
+	}
+	for _, row := range descendants(tops, rest) {
+		names[row.name] = true
+		if !row.record.Truthy("machine") {
+			panes[textOf(row.record.Value("pane_id"))] = true
+		}
+	}
+	delete(panes, "")
+	return names, panes
+}
+
+// ownerFacingFlags are the status marks of an owner-facing coordinator lane: the owner answers it in its pane and
+// nobody waits on it, so only a dialog or question open there is marked, with no warning.
+func ownerFacingFlags(state string) []string {
+	if state == "blocked" {
+		return []string{"WAITING FOR INPUT"}
+	}
+	return nil
 }
 
 // LaneSituation is the engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its
