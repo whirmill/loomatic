@@ -239,6 +239,9 @@ func RecordCheckpoint(text, kind string) error {
 	if err := checkpointKindRefusal(name, kind); err != nil {
 		return err
 	}
+	// Read before the row is written (#500): the row wakes an armed wait or watch, which may end, and release its
+	// marker, before this run looks.
+	armed := AnyWait(name) != nil
 	path := StatePath(name, ".checkpoints")
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return err
@@ -264,7 +267,7 @@ func RecordCheckpoint(text, kind string) error {
 		suffix = fmt.Sprintf(" (the %s notification failed: %s)", MuxLabel(), failed)
 	}
 	heard := "a wait is armed on the lane: it wakes its coordinator now."
-	if AnyWait(name) == nil {
+	if !armed {
 		heard = fmt.Sprintf("no wait is armed on the lane, so nothing wakes its coordinator now: it sees the "+
 			"checkpoint at its next %s wait, watch or status.", Tool)
 	}
