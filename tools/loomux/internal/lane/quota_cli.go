@@ -169,15 +169,16 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", nil, "error", "no model recorded"))
 	}
 	at := now()
-	until, how := Expiry(text, at, found.Class)
+	until, how := Expiry(kind, found.Source, text, at, found.Class)
 	key := RouteKey(kind, model)
-	_, err := WriteMarker(kind, model, until, "source", via, "origin", found.Source, "cls", found.Class, "lane", lane,
-		"machine", record.Value("machine"), "how", how, "line", cut(text, 1000))
+	data, how, err := WriteLimit(kind, model, found.Class, until, how, QuotaLine(kind, found.Source, text), "source", via,
+		"origin", found.Source, "cls", found.Class, "lane", lane, "machine", record.Value("machine"), "line", cut(text, 1000))
 	if err != nil {
 		return fmt.Sprintf(" QUOTA: %s reports %s, but its marker could not be written (%s): set it with %s quota "+
 				"mark %s.", key, found.Label, osErrorText(err), Tool, key) + Recovery(lane, record),
 			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", key, "error", osErrorText(err)))
 	}
+	until = markerUntil(data) // its other limits' resets included (WriteLimit)
 	then := "until then"
 	var untilValue any
 	if until == nil {
@@ -190,6 +191,15 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 			&at), how, found.Source, Tool, then, Tool, key) + Recovery(lane, record),
 		jsonvalue.NewObject("quota", jsonvalue.NewObject("key", key, "until", untilValue, "how", how, "class", found.Class,
 			"origin", found.Source))
+}
+
+// markerUntil is a marker's until (nil: until cleared).
+func markerUntil(data *jsonvalue.Object) *float64 {
+	if value := data.Value("until"); value != nil {
+		number := floatOf(value)
+		return &number
+	}
+	return nil
 }
 
 func untilOrNil(until *float64) any {
@@ -220,13 +230,16 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 			found.Label, line)
 	}
 	at := now()
-	until, how := Expiry(detail, at, found.Class)
+	until, how := Expiry(kind, found.Source, detail, at, found.Class)
 	key := RouteKey(kind, model)
-	if _, err := WriteMarker(kind, model, until, "source", "start", "origin", found.Source, "cls", found.Class, "lane",
-		lane, "machine", strOrNone(machine), "how", how, "line", cut(detail, 1000)); err != nil {
+	data, how, err := WriteLimit(kind, model, found.Class, until, how, QuotaLine(kind, found.Source, detail),
+		"source", "start", "origin", found.Source, "cls", found.Class, "lane", lane, "machine", strOrNone(machine), "line",
+		cut(detail, 1000))
+	if err != nil {
 		return fmt.Sprintf("startup quota error: %s reports %s (%s); its marker could not be written (%s): set it with "+
 			"%s quota mark %s", key, found.Label, line, osErrorText(err), Tool, key)
 	}
+	until = markerUntil(data)
 	return fmt.Sprintf("startup quota error: %s reports %s (%s); marker set until %s (%s; %s quota clear %s lifts it)",
 		key, found.Label, line, UntilText(untilOrNil(until), &at), how, Tool, key)
 }
@@ -380,6 +393,19 @@ func QuotaMain(args QuotaArgs) error {
 				how = ": " + jsonvalue.Str(row.Value("how"))
 			}
 			fmt.Fprintf(stdout, "%s  %s  set by %s%s\n", jsonvalue.Str(row.Value("key")), state, origin, how)
+			limits := markerLimits(row, at)
+			if len(limits) > 1 { // a short window and a weekly limit spent (#480)
+				for _, limit := range limits {
+					fmt.Fprintf(stdout, "  limit %s: until %s (%s)\n", jsonvalue.Str(limit.Value("cls")),
+						UntilText(limit.Value("until"), &at), jsonvalue.Str(limit.Value("how")))
+				}
+			}
+			for _, limit := range limits { // held until cleared: the harness's own words (#480)
+				if message := limit.Str("message"); limit.Value("until") == nil && message != "" {
+					fmt.Fprintf(stdout, "  held until cleared (%s, no reset stated): %s\n", jsonvalue.Str(limit.Value("cls")),
+						message)
+				}
+			}
 			if row.Truthy("line") || row.Truthy("error") {
 				line := row.Value("line")
 				if !jsonvalue.Truthy(line) {

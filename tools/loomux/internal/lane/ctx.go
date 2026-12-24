@@ -90,6 +90,7 @@ var stopInstalled bool
 // resetCtx is a fresh process's state.
 func resetCtx() {
 	ReplacedMarkers, Checkpointed, Notice, Reported, ReportedKnown = nil, false, false, nil, false
+	LeftWorking = false
 	Delivery, Caller, Delivering, Stopping = nil, "default", false, false
 	WatchLines = map[string]string{}
 	Backend, LauncherBackend, Tool, Sub = "", "", "lane", nil

@@ -5,7 +5,6 @@ package lane
 
 import (
 	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,7 +69,7 @@ func TestAWaitOnAQuotaErrorSetsTheMarkerAndTheNextRoleStartSkipsIt(t *testing.T)
 	}
 	markers := f.quotaMarkers()
 	if len(markers) != 1 || markers[0]["key"] != quotaKey || markers[0]["source"] != "wait" || markers[0]["lane"] != "rev-p" ||
-		math.Abs(markers[0]["until"].(float64)-(nowSeconds()+5*3600+18*60)) > 120 {
+		markers[0]["until"] != nil { // its "Resets in 5h 18m" is no listed template: until cleared (#510 round 3)
 		t.Fatal(markers)
 	}
 	failure := f.assignment("rev-p")["failure"].(map[string]any)
@@ -160,7 +159,7 @@ func TestAWatchOnAQuotaErrorSetsTheMarkerAndAnotherErrorNone(t *testing.T) {
 	done := f.lane([]string{"watch", "rev-w", "--timeout-min", "1", "--foreground"})
 	markers := f.quotaMarkers()
 	if !strings.Contains(done.stdout, "QUOTA: "+quotaKey+" reports Google AI Ultra allowance") || len(markers) != 1 || markers[0]["source"] != "watch" ||
-		math.Abs(markers[0]["until"].(float64)-(nowSeconds()+292*3600)) > 120 {
+		markers[0]["until"] != nil { // its "(resets in 12d 4h)" is no listed template: until cleared (#510 round 3)
 		t.Error(done, markers)
 	}
 }

@@ -5,7 +5,6 @@ package lane
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,7 +192,8 @@ func TestAQuotaBannerAtStartupThereRollsBackThereMarksHereAndWalksOn(t *testing.
 	markers := f.markersHere()
 	if record["kind"] != "pi" || route["index"] != 2.0 || !strings.HasPrefix(route["skipped"].([]any)[0].(map[string]any)["reason"].(string), "startup quota error: claude/claude-a") ||
 		f.pointer("fix-x")["kind"] != "pi" || len(markers) != 1 || markers[0]["key"] != "claude/claude-a" || markers[0]["source"] != "start" ||
-		markers[0]["origin"] != "screen" || markers[0]["lane"] != "fix-x" || math.Abs(markers[0]["until"].(float64)-(nowSeconds()+3*3600+10*60)) > 120 ||
+		markers[0]["origin"] != "screen" || markers[0]["lane"] != "fix-x" ||
+		markers[0]["until"] != nil || // its "Resets in 3h 10m" is no listed template: until cleared (#510 round 3)
 		exists(f.peer+"/.quota") {
 		t.Error(record, markers)
 	}
