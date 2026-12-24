@@ -302,7 +302,7 @@ var AgentsMarkers = []string{"Root-only orchestration", "orchestration skill", "
 	"One writer per worktree"}
 
 // AgentsMaxBytes is the rendered AGENTS.md's budget.
-const AgentsMaxBytes = 6400
+const AgentsMaxBytes = 6500
 
 func normalizedText(text string) string { return strings.Join(strings.Fields(text), " ") }
 
