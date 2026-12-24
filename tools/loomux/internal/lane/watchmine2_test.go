@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -356,23 +357,35 @@ func mineFanOut(t *testing.T, e *engine, answer func(local bool, call int, lanes
 	savedCall := fanOutCall
 	t.Cleanup(func() { fanOutCall = savedCall })
 	var here, there atomic.Int32
-	var calls sync.WaitGroup // the test's own answers: a watch that ends leaves its machines' calls running
+	// the test's own answers, each listed as it starts: a watch that ends (at its timeout, or a test that fails
+	// early) leaves its machines' calls running. Not a WaitGroup: an Add from zero in a call the run spawned is not
+	// ordered before the cleanup's Wait (the race detector says so).
+	var answering sync.Mutex
+	var answers []chan struct{}
 	fanOutCall = func(target Target, command *Command, _ CallOptions) (*Answer, error) {
-		calls.Add(1)
-		defer calls.Done()
+		answered := make(chan struct{})
+		answering.Lock()
+		answers = append(answers, answered)
+		answering.Unlock()
+		defer close(answered)
 		count := &there
 		if target.Local {
 			count = &here
 		}
 		return answer(target.Local, int(count.Add(1)), command.Lanes)
 	}
-	r := e.background("watch", "--mine", "--foreground", "--timeout-min", "0.5")
-	if e.virtual { // first among the cleanups: the bubble ends only once the answers it freed have returned
+	if e.virtual { // before the run's own join (LIFO: after it): the answers it freed return before the bubble ends
 		t.Cleanup(func() {
 			e.released()
-			calls.Wait()
+			answering.Lock() // the run joined: each call it made is listed (its collect gives up only once all block)
+			started := slices.Clone(answers)
+			answering.Unlock()
+			for _, answered := range started {
+				<-answered
+			}
 		})
 	}
+	r := e.background("watch", "--mine", "--foreground", "--timeout-min", "0.5")
 	if during != nil {
 		during()
 	}
