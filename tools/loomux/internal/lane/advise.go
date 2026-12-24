@@ -31,6 +31,9 @@ func toldPath(lane, who string) string {
 
 // AdviseTold is how many of lane's checkpoints who was told (0 before any).
 func AdviseTold(lane, who string) int {
+	if ForwardedHere() { // the caller's machine keeps it, with its pointer
+		return shippedTold(lane)
+	}
 	path := toldPath(lane, who)
 	if path == "" {
 		return 0
@@ -42,10 +45,11 @@ func AdviseTold(lane, who string) int {
 	return int(number)
 }
 
-// TellAdvisor moves who's told cursor of lane on to log checkpoints (never back).
+// TellAdvisor moves who's told cursor of lane on to log checkpoints (never back); never in a command forwarded from
+// another machine (its caller keeps it).
 func TellAdvisor(lane, who string, log int) {
 	path := toldPath(lane, who)
-	if path == "" || log <= AdviseTold(lane, who) {
+	if path == "" || ForwardedHere() || log <= AdviseTold(lane, who) {
 		return
 	}
 	data := jsonvalue.NewObject("caller", who, "log", log, "updated", now())
@@ -59,19 +63,44 @@ func AdviseSpec(lane, who string) *jsonvalue.Object {
 		"lines", 0)
 }
 
-// tellAdvisorOf moves the told cursor of a delivered outcome of an advisor lane: what its checkpoints counted.
-func tellAdvisorOf(item *staged) {
-	target := item.View.Target
-	if !AdviseLane(target) {
-		return
+// adviseLog is what an outcome of an advisor lane tells its caller: the checkpoints its spec counted; nil for another
+// lane's or one that counts none.
+func adviseLog(item *staged) *int {
+	if !AdviseLane(item.View.Target) {
+		return nil
 	}
 	spec, ok := item.Fields.Value("checkpoints").(*jsonvalue.Object)
 	if !ok {
-		return
+		return nil
 	}
-	if log, ok := jsonvalue.Int(spec.Value("log")); ok {
-		TellAdvisor(target, item.View.Who, int(log))
+	log, ok := jsonvalue.Int(spec.Value("log"))
+	if !ok {
+		return nil
 	}
+	number := int(log)
+	return &number
+}
+
+// tellAdvisorOf moves the told cursor of an outcome of an advisor lane printed to its caller in this process (Commit:
+// not in a forwarded one, whose caller takes its rows: Apply, KeepCursors).
+func tellAdvisorOf(item *staged) {
+	if log := adviseLog(item); log != nil {
+		TellAdvisor(item.View.Target, item.View.Who, *log)
+	}
+}
+
+// shippedTold is the told count the forwarded command's envelope carries for lane (its caller keeps the cursor of a
+// lane on another machine with its pointer, cursorOf), 0 without one.
+func shippedTold(lane string) int {
+	entry, ok := Forwarded.Cursors.Value(lane).(*jsonvalue.Object)
+	if !ok {
+		return 0
+	}
+	number, ok := jsonvalue.Int(entry.Value("told"))
+	if !ok || number < 0 {
+		return 0
+	}
+	return int(number)
 }
 
 // UntoldAdvice is how many decisions and alerts of advisor lane who was not told yet.

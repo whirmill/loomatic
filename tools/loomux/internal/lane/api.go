@@ -256,20 +256,15 @@ func ownLaneAmong(here *LocalPanes, local []LaneRecordPair) string {
 }
 
 // CallerAdvisor is the advisor lane the caller runs in (class advise, #470): (its name, its start record), or ("",
-// nil). By LOOMATIC_LANE when it names a lane; when it is unset or its name gone, by the caller's own pane among this
-// machine's advisor records, so a pane that lost the variable is still told apart. No multiplexer call unless this
-// machine records an advisor lane.
+// nil). By LOOMATIC_LANE when it names an advisor lane here; otherwise (unset, its name gone, invalid or another
+// lane's), by the caller's own pane among this machine's advisor records, so a pane that lost or changed the variable
+// is still told apart. No multiplexer call unless this machine records an advisor lane.
 func CallerAdvisor(here *LocalPanes) (string, *jsonvalue.Object) {
-	named := shared.LaneVarValue("", nil)
-	if named != "" && named != UnnamedLane {
-		if !LaneName.MatchString(named) {
-			return "", nil
-		}
+	if named := shared.LaneVarValue("", nil); LaneName.MatchString(named) {
 		if record, _, _ := RoleRecord(named); AdviseRecord(record) {
 			return named, record
 		}
-		return "", nil
-	}
+	} // else (unset, gone, invalid, or another lane's name): the caller's own pane decides
 	var advisors []LaneRecordPair
 	for _, row := range LaneRecords(".lane") {
 		if !row.Record.Truthy("machine") && AdviseRecord(row.Record) {

@@ -253,6 +253,11 @@ func DropPointer(lane string, record *jsonvalue.Object) bool {
 // cursorOf is who's cursor of lane kept here, as a forwarded command carries it.
 func cursorOf(lane, who string) *jsonvalue.Object {
 	data := jsonvalue.NewObject("who", who)
+	if path := toldPath(lane, who); path != "" { // an advisor lane's told cursor (#470), kept here
+		if told := readJSON(path); told != nil {
+			data.Set("told", told.Value("log"))
+		}
+	}
 	if who != DefaultCaller {
 		if meta, err := LaneMeta(lane); err == nil {
 			if path, err := CursorPath(meta, who); err == nil {

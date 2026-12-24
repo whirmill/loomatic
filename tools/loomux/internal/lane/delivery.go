@@ -315,19 +315,13 @@ func Stage(found *View, kind string, fields *jsonvalue.Object) {
 
 // Commit writes the staged outcomes once printed (delivered) or not (announced: only a result's `announced`).
 func Commit(delivered, announced bool) {
-	items := Delivery
+	all := Delivery
 	Delivery = nil
-	if delivered {
-		for _, item := range items {
-			tellAdvisorOf(item) // on the lane's machine: a forwarded wait or watch runs there
+	var items []*staged // an advisor lane's unassigned outcome moves only its told cursor (#470)
+	for _, item := range all {
+		if item.View.Assigned() {
+			items = append(items, item)
 		}
-		var assigned []*staged
-		for _, item := range items {
-			if item.View.Assigned() {
-				assigned = append(assigned, item)
-			}
-		}
-		items = assigned
 	}
 	if !delivered {
 		if announced && Forwarded == nil {
@@ -343,14 +337,19 @@ func Commit(delivered, announced bool) {
 				writeRecord(item)
 			}
 		}
-		if ForwardResult != nil {
+		if ForwardResult != nil { // an advisor lane's told cursor moves where its caller takes the rows (Pending.Take)
 			rows := []any{}
-			for _, item := range items {
-				rows = append(rows, exported(item))
+			for _, item := range all {
+				if item.View.Assigned() || adviseLog(item) != nil {
+					rows = append(rows, exported(item))
+				}
 			}
 			ForwardResult.Set("deliveries", rows)
 		}
 		return
+	}
+	for _, item := range all {
+		tellAdvisorOf(item) // printed to its caller here
 	}
 	for _, item := range items {
 		writeStaged(item)
@@ -389,8 +388,12 @@ func exported(item *staged) *jsonvalue.Object {
 		where = jsonvalue.NewObject("provider", found.Where.Provider, "server", found.Where.Server, "pane",
 			found.Where.Pane, "instance", found.Where.Instance)
 	}
-	return jsonvalue.NewObject("target", found.Target, "who", found.Who, "send_id", found.SendID(), "sent",
+	row := jsonvalue.NewObject("target", found.Target, "who", found.Who, "send_id", found.SendID(), "sent",
 		found.RecordSent(), "where", where, "kind", item.Kind, "fields", fields)
+	if log := adviseLog(item); log != nil {
+		row.Set("told", *log)
+	}
+	return row
 }
 
 // sortedStrings is sorted(str(kind) for kind in value).
@@ -422,6 +425,12 @@ func Apply(rows any, announced bool) {
 		func() {
 			defer func() { recover() }() // a malformed row: TypeError, KeyError
 			row := item.(*jsonvalue.Object)
+			if told, ok := jsonvalue.Int(row.Value("told")); ok && !announced { // taken: its caller has it (#470)
+				TellAdvisor(jsonvalue.Str(row.Value("target")), jsonvalue.Str(row.Value("who")), int(told))
+			}
+			if row.Value("send_id") == nil {
+				return // an advisor lane's outcome with no send: its told cursor only
+			}
 			w := row.Value("where").(*jsonvalue.Object)
 			where := &Instance{w.Value("provider").(string), w.Value("server").(string), w.Value("pane").(string),
 				w.Value("instance").(string)}
@@ -630,11 +639,19 @@ func advance(found *View, fields *jsonvalue.Object) bool {
 
 // KeepCursors writes who's cursors of a forwarded command's delivered outcomes here: how many.
 func KeepCursors(rows any, who string, lanes []string) int {
+	items, _ := jsonvalue.List(rows)
+	for _, item := range items { // an advisor lane's told cursor, kept here with its pointer (#470)
+		if row, ok := item.(*jsonvalue.Object); ok && contains(lanes, jsonvalue.Str(row.Value("target"))) &&
+			jsonvalue.Eq(row.Value("who"), who) {
+			if told, ok := jsonvalue.Int(row.Value("told")); ok {
+				TellAdvisor(jsonvalue.Str(row.Value("target")), who, int(told))
+			}
+		}
+	}
 	if who == DefaultCaller {
 		return 0
 	}
 	count := 0
-	items, _ := jsonvalue.List(rows)
 	for _, item := range items {
 		row, ok := item.(*jsonvalue.Object)
 		if !ok {

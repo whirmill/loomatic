@@ -35,6 +35,9 @@ func (p *parsed) dispatch(command string) (int, error) {
 		fmt.Fprintln(stdout, jsonvalue.Dump(jsonvalue.NewObject("error", "protocol", "protocol", RetiredProtocol)))
 		return 0, nil
 	}
+	if command == "result" && p.noDeliver && Forwarded == nil { // an advisor's forwarded read only (#470)
+		return 0, argError("--no-deliver is internal: only a forwarded read of an advisor lane takes it")
+	}
 	if (command == "read" || command == "result" || command == "put" || command == "brief" ||
 		command == "checkpoints") && Forwarded == nil {
 		lane := p.lane

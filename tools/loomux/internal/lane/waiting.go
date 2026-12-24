@@ -414,7 +414,8 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 	hold := held.Hold
 	resumed := ""
 	var failure any
-	if !SubmissionConfirmed(marker) && hold == nil {
+	// an advisor lane never sent to has no submission to resume (#470): its checkpoints are judged at once
+	if !SubmissionConfirmed(marker) && hold == nil && !(AdviseLane(lane) && !view.Assigned()) {
 		state, why, err := waitingState(lane, []string{"working"}, min(ResumeMS, timeout))
 		if err != nil {
 			return "", false, err
