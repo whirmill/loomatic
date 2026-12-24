@@ -125,7 +125,8 @@ func TestTheResetParsingTakesCompactUnits(t *testing.T) {
 	}
 }
 
-func TestAParsedResetIsHeldExactlyUpTo35Days(t *testing.T) {
+// A stated reset is held exactly, however far (no 35-day cut: it made a route eligible early), at least 5 min (#480).
+func TestAStatedResetIsHeldExactlyNeverCutShort(t *testing.T) {
 	now := 1_000_000.0
 	check := func(text string, until float64, how string) {
 		got, why := Expiry(text, now, "window")
@@ -135,31 +136,29 @@ func TestAParsedResetIsHeldExactlyUpTo35Days(t *testing.T) {
 	}
 	check(quotaAgy, now+125_165, "reset time given")
 	check("Resets in 58h18m25s", now+209_905, "")
-	check("Resets in 40d", now+35*86_400, "reset time given (960 h), clamped to 840 h")
-	check("Resets in 1m", now+300, "")
+	check("Resets in 40d", now+40*86_400, "reset time given")
+	check("Resets in 1m", now+300, "reset time given (in 60 s), held the 5 min minimum")
 }
 
-func TestWithoutAResetTheHoldIsTheClassDefault(t *testing.T) {
+// Without a stated reset every class holds until cleared, LANE_QUOTA_HOURS or not (#480: fail closed; the floor is
+// never shorter than the old 24 h, and only the owner or a later message's reset lifts it).
+func TestWithoutAResetEveryClassHoldsUntilCleared(t *testing.T) {
 	q := newQuotaFixture(t)
-	soon := float64(time.Now().Unix())
-	near := func(value any, want float64) bool { return math.Abs(floatOf(value)-want) <= 60 }
-	_, window := q.failed("codex", "herdr", quotaCodex, "m-1")
-	if window == nil || !near(window.Value("until"), soon+5*3600) || window.Value("how") != "no reset time given: window default 5 h" {
-		t.Fatal(window)
-	}
-	_, monthly := q.failed("pi", "rex", quotaUltra, "m-1")
-	if !near(monthly.Value("until"), soon+86_400) || monthly.Value("how") != "no reset time given: monthly default 24 h" {
-		t.Fatal(monthly)
-	}
-	_, credit := q.failed("pi", "rex", quotaOpenRouter, "openrouter/google/gemini-4-neon")
-	if credit.Value("until") != nil || credit.Value("how") != "no reset time given: credit, held until cleared" {
-		t.Fatal(credit)
-	}
-	t.Setenv("LANE_QUOTA_HOURS", "3")
-	_, window = q.failed("codex", "herdr", quotaCodex, "m-1")
-	_, monthly = q.failed("pi", "rex", quotaUltra, "m-1")
-	if !near(window.Value("until"), soon+3*3600) || !near(monthly.Value("until"), soon+86_400) {
-		t.Error(window, monthly)
+	later := float64(time.Now().Unix()) + 400*86_400
+	for _, test := range []struct{ kind, backend, line, model, class string }{{"codex", "herdr", quotaCodex, "m-1", "window"},
+		{"pi", "rex", quotaUltra, "m-1", "monthly"}, {"pi", "rex", quotaOpenRouter, "openrouter/google/gemini-4-neon", "credit"}} {
+		for _, hours := range []string{"", "3"} {
+			unsetenv(t, "LANE_QUOTA_HOURS")
+			if hours != "" {
+				t.Setenv("LANE_QUOTA_HOURS", hours)
+			}
+			os.RemoveAll(QuotaDir())
+			_, marker := q.failed(test.kind, test.backend, test.line, test.model)
+			if marker == nil || marker.Value("until") != nil || marker.Value("how") != "no reset time given: "+test.class+", held until cleared" ||
+				ActiveMarker(test.kind, test.model, &later) == nil {
+				t.Errorf("%s %s (LANE_QUOTA_HOURS %q): %v", test.kind, test.class, hours, marker)
+			}
+		}
 	}
 }
 

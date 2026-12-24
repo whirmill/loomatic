@@ -89,17 +89,19 @@ func untilOf(detail string, at float64) float64 {
 	return *until
 }
 
-func TestExpiryIsTheParsedResetClampedElseTheDefault(t *testing.T) {
+// A marker holds until the reset its message states, at least 5 min; without one, until cleared, whatever
+// LANE_QUOTA_HOURS says (#480: fail closed, never the old 5 h window default).
+func TestExpiryIsTheStatedResetElseUntilCleared(t *testing.T) {
 	newQuotaRules(t)
 	now := 1_000_000.0
 	if until, how := Expiry(unexplained, now, Window); untilOf(allowance, now) != now+5*3600+18*60 || until == nil || *until != now+292*3600 || how != "reset time given" {
 		t.Fatal(until, how)
 	}
-	if untilOf("insufficient_quota. Resets in 2m", now) != now+300 || untilOf("insufficient_quota", now) != now+5*3600 {
+	if untilOf("insufficient_quota. Resets in 2m", now) != now+300 || untilOf("insufficient_quota", now) != -1 {
 		t.Fatal("defaults")
 	}
 	t.Setenv("LANE_QUOTA_HOURS", "3")
-	if untilOf("insufficient_quota", now) != now+3*3600 {
+	if untilOf("insufficient_quota", now) != -1 {
 		t.Fatal("LANE_QUOTA_HOURS")
 	}
 	unsetenv(t, "LANE_QUOTA_HOURS")
@@ -116,7 +118,8 @@ func TestExpiryIsTheParsedResetClampedElseTheDefault(t *testing.T) {
 	}
 }
 
-func TestTheDefaultExpiryIsClampedAsAnyMarker(t *testing.T) {
+// LANE_QUOTA_HOURS is `lane quota mark`'s hold, clamped; a marker a message sets never takes it (#480).
+func TestTheMarkHoldIsClampedAndNoMessageMarkerTakesIt(t *testing.T) {
 	newQuotaRules(t)
 	now := 1_000_000.0
 	for _, test := range []struct {
@@ -124,7 +127,7 @@ func TestTheDefaultExpiryIsClampedAsAnyMarker(t *testing.T) {
 		seconds float64
 	}{{"48", 172_800}, {"0.01", 300}, {"24", 86_400}, {"0.5", 1800}, {"-1", 18_000}, {"nan", 18_000}, {"two", 18_000}, {"1000", 35 * 86_400}} {
 		t.Setenv("LANE_QUOTA_HOURS", test.hours)
-		if held := defaultS(Window); held == nil || *held != test.seconds || untilOf("insufficient_quota", now) != now+test.seconds {
+		if held := WindowS(); held != test.seconds || untilOf("insufficient_quota", now) != -1 {
 			t.Errorf("%s: %v", test.hours, held)
 		}
 	}
