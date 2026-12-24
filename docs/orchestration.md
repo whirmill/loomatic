@@ -386,7 +386,11 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
 - **Jobs** are not tied to a lane: `close` lists the running `loomux-job`s it started, with their stop commands, and leaves
   them; a running job keeps its worktree from another writer and from `forge-task finish` ([loomux-job](loomux.md#loomux-job)).
 - **Status.** `lane status` names the caller's own pane, then its lanes and its workspace's orphans (`--all` every
-  record, `--json`): pane, branch, state, armed wait, the result's last line, `not told yet:` and the last event.
+  record, `--json`): pane, kind, branch, state, armed wait, what its start resolved (`runs:` model and effort, the
+  harness's default for one not given, role and class; `--json` `model`, `effort`, `role`, `class`: a `--role` start
+  without `--route` too, whose `route` is null, and a lane on another machine, from its pointer when that machine does
+  not answer), the result's last line, `not told yet:` and the last event. A lane on another machine is judged by the
+  caller's own cursors, which its forwarded status carries: a checkpoint after a result it was told is still owed.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
   ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait).
   An advisor lane's `not told yet:` counts its decisions and alerts. An owner-facing coordinator lane owes the root
