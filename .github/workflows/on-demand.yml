@@ -13,7 +13,7 @@
 #   jobs not acquired after multiple attempts): the Node packages in one, the Go units in one, go-core and verify-macos.
 # macOS runs only on the standard macos-latest runner, free for a public repository: never a larger (paid) one (#459,
 # owner). Its jobs end within 60 minutes. The inputs reach only `if:` and `with:`, never a `run:` script.
-# nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them. No Python: Loomatic runs none (#312).
+# on-demand-rerun.yml reruns a run's failed jobs once when no runner acquired them. No Python: Loomatic runs none (#312).
 # No secret, login or model call (release-smoke-macos reads releases with the run's own GITHUB_TOKEN, read-only).
 name: on-demand
 

@@ -329,10 +329,10 @@ func TestAnUnwritableStepSummaryFailsTheCommand(t *testing.T) {
 	}
 }
 
-// nightly-rerun.yml runs after on-demand.yml with the minimal token (the workflow is checked where it calls the rerun;
+// on-demand-rerun.yml runs after on-demand.yml with the minimal token (the workflow is checked where it calls the rerun;
 // the command line it runs keeps the three arguments, whichever implementation it names).
 func TestTheWorkflowRunsAfterOnDemandWithTheMinimalToken(t *testing.T) {
-	data, err := os.ReadFile("../../../../.github/workflows/nightly-rerun.yml")
+	data, err := os.ReadFile("../../../../.github/workflows/on-demand-rerun.yml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,7 @@ package repo
 
 // The port of test_go_module.py (#312): the Go module of the port (#303, stage 0 #304): one pinned Go everywhere, the
 // approved dependencies, offline builds. The Go of installer/mise.toml is the one CI sets up (actions/setup-go, pinned
-// by commit SHA, in _go-unit.yml, pr-gate.yml, on-demand.yml, nightly-rerun.yml, release.yml (aliased in its
+// by commit SHA, in _go-unit.yml, pr-gate.yml, on-demand.yml, on-demand-rerun.yml, release.yml (aliased in its
 // reproduce job; no cache: a release builds from freshly downloaded modules only) and, behind its `go` input,
 // _node-unit.yml); go.mod's `go` directive is the pin's language version; it requires directly
 // only the dependencies the owner approved, go.sum pins every one, no Loomatic Go file imports another module, none is
@@ -25,7 +25,7 @@ var (
 	setupGo        = regexp.MustCompile(`(?m)^\s+(?:- )?uses: actions/setup-go@([0-9a-f]{40}) # (v\d+\.\d+\.\d+)$`)
 	setupGoVersion = regexp.MustCompile(`(?m)^\s+go-version: "([^"]+)" # installer/mise\.toml go$`)
 	goEnvSettings  = []string{"GOTOOLCHAIN: local", "GOFLAGS: -mod=readonly", `GOWORK: "off"`, `CGO_ENABLED: "0"`}
-	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "on-demand.yml", "_node-unit.yml", "nightly-rerun.yml", "release.yml"}
+	setupGoFiles   = []string{"_go-unit.yml", "pr-gate.yml", "on-demand.yml", "_node-unit.yml", "on-demand-rerun.yml", "release.yml"}
 	// approvedModules are the owner's approved dependencies (principle 2): a new one is a new owner decision.
 	approvedModules = []string{"github.com/BurntSushi/toml", "golang.org/x/sys", "golang.org/x/term", "modernc.org/sqlite"}
 )
@@ -166,7 +166,7 @@ func TestTheFixtureHomeInstallsExposeThePinnedGoWhereTheInstallerResolvesIt(t *t
 }
 
 func TestTheGoCommandsOfCIRunOffline(t *testing.T) {
-	for _, file := range []string{"_go-unit.yml", "pr-gate.yml", "nightly-rerun.yml", "release.yml"} {
+	for _, file := range []string{"_go-unit.yml", "pr-gate.yml", "on-demand-rerun.yml", "release.yml"} {
 		text := workflow(t, file)
 		for _, setting := range goEnvSettings {
 			if !strings.Contains(text, setting) {

@@ -1,4 +1,4 @@
-# nightly-rerun: after an on-demand run (on-demand.yml, the scheduled nightly until #459) fails, rerun its failed jobs
+# on-demand-rerun: after an on-demand run (on-demand.yml, the scheduled nightly until #459) fails, rerun its failed jobs
 # once when no runner acquired any of them (stage 17, #240). macOS hosted runners are scarce: a job no runner picks up
 # ends cancelled, without steps or a runner, with the annotation "The job was not acquired by Runner of type hosted
 # even after multiple attempts". A separate workflow, because GitHub reruns only a completed run (a job of the run
@@ -11,7 +11,7 @@
 # request workflow could take). The workflow's token, with `actions: write` to rerun, `checks: read` to read the jobs'
 # annotations (check runs) and `contents: read` to check out the command's sources, reaches only the step that runs it;
 # no secret.
-name: nightly-rerun
+name: on-demand-rerun
 
 on:
   workflow_run:
