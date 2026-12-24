@@ -136,6 +136,9 @@ func Status(all, asJSON bool) int {
 	}
 	listing := &ProcessListing{}
 	who := DeliveryCaller(nil)
+	if shipped := ShippedCaller(); shipped != "" { // a status forwarded here: the caller its cursors name (#495)
+		who = shipped
+	}
 	if reader && callerName.MatchString(readFor) {
 		who = readFor // what its coordinator was told
 	}
@@ -273,7 +276,8 @@ func Status(all, asJSON bool) int {
 			kind = string(situation.Kind)
 		}
 		object := jsonvalue.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
-			"kind", record.Value("kind"), "branch", record.Value("branch"), "role", record.Value("role"),
+			"kind", record.Value("kind"), "model", record.Value("model"), "effort", record.Value("effort"),
+			"branch", record.Value("branch"), "role", record.Value("role"), "class", strOrNone(RecordClass(record)),
 			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
 			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
 			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed,
@@ -308,12 +312,12 @@ func Status(all, asJSON bool) int {
 		var found []*jsonvalue.Object
 		var warnings []string
 		if reader { // read-only: no pending start resolved (no write, no SSH for it), no warning for the coordinator
-			found, warnings = pointerRows(coordinators, nil)
+			found, warnings = pointerRows(coordinators, nil, who)
 			for _, object := range found {
 				object.Set("warnings", []any{})
 			}
 		} else {
-			found, warnings = StatusRows(coordinators, ownerPanes)
+			found, warnings = StatusRows(coordinators, ownerPanes, who)
 		}
 		for _, object := range found {
 			rows = append(rows, object)
@@ -347,6 +351,28 @@ func Status(all, asJSON bool) int {
 	}
 	printStatus(rowObjects, own, all, mineLine, note, heavyReports, forwardedWarnings)
 	return 0
+}
+
+// runsText is what a status row says its start resolved (#498): its model and effort (the harness's default for one
+// it was not given) and its role with its class; "" for a start that resolved none of them (a bare --kind).
+func runsText(row *jsonvalue.Object) string {
+	if !row.Truthy("model") && !row.Truthy("effort") && !row.Truthy("role") {
+		return ""
+	}
+	shown := func(key string) string {
+		if row.Truthy(key) {
+			return jsonvalue.Str(row.Value(key))
+		}
+		return "harness default"
+	}
+	text := fmt.Sprintf("model %s, effort %s", shown("model"), shown("effort"))
+	if row.Truthy("role") {
+		text += "; role " + jsonvalue.Str(row.Value("role"))
+		if row.Truthy("class") {
+			text += ", class " + jsonvalue.Str(row.Value("class"))
+		}
+	}
+	return text
 }
 
 // busySlots are a lane-heavy report's busy slots.
@@ -408,6 +434,9 @@ func printStatus(rows []*jsonvalue.Object, own *jsonvalue.Object, all bool, mine
 		}
 		if row.Truthy("branch") {
 			fmt.Fprintln(stdout, "  branch: "+jsonvalue.Str(row.Value("branch")))
+		}
+		if runs := runsText(row); runs != "" {
+			fmt.Fprintln(stdout, "  runs: "+runs)
 		}
 		if route, ok := row.Value("route").(*jsonvalue.Object); ok {
 			fmt.Fprintln(stdout, "  route: "+RouteText(row.Value("role"), route))

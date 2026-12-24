@@ -163,6 +163,28 @@ func ShippedCursor(target, who string, sendID any) *jsonvalue.Object {
 	return jsonvalue.NewObject()
 }
 
+// ShippedCaller is the caller a command forwarded here ships its cursors for (cursorOf: one per lane it names, every
+// one who's): "" outside one, without cursors, for cursors of several callers or a name no cursor can have. A
+// forwarded status, which takes no --as, judges as that caller (#495).
+func ShippedCaller() string {
+	if !ForwardedHere() || Forwarded.Cursors == nil {
+		return ""
+	}
+	who := ""
+	for _, lane := range Forwarded.Cursors.Keys() {
+		entry, ok := Forwarded.Cursors.Value(lane).(*jsonvalue.Object)
+		if !ok {
+			return ""
+		}
+		name, ok := entry.Value("who").(string)
+		if !ok || !callerName.MatchString(name) || who != "" && name != who {
+			return ""
+		}
+		who = name
+	}
+	return who
+}
+
 // CallerEnv is the environment assignments.caller reads ({} for a command forwarded here, nil for the process's).
 func CallerEnv() shared.Env {
 	if ForwardedHere() {

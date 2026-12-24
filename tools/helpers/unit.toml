@@ -3,16 +3,16 @@
 # audit-codex-processes, docs/codex.md), their packages in internal/, and the shell commands in bin/ (safe-run,
 # agent-aware-ssh-sign, the rex CLI shim) with their Go tests in internal/scripts. The installer builds the Go commands
 # its components name with the pinned Go (installer/manifest.toml go sync roots) and copies the shell ones;
-# nightly-rerun.yml builds nightly-rerun. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths) is
+# on-demand-rerun.yml builds nightly-rerun. Its CI closure (tests/repo/ci_paths_test.go, the unit workflow's paths) is
 # this directory, the Go module's files and these declarations. Runtime couplings to other Loomatic CLIs: wt-hydrate
 # re-runs itself through lane-heavy, and wt-env push and status reach a saved machine through `lane env-files`
 # (tools/loomux).
 uses = ["loomux"]
 # The repository trees and files its suites read in place outside the unit: the managed Rex app settings
 # (rex-app-settings), the Playwright CLI pin, its runtime probe and the browser-debug skill (browser-session), the
-# repository root's npm workspace (wt-hydrate's own-repository plan) and the nightly-rerun workflow.
+# repository root's npm workspace (wt-hydrate's own-repository plan) and the on-demand-rerun workflow.
 reads = [
-    ".github/workflows/nightly-rerun.yml",
+    ".github/workflows/on-demand-rerun.yml",
     "dotfiles/rex",
     "installer/mise.toml",
     "package-lock.json",
