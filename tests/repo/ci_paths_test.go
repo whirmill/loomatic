@@ -473,7 +473,7 @@ func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 	files := names(t, filepath.Join(r.root, ".github/workflows"))
 	// No _python-unit.yml since #312: no unit runs Python. release.yml (#330) runs on pushes to main only, no pull request
 	// check: no [[expected_jobs]] entry.
-	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "on-demand.yml", "nightly-rerun.yml", "release.yml"}
+	expected := []string{"_node-unit.yml", "_go-unit.yml", "pr-gate.yml", "on-demand.yml", "on-demand-rerun.yml", "release.yml"}
 	for _, name := range want {
 		expected = append(expected, "unit-"+name+".yml")
 	}

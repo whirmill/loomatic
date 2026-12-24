@@ -4,7 +4,8 @@
 # - scope=macos (the default): the macOS subset. go-darwin runs the Go packages with darwin-only code
 #   (tests/repo/ci_on_demand_test.go computes them from the tree), the lane package only with lane=true and then only its
 #   os test layer (LANE_TEST_LAYER=os, #468: its logic layer has no platform code to test); verify-macos installs into
-#   a clean fixture home and runs `installer/sync verify` on it (pr-gate does the same on Ubuntu).
+#   a clean fixture home and runs `installer/sync verify` on it (pr-gate does the same on Ubuntu); release-smoke-macos
+#   runs a release's darwin-arm64 archive, which release.yml cross-compiles on Ubuntu (#482).
 # - scope=linux: every unit on Ubuntu, one job each through the same reusable workflows the pull request workflows call
 #   (loomux in its two shards and its lane package under -race too), and go-core: the Go module's shared packages, the
 #   test kits and the repository tests.
@@ -12,8 +13,8 @@
 #   jobs not acquired after multiple attempts): the Node packages in one, the Go units in one, go-core and verify-macos.
 # macOS runs only on the standard macos-latest runner, free for a public repository: never a larger (paid) one (#459,
 # owner). Its jobs end within 60 minutes. The inputs reach only `if:` and `with:`, never a `run:` script.
-# nightly-rerun.yml reruns a run's failed jobs once when no runner acquired them. No Python: Loomatic runs none (#312).
-# No secret, login or model call.
+# on-demand-rerun.yml reruns a run's failed jobs once when no runner acquired them. No Python: Loomatic runs none (#312).
+# No secret, login or model call (release-smoke-macos reads releases with the run's own GITHUB_TOKEN, read-only).
 name: on-demand
 
 on:
@@ -384,3 +385,108 @@ jobs:
         run: |
           home="$RUNNER_TEMP/fixture-home"
           HOME="$home" MISE_DATA_DIR="$home/.local/share/mise" PATH="$home/.local/bin:$PATH" installer/sync verify
+
+  # A release's darwin-arm64 archive on a Mac (#482): release.yml cross-compiles it on Ubuntu and never waits on macOS,
+  # so it runs here, in scope=macos, when dispatched, never in the release path. The release of the dispatched tag
+  # (`--ref vX.Y.Z`), else the latest one: its SHA256SUMS line and its attestation (this repository's release.yml on
+  # main, for the tag's commit) checked before anything is extracted; then every bin/ entry, a signed Mach-O arm64
+  # executable or a relative link to one beside it, is checked before any runs, and each answers --help in an empty
+  # environment. No checkout: no code of the dispatched ref runs.
+  release-smoke-macos:
+    name: release-smoke (macos-latest)
+    if: inputs.scope == 'macos'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Check and run the release's darwin-arm64 archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          fi
+          if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no release to smoke-test (${version:-none})"
+            exit 1
+          fi
+          name="loomatic-$version-darwin-arm64"
+          release="$RUNNER_TEMP/release" smoke="$RUNNER_TEMP/smoke" home="$RUNNER_TEMP/home" empty="$RUNNER_TEMP/empty"
+          mkdir "$release" "$smoke" "$home" "$empty"
+          gh release download "$version" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p "$name.tar.gz" -D "$release"
+          # The archive's own SHA256SUMS line, its name matched literally.
+          listed="$(awk -v name="$name.tar.gz" '$2 == name { print $1 }' "$release/SHA256SUMS")"
+          published="$(shasum -a 256 "$release/$name.tar.gz" | cut -d ' ' -f 1)"
+          if ! [[ "$listed" =~ ^[0-9a-f]{64}$ ]] || [ "$listed" != "$published" ]; then
+            echo "::error::$name.tar.gz ($published) is not the one SHA256SUMS lists (${listed:-none})"
+            exit 1
+          fi
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$version" --jq .sha)"
+          gh attestation verify "$release/$name.tar.gz" -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners
+          # Every entry extracted as itself: on macOS, libarchive's tar reader takes a ._<name> entry for the next entry's
+          # AppleDouble metadata and never creates it (its mac-ext option, on by default), which would hide it from the
+          # layout check below.
+          case "$(tar --version)" in
+            bsdtar*) tar --options 'tar:!mac-ext' -xzf "$release/$name.tar.gz" -C "$smoke" ;;
+            *) tar -xzf "$release/$name.tar.gz" -C "$smoke" ;;
+          esac
+          if [ "$(ls -A "$smoke")" != "$name" ] || [ "$(ls -A "$smoke/$name")" != bin ]; then
+            echo "::error::$name.tar.gz is not one $name/bin/ directory"
+            exit 1
+          fi
+          bin="$smoke/$name/bin" count=0
+          # No hidden entry in bin/: the loops' glob skips them, so a ._ file or a payload a link runs would go unchecked.
+          hidden=
+          for path in "$bin"/.*; do
+            entry="${path##*/}"
+            if [ "$entry" != . ] && [ "$entry" != .. ] && { [ -e "$path" ] || [ -L "$path" ]; }; then
+              hidden="$hidden $entry"
+            fi
+          done
+          if [ -n "$hidden" ]; then
+            echo "::error::bin/ holds hidden entries:$hidden"
+            exit 1
+          fi
+          # Every entry checked before any runs (a link runs its target).
+          for path in "$bin"/*; do
+            entry="${path##*/}"
+            if [ -L "$path" ]; then
+              target="$(readlink "$path")"
+              if [ "${target#*/}" != "$target" ] || [ ! -f "$bin/$target" ] || [ -L "$bin/$target" ]; then
+                echo "::error::$entry links to $target, not a command beside it"
+                exit 1
+              fi
+            else
+              kind="$(file -b "$path")"
+              case "$kind" in
+                "Mach-O 64-bit executable arm64"* | "Mach-O 64-bit arm64 executable"*) ;;
+                *) echo "::error::$entry is $kind, not a Mach-O arm64 executable"; exit 1 ;;
+              esac
+              if ! codesign --verify "$path"; then
+                echo "::error::$entry has no valid code signature"
+                exit 1
+              fi
+            fi
+            count=$((count + 1))
+          done
+          for path in "$bin"/*; do
+            entry="${path##*/}"
+            # loomatic-sync looks for its checkout before it reads any argument (tools/installer/internal/syncmain):
+            # it gets one as installer/sync gives it, LOOMATIC_SYNC_ROOT, here an empty directory --help never reads.
+            # (${root:+...}, not an array: macOS's bash 3.2 under set -u.)
+            root=
+            if [ "$entry" = loomatic-sync ]; then root="$empty"; fi
+            if ! env -i HOME="$home" PATH=/usr/bin:/bin ${root:+"LOOMATIC_SYNC_ROOT=$root"} "$path" --help >/dev/null; then
+              echo "::error::$entry --help failed on macOS"
+              exit 1
+            fi
+            echo "$entry: ok"
+          done
+          echo "::notice::$version darwin-arm64: $count entries run on macOS"

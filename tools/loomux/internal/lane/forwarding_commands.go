@@ -300,17 +300,20 @@ func resolvePendings(coordinators, quiet map[string]bool) []string {
 	return lines
 }
 
-// StatusRows is the forwarded lanes' rows, one `status --json` per machine; (rows, warnings). Pending starts are
-// resolved first (their lines lead the warnings). The lanes of the panes in quiet are listed with no warning.
-func StatusRows(coordinators, quiet map[string]bool) ([]*jsonvalue.Object, []string) {
+// StatusRows is the forwarded lanes' rows as who was told them, one `status --json` per machine; (rows, warnings).
+// Pending starts are resolved first (their lines lead the warnings). The lanes of the panes in quiet are listed with no
+// warning.
+func StatusRows(coordinators, quiet map[string]bool, who string) ([]*jsonvalue.Object, []string) {
 	resolved := resolvePendings(coordinators, quiet)
-	rows, warnings := pointerRows(coordinators, quiet)
+	rows, warnings := pointerRows(coordinators, quiet, who)
 	return rows, append(resolved, warnings...)
 }
 
-// pointerRows is the pointers' rows, one `status --json` per machine; (rows, warnings). The lanes of the panes in quiet
-// warn of nothing: not in their rows, nor of a machine that only they run on (their rows say it does not answer).
-func pointerRows(coordinators, quiet map[string]bool) ([]*jsonvalue.Object, []string) {
+// pointerRows is the pointers' rows, one `status --json` per machine; (rows, warnings). Each carries who's cursors of
+// its lanes (cursorOf, as a forwarded wait's), so the machine there judges them as who was told them (#495: a
+// checkpoint after a delivered result is owed, one the result told is not). The lanes of the panes in quiet warn of
+// nothing: not in their rows, nor of a machine that only they run on (their rows say it does not answer).
+func pointerRows(coordinators, quiet map[string]bool, who string) ([]*jsonvalue.Object, []string) {
 	groups := map[string][]LaneRecordPair{}
 	for _, row := range Pointers() {
 		if coordinators == nil || coordinators[textOf(row.Record.Value("coordinator"))] {
@@ -328,6 +331,7 @@ func pointerRows(coordinators, quiet map[string]bool) ([]*jsonvalue.Object, []st
 	for _, label := range labels {
 		lanes := groups[label]
 		command := NewCommand("status", "--json", "--all")
+		command.Who = who
 		for _, row := range lanes {
 			command.Lanes = append(command.Lanes, row.Lane)
 		}
@@ -365,6 +369,14 @@ func pointerRows(coordinators, quiet map[string]bool) ([]*jsonvalue.Object, []st
 					state = fmt.Sprintf("unknown: %s not answering", label)
 				}
 				row = remoteRowDefaults(pair.Lane, pair.Record, state)
+			}
+			// A machine one version behind lists none of them (#498): the pointer's (its class as RecordClass reads it).
+			fields := []string{"model", "effort", "class"}
+			values := []any{pair.Record.Value("model"), pair.Record.Value("effort"), strOrNone(RecordClass(pair.Record))}
+			for index, field := range fields {
+				if !row.Has(field) {
+					row.Set(field, values[index])
+				}
 			}
 			armed := AnyWait(pair.Lane) != nil || row.Truthy("wait_armed")
 			row = merge(row, jsonvalue.NewObject("machine", label, "wait_armed", armed))

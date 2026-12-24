@@ -791,13 +791,13 @@ flow](orchestration.md#gating-pull-requests-the-develop-flow). The details live 
   ./tests/stagedhomes/cmd/compare-staged-homes --base <base> [--head HEAD]` (the Go environment above; exit 0 equal,
   1 different, 2 an install failed; usage in `--help` and `tests/stagedhomes`' package comment).
 - CI: each workflow's header comment in `.github/workflows/` (`pr-gate.yml`, `unit-<name>.yml`, `_node-unit.yml`
-  and `_go-unit.yml` with what each installs and why, `on-demand.yml`, `nightly-rerun.yml`). None is scheduled:
+  and `_go-unit.yml` with what each installs and why, `on-demand.yml`, `on-demand-rerun.yml`). None is scheduled:
   `on-demand` runs when dispatched, on standard runners only ([when](orchestration.md#gating-pull-requests-the-develop-flow);
   `tests/repo/ci_on_demand_test.go`).
   `tests/repo/ci_paths_test.go` keeps each unit's paths equal to the closure its manifests declare (a Go unit's
   `tools/<unit>/unit.toml`, with the Go module's files; its `reads` include the docs its suites compare)
   and to `.agents/forge.toml`'s `[[expected_jobs]]`; a change to any other doc runs only `pr-gate`. The workflows have
-  read-only permissions (`nightly-rerun.yml` adds `actions: write` and `checks: read`), use no secrets and no
+  read-only permissions (`on-demand-rerun.yml` adds `actions: write` and `checks: read`), use no secrets and no
   `pull_request_target`, and pin every action by commit SHA.
 - `installer/sync verify`: the package comment of `tools/installer/internal/verify/verify.go` (the probes, `--changed`
   and its `RUNTIME` map, a missing runtime skipped and never passing, a failed probe retried once, the exit codes). It
@@ -836,14 +836,21 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
   Conventional Commit `fix` (`fix: ...`, `fix(scope): ...`) the patch. A commit that already carries a version tag, or
   a next version tagged elsewhere, stops the run. The notes are GitHub's generated ones (the pull requests merged since
   the previous tag) after a line naming the promotion.
-- **Build:** native GitHub-hosted runners only, `macos-15` (darwin-arm64), `ubuntu-24.04` (linux-amd64) and
-  `ubuntu-24.04-arm` (linux-arm64); each checks that `go env GOOS`-`GOARCH` is its platform (no emulation, no
-  cross-compiled darwin). The Go pinned in `installer/mise.toml`, with no module or build cache, `go mod download` and
-  `go mod verify`, `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly` and `go build -trimpath -buildvcs=false`, as
-  the installer builds. The archive holds every Go command `installer/manifest.toml` builds (the workflow's `COMMANDS`;
-  `rex-app-settings` on darwin only, as the manifest), the names it links to them (`LINKS`: `lane`, `loomux-job`,
-  `git-ff-default`, `lane-heavy`, `loomux-service`) as relative symlinks, and the installer `loomatic-sync`;
-  `tests/repo/release_workflow_test.go` checks both lists against the manifest.
+- **Build:** GitHub-hosted Ubuntu runners only, never macOS: `ubuntu-24.04` for linux-amd64 and for darwin-arm64,
+  cross-compiled (CGO off), `ubuntu-24.04-arm` for linux-arm64. The owner's decision (#482): the free macOS runner is
+  scarce, and a promotion's release, which needed it, was cancelled for want of one; cross-compiling darwin-arm64 on
+  Ubuntu removes the wait without a paid or self-hosted runner. It changes no binary: v0.13.0's 12 darwin-arm64
+  binaries, rebuilt on Linux by cross-compilation, are byte for byte the ones its `macos-15` leg built (only the
+  archive's tar headers differed: bsdtar's numeric field encoding and symlink modes against GNU tar's). Each leg sets
+  `GOOS` and `GOARCH` from its platform and checks `go env GOOS`-`GOARCH` against it (no emulation). The macOS check
+  is the dispatched `on-demand` job `release-smoke-macos` (`scope=macos`, `macos-latest`): it checks a release's
+  darwin-arm64 archive against `SHA256SUMS` and its attestation, then runs every `bin/` entry (`--help`) on a Mac;
+  nothing in the release path waits on macOS. The Go pinned in `installer/mise.toml`, with no module or build cache,
+  `go mod download` and `go mod verify`, `CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly` and `go build
+  -trimpath -buildvcs=false`, as the installer builds. The archive holds every Go command `installer/manifest.toml`
+  builds (the workflow's `COMMANDS`; `rex-app-settings` on darwin only, as the manifest), the names it links to them
+  (`LINKS`: `lane`, `loomux-job`, `git-ff-default`, `lane-heavy`, `loomux-service`) as relative symlinks, and the
+  installer `loomatic-sync`; `tests/repo/release_workflow_test.go` checks both lists against the manifest.
 - **Assets:** `loomatic-<version>-<os>-<arch>.tar.gz` per platform, one top-level directory with `bin/` inside (the
   layout mise's `github:` backend strips and puts on `PATH`; it picks the asset by OS and architecture and checks it
   against `SHA256SUMS`, in `sha256sum`'s format, and the asset's attestation); a build provenance attestation per
@@ -858,11 +865,12 @@ pull requests never run it, and it is no pull request check (no `[[expected_jobs
   progress is never cancelled and two promotions never race (GitHub keeps one waiting run per group: a third promotion
   merged while one runs and one waits replaces the waiting one, which then needs a rerun).
 - **Reproducibility:** the archive is a function of the commit and the runner's tar and gzip (fixed modes and mtimes,
-  the commit's time, `umask 022`, owner 0, sorted ustar entries, `gzip -n`). The `reproduce` job rebuilds linux-amd64
-  from the same commit with the build job's own steps (YAML aliases) after the release, downloads the published archive
-  and compares it byte for byte with the rebuild and with `SHA256SUMS`, and verifies the published archive's
-  attestation for that commit (`--source-digest`). By hand, on a linux-amd64 machine with the pinned Go, GNU tar and
-  `yq`:
+  the commit's time, `umask 022`, owner 0, sorted ustar entries, `gzip -n`); the build refuses a tar other than GNU
+  tar. The `reproduce` job rebuilds darwin-arm64 and linux-amd64 on `ubuntu-24.04` from the same commit with the build
+  job's own steps (YAML aliases) after the release, downloads each published archive and compares it byte for byte
+  with the rebuild and with `SHA256SUMS`, and verifies the published archive's attestation for that commit
+  (`--source-digest`). By hand, on a linux-amd64 machine with the pinned Go, GNU tar and `yq` (`PLATFORM=darwin-arm64`
+  for the darwin archive):
 
   ```sh
   git checkout vX.Y.Z
