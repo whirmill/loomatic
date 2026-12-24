@@ -884,19 +884,27 @@ func tarListing(t *testing.T, data []byte) string {
 // on Linux, whose tar is GNU's, and is skipped, saying so, elsewhere.
 func gnuTar(t *testing.T, bin string) {
 	t.Helper()
+	if found := hostGNUTar(t); found != "" {
+		if err := os.MkdirAll(bin, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(found, filepath.Join(bin, "tar")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// hostGNUTar is the path of a GNU tar on the test's PATH (tar, else gtar). None: a test failure on Linux, whose tar is
+// GNU's, and a skip, saying so, elsewhere.
+func hostGNUTar(t *testing.T) string {
+	t.Helper()
 	for _, name := range []string{"tar", "gtar"} {
 		found, err := exec.LookPath(name)
 		if err != nil {
 			continue
 		}
 		if out, err := exec.Command(found, "--version").Output(); err == nil && strings.Contains(string(out), "GNU tar") {
-			if err := os.MkdirAll(bin, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(found, filepath.Join(bin, "tar")); err != nil {
-				t.Fatal(err)
-			}
-			return
+			return found
 		}
 	}
 	if runtime.GOOS == "linux" {
@@ -904,6 +912,7 @@ func gnuTar(t *testing.T, bin string) {
 	}
 	t.Skipf("no GNU tar on PATH (tar or gtar) on %s: release.yml's package step, which runs on Ubuntu, refuses any other "+
 		"tar (Homebrew: gnu-tar)", runtime.GOOS)
+	return ""
 }
 
 // packageRun runs release.yml's package step for platform in a fixture repository (one commit), with PATH's bin
@@ -1124,6 +1133,7 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 		problem   string // "" accepted; else the step fails saying it, before running any entry unless running
 		extracted bool   // a failure after the archive is extracted
 		running   bool   // a failure while the entries run, all of them checked
+		bsdtar    bool   // tar is macOS's bsdtar (simulated): it takes a ._<name> entry for metadata unless --no-mac-metadata
 	}
 	other := func(archive, name string) string { return sha256Line("another archive", name) }
 	unnamed := func(archive, name string) string {
@@ -1142,8 +1152,15 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 		{name: "an attestation that does not verify", refType: "branch", forged: true, problem: "no attestation for this archive"},
 		{name: "a dispatched tag that is no version", refType: "tag", refName: "v0.3", problem: "no release to smoke-test (v0.3)"},
 		{name: "a latest release that is no version", refType: "branch", latest: "nightly", problem: "no release to smoke-test (nightly)"},
-		{name: "a hidden file beside the directory", refType: "branch", entries: map[string]string{"/._loomatic": "x"},
+		{name: "the latest release, extracted by macOS's bsdtar", refType: "branch", bsdtar: true},
+		{name: "a hidden file beside the directory", refType: "branch", entries: map[string]string{"/.hidden": "x"},
 			extracted: true, problem: "is not one loomatic-v0.2.0-darwin-arm64/bin/ directory"},
+		// An AppleDouble entry (its content no valid AppleDouble here): extracted as a file, by the host's tar and by
+		// macOS's bsdtar, and refused by the layout check.
+		{name: "an AppleDouble entry beside the directory", refType: "branch", entries: map[string]string{"/._loomatic": "x"},
+			extracted: true, problem: "is not one loomatic-v0.2.0-darwin-arm64/bin/ directory"},
+		{name: "an AppleDouble entry beside the directory, extracted by macOS's bsdtar", refType: "branch", bsdtar: true,
+			entries: map[string]string{"/._loomatic": "x"}, extracted: true, problem: "is not one loomatic-v0.2.0-darwin-arm64/bin/ directory"},
 		{name: "a Linux binary", refType: "branch", kind: "ELF 64-bit LSB executable, ARM aarch64", extracted: true,
 			problem: "not a Mach-O arm64 executable"},
 		{name: "a Mach-O library", refType: "branch", kind: "Mach-O 64-bit dynamically linked shared library arm64", extracted: true,
@@ -1223,6 +1240,24 @@ func TestTheMacOSSmokeChecksTheReleaseArchiveBeforeRunningEachEntry(t *testing.T
 				}
 			} else {
 				writeExecutable(t, filepath.Join(bin, "shasum"), "#!/bin/sh\n[ \"$1 $2\" = '-a 256' ] || exit 9\nexec sha256sum \"$3\"\n")
+			}
+			if c.bsdtar {
+				// libarchive on macOS (archive_read_support_format_tar.c, mac-ext on by default): the reader takes each
+				// ._<name> entry for the next entry's AppleDouble metadata, so it is never extracted, and restoring one
+				// that is no AppleDouble fails unless --no-mac-metadata; --options 'tar:!mac-ext' reads every entry as
+				// itself. Otherwise as any tar (a GNU tar here).
+				gnu := hostGNUTar(t)
+				writeExecutable(t, filepath.Join(bin, "tar"), "#!/bin/sh\n"+
+					"if [ \"$1\" = --version ]; then echo 'bsdtar 3.5.3 - libarchive 3.7.4 zlib/1.2.12'; exit 0; fi\n"+
+					"ext=on restore=on\n"+
+					"while :; do case \"$1\" in\n"+
+					"  --options) [ \"$2\" = 'tar:!mac-ext' ] || exit 9; ext=off; shift 2 ;;\n"+
+					"  --no-mac-metadata) restore=off; shift ;;\n  *) break ;;\nesac; done\n"+
+					"[ \"$1 $3\" = '-xzf -C' ] || exit 9\n"+
+					"if [ $ext = on ] && '"+gnu+"' -tzf \"$2\" | grep -q '\\(^\\|/\\)\\._'; then\n"+
+					"  if [ $restore = on ]; then echo 'tar: Failed to restore metadata' >&2; exit 1; fi\n"+
+					"  exec '"+gnu+"' --exclude='._*' \"$@\"\nfi\n"+
+					"exec '"+gnu+"' \"$@\"\n")
 			}
 			out, err := runScript(t, home, gokit.Env(t, "PATH="+gokit.SystemPathSbin(bin), "RUNNER_TEMP="+temp,
 				"GITHUB_REPOSITORY=whirmill/loomatic", "GITHUB_REF_TYPE="+c.refType, "GITHUB_REF_NAME="+refName, "GH_TOKEN=none"), script)

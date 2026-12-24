@@ -430,7 +430,13 @@ jobs:
           gh attestation verify "$release/$name.tar.gz" -R "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref refs/heads/main --source-digest "$commit" --deny-self-hosted-runners
-          tar -xzf "$release/$name.tar.gz" -C "$smoke"
+          # Every entry extracted as itself: on macOS, libarchive's tar reader takes a ._<name> entry for the next entry's
+          # AppleDouble metadata and never creates it (its mac-ext option, on by default), which would hide it from the
+          # layout check below.
+          case "$(tar --version)" in
+            bsdtar*) tar --options 'tar:!mac-ext' -xzf "$release/$name.tar.gz" -C "$smoke" ;;
+            *) tar -xzf "$release/$name.tar.gz" -C "$smoke" ;;
+          esac
           if [ "$(ls -A "$smoke")" != "$name" ] || [ "$(ls -A "$smoke/$name")" != bin ]; then
             echo "::error::$name.tar.gz is not one $name/bin/ directory"
             exit 1
