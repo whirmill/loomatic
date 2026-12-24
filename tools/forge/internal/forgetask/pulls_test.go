@@ -18,8 +18,8 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 		"first line and last":          {"Closes #7\n\ntext\n\nRefs #8", []int{7, 8}},
 		"a run of links ends the body": {"Work.\n\nCloses #7\nFixes #8\nRefs #9\n", []int{7, 8, 9}},
 		"every keyword in any case":    {"x\n\nclose #1\nCLOSES #2\nclosed #3\nfix #4\nfixes #5\nfixed #6\nresolve #7\nresolves #8\nResolved #9\nrEFS #10", []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
-		"closed tilde fence before":    {"~~~\nx\n~~~\nCloses #7", []int{7}},
-		"closed comment before":        {"<!-- a -->\n\nCloses #7", []int{7}},
+		"closed tilde fence before":    {"~~~\nx\n~~~\nCloses #7", none},
+		"closed comment before":        {"<!-- a -->\n\nCloses #7", none},
 		"zero and over range":          {"Closes #12345678901234567890\n\nRefs #0\n\nRefs #98765432109876543210\nRefs #8", []int{8}},
 		"leading zero":                 {"Refs #07", none},
 		"trailing space":               {"Closes #7 ", none},
@@ -31,7 +31,7 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 		"after a leading blank line":   {"\nCloses #7\n\ntext", none},
 		"a blank line ends the run":    {"x\n\nRefs #8\n\nCloses #7", []int{7}},
 
-		// A block the lines before the run may have left open skips the run.
+		// Any fence, "<!--" or "<pre" before the ending run skips it, closed or not.
 		"four backticks then three":       {"````\n```\nCloses #7", none},
 		"backticks then tildes":           {"```\n~~~\nCloses #7", none},
 		"unclosed tildes":                 {"~~~\nCloses #7", none},
@@ -40,12 +40,24 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 		"indented unclosed tildes":        {"x\n  ~~~\nCloses #7", none},
 		"unclosed comment":                {"<!--\nCloses #7", none},
 		"an arrow before an open comment": {"a --> b\n<!--\nCloses #7", none},
-		"a stray comment closer":          {"a --> b\n\nCloses #7", none},
+		"a stray comment closer":          {"a --> b\n\nCloses #7", []int{7}},
 		"unclosed pre":                    {"<pre>\nCloses #7", none},
 		"unclosed pre in capitals":        {"<PRE class=\"x\">\nCloses #7", none},
 		"pre closed before it opens":      {"</pre>\n<pre>\nCloses #7", none},
-		"closed pre before":               {"<pre>x</pre>\n\nCloses #7", []int{7}},
+		"closed pre before":               {"<pre>x</pre>\n\nCloses #7", none},
 		"the first line needs no balance": {"Closes #7\n\n```\n", []int{7}},
+
+		// Shapes that defeated pairing them up.
+		"indented run in an open fence":  {"```\n    ```\nCloses #7", none},
+		"tab run in an open fence":       {"```\n\t```\nCloses #7", none},
+		"literal fence then an open one": {"Example:\n\n    ```\n\n```\nCloses #7", none},
+		"fence in a comment, then open":  {"<!--\n```\n-->\n```\nCloses #7", none},
+		"fence in a pre, then open":      {"<pre>\n```\n</pre>\n```\nCloses #7", none},
+		"info line cannot close":         {"```sh\n```sh\nCloses #7", none},
+		"two pairs that do not close":    {"````\n```\n````\n```\nCloses #7", none},
+		"the opener named in prose":      {"the `<!--` marker\n\nCloses #7", none},
+		"a closing pre alone":            {"a </pre> tag\n\nCloses #7", []int{7}},
+		"first line kept beside a fence": {"Closes #7\n\n```\nx\n```\n\nRefs #8", []int{7}},
 
 		// The final review's shapes.
 		"fence one space in":            {" ```\n    ```\nCloses #7\n```", none},
@@ -76,8 +88,8 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 		"same line in a CRLF body":            {"Work.\r\nCloses #7\r\n", []int{7}},
 		"backtick fence":                      {"```\nCloses #7\n```\n", none},
 		"tilde fence with an info":            {"~~~sh\nCloses #7\n~~~\n", none},
-		"CRLF fence":                          {"```\r\nCloses #7\r\n```\r\nCloses #8\r\n", []int{8}},
-		"after a fence":                       {"```\nx\n```\nCloses #8", []int{8}},
+		"CRLF fence":                          {"```\r\nCloses #7\r\n```\r\nCloses #8\r\n", none},
+		"after a fence":                       {"```\nx\n```\nCloses #8", none},
 		"unclosed fence":                      {"```\nCloses #7", none},
 		"shorter run does not close":          {"````\n```\nCloses #7\n````\nCloses #8", none},
 		"other character":                     {"```\n~~~\nCloses #7\n```", none},
@@ -99,14 +111,14 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 		"a heading ends a span":               {"a ` b\n## Closes #8\nc ` d", none},
 		"code does not join the words":        {"Closes `x` #7", none},
 		"comment":                             {"<!-- Closes #7 -->", none},
-		"comment over lines":                  {"<!--\nCloses #7\n-->\nCloses #8", []int{8}},
+		"comment over lines":                  {"<!--\nCloses #7\n-->\nCloses #8", none},
 		"unclosed comment block":              {"  <!-- template\nCloses #7", none},
 		"unclosed comment in a line":          {"an arrow <!-- here\nCloses #8", none},
 		"empty comment":                       {"<!--> Closes #8", none},
 		"after a comment":                     {"<!-- a -->Closes #8<!-- b -->", none},
 		"comment opener in code":              {"`<!--` Closes #8 `-->`", none},
 		"backtick in a comment":               {"<!-- ` --> Closes #8 `", none},
-		"fence in a comment":                  {"<!-- ``` -->\nCloses #8", []int{8}},
+		"fence in a comment":                  {"<!-- ``` -->\nCloses #8", none},
 		"comment opener in a fence":           {"```\n<!--\n```\nCloses #8", none},
 		"tab-indented run is content":         {"```\n\t```\nCloses #7\n```\nCloses #8", none},
 		"space and tab run is content":        {"```\n \t```\nCloses #7\n```\nCloses #8", none},
@@ -148,17 +160,24 @@ func TestIntegratedNumbersReadsOnlyLinkLines(t *testing.T) {
 
 // The bodies forge-task open itself writes are read.
 func TestIntegratedNumbersReadsTheLinkOpenWrites(t *testing.T) {
-	for _, flags := range [][]string{nil, {"--closes"}} {
+	for _, c := range []struct {
+		outcome string
+		flags   []string
+		want    []int
+	}{
+		{"## Outcome\n\nDo it.\n", nil, []int{7}},
+		{"## Outcome\n\nDo it.\n", []string{"--closes"}, []int{7}},
+		{"## Outcome\n\n```\nx\n```\n", nil, nil}, // the accepted miss, until #488 writes the link first
+	} {
 		f := newFixture(t)
 		f.edit(func(state jsonMap) { delete(state["prs"].(jsonMap), "9") })
-		args := []string{"open", "--issue", "7", "--title", "Change", "--body-file",
-			f.bodyFile("## Outcome\n\n```\nx\n```\n")}
-		code(t, f.runTool(append(args, flags...)...), 0)
+		args := []string{"open", "--issue", "7", "--title", "Change", "--body-file", f.bodyFile(c.outcome)}
+		code(t, f.runTool(append(args, c.flags...)...), 0)
 		data, err := json.Marshal(map[string]any{"body": f.state()["prs"].(jsonMap)["20"].(jsonMap)["body"],
 			"closingIssuesReferences": []any{}})
 		must(t, err)
 		pr, err := jsonvalue.Decode(data)
 		must(t, err)
-		equal(t, integratedNumbers(&Repo{Slug: "o/r"}, pr), []int{7}, flags)
+		equal(t, integratedNumbers(&Repo{Slug: "o/r"}, pr), c.want, c.outcome, c.flags)
 	}
 }

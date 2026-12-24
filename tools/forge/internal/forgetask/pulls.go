@@ -258,8 +258,8 @@ var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 // linkLine is a whole body line that links an issue, as forge-task open writes it.
 var linkLine = regexp.MustCompile(`(?i)^(?:refs|closes|close|closed|fixes|fix|fixed|resolves|resolve|resolved) #([1-9][0-9]*)$`)
 
-// fenceRun is the backticks or tildes that start a line, however it is indented.
-var fenceRun = regexp.MustCompile("^[ \\t]*(```+|~~~+)")
+// codeSign is a line after which a link line may be code: it starts a fence, or holds a comment or <pre> opener.
+var codeSign = regexp.MustCompile("(?i)^\\s*(?:```|~~~)|<!--|<pre")
 
 // integratedNumbers is the issues the integrated step moves: those GitHub links as closing and those the body's link
 // lines name. GitHub links none from the body of a PR into a non-default branch; ready reads `Refs` there (#488).
@@ -273,8 +273,9 @@ func integratedNumbers(repo *Repo, pr any) []int {
 	return slices.Compact(numbers)
 }
 
-// linkLineNumbers reads the body's first line and the run of link lines that ends it, and nothing else: no Markdown is
-// read, so prose, code and comments move no issue. A link written elsewhere is missed, its Status then set by hand.
+// linkLineNumbers reads the body's first line, which is never code, and the run of link lines that ends it unless a
+// codeSign comes before it, closed or not: pairing openers with closers can be defeated. No Markdown is read; a link
+// written elsewhere is missed, its Status then set by hand.
 func linkLineNumbers(body string) []int {
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	end := len(lines)
@@ -286,7 +287,7 @@ func linkLineNumbers(body string) []int {
 		start--
 	}
 	read := []string{lines[0]}
-	if !leftOpen(lines[:start]) {
+	if !slices.ContainsFunc(lines[:start], codeSign.MatchString) {
 		read = append(read, lines[start:end]...)
 	}
 	var numbers []int
@@ -299,30 +300,6 @@ func linkLineNumbers(body string) []int {
 		}
 	}
 	return numbers
-}
-
-// leftOpen reports that lines may leave a fence, comment or <pre> open, which would make what follows code: a fence run
-// seen an odd number of times, or an opener without its closer.
-func leftOpen(lines []string) bool {
-	fences := map[string]int{}
-	for _, line := range lines {
-		if match := fenceRun.FindStringSubmatch(line); match != nil {
-			fences[match[1]]++
-		}
-	}
-	for _, count := range fences {
-		if count%2 == 1 {
-			return true
-		}
-	}
-	text := strings.ToLower(strings.Join(lines, "\n"))
-	return unbalanced(text, "<!--", "-->") || unbalanced(text, "<pre", "</pre>")
-}
-
-// unbalanced: the counts differ, or the last opener follows the last closer.
-func unbalanced(text, opener, closer string) bool {
-	return strings.Count(text, opener) != strings.Count(text, closer) ||
-		strings.LastIndex(text, opener) > strings.LastIndex(text, closer)
 }
 
 func (a *app) ready(repo *Repo, args *Args) ([]string, error) {

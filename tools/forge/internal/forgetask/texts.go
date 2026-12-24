@@ -146,11 +146,12 @@ var helpTexts = []struct{ name, text string }{
         (GitHub lists none on such a base). A link line is a whole line
         ` + "`" + `Refs #N` + "`" + ` or ` + "`" + `Closes #N` + "`" + ` (or close, closed, fix, fixes, fixed,
         resolve, resolves, resolved; any case), not indented, nothing else on
-        it, read only as the body's first line or in the run of such lines
-        that ends it, as open writes it. A link written anywhere else is not
-        read, nor the ending run after a fence, comment or <pre> that may
-        still be open: set that Status by hand. A failure is reported in its
-        line, never fatal. The change reaches the default branch
+        it, read as the body's first line or in the run of such lines that ends
+        it. That ending run is skipped when any line before it starts a fence
+        or holds a comment or <pre> opener, closed or not. A link written
+        anywhere else is not read: put it on the first line, or set that Status
+        by hand. A failure is reported in its line, never fatal. The change
+        reaches the default branch
         with the stage's promotion PR (develop -> default branch), finished
         as any PR into the default branch except that the long-lived develop
         branch survives it: --delete-branches and deleteBranchOnMerge stop
