@@ -255,6 +255,47 @@ func (a *app) viewPR(repo *Repo, number int) (any, error) {
 
 var refsPattern = regexp.MustCompile(`\bRefs\s+#(\d+)`)
 
+// closingKeyword is GitHub's closing keywords before #N or owner/name#N.
+var closingKeyword = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+([\w.-]+/[\w.-]+)?#(\d+)`)
+
+// linkedIssues is the issues the PR closes (closingIssuesReferences) or refers to (`Refs #N`), once each.
+func linkedIssues(repo *Repo, pr any) []int {
+	numbers := closingNumbers(repo, pr)
+	for _, match := range refsPattern.FindAllStringSubmatch(prBody(pr), -1) {
+		numbers = append(numbers, pyInt(match[1]))
+	}
+	return uniqueNumbers(numbers)
+}
+
+// bodyClosingNumbers is this repository's issues the body names with a closing keyword. GitHub reads the keywords
+// only in a PR into the default branch: closingIssuesReferences is empty for any other base.
+func bodyClosingNumbers(repo *Repo, pr any) []int {
+	var numbers []int
+	for _, match := range closingKeyword.FindAllStringSubmatch(prBody(pr), -1) {
+		if match[1] == "" || strings.EqualFold(match[1], repo.Slug) {
+			numbers = append(numbers, pyInt(match[2]))
+		}
+	}
+	return numbers
+}
+
+func prBody(pr any) string {
+	if value := get(pr, "body"); truthy(value) {
+		return asStr(value)
+	}
+	return ""
+}
+
+func uniqueNumbers(numbers []int) []int {
+	var unique []int
+	for _, number := range numbers {
+		if !slices.Contains(unique, number) {
+			unique = append(unique, number)
+		}
+	}
+	return unique
+}
+
 func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	pr, err := a.viewPR(repo, args.PR)
 	if err != nil {
@@ -272,20 +313,7 @@ func (a *app) ready(repo *Repo, args *Args) ([]string, error) {
 	} else {
 		lines = append(lines, "Ready    already ready for review")
 	}
-	numbers := closingNumbers(repo, pr)
-	body := ""
-	if value := get(pr, "body"); truthy(value) {
-		body = asStr(value)
-	}
-	for _, match := range refsPattern.FindAllStringSubmatch(body, -1) {
-		numbers = append(numbers, pyInt(match[1]))
-	}
-	var unique []int
-	for _, number := range numbers {
-		if !slices.Contains(unique, number) {
-			unique = append(unique, number)
-		}
-	}
+	unique := linkedIssues(repo, pr)
 	status, hasStatus := repo.Status.get("ready")
 	var project any
 	if hasStatus {

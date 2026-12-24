@@ -140,7 +140,11 @@ var helpTexts = []struct{ name, text string }{
         failed or canceled stops; step 4 merges directly (no merge queue); steps 5 to 7 are
         replaced by a fast-forward of the local develop worktree (or a fetch
         of <remote>/develop): no issue is closed and no machine or post_merge
-        runs, since the default branch has not changed. The change reaches it
+        runs, since the default branch has not changed. With [status]
+        ` + "`" + `integrated` + "`" + ` (see config), each open issue the PR closes (also by a
+        closing keyword in its body, which GitHub ignores on such a base) or
+        refers to takes that Status; a failure is reported in its line, never
+        fatal. The change reaches the default branch
         with the stage's promotion PR (develop -> default branch), finished
         as any PR into the default branch except that the long-lived develop
         branch survives it: --delete-branches and deleteBranchOnMerge stop
@@ -190,7 +194,10 @@ finish --config-from-head.
   planned = "Backlog"      # track; unset: track adds the issue without a Status
   start = "In progress"    # default; ` + "`" + `ready` + "`" + ` unset means no change at ready
   ready = "Review"
-  merged = "Done"          # e.g. "Da rilasciare" when merge is not release
+  merged = "Done"          # an issue the merge into the default branch closes
+  integrated = "Ready to release"
+                           # finish into ` + "`" + `develop` + "`" + `: each open issue the PR closes
+                           # or refers to; unset: no change
                            # further keys are steps for ` + "`" + `status` + "`" + `; never ` + "`" + `done` + "`" + `
   [post_merge]             # after finish's fast-forwards: run in the checkout
   command = "make sync"    # here and on each saved machine (zsh -lc

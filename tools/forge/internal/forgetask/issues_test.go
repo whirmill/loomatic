@@ -166,7 +166,7 @@ func TestTrackStopsBeforeCreatingOnMissingStatusOrMilestone(t *testing.T) {
 	result := f.runTool("track", "--title", "Later", "--body-file", f.bodyFile(""))
 	code(t, result, 1)
 	contains(t, result.stderr, "needs a human: Project 'Work' has no Status option 'Someday' (available: Backlog, "+
-		"In progress, Review, Da rilasciare, Done)")
+		"In progress, Review, Ready to release, Done)")
 	f.config("[status]\nplanned = \"Backlog\"\n", false, "")
 	result = f.runTool("track", "--title", "Later", "--body-file", f.bodyFile(""), "--milestone", "M9")
 	code(t, result, 1)
@@ -185,16 +185,16 @@ func TestTrackWithoutProject(t *testing.T) {
 
 func TestStatusMovesToAConfiguredStepAndCommentsOnlyWhenAsked(t *testing.T) {
 	f := newFixture(t)
-	f.config("[status]\nplanned = \"Backlog\"\nverify = \"Da rilasciare\"\n", false, "")
+	f.config("[status]\nplanned = \"Backlog\"\nverify = \"Ready to release\"\n", false, "")
 	result := f.runTool("status", "7", "planned")
 	code(t, result, 0)
 	contains(t, result.stdout, "Project  Work: Backlog (was not in the Project)")
 	equal(t, f.state()["comments"], []any{})
 	result = f.runTool("status", "7", "verify", "--comment", "waiting for the release")
 	code(t, result, 0)
-	contains(t, result.stdout, "Work: Da rilasciare (was Backlog)")
+	contains(t, result.stdout, "Work: Ready to release (was Backlog)")
 	equal(t, statusOf(f), jsonMap{"ITEM_I_7": "opt_rel"})
-	equal(t, f.state()["comments"], []any{[]any{"7", "Status Da rilasciare: waiting for the release"}})
+	equal(t, f.state()["comments"], []any{[]any{"7", "Status Ready to release: waiting for the release"}})
 }
 
 func TestStatusAlreadySetDoesNothing(t *testing.T) {
@@ -222,7 +222,7 @@ func TestStatusRefusesMissingKeyDoneAndMissingOption(t *testing.T) {
 	result := f.runTool("status", "7", "planned")
 	code(t, result, 1)
 	contains(t, result.stderr, "needs a human: Project 'Work' has no Status option 'Icebox' (available: Backlog, "+
-		"In progress, Review, Da rilasciare, Done); Status options are never created here")
+		"In progress, Review, Ready to release, Done); Status options are never created here")
 	equal(t, statusOf(f), jsonMap{})
 	f.update(jsonMap{"projects": []any{}})
 	contains(t, f.runTool("status", "7", "start").stderr, "links no Project")
@@ -371,7 +371,7 @@ func TestAConfiguredMergedStatusAndFurtherKeys(t *testing.T) {
 	f := newFixture(t)
 	f.config("[status]\nshipped = \"\"\n", false, "")
 	contains(t, f.runTool("ready", "9").stderr, "[status] values must be Project Status names (shipped)")
-	f.config("[status]\nmerged = \"Da rilasciare\"\nshipped = \"Done\"\n", false, "")
+	f.config("[status]\nmerged = \"Ready to release\"\nshipped = \"Done\"\n", false, "")
 	result := f.finish()
 	code(t, result, 0)
 	equal(t, statusOf(f)["ITEM_I_7"], "opt_rel")
