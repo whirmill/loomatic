@@ -513,7 +513,7 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
     adds the lane package's os test layer (`LANE_TEST_LAYER=os`), before one reaching `tools/loomux/internal/lane`;
   - `scope=full` is every unit on both, the former nightly; no promotion needs it.
 
-  macOS runs on the free `macos-latest` only, never a larger (paid) runner. `nightly-rerun` reruns jobs no runner
+  macOS runs on the free `macos-latest` only, never a larger (paid) runner. `on-demand-rerun` reruns jobs no runner
   acquired, never a test failure ([validation](bootstrap.md#validation)).
 - **After a promotion** `verify --changed` runs on `main`; a failure stops the next promotion.
 
