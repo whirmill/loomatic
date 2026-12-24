@@ -192,6 +192,13 @@ func TestTheOrchestrationSkillStaysUnder8KiB(t *testing.T) {
 	}
 }
 
+func TestTheOrchestrationSkillNamesTheAdvisorTopic(t *testing.T) {
+	// The advisor's procedure is in `lane help advisor`: the skill's one pointer to it must not be trimmed away (#470).
+	if !strings.Contains(readRepo(t, "skills/orchestration/SKILL.md"), "`lane help advisor`") {
+		t.Error("the orchestration skill does not name `lane help advisor`")
+	}
+}
+
 func TestEachHarnessDescriptionSumIsUnderItsBudget(t *testing.T) {
 	skills := installedSkills(t, skillHome(t, false))
 	if !slices.Equal(slices.Sorted(maps.Keys(skills)), slices.Sorted(maps.Keys(descriptionBudgets))) {

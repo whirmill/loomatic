@@ -573,7 +573,7 @@ header. The code keys its behavior on the class, never on a role's name:
   roles there are (today's behavior). A lane recorded before classes takes its class from these defaults; a new record
   stores it (`role_class`), and a forwarded start carries it to the machine it runs on.
 - **Anchors.** Contracts, hooks and tests name three roles: `coordinator` is of class `coordinator` and the only role of
-  it, `advisor` likewise of class `advise`, and `review`, when present, is of class `review`. A table that breaks either, names an unknown class, gives
+  it, `advisor` likewise of class `advise`, and `review`, when present, is of class `review`. A table that breaks any of them, names an unknown class, gives
   another role no class, or an `about` that is no one-line string is refused when it loads.
 - **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
 - **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each

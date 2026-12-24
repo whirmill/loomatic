@@ -20,4 +20,4 @@ Answer the user in {{language.user}} in sessions they talk to directly.
 Coordinator-lane traffic is {{language.lane}} only (every message and file,
 {{if bilingual}}a lane's pane); translate for the user.
 {{unless bilingual}}a lane's pane).
-{{if bilingual}}{{language.user}} appears in lane output only as quoted copy for {{language.user}} readers.
+{{if bilingual}}Lane output has {{language.user}} only as quoted copy for {{language.user}} readers.
