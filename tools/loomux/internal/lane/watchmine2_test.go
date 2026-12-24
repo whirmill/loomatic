@@ -356,7 +356,10 @@ func mineFanOut(t *testing.T, e *engine, answer func(local bool, call int, lanes
 	savedCall := fanOutCall
 	t.Cleanup(func() { fanOutCall = savedCall })
 	var here, there atomic.Int32
+	var calls sync.WaitGroup // the test's own answers: a watch that ends leaves its machines' calls running
 	fanOutCall = func(target Target, command *Command, _ CallOptions) (*Answer, error) {
+		calls.Add(1)
+		defer calls.Done()
 		count := &there
 		if target.Local {
 			count = &here
@@ -364,6 +367,12 @@ func mineFanOut(t *testing.T, e *engine, answer func(local bool, call int, lanes
 		return answer(target.Local, int(count.Add(1)), command.Lanes)
 	}
 	r := e.background("watch", "--mine", "--foreground", "--timeout-min", "0.5")
+	if e.virtual { // first among the cleanups: the bubble ends only once the answers it freed have returned
+		t.Cleanup(func() {
+			e.released()
+			calls.Wait()
+		})
+	}
 	if during != nil {
 		during()
 	}
