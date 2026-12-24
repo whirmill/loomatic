@@ -230,7 +230,11 @@ func ShowResult(lane, path string, lines int, noDeliver bool) error {
 	}
 	if line != "" && !noDeliver {
 		if sha := Digest(path); sha != "" {
-			DeliveryRead(found, sha, line, path, untoldCheckpoints(found))
+			var told *jsonvalue.Object
+			if currentResult(found, path, sha) { // never an older result's: the send's checkpoints are not its
+				told = untoldCheckpoints(found)
+			}
+			DeliveryRead(found, sha, line, path, told)
 		}
 	}
 	return nil
@@ -238,10 +242,11 @@ func ShowResult(lane, path string, lines int, noDeliver bool) error {
 
 // untoldCheckpoints prints the checkpoints the caller was not told since the send, as a wait's result does
 // ("Checkpoints since the send"), and is the counts its cursor takes with the result (#476: a later wait or watch never
-// tells them again); nil for none, and for an advisor lane, whose own told cursor counts them (#470).
+// tells them again); nil for none, for an advisor lane, whose own told cursor counts them (#470), and for a caller with
+// no cursor (DefaultCaller, a forwarded read's too): it could not keep them told, so it tells none.
 func untoldCheckpoints(found *View) *jsonvalue.Object {
 	spec, ok := found.Marker().Value("checkpoints").(*jsonvalue.Object)
-	if !ok || spec.Len() == 0 || AdviseLane(found.Target) {
+	if !ok || spec.Len() == 0 || AdviseLane(found.Target) || found.Who == DefaultCaller {
 		return nil
 	}
 	var counts *jsonvalue.Object
@@ -254,4 +259,12 @@ func untoldCheckpoints(found *View) *jsonvalue.Object {
 		}
 	}()
 	return counts
+}
+
+// currentResult is whether path, of digest sha, is the current send's result: the assignment's result file, written
+// since that send (not BeforeSend).
+func currentResult(found *View, path, sha string) bool {
+	recorded := found.ResultPath()
+	return recorded != "" && filepath.Clean(expandUser(path)) == filepath.Clean(expandUser(recorded)) &&
+		!BeforeSend(found.Marker(), sha)
 }

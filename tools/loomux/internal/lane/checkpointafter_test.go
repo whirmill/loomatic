@@ -195,3 +195,43 @@ func TestAResultReadOfAnAdvisorLaneLeavesItsDecisionsToItsToldCursor(t *testing.
 		}
 	})
 }
+
+func TestAResultReadOfAnOlderResultNeverTellsNorHidesTheCurrentSendsCheckpoints(t *testing.T) {
+	for _, older := range []string{"the addendum's file before its result", "an earlier result by --file"} {
+		t.Run(older, func(t *testing.T) {
+			eachBackendVirtual(t, func(t *testing.T, e *engine) {
+				fileWakes(t, e, 60, 60, nil)
+				pane, first := sentWorking(t, e, "lane-a")
+				os.WriteFile(first, []byte("which port?\nRESULT: BLOCKED which port?\n"), 0o644)
+				e.setAgent(pane, "idle")
+				if code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05"); code != 0 {
+					t.Fatalf("its first result: %d %s %s", code, out, errs)
+				}
+				argv := []string{"send", "lane-a", "use 8080", "--no-wait"} // an addendum: the same result file
+				if older != "the addendum's file before its result" {
+					argv = append(argv, "--new-result")
+				}
+				if code, out, errs := e.run(argv...); code != 0 {
+					t.Fatal(code, out, errs)
+				}
+				e.setAgent(pane, "working")
+				kindCheckpoint(t, e.statePath("lane-a", ".checkpoints"), pane, "question", "8080 is in use, try 8081?")
+				read := []string{"result", "lane-a"}
+				if older != "the addendum's file before its result" {
+					read = append(read, "--file", first)
+				}
+				if code, out, errs := e.run(read...); code != 0 || !strings.Contains(out, "RESULT: BLOCKED which port?") ||
+					strings.Contains(out, "Checkpoints since the send") {
+					t.Fatalf("the read: %d %s %s", code, out, errs)
+				}
+				if code, out, errs := e.run("status"); code != 0 || !strings.Contains(out, "  not told yet: checkpoint") {
+					t.Fatalf("status: %d %s %s", code, out, errs)
+				}
+				if code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05"); code != 4 ||
+					!strings.Contains(out, "CHECKPOINT 8080 is in use, try 8081?") {
+					t.Fatalf("its question: %d %s %s", code, out, errs)
+				}
+			})
+		})
+	}
+}
