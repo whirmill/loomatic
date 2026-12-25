@@ -263,3 +263,99 @@ func TestAuditRepairsAPromotionsOpenClosingIssueWithIntegrated(t *testing.T) {
 	code(t, result, 1)
 	contains(t, result.stderr, "  #7 open, not on the Project (PR #9 closes it): forge-task status 7 integrated\n")
 }
+
+// Round 2 (review of #524): the fail-closed paths, merged's own Status, and the develop PR's links.
+
+// A Project that cannot be read stops finish into the default branch before anything changes.
+func TestFinishStopsWhenTheProjectCannotBeRead(t *testing.T) {
+	f := newFixture(t)
+	f.update(jsonMap{"items_fail": true})
+	result := f.finish()
+	code(t, result, 1)
+	contains(t, result.stderr, "HTTP 502")
+	truth(t, !f.called("pr", "ready"))
+	truth(t, !f.called("pr", "merge"))
+	equal(t, issue(f.state(), "7")["state"], "OPEN")
+}
+
+// itemsCalls is the Project-items queries sent.
+func (f *fixture) itemsCalls() [][]string {
+	var found [][]string
+	for _, call := range f.calls() {
+		if strings.Contains(joined(call), "pageInfo") {
+			found = append(found, call)
+		}
+	}
+	return found
+}
+
+// GraphQL's endCursor is a nullable String: more items with a null one stop, and no "None" cursor is ever sent.
+func TestAuditStopsOnMoreItemsWithANullCursor(t *testing.T) {
+	f := newFixture(t)
+	f.update(jsonMap{"items_null_cursor": true})
+	result := f.runIn(f.main, "audit")
+	code(t, result, 1)
+	contains(t, result.stderr, "forge-task audit: needs a human: the Project 'Work' reports more items without a cursor\n")
+	equal(t, len(f.itemsCalls()), 1)
+	truth(t, !f.anyCall(func(c []string) bool { return strings.Contains(joined(c), "cursor=") }), f.calls())
+}
+
+// A Project longer than the page bound stops rather than pass unread.
+func TestAuditStopsAtThePageBound(t *testing.T) {
+	f := newFixture(t)
+	f.update(jsonMap{"items_endless": true})
+	result := f.runIn(f.main, "audit")
+	code(t, result, 1)
+	contains(t, result.stderr, "the Project 'Work' has more than 10000 items; it cannot be read whole\n")
+	equal(t, len(f.itemsCalls()), auditPages)
+}
+
+// An earlier step mapped to merged's own Status (a two-column board) never makes a closed issue drift: its repair
+// would change nothing and block audit and finish for good.
+func TestAuditNeverFlagsMergedsOwnStatus(t *testing.T) {
+	for name, table := range map[string]string{
+		"integrated is merged's":          "integrated = \"Done\"\nmerged = \"Done\"\n",
+		"ready is merged's":               "ready = \"Done\"\nmerged = \"Done\"\n",
+		"ready is merged.s, another case": "start = \"In progress\"\nready = \"DONE\"\nmerged = \"Done\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.config("[status]\n"+table, false, "")
+			f.edit(func(state jsonMap) {
+				addIssue(state, 11, "CLOSED")
+				addIssue(state, 12, "CLOSED")
+			})
+			f.board(jsonMap{"7": "opt_prog", "11": "opt_done", "12": "opt_prog"})
+			result := f.runIn(f.main, "audit")
+			code(t, result, 1)
+			contains(t, result.stderr, "drifted from the issues (1):\n"+
+				"  #12 closed, Status In progress is before `merged`: forge-task status 12 merged\n")
+			notContains(t, result.stderr, "#11")
+			code(t, f.runIn(f.main, "status", "12", "merged"), 0)
+			passed := f.runIn(f.main, "audit")
+			code(t, passed, 0)
+			contains(t, passed.stdout, "2 closed issues on it, none before `merged`")
+		})
+	}
+}
+
+// Into the develop branch the PR's issues are its links (Refs too): the lines say links, into the default branch
+// closes.
+func TestAuditOnADevelopPRSaysLinks(t *testing.T) {
+	f := newFixture(t)
+	f.develop(false, "")
+	f.edit(func(state jsonMap) {
+		addIssue(state, 15, "CLOSED")
+		pr(state)["body"] = "Closes #7\n\nDo it.\n\nRefs #15\n"
+	})
+	result := f.runIn(f.main, "audit", "--pr", "9")
+	code(t, result, 1)
+	contains(t, result.stderr, "  #7 open, not on the Project (PR #9 links it): forge-task status 7 start\n"+
+		"  #15, which PR #9 links, is not on the Project (closed): forge-task status 15 merged\n")
+	notContains(t, result.stderr, "closes")
+	code(t, f.runIn(f.main, "status", "7", "start"), 0)
+	code(t, f.runIn(f.main, "status", "15", "merged"), 0)
+	passed := f.runIn(f.main, "audit", "--pr", "9")
+	code(t, passed, 0)
+	contains(t, passed.stdout, "; PR #9 links 2, all on it)\n")
+}

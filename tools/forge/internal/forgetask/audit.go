@@ -123,15 +123,16 @@ func (a *app) boardIssues(repo *Repo, project any) (map[int]boardIssue, error) {
 		if !truthy(get(pageInfo, "hasNextPage")) {
 			return board, nil
 		}
-		cursor = str(get(pageInfo, "endCursor"))
+		// endCursor is a nullable String: null (or "") with more items is no cursor, never the text "None".
+		cursor, _ = get(pageInfo, "endCursor").(string)
 		if cursor == "" {
 			return nil, stopf("the Project %s reports more items without a cursor", repr(item(project, "title")))
 		}
 	}
 }
 
-// auditClosing is the issues of this repository the PR closes: those GitHub lists, and into the develop branch also
-// those its link lines name (GitHub lists none there).
+// auditClosing is the issues of this repository the PR closes (those GitHub lists) or, into the develop branch, those
+// it links (GitHub's closing ones and its link lines, Refs included: GitHub lists none there).
 func auditClosing(repo *Repo, pr any) []int {
 	if pr == nil {
 		return nil
@@ -170,6 +171,11 @@ func (a *app) boardDrift(repo *Repo, project, pr any) (drift []string, summary s
 		prNumber = pyInt(item(pr, "number"))
 	}
 	promotion := pr != nil && repo.Develop != "" && itemStr(pr, "headRefName") == repo.Develop
+	// Into the develop branch the issues are the PR's link lines (Refs and Closes), not closing ones.
+	verb := "closes"
+	if pr != nil && repo.Develop != "" && itemStr(pr, "baseRefName") == repo.Develop {
+		verb = "links"
+	}
 	// The repair of an open issue: track (planned) when configured, else status start; one the promotion PR closes
 	// waits in develop (integrated).
 	repair := func(number int) string {
@@ -186,7 +192,7 @@ func (a *app) boardDrift(repo *Repo, project, pr any) (drift []string, summary s
 	}
 	byPR := func(number int) string {
 		if slices.Contains(closing, number) {
-			return fmt.Sprintf(" (PR #%d closes it)", prNumber)
+			return fmt.Sprintf(" (PR #%d %s it)", prNumber, verb)
 		}
 		return ""
 	}
@@ -211,6 +217,10 @@ func (a *app) boardDrift(repo *Repo, project, pr any) (drift []string, summary s
 			early[casefold(name)] = true
 		}
 	}
+	// A policy may give an earlier step merged's own Status (a two-column board): that Status is never before itself.
+	if merged, ok := repo.Status.get("merged"); ok {
+		delete(early, casefold(merged))
+	}
 	numbers := make([]int, 0, len(board))
 	for number := range board {
 		numbers = append(numbers, number)
@@ -232,13 +242,13 @@ func (a *app) boardDrift(repo *Repo, project, pr any) (drift []string, summary s
 		if _, on := board[number]; on || slices.Contains(open, number) {
 			continue
 		}
-		drift = append(drift, fmt.Sprintf("#%d, which PR #%d closes, is not on the Project (closed): "+
-			"forge-task status %d merged", number, prNumber, number))
+		drift = append(drift, fmt.Sprintf("#%d, which PR #%d %s, is not on the Project (closed): "+
+			"forge-task status %d merged", number, prNumber, verb, number))
 	}
 	summary = fmt.Sprintf("Audit    %s: no drift (%d open issues, each on it with a Status; %d closed issues on it, none "+
 		"before `merged`", title, len(open), closed)
 	if pr != nil {
-		summary += fmt.Sprintf("; PR #%d closes %d, all on it", prNumber, len(closing))
+		summary += fmt.Sprintf("; PR #%d %s %d, all on it", prNumber, verb, len(closing))
 	}
 	summary += ")"
 	return drift, summary, nil

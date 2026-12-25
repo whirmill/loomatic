@@ -64,8 +64,10 @@ var helpTexts = []struct{ name, text string }{
 	{`audit`, `audit   Read-only: the drift between the issues and the linked Project. Each
         open issue (at most 1000; more stops) must be on the Project with a
         Status; no closed issue may have the Status of ` + "`" + `planned` + "`" + `, ` + "`" + `start` + "`" + `,
-        ` + "`" + `ready` + "`" + ` or ` + "`" + `integrated` + "`" + ` (before ` + "`" + `merged` + "`" + `); with --pr N, each issue PR N
-        closes (as finish reads them) must be on the Project. Each drift is
+        ` + "`" + `ready` + "`" + ` or ` + "`" + `integrated` + "`" + ` (before ` + "`" + `merged` + "`" + `,
+        unless it is merged's own); with --pr N, each issue PR N closes (into
+        the develop branch: each it links, as finish reads them) must be on
+        the Project. Each drift is
         printed with its repair command (track or status) and exits 1; none
         prints one ` + "`" + `Audit` + "`" + ` line. All the Project's items are read (paginated).
         Without a linked Project there is nothing to audit. finish runs it

@@ -176,6 +176,22 @@ func fakeGH(args []string) int {
 		case strings.Contains(query, "pageInfo"):
 			// The Project's items, two per page (the cursor is the next index): each issue item ITEM_I_N of the
 			// state's status map, then the state's extra_items as they are (a PR, another repository's issue).
+			// items_fail: GraphQL fails; items_null_cursor: more items with a null endCursor; items_endless: always
+			// one more page.
+			if state["items_fail"] == true {
+				return fail(1, "gh: Something went wrong while executing your query (HTTP 502)")
+			}
+			if state["items_null_cursor"] == true {
+				out(jsonMap{"data": jsonMap{"node": jsonMap{"items": jsonMap{"nodes": []any{},
+					"pageInfo": jsonMap{"hasNextPage": true, "endCursor": nil}}}}})
+				return 0
+			}
+			if state["items_endless"] == true {
+				page, _ := strconv.Atoi(vars["cursor"])
+				out(jsonMap{"data": jsonMap{"node": jsonMap{"items": jsonMap{"nodes": []any{},
+					"pageInfo": jsonMap{"hasNextPage": true, "endCursor": strconv.Itoa(page + 1)}}}}})
+				return 0
+			}
 			names := map[string]any{}
 			for _, option := range project()["field"].(jsonMap)["options"].([]any) {
 				names[option.(jsonMap)["id"].(string)] = option.(jsonMap)["name"]
