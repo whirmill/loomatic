@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -74,8 +75,12 @@ func (h *heldRun) stop() { h.end(syscall.SIGTERM, 20*time.Second) }
 // wait waits for the run to end on its own (its group killed past timeout), then for its forwarded children to go.
 func (h *heldRun) wait(timeout time.Duration) { h.end(0, timeout) }
 
-// end signals the run's group with sig (none for 0) and reaps it, its group killed past grace; once only, so a later
-// end (the cleanup) never signals a pid that may be another's by then. Then it waits for the forwarded children.
+// end signals the run's group with sig (none for 0), reaps the run and waits for its forwarded children; once only,
+// so a later end (the cleanup after a stop or wait) neither signals a pid that may be another's by then nor scans for
+// the children again. A run not ended by SIGKILL has its group killed past grace (a positive one): that kill is made
+// only while the run is not reaped yet, and end never returns while it may still run. The one window left is the
+// grace's expiry at the very moment the run exits: an unreaped zombie's group, or one with members left, is still
+// this run's; only a group gone whole may be another's, after a pid wraparound within that instant.
 func (h *heldRun) end(sig syscall.Signal, grace time.Duration) {
 	h.f.t.Helper()
 	h.reaped.Do(func() {
@@ -83,11 +88,24 @@ func (h *heldRun) end(sig syscall.Signal, grace time.Duration) {
 		if sig != 0 {
 			syscall.Kill(-pid, sig)
 		}
-		timer := time.AfterFunc(grace, func() { syscall.Kill(-pid, syscall.SIGKILL) })
+		var timer *time.Timer
+		var reaped atomic.Bool
+		fired := make(chan struct{})
+		if sig != syscall.SIGKILL && grace > 0 {
+			timer = time.AfterFunc(grace, func() {
+				defer close(fired)
+				if !reaped.Load() {
+					syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			})
+		}
 		h.command.Wait()
-		timer.Stop()
+		reaped.Store(true)
+		if timer != nil && !timer.Stop() {
+			<-fired // it fired: its kill has run or is running; never return before it ends
+		}
+		h.f.awaitForwardedChildren()
 	})
-	h.f.awaitForwardedChildren()
 }
 
 // waitForResult runs `lane args` while the result is written once the send's record there is new and armed says
