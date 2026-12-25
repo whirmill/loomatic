@@ -627,12 +627,7 @@ func adviceOwed(owed []string, lane, who string) ([]string, int) {
 			kept = append(kept, item)
 		}
 	}
-	for _, kind := range append(append([]string{}, AdviseKinds...), untold.otherKinds()...) {
-		if count := untold.Kinds[kind]; count > 0 {
-			kept = append(kept, fmt.Sprintf("%d %s(s)", count, kind))
-		}
-	}
-	return kept, untold.Total
+	return append(kept, untold.Counted()...), untold.Total
 }
 
 // AdviceNotTold is the status mark of an advisor lane whose untold checkpoints nothing armed on it for the caller
