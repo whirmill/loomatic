@@ -6,7 +6,7 @@ package lane
 // runs the command as its shell tool does: PROBE_TOOL "pipe", in a new session with no terminal; "pty", in a pty of
 // its own (its bytes go to PROBE_DONE.tool). The command ("notice") sends the notice; with PROBE_REMEMBER=1 it is
 // "detach": it remembers the terminal and hands it to "late", a grandchild in its own session, then exits; "late"
-// sends the notice after 0.3 s and prints "sent" or "not sent" to PROBE_DONE.
+// sends the notice once its parent has exited (it was reparented) and prints "sent" or "not sent" to PROBE_DONE.
 
 import (
 	"bytes"
@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -131,11 +132,15 @@ func noticeProbeMain(mode string) int {
 		if err != nil {
 			return 1
 		}
+		os.Setenv("PROBE_PARENT", strconv.Itoa(os.Getpid())) // "late" waits for this process's exit
 		probeChild("late", nil, out)
 		return 0
 	case "late":
-		// sleep unmarked: the late child outlives its parent's exit (a reparenting it does not wait for yet)
-		time.Sleep(300 * time.Millisecond)
+		// the late child outlives its parent: it is reparented once "detach" has exited
+		parent, _ := strconv.Atoi(os.Getenv("PROBE_PARENT"))
+		for deadline := time.Now().Add(20 * time.Second); os.Getppid() == parent && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond) // sleep poll: until its parent's exit reparents it
+		}
 		if shared.TerminalNotice(text) {
 			fmt.Println("sent")
 		} else {

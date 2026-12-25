@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
@@ -270,6 +271,31 @@ func TestConfigConstantsIgnoreTheirFormerSettingAndFollowTheTestSeam(t *testing.
 			t.Errorf("%s with the seam: %v %v", test.name, err, *test.value)
 		}
 		t.Setenv(gokitConstants, "")
+	}
+}
+
+// The unconfirmed send's resume guard (#523): 20 s, a module constant that only the test kit's RESUME_S shortens,
+// never a setting; ResumeHold holds an unconfirmed submission that long.
+func TestTheResumeGuardIs20sByDefaultAndOnlyTheTestSeamShortensIt(t *testing.T) {
+	t.Cleanup(func() { loadConfig() }) // after the environment is restored (cleanups run last first)
+	unconfirmed := jsonvalue.NewObject("assigned", true, "submitted", "unconfirmed")
+	now := time.Unix(1_000_000, 0)
+	held := func() time.Duration {
+		until := ResumeHold(unconfirmed, now)
+		if until == nil {
+			t.Fatal("no resume guard for an unconfirmed submission")
+		}
+		return until.Sub(now)
+	}
+	t.Setenv(gokitConstants, "")
+	t.Setenv("LANE_RESUME_S", "7")
+	if err := loadConfig(); err != nil || ResumeMS != 20_000 || held() != 20*time.Second {
+		t.Errorf("default: %v %v %v", err, ResumeMS, held())
+	}
+	seam := seamOf(t, map[string]any{"mux_lane.config.RESUME_S": 0.5})
+	t.Setenv(gokitConstants, seam[gokitConstants])
+	if err := loadConfig(); err != nil || ResumeMS != 500 || held() != 500*time.Millisecond {
+		t.Errorf("with the seam: %v %v %v", err, ResumeMS, held())
 	}
 }
 

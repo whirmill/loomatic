@@ -199,7 +199,8 @@ func TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt(t *testing.T) {
 	var got bytes.Buffer
 	read := make(chan struct{})
 	go func() {
-		// sleep unmarked: the notice's first write finds the terminal full, with no record of it
+		// sleep unmarked: the notice's first write finds the terminal full: a refused write (EAGAIN inside
+		// shared.WriteAll) leaves no mark, and reading the pty to look would drain it
 		time.Sleep(200 * time.Millisecond) // the notice's first write finds the terminal full
 		buffer := make([]byte, 4096)
 		deadline := time.Now().Add(5 * time.Second)

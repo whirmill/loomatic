@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -287,14 +288,26 @@ func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
 		"echo 'lane watch: here-x: RESULT: done'\ntouch '"+answered+"'\n"+ // before the trailer: the group ends this child at it
 		"printf '\\036lane-forwarded {\"nonce\": \"%s\", \"code\": 0, \"cursors\": {}}\\n' \"$nonce\"\n")
 	writeScript(t, remote, "#!/bin/sh\ncat > /dev/null\nexec sleep 60\n")
+	// the fan-out takes the first outcome (the local group's) right after it marks its watch settling (#523)
+	taken := make(chan struct{})
+	var once sync.Once
+	savedSettling := watchSettling
+	watchSettling = func(on bool) {
+		if on {
+			once.Do(func() { close(taken) })
+		}
+	}
+	t.Cleanup(func() { watchSettling = savedSettling })
 	saved := forwardArgv
 	forwardArgv = func(target Target, _ int) []string {
 		if target.Local {
 			return []string{local}
 		}
-		waitUntil(10*time.Second, func() bool { return exists(answered) }) // box2's group spawns its child only after that outcome
-		// sleep unmarked: the fan-out took the local outcome, a state of its own with no record
-		time.Sleep(500 * time.Millisecond)
+		select { // box2's group spawns its child only after the fan-out took that outcome
+		case <-taken:
+		case <-time.After(10 * time.Second):
+			t.Error("the fan-out never took the local outcome")
+		}
 		return []string{remote}
 	}
 	t.Cleanup(func() { forwardArgv = saved })

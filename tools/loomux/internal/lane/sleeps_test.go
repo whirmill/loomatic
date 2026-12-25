@@ -32,16 +32,17 @@ var sleepClasses = map[string]string{
 }
 
 // unmarkedSites are the sleeps of class unmarked, as "file:function" (a method "file:(Type).Method") and how many
-// each has: #506's residue, which only shrinks (#523). A new unmarked site fails the guard, and so does a listed one
-// that is gone (drop it from here).
+// each has: #506's residue, which only shrinks. A new unmarked site fails the guard, and so does a listed one that is
+// gone (drop it from here). #523 moved the others onto their events; these are left because their event leaves no
+// mark a test can read without a change outside the tests (each says why at its site):
 var unmarkedSites = map[string]int{
-	"cleanup3_test.go:TestALaneCleanupThereJudgesALinkUnderItsAdmissionLock":                 1,
-	"forwarding7_test.go:TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce":                 1,
-	"noticeprobe_test.go:noticeProbeMain":                                                    1,
+	// a stop signal's handling (the runtime's signal goroutine, then stopLoop) writes nothing until the lock frees
 	"rex_lock_test.go:TestRexSigtermMidFlushWaitAndWatchPreservesDeliveredAndNoEndedStopped": 1,
-	"rex_notice_test.go:TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt":              1,
-	"rex_wait_test.go:TestHarnessExitAndClosedBlockEndTheWaitAsGone":                         1,
 	"state3_test.go:TestAStopSignalAfterTheOutcomeIsPrintedIsANoOpAndTheRecordIsWritten":     1,
+	// a refused write (EAGAIN inside shared.WriteAll) leaves nothing, and the full pty shows nothing without draining
+	"rex_notice_test.go:TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt": 1,
+	// the fake rex `events` (tools/loomux/internal/fakecli, not this package) records nothing when it reads its blocks
+	"rex_wait_test.go:TestHarnessExitAndClosedBlockEndTheWaitAsGone": 1,
 }
 
 // sleepReason matches a comment line that says why a sleep sleeps.
