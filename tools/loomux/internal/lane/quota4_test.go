@@ -37,11 +37,12 @@ type sourceFixture struct {
 	codexHome, agyBin string
 	agyShift          float64            // seconds added to agy's resets moved to now (a stale or a far one)
 	agyEdit           func(groups []any) // changes the usage's groups after their resets moved
+	codexID           string             // the next Codex lane's session ID (default codexSampleSession)
 }
 
 func newSourceFixture(t *testing.T) *sourceFixture {
 	q := newQuotaFixture(t)
-	s := &sourceFixture{q, t.TempDir(), t.TempDir(), 0, nil}
+	s := &sourceFixture{q, t.TempDir(), t.TempDir(), 0, nil, ""}
 	t.Setenv("CODEX_HOME", s.codexHome)
 	unsetenv(t, agyBinEnv)
 	return s
@@ -88,8 +89,15 @@ func (s *sourceFixture) codexLane(lane, name string, extra float64, edit func(li
 	if latest != "" {
 		shift = float64(time.Now().Unix()) - epochOfISO(t, latest) + extra
 	}
+	session := codexSampleSession
+	if s.codexID != "" {
+		session = s.codexID
+	}
 	var out []string
 	for _, row := range rows {
+		if row["type"] == "session_meta" {
+			row["payload"].(map[string]any)["id"] = session
+		}
 		if payload, _ := row["payload"].(map[string]any); payload != nil {
 			if limits, _ := payload["rate_limits"].(map[string]any); limits != nil {
 				if edit != nil {
@@ -108,14 +116,14 @@ func (s *sourceFixture) codexLane(lane, name string, extra float64, edit func(li
 		data, _ := json.Marshal(row)
 		out = append(out, string(data))
 	}
-	path := filepath.Join(s.codexHome, "sessions", "2026", "12", "12", "rollout-2026-12-12T01-49-45-"+codexSampleSession+".jsonl")
+	path := filepath.Join(s.codexHome, "sessions", "2026", "12", "12", "rollout-2026-12-12T01-49-45-"+session+".jsonl")
 	os.MkdirAll(filepath.Dir(path), 0o755)
 	if err := os.WriteFile(path, []byte(strings.Join(out, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s.record(lane, map[string]any{"kind": "codex", "backend": "herdr", "model": codexModel, "generation": codexGeneration})
 	writeJSONFile(t, s.base+"/lane/"+lane+"/.meta/session", map[string]any{"v": 1, "harness": "codex",
-		"session": codexSampleSession, "cwd": "/w/tree", "generation": codexGeneration, "pane_id": "w1:p2"})
+		"session": session, "cwd": "/w/tree", "generation": codexGeneration, "pane_id": "w1:p2"})
 	return resets
 }
 

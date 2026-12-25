@@ -282,19 +282,26 @@ func replacesItsHold(kept, limit *jsonvalue.Object) bool {
 }
 
 // liftedHolds are kept without the source holds (SourceHold) a newer read of the same source in incoming lifts: one
-// that states a reset (#529 review, B2). Nothing else lifts them: not a message's reset, nor another source's.
+// that states a reset (#529 review, B2), of what the source said no earlier than the hold's (`observed`: Codex's
+// snapshot when Codex recorded it, not when lane read it, round 2; a hold without it, its `set`). A read without
+// `observed` (a Codex snapshot without a readable timestamp) lifts none. Nothing else lifts them: not a message's
+// reset, nor another source's.
 func liftedHolds(kept, incoming []*jsonvalue.Object) []*jsonvalue.Object {
 	read := map[string]float64{}
 	for _, limit := range incoming {
-		if source := limit.Str("source"); source != "" && limit.Value("until") != nil && !jsonvalue.Eq(limit.Value("cls"),
-			SourceHold) {
-			read[source] = max(read[source], floatOf(limit.Value("set")))
+		seen, known := jsonvalue.Float(limit.Value("observed"))
+		if source := limit.Str("source"); source != "" && known && limit.Value("until") != nil &&
+			!jsonvalue.Eq(limit.Value("cls"), SourceHold) {
+			read[source] = max(read[source], seen)
 		}
 	}
 	var out []*jsonvalue.Object
 	for _, limit := range kept {
-		if newer, ok := read[limit.Str("source")]; ok && jsonvalue.Eq(limit.Value("cls"), SourceHold) &&
-			newer >= floatOf(limit.Value("set")) {
+		held, known := jsonvalue.Float(limit.Value("observed"))
+		if !known {
+			held = floatOf(limit.Value("set"))
+		}
+		if newer, ok := read[limit.Str("source")]; ok && jsonvalue.Eq(limit.Value("cls"), SourceHold) && newer >= held {
 			continue
 		}
 		out = append(out, limit)

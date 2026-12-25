@@ -757,7 +757,8 @@ effort = "high"
   **read but contradicting the message** (no spent limit: stale, or a reset beyond its window: inconsistent) holds the
   route until cleared, loudly, its message kept, the `how` saying why, as its own limit class `source-hold`: no
   message's reset or short window lifts it, only `lane quota clear` or a newer read of the same source that states a
-  reset. The marker's `structured` field says which (`read`, `missing`, `closed`, with why). Each command agy runs
+  reset, newer by when what it says was true (`observed`: Codex's snapshot timestamp, agy's read time; a Codex
+  snapshot without a readable timestamp lifts none), so an older snapshot read later never lifts it. The marker's `structured` field says which (`read`, `missing`, `closed`, with why). Each command agy runs
   here is bounded to 30 s, its process group killed at the timeout.
 - **Known limits (fail closed)** (#480, #514): what no structured source covers holds as the templates above say,
   otherwise until cleared:

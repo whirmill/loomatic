@@ -44,13 +44,15 @@ type sourceLimit struct {
 // quotaSource is what a harness's structured source says of a quota failure: Missing (why) when it has none here or it
 // cannot be read (step 1's templates decide), Closed (why) when what it says contradicts the message (held until
 // cleared), else its spent Limits (at least one). Shared are the other route keys the source proves share them (agy:
-// the routing table's routes whose model its group lists).
+// the routing table's routes whose model its group lists). Observed is when what it says was true (epoch seconds; 0:
+// unknown): agy's usage when it was read, Codex's snapshot when Codex recorded it (#529 review round 2).
 type quotaSource struct {
 	Name            string
 	Missing, Closed string
 	Limits          []sourceLimit
 	Group           string
 	Shared          []string
+	Observed        float64
 }
 
 // sourceSlackS is how far past its own window a stated reset may lie (the source's clock against this one's).
@@ -144,6 +146,9 @@ func codexSource(source quotaSource, session string, at float64) quotaSource {
 	if why != "" {
 		source.Missing = why
 		return source
+	}
+	if moment, err := time.Parse(time.RFC3339Nano, stamp); err == nil { // none: what it says lifts no hold (liftedHolds)
+		source.Observed = float64(moment.UnixNano()) / 1e9
 	}
 	if snapshot == nil {
 		source.Missing = "its session records no rate_limits (a seat without them)"
@@ -307,7 +312,7 @@ func agySource(source quotaSource, model string, at float64) quotaSource {
 		source.Missing = why
 		return source
 	}
-	source.Group = group.Name
+	source.Group, source.Observed = group.Name, at
 	// The group's routes share what it says, a hold until cleared too (#529 review, S2).
 	source.Shared = agySharedRoutes(groups, group, names, model)
 	var seen []string

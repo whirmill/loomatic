@@ -6,6 +6,7 @@ package lane
 // and the edges of reading a model's group and a session file.
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,7 +266,7 @@ func TestAHangingAgyIsKilledWithItsChildrenAtTheTimeout(t *testing.T) {
 	t.Cleanup(func() { sourceTimeout = former })
 	began := time.Now()
 	_, marker := s.agyFailed(agyNeon)
-	if took := time.Since(began); took > 10*time.Second || marker == nil || structuredState(marker) != "missing" ||
+	if took := time.Since(began); took > 3*time.Second || // past WaitDelay's 5 s too: the group is killed (round 2, N1) marker == nil || structuredState(marker) != "missing" ||
 		!strings.Contains(jsonvalue.Str(jsonvalue.Get(marker.Value("structured"), "why")), "timed out") {
 		t.Fatal(took, marker)
 	}
@@ -295,5 +296,83 @@ func TestCodexsRateLimitsAreReadOnlyFromItsOwnTokenCounts(t *testing.T) {
 	if marker := ActiveMarker("codex", codexModel, nil); marker == nil || structuredState(marker) != "missing" ||
 		!strings.Contains(jsonvalue.Str(jsonvalue.Get(marker.Value("structured"), "why")), "records no rate_limits") {
 		t.Error("another line's:", marker)
+	}
+}
+
+// Round 2 of the review (S1): a hold set from a newer Codex snapshot is not lifted by a later read of an older one (another
+// lane's session on the same route, read after it): what lifts a hold is when its snapshot was recorded, not when lane
+// read it; a newer snapshot stating a reset does lift it.
+func TestAnOlderCodexSnapshotReadLaterNeverLiftsANewerSourceHold(t *testing.T) {
+	inconsistent := func(limits map[string]any) { // secondary spent with a reset beyond its window: a hold
+		limits["secondary"].(map[string]any)["used_percent"] = 100.0
+		limits["secondary"].(map[string]any)["resets_at"] = limits["secondary"].(map[string]any)["resets_at"].(float64) + 20*86_400
+	}
+	s := newSourceFixture(t)
+	s.codexID = "01a20000-0000-7000-8000-000000000001"
+	s.codexLane("cx-new", "codex-team-unspent.jsonl", 0, inconsistent) // its snapshot of 2026-12-23
+	QuotaOnFailure("cx-new", quotaCodex, "wait")
+	s.codexID = "01a20000-0000-7000-8000-000000000002"
+	s.codexLane("cx-old", "codex-free-spent.jsonl", 0, nil) // its snapshot of 2026-12-12, read later
+	QuotaOnFailure("cx-old", quotaCodex, "wait")
+	marker := ActiveMarker("codex", codexModel, nil)
+	if marker == nil || marker.Value("until") != nil || !hasClass(marker, SourceHold) || !hasClass(marker, Monthly) {
+		t.Fatal("the older snapshot lifted the hold:", marker)
+	}
+	os.RemoveAll(QuotaDir())
+	s = newSourceFixture(t)
+	s.codexID = "01a20000-0000-7000-8000-000000000003"
+	s.codexLane("cx-old2", "codex-free-spent.jsonl", 30*86_400, nil) // 2026-12-12's, its reset beyond its window: a hold
+	QuotaOnFailure("cx-old2", quotaCodex, "wait")
+	if held := ActiveMarker("codex", codexModel, nil); held == nil || !hasClass(held, SourceHold) {
+		t.Fatal("no hold", held)
+	}
+	s.codexID = "01a20000-0000-7000-8000-000000000004"
+	newer := s.codexLane("cx-new2", "codex-team-unspent.jsonl", 0, func(limits map[string]any) {
+		limits["primary"].(map[string]any)["used_percent"] = 100.0
+	})
+	QuotaOnFailure("cx-new2", quotaCodex, "wait")
+	if lifted := ActiveMarker("codex", codexModel, nil); lifted == nil || hasClass(lifted, SourceHold) ||
+		!near(lifted.Value("until"), newer["primary"]) {
+		t.Fatal("a newer snapshot did not lift the hold:", lifted)
+	}
+}
+
+// Round 2 of the review (N2): a forwarded marker merged here (applyQuota): a source hold here survives a forwarded read
+// of the same source observed earlier, a forwarded hold survives a read here, and a later-observed read lifts a hold.
+func TestAForwardedSourceReadLiftsAHoldOnlyWhenObservedLater(t *testing.T) {
+	const key = "agy/" + agyNeon
+	at := float64(time.Now().Unix())
+	hold := func(observed float64) *jsonvalue.Object {
+		return jsonvalue.NewObject("key", key, "kind", "agy", "model", agyNeon, "until", nil, "how", "held", "set", at,
+			"limits", []any{jsonvalue.NewObject("cls", SourceHold, "until", nil, "how", "held until cleared: agy usage --json: x",
+				"set", at, "source", "agy usage --json", "observed", observed)})
+	}
+	read := func(observed, until float64) *jsonvalue.Object {
+		return jsonvalue.NewObject("key", key, "kind", "agy", "model", agyNeon, "until", until, "how", "read", "set", at,
+			"limits", []any{jsonvalue.NewObject("cls", Window, "until", until, "how", "the reset agy usage --json states: y",
+				"set", at, "source", "agy usage --json", "observed", observed)})
+	}
+	for _, test := range []struct {
+		name          string
+		here, forward *jsonvalue.Object
+		held          bool
+	}{
+		{"an earlier forwarded read", hold(at), read(at-100, at+3_600), true},
+		{"a forwarded hold onto a read here", read(at, at+3_600), hold(at - 100), true},
+		{"a later forwarded read", hold(at - 100), read(at, at+3_600), false},
+		{"a forwarded read without observed", hold(at - 100), read(at, at+3_600).Set("limits", []any{
+			jsonvalue.NewObject("cls", Window, "until", at+3_600, "how", "y", "set", at+50, "source", "agy usage --json")}), true},
+	} {
+		newQuotaFixture(t)
+		os.MkdirAll(QuotaDir(), 0o700)
+		writeJSON(MarkerPath(key), test.here)
+		applyQuota(jsonvalue.NewObject("quota", []any{test.forward}))
+		marker := ActiveMarker("agy", agyNeon, nil)
+		if marker == nil || (marker.Value("until") == nil) != test.held || hasClass(marker, SourceHold) != test.held {
+			t.Errorf("%s: %v", test.name, marker)
+		}
+		if !test.held && math.Abs(floatOf(marker.Value("until"))-(at+3_600)) > 1 {
+			t.Errorf("%s: until %v", test.name, marker.Value("until"))
+		}
 	}
 }

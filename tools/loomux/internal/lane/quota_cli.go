@@ -213,20 +213,28 @@ func quotaLimits(lane string, record *jsonvalue.Object, kind, model string, foun
 	message := QuotaLine(kind, found.Source, text)
 	source := readQuotaSource(lane, record, kind, model, at)
 	if source.Closed != "" { // before any limit it read (#529 review, B1): its own class, never a window's (B2)
-		return []*jsonvalue.Object{quotaLimit(SourceHold, nil, "held until cleared: "+source.Name+": "+source.Closed,
-			message, at).Set("source", source.Name)}, source
+		return []*jsonvalue.Object{observed(quotaLimit(SourceHold, nil, "held until cleared: "+source.Name+": "+
+			source.Closed, message, at).Set("source", source.Name), source)}, source
 	}
 	if source.Missing == "" && len(source.Limits) > 0 {
 		var limits []*jsonvalue.Object
 		for _, spent := range source.Limits {
 			until := spent.Until
-			limits = append(limits, quotaLimit(spent.Class, &until, "the reset "+source.Name+" states: "+spent.What, "",
-				at).Set("source", source.Name))
+			limits = append(limits, observed(quotaLimit(spent.Class, &until, "the reset "+source.Name+" states: "+spent.What,
+				"", at).Set("source", source.Name), source))
 		}
 		return limits, source
 	}
 	until, how := Expiry(kind, found.Source, text, at, found.Class)
 	return []*jsonvalue.Object{quotaLimit(found.Class, until, how, message, at)}, source
+}
+
+// observed is the limit with when its source's reading was true (none when unknown).
+func observed(limit *jsonvalue.Object, source quotaSource) *jsonvalue.Object {
+	if source.Observed > 0 {
+		limit.Set("observed", jsonvalue.Round(source.Observed, 3))
+	}
+	return limit
 }
 
 // latestClass is the class of the limit that holds longest among these (the message's own class for its one limit).
