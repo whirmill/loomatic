@@ -23,6 +23,10 @@ Reads and reviews authorize no posting. "PR" includes a GitLab MR.
 --help` has the mechanics, stop conditions and config. The policy is
 `.agents/forge.toml` on the owning remote's default branch, from any worktree
 (its `Config` line).
+With `.agents/forge.toml` or a linked Project, issues are created only by
+`forge-task start`/`track` and closed only by a merge or forge-task, never
+plain `gh issue create`/`close`; `open` marks the start, `finish` into the
+default branch stops on Project drift (`forge-task audit`).
 
 1. Issue first: outcome, acceptance criteria as checkboxes, known blockers.
    When work begins, `forge-task start --title T --body-file F` (or

@@ -595,8 +595,9 @@ func TestExpectedJobsAbsentTableFinishesAsBefore(t *testing.T) {
 	for _, line := range strings.Split(strings.TrimSuffix(result.stdout, "\n"), "\n") {
 		prefixes = append(prefixes, line[:min(9, len(line))])
 	}
-	equal(t, prefixes, []string{"Config   ", "PR       ", "Ready    ", "Checks   ", "Merged   ", "Issue    ", "Default  ",
-		"Worktree ", "Branch   "})
+	// Audit: the Project audit every finish into the default branch runs first without a develop policy (#520).
+	equal(t, prefixes, []string{"Config   ", "PR       ", "Audit    ", "Ready    ", "Checks   ", "Merged   ", "Issue    ",
+		"Default  ", "Worktree ", "Branch   "})
 	equal(t, f.apiReads(), []string{})
 }
 

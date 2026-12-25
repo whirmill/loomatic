@@ -154,6 +154,8 @@ func parser(args *Args) *cli.Parser {
 	o.Flag(&args.Closes, "Closes #N instead of Refs #N", "--closes")
 	o.String(&args.Base, "the PR's base (default: the configured develop branch, else the default branch)", "--base").
 		Metavar("BRANCH")
+	au := command("audit", "read-only: the drift between the issues and the linked Project, with repair commands")
+	au.Int(&args.PR, "also check that the issues this PR closes are on the Project", "--pr").Metavar("N")
 	r := command("ready", "mark the PR ready; its issues to the `ready` status, with a comment")
 	r.IntArg(&args.PR, "pr", "")
 	f := command("finish", "verified merge, issue `merged` status, fast-forward here and on the saved machines, "+
@@ -241,6 +243,8 @@ func (a *app) dispatch(args *Args) ([]string, error) {
 		return a.openPR(repo, args)
 	case "ready":
 		return a.ready(repo, args)
+	case "audit":
+		return a.audit(repo, args)
 	}
 	return a.finish(repo, args)
 }

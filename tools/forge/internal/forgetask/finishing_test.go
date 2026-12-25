@@ -454,6 +454,7 @@ func TestAnInterruptStopsTheLocalPostMergeGroupAndFinishExits130(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan run, 1)
+	f.inStep()
 	go func() {
 		var stdout, stderr bytes.Buffer
 		code := Main([]string{"finish", "9", "--head", f.head},
@@ -1135,6 +1136,7 @@ func TestFinishConfigFromHeadOnADevelopPRThatAddsTheKeyMergesAndResumes(t *testi
 	merged := f.mergedOID()
 	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), merged)
 	contains(t, result.stdout, "Promote  the change reaches main")
+	f.inStep()
 	resumed := f.runIn(f.main, "finish", "9", "--head", f.head, "--config-from-head")
 	code(t, resumed, 0)
 	contains(t, resumed.stdout, "Config   feat/x@"+f.head[:12]+" (PR head, --config-from-head)\n")
@@ -1148,6 +1150,7 @@ func TestFinishConfigFromHeadResumeIntoMainKeepsTheDefaultBranchPolicy(t *testin
 	f.config("develop = \"develop\"\n", true, "")
 	result := f.finish("--config-from-head")
 	code(t, result, 0)
+	f.inStep()
 	resumed := f.runIn(f.main, "finish", "9", "--head", f.head, "--config-from-head")
 	code(t, resumed, 0)
 	contains(t, resumed.stdout, "(--config-from-head unused: the PR is merged, the default branch holds its config)")

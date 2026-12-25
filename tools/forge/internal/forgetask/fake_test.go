@@ -173,6 +173,39 @@ func fakeGH(args []string) int {
 			}
 			save()
 			out(jsonMap{"data": jsonMap{"addProjectV2ItemById": jsonMap{"item": jsonMap{"id": id}}}})
+		case strings.Contains(query, "pageInfo"):
+			// The Project's items, two per page (the cursor is the next index): each issue item ITEM_I_N of the
+			// state's status map, then the state's extra_items as they are (a PR, another repository's issue).
+			names := map[string]any{}
+			for _, option := range project()["field"].(jsonMap)["options"].([]any) {
+				names[option.(jsonMap)["id"].(string)] = option.(jsonMap)["name"]
+			}
+			onBoard := jsonMap{}
+			for key := range statuses {
+				onBoard[strings.TrimPrefix(key, "ITEM_I_")] = true
+			}
+			nodes := []any{}
+			for _, number := range sortedKeys(onBoard) {
+				issue, _ := issues[number].(jsonMap)
+				state := "CLOSED"
+				if issue != nil {
+					state = issue["state"].(string)
+				}
+				var field any
+				if value := statuses["ITEM_I_"+number]; value != nil {
+					field = jsonMap{"name": names[value.(string)]}
+				}
+				n, _ := strconv.Atoi(number)
+				nodes = append(nodes, jsonMap{"content": jsonMap{"number": n, "state": state,
+					"repository": jsonMap{"nameWithOwner": "o/r"}}, "fieldValueByName": field})
+			}
+			if extra, ok := state["extra_items"].([]any); ok {
+				nodes = append(nodes, extra...)
+			}
+			start, _ := strconv.Atoi(vars["cursor"])
+			end := min(start+2, len(nodes))
+			out(jsonMap{"data": jsonMap{"node": jsonMap{"items": jsonMap{"nodes": nodes[start:end],
+				"pageInfo": jsonMap{"hasNextPage": end < len(nodes), "endCursor": strconv.Itoa(end)}}}}})
 		case strings.Contains(query, "projectItems"):
 			names := map[string]any{}
 			for _, project := range state["projects"].([]any) {
@@ -822,11 +855,23 @@ func (f *fixture) runIn(cwd string, args ...string) run {
 }
 
 func (f *fixture) finish(extra ...string) run {
-	return f.runTool(append([]string{"finish", "9", "--head", f.head}, extra...)...)
+	return f.finishAt(f.head, extra...)
 }
 
 func (f *fixture) finishAt(head string, extra ...string) run {
+	f.inStep()
 	return f.runTool(append([]string{"finish", "9", "--head", head}, extra...)...)
+}
+
+// inStep puts issue 7 on the Project, In progress, unless a test placed it, when PR 9 targets the default branch: finish
+// audits the Project there first (#520), and the fixture's issue is otherwise on no board.
+func (f *fixture) inStep() {
+	f.edit(func(state jsonMap) {
+		statuses := state["status"].(jsonMap)
+		if _, placed := statuses["ITEM_I_7"]; !placed && pr(state)["baseRefName"] == "main" {
+			statuses["ITEM_I_7"] = "opt_prog"
+		}
+	})
 }
 
 func (f *fixture) calls() [][]string {

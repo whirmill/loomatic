@@ -481,7 +481,17 @@ func TestOpenDraftWithRefsAndIssueComment(t *testing.T) {
 	equal(t, opened["body"], "Refs #7\n\n## Outcome\n\nDo it.\n")
 	equal(t, opened["closingIssuesReferences"], []any{})
 	equal(t, f.state()["comments"], []any{[]any{"7", "Draft PR: https://github.com/o/r/pull/20"}})
-	truth(t, !f.anyCall(func(c []string) bool { return strings.Contains(joined(c), "addProjectV2ItemById") }))
+	// The PR is never added to the Project; its issue is, In progress (#520).
+	adds := 0
+	for _, call := range f.calls() {
+		if strings.Contains(joined(call), "addProjectV2ItemById") {
+			adds++
+			truth(t, slices.Contains(call, "content=I_7"), call)
+		}
+	}
+	equal(t, adds, 1)
+	equal(t, f.state()["status"], jsonMap{"ITEM_I_7": "opt_prog"})
+	contains(t, result.stdout, "Project  Work: In progress (was not in the Project)\n")
 }
 
 func TestOpenWritesTheLinkAsTheFirstLine(t *testing.T) {
