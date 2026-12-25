@@ -30,6 +30,9 @@ const (
 	Credit     = "credit"
 	Throttle   = "throttle"
 	Structured = "structured"
+	// SourceHold is the class of a hold until cleared a structured source's read set, contradicting the message (#514):
+	// no message's limit replaces it, only the owner or a newer read of that source stating a reset (#529 review, B2).
+	SourceHold = "source-hold"
 	Screen     = "screen"
 )
 
@@ -278,13 +281,35 @@ func replacesItsHold(kept, limit *jsonvalue.Object) bool {
 	return kept.Value("until") == nil && floatOf(limit.Value("set")) >= floatOf(kept.Value("set"))
 }
 
+// liftedHolds are kept without the source holds (SourceHold) a newer read of the same source in incoming lifts: one
+// that states a reset (#529 review, B2). Nothing else lifts them: not a message's reset, nor another source's.
+func liftedHolds(kept, incoming []*jsonvalue.Object) []*jsonvalue.Object {
+	read := map[string]float64{}
+	for _, limit := range incoming {
+		if source := limit.Str("source"); source != "" && limit.Value("until") != nil && !jsonvalue.Eq(limit.Value("cls"),
+			SourceHold) {
+			read[source] = max(read[source], floatOf(limit.Value("set")))
+		}
+	}
+	var out []*jsonvalue.Object
+	for _, limit := range kept {
+		if newer, ok := read[limit.Str("source")]; ok && jsonvalue.Eq(limit.Value("cls"), SourceHold) &&
+			newer >= floatOf(limit.Value("set")) {
+			continue
+		}
+		out = append(out, limit)
+	}
+	return out
+}
+
 // MergeMarker is incoming kept with the limits of the route's marker here not yet reset (existing, nil for none): one
 // per limit (a short window, a weekly quota...), the later reset of the same one, but a newer message's stated reset
 // replaces the same limit's hold until cleared (replacesItsHold); its until is the latest of them, so while both a short
 // window and a weekly limit are spent the later reset wins (#480).
 func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Object {
 	var limits []*jsonvalue.Object
-	for _, limit := range append(markerLimits(existing, at), markerLimits(incoming, at)...) {
+	for _, limit := range append(liftedHolds(markerLimits(existing, at), markerLimits(incoming, at)),
+		markerLimits(incoming, at)...) {
 		same := -1
 		for index, kept := range limits {
 			if jsonvalue.Eq(kept.Value("cls"), limit.Value("cls")) {

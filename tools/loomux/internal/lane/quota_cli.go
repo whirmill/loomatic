@@ -191,7 +191,7 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 	event := jsonvalue.NewObject("key", key, "until", untilValue, "how", how, "class", class, "origin",
 		found.Source)
 	shared := shareLimits(key, reading, limits, at, fields...)
-	if len(reading.Limits) > 0 || reading.Closed != "" {
+	if state := jsonvalue.Get(sourceField(reading), "state"); state == "read" || state == "closed" {
 		event.Set("structured", reading.Name)
 	}
 	if len(reading.Shared) > 0 {
@@ -212,7 +212,11 @@ func quotaLimits(lane string, record *jsonvalue.Object, kind, model string, foun
 	at float64) ([]*jsonvalue.Object, quotaSource) {
 	message := QuotaLine(kind, found.Source, text)
 	source := readQuotaSource(lane, record, kind, model, at)
-	if len(source.Limits) > 0 {
+	if source.Closed != "" { // before any limit it read (#529 review, B1): its own class, never a window's (B2)
+		return []*jsonvalue.Object{quotaLimit(SourceHold, nil, "held until cleared: "+source.Name+": "+source.Closed,
+			message, at).Set("source", source.Name)}, source
+	}
+	if source.Missing == "" && len(source.Limits) > 0 {
 		var limits []*jsonvalue.Object
 		for _, spent := range source.Limits {
 			until := spent.Until
@@ -220,10 +224,6 @@ func quotaLimits(lane string, record *jsonvalue.Object, kind, model string, foun
 				at).Set("source", source.Name))
 		}
 		return limits, source
-	}
-	if source.Closed != "" {
-		return []*jsonvalue.Object{quotaLimit(found.Class, nil, "held until cleared: "+source.Name+": "+source.Closed,
-			message, at).Set("source", source.Name)}, source
 	}
 	until, how := Expiry(kind, found.Source, text, at, found.Class)
 	return []*jsonvalue.Object{quotaLimit(found.Class, until, how, message, at)}, source
@@ -246,10 +246,10 @@ func sourceField(source quotaSource) any {
 	switch {
 	case source.Name == "":
 		return nil
-	case len(source.Limits) > 0:
-		return jsonvalue.NewObject("name", source.Name, "state", "read")
 	case source.Closed != "":
 		return jsonvalue.NewObject("name", source.Name, "state", "closed", "why", source.Closed)
+	case source.Missing == "" && len(source.Limits) > 0:
+		return jsonvalue.NewObject("name", source.Name, "state", "read")
 	}
 	return jsonvalue.NewObject("name", source.Name, "state", "missing", "why", source.Missing)
 }

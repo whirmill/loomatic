@@ -35,12 +35,13 @@ const (
 type sourceFixture struct {
 	*quotaFixture
 	codexHome, agyBin string
-	agyShift          float64 // seconds added to agy's resets moved to now (a stale or a far one)
+	agyShift          float64            // seconds added to agy's resets moved to now (a stale or a far one)
+	agyEdit           func(groups []any) // changes the usage's groups after their resets moved
 }
 
 func newSourceFixture(t *testing.T) *sourceFixture {
 	q := newQuotaFixture(t)
-	s := &sourceFixture{q, t.TempDir(), t.TempDir(), 0}
+	s := &sourceFixture{q, t.TempDir(), t.TempDir(), 0, nil}
 	t.Setenv("CODEX_HOME", s.codexHome)
 	unsetenv(t, agyBinEnv)
 	return s
@@ -96,8 +97,10 @@ func (s *sourceFixture) codexLane(lane, name string, extra float64, edit func(li
 				}
 				for _, window := range []string{"primary", "secondary"} {
 					if value, _ := limits[window].(map[string]any); value != nil {
-						value["resets_at"] = math.Round(value["resets_at"].(float64) + shift)
-						resets[window] = value["resets_at"].(float64)
+						if reset, ok := value["resets_at"].(float64); ok { // a malformed one stays as it is
+							value["resets_at"] = math.Round(reset + shift)
+							resets[window] = value["resets_at"].(float64)
+						}
 					}
 				}
 			}
@@ -138,6 +141,9 @@ func (s *sourceFixture) agyUsage(remaining map[string]float64, failing string) (
 				bucket["reset_time"] = moment.Add(shift).UTC().Format(time.RFC3339)
 			}
 		}
+	}
+	if s.agyEdit != nil {
+		s.agyEdit(usage["command"].(map[string]any)["data"].(map[string]any)["groups"].([]any))
 	}
 	data, _ := json.Marshal(usage)
 	os.WriteFile(filepath.Join(s.agyBin, "usage.json"), data, 0o600)
@@ -287,7 +293,7 @@ func TestCodexsStaleOrInconsistentRateLimitsHoldUntilCleared(t *testing.T) {
 			t.Errorf("%s: %q %v %q", test.name, text, marker, HoldText(marker))
 		}
 		listing := s.listing()
-		if !strings.Contains(listing, "  held until cleared (window, held until cleared: Codex's rate_limits: ") ||
+		if !strings.Contains(listing, "  held until cleared (source-hold, held until cleared: Codex's rate_limits: ") ||
 			!strings.Contains(listing, "): "+HeldMessage(quotaCodex)) {
 			t.Errorf("%s: %s", test.name, listing)
 		}
@@ -392,7 +398,7 @@ func TestAgysUsageWithoutASpentBucketHoldsUntilCleared(t *testing.T) {
 		why       string
 		shift     float64
 	}{
-		{"none spent", nil, agyNeon, "it shows no spent bucket of 'Gemini Models': gemini-weekly 97% remaining, gemini-5h 97% remaining (stale, or inconsistent with the message)", 0},
+		{"none spent", nil, agyNeon, "it shows no spent bucket of 'Gemini Models': gemini-weekly 96.52% remaining, gemini-5h 96.8% remaining (stale, or inconsistent with the message)", 0},
 		{"the other group's spent", map[string]float64{"3p-5h": 0}, agyNeon, "it shows no spent bucket of 'Gemini Models'", 0},
 		{"spent without a reset", map[string]float64{"3p-5h": 0}, "claude-opus-5-5-high", `its spent bucket 3p-5h states no reset`, 0},
 		{"already reset", map[string]float64{"gemini-5h": 0}, agyNeon, "gemini-5h 0% remaining (already reset)", -8 * 3600},

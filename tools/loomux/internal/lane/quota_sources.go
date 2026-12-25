@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
@@ -55,8 +56,8 @@ type quotaSource struct {
 // sourceSlackS is how far past its own window a stated reset may lie (the source's clock against this one's).
 const sourceSlackS = 120.0
 
-// sourceTimeout bounds each command a source runs (`agy usage --json`, `agy models`).
-const sourceTimeout = 30 * time.Second
+// sourceTimeout bounds each command a source runs (`agy usage --json`, `agy models`); a test's own: a short one.
+var sourceTimeout = 30 * time.Second
 
 // agyQuotaPath is the agy this machine runs (a test's own: its fake, never the machine's); exec.ErrNotFound for none.
 var agyQuotaPath = func() (string, error) { return exec.LookPath("agy") }
@@ -70,6 +71,11 @@ func agyQuotaRun(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sourceTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, path, args...)
+	// Its own process group, killed whole on the timeout, and never waited past it for a child that keeps its output
+	// (#529 review, S1; as cloneGit).
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+	command.WaitDelay = 5 * time.Second
 	var stdout bytes.Buffer
 	command.Stdout = &stdout
 	if err := command.Run(); err != nil {
@@ -144,6 +150,7 @@ func codexSource(source quotaSource, session string, at float64) quotaSource {
 		return source
 	}
 	var seen []string
+	var limits []sourceLimit // the source's limits only once the whole snapshot is consistent (#529 review, B1)
 	for _, name := range []string{"primary", "secondary"} {
 		value, present := snapshot.Get(name)
 		if !present || value == nil {
@@ -171,14 +178,15 @@ func codexSource(source quotaSource, session string, at float64) quotaSource {
 				jsonvalue.FormatG(minutes))
 			return source
 		}
-		source.Limits = append(source.Limits, sourceLimit{windowClass(minutes * 60), reset,
+		limits = append(limits, sourceLimit{windowClass(minutes * 60), reset,
 			fmt.Sprintf("%s %s-min window at %s%%", name, jsonvalue.FormatG(minutes), jsonvalue.FormatG(used))})
 	}
 	if len(seen) == 0 {
 		source.Missing = "its rate_limits names no window"
 		return source
 	}
-	if len(source.Limits) == 0 {
+	source.Limits = limits
+	if len(limits) == 0 {
 		source.Closed = fmt.Sprintf("its latest rate_limits (%s) shows no spent window: %s (stale, or inconsistent with "+
 			"the message)", stamp, strings.Join(seen, ", "))
 	}
@@ -210,7 +218,9 @@ func lastRateLimits(path, session string) (*jsonvalue.Object, string, string) {
 			} else if bytes.Contains(line, []byte(`"rate_limits"`)) {
 				value, decodeErr := jsonvalue.Decode(line) // a line being written is not one yet: the latest whole one counts
 				if object, ok := value.(*jsonvalue.Object); ok && decodeErr == nil {
-					if limits, ok := jsonvalue.Get(object.Value("payload"), "rate_limits").(*jsonvalue.Object); ok {
+					limits, ok := jsonvalue.Get(object.Value("payload"), "rate_limits").(*jsonvalue.Object)
+					if ok && jsonvalue.Eq(object.Value("type"), "event_msg") &&
+						jsonvalue.Eq(jsonvalue.Get(object.Value("payload"), "type"), "token_count") {
 						latest, stamp = limits, jsonvalue.Str(object.Value("timestamp"))
 					}
 				}
@@ -222,6 +232,9 @@ func lastRateLimits(path, session string) (*jsonvalue.Object, string, string) {
 		if err != nil {
 			return nil, "", "its session file cannot be read: " + osErrorText(err)
 		}
+	}
+	if first { // an empty file: not its session's either (#529 review, N3)
+		return nil, "", "its session file does not begin with its session's session_meta"
 	}
 	return latest, stamp, ""
 }
@@ -246,7 +259,7 @@ var agyWindows = map[string]struct {
 var (
 	agyGroupModels = regexp.MustCompile(`^Models within this group: (.+)$`)
 	agyModelRow    = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)\t(.+)$`)
-	agyEffort      = regexp.MustCompile(`^(.+) \([A-Za-z]+\)$`)
+	agyEffort      = regexp.MustCompile(`^(.+) \((?:Low|Medium|High|XHigh)\)$`) // agy models' efforts
 )
 
 // agyBucket is one of agy's usage buckets.
@@ -295,9 +308,13 @@ func agySource(source quotaSource, model string, at float64) quotaSource {
 		return source
 	}
 	source.Group = group.Name
+	// The group's routes share what it says, a hold until cleared too (#529 review, S2).
+	source.Shared = agySharedRoutes(groups, group, names, model)
 	var seen []string
+	var limits []sourceLimit // the source's limits only once every bucket of the group is consistent (B1)
 	for _, bucket := range group.Buckets {
-		seen = append(seen, fmt.Sprintf("%s %.0f%% remaining", bucket.ID, bucket.Remaining*100))
+		seen = append(seen, fmt.Sprintf("%s %s%% remaining", bucket.ID,
+			jsonvalue.FormatG(jsonvalue.Round(bucket.Remaining*100, 2))))
 		if bucket.Remaining > 0 {
 			continue
 		}
@@ -317,15 +334,15 @@ func agySource(source quotaSource, model string, at float64) quotaSource {
 				bucket.ID, bucket.Window)
 			return source
 		}
-		source.Limits = append(source.Limits, sourceLimit{window.Class, reset,
+		limits = append(limits, sourceLimit{window.Class, reset,
 			fmt.Sprintf("%s, bucket %s (%s) spent", group.Name, bucket.ID, bucket.Window)})
 	}
-	if len(source.Limits) == 0 {
+	if len(limits) == 0 {
 		source.Closed = fmt.Sprintf("it shows no spent bucket of %s: %s (stale, or inconsistent with the message)",
 			jsonvalue.Quote(group.Name), strings.Join(seen, ", "))
 		return source
 	}
-	source.Shared = agySharedRoutes(groups, group, names, model)
+	source.Limits = limits
 	return source
 }
 
