@@ -136,8 +136,9 @@ func TestBriefRereadsTheRecordUnderTheLockAndKeepsAConcurrentChange(t *testing.T
 		if !waitUntil(15*time.Second, func() bool { found, _ := filepath.Glob(l.lanes() + "/lane-y/brief-*.md"); return len(found) > 0 }) {
 			t.Fatal("brief never wrote its file")
 		}
-		// sleep absence: brief wrote its file, then takes the lock this test holds: it would have ended by now
-		time.Sleep(time.Second)
+		// sleep absence: brief wrote its file, then takes the lock this test holds: it would have ended by now (an
+		// unlocked brief writes its record and exits within milliseconds of its file, #523)
+		time.Sleep(300 * time.Millisecond)
 		if !briefing.running() {
 			t.Fatal("brief did not wait for the lock")
 		}
