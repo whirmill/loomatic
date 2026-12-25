@@ -128,6 +128,17 @@ func TestOnlyAWaitOrWatchOfItsCoordinatorSilencesAnAdvisorsUntoldCheckpoints(t *
 			}
 		})
 	}
+	t.Run("settling", func(t *testing.T) {
+		s, log := advisorScene(t, nil)
+		kindCheckpoint(t, log, "w1:p5", Decision, `the owner: "ship it"`)
+		path := filepath.Join(s.lanes, "adv-a", ".meta", WaitPrefix+"w1:p1.pid")
+		pid := s.sleeper("lane", "wait", "adv-a")
+		writeJSONFile(t, path, map[string]any{"pid": pid, "lane": "adv-a"})
+		writeJSONFile(t, SettlingMarker(path), map[string]any{"pid": pid})
+		if told := s.fire("w1:p5", "idle", ""); len(told) != 1 {
+			t.Fatal("a settling wait of its coordinator delivers an outcome it already judged:", told)
+		}
+	})
 	t.Run("another caller's", func(t *testing.T) {
 		s, log := advisorScene(t, nil)
 		kindCheckpoint(t, log, "w1:p5", Decision, `the owner: "ship it"`)
@@ -138,4 +149,55 @@ func TestOnlyAWaitOrWatchOfItsCoordinatorSilencesAnAdvisorsUntoldCheckpoints(t *
 			t.Fatal(told)
 		}
 	})
+}
+
+// Review of #536: the untold set is judged again after the settle, so a checkpoint recorded during it is told.
+func TestACheckpointRecordedDuringTheSettleIsStillTold(t *testing.T) {
+	s, log := advisorScene(t, nil)
+	saved := laneSettle
+	t.Cleanup(func() { laneSettle = saved })
+	laneSettle = func() { kindCheckpoint(t, log, "w1:p5", Decision, `the owner: "ship it"`) }
+	told := s.fire("w1:p5", "idle", "")
+	if len(told) != 1 || told[0].title != "Advisor lane adv-a has 1 checkpoint(s) its coordinator was not told" {
+		t.Fatal("recorded during the settle:", told)
+	}
+	laneSettle = func() {}
+	if again := s.fire("w1:p5", "idle", ""); len(again) != 0 {
+		t.Fatal("the same untold set again:", again)
+	}
+}
+
+// A claim of a later set refuses an older count, and only whole positive counts of this coordinator's claims count: a
+// claim of coordinator "w1:p1-" (its name a prefix of the other's plus "-") is neither read nor removed.
+func TestAnAdviceClaimReadsOnlyItsCoordinatorsLaterClaims(t *testing.T) {
+	s, _ := advisorScene(t, nil)
+	meta := filepath.Join(s.lanes, "adv-a", ".meta")
+	other := filepath.Join(meta, AdviceNoticePrefix+"w1:p1--5")
+	os.WriteFile(other, []byte("{}"), 0o644)
+	os.WriteFile(filepath.Join(meta, AdviceNoticePrefix+"w1:p1-2"), []byte("{}"), 0o644)
+	if claimed, err := claimAdvice("adv-a", "w1:p1", 1); claimed || err != nil {
+		t.Fatal("an older count after a later claim:", claimed, err)
+	}
+	if claimed, err := claimAdvice("adv-a", "w1:p1", 3); !claimed || err != nil {
+		t.Fatal(claimed, err)
+	}
+	if !exists(other) || exists(filepath.Join(meta, AdviceNoticePrefix+"w1:p1-2")) {
+		t.Error("claims after the claim of 3:", other, exists(other))
+	}
+}
+
+// Concurrent hooks claim under the records lock (as Announce does): while another process holds it, no claim is made.
+func TestAnAdviceClaimWaitsForTheRecordsLock(t *testing.T) {
+	osTest(t, "another process holds the state lock (holdLockElsewhere)")
+	s, _ := advisorScene(t, nil)
+	setConstants(t, map[string]any{"mux_lane.config.LOCK_TIMEOUT_S": 0.2})
+	holder := holdLockElsewhere(t, s.lanes)
+	claim := filepath.Join(s.lanes, "adv-a", ".meta", AdviceNoticePrefix+"w1:p1-1")
+	if claimed, err := claimAdvice("adv-a", "w1:p1", 1); claimed || !isKind(err, lockBusyErr) || exists(claim) {
+		t.Fatal("claimed while the lock is held:", claimed, err)
+	}
+	holder.release()
+	if claimed, err := claimAdvice("adv-a", "w1:p1", 1); !claimed || err != nil || !exists(claim) {
+		t.Fatal(claimed, err)
+	}
 }

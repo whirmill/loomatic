@@ -364,13 +364,16 @@ func (g *Guard) laneChanged(pane, status string) {
 		return
 	}
 	// An advisor lane's untold checkpoints (#532) are judged apart: only a wait or watch of its coordinator follows them.
-	advice := status != "blocked" && adviceUntold(found).Total > 0
-	if WaitArmed(found.lane) && !advice {
+	if WaitArmed(found.lane) && (status == "blocked" || adviceUntold(found).Total == 0) {
 		return
 	}
-	time.Sleep(seconds(SettleS(nil)))
+	laneSettle()
 	armed := WaitArmed(found.lane)
-	if armed && !advice {
+	var untold Untold // judged again after the settle: a checkpoint recorded during it counts, a wait armed silences
+	if status != "blocked" {
+		untold = adviceUntold(found)
+	}
+	if armed && untold.Total == 0 {
 		return
 	}
 	now := g.laneStatus(found.lane, found.record)
@@ -381,9 +384,7 @@ func (g *Guard) laneChanged(pane, status string) {
 		if !armed {
 			g.unreadResult(found.lane, found.record, found.mirror)
 		}
-		if advice {
-			g.untoldAdvice(found)
-		}
+		g.untoldAdvice(found, untold)
 		return
 	}
 	where, read := g.commands(found.lane, found.record, found.mirror)
@@ -407,43 +408,62 @@ func adviceUntold(found *guardRow) Untold {
 	return UntoldAdvice(found.lane, coordinator)
 }
 
-// claimAdvice records that coordinator was told advisor lane's untold checkpoints up to log, atomically; false when
-// that set, or a later one, was already told (no repeat until a checkpoint is added).
+// claimAdvice records that coordinator was told advisor lane's untold checkpoints up to log; false when that set, or
+// a later one, was already told (no repeat until a checkpoint is added). It runs under the records lock, as Announce
+// does: concurrent hooks that counted different logs claim one after the other, and an older count claimed after a
+// later one is refused.
 func claimAdvice(lane, coordinator string, log int) (bool, error) {
 	meta, err := LaneMeta(lane)
-	if err != nil || !callerName.MatchString(coordinator) {
+	if err != nil || !callerName.MatchString(coordinator) || log <= 0 {
 		return false, err
 	}
 	prefix := filepath.Join(meta, AdviceNoticePrefix+coordinator+"-")
-	claims, _ := filepath.Glob(globEscape(prefix) + "*")
-	for _, claim := range claims {
-		if told, err := strconv.Atoi(strings.TrimPrefix(claim, prefix)); err == nil && told >= log {
-			return false, nil
+	// toldOf is a claim's log count, a whole number above 0; ok false for a file of another coordinator's or no claim
+	toldOf := func(claim string) (int, bool) {
+		told, err := strconv.Atoi(strings.TrimPrefix(claim, prefix))
+		if err != nil || told <= 0 {
+			return 0, false
 		}
+		return told, true
 	}
-	handle, err := os.OpenFile(prefix+strconv.Itoa(log), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		if os.IsExist(err) {
-			return false, nil
+	claimed := false
+	timeout := lockTimeout()
+	err = RecordsLocked(&timeout, true, func() error {
+		claims, _ := filepath.Glob(globEscape(prefix) + "*")
+		for _, claim := range claims {
+			if told, ok := toldOf(claim); ok && told >= log {
+				return nil
+			}
 		}
-		return false, err
-	}
-	_, err = handle.WriteString(jsonvalue.Dump(jsonvalue.NewObject("time", now(), "log", log)))
-	if closeErr := handle.Close(); err == nil {
-		err = closeErr
-	}
-	for _, claim := range claims {
-		if told, err := strconv.Atoi(strings.TrimPrefix(claim, prefix)); err == nil && told < log {
-			os.Remove(claim)
+		handle, err := os.OpenFile(prefix+strconv.Itoa(log), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if os.IsExist(err) {
+				return nil
+			}
+			return err
 		}
-	}
-	return true, err
+		claimed = true
+		_, err = handle.WriteString(jsonvalue.Dump(jsonvalue.NewObject("time", now(), "log", log)))
+		if closeErr := handle.Close(); err == nil {
+			err = closeErr
+		}
+		for _, claim := range claims {
+			if told, ok := toldOf(claim); ok && told < log {
+				os.Remove(claim)
+			}
+		}
+		return err
+	})
+	return claimed, err
 }
 
+// laneSettle is the settle re-check's delay before a lane notice (a seam: a test records what happens during it).
+var laneSettle = func() { time.Sleep(seconds(SettleS(nil))) }
+
 // untoldAdvice tells the user once per untold set about an advisor lane whose checkpoints its coordinator was not told
-// and no wait or watch of that coordinator follows (#532): a new checkpoint makes a new set.
-func (g *Guard) untoldAdvice(found *guardRow) {
-	untold := adviceUntold(found)
+// and no wait or watch of that coordinator follows (#532), untold as adviceUntold judged it after the settle: a new
+// checkpoint makes a new set.
+func (g *Guard) untoldAdvice(found *guardRow, untold Untold) {
 	if untold.Total == 0 {
 		return
 	}
