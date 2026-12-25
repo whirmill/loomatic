@@ -31,10 +31,10 @@ func TestGenericASendWhosePaneInstanceTheProviderCannotTellIsRefused(t *testing.
 			}
 			pane := e.fake.NamedAgent(lane)
 			e.idle(pane)
-			before := len(e.table(pane).Prompts)
+			before := len(e.paneView(pane).Prompts)
 			code, out, errs := e.run("send", lane, "task", "--no-wait")
 			meta, _ := LaneMeta(lane)
-			if code != 1 || len(e.table(pane).Prompts) != before || e.called("submit", lane) || !strings.Contains(errs,
+			if code != 1 || len(e.paneView(pane).Prompts) != before || e.called("submit", lane) || !strings.Contains(errs,
 				"lane "+lane+": refused: its assignment record cannot be kept (cannot tell ("+failing+")), so a wait could not "+
 					"tell its result from an older one; nothing was sent.") || !strings.Contains(errs,
 				"send again once it names the pane's instance") || exists(meta+"/"+RecordName) || !strings.Contains(
@@ -43,7 +43,7 @@ func TestGenericASendWhosePaneInstanceTheProviderCannotTellIsRefused(t *testing.
 			}
 			bare := e.editor(fmt.Sprintf("editor-%d", n))
 			code, out, errs = e.run("send", bare, "hello", "--no-wait")
-			if code != 1 || len(e.table(bare).Prompts) != 0 || !strings.Contains(errs, "lane "+bare+
+			if code != 1 || len(e.paneView(bare).Prompts) != 0 || !strings.Contains(errs, "lane "+bare+
 				": refused: its assignment record cannot be kept") {
 				t.Fatalf("%s: %d %s %s", failing, code, out, errs)
 			}
@@ -62,7 +62,7 @@ func TestGenericASendWithNoPaneInstanceToKeyIsRefusedBeforeAnythingIsTyped(t *te
 		for _, test := range []struct{ target, pane, extra string }{{"lane-o", lanePane, "--no-wait"},
 			{"lane-o", lanePane, "--foreground"}, {bare, bare, "--no-wait"}} {
 			code, out, errs := e.run("send", test.target, "task", test.extra)
-			if code != 1 || len(e.table(test.pane).Prompts) != 0 || e.called("submit", test.target) || !strings.Contains(errs,
+			if code != 1 || len(e.paneView(test.pane).Prompts) != 0 || e.called("submit", test.target) || !strings.Contains(errs,
 				"lane "+test.target+": refused: no live pane to key its assignment record to (agent_not_found") ||
 				!strings.Contains(errs, "nothing was sent") || !strings.Contains(fileText(e.statePath(test.target, ".log")),
 				"send refused: no pane instance to key its assignment record to") {
@@ -79,13 +79,13 @@ func TestGenericASendWithNoPaneInstanceToKeyIsRefusedBeforeAnythingIsTyped(t *te
 func TestGenericAMovedLaneWithAnUnkeyedStartRecordKeysItsRecordByItsAgent(t *testing.T) {
 	e := newEngine(t, "herdr") // a Rex block keeps its ID when it moves, and Rex names no agents
 	moved := e.fake.Move(e.lane("lane-m", "idle"))
-	if code, out, errs := e.run("send", "lane-m", "task", "--no-wait"); code != 0 || strings.Join(e.table(moved).Prompts, "|") != "task" {
+	if code, out, errs := e.run("send", "lane-m", "task", "--no-wait"); code != 0 || strings.Join(e.paneView(moved).Prompts, "|") != "task" {
 		t.Fatal(out, errs)
 	}
 	record, directory := e.assignment(moved, "lane-m")
 	meta, _ := LaneMeta("lane-m")
 	if directory != meta || record == nil || record.Value("target") != "lane-m" ||
-		record.Value("instance") != fmt.Sprintf("fake-%d", e.table(moved).Instance) {
+		record.Value("instance") != fmt.Sprintf("fake-%d", e.paneView(moved).Instance) {
 		t.Errorf("%v", record)
 	}
 }
@@ -98,7 +98,7 @@ func TestGenericCloseStillRefusesABarePane(t *testing.T) {
 		code, out, errs := e.run("close", pane)
 		after, _ := e.assignment(pane, "")
 		if record == nil || code != 1 || out != pane+": not started by lane start; close it yourself only if your task created it\n" ||
-			e.table(pane) == nil || e.called("close_lane", pane) || jsonvalue.Dump(after) != jsonvalue.Dump(record) {
+			e.paneView(pane) == nil || e.called("close_lane", pane) || jsonvalue.Dump(after) != jsonvalue.Dump(record) {
 			t.Errorf("%d %q %s", code, out, errs)
 		}
 	})
@@ -111,11 +111,11 @@ func TestGenericALanesSendKeysItsRecordFromTheStartRecordWithNoIdentityCall(t *t
 		}
 		pane := e.fake.NamedAgent("lane-s")
 		record := e.startRecord("lane-s")
-		if record.Value("server") != "fake:server-1" || record.Value("instance") != fmt.Sprintf("fake-%d", e.table(pane).Instance) {
+		if record.Value("server") != "fake:server-1" || record.Value("instance") != fmt.Sprintf("fake-%d", e.paneView(pane).Instance) {
 			t.Fatal(record)
 		}
 		e.idle(pane)
-		e.fake.Calls = nil
+		e.fake.resetCalls()
 		if code, out, errs := e.run("send", "lane-s", "task", "--no-wait"); code != 0 {
 			t.Fatal(out, errs)
 		}
@@ -128,9 +128,9 @@ func TestGenericALanesSendKeysItsRecordFromTheStartRecordWithNoIdentityCall(t *t
 			t.Errorf("%v", sent)
 		}
 		older := e.lane("lane-o", "idle")
-		e.fake.Calls = nil
+		e.fake.resetCalls()
 		if code, _, _ := e.run("send", "lane-o", "task", "--no-wait"); code != 0 || !e.called("pane_instance", older) {
-			t.Errorf("%v", e.fake.Calls)
+			t.Errorf("%v", e.fake.callList())
 		}
 		if record, _ := e.assignment(older, "lane-o"); record == nil {
 			t.Error("no record")

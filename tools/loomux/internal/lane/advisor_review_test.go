@@ -134,7 +134,7 @@ func TestAnAdvisorsPaneIsToldApartWithoutLoomaticLane(t *testing.T) {
 		if code, out, errs := e.run("send", "lane-b", "go on", "--no-wait"); code != 0 {
 			t.Fatalf("the coordinator: %d %s %s", code, out, errs)
 		}
-		prompts := len(e.table(other).Prompts)
+		prompts := len(e.paneView(other).Prompts)
 		for _, unnamed := range []string{"", "1"} {
 			back := inLanePane(t, e, "adv-a", pane)
 			os.Unsetenv("LOOMATIC_LANE")
@@ -151,7 +151,7 @@ func TestAnAdvisorsPaneIsToldApartWithoutLoomaticLane(t *testing.T) {
 			back()
 			os.Unsetenv("LOOMATIC_LANE_SHIMS")
 		}
-		if len(e.table(other).Prompts) != prompts || e.table(other) == nil {
+		if len(e.paneView(other).Prompts) != prompts || e.paneView(other) == nil {
 			t.Error("a refused command reached lane-b")
 		}
 	})

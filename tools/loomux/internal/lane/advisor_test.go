@@ -415,11 +415,11 @@ func TestCloseOnDoneIsRefusedForAnAdvisorLane(t *testing.T) {
 			{"wait", "adv-a", "--close-on-done"}} {
 			code, out, errs := e.run(append(argv, "--foreground", "--timeout-min", "0.05")...)
 			if code != 1 || !strings.Contains(errs, "--close-on-done is refused for an advisor lane (class advise): an advisor "+
-				"stays open between consultations; end it with lane close adv-a") || len(e.table(pane).Prompts) != 0 {
+				"stays open between consultations; end it with lane close adv-a") || len(e.paneView(pane).Prompts) != 0 {
 				t.Errorf("%v: %d %s %s", argv, code, out, errs)
 			}
 		}
-		if e.table(pane) == nil || e.startRecord("adv-a") == nil {
+		if e.paneView(pane) == nil || e.startRecord("adv-a") == nil {
 			t.Error("closed")
 		}
 	})
@@ -459,7 +459,7 @@ func TestAnAdvisorLaneRunsOnlyLanesReadCommandsAndCheckpoint(t *testing.T) {
 				t.Errorf("%v: %d %q %q", argv, code, out, errs)
 			}
 		}
-		if after := records(); after != before || len(e.table(other).Prompts) != 0 || e.table(other) == nil {
+		if after := records(); after != before || len(e.paneView(other).Prompts) != 0 || e.paneView(other) == nil {
 			t.Errorf("a record changed:\n%s\n---\n%s", before, after)
 		}
 		if code, out, errs := e.run("status", "--all"); code != 0 || !strings.Contains(out, "lane-b  ") {

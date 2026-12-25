@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 )
 
 func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
@@ -22,7 +23,7 @@ func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
 			fake.Vanish(pane)
 		}
 		waited := func(how string, setup func(pane, path string)) {
-			pane, path := task(t, e, fmt.Sprintf("bare-%d", len(fake.Provider.Panes)))
+			pane, path := task(t, e, fmt.Sprintf("bare-%d", fake.paneCount()))
 			setup(pane, path)
 			code, out, errs := e.run("wait", pane, "--foreground", "--timeout-min", "0.05")
 			if code != 0 || !strings.Contains(out, path+" ends with 'RESULT: done'") || strings.Contains(out, "its pane exited or was closed") {
@@ -57,7 +58,7 @@ func TestAResultWrittenBeforeTheLaneExitsOutranksGone(t *testing.T) {
 			fake.onWaitState = func(target string, until []string, timeoutMS int) (string, string) {
 				if strings.Join(until, ",") == "blocked" && !exists(path) {
 					os.WriteFile(path, []byte(waitResult), 0o644)
-					fake.Provider.Panes[pane].Agent, fake.Provider.Panes[pane].Note = strPtr("blocked"), strPtr("allow this?")
+					e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("blocked"), strPtr("allow this?") })
 				}
 				return fake.waitState(target, until, timeoutMS)
 			}

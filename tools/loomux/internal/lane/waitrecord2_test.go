@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 )
 
 func TestTheSharedDefaultCallerReplaysRatherThanLoses(t *testing.T) {
@@ -39,7 +40,7 @@ func TestTheSharedDefaultCallerReplaysRatherThanLoses(t *testing.T) {
 		}
 		record, directory := recordOf(e, target, "")
 		cursor, _ := CursorPath(directory, "default")
-		if record.Value("delivered") != digestOf(t, path) || exists(cursor) || deref(e.table(pane).Agent) != "working" {
+		if record.Value("delivered") != digestOf(t, path) || exists(cursor) || deref(e.paneView(pane).Agent) != "working" {
 			t.Error(record, cursor)
 		}
 	})
@@ -67,7 +68,7 @@ func TestAnOldResultLineIsNeverTakenAsFresh(t *testing.T) {
 		if code, out, _ := e.run("wait", pane, "--foreground", "--timeout-min", "0.02"); code != 0 || !strings.Contains(out, "ends with 'RESULT: done'") {
 			t.Fatal(out)
 		}
-		if code, _, _ := e.run("send", pane, "also this", "--no-wait"); code != 0 || deref(e.table(pane).Agent) != "working" {
+		if code, _, _ := e.run("send", pane, "also this", "--no-wait"); code != 0 || deref(e.paneView(pane).Agent) != "working" {
 			t.Fatal("the addendum")
 		}
 		if code, out, _ := e.run("wait", pane, "--foreground", "--timeout-min", "0.005"); code != 0 || !strings.Contains(out, "wait timed out") ||
@@ -75,12 +76,12 @@ func TestAnOldResultLineIsNeverTakenAsFresh(t *testing.T) {
 			t.Fatal(out)
 		}
 		e.setAgent(pane, "blocked")
-		e.table(pane).Note = strPtr("allow edits?")
+		e.setPane(pane, func(p *fakes.Pane) { p.Note = strPtr("allow edits?") })
 		if code, out, _ := e.run("wait", pane, "--foreground", "--timeout-min", "0.02"); code != 0 || !strings.Contains(out, "settled: blocked") ||
 			!strings.Contains(out, "allow edits?") || strings.Contains(out, "RESULT: done") {
 			t.Fatal(out)
 		}
-		e.table(pane).Note = nil
+		e.setPane(pane, func(p *fakes.Pane) { p.Note = nil })
 		os.WriteFile(path, []byte("findings, amended\nRESULT: done\n"), 0o644)
 		e.setAgent(pane, "idle")
 		if code, out, _ := e.run("wait", pane, "--foreground", "--timeout-min", "0.02"); code != 0 || !strings.Contains(out, path+" ends with 'RESULT: done'.") ||
@@ -161,7 +162,7 @@ func TestAWaitReportsAndDeliversTheFileAsItIsOnceSettled(t *testing.T) {
 		code, out, errs := e.run("wait", pane, "--foreground", "--timeout-min", "0.02", "--close-on-done")
 		record, _ := recordOf(e, pane, "")
 		if code != 0 || !strings.Contains(out, "ends with 'RESULT: BLOCKED need X'") || strings.Contains(out, "'RESULT: done'") || !strings.Contains(out, "left open") ||
-			record.Value("delivered") != digestOf(t, path) || e.table(pane) == nil {
+			record.Value("delivered") != digestOf(t, path) || e.paneView(pane) == nil {
 			t.Error(out, errs)
 		}
 	})
@@ -171,7 +172,7 @@ func TestACursorIsWrittenOnlyWhileTheRecordHoldsTheJudgedSend(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
 		own := e.fake.Own
 		later := func(first, then []string, reuse bool) {
-			name := fmt.Sprintf("bare-%d", len(e.fake.Provider.Panes))
+			name := fmt.Sprintf("bare-%d", e.fake.paneCount())
 			pane := e.bare(name, "idle")
 			if code, out, errs := e.run(append(append([]string{"send", name}, first...), "--no-wait")...); code != 0 {
 				t.Fatal(out, errs)
@@ -179,7 +180,7 @@ func TestACursorIsWrittenOnlyWhileTheRecordHoldsTheJudgedSend(t *testing.T) {
 			old := ViewOf(pane, own, nil, true)
 			if reuse {
 				e.fake.Reuse(pane, "editor again", "")
-				e.table(pane).Agent, e.table(pane).AgentName = strPtr("idle"), strPtr(name)
+				e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.AgentName = strPtr("idle"), strPtr(name) })
 			}
 			if code, out, errs := e.run(append(append([]string{"send", name}, then...), "--no-wait")...); code != 0 {
 				t.Fatal(out, errs)
