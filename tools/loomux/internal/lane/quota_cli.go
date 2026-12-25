@@ -169,16 +169,18 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", nil, "error", "no model recorded"))
 	}
 	at := now()
-	until, how := Expiry(kind, found.Source, text, at, found.Class)
+	limits, reading := quotaLimits(lane, record, kind, model, found, text, at)
 	key := RouteKey(kind, model)
-	data, how, err := WriteLimit(kind, model, found.Class, until, how, QuotaLine(kind, found.Source, text), "source", via,
-		"origin", found.Source, "cls", found.Class, "lane", lane, "machine", record.Value("machine"), "line", cut(text, 1000))
+	class := latestClass(limits)
+	fields := []any{"source", via, "origin", found.Source, "cls", class, "lane", lane, "machine",
+		record.Value("machine"), "line", cut(text, 1000), "structured", sourceField(reading)}
+	data, how, err := WriteLimits(kind, model, limits, at, fields...)
 	if err != nil {
 		return fmt.Sprintf(" QUOTA: %s reports %s, but its marker could not be written (%s): set it with %s quota "+
 				"mark %s.", key, found.Label, osErrorText(err), Tool, key) + Recovery(lane, record),
 			jsonvalue.NewObject("quota", jsonvalue.NewObject("key", key, "error", osErrorText(err)))
 	}
-	until = markerUntil(data) // its other limits' resets included (WriteLimit)
+	until := markerUntil(data) // its other limits' resets included (WriteLimits)
 	then := "until then"
 	var untilValue any
 	if until == nil {
@@ -186,11 +188,111 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 	} else {
 		untilValue = jsonvalue.Round(*until, 3)
 	}
+	event := jsonvalue.NewObject("key", key, "until", untilValue, "how", how, "class", class, "origin",
+		found.Source)
+	shared := shareLimits(key, reading, limits, at, fields...)
+	if state := jsonvalue.Get(sourceField(reading), "state"); state == "read" || state == "closed" {
+		event.Set("structured", reading.Name)
+	}
+	if len(reading.Shared) > 0 {
+		event.Set("shared", stringsAny(reading.Shared))
+	}
 	return fmt.Sprintf(" QUOTA: %s reports %s; marker set until %s (%s, from its %s error): a %s start --role skips "+
-			"that route in its role's chain %s (%s quota clear %s lifts it).", key, found.Label, UntilText(untilOrNil(until),
-			&at), how, found.Source, Tool, then, Tool, key) + Recovery(lane, record),
-		jsonvalue.NewObject("quota", jsonvalue.NewObject("key", key, "until", untilValue, "how", how, "class", found.Class,
-			"origin", found.Source))
+			"that route in its role's chain %s (%s quota clear %s lifts it).%s", key, found.Label,
+			UntilText(untilOrNil(until), &at), how, found.Source, Tool, then, Tool, key, shared) + Recovery(lane, record),
+		jsonvalue.NewObject("quota", event)
+}
+
+// quotaLimits are the limits a quota failure of the lane (record: its start record) records on its route, and the
+// structured source read: each spent limit its harness's structured source states, with that reset (#514); held until
+// cleared when what the source says contradicts the message (stale or inconsistent: fail closed, the message kept);
+// without a source here, or one that cannot be read, the reset its message states in a listed template (step 1), else
+// held until cleared.
+func quotaLimits(lane string, record *jsonvalue.Object, kind, model string, found *QuotaMatch, text string,
+	at float64) ([]*jsonvalue.Object, quotaSource) {
+	message := QuotaLine(kind, found.Source, text)
+	source := readQuotaSource(lane, record, kind, model, at)
+	if source.Closed != "" { // before any limit it read (#529 review, B1): its own class, never a window's (B2)
+		return []*jsonvalue.Object{observed(quotaLimit(SourceHold, nil, "held until cleared: "+source.Name+": "+
+			source.Closed, message, at).Set("source", source.Name), source)}, source
+	}
+	if source.Missing == "" && len(source.Limits) > 0 {
+		var limits []*jsonvalue.Object
+		for _, spent := range source.Limits {
+			until := spent.Until
+			limits = append(limits, observed(quotaLimit(spent.Class, &until, "the reset "+source.Name+" states: "+spent.What,
+				"", at).Set("source", source.Name), source))
+		}
+		return limits, source
+	}
+	until, how := Expiry(kind, found.Source, text, at, found.Class)
+	return []*jsonvalue.Object{quotaLimit(found.Class, until, how, message, at)}, source
+}
+
+// observed is the limit with when its source's reading was true (none when unknown).
+func observed(limit *jsonvalue.Object, source quotaSource) *jsonvalue.Object {
+	if source.Observed > 0 {
+		limit.Set("observed", jsonvalue.Round(source.Observed, 3))
+	}
+	return limit
+}
+
+// latestClass is the class of the limit that holds longest among these (the message's own class for its one limit).
+func latestClass(limits []*jsonvalue.Object) string {
+	latest := limits[0]
+	for _, limit := range limits[1:] {
+		if !later(latest, limit) {
+			latest = limit
+		}
+	}
+	return jsonvalue.Str(latest.Value("cls"))
+}
+
+// sourceField is what a marker records of its structured source: its name and whether it gave the limits, contradicted
+// the message (closed) or was not there or not readable (missing, its templates decided); nil for a harness without one.
+func sourceField(source quotaSource) any {
+	switch {
+	case source.Name == "":
+		return nil
+	case source.Closed != "":
+		return jsonvalue.NewObject("name", source.Name, "state", "closed", "why", source.Closed)
+	case source.Missing == "" && len(source.Limits) > 0:
+		return jsonvalue.NewObject("name", source.Name, "state", "read")
+	}
+	return jsonvalue.NewObject("name", source.Name, "state", "missing", "why", source.Missing)
+}
+
+// shareLimits records the same limits on the routes the source proves share them (agy: its group's routes in the
+// routing table), each merged with its own marker; the text that says so ("" for none).
+func shareLimits(key string, source quotaSource, limits []*jsonvalue.Object, at float64, fields ...any) string {
+	if len(source.Shared) == 0 {
+		return ""
+	}
+	var set, failed []string
+	for _, other := range source.Shared {
+		kind, model, err := SplitKey(other)
+		if err == nil {
+			var copies []*jsonvalue.Object
+			for _, limit := range limits {
+				copies = append(copies, limit.Copy())
+			}
+			_, _, err = WriteLimits(kind, model, copies, at, append(append([]any{}, fields...), "shared_from", key)...)
+		}
+		if err != nil {
+			failed = append(failed, other+" ("+errText(err)+")")
+			continue
+		}
+		set = append(set, other)
+	}
+	text := fmt.Sprintf(" Its group %s shares these limits (%s lists their models in it): the same marker is set on %s.",
+		jsonvalue.Quote(source.Group), source.Name, strings.Join(set, ", "))
+	if len(set) == 0 {
+		text = ""
+	}
+	if len(failed) > 0 {
+		text += fmt.Sprintf(" Not written on %s: set them with %s quota mark.", strings.Join(failed, ", "), Tool)
+	}
+	return text
 }
 
 // markerUntil is a marker's until (nil: until cleared).
@@ -230,18 +332,19 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 			found.Label, line)
 	}
 	at := now()
-	until, how := Expiry(kind, found.Source, detail, at, found.Class)
+	limits, reading := quotaLimits(lane, StartRecord(lane), kind, model, found, detail, at)
 	key := RouteKey(kind, model)
-	data, how, err := WriteLimit(kind, model, found.Class, until, how, QuotaLine(kind, found.Source, detail),
-		"source", "start", "origin", found.Source, "cls", found.Class, "lane", lane, "machine", strOrNone(machine), "line",
-		cut(detail, 1000))
+	fields := []any{"source", "start", "origin", found.Source, "cls", latestClass(limits), "lane", lane, "machine",
+		strOrNone(machine), "line", cut(detail, 1000), "structured", sourceField(reading)}
+	data, how, err := WriteLimits(kind, model, limits, at, fields...)
 	if err != nil {
 		return fmt.Sprintf("startup quota error: %s reports %s (%s); its marker could not be written (%s): set it with "+
 			"%s quota mark %s", key, found.Label, line, osErrorText(err), Tool, key)
 	}
-	until = markerUntil(data)
-	return fmt.Sprintf("startup quota error: %s reports %s (%s); marker set until %s (%s; %s quota clear %s lifts it)",
-		key, found.Label, line, UntilText(untilOrNil(until), &at), how, Tool, key)
+	until := markerUntil(data)
+	return fmt.Sprintf("startup quota error: %s reports %s (%s); marker set until %s (%s; %s quota clear %s lifts it)%s",
+		key, found.Label, line, UntilText(untilOrNil(until), &at), how, Tool, key, shareLimits(key, reading, limits, at,
+			fields...))
 }
 
 // TargetKey is `quota mark|clear <role|key>`: a role's primary route (a role of the table or a built-in one; a role
@@ -401,7 +504,10 @@ func QuotaMain(args QuotaArgs) error {
 				}
 			}
 			for _, limit := range limits { // held until cleared: the harness's own words (#480)
-				if message := limit.Str("message"); limit.Value("until") == nil && message != "" {
+				if message := limit.Str("message"); limit.Value("until") == nil && message != "" && limit.Truthy("source") {
+					fmt.Fprintf(stdout, "  held until cleared (%s, %s): %s\n", jsonvalue.Str(limit.Value("cls")),
+						jsonvalue.Str(limit.Value("how")), message) // its structured source contradicted the message (#514)
+				} else if limit.Value("until") == nil && message != "" {
 					fmt.Fprintf(stdout, "  held until cleared (%s, no reset stated): %s\n", jsonvalue.Str(limit.Value("cls")),
 						message)
 				}

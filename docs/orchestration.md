@@ -722,7 +722,8 @@ effort = "high"
   (`quota_zones.go`: UTC and `Area/Location` names, no abbreviation, offset or other casing), and a repeated DST hour
   takes its later instant. A reset is held at least 5 min, never cut short; a matched unit with a field out of range or
   a reset further than its limit allows (agy 7 days, Claude's weekly 8) makes the message's reset unknown, and the
-  latest of a message's units wins. **Any other message holds until cleared**, whatever its class: Codex's, Pi's,
+  latest of a message's units wins. **Any other message holds until cleared** (without a structured source's reset,
+  below), whatever its class: Codex's, Pi's,
   Claude's short window, a reworded or wrapped banner, and a message whose unread units name a reset (`reset`, `try
   again`), read joined with their spaces collapsed, so a `try again` split across lines or by a tab still counts (fail
   closed; a new form becomes a row from its recorded sample). A marker keeps each
@@ -734,8 +735,49 @@ effort = "high"
   start's skip say `held until cleared` and name `lane quota clear <key>` and `lane quota mark <key> --until <ISO>`, and
   `lane quota` shows the harness's message (its line only, at most 300 runes). Routes keep their own markers: agy's and
   Pi's Gemini routes count apart (the owner, #480), and agy's message does not say which of its buckets (5-hour or
-  weekly) ran out. `lane quota mark <role|key> [--hours N | --until <ISO> | --until-cleared]` (default
-  `LANE_QUOTA_HOURS`) sets one by hand, replacing the route's marker, and `lane quota clear [<role|key>]` lifts one.
+  weekly) ran out (its structured source does, below). `lane quota mark <role|key> [--hours N | --until <ISO> |
+  --until-cleared]` (default `LANE_QUOTA_HOURS`) sets one by hand, replacing the route's marker, and `lane quota clear
+  [<role|key>]` lifts one.
+- **A structured source states the reset first** (#514, `quota_sources.go`): after a quota failure, on the lane's own
+  machine (a lane elsewhere is read there, by its forwarded wait, watch or start), lane reads its harness's usage data
+  before the message. Codex: the `rate_limits` its session file records (`$CODEX_HOME`, else `~/.codex`, `sessions/*/*/*/
+  rollout-*-<session>.jsonl`; the session the [lane session hook](loomux.md) recorded for this start), its latest
+  snapshot, each window at `used_percent` 100 a limit (`window_minutes`: a day at most a window, a week weekly, else
+  monthly) until its `resets_at`. agy: `agy usage --json` (per model group a `5h` and a `weekly` bucket, spent at
+  `remaining_fraction` 0, until its `reset_time`), the lane's `--model` placed in the one group whose description lists
+  its `agy models` name (with or without its effort). Each spent limit is recorded with the reset the source states,
+  held exactly until then (no minimum, never a duration from the exhaustion), the later of two winning; a reset already
+  past is no spent limit, one beyond its own window (plus 2 min) is inconsistent. A snapshot counts only whole: one
+  window or bucket that cannot be read or is inconsistent voids the others' resets (never held only until a shorter
+  one). The same limits, or the same hold until cleared, are set on the routing table's other agy routes whose model
+  the same group lists (`shared_from` names the failed route): agy's own description says a group's models share its
+  buckets. A source **missing or unreadable** (no session recorded, no
+  `rate_limits` in it, a session file of another session, agy not on PATH, a failed or unexpected `agy usage --json` or
+  `agy models`, a model no group lists, a lane without `--model`) leaves the message to the templates above; a source
+  **read but contradicting the message** (no spent limit: stale, or a reset beyond its window: inconsistent) holds the
+  route until cleared, loudly, its message kept, the `how` saying why, as its own limit class `source-hold`: no
+  message's reset or short window lifts it, only `lane quota clear` or a newer read of the same source that states a
+  reset, newer by when what it says was true (`observed`: Codex's snapshot timestamp, agy's read time; a Codex
+  snapshot without a readable timestamp lifts none), so an older snapshot read later never lifts it. The marker's `structured` field says which (`read`, `missing`, `closed`, with why). Each command agy runs
+  here is bounded to 30 s, its process group killed at the timeout.
+- **Known limits (fail closed)** (#480, #514): what no structured source covers holds as the templates above say,
+  otherwise until cleared:
+  - **Claude**: its status line input carries `rate_limits.five_hour` and `seven_day` (absolute `resets_at`), but
+    reading it needs a managed status-line helper, a new hook ([principle 2](principles.md), the owner's decision);
+    until then Claude's resets come from its message only, and its separate weekly Fable bucket appears in no
+    structured source.
+  - **Pi**: no provider of Pi's records a structured usage source lane can read without a new tool; its quota errors
+    state no reset in a listed form and hold until cleared.
+  - **Codex**: a seat whose session records no `rate_limits` (the owner: not every plan's), and a failure before
+    Codex recorded a snapshot showing the spent window (its latest snapshot then shows none spent: held until
+    cleared). Codex's routes keep one marker each: nothing in `rate_limits` proves which models share its
+    `limit_id`.
+  - **agy**: a lane without `--model`, a model `agy models` or the group descriptions do not list, or one two groups
+    list, falls back to the message; a lane on another machine is read only by its forwarded wait, watch or start
+    there, and its group's other routes are then those of that machine's `routing.toml`, not the coordinator's (a
+    route only the coordinator's table names is not marked).
+  - **Shared quota**: only agy's groups share a marker; other routes on one subscription keep their own (agy's and Pi's
+    Gemini routes count apart, the owner, #480).
 - **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
   machine. It needs a recorded quota failure (else `--reason TEXT`) of a `--role` lane and a free later entry, never
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
