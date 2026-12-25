@@ -229,7 +229,7 @@ func (f *rexFixture) agentEnv(block string) map[string]any {
 		if _, err := os.Stat(path); err == nil {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) // sleep poll: until the path exists
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -329,7 +329,7 @@ func waitUntil(timeout time.Duration, predicate func() bool) bool {
 		if predicate() {
 			return true
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep poll: until the predicate holds
 	}
 	return predicate()
 }

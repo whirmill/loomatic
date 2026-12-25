@@ -77,7 +77,9 @@ func TestTheParentSeesWakesForAndCascadeClosesItsForwardedChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { syscall.Kill(-watch.Process.Pid, syscall.SIGKILL) })
-	time.Sleep(2 * time.Second)
+	if !waitUntil(15*time.Second, func() bool { return armedThere(p.peer, "child-x", "child-x") > 0 }) {
+		t.Fatal("the watch on child-x never armed there")
+	}
 	child := p.peerRecord("child-x")
 	asked := p.lane([]string{"checkpoint", "--kind", "question", "which base?"}, "XDG_STATE_HOME="+p.base+"/peer-state", "FAKE_ON_PEER=1",
 		"LOOMATIC_LANE=child-x", "LOOMATIC_LANE_GENERATION="+child["generation"].(string), "HERDR_PANE_ID="+child["pane_id"].(string))

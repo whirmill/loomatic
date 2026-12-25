@@ -139,7 +139,7 @@ func TestRemoteCoordinatorLaneSeesWakesForAndCascadeClosesItsNestedLanes(t *test
 		if time.Now().After(deadline) {
 			t.Fatal("the watch on child-c never armed")
 		}
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond) // sleep poll: until the watch armed there
 	}
 	if asked := r.inPane(childPane, []string{"checkpoint", "--kind", "question", "remote question?"}, childEnv...); asked.code != 0 {
 		t.Fatal(asked)

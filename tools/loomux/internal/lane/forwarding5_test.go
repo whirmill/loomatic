@@ -33,8 +33,9 @@ func (f *forward) forwardedChildren() []string {
 	return found
 }
 
-// waitForResult runs `lane args` while the result is written once the send's record there is new, after delay.
-func (f *forward) waitForResult(result string, args []string, delay time.Duration, extra ...string) laneRun {
+// waitForResult runs `lane args` while the result is written once the send's record there is new and armed holds (the
+// watch armed on each machine; nil: at once), at least 1100 ms after that record (a later mtime than the send's).
+func (f *forward) waitForResult(result string, args []string, armed func() bool, extra ...string) laneRun {
 	if assignmentOf(f.peer, "fix-x")["result_path"] != result {
 		f.nameResult("fix-x", result)
 	}
@@ -49,7 +50,11 @@ func (f *forward) waitForResult(result string, args []string, delay time.Duratio
 			sent := assignmentOf(f.peer, "fix-x")["sent"]
 			return sent != nil && sent != before
 		})
-		time.Sleep(delay)
+		recorded := time.Now()
+		if armed != nil {
+			waitUntil(30*time.Second, armed)
+		}
+		time.Sleep(time.Until(recorded.Add(1100 * time.Millisecond))) // sleep mtime: a later mtime than the send's
 		os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	}()
 	out := f.lane(args, extra...)
@@ -57,11 +62,23 @@ func (f *forward) waitForResult(result string, args []string, delay time.Duratio
 	return out
 }
 
+// watchArmedOn is whether a watch armed on each of lanes here and fix-x there (their logs say so).
+func (f *forward) watchArmedOn(lanes ...string) func() bool {
+	return func() bool {
+		for _, lane := range lanes {
+			if !strings.Contains(fileText(f.lanes+"/"+lane+"/.meta/log"), "watch armed lanes=") {
+				return false
+			}
+		}
+		return strings.Contains(fileText(f.peer+"/fix-x/.meta/log"), "watch armed lanes=fix-x ")
+	}
+}
+
 func TestAForwardedWaitNeverAdvancesTheTargetsCursorAndTheCallersOnlyOnceDelivered(t *testing.T) {
 	f := newForward(t)
 	f.start("fix-x", nil)
 	result := f.base + "/result.md"
-	out := f.waitForResult(result, []string{"send", "fix-x", "go", "--foreground", "--timeout-min", "0.5"}, time.Second)
+	out := f.waitForResult(result, []string{"send", "fix-x", "go", "--foreground", "--timeout-min", "0.5"}, nil)
 	if out.code != 0 || !strings.Contains(out.stdout, result+" ends with 'RESULT: done'") {
 		t.Fatal(out)
 	}
@@ -127,18 +144,20 @@ func TestAForwardedAddendumKeepsTheResultThisCallerWasGiven(t *testing.T) {
 	if cursor := readMap(t, kept); cursor["answered"] != answered || cursor["sent"] != nil {
 		t.Fatal(cursor)
 	}
-	if waited := f.lane([]string{"wait", "fix-x", "--foreground", "--timeout-min", "0.05"}, "FAKE_STATE=working"); strings.Contains(waited.stdout, "RESULT: done") ||
+	// the result is there before each wait starts, and a wait judges what is there before its deadline: the shortest
+	// window rules out its second report
+	if waited := f.lane([]string{"wait", "fix-x", "--foreground", "--timeout-min", "0.02"}, "FAKE_STATE=working"); strings.Contains(waited.stdout, "RESULT: done") ||
 		!strings.Contains(waited.stdout, "timed out") {
 		t.Fatal(waited)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the result's for the checkpoint
 	line, _ := json.Marshal(map[string]any{"time": time.Now().Format("2006-01-02T15:04:05-0700"), "pane": "p", "kind": "summary", "text": "halfway there"})
 	appendLine(f.peer+"/fix-x/.meta/checkpoints", string(line))
 	checked := f.lane([]string{"wait", "fix-x", "--foreground", "--timeout-min", "0.1"}, "FAKE_STATE=working")
 	if cursor := readMap(t, kept); checked.code != 4 || !strings.Contains(checked.stdout, "halfway there") || cursor["kind"] != "checkpoint" || cursor["answered"] != answered {
 		t.Fatal(checked, cursor)
 	}
-	if waited := f.lane([]string{"wait", "fix-x", "--foreground", "--timeout-min", "0.05"}, "FAKE_STATE=working"); strings.Contains(waited.stdout, "RESULT: done") {
+	if waited := f.lane([]string{"wait", "fix-x", "--foreground", "--timeout-min", "0.02"}, "FAKE_STATE=working"); strings.Contains(waited.stdout, "RESULT: done") {
 		t.Fatal(waited)
 	}
 	os.WriteFile(result, []byte("findings, amended\nRESULT: done\n"), 0o644)
@@ -214,7 +233,8 @@ func TestAWatchOverMachinesRearmsEveryNameWithoutAnOutcome(t *testing.T) {
 	if sent := f.lane([]string{"send", "fix-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	out := f.waitForResult(result, []string{"watch", "fix-x", "here-x", "here-y", "--foreground", "--timeout-min", "0.5"}, 2*time.Second, "FAKE_STATE=idle")
+	out := f.waitForResult(result, []string{"watch", "fix-x", "here-x", "here-y", "--foreground", "--timeout-min", "0.5"},
+		f.watchArmedOn("here-x", "here-y"), "FAKE_STATE=idle")
 	var rearm []string
 	for _, line := range strings.Split(out.stdout, "\n") {
 		if strings.HasPrefix(line, "Re-arm:") {
@@ -237,7 +257,8 @@ func TestAWatchOverTwoMachinesEndsTheOtherOnTheFirstOutcome(t *testing.T) {
 	if sent := f.lane([]string{"send", "fix-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	out := f.waitForResult(result, []string{"watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5"}, 2*time.Second, "FAKE_STATE=working")
+	out := f.waitForResult(result, []string{"watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5"},
+		f.watchArmedOn("here-x"), "FAKE_STATE=working")
 	text := strings.TrimRight(out.stdout, "\n")
 	cut := strings.LastIndex(text, "\n")
 	if out.code != 0 || cut < 0 || !strings.Contains(out.stdout, "fix-x") || !strings.Contains(out.stdout, "RESULT: done") ||
@@ -263,7 +284,7 @@ func TestALocalLanesResultDeliveredByAWatchOverTwoMachinesIsSeenHere(t *testing.
 	if sent := f.lane([]string{"send", "here-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	out := f.lane([]string{"watch", "fix-x", "here-x", "--foreground", "--timeout-min", "0.5"}, "FAKE_STATE=working")
 	if out.code != 0 || !strings.Contains(out.stdout, "here-x") || !strings.Contains(out.stdout, "RESULT: done") ||
@@ -300,7 +321,7 @@ func TestACodexThreadIsWokenHereNeverThere(t *testing.T) {
 			waitUntil(10*time.Second, func() bool { return !processAlive(waitPID) })
 		}
 	})
-	time.Sleep(time.Second)
+	time.Sleep(time.Second) // sleep mtime: a later mtime than the send's
 	os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	log := f.base + "/codex.log"
 	waitUntil(40*time.Second, func() bool { return exists(log) })

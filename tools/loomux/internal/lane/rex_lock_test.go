@@ -234,6 +234,7 @@ func TestRexSigtermMidFlushWaitAndWatchPreservesDeliveredAndNoEndedStopped(t *te
 			t.Fatalf("%s: %q", mode, line)
 		}
 		command.Process.Signal(syscall.SIGTERM)
+		// sleep unmarked: the SIGTERM reached the flush blocked on the lock, with no record of it
 		time.Sleep(150 * time.Millisecond)
 		holder.release()
 		rest := new(strings.Builder)
@@ -293,12 +294,12 @@ func streamSpawnMain(pidFile string) {
 	go func() {
 		deadline := time.Now().Add(5 * time.Second)
 		for !exists(pidFile) && time.Now().Before(deadline) {
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond) // sleep poll: until the pid file exists
 		}
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	}()
 	newRexStream([]string{"block:01"}, "")
-	time.Sleep(10 * time.Second)
+	time.Sleep(10 * time.Second) // sleep fake: the stream's child lingers past the SIGTERM it sent itself
 	os.Exit(3)
 }
 
@@ -332,7 +333,7 @@ func TestRexSigtermStorm20IterationsZeroOrphansAndNoLostDelivered(t *testing.T) 
 		writeScript(t, path, fmt.Sprintf("iteration %d\nRESULT: done\n", index))
 		proc := f.spawn([]string{"wait", "lane-storm", "--foreground"})
 		if delay := time.Duration(index%10) * 40 * time.Millisecond; delay > 0 {
-			time.Sleep(delay)
+			time.Sleep(delay) // sleep fake: the storm's spread, the SIGTERM landing at a different point of each wait
 		}
 		proc.command.Process.Signal(syscall.SIGTERM)
 		done := proc.wait(t, 15*time.Second)

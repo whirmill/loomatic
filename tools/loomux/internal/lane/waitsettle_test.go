@@ -459,7 +459,7 @@ func TestAWaitWithoutEventsHoldsTheSendItFollowsBetweenBeginAndSubmit(t *testing
 			if until == nil { // the lane settles once the next send began: its screen before the prompt
 				deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
 				for !begun.Load() && time.Now().Before(deadline) {
-					time.Sleep(20 * time.Millisecond)
+					time.Sleep(20 * time.Millisecond) // sleep virtual: until the next send began, on the bubble's clock
 				}
 				if begun.Load() {
 					return "idle", ""
@@ -467,12 +467,13 @@ func TestAWaitWithoutEventsHoldsTheSendItFollowsBetweenBeginAndSubmit(t *testing
 				return "", "timeout"
 			}
 			if contains(until, "blocked") {
+				// sleep virtual: the bounded wait for blocked, on the bubble's clock
 				time.Sleep(time.Duration(min(timeoutMS, 200)) * time.Millisecond)
 			}
 			return "", "timeout"
 		}
 		r := e.background("wait", "lane-a", "--foreground", "--timeout-min", "0.1")
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(500 * time.Millisecond)               // sleep virtual: the wait runs, on the bubble's clock
 		swapFile(t, record, withSubmitted(t, next, nil)) // Begin, while the wait runs
 		begun.Store(true)
 		r.wait(t, 20*time.Second)

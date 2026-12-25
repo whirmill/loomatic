@@ -44,7 +44,7 @@ func TestRexCheckpointKindRecordsAndValidates(t *testing.T) {
 
 func TestRexEveryOutcomeWakesAWatchAtOnce(t *testing.T) {
 	f := newRexFixture(t)
-	const atOnce = 60 * time.Second
+	const atOnce = 60 * time.Second // a bound that is the behavior under test (#506): each outcome wakes the watch
 	quick := rexWatchConstants(t)
 	within := func(began time.Time) {
 		if time.Since(began) >= atOnce {

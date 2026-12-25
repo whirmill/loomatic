@@ -117,7 +117,7 @@ func noticeProbeMain(mode string) int {
 			if verdict := strings.TrimSpace(fileText(done)); verdict == "sent" || verdict == "not sent" {
 				break
 			}
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond) // sleep poll: until the late child's verdict
 		}
 		return 0
 	case "notice":
@@ -134,6 +134,7 @@ func noticeProbeMain(mode string) int {
 		probeChild("late", nil, out)
 		return 0
 	case "late":
+		// sleep unmarked: the late child outlives its parent's exit (a reparenting it does not wait for yet)
 		time.Sleep(300 * time.Millisecond)
 		if shared.TerminalNotice(text) {
 			fmt.Println("sent")

@@ -91,7 +91,7 @@ func (a *fakeAgent) line() string {
 				return line
 			}
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) // sleep poll: the fake agent's next line of input
 	}
 }
 
@@ -100,7 +100,7 @@ func (a *fakeAgent) waitWhileInbox() {
 		if _, err := os.Stat(a.inbox); err != nil {
 			os.Exit(0)
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(500 * time.Millisecond) // sleep poll: the fake agent runs while its inbox exists
 	}
 }
 
@@ -133,7 +133,7 @@ func fakeOwnerGuard() {
 			if syscall.Kill(owner, 0) == syscall.ESRCH {
 				os.Exit(0)
 			}
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(500 * time.Millisecond) // sleep poll: the fake agent runs while its owner does
 		}
 	}()
 }
@@ -152,11 +152,12 @@ func waitFor(path string, pause time.Duration) {
 		if _, err := os.Stat(path); err == nil {
 			return
 		}
-		time.Sleep(pause)
+		time.Sleep(pause) // sleep poll: until the path exists
 	}
 }
 
 func sleepUntil(epoch float64) {
+	// sleep fake: the fake agent's scripted step at an epoch
 	time.Sleep(max(0, seconds(epoch-float64(time.Now().UnixNano())/1e9)))
 }
 
@@ -238,7 +239,7 @@ func fakeAgentMain(argv []string) int {
 		if raw := os.Getenv("FAKE_AGY_SIGNIN_S"); raw != "" {
 			wait = parseFloat(raw)
 		}
-		time.Sleep(seconds(wait))
+		time.Sleep(seconds(wait)) // sleep fake: the fake agy's scripted sign-in time (FAKE_AGY_SIGNIN_S)
 		if mode == "agy-signed-out" {
 			a.say("Sign in to use the Antigravity CLI")
 			a.say("> Sign in with Google")
@@ -431,7 +432,7 @@ func (a *fakeAgent) prompts() int {
 			a.report("blocked", prompt[6:], "permission")
 			continue
 		case strings.HasPrefix(prompt, "banner:"):
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond) // sleep fake: the fake agent's scripted pause before its banner
 			a.say(prompt[7:])
 			continue
 		}
@@ -440,7 +441,7 @@ func (a *fakeAgent) prompts() int {
 		case strings.HasPrefix(prompt, "work:") || strings.HasPrefix(prompt, "at:"):
 			parts := strings.SplitN(prompt, ":", 4)
 			if parts[0] == "work" {
-				time.Sleep(seconds(parseFloat(parts[1])))
+				time.Sleep(seconds(parseFloat(parts[1]))) // sleep fake: the fake agent's scripted work time (work:N)
 			} else {
 				sleepUntil(parseFloat(parts[1]))
 			}
@@ -468,14 +469,14 @@ func (a *fakeAgent) prompts() int {
 			a.report("done", "", "")
 			a.report("idle", "", "")
 		case strings.HasPrefix(prompt, "error:"):
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond) // sleep fake: the fake agent's scripted pause before its error
 			a.report("error", prompt[6:], "")
 		case strings.HasPrefix(prompt, "say:"):
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond) // sleep fake: the fake agent's scripted pause
 			a.say(prompt[4:])
 			a.report("idle", "", "")
 		default:
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(200 * time.Millisecond) // sleep fake: the fake agent's scripted pause
 			a.report("idle", "", "")
 		}
 	}

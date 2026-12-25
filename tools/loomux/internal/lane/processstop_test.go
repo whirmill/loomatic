@@ -27,11 +27,11 @@ func init() {
 		if child.Start() != nil {
 			return 1
 		}
-		time.Sleep(30 * time.Second)
+		time.Sleep(30 * time.Second) // sleep fake: a sleeper that holds the pipe
 		return 0
 	}
 	forwardFakes["sleeper"] = func([]string) int { // a process of this run's for its end
-		time.Sleep(30 * time.Second)
+		time.Sleep(30 * time.Second) // sleep fake: a sleeper that holds the pipe
 		return 0
 	}
 	forwardFakes["regrouped-sleeper"] = func([]string) int {
@@ -39,7 +39,7 @@ func init() {
 			return 1
 		}
 		os.WriteFile(os.Getenv("PIPE_HOLDER_FLAG"), []byte("regrouped"), 0o644)
-		time.Sleep(30 * time.Second)
+		time.Sleep(30 * time.Second) // sleep fake: a sleeper in its own process group
 		return 0
 	}
 }

@@ -37,7 +37,7 @@ func TestAChildStartedUnderTheStateLockDoesNotKeepIt(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatal("the child still holds the state lock")
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond) // sleep poll: until the lock is free
 		}
 		syscall.Close(fd)
 		if child.ProcessState != nil {

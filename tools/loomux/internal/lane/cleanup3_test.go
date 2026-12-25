@@ -144,6 +144,7 @@ func TestALaneCleanupThereJudgesALinkUnderItsAdmissionLock(t *testing.T) {
 	}
 	moved := w.base + "/moved-feat-x"
 	run := w.forwardedCleanupDuring(map[string]any{"path": w.tree, "branch": "feat/x", "remove": false}, func() {
+		// sleep unmarked: the forwarded check polls the admission lock with no record of reaching it
 		time.Sleep(1500 * time.Millisecond) // the check reached the lock by now
 		if err := os.Rename(w.tree, moved); err != nil {
 			t.Error(err)

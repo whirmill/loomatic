@@ -413,6 +413,7 @@ func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
 		code, out, errs := mineFanOut(t, e, func(local bool, call int, lanes []string) (*Answer, error) {
 			if !local {
 				<-answered
+				// sleep virtual: the other machine's watch ends later, on the bubble's clock
 				time.Sleep(200 * time.Millisecond)
 				return &Answer{Code: -15}, nil
 			}
@@ -422,11 +423,12 @@ func TestAMineWatchOverMachinesReportsOneOutcomePerMachine(t *testing.T) {
 				return outcome(), nil
 			}
 			restarted()
+			// sleep virtual: the restarted watch answers later, on the bubble's clock
 			time.Sleep(100 * time.Millisecond)
 			return outcome(), nil // the same undelivered outcome
 		}, func() {
-			time.Sleep(500 * time.Millisecond)
-			startedAt(t, e, startC) // started while it runs: the local watch starts again
+			time.Sleep(500 * time.Millisecond) // sleep virtual: a lane started while it runs, on the bubble's clock
+			startedAt(t, e, startC)            // started while it runs: the local watch starts again
 		})
 		if code != 0 || strings.Count(out, "ends with 'RESULT: done'") != 1 || !strings.Contains(out, "here-c") {
 			t.Errorf("%d %s %s", code, out, errs)
@@ -450,6 +452,7 @@ func TestAMineWatchOverMachinesReportsAMachinesFailedWatch(t *testing.T) {
 					Trailer: jsonvalue.NewObject("interface", 1, "code", 1)}, nil
 			}
 			<-failed
+			// sleep virtual: the other machine's watch ends later, on the bubble's clock
 			time.Sleep(100 * time.Millisecond)
 			return &Answer{Code: -15}, nil
 		}, nil)
@@ -480,21 +483,21 @@ func TestAMineWatchsStopMarkersAreReadUnderItsLock(t *testing.T) {
 						return &Answer{Code: -15}, nil
 					default:
 						stoppedWith(-15)
-						time.Sleep(5 * time.Millisecond)
+						time.Sleep(5 * time.Millisecond) // sleep virtual: on the bubble's clock
 					}
 				}
 			}
 			<-stop
 			if local { // stopped once box2's outcome came
-				time.Sleep(300 * time.Millisecond)
+				time.Sleep(300 * time.Millisecond) // sleep virtual: stopped later, on the bubble's clock
 				return &Answer{Code: -15}, nil
 			}
 			return &Answer{Code: 0, Stdout: "lane watch: far-b: CHECKPOINT", Trailer: jsonvalue.NewObject("rearm",
 				[]any{"far-b"})}, nil
 		}, func() {
-			time.Sleep(500 * time.Millisecond)
-			startedAt(t, e, startC) // its markers change while the first local call reads them
-			time.Sleep(2500 * time.Millisecond)
+			time.Sleep(500 * time.Millisecond)  // sleep virtual: its markers change later, on the bubble's clock
+			startedAt(t, e, startC)             // its markers change while the first local call reads them
+			time.Sleep(2500 * time.Millisecond) // sleep virtual: halted later, on the bubble's clock
 			halt()
 		})
 		if code != 0 || !strings.Contains(out, "far-b: CHECKPOINT") {

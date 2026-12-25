@@ -306,6 +306,7 @@ func TestAReplacementByTheSameCallerExits5AndAnotherCallersDoesNot(t *testing.T)
 	}
 	first := wait(rexCaller)
 	other := wait("block:99-other")
+	// sleep absence: the other caller's wait armed: a replacement would have ended the first by now
 	time.Sleep(500 * time.Millisecond)
 	if !first.running() {
 		t.Fatal("another caller's wait replaced this one")
@@ -355,7 +356,7 @@ func TestHarnessExitAndClosedBlockEndTheWaitAsGone(t *testing.T) {
 	}) {
 		t.Fatal("the wait never started")
 	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond) // sleep unmarked: the wait's events stream is read, with no record of it
 	if closed := runProgram(t, f.bin+"/rex", []string{"block", "close", block}, f.env()); closed.code != 0 {
 		t.Fatal(closed)
 	}

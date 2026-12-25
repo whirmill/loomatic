@@ -136,6 +136,7 @@ func TestBriefRereadsTheRecordUnderTheLockAndKeepsAConcurrentChange(t *testing.T
 		if !waitUntil(15*time.Second, func() bool { found, _ := filepath.Glob(l.lanes() + "/lane-y/brief-*.md"); return len(found) > 0 }) {
 			t.Fatal("brief never wrote its file")
 		}
+		// sleep absence: brief wrote its file, then takes the lock this test holds: it would have ended by now
 		time.Sleep(time.Second)
 		if !briefing.running() {
 			t.Fatal("brief did not wait for the lock")
@@ -184,7 +185,7 @@ func TestWatchReturnsAtTheFirstEventOfAnyLaneOnce(t *testing.T) {
 			watcher.wait(t, 30*time.Second)
 			t.Fatalf("the watch never armed: %d %s %s", watcher.code, watcher.out, watcher.errs)
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(500 * time.Millisecond) // sleep virtual: the watch armed, on the bubble's clock
 		os.WriteFile(file, []byte("done\nRESULT: done\n"), 0o644)
 		watcher.wait(t, 30*time.Second)
 		if watcher.code != 0 || !strings.Contains(watcher.out, label+" lane lane-w: "+file+" ends with 'RESULT: done' (lane idle). Read it: lane result lane-w.") ||

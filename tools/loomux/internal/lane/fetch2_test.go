@@ -34,7 +34,7 @@ func closeOnDone(t *testing.T, base string, nameResult func(string, string) stri
 	if sent := run([]string{"send", "fix-x", "go", "--no-wait"}, extra...); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	return run([]string{"wait", "fix-x", "--foreground", "--timeout-min", "0.3", "--close-on-done"}, extra...)
 }
