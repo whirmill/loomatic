@@ -180,6 +180,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "lane tests:", why)
 		os.Exit(2)
 	}
+	// The os layer's shard (#505), whatever the layer: inOSLayer checks it again for a test that sets it.
+	list, err := osShards()
+	if _, _, why := checkTestShard(os.Getenv(testShardEnv), list, err); why != "" {
+		fmt.Fprintln(os.Stderr, "lane tests:", why)
+		os.Exit(2)
+	}
 	os.Exit(gokit.Main(m))
 }
 

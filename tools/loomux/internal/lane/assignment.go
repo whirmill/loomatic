@@ -276,6 +276,7 @@ func Kickoff(record *jsonvalue.Object) string {
 type BriefArgs struct {
 	Lane, Task, Branch, Forge, Result string
 	Writes, Skill, Check, Service     []string
+	GitGrant                          []string // the destructive git forms granted (gitgrant.go, #478)
 	ReadOnly                          bool
 }
 
@@ -381,7 +382,8 @@ func Brief(args BriefArgs) error {
 	}
 	fields := [][2]string{{starter, coordinator}, {"Machine", machine}, {"Role", role},
 		{"Working directory", cwd}, {"Branch", branch}, {"Ownership", ownership},
-		{"You may write", strings.Join(args.Writes, "; ")}, {"Forge and Git authority", forge}, {"Load these skills", strings.Join(args.Skill, ", ")},
+		{"You may write", strings.Join(args.Writes, "; ")}, {"Forge and Git authority", forge}, gitGrantField(args.GitGrant),
+		{"Load these skills", strings.Join(args.Skill, ", ")},
 		{"Checks to run", strings.Join(args.Check, "; ")},
 		{"Shared or rate-limited services", strings.Join(args.Service, "; ")}}
 	var text strings.Builder
@@ -411,6 +413,7 @@ func Brief(args BriefArgs) error {
 	}
 	record, err = UpdateRecord(StatePath(args.Lane, ".lane"), func(data *jsonvalue.Object) bool {
 		data.Set("brief", path).Set("brief_result", result).Set("brief_writer", len(args.Writes) > 0)
+		setGitGrant(data, args.GitGrant)
 		data.Delete("brief_note")
 		return true
 	}, false, nil)

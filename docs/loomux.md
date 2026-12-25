@@ -133,7 +133,7 @@ emulation that costs more than it gives.
 | Capability | Flag | Rex | Herdr | Why, and what would close it |
 |---|---|---|---|---|
 | Status of any program in the sidebar (jobs, services, waits as child records) | `program-status` | yes: OSC 7501 Program Activity, root and child records, also in the iOS app | no: agents only; approximated with tab labels, pane metadata (`$activity`, `$waits`) and notifications; pane metadata is one per `--source`, not per record, so two `lane-heavy` side by side in one pane share its badge and the first to end clears it | Herdr shows lifecycle only for known agents: [upstream request](backlog.md#herdr-upstream-request-program-status-for-non-agent-panes) |
-| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes, `loomux-service list` shows a service closed by hand (its runner records it); `loomux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; an emulating supervisor was retired |
+| A hook on a pane's state change (laneguard: a lane blocked or settled with no wait armed, a coordinator idle with unwatched lanes, a coordinator lane's for its own lanes too, a coordinator or service pane gone) | `pane-state-hook` | no: Rex runs no server hook on a block's state; the armed `lane wait`/`watch` cover lanes (`lane start`, an uncovered `send --no-wait` and a wait or watch ending with lanes still working print one line naming `lane watch --mine`, #479), `loomux-service list` shows a service closed by hand (its runner records it); `loomux-service closed` exits 69 | yes: the `laneguard` plugin, on pane events | a Rex server hook; an emulating supervisor was retired |
 | Timer-based checks: a stalled-lane notice, a fallback notice for an unhooked prompt | `timer-checks` | no | no: the plugin runs on pane events, with no timer | `lane wait`/`watch` and `lane read` still see a stalled lane; the harness hooks notify the user directly |
 | Local interface on Linux | `linux-local-ui` | no: Rex on Linux is a server, driven from the macOS or iOS app or the CLI | yes: full terminal UI | product scope of Rex |
 | Apps | `native-apps` | yes: native macOS app and iOS app | no: terminal UI (the Herdr desktop and mobile apps belong to herdr-core, a separate program) | product scope |
@@ -516,9 +516,9 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 | Harness | Guard against a background launch | Why |
 |---|---|---|
 | Claude Code | `loomux --as=bg-guard`, a `PreToolUse` hook on `^Bash$` in `~/.claude/settings.json` (claude component) | `run_in_background` is an explicit flag: the hook denies it unless the command is one allowed wait |
-| Codex | none | no explicit background flag (`unified_exec` yields on its own), and a new hook would raise Codex's trust prompt on every machine |
-| Antigravity | none | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
-| Pi | none needed | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
+| Codex | none (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | no explicit background flag (`unified_exec` yields on its own) |
+| Antigravity | none (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
+| Pi | none needed (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
 
 `bg-guard` (`tools/loomux/internal/bgguard`) runs only with `REX_BLOCK` set or `HERDR_ENV=1`, lanes included. It
 first denies a non-interactive harness run, foreground or background ([below](#non-interactive-harness-runs)); then it denies
@@ -556,6 +556,53 @@ names a harness as a word: `codex`, `claude`, `agy` or `pi` after a character th
 `my-api` or `claude-tools` does not count, nor a name the shell assembles (`c\odex`, `co''dex`, `$H`), which is left to
 the contract. A future Claude Code that renames `run_in_background` makes the
 background check a silent no-op: check the field on a pin bump.
+
+#### The lane guard
+
+In a delegated lane the same entry is also the lane guard ([#478](https://github.com/whirmill/loomatic/issues/478),
+owner decision 2026-12-24; [principle 2](principles.md#2-lean-tools-shell-first-nothing-extra-plain-clis)), for every
+harness the routing table uses: Claude Code through the `bg-guard` hook line above (`loomux --as=bg-guard`), Codex
+through a PreToolUse hook in `~/.codex/hooks.json` (orchestration component; `--as=bg-guard codex`), Antigravity
+through the `loomatic-lane-guard` PreToolUse group on `run_command` (`--as=bg-guard agy`), and Pi through
+loomatic-core's `lane-guard.ts` (`--as=bg-guard pi`, for `bash` and `job_run`). Each hook returns at once outside a lane
+(no `LOOMATIC_LANE` or `LOOMATIC_LANE_GENERATION`), with `LOOMUX_BG_GUARD=0`, or for a payload with neither `git` nor
+`&`; otherwise loomux reads the shell command with the headless check's reader (simple commands, the nested ones in
+`$(...)`, backticks, subshells, `sh -c` strings, `eval` and `xargs` included, here-document bodies skipped as data; the
+same wrappers), in a stricter mode the root's headless check does not use: a backslash-newline is a line
+continuation, a shell's clustered `-o`/`-O` (`bash -euo pipefail -c ...`) takes its option's name, and `<<` inside
+`((...))` is a shift. It refuses:
+
+| Form (`lane brief --git-grant`) | Refused |
+|---|---|
+| `reset-hard` | `git reset --hard` |
+| `discard` | `git checkout --` (a path form), `git checkout <tree-ish> <path>...` (two operands without `-b`, `-B` or `--orphan`), `git checkout -f|--force|.|./|:/|--ours|--theirs|-2|-3`, `git restore` without `--staged` or with `--worktree`, `git switch -f|--discard-changes` |
+| `clean` | `git clean -f|--force` (not with `-n`/`--dry-run`) |
+| `stash-drop` | `git stash drop`, `git stash clear` |
+| `branch-delete` | `git branch -D`, `--delete --force` (`-df`) |
+| `force-push` | `git push --force|-f|--force-with-lease|--mirror`, a `+refspec` |
+| none | a backgrounding `&` (not `&&`, `|&`, `&>`, `>&N`, `;&`, quoted, in a here-document or in `((...))`/`$((...))`) |
+
+A form passes only when the lane's start record (`<state dir>/<lane>/.meta/lane.json`, by `LOOMATIC_LANE`) lists it
+in `git_grant`, which `lane brief --git-grant <form>` writes (an empty list without one; a forwarded lane's brief
+writes it there; a restart or reroute drops it). Only a root coordinator, or a coordinator lane for a lane it started
+(the target's record names it as `parent`), may give a grant: `lane brief` refuses a worker lane (or a caller with any
+lane marker but no name), a lane granting itself and a coordinator lane granting a lane it did not start, before it
+writes or forwards anything. The refusal tells the lane to ask its coordinator, never to brief itself. It fails closed
+in a lane: no lane name, no readable record, a record whose `generation` is not `LOOMATIC_LANE_GENERATION` (either one
+missing included), no `git_grant` or a malformed one refuses the form; so does a payload it cannot read (a JSON `null`
+where a string or an object belongs included), nesting past its depth, an internal error or, in the hook, a missing
+loomux binary or one that exits non-zero (Antigravity's hook also denies an empty answer, so it always answers; for
+Claude Code and Codex an empty answer with exit 0 is loomux's allow). A root session is never judged by it, and Claude
+Code's root checks are unchanged (in a lane they run after it). The git options are read as git reads them (global
+options before the subcommand, long options by unique prefix, short clusters); a word holding an expansion is read as
+written, so `git push $FLAGS`, an alias, a script, `sudo git` or a git the shell assembles passes: friction against
+mistakes, never a security boundary. Codex's hook has no matcher: Codex 0.179's PreToolUse input schema leaves
+`tool_name` and `tool_input` free, so loomux reads a command (a string or an argv, under `command` or `cmd`) from the
+shell tools by every name Codex uses (`Bash`, `bash`, `shell`, `shell_command`, `local_shell`, `exec_command`,
+`unified_exec`, `container.exec`) and from any other Codex tool that names one, but never from `apply_patch`,
+`write_stdin` or an `mcp__` tool; a root Codex asks once to trust it, lanes bypass hook trust. Tests:
+`tools/loomux/internal/bgguard/laneguard_test.go`, `tools/installer/internal/hconfig/lane_guard_hooks_test.go`,
+`pi-packages/pi-loomatic-core/test/test_pi_lane_guard.mjs`, `tools/loomux/internal/lane/gitgrant_test.go`.
 
 #### Non-interactive harness runs
 
@@ -631,7 +678,7 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 The binary's name picks the command (a link keeps it), and an internal entry comes as a first argument
 `--as=<entry>`: the job and service runners (`rex-job`, `herdr-job`, `rex-service`, `herdr-service`), the hooks
 (`loomux-notify`: the [root notifier](notify.md)'s harness hooks and its sender; `lane-session`: a lane's own Codex or
-agy session; `bg-guard`: Claude Code's background-launch guard; `lane-runner`: the Rex lane runner; the Herdr
+agy session; `bg-guard`: Claude Code's background-launch guard and, for every harness, the lane guard; `lane-runner`: the Rex lane runner; the Herdr
 plugins' entries) and `provider-smoke` (the runtime probe's
 read-only provider calls). Its packages: `dispatch` (the backend choice and `loomux hosts`, the
 [machine registry](#machine-registry)), `provider` (the Rex and Herdr providers, the one Rex CLI client: which `rex` to
@@ -647,9 +694,16 @@ Without the pinned Go the component builds nothing and links nothing (#308): a m
 installed, the former Python launchers and `~/.local/lib/mux` included (leftovers, [cleanup](cleanup.md)), until a sync
 with Go replaces them; a hook line runs loomux when it is there, else nothing (never the former Python notifier, #311). A Rex-only machine needs only
 this component: the Herdr provider is in the same binary. Tests: each package's `*_test.go`, run by `unit-loomux.yml`
-(the lane package in one job, the others in another) and by `on-demand.yml` when dispatched (`scope=linux`
+(the lane package in three jobs, the others in another) and by `on-demand.yml` when dispatched (`scope=linux`
 adds the lane package under `-race`; `scope=macos` runs the packages with macOS code, and with `lane=true`
 the lane package's os test layer only, `LANE_TEST_LAYER=os`, through `_go-unit.yml`'s `lane-layer` input).
+The lane package's three jobs (`loomux-lane`, on-demand's `go-loomux-lane`) each run one shard of its os test layer
+(#505: `LANE_TEST_SHARD=i/3` through `_go-unit.yml`'s `lane-shard` input) and the whole logic layer and pure tests: its
+`testdata/os_shards.txt`, generated from measured timings, puts each os test in one shard, and a test it does not list
+yet runs in the shard its name's hash gives (`TestEveryOSTestRunsInExactlyOneShard`). Unset, every os test runs (the
+workstation gate). Rebalance, after slow tests are added or the shard count changes (then the matrices and
+`.agents/forge.toml`'s job names too), with `LANE_TEST_SHARD_REBALANCE=3 lane-heavy go test -count=1 -timeout 60m -run
+'^TestRebalanceTheOSShards$' ./tools/loomux/internal/lane` (it runs the os layer once to time it).
 
 The engine's closed sets of states are typed strings in `tools/loomux/internal/lane/kinds.go`: `Outcome` (the verdict
 `Judge` gives one observation of a lane) and `Submitted` (what a send's submission showed), so the records and rows

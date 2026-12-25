@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,14 +26,16 @@ const (
 	QuotaMaxS  = 35 * 86_400.0
 	Window     = "window"
 	Monthly    = "monthly"
+	Weekly     = "weekly"
 	Credit     = "credit"
 	Throttle   = "throttle"
 	Structured = "structured"
 	Screen     = "screen"
 )
 
-// classS is a class's hold without a reset time; -1: until cleared.
-var classS = map[string]float64{Window: 5 * 3_600.0, Monthly: 24 * 3_600.0, Credit: -1}
+// windowHoldS is `lane quota mark`'s hold without --hours, --until or --until-cleared (LANE_QUOTA_HOURS). A marker a
+// harness's message sets never uses it: without a stated reset that marker holds until cleared (#480).
+const windowHoldS = 5 * 3_600.0
 
 // Detector is one harness's quota text.
 type Detector struct {
@@ -63,28 +66,29 @@ var Detectors = []Detector{
 	row("pi", Structured, Window, "insufficient_quota", `insufficient_quota`, true),
 	row("pi", Structured, Window, "quota exceeded", `quota exceeded`, true),
 	row("agy", Screen, Window, "Antigravity individual quota", `^⚠\x{fe0f}?\s*Individual quota reached\b`, true),
+	// agy's error as Rex's root record holds it (its msg, without the screen's ⚠; #503)
+	row("agy", Structured, Window, "Antigravity individual quota", `^(?:⚠\x{fe0f}?\s*)?Individual quota reached\b`, true),
+	row("claude", Screen, Weekly, "Claude weekly limit", `^⎿\s*You've hit your weekly limit\b`, true),
 	row("claude", Screen, Window, "Claude usage limit",
 		`^⎿\s*(?:You've hit your (?:usage )?limit|Usage limit reached)\b`, true),
 	row("codex", Screen, Window, "Codex usage limit", `^■\s*You[’']ve hit your usage limit\b`, true),
 }
 
-var (
-	perMinute = regexp.MustCompile(`(?i)per.?(?:minute|second)|Per(?:Minute|Second)`)
-	resetIn   = regexp.MustCompile(`(?i)\bresets? in ((?:\d+\s*[dhms]\s*)*\d+\s*[dhms])\b`)
-	tryAgain  = regexp.MustCompile(`(?i)\bTry again in ~?\s*(\d+)\s*min\b`)
-	unitPart  = regexp.MustCompile(`(?i)(\d+)\s*([dhms])`)
-	unitS     = map[string]float64{"d": 86_400, "h": 3_600, "m": 60, "s": 1}
-)
+var perMinute = regexp.MustCompile(`(?i)per.?(?:minute|second)|Per(?:Minute|Second)`)
 
 // QuotaMatch is what a failed lane's error is: its class, what it is, where it was read.
 type QuotaMatch struct{ Class, Label, Source string }
+
+// structuredOnRex are the harnesses whose error Rex's root record holds (state error, its msg): on Rex, a failure
+// detail that is no screen error line is that record's (Pi's structured error; agy's quota error, #503).
+var structuredOnRex = map[string]bool{"pi": true, "agy": true}
 
 // SourceOf is where a failed lane's detail comes from: Screen, Structured or "".
 func SourceOf(record *jsonvalue.Object, detail string) string {
 	if ErrorLine.MatchString(detail) {
 		return Screen
 	}
-	if jsonvalue.Eq(record.Value("kind"), "pi") && jsonvalue.Eq(record.Value("backend"), "rex") {
+	if kind, _ := record.Value("kind").(string); structuredOnRex[kind] && jsonvalue.Eq(record.Value("backend"), "rex") {
 		return Structured
 	}
 	return ""
@@ -103,27 +107,14 @@ func Classify(kind, source, detail string) *QuotaMatch {
 	return nil
 }
 
-// WindowS is the window class's hold: LANE_QUOTA_HOURS in seconds, clamped; a bad value is the 5 h default.
+// WindowS is `lane quota mark`'s hold without a time given: LANE_QUOTA_HOURS in seconds, clamped; a bad value is the
+// 5 h default.
 func WindowS() float64 {
-	fallback := classS[Window]
-	hours, err := shared.LaneEnvFloat("QUOTA_HOURS", fallback/3_600)
+	hours, err := shared.LaneEnvFloat("QUOTA_HOURS", windowHoldS/3_600)
 	if err != nil || math.IsInf(hours, 0) || math.IsNaN(hours) || hours <= 0 {
-		return fallback
+		return windowHoldS
 	}
 	return min(max(hours*3_600, QuotaMinS), QuotaMaxS)
-}
-
-// defaultS is a class's hold without a reset time; nil: until cleared.
-func defaultS(class string) *float64 {
-	if class == Window {
-		value := WindowS()
-		return &value
-	}
-	value := classS[class]
-	if value < 0 {
-		return nil
-	}
-	return &value
 }
 
 // QuotaDir is the markers' directory; a forwarded command's scratch one.
@@ -249,42 +240,360 @@ func WriteMarker(kind, model string, until *float64, fields ...any) (*jsonvalue.
 	return data, writeJSON(MarkerPath(key), data)
 }
 
-// ResetS is the reset time the message gives, in seconds; nil for none.
-func ResetS(detail string) *float64 {
-	if found := resetIn.FindStringSubmatch(detail); found != nil {
-		total := 0.0
-		for _, part := range unitPart.FindAllStringSubmatch(found[1], -1) {
-			number, _ := strconv.ParseFloat(part[1], 64)
-			total += number * unitS[strings.ToLower(part[2])]
-		}
-		return &total
+// markerLimits are the marker's limits not yet reset at at: its `limits` (#480), else the marker itself as one (one set
+// before them, or by hand). A limit until nil holds until cleared.
+func markerLimits(data *jsonvalue.Object, at float64) []*jsonvalue.Object {
+	if data == nil || data.Len() == 0 {
+		return nil
 	}
-	if found := tryAgain.FindStringSubmatch(detail); found != nil {
-		number, _ := strconv.ParseFloat(found[1], 64)
-		value := number * 60
-		return &value
+	items, listed := jsonvalue.List(data.Value("limits"))
+	if !listed {
+		limit := jsonvalue.NewObject("cls", orDefault(data.Str("cls"), "mark"), "until", data.Value("until"), "how",
+			data.Value("how"), "set", data.Value("set"))
+		items = []any{limit}
+	}
+	var kept []*jsonvalue.Object
+	for _, item := range items {
+		limit, ok := item.(*jsonvalue.Object)
+		if ok && validUntil(limit) && !expiredMarker(limit, at) {
+			kept = append(kept, limit)
+		}
+	}
+	return kept
+}
+
+// later is whether limit a holds at least as long as b (nil: until cleared, the longest).
+func later(a, b *jsonvalue.Object) bool {
+	if a.Value("until") == nil {
+		return true
+	}
+	return b.Value("until") != nil && floatOf(a.Value("until")) >= floatOf(b.Value("until"))
+}
+
+// replacesItsHold is whether limit, a newer message of the same limit, replaces kept's hold until cleared: with the
+// reset it states (the owner, #480), or with none, as the newer hold (its set and message: #510 round 2, S1, so an
+// older message's reset taken later never lifts it). Nothing else shortens a marker; a hold by hand is its own limit
+// (class mark, written by `lane quota mark` alone), the same limit as no message's, so no message replaces it.
+func replacesItsHold(kept, limit *jsonvalue.Object) bool {
+	return kept.Value("until") == nil && floatOf(limit.Value("set")) >= floatOf(kept.Value("set"))
+}
+
+// MergeMarker is incoming kept with the limits of the route's marker here not yet reset (existing, nil for none): one
+// per limit (a short window, a weekly quota...), the later reset of the same one, but a newer message's stated reset
+// replaces the same limit's hold until cleared (replacesItsHold); its until is the latest of them, so while both a short
+// window and a weekly limit are spent the later reset wins (#480).
+func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Object {
+	var limits []*jsonvalue.Object
+	for _, limit := range append(markerLimits(existing, at), markerLimits(incoming, at)...) {
+		same := -1
+		for index, kept := range limits {
+			if jsonvalue.Eq(kept.Value("cls"), limit.Value("cls")) {
+				same = index
+			}
+		}
+		switch {
+		case same < 0:
+			limits = append(limits, limit)
+		case replacesItsHold(limits[same], limit) || !later(limits[same], limit):
+			limits[same] = limit
+		}
+	}
+	merged := incoming.Copy()
+	if len(limits) == 0 { // incoming is already reset: kept as it came
+		return merged
+	}
+	until, rows := limits[0].Value("until"), []any{}
+	for _, limit := range limits {
+		if until != nil && (limit.Value("until") == nil || floatOf(limit.Value("until")) > floatOf(until)) {
+			until = limit.Value("until")
+		}
+		rows = append(rows, limit)
+	}
+	merged.Set("until", until).Set("limits", rows)
+	if !jsonvalue.Eq(until, incoming.Value("until")) { // another limit holds the route: its how says so (#510 review)
+		for _, limit := range limits {
+			if jsonvalue.Eq(limit.Value("until"), until) {
+				note := fmt.Sprintf("held longer by its earlier %s limit (%s)", jsonvalue.Str(limit.Value("cls")),
+					jsonvalue.Str(limit.Value("how")))
+				if how := incoming.Str("how"); how != "" {
+					note = how + "; " + note
+				}
+				merged.Set("how", note)
+				break
+			}
+		}
+	}
+	return merged
+}
+
+// WriteLimit records a limit a harness's message reported on this route (class, until nil: until cleared, how; message:
+// that message, kept on a limit held until cleared), merged with its marker's other limits (MergeMarker): (the marker
+// written, the how its until has).
+func WriteLimit(kind, model, class string, until *float64, how, message string, fields ...any) (*jsonvalue.Object,
+	string, error) {
+	at := now()
+	var untilValue any
+	if until != nil {
+		untilValue = jsonvalue.Round(*until, 3)
+	}
+	limit := jsonvalue.NewObject("cls", class, "until", untilValue, "how", how, "set", jsonvalue.Round(at, 3))
+	if until == nil && message != "" { // why it is held until cleared, in the harness's words (its line only)
+		limit.Set("message", HeldMessage(message))
+	}
+	incoming := jsonvalue.NewObject("cls", class, "until", untilValue, "how", how, "limits", []any{limit})
+	merged := MergeMarker(ActiveMarker(kind, model, &at), incoming, at)
+	held := jsonvalue.Str(merged.Value("how"))
+	var heldUntil *float64
+	if value := merged.Value("until"); value != nil {
+		number := floatOf(value)
+		heldUntil = &number
+	}
+	data, err := WriteMarker(kind, model, heldUntil, append(fields, "how", held, "limits", merged.Value("limits"))...)
+	return data, held, err
+}
+
+// HeldMessageMax bounds the message a limit held until cleared keeps (runes).
+const HeldMessageMax = 300
+
+// HeldMessage is a quota message as a limit held until cleared keeps it: its first line, spaces collapsed, at most
+// HeldMessageMax runes (the error line only: never the screen around it).
+func HeldMessage(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	return cut(collapseSpaces(line), HeldMessageMax)
+}
+
+// QuotaLine is the line of a quota error that a detector of kind's from source matches (a structured msg may match on
+// a later line, #510 round 2 N2), else its first: the message a limit held until cleared keeps.
+func QuotaLine(kind, source, text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if Classify(kind, source, line) != nil {
+			return line
+		}
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	return line
+}
+
+// HoldText is how long a marker holds a route, for a line that reads "quota marker <key> <this>": until its reset, or
+// loudly when it holds until cleared, naming the commands that lift it or set its reset.
+func HoldText(marker *jsonvalue.Object) string {
+	key := jsonvalue.Str(marker.Value("key"))
+	if marker.Value("until") != nil {
+		return fmt.Sprintf("until %s (%s quota clear %s lifts it)", UntilText(marker.Value("until"), nil), Tool, key)
+	}
+	for _, limit := range markerLimits(marker, now()) {
+		if limit.Value("until") == nil && jsonvalue.Eq(limit.Value("cls"), "mark") {
+			return fmt.Sprintf("until cleared (held until cleared by hand: %s quota clear %s lifts it)", Tool, key)
+		}
+	}
+	return fmt.Sprintf("until cleared (held until cleared: no reset its message stated could be read; %s quota clear %s "+
+		"lifts it, %s quota mark %s --until <ISO> sets its reset)", Tool, key, Tool, key)
+}
+
+// A message states its reset only in a listed form (#480, #510 round 3): a template matches the whole unit the
+// detector handed over (the record's msg on Rex, the matched screen line; each line of a msg is a unit), from ^ to $,
+// after its outer spaces and that harness's lead glyph; its fields are ASCII and range-checked after the match. A unit
+// no template matches in full states no reset, and one that still names a reset ("reset", "try again": the tripwire)
+// makes the whole message's reset unknown. Nothing is read outside a template, and there is no fallback (principle 6):
+// a new or reworded message holds its route until cleared, loudly, until its recorded sample becomes a row here.
+type resetTemplate struct {
+	Kind, Class string
+	Sources     []string
+	Pattern     *regexp.Regexp
+	Read        func(fields []string, at float64) *float64
+	HorizonS    float64 // a reset further away than its limit allows is unknown, never clamped
+	Recorded    string  // where its sample was recorded
+}
+
+const (
+	agyDuration = `(?:([0-9]{1,4})h)?(?:([0-9]{1,4})m)?([0-9]{1,4})s` // Go's duration format: 5h34m51s, 34m51s, 51s
+	claudeClock = `([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \(([^()]+)\)`  // 12am (Europe/Rome), 1:30pm (UTC)
+	claudeMonth = `(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([0-9]{1,2}) at `
+)
+
+var resetTemplates = []resetTemplate{
+	{"agy", Window, []string{Screen, Structured}, regexp.MustCompile(`^Individual quota reached\. Please upgrade your ` +
+		`subscription to increase your limits\. Resets in ` + agyDuration + `\.$`), readDuration, 7 * 86_400,
+		"agy's banner and Rex's record of it (#503: review-lane-status-502, tuxedo, 2026-12-24; agy's own log)"},
+	{"claude", Weekly, []string{Screen}, regexp.MustCompile(`^You've hit your weekly limit · resets ` + claudeClock + `$`),
+		readClock, 8 * 86_400, "a Claude Code session's API error (tuxedo, 2026-11-30)"},
+	{"claude", Weekly, []string{Screen}, regexp.MustCompile(`^You've hit your weekly limit · resets ` + claudeMonth +
+		claudeClock + `$`), readDateClock, 8 * 86_400,
+		"observed in Claude Code's /usage (the owner's screenshots, #480), not yet in a quota error"},
+}
+
+// leadGlyphs are each harness's mark before its error text: the template reads the text after it.
+var leadGlyphs = map[string][]string{"agy": {"⚠\ufe0f", "⚠"}, "claude": {"⎿"}, "codex": {"■"}}
+
+// resetTripwire is text no template read that names a reset: the message's reset is unknown. It is matched on every
+// unread unit joined and its spaces collapsed, so a "try again" split across lines or by a tab, a run of spaces or a
+// no-break space still trips it (#510 round 3 review, S1).
+var resetTripwire = regexp.MustCompile(`(?i)reset|try again`)
+
+// loadZone loads a listed zone (a test's own, to prove the list decides alone).
+var loadZone = time.LoadLocation
+
+var months = map[string]time.Month{"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6, "Jul": 7, "Aug": 8,
+	"Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
+
+// zoneListed is whether name is byte for byte a zone of the checked-in table (quota_zones.go), whatever this machine's
+// file system would load (macOS's case-insensitive one loads "utc").
+func zoneListed(name string) bool {
+	index := sort.SearchStrings(ianaZones, name)
+	return index < len(ianaZones) && ianaZones[index] == name
+}
+
+// unitOf is a line with its outer spaces and its harness's lead glyph removed.
+func unitOf(kind, line string) string {
+	unit := strings.TrimSpace(line)
+	for _, glyph := range leadGlyphs[kind] {
+		if rest, found := strings.CutPrefix(unit, glyph); found {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return unit
+}
+
+// number is a field's value (ASCII digits, at most four: its template's); -1 for an empty one.
+func number(field string) int {
+	if field == "" {
+		return -1
+	}
+	value, _ := strconv.Atoi(field)
+	return value
+}
+
+// readDuration is agy's "Resets in 5h34m51s" from at: minutes and seconds below 60 under a larger unit.
+func readDuration(fields []string, at float64) *float64 {
+	hours, minutes, seconds := number(fields[0]), number(fields[1]), number(fields[2])
+	if (hours >= 0 || minutes >= 0) && seconds > 59 || hours >= 0 && minutes > 59 {
+		return nil
+	}
+	reset := at + float64(max(hours, 0)*3_600+max(minutes, 0)*60+seconds)
+	return &reset
+}
+
+// readClock is Claude's "12am (Europe/Rome)": the next such moment after at.
+func readClock(fields []string, at float64) *float64 {
+	return nextMoment(0, 0, fields, at)
+}
+
+// readDateClock is Claude's "Dec 27 at 11pm (Europe/Rome)": that day's moment, this year's or the next's, after at.
+func readDateClock(fields []string, at float64) *float64 {
+	return nextMoment(months[fields[0]], number(fields[1]), fields[2:], at)
+}
+
+// nextMoment is the first moment after at of the clock (hour, minute, am|pm, zone) on that day (month 0: today, else
+// tomorrow); nil when the hour is no 1-12, the zone is not listed or does not load, or the wall time does not exist
+// there (a minute or a day out of range, a day the month lacks, an hour DST skips: wallTime).
+func nextMoment(month time.Month, day int, clock []string, at float64) *float64 {
+	hour, minute := number(clock[0]), max(number(clock[1]), 0)
+	if hour < 1 || hour > 12 || !zoneListed(clock[3]) {
+		return nil
+	}
+	place, err := loadZone(clock[3])
+	if err != nil {
+		return nil
+	}
+	hour %= 12
+	if clock[2] == "pm" {
+		hour += 12
+	}
+	moment := time.Unix(0, int64(at*1e9)).In(place)
+	if month == 0 {
+		for _, date := range []time.Time{moment, moment.AddDate(0, 0, 1)} {
+			reset := wallTime(place, date.Year(), date.Month(), date.Day(), hour, minute, 0)
+			if reset == nil {
+				return nil
+			}
+			if reset.After(moment) {
+				return epochPtr(*reset)
+			}
+		}
+		return nil
+	}
+	for _, year := range []int{moment.Year(), moment.Year() + 1} {
+		reset := wallTime(place, year, month, day, hour, minute, 0)
+		if reset == nil {
+			return nil
+		}
+		if reset.After(moment) {
+			return epochPtr(*reset)
+		}
 	}
 	return nil
 }
 
-// Expiry is (until, how): the parsed reset clamped, else the class's default (nil: until cleared).
-func Expiry(detail string, at float64, class string) (*float64, string) {
-	parsed := ResetS(detail)
-	if parsed == nil {
-		held := defaultS(class)
-		if held == nil {
-			return nil, fmt.Sprintf("no reset time given: %s, held until cleared", class)
+// wallTime is that wall-clock time in place, its later instant when DST repeats that hour; nil when it does not exist
+// there (a day the month lacks, or an hour DST skips: time.Date would move it).
+func wallTime(place *time.Location, year int, month time.Month, day, hour, minute, second int) *time.Time {
+	reset := time.Date(year, month, day, hour, minute, second, 0, place)
+	if reset.Year() != year || reset.Month() != month || reset.Day() != day || reset.Hour() != hour ||
+		reset.Minute() != minute || reset.Second() != second {
+		return nil
+	}
+	if later := reset.Add(time.Hour); later.Day() == day && later.Hour() == hour && later.Minute() == minute {
+		reset = later // a repeated hour (DST ends): the later instant, never the earlier (time.Date promises neither)
+	}
+	return &reset
+}
+
+func epochPtr(moment time.Time) *float64 {
+	value := float64(moment.UnixNano()) / 1e9
+	return &value
+}
+
+// StatedReset is when the message (a quota error of kind's, from source, of class) says its limit resets, epoch
+// seconds: the latest of its units' listed resets; nil when it states none in a listed form, a unit a template matches
+// has a field it cannot read or a reset beyond its horizon, or the units no template matched name a reset (fail
+// closed: that one could be the latest).
+func StatedReset(kind, source, class, detail string, at float64) *float64 {
+	var latest *float64
+	var unread []string
+	for _, line := range strings.Split(detail, "\n") {
+		unit, matched := unitOf(kind, line), false
+		for _, template := range resetTemplates {
+			if template.Kind != kind || template.Class != class || !slices.Contains(template.Sources, source) {
+				continue
+			}
+			fields := template.Pattern.FindStringSubmatch(unit)
+			if fields == nil {
+				continue
+			}
+			reset := template.Read(fields[1:], at)
+			if reset == nil || *reset-at > template.HorizonS {
+				return nil // its own row's reset, unreadable: never left to the tripwire (#510 round 3 review, N1)
+			}
+			if latest == nil || *reset > *latest {
+				latest = reset
+			}
+			matched = true
+			break
 		}
-		until := at + *held
-		return &until, fmt.Sprintf("no reset time given: %s default %s h", class, jsonvalue.FormatG(*held/3600))
+		if !matched {
+			unread = append(unread, unit)
+		}
 	}
-	clamped := min(max(*parsed, QuotaMinS), QuotaMaxS)
-	until := at + clamped
-	if clamped == *parsed {
-		return &until, "reset time given"
+	if resetTripwire.MatchString(collapseSpaces(strings.Join(unread, " "))) {
+		return nil
 	}
-	return &until, fmt.Sprintf("reset time given (%s h), clamped to %s h", jsonvalue.FormatG(*parsed/3600),
-		jsonvalue.FormatG(clamped/3600))
+	return latest
+}
+
+// Expiry is (until, how): the reset the message states, held at least QuotaMinS and never cut short; without one the
+// marker holds until cleared, whatever its class (fail closed, #480): only a newer message of the same limit that states
+// its reset replaces that hold (MergeMarker), or the owner (`lane quota clear`, or `lane quota mark --until`).
+func Expiry(kind, source, detail string, at float64, class string) (*float64, string) {
+	stated := StatedReset(kind, source, class, detail, at)
+	if stated == nil {
+		return nil, fmt.Sprintf("no reset time given: %s, held until cleared", class)
+	}
+	if *stated-at < QuotaMinS {
+		until := at + QuotaMinS
+		return &until, fmt.Sprintf("reset time given (in %s s), held the %s min minimum", jsonvalue.FormatG(
+			math.Round(max(0, *stated-at))), jsonvalue.FormatG(QuotaMinS/60))
+	}
+	return stated, "reset time given"
 }
 
 // UntilText is when a marker ends, for a line that reads "until <this>".

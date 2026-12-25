@@ -507,6 +507,7 @@ gather:
 	case "empty":
 		return mineEmptyText(notes), 0, nil
 	case "timeout":
+		LeftWorking = true
 		return fmt.Sprintf("%s: no event from %s in %s min%s. Inspect them (%s status), then re-arm or report.",
 			WatchName(), strings.Join(current, ", "), jsonvalue.FormatG(minutes), tail, Tool), 0, nil
 	}

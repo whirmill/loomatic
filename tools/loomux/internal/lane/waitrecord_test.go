@@ -58,7 +58,12 @@ func checkpointLine(e *engine, lane, text string) {
 	appendLine(path, string(data))
 }
 
-func (e *engine) setAgent(pane, state string) { e.table(pane).Agent = strPtr(state) }
+// setAgent sets the pane's agent state on the fake, under its pane lock: a background run may be reading it (#517).
+func (e *engine) setAgent(pane, state string) {
+	e.fake.panes.Lock()
+	defer e.fake.panes.Unlock()
+	e.table(pane).Agent = strPtr(state)
+}
 
 func TestWaitRearmsTheCurrentPathAndNeverAllocates(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {

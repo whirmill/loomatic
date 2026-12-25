@@ -191,6 +191,22 @@ func LaneSessionHooks(home string) (Hooks, error) {
 	return py.NewObject("SessionStart", py.NewObject("hooks", []any{hook(command)})), nil
 }
 
+// CodexLaneHooks is Codex's lane groups: the lane session hook (SessionStart, LaneSessionHooks) and the lane guard
+// (PreToolUse, LaneGuardCommand, #478), with no matcher: loomux judges only a shell tool's command, by its tool_name,
+// so a Codex that names its shell tool otherwise is still guarded. Outside a lane it returns at once.
+func CodexLaneHooks(home string) (Hooks, error) {
+	session, err := LaneSessionHooks(home)
+	if err != nil {
+		return nil, err
+	}
+	guard, err := LaneGuardCommand(home, "codex")
+	if err != nil {
+		return nil, err
+	}
+	return py.NewObject("SessionStart", session.Value("SessionStart"),
+		"PreToolUse", py.NewObject("hooks", []any{hook(guard)})), nil
+}
+
 // NotifyGate is the shell test a notify hook passes before it runs the notifier: a root session or an owner-facing
 // lane (#490; the notifier checks its record), the loomux binary installed, on.
 func NotifyGate(loomux string) string {
@@ -233,11 +249,85 @@ var guardHarnesses = []string{"codex", "claude", "agy", "pi"}
 // guardBefore and guardAfter are the prefilter's word boundaries around a harness name (sh case pattern classes).
 const guardBefore, guardAfter = `[!a-zA-Z0-9_.-]`, `[\ \"\'\\\<\>]`
 
+// LaneMarked is the shell test that the hook runs in a delegated lane for the lane guard (#478): any lane variable
+// lane start sets (LOOMATIC_LANE, LOOMATIC_LANE_GENERATION); loomux reads them again.
+const LaneMarked = `[ -n "${LOOMATIC_LANE:-}${LOOMATIC_LANE_GENERATION:-}" ]`
+
+// laneCandidates are the payloads the lane guard judges in a lane: one naming git or holding an `&` (raw, or as the
+// \u0026 escape some JSON encoders write); any other payload runs no form it refuses.
+var laneCandidates = []string{`*git*`, `*'&'*`, `*'\u0026'*`}
+
+// laneGuardFault is the lane guard's refusal when its binary is not installed, or ran without answering (it fails
+// closed in a lane): why names which.
+func laneGuardFault(loomux, why string) string {
+	return "In a lane, the lane guard (" + loomux + ") " + why + " and refuses this call: run " +
+		"`installer/sync install --yes --components mux` on this machine, or ask your coordinator."
+}
+
+// laneDeny is the harness's deny answer for reason, single-quoted for sh: Claude Code's and Codex's PreToolUse JSON,
+// or Antigravity's decision.
+func laneDeny(kind, reason string) string {
+	answer := py.NewObject("hookSpecificOutput", py.NewObject("hookEventName", "PreToolUse",
+		"permissionDecision", "deny", "permissionDecisionReason", reason))
+	if kind == "agy" {
+		answer = py.NewObject("decision", "deny", "reason", reason)
+	}
+	text, _ := py.Dumps(answer, py.DumpOptions{Compact: true}) // strings only: it cannot fail
+	return ShlexQuote(text)
+}
+
+// laneGuardPart is the hook command's lane branch for one harness (#478): it reads the payload, returns at once
+// (Antigravity: its neutral answer) unless the payload is a lane candidate or matches extra (the root guard's own
+// patterns, judged in a lane too), then hands it to `loomux --as=bg-guard [<harness>]` and prints its answer. It fails
+// closed: without the binary, or when loomux exits non-zero (it never does on its own: a crash, a signal, a binary
+// that cannot run), it denies; for Antigravity, whose hook must always answer, an empty answer is denied too (for
+// Claude Code and Codex an empty answer with exit 0 is loomux's allow). It always exits 0 and stays silent on stderr
+// when loomux is killed: dash and ash print a job notice ("Killed") on their own stderr for a pipeline killed by a
+// signal, so the pipeline runs with the shell's stderr on /dev/null and loomux's own stderr on the original one
+// (fd 3); its stdout, the answer, is untouched.
+func laneGuardPart(loomux, kind string, extra []string) string {
+	pass, argument, answered := "", "", ""
+	if kind == "agy" {
+		pass = "printf '%s\\n' '" + AgyPass + "'; "
+		answered = ` && [ -n "$o" ]`
+	}
+	if kind != "claude" {
+		argument = " " + kind
+	}
+	return `i=$(cat); case $i in ` + strings.Join(append(append([]string{}, laneCandidates...), extra...), "|") +
+		`) ;; *) ` + pass + `exit 0;; esac; if ` + executable(loomux) + `; then o=$({ printf '%s\n' "$i" | '` + loomux +
+		`' --as=bg-guard` + argument + ` 2>&3 3>&-; } 3>&2 2>/dev/null)` + answered +
+		` && { [ -z "$o" ] || printf '%s\n' "$o"; exit 0; }; ` +
+		`printf '%s\n' ` + laneDeny(kind, laneGuardFault(loomux, "gave no answer")) + `; exit 0; fi; ` +
+		`printf '%s\n' ` + laneDeny(kind, laneGuardFault(loomux, "is not installed")) + `; exit 0`
+}
+
+// LaneGuardCommand is the lane guard's hook command for Codex (PreToolUse) or Antigravity (PreToolUse on
+// run_command), #478: outside a lane, or with LOOMUX_BG_GUARD=0, it returns at once (Antigravity: its neutral answer)
+// and spawns nothing; in a lane it is laneGuardPart.
+func LaneGuardCommand(home, kind string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	if kind != "codex" && kind != "agy" {
+		return "", fmt.Errorf("no lane guard hook for %s", kind)
+	}
+	pass := "exit 0"
+	if kind == "agy" {
+		pass = "{ printf '%s\\n' '" + AgyPass + "'; exit 0; }"
+	}
+	return `[ "${LOOMUX_BG_GUARD:-}" != 0 ] && ` + LaneMarked + ` || ` + pass + `; ` + laneGuardPart(paths[0], kind, nil),
+		nil
+}
+
 // BgGuardCommand is Claude Code's background-launch guard (PreToolUse on Bash, #332, #370): a POSIX sh prefilter
 // returns at once, spawning nothing, when LOOMUX_BG_GUARD=0, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1),
 // without the loomux binary, or when the payload neither asks for a background run nor names a harness as a word;
 // otherwise `loomux --as=bg-guard` judges it on the payload and prints a denial. It always exits 0: a failing guard
-// never blocks a call.
+// never blocks a call outside a lane. In a lane (LaneMarked) the lane guard's branch runs first (#478,
+// laneGuardPart): the payload goes to loomux when it is a lane candidate or one of those, and without the binary
+// such a call is denied.
 func BgGuardCommand(home string) (string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
@@ -248,7 +338,9 @@ func BgGuardCommand(home string) (string, error) {
 	for _, name := range guardHarnesses {
 		patterns = append(patterns, `*`+guardBefore+name+guardAfter+`*`, `*\\[nt]`+name+guardAfter+`*`)
 	}
-	return `[ "${LOOMUX_BG_GUARD:-}" != 0 ] && { [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` +
+	return `[ "${LOOMUX_BG_GUARD:-}" != 0 ] || exit 0; if ` + LaneMarked + `; then ` +
+		laneGuardPart(loomux, "claude", patterns) + `; fi; ` +
+		`{ [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` +
 		executable(loomux) + ` || exit 0; i=$(cat); case $i in ` + strings.Join(patterns, "|") +
 		`) ;; *) exit 0;; esac; printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
 }

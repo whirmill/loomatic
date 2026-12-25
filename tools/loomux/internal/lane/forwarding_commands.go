@@ -97,7 +97,8 @@ func ForwardBrief(args BriefArgs, record *jsonvalue.Object) (int, error) {
 	for _, flag := range []struct {
 		name   string
 		values []string
-	}{{"--writes", args.Writes}, {"--skill", args.Skill}, {"--check", args.Check}, {"--service", args.Service}} {
+	}{{"--writes", args.Writes}, {"--skill", args.Skill}, {"--check", args.Check}, {"--service", args.Service},
+		{"--git-grant", args.GitGrant}} {
 		for _, value := range flag.values {
 			command.Argv = append(command.Argv, flag.name, value)
 		}
@@ -378,8 +379,7 @@ func pointerRows(coordinators, quiet map[string]bool, who string) ([]*jsonvalue.
 					row.Set(field, values[index])
 				}
 			}
-			armed := AnyWait(pair.Lane) != nil || row.Truthy("wait_armed")
-			row = merge(row, jsonvalue.NewObject("machine", label, "wait_armed", armed))
+			row = merge(pointerArmed(pair.Lane, who, row), jsonvalue.NewObject("machine", label))
 			if quiet[textOf(pair.Record.Value("coordinator"))] {
 				row.Set("warnings", []any{})
 			}
@@ -516,6 +516,7 @@ func ForwardWait(lane string, timeoutMin float64, closeOnDone bool, asName *stri
 		if !isLane(err) {
 			panic(err)
 		}
+		LeftWorking = true // its machine did not answer: the lane may still work (#479)
 		return fmt.Sprintf("%s wait %s on %s: %s. Not a lane result: check %s, then re-arm with %s wait %s.", Tool, lane,
 			target.Label, errText(err), target.Label, Tool, lane), 1, nil
 	}
@@ -659,6 +660,7 @@ collect:
 	for _, item := range finished {
 		where := orDefault(item.label, "this machine")
 		if item.err != "" {
+			LeftWorking = true // that machine's lanes are not watched and may still work (#479)
 			if item.answer == nil && isFirst(item) {
 				messages = append(messages, fmt.Sprintf("%s watch on %s: %s", Tool, where, item.err))
 				if code == -1 {
@@ -703,6 +705,9 @@ collect:
 					settled[lane] = key
 				}
 			}
+		}
+		if answer.Trailer.Truthy(leftWorkingField) { // its machine's watch timed out: its lanes still work (#479)
+			LeftWorking = true
 		}
 		reporting = append(reporting, reportingEntry{len(messages), kept})
 		messages = append(messages, strings.TrimRight(answer.Stdout, "\n"))

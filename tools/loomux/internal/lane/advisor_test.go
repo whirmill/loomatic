@@ -200,8 +200,14 @@ func TestAnAdvisorsBriefCarriesItsOwnRulesAndRefusesWrites(t *testing.T) {
 			"Read-only measurements are allowed: a test run under `lane-heavy`\n  as a `loomux-job`; no install, sync or service.", "Arm no wait or watch: between\n  the owner's messages you receive nothing but a consultation.",
 			"run `lane checkpoint --kind decision --file <file>`",
 			"Never record as a decision what\n  they did not say. Nothing goes to the coordinator before a decision",
-			"Your questions for the coordinator go in a consultation's result file. Outside one, only\n  a decision or an alert goes to it.",
-			"If `lane checkpoint` says no wait is armed, tell the owner.", "You stay open between consultations."} {
+			"Your questions for the coordinator go in a consultation's result file. Outside one, only\n  a decision, a message the owner asked for or an alert goes to it.",
+			"If `lane checkpoint` says no wait is armed, tell the owner.", "You stay open between consultations.",
+			// #504: a message only on the owner's explicit request, no decision, never on its own initiative
+			"- Only when the owner, in a turn they started, explicitly asks you to send the coordinator\n  a message, run " +
+				"`lane checkpoint --kind message --file <file>`: their request quoted\n  exactly, then the message.",
+			"It is no decision and carries no authority. Never send one on\n  your own initiative.",
+			// #507: the untold count goes to the owner too
+			"Tell them too what it says\n  the coordinator was not told yet."} {
 			if !strings.Contains(text, want) {
 				t.Errorf("missing %q", want)
 			}
@@ -221,8 +227,8 @@ func TestAnAdvisorLaneTakesOnlyDecisionAndAlertCheckpoints(t *testing.T) {
 		back := inLanePane(t, e, "adv-a", pane)
 		for _, kind := range []string{"summary", "question"} {
 			code, out, errs := e.run("checkpoint", "the owner prefers B", "--kind", kind)
-			if code != 1 || !strings.Contains(errs, "lane adv-a is an advisor (class advise): it records only a decision or "+
-				"an alert checkpoint, never a "+kind) || exists(log) {
+			if code != 1 || !strings.Contains(errs, "lane adv-a is an advisor (class advise): it records only a decision, a "+
+				"message or an alert checkpoint, never a "+kind) || exists(log) {
 				t.Errorf("%s: %d %s %s", kind, code, out, errs)
 			}
 		}
@@ -332,8 +338,8 @@ func TestACheckpointWithNoWaitArmedSaysSoAndStatusListsTheDecisionUntilTold(t *t
 		back := inLanePane(t, e, "adv-a", pane)
 		code, out, errs := e.run("checkpoint", "the owner: \"ship it\". It ends the plan.", "--kind", "decision")
 		back()
-		if code != 0 || !strings.Contains(out, "; no wait is armed on the lane, so nothing wakes its coordinator now: it sees "+
-			"the checkpoint at its next lane wait, watch or status. Keep working.") {
+		if code != 0 || !strings.Contains(out, "; no wait is armed on the lane, so nothing wakes its coordinator now: it is "+
+			"told the checkpoint at its next lane wait or watch (lane status and lane checkpoints only show it). Keep working.") {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}
 		for range 2 { // status tells nothing: it lists the decision until a wait or watch tells it
@@ -390,8 +396,8 @@ func TestLaneCheckpointsPrintsTheLogByKind(t *testing.T) {
 		}
 		// read-only: it tells nothing, a watch still tells them all, once (none was sent to adv-a: none is baselined away)
 		code, out, errs = e.run("watch", "adv-a", "--foreground", "--timeout-min", "0.05")
-		if code != 4 || !strings.Contains(out, "CHECKPOINT OWNER DECISION (relayed by an advisor): the owner: \"A\" It picks A. | "+
-			"the build broke | OWNER DECISION (relayed by an advisor): the owner: \"then B\" (still idle)") {
+		if code != 4 || !strings.Contains(out, "CHECKPOINT OWNER DECISION (relayed by an advisor): the owner: \"A\" It picks A.\n  "+
+			"the build broke\n  OWNER DECISION (relayed by an advisor): the owner: \"then B\" (still idle)") {
 			t.Errorf("watch: %d %s %s", code, out, errs)
 		}
 		if code, out, errs := e.run("watch", "adv-a", "--foreground", "--timeout-min", "0.05"); code != 0 ||
@@ -466,7 +472,8 @@ func TestAnAdvisorLaneRunsOnlyLanesReadCommandsAndCheckpoint(t *testing.T) {
 			t.Errorf("checkpoints: %d %s %s", code, out, errs)
 		}
 		if code, out, errs := e.run("help", "advisor"); code != 0 || !strings.Contains(out, "In its pane lane runs only status, "+
-			"read, result, checkpoints, route, locate, help and\ncheckpoint") {
+			"read, result, checkpoints, route, locate, help and\ncheckpoint") || !strings.Contains(out, "ADVISOR MESSAGE") ||
+			!strings.Contains(out, "`[ADVICE NOT TOLD]` with no wait on it") {
 			t.Errorf("help: %d %s %s", code, out, errs)
 		}
 	})

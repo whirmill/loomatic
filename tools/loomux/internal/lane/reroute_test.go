@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	agyBanner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 34h46m5s"
+	agyBanner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 34h46m5s."
 	agyKey    = "agy/gemini-4-neon-high"
 	agyCodex  = "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n"

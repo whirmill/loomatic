@@ -167,7 +167,9 @@ Herdr's integration reads too) to `<state dir>/<lane>/.meta/session` (0600), the
 lane's session, which Codex writes to no Rex resume record; outside
 a lane it returns at once without starting Python, and it never refuses
 anything. Lanes run it at once (`--dangerously-bypass-hook-trust`); a root
-Codex asks once to trust it.
+Codex asks once to trust it. The same component adds the lane guard as a PreToolUse hook with no matcher
+(`loomux --as=bg-guard codex`, #478, [lane guard](loomux.md#the-lane-guard)): inside a lane it refuses a
+backgrounding `&` and a destructive git form the lane's brief does not grant; outside a lane it returns at once.
 
 Retired hook scripts (the foreground advice, #159) stay in `~/.codex/hooks.json`
 since stage 8c (#171) until removed by hand ([cleanup.md](cleanup.md)). For the

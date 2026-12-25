@@ -273,7 +273,8 @@ func cursorOf(lane, who string) *jsonvalue.Object {
 // applyAnswer takes a command's records here: the quota markers it set there.
 func applyAnswer(answer *Answer) { applyQuota(answer.Trailer) }
 
-// applyQuota keeps here the quota markers a forwarded command set there.
+// applyQuota keeps here the quota markers a forwarded command set there, each merged with the limits of the route's
+// marker here not yet reset (MergeMarker: never shorter than either, #480).
 func applyQuota(trailer *jsonvalue.Object) {
 	items, _ := jsonvalue.List(trailer.Value("quota"))
 	for _, item := range items {
@@ -287,6 +288,11 @@ func applyQuota(trailer *jsonvalue.Object) {
 		}
 		path := MarkerPath(key)
 		if os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+			at := now()
+			if existing := readJSON(path); existing.Len() > 0 && jsonvalue.Eq(existing.Value("key"), key) &&
+				validUntil(existing) && !expiredMarker(existing, at) {
+				marker = MergeMarker(existing, marker, at)
+			}
 			writeJSON(path, marker)
 		}
 	}

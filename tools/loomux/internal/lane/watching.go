@@ -450,11 +450,11 @@ func (w *Watch) message(lane, label, file string, verdict Verdict, state string,
 		message := fmt.Sprintf("%s lane %s: %s%s ends with %s (lane %s). %s", mux, lane, orDefault(file, "."), where,
 			jsonvalue.Quote(cut(verdict.Detail, 160)), unknown, ResultStep(lane, verdict.Detail, false))
 		if len(texts) > 0 {
-			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(texts))
+			message += fmt.Sprintf(" Checkpoints since the send: %s.", CheckpointText(lane, texts))
 		}
 		return kind, message
 	case OutcomeCheckpoint:
-		return kind, fmt.Sprintf("%s lane %s%s: CHECKPOINT %s (still %s).", mux, lane, where, CheckpointText(texts),
+		return kind, fmt.Sprintf("%s lane %s%s: CHECKPOINT %s (still %s).", mux, lane, where, CheckpointText(lane, texts),
 			unknown)
 	case OutcomeBlocked:
 		dialog := ""
@@ -906,6 +906,7 @@ func (w *Watch) ended(events []watchEvent) (string, int) {
 }
 
 func (w *Watch) timedOut() (string, int) {
+	LeftWorking = true
 	tail := ""
 	if len(w.notes) > 0 {
 		tail = " (" + strings.Join(w.notes, "; ") + ")"
@@ -982,7 +983,7 @@ func WatchMain(args *WatchArgs) (int, error) {
 	if args.TimeoutMin <= 0 {
 		return 0, argError("--timeout-min must be positive")
 	}
-	Delivery = nil
+	Delivery, LeftWorking = nil, false
 	clearCall()
 	who, err := CallerName(CallerEnv(), args.AsName)
 	if err != nil {
@@ -1402,6 +1403,10 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		panes = append([]string{}, args.panes...)
 	}
 	message = closing.sentWhileSettling(message, lanes, panes)
+	if line := watchGap(message); line != "" {
+		Log(logPath, line)
+		message = beforeRearm(message, line)
+	}
 	own, ended := WatchLines, watchLineOrder
 	for _, lane := range lanes { // each lane's own event; the others name the lanes that ended this watch
 		line, ok := own[lane]

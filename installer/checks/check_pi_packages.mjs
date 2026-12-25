@@ -179,6 +179,11 @@ esac
  assert(notifier,'Root notifier bridge must load from local sources');
  assert.equal(notifier.tools.size,0);
  assert.deepEqual([...notifier.handlers.keys()],['tool_call'],'the root notifier registers only tool_call');
+ // The lane guard bridge (#478) adds no tool; it only judges bash calls in a delegated lane.
+ const laneGuard=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/lane-guard.ts'));
+ assert(laneGuard,'Lane guard bridge must load from local sources');
+ assert.equal(laneGuard.tools.size,0);
+ assert.deepEqual([...laneGuard.handlers.keys()],['tool_call'],'the lane guard registers only tool_call');
  // The context sanitizer drops display-only empty custom/user messages (such as pi-worktrunk transition cards)
  // before convertToLlm so google-interactions never receives `{ type: "text", text: "" }`.
  const sanitizer=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/sanitize-context.ts'));

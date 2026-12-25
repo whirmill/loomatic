@@ -179,8 +179,8 @@ func TestCoreRegistersBothFormerPackagesEntryPointsInLoadOrder(t *testing.T) {
 	// herdr-lane-wait's entry points, then pi-rex-status's index.ts (now rex-status.ts), as the two loaded.
 	core := filepath.Join(piPackages(t), "pi-loomatic-core")
 	info := readJSONFile(t, filepath.Join(core, "package.json"))
-	want := []string{"./index.ts", "./blocked.ts", "./root-notify.ts", "./herdr-status.ts", "./background.ts",
-		"./sanitize-context.ts", "./rex-status.ts"}
+	want := []string{"./index.ts", "./blocked.ts", "./root-notify.ts", "./lane-guard.ts", "./herdr-status.ts",
+		"./background.ts", "./sanitize-context.ts", "./rex-status.ts"}
 	if pi := table(info, "pi"); len(pi) != 1 || !slices.Equal(stringList(t, pi["extensions"]), want) {
 		t.Errorf("pi: %v", info["pi"])
 	}

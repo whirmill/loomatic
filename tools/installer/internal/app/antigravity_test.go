@@ -347,7 +347,7 @@ func TestAntigravityRuntimeCheckReadsASyncedHomeAndReportsDrift(t *testing.T) {
 	}
 	managed, _ := antigravitycfg.ManagedHooks(home)
 	if !reflect.DeepEqual(managed.Keys(), []string{antigravitycfg.EngramGroup, antigravitycfg.RootOnlyGroup,
-		antigravitycfg.NotifyGroup, antigravitycfg.SessionGroup}) {
+		antigravitycfg.NotifyGroup, antigravitycfg.SessionGroup, antigravitycfg.LaneGuardGroup}) {
 		t.Fatalf("managed %v", managed.Keys())
 	}
 	root := filepath.Join(home, harness.Antigravity.Skills)

@@ -231,13 +231,20 @@ keeps it, so every wait, a re-armed `lane wait <lane>` included, waits on it.
 A lane hands a mid-task decision over with `lane checkpoint "<text>"` (or `--file PATH`) in its own pane and keeps
 working (refused, exit 1, in a pane that is no lane). It appends to `<lane>/.meta/checkpoints` on its machine and
 notifies there. A checkpoint has a kind (`--kind`): `summary` (the default), `question` (the lane needs an answer),
-`alert` (something broke or is at risk) or `decision` ([an advisor's](#advisors): the user's words, quoted, then what
-they change); every kind wakes the wait at once. An advisor lane records only `decision` or `alert`, and no other
-lane records `decision`. The command says whether a wait is armed on the lane. `lane checkpoints <lane> [--kind K]
+`alert` (something broke or is at risk), `decision` ([an advisor's](#advisors): the user's words, quoted, then what
+they change) or `message` (an advisor's, only on the user's explicit request: their request, quoted, then the message;
+no decision, no authority, #504); every kind wakes the wait at once. An advisor lane records only `decision`,
+`message` or `alert`, and no other lane records `decision` or `message`. The command says whether a wait is armed on
+the lane (read before it writes the row, which may end that wait at once: #500; in an advisor lane only a wait or
+watch that tells its coordinator counts, not another caller's nor one settling on an outcome it already judged, and
+for a coordinator on another machine only its forwarded one) and,
+in an advisor lane with none armed, how many of its checkpoints its coordinator was not told yet (#507; a coordinator
+on another machine is named, its count kept there). `lane checkpoints <lane> [--kind K]
 [--json]` prints the lane's log, read on its machine, and delivers nothing. An armed `send`, `wait` or `watch`, a remote
 lane's included, ends on one recorded since the last send with `<Herdr|Rex> lane <lane>: CHECKPOINT <text> (still
 <state>); re-arm: lane wait <lane> …` and exit 4 (shared only with a job notice; neither settles the lane), each once
-per caller. A final `RESULT:` line
+per caller. An advisor lane's checkpoints are told each in full, one per line; another lane's are cut at 500 characters
+each and 1500 in all, a cut named (`[cut: N of M checkpoint(s) …; lane checkpoints <lane> prints them in full]`). A final `RESULT:` line
 wins and lists the checkpoints since the send. An advisor lane's are counted by a cursor per caller instead, so one
 recorded before any send, or after a delivered result, still reaches the caller once.
 
@@ -359,7 +366,9 @@ lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit
 (one per lane).
 
 **Advisor and owner-facing lanes** ([advisors](#advisors)). `watch --mine` keeps following an open advisor lane, one
-that owes nothing too: it ends on its decision or alert (exit 4, a decision headed `OWNER DECISION`), or on a
+that owes nothing too: it ends on its decision, message or alert (exit 4, a decision headed `OWNER DECISION`, a
+message `ADVISOR MESSAGE (at the owner's request; no decision, no authority)`), handing over every checkpoint of the
+lane not told yet whatever kind woke it, or on a
 consultation's result while one is owed; the pane settling after the user's turns is no outcome. An explicit `wait`
 or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator lane.
 
@@ -393,7 +402,9 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   caller's own cursors, which its forwarded status carries: a checkpoint after a result it was told is still owed.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
   ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait).
-  An advisor lane's `not told yet:` counts its decisions and alerts. An owner-facing coordinator lane owes the root
+  An advisor lane's `not told yet:` counts its decisions, messages and alerts; with any and no wait or watch armed on it, it is
+  marked `[ADVICE NOT TOLD]` (a wait on another lane does not follow it, and reading its checkpoints tells nothing,
+  #507). An owner-facing coordinator lane owes the root
   nothing: it is marked only `[WAITING FOR INPUT]`, and neither it nor the lanes under it draw a warning.
 - Keep a lane open only for a follow-up needing its context that turn; deferred work goes in a task-owned file. Never
   close a user pane, a tab, a shared workspace, the session or a multiplexer server.
@@ -693,13 +704,38 @@ effort = "high"
   names its authors (`--for`/`--author`), whose vendor's entries it skips or refuses
   ([tests and review](#tests-and-review), #415).
 - **Quota markers** (`<state dir>/.quota/` on the coordinator's machine, `lane quota`) are keyed by kind and model and
-  set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (Pi's structured error on
-  Rex, or the harness error line that made it FAILED: agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage
-  limit`, Claude `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
+  set only by `wait`/`watch` when a lane's own harness failed it with a quota or credit error (the error Rex's root
+  record holds for Pi and agy, agy's without the screen's `⚠` (#503), or the harness error line that made it FAILED:
+  agy `⚠ Individual quota reached`, Codex `■ You’ve hit your usage limit`, Claude `⎿ You've hit your weekly limit`
+  (weekly), `⎿ You've hit your limit`, `⎿ You've hit your usage limit`, `⎿ Usage limit reached`), and by `start` at
   startup; never from prose, indented tool output or a throttle (one known residual, a Claude tool result shown after
-  the same `⎿`: [principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)). A marker holds until the reset the message names (5 min to 35
-  days), else 5 h (`LANE_QUOTA_HOURS`) for a window, 24 h monthly, until cleared for credit. `lane quota mark <role|key>
-  [--hours N | --until <ISO> | --until-cleared]` and `lane quota clear [<role|key>]` set and lift one.
+  the same `⎿`: [principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)). A lane on
+  another machine is judged there and its marker written here, on the coordinator's machine, whose `lane route` walks
+  the next start; its failure stays in its assignment record there, which `lane reroute` reads.
+- **A marker holds until the reset its message states, in the listed messages only** (#480, #510): a reset is read only
+  from a message `quota.go`'s `resetTemplates` lists, each matched in full (the record's `msg` on Rex, the screen's
+  error line; each line a unit, after outer spaces and the harness's glyph), its fields range-checked. The list: agy's
+  `Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.` (Go's
+  duration format; screen and Rex record), Claude's weekly `You've hit your weekly limit · resets 12am (Europe/Rome)`
+  and its date form `… resets Dec 27 at 11pm (Europe/Rome)` (seen in `/usage`, not yet in a quota error). A clock time
+  is the next such moment in the zone it names, which must be byte for byte in the checked-in tz table
+  (`quota_zones.go`: UTC and `Area/Location` names, no abbreviation, offset or other casing), and a repeated DST hour
+  takes its later instant. A reset is held at least 5 min, never cut short; a matched unit with a field out of range or
+  a reset further than its limit allows (agy 7 days, Claude's weekly 8) makes the message's reset unknown, and the
+  latest of a message's units wins. **Any other message holds until cleared**, whatever its class: Codex's, Pi's,
+  Claude's short window, a reworded or wrapped banner, and a message whose unread units name a reset (`reset`, `try
+  again`), read joined with their spaces collapsed, so a `try again` split across lines or by a tab still counts (fail
+  closed; a new form becomes a row from its recorded sample). A marker keeps each
+  limit it records (`limits`: a short window, a weekly or monthly quota, a credit), each with its own reset, the later
+  of two of the same limit: while two are spent the later reset holds the route, and a marker taken from a forwarded
+  wait or watch is merged so with the one here. Only a newer message of the same limit replaces that limit's hold until
+  cleared: with the reset it states (the owner, #480), or with none, as the newer hold; nothing else shortens a marker
+  (not another limit's reset, an older message, nor a hand hold). A hold until cleared is loud: `lane route` and a
+  start's skip say `held until cleared` and name `lane quota clear <key>` and `lane quota mark <key> --until <ISO>`, and
+  `lane quota` shows the harness's message (its line only, at most 300 runes). Routes keep their own markers: agy's and
+  Pi's Gemini routes count apart (the owner, #480), and agy's message does not say which of its buckets (5-hour or
+  weekly) ran out. `lane quota mark <role|key> [--hours N | --until <ISO> | --until-cleared]` (default
+  `LANE_QUOTA_HOURS`) sets one by hand, replacing the route's marker, and `lane quota clear [<role|key>]` lifts one.
 - **Recovery is never automatic:** the failed outcome names `lane reroute <name>`, run by the coordinator on its own
   machine. It needs a recorded quota failure (else `--reason TEXT`) of a `--role` lane and a free later entry, never
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
@@ -738,7 +774,7 @@ as deep as `LANE_MAX_DEPTH` allows and never with broader authority.
 ### Advisors
 
 An advisor keeps the coordinator free: the user talks with the advisor, which reads the coordinator's state when it
-needs it, and only the user's decision (or an alert) reaches the coordinator. It changes nothing, holds no authority
+needs it, and only the user's decision, a message they ask it to send (or an alert) reaches the coordinator. It changes nothing, holds no authority
 and is no reviewer: its read never stands for the [cross-vendor review](#tests-and-review). The advisor pulls and
 nothing is pushed to it: it arms no wait or watch, and the coordinator sends it no progress or routine review, only a
 pointed consultation (`lane send <name> --new-result`), at a step the plan names or when the user asks. Two
@@ -747,8 +783,12 @@ topologies:
 - **A root starts an advisor lane:** `lane start <name> --role advisor --cwd <repo>`, routed by `[roles.advisor]`,
   else explicit `--kind`, `--model` and `--effort`. The user talks to it in its pane. Each consultation has its own
   result file. When the user decides something the coordinator must know, it runs `lane checkpoint --kind decision`;
-  if that says no wait is armed, it tells the user, and the coordinator's `lane status` shows `not told yet: N
-  decision(s)` until a wait or watch delivers it.
+  if that says no wait is armed, it tells the user, with the count it prints of the checkpoints the coordinator was
+  not told yet; the coordinator's `lane status` shows `not told yet: N decision(s)` and, with nothing armed on the
+  lane, `[ADVICE NOT TOLD]` until a wait or watch delivers them. Reading them (`lane checkpoints`, `lane status`)
+  tells nothing; a wait or watch delivers every untold one at once, a burst recorded after the last watch ended
+  included (#507). Only when the user, in a turn they started, explicitly asks it to send the coordinator a message,
+  it runs `lane checkpoint --kind message`: their request quoted, then the message; never on its own initiative.
 - **A root that advises starts an owner-facing coordinator lane:** `lane start <name> --role coordinator
   --owner-facing --cwd <repo>`, from a root only and on this machine only (no `--machine`). The lane asks and reports
   to the user in its own pane and runs its lanes as a [coordinator lane](#coordinator-lanes) does. The root arms no
@@ -764,7 +804,9 @@ What holds:
 - **A relayed decision** is evidence, not authority. Within what the coordinator may already decide (order, scope, a
   plan's shape) it acts and cites the checkpoint; one the contract reserves to the user (a principle weakened, paid
   usage, billing, secrets, merge, release, irreversible forge actions) it confirms with the user through its own
-  question tool first, quoting the checkpoint. The same holds for a direction sent to an owner-facing lane.
+  question tool first, quoting the checkpoint. The same holds for a direction sent to an owner-facing lane. A
+  relayed message is no decision and carries no authority: the coordinator reads it as the user's request, acts on it
+  within what it may already decide, and asks the user about anything else.
 - **Depth and authority.** Neither topology broadens authority. An owner-facing coordinator lane is at depth 1, so by
   default it starts plain lanes and no coordinator lane. An advisor lane counts against the [lane
   cap](#admission-the-lane-cap).
@@ -1213,7 +1255,7 @@ A lane setting is `LANE_<X>`, one name on both backends, read by the lane tools 
 | `LANE_GUARD_SETTLE_S` | 3 s (at most 5) | laneguard's re-check before a notice |
 | `LANE_ASYNC_OK` | unset | `1` skips the `... &` refusal for a harness that ignores SIGINT and SIGQUIT itself |
 | `LANE_PRUNE_DAYS` | 14 | the retention of closed lanes' archived directories (`lane prune`, `close`) |
-| `LANE_QUOTA_HOURS` | 5 | a usage-window quota marker's expiry |
+| `LANE_QUOTA_HOURS` | 5 | `lane quota mark`'s hold without `--hours`, `--until` or `--until-cleared` (a message's marker never takes it) |
 | `LANE_FORWARD_TIMEOUT_S` | 300 s | a forwarded command other than a wait |
 
 `lane-heavy` reads its own three: `LANE_HEAVY_DIR` (the slot directory), `LANE_HEAVY_MAX` (slots, default `max(2,
@@ -1282,9 +1324,31 @@ with the dialog's kind and text, Pi `error` with the provider's message), follow
 decide, and without a report the screen and processes do (`gone`, `blocked` on a known startup dialog, else `unknown`).
 A prompt is pasted as one input; agy's sign-in is reported as blocked kind `auth` (exit 3, `login_required`). Rex has no notification call: notices are OSC 9 on the
 caller's Rex terminal plus a stderr line, and Program Activity shows each lane's state. Rex runs no hook on a block's
-state, so there is no lane guard: the armed waits are the only safety net (an [advisor's](#advisors) decision reaches
-a coordinator only through its armed watch, else at its next wait, watch or status). On a Rex host (`--machine`, an `ssh://`
+state, so there is no lane guard: the armed waits are the only safety net (an [advisor's](#advisors) decision or message reaches
+a coordinator only through its armed watch, else at its next wait or watch; status only counts it). Where that net opens, `lane` says so
+([lanes nobody waits on, on Rex](#lanes-nobody-waits-on-on-rex)). On a Rex host (`--machine`, an `ssh://`
 endpoint) the host's `lane` opens the window in its session named like yours. Every rex call uses `--autostart=false`.
+
+#### Lanes nobody waits on, on Rex
+
+Decided 2026-12-24 (#479): a declared gap, no Rex-side notifier. The armed `lane wait` or `watch` is the net: Rex runs no
+server hook on a block's state (capability `pane-state-hook`, [loomux.md](loomux.md#capability-differences)), and an
+emulating supervisor was retired. A Rex-side notifier is reopened only if Rex ships a server hook on a block's state.
+Until then `lane` prints the gap where it opens, keyed on the caller's machine backend lacking `pane-state-hook` (on
+Herdr [laneguard](#lane-on-herdr) is the net and nothing is printed): one line, `Rex runs no hook on a lane's state ...`,
+naming `lane watch --mine`, at most once per command:
+
+- after a `lane start` (not an owner-facing one) and after a `reroute` (once, after its brief's send when it resends one);
+- after a `send --no-wait` that no wait or watch of the caller's covers;
+- when a wait ends with its lane still working: a timeout, a checkpoint, a job notice, a server or machine that did not
+  answer, a send made while it delivered the outcome before;
+- when a watch ends with a `Re-arm: lane watch ...` line (its lanes still to watch: working, or blocked, failed or quiet
+  ones to act on and watch again; the line goes just before that `Re-arm:` line, which stays last), or times out, or a
+  machine it forwarded to did not answer.
+
+A `--mine` watch of the caller's that follows the lane (and is not settling) silences it for a start, a send and an
+ended wait. For a lane on another machine only the caller's machine prints it: a forwarded wait or watch reports
+`left_working` in its trailer. It is a notice: no command exits 69 for it.
 
 ### lane on Herdr
 
