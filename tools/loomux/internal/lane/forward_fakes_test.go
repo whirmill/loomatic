@@ -67,10 +67,11 @@ func herdrForwardMain(args []string) int {
 		// Once a start of the name is in flight here (its admission entry), its check waits for the gate (30 s at most).
 		found, _ := filepath.Glob(globEscape(os.Getenv("XDG_STATE_HOME")) + "/lane/.admission/" + arg(2) + ".*.json")
 		for deadline := time.Now().Add(30 * time.Second); len(found) > 0 && !exists(gate) && time.Now().Before(deadline); {
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond) // sleep poll: until the gate exists (30 s at most)
 		}
 	}
 	if (cmd == "workspace create" || cmd == "tab create") && os.Getenv("FAKE_CREATE_DELAY") != "" {
+		// sleep fake: the fake herdr's scripted slow create (FAKE_CREATE_DELAY)
 		time.Sleep(time.Duration(envSeconds("FAKE_CREATE_DELAY") * float64(time.Second)))
 	}
 	trusted := exists(dir + "/trusted")

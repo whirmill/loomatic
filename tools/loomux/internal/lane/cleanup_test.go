@@ -366,7 +366,7 @@ func TestAPruneThereKeepsTheBundleRefOfAStartStillRunning(t *testing.T) {
 	}()
 	deadline := time.Now().Add(30 * time.Second)
 	for !exists(gate+".reached") && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep poll: until the gate is reached
 	}
 	ref := gitOut(r.clone, "for-each-ref", "--format=%(refname)", BundleRefs)
 	if ref == "" {

@@ -46,6 +46,7 @@ func lockedHerdrMain(args []string) int {
 	switch {
 	case prefixed(args, "tab", "create"):
 		if delay := envSeconds("FAKE_TAB_DELAY_S"); delay > 0 {
+			// sleep fake: the fake herdr's scripted slow tab create (FAKE_TAB_DELAY_S)
 			time.Sleep(time.Duration(delay * float64(time.Second)))
 		}
 		waitGate("FAKE_TAB_GATE_DONE", "FAKE_TAB_GATE_RELEASE")
@@ -100,6 +101,7 @@ func rexHangMain(args []string) int {
 	if hang == 0 {
 		hang = 10
 	}
+	// sleep fake: the fake rex hangs (FAKE_REX_HANG_S), past lane's call bound
 	time.Sleep(time.Duration(hang * float64(time.Second)))
 	return 0
 }
@@ -114,6 +116,7 @@ func rexSlowSessionsMain(args []string) int {
 			if slow == 0 {
 				slow = 1.5
 			}
+			// sleep fake: the fake rex's slow block ls (FAKE_REX_BLOCK_S)
 			time.Sleep(time.Duration(slow * float64(time.Second)))
 			fmt.Println(`{"blocks": []}`)
 			return 0

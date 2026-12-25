@@ -19,6 +19,7 @@ func pollWaitState(e *engine) {
 	e.fake.onWaitState = func(target string, until []string, timeoutMS int) (string, string) {
 		state, failure := e.fake.waitState(target, until, 0)
 		if failure == "timeout" {
+			// sleep virtual: the multiplexer's bounded wait for a state, on the bubble's clock (its callers run in a bubble)
 			time.Sleep(time.Duration(timeoutMS) * time.Millisecond)
 		}
 		return state, failure

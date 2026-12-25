@@ -275,6 +275,7 @@ func TestCascadeLeavesACoordinatorOpenWhileALaneWorks(t *testing.T) {
 
 func TestALanesQuestionWakesItsCoordinatorLaneAtEachLevel(t *testing.T) {
 	s := newHerdrSub(t)
+	s.constants["mux_lane.config.WATCH_POLL_S"] = 0.2 // the Herdr watch's poll judges the question: a short one
 	_, subEnv := s.startSub("sub-a", nil)
 	_, subBEnv := s.startSubChild(subEnv, "sub-b", deeper)
 	_, grandEnv := s.startChild(subBEnv, "grand-1", nil, deeper)
@@ -290,7 +291,7 @@ func TestALanesQuestionWakesItsCoordinatorLaneAtEachLevel(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("the watch on %s never armed", test.lane)
 			}
-			time.Sleep(30 * time.Millisecond)
+			time.Sleep(30 * time.Millisecond) // sleep poll: until the watch armed
 		}
 		if asked := s.lane([]string{"checkpoint", "--kind", "question", test.question}, test.laneEnv...); asked.code != 0 {
 			t.Fatal(asked)

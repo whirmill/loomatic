@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +186,24 @@ type mineScene struct {
 	task  func(name string) (result, sent string, finish func())
 }
 
+// armedThere is how many times the lane's log, in lanes, says a watch armed on exactly the lanes want (in any order):
+// on another machine, its watch there that a --mine watch here started.
+func armedThere(lanes, lane string, want ...string) int {
+	want = slices.Sorted(slices.Values(want))
+	count := 0
+	for _, line := range strings.Split(fileText(lanes+"/"+lane+"/.meta/log"), "\n") {
+		_, armed, found := strings.Cut(line, "watch armed lanes=")
+		if !found {
+			continue
+		}
+		armed, _, _ = strings.Cut(armed, " ")
+		if slices.Equal(slices.Sorted(slices.Values(strings.Split(armed, ","))), want) {
+			count++
+		}
+	}
+	return count
+}
+
 // armedBy is whether the lane's log says the spawned watch armed on it.
 func armedBy(lanes, lane string, watch *spawned) bool {
 	return strings.Contains(fileText(lanes+"/"+lane+"/.meta/log"), fmt.Sprintf("min pid=%d", watch.command.Process.Pid)) &&
@@ -217,6 +236,7 @@ func mineReplacements(t *testing.T, m mineScene) {
 		second.command.Process.Kill()
 		t.Fatalf("lane-y never joined: %s\n%s", second.wait(t, 5*time.Second), fileText(m.lanes+"/lane-y/.meta/log"))
 	}
+	// sleep absence: lane-y joined (armed): a fresh lane's outcome would have ended the watch by now
 	time.Sleep(1500 * time.Millisecond)
 	if !second.running() {
 		t.Fatal("it ended on a fresh lane:", second.wait(t, time.Second))
@@ -242,7 +262,8 @@ func mineReplacements(t *testing.T, m mineScene) {
 			t.Error("narrower, the --mine marker missed:", narrow)
 		}
 	}
-	if union := m.lane([]string{"watch", "lane-x", "lane-y", "--foreground", "--timeout-min", "0.05"}); union.code != 0 ||
+	// the union replaces the second watch as it arms; its timeout is the outcome, not its length: the shortest window
+	if union := m.lane([]string{"watch", "lane-x", "lane-y", "--foreground", "--timeout-min", "0.02"}); union.code != 0 ||
 		!strings.Contains(union.stdout, "no event from lane-x, lane-y") {
 		t.Error("union:", union)
 	}
@@ -255,8 +276,8 @@ func mineReplacements(t *testing.T, m mineScene) {
 		third.command.Process.Kill()
 		t.Fatalf("the third watch never armed: %s", third.wait(t, 5*time.Second))
 	}
-	time.Sleep(1100 * time.Millisecond)
-	finish() // the send the second watch covered: the third reports it
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
+	finish()                            // the send the second watch covered: the third reports it
 	done := third.wait(t, 60*time.Second)
 	if done.code != 0 || !strings.Contains(done.stdout, result+" ends with 'RESULT: done'") ||
 		strings.Count(done.stdout, "ends with") != 1 || !strings.Contains(done.stdout, "Re-arm: lane watch --mine") {
@@ -309,6 +330,7 @@ func TestAHerdrMineWatchJoinsNewLanesAndIsReplacedOnlyByAWiderWatch(t *testing.T
 // started on the other machine, a result file named for a lane, and the environment that keeps lanes working.
 type mineMachines struct {
 	lanes      string
+	peerLanes  string // the other machine's lanes
 	lane       func(args []string, extra ...string) laneRun
 	spawn      func(args []string, extra ...string) *spawned
 	startHere  func(name string)
@@ -329,7 +351,7 @@ func mineAcrossMachines(t *testing.T, m mineMachines) {
 		watch.command.Process.Kill()
 		t.Fatalf("the watch never armed: %s", watch.wait(t, 5*time.Second))
 	}
-	for _, name := range []string{"fwd-r", "fwd-s"} {
+	for i, name := range []string{"fwd-r", "fwd-s"} {
 		m.startThere(name)
 		m.nameResult(name, m.tmp+"/"+name+".md")
 		sent := m.lane([]string{"send", name, "go", "--no-wait"})
@@ -340,16 +362,23 @@ func mineAcrossMachines(t *testing.T, m mineMachines) {
 		if noted, _ := jsonvalue.ReadObject(m.lanes + "/" + name + "/.meta/" + forwardedSendName).Value("send_id").(string); noted == "" {
 			t.Errorf("no forwarded send noted for %s", name)
 		}
-		time.Sleep(3 * time.Second) // its machine's watch (re)started
+		// its machine's watch (re)started, on every lane so far there
+		there := []string{"fwd-r", "fwd-s"}[:i+1]
+		if !waitUntil(30*time.Second, func() bool { return armedThere(m.peerLanes, name, there...) > 0 }) {
+			t.Fatalf("its machine's watch never armed on %v: %s", there, fileText(m.peerLanes+"/"+name+"/.meta/log"))
+		}
 		if !watch.running() {
 			t.Fatalf("it ended after %s: %s", name, watch.wait(t, time.Second))
 		}
 	}
 	// fwd-r closed (its pointer here goes with its directory): dropped, its machine's watch started again without it
+	before := armedThere(m.peerLanes, "fwd-s", "fwd-s")
 	if err := os.Rename(m.lanes+"/fwd-r", m.tmp+"/closed-fwd-r"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(3 * time.Second)
+	if !waitUntil(30*time.Second, func() bool { return armedThere(m.peerLanes, "fwd-s", "fwd-s") > before }) {
+		t.Fatalf("its machine's watch never armed again without fwd-r: %s", fileText(m.peerLanes+"/fwd-s/.meta/log"))
+	}
 	os.WriteFile(m.tmp+"/fwd-s.md", []byte("findings\nRESULT: done\n"), 0o644)
 	done := watch.wait(t, 60*time.Second)
 	if done.code != 0 || !strings.Contains(done.stdout, "lane fwd-s: "+m.tmp+"/fwd-s.md ends with 'RESULT: done'") ||
@@ -366,7 +395,7 @@ func mineAcrossMachines(t *testing.T, m mineMachines) {
 
 func TestARexMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testing.T) {
 	r := newForwardedRex(t)
-	mineAcrossMachines(t, mineMachines{lanes: r.lanes, lane: r.lane, spawn: r.spawn, tmp: r.tmp,
+	mineAcrossMachines(t, mineMachines{lanes: r.lanes, peerLanes: r.peerLanes, lane: r.lane, spawn: r.spawn, tmp: r.tmp,
 		working: "FAKE_AGENT_MODE=working", startThere: r.startThere,
 		nameResult: func(name, path string) string { return r.nameResult(name, path) },
 		startHere: func(name string) {
@@ -383,7 +412,7 @@ func TestARexMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testing.
 
 func TestAHerdrMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testing.T) {
 	f := newForward(t)
-	mineAcrossMachines(t, mineMachines{lanes: f.lanes, lane: f.lane, spawn: f.spawn, tmp: f.base,
+	mineAcrossMachines(t, mineMachines{lanes: f.lanes, peerLanes: f.peer, lane: f.lane, spawn: f.spawn, tmp: f.base,
 		working: "FAKE_STATE=working", startThere: func(name string) { f.start(name, nil) },
 		nameResult: f.nameResult,
 		startHere: func(name string) {

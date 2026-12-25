@@ -130,6 +130,7 @@ func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLan
 		watched := func(answers map[string]*Answer) []string {
 			fanOutCall = func(target Target, command *Command, _ CallOptions) (*Answer, error) {
 				if !target.Local {
+					// sleep virtual: the other machine answers later, on the bubble's clock
 					time.Sleep(300 * time.Millisecond)
 				}
 				return answers[command.Lanes[0]], nil
@@ -157,7 +158,7 @@ func TestAWatchOverMachinesRearmsInOneLineOnlyWhenEveryReportingGroupNamesItsLan
 		local := &Answer{Code: 0}
 		fanOutCall = func(target Target, command *Command, _ CallOptions) (*Answer, error) {
 			if target.Local {
-				time.Sleep(300 * time.Millisecond)
+				time.Sleep(300 * time.Millisecond) // sleep virtual: this machine answers later, on the bubble's clock
 			}
 			return map[string]*Answer{"here-a": local, "far-b": refused}[command.Lanes[0]], nil
 		}

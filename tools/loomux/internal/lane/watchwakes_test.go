@@ -178,7 +178,7 @@ func armed(t *testing.T, s *spawned, lanes, lane string) {
 		if !s.running() {
 			t.Fatalf("watch exited before arming %s: %s", lane, s.wait(t, time.Second))
 		}
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond) // sleep poll: until the watch marks the lane
 	}
 	t.Fatalf("watch never armed %s", lane)
 }

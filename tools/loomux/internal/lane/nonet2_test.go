@@ -289,6 +289,7 @@ func TestAMineWatchOverMachinesThatTimesOutSaysTheNoNetGap(t *testing.T) {
 			<-release // no answer before its deadline: stopped once it passed
 			return &Answer{Code: -15}, nil
 		}, func() {
+			// sleep virtual: past its 0.5-minute deadline, on the bubble's clock
 			time.Sleep(31 * time.Second) // past its 0.5-minute deadline (the bubble's clock)
 			free()
 		})

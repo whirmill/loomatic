@@ -177,7 +177,7 @@ func TestAMineWatchWritesItsOwnMarkerFirstAndEveryLanesAsItJoinsOne(t *testing.T
 		joined := waitUntil(10*time.Second, func() bool {
 			return strings.Contains(fileText(logB), "watch armed lanes=lane-a,lane-b ")
 		})
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond) // sleep virtual: after the join, on the bubble's clock
 		keptA := lanesIn(markerA)
 		r.wait(t, 30*time.Second)
 		readSeen = saved
@@ -210,12 +210,13 @@ func TestAMineWatchOverMachinesEndingWithNoOutcomeCoversNoSendWhileItsMachinesEn
 				free()
 				return
 			}
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(300 * time.Millisecond) // sleep virtual: before both lanes close, on the bubble's clock
 			os.Rename(dirA, e.base+"/aside-a") // both lanes closed: none of the caller's is open
 			os.Remove(pointer)
 			gathered = waitUntil(10*time.Second, func() bool {
 				return !exists(mine) || len(jsonvalue.Strings(readJSON(mine).Value("lanes"))) == 0
 			})
+			// sleep virtual: its machines' watches still end, on the bubble's clock
 			time.Sleep(500 * time.Millisecond) // its machines' watches still end
 			if exists(mine) {
 				t.Errorf("its marker stays while its machines' watches end: %s", fileText(mine))
@@ -244,7 +245,7 @@ func TestAMineWatchOverMachinesNeverReArmsALaneDroppedAsGoneThere(t *testing.T) 
 					Trailer: jsonvalue.NewObject("interface", 1, "code", 0)}, nil
 			}
 			<-gone
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(300 * time.Millisecond) // sleep virtual: the other machine answers later, on the bubble's clock
 			return &Answer{Code: 0, Stdout: "lane watch: lane here-a: its result ends with 'RESULT: done'\nRe-arm: x",
 				Trailer: jsonvalue.NewObject("rearm", []any{}, "settled", jsonvalue.NewObject())}, nil
 		}, nil)

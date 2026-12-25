@@ -192,6 +192,7 @@ func TestGenericSendForegroundSubmitsAndWaitsForTheAgentToSettle(t *testing.T) {
 		e.assign("lane-a", "")
 		e.fake.onLook = func(lane string, restore bool, record *jsonvalue.Object) Look {
 			if deref(e.table(pane).Agent) != "idle" {
+				// sleep virtual: the agent's reply after its prompt, on the bubble's clock
 				time.Sleep(20 * time.Millisecond)
 				os.WriteFile(e.result("lane-a"), []byte("answered\nRESULT: done\n"), 0o644)
 				e.table(pane).Agent = strPtr("idle")

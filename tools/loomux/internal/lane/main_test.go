@@ -160,7 +160,7 @@ func TestMain(m *testing.M) {
 		if flag := os.Getenv(pausedWatchEnv); flag != "" {
 			afterWatch = func() {
 				os.WriteFile(flag, []byte("staged"), 0o644)
-				time.Sleep(30 * time.Second)
+				time.Sleep(30 * time.Second) // sleep fake: a watch paused after its staging, stopped by the test
 			}
 		}
 		switch filepath.Base(os.Args[0]) {

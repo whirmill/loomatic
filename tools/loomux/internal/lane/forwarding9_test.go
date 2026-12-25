@@ -47,7 +47,7 @@ func (r *remoteRex) sentResult(name string) string {
 	if sent := r.lane([]string{"send", name, "go", "--no-wait"}); sent.code != 0 {
 		r.t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	return result
 }
@@ -94,7 +94,7 @@ func TestARexHostLaneIsSentToAndWaitedOnThereWithTheCursorHere(t *testing.T) {
 	if !exists(r.peerLanes+"/fwd-r/.meta/assignment.json") || exists(r.lanes+"/fwd-r/.meta/assignment.json") {
 		t.Fatal("the record is not there only")
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
 	waited := r.lane([]string{"wait", "fwd-r", "--foreground", "--timeout-min", "0.5"})
 	sha := digestOf(t, result)
@@ -190,11 +190,13 @@ func TestARearmedForwardedWaitIsJudgedByTheCursorKeptHere(t *testing.T) {
 	if sent := r.lane([]string{"send", "fwd-r", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	os.MkdirAll(r.peerLanes+"/fwd-r/.meta", 0o755)
 	line, _ := json.Marshal(map[string]any{"time": time.Now().Format("2006-01-02T15:04:05-0700"), "pane": "p", "kind": "summary", "text": "halfway there"})
 	appendLine(r.peerLanes+"/fwd-r/.meta/checkpoints", string(line))
-	wait := []string{"wait", "fwd-r", "--foreground", "--timeout-min", "0.1"}
+	// the checkpoint is there before each wait starts, and a wait judges what is there before its deadline: the
+	// shortest window rules out its second report
+	wait := []string{"wait", "fwd-r", "--foreground", "--timeout-min", "0.02"}
 	if first := r.lane(wait, "FAKE_AGENT_MODE=working"); first.code != 4 || !strings.Contains(first.stdout, "halfway there") || r.keptCursor("fwd-r")["kind"] != "checkpoint" {
 		t.Fatal(first)
 	}

@@ -178,7 +178,7 @@ func TestRexLiveGapReplayAndRearmMatrix(t *testing.T) {
 	if !waitUntil(15*time.Second, func() bool { return exists(watchMarkerPath(f.lanes, "lane-gap")) }) {
 		t.Fatal("no watch marker")
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond) // sleep absence: the second watch armed: a replay would have ended it by now
 	if !second.running() {
 		t.Fatal("watch should wait while lane-gap is still working")
 	}

@@ -64,7 +64,7 @@ func (terminal *testTerminal) shown(timeout time.Duration) []byte {
 			break
 		}
 		size = now
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) // sleep poll: until the terminal's output stops growing
 	}
 	terminal.mu.Lock()
 	defer terminal.mu.Unlock()
@@ -199,6 +199,7 @@ func TestABusyTerminalGetsTheRestOfTheSequenceNeverHalfOfIt(t *testing.T) {
 	var got bytes.Buffer
 	read := make(chan struct{})
 	go func() {
+		// sleep unmarked: the notice's first write finds the terminal full, with no record of it
 		time.Sleep(200 * time.Millisecond) // the notice's first write finds the terminal full
 		buffer := make([]byte, 4096)
 		deadline := time.Now().Add(5 * time.Second)

@@ -163,9 +163,10 @@ func noNetForwarded(t *testing.T, lane string, run func(args []string, extra ...
 	}
 	once("start", start(), lane, "forwarded to box2")
 	once("send --no-wait", task(), lane, "No wait is armed: lane wait "+lane+", or lane watch.")
-	once("wait timed out", run([]string{"wait", lane, "--foreground", "--timeout-min", "0.05"}, working), lane,
+	// the shortest windows: their timeout is the outcome under test, not its length
+	once("wait timed out", run([]string{"wait", lane, "--foreground", "--timeout-min", "0.02"}, working), lane,
 		"timed out")
-	once("watch timed out", run([]string{"watch", lane, "--foreground", "--timeout-min", "0.05"}, working), "",
+	once("watch timed out", run([]string{"watch", lane, "--foreground", "--timeout-min", "0.02"}, working), "",
 		"no event from "+lane)
 }
 

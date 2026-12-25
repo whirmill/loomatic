@@ -17,6 +17,7 @@ func TestReleasingTheLastStopHandlerEndsItsSignalLoop(t *testing.T) {
 		release()
 	}
 	var stacks string
+	// sleep poll: until the signal loop ended
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		buffer := make([]byte, 1<<20)
 		stacks = string(buffer[:runtime.Stack(buffer, true)])

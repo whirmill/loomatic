@@ -37,7 +37,7 @@ func TestStatusFlagsOnlyWhatTheCoordinatorWasNotTold(t *testing.T) {
 	if sent := l.lane([]string{"send", "lane-t", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond) // sleep mtime: a later mtime than the send's (a sub-second clock)
 	os.WriteFile(result, []byte("RESULT: done\n"), 0o644)
 	if told := l.lane([]string{"wait", "lane-t"}); !strings.Contains(told.stdout, "ends with 'RESULT: done'") {
 		t.Fatal(told)
@@ -119,7 +119,7 @@ func TestTheDocumentedJqRecipeShowsALanesTimelineAndADaysStarts(t *testing.T) {
 	held := map[string]any{}
 	json.Unmarshal([]byte(fileText(lanes+"/lane-y/.meta/assignment.json")), &held)
 	result := held["result_path"].(string)
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond) // sleep mtime: a later mtime than the send's (a sub-second clock)
 	os.WriteFile(result, []byte("secret body line\nRESULT: done\n"), 0o644)
 	if waited := l.lane([]string{"wait", "lane-y", "--timeout-min", "0.5"}); !strings.Contains(waited.stdout, "RESULT: done") {
 		t.Fatal(waited)
