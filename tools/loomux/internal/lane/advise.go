@@ -8,6 +8,7 @@ package lane
 // moves it on, and `lane status` counts what is left.
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -105,10 +106,12 @@ func shippedTold(lane string) int {
 	return int(number)
 }
 
-// Untold is what an advisor lane's caller was not told yet: its checkpoints by kind, and their total.
+// Untold is what an advisor lane's caller was not told yet: its checkpoints by kind, and their total; Log is how many
+// checkpoints the lane's log held when they were counted (the same read).
 type Untold struct {
 	Kinds map[string]int
 	Total int
+	Log   int
 }
 
 // UntoldAdvice is what of advisor lane who was not told yet: every checkpoint after its told cursor.
@@ -116,13 +119,29 @@ func UntoldAdvice(lane, who string) Untold {
 	untold := Untold{Kinds: map[string]int{}}
 	func() {
 		defer recoverLane()
-		kinds, _ := jsonvalue.List(CheckpointNews(AdviseSpec(lane, who)).Value("kinds"))
+		news := CheckpointNews(AdviseSpec(lane, who))
+		kinds, _ := jsonvalue.List(news.Value("kinds"))
 		for _, kind := range kinds {
 			untold.Kinds[jsonvalue.Str(kind)]++
 			untold.Total++
 		}
+		if log, ok := jsonvalue.Int(news.Value("log")); ok {
+			untold.Log = int(log)
+		}
 	}()
 	return untold
+}
+
+// Counted is untold counted by kind ("2 decision(s)"): AdviseKinds' order, then any other kind, so that it names every
+// one Total counts.
+func (untold Untold) Counted() []string {
+	counted := []string{}
+	for _, kind := range append(append([]string{}, AdviseKinds...), untold.otherKinds()...) {
+		if count := untold.Kinds[kind]; count > 0 {
+			counted = append(counted, fmt.Sprintf("%d %s(s)", count, kind))
+		}
+	}
+	return counted
 }
 
 // CallerWait is a live wait or watch armed on advisor lane here that tells who the checkpoint recorded next (#509

@@ -827,7 +827,10 @@ topologies:
   result file. When the user decides something the coordinator must know, it runs `lane checkpoint --kind decision`;
   if that says no wait is armed, it tells the user, with the count it prints of the checkpoints the coordinator was
   not told yet; the coordinator's `lane status` shows `not told yet: N decision(s)` and, with nothing armed on the
-  lane, `[ADVICE NOT TOLD]` until a wait or watch delivers them. Reading them (`lane checkpoints`, `lane status`)
+  lane, `[ADVICE NOT TOLD]` until a wait or watch delivers them. On Herdr, [laneguard](#lane-on-herdr) also notifies
+  once the advisor's pane settles with untold checkpoints and no wait or watch of its coordinator on it, naming the
+  coordinator's pane, the lane and the count, once per untold set (#532); a notice wakes nobody, and Rex has no such
+  notice ([its declared gap](#lanes-nobody-waits-on-on-rex)). Reading them (`lane checkpoints`, `lane status`)
   tells nothing; a wait or watch delivers every untold one at once, a burst recorded after the last watch ended
   included (#507). Only when the user, in a turn they started, explicitly asks it to send the coordinator a message,
   it runs `lane checkpoint --kind message`: their request quoted, then the message; never on its own initiative.
@@ -1403,6 +1406,12 @@ next `send`, `wait` or `watch`. The [autoname plugin](herdr.md#naming-every-root
 
 - a lane with no armed wait that turns `blocked` (with the command to read it and to re-arm), or settles with a fresh
   `RESULT:` line no wait delivered ("a result nobody is waiting for", once; recorded `announced`);
+- an [advisor lane](#advisors) that settles with checkpoints its coordinator was not told (the count `lane status`
+  marks `[ADVICE NOT TOLD]`) and no wait or watch of that coordinator on it, another caller's or a settling one not
+  counting (#532): one notice naming the coordinator's pane, the lane, the untold count by kind and `lane watch --mine`,
+  once per untold set (claimed by `<lane>/.meta/advice-notice-<coordinator>-<log>`, the log's checkpoint count); a
+  checkpoint added untold, after a delivery too, makes a new set. Not for a coordinator on another machine, which keeps
+  the told cursor, nor an owner-facing lane;
 - a coordinator pane idle, after `LANE_GUARD_SETTLE_S`, with lanes no wait covers: once per idle spell, naming them and
   `lane watch <lanes…>` (a remote lane is "state not known here");
 - a coordinator pane that exits with open lanes, which the next coordinator's `lane status` lists as orphans;
