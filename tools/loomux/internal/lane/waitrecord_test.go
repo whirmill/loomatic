@@ -58,11 +58,9 @@ func checkpointLine(e *engine, lane, text string) {
 	appendLine(path, string(data))
 }
 
-// setAgent sets the pane's agent state on the fake, under its pane lock: a background run may be reading it (#517).
+// setAgent sets the pane's agent state on the fake, under its lock: a background run may be reading it (#517).
 func (e *engine) setAgent(pane, state string) {
-	e.fake.panes.Lock()
-	defer e.fake.panes.Unlock()
-	e.table(pane).Agent = strPtr(state)
+	e.setPane(pane, func(p *fakes.Pane) { p.Agent = strPtr(state) })
 }
 
 func TestWaitRearmsTheCurrentPathAndNeverAllocates(t *testing.T) {
@@ -157,10 +155,10 @@ func TestANewSendClearsAnnouncedAndDelivered(t *testing.T) {
 		settle := func(path string) []string {
 			os.WriteFile(path, []byte(waitResult), 0o644)
 			e.setAgent(pane, "idle")
-			e.fake.Notices = nil
+			e.fake.resetNotices()
 			Hook(e.fake, "pane.agent_status_changed", pane, "idle")
 			var titles []string
-			for _, notice := range e.fake.Notices {
+			for _, notice := range e.fake.noticeList() {
 				titles = append(titles, notice.Title)
 			}
 			return titles

@@ -37,7 +37,7 @@ func TestGenericStartOpensTheLanesPaneStartsItsAgentAndRecordsItsBackend(t *test
 		if code != 0 || pane == "" || strings.Join(calls, "|") != "resolve_workspace work|open_lane lane-s ws1|start_agent lane-s claude "+
 			pane || !strings.Contains(out, "started lane-s: tab tab-"+pane+", pane "+pane+", claude in "+real) ||
 			record.Value("pane_id") != pane || record.Value("workspace_id") != "ws1" || record.Value("backend") != backend ||
-			deref(e.table(pane).Kind) != "claude" || e.table(pane).Argv[0] != "claude" {
+			deref(e.paneView(pane).Kind) != "claude" || e.paneView(pane).Argv[0] != "claude" {
 			t.Fatalf("%d %s %s %v", code, out, errs, calls)
 		}
 	})
@@ -53,7 +53,7 @@ func TestGenericStartOnAStartupDialogExits3AndKeepsTheLaneToReadIt(t *testing.T)
 			read = "herdr agent read lane-s --source recent-unwrapped"
 		}
 		if code != 3 || !strings.Contains(errs, "lane start: lane-s ("+pane+") stopped on a dialog at startup: read it in full with "+
-			read) || e.table(pane) == nil || e.startRecord("lane-s").Value("pane_id") != pane {
+			read) || e.paneView(pane) == nil || e.startRecord("lane-s").Value("pane_id") != pane {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}
 	})
@@ -64,7 +64,7 @@ func TestGenericSendSubmitsThePromptToTheLanesAgentAndRecordsIt(t *testing.T) {
 		pane := e.lane("lane-a", "idle")
 		code, out, errs := e.run("send", "lane-a", "do the task", "--no-wait")
 		record, _ := e.assignment(pane, "lane-a")
-		if code != 0 || strings.Join(e.table(pane).Prompts, "|") != "do the task" || !e.called("submit", "lane-a") ||
+		if code != 0 || strings.Join(e.paneView(pane).Prompts, "|") != "do the task" || !e.called("submit", "lane-a") ||
 			record == nil || floatOf(record.Value("sent")) <= 0 || exists(e.statePath("lane-a", ".sent")) {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}
@@ -76,7 +76,7 @@ func TestGenericSendToAnAgentOnADialogSendsNothing(t *testing.T) {
 		pane := e.lane("lane-a", "blocked", func(p *fakes.Pane) { p.Note = strPtr("trust this folder?") })
 		code, out, errs := e.run("send", "lane-a", "do the task", "--no-wait")
 		if code != 1 || !strings.Contains(errs, e.fake.label+" lane lane-a is waiting on a dialog, nothing was sent.") ||
-			len(e.table(pane).Prompts) != 0 {
+			len(e.paneView(pane).Prompts) != 0 {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}
 	})
@@ -95,7 +95,7 @@ func TestGenericSendToAGoneLaneFailsNamingIt(t *testing.T) {
 func TestGenericWaitEndsWithTheResultOnceTheAgentSettles(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-a", "working")
-		e.table(pane).Steps = []string{"idle"}
+		e.setPane(pane, func(p *fakes.Pane) { p.Steps = []string{"idle"} })
 		result := e.assign("lane-a", "")
 		os.WriteFile(result, []byte("Done.\nRESULT: done\n"), 0o644)
 		code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05")
@@ -167,7 +167,7 @@ func TestGenericCloseClosesTheLanesPaneAndItsRecord(t *testing.T) {
 		pane := e.lane("lane-a", "idle")
 		os.WriteFile(e.result("lane-a"), []byte("RESULT: done\n"), 0o644)
 		code, out, errs := e.run("close", "lane-a")
-		if code != 0 || strings.TrimSpace(out) != "lane-a: pane "+pane+" closed and released" || e.table(pane) != nil ||
+		if code != 0 || strings.TrimSpace(out) != "lane-a: pane "+pane+" closed and released" || e.paneView(pane) != nil ||
 			!e.called("close_lane", pane) || e.startRecord("lane-a") != nil {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}
@@ -191,17 +191,17 @@ func TestGenericSendForegroundSubmitsAndWaitsForTheAgentToSettle(t *testing.T) {
 		pane := e.lane("lane-a", "idle")
 		e.assign("lane-a", "")
 		e.fake.onLook = func(lane string, restore bool, record *jsonvalue.Object) Look {
-			if deref(e.table(pane).Agent) != "idle" {
+			if deref(e.paneView(pane).Agent) != "idle" {
 				// sleep virtual: the agent's reply after its prompt, on the bubble's clock
 				time.Sleep(20 * time.Millisecond)
 				os.WriteFile(e.result("lane-a"), []byte("answered\nRESULT: done\n"), 0o644)
-				e.table(pane).Agent = strPtr("idle")
+				e.setPane(pane, func(p *fakes.Pane) { p.Agent = strPtr("idle") })
 			}
 			return e.fake.look(lane, restore, record)
 		}
 		code, out, errs := e.run("send", "lane-a", "quick prompt", "--foreground", "--timeout-min", "0.05")
 		order := e.calls("submit", "look")
-		if code != 0 || strings.Join(e.table(pane).Prompts, "|") != "quick prompt" || !strings.HasPrefix(out,
+		if code != 0 || strings.Join(e.paneView(pane).Prompts, "|") != "quick prompt" || !strings.HasPrefix(out,
 			e.fake.label+" lane lane-a: "+e.result("lane-a")+" ends with 'RESULT: done'.") || len(order) < 2 ||
 			!strings.HasPrefix(order[0], "submit") || !strings.HasPrefix(order[1], "look") {
 			t.Fatalf("%d %s %s %v", code, out, errs, order)
@@ -217,7 +217,7 @@ func TestGenericStatusNamesEachLanesPaneAndKindAndListsNoneOnceClosed(t *testing
 		if code != 0 || len(rows) != 1 || rows[0]["lane"] != "lane-a" || rows[0]["pane_id"] != pane || rows[0]["kind"] != "claude" {
 			t.Fatal(out)
 		}
-		e.table(pane).Agent = strPtr("idle")
+		e.setPane(pane, func(p *fakes.Pane) { p.Agent = strPtr("idle") })
 		os.WriteFile(e.result("lane-a"), []byte("RESULT: done\n"), 0o644)
 		if code, out, errs := e.run("close", "lane-a"); code != 0 {
 			t.Fatal(out, errs)

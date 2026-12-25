@@ -102,15 +102,15 @@ func TestCallerAdvisorTellsAnAdvisorsPaneApartWhateverLoomaticLaneSays(t *testin
 		e.lane("lane-b", "idle")
 		e.startRecord("lane-b") // this engine's state, as a run reads it
 		// no advisor recorded: no multiplexer call
-		calls := len(e.fake.Calls)
-		if lane, _ := CallerAdvisor(nil); lane != "" || len(e.fake.Calls) != calls {
-			t.Fatalf("no advisor: %q, calls %v", lane, e.fake.Calls[calls:])
+		calls := len(e.fake.callList())
+		if lane, _ := CallerAdvisor(nil); lane != "" || len(e.fake.callList()) != calls {
+			t.Fatalf("no advisor: %q, calls %v", lane, e.fake.callList()[calls:])
 		}
 		pane := advisorLane(e, "adv-a", "idle")
 		e.startRecord("adv-a")
 		// the coordinator's pane, an advisor recorded: one lookup, no advisor
-		if lane, _ := CallerAdvisor(nil); lane != "" || len(e.fake.Calls) == calls {
-			t.Fatalf("coordinator: %q, calls %d", lane, len(e.fake.Calls)-calls)
+		if lane, _ := CallerAdvisor(nil); lane != "" || len(e.fake.callList()) == calls {
+			t.Fatalf("coordinator: %q, calls %d", lane, len(e.fake.callList())-calls)
 		}
 		back := inLanePane(t, e, "adv-a", pane)
 		defer back()

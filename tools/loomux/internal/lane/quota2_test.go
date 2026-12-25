@@ -205,8 +205,10 @@ func TestASilentHarnessOnItsBannerFailsSetsItsMarkerAndClosesWithoutForce(t *tes
 	record := f.start("lane-c", "codex", "silent")
 	f.nameResult("lane-c", f.tmp+"/result.md")
 	f.constants["mux_lane.backend_rex.SUBMIT_S"] = 1
+	f.constants["mux_lane.config.RESUME_S"] = 0.3 // the unconfirmed send's resume guard: the silent harness never works (#523)
 	done := f.lane([]string{"send", "lane-c", "banner:" + quotaCodex, "--timeout-min", "1"})
 	delete(f.constants, "mux_lane.backend_rex.SUBMIT_S")
+	delete(f.constants, "mux_lane.config.RESUME_S")
 	found, _ := filepath.Glob(f.lanes + "/.quota/*.json")
 	marker := map[string]any{}
 	if len(found) == 1 {

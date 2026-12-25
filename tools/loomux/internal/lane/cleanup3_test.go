@@ -143,9 +143,16 @@ func TestALaneCleanupThereJudgesALinkUnderItsAdmissionLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := w.base + "/moved-feat-x"
-	run := w.forwardedCleanupDuring(map[string]any{"path": w.tree, "branch": "feat/x", "remove": false}, func() {
-		// sleep unmarked: the forwarded check polls the admission lock with no record of reaching it
-		time.Sleep(1500 * time.Millisecond) // the check reached the lock by now
+	run := w.forwardedCleanupDuring(map[string]any{"path": w.tree, "branch": "feat/x", "remove": false}, func(pid int) {
+		// the check reached the lock: it opened the lock file, then polls it (#523)
+		var failure error
+		if !waitUntil(30*time.Second, func() bool {
+			held, err := holdsOpen(pid, filepath.Join(lockDir, "lock"))
+			failure = err
+			return held || err != nil
+		}) || failure != nil {
+			t.Errorf("the forwarded check never opened the admission lock (%v)", failure)
+		}
 		if err := os.Rename(w.tree, moved); err != nil {
 			t.Error(err)
 		}
@@ -163,8 +170,9 @@ func TestALaneCleanupThereJudgesALinkUnderItsAdmissionLock(t *testing.T) {
 	}
 }
 
-// forwardedCleanupDuring is forwardedCleanup with during run while the forwarded cleanup runs.
-func (w *forwardWriter) forwardedCleanupDuring(spec map[string]any, during func()) laneRun {
+// forwardedCleanupDuring is forwardedCleanup with during run (given its process's pid) while the forwarded cleanup
+// runs.
+func (w *forwardWriter) forwardedCleanupDuring(spec map[string]any, during func(pid int)) laneRun {
 	w.t.Helper()
 	envelope, _ := json.Marshal(map[string]any{"argv": []any{"cleanup", "fix-x"}, "nonce": strings.Repeat("ab", 16),
 		"caller": map[string]any{"machine": "mac", "target": "box2"}, "payload": spec})
@@ -179,7 +187,7 @@ func (w *forwardWriter) forwardedCleanupDuring(spec map[string]any, during func(
 		if err := command.Start(); err != nil {
 			w.t.Fatal(err)
 		}
-		during()
+		during(command.Process.Pid)
 		err := command.Wait()
 		run = laneRun{0, out.String(), errOut.String()}
 		if exit, ok := err.(*exec.ExitError); ok {

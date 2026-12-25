@@ -102,6 +102,7 @@ func TestAnUnconfirmedOrLegacySubmissionKeepsThePreWait(t *testing.T) {
 	f := newRexFixture(t)
 	f.start("lane-d", "claude", "deaf")
 	f.constants["mux_lane.backend_rex.SUBMIT_S"] = 1
+	f.constants["mux_lane.config.RESUME_S"] = 0.2 // each wait's pre-wait: the resume guard, within the wait's 0.3-s timeout (#523)
 	sent := f.lane([]string{"send", "lane-d", "hello", "--no-wait"})
 	if sent.code != 0 || !strings.Contains(sent.stdout, "showed no activity") ||
 		f.assignment("lane-d")["submitted"] != "unconfirmed" {
@@ -109,7 +110,7 @@ func TestAnUnconfirmedOrLegacySubmissionKeepsThePreWait(t *testing.T) {
 	}
 	spy := f.tmp + "/spy.jsonl"
 	firstUntil := func() any {
-		f.lane([]string{"wait", "lane-d", "--foreground", "--timeout-min", "0.02"}, spyEnv+"="+spy)
+		f.lane([]string{"wait", "lane-d", "--foreground", "--timeout-min", "0.005"}, spyEnv+"="+spy)
 		rows := spied(t, spy)
 		if len(rows) == 0 {
 			t.Fatal("no call")

@@ -50,15 +50,17 @@ func (e *engine) routing(text string) {
 func (e *engine) start(checks *loginChecks, name string, flags ...string) (int, string, string) {
 	e.t.Helper()
 	e.t.Setenv("LANE_HEAVY_LANE_BUDGET", "50")
-	e.fake.Calls, checks.asked = nil, nil
+	e.fake.resetCalls()
+	checks.asked = nil
 	return e.run(append(append([]string{"start", name}, flags...), "--cwd", e.work(), "--share-cwd")...)
 }
 
 // refusedBefore is whether the start was refused naming words before any backend call, login check or record.
 func (e *engine) refusedBefore(t *testing.T, checks *loginChecks, code int, out, errs, words, lane string) {
 	t.Helper()
-	if code == 0 || !strings.Contains(errs, words) || len(e.fake.Calls) != 0 || len(checks.asked) != 0 ||
+	calls := e.fake.callList()
+	if code == 0 || !strings.Contains(errs, words) || len(calls) != 0 || len(checks.asked) != 0 ||
 		exists(e.statePath(lane, ".lane")) {
-		t.Errorf("%q: %d %s %s; calls %v, login checks %v", words, code, out, errs, e.fake.Calls, checks.asked)
+		t.Errorf("%q: %d %s %s; calls %v, login checks %v", words, code, out, errs, calls, checks.asked)
 	}
 }

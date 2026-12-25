@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 )
 
 // lanesDir is the engine's lanes directory (state.state_dir with its settings): never beside a background run.
@@ -136,8 +137,9 @@ func TestBriefRereadsTheRecordUnderTheLockAndKeepsAConcurrentChange(t *testing.T
 		if !waitUntil(15*time.Second, func() bool { found, _ := filepath.Glob(l.lanes() + "/lane-y/brief-*.md"); return len(found) > 0 }) {
 			t.Fatal("brief never wrote its file")
 		}
-		// sleep absence: brief wrote its file, then takes the lock this test holds: it would have ended by now
-		time.Sleep(time.Second)
+		// sleep absence: brief wrote its file, then takes the lock this test holds: it would have ended by now (an
+		// unlocked brief writes its record and exits within milliseconds of its file, #523)
+		time.Sleep(300 * time.Millisecond)
 		if !briefing.running() {
 			t.Fatal("brief did not wait for the lock")
 		}
@@ -270,7 +272,7 @@ func TestWatchReportsAHarnessErrorOncePerSendLikeAWait(t *testing.T) {
 		file := e.newTask("lane-f", "go")
 		e.constants(map[string]any{"mux_lane.config.WATCH_POLL_S": 0.2})
 		t.Setenv("LANE_IDLE_GRACE_S", "600")
-		e.table(pane).Screen = harnessError
+		e.setPane(pane, func(p *fakes.Pane) { p.Screen = harnessError })
 		code, out, errs := e.run("watch", "lane-f", "--timeout-min", "0.05")
 		if code != 0 || !strings.Contains(out, e.fake.label+" lane lane-f settled on a harness error before "+file+
 			" ended with a RESULT: line: '■ stream error: unexpected status 401 Unauthorized'.") ||
@@ -297,11 +299,11 @@ func TestStatusShowsTheEnginesSituation(t *testing.T) {
 			!strings.Contains(text, "idle (quiet)  wait none") {
 			t.Fatal(text)
 		}
-		e.table(pane).Screen = harnessError
+		e.setPane(pane, func(p *fakes.Pane) { p.Screen = harnessError })
 		if situation := e.statusRows()["lane-q"]["situation"]; situation != "failed" {
 			t.Fatal(situation)
 		}
-		e.table(pane).Screen = ""
+		e.setPane(pane, func(p *fakes.Pane) { p.Screen = "" })
 		os.WriteFile(file, []byte("RESULT: done\n"), 0o644)
 		if situation := e.statusRows()["lane-q"]["situation"]; situation != "result" {
 			t.Error(situation)

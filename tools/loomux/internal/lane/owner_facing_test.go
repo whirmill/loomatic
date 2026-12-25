@@ -114,8 +114,8 @@ func TestAnOwnerFacingCoordinatorsBriefTellsItToAskTheOwner(t *testing.T) {
 			t.Errorf("%s\n%s", out, text)
 		}
 		if code, sent, errs := e.run("send", "own-a", "--brief", "--no-wait"); code != 0 ||
-			len(e.table(pane).Prompts) != 1 || !strings.Contains(e.table(pane).Prompts[0], "You are a delegated root "+started) {
-			t.Errorf("sent: %d %s %s %v", code, sent, errs, e.table(pane).Prompts)
+			len(e.paneView(pane).Prompts) != 1 || !strings.Contains(e.paneView(pane).Prompts[0], "You are a delegated root "+started) {
+			t.Errorf("sent: %d %s %s %v", code, sent, errs, e.paneView(pane).Prompts)
 		}
 		// a coordinator lane that answers to its coordinator keeps every line
 		e.lane("sub-a", "idle")
@@ -347,7 +347,7 @@ func TestARerouteKeepsAnOwnerFacingCoordinatorLaneOwnerFacing(t *testing.T) {
 			t.Fatalf("%d %s %s %v", code, out, errs, record)
 		}
 		// its brief is sent again as an owner-facing lane's, and nobody is told to wait on it
-		prompts := e.table(e.fake.NamedAgent("own-a")).Prompts
+		prompts := e.paneView(e.fake.NamedAgent("own-a")).Prompts
 		if len(prompts) != 1 || !strings.HasPrefix(prompts[0], "You are a delegated root started by pane "+e.fake.Own+
 			", which advises; you answer to the owner. Read and follow ") || !strings.Contains(prompts[0], "you are its restart on another route") {
 			t.Errorf("prompts %q", prompts)
@@ -431,7 +431,7 @@ func TestOnlyAnOwnerFacingLanesEnvironmentSaysItReportsToTheOwner(t *testing.T) 
 		checks := e.logins()
 		marker := func(lane string) (string, bool) {
 			t.Helper()
-			env := e.table(e.fake.NamedAgent(lane)).Env
+			env := e.paneView(e.fake.NamedAgent(lane)).Env
 			if env["LOOMATIC_LANE"] != lane {
 				t.Fatalf("%s: environment %v", lane, env)
 			}

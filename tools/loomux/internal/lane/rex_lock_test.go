@@ -234,7 +234,8 @@ func TestRexSigtermMidFlushWaitAndWatchPreservesDeliveredAndNoEndedStopped(t *te
 			t.Fatalf("%s: %q", mode, line)
 		}
 		command.Process.Signal(syscall.SIGTERM)
-		// sleep unmarked: the SIGTERM reached the flush blocked on the lock, with no record of it
+		// sleep unmarked: the SIGTERM reached the flush blocked on the lock: its handling writes nothing while the lock
+		// is held, so no record can say it ran (a production marker would)
 		time.Sleep(150 * time.Millisecond)
 		holder.release()
 		rest := new(strings.Builder)

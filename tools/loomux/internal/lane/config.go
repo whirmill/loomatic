@@ -6,6 +6,7 @@ package lane
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -14,7 +15,6 @@ import (
 )
 
 const (
-	ResumeMS        = 20_000
 	FilePollMS      = 5_000 // without the event bus only
 	ErrorTail       = 6     // error markers count only on the last few screen lines
 	ScreenTail      = 12
@@ -49,6 +49,9 @@ var (
 	CheckpointBackstopS float64
 	WatchPollS          float64
 	WatchTickS          float64
+	// ResumeMS is the unconfirmed send's resume guard (ResumeHold, the wait's pre-wait for work): RESUME_S (20) of
+	// the test seam, in milliseconds; 20 s before the first loadConfig.
+	ResumeMS = 20_000
 )
 
 // loadConfig reads the settings (a value that is not a number is Python's import-time ValueError).
@@ -81,6 +84,7 @@ func loadConfig() error {
 	CheckpointBackstopS = shared.ConstantFloat("mux_lane.config.CHECKPOINT_BACKSTOP_S", 15.0)
 	WatchPollS = shared.ConstantFloat("mux_lane.config.WATCH_POLL_S", 5.0)
 	WatchTickS = shared.ConstantFloat("mux_lane.config.WATCH_TICK_S", 10.0)
+	ResumeMS = int(math.Round(shared.ConstantFloat("mux_lane.config.RESUME_S", 20.0) * 1000))
 	loadBackendConfig()
 	return err
 }

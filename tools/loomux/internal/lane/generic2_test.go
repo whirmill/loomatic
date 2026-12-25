@@ -38,14 +38,14 @@ func TestGenericPlainSendToABarePaneRecordsItsAssignment(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
 		pane := e.editor("editor")
 		before := float64(time.Now().UnixNano()) / 1e9
-		if code, out, errs := e.run("send", pane, "hello", "--no-wait"); code != 0 || strings.Join(e.table(pane).Prompts, "|") != "hello" {
+		if code, out, errs := e.run("send", pane, "hello", "--no-wait"); code != 0 || strings.Join(e.paneView(pane).Prompts, "|") != "hello" {
 			t.Fatal(out, errs)
 		}
 		record, directory := e.assignment(pane, "")
 		after := float64(time.Now().UnixNano()) / 1e9
 		if record == nil || filepath.Dir(directory) != e.base+"/state/lane/.pane" || record.Value("target") != pane ||
 			record.Value("provider") != e.name || record.Value("server") != "fake:server-1" || record.Value("pane") != pane ||
-			record.Value("instance") != fmt.Sprintf("fake-%d", e.table(pane).Instance) || record.Value("send_id") == "" ||
+			record.Value("instance") != fmt.Sprintf("fake-%d", e.paneView(pane).Instance) || record.Value("send_id") == "" ||
 			record.Value("result_path") != nil || floatOf(record.Value("sent")) < before || floatOf(record.Value("sent")) > after ||
 			record.Value("submitted") != "working" || e.startRecord(pane) != nil {
 			t.Fatalf("%v", record)
@@ -124,14 +124,14 @@ func TestGenericBriefIsConsumedOnce(t *testing.T) {
 			t.Fatal(out, errs)
 		}
 		first, _ := e.assignment(pane, "lane-a")
-		if first == nil || first.Value("result_path") != result || len(e.table(pane).Prompts) != 1 {
+		if first == nil || first.Value("result_path") != result || len(e.paneView(pane).Prompts) != 1 {
 			t.Fatalf("%v", first)
 		}
 		e.idle(pane)
 		code, out, errs := e.run("send", "lane-a", "--brief", "--no-wait")
 		again, _ := e.assignment(pane, "lane-a")
 		if code != 2 || !strings.Contains(errs, fmt.Sprintf("--brief: the brief was sent already (send %s, result %s)",
-			first.Value("send_id"), result)) || len(e.table(pane).Prompts) != 1 || jsonvalue.Dump(again) != jsonvalue.Dump(first) {
+			first.Value("send_id"), result)) || len(e.paneView(pane).Prompts) != 1 || jsonvalue.Dump(again) != jsonvalue.Dump(first) {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
 	})
@@ -148,7 +148,7 @@ func TestGenericABriefWhoseResultFileIsThereIsRefusedBeforeAnyRecord(t *testing.
 		}
 		code, out, errs := e.run("send", "lane-a", "--brief", "--no-wait")
 		record, _ := e.assignment(pane, "lane-a")
-		if code != 2 || !strings.Contains(errs, result+" is already used") || len(e.table(pane).Prompts) != 0 || record != nil {
+		if code != 2 || !strings.Contains(errs, result+" is already used") || len(e.paneView(pane).Prompts) != 0 || record != nil {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
 	})
@@ -172,7 +172,7 @@ func TestGenericAnAlreadyUsedResultPathIsRefused(t *testing.T) {
 		code, out, errs := e.run("send", "lane-a", "--brief", "--no-wait")
 		kept, _ := e.assignment(pane, "lane-a")
 		if code != 2 || !strings.Contains(errs, used+" is already used") || !strings.Contains(errs, "send --new-result") ||
-			firstParts(e.table(pane).Prompts) != "task 1|task 2" || jsonvalue.Dump(kept) != jsonvalue.Dump(current) {
+			firstParts(e.paneView(pane).Prompts) != "task 1|task 2" || jsonvalue.Dump(kept) != jsonvalue.Dump(current) {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
 	})
@@ -203,7 +203,7 @@ func TestGenericAnAddendumKeepsTheAssignment(t *testing.T) {
 				t.Fatalf("%v %v", kept, cursor)
 			}
 		}
-		if prompts := e.table(pane).Prompts; strings.Join(prompts[1:], "|") != "also this|also this" {
+		if prompts := e.paneView(pane).Prompts; strings.Join(prompts[1:], "|") != "also this|also this" {
 			t.Errorf("%q", prompts)
 		}
 	})
@@ -215,7 +215,7 @@ func TestGenericAnUnsentPromptKeepsThePriorAssignment(t *testing.T) {
 		e.run("send", "bare-a", "task 1", "--no-wait", "--new-result")
 		first, directory := e.assignment(pane, "")
 		WriteCursor(directory, "block:01", first.Value("send_id"), jsonvalue.NewObject("checkpoint", 1))
-		e.table(pane).Agent, e.table(pane).Note = strPtr("blocked"), strPtr("trust this folder?")
+		e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("blocked"), strPtr("trust this folder?") })
 		var seen []*jsonvalue.Object
 		e.fake.onSubmit = func(lane, text string) (*string, string, string) {
 			if record, _ := e.assignment(pane, ""); record != nil {
@@ -275,7 +275,7 @@ func TestGenericASubmissionFailingOnceInputMayHaveEnteredKeepsTheNewAssignment(t
 		if code != 1 || !strings.Contains(errs, "it may still have been delivered") || record.Value("submitted") != "unconfirmed" ||
 			record.Value("result_path") == nil || record.Value("result_path") == first.Value("result_path") ||
 			record.Value("send_id") == first.Value("send_id") || cursor.Len() != 0 ||
-			firstParts(e.table(pane).Prompts) != "task 1|task 2" {
+			firstParts(e.paneView(pane).Prompts) != "task 1|task 2" {
 			t.Errorf("%d %s %s %v", code, out, errs, record)
 		}
 	})
