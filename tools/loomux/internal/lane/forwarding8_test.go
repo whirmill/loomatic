@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -72,11 +71,7 @@ func TestTheParentSeesWakesForAndCascadeClosesItsForwardedChild(t *testing.T) {
 	watch.Env = p.env(append(p.subEnv, "FAKE_STATE=working")...)
 	var out strings.Builder
 	watch.Stdout = &out
-	watch.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := watch.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { syscall.Kill(-watch.Process.Pid, syscall.SIGKILL) })
+	held := p.startHeld(watch)
 	if !waitUntil(15*time.Second, func() bool { return armedThere(p.peer, "child-x", "child-x") > 0 }) {
 		t.Fatal("the watch on child-x never armed there")
 	}
@@ -86,9 +81,7 @@ func TestTheParentSeesWakesForAndCascadeClosesItsForwardedChild(t *testing.T) {
 	if asked.code != 0 {
 		t.Fatal(asked)
 	}
-	timer := time.AfterFunc(60*time.Second, func() { syscall.Kill(-watch.Process.Pid, syscall.SIGKILL) })
-	watch.Wait()
-	timer.Stop()
+	held.wait(60 * time.Second)
 	if !strings.Contains(out.String(), "which base?") {
 		t.Fatal(out.String())
 	}
