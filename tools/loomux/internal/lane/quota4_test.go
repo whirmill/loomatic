@@ -297,6 +297,7 @@ func TestCodexsStaleOrInconsistentRateLimitsHoldUntilCleared(t *testing.T) {
 // agy's recorded usage with its Gemini 5-hour bucket spent: the marker holds exactly until that bucket's reset, not
 // the duration the message states from when it was read (step 1's 5h34m51s from now).
 func TestAgysUsageSetsTheMarkerAtItsSpentBucketsReset(t *testing.T) {
+	osTest(t, "a fake agy script it wrote runs as the structured source's child")
 	s := newSourceFixture(t)
 	fiveHours, _ := s.agyUsage(map[string]float64{"gemini-5h": 0}, "")
 	text, marker := s.agyFailed(agyNeon)
@@ -311,6 +312,7 @@ func TestAgysUsageSetsTheMarkerAtItsSpentBucketsReset(t *testing.T) {
 
 // Both Gemini buckets spent: the weekly reset, the later, holds the route; each limit keeps its own.
 func TestAgysTwoSpentBucketsHoldUntilTheLaterReset(t *testing.T) {
+	osTest(t, "a fake agy script it wrote runs as the structured source's child")
 	s := newSourceFixture(t)
 	fiveHours, weekly := s.agyUsage(map[string]float64{"gemini-5h": 0, "gemini-weekly": 0}, "")
 	_, marker := s.agyFailed(agyNeon)
@@ -324,6 +326,7 @@ func TestAgysTwoSpentBucketsHoldUntilTheLaterReset(t *testing.T) {
 // The models agy's usage lists in one group share its buckets: a spent bucket of the Gemini group is marked on every
 // routing-table agy route whose model that group lists (as `agy models` names it), never on the other group's.
 func TestAgysGroupRoutesShareItsSpentBuckets(t *testing.T) {
+	osTest(t, "a fake agy script it wrote runs as the structured source's child")
 	s := newSourceFixture(t)
 	fiveHours, _ := s.agyUsage(map[string]float64{"gemini-5h": 0}, "")
 	os.MkdirAll(filepath.Dir(TablePath()), 0o755)
@@ -353,6 +356,7 @@ func TestAgysGroupRoutesShareItsSpentBuckets(t *testing.T) {
 // agy's usage not here or not readable (agy not installed, its usage command failing, a model `agy models` does not
 // list): the message decides, through step 1's template (its 5h34m51s from now).
 func TestAgysUnreadableUsageFallsBackToItsMessagesTemplate(t *testing.T) {
+	osTest(t, "a fake agy script it wrote runs as the structured source's child")
 	for _, test := range []struct {
 		name, model, failing, why string
 		install                   bool
@@ -380,6 +384,7 @@ func TestAgysUnreadableUsageFallsBackToItsMessagesTemplate(t *testing.T) {
 // bucket without a reset, one already reset (stale) or one beyond its own window (inconsistent): held until cleared,
 // loudly, its message kept, never the template's reset.
 func TestAgysUsageWithoutASpentBucketHoldsUntilCleared(t *testing.T) {
+	osTest(t, "a fake agy script it wrote runs as the structured source's child")
 	for _, test := range []struct {
 		name      string
 		remaining map[string]float64
@@ -411,6 +416,7 @@ func TestAgysUsageWithoutASpentBucketHoldsUntilCleared(t *testing.T) {
 
 // A start whose agy came up on its quota error reads the same source: its bucket's reset, not the message's duration.
 func TestAStartupQuotaErrorReadsTheStructuredSourceToo(t *testing.T) {
+	osTest(t, "a fake agy script it wrote runs as the structured source's child")
 	s := newSourceFixture(t)
 	fiveHours, _ := s.agyUsage(map[string]float64{"gemini-5h": 0}, "")
 	reason := QuotaOnStartup("agy-up", "agy", agyNeon, "rex", rexAgyQuota, "")
