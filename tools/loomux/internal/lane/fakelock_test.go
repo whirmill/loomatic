@@ -153,19 +153,19 @@ func scanPackage(t *testing.T, dir string) *fakeScan {
 	if len(files) == 0 {
 		t.Fatalf("no Go files in %s", dir)
 	}
-	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Types: map[ast.Expr]types.TypeAndValue{}}
+	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	importer := &sourceImporter{t: t, fset: fset, root: root, module: module, done: map[string]*types.Package{}}
 	config := types.Config{Importer: importer, Error: func(error) {}}
 	pkg, _ := config.Check(files[0].Name.Name, fset, files, info)
 	return &fakeScan{fset: fset, files: files, info: info, pkg: pkg}
 }
 
-// named is t's named type, through one pointer (nil for another type).
+// named is t's named type, through one pointer and any alias (nil for another type).
 func named(t types.Type) *types.Named {
-	if pointer, ok := t.(*types.Pointer); ok {
+	if pointer, ok := types.Unalias(t).(*types.Pointer); ok {
 		t = pointer.Elem()
 	}
-	result, _ := t.(*types.Named)
+	result, _ := types.Unalias(t).(*types.Named)
 	return result
 }
 
@@ -315,29 +315,78 @@ func (s *fakeScan) line(pos token.Pos) string {
 	return filepath.Base(position.Filename) + ":" + strconv.Itoa(position.Line)
 }
 
-// fakeLaneCallees are the methods of fakeLane (its own, not the embedded Provider's) body calls or takes as a value,
-// through any expression of type fakeLane (the receiver, an alias, a field), function literals included.
+// fakeLaneMethod is the method of fakeLane (its own, not the embedded Provider's) selector names, through any
+// expression of type fakeLane (the receiver, an alias, a field) or as a method expression ((*fakeLane).X): "" for any
+// other selector.
+func (s *fakeScan) fakeLaneMethod(selector *ast.SelectorExpr) string {
+	selection := s.info.Selections[selector]
+	if selection == nil || (selection.Kind() != types.MethodVal && selection.Kind() != types.MethodExpr) {
+		return ""
+	}
+	method, ok := selection.Obj().(*types.Func)
+	if !ok {
+		return ""
+	}
+	if receiver := method.Type().(*types.Signature).Recv(); receiver != nil && s.isFakeLane(receiver.Type()) {
+		return method.Name()
+	}
+	return ""
+}
+
+// fakeLaneCallees are the methods of fakeLane body calls or takes as a value anywhere (branches and function literals
+// included): what it may run, for re-entry.
 func (s *fakeScan) fakeLaneCallees(body *ast.BlockStmt) []string {
 	var out []string
 	ast.Inspect(body, func(node ast.Node) bool {
-		selector, ok := node.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		selection := s.info.Selections[selector]
-		if selection == nil || selection.Kind() != types.MethodVal {
-			return true
-		}
-		method, ok := selection.Obj().(*types.Func)
-		if !ok {
-			return true
-		}
-		if receiver := method.Type().(*types.Signature).Recv(); receiver != nil && s.isFakeLane(receiver.Type()) {
-			out = append(out, method.Name())
+		if selector, ok := node.(*ast.SelectorExpr); ok {
+			if method := s.fakeLaneMethod(selector); method != "" {
+				out = append(out, method)
+			}
 		}
 		return true
 	})
 	return out
+}
+
+// surelyCalled are the methods of fakeLane body calls in its own statements, whatever the path to them: not in a
+// branch, a loop, a function literal or the right of && or ||, and not a method value it only takes.
+func (s *fakeScan) surelyCalled(body *ast.BlockStmt) []string {
+	var out []string
+	for _, stmt := range body.List {
+		switch stmt.(type) {
+		case *ast.ExprStmt, *ast.AssignStmt, *ast.ReturnStmt, *ast.DeclStmt:
+		default:
+			continue
+		}
+		ast.Inspect(stmt, func(node ast.Node) bool {
+			switch node := node.(type) {
+			case *ast.FuncLit:
+				return false
+			case *ast.BinaryExpr:
+				if node.Op == token.LAND || node.Op == token.LOR {
+					ast.Inspect(node.X, func(inner ast.Node) bool { return s.calledHere(inner, &out) })
+					return false
+				}
+			}
+			return s.calledHere(node, &out)
+		})
+	}
+	return out
+}
+
+// calledHere adds the fakeLane method node calls to out: whether to look inside node.
+func (s *fakeScan) calledHere(node ast.Node, out *[]string) bool {
+	switch node := node.(type) {
+	case *ast.FuncLit:
+		return false
+	case *ast.CallExpr:
+		if selector, ok := ast.Unparen(node.Fun).(*ast.SelectorExpr); ok {
+			if method := s.fakeLaneMethod(selector); method != "" {
+				*out = append(*out, method)
+			}
+		}
+	}
+	return true
 }
 
 // rawAccesses are the selectors of a raw field (rawFakeFields) of the fake, typed (an expression of type fakeLane,
@@ -364,11 +413,14 @@ func (s *fakeScan) rawAccesses() []string {
 	return out
 }
 
-// fakeLockFindings are what breaks the lock's rules in dir's package, sorted: a member of members (the fake's backend
-// and Provider members, the stateless ones excepted) that fakeLane does not declare, or that neither takes mu as a
-// statement of its own body nor calls a member that does; a member of fakeLane that takes mu and leaves it held on a
-// path, or calls (through any expression of its type) one that may take it, directly or through its helpers; a raw
-// field of the fake reached outside fakeLane's and lockedStream's own members.
+// fakeLockFindings are what breaks the lock's rules in dir's package, sorted:
+//   - a member of members (the fake's backend and Provider members, the stateless ones excepted) that fakeLane does
+//     not declare, or that is not sure to take mu: neither a <receiver>.mu.Lock() statement of its own body nor a
+//     call, in one of its own statements, of a member sure to take it;
+//   - a method of lockedStream not sure to take mu the same way;
+//   - a method of either that takes mu and leaves it held on a path, or calls, anywhere in its body and through any
+//     expression of fakeLane's type, a member that may take it (one that takes it, or calls one that may, anywhere);
+//   - a raw field of the fake reached outside fakeLane's and lockedStream's own members.
 func fakeLockFindings(t *testing.T, dir string, members []string) []string {
 	t.Helper()
 	s := scanPackage(t, dir)
@@ -376,11 +428,17 @@ func fakeLockFindings(t *testing.T, dir string, members []string) []string {
 		t.Fatalf("%s did not type-check", dir)
 	}
 	findings := s.rawAccesses()
-	bodies := map[string]*ast.BlockStmt{}
+	bodies := map[string]*ast.BlockStmt{}  // fakeLane's methods
+	streams := map[string]*ast.BlockStmt{} // lockedStream's
 	for _, file := range s.files {
 		for _, decl := range file.Decls {
-			if function, ok := decl.(*ast.FuncDecl); ok && function.Body != nil && receiverType(function) == "fakeLane" {
-				bodies[function.Name.Name] = function.Body
+			if function, ok := decl.(*ast.FuncDecl); ok && function.Body != nil {
+				switch receiverType(function) {
+				case "fakeLane":
+					bodies[function.Name.Name] = function.Body
+				case "lockedStream":
+					streams[function.Name.Name] = function.Body
+				}
 			}
 		}
 	}
@@ -389,32 +447,52 @@ func fakeLockFindings(t *testing.T, dir string, members []string) []string {
 	}
 	locks := map[string]bool{}
 	calls := map[string][]string{}
+	sure := map[string][]string{}
 	for name, body := range bodies {
 		var why string
 		locks[name], why = s.lockOf(body)
 		if why != "" {
 			findings = append(findings, "fakeLane."+name+": "+why)
 		}
-		calls[name] = s.fakeLaneCallees(body)
+		calls[name], sure[name] = s.fakeLaneCallees(body), s.surelyCalled(body)
 	}
-	mayLock := map[string]bool{}
+	mayLock, mustLock := map[string]bool{}, map[string]bool{}
 	for changed := true; changed; {
 		changed = false
 		for name := range bodies {
 			if !mayLock[name] && (locks[name] || anyOf(calls[name], mayLock)) {
 				mayLock[name], changed = true, true
 			}
+			if !mustLock[name] && (locks[name] || anyOf(sure[name], mustLock)) {
+				mustLock[name], changed = true, true
+			}
+		}
+	}
+	reentries := func(owner string, callees []string) {
+		for _, callee := range callees {
+			if mayLock[callee] {
+				findings = append(findings, owner+" takes mu and calls fakeLane."+callee+", which may take it "+
+					"again: call the embedded Provider's member or an unlocked helper")
+			}
 		}
 	}
 	for name := range bodies {
-		if !locks[name] {
-			continue
+		if locks[name] {
+			reentries("fakeLane."+name, calls[name])
 		}
-		for _, callee := range calls[name] {
-			if mayLock[callee] {
-				findings = append(findings, "fakeLane."+name+" takes mu and calls fakeLane."+callee+", which may take it "+
-					"again: call the embedded Provider's member or an unlocked helper")
-			}
+	}
+	noLock := " does not take mu (a <receiver>.mu.Lock() statement of its own body, or a call of a member that takes " +
+		"it in one of its own statements)"
+	for name, body := range streams {
+		locked, why := s.lockOf(body)
+		switch {
+		case why != "":
+			findings = append(findings, "lockedStream."+name+": "+why)
+		case !locked && !anyOf(s.surelyCalled(body), mustLock):
+			findings = append(findings, "lockedStream."+name+noLock)
+		}
+		if locked {
+			reentries("lockedStream."+name, s.fakeLaneCallees(body))
 		}
 	}
 	for _, member := range members {
@@ -422,9 +500,8 @@ func fakeLockFindings(t *testing.T, dir string, members []string) []string {
 		case statelessProviderMembers[member] != "":
 		case bodies[member] == nil:
 			findings = append(findings, "fakeLane does not declare "+member+": the embedded Provider's runs without mu")
-		case !mayLock[member]:
-			findings = append(findings, "fakeLane."+member+" does not take mu (a <receiver>.mu.Lock() statement of "+
-				"its own body, or a call of a member that takes it)")
+		case !mustLock[member]:
+			findings = append(findings, "fakeLane."+member+noLock)
 		}
 	}
 	sort.Strings(findings)
@@ -467,12 +544,15 @@ func TestTheLaneFakeHoldsOneLock(t *testing.T) {
 }
 
 // TestTheFakeLockScanFindsEachBreak checks the scan on a package of its own, which embeds the real fakes.Provider.
-// Members: one left to the embedded Provider, one with no lock, one locking only in a function literal or in a
-// branch, one returning holding the lock, and re-entry through a helper of another receiver name or through an alias
-// of the receiver are found; a locked member calling the Provider's, one releasing before a stand-in, and an unlocked
-// one delegating to a locked one pass. Raw fields: reached through e.fake, an engine of another name, a var alias, a
-// chained alias, a *fakeLane parameter, a fresh fake, the embedded State, or a bare fakes.Provider are found; a
-// method named like a field, another type's field of that name and the fake's own members pass.
+// Members: one left to the embedded Provider, one with no lock, one locking (or calling a locked member) only in a
+// function literal or in a branch, one only taking a locked member as a value, one returning or ending its body
+// holding the lock, and re-entry through a helper of another receiver name, an alias of the receiver or a method
+// expression are found; a locked member calling the Provider's, one releasing before a stand-in, and an unlocked one
+// delegating to a locked one (by a call or a method expression) pass. lockedStream's methods: one with no lock and
+// one re-entering are found, a locked one passes. Raw fields: reached through e.fake, an engine of another name, a var
+// alias, a chained alias, a *fakeLane parameter, a type alias, a fresh fake, the embedded State, or a bare
+// fakes.Provider are found; a method named like a field, another type's field of that name and the fake's own
+// members pass.
 func TestTheFakeLockScanFindsEachBreak(t *testing.T) {
 	dir := t.TempDir()
 	writeText(t, filepath.Join(dir, "a_test.go"), "package lane\n"+
@@ -501,7 +581,18 @@ func TestTheFakeLockScanFindsEachBreak(t *testing.T) {
 		"}\n"+
 		"func (f *fakeLane) Panes(*float64) { f.mu.Lock(); defer f.mu.Unlock() }\n"+
 		"type lockedStream struct{ fake *fakeLane }\n"+
-		"func (s *lockedStream) Next() { _ = s.fake.Calls }\n") // ok: the stream's own member
+		"func (s *lockedStream) Next() { _ = s.fake.Calls }\n"+ // 28: the stream takes no lock
+		"func (s *lockedStream) Follow() { s.fake.mu.Lock(); defer s.fake.mu.Unlock(); s.fake.Locked() }\n"+ // re-entry
+		"func (s *lockedStream) Close() { s.fake.mu.Lock(); defer s.fake.mu.Unlock(); _ = s.fake.Calls }\n"+ // ok
+		"func (f *fakeLane) CallInBranch(x bool) { if x { f.Locked() }; _ = f.Order }\n"+
+		"func (f *fakeLane) CallInFuncLit() { func() { f.Locked() }(); _ = f.Order }\n"+
+		"func (f *fakeLane) MethodValue() { _ = f.Locked; _ = f.Order }\n"+ // a value it never calls
+		"func (f *fakeLane) EndHolding() {\n"+
+		"\tf.mu.Lock()\n"+
+		"\t_ = f.Order\n"+
+		"}\n"+ // 36: ends holding it
+		"func (f *fakeLane) ByExpr() { f.mu.Lock(); defer f.mu.Unlock(); (*fakeLane).Locked(f) }\n"+ // re-entry
+		"func (f *fakeLane) DelegatingByExpr() { (*fakeLane).Locked(f) }\n") // ok: a method expression
 	writeText(t, filepath.Join(dir, "b_test.go"), "package lane\n"+
 		"import \"github.com/whirmill/loomatic/tools/loomux/internal/fakes\"\n"+
 		"type engine struct{ fake *fakeLane }\n"+
@@ -520,11 +611,15 @@ func TestTheFakeLockScanFindsEachBreak(t *testing.T) {
 		"func run(eng *engine) { _ = eng.fake.Calls }\n"+ // 16: another name
 		"func reach(f *fakeLane) { _ = f.Provider.Order }\n"+ // 17: a parameter (Provider and Order)
 		"func fresh() { _ = newFakeProvider().Calls }\n"+ // 18: a fresh fake
-		"func bare() { raw := fakes.New(); _ = raw.Calls }\n") // 19: the Provider alone
-	got := fakeLockFindings(t, dir, []string{"Aliased", "Branch", "Delegating", "EarlyReturn", "Locked", "Missing",
-		"Name", "Nested", "Panes", "Reentering", "Released", "Unlocked"})
+		"func bare() { raw := fakes.New(); _ = raw.Calls }\n"+ // 19: the Provider alone
+		"type laneAlias = fakeLane\n"+
+		"func aliased(a *laneAlias) { _ = a.Calls }\n") // 21: through a type alias
+	got := fakeLockFindings(t, dir, []string{"Aliased", "Branch", "ByExpr", "CallInBranch", "CallInFuncLit",
+		"Delegating", "DelegatingByExpr", "EarlyReturn", "EndHolding", "Locked", "MethodValue", "Missing", "Name",
+		"Nested", "Panes", "Reentering", "Released", "Unlocked"})
 	past := " past the fake's lock: use its locked members (paneView, setPane, callList, resetCalls, noticeList...)"
-	noLock := " does not take mu (a <receiver>.mu.Lock() statement of its own body, or a call of a member that takes it)"
+	noLock := " does not take mu (a <receiver>.mu.Lock() statement of its own body, or a call of a member that " +
+		"takes it in one of its own statements)"
 	reentry := ", which may take it again: call the embedded Provider's member or an unlocked helper"
 	want := []string{
 		"b_test.go:11: b.WorkspaceList" + past,
@@ -535,15 +630,23 @@ func TestTheFakeLockScanFindsEachBreak(t *testing.T) {
 		"b_test.go:17: f.Provider.Order" + past,
 		"b_test.go:18: newFakeProvider().Calls" + past,
 		"b_test.go:19: raw.Calls" + past,
+		"b_test.go:21: a.Calls" + past,
 		"b_test.go:6: e.fake.Calls" + past,
 		"b_test.go:8: g.Notices" + past,
 		"fakeLane does not declare Missing: the embedded Provider's runs without mu",
 		"fakeLane.Aliased takes mu and calls fakeLane.Locked" + reentry,
 		"fakeLane.Branch" + noLock,
+		"fakeLane.ByExpr takes mu and calls fakeLane.Locked" + reentry,
+		"fakeLane.CallInBranch" + noLock,
+		"fakeLane.CallInFuncLit" + noLock,
 		"fakeLane.EarlyReturn: a_test.go:16: returns holding mu",
+		"fakeLane.EndHolding: a_test.go:36: its body ends holding mu",
+		"fakeLane.MethodValue" + noLock,
 		"fakeLane.Nested" + noLock,
 		"fakeLane.Reentering takes mu and calls fakeLane.helper" + reentry,
 		"fakeLane.Unlocked" + noLock,
+		"lockedStream.Follow takes mu and calls fakeLane.Locked" + reentry,
+		"lockedStream.Next" + noLock,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
