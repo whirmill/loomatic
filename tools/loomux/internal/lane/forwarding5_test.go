@@ -5,6 +5,7 @@ package lane
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,9 +34,10 @@ func (f *forward) forwardedChildren() []string {
 	return found
 }
 
-// waitForResult runs `lane args` while the result is written once the send's record there is new and armed holds (the
-// watch armed on each machine; nil: at once), at least 1100 ms after that record (a later mtime than the send's).
-func (f *forward) waitForResult(result string, args []string, armed func() bool, extra ...string) laneRun {
+// waitForResult runs `lane args` while the result is written once the send's record there is new and armed says
+// nothing is missing (the watch armed on each machine; nil: at once; else the test fails, saying what armed says), at
+// least 1100 ms after that record (a later mtime than the send's).
+func (f *forward) waitForResult(result string, args []string, armed func() string, extra ...string) laneRun {
 	if assignmentOf(f.peer, "fix-x")["result_path"] != result {
 		f.nameResult("fix-x", result)
 	}
@@ -52,7 +54,10 @@ func (f *forward) waitForResult(result string, args []string, armed func() bool,
 		})
 		recorded := time.Now()
 		if armed != nil {
-			waitUntil(30*time.Second, armed)
+			missing := ""
+			if !waitUntil(30*time.Second, func() bool { missing = armed(); return missing == "" }) {
+				f.t.Errorf("the watch never armed: %s", missing)
+			}
 		}
 		time.Sleep(time.Until(recorded.Add(1100 * time.Millisecond))) // sleep mtime: a later mtime than the send's
 		os.WriteFile(result, []byte("findings\nRESULT: done\n"), 0o644)
@@ -62,15 +67,19 @@ func (f *forward) waitForResult(result string, args []string, armed func() bool,
 	return out
 }
 
-// watchArmedOn is whether a watch armed on each of lanes here and fix-x there (their logs say so).
-func (f *forward) watchArmedOn(lanes ...string) func() bool {
-	return func() bool {
+// watchArmedOn is what a watch over fix-x there and lanes here has not armed yet ("" once both armed): each machine's
+// child of its fan-out, by its log's line on exactly its lanes (here, the parent watch's own line names fix-x too).
+func (f *forward) watchArmedOn(lanes ...string) func() string {
+	return func() string {
 		for _, lane := range lanes {
-			if !strings.Contains(fileText(f.lanes+"/"+lane+"/.meta/log"), "watch armed lanes=") {
-				return false
+			if armedThere(f.lanes, lane, lanes...) == 0 {
+				return fmt.Sprintf("this machine's on %v; %s's log:\n%s", lanes, lane, fileText(f.lanes+"/"+lane+"/.meta/log"))
 			}
 		}
-		return strings.Contains(fileText(f.peer+"/fix-x/.meta/log"), "watch armed lanes=fix-x ")
+		if armedThere(f.peer, "fix-x", "fix-x") == 0 {
+			return "box2's on fix-x; its log there:\n" + fileText(f.peer+"/fix-x/.meta/log")
+		}
+		return ""
 	}
 }
 
