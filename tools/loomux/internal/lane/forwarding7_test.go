@@ -281,14 +281,14 @@ func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
 	state := keptState(t)
 	os.MkdirAll(state+"/lane/fix-x/.meta", 0o755)
 	writeJSONFile(t, state+"/lane/fix-x/.meta/forward.json", map[string]any{"machine": "box2", "pane_id": "w1:p2", "backend": "herdr", "target": "me@box"})
-	answered := state + "/here-x.answered"
 	local := state + "/local"
 	remote := state + "/remote"
 	writeScript(t, local, "#!/bin/sh\nread line\nnonce=$(printf '%s' \"$line\" | sed 's/.*\"nonce\": *\"\\([0-9a-f]*\\)\".*/\\1/')\n"+
-		"echo 'lane watch: here-x: RESULT: done'\ntouch '"+answered+"'\n"+ // before the trailer: the group ends this child at it
+		"echo 'lane watch: here-x: RESULT: done'\n"+ // before the trailer: the group ends this child at it
 		"printf '\\036lane-forwarded {\"nonce\": \"%s\", \"code\": 0, \"cursors\": {}}\\n' \"$nonce\"\n")
 	writeScript(t, remote, "#!/bin/sh\ncat > /dev/null\nexec sleep 60\n")
-	// the fan-out takes the first outcome (the local group's) right after it marks its watch settling (#523)
+	// the fan-out marks its watch settling (watchSettling(true)) right before it takes the first outcome, the local
+	// group's (ended = true, under its lock): box2's child spawns after that, a late group (#523)
 	taken := make(chan struct{})
 	var once sync.Once
 	savedSettling := watchSettling

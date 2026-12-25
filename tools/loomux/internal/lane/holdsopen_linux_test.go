@@ -6,19 +6,22 @@ import (
 	"strconv"
 )
 
-// holdsOpen is whether process pid has path open: one of its descriptors in /proc/<pid>/fd is that file. False when
-// they cannot be read (another user's process, one gone).
-func holdsOpen(pid int, path string) bool {
+// holdsOpen is whether process pid has path open: one of its descriptors in /proc/<pid>/fd is that file. Unreadable
+// /proc (or path) is an error, never a silent "not held"; a descriptor closed while it is read is skipped.
+func holdsOpen(pid int, path string) (bool, error) {
 	want, err := os.Stat(path)
 	if err != nil {
-		return false
+		return false, err
 	}
 	directory := filepath.Join("/proc", strconv.Itoa(pid), "fd")
-	entries, _ := os.ReadDir(directory)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return false, err
+	}
 	for _, entry := range entries {
 		if info, err := os.Stat(filepath.Join(directory, entry.Name())); err == nil && os.SameFile(info, want) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }

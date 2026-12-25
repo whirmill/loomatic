@@ -145,8 +145,13 @@ func TestALaneCleanupThereJudgesALinkUnderItsAdmissionLock(t *testing.T) {
 	moved := w.base + "/moved-feat-x"
 	run := w.forwardedCleanupDuring(map[string]any{"path": w.tree, "branch": "feat/x", "remove": false}, func(pid int) {
 		// the check reached the lock: it opened the lock file, then polls it (#523)
-		if !waitUntil(30*time.Second, func() bool { return holdsOpen(pid, filepath.Join(lockDir, "lock")) }) {
-			t.Error("the forwarded check never opened the admission lock")
+		var failure error
+		if !waitUntil(30*time.Second, func() bool {
+			held, err := holdsOpen(pid, filepath.Join(lockDir, "lock"))
+			failure = err
+			return held || err != nil
+		}) || failure != nil {
+			t.Errorf("the forwarded check never opened the admission lock (%v)", failure)
 		}
 		if err := os.Rename(w.tree, moved); err != nil {
 			t.Error(err)

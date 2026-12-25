@@ -6,6 +6,7 @@ package lane
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -83,7 +84,7 @@ func loadConfig() error {
 	CheckpointBackstopS = shared.ConstantFloat("mux_lane.config.CHECKPOINT_BACKSTOP_S", 15.0)
 	WatchPollS = shared.ConstantFloat("mux_lane.config.WATCH_POLL_S", 5.0)
 	WatchTickS = shared.ConstantFloat("mux_lane.config.WATCH_TICK_S", 10.0)
-	ResumeMS = int(shared.ConstantFloat("mux_lane.config.RESUME_S", 20.0) * 1000)
+	ResumeMS = int(math.Round(shared.ConstantFloat("mux_lane.config.RESUME_S", 20.0) * 1000))
 	loadBackendConfig()
 	return err
 }

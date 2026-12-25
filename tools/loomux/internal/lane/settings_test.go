@@ -297,6 +297,14 @@ func TestTheResumeGuardIs20sByDefaultAndOnlyTheTestSeamShortensIt(t *testing.T) 
 	if err := loadConfig(); err != nil || ResumeMS != 500 || held() != 500*time.Millisecond {
 		t.Errorf("with the seam: %v %v %v", err, ResumeMS, held())
 	}
+	// rounded to the millisecond, never truncated: 1.005 s is 1004.9999999999999 ms as a float
+	for seconds, want := range map[float64]int{0.29: 290, 1.005: 1005} {
+		seam = seamOf(t, map[string]any{"mux_lane.config.RESUME_S": seconds})
+		t.Setenv(gokitConstants, seam[gokitConstants])
+		if err := loadConfig(); err != nil || ResumeMS != want {
+			t.Errorf("%v s: %v %v, want %v", seconds, err, ResumeMS, want)
+		}
+	}
 }
 
 func TestTheCallBoundIsOneSettingUnderTwoNames(t *testing.T) {
