@@ -454,6 +454,7 @@ func TestAnInterruptStopsTheLocalPostMergeGroupAndFinishExits130(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan run, 1)
+	f.inStep()
 	go func() {
 		var stdout, stderr bytes.Buffer
 		code := Main([]string{"finish", "9", "--head", f.head},

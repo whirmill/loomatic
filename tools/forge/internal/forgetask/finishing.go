@@ -461,6 +461,15 @@ func (a *app) finish(repo *Repo, args *Args) ([]string, error) {
 		if pyEq(item(pr, "mergeable"), "CONFLICTING") {
 			return nil, stopf("the PR conflicts with its base")
 		}
+		if promotion || repo.Develop == "" {
+			// Into the default branch (with a develop policy only the promotion PR reaches it), before anything changes:
+			// the Project must be in step with the issues first (#520).
+			audited, err := a.finishAudit(repo, pr)
+			if err != nil {
+				return nil, err
+			}
+			lines = append(lines, audited)
+		}
 		if truthy(item(pr, "isDraft")) {
 			if _, err := a.run("", true, "gh", "pr", "ready", strconv.Itoa(args.PR), "-R", repo.Slug); err != nil {
 				return nil, err
