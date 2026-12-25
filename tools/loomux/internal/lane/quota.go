@@ -30,6 +30,9 @@ const (
 	Credit     = "credit"
 	Throttle   = "throttle"
 	Structured = "structured"
+	// SourceHold is the class of a hold until cleared a structured source's read set, contradicting the message (#514):
+	// no message's limit replaces it, only the owner or a newer read of that source stating a reset (#529 review, B2).
+	SourceHold = "source-hold"
 	Screen     = "screen"
 )
 
@@ -278,13 +281,42 @@ func replacesItsHold(kept, limit *jsonvalue.Object) bool {
 	return kept.Value("until") == nil && floatOf(limit.Value("set")) >= floatOf(kept.Value("set"))
 }
 
+// liftedHolds are kept without the source holds (SourceHold) a newer read of the same source in incoming lifts: one
+// that states a reset (#529 review, B2), of what the source said no earlier than the hold's (`observed`: Codex's
+// snapshot when Codex recorded it, not when lane read it, round 2; a hold without it, its `set`). A read without
+// `observed` (a Codex snapshot without a readable timestamp) lifts none. Nothing else lifts them: not a message's
+// reset, nor another source's.
+func liftedHolds(kept, incoming []*jsonvalue.Object) []*jsonvalue.Object {
+	read := map[string]float64{}
+	for _, limit := range incoming {
+		seen, known := jsonvalue.Float(limit.Value("observed"))
+		if source := limit.Str("source"); source != "" && known && limit.Value("until") != nil &&
+			!jsonvalue.Eq(limit.Value("cls"), SourceHold) {
+			read[source] = max(read[source], seen)
+		}
+	}
+	var out []*jsonvalue.Object
+	for _, limit := range kept {
+		held, known := jsonvalue.Float(limit.Value("observed"))
+		if !known {
+			held = floatOf(limit.Value("set"))
+		}
+		if newer, ok := read[limit.Str("source")]; ok && jsonvalue.Eq(limit.Value("cls"), SourceHold) && newer >= held {
+			continue
+		}
+		out = append(out, limit)
+	}
+	return out
+}
+
 // MergeMarker is incoming kept with the limits of the route's marker here not yet reset (existing, nil for none): one
 // per limit (a short window, a weekly quota...), the later reset of the same one, but a newer message's stated reset
 // replaces the same limit's hold until cleared (replacesItsHold); its until is the latest of them, so while both a short
 // window and a weekly limit are spent the later reset wins (#480).
 func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Object {
 	var limits []*jsonvalue.Object
-	for _, limit := range append(markerLimits(existing, at), markerLimits(incoming, at)...) {
+	for _, limit := range append(liftedHolds(markerLimits(existing, at), markerLimits(incoming, at)),
+		markerLimits(incoming, at)...) {
 		same := -1
 		for index, kept := range limits {
 			if jsonvalue.Eq(kept.Value("cls"), limit.Value("cls")) {
@@ -332,6 +364,12 @@ func MergeMarker(existing, incoming *jsonvalue.Object, at float64) *jsonvalue.Ob
 func WriteLimit(kind, model, class string, until *float64, how, message string, fields ...any) (*jsonvalue.Object,
 	string, error) {
 	at := now()
+	return WriteLimits(kind, model, []*jsonvalue.Object{quotaLimit(class, until, how, message, at)}, at, fields...)
+}
+
+// quotaLimit is one limit as a marker records it (until nil: until cleared; message: the harness's, kept on a limit
+// held until cleared).
+func quotaLimit(class string, until *float64, how, message string, at float64) *jsonvalue.Object {
 	var untilValue any
 	if until != nil {
 		untilValue = jsonvalue.Round(*until, 3)
@@ -340,7 +378,24 @@ func WriteLimit(kind, model, class string, until *float64, how, message string, 
 	if until == nil && message != "" { // why it is held until cleared, in the harness's words (its line only)
 		limit.Set("message", HeldMessage(message))
 	}
-	incoming := jsonvalue.NewObject("cls", class, "until", untilValue, "how", how, "limits", []any{limit})
+	return limit
+}
+
+// WriteLimits records the limits a quota failure reported on this route at at (one from its message, or each spent
+// limit its structured source states, #514), merged with its marker's other limits (MergeMarker): (the marker written,
+// the how its until has).
+func WriteLimits(kind, model string, limits []*jsonvalue.Object, at float64, fields ...any) (*jsonvalue.Object,
+	string, error) {
+	latest := limits[0]
+	items := []any{}
+	for _, limit := range limits {
+		if !later(latest, limit) {
+			latest = limit
+		}
+		items = append(items, limit)
+	}
+	incoming := jsonvalue.NewObject("cls", latest.Value("cls"), "until", latest.Value("until"), "how",
+		latest.Value("how"), "limits", items)
 	merged := MergeMarker(ActiveMarker(kind, model, &at), incoming, at)
 	held := jsonvalue.Str(merged.Value("how"))
 	var heldUntil *float64
@@ -384,6 +439,12 @@ func HoldText(marker *jsonvalue.Object) string {
 	for _, limit := range markerLimits(marker, now()) {
 		if limit.Value("until") == nil && jsonvalue.Eq(limit.Value("cls"), "mark") {
 			return fmt.Sprintf("until cleared (held until cleared by hand: %s quota clear %s lifts it)", Tool, key)
+		}
+	}
+	for _, limit := range markerLimits(marker, now()) { // its structured source contradicted the message (#514)
+		if limit.Value("until") == nil && limit.Truthy("source") {
+			return fmt.Sprintf("until cleared (%s; %s quota clear %s lifts it, %s quota mark %s --until <ISO> sets its "+
+				"reset)", jsonvalue.Str(limit.Value("how")), Tool, key, Tool, key)
 		}
 	}
 	return fmt.Sprintf("until cleared (held until cleared: no reset its message stated could be read; %s quota clear %s "+

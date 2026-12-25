@@ -290,7 +290,8 @@ func TestNoMarkerWithoutAStructuredQuotaError(t *testing.T) {
 }
 
 // TestOnlyWaitAndWatchSetMarkers: status stays read-only: only waiting.go and watching.go call QuotaOnFailure or
-// WriteMarker (through their seams), outside quota.go and quota_cli.go (their definitions and `lane quota mark`).
+// WriteMarker, WriteLimit or WriteLimits (through their seams), outside quota.go and quota_cli.go (their definitions
+// and `lane quota mark`).
 func TestOnlyWaitAndWatchSetMarkers(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
 	callers := map[string]bool{}
@@ -304,7 +305,7 @@ func TestOnlyWaitAndWatchSetMarkers(t *testing.T) {
 		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			if ident, ok := node.(*ast.Ident); ok && (ident.Name == "QuotaOnFailure" || ident.Name == "WriteMarker" ||
-				ident.Name == "WriteLimit") {
+				ident.Name == "WriteLimit" || ident.Name == "WriteLimits") {
 				callers[file] = true
 			}
 			return true
