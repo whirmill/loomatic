@@ -153,7 +153,8 @@ func scanPackage(t *testing.T, dir string) *fakeScan {
 	if len(files) == 0 {
 		t.Fatalf("no Go files in %s", dir)
 	}
-	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}}
+	info := &types.Info{Selections: map[*ast.SelectorExpr]*types.Selection{}, Defs: map[*ast.Ident]types.Object{},
+		Uses: map[*ast.Ident]types.Object{}}
 	importer := &sourceImporter{t: t, fset: fset, root: root, module: module, done: map[string]*types.Package{}}
 	config := types.Config{Importer: importer, Error: func(error) {}}
 	pkg, _ := config.Check(files[0].Name.Name, fset, files, info)
