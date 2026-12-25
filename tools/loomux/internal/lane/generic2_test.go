@@ -19,7 +19,7 @@ func (e *engine) editor(label string) string {
 	return e.fake.AddPane(label, "", func(pane *fakes.Pane) { pane.Agent = strPtr("idle") })
 }
 
-func (e *engine) idle(pane string) { e.table(pane).Agent = strPtr("idle") }
+func (e *engine) idle(pane string) { e.setAgent(pane, "idle") }
 
 func firstParts(prompts []string) string {
 	var out []string

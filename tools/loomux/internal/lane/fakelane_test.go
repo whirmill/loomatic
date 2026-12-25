@@ -38,6 +38,10 @@ type fakeLane struct {
 	onPanes        func() []*jsonvalue.Object // Panes' rows, as a test writes them (malformed ones included)
 	onEvents       func(panes []string) (provider.EventStream, error)
 	virtual        bool // on a virtual engine: its streams' Next waits on the bubble's clock (waitingStream)
+
+	// panes guards the fake's panes between a background run's reads and a test's writes beside it (setAgent, #517):
+	// look, waitState, submit, LookTime, AgentName, NamedAgent, ScreenText and ShellPID hold it (none calls another)
+	panes sync.Mutex
 }
 
 // Events is the fake's event stream, or the test's stand-in.
@@ -130,6 +134,8 @@ func (f *fakeLane) Look(lane string, restore bool, record *jsonvalue.Object) Loo
 }
 
 func (f *fakeLane) look(lane string, restore bool, record *jsonvalue.Object) Look {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	f.record("look", lane)
 	pane := f.LanePane(lane, record)
 	if pane == nil {
@@ -143,6 +149,8 @@ func (f *fakeLane) look(lane string, restore bool, record *jsonvalue.Object) Loo
 }
 
 func (f *fakeLane) LookTime(pane string) *float64 {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	if found, ok := f.Provider.Panes[pane]; ok {
 		return found.Stamp
 	}
@@ -152,6 +160,8 @@ func (f *fakeLane) LookTime(pane string) *float64 {
 func (f *fakeLane) RestoreIdentity(string, *jsonvalue.Object) bool { return false }
 
 func (f *fakeLane) AgentName(pane string) (string, error) {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	found, ok := f.Provider.Panes[pane]
 	if !ok {
 		return "", provider.Coded("no fake pane "+pane, "pane_not_found")
@@ -160,6 +170,8 @@ func (f *fakeLane) AgentName(pane string) (string, error) {
 }
 
 func (f *fakeLane) NamedAgent(name string) string {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	for _, id := range f.Order {
 		if pane := f.Provider.Panes[id]; pane.AgentName != nil && *pane.AgentName == name {
 			return id
@@ -176,6 +188,8 @@ func (f *fakeLane) WaitState(target string, until []string, timeoutMS int) (stri
 }
 
 func (f *fakeLane) waitState(target string, until []string, timeoutMS int) (string, string) {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	if until == nil {
 		f.record("wait_state", target, nil)
 	} else {
@@ -215,6 +229,8 @@ func (f *fakeLane) Submit(lane, text string) (*string, string, string) {
 }
 
 func (f *fakeLane) submit(lane, text string) (*string, string, string) {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	f.record("submit", lane)
 	pane := f.LanePane(lane, nil)
 	if pane == nil {
@@ -239,6 +255,8 @@ func (f *fakeLane) submit(lane, text string) (*string, string, string) {
 }
 
 func (f *fakeLane) ScreenText(lane string, lines int) (*string, string) {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	pane := f.LanePane(lane, nil)
 	if pane == nil {
 		return nil, "agent_not_found"
@@ -270,6 +288,8 @@ func (f *fakeLane) LaneSendKeys(target string, keys ...string) error {
 }
 
 func (f *fakeLane) ShellPID(pane string) (int, error) {
+	f.panes.Lock()
+	defer f.panes.Unlock()
 	found, ok := f.Provider.Panes[pane]
 	if !ok {
 		return 0, provider.Coded("no fake pane "+pane, "pane_not_found")
