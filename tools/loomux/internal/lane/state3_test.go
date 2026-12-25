@@ -198,6 +198,7 @@ func TestAStopSignalAfterTheOutcomeIsPrintedIsANoOpAndTheRecordIsWritten(t *test
 		}
 		command.Process.Signal(syscall.SIGTERM)
 		if holder != nil {
+			// sleep unmarked: the SIGTERM reached the process blocked on the lock, with no record of it
 			time.Sleep(100 * time.Millisecond)
 			holder.release()
 		}

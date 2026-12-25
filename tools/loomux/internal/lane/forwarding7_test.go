@@ -293,6 +293,7 @@ func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
 			return []string{local}
 		}
 		waitUntil(10*time.Second, func() bool { return exists(answered) }) // box2's group spawns its child only after that outcome
+		// sleep unmarked: the fan-out took the local outcome, a state of its own with no record
 		time.Sleep(500 * time.Millisecond)
 		return []string{remote}
 	}
@@ -323,6 +324,7 @@ func TestAGroupSpawnedAfterTheFirstOutcomeIsEndedAtOnce(t *testing.T) {
 	began := time.Now()
 	message, code, _ := FanOutWatch([]string{"fix-x", "here-x"}, 1.0)
 	stderr = keptErr
+	// a bound that is the behavior under test (#506): the late group is ended at once, not after its 60-s child
 	if time.Since(began) > 5*time.Second || code != 0 || message != "lane watch: here-x: RESULT: done" {
 		t.Fatal(time.Since(began), code, message, sink.String())
 	}

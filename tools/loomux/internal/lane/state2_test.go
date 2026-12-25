@@ -36,7 +36,7 @@ func lockHolderMain() int {
 		RecordsLocked(nil, true, func() error {
 			RecordsLocked(nil, true, func() error { appended(path, "send"); return nil })
 			os.Stdout.WriteString("held\n")
-			time.Sleep(time.Second)
+			time.Sleep(time.Second) // sleep fake: the lock holder holds the lock a second
 			appended(path, "close")
 			return nil
 		})
@@ -44,7 +44,7 @@ func lockHolderMain() int {
 		RecordsLocked(nil, true, func() error {
 			os.Stdout.WriteString("held\n")
 			bufio.NewReader(os.Stdin).ReadString('\n')
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(300 * time.Millisecond) // sleep fake: the lock holder holds the lock after its release is asked
 			return nil
 		})
 	}

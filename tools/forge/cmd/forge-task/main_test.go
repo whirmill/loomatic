@@ -62,7 +62,8 @@ func TestTheInstalledCommandNamesItself(t *testing.T) {
 	if err != nil {
 		t.Fatalf("--help: %v", err)
 	}
-	if !strings.HasPrefix(string(output), "usage: forge-task [-h] [-R REPO] {start,track,status,open,ready,finish} ...\n") {
+	if !strings.HasPrefix(string(output), "usage: forge-task [-h] [-R REPO]\n"+
+		"                  {start,track,status,open,audit,ready,finish} ...\n") {
 		t.Errorf("--help printed %q", output)
 	}
 	if strings.Contains(string(output), "__post-merge-watchdog") {

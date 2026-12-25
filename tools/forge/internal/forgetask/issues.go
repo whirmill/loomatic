@@ -323,6 +323,11 @@ func (a *app) openPR(repo *Repo, args *Args) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The issue's `start` on the Project (#520): its Status option is checked before the PR is created.
+	project, err := a.startProject(repo)
+	if err != nil {
+		return nil, err
+	}
 	if truthy(existing) {
 		pr := list(existing)[0]
 		state := "ready"
@@ -330,7 +335,8 @@ func (a *app) openPR(repo *Repo, args *Args) ([]string, error) {
 			state = "draft"
 		}
 		return []string{fmt.Sprintf("PR       #%s reused (%s): %s", str(item(pr, "number")), state,
-			str(item(pr, "url"))), fmt.Sprintf("Issue    #%d not commented again", args.Issue)}, nil
+			str(item(pr, "url"))), fmt.Sprintf("Issue    #%d not commented again", args.Issue),
+			a.markStart(repo, project, issue)}, nil
 	}
 	link := "Refs"
 	if args.Closes {
@@ -372,7 +378,8 @@ func (a *app) openPR(repo *Repo, args *Args) ([]string, error) {
 		return nil, err
 	}
 	return []string{fmt.Sprintf("PR       draft created into %s with `%s`: %s", base, link, url),
-		fmt.Sprintf("Issue    #%s commented with the PR link", str(item(issue, "number")))}, nil
+		fmt.Sprintf("Issue    #%s commented with the PR link", str(item(issue, "number"))),
+		a.markStart(repo, project, issue)}, nil
 }
 
 // tempDir is tempfile.gettempdir(): TMPDIR, TEMP or TMP when set to a directory, else /tmp.

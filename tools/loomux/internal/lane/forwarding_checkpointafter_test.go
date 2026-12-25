@@ -19,7 +19,7 @@ func TestARemoteLanesStatusOwesNoCheckpointItsDeliveredResultTold(t *testing.T) 
 	if sent := f.lane([]string{"send", "fix-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	line, _ := json.Marshal(map[string]any{"time": time.Now().Format("2006-01-02T15:04:05-0700"), "pane": "p",
 		"kind": "summary", "text": "halfway there"})
 	appendLine(f.peer+"/fix-x/.meta/checkpoints", string(line))
@@ -52,7 +52,7 @@ func TestAForwardedResultReadTellsNoCheckpointsItCannotKeepTold(t *testing.T) {
 	if sent := f.lane([]string{"send", "fix-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	line, _ := json.Marshal(map[string]any{"time": time.Now().Format("2006-01-02T15:04:05-0700"), "pane": "p",
 		"kind": "summary", "text": "halfway there"})
 	appendLine(f.peer+"/fix-x/.meta/checkpoints", string(line))
@@ -78,7 +78,7 @@ func TestARemoteLanesStatusOwesACheckpointRecordedAfterItsDeliveredResult(t *tes
 	if sent := f.lane([]string{"send", "fix-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	checkpoint := func(text string) {
 		line, _ := json.Marshal(map[string]any{"time": time.Now().Format("2006-01-02T15:04:05-0700"), "pane": "p",
 			"kind": "summary", "text": text})
@@ -121,7 +121,7 @@ func TestAnAdvisorsForwardedStatusJudgesARemoteLaneByItsCoordinatorsCursor(t *te
 	if sent := f.lane([]string{"send", "fix-x", "go", "--no-wait"}); sent.code != 0 {
 		t.Fatal(sent)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(1100 * time.Millisecond) // sleep mtime: a later mtime than the send's
 	checkpoint := func(text string) {
 		line, _ := json.Marshal(map[string]any{"time": time.Now().Format("2006-01-02T15:04:05-0700"), "pane": "p",
 			"kind": "summary", "text": text})

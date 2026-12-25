@@ -23,6 +23,8 @@ func TestUnresponsiveRexBoundsAdmissionProbesAndLockWait(t *testing.T) {
 	writeScript(t, hang, fakeWrapper("rex-hang"))
 	calls := a.base + "/rex-hang-calls.jsonl"
 	os.WriteFile(calls, nil, 0o644)
+	// a bound that is the behavior under test (#506): a rex that hangs 10 s, past lane's 2-s call bound and the 6-s
+	// lock wait, bounds each count; its seconds stay
 	a.constants["mux_lane.admission.LOCK_WAIT_S"] = 6.0
 	common := []string{"LANE_REX=" + hang, "FAKE_REX_CALLS=" + calls, "FAKE_REX_HANG_S=10.0", "LANE_CALL_S=2.0"}
 	names := []string{"herdr-hang-1", "herdr-hang-2"}

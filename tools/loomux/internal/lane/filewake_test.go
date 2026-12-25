@@ -635,6 +635,7 @@ func TestALaneWritingContinuouslyWakesItsWaitABoundedNumberOfTimes(t *testing.T)
 		for range writes { // every 5 ms for 0.5 s, no RESULT line yet
 			text += "one more line of progress\n"
 			os.WriteFile(result, []byte(text), 0o644)
+			// sleep fake: a lane writing its result file every 5 ms, the pace under test
 			time.Sleep(5 * time.Millisecond)
 		}
 		streamed := time.Since(start)

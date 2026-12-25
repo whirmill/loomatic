@@ -91,7 +91,7 @@ func TestLiveGapReplayAndRearmMatrix(t *testing.T) {
 	}
 	second := w.spawnWatch("lane-gap", "--foreground", "--timeout-min", "0.2")
 	armed(t, second, w.dir, "lane-gap")
-	time.Sleep(150 * time.Millisecond)
+	time.Sleep(150 * time.Millisecond) // sleep absence: the second watch armed: a replay would have ended it by now
 	if !second.running() {
 		t.Fatal("the watch ended while lane-gap still works")
 	}

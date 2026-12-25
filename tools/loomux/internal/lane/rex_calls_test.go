@@ -62,16 +62,16 @@ func rexRecorderMain(argv []string) int {
 		fmt.Println(`{"type": "hello"}`)
 		parent, deadline := os.Getppid(), time.Now().Add(30*time.Second)
 		for os.Getppid() == parent && time.Now().Before(deadline) {
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond) // sleep poll: the fake rex's events stream runs while its parent does
 		}
 		return 0
 	}
 	switch {
 	case mode == "hang":
-		time.Sleep(30 * time.Second)
+		time.Sleep(30 * time.Second) // sleep fake: the fake rex hangs
 	case mode == "term":
 		syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		time.Sleep(5 * time.Second)
+		time.Sleep(5 * time.Second) // sleep fake: the fake rex lingers after its own SIGTERM
 	case strings.HasPrefix(mode, "exit:"):
 		parts := strings.SplitN(mode, ":", 3)
 		os.Stderr.WriteString(parts[2])

@@ -139,11 +139,11 @@ func TestAWatchAcrossThreeSendsKeepsOneLiveRexStreamWokenByItsLines(t *testing.T
 	go func() {
 		defer close(done)
 		for _, number := range []float64{2, 3, 4} {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(300 * time.Millisecond) // sleep fake: the scripted sends' pace on the live stream
 			w.send("lane-a", number)
 			live.Push(reportLine(block, "working", rexStamp(10+int(number), 0), nil))
 		}
-		time.Sleep(300 * time.Millisecond)
+		time.Sleep(300 * time.Millisecond) // sleep fake: the scripted sends' pace on the live stream
 		os.WriteFile(w.resultOf("lane-a"), []byte("Done.\nRESULT: done\n"), 0o644)
 		w.setState(block, "idle")
 		live.Push(reportLine(block, "idle", rexStamp(20, 0), nil))

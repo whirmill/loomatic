@@ -201,7 +201,7 @@ func endProcesses(leader int, session, held bool, timeout time.Duration) error {
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("processes %v of %d still run %v after their kill", members, leader, timeout)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond) // sleep poll: until the processes ended
 	}
 }
 

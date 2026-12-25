@@ -10,6 +10,7 @@ const usageDoc = `Mechanical GitHub task steps: issue and Project status, draft 
   forge-task status <issue> <step> [--comment TEXT]
   forge-task open   --issue N --title T --body-file F [--closes] [--base BRANCH]
   forge-task ready  <pr>
+  forge-task audit  [--pr N]
   forge-task finish <pr> --head <sha> [--delete-branches] [--allow-no-checks] [--config-from-head]
                     [--archive-env | --discard-env]
 
@@ -48,13 +49,30 @@ var helpTexts = []struct{ name, text string }{
         PR for the branch is reused.
         The base is --base, else the configured ` + "`" + `develop` + "`" + ` branch, else the
         default branch (a develop -> default promotion PR is opened by hand).
-        PRs are not added to the Project.`},
+        PRs are not added to the Project; the issue is: when open creates or
+        reuses the PR, it adds issue N to the linked Project if missing and
+        sets the ` + "`" + `start` + "`" + ` status when N has no Status or the ` + "`" + `planned` + "`" + ` one
+        (any other Status is kept; move it with status). The Status option is
+        checked before the PR is created; a closed issue keeps its Status, and
+        a failure to set it is reported in its line (rerun open).`},
 	{`ready`, `ready   Run only after the user asked for review: mark the draft PR ready,
         move the issues it links to the ` + "`" + `ready` + "`" + ` status and comment the
         PR link on them. Into the configured ` + "`" + `develop` + "`" + ` branch the
         issues are those GitHub lists as closing and those the body's link
         lines name, read as finish reads them (see finish); into any other,
         those GitHub lists as closing and every ` + "`" + `Refs #N` + "`" + ` in the body.`},
+	{`audit`, `audit   Read-only: the drift between the issues and the linked Project. Each
+        open issue (at most 1000; more stops) must be on the Project with a
+        Status; no closed issue may have the Status of ` + "`" + `planned` + "`" + `, ` + "`" + `start` + "`" + `,
+        ` + "`" + `ready` + "`" + ` or ` + "`" + `integrated` + "`" + ` (before ` + "`" + `merged` + "`" + `,
+        unless it is merged's own); with --pr N, each issue PR N closes (into
+        the develop branch: each it links, as finish reads them) must be on
+        the Project. Each drift is
+        printed with its repair command (track or status) and exits 1; none
+        prints one ` + "`" + `Audit` + "`" + ` line. All the Project's items are read (paginated).
+        Without a linked Project there is nothing to audit. finish runs it
+        first into the default branch: on every PR, or with a ` + "`" + `develop` + "`" + `
+        policy on the promotion PR only.`},
 	{`finish`, `finish  Run only after the user asked to finish this PR. In order, stopping at
         the first step that needs a human:
           1. the PR targets the default branch (or the configured ` + "`" + `develop` + "`" + `
@@ -65,7 +83,10 @@ var helpTexts = []struct{ name, text string }{
              policy is read from --head instead of the default branch (same
              repo and remote required); deleteBranchOnMerge stops unless
              --delete-branches; requested changes, a required review and
-             conflicts stop;
+             conflicts stop; then audit --pr on the PR itself (without a
+             linked Project, nothing): any drift stops before anything is
+             changed (repair it, then rerun finish). With a ` + "`" + `develop` + "`" + ` policy
+             only the promotion PR is audited (see below);
           2. mark the PR ready if it is a draft;
           3. checks on the head. Without ` + "`" + `required_checks` + "`" + `: pending, failed,
              canceled or skipped stop; no checks at all stop unless

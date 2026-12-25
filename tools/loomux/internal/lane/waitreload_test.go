@@ -345,7 +345,7 @@ func twoCallersWaitOnARemoteLane(t *testing.T, lanes, lane string, callers map[s
 		}
 		waits[caller] = proc
 	}
-	time.Sleep(time.Second)
+	time.Sleep(time.Second) // sleep absence: both waits armed: a replacement would have ended one by now
 	for caller, proc := range waits {
 		if !proc.running() {
 			t.Errorf("the %s caller's wait ended: %s", caller, proc.wait(t, time.Second))

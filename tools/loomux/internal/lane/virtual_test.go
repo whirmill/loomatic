@@ -114,7 +114,7 @@ func (e *engine) counted(watcher fileWatcher) fileWatcher {
 // step moves a virtual engine's clock virtualRunStep on (no real time); nothing on the real clock.
 func (e *engine) step() {
 	if e.virtual {
-		time.Sleep(virtualRunStep)
+		time.Sleep(virtualRunStep) // sleep virtual: a virtual engine's step, on the bubble's clock
 	}
 }
 
@@ -207,6 +207,7 @@ func TestAVirtualEnginesEventStreamWaitsOnTheClockForAnEventOrItsWaker(t *testin
 		}
 		waker := provider.NewWaker()
 		stream.WakeOn(waker)
+		// sleep virtual: the waker set a second later, on the bubble's clock
 		go func() { time.Sleep(time.Second); waker.Set() }()
 		start = time.Now()
 		if event, _ := stream.Next(60); event != nil || time.Since(start) != time.Second {
@@ -230,6 +231,7 @@ func TestAVirtualEngineFreesWhatItsRunsWaitOnBeforeJoiningThem(t *testing.T) {
 		release := make(chan struct{})
 		e.fake.onWaitState = func(_ string, _ []string, timeoutMS int) (string, string) {
 			<-release
+			// sleep virtual: the provider's wait, once freed, on the bubble's clock
 			time.Sleep(time.Duration(timeoutMS) * time.Millisecond) // the provider's wait, once freed
 			return "", "timeout"
 		}
