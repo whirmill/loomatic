@@ -65,7 +65,7 @@ func (e *engine) usageOf(ev string) []*jsonvalue.Object {
 
 func (e *engine) noticeTitles() string {
 	var titles []string
-	for _, notice := range e.fake.Notices {
+	for _, notice := range e.fake.noticeList() {
 		titles = append(titles, notice.Title)
 	}
 	return strings.Join(titles, "|")
@@ -175,7 +175,7 @@ func TestOnlyAQueueThatExits0DeliversAndAnUnshownNoticeRecordsNothing(t *testing
 		queued := queueCalls(calls)
 		record, cursor = e.recordAndCursor(pane)
 		if code != 0 || len(queued) != 1 || !strings.HasPrefix(queued[0], "queue --thread t-3 --message ") ||
-			!strings.Contains(fileText(calls), "RESULT: done") || len(asked) != 0 || len(e.fake.Notices) != 0 ||
+			!strings.Contains(fileText(calls), "RESULT: done") || len(asked) != 0 || len(e.fake.noticeList()) != 0 ||
 			record.Value("announced") != nil || record.Value("delivered") != sha(path) || cursor.Value("result") != sha(path) {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}

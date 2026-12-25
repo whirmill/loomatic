@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 )
 
@@ -22,7 +23,7 @@ func TestPreSubmitIdleNeverSettlesTheWait(t *testing.T) {
 		pane := e.lane("lane-p", "idle")
 		e.run("send", "lane-p", "task", "--no-wait")
 		record, _ := recordOf(e, pane, "lane-p")
-		if deref(e.table(pane).Agent) != "working" {
+		if deref(e.paneView(pane).Agent) != "working" {
 			t.Fatal("not working")
 		}
 		sent := floatOf(record.Value("sent"))
@@ -43,24 +44,25 @@ func TestAReconnectRescansAfterSubscribing(t *testing.T) {
 			os.WriteFile(path, []byte(waitResult), 0o644)
 			e.setAgent(pane, "idle")
 		}
-		e.fake.Calls = nil
+		e.fake.resetCalls()
 		if code, out, errs := e.run("wait", pane, "--foreground", "--timeout-min", "0.05"); code != 0 || !strings.Contains(out, path+" ends with 'RESULT: done'") {
 			t.Fatal(out, errs)
 		}
+		calls := e.fake.callList()
 		var subscribed []int
-		for index, call := range e.fake.Calls {
+		for index, call := range calls {
 			if call[0] == "events" {
 				subscribed = append(subscribed, index)
 			}
 		}
 		looked := false
 		if len(subscribed) == 2 {
-			for _, call := range e.fake.Calls[subscribed[1]:] {
+			for _, call := range calls[subscribed[1]:] {
 				looked = looked || call[0] == "look"
 			}
 		}
 		if len(subscribed) != 2 || !looked || strings.Contains(fileText(e.statePath(pane, ".log")), "polling") {
-			t.Errorf("%v %v", subscribed, e.fake.Calls)
+			t.Errorf("%v %v", subscribed, calls)
 		}
 	})
 }
@@ -94,7 +96,7 @@ func TestAQuotaFailureIsKeptForRerouteInTheAssignmentRecord(t *testing.T) {
 		pane := e.lane("lane-q", "idle")
 		e.run("send", "lane-q", "task", "--no-wait")
 		e.setAgent(pane, "idle")
-		e.table(pane).Note = strPtr("usage limit reached")
+		e.setPane(pane, func(p *fakes.Pane) { p.Note = strPtr("usage limit reached") })
 		spent := jsonvalue.NewObject("key", "claude/model-a", "until", nil, "how", "test", "class", "quota", "origin", "screen")
 		saved := waitQuotaOnFailure
 		t.Cleanup(func() { waitQuotaOnFailure = saved })
@@ -110,7 +112,7 @@ func TestAQuotaFailureIsKeptForRerouteInTheAssignmentRecord(t *testing.T) {
 			QuotaFailure("lane-q", nil).Value("line") != "usage limit reached" {
 			t.Fatal(record)
 		}
-		e.table(pane).Note = nil
+		e.setPane(pane, func(p *fakes.Pane) { p.Note = nil })
 		e.run("send", "lane-q", "again", "--no-wait")
 		if record, _ = recordOf(e, pane, "lane-q"); record.Value("failure") != nil || QuotaFailure("lane-q", nil) != nil {
 			t.Error(record)
@@ -121,15 +123,15 @@ func TestAQuotaFailureIsKeptForRerouteInTheAssignmentRecord(t *testing.T) {
 func TestAPreSubmitIdleReadByALookNeverSettlesTheWait(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		pane := e.lane("lane-l", "idle")
-		e.table(pane).Steps = []string{"idle"}
+		e.setPane(pane, func(p *fakes.Pane) { p.Steps = []string{"idle"} })
 		e.run("send", "lane-l", "task", "--no-wait")
 		record, _ := recordOf(e, pane, "lane-l")
-		if deref(e.table(pane).Agent) != "idle" {
-			t.Fatal(deref(e.table(pane).Agent))
+		if deref(e.paneView(pane).Agent) != "idle" {
+			t.Fatal(deref(e.paneView(pane).Agent))
 		}
 		sent := floatOf(record.Value("sent"))
 		before := sent - 2
-		e.table(pane).Stamp = &before
+		e.setPane(pane, func(p *fakes.Pane) { p.Stamp = &before })
 		e.fake.Pending = []*provider.Event{{Kind: "state", Panes: []string{pane}, State: "blocked", HasState: true, Note: "pick one", UpdatedAt: stampAt(sent + 1)}}
 		if code, out, errs := e.run("wait", "lane-l", "--foreground", "--timeout-min", "0.05"); code != 0 || !strings.Contains(out, "settled: blocked") ||
 			!strings.Contains(out, "pick one") || strings.Contains(out, "settled: idle") {

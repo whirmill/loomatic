@@ -27,7 +27,8 @@ type fakeLane struct {
 	name, label, paneEnv string
 	ListingS             float64 // how long Panes takes to list (past a caller's timeout: unresponsive)
 
-	// A test's stand-ins for one member (mock.patch.object): each nil for the fake's own.
+	// A test's stand-ins for one member (mock.patch.object): each nil for the fake's own; each runs outside mu, so it
+	// may call the fake (opened, a field setter of a new pane, runs under it).
 	onLook         func(lane string, restore bool, record *jsonvalue.Object) Look
 	onSubmit       func(lane, text string) (*string, string, string)
 	onServerID     func() (string, error)
@@ -39,37 +40,86 @@ type fakeLane struct {
 	onEvents       func(panes []string) (provider.EventStream, error)
 	virtual        bool // on a virtual engine: its streams' Next waits on the bubble's clock (waitingStream)
 
-	// panes guards the fake's panes between a background run's reads and a test's writes beside it (setAgent, #517):
-	// look, waitState, submit, LookTime, AgentName, NamedAgent, ScreenText and ShellPID hold it (none calls another)
-	panes sync.Mutex
+	// mu is the fake's one lock (#517, #519): a background run reads and writes the fake's state (its panes, their
+	// order, its workspaces, calls, notices, sidebar reports and pending events) while the test's goroutine changes it
+	// beside the run. Every member of fakeLane that touches that state holds it (a Lock statement of its own body,
+	// released on every path), and under it calls only the embedded Provider's members and fakeLane's unlocked
+	// helpers, never another member that takes it (a sync.Mutex does not re-enter); a stand-in it runs is read under
+	// it and run after it. Tests go through these members (paneView, setPane, callList, noticeList...).
+	// TestTheLaneFakeHoldsOneLock checks all of it on the type-checked source.
+	mu sync.Mutex
 }
 
-// Events is the fake's event stream, or the test's stand-in.
+// Events is the fake's event stream (its Next under the lock), or the test's stand-in.
 func (f *fakeLane) Events(panes []string) (provider.EventStream, error) {
-	if f.onEvents != nil {
+	f.mu.Lock()
+	if onEvents := f.onEvents; onEvents != nil {
 		f.record("events", strings.Join(panes, ","))
-		return f.onEvents(panes)
+		f.mu.Unlock()
+		return onEvents(panes)
 	}
 	stream, err := f.Provider.Events(panes)
-	if f.virtual && err == nil {
-		return &waitingStream{stream.(*fakes.Stream)}, nil
+	virtual := f.virtual
+	f.mu.Unlock()
+	if err != nil {
+		return stream, err
 	}
-	return stream, err
+	locked := &lockedStream{Stream: stream.(*fakes.Stream), fake: f}
+	if virtual {
+		return &waitingStream{locked}, nil
+	}
+	return locked, nil
+}
+
+// lockedStream is the fake's event stream under the fake's lock: Next takes a pending event, or a dropped
+// connection, holding it, and runs the drop's OnDrop (a test's, which may change panes) after it lets it go.
+type lockedStream struct {
+	*fakes.Stream
+	fake *fakeLane
+}
+
+func (s *lockedStream) Follow(panes []string) bool {
+	s.fake.mu.Lock()
+	defer s.fake.mu.Unlock()
+	return s.Stream.Follow(panes)
+}
+
+func (s *lockedStream) Next(timeout float64) (*provider.Event, error) {
+	s.fake.mu.Lock()
+	onDrop, dropping := s.fake.OnDrop, s.fake.Drops > 0
+	if dropping {
+		s.fake.OnDrop = nil
+	}
+	event, err := s.Stream.Next(timeout)
+	if dropping {
+		s.fake.OnDrop = onDrop
+	}
+	s.fake.mu.Unlock()
+	if dropping && onDrop != nil {
+		onDrop()
+	}
+	return event, err
 }
 
 func (f *fakeLane) ServerID() (string, error) {
-	if f.onServerID != nil {
+	f.mu.Lock()
+	if onServerID := f.onServerID; onServerID != nil {
 		f.record("server_id")
-		return f.onServerID()
+		f.mu.Unlock()
+		return onServerID()
 	}
+	defer f.mu.Unlock()
 	return f.Provider.ServerID()
 }
 
 func (f *fakeLane) PaneInstance(pane string) (string, error) {
-	if f.onPaneInstance != nil {
+	f.mu.Lock()
+	if onPaneInstance := f.onPaneInstance; onPaneInstance != nil {
 		f.record("pane_instance", pane)
-		return f.onPaneInstance(pane)
+		f.mu.Unlock()
+		return onPaneInstance(pane)
 	}
+	defer f.mu.Unlock()
 	return f.Provider.PaneInstance(pane)
 }
 
@@ -77,6 +127,7 @@ func (f *fakeLane) Name() string    { return f.name }
 func (f *fakeLane) Label() string   { return f.label }
 func (f *fakeLane) PaneEnv() string { return f.paneEnv }
 
+// record adds a call to the fake's calls; its callers hold mu.
 func (f *fakeLane) record(items ...any) { f.Calls = append(f.Calls, items) }
 
 func strPtr(text string) *string { return &text }
@@ -90,7 +141,9 @@ func deref(text *string) string {
 
 // AddLane is a pane whose agent is lane, already started: its pane ID.
 func (f *fakeLane) AddLane(lane, agent, workspace string, fields ...func(*fakes.Pane)) string {
-	return f.AddPane(lane, workspace, append([]func(*fakes.Pane){func(pane *fakes.Pane) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.AddPane(lane, workspace, append([]func(*fakes.Pane){func(pane *fakes.Pane) {
 		pane.Agent, pane.AgentName = strPtr(agent), strPtr(lane)
 	}}, fields...)...)
 }
@@ -99,6 +152,8 @@ func (f *fakeLane) Unresponsive() string   { return "fake_unresponsive" }
 func (f *fakeLane) RestoresIdentity() bool { return false }
 
 func (f *fakeLane) OwnPane() (*jsonvalue.Object, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("own_pane")
 	pane, ok := f.Provider.Panes[f.Own]
 	if !ok {
@@ -108,17 +163,21 @@ func (f *fakeLane) OwnPane() (*jsonvalue.Object, error) {
 }
 
 func (f *fakeLane) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
+	f.mu.Lock()
 	if timeout == nil {
 		f.record("panes", false, nil)
 	} else {
 		f.record("panes", false, *timeout)
 	}
 	if timeout != nil && f.ListingS > *timeout {
+		f.mu.Unlock()
 		return nil, provider.Coded("fake pane list failed (fake_unresponsive)", "fake_unresponsive")
 	}
-	if f.onPanes != nil {
-		return f.onPanes(), nil
+	if onPanes := f.onPanes; onPanes != nil {
+		f.mu.Unlock()
+		return onPanes(), nil
 	}
+	defer f.mu.Unlock()
 	var out []*jsonvalue.Object
 	for _, id := range f.Order {
 		out = append(out, jsonvalue.NewObject("pane_id", id, "label", f.Provider.Panes[id].Label))
@@ -134,10 +193,10 @@ func (f *fakeLane) Look(lane string, restore bool, record *jsonvalue.Object) Loo
 }
 
 func (f *fakeLane) look(lane string, restore bool, record *jsonvalue.Object) Look {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("look", lane)
-	pane := f.LanePane(lane, record)
+	pane := f.Provider.LanePane(lane, record)
 	if pane == nil {
 		return Look{Error: "agent_not_found"}
 	}
@@ -149,8 +208,8 @@ func (f *fakeLane) look(lane string, restore bool, record *jsonvalue.Object) Loo
 }
 
 func (f *fakeLane) LookTime(pane string) *float64 {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if found, ok := f.Provider.Panes[pane]; ok {
 		return found.Stamp
 	}
@@ -160,8 +219,8 @@ func (f *fakeLane) LookTime(pane string) *float64 {
 func (f *fakeLane) RestoreIdentity(string, *jsonvalue.Object) bool { return false }
 
 func (f *fakeLane) AgentName(pane string) (string, error) {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	found, ok := f.Provider.Panes[pane]
 	if !ok {
 		return "", provider.Coded("no fake pane "+pane, "pane_not_found")
@@ -170,8 +229,8 @@ func (f *fakeLane) AgentName(pane string) (string, error) {
 }
 
 func (f *fakeLane) NamedAgent(name string) string {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, id := range f.Order {
 		if pane := f.Provider.Panes[id]; pane.AgentName != nil && *pane.AgentName == name {
 			return id
@@ -188,14 +247,14 @@ func (f *fakeLane) WaitState(target string, until []string, timeoutMS int) (stri
 }
 
 func (f *fakeLane) waitState(target string, until []string, timeoutMS int) (string, string) {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if until == nil {
 		f.record("wait_state", target, nil)
 	} else {
 		f.record("wait_state", target, strings.Join(until, ","))
 	}
-	pane := f.LanePane(target, nil)
+	pane := f.Provider.LanePane(target, nil)
 	if pane == nil {
 		return "", "pane_gone"
 	}
@@ -229,10 +288,10 @@ func (f *fakeLane) Submit(lane, text string) (*string, string, string) {
 }
 
 func (f *fakeLane) submit(lane, text string) (*string, string, string) {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("submit", lane)
-	pane := f.LanePane(lane, nil)
+	pane := f.Provider.LanePane(lane, nil)
 	if pane == nil {
 		return strPtr(fmt.Sprintf("%s lane %s: the prompt failed (agent_not_found). Inspect the lane and its pane.", f.label,
 			lane)), "", ""
@@ -255,9 +314,9 @@ func (f *fakeLane) submit(lane, text string) (*string, string, string) {
 }
 
 func (f *fakeLane) ScreenText(lane string, lines int) (*string, string) {
-	f.panes.Lock()
-	defer f.panes.Unlock()
-	pane := f.LanePane(lane, nil)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pane := f.Provider.LanePane(lane, nil)
 	if pane == nil {
 		return nil, "agent_not_found"
 	}
@@ -284,12 +343,14 @@ func (f *fakeLane) ScreenLines(name string) []string {
 }
 
 func (f *fakeLane) LaneSendKeys(target string, keys ...string) error {
-	return f.SendKeys(target, keys...)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.SendKeys(target, keys...)
 }
 
 func (f *fakeLane) ShellPID(pane string) (int, error) {
-	f.panes.Lock()
-	defer f.panes.Unlock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	found, ok := f.Provider.Panes[pane]
 	if !ok {
 		return 0, provider.Coded("no fake pane "+pane, "pane_not_found")
@@ -299,6 +360,8 @@ func (f *fakeLane) ShellPID(pane string) (int, error) {
 
 func (f *fakeLane) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
 	argv []string, generation string) (*jsonvalue.Object, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("open_lane", name, workspace)
 	var pane string
 	if created.Len() > 0 {
@@ -317,7 +380,7 @@ func (f *fakeLane) OpenLane(name, workspace, cwd string, created *jsonvalue.Obje
 		if !known {
 			return nil, provider.Coded("no fake workspace "+workspace, "workspace_not_found")
 		}
-		pane = f.AddPane(name, workspace, func(found *fakes.Pane) {
+		pane = f.Provider.AddPane(name, workspace, func(found *fakes.Pane) {
 			if f.opened != nil {
 				f.opened(found)
 			}
@@ -331,6 +394,8 @@ func (f *fakeLane) OpenLane(name, workspace, cwd string, created *jsonvalue.Obje
 }
 
 func (f *fakeLane) StartAgent(name, kind, pane string, env [][2]string, argv []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("start_agent", name, kind, pane)
 	found, ok := f.Provider.Panes[pane]
 	if !ok {
@@ -354,11 +419,13 @@ func (f *fakeLane) StartAgent(name, kind, pane string, env [][2]string, argv []s
 }
 
 func (f *fakeLane) CloseLane(pane string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("close_lane", pane)
 	if _, ok := f.Provider.Panes[pane]; !ok {
 		return provider.Coded("fake pane close failed (pane_not_found)", "pane_not_found")
 	}
-	f.Vanish(pane)
+	f.Provider.Vanish(pane)
 	return nil
 }
 
@@ -366,6 +433,8 @@ func (f *fakeLane) Notice(title, body string, sound bool, timeout *float64) (str
 	if f.onNotice != nil {
 		return f.onNotice(title, body), nil
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.record("notice", title)
 	tone := ""
 	if sound {
@@ -376,6 +445,8 @@ func (f *fakeLane) Notice(title, body string, sound bool, timeout *float64) (str
 }
 
 func (f *fakeLane) EventsUnavailableReason() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.Streams {
 		return ""
 	}
@@ -383,6 +454,8 @@ func (f *fakeLane) EventsUnavailableReason() string {
 }
 
 func (f *fakeLane) CheckEvents() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if !f.Streams {
 		return provider.Coded("no fake event stream here", provider.EventsUnavailable)
 	}
@@ -390,12 +463,323 @@ func (f *fakeLane) CheckEvents() error {
 }
 
 func (f *fakeLane) WorkspaceLabel(workspace string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, row := range f.WorkspaceList {
 		if row[0] == workspace {
 			return row[1]
 		}
 	}
 	return ""
+}
+
+// The embedded Provider's members that read or write its state, each under mu (#519): the engine's provider calls
+// and a test's pane changes (AddPane, Reuse, Move, Vanish...) beside a background run. Its state-free members (Place,
+// IDKeys, Capabilities, Where, ChildEnv...: statelessProviderMembers) stay promoted.
+
+func (f *fakeLane) OwnIDs() provider.IDs {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.OwnIDs()
+}
+
+func (f *fakeLane) OwnWorkspace() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.OwnWorkspace()
+}
+
+func (f *fakeLane) ResolveWorkspace(target string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.ResolveWorkspace(target)
+}
+
+func (f *fakeLane) Workspaces() ([]provider.Workspace, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Workspaces()
+}
+
+func (f *fakeLane) OpenPane(workspace, label, cwd string, argv []string, env []provider.KV) (provider.IDs, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.OpenPane(workspace, label, cwd, argv, env)
+}
+
+func (f *fakeLane) OpenWorkspace(workspaceLabel, label, cwd string, argv []string, env []provider.KV) (provider.IDs,
+	error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.OpenWorkspace(workspaceLabel, label, cwd, argv, env)
+}
+
+func (f *fakeLane) Locate(ids provider.IDs, label string) (provider.IDs, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Locate(ids, label)
+}
+
+func (f *fakeLane) PaneAlive(pane string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.PaneAlive(pane)
+}
+
+func (f *fakeLane) PaneBusy(pane string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.PaneBusy(pane)
+}
+
+func (f *fakeLane) ListPanes(workspace *string) ([]provider.Pane, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.ListPanes(workspace)
+}
+
+func (f *fakeLane) ClosePane(pane string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.ClosePane(pane)
+}
+
+func (f *fakeLane) Describe(pane string) (string, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Describe(pane)
+}
+
+func (f *fakeLane) SendText(pane, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.SendText(pane, text)
+}
+
+func (f *fakeLane) SendKeys(pane string, keys ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.SendKeys(pane, keys...)
+}
+
+func (f *fakeLane) Capture(pane string, lines int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Capture(pane, lines)
+}
+
+func (f *fakeLane) AgentState(pane string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.AgentState(pane)
+}
+
+func (f *fakeLane) NamedAgentState(name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.NamedAgentState(name)
+}
+
+func (f *fakeLane) Notify(title, body, sound string, here, whole bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.Notify(title, body, sound, here, whole)
+}
+
+func (f *fakeLane) SidebarStatus(ids provider.IDs, label, source, state, text string, opts provider.StatusOptions) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.SidebarStatus(ids, label, source, state, text, opts)
+}
+
+func (f *fakeLane) PrepareNotify() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.PrepareNotify()
+}
+
+func (f *fakeLane) ListHosts(timeout float64, env shared.Env) shared.HostListing {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.ListHosts(timeout, env)
+}
+
+func (f *fakeLane) AddPane(label, workspace string, fields ...func(*fakes.Pane)) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.AddPane(label, workspace, fields...)
+}
+
+func (f *fakeLane) Reuse(pane, label, workspace string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Reuse(pane, label, workspace)
+}
+
+func (f *fakeLane) Move(pane string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Move(pane)
+}
+
+func (f *fakeLane) Vanish(pane string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.Vanish(pane)
+}
+
+func (f *fakeLane) AddWorkspace(id, label string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.AddWorkspace(id, label)
+}
+
+func (f *fakeLane) Has(pane string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Has(pane)
+}
+
+func (f *fakeLane) ByLabel(label string) *fakes.Pane {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return copyPane(f.Provider.ByLabel(label))
+}
+
+func (f *fakeLane) LanePane(target string, record *jsonvalue.Object) *fakes.Pane {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return copyPane(f.Provider.LanePane(target, record))
+}
+
+func (f *fakeLane) Called(items ...any) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Called(items...)
+}
+
+func (f *fakeLane) CallsNamed(name string) [][]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.CallsNamed(name)
+}
+
+func (f *fakeLane) Synced(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.Synced(fn)
+}
+
+func (f *fakeLane) Refresh() *fakes.Provider {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Refresh()
+}
+
+func (f *fakeLane) Output(pane string) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.Output(pane)
+}
+
+func (f *fakeLane) PIDs() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Provider.PIDs()
+}
+
+func (f *fakeLane) Cleanup() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.Cleanup()
+}
+
+func (f *fakeLane) HangUp(pane string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Provider.HangUp(pane)
+}
+
+// The test's own access to the fake's panes and calls, each under mu: a copy to read, a change made holding it.
+
+// copyPane is a copy of pane (nil for nil) that shares nothing the fake changes later.
+func copyPane(pane *fakes.Pane) *fakes.Pane {
+	if pane == nil {
+		return nil
+	}
+	copied := *pane
+	copied.Argv = append([]string(nil), pane.Argv...)
+	copied.EnvOrder = append([]string(nil), pane.EnvOrder...)
+	copied.Keys = append([]string(nil), pane.Keys...)
+	copied.Steps = append([]string(nil), pane.Steps...)
+	copied.Prompts = append([]string(nil), pane.Prompts...)
+	if pane.Env != nil {
+		copied.Env = make(map[string]string, len(pane.Env))
+		for key, value := range pane.Env {
+			copied.Env[key] = value
+		}
+	}
+	return &copied
+}
+
+// paneView is a copy of the pane by ID (nil once it is gone).
+func (f *fakeLane) paneView(pane string) *fakes.Pane {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return copyPane(f.Provider.Panes[pane])
+}
+
+// setPane runs change on the pane by ID holding the lock (change must not call the fake): whether the pane is there.
+func (f *fakeLane) setPane(pane string, change func(*fakes.Pane)) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	found, ok := f.Provider.Panes[pane]
+	if ok {
+		change(found)
+	}
+	return ok
+}
+
+// paneCount is how many panes the fake has.
+func (f *fakeLane) paneCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.Provider.Panes)
+}
+
+// callList is a copy of the fake's calls so far.
+func (f *fakeLane) callList() [][]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]any(nil), f.Calls...)
+}
+
+// resetCalls forgets the fake's calls so far.
+func (f *fakeLane) resetCalls() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = nil
+}
+
+// noticeList is a copy of the notices the fake showed so far (Notice and Notify add them during a run).
+func (f *fakeLane) noticeList() []fakes.Notice {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakes.Notice(nil), f.Notices...)
+}
+
+// resetNotices forgets the fake's notices so far.
+func (f *fakeLane) resetNotices() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Notices = nil
+}
+
+// sidebarList is a copy of the sidebar reports the fake got so far (SidebarStatus adds them during a run).
+func (f *fakeLane) sidebarList() []fakes.Report {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakes.Report(nil), f.Sidebar...)
 }
 
 var _ LaneBackend = (*fakeLane)(nil)
@@ -545,13 +929,22 @@ func eachBackend(t *testing.T, body func(t *testing.T, e *engine)) {
 	}
 }
 
-// table is the fake's pane by ID (nil once gone).
-func (e *engine) table(pane string) *fakes.Pane { return e.fake.Provider.Panes[pane] }
+// paneView is a copy of the fake's pane by ID, taken under its lock (nil once gone): a change to it changes nothing,
+// setPane does.
+func (e *engine) paneView(pane string) *fakes.Pane { return e.fake.paneView(pane) }
+
+// setPane changes the fake's pane by ID under its lock (change must not call the fake); the test fails when it is gone.
+func (e *engine) setPane(pane string, change func(*fakes.Pane)) {
+	e.t.Helper()
+	if !e.fake.setPane(pane, change) {
+		e.t.Fatalf("no fake pane %s to change", pane)
+	}
+}
 
 // calls is the fake's calls named one of names, each as its fmt text.
 func (e *engine) calls(names ...string) []string {
 	var out []string
-	for _, call := range e.fake.Calls {
+	for _, call := range e.fake.callList() {
 		if len(call) > 0 && contains(names, fmt.Sprint(call[0])) {
 			out = append(out, callText(call...))
 		}

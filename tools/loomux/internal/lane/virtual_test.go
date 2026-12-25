@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
-	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
@@ -120,11 +119,12 @@ func (e *engine) step() {
 
 // waitingStream is the fake's event stream on a virtual engine: Next hands over a pending event, else waits for its
 // waker or the timeout on the bubble's clock, where the fake's own answers at once (a follower would spin with the
-// clock stopped). The fake's pending events are a test's, set before a run: none comes while Next waits.
-type waitingStream struct{ *fakes.Stream }
+// clock stopped). The fake's pending events are a test's, set before a run: none comes while Next waits. It takes them
+// under the fake's lock (lockedStream), never while it waits.
+type waitingStream struct{ *lockedStream }
 
 func (s *waitingStream) Next(timeout float64) (*provider.Event, error) {
-	if event, err := s.Stream.Next(0); event != nil || err != nil {
+	if event, err := s.lockedStream.Next(0); event != nil || err != nil {
 		return event, err
 	}
 	var woken <-chan struct{}
