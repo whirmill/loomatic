@@ -155,10 +155,10 @@ func TestANewSendClearsAnnouncedAndDelivered(t *testing.T) {
 		settle := func(path string) []string {
 			os.WriteFile(path, []byte(waitResult), 0o644)
 			e.setAgent(pane, "idle")
-			e.fake.Notices = nil
+			e.fake.resetNotices()
 			Hook(e.fake, "pane.agent_status_changed", pane, "idle")
 			var titles []string
-			for _, notice := range e.fake.Notices {
+			for _, notice := range e.fake.noticeList() {
 				titles = append(titles, notice.Title)
 			}
 			return titles

@@ -41,29 +41,31 @@ type fakeLane struct {
 	virtual        bool // on a virtual engine: its streams' Next waits on the bubble's clock (waitingStream)
 
 	// mu is the fake's one lock (#517, #519): a background run reads and writes the fake's state (its panes, their
-	// order, its workspaces, calls, notices and pending events) while the test's goroutine changes it beside the run.
-	// Every member of fakeLane that touches that state holds it, and under it calls only the embedded Provider's
-	// members and fakeLane's unlocked helpers, never another member that takes it (a sync.Mutex does not re-enter);
-	// the engine test helpers (paneView, setPane, calls) go through these members. TestTheLaneFakeHoldsOneLock checks
-	// both from the source.
+	// order, its workspaces, calls, notices, sidebar reports and pending events) while the test's goroutine changes it
+	// beside the run. Every member of fakeLane that touches that state holds it (a Lock statement of its own body,
+	// released on every path), and under it calls only the embedded Provider's members and fakeLane's unlocked
+	// helpers, never another member that takes it (a sync.Mutex does not re-enter); a stand-in it runs is read under
+	// it and run after it. Tests go through these members (paneView, setPane, callList, noticeList...).
+	// TestTheLaneFakeHoldsOneLock checks all of it on the type-checked source.
 	mu sync.Mutex
 }
 
 // Events is the fake's event stream (its Next under the lock), or the test's stand-in.
 func (f *fakeLane) Events(panes []string) (provider.EventStream, error) {
 	f.mu.Lock()
-	if f.onEvents != nil {
+	if onEvents := f.onEvents; onEvents != nil {
 		f.record("events", strings.Join(panes, ","))
 		f.mu.Unlock()
-		return f.onEvents(panes)
+		return onEvents(panes)
 	}
 	stream, err := f.Provider.Events(panes)
+	virtual := f.virtual
 	f.mu.Unlock()
 	if err != nil {
 		return stream, err
 	}
 	locked := &lockedStream{Stream: stream.(*fakes.Stream), fake: f}
-	if f.virtual {
+	if virtual {
 		return &waitingStream{locked}, nil
 	}
 	return locked, nil
@@ -101,10 +103,10 @@ func (s *lockedStream) Next(timeout float64) (*provider.Event, error) {
 
 func (f *fakeLane) ServerID() (string, error) {
 	f.mu.Lock()
-	if f.onServerID != nil {
+	if onServerID := f.onServerID; onServerID != nil {
 		f.record("server_id")
 		f.mu.Unlock()
-		return f.onServerID()
+		return onServerID()
 	}
 	defer f.mu.Unlock()
 	return f.Provider.ServerID()
@@ -112,10 +114,10 @@ func (f *fakeLane) ServerID() (string, error) {
 
 func (f *fakeLane) PaneInstance(pane string) (string, error) {
 	f.mu.Lock()
-	if f.onPaneInstance != nil {
+	if onPaneInstance := f.onPaneInstance; onPaneInstance != nil {
 		f.record("pane_instance", pane)
 		f.mu.Unlock()
-		return f.onPaneInstance(pane)
+		return onPaneInstance(pane)
 	}
 	defer f.mu.Unlock()
 	return f.Provider.PaneInstance(pane)
@@ -171,9 +173,9 @@ func (f *fakeLane) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 		f.mu.Unlock()
 		return nil, provider.Coded("fake pane list failed (fake_unresponsive)", "fake_unresponsive")
 	}
-	if f.onPanes != nil {
+	if onPanes := f.onPanes; onPanes != nil {
 		f.mu.Unlock()
-		return f.onPanes(), nil
+		return onPanes(), nil
 	}
 	defer f.mu.Unlock()
 	var out []*jsonvalue.Object
@@ -757,6 +759,27 @@ func (f *fakeLane) resetCalls() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Calls = nil
+}
+
+// noticeList is a copy of the notices the fake showed so far (Notice and Notify add them during a run).
+func (f *fakeLane) noticeList() []fakes.Notice {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakes.Notice(nil), f.Notices...)
+}
+
+// resetNotices forgets the fake's notices so far.
+func (f *fakeLane) resetNotices() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Notices = nil
+}
+
+// sidebarList is a copy of the sidebar reports the fake got so far (SidebarStatus adds them during a run).
+func (f *fakeLane) sidebarList() []fakes.Report {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]fakes.Report(nil), f.Sidebar...)
 }
 
 var _ LaneBackend = (*fakeLane)(nil)

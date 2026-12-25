@@ -205,7 +205,7 @@ func TestEachListingGetsWhatIsLeftOfOneBoundAndASlowOneIsUnknownNotDown(t *testi
 		t.Fatal("a slow rex answered")
 	}
 	var timeout any
-	for _, call := range rex.Calls {
+	for _, call := range rex.callList() {
 		if call[0] == "panes" {
 			timeout = call[2]
 		}
@@ -219,7 +219,7 @@ func TestEachListingGetsWhatIsLeftOfOneBoundAndASlowOneIsUnknownNotDown(t *testi
 	if listing.Live("herdr") != nil || listing.Unasked["herdr"] != "out of time" || listing.Down["herdr"] {
 		t.Fatal(listing.Unasked)
 	}
-	for _, call := range herdr.Calls {
+	for _, call := range herdr.callList() {
 		if call[0] == "panes" {
 			t.Error("herdr asked past the bound")
 		}
