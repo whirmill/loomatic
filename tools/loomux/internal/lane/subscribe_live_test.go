@@ -7,12 +7,15 @@ package lane
 // listener and the scenes with real processes are in subscribe_process_test.go.
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -222,6 +225,7 @@ func TestARunningListenersMarkerNamesWhatItLivesByAndGoesWithIt(t *testing.T) {
 					[]int64{parent, 4242, parent}) {
 					t.Errorf("marker %+v, want %+v; lives by %v", got, want, lived)
 				}
+				within := time.Second // at once, not at the next tick
 				switch end {
 				case "reader":
 					r.leave()
@@ -229,8 +233,9 @@ func TestARunningListenersMarkerNamesWhatItLivesByAndGoesWithIt(t *testing.T) {
 					close(gone)
 				default:
 					os.Rename(dir, e.base+"/closed-a")
+					within = time.Minute
 				}
-				r.wait(t, time.Minute)
+				r.wait(t, within)
 				if ended := len(r.events("end")); r.code != 0 || r.errs != "" || exists(marker) || (ended == 1) != (end == "no lane") {
 					t.Errorf("%d %q, marker left %v, %d end line(s)", r.code, r.errs, exists(marker), ended)
 				}
@@ -309,6 +314,58 @@ func TestAListenerNamesTheConsumerItIsGivenAndTheHarnessOfItsPane(t *testing.T) 
 	})
 }
 
+// The listener before it is told to stop, itself alone and once, and nothing starts before that one let its lock go; a
+// marker whose pid is another process's by now names nobody to stop.
+func TestAListenerWaitsForTheOneItReplacesAndStopsNoOtherProcess(t *testing.T) {
+	osTest(t, "it takes a flock(2) lock")
+	kill, bound := sysKill, subscribeReplaceS
+	t.Cleanup(func() { sysKill, subscribeReplaceS = kill, bound })
+	eachBackend(t, func(t *testing.T, e *engine) {
+		marked(t, e)
+		lock, _ := SubscribeLock(e.fake.Own)
+		_, release, err := claim(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mu sync.Mutex
+		var told []string
+		held := true
+		sysKill = func(pid int, sig syscall.Signal) error {
+			mu.Lock()
+			defer mu.Unlock()
+			told = append(told, fmt.Sprint(pid, " ", sig))
+			time.AfterFunc(200*time.Millisecond, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				held = false
+				release()
+			})
+			return nil
+		}
+		live, _ := e.ps.rowsOf(5001)
+		reused := live[5001]
+		reused.since += startToleranceS + 1
+		e.ps.setRow(5001, &reused)
+		subscribeReplaceS = 0.1
+		if code, _, errs := e.run("subscribe", "--mine"); code != 1 || len(told) != 0 || !strings.Contains(errs, "did not end within") {
+			t.Errorf("its pid another process's: %d %s, told %v", code, errs, told)
+		}
+		e.ps.setRow(5001, &processRow{5002, 0, 1000, "lane subscribe --mine"})
+		subscribeReplaceS = 10
+		early := false
+		reader := &reading{onWrite: func(toldEvent) error { mu.Lock(); defer mu.Unlock(); early = early || held; return nil }}
+		saved := subscribeOut
+		defer func() { subscribeOut = saved }()
+		subscribeOut = func() io.Writer { return reader }
+		code, _, errs := e.run("subscribe", "--mine", "--json")
+		mu.Lock()
+		defer mu.Unlock()
+		if code != 0 || early || len(reader.events("end")) != 1 || !reflect.DeepEqual(told, []string{fmt.Sprint(5001, " ", syscall.SIGTERM)}) {
+			t.Errorf("%d %s: before the lock was let go %v, told %v", code, errs, early, told)
+		}
+	})
+}
+
 // One that ended between the look and the watch on it, its pid another process's by now: nobody would report its end.
 func TestAListenerIsRefusedWhenItsConsumerEndedAsItStarted(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
@@ -318,6 +375,11 @@ func TestAListenerIsRefusedWhenItsConsumerEndedAsItStarted(t *testing.T) {
 			e.ps.setRow(pids[0], &processRow{1, 0, 2000, "another"})
 			return make(chan struct{})
 		}
+		saved := subscribeClosed // one that ran after all would find its reader gone, not wait for ever
+		t.Cleanup(func() { subscribeClosed = saved })
+		closed := make(chan struct{})
+		close(closed)
+		subscribeClosed = func(io.Writer) <-chan struct{} { return closed }
 		if code, out, errs := e.run("subscribe", "--mine"); code != 1 || out != "" || exists(marker) ||
 			!strings.Contains(errs, "ended meanwhile; nothing was started") {
 			t.Errorf("%d %q %q", code, out, errs)
@@ -382,7 +444,11 @@ func TestAProcessesEndIsPolledForWhereTheOSReportsNone(t *testing.T) {
 					}
 					return last()
 				}
-				<-watchExits(77)
+				select {
+				case <-watchExits(77):
+				case <-time.After(10 * time.Minute):
+					t.Fatalf("%s, %s: never reported", name, end)
+				}
 				if took := time.Since(start); took < 2*time.Minute || took > 2*time.Minute+seconds(2*ConsumerPollS) {
 					t.Errorf("%s, %s: reported after %v", name, end, took)
 				}
