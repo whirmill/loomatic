@@ -291,6 +291,7 @@ context. What the baseline does with the optional tools:
 | ScheduleWakeup, CronCreate, CronDelete, CronList | kept: coordinators' heartbeats and scheduled steps |
 | SendMessage, ListAgents | kept |
 | RemoteTrigger, ShareOnboardingGuide, PublishPlugin, DesignSync, PushNotification | denied in the baseline |
+| Monitor | denied in the baseline: it starts long-lived processes that `bg-guard` never sees (#548) |
 
 Measured with 2.1.332 (interactive Haiku session in an owned pane,
 `--no-chrome`, installed baseline, `/context`):
@@ -313,7 +314,12 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   (no value of `CLAUDE_CODE_DISABLE_ARTIFACT` turns the tool on) and the
   connectors on, for that session only.
 - `permissions.deny` names, by bare name (which removes a tool from the
-  context, not just its calls), the five tools above. Deny rules add up
+  context, not just its calls), the six tools above. `Monitor` is there for
+  another reason than context (owner decision, 2026-12-26, #548): the
+  [background-launch guard](loomux.md#background-launches) judges only shell
+  tools, so a `Monitor` command would be a background launch it cannot refuse.
+  Wait on a lane or a `loomux-job` with a `run_in_background` Bash command.
+  Deny rules add up
   across settings files, so `claude-full` does not undo them. `schedule` is
   `"off"` in `skillOverrides`: `RemoteTrigger` backs `/schedule` (tools
   reference). `design-sync` keeps its value: neither the documentation nor the

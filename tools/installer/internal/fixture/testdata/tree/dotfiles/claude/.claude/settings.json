@@ -65,7 +65,8 @@
       "ShareOnboardingGuide",
       "PublishPlugin",
       "DesignSync",
-      "PushNotification"
+      "PushNotification",
+      "Monitor"
     ]
   },
   "skipDangerousModePermissionPrompt": true,
