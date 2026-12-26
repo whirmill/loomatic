@@ -329,7 +329,9 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   connectors on and `--settings '{"enabledPlugins":{"cc-plugin-easel@builtin":true}}'`,
   for that session only. `--settings` outranks the user settings, so easel is
   back too; a deny on `mcp__easel` could not be undone this way, and it would
-  leave the mod's automatic charts running.
+  leave the mod's automatic charts running. Passing your own `--settings` to
+  `claude-full` replaces its easel override, so easel stays off unless yours
+  turns it on.
 - `permissions.deny` names, by bare name (which removes a tool from the
   context, not just its calls), the tools above, and `mcp__claude-code-remote`
   as a whole server, so a tool the server adds later is denied too. That server
@@ -348,9 +350,10 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   the baseline, offers a tool the baseline denies by bare name (the init
   message's `tools`, no model call). Non-interactive sessions never load
   `Artifact` or `SendFeedback`, so the two variables were verified by the
-  coordinator in live sessions (`claude` and `claude-full`). The check compares
-  whole tool names, so it does not cover the `mcp__claude-code-remote` server
-  rule, nor easel: check both in a live session.
+  coordinator in live sessions (`claude` and `claude-full`). A server rule
+  (`mcp__claude-code-remote`) covers every offered tool of that server. Whether a
+  non-interactive session loads that server at all is not verified, and easel is
+  no deny rule: check both in a live session.
 
 To get a denied tool back for good, remove it from `permissions.deny` in
 `dotfiles/claude/.claude/settings.json`, remove it from `permissions.deny` in

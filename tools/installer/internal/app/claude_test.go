@@ -705,6 +705,27 @@ func TestRuntimeReachabilityProbeReadsTheStream(t *testing.T) {
 	if got := checks.OfferedDenied(claudeBaseline(t, fixtureRepo(t)), set("Bash", "Read", "ReportFindings")); len(got) > 0 {
 		t.Fatalf("%v", got)
 	}
+	// A server rule covers that server's tools, never a sibling's whose name it starts; a tool rule stays exact (#560).
+	for _, c := range []struct {
+		deny    []any
+		offered []string
+		want    []string
+	}{
+		{[]any{"mcp__srv"}, []string{"mcp__srv__c", "Read", "mcp__srv__a", "mcp__srv__b"}, []string{"mcp__srv__a", "mcp__srv__b", "mcp__srv__c"}},
+		{[]any{"mcp__srv"}, []string{"mcp__srv-other__a", "mcp__srv2__a", "mcp__srv_x__a"}, nil},
+		{[]any{"mcp__srv__a"}, []string{"mcp__srv__a", "mcp__srv__ab", "mcp__srv__a__b"}, []string{"mcp__srv__a"}},
+		{[]any{"mcp__srv__b", "mcp__srv", "mcp__srv", "Bash", "Bash"}, []string{"Bash", "mcp__srv__a", "mcp__srv__b"},
+			[]string{"mcp__srv__b", "mcp__srv__a", "Bash"}},
+	} {
+		rules := py.NewObject("permissions", py.NewObject("deny", c.deny))
+		if got := checks.OfferedDenied(rules, set(c.offered...)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("deny %v, offered %v: %v, want %v", c.deny, c.offered, got, c.want)
+		}
+	}
+	if got := checks.OfferedDenied(claudeBaseline(t, fixtureRepo(t)), set("Bash", "mcp__claude-code-remote__list_events")); !reflect.DeepEqual(
+		got, []string{"mcp__claude-code-remote__list_events"}) {
+		t.Errorf("baseline: %v", got)
+	}
 	overrides := py.NewObject("loop", "user-invocable-only", "keys", "user-invocable-only", "help", "name-only")
 	if got := checks.Unreachable(overrides, []string{"loop", "keys", "help", "new"}, set("loop")); !reflect.DeepEqual(got, []string{"keys"}) {
 		t.Fatalf("%v", got)

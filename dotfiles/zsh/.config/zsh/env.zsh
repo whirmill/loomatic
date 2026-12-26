@@ -239,8 +239,9 @@ export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # reopens the last conversation with them); it unsets the Artifact switch,
 # since no value of it turns the tool back on. It also turns on the charts mod
 # (easel), which the settings baseline turns off: --settings outranks the user
-# settings. Chrome follows Claude Code's own setting. Lanes set their own (lane
-# start).
+# settings, but a --settings of your own (`claude-full --settings ...`) replaces
+# this one, and easel stays off. Chrome follows Claude Code's own setting. Lanes
+# set their own (lane start).
 export ENABLE_CLAUDEAI_MCP_SERVERS="${ENABLE_CLAUDEAI_MCP_SERVERS:-false}"
 export CLAUDE_CODE_DISABLE_ARTIFACT="${CLAUDE_CODE_DISABLE_ARTIFACT:-1}"
 export CLAUDE_CODE_SEND_FEEDBACK="${CLAUDE_CODE_SEND_FEEDBACK:-0}"
