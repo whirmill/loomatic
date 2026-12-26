@@ -135,7 +135,8 @@ falls back to its default. The terminal programs follow it (owner decision, 2026
 | Posting | `merino-dark`, a user theme ([posting.md](posting.md)) |
 | Codex, Herdr | the terminal's own palette (`ansi`, `terminal`) |
 | Harlequin | `textual-dark`, the closest built-in: it takes no ANSI or user theme |
-| lazygit, lazydocker, the zsh prompt (Powerlevel10k) | the terminal's palette, no setting |
+| the zsh prompt (Powerlevel10k) | Merino Dark's colours as fixed hex in `~/.p10k.zsh`: another terminal theme needs them regenerated ([shell-and-editor.md](shell-and-editor.md#prompt)) |
+| lazygit, lazydocker | the terminal's palette, no setting |
 
 Set these by hand for now:
 
