@@ -585,6 +585,71 @@ func TestAStatesIDIsItsOwnWhenItsNumberWasNotKept(t *testing.T) {
 	})
 }
 
+func TestAnOutcomeAfterAJobNoticeCutShortHasItsOwnID(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		t.Setenv("LANE_JOB_NOTICE_S", "60")
+		pane := e.startedLane("lane-a") // sent to with no result file: idle on a job, then settled, in the same words
+		if code, out, errs := e.run("send", "lane-a", "task", "--no-wait"); code != 0 {
+			t.Fatal(out, errs)
+		}
+		saved := trackerJob
+		t.Cleanup(func() { trackerJob = saved })
+		trackerJob = func(string, string, float64) *Job { return &Job{7, "zsh", "make", 60} }
+		e.setAgent(pane, "idle")
+		// killed with the notice told and recorded, its number held but not counted yet
+		back := dyingAt(t, heardFile(e, "lane-a"), Commit)
+		r := subscribed(t, e, nil)
+		notice := r.await(t, 1, "notice")[0]
+		r.stop(t)
+		back()
+		trackerJob = func(string, string, float64) *Job { return nil } // the job ends, the pane stays idle
+		r = subscribed(t, e, nil)
+		settled := r.await(t, 1, "notice")[0]
+		r.stop(t)
+		if !strings.HasPrefix(notice.Text, "job notice: idle") || !strings.HasPrefix(settled.Text, "settled: idle") {
+			t.Fatalf("%+v, then %+v", notice, settled)
+		}
+		parts := func(id string) (number, digest string) {
+			number, digest, _ = strings.Cut(id[strings.LastIndex(id, ".")+1:], "-")
+			return number, digest
+		}
+		before, words := parts(notice.ID)
+		after, others := parts(settled.ID)
+		if before != "s1" || after != "s2" || words == others { // each alone tells them apart
+			t.Errorf("%s, then %s: the number and the digest are each its own", notice.ID, settled.ID)
+		}
+	})
+}
+
+func TestASubscribersResyncNamesTheUntoldCheckpointsOfASettledLane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		paneAdvisor, logAdvisor := toldAdvisor(t, e, "adv-a") // idle, its result told
+		paneIdle, _ := sentWorking(t, e, "lane-b")            // idle, its result owed
+		logIdle := e.statePath("lane-b", ".checkpoints")
+		listened := func(want string) {
+			t.Helper()
+			r := subscribed(t, e, nil)
+			for _, line := range r.await(t, 2, "resync") {
+				if want != "" && (line.Seen || line.Next != want+line.Lane) {
+					t.Errorf("want next %q: %+v", want+line.Lane, line)
+				}
+			}
+			if want != "" {
+				r.await(t, 1, "decision")
+				r.await(t, 1, "checkpoint")
+			}
+			r.stop(t)
+		}
+		listened("") // the place each is told from
+		e.setAgent(paneIdle, "idle")
+		kindCheckpoint(t, logAdvisor, paneAdvisor, "decision", "the owner: \"B\"")
+		checkpoint(t, logIdle, paneIdle, "one")
+		listened("lane checkpoints ")
+	})
+}
+
 func TestASubscribersResyncIsNotSeenWhileAnOutcomeIsDue(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)

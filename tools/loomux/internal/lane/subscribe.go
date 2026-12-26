@@ -314,6 +314,9 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 	key := h.key(verdict)
 	_, digest, _ := strings.Cut(key, ":")
 	if h.Telling != key { // its number, held for it before its line: told again after a kill, it keeps it
+		if h.Telling != "" { // another state's, its telling cut short: that number may have been read
+			h.States++
+		}
 		h.Telling = key
 		h.save()
 	}
@@ -423,22 +426,25 @@ func (l *listener) resync(tracker *Tracker) {
 		if !CallerDelivered(tracker.Marker, sha) {
 			waits, result, next = true, result+" (not told yet)", Tool+" result "+lane
 		}
-	} else if tracker.Path != "" && contains(SettledStates, tracker.State) && tracker.Owed &&
-		(!tracker.Listening || PendingConsultation(lane, tracker.Path)) {
-		waits, next = true, Tool+" read "+lane
 	}
-	if !waits && contains(SettledStates, tracker.State) && (tracker.Hold != nil || tracker.outcomeDue()) {
-		waits, next = true, Tool+" read "+lane
+	owes := line == "" && tracker.Path != "" && tracker.Owed &&
+		(!tracker.Listening || PendingConsultation(lane, tracker.Path))
+	if !waits && contains(SettledStates, tracker.State) && (owes || tracker.Hold != nil || tracker.outcomeDue()) {
+		if waits = true; untold == 0 { // else what the lane recorded is read first
+			next = Tool + " read " + lane
+		}
 	}
 	l.emit(event{ID: l.heard[lane].id("resync", l.mark), Kind: "resync", Lane: lane, Seen: !waits && untold == 0,
 		Text: fmt.Sprintf("%s; result: %s; checkpoints: %d, %d not told yet", state, result, logged, untold), Next: next})
 }
 
-// outcomeDue is whether the tracker's next judgement ends a wait, judged on a copy: the tracker still tells it.
+// outcomeDue is whether the tracker's next judgement tells a settled lane's outcome (a checkpoint or a result is counted
+// apart), judged on a copy: the tracker still tells it.
 func (t *Tracker) outcomeDue() bool {
 	probe := *t
 	probe.Reported = copySet(t.Reported)
-	return probe.Judge(nil).Ends
+	verdict := probe.Judge(nil)
+	return verdict.Ends && heldBack[verdict.Kind]
 }
 
 // nameFar names, once each, the caller's lanes on other machines: this listener does not follow them yet (#552).
@@ -569,10 +575,10 @@ func (h *heard) told(tracker *Tracker, verdict Verdict) bool {
 // id is the lane's event of kind numbered (or digested) seq.
 func (h *heard) id(kind, seq string) string { return eventID(h.lane, h.generation, kind, seq) }
 
-// key is what a state is known by: its outcome, then the digest of its words and the send it came in (a second dialog,
-// or the same one in the next send, is another).
+// key is what a state is known by: its outcome, then the digest of the outcome, its words and the send it came in (a
+// second dialog, or the same one in the next send, is another, and so is a second outcome with the same words).
 func (h *heard) key(verdict Verdict) string {
-	return string(verdict.Kind) + ":" + shortDigest(verdict.Detail, h.send)
+	return string(verdict.Kind) + ":" + shortDigest(string(verdict.Kind), verdict.Detail, h.send)
 }
 
 // left is whether the lane was seen out of the state standing: at work, or settled after a dialog; its agent back
