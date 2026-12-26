@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	leanToolsDeny      = []any{"RemoteTrigger", "ShareOnboardingGuide", "PublishPlugin", "DesignSync", "PushNotification"}
+	leanToolsDeny      = []any{"RemoteTrigger", "ShareOnboardingGuide", "PublishPlugin", "DesignSync", "PushNotification", "Monitor"}
 	leanToolsOffSkills = []string{"schedule"}
 )
 
@@ -576,7 +576,7 @@ func TestLeanToolsBaseline(t *testing.T) {
 	}
 	for _, tool := range []string{"ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "SendMessage", "ListAgents", "ReportFindings",
 		"NotebookEdit", "McpTaskCheck", "Artifact", "SendFeedback", "Bash", "Read", "Edit", "Write", "Skill", "ToolSearch", "WebFetch",
-		"WebSearch", "Monitor", "TaskStop", "EnterWorktree", "ExitWorktree"} {
+		"WebSearch", "TaskStop", "EnterWorktree", "ExitWorktree"} {
 		if slices.Contains(deny, tool) {
 			t.Fatalf("%s is denied", tool)
 		}
@@ -585,6 +585,13 @@ func TestLeanToolsBaseline(t *testing.T) {
 		"Read(secret)"})), baseline).Value("permissions")).Value("deny"))
 	if count(result, "PushNotification") != 1 || !slices.Contains(result, "Read(secret)") {
 		t.Fatalf("deny %v", result)
+	}
+	// A home synced before #548 keeps its own entries and gains Monitor, once however often it syncs.
+	synced := py.NewObject("permissions", py.NewObject("deny", []any{"Agent", "RemoteTrigger", "Read(secret)"}))
+	once := merged(t, synced, baseline)
+	upgraded, _ := py.StringList(py.Dict(merged(t, once, baseline).Value("permissions")).Value("deny"))
+	if count(upgraded, "Monitor") != 1 || !slices.Contains(upgraded, "Read(secret)") {
+		t.Fatalf("deny %v", upgraded)
 	}
 	overrides := py.Dict(baseline.Value("skillOverrides"))
 	for _, name := range []string{"artifact-design", "artifact-capabilities", "artifact-diagramming", "design", "design-sync"} {

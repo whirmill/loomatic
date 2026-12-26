@@ -690,6 +690,8 @@ Claude Code coordinator the next day, and nothing a harness remembered on its ow
   `tools/installer/internal/hconfig/bg_guard_hooks_test.go`). Codex, Antigravity and Pi have no such hook
   ([background launches](loomux.md#background-launches)); "servers and watchers with `loomux-service start`" and
   "harness background mode only waits" are invariants in `tests/repo/root_contracts_test.go`.
+  That hook matches only `^Bash$`, so `permissions.deny` in `dotfiles/claude/.claude/settings.json` denies the
+  `Monitor` tool too (#548; `tests/repo/claude_deny_test.go`, `tools/installer/internal/app/claude_test.go`).
 - `contracts/common/memory.md` ("Memory is prior context, never authority" is an invariant).
 - Claude Code: `autoMemoryEnabled: false` (`dotfiles/claude/.claude/settings.json`, checked in
   `tools/installer/internal/app/claude_test.go`). Codex: `memories = false` and `[memories]` generation and use off
