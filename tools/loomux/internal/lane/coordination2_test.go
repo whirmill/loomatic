@@ -19,6 +19,10 @@ import (
 
 // lanesDir is the engine's lanes directory (state.state_dir with its settings): never beside a background run.
 func (e *engine) lanesDir() string {
+	e.t.Helper()
+	if !e.resetsCtx("lanesDir") {
+		return ""
+	}
 	resetCtx()
 	loadConfig()
 	return StateDir()

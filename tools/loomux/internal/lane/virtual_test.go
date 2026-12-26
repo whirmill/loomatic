@@ -250,6 +250,16 @@ func TestAVirtualEngineFreesWhatItsRunsWaitOnBeforeJoiningThem(t *testing.T) {
 		if len(refused) != 2 || code != -1 || other.code != -1 {
 			t.Errorf("beside a background run: refused %q, run %d, background %d", refused, code, other.code)
 		}
+		// nor an engine helper that resets the context the run reads (#533's data race)
+		refused = nil
+		path := e.statePath("lane-a", ".checkpoints")
+		record, _ := e.assignment(e.fake.NamedAgent("lane-a"), "lane-a")
+		start := e.startRecord("lane-a")
+		lanes := e.lanesDir()
+		if len(refused) != 4 || path != "" || record != nil || start != nil || lanes != "" {
+			t.Errorf("an engine helper beside a background run: refused %q, %q %v %v %q", refused, path, record, start,
+				lanes)
+		}
 		e.onRefuse = nil
 	})
 }
