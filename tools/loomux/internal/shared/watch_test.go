@@ -395,3 +395,65 @@ func TestWritesToASiblingInATargetsDirectoryNeverWakeTheWatcher(t *testing.T) {
 		}
 	}
 }
+
+// A target that is a directory changes with its entries, in every mode (kqueue's NOTE_WRITE, inotify's entry events,
+// the stat poll's mtime): an entry created (a file or a directory), renamed in, renamed within, renamed out or removed
+// wakes the watcher; a write to one of its files does not (Next answers timeout at its deadline). A lane watch follows
+// the lane state directory so: a lane directory made there (#549).
+func TestADirectoryTargetWakesTheWatcherOnItsEntriesNotOnTheirWrites(t *testing.T) {
+	for _, mode := range watchModes() {
+		base := t.TempDir()
+		directory, outside := filepath.Join(base, "lanes"), filepath.Join(base, "outside")
+		os.Mkdir(directory, 0o755)
+		os.Mkdir(outside, 0o755)
+		inside := filepath.Join(directory, "kept.json")
+		os.WriteFile(inside, []byte("{}"), 0o644)
+		os.WriteFile(filepath.Join(outside, "moved.json"), []byte("{}"), 0o644)
+		watch := newWatcher(t, []string{directory}, mode)
+		for _, step := range []struct {
+			label  string
+			change func()
+		}{
+			{"a directory made", func() { os.Mkdir(filepath.Join(directory, "lane-a"), 0o755) }},
+			{"a file created", func() { os.WriteFile(filepath.Join(directory, "new.json"), nil, 0o644) }},
+			{"renamed in", func() { os.Rename(filepath.Join(outside, "moved.json"), filepath.Join(directory, "in.json")) }},
+			{"renamed within", func() { os.Rename(filepath.Join(directory, "in.json"), filepath.Join(directory, "b.json")) }},
+			{"renamed out", func() { os.Rename(filepath.Join(directory, "lane-a"), filepath.Join(outside, "lane-a")) }},
+			{"removed", func() { os.Remove(filepath.Join(directory, "new.json")) }},
+		} {
+			settle(t, watch)
+			wakes(t, mode, mode+": "+step.label, watch, step.change)
+		}
+		settle(t, watch)
+		woke, elapsed := wakesOn(watch, func() {
+			file, _ := os.OpenFile(inside, os.O_WRONLY|os.O_APPEND, 0)
+			file.WriteString("more\n")
+			file.Close()
+		}, 0.6)
+		if woke != WatchTimeout || elapsed < 550*time.Millisecond {
+			t.Fatalf("%s: a write to one of its files: %v after %s", mode, woke, elapsed)
+		}
+	}
+}
+
+// The stat poll sees a directory made in a directory target even when the target's time and size stay as they were:
+// its time restored stands for a coarse file clock (ext4 before multigrain timestamps: a lane directory made within
+// the clock tick of the target's last change), and ext4 keeps a small directory's size at one block (tmpfs's grows
+// with each entry, so there the size shows it too). Its link count changes (#549 review).
+func TestTheStatPollSeesADirectoryMadeWithinOneClockTickOfTheTargetsLastChange(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "lanes")
+	os.Mkdir(directory, 0o755)
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := newWatcher(t, []string{directory}, "poll")
+	woke, _ := wakesOn(watch, func() {
+		os.Mkdir(filepath.Join(directory, "lane-a"), 0o755)
+		os.Chtimes(directory, info.ModTime(), info.ModTime())
+	}, 1.5)
+	if woke != WatchChanged {
+		t.Fatalf("a directory made with the target's time kept: %v (its size %d, then %d)", woke, info.Size(),
+			StatOf(directory).Size)
+	}
+}

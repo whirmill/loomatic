@@ -22,7 +22,7 @@ python = "3.15.3"
 # Pi (the pi component) and the Playwright CLI (the browser-debug component): npm: keys locked through aube like the
 # language servers below, each minimum_release_age the former npm --before cutoff (the day after its publish). Their
 # ~/.local/bin commands are managed shims that exec the node above, never the node on PATH.
-"npm:@earendil-works/pi-coding-agent" = { version = "1.11.0", minimum_release_age = "2026-12-22T00:00:00Z" }
+"npm:@earendil-works/pi-coding-agent" = { version = "1.12.0", minimum_release_age = "2026-12-26T00:00:00Z" }
 "npm:@playwright/cli" = { version = "0.1.25", minimum_release_age = "2026-11-19T00:00:00Z" }
 
 "aqua:gitleaks/gitleaks" = "8.30.1"
@@ -42,8 +42,8 @@ python = "3.15.3"
 
 # The harness CLIs (the claude and codex components): each release's own archive, checked against mise.lock. Codex's is
 # the whole codex-package (bin/codex with its bundled rg and helpers), which pins the app-server daemon too.
-"aqua:anthropics/claude-code" = "2.1.354"
-"aqua:openai/codex" = "0.179.0"
+"aqua:anthropics/claude-code" = "2.1.358"
+"aqua:openai/codex" = "0.180.0"
 # Worktrunk (wt), for the worktrunk component and every harness: aqua's spec, named explicitly (the registry's first
 # backend for worktrunk is packslip:).
 "aqua:max-sixty/worktrunk" = "0.84.0"

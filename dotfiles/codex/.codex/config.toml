@@ -53,6 +53,9 @@ memories = false
 # And no import of other agents' memories (Claude's ~/.claude/projects/*/memory) into Codex's: on by default since
 # 0.179.0, and the app-server's import does not check `memories`.
 external_agent_memory_import = false
+# No remotely evaluated feature gates (Statsig): on by default since 0.180.0, they are fetched at launch with an
+# installation ID, version, locale and OS details, and could change a pinned CLI's behaviour (owner, 2026-12-26).
+statsig_gates = false
 
 [memories]
 generate_memories = false

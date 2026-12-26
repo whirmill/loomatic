@@ -186,13 +186,33 @@ func ReadStream(stream string) (string, map[string]bool, map[string]bool) {
 	return strings.Join(text, "\n"), commands, tools
 }
 
-// OfferedDenied is the tools the session offers although the settings deny them by bare name.
+// OfferedDenied is the tools the session offers although the settings deny them by bare name, each once, in the rules'
+// order; a server rule (mcp__<server>) denies every tool of that server, listed by name.
 func OfferedDenied(settings *py.Object, tools map[string]bool) []string {
 	var out []string
+	add := func(name string) {
+		if tools[name] && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
 	for _, rule := range py.Iter(py.Dict(settings.Value("permissions")).Value("deny")) {
 		text := py.Str(rule)
-		if !strings.Contains(text, "(") && tools[text] {
-			out = append(out, text)
+		if strings.Contains(text, "(") {
+			continue
+		}
+		add(text)
+		if server, ok := strings.CutPrefix(text, "mcp__"); !ok || server == "" || strings.Contains(server, "__") {
+			continue
+		}
+		var served []string
+		for name := range tools {
+			if strings.HasPrefix(name, text+"__") {
+				served = append(served, name)
+			}
+		}
+		sort.Strings(served)
+		for _, name := range served {
+			add(name)
 		}
 	}
 	return out

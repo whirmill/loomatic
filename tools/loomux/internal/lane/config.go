@@ -49,6 +49,7 @@ var (
 	CheckpointBackstopS float64
 	WatchPollS          float64
 	WatchTickS          float64
+	MineBackstopS       float64
 	// ResumeMS is the unconfirmed send's resume guard (ResumeHold, the wait's pre-wait for work): RESUME_S (20) of
 	// the test seam, in milliseconds; 20 s before the first loadConfig.
 	ResumeMS = 20_000
@@ -84,6 +85,7 @@ func loadConfig() error {
 	CheckpointBackstopS = shared.ConstantFloat("mux_lane.config.CHECKPOINT_BACKSTOP_S", 15.0)
 	WatchPollS = shared.ConstantFloat("mux_lane.config.WATCH_POLL_S", 5.0)
 	WatchTickS = shared.ConstantFloat("mux_lane.config.WATCH_TICK_S", 10.0)
+	MineBackstopS = shared.ConstantFloat("mux_lane.config.MINE_BACKSTOP_S", 30.0)
 	ResumeMS = int(math.Round(shared.ConstantFloat("mux_lane.config.RESUME_S", 20.0) * 1000))
 	loadBackendConfig()
 	return err
@@ -95,7 +97,7 @@ var Shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true
 // ErrorLine is a harness error at the bottom of a settled lane's screen, by the harness's own markers only
 // (config.ERROR_LINE: Python's re.match, case-insensitive). The safeguard refusals ("Claude's safeguards flagged this
 // message and stopped the reply", "Safeguards flagged this message", "This model's safeguards flagged this message.
-// ...") are strings of the claude 2.1.354 binary: a content refusal, never a quota event (no quota.go detector).
+// ...") are strings of the claude 2.1.358 binary: a content refusal, never a quota event (no quota.go detector).
 var ErrorLine = regexp.MustCompile(`(?i)^(?:■\s*\S` +
 	`|⚠\x{fe0f}?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b` +
 	`|(?:⎿\s*)?(?:API Error\b` +

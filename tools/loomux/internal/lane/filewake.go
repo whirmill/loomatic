@@ -45,6 +45,7 @@ type fileWake struct {
 	waker   *provider.Waker
 	changed atomic.Bool
 	broken  atomic.Bool
+	wakes   atomic.Uint64 // the changes (and the break) it reported: a --mine watch looks at its lanes when it moved
 	stop    chan struct{}
 	once    sync.Once
 }
@@ -104,6 +105,7 @@ func (w *fileWake) run(watcher fileWatcher) {
 		switch watcher.Next(FileWakeSliceS) {
 		case shared.WatchChanged:
 			w.changed.Store(true)
+			w.wakes.Add(1)
 			w.waker.Set()
 			pause := time.NewTimer(seconds(FileWakePauseS))
 			select {
@@ -115,6 +117,7 @@ func (w *fileWake) run(watcher fileWatcher) {
 		case shared.WatchBroken:
 			w.broken.Store(true)
 			w.changed.Store(true)
+			w.wakes.Add(1)
 			w.waker.Set()
 			return
 		}
@@ -123,6 +126,14 @@ func (w *fileWake) run(watcher fileWatcher) {
 
 // native is whether the wake still watches (else a watch opens it again).
 func (w *fileWake) native() bool { return w != nil && !w.broken.Load() }
+
+// count is how many changes (and breaks) the wake reported so far, untouched by take (0 without a wake).
+func (w *fileWake) count() uint64 {
+	if w == nil {
+		return 0
+	}
+	return w.wakes.Load()
+}
 
 // take clears and returns whether a file changed since the last take.
 func (w *fileWake) take() bool { return w != nil && w.changed.Swap(false) }

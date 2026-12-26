@@ -22,6 +22,10 @@ const (
 	// inotifyFileFlags: what an existing target's own file reports (written, closed after a write, touched); added to
 	// whatever the inode's watch already reports (a target that is also a watched directory keeps its entries).
 	inotifyFileFlags = unix.IN_MODIFY | unix.IN_CLOSE_WRITE | unix.IN_ATTRIB
+	// inotifyEntryFlags: what changes a target that is a directory, as kqueue's NOTE_WRITE and the stat poll's mtime see
+	// it: an entry created, renamed in or out, or removed (never a write to one of its files). Asked of every target's
+	// own watch: a regular file never reports them.
+	inotifyEntryFlags = unix.IN_CREATE | unix.IN_MOVED_TO | unix.IN_MOVED_FROM | unix.IN_DELETE
 	// inotifyGone: a watched directory itself is gone (removed, renamed away, unmounted) or its watch was dropped.
 	inotifyGone = unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_UNMOUNT | unix.IN_IGNORED
 	// inotifyBuffer holds at least WatchBatch events with the longest name each.
@@ -73,7 +77,7 @@ func (w *FileWatcher) openNative() {
 // rearm watches the current file of the target at path: its own watch descriptor, the former one dropped when it was
 // another file's; none when it is missing. Any other refusal breaks the watch (a write it would miss: the caller polls).
 func (state *nativeState) rearm(path string) {
-	wd, err := unix.InotifyAddWatch(state.fd, path, inotifyFileFlags|unix.IN_MASK_ADD)
+	wd, err := unix.InotifyAddWatch(state.fd, path, inotifyFileFlags|inotifyEntryFlags|unix.IN_MASK_ADD)
 	if err != nil {
 		wd = -1
 		if !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTDIR) {
@@ -91,6 +95,16 @@ func (state *nativeState) rearm(path string) {
 	if wd >= 0 {
 		state.files[path] = wd
 	}
+}
+
+// target is whether wd is a target's current file watch (a target directory's, when its event names an entry).
+func (state *nativeState) target(wd int) bool {
+	for _, file := range state.files {
+		if file == wd {
+			return true
+		}
+	}
+	return false
 }
 
 // forget removes the file watch wd once no target's current file is that file nor a watched directory.
@@ -164,6 +178,9 @@ func (state *nativeState) events(batch []byte) (touched, gone bool) {
 			for _, path := range state.names[wd][name] {
 				touched = true
 				state.rearm(path)
+			}
+			if mask&inotifyEntryFlags != 0 && state.target(wd) { // an entry of a target directory: it changed
+				touched = true
 			}
 		default:
 			if state.names[wd] != nil && mask&inotifyGone != 0 {

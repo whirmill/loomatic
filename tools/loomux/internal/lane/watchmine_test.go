@@ -336,6 +336,7 @@ type mineMachines struct {
 	startHere  func(name string)
 	startThere func(name string)
 	nameResult func(name, path string) string
+	settled    func(name string) // waits until lane name's agent ended its prompt (nil: it works until its result)
 	tmp        string
 	working    string
 }
@@ -357,6 +358,9 @@ func mineAcrossMachines(t *testing.T, m mineMachines) {
 		sent := m.lane([]string{"send", name, "go", "--no-wait"})
 		if sent.code != 0 || !strings.Contains(sent.stdout, fmt.Sprintf("Your watch (pid %d) carries on.", pid)) {
 			t.Errorf("send to %s: %s", name, sent)
+		}
+		if m.settled != nil { // its prompt ended before its machine's watch starts again: no later event follows its result
+			m.settled(name)
 		}
 		// the send this machine forwarded, as the watch re-arms a lane sent to while it delivered its outcome
 		if noted, _ := jsonvalue.ReadObject(m.lanes + "/" + name + "/.meta/" + forwardedSendName).Value("send_id").(string); noted == "" {
@@ -398,6 +402,12 @@ func TestARexMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testing.
 	mineAcrossMachines(t, mineMachines{lanes: r.lanes, peerLanes: r.peerLanes, lane: r.lane, spawn: r.spawn, tmp: r.tmp,
 		working: "FAKE_AGENT_MODE=working", startThere: r.startThere,
 		nameResult: func(name, path string) string { return r.nameResult(name, path) },
+		settled: func(name string) { // the fake agent goes idle 200 ms after its prompt: a watch woken before sees it work
+			block := jsonvalue.Str(jsonvalue.ReadObject(r.peerLanes + "/" + name + "/.meta/lane.json").Value("pane_id"))
+			if !waitUntil(10*time.Second, func() bool { return rexReported(t, r.peerState, block, "go") == "idle" }) {
+				t.Fatalf("%s (%s) never went idle on its machine", name, block)
+			}
+		},
 		startHere: func(name string) {
 			if local := r.lane([]string{"start", name, "--kind", "claude", "--cwd", r.cwd}); local.code != 0 {
 				t.Fatal(local)
@@ -408,6 +418,29 @@ func TestARexMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testing.
 				t.Fatal(sent)
 			}
 		}})
+}
+
+// rexReported is the state the last program status report of block, in the fake Rex whose state file is state, names
+// since the fake agent there echoed prompt ("" for none, or before it echoed it).
+func rexReported(t *testing.T, state, block, prompt string) string {
+	t.Helper()
+	blocks, _ := jsonvalue.ReadObject(state).Value("blocks").(*jsonvalue.Object)
+	entry, _ := blocks.Value(block).(*jsonvalue.Object)
+	out, _ := entry.Value("out").(string)
+	text := fileText(out)
+	at := strings.LastIndex(text, "> "+prompt+"\n")
+	if at < 0 {
+		return ""
+	}
+	reported := ""
+	for _, report := range strings.Split(text[at:], "\x1b]7501;")[1:] {
+		for _, pair := range strings.Split(strings.SplitN(report, "\x1b", 2)[0], ":") {
+			if value, ok := strings.CutPrefix(pair, "state="); ok {
+				reported = value
+			}
+		}
+	}
+	return reported
 }
 
 func TestAHerdrMineWatchFollowsLanesStartedOnAnotherMachineWhileItRuns(t *testing.T) {
