@@ -12,13 +12,17 @@ import (
 	"time"
 )
 
-// loginChecks are the harness login checks the engine's starts ran, each its command line.
-type loginChecks struct{ asked []string }
+// loginChecks are the harness login checks the engine's starts ran, each its command line; agyModels: what `agy models`
+// lists.
+type loginChecks struct {
+	asked     []string
+	agyModels string
+}
 
 // logins answers the engine's login checks in process for the rest of the test: claude and codex logged in, pi's check
 // passed, agy listing one model.
 func (e *engine) logins() *loginChecks {
-	checks := &loginChecks{}
+	checks := &loginChecks{agyModels: "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n"}
 	before := preflightRun
 	preflightRun = func(argv []string, _ time.Duration, _ []string) (int, string, string, error) {
 		checks.asked = append(checks.asked, strings.Join(argv, " "))
@@ -28,7 +32,7 @@ func (e *engine) logins() *loginChecks {
 		case "codex":
 			return 0, "Logged in using ChatGPT\n", "", nil
 		case "agy":
-			return 0, "gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n", "", nil
+			return 0, checks.agyModels, "", nil
 		}
 		return 0, "", "", nil
 	}
