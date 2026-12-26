@@ -55,8 +55,7 @@ func TestStartPlacesNamesAndStartsWithFullAccess(t *testing.T) {
 	claude := typed("lane-claude")
 	export, guard, _ := strings.Cut(claude[0], ";")
 	if len(claude) != 1 || guard != "" || export != " export LOOMATIC_LANE=lane-claude LOOMATIC_LANE_GENERATION="+
-		l.record("lane-claude")["generation"].(string)+" ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 "+
-		"CLAUDE_CODE_SEND_FEEDBACK=0" {
+		l.record("lane-claude")["generation"].(string)+" ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1" {
 		t.Errorf("claude %q", claude)
 	}
 	codex := typed("lane-codex")

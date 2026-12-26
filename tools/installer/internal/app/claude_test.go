@@ -576,7 +576,7 @@ func TestLeanToolsBaseline(t *testing.T) {
 		t.Fatalf("deny %v", deny)
 	}
 	for _, tool := range []string{"ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "SendMessage", "ListAgents", "ReportFindings",
-		"NotebookEdit", "McpTaskCheck", "Artifact", "SendFeedback", "Bash", "Read", "Edit", "Write", "Skill", "ToolSearch", "WebFetch",
+		"NotebookEdit", "McpTaskCheck", "Artifact", "Bash", "Read", "Edit", "Write", "Skill", "ToolSearch", "WebFetch",
 		"WebSearch", "TaskStop", "EnterWorktree", "ExitWorktree"} {
 		if slices.Contains(deny, tool) {
 			t.Fatalf("%s is denied", tool)
