@@ -374,16 +374,18 @@ func TestFreshDefaultBranchHook(t *testing.T) {
 
 func TestClaudeStartsLean(t *testing.T) {
 	// Connectors, the Artifact tool and feedback drafts are off by default, an exported value wins, claude-full turns
-	// all three on (the Artifact switch unset), and the shell keeps its defaults after it; Chrome is never ours.
+	// all three on (the Artifact switch unset) and the easel mod through --settings (#560), and the shell keeps its
+	// defaults after it; Chrome is never ours.
 	zshPath(t)
 	home := tempRoot(t)
 	env := zshFixture(t, home).without("ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_ENABLE_CFC", "CLAUDE_CODE_DISABLE_ARTIFACT",
 		"CLAUDE_CODE_SEND_FEEDBACK")
 	writeFile(t, filepath.Join(home, ".local/bin/claude"), "#!/bin/sh\nprintf 'claude:%s:%s:%s:%s:%s\\n' \"$ENABLE_CLAUDEAI_MCP_SERVERS\" "+
 		"\"${CLAUDE_CODE_DISABLE_ARTIFACT-unset}\" \"${CLAUDE_CODE_SEND_FEEDBACK-unset}\" \"${CLAUDE_CODE_ENABLE_CFC-unset}\" \"$*\"\n", 0o755)
+	easel := `--settings {"enabledPlugins":{"cc-plugin-easel@builtin":true}}`
 	for _, mode := range []string{"-lc", "-ic"} {
 		output := runZsh(t, []string{mode, "claude --resume x; claude-full --continue; claude y"}, env, false, home)
-		for _, want := range []string{"claude:false:1:0:unset:--resume x", "claude:true:unset:unset:unset:--continue", "claude:false:1:0:unset:y"} {
+		for _, want := range []string{"claude:false:1:0:unset:--resume x", "claude:true:unset:unset:unset:" + easel + " --continue", "claude:false:1:0:unset:y"} {
 			if !strings.Contains(output, want) {
 				t.Errorf("%s: no %q in %q", mode, want, output)
 			}

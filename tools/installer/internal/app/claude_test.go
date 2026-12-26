@@ -23,7 +23,8 @@ import (
 )
 
 var (
-	leanToolsDeny      = []any{"RemoteTrigger", "ShareOnboardingGuide", "PublishPlugin", "DesignSync", "PushNotification", "Monitor"}
+	leanToolsDeny = []any{"RemoteTrigger", "mcp__claude-code-remote", "ShareOnboardingGuide", "PublishPlugin", "DesignSync",
+		"PushNotification", "Monitor"}
 	leanToolsOffSkills = []string{"schedule"}
 )
 
@@ -593,6 +594,28 @@ func TestLeanToolsBaseline(t *testing.T) {
 	if count(upgraded, "Monitor") != 1 || !slices.Contains(upgraded, "Read(secret)") {
 		t.Fatalf("deny %v", upgraded)
 	}
+	// The charts mod, the cloud-session tools and the plugins synced from claude.ai are off (#560). A home synced before
+	// that gains all three, keeps its own plugins, and gets the baseline's value back for the easel mod.
+	if !py.Equal(baseline.Value("enabledPlugins"), py.NewObject("cc-plugin-easel@builtin", false)) ||
+		baseline.Value("syncClaudeAiPlugins") != false {
+		t.Fatalf("easel %s, plugin sync %v", py.Repr(baseline.Value("enabledPlugins")), baseline.Value("syncClaudeAiPlugins"))
+	}
+	for _, plugins := range []*py.Object{
+		py.NewObject("local@local", true, "off@local", false),
+		py.NewObject("local@local", true, "off@local", false, "cc-plugin-easel@builtin", true),
+	} {
+		older := py.NewObject("enabledPlugins", plugins, "syncClaudeAiPlugins", true,
+			"permissions", py.NewObject("deny", []any{"Agent", "RemoteTrigger", "Read(secret)"}))
+		home := merged(t, merged(t, older, baseline), baseline)
+		if !py.Equal(home.Value("enabledPlugins"), py.NewObject("local@local", true, "off@local", false,
+			"cc-plugin-easel@builtin", false)) || home.Value("syncClaudeAiPlugins") != false {
+			t.Fatalf("easel %s, plugin sync %v", py.Repr(home.Value("enabledPlugins")), home.Value("syncClaudeAiPlugins"))
+		}
+		rules, _ := py.StringList(py.Dict(home.Value("permissions")).Value("deny"))
+		if count(rules, "mcp__claude-code-remote") != 1 || !slices.Contains(rules, "Read(secret)") {
+			t.Fatalf("deny %v", rules)
+		}
+	}
 	overrides := py.Dict(baseline.Value("skillOverrides"))
 	for _, name := range []string{"artifact-design", "artifact-capabilities", "artifact-diagramming", "design", "design-sync"} {
 		if overrides.Has(name) {
@@ -681,6 +704,27 @@ func TestRuntimeReachabilityProbeReadsTheStream(t *testing.T) {
 	}
 	if got := checks.OfferedDenied(claudeBaseline(t, fixtureRepo(t)), set("Bash", "Read", "ReportFindings")); len(got) > 0 {
 		t.Fatalf("%v", got)
+	}
+	// A server rule covers that server's tools, never a sibling's whose name it starts; a tool rule stays exact (#560).
+	for _, c := range []struct {
+		deny    []any
+		offered []string
+		want    []string
+	}{
+		{[]any{"mcp__srv"}, []string{"mcp__srv__c", "Read", "mcp__srv__a", "mcp__srv__b"}, []string{"mcp__srv__a", "mcp__srv__b", "mcp__srv__c"}},
+		{[]any{"mcp__srv"}, []string{"mcp__srv-other__a", "mcp__srv2__a", "mcp__srv_x__a"}, nil},
+		{[]any{"mcp__srv__a"}, []string{"mcp__srv__a", "mcp__srv__ab", "mcp__srv__a__b"}, []string{"mcp__srv__a"}},
+		{[]any{"mcp__srv__b", "mcp__srv", "mcp__srv", "Bash", "Bash"}, []string{"Bash", "mcp__srv__a", "mcp__srv__b"},
+			[]string{"mcp__srv__b", "mcp__srv__a", "Bash"}},
+	} {
+		rules := py.NewObject("permissions", py.NewObject("deny", c.deny))
+		if got := checks.OfferedDenied(rules, set(c.offered...)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("deny %v, offered %v: %v, want %v", c.deny, c.offered, got, c.want)
+		}
+	}
+	if got := checks.OfferedDenied(claudeBaseline(t, fixtureRepo(t)), set("Bash", "mcp__claude-code-remote__list_events")); !reflect.DeepEqual(
+		got, []string{"mcp__claude-code-remote__list_events"}) {
+		t.Errorf("baseline: %v", got)
 	}
 	overrides := py.NewObject("loop", "user-invocable-only", "keys", "user-invocable-only", "help", "name-only")
 	if got := checks.Unreachable(overrides, []string{"loop", "keys", "help", "new"}, set("loop")); !reflect.DeepEqual(got, []string{"keys"}) {
