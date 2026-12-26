@@ -169,11 +169,19 @@ const LaneVar = "LOOMATIC_LANE"
 
 // LaneMarkers are what only lane start (and a service it started) sets in a lane's environment.
 var LaneMarkers = []string{LaneVar + "_SHIMS", LaneVar + "_PYTHON", LaneVar + "_GENERATION", LaneVar + "_SERVICE",
-	LaneReportsToVar}
+	LaneReportsToVar, LaneNotifyVar}
 
 // LaneReportsToVar is what lane start sets to "user" in an owner-facing coordinator lane's environment only (#490): the
 // harness hooks' notify gates pass on it, and loomux notify then checks the lane's record.
 const LaneReportsToVar = LaneVar + "_REPORTS_TO"
+
+// LaneNotifyVar is what lane start sets to LaneNotifyOwner in an advisor lane's environment only (#545): its questions
+// and permission prompts go to the owner, as an owner-facing lane's do, though it answers to its coordinator (so no
+// LaneReportsToVar). The harness hooks' notify gates pass on it too, and loomux notify then checks the lane's record.
+const LaneNotifyVar = LaneVar + "_NOTIFY"
+
+// LaneNotifyOwner is LaneNotifyVar's one value.
+const LaneNotifyOwner = "owner"
 
 // FormerLaneVar is what a lane started before the rename to Loomatic carries instead.
 const FormerLaneVar = "DOTFILES_LANE"

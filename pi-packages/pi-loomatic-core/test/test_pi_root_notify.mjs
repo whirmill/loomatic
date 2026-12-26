@@ -100,6 +100,23 @@ try {
 		[[["loomux", "--as=loomux-notify", "hook", "pi"], { input: ask, cwd: base }]]);
 	clear();
 
+	// An advisor lane (#545) hands its question over too: the marker is exactly "owner", beside the lane's name; any
+	// other value, a reports_to of "owner", or the marker without a name, spawns nothing.
+	for (const lane of [
+		{ LOOMATIC_LANE: "adv-a", LOOMATIC_LANE_NOTIFY: "" },
+		{ LOOMATIC_LANE: "adv-a", LOOMATIC_LANE_NOTIFY: "user" },
+		{ LOOMATIC_LANE: "adv-a", LOOMATIC_LANE_NOTIFY: "owner " },
+		{ LOOMATIC_LANE: "adv-a", LOOMATIC_LANE_REPORTS_TO: "owner" },
+		{ LOOMATIC_LANE_SHIMS: "/tmp/fake-shims", LOOMATIC_LANE_NOTIFY: "owner" },
+	]) assert.equal(shouldNotify(env(lane)), false, JSON.stringify(lane));
+	const adviser = { LOOMATIC_LANE: "adv-a", LOOMATIC_LANE_NOTIFY: "owner" };
+	assert.equal(shouldNotify(env(adviser)), true, "an advisor lane notifies");
+	assert.equal(notifyQuestion(ask, base, { env: env(adviser) }), true);
+	await until(() => runs().length === 1);
+	assert.deepEqual(runs().map((run) => [run.args, run.stdin]),
+		[[["loomux", "--as=loomux-notify", "hook", "pi"], { input: ask, cwd: base }]]);
+	clear();
+
 	// The helpers moved from lane-authority.ts (#167). inLane: LOOMATIC_LANE, the shims of a lane started before the
 	// guard's retirement, and the pre-rename DOTFILES_LANE*; an empty value is no lane.
 	assert.equal(inLane({ LOOMATIC_LANE: "lane-pi" }), true);
@@ -155,7 +172,8 @@ try {
 	Object.assign(process.env, env());
 	// Inherited lane state must not make this synthetic Pi root look like a lane.
 	for (const marker of ["LOOMATIC_LANE", "LOOMATIC_LANE_SHIMS", "LOOMATIC_LANE_PYTHON",
-		"LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SERVICE", "LOOMATIC_LANE_REPORTS_TO"]) delete process.env[marker];
+		"LOOMATIC_LANE_GENERATION", "LOOMATIC_LANE_SERVICE", "LOOMATIC_LANE_REPORTS_TO", "LOOMATIC_LANE_NOTIFY"])
+		delete process.env[marker];
 	delete process.env.REX_BLOCK;
 	try {
 		const reply = await handlers.get("tool_call")({ toolName: "bash", input: { command: "ls" } }, { cwd: base });

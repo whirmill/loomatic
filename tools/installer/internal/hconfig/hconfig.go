@@ -37,6 +37,9 @@ const (
 	LaneSet = "${LOOMATIC_LANE:-}"
 	// LaneReportsTo is whom a lane answers to (shell): "user" only in an owner-facing coordinator lane (#490).
 	LaneReportsTo = "${LOOMATIC_LANE_REPORTS_TO:-}"
+	// LaneNotify is whom a lane's questions go to (shell): "owner" only in an advisor lane (#545), which answers to
+	// its coordinator yet talks to the owner in its own pane.
+	LaneNotify = "${LOOMATIC_LANE_NOTIFY:-}"
 	// HookPython is the interpreter link earlier installs recorded for the managed hooks (the managed CPython, retired
 	// in #311: no install records it, and no hook runs it since the cutover; a home keeps the one it has,
 	// docs/cleanup.md). Named only to recognize an earlier sync's hook lines.
@@ -207,11 +210,11 @@ func CodexLaneHooks(home string) (Hooks, error) {
 		"PreToolUse", py.NewObject("hooks", []any{hook(guard)})), nil
 }
 
-// NotifyGate is the shell test a notify hook passes before it runs the notifier: a root session or an owner-facing
-// lane (#490; the notifier checks its record), the loomux binary installed, on.
+// NotifyGate is the shell test a notify hook passes before it runs the notifier: a root session, an owner-facing lane
+// (#490) or an advisor lane (#545; the notifier checks the lane's record), the loomux binary installed, on.
 func NotifyGate(loomux string) string {
-	return `{ [ -z "` + LaneSet + `" ] || [ "` + LaneReportsTo + `" = user ]; } && ` + executable(loomux) + ` && ` +
-		NotifyConfig + " 2>/dev/null"
+	return `{ [ -z "` + LaneSet + `" ] || [ "` + LaneReportsTo + `" = user ] || [ "` + LaneNotify + `" = owner ]; } && ` +
+		executable(loomux) + ` && ` + NotifyConfig + " 2>/dev/null"
 }
 
 // NotifyCommand is the root notifier's hook command for one harness: the loomux binary's notifier, else nothing.

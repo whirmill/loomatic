@@ -2,8 +2,10 @@
 
 When a root session (a coordinator, or any root that never delegated) asks you a
 question, the root notifier can send it to an [ntfy](https://docs.ntfy.sh/) topic,
-so it reaches your phone or any other ntfy client. Delegated lanes never notify,
-except an owner-facing coordinator lane (`lane start --role coordinator --owner-facing`), which notifies as a root does.
+so it reaches your phone or any other ntfy client. Questions and permission prompts notify only from the sessions that
+talk to you directly: roots, owner-facing coordinator lanes (`lane start --role coordinator --owner-facing`) and advisor
+lanes (`lane start --role advisor`, #545), a lane by its start record on this machine. Every other lane (writers,
+readers, reviewers, coordinator lanes that are not owner-facing) is silent: it asks its coordinator.
 You answer in the session itself: open Rex (or Herdr) and look for the session the
 notification names. Away from the desk, do it from the phone with the Rex mobile
 app, or with an SSH client (for example Termius) on the machine running Herdr.
@@ -26,7 +28,8 @@ loomux notify off       # keeps the settings
 It is off by default and per machine: nothing is sent until `loomux notify on`
 writes `enabled = true`. `on`, `off` and `test` refuse to run in a lane
 (`LOOMATIC_LANE` or another variable lane start sets, a former lane's `DOTFILES_LANE*`, or a lane record naming
-the caller's pane), except an owner-facing one, by its start record on this machine; `status` works anywhere. `test` works while off, to try a new
+the caller's pane), except an owner-facing one, by its start record on this machine; an advisor lane notifies but is
+refused these too (it changes nothing); `status` works anywhere. `test` works while off, to try a new
 server.
 
 ## Configuration
@@ -66,7 +69,8 @@ name, or environment.
 | Antigravity | `~/.gemini/config/hooks.json`: group `loomatic-root-notify`, PreToolUse on `ask_question` (always answers the neutral `ask`) | a question |
 
 Every hook returns at once in a lane (unless `LOOMATIC_LANE_REPORTS_TO` is `user`, an owner-facing
-lane's: the notifier then checks the lane's start record), without the notifier installed, or while
+lane's, or `LOOMATIC_LANE_NOTIFY` is `owner`, an advisor lane's: lane start sets each only there, and the notifier then
+checks the lane's start record, which decides), without the notifier installed, or while
 off (a shell test and one `grep`, no Python). Otherwise it hands the message to
 a detached sender and returns: the harness never waits on the network. The sender
 posts once with a 5 s timeout; a failure is written to
