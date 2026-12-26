@@ -8,6 +8,7 @@ package lane
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -459,6 +460,62 @@ func TestOnlyAnOwnerFacingLanesEnvironmentSaysItReportsToTheOwner(t *testing.T) 
 		}
 		if value, _ := marker("own-a"); value != "user" {
 			t.Errorf("rerouted: LOOMATIC_LANE_REPORTS_TO=%q", value)
+		}
+	})
+}
+
+// #545: only an advisor lane's environment says its questions go to the owner, on its start and on its reroute: the
+// harness hooks' notify gates pass on it. It still answers to its coordinator: no reports_to, in its environment or
+// its record; an owner-facing or a plain coordinator lane gets no such marker.
+func TestOnlyAnAdvisorLanesEnvironmentSaysItsQuestionsGoToTheOwner(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n]\n" +
+			"[roles.advisor]\nabout = \"advises\"\nroutes = [\n" +
+			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
+			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
+		checks := e.logins()
+		markers := func(lane string) map[string]string {
+			t.Helper()
+			env := e.paneView(e.fake.NamedAgent(lane)).Env
+			if env["LOOMATIC_LANE"] != lane {
+				t.Fatalf("%s: environment %v", lane, env)
+			}
+			found := map[string]string{}
+			for _, key := range []string{"LOOMATIC_LANE_NOTIFY", "LOOMATIC_LANE_REPORTS_TO"} {
+				if value, ok := env[key]; ok {
+					found[key] = value
+				}
+			}
+			return found
+		}
+		advisor := map[string]string{"LOOMATIC_LANE_NOTIFY": "owner"}
+		if code, out, errs := e.start(checks, "adv-a", "--role", "advisor"); code != 0 {
+			t.Fatalf("%d %s %s", code, out, errs)
+		}
+		if got := markers("adv-a"); !reflect.DeepEqual(got, advisor) {
+			t.Errorf("an advisor lane: %v", got)
+		}
+		if record := e.startRecord("adv-a"); record.Has("reports_to") {
+			t.Errorf("an advisor lane's record: %v", record)
+		}
+		for _, lane := range [][]string{{"own-a", "--owner-facing"}, {"sub-a"}} {
+			if code, out, errs := e.start(checks, lane[0], append([]string{"--role", "coordinator"}, lane[1:]...)...); code != 0 {
+				t.Fatalf("%d %s %s", code, out, errs)
+			}
+			if got, has := markers(lane[0])["LOOMATIC_LANE_NOTIFY"]; has {
+				t.Errorf("%s: LOOMATIC_LANE_NOTIFY=%q", lane[0], got)
+			}
+		}
+		e.setAgent(e.fake.NamedAgent("adv-a"), "idle")
+		if code, out, errs := e.run("brief", "adv-a", "--task", briefTask(t, e.base), "--read-only"); code != 0 {
+			t.Fatalf("brief: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("reroute", "adv-a", "--reason", "a test"); code != 0 {
+			t.Fatalf("reroute: %d %s %s", code, out, errs)
+		}
+		if got := markers("adv-a"); !reflect.DeepEqual(got, advisor) {
+			t.Errorf("rerouted: %v", got)
 		}
 	})
 }

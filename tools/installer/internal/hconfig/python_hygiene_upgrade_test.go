@@ -302,11 +302,24 @@ var duringRename = map[[2]string]string{
 
 // A sync replaces the notifier's hooks of the sync before the owner-facing lanes' gate (#490), never doubling them.
 func TestAHomeSyncedBeforeTheOwnerFacingGateGetsTheNewNotifyHooks(t *testing.T) {
+	notifyHooksReplaced(t, func(command string) string {
+		return hconfig.PreOwnerFacingFixture(hconfig.PreAdvisorNotifyFixture(command))
+	})
+}
+
+// A sync replaces the notifier's hooks of the sync before the advisor lanes' gate (#545), never doubling them.
+func TestAHomeSyncedBeforeTheAdvisorGateGetsTheNewNotifyHooks(t *testing.T) {
+	notifyHooksReplaced(t, hconfig.PreAdvisorNotifyFixture)
+}
+
+// notifyHooksReplaced is a sync of a home holding the notifier's hooks in an earlier form: the current ones, once.
+func notifyHooksReplaced(t *testing.T, form func(string) string) {
+	t.Helper()
 	h := newHygiene(t)
 	notify := must(hconfig.NotifyHooks(h.home))
 	old := py.NewObject()
 	for _, event := range notify.Keys() {
-		group := inForm(notify.Value(event), hconfig.PreOwnerFacingFixture)
+		group := inForm(notify.Value(event), form)
 		if firstCommand(py.NewObject("g", group), "g") == firstCommand(notify, event) {
 			t.Fatalf("%s: the earlier form is the current one", event)
 		}

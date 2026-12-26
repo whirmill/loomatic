@@ -1130,6 +1130,9 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 	if args.OwnerFacing {
 		env = append(env, [2]string{shared.LaneReportsToVar, ReportsToUser})
 	}
+	if args.Class == ClassAdvise {
+		env = append(env, [2]string{shared.LaneNotifyVar, shared.LaneNotifyOwner})
+	}
 	env = append(env, LaneEnvByKind[args.Kind]...)
 	var seeded []string
 	if contains(SessionTrust, args.Kind) {
