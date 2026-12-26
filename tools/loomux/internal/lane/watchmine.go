@@ -141,8 +141,20 @@ func sameSet(a, b []string) bool {
 }
 
 // MineCoverage is the caller's live --mine watch when it follows lane (a lane whose coordinator is the watch's pane),
-// nil otherwise: a send --no-wait before the watch saw the lane is covered too.
+// else its live listener when that does (listenerOn; also beside a settling watch), nil otherwise: a send --no-wait
+// before either saw the lane is covered too.
 func MineCoverage(lane, who string) *RunningWatchInfo {
+	watch := mineWatchOn(lane, who)
+	if watch == nil || watch.Settling {
+		if found := listenerOn(lane, who); found != nil {
+			return &RunningWatchInfo{PID: found.listener.pid, Lane: lane, Lanes: []string{lane}, By: who, Listener: true}
+		}
+	}
+	return watch
+}
+
+// mineWatchOn is who's live --mine watch when it follows lane.
+func mineWatchOn(lane, who string) *RunningWatchInfo {
 	marker, err := MineMarker(who)
 	if err != nil {
 		return nil

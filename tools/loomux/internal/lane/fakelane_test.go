@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -793,6 +794,7 @@ type engine struct {
 	name string
 	base string
 	fake *fakeLane
+	ps   *fakeProcesses // what a listener's liveness is judged by
 	// virtual: the engine runs in a synctest bubble (eachBackendVirtual), on its fake clock; watchers: the file
 	// watchers its runs opened there (virtual_test.go)
 	virtual  bool
@@ -841,7 +843,57 @@ func newEngine(t *testing.T, name string) *engine {
 	before := newBackend
 	newBackend = func(string) LaneBackend { return fake }
 	t.Cleanup(func() { newBackend = before; resetCtx() })
-	return &engine{t: t, name: name, base: base, fake: fake}
+	return &engine{t: t, name: name, base: base, fake: fake, ps: liveProcesses(t)}
+}
+
+// fakeProcesses are the processes a listener's liveness is judged by (processRows), as a test sets them: this one, a
+// listener whose parent is its consumer, and the fake panes' program (pid 4242), the consumer below it.
+type fakeProcesses struct {
+	mu   sync.Mutex
+	rows map[int64]processRow
+	deaf bool  // ps does not answer
+	fail int64 // nor when asked only of this pid
+}
+
+// liveProcesses stands the fake processes in for ps and for the OS's process events (none ends by itself).
+func liveProcesses(t *testing.T) *fakeProcesses {
+	own, parent := int64(os.Getpid()), int64(os.Getppid())
+	f := &fakeProcesses{rows: map[int64]processRow{own: {parent, 0, 0, 1000, "/x/bin/lane subscribe --mine --json"},
+		parent: {4242, 0, 0, 900, "harness"}, 4242: {1, 0, 4242, 800, "zsh"}}}
+	rows, exited := processRows, anyExited
+	t.Cleanup(func() { processRows, anyExited = rows, exited })
+	processRows, anyExited = f.rowsOf, func(...liveProcess) <-chan struct{} { return make(chan struct{}) }
+	return f
+}
+
+func (f *fakeProcesses) rowsOf(pids ...int64) (map[int64]processRow, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	found := map[int64]processRow{}
+	for pid, row := range f.rows {
+		if len(pids) == 0 || slices.Contains(pids, pid) {
+			found[pid] = row
+		}
+	}
+	return found, !f.deaf && !(f.fail != 0 && slices.Equal(pids, []int64{f.fail}))
+}
+
+// failing makes ps not answer when asked only of pid (0: it answers again).
+func (f *fakeProcesses) failing(pid int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = pid
+}
+
+// setRow makes pid the process row (nil: it ended).
+func (f *fakeProcesses) setRow(pid int64, row *processRow) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if row == nil {
+		delete(f.rows, pid)
+		return
+	}
+	f.rows[pid] = *row
 }
 
 // unsetenv drops a variable for the test, restored after it.

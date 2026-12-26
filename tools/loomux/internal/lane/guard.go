@@ -101,7 +101,8 @@ func laneFor(pane, label string) *guardRow {
 	return nil
 }
 
-// WaitArmed is whether a pid file here names a live wait on this lane.
+// WaitArmed is whether a pid file here names a live wait on this lane, or its coordinator's live listener follows it
+// (listenerOf).
 func WaitArmed(lane string) bool {
 	var paths []string
 	for _, suffix := range []string{".pid", ".watch", ".remote-pid"} {
@@ -141,7 +142,7 @@ func WaitArmed(lane string) bool {
 			return true
 		}
 	}
-	return false
+	return listenerOf(lane) != nil
 }
 
 // guardAssigned is a lane's current assignment record, where it lives and the pane instance it is keyed to.

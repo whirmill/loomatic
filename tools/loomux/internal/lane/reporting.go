@@ -147,6 +147,7 @@ func Status(all, asJSON bool) int {
 	panesRead := map[paneKey]bool{}
 	heavyReports := map[string]*jsonvalue.Object{}
 	heavyRead := map[string]bool{}
+	listeners := &statusListeners{} // whether each lane's coordinator here has a listener alive (#551)
 	rows := []any{}
 	var rowObjects []*jsonvalue.Object
 	for _, row := range shown {
@@ -281,12 +282,16 @@ func Status(all, asJSON bool) int {
 		if situation != nil {
 			kind = string(situation.Kind)
 		}
+		var listener any
+		if !record.Truthy("coordinator_machine") {
+			listener = listeners.of(textOf(row.coordinator))
+		}
 		object := jsonvalue.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
 			"kind", record.Value("kind"), "model", record.Value("model"), "effort", record.Value("effort"),
 			"branch", record.Value("branch"), "role", record.Value("role"), "class", strOrNone(RecordClass(record)),
 			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
 			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
-			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed,
+			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed, "listener", listener,
 			"result_file", strOrNone(resultFile), "result", result, "failure", assigned.Record.Value("failure"),
 			"owed", stringsAny(owed), "last_event", cut(LastLine(StatePath(name, ".log")), 200), "heavy", heavyRows)
 		rows = append(rows, object)
@@ -325,7 +330,8 @@ func Status(all, asJSON bool) int {
 		} else {
 			found, warnings = StatusRows(coordinators, ownerPanes, who)
 		}
-		for _, object := range found {
+		for _, object := range found { // their coordinator is a pane here, and so is its listener
+			object.Set("listener", listeners.of(textOf(Pointer(textOf(object.Value("lane"))).Value("coordinator"))))
 			rows = append(rows, object)
 			rowObjects = append(rowObjects, object)
 		}
@@ -355,7 +361,7 @@ func Status(all, asJSON bool) int {
 		}
 		return 0
 	}
-	printStatus(rowObjects, own, all, mineLine, note, heavyReports, forwardedWarnings)
+	printStatus(rowObjects, own, all, mineLine, note, listeners.lines(), heavyReports, forwardedWarnings)
 	return 0
 }
 
@@ -394,7 +400,7 @@ func busySlots(report *jsonvalue.Object) []*jsonvalue.Object {
 }
 
 // printStatus is status's text output.
-func printStatus(rows []*jsonvalue.Object, own *jsonvalue.Object, all bool, mineLine, note string,
+func printStatus(rows []*jsonvalue.Object, own *jsonvalue.Object, all bool, mineLine, note string, listeners []string,
 	heavyReports map[string]*jsonvalue.Object, warnings []string) {
 	if mineLine != "" {
 		fmt.Fprintln(stdout, mineLine)
@@ -471,6 +477,9 @@ func printStatus(rows []*jsonvalue.Object, own *jsonvalue.Object, all bool, mine
 		for _, warning := range jsonvalue.Strings(row.Value("warnings")) {
 			fmt.Fprintln(stdout, "  warning: "+warning)
 		}
+	}
+	for _, line := range listeners {
+		fmt.Fprintln(stdout, line)
 	}
 	labels := make([]string, 0, len(heavyReports))
 	for label := range heavyReports {

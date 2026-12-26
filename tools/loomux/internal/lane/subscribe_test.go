@@ -119,8 +119,11 @@ func TestASubscriberTellsTwoEventsFiftyMillisecondsApartAndStays(t *testing.T) {
 		fileWakes(t, e, 60, 60, nil)
 		pane, result := sentWorking(t, e, "lane-a")
 		log, cursor := e.statePath("lane-a", ".checkpoints"), cursorFile(e, "lane-a")
-		early := map[string]bool{} // the events whose cursor had moved before their line was written
+		var mu sync.Mutex
+		early := map[string]bool{} // the events whose cursor had moved before their line was written (under mu)
 		r := subscribed(t, e, func(got toldEvent) error {
+			mu.Lock()
+			defer mu.Unlock()
 			held := readJSON(cursor)
 			switch {
 			case got.Kind == "checkpoint" && strings.HasSuffix(got.ID, ".1"):
@@ -150,6 +153,8 @@ func TestASubscriberTellsTwoEventsFiftyMillisecondsApartAndStays(t *testing.T) {
 		if results[0].Text != "RESULT: done (lane working)" || results[0].Next != "lane result lane-a" {
 			t.Errorf("result: %+v", results)
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		for id, moved := range early {
 			if moved {
 				t.Errorf("%s: its cursor moved before its line was written", id)
@@ -792,8 +797,11 @@ func TestASubscriberIsItsCallersOwnAndHidden(t *testing.T) {
 	})
 }
 
-func TestASecondSubscriberOfAPaneIsRefusedWhileTheFirstRuns(t *testing.T) {
+func TestASubscriberIsRefusedWhileTheOneBeforeItDoesNotEnd(t *testing.T) {
 	osTest(t, "it takes a flock(2) lock")
+	saved := subscribeReplaceS
+	t.Cleanup(func() { subscribeReplaceS = saved })
+	subscribeReplaceS = 0.1
 	eachBackend(t, func(t *testing.T, e *engine) {
 		path, _ := SubscribeLock(e.fake.Own)
 		os.MkdirAll(filepath.Dir(path), 0o755)
@@ -808,7 +816,8 @@ func TestASecondSubscriberOfAPaneIsRefusedWhileTheFirstRuns(t *testing.T) {
 			t.Fatal(taken, err)
 		}
 		if code, out, errs := e.run("subscribe", "--mine"); code != 1 || out != "" ||
-			!strings.Contains(errs, "a listener of your pane ("+e.fake.Own+") already runs") {
+			!strings.Contains(errs, "the earlier listener of your pane ("+e.fake.Own+"; it names no running process) did not end "+
+				"within 0.1 s: one per caller; nothing was started") {
 			t.Errorf("beside the first: %d %q %q", code, out, errs)
 		}
 		release()

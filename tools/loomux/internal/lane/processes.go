@@ -181,7 +181,7 @@ func removeStale(path, raw string, pid int64) {
 	}
 }
 
-// AnyWait is a live wait armed on this lane here by any caller.
+// AnyWait is a live wait armed on this lane here by any caller, its coordinator's live listener included.
 func AnyWait(lane string) *Running {
 	paths := []string{StatePath(lane, ".pid")}
 	if LaneName.MatchString(lane) {
@@ -195,16 +195,29 @@ func AnyWait(lane string) *Running {
 			return found
 		}
 	}
+	if found := listenerOf(lane); found != nil {
+		return &Running{PID: found.listener.pid}
+	}
 	return nil
 }
 
-// RunningWatchInfo is a live watch: {pid, lane, lanes, by}, and whether it is settling (delivering what it found).
+// RunningWatchInfo is a live watch: {pid, lane, lanes, by}, and whether it is settling (delivering what it found), or a
+// live listener (MineCoverage).
 type RunningWatchInfo struct {
 	PID      int64
 	Lane     string
 	Lanes    []string
 	By       string
 	Settling bool
+	Listener bool
+}
+
+// kind is how a message names it.
+func (r *RunningWatchInfo) kind() string {
+	if r.Listener {
+		return "listener"
+	}
+	return "watch"
 }
 
 // RunningWatch is the live watch armed on this lane, if it still runs; a stale pid file is removed.
@@ -251,7 +264,7 @@ func RunningWatch(pidPath, lane string) *RunningWatchInfo {
 				lanes = []string{target}
 			}
 			by, _ := record.Value("by").(string)
-			return &RunningWatchInfo{pid, target, lanes, by, settling}
+			return &RunningWatchInfo{PID: pid, Lane: target, Lanes: lanes, By: by, Settling: settling}
 		}
 		removeStale(pidPath, raw, pid)
 		return nil

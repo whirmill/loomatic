@@ -122,8 +122,8 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it, the notifier
   groups and the turn-end guard together, so none drops another.
 - Turn-end guard (`hooks.Stop`, `lane stop-guard --claude`, hidden, #556): when a root or a coordinator lane inside
-  Rex or Herdr ends its turn with open lanes that no live wait or watch covers, it blocks the stop once, naming them
-  and `lane watch --mine --timeout-min 240` ([what counts as covered](orchestration.md#the-turn-end-guard)). It never
+  Rex or Herdr ends its turn with open lanes that no live wait or watch (or, for a lane on this machine, live event
+  listener) covers, it blocks the stop once, naming them and `lane watch --mine --timeout-min 240` ([what counts as covered](orchestration.md#the-turn-end-guard)). It never
   blocks a stop a hook already continued (`stop_hook_active`), nor the same lanes again within 10 minutes unless they
   were covered in between, and it lets the stop through on any error, at its 10 s timeout or without loomux. Claude
   Code runs no `Stop` hook when you interrupt the turn (its hooks reference, read for 2.1.358; not tried live).

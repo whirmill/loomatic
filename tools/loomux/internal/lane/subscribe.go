@@ -6,7 +6,8 @@ package lane
 // was told is its cursor (and its place in the lane, heard), moved on only once the event's line is written, so a
 // listener killed in between repeats the event and never loses it (its reader drops an id it has seen). Its first lines
 // say where each lane stands now, told or not. It drives no lane: it only reads, writes its lines and keeps what it
-// told. It is no armed wait yet (#551), and a lane on another machine is only named (#552).
+// told. While it is really alive it counts as an armed wait on the caller's lanes here (subscribe_live.go, #551); a
+// lane on another machine is only named (#552).
 
 import (
 	"fmt"
@@ -30,6 +31,8 @@ type SubscribeArgs struct {
 	Mine   bool
 	JSON   bool
 	AsName *string
+	// ConsumerPID is the process that gets its events, 0 for its parent: it lives as long as that one.
+	ConsumerPID int
 }
 
 // SubscribeLock is the lock file of who's listener: one per caller pane.
@@ -93,10 +96,17 @@ func subscribeCaller(asName *string) (string, error) {
 }
 
 // SubscribeMain is `lane subscribe --mine`: it runs until none of the caller's lanes is open (last line `end`), its
-// reader is gone or it is stopped.
+// reader or its consumer is gone, a newer one of the same pane replaces it (exit 5) or it is stopped.
 func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if !args.Mine {
 		return 0, argError("subscribe takes --mine (every open lane of yours)")
+	}
+	consumer := int64(args.ConsumerPID)
+	if consumer < 0 || consumer == 1 {
+		return 0, argError("--consumer-pid must be the pid of the process that gets the events")
+	}
+	if consumer == 0 {
+		consumer = int64(parentPid())
 	}
 	Delivery = nil
 	clearCall()
@@ -109,24 +119,47 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	marker, err := ListenerMarker(who)
+	if err != nil {
+		return 0, err
+	}
+	mark, err := newListenerMark(who, consumer) // refused before an earlier listener is told to stop
+	if err != nil {
+		return 0, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return 0, Fail("%s", osErrorText(err))
 	}
-	taken, release, err := claim(path)
+	release, err := replaceListener(path, marker, who)
 	if err != nil {
-		return 0, Fail("%s", osErrorText(err))
-	}
-	if !taken {
-		return 0, Fail("refused: a listener of your pane (%s) already runs: one per caller; nothing was started", who)
+		return 0, err
 	}
 	defer release() // the kernel lets it go with a killed process
 	defer installStop(func(sig os.Signal) {
 		Current.Terminate()
 		runAtStop()
 		number, _ := sig.(syscall.Signal)
-		watchStopExit(128 + int(number)) // no `end` line: its lanes are still open
+		releaseMarker(marker)
+		code := 128 + int(number) // no `end` line: its lanes are still open
+		if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
+			code = ReplacedExit
+			fmt.Fprintf(stderr, "%s subscribe: a newer listener of your pane (%s; pid %s) took over: start none (exit %d).\n",
+				Tool, who, jsonvalue.Str(readJSON(replaced).Value("by")), code)
+		}
+		watchStopExit(code)
 	})()
-	return newListener([]string{who}, args.JSON).run()
+	defer releaseMarker(marker) // before the lock: never a newer one's
+	served := anyExited(mark.consumer, mark.pane, mark.harness)
+	if rows, ok := processRows(mark.consumer.pid, mark.pane.pid, mark.harness.pid); !ok || !mark.serves(rows) {
+		return 0, Fail("refused: its consumer (pid %d) or your pane's harness ended meanwhile, or ps does not answer; nothing "+
+			"was started", consumer) // read again now that they are watched: one that ended before would not be reported
+	}
+	l := newListener([]string{who}, args.JSON)
+	l.served = served
+	if err := mark.write(marker); err != nil { // from now on it is an armed wait
+		return 0, Fail("%s", osErrorText(err))
+	}
+	return l.run()
 }
 
 // listener is one running `lane subscribe --mine`.
@@ -138,6 +171,7 @@ type listener struct {
 	heard  map[string]*heard
 	far    map[string]bool // the lanes on other machines it named
 	gone   <-chan struct{} // closed once its reader is gone
+	served <-chan struct{} // closed once its consumer, or the caller's pane or harness, is
 	failed error           // the write that failed
 }
 
@@ -150,17 +184,19 @@ func newListener(panes []string, asJSON bool) *listener {
 		heard: map[string]*heard{}, far: map[string]bool{}}
 }
 
-// over is whether nobody reads its lines any more.
+// over is whether nobody gets its lines any more.
 func (l *listener) over() bool {
 	select {
 	case <-l.gone:
+		return true
+	case <-l.served:
 		return true
 	default:
 		return l.failed != nil
 	}
 }
 
-// ended is the exit of a listener whose reader is gone: 0 when it closed the stream, 1 for another failed write.
+// ended is the exit of a listener whose reader or consumer is gone: 0 when it closed the stream, 1 for another failed write.
 func (l *listener) ended() (int, error) {
 	if l.failed != nil && !isBrokenPipe(l.failed) {
 		return 0, Fail("its line could not be written (%s): stopped; the event is told again at the next start",
@@ -178,6 +214,8 @@ func (l *listener) run() (int, error) {
 	go func() {
 		select {
 		case <-l.gone:
+			w.waker.Set()
+		case <-l.served:
 			w.waker.Set()
 		case <-done:
 		}

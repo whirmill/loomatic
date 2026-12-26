@@ -1403,7 +1403,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		panes = append([]string{}, args.panes...)
 	}
 	message = closing.sentWhileSettling(message, lanes, panes)
-	if line := watchGap(message); line != "" {
+	if line := watchGap(message, lanes); line != "" {
 		Log(logPath, line)
 		message = beforeRearm(message, line)
 	}
