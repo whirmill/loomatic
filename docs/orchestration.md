@@ -306,7 +306,12 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
   flagged this message" is a content refusal: a failure without a marker or a chain walk.
 - **Quiet:** idle without the line or a change for `LANE_IDLE_GRACE_S` ends the wait quoting the last screen line;
   re-arm only for a real background job. The grace waits while the lane's own job runs (a shell below its harness,
-  started 60 s after it and running 30 s, or a `loomux-job` it owns).
+  started 60 s after it and running 30 s, or a `loomux-job` it owns). A shell wrapping `git fsmonitor--daemon` is
+  none: Claude Code keeps one for itself as long as it runs (`own job pid N (sh, git)` before #533).
+- **Advisor lanes** ([advisors](#advisors)) are idle by design while the user thinks: unless a consultation is
+  pending (its current result file is not its brief's and has no `RESULT:` line yet: `PendingConsultation` in
+  `advise.go`), an idle advisor lane is no outcome (no failed, job notice, settled or quiet) and `status` gives it no
+  `[IDLE, NO RESULT]` (#533). A `RESULT:` line, a checkpoint, a dialog or its end still ends a wait or watch.
 - **Job notice:** an idle lane on its own job without a result is reported after `LANE_JOB_NOTICE_S` (exit 4, the lane
   untouched).
 - Failed, settled, quiet and the job notice come once per send per caller, so a re-armed wait waits for the next change.
@@ -369,8 +374,10 @@ lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit
 that owes nothing too: it ends on its decision, message or alert (exit 4, a decision headed `OWNER DECISION`, a
 message `ADVISOR MESSAGE (at the owner's request; no decision, no authority)`), handing over every checkpoint of the
 lane not told yet whatever kind woke it, or on a
-consultation's result while one is owed; the pane settling after the user's turns is no outcome. An explicit `wait`
-or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator lane.
+consultation's result while one is owed; the pane settling after the user's turns is no outcome, nor is its quiet
+while no consultation is pending (`send --new-result`, no `RESULT:` line yet; the brief's result file is none, #533).
+An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
+lane.
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.
@@ -401,7 +408,8 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   not answer), the result's last line, `not told yet:` and the last event. A lane on another machine is judged by the
   caller's own cursors, which its forwarded status carries: a checkpoint after a result it was told is still owed.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
-  ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait).
+  ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait; an advisor
+  lane only with a consultation pending, #533).
   An advisor lane's `not told yet:` counts its decisions, messages and alerts; with any and no wait or watch armed on it, it is
   marked `[ADVICE NOT TOLD]` (a wait on another lane does not follow it, and reading its checkpoints tells nothing,
   #507). An owner-facing coordinator lane owes the root
@@ -824,8 +832,11 @@ topologies:
 
 - **A root starts an advisor lane:** `lane start <name> --role advisor --cwd <repo>`, routed by `[roles.advisor]`,
   else explicit `--kind`, `--model` and `--effort`. The user talks to it in its pane. Each consultation has its own
-  result file. When the user decides something the coordinator must know, it runs `lane checkpoint --kind decision`;
-  if that says no wait is armed, it tells the user, with the count it prints of the checkpoints the coordinator was
+  result file; one is pending until its file has a `RESULT:` line, and only then is the advisor idle without one stuck
+  (a wait or watch ends on its quiet, `lane status` marks it `[IDLE, NO RESULT]`): between consultations, and on its
+  brief's result file, it waits for the user (#533). When the user decides something the coordinator must know, it
+  runs `lane checkpoint --kind decision`; if that says no wait is armed, it tells the user, with the count it prints
+  of the checkpoints the coordinator was
   not told yet; the coordinator's `lane status` shows `not told yet: N decision(s)` and, with nothing armed on the
   lane, `[ADVICE NOT TOLD]` until a wait or watch delivers them. On Herdr, [laneguard](#lane-on-herdr) also notifies
   once the advisor's pane settles with untold checkpoints and no wait or watch of its coordinator on it, naming the

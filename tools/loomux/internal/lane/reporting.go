@@ -224,7 +224,7 @@ func Status(all, asJSON bool) int {
 				freshResult, _ = result.(string)
 			}
 			text, _ := pane.(string)
-			found := LaneSituation(name, text, agentState, agentError, resultFile != "", freshResult,
+			found := LaneSituation(name, text, agentState, agentError, resultFile, freshResult,
 				fresh && CallerDelivered(marker, sha), marker, note, listing)
 			situation = &found
 		}
@@ -247,7 +247,9 @@ func Status(all, asJSON bool) int {
 		} else if fresh && !armed && !toldResult {
 			marks = append(marks, "result unread (no wait armed)")
 		}
-		flags, warnings := LaneFlags(name, state, armed, fresh, resultFile, assigned.Sent())
+		// an advisor lane owing no consultation's result waits for the owner, not stuck (#533)
+		awaited := !(AdviseRecord(record) && LaneName.MatchString(name)) || PendingConsultation(name, resultFile)
+		flags, warnings := LaneFlags(name, state, armed, fresh, awaited, assigned.Sent())
 		if OwnerFacing(record) {
 			flags, warnings = ownerFacingFlags(state), []string{}
 		}
@@ -684,8 +686,9 @@ func withoutAdviceNotTold(row *jsonvalue.Object) *jsonvalue.Object {
 	return row
 }
 
-// LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed.
-func LaneFlags(lane, state string, armed, fresh bool, resultFile string, sent float64) ([]string, []string) {
+// LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed; awaited:
+// a result is awaited of it when idle (false for an advisor lane owing no consultation's result, #533).
+func LaneFlags(lane, state string, armed, fresh, awaited bool, sent float64) ([]string, []string) {
 	rearm := Tool + " wait " + lane
 	marks, warnings := []string{}, []string{}
 	if state == "blocked" {
@@ -697,7 +700,7 @@ func LaneFlags(lane, state string, armed, fresh bool, resultFile string, sent fl
 		marks = append(marks, "NO WAIT ARMED")
 		warnings = append(warnings, fmt.Sprintf("%s is %s and no wait is armed, so nothing wakes you when it ends or "+
 			"asks: arm %s as its own background command (never `... &` in a compound command)", lane, state, rearm))
-	} else if (state == "idle" || state == "done") && !armed && !fresh && sent != 0 {
+	} else if (state == "idle" || state == "done") && !armed && !fresh && awaited && sent != 0 {
 		marks = append(marks, "IDLE, NO RESULT")
 		warnings = append(warnings, fmt.Sprintf("%s is %s since its last send with no fresh RESULT: line and no wait "+
 			"armed: read it (%s read %s); answer a question, or re-arm with %s if it waits on its own job", lane, state,
@@ -745,8 +748,10 @@ func ownerFacingFlags(state string) []string {
 // LaneSituation is the engine's verdict on the lane now, for `status`: a snapshot, so an idle lane counts as past its
 // grace and nothing counts as reported. Its own job, checkpoints and screen are read here. delivered: the caller's
 // cursor holds this result (CallerDelivered), so a checkpoint recorded after it is the situation, as in a wait (#476).
-func LaneSituation(lane, pane, state, failure string, hasFile bool, result string, delivered bool,
+// An advisor lane is judged as a wait of it is, idle unless a consultation's result is pending (#533).
+func LaneSituation(lane, pane, state, failure, resultFile, result string, delivered bool,
 	marker *jsonvalue.Object, note string, listing *ProcessListing) Verdict {
+	hasFile := resultFile != ""
 	since := floatOf(marker.Value("time"))
 	spec, _ := marker.Value("checkpoints").(*jsonvalue.Object)
 	texts := []any{}
@@ -776,6 +781,8 @@ func LaneSituation(lane, pane, state, failure string, hasFile bool, result strin
 	}
 	look := NewObservation(state)
 	look.Error, look.HasFile, look.Checkpoints, look.Owed = failure, hasFile, texts, since != 0
+	look.Listening = AdviseLane(lane)
+	look.Pending = look.Listening && PendingConsultation(lane, resultFile)
 	if hasFile {
 		look.Result, look.Delivered = result, delivered && result != ""
 	}
