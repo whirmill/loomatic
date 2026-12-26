@@ -515,7 +515,7 @@ in [#159](https://github.com/whirmill/loomatic/issues/159).
 
 | Harness | Guard against a background launch | Why |
 |---|---|---|
-| Claude Code | `loomux --as=bg-guard`, a `PreToolUse` hook on `^Bash$` in `~/.claude/settings.json` (claude component) | `run_in_background` is an explicit flag: the hook denies it unless the command is one allowed wait |
+| Claude Code | `loomux --as=bg-guard`, a `PreToolUse` hook on `^Bash$` in `~/.claude/settings.json` (claude component) | `run_in_background` is an explicit flag: the hook denies it unless the command is one allowed wait. The hook matches only `^Bash$`, so `permissions.deny` also denies `Monitor` ([lean tools](claude-code.md#lean-tools)) |
 | Codex | none (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | no explicit background flag (`unified_exec` yields on its own) |
 | Antigravity | none (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | agy 1.5.28's hooks docs (`builtin/skills/agy-customizations/docs/hooks.md`) show `PreToolUse`'s `toolCall.args` with `CommandLine` only, not `IsDaemon` or `WaitMsBeforeAsync`; a live check needs a signed-in agy and a model run, not done. With those fields confirmed, the same deterministic guard can follow, never a heuristic |
 | Pi | none needed (in a lane, the [lane guard](#the-lane-guard) refuses a shell `&`) | Pi's `bash` has no background mode: `job_run` launches, `job_wait` and `lane_wait` are its waits |
