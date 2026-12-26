@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +34,78 @@ func (f *forward) forwardedChildren() []string {
 		}
 	}
 	return found
+}
+
+// awaitForwardedChildren waits until this test's forwarded children are gone (forwardedChildren), up to 15 s, else the
+// test fails naming them.
+func (f *forward) awaitForwardedChildren() {
+	f.t.Helper()
+	if !waitUntil(15*time.Second, func() bool { return len(f.forwardedChildren()) == 0 }) {
+		f.t.Errorf("forwarded children still run 15 s after their caller ended: %v", f.forwardedChildren())
+	}
+}
+
+// heldRun is a lane wait or watch here on a forwarded lane, started in the background (startHeld): box2's `lane
+// forwarded` child holds it there and ends on its own once its caller here is gone (its stdin's end), removing its
+// .remote-pid markers and scratch in peer-state as it goes. A test's end before that child's raced TempDir's removal
+// of peer-state ("directory not empty", #531), so every end of the run waits for its forwarded children too.
+type heldRun struct {
+	f       *forward
+	command *exec.Cmd
+	reaped  sync.Once
+}
+
+// startHeld starts command (a `lane wait` or `watch` of f's lane binary) in its own session. Its cleanup, registered
+// after newForward's temporary directory and so run before that directory's removal, kills the run's group and waits
+// for its forwarded children, for a test that never stopped it (a failed assertion).
+func (f *forward) startHeld(command *exec.Cmd) *heldRun {
+	f.t.Helper()
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := command.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	h := &heldRun{f: f, command: command}
+	f.t.Cleanup(func() { h.end(syscall.SIGKILL, 0) })
+	return h
+}
+
+// stop ends the run (SIGTERM to its group, SIGKILL 20 s later) and waits until its forwarded children are gone.
+func (h *heldRun) stop() { h.end(syscall.SIGTERM, 20*time.Second) }
+
+// wait waits for the run to end on its own (its group killed past timeout), then for its forwarded children to go.
+func (h *heldRun) wait(timeout time.Duration) { h.end(0, timeout) }
+
+// end signals the run's group with sig (none for 0), reaps the run and waits for its forwarded children; once only,
+// so a later end (the cleanup after a stop or wait) neither signals a pid that may be another's by then nor scans for
+// the children again. A run not ended by SIGKILL has its group killed past grace (a positive one): that kill is made
+// only while the run is not reaped yet, and end never returns while it may still run. The one window left is the
+// grace's expiry at the very moment the run exits: an unreaped zombie's group, or one with members left, is still
+// this run's; only a group gone whole may be another's, after a pid wraparound within that instant.
+func (h *heldRun) end(sig syscall.Signal, grace time.Duration) {
+	h.f.t.Helper()
+	h.reaped.Do(func() {
+		pid := h.command.Process.Pid
+		if sig != 0 {
+			syscall.Kill(-pid, sig)
+		}
+		var timer *time.Timer
+		var reaped atomic.Bool
+		fired := make(chan struct{})
+		if sig != syscall.SIGKILL && grace > 0 {
+			timer = time.AfterFunc(grace, func() {
+				defer close(fired)
+				if !reaped.Load() {
+					syscall.Kill(-pid, syscall.SIGKILL)
+				}
+			})
+		}
+		h.command.Wait()
+		reaped.Store(true)
+		if timer != nil && !timer.Stop() {
+			<-fired // it fired: its kill has run or is running; never return before it ends
+		}
+		h.f.awaitForwardedChildren()
+	})
 }
 
 // waitForResult runs `lane args` while the result is written once the send's record there is new and armed says
@@ -212,13 +286,9 @@ func TestAnOutcomeThatWasNotDeliveredLeavesTheCursorHere(t *testing.T) {
 	reader.Close() // nobody reads the outcome: it cannot be delivered
 	wait := exec.Command(f.laneBin, "wait", "fix-x", "--foreground", "--timeout-min", "0.3")
 	wait.Env, wait.Stdout = f.env(), writer
-	if err := wait.Start(); err != nil {
-		t.Fatal(err)
-	}
+	held := f.startHeld(wait)
 	writer.Close()
-	timer := time.AfterFunc(60*time.Second, func() { wait.Process.Kill() })
-	wait.Wait()
-	timer.Stop()
+	held.wait(60 * time.Second)
 	if status := wait.ProcessState.Sys().(syscall.WaitStatus); status.Signaled() || wait.ProcessState.ExitCode() != 0 {
 		t.Fatalf("the wait whose outcome nobody read ended by %v (Python: BrokenPipeError caught, exit 0)", wait.ProcessState)
 	}
@@ -361,29 +431,18 @@ func TestACodexThreadIsWokenHereNeverThere(t *testing.T) {
 	}
 }
 
-// heldWait is a foreground wait here on a lane that stays working, in its own session: it and its group's stop.
-func (f *forward) heldWait() (*exec.Cmd, func()) {
+// heldWait is a foreground wait here on a lane that stays working, held there (startHeld).
+func (f *forward) heldWait() *heldRun {
 	wait := exec.Command(f.laneBin, "wait", "fix-x", "--foreground", "--timeout-min", "1")
 	wait.Env = f.env("FAKE_STATE=working")
-	wait.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := wait.Start(); err != nil {
-		f.t.Fatal(err)
-	}
-	stop := func() {
-		syscall.Kill(-wait.Process.Pid, syscall.SIGTERM)
-		timer := time.AfterFunc(20*time.Second, func() { syscall.Kill(-wait.Process.Pid, syscall.SIGKILL) })
-		wait.Wait()
-		timer.Stop()
-	}
-	f.t.Cleanup(func() { syscall.Kill(-wait.Process.Pid, syscall.SIGKILL) })
-	return wait, stop
+	return f.startHeld(wait)
 }
 
 func TestAHeldWaitThereEndsWithItsCaller(t *testing.T) {
 	f := newForward(t)
 	f.start("fix-x", nil)
 	f.nameResult("fix-x", f.base+"/never.md")
-	_, stop := f.heldWait()
+	wait := f.heldWait()
 	waitUntil(15*time.Second, func() bool { return len(f.forwardedChildren()) > 0 })
 	marker := f.peer + "/fix-x/.meta/remote-pid"
 	waitUntil(10*time.Second, func() bool { return exists(marker) })
@@ -398,8 +457,7 @@ func TestAHeldWaitThereEndsWithItsCaller(t *testing.T) {
 	if held["lane"] != "fix-x" || !contains(pids, pyText(held["pid"])) {
 		t.Fatal(held, pids)
 	}
-	stop()
-	waitUntil(15*time.Second, func() bool { return len(f.forwardedChildren()) == 0 })
+	wait.stop() // and waits until its forwarded children are gone
 	scratch, _ := os.ReadDir(f.peer + "/.forwarded")
 	if len(f.forwardedChildren()) != 0 || exists(marker) || len(scratch) != 0 {
 		t.Error(f.forwardedChildren(), scratch)
@@ -410,8 +468,7 @@ func TestAHeldWaitThereCountsAsArmedInStatusThereAndHere(t *testing.T) {
 	f := newForward(t)
 	f.start("fix-x", nil)
 	f.nameResult("fix-x", f.base+"/never.md")
-	_, stop := f.heldWait()
-	defer stop()
+	defer f.heldWait().stop()
 	marker := f.peer + "/fix-x/.meta/remote-pid"
 	waitUntil(15*time.Second, func() bool { return exists(marker) })
 	if !exists(marker) {

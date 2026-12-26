@@ -66,7 +66,8 @@ func newRexFixture(t *testing.T) *rexFixture {
 	f.writeJSON(f.state, map[string]any{"session": rexSession, "serial": 0, "windows": []any{}, "pids": []any{},
 		"dir": tmp, "log": f.log, "blocks": map[string]any{rexCaller: map[string]any{"window_id": "window:00",
 			"session": rexSession, "label": "coordinator"}}})
-	f.constants = map[string]any{"mux_lane.backend_rex.QUIET_READY_S": 0.5,
+	// AGY_BANNER_S: the fake screens name no agy model, so one read says so; modelline_test.go tests the real bound
+	f.constants = map[string]any{"mux_lane.starting.AGY_BANNER_S": 0.0, "mux_lane.backend_rex.QUIET_READY_S": 0.5,
 		"mux_lane.backend_rex.PASTE_SETTLE_S": 0.05, "mux_lane.api.HEAVY_BIN": f.heavy}
 	return f
 }

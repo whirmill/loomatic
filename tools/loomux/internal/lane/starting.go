@@ -39,6 +39,7 @@ type StartArgs struct {
 	Announce                                func()
 	AdmissionEvent                          *jsonvalue.Object
 	AdmissionDown                           []string
+	ModelShown                              string // Model's display name, as its CLI's login check listed it (agy; "" for none)
 }
 
 // AgentArgs are the harness's arguments: full access, the kind's lane arguments, model and effort; agy's session
@@ -148,6 +149,12 @@ var preflightRun = runText
 
 // Preflight is the target's own login status command; LoginFailed only when it answered "logged out".
 func Preflight(kind, model string, overSSH bool) (string, error) {
+	line, _, err := preflight(kind, model, overSSH)
+	return line, err
+}
+
+// preflight is Preflight with the command's stdout (agy's lists its models).
+func preflight(kind, model string, overSSH bool) (line, listing string, failure error) {
 	commands := map[string][]string{"agy": {"agy", "models"}, "claude": {"claude", "auth", "status"},
 		"codex": {"codex", "login", "status"}, "pi": {"pi", "auth", "check", "--model", model, "--json", "--no-refresh"}}
 	command, ok := commands[kind]
@@ -155,22 +162,22 @@ func Preflight(kind, model string, overSSH bool) (string, error) {
 		panic("KeyError: " + jsonvalue.Quote(kind))
 	}
 	if kind == "pi" && model == "" {
-		return "login not checked: Pi needs --model for `pi auth check`", nil
+		return "login not checked: Pi needs --model for `pi auth check`", "", nil
 	}
 	code, out, errOut, err := preflightRun(command, 30*time.Second, nil)
 	if err != nil {
-		return "", Fail("%s: login check failed (%s)", kind, osErrorText(err))
+		return "", "", Fail("%s: login check failed (%s)", kind, osErrorText(err))
 	}
 	text := pyStrip(out + errOut)
 	if LoggedOut(kind, code, out, text) {
-		return "", LoginFailed(fmt.Sprintf("%s is not logged in: %s%s. Login belongs to the user.", kind, cut(text, 300),
+		return "", "", LoginFailed(fmt.Sprintf("%s is not logged in: %s%s. Login belongs to the user.", kind, cut(text, 300),
 			LoginRemedy(kind, overSSH, "")))
 	}
 	if code != 0 {
-		return "", Fail("%s: login check failed (exit %d, no logged-out answer): %s", kind, code,
+		return "", "", Fail("%s: login check failed (exit %d, no logged-out answer): %s", kind, code,
 			orDefault(cut(text, 300), "no output"))
 	}
-	return fmt.Sprintf("login ok (%s)", kind), nil
+	return fmt.Sprintf("login ok (%s)", kind), out, nil
 }
 
 // CheckAnswer is a login check's answer: {"login", "cwd", "billing"}.
@@ -186,9 +193,13 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 	if !isDir(cwd) {
 		return CheckAnswer{}, Fail("%s is not a directory on this machine", args.Cwd)
 	}
-	login, err := Preflight(args.Kind, args.Model, Forwarded != nil)
+	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil)
 	if err != nil {
 		return CheckAnswer{}, err
+	}
+	args.ModelShown = "" // the walk's earlier entry may have set it
+	if args.Kind == "agy" {
+		args.ModelShown = agyModelNames([]byte(listing))[args.Model]
 	}
 	return CheckAnswer{login, realpath(absPath(cwd)), line}, nil
 }
@@ -389,10 +400,28 @@ var (
 	modelGeneric = regexp.MustCompile(`(?i)opus|sonnet|haiku|fable|gemini|gpt-|glm|claude max| high| medium`)
 )
 
-// ModelLine is the model line from the lane's screen; settleS re-reads a screen still being drawn.
-func ModelLine(name, model string, settleS float64) string {
+// modelSettleS bounds the model line's re-reads of a screen still being drawn.
+const modelSettleS = 10.0
+
+// AgyBannerS is that bound for agy, which may count as started before it draws its banner (#534).
+func AgyBannerS() float64 {
+	return shared.ConstantFloat("mux_lane.starting.AGY_BANNER_S", modelSettleS)
+}
+
+// ModelLine is the model line from the lane's screen; settleS re-reads a screen still being drawn. shown is the
+// model's display name when its CLI draws that and never the ID (agy): only its forms match then.
+func ModelLine(name, model, shown string, settleS float64) string {
 	parts := strings.Split(strings.ToLower(model), "/")
 	wanted := modelPrefix.ReplaceAllString(parts[len(parts)-1], "")
+	forms := agyModelForms(shown)
+	matches := func(line string) bool {
+		if len(forms) > 0 {
+			lower := strings.ToLower(line)
+			return slices.ContainsFunc(forms, func(form string) bool { return strings.Contains(lower, form) })
+		}
+		flat := modelSpaces.ReplaceAllString(strings.ToLower(line), "")
+		return (wanted != "" && strings.Contains(flat, wanted)) || (wanted == "" && modelGeneric.MatchString(line))
+	}
 	deadline := time.Now().Add(seconds(settleS))
 	for {
 		lines := LaneScreen(name)
@@ -400,8 +429,7 @@ func ModelLine(name, model string, settleS float64) string {
 			return "model: screen not readable"
 		}
 		for _, line := range lines {
-			flat := modelSpaces.ReplaceAllString(strings.ToLower(line), "")
-			if (wanted != "" && strings.Contains(flat, wanted)) || (wanted == "" && modelGeneric.MatchString(line)) {
+			if matches(line) {
 				return "model: " + cut(line, 160)
 			}
 		}
@@ -410,6 +438,21 @@ func ModelLine(name, model string, settleS float64) string {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// agyModelForms are the forms agy draws a model's display name in, in lower case: its banner's ("Gemini Carbon
+// (High)", as `agy models` lists it) and its status line's ("Gemini Carbon · high"); none without a name.
+func agyModelForms(shown string) []string {
+	if shown == "" {
+		return nil
+	}
+	lower := strings.ToLower(shown)
+	forms := []string{lower}
+	if found := agyEffort.FindStringSubmatch(shown); found != nil {
+		base := strings.ToLower(found[1])
+		forms = append(forms, base+" · "+strings.Trim(lower[len(base):], " ()"))
+	}
+	return forms
 }
 
 // ExistingLane is why name cannot be started again ("" when it can): its start record here, a flat record of that
@@ -857,10 +900,12 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 	}
 	settle := 0.0
 	if up.trust != "" {
-		settle = 10
+		settle = modelSettleS
+	} else if args.Kind == "agy" {
+		settle = AgyBannerS()
 	}
 	fmt.Fprintf(stdout, "started %s: tab %s, pane %s, %s in %s%s; %s; %s\n", args.Name, up.tab, up.pane, args.Kind,
-		up.cwd, resumed, login, ModelLine(args.Name, args.Model, settle))
+		up.cwd, resumed, login, ModelLine(args.Name, args.Model, args.ModelShown, settle))
 	if up.trust != "" {
 		fmt.Fprintln(stdout, up.trust)
 	}

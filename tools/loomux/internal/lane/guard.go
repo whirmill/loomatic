@@ -1,9 +1,10 @@
 package lane
 
 // The lane guard (guard.py): the generic handler of a multiplexer's pane-state hook (Herdr's laneguard plugin). A
-// lane with no armed wait that turns blocked, or settles with a fresh RESULT: line nobody waits for; a coordinator
-// pane that settles while its lanes need a wait nothing will arm, or that is gone with open lanes; a gone service
-// pane, handed to `loomux-service closed`. Hook never fails loudly.
+// lane with no armed wait that turns blocked, or settles with a fresh RESULT: line nobody waits for; an advisor lane
+// that settles with checkpoints its coordinator was not told and no wait or watch of that coordinator on it; a
+// coordinator pane that settles while its lanes need a wait nothing will arm, or that is gone with open lanes; a gone
+// service pane, handed to `loomux-service closed`. Hook never fails loudly.
 
 import (
 	"context"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -358,11 +360,20 @@ func (g *Guard) laneChanged(pane, status string) {
 	if found == nil {
 		found = laneFor(pane, g.label(pane))
 	}
-	if found == nil || OwnerFacing(found.record) || WaitArmed(found.lane) { // owner-facing: the owner is in its pane
+	if found == nil || OwnerFacing(found.record) { // owner-facing: the owner is in its pane
 		return
 	}
-	time.Sleep(seconds(SettleS(nil)))
-	if WaitArmed(found.lane) {
+	// An advisor lane's untold checkpoints (#532) are judged apart: only a wait or watch of its coordinator follows them.
+	if WaitArmed(found.lane) && (status == "blocked" || adviceUntold(found).Total == 0) {
+		return
+	}
+	laneSettle()
+	armed := WaitArmed(found.lane)
+	var untold Untold // judged again after the settle: a checkpoint recorded during it counts, a wait armed silences
+	if status != "blocked" {
+		untold = adviceUntold(found)
+	}
+	if armed && untold.Total == 0 {
 		return
 	}
 	now := g.laneStatus(found.lane, found.record)
@@ -370,13 +381,105 @@ func (g *Guard) laneChanged(pane, status string) {
 		return
 	}
 	if status != "blocked" {
-		g.unreadResult(found.lane, found.record, found.mirror)
+		if !armed {
+			g.unreadResult(found.lane, found.record, found.mirror)
+		}
+		g.untoldAdvice(found, untold)
 		return
 	}
 	where, read := g.commands(found.lane, found.record, found.mirror)
 	g.notify(fmt.Sprintf("Lane %s is blocked%s", found.lane, where),
 		fmt.Sprintf("No %s wait is armed on %s. Read the dialog in full: %s; answer through the coordinator, then "+
 			"re-arm: %s wait %s.", Tool, found.lane, read, Tool, found.lane))
+}
+
+// AdviceNoticePrefix names, in an advisor lane's .meta directory, the claim of laneguard's notice of its untold
+// checkpoints to one coordinator: advice-notice-<coordinator>-<log>, the log's checkpoint count when it was told.
+const AdviceNoticePrefix = "advice-notice-"
+
+// adviceUntold is what advisor lane found's coordinator here was not told yet (UntoldAdvice, the count `lane status`
+// marks [ADVICE NOT TOLD]) while no wait or watch of that coordinator follows it (CallerWait); none for another lane,
+// one whose coordinator is on another machine (that machine keeps its told cursor) or that names none.
+func adviceUntold(found *guardRow) Untold {
+	coordinator := textOf(found.record.Value("coordinator"))
+	if !AdviseRecord(found.record) || found.mirror || coordinator == "" || CallerWait(found.lane, coordinator) != nil {
+		return Untold{}
+	}
+	return UntoldAdvice(found.lane, coordinator)
+}
+
+// claimAdvice records that coordinator was told advisor lane's untold checkpoints up to log; false when that set, or
+// a later one, was already told (no repeat until a checkpoint is added). It runs under the records lock, as Announce
+// does: concurrent hooks that counted different logs claim one after the other, and an older count claimed after a
+// later one is refused.
+func claimAdvice(lane, coordinator string, log int) (bool, error) {
+	meta, err := LaneMeta(lane)
+	if err != nil || !callerName.MatchString(coordinator) || log <= 0 {
+		return false, err
+	}
+	prefix := filepath.Join(meta, AdviceNoticePrefix+coordinator+"-")
+	// toldOf is a claim's log count, a whole number above 0; ok false for a file of another coordinator's or no claim
+	toldOf := func(claim string) (int, bool) {
+		told, err := strconv.Atoi(strings.TrimPrefix(claim, prefix))
+		if err != nil || told <= 0 {
+			return 0, false
+		}
+		return told, true
+	}
+	claimed := false
+	timeout := lockTimeout()
+	err = RecordsLocked(&timeout, true, func() error {
+		claims, _ := filepath.Glob(globEscape(prefix) + "*")
+		for _, claim := range claims {
+			if told, ok := toldOf(claim); ok && told >= log {
+				return nil
+			}
+		}
+		handle, err := os.OpenFile(prefix+strconv.Itoa(log), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			if os.IsExist(err) {
+				return nil
+			}
+			return err
+		}
+		claimed = true
+		_, err = handle.WriteString(jsonvalue.Dump(jsonvalue.NewObject("time", now(), "log", log)))
+		if closeErr := handle.Close(); err == nil {
+			err = closeErr
+		}
+		for _, claim := range claims {
+			if told, ok := toldOf(claim); ok && told < log {
+				os.Remove(claim)
+			}
+		}
+		return err
+	})
+	return claimed, err
+}
+
+// laneSettle is the settle re-check's delay before a lane notice (a seam: a test records what happens during it).
+var laneSettle = func() { time.Sleep(seconds(SettleS(nil))) }
+
+// untoldAdvice tells the user once per untold set about an advisor lane whose checkpoints its coordinator was not told
+// and no wait or watch of that coordinator follows (#532), untold as adviceUntold judged it after the settle: a new
+// checkpoint makes a new set.
+func (g *Guard) untoldAdvice(found *guardRow, untold Untold) {
+	if untold.Total == 0 {
+		return
+	}
+	coordinator := textOf(found.record.Value("coordinator"))
+	claimed, err := claimAdvice(found.lane, coordinator, untold.Log)
+	if err != nil {
+		panic(err)
+	}
+	if !claimed {
+		return
+	}
+	g.notify(fmt.Sprintf("Advisor lane %s has %d checkpoint(s) its coordinator was not told", found.lane, untold.Total),
+		fmt.Sprintf("Coordinator pane %s was not told %s of advisor lane %s, and no %s wait or watch of that pane "+
+			"follows it. In that pane: %s watch --mine or %s wait %s (Claude Code: as one background command) hands "+
+			"them over; %s checkpoints %s only shows them.", coordinator, strings.Join(untold.Counted(), ", "),
+			found.lane, Tool, Tool, Tool, found.lane, Tool, found.lane))
 }
 
 // unwaited is one lane a coordinator pane started that needs a wait and has none armed, with why.

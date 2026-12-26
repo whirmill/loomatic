@@ -880,6 +880,19 @@ func (e *engine) beside(argv []string) string {
 	return ""
 }
 
+// resetsCtx is whether helper, an engine helper that resets the package's context (resetCtx, loadConfig), may run now:
+// never beside a background run of the engine, which reads that context on its own goroutine (a data race under
+// -race, #533's go-loomux-lane-race run 51876844549); refused, it is false.
+func (e *engine) resetsCtx(helper string) bool {
+	e.t.Helper()
+	if running := e.running.Load(); running > 0 {
+		e.refuse(fmt.Sprintf("engine.%s run while %d background run(s) of this engine go: it resets the context they read",
+			helper, running))
+		return false
+	}
+	return true
+}
+
 // main is Main on argv with this engine's backend, its output captured (after a virtual engine's step).
 func (e *engine) main(argv ...string) (int, string, string) {
 	e.step()
@@ -907,8 +920,13 @@ func (e *engine) lane(lane, agent string, fields ...func(*fakes.Pane)) string {
 	return pane
 }
 
-// statePath is state.state_path with this engine's settings.
+// statePath is state.state_path with this engine's settings. Never beside a background run of the engine: it resets
+// the context that run reads (take the path before the run starts).
 func (e *engine) statePath(lane, suffix string) string {
+	e.t.Helper()
+	if !e.resetsCtx("statePath") {
+		return ""
+	}
 	resetCtx()
 	loadConfig()
 	return StatePath(lane, suffix)
@@ -967,6 +985,10 @@ func (e *engine) where(pane string) Instance {
 
 // assignment is the current assignment record of pane (a bare pane's, or lane's) and its directory.
 func (e *engine) assignment(pane, lane string) (*jsonvalue.Object, string) {
+	e.t.Helper()
+	if !e.resetsCtx("assignment") {
+		return nil, ""
+	}
 	resetCtx()
 	loadConfig()
 	where := e.where(pane)
@@ -979,6 +1001,10 @@ func (e *engine) assignment(pane, lane string) (*jsonvalue.Object, string) {
 
 // startRecord is the lane's start record (nil without one).
 func (e *engine) startRecord(lane string) *jsonvalue.Object {
+	e.t.Helper()
+	if !e.resetsCtx("startRecord") {
+		return nil
+	}
 	resetCtx()
 	loadConfig()
 	return StartRecord(lane)
