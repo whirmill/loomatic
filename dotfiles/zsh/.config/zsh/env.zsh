@@ -237,8 +237,10 @@ export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # signed in: chosen per launch, and a value exported before this keeps winning.
 # `claude-full` starts one session with all three (`claude-full --continue`
 # reopens the last conversation with them); it unsets the Artifact switch,
-# since no value of it turns the tool back on. Chrome follows Claude Code's own
-# setting. Lanes set their own (lane start).
+# since no value of it turns the tool back on. It also turns on the charts mod
+# (easel), which the settings baseline turns off: --settings outranks the user
+# settings. Chrome follows Claude Code's own setting. Lanes set their own (lane
+# start).
 export ENABLE_CLAUDEAI_MCP_SERVERS="${ENABLE_CLAUDEAI_MCP_SERVERS:-false}"
 export CLAUDE_CODE_DISABLE_ARTIFACT="${CLAUDE_CODE_DISABLE_ARTIFACT:-1}"
 export CLAUDE_CODE_SEND_FEEDBACK="${CLAUDE_CODE_SEND_FEEDBACK:-0}"
@@ -252,7 +254,8 @@ fi
 claude-full() {
   (
     unset CLAUDE_CODE_DISABLE_ARTIFACT CLAUDE_CODE_SEND_FEEDBACK
-    ENABLE_CLAUDEAI_MCP_SERVERS=true command claude "$@"
+    ENABLE_CLAUDEAI_MCP_SERVERS=true command claude \
+      --settings '{"enabledPlugins":{"cc-plugin-easel@builtin":true}}' "$@"
   )
 }
 if [[ -z "${LANG:-}" ]]; then

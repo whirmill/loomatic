@@ -191,6 +191,18 @@ repository:
 - Chrome costs about 1.5k; the claude.ai connectors about 2.4k (MCP tools 0.7k
   plus server instructions 1.7k, their tools on demand).
 
+- `enabledPlugins: {"cc-plugin-easel@builtin": false}`: no charts mod (owner
+  decision, #560). easel is a mod built into Claude Code that every session with
+  a claude.ai login loads, lanes included: a chart tool (`mcp__easel__chart`), a
+  system-prompt line, a server instruction and automatic charts for MCP results.
+  Loomatic uses none of them. No environment variable turns it off, and
+  `disableAllHooks` does not stop a built-in mod. The merge is key by key, so
+  your own plugins keep their entries; easel turned on from `/plugin` lasts
+  until the next sync. `claude-full` turns it on for one session.
+- `syncClaudeAiPlugins: false`: no plugins synced from the claude.ai account or
+  its organization, which would bring their skills, hooks and MCP servers
+  unannounced (#560). Synced skills stay on (`syncClaudeAiSkills` is unset);
+  `skillOverrides` below hides them from the model.
 - `enableWorkflows: false`: no dynamic workflows (the root contract forbids
   native multi-agent orchestration); the `Workflow` tool and the bundled workflow
   commands go.
@@ -261,7 +273,7 @@ inside a running session.
   `--resume`) reopens the last conversation with them. To keep them on for a
   machine, export `ENABLE_CLAUDEAI_MCP_SERVERS=true` in
   `~/.config/zsh/secrets.zsh`, which `env.zsh` sources after this default.
-  `claude-full` also turns the Artifact tool and feedback drafts back on
+  `claude-full` also turns the Artifact tool, feedback drafts and easel back on
   ([lean tools](#lean-tools)).
 - Chrome: nothing here touches it. It follows Claude Code's own setting
   (`claudeInChromeDefaultEnabled` in `~/.claude.json`, set from `/chrome` or
@@ -288,9 +300,11 @@ context. What the baseline does with the optional tools:
 |---|---|
 | Artifact (+ ArtifactComments) | off by default, on in `claude-full` |
 | SendFeedback | off by default, on in `claude-full` |
+| easel's chart tool (`mcp__easel__chart`) | off by default through `enabledPlugins` ([lean context](#lean-context)), on in `claude-full` (#560) |
 | ScheduleWakeup, CronCreate, CronDelete, CronList | kept: coordinators' heartbeats and scheduled steps |
 | SendMessage, ListAgents | kept |
 | RemoteTrigger, ShareOnboardingGuide, PublishPlugin, DesignSync, PushNotification | denied in the baseline |
+| `mcp__claude-code-remote` (locally `list_events`: reads your cloud sessions) | denied in the baseline (#560) |
 | Monitor | denied in the baseline: it starts long-lived processes that `bg-guard` never sees (#548) |
 
 Measured with 2.1.332 (interactive Haiku session in an owned pane,
@@ -311,10 +325,16 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   in any settings file cannot be turned back on by any other file, flag or
   variable.
 - `claude-full` gets them back: it starts `claude` with both variables unset
-  (no value of `CLAUDE_CODE_DISABLE_ARTIFACT` turns the tool on) and the
-  connectors on, for that session only.
+  (no value of `CLAUDE_CODE_DISABLE_ARTIFACT` turns the tool on), the
+  connectors on and `--settings '{"enabledPlugins":{"cc-plugin-easel@builtin":true}}'`,
+  for that session only. `--settings` outranks the user settings, so easel is
+  back too; a deny on `mcp__easel` could not be undone this way, and it would
+  leave the mod's automatic charts running.
 - `permissions.deny` names, by bare name (which removes a tool from the
-  context, not just its calls), the six tools above. `Monitor` is there for
+  context, not just its calls), the tools above, and `mcp__claude-code-remote`
+  as a whole server, so a tool the server adds later is denied too. That server
+  is Claude Code's own; it has no environment variable, and Loomatic runs no
+  cloud sessions. `Monitor` is there for
   another reason than context (owner decision, 2026-12-26, #548): the
   [background-launch guard](loomux.md#background-launches) judges only shell
   tools, so a `Monitor` command would be a background launch it cannot refuse.
@@ -328,7 +348,9 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
   the baseline, offers a tool the baseline denies by bare name (the init
   message's `tools`, no model call). Non-interactive sessions never load
   `Artifact` or `SendFeedback`, so the two variables were verified by the
-  coordinator in live sessions (`claude` and `claude-full`).
+  coordinator in live sessions (`claude` and `claude-full`). The check compares
+  whole tool names, so it does not cover the `mcp__claude-code-remote` server
+  rule, nor easel: check both in a live session.
 
 To get a denied tool back for good, remove it from `permissions.deny` in
 `dotfiles/claude/.claude/settings.json`, remove it from `permissions.deny` in

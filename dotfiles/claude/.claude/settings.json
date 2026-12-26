@@ -9,6 +9,7 @@
   "forceLoginMethod": "claudeai",
   "autoMemoryEnabled": false,
   "enableWorkflows": false,
+  "syncClaudeAiPlugins": false,
   "skillOverrides": {
     "anthropic-skills:built-in-browser": "user-invocable-only",
     "anthropic-skills:chrome-browser": "user-invocable-only",
@@ -62,6 +63,7 @@
     "deny": [
       "Agent",
       "RemoteTrigger",
+      "mcp__claude-code-remote",
       "ShareOnboardingGuide",
       "PublishPlugin",
       "DesignSync",
@@ -83,6 +85,9 @@
     "CLAUDE_CODE_USE_BEDROCK": "",
     "CLAUDE_CODE_USE_VERTEX": "",
     "CLAUDE_CODE_USE_FOUNDRY": ""
+  },
+  "enabledPlugins": {
+    "cc-plugin-easel@builtin": false
   },
   "pluginConfigs": {
     "cc-plugin-agents-md@builtin": {
