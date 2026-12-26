@@ -128,10 +128,12 @@ Baseline highlights (`dotfiles/codex/.codex/config.toml` is authoritative):
   ([shared Engram memory](pi-engram-memory.md)).
 - 0.180.0 (read from its release notes and source, 2026-12-26) changes no key or hook the baseline uses. Its
   automatic approval review for `workspace-write` sessions does not apply: `approvals_reviewer` is explicit
-  and the sandbox is `danger-full-access`. `features.statsig_gates` is now on by default in builds that bundle
-  a client key (it fetches feature evaluations at launch), and each TUI launch writes diagnostics to
-  `~/.codex/log/tui/` (at most two 1 MiB files per run, removed after 72 hours without activity); the
-  baseline sets neither.
+  and the sandbox is `danger-full-access`. Each TUI launch now writes diagnostics to `~/.codex/log/tui/` (at
+  most two 1 MiB files per run, removed after 72 hours without activity); the baseline leaves that on.
+- `features.statsig_gates = false` (owner decision, 2026-12-26): no remotely evaluated feature gates. Codex
+  0.180.0 turns them on by default in release builds: at launch it fetches gate values (Statsig feature flags)
+  from OpenAI's servers, sending an installation ID, the app version, locale and OS details. Off, because
+  a remote gate could change a pinned CLI's behaviour without a change here.
 - Lean developer prompt: `personality = "none"` (no built-in personality
   section), `features.plugins` and `features.apps` off (no plugin, connector or
   recommended-plugin instructions and no app tool namespaces), and the bundled
