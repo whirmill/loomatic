@@ -436,8 +436,17 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
 - Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told
   all of it, no outcome is due and nothing waits for the caller. A resync's id is that start's own.
 - It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
-  reader closes its output or a process it lives by ends (below); with exit 5 when a newer one replaces it (not an
-  event: nothing to start again); stopped by a signal, with 128 plus its number.
+  reader closes its output or a process it lives by ends (below); with exit 5 and one line on stderr when a newer one
+  replaces it; stopped by a signal, with 128 plus its number. What an adapter does then:
+
+  | Exit | Meaning | The adapter |
+  |---|---|---|
+  | 0 after an `end` line | no lane of the caller's is open | starts one after the session's next `lane start` |
+  | 0 without one | its reader or a process it lives by is gone | does nothing |
+  | 5 | another listener owns the pane (stderr names its pid) | never restarts it: two would replace each other for ever |
+  | 1 with `refused:` | it could not serve the pane as asked | no immediate restart; reports it once |
+  | a signal, any other | it was killed or failed | restarts it with a backoff and a cap |
+
 - One per caller pane (a lock beside the `--mine` watch's marker, freed by the kernel when it dies): a second one takes
   its place. It stops the first (SIGTERM to that process alone, checked by pid, start time and command, never its
   group), waits up to 10 s for its lock, else is refused, and starts as any other: what the first had not committed is
@@ -449,21 +458,24 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
 **When a listener counts as armed (#551).** A running listener keeps a marker beside its lock, `subscribe-<pane>.pid`,
 naming four processes, each by pid and start time: itself; its *consumer*, the process that reads its lines or gets its
 pushes (its parent, or `--consumer-pid PID` from an adapter that starts it detached); the program its multiplexer
-started in the caller's pane (the pane's instance); and the harness there (the process that program started above the
-consumer; for a consumer outside the pane, a shared app-server, the pane's foreground program). It is alive only while
-all four are the same live processes and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that
-does not answer is no armed wait.
+started in the caller's pane (the pane's instance); and the harness there: the process that program started above the
+consumer or, for a consumer outside the pane (a shared app-server), the pane's foreground program (a live process of its
+group once the leader ended). A shell or the lane runner is never taken for that harness, since it stays for the next
+one: with nothing else in the foreground the listener is refused, and the adapter starts it again once the harness runs
+or names the harness's own process with `--consumer-pid`. It is alive only while all four are the same live processes
+and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
 
 - The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH), read
   by `lane checkpoint`, `lane status`, the coverage line of a `send --no-wait` (`Your listener (pid N) carries on`), the
   Rex gap line of a start, wait or watch, laneguard and the turn-end guard.
 - It covers the open lanes of its caller on this machine, as `watch --mine` counts them. It never covers one it only
   names, a lane on another machine: a caller with only such lanes is not covered.
-- `lane status` ends with one line per coordinator pane it lists, `listener of <pane>: alive (pid N, read by pid M)` or
-  `listener of <pane>: none`; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
+- `lane status` prints `listener of <pane>: alive (pid N, read by pid M)` for each coordinator pane it lists that has a
+  live one, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
 - The listener ends once its consumer, the pane's program or the harness does, on the OS's own event (a pidfd on Linux,
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
-  refused, before it stops an earlier one, when it cannot name those processes.
+  refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or
+  `ps` does not answer) by the time it watches them.
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.

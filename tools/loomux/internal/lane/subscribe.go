@@ -139,18 +139,20 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		Current.Terminate()
 		runAtStop()
 		number, _ := sig.(syscall.Signal)
-		code := 128 + int(number) // no `end` line: its lanes are still open
-		if namesThisProcess(ReplacedMarker(marker)) {
-			code = ReplacedExit
-		}
 		releaseMarker(marker)
+		code := 128 + int(number) // no `end` line: its lanes are still open
+		if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
+			code = ReplacedExit
+			fmt.Fprintf(stderr, "%s subscribe: a newer listener of your pane (%s; pid %s) took over: start none (exit %d).\n",
+				Tool, who, jsonvalue.Str(readJSON(replaced).Value("by")), code)
+		}
 		watchStopExit(code)
 	})()
 	defer releaseMarker(marker) // before the lock: never a newer one's
-	served := anyExited(mark.consumer.pid, mark.pane.pid, mark.harness.pid)
-	if rows, ok := processRows(mark.consumer.pid, mark.pane.pid, mark.harness.pid); ok && !mark.serves(rows) {
-		return 0, Fail("refused: its consumer (pid %d) or your pane's harness ended meanwhile; nothing was started",
-			consumer) // read again now that they are watched: one that ended before would not be reported
+	served := anyExited(mark.consumer, mark.pane, mark.harness)
+	if rows, ok := processRows(mark.consumer.pid, mark.pane.pid, mark.harness.pid); !ok || !mark.serves(rows) {
+		return 0, Fail("refused: its consumer (pid %d) or your pane's harness ended meanwhile, or ps does not answer; nothing "+
+			"was started", consumer) // read again now that they are watched: one that ended before would not be reported
 	}
 	l := newListener([]string{who}, args.JSON)
 	l.served = served

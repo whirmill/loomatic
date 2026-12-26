@@ -11,6 +11,7 @@ package lane
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -40,18 +41,18 @@ func ListenerMarker(who string) (string, error) {
 	return strings.TrimSuffix(lock, ".lock") + ".pid", err
 }
 
-// processRow is one live process as ps lists it: its parent, its terminal's foreground process group (0 or less for
-// none), its start time (epoch seconds) and its command line.
+// processRow is one live process as ps lists it: its parent, its process group, its terminal's foreground process group
+// (0 or less for none), its start time (epoch seconds) and its command line.
 type processRow struct {
-	parent, front, since int64
-	command              string
+	parent, group, front, since int64
+	command                     string
 }
 
 // processRows are the live processes pids names (every one for none), by pid; ok false when ps cannot tell. A seam.
 var processRows = psRows
 
 func psRows(pids ...int64) (map[int64]processRow, bool) {
-	argv := []string{"ps", "-ww", "-o", "pid=,ppid=,tpgid=,stat=,lstart=,command="}
+	argv := []string{"ps", "-ww", "-o", "pid=,ppid=,pgid=,tpgid=,stat=,lstart=,command="}
 	own := int64(os.Getpid())
 	if len(pids) == 0 {
 		argv = append(argv, "-A")
@@ -75,18 +76,19 @@ func psRows(pids ...int64) (map[int64]processRow, bool) {
 func parseRows(listing string) map[int64]processRow {
 	rows := map[int64]processRow{}
 	for _, line := range splitLines(listing) {
-		fields := strings.Fields(line) // pid, parent, foreground group, state, five of the start time, command
-		if len(fields) < 9 || strings.HasPrefix(fields[3], "Z") {
+		fields := strings.Fields(line) // pid, parent, group, foreground group, state, five of the start time, command
+		if len(fields) < 10 || strings.HasPrefix(fields[4], "Z") {
 			continue
 		}
 		pid, err := strconv.ParseInt(fields[0], 10, 64)
-		started, ok := shared.ParseLstart(strings.Join(fields[4:9], " "))
+		started, ok := shared.ParseLstart(strings.Join(fields[5:10], " "))
 		if err != nil || !ok {
 			continue
 		}
-		row := processRow{since: started, command: strings.Join(fields[9:], " ")}
+		row := processRow{since: started, command: strings.Join(fields[10:], " ")}
 		row.parent, _ = strconv.ParseInt(fields[1], 10, 64)
-		row.front, _ = strconv.ParseInt(fields[2], 10, 64)
+		row.group, _ = strconv.ParseInt(fields[2], 10, 64)
+		row.front, _ = strconv.ParseInt(fields[3], 10, 64)
 		rows[pid] = row
 	}
 	return rows
@@ -210,11 +212,14 @@ func newListenerMark(who string, consumer int64) (*listenerMark, error) {
 	}
 	pane := int64(program)
 	harness, inside := startedBelow(rows, consumer, pane)
-	if !inside { // a consumer outside the pane (a shared app-server): the pane's foreground program
-		harness = pane
-		if _, runs := rows[rows[pane].front]; runs {
-			harness = rows[pane].front
+	if !inside { // a consumer outside the pane (a shared app-server)
+		found, ok := foregroundHarness(rows, pane)
+		if !ok {
+			return refused("its consumer (pid %d) runs outside your pane (%s) and no harness is in that pane's foreground, so "+
+				"nothing could tell when the harness it serves ends; start it while the harness runs there, or name the "+
+				"harness's process in the pane with --consumer-pid", consumer, who)
 		}
+		harness = found
 	}
 	m := &listenerMark{who: who}
 	for _, item := range []struct {
@@ -250,12 +255,55 @@ func startedBelow(rows map[int64]processRow, pid, ancestor int64) (int64, bool) 
 	return 0, false
 }
 
+// foregroundHarness is the harness in the foreground of the pane whose program is pane: its terminal's foreground group's
+// leader, or the oldest live process of that group once the leader ended, or the pane's program itself when that is no
+// host of others. ok false when only a host is there (hostsHarness: it stays when its harness ends and starts the next
+// one, which would then look served) or this listener itself.
+func foregroundHarness(rows map[int64]processRow, pane int64) (int64, bool) {
+	program, runs := rows[pane]
+	if !runs {
+		return pane, true // the caller says it is not running
+	}
+	serves := func(pid int64) bool { return pid != int64(os.Getpid()) && !hostsHarness(rows[pid].command) }
+	if front := program.front; front > 0 && front != pane {
+		if _, runs := rows[front]; runs {
+			return front, serves(front)
+		}
+		oldest := int64(0)
+		for pid, row := range rows {
+			if row.group == front && pid != pane && serves(pid) && (oldest == 0 || row.since < rows[oldest].since ||
+				row.since == rows[oldest].since && pid < oldest) {
+				oldest = pid
+			}
+		}
+		if oldest != 0 {
+			return oldest, true
+		}
+	}
+	return pane, serves(pane)
+}
+
+// hostPrograms host a harness beside config.go's Shells.
+var hostPrograms = map[string]bool{"login": true, "csh": true, "tcsh": true, "nu": true}
+
+// hostsHarness is whether a command line is of a program that outlives the harness it runs: a shell, or the lane runner
+// (it becomes the user's shell, under the same pid, once its harness ends).
+func hostsHarness(command string) bool {
+	words := strings.Fields(command)
+	if len(words) == 0 {
+		return true // not told what it is
+	}
+	name := strings.TrimLeft(filepath.Base(words[0]), "-")
+	return Shells[name] || hostPrograms[name] || contains(words, "--as="+RunnerEntry) || name == RunnerEntry
+}
+
 // replaceListener takes who's listener lock at lock: an earlier listener of who's, named by marker, is told to stop
 // and its end waited for. What it had not told yet is in the lanes' records, past the caller's cursor: this one tells
 // it. Only a process that is that listener is signalled, and never its group (it may be the harness's).
 func replaceListener(lock, marker, who string) (func(), error) {
 	deadline := time.Now().Add(seconds(subscribeReplaceS))
-	earlier := liveProcess{}
+	earlier, looked := liveProcess{}, listenerMark{} // the one told to stop; the marker looked at, once each
+	var again time.Time                              // when to ask a ps that did not answer again
 	for {
 		taken, release, err := claim(lock)
 		if err != nil {
@@ -273,8 +321,14 @@ func replaceListener(lock, marker, who string) (func(), error) {
 			return nil, Fail("refused: the earlier listener of your pane (%s; %s) did not end within %s s: one per "+
 				"caller; nothing was started", who, name, jsonvalue.FormatG(subscribeReplaceS))
 		}
-		if m := readListener(marker, who); m != nil && m.listener != earlier {
-			if rows, ok := processRows(m.listener.pid); ok && m.runs(rows) {
+		if m := readListener(marker, who); m != nil && *m != looked && !time.Now().Before(again) {
+			rows, ok := processRows(m.listener.pid)
+			if ok {
+				looked = *m
+			} else {
+				again = time.Now().Add(time.Second)
+			}
+			if ok && m.runs(rows) {
 				earlier = m.listener
 				writeJSON(ReplacedMarker(marker), jsonvalue.NewObject("pid", earlier.pid, "by", os.Getpid()))
 				sysKill(int(earlier.pid), syscall.SIGTERM)
@@ -284,18 +338,23 @@ func replaceListener(lock, marker, who string) (func(), error) {
 	}
 }
 
-// anyExited is a channel closed once one of pids ended (a seam). Each is watched before this returns, so one read as
-// running after it is reported when it ends, whatever process gets its pid.
+// anyExited is a channel closed once one of processes ended (a seam). Each is watched, once, before this returns, so one
+// read as running after it is reported when it ends, whatever process gets its pid.
 var anyExited = watchExits
 
-func watchExits(pids ...int64) <-chan struct{} {
+func watchExits(processes ...liveProcess) <-chan struct{} {
 	gone := make(chan struct{})
 	var once sync.Once
-	for _, pid := range pids {
-		wait := exitWait(int(pid))
+	watched := map[liveProcess]bool{}
+	for _, p := range processes {
+		if watched[p] {
+			continue
+		}
+		watched[p] = true
+		wait := exitWait(int(p.pid))
 		go func() {
 			if wait == nil || !wait() {
-				pollExit(pid)
+				pollExit(p)
 			}
 			once.Do(func() { close(gone) })
 		}()
@@ -310,21 +369,17 @@ var exitWait = nativeExit
 // pidIdentity is shared.PidIdentity (a seam).
 var pidIdentity = shared.PidIdentity
 
-// pollExit waits for process pid's end by looking every ConsumerPollS, where the OS reports none.
-func pollExit(pid int64) {
-	alive, text := pidIdentity(pid)
-	first, known := shared.ParseLstart(text)
-	for alive {
-		time.Sleep(seconds(ConsumerPollS))
-		if alive, text = pidIdentity(pid); !alive {
+// pollExit waits for p's end by looking every ConsumerPollS, where the OS reports none.
+func pollExit(p liveProcess) {
+	for {
+		alive, text := pidIdentity(p.pid)
+		if !alive {
 			return
 		}
-		at, ok := shared.ParseLstart(text)
-		if ok && !known {
-			first, known = at, true
-		} else if ok && !(liveProcess{pid, first}).in(map[int64]processRow{pid: {since: at}}) {
+		if at, ok := shared.ParseLstart(text); ok && !p.in(map[int64]processRow{p.pid: {since: at}}) {
 			return // another process has its pid
 		}
+		time.Sleep(seconds(ConsumerPollS))
 	}
 }
 
@@ -353,15 +408,14 @@ func (s *statusListeners) of(pane string) any {
 	return jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
 }
 
-// lines say of each caller whether its listener is alive.
+// lines name each caller's live listener. None is said of a caller without one: a ps that does not answer looks the same
+// (--json says null).
 func (s *statusListeners) lines() []string {
 	var lines []string
 	for _, pane := range s.order {
 		if m := s.found[pane]; m != nil {
 			lines = append(lines, fmt.Sprintf("listener of %s: alive (pid %d, read by pid %d); it follows that pane's lanes "+
 				"on this machine only", pane, m.listener.pid, m.consumer.pid))
-		} else {
-			lines = append(lines, fmt.Sprintf("listener of %s: none", pane))
 		}
 	}
 	return lines

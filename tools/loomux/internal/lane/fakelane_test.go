@@ -851,17 +851,18 @@ func newEngine(t *testing.T, name string) *engine {
 type fakeProcesses struct {
 	mu   sync.Mutex
 	rows map[int64]processRow
-	deaf bool // ps does not answer
+	deaf bool  // ps does not answer
+	fail int64 // nor when asked only of this pid
 }
 
 // liveProcesses stands the fake processes in for ps and for the OS's process events (none ends by itself).
 func liveProcesses(t *testing.T) *fakeProcesses {
 	own, parent := int64(os.Getpid()), int64(os.Getppid())
-	f := &fakeProcesses{rows: map[int64]processRow{own: {parent, 0, 1000, "/x/bin/lane subscribe --mine --json"},
-		parent: {4242, 0, 900, "harness"}, 4242: {1, 4242, 800, "zsh"}}}
+	f := &fakeProcesses{rows: map[int64]processRow{own: {parent, 0, 0, 1000, "/x/bin/lane subscribe --mine --json"},
+		parent: {4242, 0, 0, 900, "harness"}, 4242: {1, 0, 4242, 800, "zsh"}}}
 	rows, exited := processRows, anyExited
 	t.Cleanup(func() { processRows, anyExited = rows, exited })
-	processRows, anyExited = f.rowsOf, func(...int64) <-chan struct{} { return make(chan struct{}) }
+	processRows, anyExited = f.rowsOf, func(...liveProcess) <-chan struct{} { return make(chan struct{}) }
 	return f
 }
 
@@ -874,7 +875,14 @@ func (f *fakeProcesses) rowsOf(pids ...int64) (map[int64]processRow, bool) {
 			found[pid] = row
 		}
 	}
-	return found, !f.deaf
+	return found, !f.deaf && !(f.fail != 0 && slices.Equal(pids, []int64{f.fail}))
+}
+
+// failing makes ps not answer when asked only of pid (0: it answers again).
+func (f *fakeProcesses) failing(pid int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = pid
 }
 
 // setRow makes pid the process row (nil: it ended).

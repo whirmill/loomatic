@@ -7,6 +7,7 @@ package lane
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -150,7 +151,9 @@ func listenerScene(t *testing.T, m mineScene, command func(args ...string) *exec
 	finish()
 	told := first.next(t, "result")
 	second := overPipe(t, command("subscribe", "--mine", "--consumer-pid", strconv.Itoa(consumer.Process.Pid)))
-	if ended := first.wait(t, 10*time.Second); ended.code != ReplacedExit || ended.stderr != "" {
+	if ended := first.wait(t, 10*time.Second); ended.code != ReplacedExit || ended.stdout != "" || !strings.HasPrefix(ended.stderr,
+		"lane subscribe: a newer listener of your pane (") || !strings.HasSuffix(ended.stderr, fmt.Sprintf(
+		"; pid %d) took over: start none (exit 5).\n", second.command.Process.Pid)) {
 		t.Error("the first, replaced:", ended)
 	}
 	if line, open := <-first.lines; open {
