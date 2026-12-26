@@ -95,7 +95,7 @@ var Shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true
 // ErrorLine is a harness error at the bottom of a settled lane's screen, by the harness's own markers only
 // (config.ERROR_LINE: Python's re.match, case-insensitive). The safeguard refusals ("Claude's safeguards flagged this
 // message and stopped the reply", "Safeguards flagged this message", "This model's safeguards flagged this message.
-// ...") are strings of the claude 2.1.354 binary: a content refusal, never a quota event (no quota.go detector).
+// ...") are strings of the claude 2.1.358 binary: a content refusal, never a quota event (no quota.go detector).
 var ErrorLine = regexp.MustCompile(`(?i)^(?:■\s*\S` +
 	`|⚠\x{fe0f}?\s*(?:[\w-]+ )?quota (?:reached|exceeded)\b` +
 	`|(?:⎿\s*)?(?:API Error\b` +

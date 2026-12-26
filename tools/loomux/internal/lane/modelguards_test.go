@@ -136,7 +136,7 @@ func TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable(t *testing.T) {
 	}
 }
 
-// safeguardBanners are the claude 2.1.354 binary's safeguard refusals, bare and as Claude shows an error.
+// safeguardBanners are the claude 2.1.358 binary's safeguard refusals, bare and as Claude shows an error.
 var safeguardBanners = []string{"Claude's safeguards flagged this message and stopped the reply", "Safeguards flagged this message",
 	"This model's safeguards flagged this message. This sometimes happens with safe, normal conversations.",
 	"⎿ Claude's safeguards flagged this message and stopped the reply"}

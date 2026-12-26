@@ -65,7 +65,7 @@ func TestExecLineQuotingForms(t *testing.T) {
 		}},
 	} {
 		root := filepath.Join(tempRoot(t), check.root)
-		pkg, cli := sdk(t, root, "1.11.0")
+		pkg, cli := sdk(t, root, "1.12.0")
 		node := executable(t, filepath.Join(root, "node/bin/node"), "#!/bin/sh\n")
 		executable(t, filepath.Join(root, "bin/pi"), shimHead+check.render(node, cli)+" \"$@\"\n")
 		done := resolveFrom(t, filepath.Join(root, "bin"))
@@ -78,7 +78,7 @@ func TestExecLineQuotingForms(t *testing.T) {
 func TestSecondLauncherHop(t *testing.T) {
 	// Homebrew-style: the wrapper execs a bin/pi symlink to the CLI inside the package.
 	root := tempRoot(t)
-	pkg, cli := sdk(t, filepath.Join(root, "libexec"), "1.11.0")
+	pkg, cli := sdk(t, filepath.Join(root, "libexec"), "1.12.0")
 	launcher := filepath.Join(root, "libexec/bin/pi")
 	if err := os.MkdirAll(filepath.Dir(launcher), 0o755); err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestWrongVersionOrMissingCliIsNotFound(t *testing.T) {
 	root := tempRoot(t)
 	_, cli := sdk(t, filepath.Join(root, "old"), "1.5.0")
 	executable(t, filepath.Join(root, "bin/pi"), shimHead+"exec /x/node "+cli+" \"$@\"\n")
-	if done := resolveFrom(t, filepath.Join(root, "bin")); done.code != 3 || !strings.Contains(done.stderr, "Pi 1.11.0 SDK not found") {
+	if done := resolveFrom(t, filepath.Join(root, "bin")); done.code != 3 || !strings.Contains(done.stderr, "Pi 1.12.0 SDK not found") {
 		t.Errorf("an old SDK: exit %d, %s", done.code, done.stderr)
 	}
 	executable(t, filepath.Join(root, "bin/pi"), shimHead+"exec /x/node /missing/cli.js \"$@\"\n")

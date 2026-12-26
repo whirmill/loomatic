@@ -32,9 +32,9 @@ node installer/checks/check_pi_render.mjs
 node installer/checks/check_pi_background.mjs
 ```
 
-Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.11.0 from the package lists
+Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.12.0 from the package lists
 (#171, F6/F7): `installer/mise.toml`'s `npm:@earendil-works/pi-coding-agent` key, its whole npm graph locked in an aube
-sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-22, the former `npm --before`), with
+sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-26, the former `npm --before`), with
 mise's Node 24.24.0 (the `node` key, nodejs.org's archive checked against the lock's sha256) installed first. On macOS
 and Linux alike `~/.local/bin/pi` is a managed shim that runs Pi's `cli.js` on that Node's resolved path
 (`<mise data>/installs/node/24.24.0/bin/node`), never the `PATH`'s, a project's or nvm's Node and never through shell
@@ -80,6 +80,12 @@ gain `ToolDefinition.directCallError` and providers `getDefaultModelId`; `@` fil
 inserts plain paths and file tools keep a leading `@`. The bash tool looks its shell up once and
 keeps it. The theme, Esc's queue clearing and `ProgramStatusReporter` are unchanged. No new
 network host.
+
+Pi 1.12.0 changes (checked against 1.11.0's package on 2026-12-26): fixes only. The bash tool counts
+a shell's run time and its timeout from when `spawn()` returns, so slow setup no longer adds to them,
+and `semver` moves to 7.8.6 (a ReDoS fix). The Radius MCP prompt and the Google AI Ultra sign-in
+errors are reworded. The extension API's types, pi-tui (key parser included), pi-agent-core and
+`ProgramStatusReporter` are unchanged. No new network host.
 
 ## Managed surface
 
@@ -176,7 +182,7 @@ clipboard as before.
   cost one prompt-cache miss. A resumed or warm session keeps the tool selection it
   recorded, so start a new session to use web tools there; after an upgrade, restart
   Pi (or `/reload`) to pick up the changed file. Dynamic activation needs Pi 0.86.0
-  or newer (Pi is pinned to 1.11.0); an older Pi keeps every web tool available.
+  or newer (Pi is pinned to 1.12.0); an older Pi keeps every web tool available.
   A local `toolActivation` value is replaced on the next sync, like other managed
   top-level keys; changing the default is a repository change.
 - Local engram-memory: project recall/checkpoints over the shared `loomem` CLI (the `engram-memory` component).
@@ -313,7 +319,7 @@ verbatim; `cwd` adds `--cwd`) from the session's directory and, unless `"wait": 
 arms the same wait as `job_wait` (60 min), so a later `job_wait` on it changes nothing.
 A failed `loomux-job run` (a name already running, say) is the tool's error, with no wait. Esc (and Alt+Up)
 clears Pi's queue, custom messages included: a `lane_wait` or `job_wait` wake
-queued then is lost (Pi 1.8.0 to 1.11.0), so the package re-sends any wake not yet in the
+queued then is lost (Pi 1.8.0 to 1.12.0), so the package re-sends any wake not yet in the
 conversation when the agent settles. Steering is Enter (soft steer) and Esc, then
 Enter (stop and redirect), as in the other harnesses
 ([steering](orchestration.md#steering-a-busy-harness)).
