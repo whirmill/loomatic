@@ -395,3 +395,43 @@ func TestWritesToASiblingInATargetsDirectoryNeverWakeTheWatcher(t *testing.T) {
 		}
 	}
 }
+
+// A target that is a directory changes with its entries, in every mode (kqueue's NOTE_WRITE, inotify's entry events,
+// the stat poll's mtime): an entry created (a file or a directory), renamed in, renamed within, renamed out or removed
+// wakes the watcher; a write to one of its files does not (Next answers timeout at its deadline). A lane watch follows
+// the lane state directory so: a lane directory made there (#549).
+func TestADirectoryTargetWakesTheWatcherOnItsEntriesNotOnTheirWrites(t *testing.T) {
+	for _, mode := range watchModes() {
+		base := t.TempDir()
+		directory, outside := filepath.Join(base, "lanes"), filepath.Join(base, "outside")
+		os.Mkdir(directory, 0o755)
+		os.Mkdir(outside, 0o755)
+		inside := filepath.Join(directory, "kept.json")
+		os.WriteFile(inside, []byte("{}"), 0o644)
+		os.WriteFile(filepath.Join(outside, "moved.json"), []byte("{}"), 0o644)
+		watch := newWatcher(t, []string{directory}, mode)
+		for _, step := range []struct {
+			label  string
+			change func()
+		}{
+			{"a directory made", func() { os.Mkdir(filepath.Join(directory, "lane-a"), 0o755) }},
+			{"a file created", func() { os.WriteFile(filepath.Join(directory, "new.json"), nil, 0o644) }},
+			{"renamed in", func() { os.Rename(filepath.Join(outside, "moved.json"), filepath.Join(directory, "in.json")) }},
+			{"renamed within", func() { os.Rename(filepath.Join(directory, "in.json"), filepath.Join(directory, "b.json")) }},
+			{"renamed out", func() { os.Rename(filepath.Join(directory, "lane-a"), filepath.Join(outside, "lane-a")) }},
+			{"removed", func() { os.Remove(filepath.Join(directory, "new.json")) }},
+		} {
+			settle(t, watch)
+			wakes(t, mode, mode+": "+step.label, watch, step.change)
+		}
+		settle(t, watch)
+		woke, elapsed := wakesOn(watch, func() {
+			file, _ := os.OpenFile(inside, os.O_WRONLY|os.O_APPEND, 0)
+			file.WriteString("more\n")
+			file.Close()
+		}, 0.6)
+		if woke != WatchTimeout || elapsed < 550*time.Millisecond {
+			t.Fatalf("%s: a write to one of its files: %v after %s", mode, woke, elapsed)
+		}
+	}
+}

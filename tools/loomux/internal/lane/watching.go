@@ -529,8 +529,8 @@ func (w *Watch) wakePaths(local []string) []string {
 	for _, lane := range w.Lanes {
 		paths = append(paths, LaneDir(lane))
 	}
-	if w.mine != nil { // a lane started or forwarded here (kqueue names it; the poll in mineMoved is the backstop)
-		paths = append(paths, StateDir())
+	if w.mine != nil { // a lane started, forwarded or closed here (minePaths; mineMoved's backstop for a missed one)
+		paths = append(paths, w.mine.paths...)
 	}
 	return paths
 }
@@ -563,8 +563,8 @@ func (w *Watch) Run() (string, int, error) {
 func (w *Watch) rounds() (string, int, error) {
 	bus := true
 	tick := WatchTickS
-	if w.mine != nil { // a lane started here wakes no file of this watch's: it looks each MinePollS (a stat)
-		tick = min(tick, MinePollS)
+	if w.mine != nil { // its backstop look for lanes started or closed (mineMoved) comes no later than MineBackstopS
+		tick = min(tick, MineBackstopS)
 	}
 	for {
 		if w.mine != nil {

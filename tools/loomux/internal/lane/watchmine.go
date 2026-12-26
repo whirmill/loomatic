@@ -17,12 +17,23 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// MinePollS is how often a --mine watch looks for lanes started or closed (a stat of each lane's records; it reads
-// them only when one moved).
-const MinePollS = 1.0
+// A --mine watch looks for lanes started, forwarded or closed (a stat of each lane's records, read only when one moved)
+// when the file watch of minePaths reports a change (#549), and every MineBackstopS (config, 30 s) as the backstop of
+// a watcher that broke or missed one; with no native file watch held (the poll, when the event stream is unavailable)
+// every WatchPollS, as that poll judges its lanes.
+
+// mineEvery is how long a --mine watch goes without looking when its file watch reports nothing: wake is the native
+// one it holds (nil or broken: the poll's period).
+func mineEvery(wake *fileWake) float64 {
+	if wake.native() {
+		return MineBackstopS
+	}
+	return min(MineBackstopS, WatchPollS)
+}
 
 // mineSlackMin is what a --mine watch's per-machine watches get beyond its own bound: it ends them at its deadline,
 // so their own timeout is never mistaken for their lanes being gone.
@@ -81,6 +92,28 @@ func MineLanes(panes []string) []string {
 		}
 	}
 	return sortedKeys(found)
+}
+
+// minePaths are the files whose change starts, forwards or closes a lane here, for a --mine watch's file watch: the
+// state directory (a lane directory made, or moved to the archive) and each lane directory's start record and pointer
+// (its metadata directory while there is none yet: the records' directory once it is made).
+func minePaths() []string {
+	paths := []string{StateDir()}
+	entries, err := os.ReadDir(StateDir())
+	if err != nil {
+		return paths
+	}
+	for _, entry := range entries {
+		if name := entry.Name(); shared.LaneDirName.MatchString(name) {
+			start := StatePath(name, ".lane")
+			if isDir(filepath.Dir(start)) {
+				paths = append(paths, start, StatePath(name, pointerKind))
+			} else {
+				paths = append(paths, filepath.Dir(start))
+			}
+		}
+	}
+	return paths
 }
 
 // mineStamp is what moves when a lane is started, forwarded or closed here: each lane directory's start record and
@@ -166,7 +199,10 @@ func sendIDOf(key string) string {
 type mineFollow struct {
 	panes    []string
 	stamp    string
-	checked  time.Time
+	paths    []string  // minePaths as the round's file watch watches them
+	checked  time.Time // its last look
+	wake     *fileWake // the file wake its last look saw, and its count then
+	wakes    uint64
 	adopted  map[string]bool      // lanes found while it runs: their first tracker holds a send's resume guard
 	switched bool                 // a lane of another machine is the caller's now: the fan-out follows from here
 	onSet    func(lanes []string) // the lanes followed now (their pid markers)
@@ -176,7 +212,8 @@ type mineFollow struct {
 // caller's) are dropped with a note.
 func (w *Watch) refreshMine() {
 	m := w.mine
-	m.stamp, m.checked = mineStamp(), laneNow()
+	m.wake, m.wakes = w.held.wake, w.held.wake.count() // taken before the look: a change during it is looked at again
+	m.paths, m.stamp, m.checked = minePaths(), mineStamp(), laneNow()
 	fresh := MineLanes(m.panes)
 	now := map[string]bool{}
 	changed := false
@@ -217,13 +254,20 @@ func (w *Watch) refreshMine() {
 	}
 }
 
-// mineMoved is whether the caller's lanes are not the ones this round follows (looked at once per MinePollS).
+// mineMoved is whether the caller's lanes are not the ones this round follows, or a lane directory came or went (the
+// next round watches its records): looked at when the round's file wake reported a change since the last look (or is
+// another wake), else every mineEvery.
 func (w *Watch) mineMoved() bool {
 	m := w.mine
-	if laneNow().Sub(m.checked) < seconds(MinePollS) {
+	wake := w.held.wake
+	count := wake.count()
+	if wake == m.wake && count == m.wakes && laneNow().Sub(m.checked) < seconds(mineEvery(wake)) {
 		return false
 	}
-	m.checked = laneNow()
+	m.wake, m.wakes, m.checked = wake, count, laneNow()
+	if !equalStrings(minePaths(), m.paths) {
+		return true
+	}
 	stamp := mineStamp()
 	if stamp == m.stamp {
 		return false
@@ -308,9 +352,27 @@ func watchFailed(item groupDone) bool {
 	return item.err != "" || answer == nil || answer.Refused() != "" || (answer.Code != 0 && !outcomeOf(answer))
 }
 
+// watchMine is the file wake of minePaths for waker, opened again (a few times at most) while a lane directory came or
+// went as it opened, so the one returned watches the records of every lane directory there after its snapshot: the
+// wake (nil without a native watcher) and the paths it watches.
+func watchMine(waker *provider.Waker) (*fileWake, []string) {
+	paths := minePaths()
+	for range 3 {
+		wake := openFileWake(paths, waker)
+		now := minePaths()
+		if equalStrings(now, paths) {
+			return wake, paths
+		}
+		wake.Close()
+		paths = now
+	}
+	return openFileWake(paths, waker), paths
+}
+
 // fanOutMine is a --mine watch over machines: one `watch --foreground` per machine (this machine's lanes in a local
 // child), each started again with its new lanes when they change (a lane started there, or closed); the first outcome
-// ends the others. A stopped watch's outcome was never delivered: its cursors stay, the next watch reports it.
+// ends the others. A stopped watch's outcome was never delivered: its cursors stay, the next watch reports it. It looks
+// for those changes when the file wake of minePaths reports one (#549), and every mineEvery as its backstop.
 func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []string,
 	onSet func([]string)) (string, int, []*Pending) {
 	var lock sync.Mutex
@@ -412,13 +474,40 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 		onSet(append([]string{}, current...))
 	}
 	apply(current)
-	stamp := mineStamp()
-	ticker := time.NewTicker(seconds(MinePollS))
-	defer ticker.Stop()
+	waker := provider.NewWaker()
+	wake, paths := watchMine(waker)
+	defer func() { wake.Close() }()
+	stamp := "" // its first look comes at once: a lane started before its wake's snapshot is seen
+	waker.Set()
+	backstop := time.NewTimer(seconds(mineEvery(wake)))
+	defer backstop.Stop()
+	timeout := time.NewTimer(max(0, deadline.Sub(laneNow())))
+	defer timeout.Stop()
 	var finished []groupDone
 	told := map[string]bool{} // the machines whose outcome it reports: one each (a watch stopped as it answered, and the
 	// one started after it, may both answer with the same undelivered outcome)
 	ending := "" // why it ends without an outcome: "timeout" or "empty"
+	// look follows the caller's lanes as they are now: those started or closed since (or none left: it ends)
+	look := func(backstopped bool) {
+		if now := minePaths(); !equalStrings(now, paths) || (backstopped && !wake.native()) {
+			wake.Close() // a lane directory came or went (its records watched now), or the watch broke
+			wake, paths = watchMine(waker)
+		}
+		backstop.Reset(seconds(mineEvery(wake)))
+		now := mineStamp()
+		if now == stamp {
+			return
+		}
+		stamp = now
+		if fresh := follow(); !sameSet(fresh, current) {
+			drop(fresh)
+			if len(current) == 0 {
+				ending = "empty"
+				return
+			}
+			apply(current)
+		}
+	}
 	for finished == nil && ending == "" {
 		select {
 		case item := <-done:
@@ -458,22 +547,16 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 				break
 			}
 			apply(current)
-		case <-ticker.C:
-			if !laneNow().Before(deadline) {
-				ending = "timeout"
+		case <-timeout.C:
+			if left := deadline.Sub(laneNow()); left > 0 {
+				timeout.Reset(left)
 				break
 			}
-			if now := mineStamp(); now != stamp {
-				stamp = now
-				if fresh := follow(); !sameSet(fresh, current) {
-					drop(fresh)
-					if len(current) == 0 {
-						ending = "empty"
-						break
-					}
-					apply(current)
-				}
-			}
+			ending = "timeout"
+		case <-waker.C():
+			look(false)
+		case <-backstop.C:
+			look(true)
 		}
 	}
 	if finished != nil && watchSettling != nil { // it delivers that outcome from now on, as FanOutWatch (#444)

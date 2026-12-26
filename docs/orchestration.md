@@ -322,12 +322,14 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
   The result file and the checkpoints are judged on each state change, at once when either file changes (a file event,
   below), and every `LANE_FILE_BACKSTOP_S`; a dropped stream is resubscribed, then polled.
 - **File events:** on the event bus a wait or watch also watches each lane's result file and checkpoints (a watch also
-  each lane's start and assignment records and its directory) with `shared.FileWatcher` (kqueue on macOS, inotify on
-  Linux), the same on Rex and Herdr: a checkpoint, a result written mid-work, or a send to or close of a watched lane
-  is seen at once (a lane writing continuously wakes it at most about every 0.1 s). File events only accelerate: the
-  ticks stay as backstops, unchanged (checkpoints every 15 s, a watch's records every 10 s, the result file every
-  `LANE_FILE_BACKSTOP_S`), for a file in a directory not yet made, a rewrite that leaves the file's size and time as
-  they were, or a watcher that is only the stat poll or breaks.
+  each lane's start and assignment records and its directory; `--mine` also the state directory and every lane
+  directory's start record and pointer) with `shared.FileWatcher` (kqueue on macOS, inotify on Linux; a watched
+  directory changes with its entries), the same on Rex and Herdr: a checkpoint, a result written mid-work, a send to or
+  close of a watched lane, or a lane of the caller's started is seen at once (a lane writing continuously wakes it at
+  most about every 0.1 s). File events only accelerate: the ticks stay as backstops, unchanged (checkpoints every
+  15 s, a watch's records every 10 s, the result file every `LANE_FILE_BACKSTOP_S`, `--mine`'s look for lanes every
+  30 s), for a file in a directory not yet made, a rewrite that leaves the file's size and time as they were, or a
+  watcher that is only the stat poll or breaks.
 
 ### Watching several lanes
 
@@ -340,8 +342,9 @@ every machine, still without an ending outcome.
 
 **One watch per coordinator** (#444): `lane watch --mine` names no lane. It follows every open lane whose coordinator
 is the caller's pane (as `lane status` counts its own: no orphan, no lane of a sub-coordinator below it), here and on
-other machines, and looks about once a second for lanes started or forwarded since: a lane started while it runs joins
-it once its start is done (not while its record is still `starting`: a bare pane or a startup dialog is no outcome;
+other machines, and looks for lanes started, forwarded or closed since on a file event (the state directory and each
+lane directory's start record and pointer, #549), with a look every 30 s as the backstop (every 5 s while it polls): a
+lane started while it runs joins it once its start is done (not while its record is still `starting`: a bare pane or a startup dialog is no outcome;
 before its first send it owes nothing, so it never fires on a fresh lane) and its outcome comes from the same watch; a
 start forwarded here by another machine's coordinator is never the caller's, whatever its pane id. On another machine
 the watch of that machine starts again with its new lanes (the forwarded watch it was; a
