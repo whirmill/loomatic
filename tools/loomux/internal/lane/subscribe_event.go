@@ -116,21 +116,18 @@ func resultMark(view *View, sha string) string {
 	return shortDigest(assignment, sha)
 }
 
-// checkpointEvent is a logged checkpoint's event kind and text: a decision, a message (each under its label) or an
-// alert by its own kind, a question named in the text.
+// checkpointEvent is a logged checkpoint's event kind and text: a decision or a message (each under its
+// label), a question or an alert by its own kind, a summary as a checkpoint.
 func checkpointEvent(row logged) (string, string) {
-	text := DecisionText(row.Text, row.Kind)
-	switch row.Kind {
-	case Decision, Message, "alert":
-		return row.Kind, text
-	case Summary:
-		return "checkpoint", text
+	if row.Kind == Summary {
+		return "checkpoint", row.Text
 	}
-	return "checkpoint", row.Kind + ": " + text
+	return row.Kind, DecisionText(row.Text, row.Kind)
 }
 
 // stateText is a state outcome's event kind, text and next command; reported is the watch's message of it, whose quota
-// note a harness error's text keeps. An outcome with no kind of its own is an alert that begins with its name.
+// note a harness error's text keeps. An outcome with no kind of its own is a notice that
+// begins with its name (an alert is what a lane or an advisor wrote).
 func stateText(tracker *Tracker, verdict Verdict, reported string) (string, string, string) {
 	lane, read := tracker.Lane, Tool+" read "+tracker.Lane
 	state := orDefault(tracker.State, "unknown")
@@ -148,18 +145,18 @@ func stateText(tracker *Tracker, verdict Verdict, reported string) (string, stri
 		if at := strings.Index(reported, " QUOTA: "); at >= 0 {
 			text += reported[at:]
 		}
-		return "alert", text, read
+		return "notice", text, read
 	case OutcomeIdleOnJob:
 		idle := 0.0
 		if since := tracker.IdleS(laneNow()); since != nil {
 			idle = *since
 		}
-		return "alert", fmt.Sprintf("job notice: %s for %.0f min on its own background job %s", state, idle/60,
+		return "notice", fmt.Sprintf("job notice: %s for %.0f min on its own background job %s", state, idle/60,
 			verdict.Job), read
 	case OutcomeSettled:
-		return "alert", fmt.Sprintf("settled: %s, with no background job of its own", state), read
+		return "notice", fmt.Sprintf("settled: %s, with no background job of its own", state), read
 	}
-	return "alert", fmt.Sprintf("%s: %s for %s min without a RESULT: line; its screen ends with %s", verdict.Kind, state,
+	return "notice", fmt.Sprintf("%s: %s for %s min without a RESULT: line; its screen ends with %s", verdict.Kind, state,
 		jsonvalue.FormatG(IdleGraceS/60), jsonvalue.Quote(cut(verdict.Detail, 200))), read
 }
 

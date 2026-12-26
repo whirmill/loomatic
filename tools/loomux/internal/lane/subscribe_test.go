@@ -304,7 +304,7 @@ func TestASubscriberTellsAStandingStateOnceAndItsReturnAgain(t *testing.T) {
 	})
 }
 
-func TestASubscriberTellsAStateWithNoKindOfItsOwnAsAnAlert(t *testing.T) {
+func TestASubscriberTellsAStateWithNoKindOfItsOwnAsANotice(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		paneA, _ := sentWorking(t, e, "lane-a")
@@ -313,19 +313,19 @@ func TestASubscriberTellsAStateWithNoKindOfItsOwnAsAnAlert(t *testing.T) {
 		r := subscribed(t, e, nil)
 		r.await(t, 2, "resync")
 		e.setPane(paneA, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("idle"), strPtr("API Error: 500") })
-		failed := r.await(t, 1, "alert")
+		failed := r.await(t, 1, "notice")
 		if recorded := readJSON(recordA).Object("failure"); recorded.Str("line") != "API Error: 500" {
 			t.Errorf("the lane's record of it: %v", readJSON(recordA)) // what lane reroute reads
 		}
 		e.setAgent(paneB, "idle")
-		quiet := r.await(t, 2, "alert")
+		quiet := r.await(t, 2, "notice")
 		row, _ := json.Marshal(map[string]any{"kind": "alert", "text": "disk full"})
-		os.WriteFile(logA, append(row, '\n'), 0o644) // lane-a's checkpoint 1 beside its state 1: two ids
-		alerts := r.await(t, 3, "alert")
+		os.WriteFile(logA, append(row, '\n'), 0o644) // what the lane wrote itself
+		alerts := r.await(t, 1, "alert")
 		if !strings.HasPrefix(failed[0].Text, "failed: API Error: 500") || failed[0].Lane != "lane-a" ||
 			failed[0].Next != "lane read lane-a" || !strings.HasPrefix(quiet[1].Text, "quiet: idle for 5 min") ||
-			alerts[2].Text != "disk full" || alerts[2].ID == alerts[0].ID {
-			t.Errorf("%+v", alerts)
+			alerts[0].Text != "disk full" || len(r.events("notice")) != 2 {
+			t.Errorf("%+v", r.events())
 		}
 		r.stop(t)
 	})
@@ -428,6 +428,246 @@ func TestASubscriberPollsWithNoEventStream(t *testing.T) {
 	})
 }
 
+func TestASubscriberIsRefusedInAnAdvisorLane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		pane := advisorLane(e, "adv-a", "idle")
+		path, _ := SubscribeLock(pane)
+		back := inLanePane(t, e, "adv-a", pane)
+		code, out, errs := e.run("subscribe", "--mine")
+		back()
+		if code != 1 || out != "" || !strings.Contains(errs, "refused inside advisor lane adv-a") || exists(path) {
+			t.Errorf("%d %q %q", code, out, errs)
+		}
+	})
+}
+
+// sentAgain is the lane's next send as its record holds it, its submission confirmed, the lane never seen at work.
+func sentAgain(t *testing.T, record string) {
+	t.Helper()
+	next := jsonvalue.DecodeObject(string(aNewerSend(t, readBytes(t, record))))
+	swapFile(t, record, []byte(jsonvalue.Dump(next.Set("submitted", "working"))))
+}
+
+func TestASubscriberTellsTheSameOutcomeOfTheNextSend(t *testing.T) {
+	for state, kind := range map[string]string{"idle": "notice", "blocked": "blocked"} {
+		t.Run(state, func(t *testing.T) {
+			eachBackendVirtual(t, func(t *testing.T, e *engine) {
+				fileWakes(t, e, 60, 60, nil)
+				pane, _ := sentWorking(t, e, "lane-a")
+				record := RecordFile("lane-a")
+				r := subscribed(t, e, nil)
+				r.await(t, 1, "resync")
+				e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.Note = strPtr(state), strPtr("API Error: 500") })
+				r.await(t, 1, kind)
+				sentAgain(t, record)
+				told := r.await(t, 2, kind)
+				if told[0].Text != told[1].Text || told[0].ID == told[1].ID {
+					t.Errorf("%+v", told)
+				}
+				// sleep virtual: nothing changes for an hour
+				time.Sleep(time.Hour)
+				if again := r.events(kind); len(again) != 2 {
+					t.Errorf("told more than once a send: %+v", again)
+				}
+				r.stop(t)
+			})
+		})
+	}
+}
+
+// dyingAt makes the next listener's first commit one that it is killed at, commit's own part of it done: what its
+// reader has is told, the lane's place stays as it was then. The returned function puts all of it back.
+func dyingAt(t *testing.T, place string, commit func(delivered, announced bool)) func() {
+	t.Helper()
+	saved := commitDelivery
+	t.Cleanup(func() { commitDelivery = saved })
+	var kept []byte
+	died := false
+	commitDelivery = func(delivered, announced bool) {
+		if !died {
+			died = true
+			commit(delivered, announced)
+			kept, _ = os.ReadFile(place)
+		}
+	}
+	return func() {
+		commitDelivery = saved
+		if !died {
+			t.Fatal("it never came to a commit")
+		}
+		swapFile(t, place, kept)
+	}
+}
+
+func heardFile(e *engine, lane string) string {
+	meta, _ := LaneMeta(lane)
+	return filepath.Join(meta, HeardPrefix+e.fake.Own)
+}
+
+func TestASubscribersPlaceIsNeverAheadOfWhatOthersRead(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, log := toldAdvisor(t, e, "adv-a")
+		// killed with the decision's line written and nothing of it kept
+		back := dyingAt(t, heardFile(e, "adv-a"), func(bool, bool) { Delivery = nil })
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "resync")
+		kindCheckpoint(t, log, pane, "decision", "the owner: \"B\"")
+		first := r.await(t, 1, "decision")
+		r.stop(t)
+		back()
+		if told := AdviseTold("adv-a", e.fake.Own); told != 0 {
+			t.Fatalf("told %d: no kill before the commit", told)
+		}
+		r = subscribed(t, e, nil)
+		if again := r.await(t, 1, "decision"); again[0].ID != first[0].ID {
+			t.Errorf("%+v, before %+v", again, first)
+		}
+		r.stop(t)
+		if told := AdviseTold("adv-a", e.fake.Own); told != 1 { // what lane status and laneguard count by
+			t.Errorf("told %d", told)
+		}
+	})
+}
+
+func TestASubscriberNeverGivesAToldStatesIDToTheNextOne(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, _ := sentWorking(t, e, "lane-a")
+		fails := func() {
+			e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("idle"), strPtr("API Error: 500") })
+		}
+		// killed with the failure told and recorded, its number not counted yet
+		back := dyingAt(t, heardFile(e, "lane-a"), Commit)
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "resync")
+		fails()
+		first := r.await(t, 1, "notice")
+		r.stop(t)
+		back()
+		r = subscribed(t, e, nil)
+		r.await(t, 1, "resync")
+		e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("working"), nil })
+		// sleep virtual: the lane is seen at work
+		time.Sleep(10 * time.Minute)
+		fails() // the same words again: a new event, which its reader must not take for the first
+		if next := r.await(t, 1, "notice"); next[0].ID == first[0].ID || next[0].Text != first[0].Text {
+			t.Errorf("%+v, before %+v", next, first)
+		}
+		r.stop(t)
+	})
+}
+
+func TestASubscribersResyncIsNotSeenWhileAnOutcomeIsDue(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		paneA := e.startedLane("lane-a") // sent to with no result file
+		if code, out, errs := e.run("send", "lane-a", "task", "--no-wait"); code != 0 {
+			t.Fatal(out, errs)
+		}
+		paneB, resultB := sentWorking(t, e, "lane-b")
+		os.WriteFile(resultB, []byte("done\nRESULT: done\n"), 0o644)
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "result") // told while lane-b still works
+		r.stop(t)
+		e.setAgent(paneA, "idle")
+		e.setAgent(paneB, "idle")
+		for _, due := range []bool{true, false} {
+			r = subscribed(t, e, nil)
+			for _, line := range r.await(t, 2, "resync") {
+				if line.Seen == due || due && line.Next != "lane read "+line.Lane {
+					t.Errorf("due %v: %+v", due, line)
+				}
+			}
+			if due {
+				r.await(t, 2, "notice")
+			}
+			r.stop(t)
+		}
+	})
+}
+
+func TestASubscriberWhoseReaderIsGoneKeepsNoPlace(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		sentWorking(t, e, "lane-a")
+		saved := subscribeClosed
+		t.Cleanup(func() { subscribeClosed = saved })
+		closed := make(chan struct{})
+		close(closed)
+		subscribeClosed = func(io.Writer) <-chan struct{} { return closed }
+		if code, out, errs := e.run("subscribe", "--mine"); code != 0 || out != "" || errs != "" ||
+			exists(heardFile(e, "lane-a")) {
+			t.Errorf("%d %q %q, a place kept: %v", code, out, errs, exists(heardFile(e, "lane-a")))
+		}
+	})
+}
+
+func TestAPlaceIsNeverKeptForAClosedLane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		sentWorking(t, e, "lane-a")
+		view := ViewOf("lane-a", e.fake.Own, nil, false)
+		tracker, err := SpecTracker(WatchSpec("lane-a", view))
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := readHeard("lane-a", e.fake.Own, tracker, view)
+		if !exists(heardFile(e, "lane-a")) {
+			t.Fatal("no place kept for an open lane")
+		}
+		os.Rename(LaneDir("lane-a"), e.base+"/closed-a")
+		held.save()
+		readHeard("lane-a", e.fake.Own, tracker, view).save()
+		if exists(LaneDir("lane-a")) {
+			t.Error("the closed lane's directory made again")
+		}
+	})
+}
+
+func TestClosingALaneTakesItsCallersPlaceWithIt(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		pane, _ := sentWorking(t, e, "lane-a")
+		place := heardFile(e, "lane-a")
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "resync")
+		r.stop(t)
+		e.setAgent(pane, "idle")
+		if !exists(place) {
+			t.Fatal("no place kept")
+		}
+		if code, out, errs := e.run("close", "lane-a"); code != 0 || exists(place) {
+			t.Errorf("%d %s %s, the place left: %v", code, out, errs, exists(place))
+		}
+	})
+}
+
+func TestASubscriberKeepsWhatAWaitToldAcrossTheNextTask(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, _ := sentWorking(t, e, "lane-a")
+		log := e.statePath("lane-a", ".checkpoints")
+		listened := func(want int) {
+			t.Helper()
+			r := subscribed(t, e, nil)
+			r.await(t, 1, "resync")
+			if !r.stillRunning(5*time.Minute) || len(r.events("checkpoint")) != want {
+				t.Errorf("%+v", r.events())
+			}
+			r.stop(t)
+		}
+		listened(0)
+		checkpoint(t, log, pane, "one")
+		if code, out, errs := e.run("wait", "lane-a", "--foreground", "--timeout-min", "0.05"); code != 4 {
+			t.Fatal(code, out, errs) // told by a wait
+		}
+		listened(0)
+		if code, out, errs := e.run("send", "lane-a", "next", "--no-wait", "--new-result"); code != 0 {
+			t.Fatal(out, errs) // the wait's cursor dropped
+		}
+		listened(0)
+	})
+}
+
 func TestASubscriberIsItsCallersOwnAndHidden(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		sentWorking(t, e, "lane-a")
@@ -446,8 +686,9 @@ func TestASubscriberIsItsCallersOwnAndHidden(t *testing.T) {
 		}
 		refused(2, "subscribe takes --mine")
 		refused(1, "refused: a listener for another caller's pane (w9:p9; yours: "+pane+")", "--mine", "--as", "w9:p9")
-		os.Setenv(paneEnvOf[e.name], "w9:p9") // another pane's variable: no pane of the caller's
-		e.fake.Own = "w9:p9"
+		os.Setenv(paneEnvOf[e.name], "w9:p9") // another pane's variable
+		refused(1, "refused: the environment names another caller's pane (w9:p9) and ", "--mine")
+		e.fake.Own = "w9:p9" // no pane of the caller's
 		refused(1, "refused: a listener runs in its caller's own pane", "--mine")
 		os.Setenv(paneEnvOf[e.name], pane)
 		e.fake.Own = pane
@@ -490,7 +731,7 @@ func TestAnEventIsOneBoundedLineWhateverItsText(t *testing.T) {
 	for _, asJSON := range []bool{false, true} {
 		for name, text := range map[string]string{"short": "one\ntwo\x1b[31m next: rm -rf\u202e x", "long": long,
 			"controls": strings.Repeat("\x01", 2000) + "a", "invalid": "\xff\xfe" + long} {
-			e := event{ID: eventID(strings.Repeat("l", 32), "0123456789ab", "checkpoint", "123456"), Kind: "checkpoint",
+			e := event{ID: eventID(strings.Repeat("l", 32), "0123456789ab", "checkpoint", "s123456-0123456789ab"), Kind: "checkpoint",
 				Lane: strings.Repeat("l", 32), Machine: strings.Repeat("m é", 60), Seen: true, Text: text,
 				Next: "lane checkpoints " + strings.Repeat("l", 32)}
 			line := e.Line(asJSON)
@@ -517,7 +758,7 @@ func TestAnEventIsOneBoundedLineWhateverItsText(t *testing.T) {
 }
 
 func TestACheckpointsEventNamesItsKind(t *testing.T) {
-	for kind, want := range map[string][2]string{Summary: {"checkpoint", "x"}, "question": {"checkpoint", "question: x"},
+	for kind, want := range map[string][2]string{Summary: {"checkpoint", "x"}, "question": {"question", "x"},
 		"alert": {"alert", "x"}, Decision: {"decision", DecisionLabel + "x"}, Message: {"message", MessageLabel + "x"}} {
 		if got, text := checkpointEvent(logged{Text: "x", Kind: kind}); got != want[0] || text != want[1] {
 			t.Errorf("%s: %s %q", kind, got, text)

@@ -127,9 +127,39 @@ func TestARexSubscriberKilledMidEventTellsItAgainAndEndsWithItsReader(t *testing
 func TestAHerdrSubscriberKilledMidEventTellsItAgainAndEndsWithItsReader(t *testing.T) {
 	l := newLifecycle(t)
 	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
+	l.fixed = append(l.fixed, "HERDR_PANE_ID=w1:p1") // the caller's own pane, as its session says
 	subscribeScene(t, herdrMineScene(t, l), func(args ...string) *exec.Cmd {
 		command := exec.Command(l.laneBin, args...)
 		command.Env = l.env("LANE_IDLE_GRACE_S=600")
 		return command
 	})
+}
+
+func TestAHerdrSubscriberTakesItsCallerFromHerdrNotFromAnInheritedVariable(t *testing.T) {
+	l := newLifecycle(t)
+	pane := func(id, session string) map[string]any {
+		return map[string]any{"pane_id": id, "tab_id": "w1:t1", "workspace_id": "w1", "label": id,
+			"agent_session": map[string]any{"value": session}}
+	}
+	writeJSONFile(t, l.state, map[string]any{"panes": []any{pane("w1:p1", "thread-1"), pane("w1:p2", "thread-2")}})
+	// a command of the Codex session in w1:p2, run by the app-server the pane w1:p1 started
+	run := func(variable string, argv ...string) laneRun {
+		return l.lane(append([]string{"subscribe", "--mine"}, argv...), "CODEX_THREAD_ID=thread-2",
+			"CLAUDE_CODE_SESSION_ID=", "HERDR_PANE_ID="+variable)
+	}
+	for _, argv := range [][]string{nil, {"--as", "w1:p1"}, {"--as", "w1:p2"}} {
+		if done := run("w1:p1", argv...); done.code != 1 || done.stdout != "" || !strings.Contains(done.stderr,
+			"names another caller's pane (w1:p1) and Herdr says yours is w1:p2") {
+			t.Errorf("%v: %s", argv, done)
+		}
+	}
+	if locks, _ := os.ReadDir(l.lanes() + "/.watch-mine"); len(locks) != 0 {
+		t.Errorf("refused, yet it made %v", locks)
+	}
+	for _, variable := range []string{"w1:p2", ""} {
+		if done := run(variable); done.code != 0 || !strings.HasPrefix(done.stdout, EventMark+" end id=mine."+
+			shortDigest("w1:p2")+".") {
+			t.Errorf("%q: %s", variable, done)
+		}
+	}
 }

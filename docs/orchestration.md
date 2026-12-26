@@ -416,23 +416,29 @@ most 480 bytes (`--json`: one JSON object per line):
 lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=local text="RESULT: done (lane idle)" next: lane result <lane>
 ```
 
-- Kinds: `result`, `blocked`, `checkpoint` (a question's text begins with `question:`), `decision`, `message`, `alert`,
-  `gone`, `resync`, `end`. An outcome with no kind of its own (failed, quiet, settled, a job notice) is an `alert` whose
-  text begins with its name. The text is data, quoted on one line; one that does not fit ends with `[cut]`, and the
-  `next:` command prints it in full.
+- Kinds: `result`, `blocked`, `gone`, `notice`, `checkpoint`, `question`, `alert`, `decision`, `message`, `resync`,
+  `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
+  with no kind of its own (failed, quiet, settled, a job notice) is a `notice` whose text begins with its name. The text
+  is data, quoted on one line; one that does not fit ends with `[cut]`, and the `next:` command prints it in full.
 - An event keeps its id when it is told again: a checkpoint's is its number in the log, a result's its content's
-  digest under its assignment, a state's a count of the states told.
+  digest under its assignment, a state's its number among the states told and a digest of its words and send.
 - The caller's cursor moves after the line is written: a listener killed in between tells the event again at its next
-  start, under the same id. What a cursor cannot keep (it starts over with each send) is in the lane's
-  `.meta/heard-<caller>`: the checkpoints told, the states told and the one still standing, so a checkpoint recorded with
-  no listener running is told even when a send came after it. An open dialog or an ended agent is told once, and again
-  after the lane was seen out of it.
-- Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told all of it
-  and nothing waits for the caller. A resync's id is that start's own.
+  start, under the same id. What that cursor cannot keep (it starts over with each send) is a second per-caller cursor,
+  the lane's `.meta/heard-<caller>`, beside an advisor lane's `.meta/told-<caller>`: the checkpoints told, the number of
+  states told and the dialog or ended agent still standing, so a checkpoint recorded with no listener running is told
+  even when a send came after it. It is written last, so a kill leaves it behind the others, never ahead, and goes to
+  the archive with the lane. An open dialog or an ended agent is told once, and again after the lane was seen out of it
+  or sent to.
+- Known limit, a listener used together with waits: a checkpoint recorded with no listener running, then a send whose
+  own wait or watch tells an outcome (its cursor counts from that send), then a listener's start: that checkpoint is
+  not told as an event (`lane checkpoints <lane>` has it).
+- Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told
+  all of it, no outcome is due and nothing waits for the caller. A resync's id is that start's own.
 - It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
   reader closes its output; stopped by a signal, with 128 plus its number.
 - One per caller pane (a lock beside the `--mine` watch's marker, freed by the kernel when it dies): a second one is
-  refused, and so is one for another caller's pane (`--as` names a pane only to check it is the caller's own). An advisor lane runs none.
+  refused. The caller is the pane its multiplexer says it is in: an `--as` or a pane variable naming another one (a
+  shared Codex app-server's inherited `HERDR_PANE_ID`) is refused. An advisor lane runs none.
 - Not yet: it counts as no armed wait, so `lane status`, `lane checkpoint` and a `send --no-wait` still say none is
   armed (#551); a lane on another machine gets one `resync` line naming `lane watch <lane>` and is not followed (#552).
 

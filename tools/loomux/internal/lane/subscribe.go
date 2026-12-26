@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
@@ -64,29 +63,33 @@ func readerClosed(out io.Writer) <-chan struct{} {
 	return gone
 }
 
-// subscribeCaller is the caller's panes, its own confirmed by its multiplexer: a listener runs for the pane it is in and
-// no other (Caller, and --as when given, are one of them).
-func subscribeCaller(asName *string) ([]string, error) {
+// subscribeCaller is the caller's pane as its multiplexer knows it: a listener runs for the pane it is in and no other.
+// The environment may name another one (a shared Codex app-server inherits the HERDR_PANE_ID of the pane that started
+// it): refused, as an --as naming another is, since its lock and its cursors would be that caller's.
+func subscribeCaller(asName *string) (string, error) {
 	if LauncherBackend == "" {
-		return nil, FailCode(2, "%s", NoChoice())
+		return "", FailCode(2, "%s", NoChoice())
 	}
 	here := NewLocalPanes(nil)
-	if own := here.Own(LauncherBackend); own == nil || !own.Truthy("pane_id") {
-		return nil, Fail("refused: a listener runs in its caller's own pane, and %s knows none here (%s); nothing was "+
+	row := here.Own(LauncherBackend)
+	own, _ := row.Value("pane_id").(string)
+	if own == "" || !callerName.MatchString(own) {
+		return "", Fail("refused: a listener runs in its caller's own pane, and %s knows none here (%s); nothing was "+
 			"started", LauncherLabel(), orDefault(here.OwnError(LauncherBackend), "no pane"))
 	}
-	panes := MinePanes()
-	who := Caller
-	if asName != nil {
-		who = *asName
+	named, err := CallerName(CallerEnv(), nil)
+	if err != nil {
+		return "", err
 	}
-	for _, name := range []string{who, Caller} {
-		if !contains(panes, name) {
-			return nil, Fail("refused: a listener for another caller's pane (%s; yours: %s): each session starts its own; "+
-				"nothing was started", name, strings.Join(panes, ", "))
-		}
+	if named != DefaultCaller && named != own {
+		return "", Fail("refused: the environment names another caller's pane (%s) and %s says yours is %s: a listener "+
+			"runs for its own; nothing was started", named, LauncherLabel(), own)
 	}
-	return panes, nil
+	if asName != nil && *asName != own {
+		return "", Fail("refused: a listener for another caller's pane (%s; yours: %s): each session starts its own; "+
+			"nothing was started", *asName, own)
+	}
+	return own, nil
 }
 
 // SubscribeMain is `lane subscribe --mine`: it runs until none of the caller's lanes is open (last line `end`), its
@@ -97,15 +100,11 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	Delivery = nil
 	clearCall()
-	who, err := CallerName(CallerEnv(), args.AsName)
-	if err != nil {
-		return 0, argError("%s", errText(err))
-	}
-	Caller = who
-	panes, err := subscribeCaller(args.AsName)
+	who, err := subscribeCaller(args.AsName)
 	if err != nil {
 		return 0, err
 	}
+	Caller = who
 	path, err := SubscribeLock(who)
 	if err != nil {
 		return 0, err
@@ -127,32 +126,39 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		number, _ := sig.(syscall.Signal)
 		watchStopExit(128 + int(number)) // no `end` line: its lanes are still open
 	})()
-	return newListener(panes, args.JSON).run()
+	return newListener([]string{who}, args.JSON).run()
 }
 
 // listener is one running `lane subscribe --mine`.
 type listener struct {
 	watch  *Watch
-	panes  []string
 	json   bool
 	out    io.Writer
 	mark   string // this run's mark: what tells its resync and end lines from another run's
 	heard  map[string]*heard
 	far    map[string]bool // the lanes on other machines it named
-	closed atomic.Bool     // its reader is gone
+	gone   <-chan struct{} // closed once its reader is gone
 	failed error           // the write that failed
 }
 
 func newListener(panes []string, asJSON bool) *listener {
 	watch := NewWatch(MineLanes(panes), 0, Caller)
 	watch.mine = &mineFollow{panes: panes, adopted: map[string]bool{}}
-	return &listener{watch: watch, panes: panes, json: asJSON, out: subscribeOut(),
+	out := subscribeOut()
+	return &listener{watch: watch, json: asJSON, out: out, gone: subscribeClosed(out),
 		mark:  strconv.FormatInt(laneNow().UnixMilli(), 36) + "-" + strconv.FormatInt(int64(os.Getpid()), 36),
 		heard: map[string]*heard{}, far: map[string]bool{}}
 }
 
 // over is whether nobody reads its lines any more.
-func (l *listener) over() bool { return l.failed != nil || l.closed.Load() }
+func (l *listener) over() bool {
+	select {
+	case <-l.gone:
+		return true
+	default:
+		return l.failed != nil
+	}
+}
 
 // ended is the exit of a listener whose reader is gone: 0 when it closed the stream, 1 for another failed write.
 func (l *listener) ended() (int, error) {
@@ -169,11 +175,9 @@ func (l *listener) run() (int, error) {
 	defer w.held.CloseFiles()
 	done := make(chan struct{})
 	defer close(done)
-	gone := subscribeClosed(l.out)
 	go func() {
 		select {
-		case <-gone:
-			l.closed.Store(true)
+		case <-l.gone:
 			w.waker.Set()
 		case <-done:
 		}
@@ -181,6 +185,9 @@ func (l *listener) run() (int, error) {
 	tick := min(WatchTickS, MineBackstopS)
 	bus, first, polled := true, true, false
 	for {
+		if l.over() { // before its lanes are read again, and a place kept for one
+			return l.ended()
+		}
 		w.refreshMine()
 		local := w.groups()
 		w.notes = nil
@@ -236,7 +243,7 @@ func (l *listener) run() (int, error) {
 // judges it).
 func (l *listener) moved(local []string, seen *string) bool {
 	w := l.watch
-	if l.closed.Load() || w.mineMoved() {
+	if l.over() || w.mineMoved() {
 		return true
 	}
 	now := w.signature(local)
@@ -277,6 +284,10 @@ func (l *listener) track(lane string) (*Tracker, error) {
 		}
 		Log(StatePath(lane, ".log"), fmt.Sprintf("subscribe: listening pid=%d", os.Getpid()))
 	}
+	h.send = ""
+	if view := w.views[lane]; view.Assigned() {
+		h.send = view.sendIDText() + jsonvalue.Str(view.RecordSent())
+	}
 	h.count(tracker)
 	tracker.Told = func(verdict Verdict) bool { return h.told(tracker, verdict) }
 	return tracker, nil
@@ -300,14 +311,23 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 	reported := w.localEvents([]Found{{tracker, verdict}})[0].message
 	w.told, w.order = nil, nil
 	kind, text, next := stateText(tracker, verdict, reported)
-	if !l.emit(event{ID: h.id(kind, "s"+strconv.Itoa(h.States+1)), Kind: kind, Lane: lane, Text: text, Next: next}) {
+	key := h.key(verdict)
+	_, digest, _ := strings.Cut(key, ":")
+	if h.Telling != key { // its number, held for it before its line: told again after a kill, it keeps it
+		h.Telling = key
+		h.save()
+	}
+	if !l.emit(event{ID: h.id(kind, fmt.Sprintf("s%d-%s", h.States+1, digest)), Kind: kind, Lane: lane, Text: text,
+		Next: next}) {
 		Delivery = nil
 		return
 	}
-	h.States++
-	h.Standing = standingKey(verdict)
+	commitDelivery(true, false) // the records others read first: killed here, the place is behind them, never ahead
+	h.States, h.Telling, h.Standing = h.States+1, "", ""
+	if !Once[verdict.Kind] { // a once-per-send outcome is the cursor's to hold back (Tracker.Reported)
+		h.Standing = key
+	}
 	h.save()
-	commitDelivery(true, false)
 }
 
 // files tells what the lane's files hold past the cursor: each checkpoint, then the result.
@@ -322,7 +342,6 @@ func (l *listener) files(tracker *Tracker, view *View) {
 			return
 		}
 		h.Log = index + 1
-		h.save()
 		h.count(tracker)
 		var at any
 		if row.Time != nil {
@@ -331,6 +350,7 @@ func (l *listener) files(tracker *Tracker, view *View) {
 		l.commit(view, "checkpoint", jsonvalue.NewObject("via", "subscribe", "state", strOrNone(tracker.State),
 			"reported", copySet(tracker.Reported), "checkpoints", tracker.Spec, "kinds", []any{row.Kind},
 			"checkpoint_t", at, "texts", []any{DecisionText(row.Text, row.Kind)}))
+		h.save() // after the caller's cursor: killed in between, the place catches up with it (readHeard)
 	}
 	line, sha := freshOf(tracker) // the line and the digest of one read: the cursor never holds a content not told
 	if line == "" || CallerDelivered(tracker.Marker, sha) || l.over() {
@@ -369,8 +389,9 @@ func (l *listener) commit(view *View, kind string, fields *jsonvalue.Object) {
 }
 
 // resync says where a lane stands at the listener's start, from its records and its pane now: `seen` when the caller was
-// told all of it and nothing of it waits for the caller (a dialog, an ended agent or an idle lane that owes a result
-// does, told or not: it may be another one than the one told).
+// told all of it and nothing of it waits for the caller: a dialog, an ended agent or an idle lane that owes a result
+// does, told or not (it may be another one than the one told), and so does a settled lane whose outcome is still to be
+// told.
 func (l *listener) resync(tracker *Tracker) {
 	if l.over() {
 		return
@@ -406,8 +427,18 @@ func (l *listener) resync(tracker *Tracker) {
 		(!tracker.Listening || PendingConsultation(lane, tracker.Path)) {
 		waits, next = true, Tool+" read "+lane
 	}
+	if !waits && contains(SettledStates, tracker.State) && (tracker.Hold != nil || tracker.outcomeDue()) {
+		waits, next = true, Tool+" read "+lane
+	}
 	l.emit(event{ID: l.heard[lane].id("resync", l.mark), Kind: "resync", Lane: lane, Seen: !waits && untold == 0,
 		Text: fmt.Sprintf("%s; result: %s; checkpoints: %d, %d not told yet", state, result, logged, untold), Next: next})
+}
+
+// outcomeDue is whether the tracker's next judgement ends a wait, judged on a copy: the tracker still tells it.
+func (t *Tracker) outcomeDue() bool {
+	probe := *t
+	probe.Reported = copySet(t.Reported)
+	return probe.Judge(nil).Ends
 }
 
 // nameFar names, once each, the caller's lanes on other machines: this listener does not follow them yet (#552).
@@ -452,18 +483,25 @@ func (l *listener) emit(e event) bool {
 const HeardPrefix = "heard-"
 
 // heard is a caller's place in one lane's events, kept across its listeners and the lane's sends (the caller's cursor
-// starts over with each send, and a lane never sent to has none): the checkpoints told, how many states were told (the
-// next state event's number) and the one still standing.
+// starts over with each send, and a lane never sent to has none): the checkpoints told, how many states were told, the
+// one whose number is held while it is told (Telling) and the dialog or ended agent still standing. It is written after
+// the caller's cursor, so it may be behind it, never ahead.
 type heard struct {
 	lane, generation, path string
+	send                   string // the send the lane works on: the same dialog in the next one is another
 	Log, States            int
-	Standing               string
+	Telling, Standing      string
 }
 
 // readHeard is who's place in lane: as its last listener left it, or for a first one the checkpoint baseline tracker has
 // (kept at once: a send before the next start would move the record's). A wait or watch may have told more since.
 func readHeard(lane, who string, tracker *Tracker, view *View) *heard {
-	h := &heard{lane: lane, generation: generationOf(StartRecord(lane))}
+	h := &heard{lane: lane}
+	record := StartRecord(lane)
+	if record == nil { // closed meanwhile: no place to keep
+		return h
+	}
+	h.generation = generationOf(record)
 	if meta, err := LaneMeta(lane); err == nil {
 		h.path = filepath.Join(meta, HeardPrefix+who)
 	}
@@ -483,19 +521,25 @@ func readHeard(lane, who string, tracker *Tracker, view *View) *heard {
 		value, _ := jsonvalue.Int(kept.Value(key))
 		return max(0, int(value))
 	}
-	h.Log, h.States, h.Standing = number("log"), number("states"), kept.Str("standing")
+	h.Log, h.States = number("log"), number("states")
+	h.Telling, h.Standing = kept.Str("telling"), kept.Str("standing")
 	if view != nil && view.CurrentCursor() || AdviseLane(lane) {
-		h.Log = max(h.Log, told())
+		if since := told(); since > h.Log {
+			h.Log = since
+			h.save() // kept: the next send starts the cursor over
+		}
 	}
 	return h
 }
 
 // save keeps the caller's place, never in the directory of a lane closed (or started again) meanwhile.
 func (h *heard) save() {
-	if h.path == "" || generationOf(StartRecord(h.lane)) != h.generation {
+	record := StartRecord(h.lane)
+	if h.path == "" || record == nil || generationOf(record) != h.generation {
 		return
 	}
-	data := jsonvalue.NewObject("generation", h.generation, "log", h.Log, "standing", h.Standing, "states", h.States)
+	data := jsonvalue.NewObject("generation", h.generation, "log", h.Log, "standing", h.Standing, "states", h.States,
+		"telling", h.Telling)
 	if err := shared.WritePrivate(h.path, []byte(jsonvalue.Dump(data)), true); err != nil {
 		Log(StatePath(h.lane, ".log"), "subscribe: the caller's place was not kept: "+osErrorText(err))
 	}
@@ -507,24 +551,31 @@ func (h *heard) count(tracker *Tracker) {
 }
 
 // told is whether verdict is the state the caller was told and that stands since; a lane seen out of it is told of it
-// again the next time.
+// again the next time, and one seen out of a state whose telling was cut short leaves that number to it.
 func (h *heard) told(tracker *Tracker, verdict Verdict) bool {
+	moved := false
 	if h.Standing != "" && left(tracker, h.Standing) {
-		h.Standing = ""
+		h.Standing, moved = "", true
+	}
+	if h.Telling != "" && left(tracker, h.Telling) {
+		h.States, h.Telling, moved = h.States+1, "", true
+	}
+	if moved {
 		h.save()
 	}
-	return h.Standing != "" && h.Standing == standingKey(verdict)
+	return h.Standing != "" && h.Standing == h.key(verdict)
 }
 
 // id is the lane's event of kind numbered (or digested) seq.
 func (h *heard) id(kind, seq string) string { return eventID(h.lane, h.generation, kind, seq) }
 
-// standingKey is what a told state is known by: its outcome and its words (a second dialog is another one).
-func standingKey(verdict Verdict) string {
-	return string(verdict.Kind) + ":" + shortDigest(verdict.Detail)
+// key is what a state is known by: its outcome, then the digest of its words and the send it came in (a second dialog,
+// or the same one in the next send, is another).
+func (h *heard) key(verdict Verdict) string {
+	return string(verdict.Kind) + ":" + shortDigest(verdict.Detail, h.send)
 }
 
-// left is whether the lane was seen out of the told state standing: at work, or settled after a dialog; its agent back
+// left is whether the lane was seen out of the state standing: at work, or settled after a dialog; its agent back
 // after it was gone. An unknown or unanswered state says nothing.
 func left(tracker *Tracker, standing string) bool {
 	switch Outcome(strings.SplitN(standing, ":", 2)[0]) {
