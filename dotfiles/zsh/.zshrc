@@ -22,7 +22,7 @@ fi
 
 # The instant prompt draws ~/.p10k.zsh's hex colours before that file loads zsh/nearcolor, so without truecolor load
 # it here. Not for the xterm-256color that env.zsh, below, declares truecolor: the module would stay loaded.
-if (( ZSH_HAS_TTY )) && [[ "${COLORTERM:-}" != (24bit|truecolor) && ( -n "${COLORTERM:-}" || "$TERM" != xterm-256color ) ]]; then
+if (( ZSH_HAS_TTY )) && [[ "${COLORTERM:-}" != (24bit|truecolor) && ( -n "${COLORTERM:-}" || "${TERM:-}" != xterm-256color ) ]]; then
   zmodload zsh/nearcolor 2>/dev/null
 fi
 
