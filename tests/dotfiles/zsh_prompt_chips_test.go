@@ -1,0 +1,312 @@
+package dotfiles
+
+// The zsh prompt's chips (#543): dotfiles/zsh/.p10k.zsh sourced in a bare zsh (no Powerlevel10k, no terminal), its
+// parameters read back. The tones and the colour rule of its header live here: for another theme or tone, change the
+// tables below, run the test and copy the _p10k_chip pairs it reports into the file.
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/whirmill/loomatic/tests/gokit"
+)
+
+const (
+	merinoBackground = "#0d1117"
+	merinoText       = "#e6edf3"
+	promptDim        = "#8f959b" // merinoText mixed 60% into merinoBackground
+	minContrast      = 4.5
+)
+
+// chipTones is every chip: its tone (Merino Dark's text, dim and ANSI 1-6, the context tan, a technology's colour) and
+// the segments, or segment states, it tints.
+var chipTones = map[string][]string{
+	merinoText: {"OS_ICON", "DIR", "TODO", "TIMEWARRIOR", "MISE_DENO"},
+	"#ff7b72":  {"STATUS_ERROR", "STATUS_ERROR_SIGNAL", "STATUS_ERROR_PIPE", "VCS_CONFLICTED", "CONTEXT_ROOT", "AWS"},
+	"#3fb950":  {"STATUS_OK", "STATUS_OK_PIPE", "VCS_CLEAN", "NODEENV", "AWS_EB_ENV", "VIM_SHELL"},
+	"#d29922": {"VCS_UNTRACKED", "VCS_MODIFIED", "COMMAND_EXECUTION_TIME", "DIRENV", "HASKELL_STACK", "TOOLBOX",
+		"MIDNIGHT_COMMANDER", "RANGER", "PER_DIRECTORY_HISTORY_GLOBAL"},
+	"#58a6ff": {"AZURE", "GCLOUD", "GOOGLE_APP_CRED", "TERRAFORM", "VIRTUALENV", "ANACONDA", "NIX_SHELL",
+		"CHEZMOI_SHELL", "NORDVPN"},
+	"#bc8cff": {"KUBECONTEXT", "PER_DIRECTORY_HISTORY_LOCAL"},
+	"#39c5cf": {"BACKGROUND_JOBS", "NNN", "LF", "XPLR", "TASKWARRIOR", "MISE"},
+	"#d7af87": {"CONTEXT"},
+	promptDim: {"VCS_LOADING"},
+	"#5fa04e": {"MISE_NODE"},
+	"#ffd43b": {"MISE_PYTHON"},
+	"#cc342d": {"MISE_RUBY"},
+	"#00add8": {"MISE_GO"},
+	"#dea584": {"MISE_RUST"},
+	"#ed8b00": {"MISE_JAVA"},
+	"#fbf0df": {"MISE_BUN"},
+	"#777bb4": {"MISE_PHP"},
+	"#51a0cf": {"MISE_LUA"},
+	"#0298c3": {"MISE_PERL"},
+	"#a27cb5": {"MISE_ELIXIR"},
+	"#e0446b": {"MISE_ERLANG"},
+	"#dc322f": {"MISE_SCALA"},
+	"#f05138": {"MISE_SWIFT"},
+	"#9558b2": {"MISE_JULIA"},
+	"#8f7fd0": {"MISE_HASKELL"},
+	"#a27de0": {"MISE_TERRAFORM"},
+	"#8b6cf0": {"MISE_DOTNET"},
+	"#42a5f5": {"MISE_FLUTTER"},
+}
+
+func channels(t testing.TB, hex string) [3]int {
+	t.Helper()
+	value, err := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
+	if err != nil || len(hex) != 7 {
+		t.Fatalf("%q is no #rrggbb colour", hex)
+	}
+	return [3]int{int(value >> 16), int(value >> 8 & 0xff), int(value & 0xff)}
+}
+
+// mix is percent of colour over the rest of base, channel by channel, in integers: a tie rounds up on every machine.
+func mix(t testing.TB, colour, base string, percent int) string {
+	t.Helper()
+	a, b := channels(t, colour), channels(t, base)
+	out := "#"
+	for i := range a {
+		out += fmt.Sprintf("%02x", (a[i]*percent+b[i]*(100-percent)+50)/100)
+	}
+	return out
+}
+
+// contrast is WCAG 2's contrast ratio of two colours.
+func contrast(t testing.TB, one, other string) float64 {
+	t.Helper()
+	luminance := func(hex string) float64 {
+		sum := 0.0
+		for i, value := range channels(t, hex) {
+			channel := float64(value) / 255
+			if channel <= 0.03928 {
+				channel /= 12.92
+			} else {
+				channel = math.Pow((channel+0.055)/1.055, 2.4)
+			}
+			sum += channel * [3]float64{0.2126, 0.7152, 0.0722}[i]
+		}
+		return sum
+	}
+	a, b := luminance(one), luminance(other)
+	return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+}
+
+// chipColours is the header's rule: the block and the text a tone gives.
+func chipColours(t testing.TB, tone string) (block, text string) {
+	t.Helper()
+	block, text = mix(t, tone, merinoBackground, 14), tone
+	for step := 1; step <= 10 && contrast(t, text, block) < minContrast; step++ {
+		text = mix(t, merinoText, tone, step*10)
+	}
+	return block, text
+}
+
+// promptShell runs script in a bare zsh after it sourced the prompt file, with home's bin first on PATH. It sources a
+// copy: the test reads the file itself, so go test's cache sees its changes, which it would not in a child process.
+func promptShell(t *testing.T, home, script string, extra ...string) string {
+	t.Helper()
+	prompt := writeFile(t, filepath.Join(home, ".p10k.zsh"), readFile(t, repoPath(t, "dotfiles/zsh/.p10k.zsh")), 0o644)
+	env := callerEnv(t).without("COLORTERM", "__MISE_SESSION").with("HOME="+home, "ZDOTDIR="+home, "TERM=xterm-256color",
+		"PATH="+filepath.Join(home, "bin")+string(os.PathListSeparator)+gokit.SystemPath()).with(extra...)
+	done := runDetached(t, home, env.list(), "", zshPath(t), "-fc", `source "$1"; `+script, "zsh", prompt)
+	if done.code != 0 || done.stderr != "" {
+		t.Fatalf("source .p10k.zsh: exit %d: %s%s", done.code, done.stdout, done.stderr)
+	}
+	return done.stdout
+}
+
+var zshEscape = regexp.MustCompile(`\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}`)
+
+// promptParameters is what the file sets, without the POWERLEVEL9K_ prefix: \u escapes decoded as Powerlevel10k does,
+// an array's elements joined with a space.
+func promptParameters(t *testing.T) map[string]string {
+	t.Helper()
+	output := promptShell(t, tempRoot(t), `for k in ${(k)parameters[(I)POWERLEVEL9K_*]}; do print -rN -- $k "${(j: :)${(P)k}}"; done`)
+	fields := strings.Split(strings.TrimSuffix(output, "\x00"), "\x00")
+	if len(fields) < 200 || len(fields)%2 != 0 {
+		t.Fatalf("unreadable parameters: %q", output)
+	}
+	found := map[string]string{}
+	for i := 0; i < len(fields); i += 2 {
+		found[strings.TrimPrefix(fields[i], "POWERLEVEL9K_")] = zshEscape.ReplaceAllStringFunc(fields[i+1], func(escape string) string {
+			code, _ := strconv.ParseInt(escape[2:], 16, 32)
+			return string(rune(code))
+		})
+	}
+	return found
+}
+
+func TestPromptChipColours(t *testing.T) {
+	parameters := promptParameters(t)
+	known := map[string]bool{}
+	for tone, names := range chipTones {
+		block, text := chipColours(t, tone)
+		if ratio := contrast(t, text, block); ratio < minContrast {
+			t.Errorf("tone %s: %s on %s is %.2f:1, under %.1f:1", tone, text, block, ratio, minContrast)
+		}
+		for _, name := range names {
+			known[name] = true
+			want := map[string]string{"BACKGROUND": block, "FOREGROUND": text, "VISUAL_IDENTIFIER_COLOR": text,
+				"PREFIX": "%k%F{" + block + "}\ue0b6%K{" + block + "}%F{" + text + "}", "SUFFIX": "%k%F{" + block + "}\ue0b4"}
+			if name == "DIR" { // the path's parents are dim (the owner's colour, 4.40:1); its anchors have the chip's text
+				want["FOREGROUND"], want["SHORTENED_FOREGROUND"], want["ANCHOR_FOREGROUND"] = promptDim, promptDim, text
+			}
+			for part, value := range want {
+				if got, set := parameters[name+"_"+part]; !set || got != value {
+					t.Errorf("%s_%s is %q, not %q: the tone %s gives _p10k_chip '%s' '%s' %s", name, part, got, value, tone, block, text, name)
+				}
+			}
+		}
+	}
+	// No chip outside the table, whose contrast nothing would check.
+	for key, value := range parameters {
+		if name, isPrefix := strings.CutSuffix(key, "_PREFIX"); isPrefix && strings.Contains(value, "\ue0b6") && !known[name] {
+			t.Errorf("%s is a chip that chipTones does not list", name)
+		}
+	}
+	// Every segment shown is a chip, itself or in its states, but the time and the prompt character.
+	plain := []string{"newline", "time", "prompt_char"}
+	for _, segment := range strings.Fields(parameters["LEFT_PROMPT_ELEMENTS"] + " " + parameters["RIGHT_PROMPT_ELEMENTS"]) {
+		name, isChip := strings.ToUpper(segment), false
+		for chip := range known {
+			isChip = isChip || chip == name || strings.HasPrefix(chip, name+"_")
+		}
+		if isChip == slices.Contains(plain, segment) {
+			t.Errorf("segment %s: chip %v", segment, isChip)
+		}
+	}
+	if dim := mix(t, merinoText, merinoBackground, 60); dim != promptDim {
+		t.Errorf("dim text is %s, not %s", dim, promptDim)
+	}
+}
+
+func TestPromptSettings(t *testing.T) {
+	parameters := promptParameters(t)
+	infra := "terraform|tofu|pulumi|terragrunt"
+	want := map[string]string{
+		"MODE": "nerdfont-v3", "ICON_BEFORE_CONTENT": "true",
+		"LEFT_PROMPT_ELEMENTS":   "os_icon dir vcs newline prompt_char",
+		"LEFT_SEGMENT_SEPARATOR": "%k ", "RIGHT_SEGMENT_SEPARATOR": "%k ", "LEFT_SUBSEGMENT_SEPARATOR": "%k ", "RIGHT_SUBSEGMENT_SEPARATOR": "%k ",
+		"LEFT_LEFT_WHITESPACE": "", "LEFT_RIGHT_WHITESPACE": "", "RIGHT_LEFT_WHITESPACE": "", "RIGHT_RIGHT_WHITESPACE": "",
+		"LEFT_MIDDLE_WHITESPACE": " ", "RIGHT_MIDDLE_WHITESPACE": " ", "MULTILINE_FIRST_PROMPT_GAP_CHAR": " ",
+		"TIME_BACKGROUND": "", "TIME_PREFIX": "", "TIME_FOREGROUND": promptDim, "TIME_VISUAL_IDENTIFIER_COLOR": promptDim,
+		"SHORTEN_STRATEGY": "truncate_to_unique", "SHORTEN_DELIMITER": "…", "DIR_MAX_LENGTH": "40", "DIR_ANCHOR_BOLD": "true",
+		"PROMPT_CHAR_OK_VIINS_CONTENT_EXPANSION": "%B❯%b", "PROMPT_CHAR_ERROR_VICMD_CONTENT_EXPANSION": "%B❮%b",
+		"PROMPT_CHAR_OK_VIINS_FOREGROUND": "#3fb950", "PROMPT_CHAR_ERROR_VIINS_FOREGROUND": "#ff7b72",
+		"KUBECONTEXT_SHOW_ON_COMMAND": "kubectl|helm|kubens|kubectx|oc|istioctl|kogito|k9s|helmfile|flux|fluxctl|stern|kubeseal|" +
+			"skaffold|kubent|kubecolor|cmctl|sparkctl|argocd|kustomize",
+		"AWS_SHOW_ON_COMMAND": "aws|awless|cdk|" + infra, "AZURE_SHOW_ON_COMMAND": "az|" + infra,
+		"GCLOUD_SHOW_ON_COMMAND": "gcloud|gcs|gsutil", "GOOGLE_APP_CRED_SHOW_ON_COMMAND": infra,
+	}
+	for name, value := range want {
+		if got, set := parameters[name]; !set || got != value {
+			t.Errorf("%s is %q (set %v), not %q", name, got, set, value)
+		}
+	}
+	if right := parameters["RIGHT_PROMPT_ELEMENTS"]; !strings.HasPrefix(right, "status command_execution_time mise ") {
+		t.Errorf("mise does not follow command_execution_time: %s", right)
+	}
+	for _, name := range []string{"TIME_SUFFIX", "PROMPT_CHAR_OK_VIVIS_CONTENT_EXPANSION", "PROMPT_CHAR_OK_VIOWR_CONTENT_EXPANSION"} {
+		if value, set := parameters[name]; set {
+			t.Errorf("%s is set, to %q", name, value)
+		}
+	}
+}
+
+// The dropped right side on a line of its own: the parameter expanded as Powerlevel10k does, on its private names.
+func TestPromptWrapsTheRightSide(t *testing.T) {
+	const expand = `; setopt extended_glob; v=${(g::)POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX}; print -rn -- "[${(e)v}]"`
+	for name, test := range map[string]struct{ state, want string }{
+		"no room":              {"_p9k__m=-1 _p9k__rprompt=RIGHT", "[RIGHT%b%k%f\n]"},
+		"it fits":              {"_p9k__m=0 _p9k__rprompt=RIGHT", "[]"},
+		"nothing on the right": {"_p9k__m=-1 _p9k__rprompt=", "[]"},
+		"line 1 hidden":        {"_p9k__m=-1 _p9k__rprompt=RIGHT _p9k__1=", "[]"},
+		"names gone":           {":", "[]"},
+	} {
+		if got := promptShell(t, tempRoot(t), test.state+expand); got != test.want {
+			t.Errorf("%s: %q, not %q", name, got, test.want)
+		}
+	}
+}
+
+func TestPromptNearcolorWithoutTruecolor(t *testing.T) {
+	for colorterm, want := range map[string]string{"truecolor": "0", "24bit": "0", "": "1"} {
+		if got := promptShell(t, tempRoot(t), `zmodload -e zsh/nearcolor && print -n 1 || print -n 0`, "COLORTERM="+colorterm); got != want {
+			t.Errorf("COLORTERM=%q: nearcolor loaded %s, not %s", colorterm, got, want)
+		}
+	}
+}
+
+// promptMiseShell runs script with a fake mise, which logs its calls and prints $HOME/tools, and a p10k that prints
+// the segments prompt_mise asks for.
+func promptMiseShell(t *testing.T, tools, script string) (output string, calls []string) {
+	t.Helper()
+	home := tempRoot(t)
+	writeFile(t, filepath.Join(home, "bin/mise"), "#!/bin/sh\necho \"offline=$MISE_OFFLINE $*\" >> \"$HOME/calls\"\n"+
+		"echo 'mise WARN noise' >&2\ncat \"$HOME/tools\" || exit 1\n", 0o755)
+	if tools != "" {
+		writeFile(t, filepath.Join(home, "tools"), tools, 0o644)
+	}
+	writeFile(t, filepath.Join(home, "other/file"), "", 0o644)
+	output = promptShell(t, home, `p10k() { print -r -- "${(j:|:)@}" }; `+script)
+	if exists(filepath.Join(home, "calls")) {
+		calls = lines(readFile(t, filepath.Join(home, "calls")))
+	}
+	return output, calls
+}
+
+func TestPromptMiseSegments(t *testing.T) {
+	output, calls := promptMiseShell(t, "node                24.24.0            ~/p/mise.toml  24\n"+
+		"node                22.24.0            ~/p/mise.toml  22\ndeno                2.1.0 (missing)    ~/p/mise.toml  2\n"+
+		"aqua:astral-sh/uv   0.1.0              ~/p/mise.toml  0.1.0\n1password           2%F                ~/p/mise.toml  2\n",
+		`prompt_mise; print -r -- "$POWERLEVEL9K_DENO_ICON$POWERLEVEL9K_BUN_ICON"`)
+	want := "segment|-s|NODE|-r|-i|NODE_ICON|-t|24.24.0\nsegment|-s|NODE|-r|-i|NODE_ICON|-t|22.24.0\n" +
+		"segment|-s|DENO|-r|-i|DENO_ICON|-t|2.1.0\nsegment|-s|UV|-t|UV 0.1.0\nsegment|-s|X1PASSWORD|-t|1PASSWORD 2%%F\n" +
+		`\uE7C0\uE76F` + "\n"
+	if output != want {
+		t.Errorf("segments:\n%s\nnot:\n%s", output, want)
+	}
+	if !slices.Equal(calls, []string{"offline=1 ls --current --no-global --no-truncate"}) {
+		t.Errorf("mise calls: %q", calls)
+	}
+}
+
+// mise runs again only for another directory or another __MISE_SESSION (its configuration changed), or without one.
+func TestPromptMiseCache(t *testing.T) {
+	for name, test := range map[string]struct {
+		script string
+		calls  int
+	}{
+		"same session":      {"__MISE_SESSION=a; prompt_mise; prompt_mise; prompt_mise", 1},
+		"changed session":   {"__MISE_SESSION=a; prompt_mise; __MISE_SESSION=b; prompt_mise; prompt_mise", 2},
+		"changed directory": {"__MISE_SESSION=a; prompt_mise; cd other; prompt_mise; prompt_mise", 2},
+		"no session":        {"prompt_mise; prompt_mise", 2},
+	} {
+		if _, calls := promptMiseShell(t, "node 24.24.0\n", test.script); len(calls) != test.calls {
+			t.Errorf("%s: %d calls of mise, not %d", name, len(calls), test.calls)
+		}
+	}
+	output, _ := promptMiseShell(t, "node 1\n", `__MISE_SESSION=a; prompt_mise; print node 2 > ~/tools; __MISE_SESSION=b; prompt_mise`)
+	if rows := lines(output); len(rows) != 2 || !strings.HasSuffix(rows[0], "|1") || !strings.HasSuffix(rows[1], "|2") {
+		t.Errorf("a changed session shows %q", rows)
+	}
+}
+
+// Without mise, or when it fails, the segment is absent and silent (promptShell fails on any error output).
+func TestPromptMiseAbsent(t *testing.T) {
+	if output, calls := promptMiseShell(t, "node 24.24.0\n", "path=(); prompt_mise"); output != "" || calls != nil {
+		t.Errorf("without mise: %q, calls %q", output, calls)
+	}
+	if output, calls := promptMiseShell(t, "", "prompt_mise"); output != "" || len(calls) != 1 {
+		t.Errorf("with a failing mise: %q, calls %q", output, calls)
+	}
+}
