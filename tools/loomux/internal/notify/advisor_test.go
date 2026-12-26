@@ -7,6 +7,9 @@ package notify
 import (
 	"strings"
 	"testing"
+
+	"github.com/whirmill/loomatic/tools/loomux/internal/bgguard"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 const advisorRecord = `{"pane_id": "block:adv-a", "backend": "rex", "role": "advisor", "role_class": "advise"}`
@@ -93,5 +96,23 @@ func TestOnlyThisMachinesAdvisorRecordOpensTheHook(t *testing.T) {
 			f.ntfy.count() != 0 {
 			t.Fatalf("%s: the hook must stay silent: %+v, %d requests", label, done, f.ntfy.count())
 		}
+	}
+	// The marker alone, without a lane's name or a record naming the caller's pane, is still a lane (a lane marker):
+	// silent and refused, never a root.
+	config := f.read(f.configFile())
+	if !bgguard.InLane(shared.Env{"LOOMATIC_LANE_NOTIFY": "owner"}) {
+		t.Error("the marker alone is no lane to the lane guard")
+	}
+	if done := f.claudeQuestion("LOOMATIC_LANE_NOTIFY=owner"); done != (result{}) || f.ntfy.count() != 0 {
+		t.Fatalf("an unnamed lane: the hook must stay silent: %+v, %d requests", done, f.ntfy.count())
+	}
+	for _, action := range onArgs(f, "hijack") {
+		if done := f.mux(action, "LOOMATIC_LANE_NOTIFY=owner"); done.code != 1 ||
+			!strings.Contains(done.stderr, "refused inside a lane") {
+			t.Errorf("an unnamed lane, %s: %+v", action[0], done)
+		}
+	}
+	if f.ntfy.count() != 0 || f.read(f.configFile()) != config {
+		t.Fatal("an unnamed lane sent or changed the config")
 	}
 }
