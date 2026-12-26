@@ -563,7 +563,7 @@ func (w *Watch) Run() (string, int, error) {
 func (w *Watch) rounds() (string, int, error) {
 	bus := true
 	tick := WatchTickS
-	if w.mine != nil { // its backstop look for lanes started or closed (mineMoved) comes no later than MineBackstopS
+	if w.mine != nil { // its look for lanes started or closed (mineMoved) comes no later than mineEvery: WatchTickS at most
 		tick = min(tick, MineBackstopS)
 	}
 	for {

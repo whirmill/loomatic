@@ -23,16 +23,16 @@ import (
 
 // A --mine watch looks for lanes started, forwarded or closed (a stat of each lane's records, read only when one moved)
 // when the file watch of minePaths reports a change (#549), and every MineBackstopS (config, 30 s) as the backstop of
-// a watcher that broke or missed one; with no native file watch held (the poll, when the event stream is unavailable)
-// every WatchPollS, as that poll judges its lanes.
+// a watcher that missed one; with no native file watch (none could be opened, it broke, or the watch polls) every
+// WatchTickS, the tick at which a watch already sees its own lanes' records change with no file event.
 
 // mineEvery is how long a --mine watch goes without looking when its file watch reports nothing: wake is the native
-// one it holds (nil or broken: the poll's period).
+// one it holds (nil or broken: the watch's tick).
 func mineEvery(wake *fileWake) float64 {
 	if wake.native() {
 		return MineBackstopS
 	}
-	return min(MineBackstopS, WatchPollS)
+	return min(MineBackstopS, WatchTickS)
 }
 
 // mineSlackMin is what a --mine watch's per-machine watches get beyond its own bound: it ends them at its deadline,
@@ -473,12 +473,10 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 		current = fresh
 		onSet(append([]string{}, current...))
 	}
-	apply(current)
 	waker := provider.NewWaker()
-	wake, paths := watchMine(waker)
+	wake, paths := watchMine(waker) // before its first look: a lane started after it is reported
 	defer func() { wake.Close() }()
-	stamp := "" // its first look comes at once: a lane started before its wake's snapshot is seen
-	waker.Set()
+	stamp, looked := "", false // mineStamp's last look (none yet: "" is also no lane directory's)
 	backstop := time.NewTimer(seconds(mineEvery(wake)))
 	defer backstop.Stop()
 	timeout := time.NewTimer(max(0, deadline.Sub(laneNow())))
@@ -495,10 +493,10 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 		}
 		backstop.Reset(seconds(mineEvery(wake)))
 		now := mineStamp()
-		if now == stamp {
+		if looked && now == stamp {
 			return
 		}
-		stamp = now
+		stamp, looked = now, true
 		if fresh := follow(); !sameSet(fresh, current) {
 			drop(fresh)
 			if len(current) == 0 {
@@ -507,6 +505,10 @@ func fanOutMine(lanes []string, deadline time.Time, minutes float64, panes []str
 			}
 			apply(current)
 		}
+	}
+	look(false) // its first look, before its machines' watches start: a lane started or closed since it was armed
+	if ending == "" {
+		apply(current)
 	}
 	for finished == nil && ending == "" {
 		select {

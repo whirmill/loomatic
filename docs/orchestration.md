@@ -343,7 +343,8 @@ every machine, still without an ending outcome.
 **One watch per coordinator** (#444): `lane watch --mine` names no lane. It follows every open lane whose coordinator
 is the caller's pane (as `lane status` counts its own: no orphan, no lane of a sub-coordinator below it), here and on
 other machines, and looks for lanes started, forwarded or closed since on a file event (the state directory and each
-lane directory's start record and pointer, #549), with a look every 30 s as the backstop (every 5 s while it polls): a
+lane directory's start record and pointer, #549), with a look every 30 s as the backstop (every 10 s, the watch's
+tick, with no native file watch): a
 lane started while it runs joins it once its start is done (not while its record is still `starting`: a bare pane or a startup dialog is no outcome;
 before its first send it owes nothing, so it never fires on a fresh lane) and its outcome comes from the same watch; a
 start forwarded here by another machine's coordinator is never the caller's, whatever its pane id. On another machine

@@ -13,11 +13,13 @@ const (
 	WatchBatch = 32
 )
 
-// StatKey is what a change to the file at path changes: (device, inode, mtime in ns, size); ok false when there is
-// none.
+// StatKey is what a change to the file at path changes: (device, inode, mtime in ns, size, link count); ok false when
+// there is none. The link count is a directory's entries that are directories: one made, renamed in or out or removed
+// changes it where the directory's mtime may not (ext4's coarse timestamps: two changes within one clock tick) and its
+// size does not (ext4 keeps a small directory at one block); a file rewritten in place keeps it.
 type StatKey struct {
-	Dev, Ino, Mtime, Size int64
-	OK                    bool
+	Dev, Ino, Mtime, Size, Nlink int64
+	OK                           bool
 }
 
 // StatOf is the StatKey of path.
@@ -26,7 +28,7 @@ func StatOf(path string) StatKey {
 	if err := syscall.Stat(path, &info); err != nil {
 		return StatKey{}
 	}
-	return StatKey{int64(info.Dev), int64(info.Ino), mtimeNanos(&info), info.Size, true}
+	return StatKey{int64(info.Dev), int64(info.Ino), mtimeNanos(&info), info.Size, int64(info.Nlink), true}
 }
 
 // FileWatcher wakes when one of its paths changes (created, written, appended to, replaced, touched, removed):

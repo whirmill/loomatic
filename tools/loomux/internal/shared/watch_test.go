@@ -435,3 +435,25 @@ func TestADirectoryTargetWakesTheWatcherOnItsEntriesNotOnTheirWrites(t *testing.
 		}
 	}
 }
+
+// The stat poll sees a directory made in a directory target even when the target's time and size stay as they were:
+// its time restored stands for a coarse file clock (ext4 before multigrain timestamps: a lane directory made within
+// the clock tick of the target's last change), and ext4 keeps a small directory's size at one block (tmpfs's grows
+// with each entry, so there the size shows it too). Its link count changes (#549 review).
+func TestTheStatPollSeesADirectoryMadeWithinOneClockTickOfTheTargetsLastChange(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "lanes")
+	os.Mkdir(directory, 0o755)
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watch := newWatcher(t, []string{directory}, "poll")
+	woke, _ := wakesOn(watch, func() {
+		os.Mkdir(filepath.Join(directory, "lane-a"), 0o755)
+		os.Chtimes(directory, info.ModTime(), info.ModTime())
+	}, 1.5)
+	if woke != WatchChanged {
+		t.Fatalf("a directory made with the target's time kept: %v (its size %d, then %d)", woke, info.Size(),
+			StatOf(directory).Size)
+	}
+}
