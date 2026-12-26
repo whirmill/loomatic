@@ -558,6 +558,33 @@ func TestASubscriberNeverGivesAToldStatesIDToTheNextOne(t *testing.T) {
 	})
 }
 
+func TestAStatesIDIsItsOwnWhenItsNumberWasNotKept(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, _ := sentWorking(t, e, "lane-a")
+		place := heardFile(e, "lane-a")
+		var ids []string
+		var before []byte
+		for _, dialog := range []string{"Allow this?", "And this?"} {
+			e.setPane(pane, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("blocked"), strPtr(dialog) })
+			if before != nil {
+				swapFile(t, place, before) // as if no save of it had worked since the listener's start
+			}
+			r := subscribed(t, e, func(got toldEvent) error {
+				if got.Kind == "resync" && before == nil {
+					before = readBytes(t, place)
+				}
+				return nil
+			})
+			ids = append(ids, r.await(t, 1, "blocked")[0].ID)
+			r.stop(t)
+		}
+		if ids[0] == ids[1] {
+			t.Errorf("two dialogs, one id: %v", ids)
+		}
+	})
+}
+
 func TestASubscribersResyncIsNotSeenWhileAnOutcomeIsDue(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
