@@ -65,6 +65,8 @@ type parsed struct {
 	brief                                                                   BriefArgs
 	briefResultOpt, branchOpt, forgeOpt, writesOpt, readOnlyOpt             *cli.Option
 	watch                                                                   WatchArgs
+	subscribe                                                               SubscribeArgs
+	subscribeAsOpt                                                          *cli.Option
 	asName                                                                  string
 	asNameOpt                                                               *cli.Option
 	days                                                                    float64
@@ -285,6 +287,14 @@ func buildParser() *parsed {
 	watchForeground := watcher.Flag(&p.watch.Foreground, "wait here (implied in Claude Code)", "--foreground")
 	watchThread := watcher.String(&p.watch.Thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
 	watcher.Exclusive(watchForeground, watchThread)
+
+	// `lane subscribe --mine` (#550), hidden until a harness adapter ships (docs/orchestration.md).
+	listener := p.command("subscribe", "", false)
+	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
+		"--mine")
+	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
+	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",
+		"--as").Metavar("PANE")
 
 	p.checkpointKind = CheckpointKinds[0]
 	mark := p.command("checkpoint", "from a lane's own pane: wake its coordinator's armed wait", true)
