@@ -387,14 +387,14 @@ watch --mine --timeout-min 240` as its own background command. It waits for noth
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
 
 - **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, or the session
-  has one in its background tasks. For a lane on another machine the local process that forwards the wait is what
-  counts. A settling one counts: its end wakes the session.
-- **Not asked for:** a lane whose current result this caller already has (an ended wait prints no gap line then
-  either), an owner-facing lane, one still starting. A lane not sent to yet is asked for, as `lane start` says, and so
-  is an advisor lane, always.
+  has one still running in its background tasks. For a lane on another machine the local process that forwards the wait
+  is what counts. A settling one counts: its end wakes the session.
+- **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
+  ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
+  for, as `lane start` says, and so is an advisor lane, always.
 - **Never a trap:** a stop that a hook already continued passes, and the same uncovered lanes are not told again for 10
   minutes (`.stop-guard-<pane>` in the state directory) unless a turn ended with every lane covered in between. Any
-  error lets the stop through.
+  error lets the stop through, a `ps` that fails or takes over 2 s included.
 
 **Advisor and owner-facing lanes** ([advisors](#advisors)). `watch --mine` keeps following an open advisor lane, one
 that owes nothing too: it ends on its decision, message or alert (exit 4, a decision headed `OWNER DECISION`, a

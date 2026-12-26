@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -121,10 +122,11 @@ func TestTheStopGuardLetsACoveredLaneThrough(t *testing.T) {
 		metaB, _ := LaneMeta("far-b")
 		mine := filepath.Join(StateDir(), ".watch-mine", WatchPrefix+own+".pid")
 		os.MkdirAll(filepath.Dir(mine), 0o755)
-		task := func(command string) string {
-			return `{"stop_hook_active":false,"background_tasks":[{"id":"1","type":"shell","status":"running","command":"` +
+		taskIn := func(status, command string) string {
+			return `{"stop_hook_active":false,"background_tasks":[{"id":"1","type":"shell",` + status + `"command":"` +
 				command + `"}]}`
 		}
+		task := func(command string) string { return taskIn(`"status":"running",`, command) }
 		for _, item := range []struct {
 			name, marker, command, payload string
 			fields                         []any
@@ -145,6 +147,11 @@ func TestTheStopGuardLetsACoveredLaneThrough(t *testing.T) {
 			{"a dead wait", metaA + "/" + WaitPrefix + own + ".pid", "", stopNow, nil, []string{"far-b", "lane-a"}},
 			{"a background --mine whose marker is not written yet", "", "", task(stopWatch), nil, nil},
 			{"a background wait on lane-a", "", "", task("lane wait lane-a"), nil, []string{"far-b"}},
+			{"a background --mine without a status", "", "", taskIn("", stopWatch), nil, nil},
+			{"a completed background --mine", "", "", taskIn(`"status":"completed",`, stopWatch), nil,
+				[]string{"far-b", "lane-a"}},
+			{"a failed background --mine", "", "", taskIn(`"status":"failed",`, stopWatch), nil, []string{"far-b", "lane-a"}},
+			{"a killed background --mine", "", "", taskIn(`"status":"killed",`, stopWatch), nil, []string{"far-b", "lane-a"}},
 			{"an unrelated background task", "", "", task("make test"), nil, []string{"far-b", "lane-a"}},
 		} {
 			s.fresh()
@@ -316,6 +323,77 @@ func TestTheStopGuardLetsTheStopThroughOnAnyError(t *testing.T) {
 		os.Remove(stopGuardStamp(s.fake.Own))
 		if s.stop(stopNow) == "" {
 			t.Error("the same scene without an error: let through")
+		}
+	})
+}
+
+// The result is the coordinator's only once it was given it: another pane that read it first marks the lane's record
+// delivered, never the coordinator's cursor.
+func TestTheStopGuardStillBlocksWhenAnotherCallerReadTheResult(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "idle")
+		os.WriteFile(s.assign("lane-a", ""), []byte("done\nRESULT: done\n"), 0o644)
+		read := func(pane string) {
+			t.Helper()
+			t.Setenv(paneEnvOf[s.name], pane)
+			if code, out, errs := s.run("result", "lane-a"); code != 0 || !strings.Contains(out, "RESULT: done") {
+				t.Fatal(code, out, errs)
+			}
+			t.Setenv(paneEnvOf[s.name], s.fake.Own)
+		}
+		read("another-pane")
+		if record, _ := s.assignment(s.fake.NamedAgent("lane-a"), "lane-a"); !record.Truthy("delivered") {
+			t.Fatal("the record does not hold the other caller's read")
+		}
+		if s.stop(stopNow) == "" {
+			t.Error("only another caller read the result: let through")
+		}
+		s.fresh()
+		read(s.fake.Own)
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("the coordinator read it:", reason)
+		}
+		if code, out, errs := s.run("send", "lane-a", "one more thing", "--no-wait"); code != 0 { // the same result file
+			t.Fatal(code, out, errs)
+		}
+		if s.stop(stopNow) == "" {
+			t.Error("sent to again: let through")
+		}
+	})
+}
+
+// A ps that cannot answer is no "not running": the stop goes through, and the guard's calls are bounded well under the
+// hook's timeout.
+func TestTheStopGuardLetsTheStopThroughWhenPsCannotAnswer(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		meta, _ := LaneMeta("lane-a")
+		marker := meta + "/" + WaitPrefix + s.fake.Own + ".pid"
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 4242, "lane", "lane-a"))
+		command, bound, before := psCommand, time.Duration(0), psTimeout
+		psCommand = func(int64) (string, bool) { bound = psTimeout; return "", false }
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("ps failed with a wait armed:", reason)
+		}
+		if bound != stopGuardPS || bound > 3*time.Second || psTimeout != before {
+			t.Errorf("ps bound %v, after the guard %v (was %v)", bound, psTimeout, before)
+		}
+		if out, ok := psCommand(1); ok || out != "" { // the guard's own ps check is gone with it
+			t.Error("psCommand was not restored")
+		}
+		psCommand = command
+		budget := stopGuardBudget
+		t.Cleanup(func() { stopGuardBudget = budget })
+		stopGuardBudget = 0
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("out of time:", reason)
+		}
+		if stopGuardBudget = budget; budget+stopGuardPS >= 8*time.Second {
+			t.Errorf("the guard may take %v", budget+stopGuardPS)
+		}
+		if s.stop(stopNow) == "" { // ps answers: the wait is dead
+			t.Error("a dead wait: let through")
 		}
 	})
 }

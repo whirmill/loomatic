@@ -68,9 +68,12 @@ func WaitsOn(command, lane string) bool {
 // psCommand is psCommandOf (a seam: a test releases a wait's markers while ps runs).
 var psCommand = psCommandOf
 
+// psTimeout bounds one ps call (the Stop guard lowers it: its hook has a timeout of its own).
+var psTimeout = 10 * time.Second
+
 // psCommandOf is `ps -ww -o command= -p PID`'s output (ok false when ps cannot run).
 func psCommandOf(pid int64) (string, bool) {
-	code, out, _, err := runText([]string{"ps", "-ww", "-o", "command=", "-p", fmt.Sprint(pid)}, 10*time.Second, nil)
+	code, out, _, err := runText([]string{"ps", "-ww", "-o", "command=", "-p", fmt.Sprint(pid)}, psTimeout, nil)
 	_ = code
 	if err != nil {
 		return "", false

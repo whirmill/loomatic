@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -35,15 +36,22 @@ const (
 	stopGuardNames = 8
 )
 
+// The guard's process checks stay well under the hook's timeout (10 s, hconfig): stopGuardPS bounds one ps call,
+// stopGuardBudget (a seam) is how long after its first one another may still start.
+const stopGuardPS = 2 * time.Second
+
+var stopGuardBudget = 4 * time.Second
+
 // stopGuardIn is the hook's stdin (a seam).
 var stopGuardIn io.Reader = os.Stdin
 
 // stopPayload is what the guard reads of Claude Code's Stop input: whether a stop hook already continued this turn, and
-// the session's background tasks still in flight.
+// the session's background tasks (documented as those in flight, each with its status).
 type stopPayload struct {
 	Active bool `json:"stop_hook_active"`
 	Tasks  []struct {
 		Command string `json:"command"`
+		Status  string `json:"status"`
 	} `json:"background_tasks"`
 }
 
@@ -58,6 +66,7 @@ func StopGuardMain(argv []string) (code int) {
 	if err != nil || len(data) > stopGuardMax || json.Unmarshal(data, &payload) != nil || payload == nil {
 		return 0
 	}
+	defer stopGuardProcesses()()
 	reason := stopReason(payload)
 	if reason == "" {
 		return 0
@@ -69,6 +78,26 @@ func StopGuardMain(argv []string) (code int) {
 		Reason   string `json:"reason"`
 	}{"block", reason})
 	return 0
+}
+
+// stopGuardProcesses makes a process check that cannot tell end the guard, the stop let through: a ps that fails or
+// times out reads as "not running" to every other caller (RunningWait), which here would block a covered session. It
+// panics to StopGuardMain's recover; the function it returns undoes it.
+func stopGuardProcesses() func() {
+	command, timeout := psCommand, psTimeout
+	until := time.Now().Add(stopGuardBudget)
+	psTimeout = stopGuardPS
+	psCommand = func(pid int64) (string, bool) {
+		if !time.Now().Before(until) {
+			panic("stop-guard: out of time")
+		}
+		out, ok := command(pid)
+		if !ok {
+			panic("stop-guard: ps gave no answer")
+		}
+		return out, true
+	}
+	return func() { psCommand, psTimeout = command, timeout }
 }
 
 // stopReason is why this stop is blocked, "" to let it through.
@@ -118,8 +147,8 @@ func uncoveredLanes(who string, payload *stopPayload) []string {
 }
 
 // outcomeDelivered is whether who has the current send's result, so that nothing is left to wait for (an ended wait
-// prints no NoNetLine then either). By the lane's record here, or, for a lane of another machine, by the cursor kept
-// here (a new send drops it). An advisor lane is never finished: its checkpoints come at any time.
+// prints no NoNetLine then either). By who's own cursor, never the record's delivered, which another caller's read sets
+// too (CallerDelivered); a new send starts it over. A lane of another machine: the cursor kept here. An advisor lane is never finished: its checkpoints come at any time.
 func outcomeDelivered(lane, who string) bool {
 	if pointer := Pointer(lane); pointer != nil {
 		return !AdviseRecord(pointer) && deliveredHere(lane, who)
@@ -133,16 +162,16 @@ func outcomeDelivered(lane, who string) bool {
 		return false
 	}
 	line, sha := ReadResult(expandUser(path))
-	return line != "" && sha != AtSendDigest(view.Record) && jsonvalue.Eq(view.Record.Value("delivered"), sha)
+	return line != "" && CallerDelivered(view.Marker(), sha)
 }
 
 // stopCovered is whether something armed here wakes who about lane: its --mine watch (MineCoverage), its wait or watch
 // on the lane (for a lane of another machine, the local process that forwards it: that machine is never asked), or a
-// background task of the session that runs one (its pid marker may not be written yet when the turn ends at once). One
+// background task of the session still running one (its pid marker may not be written yet when the turn ends at once). One
 // that is settling counts: it is about to end, which wakes the session.
 func stopCovered(lane, who string, payload *stopPayload) bool {
 	for _, task := range payload.Tasks {
-		if task.Command != "" && WaitsOn(task.Command, lane) {
+		if (task.Status == "running" || task.Status == "") && task.Command != "" && WaitsOn(task.Command, lane) {
 			return true
 		}
 	}
