@@ -2,7 +2,7 @@
 
 Claude Code is a default Loomatic component alongside Pi, Codex and Antigravity, not a provider
 inside Pi. It uses the native CLI with the user's Claude subscription. The tested
-CLI is **2.1.354**; actual model/account availability is verified after user login.
+CLI is **2.1.358**; actual model/account availability is verified after user login.
 
 ## Install / sync
 
@@ -18,11 +18,11 @@ Use `--dry-run` to preview or `--home <temporary-directory>` to rehearse.
 
 The pin is exact and identical on every machine. The CLI comes from the package lists
 ([package sources](package-sources.md)): `installer/mise.toml` names
-`aqua:anthropics/claude-code` 2.1.354, and an explicit install runs `mise install --locked`,
+`aqua:anthropics/claude-code` 2.1.358, and an explicit install runs `mise install --locked`,
 which downloads the official GitHub release tarball for macOS (arm64/x64) or Linux
 (x86_64/ARM64), checks it against the sha256 `installer/mise.lock` records (each tarball
-holds the very binary the 2.1.354 manifest at `downloads.claude.ai` names, checked on every
-platform at this pin, 2026-12-22), installs it under mise's installs and links `~/.local/bin/claude` to it;
+holds the very binary the 2.1.358 manifest at `downloads.claude.ai` names, checked on every
+platform at this pin, 2026-12-26), installs it under mise's installs and links `~/.local/bin/claude` to it;
 no Homebrew cask and no remote shell installer. Other Linux architectures/libcs are not
 covered. A different `~/.local/bin/claude` (a native-installer link into
 `~/.local/share/claude/versions`, the former archive install's link into

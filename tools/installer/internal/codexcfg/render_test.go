@@ -268,6 +268,7 @@ plugins = true
 apps = true
 goals = false
 memories = true
+statsig_gates = true
 
 [agents]
 max_depth = 9
@@ -291,6 +292,7 @@ trust_level = "trusted"
 		{[]string{"features", "apps"}, false, "apps"}, {[]string{"features", "multi_agent"}, false, "multi_agent"},
 		{[]string{"features", "goals"}, true, "goals"}, {[]string{"features", "multi_agent_v2"}, false, "multi_agent_v2"},
 		{[]string{"features", "memories"}, false, "memories"}, {[]string{"features", "external_agent_memory_import"}, false, "external_agent_memory_import"},
+		{[]string{"features", "statsig_gates"}, false, "statsig_gates"},
 		{[]string{"memories", "generate_memories"}, false, "generate_memories"},
 		{[]string{"memories", "use_memories"}, false, "use_memories"}, {[]string{"agents", "max_depth"}, int64(1), "max_depth"},
 		{[]string{"agents", "max_concurrent_threads_per_session"}, int64(9), "thread budget"},
