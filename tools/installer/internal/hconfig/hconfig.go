@@ -348,9 +348,27 @@ func BgGuardCommand(home string) (string, error) {
 		`) ;; *) exit 0;; esac; printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
 }
 
+// StopGuardCommand is Claude Code's turn-end guard (Stop, #556): a POSIX sh gate returns at once, spawning nothing of
+// loomux, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the loomux binary, and in a worker or advisor
+// lane (LOOMATIC_LANE set, and its start record not a coordinator lane's: `"orchestrate": true`, as `lane start` writes
+// it; loomux checks the record again); otherwise `lane stop-guard --claude` reads the payload and blocks the stop once
+// when an open lane of the pane has no wait or watch armed. It always exits 0, silent on stderr: a guard that fails, or
+// that Claude Code cancels at the hook's timeout, lets the stop through.
+func StopGuardCommand(home string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	loomux := paths[0]
+	return `{ [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` + executable(loomux) + ` && { [ -z "` + LaneSet +
+		`" ] || grep -qE '"orchestrate":[[:space:]]*true' ` +
+		`"${XDG_STATE_HOME:-$HOME/.local/state}/lane/$LOOMATIC_LANE/.meta/lane.json" 2>/dev/null; } || exit 0; '` + loomux +
+		`' --as=lane stop-guard --claude 2>/dev/null; exit 0`, nil
+}
+
 // LoomuxHooks is Claude Code's loomux groups, owned together so that no sync of one drops the other (DropHookMatching
-// keeps only the commands it is given): the root notifier's (NotifyHooks) and the background-launch guard, PreToolUse
-// on Bash, beside the notifier's PreToolUse group.
+// keeps only the commands it is given): the root notifier's (NotifyHooks), the background-launch guard, PreToolUse on
+// Bash, beside the notifier's PreToolUse group, and the turn-end guard, Stop (StopGuardCommand).
 func LoomuxHooks(home string) (Hooks, error) {
 	notify, err := NotifyHooks(home)
 	if err != nil {
@@ -360,9 +378,13 @@ func LoomuxHooks(home string) (Hooks, error) {
 	if err != nil {
 		return nil, err
 	}
+	stop, err := StopGuardCommand(home)
+	if err != nil {
+		return nil, err
+	}
 	return py.NewObject(
 		"PreToolUse", []any{notify.Value("PreToolUse"), py.NewObject("matcher", "^Bash$", "hooks", []any{hook(guard)})},
-		"Notification", notify.Value("Notification")), nil
+		"Notification", notify.Value("Notification"), "Stop", py.NewObject("hooks", []any{hook(stop)})), nil
 }
 
 // SafeTarget refuses symlinks on the way to path; allowedLink ("" for none) admits links resolving inside it.

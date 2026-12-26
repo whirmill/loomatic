@@ -227,7 +227,8 @@ func TestAHomeSyncedBeforeTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 	if got := commands(t, settings); !reflect.DeepEqual(got, map[string][]string{
 		"PreToolUse":   {"local-hook", firstCommand(notify, "PreToolUse"), must(hconfig.BgGuardCommand(home))},
 		"Notification": {firstCommand(notify, "Notification")},
-		"SessionStart": {engram, "local-hook"}, "PostCompact": {engram}}) {
+		"SessionStart": {engram, "local-hook"}, "PostCompact": {engram},
+		"Stop": {must(hconfig.StopGuardCommand(home))}}) {
 		t.Errorf("claude %v", got)
 	}
 	if got := commands(t, codex); !reflect.DeepEqual(got, map[string][]string{
