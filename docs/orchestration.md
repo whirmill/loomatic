@@ -195,7 +195,9 @@ never loads the skill; a coordinator lane does) and a new result file; a writer 
 - **Forge line.** A root's own contract grants issue, push and draft-PR authority, so the brief limits it: without
   `--forge` a writer commits locally only and a reader does nothing.
 - **Advisor and owner-facing briefs.** An advisor lane's brief is `--read-only` (`--writes` is refused), its
-  ownership line `advisor: read-only`, with its own standing rules in place of the usual ones. An owner-facing
+  ownership line `advisor: read-only`, with its own standing rules in place of the usual ones. Its brief opens it, and
+  its kickoff says so: the advisor writes the brief's result file only if the brief asks it something, and a question
+  that expects an answer comes as a consultation with its own file (#533). An owner-facing
   coordinator lane's brief says `Started by`, tells it to ask and answer to the user, and sends nothing up.
 - **Services and secrets.** Name shared or rate-limited services and how to use them; ask for minimal, masked reads
   where data holds secrets (a transcript keeps what a lane prints).
@@ -375,7 +377,8 @@ that owes nothing too: it ends on its decision, message or alert (exit 4, a deci
 message `ADVISOR MESSAGE (at the owner's request; no decision, no authority)`), handing over every checkpoint of the
 lane not told yet whatever kind woke it, or on a
 consultation's result while one is owed; the pane settling after the user's turns is no outcome, nor is its quiet
-while no consultation is pending (`send --new-result`, no `RESULT:` line yet; the brief's result file is none, #533).
+while no consultation is pending (`send --new-result`, no `RESULT:` line yet; the brief's own result file is none,
+#533).
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
@@ -831,13 +834,15 @@ pointed consultation (`lane send <name> --new-result`), at a step the plan names
 topologies:
 
 - **A root starts an advisor lane:** `lane start <name> --role advisor --cwd <repo>`, routed by `[roles.advisor]`,
-  else explicit `--kind`, `--model` and `--effort`. The user talks to it in its pane. Each consultation has its own
-  result file; one is pending until its file has a `RESULT:` line, and only then is the advisor idle without one stuck
-  (a wait or watch ends on its quiet, `lane status` marks it `[IDLE, NO RESULT]`): between consultations, and on its
-  brief's result file, it waits for the user (#533). When the user decides something the coordinator must know, it
-  runs `lane checkpoint --kind decision`; if that says no wait is armed, it tells the user, with the count it prints
-  of the checkpoints the coordinator was
-  not told yet; the coordinator's `lane status` shows `not told yet: N decision(s)` and, with nothing armed on the
+  else explicit `--kind`, `--model` and `--effort`. The user talks to it in its pane. Its brief opens it: a question
+  that expects an answer goes with `lane send <name> --new-result`, a consultation with its own result file, never in
+  the brief. A consultation is pending until its file has a `RESULT:` line, and only then is the advisor idle without
+  one stuck (a wait or watch ends on its quiet or harness error, `lane status` marks it `[IDLE, NO RESULT]`); the
+  brief's own result file is not watched for quiet or failure (a `RESULT:` line there still ends a wait), and between
+  consultations it waits for the user (#533). When the user decides something the coordinator must know, it runs
+  `lane checkpoint --kind decision`; if that says no wait is armed, it tells the user, with the count it prints of the
+  checkpoints the coordinator was not told yet; the coordinator's `lane status` shows `not told yet: N decision(s)`
+  and, with nothing armed on the
   lane, `[ADVICE NOT TOLD]` until a wait or watch delivers them. On Herdr, [laneguard](#lane-on-herdr) also notifies
   once the advisor's pane settles with untold checkpoints and no wait or watch of its coordinator on it, naming the
   coordinator's pane, the lane and the count, once per untold set (#532); a notice wakes nobody, and Rex has no such

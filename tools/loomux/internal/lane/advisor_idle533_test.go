@@ -41,13 +41,21 @@ func TestAWaitOrWatchOfAnAdvisorWaitingForTheOwnerNeverEndsQuiet(t *testing.T) {
 		fileWakes(t, e, 60, 60, nil)
 		t.Setenv("LANE_IDLE_GRACE_S", "0.3")
 		quiet := "without a RESULT: line"
-		// one advisor per command: a quiet is reported once per send, so one told would hide it from the next
-		for lane, argv := range map[string][]string{"adv-w": {"watch", "adv-w"}, "adv-m": {"watch", "--mine"},
-			"adv-t": {"wait", "adv-t"}} {
-			briefedAdvisor(t, e, lane)
-			code, out, errs := e.run(append(argv, "--foreground", "--timeout-min", "0.05")...)
-			if strings.Contains(out, quiet) || strings.Contains(out, "quiet") || code == 4 {
-				t.Errorf("%v ended on the advisor's quiet: %d %s %s", argv, code, out, errs)
+		// one advisor per command: a quiet is reported once per send, so one told would hide it from the next; each
+		// runs to its timeout
+		for _, run := range []struct {
+			lane    string
+			argv    []string
+			timeout string
+		}{
+			{"adv-w", []string{"watch", "adv-w"}, "watch: no event from adv-w in 0.05 min."},
+			{"adv-m", []string{"watch", "--mine"}, "watch: no event from "},
+			{"adv-t", []string{"wait", "adv-t"}, "lane adv-t: the 0.05-minute wait timed out."},
+		} {
+			briefedAdvisor(t, e, run.lane)
+			code, out, errs := e.run(append(run.argv, "--foreground", "--timeout-min", "0.05")...)
+			if code != 0 || !strings.Contains(out, e.fake.label+" "+run.timeout) || strings.Contains(out, quiet) {
+				t.Errorf("%v did not time out: %d %s %s", run.argv, code, out, errs)
 			}
 		}
 		pane, _ := briefedAdvisor(t, e, "adv-a")
@@ -128,10 +136,39 @@ func TestClaudeCodesFsmonitorWrapperIsNoOwnJob(t *testing.T) {
 	if job := JobIn(listing, 100); job == nil || job.String() != "pid 300 (sh, git)" {
 		t.Errorf("a git push: %+v", job)
 	}
+	// nor is a git command that only names the daemon
+	args[301] = "/opt/homebrew/bin/git log -S fsmonitor--daemon"
+	if job := JobIn(listing, 100); job == nil || job.String() != "pid 300 (sh, git)" {
+		t.Errorf("a git log -S fsmonitor--daemon: %+v", job)
+	}
 	// a real job beside the wrapper is found
 	args[301] = "/opt/homebrew/bin/git fsmonitor--daemon run"
 	listing += "\n  400   200  00:30:00 /bin/zsh\n  401   400  00:30:00 npm"
 	if job := JobIn(listing, 100); job == nil || job.String() != "pid 400 (zsh, npm)" {
 		t.Errorf("a job beside the wrapper: %+v", job)
 	}
+}
+
+func TestAnAdvisorsBriefOpensItAndAQuestionComesWithItsOwnFile(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		pane := advisorLane(e, "adv-a", "idle")
+		code, out, errs := e.run("brief", "adv-a", "--task", briefTask(t, e.base), "--read-only")
+		path, _, _ := strings.Cut(strings.TrimPrefix(out, "brief: "), "\n")
+		result := jsonvalue.Str(StartRecord("adv-a").Value("brief_result"))
+		if text := fileText(path); code != 0 || !strings.Contains(text, "- This brief opens your lane: write its result "+
+			"file ("+result+") only if it asks you\n  something. A question that expects your answer, a consultation, "+
+			"comes with its own result\n  file (`lane send --new-result`)") {
+			t.Fatalf("its rules: %d %s %s\n%s", code, out, errs, text)
+		}
+		if code, out, errs := e.run("send", "adv-a", "--brief", "--no-wait"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		prompts := e.paneView(pane).Prompts
+		if len(prompts) != 1 || !strings.HasPrefix(prompts[0], "You are an advisor for ") ||
+			!strings.Contains(prompts[0], ": it opens your lane. Write "+result+" only if it asks you something") ||
+			!strings.Contains(prompts[0], "a question that expects your answer comes later with its own result file.") ||
+			strings.Contains(prompts[0], "Write your whole result to") {
+			t.Errorf("its kickoff: %q", prompts)
+		}
+	})
 }

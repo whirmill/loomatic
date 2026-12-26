@@ -179,14 +179,16 @@ func JobIn(listing string, root int) *Job {
 
 // harnessDaemon is whether a shell, by its children kids, wraps a git daemon a harness keeps for itself (#533):
 // Claude Code starts `git fsmonitor--daemon run` under `sh -c 'exec 3<&0; "$@" & ...'`, which lives as long as the
-// harness and is no job of the lane's. Only a git child's arguments are read.
+// harness and is no job of the lane's. Only a git child's arguments are read, and only the consecutive words
+// `fsmonitor--daemon run` match (`git log -S fsmonitor--daemon` is a job).
 func harnessDaemon(kids []int, names map[int]string) bool {
 	for _, kid := range kids {
 		if names[kid] != "git" {
 			continue
 		}
-		for _, word := range strings.Fields(commandLine(kid)) {
-			if word == "fsmonitor--daemon" {
+		words := strings.Fields(commandLine(kid))
+		for index := 0; index+1 < len(words); index++ {
+			if words[index] == "fsmonitor--daemon" && words[index+1] == "run" {
 				return true
 			}
 		}
