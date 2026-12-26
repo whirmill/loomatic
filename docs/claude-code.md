@@ -273,7 +273,7 @@ inside a running session.
   `--resume`) reopens the last conversation with them. To keep them on for a
   machine, export `ENABLE_CLAUDEAI_MCP_SERVERS=true` in
   `~/.config/zsh/secrets.zsh`, which `env.zsh` sources after this default.
-  `claude-full` also turns the Artifact tool, feedback drafts and easel back on
+  `claude-full` also turns the Artifact tool and easel back on
   ([lean tools](#lean-tools)).
 - Chrome: nothing here touches it. It follows Claude Code's own setting
   (`claudeInChromeDefaultEnabled` in `~/.claude.json`, set from `/chrome` or
@@ -299,7 +299,6 @@ context. What the baseline does with the optional tools:
 | Tool | Baseline |
 |---|---|
 | Artifact (+ ArtifactComments) | off by default, on in `claude-full` |
-| SendFeedback | off by default, on in `claude-full` |
 | easel's chart tool (`mcp__easel__chart`) | off by default through `enabledPlugins` ([lean context](#lean-context)), on in `claude-full` (#560) |
 | ScheduleWakeup, CronCreate, CronDelete, CronList | kept: coordinators' heartbeats and scheduled steps |
 | SendMessage, ListAgents | kept |
@@ -313,18 +312,16 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
 | Configuration | Total | System tools |
 |---|---:|---:|
 | Baseline before | 32.0k | 22.1k |
-| `CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0` | 17.7k | 8.5k |
+| `CLAUDE_CODE_DISABLE_ARTIFACT=1`, and the feedback tool Claude Code has since removed (#565) off | 17.7k | 8.5k |
 | + the five deny rules | 17.3k | 8.0k |
 
 - `CLAUDE_CODE_DISABLE_ARTIFACT=1` removes the `Artifact` tool (and with it the
-  artifact skills' listing); `CLAUDE_CODE_SEND_FEEDBACK=0` removes
-  `SendFeedback`. Both are per launch, like the connectors switch:
-  `dotfiles/zsh/.config/zsh/env.zsh` exports them unless already exported, and
-  `lane start` exports them in a Claude lane's pane or block. They are not the
-  settings keys `enableArtifact: false` and `feedbackDrafts: "off"`: a `false`
-  in any settings file cannot be turned back on by any other file, flag or
-  variable.
-- `claude-full` gets them back: it starts `claude` with both variables unset
+  artifact skills' listing). It is per launch, like the connectors switch:
+  `dotfiles/zsh/.config/zsh/env.zsh` exports it unless already exported, and
+  `lane start` exports it in a Claude lane's pane or block. It is not the
+  settings key `enableArtifact: false`: a `false` in any settings file cannot be
+  turned back on by any other file, flag or variable.
+- `claude-full` gets it back: it starts `claude` with the variable unset
   (no value of `CLAUDE_CODE_DISABLE_ARTIFACT` turns the tool on), the
   connectors on and `--settings '{"enabledPlugins":{"cc-plugin-easel@builtin":true}}'`,
   for that session only. `--settings` outranks the user settings, so easel is
@@ -349,8 +346,8 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
 - `installer/sync check check_claude_runtime.py` fails when the installed Claude Code, with
   the baseline, offers a tool the baseline denies by bare name (the init
   message's `tools`, no model call). Non-interactive sessions never load
-  `Artifact` or `SendFeedback`, so the two variables were verified by the
-  coordinator in live sessions (`claude` and `claude-full`). A server rule
+  `Artifact`, so its variable was verified by the coordinator in live sessions
+  (`claude` and `claude-full`). A server rule
   (`mcp__claude-code-remote`) covers every offered tool of that server. Whether a
   non-interactive session loads that server at all is not verified, and easel is
   no deny rule: check both in a live session.
