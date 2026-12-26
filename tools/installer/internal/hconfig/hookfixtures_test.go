@@ -211,6 +211,14 @@ func preOwnerFacing(command string) string {
 		`[ -z "${LOOMATIC_LANE:-}" ] && `)
 }
 
+// preAdvisorNotify is a managed hook command as a sync before the advisor lanes' notify gate (#545) wrote it (the #490
+// form). Frozen: never edit.
+func preAdvisorNotify(command string) string {
+	return strings.ReplaceAll(command, `{ [ -z "${LOOMATIC_LANE:-}" ] || [ "${LOOMATIC_LANE_REPORTS_TO:-}" = user ] || `+
+		`[ "${LOOMATIC_LANE_NOTIFY:-}" = owner ]; } && `,
+		`{ [ -z "${LOOMATIC_LANE:-}" ] || [ "${LOOMATIC_LANE_REPORTS_TO:-}" = user ]; } && `)
+}
+
 func preFailClosedNotifyCommand(home, kind string) string {
 	target := filepath.Join(home, Notifier)
 	return preLoomuxNotifyGate(target) + ` || exit 0; python3 '` + target + `' hook ` + kind + ` >/dev/null 2>&1; exit 0`

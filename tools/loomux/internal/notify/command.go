@@ -104,27 +104,47 @@ func hookSafely(harness, raw string, d Deps) (code int) {
 // silentLane is whether this process runs in a delegated lane, as shared.LaneCaller counts one (a lane variable, a
 // former lane's, or a lane record here naming the caller's pane), that answers to a coordinator: every lane but an
 // owner-facing coordinator lane (lane start --owner-facing), which asks the owner in its own pane and so notifies as a
-// root does (#490).
+// root does (#490). It refuses `loomux notify on`, `off` and `test`; hook uses quietLane.
 func silentLane(env shared.Env) bool {
 	name, ok := shared.LaneCaller(env)
 	return ok && !ownerFacing(name, env)
 }
 
+// quietLane is silentLane for a harness hook: an advisor lane is not quiet either (#545). Its questions and permission
+// prompts go to the owner, as an owner-facing lane's do, though it answers to its coordinator and must not switch the
+// notifier (silentLane still refuses it there).
+func quietLane(env shared.Env) bool {
+	name, ok := shared.LaneCaller(env)
+	return ok && !ownerFacing(name, env) && !advisor(name, env)
+}
+
 // ownerFacing is whether this machine's start record of lane name is an owner-facing coordinator lane's. It fails
 // closed: no name, no readable record, or another machine's lane (a pointer) is an ordinary lane.
 func ownerFacing(name string, env shared.Env) bool {
-	if !shared.LaneDirName.MatchString(name) {
-		return false
-	}
-	record := shared.ReadJSON(shared.LaneFile(name, ".lane", env))
+	record := localRecord(name, env)
 	return lane.OwnerFacing(record) && !record.Truthy("machine")
 }
 
-// hook is a harness hook: forward the question of a root or an owner-facing lane, never another lane's. It always
-// exits 0 and prints nothing.
+// advisor is whether this machine's start record of lane name is an advisor lane's (class advise, #545), failing
+// closed as ownerFacing does.
+func advisor(name string, env shared.Env) bool {
+	record := localRecord(name, env)
+	return lane.AdviseRecord(record) && !record.Truthy("machine")
+}
+
+// localRecord is this machine's start record of lane name: nil for a name that is no lane name or an unreadable record.
+func localRecord(name string, env shared.Env) *jsonvalue.Object {
+	if !shared.LaneDirName.MatchString(name) {
+		return nil
+	}
+	return shared.ReadJSON(shared.LaneFile(name, ".lane", env))
+}
+
+// hook is a harness hook: forward the question of a root, an owner-facing lane or an advisor lane, never another lane's.
+// It always exits 0 and prints nothing.
 func hook(harness, raw string, d Deps) int {
 	env := d.Env
-	if silentLane(env) {
+	if quietLane(env) {
 		return 0
 	}
 	config, err := loadConfig(configPath(env))
@@ -265,8 +285,8 @@ func Command(argv []string, d Deps) int {
 		if token(config, env) != "" {
 			found = "found"
 		}
-		fmt.Fprintf(stdout, "%s: on, server %s, token %s (%s); root sessions and owner-facing lanes forward their "+
-			"questions (other lanes never)\n", prog, config.host(), found, config.TokenEnv)
+		fmt.Fprintf(stdout, "%s: on, server %s, token %s (%s); root sessions, owner-facing lanes and advisor lanes "+
+			"forward their questions (other lanes never)\n", prog, config.host(), found, config.TokenEnv)
 		return 0
 	case "off":
 		if _, err := os.Stat(configPath(env)); err != nil {

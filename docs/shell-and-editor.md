@@ -58,6 +58,35 @@ The session keeps its own umask, a stricter one (077) stays stricter, and a star
 nothing to clone does no extra work. Clones made before this wrapper, or by an antidote
 run outside the managed `~/.zshrc`, keep their modes until the next sync.
 
+## Prompt
+
+`dotfiles/zsh/.p10k.zsh` (`~/.p10k.zsh`) draws Powerlevel10k's segments as rounded chips a column apart, tinted as
+the Tern terminal's "Tern" preset does (#543). It needs a Nerd Fonts 3 font (`nerdfont-v3` icons).
+
+- Left: the OS icon, the directory (parents dim, anchors bold, shortened from 40 columns) and Git (green clean,
+  yellow modified or untracked, red conflicted). Right: exit status, duration, the project's mise tools, jobs,
+  environments and the time, which is dim text without a chip.
+- The kubecontext, AWS, Azure, gcloud and Google credentials chips appear only while you type a command that uses
+  them (the `*_SHOW_ON_COMMAND` lists). A script or `make` target that calls such a command does not trigger them:
+  add its name to the list.
+- The mise chips show the tool versions a project's mise configuration pins, a parent directory's included, never
+  the global configuration's. They follow a `cd`, an edited configuration and an install at the next prompt; mise
+  runs (about 20 ms) only then. They need mise 2026.11 or later and no `jq`.
+- When the first line does not fit, its right side moves to a line of its own instead of being dropped, so the prompt
+  is two or three lines high and may grow while you type. This reads three private Powerlevel10k names (the file's
+  comment lists them); if an update renames them, the right side is dropped as Powerlevel10k does by itself.
+
+The colours are fixed hex values for Rex's theme, Merino Dark ([rex.md](rex.md)). In another terminal theme the chips
+stay legible, since each brings its own background, but keep Merino's tint. Without `COLORTERM=truecolor` (or `24bit`)
+zsh maps them to the nearest of the 256 colours. To regenerate them for another theme or tone:
+
+1. Change the background, text, dim and tone constants of `tests/dotfiles/zsh_prompt_chips_test.go`, which applies the
+   rule in the file's header (block: the tone mixed 14% into the background; text: the tone, raised toward the text
+   colour until 4.5:1).
+2. Run `go test ./tests/dotfiles -run TestPromptChipColours`: each wrong chip is reported with the `_p10k_chip` pair to
+   put in `.p10k.zsh`.
+3. Change by hand the few colours that are no chip: the dim text, the directory's anchors and the prompt character.
+
 ## direnv
 
 direnv (opt-in, `toolkit` component) is hooked into your interactive TTY shells

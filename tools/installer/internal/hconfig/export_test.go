@@ -15,4 +15,6 @@ var (
 	BeforeLoomuxFixture                = beforeLoomux
 	// The notifier's commands before the owner-facing lanes' gate (#490).
 	PreOwnerFacingFixture = preOwnerFacing
+	// The notifier's commands before the advisor lanes' gate (#545).
+	PreAdvisorNotifyFixture = preAdvisorNotify
 )

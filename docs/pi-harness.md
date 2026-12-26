@@ -284,7 +284,7 @@ see [Engram](pi-engram-memory.md). Memory is prior context, never authority.
 Herdr and Rex own in-app notifications, so they also reach SSH sessions. A root
 Pi's questions can also go to ntfy: the `loomatic-core` package's `root-notify.ts`
 hands each `ask_user_question` call to the mux component's notifier (`loomux --as=loomux-notify`), off until
-`loomux notify on` and never in a lane, except an owner-facing one ([root notifier](notify.md)).
+`loomux notify on` and never in a lane, except an owner-facing coordinator lane or an advisor lane ([root notifier](notify.md)).
 
 Herdr's own agent-state extension (~/.pi/agent/extensions/herdr-agent-state.ts,
 native session restore on Herdr) is installed by the `herdr` component when it is
