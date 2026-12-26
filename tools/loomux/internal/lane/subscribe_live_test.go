@@ -1,0 +1,417 @@
+package lane
+
+// #551: a listener counts as an armed wait on its caller's lanes of this machine only while it is really alive (itself,
+// its consumer, its caller's pane and the harness there: the same processes, by pid and start time), by one rule for
+// `lane checkpoint`, `lane status`, the sends' coverage line, NoNetLine, the lane guard and the Stop guard, and never on
+// a lane of another machine; it ends with any of those processes. On the Rex and Herdr fakes in process; replacing a
+// listener and the scenes with real processes are in subscribe_process_test.go.
+
+import (
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
+)
+
+// The processes of a marked listener: itself, its consumer, the pane's program and the harness in the pane.
+var testMark = listenerMark{listener: liveProcess{5001, 1000}, consumer: liveProcess{5002, 900},
+	pane: liveProcess{4242, 800}, harness: liveProcess{5003, 850}}
+
+// marked leaves the marker of a listener of the caller's whose processes all run: its path.
+func marked(t *testing.T, e *engine) string {
+	t.Helper()
+	e.statePath("lane-a", ".lane") // the engine's settings
+	path, err := ListenerMarker(e.fake.Own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := testMark
+	mark.who = e.fake.Own
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := mark.write(path); err != nil {
+		t.Fatal(err)
+	}
+	e.ps.setRow(5001, &processRow{5002, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --json"})
+	e.ps.setRow(5002, &processRow{4242, 0, 900, "pi"})
+	e.ps.setRow(5003, &processRow{4242, 0, 850, "codex"})
+	return path
+}
+
+func TestAListenerIsAnArmedWaitOnlyWhileItAndWhatItLivesByRun(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		pane := s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		farLane(t, s.engine, "far-b") // never covered by it: it only names that one
+		s.lane("lane-o", "working")
+		s.updateStart("lane-o", func(data *jsonvalue.Object) { data.Set("coordinator", "w7:p7") })
+		own, log := s.fake.Own, s.statePath("lane-a", ".checkpoints")
+		check := func(name string, armed bool) {
+			t.Helper()
+			for lane, want := range map[string]bool{"lane-a": armed, "far-b": false, "lane-o": false} {
+				s.statePath(lane, ".lane")
+				if got := []bool{WaitArmed(lane), AnyWait(lane) != nil, CallerWait(lane, own) != nil,
+					MineCoverage(lane, own) != nil}; !reflect.DeepEqual(got, []bool{want, want, want, want}) {
+					t.Errorf("%s, %s: WaitArmed, AnyWait, CallerWait, MineCoverage %v, want %v", name, lane, got, want)
+				}
+			}
+			var guarded []string
+			for _, item := range (&Guard{s.fake}).unwaitedLanes(own) {
+				guarded = append(guarded, item.lane)
+			}
+			want, uncovered := "lane-a far-b", "far-b (on box2), lane-a:"
+			if armed {
+				want, uncovered = "far-b", "far-b (on box2):"
+			}
+			if strings.Join(guarded, " ") != want {
+				t.Errorf("%s: the lane guard names %v, want %s", name, guarded, want)
+			}
+			s.fresh()
+			if reason := s.stop(stopNow); !strings.Contains(reason, "lane(s) "+uncovered) {
+				t.Errorf("%s: the Stop guard, want %q: %q", name, uncovered, reason)
+			}
+			os.Remove(log)
+			back := inLanePane(t, s.engine, "lane-a", pane)
+			code, out, errs := s.run("checkpoint", "news")
+			back()
+			if code != 0 || strings.Contains(out, "; a wait is armed on the lane: it wakes") != armed ||
+				strings.Contains(out, "; no wait is armed on the lane") == armed {
+				t.Errorf("%s: lane checkpoint: %d %s %s", name, code, out, errs)
+			}
+			os.Rename(LaneDir("far-b"), s.base+"/aside") // no machine is asked
+			code, out, errs = s.run("status")
+			os.Rename(s.base+"/aside", LaneDir("far-b"))
+			if code != 0 || strings.Contains(out, "  working  wait armed") != armed ||
+				strings.Contains(out, "listener of "+own+": alive (pid 5001, read by pid 5002)") != armed ||
+				strings.Contains(out, "listener of "+own+": none\n") == armed || !strings.Contains(out, "listener of w7:p7: none\n") {
+				t.Errorf("%s: lane status: %d %s %s", name, code, out, errs)
+			}
+		}
+		check("none", false)
+		path := marked(t, s.engine)
+		content := string(readBytes(t, path))
+		check("alive", true)
+		row := func(pid int64) processRow { rows, _ := s.ps.rowsOf(pid); return rows[pid] }
+		for name, pid := range map[string]int64{"the listener": 5001, "its consumer": 5002, "the pane's program": 4242,
+			"the harness": 5003} {
+			before := row(pid)
+			s.ps.setRow(pid, nil)
+			check(name+" ended", false)
+			reused := before // the same command line, another process
+			reused.since += startToleranceS + 1
+			s.ps.setRow(pid, &reused)
+			check(name+"'s pid reused", false)
+			moved := before
+			moved.since += startToleranceS
+			s.ps.setRow(pid, &moved)
+			check(name+"'s start time read a little off", true)
+			s.ps.setRow(pid, &before)
+		}
+		listener := row(5001)
+		s.ps.setRow(5001, &processRow{5002, 0, 1000, "lane watch lane-z --foreground"})
+		check("its pid another command's", false)
+		s.ps.setRow(5001, &listener)
+		for _, field := range []string{"started", "consumer", "pane", "harness"} {
+			record := jsonvalue.DecodeObject(content)
+			record.Delete(field)
+			writeJSONFile(t, path, record)
+			check("a marker without "+field, false)
+		}
+		os.WriteFile(path, []byte(content), 0o644)
+		check("alive again", true)
+		// a listener that ps cannot tell of covers nothing, and the Stop guard lets the stop through
+		s.ps.deaf = true
+		if s.statePath("lane-a", ".lane"); WaitArmed("lane-a") {
+			t.Error("ps deaf: armed")
+		}
+		s.fresh()
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("ps deaf: the Stop guard blocked:", reason)
+		}
+		if _, ok := processRows(5001); ok { // the guard's own process check, which panics here, is gone with it
+			t.Error("ps deaf: it answered")
+		}
+	})
+}
+
+func TestAListenerCoversASendAStartAndAnEndedWatch(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		sentWorking(t, e, "lane-a")
+		gap := "runs no hook on a lane's state"
+		look := func(armed bool) {
+			t.Helper()
+			gapped := !armed && e.name == "rex"
+			code, out, errs := e.run("send", "lane-a", "more", "--no-wait")
+			if code != 0 || strings.Contains(out, " Your listener (pid 5001) carries on.") != armed ||
+				strings.Contains(out, " No wait is armed: ") == armed || strings.Contains(out, gap) != gapped {
+				t.Errorf("armed %v: send: %d %s %s", armed, code, out, errs)
+			}
+			for _, ended := range [][]string{{"watch", "--mine"}, {"watch", "lane-a"}, {"wait", "lane-a"}} {
+				code, out, errs := e.run(append(ended, "--foreground", "--timeout-min", "0.05")...)
+				if code != 0 || !strings.Contains(out, "lane-a") || strings.Contains(out, gap) != gapped {
+					t.Errorf("armed %v: %v: %d %s %s", armed, ended, code, out, errs)
+				}
+			}
+			e.statePath("lane-a", ".lane")
+			LauncherBackend = e.name
+			if line := startGap("lane-a", false, false); (line != "") != gapped {
+				t.Errorf("armed %v: start: %q", armed, line)
+			}
+		}
+		look(false)
+		marked(t, e)
+		look(true)
+		// a watch on a lane the listener only names, too: its gap stays
+		farLane(t, e, "far-b")
+		e.statePath("lane-a", ".lane")
+		LauncherBackend, Caller, LeftWorking = e.name, e.fake.Own, true
+		for names, want := range map[string]bool{"lane-a": false, "lane-a far-b": true, "far-b": true, "": true} {
+			if line := watchGap("", strings.Fields(names)); (line != "") != (want && e.name == "rex") {
+				t.Errorf("a watch on %q: %q", names, line)
+			}
+		}
+	})
+}
+
+// Beside a --mine watch that is delivering an outcome, the listener is what carries on.
+func TestAListenerCarriesOnBesideASettlingWatch(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		sentWorking(t, e, "lane-a")
+		marked(t, e)
+		saved := psCommand
+		t.Cleanup(func() { psCommand = saved })
+		psCommand = func(pid int64) (string, bool) { return "lane watch --mine --foreground", pid == 4711 }
+		mine, _ := MineMarker(e.fake.Own)
+		writeJSONFile(t, mine, jsonvalue.NewObject("pid", 4711, "lane", "", "mine", true, "panes", []any{e.fake.Own}))
+		for _, settling := range []bool{false, true} {
+			if settling {
+				markSettlingFor(mine, 4711, true)
+			}
+			running := MineCoverage("lane-a", e.fake.Own)
+			if running == nil || running.Listener != settling || running.Settling {
+				t.Errorf("settling %v: %+v", settling, running)
+			}
+		}
+	})
+}
+
+func TestARunningListenersMarkerNamesWhatItLivesByAndGoesWithIt(t *testing.T) {
+	own, parent := int64(os.Getpid()), int64(os.Getppid())
+	for _, end := range []string{"reader", "consumer", "no lane"} {
+		t.Run(end, func(t *testing.T) {
+			eachBackendVirtual(t, func(t *testing.T, e *engine) {
+				fileWakes(t, e, 60, 60, nil)
+				sentWorking(t, e, "lane-a")
+				marker, _ := ListenerMarker(e.fake.Own)
+				who, dir := e.fake.Own, LaneDir("lane-a")
+				gone := make(chan struct{})
+				var lived []int64
+				anyExited = func(pids ...int64) <-chan struct{} { lived = pids; return gone }
+				r := subscribed(t, e, nil)
+				r.await(t, 1, "resync")
+				want := &listenerMark{who, liveProcess{own, 1000}, liveProcess{parent, 900}, liveProcess{4242, 800},
+					liveProcess{parent, 900}}
+				if got := readListener(marker, who); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(lived,
+					[]int64{parent, 4242, parent}) {
+					t.Errorf("marker %+v, want %+v; lives by %v", got, want, lived)
+				}
+				switch end {
+				case "reader":
+					r.leave()
+				case "consumer":
+					close(gone)
+				default:
+					os.Rename(dir, e.base+"/closed-a")
+				}
+				r.wait(t, time.Minute)
+				if ended := len(r.events("end")); r.code != 0 || r.errs != "" || exists(marker) || (ended == 1) != (end == "no lane") {
+					t.Errorf("%d %q, marker left %v, %d end line(s)", r.code, r.errs, exists(marker), ended)
+				}
+			})
+		})
+	}
+}
+
+func TestAListenerNamesTheConsumerItIsGivenAndTheHarnessOfItsPane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		who := e.fake.Own
+		e.statePath("lane-a", ".lane")
+		marker, _ := ListenerMarker(who)
+		lock, _ := SubscribeLock(who)
+		read := func(argv ...string) (int, string, *listenerMark) { // its marker as it writes its end line (no lane is open)
+			t.Helper()
+			var found *listenerMark
+			reader := &reading{onWrite: func(toldEvent) error { found = readListener(marker, who); return nil }}
+			saved := subscribeOut
+			defer func() { subscribeOut = saved }()
+			subscribeOut = func() io.Writer { return reader }
+			code, _, errs := e.run(append([]string{"subscribe", "--mine", "--json"}, argv...)...)
+			return code, errs, found
+		}
+		// a shell of the harness's own reads it: the harness is the one the pane's shell started
+		e.ps.setRow(6010, &processRow{4242, 0, 850, "agy"})
+		e.ps.setRow(6011, &processRow{6010, 0, 950, "sh -c lane subscribe --mine | cat"})
+		if code, errs, mark := read("--consumer-pid", "6011"); code != 0 || mark == nil ||
+			mark.consumer != (liveProcess{6011, 950}) || mark.harness != (liveProcess{6010, 850}) {
+			t.Errorf("a shell between: %d %s %+v", code, errs, mark)
+		}
+		// the pane's program is the harness itself
+		if code, errs, mark := read("--consumer-pid", "4242"); code != 0 || mark == nil || mark.harness != mark.pane {
+			t.Errorf("the pane's program: %d %s %+v", code, errs, mark)
+		}
+		e.ps.setRow(6012, &processRow{6013, 0, 950, "a loop of parents"})
+		e.ps.setRow(6013, &processRow{6012, 0, 950, "a loop of parents"})
+		if code, errs, mark := read("--consumer-pid", "6012"); code != 0 || mark == nil || mark.harness != mark.pane {
+			t.Errorf("a loop: %d %s %+v", code, errs, mark)
+		}
+		// a shared app-server outside the pane: the pane's foreground program is the harness
+		e.ps.setRow(6001, &processRow{1, 0, 700, "codex app-server"})
+		e.ps.setRow(6002, &processRow{4242, 0, 860, "codex"})
+		e.ps.setRow(4242, &processRow{1, 6002, 800, "zsh"})
+		if code, errs, mark := read("--consumer-pid", "6001"); code != 0 || mark == nil ||
+			mark.consumer != (liveProcess{6001, 700}) || mark.harness != (liveProcess{6002, 860}) {
+			t.Errorf("a consumer outside the pane: %d %s %+v", code, errs, mark)
+		}
+		// no foreground program known: the pane's own
+		e.ps.setRow(4242, &processRow{1, -1, 800, "codex"})
+		if code, errs, mark := read("--consumer-pid", "6001"); code != 0 || mark == nil || mark.harness != mark.pane {
+			t.Errorf("no foreground group: %d %s %+v", code, errs, mark)
+		}
+		os.Remove(lock)
+		for _, item := range []struct {
+			words  string
+			code   int
+			breaks func()
+			argv   []string
+		}{
+			{"no process 6666 (its consumer) runs", 1, nil, []string{"--consumer-pid", "6666"}},
+			{"--consumer-pid must be the pid", 2, nil, []string{"--consumer-pid", "1"}},
+			{"--consumer-pid must be the pid", 2, nil, []string{"--consumer-pid=-4"}},
+			{"no process 4242 (the program of your pane " + who + ") runs", 1, func() { e.ps.setRow(4242, nil) }, nil},
+			{"ps does not answer", 1, func() { e.ps.deaf = true }, nil},
+		} {
+			if item.breaks != nil {
+				item.breaks()
+			}
+			if code, errs, mark := read(item.argv...); code != item.code || !strings.Contains(errs, item.words) || mark != nil ||
+				exists(lock) {
+				t.Errorf("%v: %d %s (marker %+v, lock %v), want %d %q", item.argv, code, errs, mark, exists(lock), item.code,
+					item.words)
+			}
+		}
+	})
+}
+
+// One that ended between the look and the watch on it, its pid another process's by now: nobody would report its end.
+func TestAListenerIsRefusedWhenItsConsumerEndedAsItStarted(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		sentWorking(t, e, "lane-a")
+		marker, _ := ListenerMarker(e.fake.Own)
+		anyExited = func(pids ...int64) <-chan struct{} {
+			e.ps.setRow(pids[0], &processRow{1, 0, 2000, "another"})
+			return make(chan struct{})
+		}
+		if code, out, errs := e.run("subscribe", "--mine"); code != 1 || out != "" || exists(marker) ||
+			!strings.Contains(errs, "ended meanwhile; nothing was started") {
+			t.Errorf("%d %q %q", code, out, errs)
+		}
+	})
+}
+
+func TestAProcessesEndIsReportedByTheOS(t *testing.T) {
+	osTest(t, "a real child process and the OS's event of its end")
+	child := func() (*exec.Cmd, func()) {
+		command := exec.Command("cat")
+		input, _ := command.StdinPipe()
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return command, func() { input.Close() }
+	}
+	polled := pidIdentity
+	t.Cleanup(func() { pidIdentity = polled })
+	pidIdentity = func(any) (bool, string) { t.Error("polled"); return false, "" }
+	stays, endStays := child()
+	ends, end := child()
+	gone := watchExits(int64(stays.Process.Pid), int64(ends.Process.Pid))
+	select {
+	case <-gone:
+		t.Fatal("reported while both run")
+	case <-time.After(200 * time.Millisecond):
+	}
+	end() // not waited for: a zombie has ended
+	select {
+	case <-gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("its end not reported")
+	}
+	ends.Wait()
+	select {
+	case <-watchExits(int64(ends.Process.Pid)):
+	case <-time.After(10 * time.Second):
+		t.Error("a process already gone not reported")
+	}
+	endStays()
+	stays.Wait()
+}
+
+func TestAProcessesEndIsPolledForWhereTheOSReportsNone(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		saved, native := pidIdentity, exitWait
+		t.Cleanup(func() { pidIdentity, exitWait = saved, native })
+		at := func(epoch int64) string { return time.Unix(epoch, 0).UTC().Format(shared.LstartFormat) }
+		for name, wait := range map[string]func() bool{"no event": nil, "an event that failed": func() bool { return false }} {
+			exitWait = func(int) func() bool { return wait }
+			for end, last := range map[string]func() (bool, string){
+				"ended":      func() (bool, string) { return false, "" },
+				"pid reused": func() (bool, string) { return true, at(5000) }} {
+				start := time.Now()
+				pidIdentity = func(any) (bool, string) {
+					switch age := time.Since(start); {
+					case age < time.Minute:
+						return true, at(1000 + int64(age/time.Second)%2) // read a little off now and then
+					case age < 2*time.Minute:
+						return true, "" // ps cannot tell: no end
+					}
+					return last()
+				}
+				<-watchExits(77)
+				if took := time.Since(start); took < 2*time.Minute || took > 2*time.Minute+seconds(2*ConsumerPollS) {
+					t.Errorf("%s, %s: reported after %v", name, end, took)
+				}
+			}
+		}
+	})
+}
+
+func TestProcessRowsReadPs(t *testing.T) {
+	osTest(t, "ps on this machine's processes")
+	own, parent := int64(os.Getpid()), int64(os.Getppid())
+	_, text := shared.PidIdentity(own)
+	epoch, _ := shared.ParseLstart(text)
+	for _, pids := range [][]int64{nil, {own, parent}, {parent}} {
+		rows, ok := psRows(pids...)
+		if !ok || rows[own].parent != parent || !(liveProcess{own, epoch}).in(rows) || rows[own].command == "" ||
+			rows[parent].since == 0 || pids != nil && len(rows) != 2 {
+			t.Errorf("%v: %v %+v (started %d)", pids, ok, rows[own], epoch)
+		}
+	}
+	listing := "  12   1  12 Ss   Sat Dec 26 21:52:31 2026 lane subscribe  --mine\n" +
+		"  13  12  -1 Z    Sat Dec 26 21:52:31 2026 [lane] <defunct>\nnot a row\n" +
+		"  14  12   - S+   Mon Jan  5 01:02:03 2026 pi\n"
+	at := func(day time.Month, date, hour, minute, second int) int64 {
+		return time.Date(2026, day, date, hour, minute, second, 0, time.UTC).Unix()
+	}
+	want := map[int64]processRow{12: {1, 12, at(12, 26, 21, 52, 31), "lane subscribe --mine"}, 14: {12, 0,
+		at(1, 5, 1, 2, 3), "pi"}}
+	if got := parseRows(listing); !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v, want %+v", got, want)
+	}
+}

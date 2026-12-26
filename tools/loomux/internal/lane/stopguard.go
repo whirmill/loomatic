@@ -84,7 +84,7 @@ func StopGuardMain(argv []string) (code int) {
 // times out reads as "not running" to every other caller (RunningWait), which here would block a covered session. It
 // panics to StopGuardMain's recover; the function it returns undoes it.
 func stopGuardProcesses() func() {
-	command, timeout := psCommand, psTimeout
+	command, rows, timeout := psCommand, processRows, psTimeout
 	until := time.Now().Add(stopGuardBudget)
 	psTimeout = stopGuardPS
 	psCommand = func(pid int64) (string, bool) {
@@ -97,7 +97,17 @@ func stopGuardProcesses() func() {
 		}
 		return out, true
 	}
-	return func() { psCommand, psTimeout = command, timeout }
+	processRows = func(pids ...int64) (map[int64]processRow, bool) { // a listener's
+		if !time.Now().Before(until) {
+			panic("stop-guard: out of time")
+		}
+		out, ok := rows(pids...)
+		if !ok {
+			panic("stop-guard: ps gave no answer")
+		}
+		return out, true
+	}
+	return func() { psCommand, processRows, psTimeout = command, rows, timeout }
 }
 
 // stopReason is why this stop is blocked, "" to let it through.
@@ -165,8 +175,8 @@ func outcomeDelivered(lane, who string) bool {
 	return line != "" && CallerDelivered(view.Marker(), sha)
 }
 
-// stopCovered is whether something armed here wakes who about lane: its --mine watch (MineCoverage), its wait or watch
-// on the lane (for a lane of another machine, the local process that forwards it: that machine is never asked), or a
+// stopCovered is whether something armed here wakes who about lane: its --mine watch, or its listener while that is
+// really alive and only for a lane on this machine (MineCoverage), its wait or watch on the lane (for a lane of another machine, the local process that forwards it: that machine is never asked), or a
 // background task of the session still running one (its pid marker may not be written yet when the turn ends at once). One
 // that is settling counts: it is about to end, which wakes the session.
 func stopCovered(lane, who string, payload *stopPayload) bool {

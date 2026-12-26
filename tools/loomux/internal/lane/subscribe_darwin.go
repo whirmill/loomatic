@@ -30,3 +30,33 @@ func awaitReaderClosed(fd int) bool {
 		}
 	}
 }
+
+// nativeExit watches process pid's end with kqueue's process filter: what waits for it; nil when kqueue refuses.
+func nativeExit(pid int) func() bool {
+	kq, err := unix.Kqueue()
+	if err != nil {
+		return nil
+	}
+	unix.CloseOnExec(kq)
+	var change unix.Kevent_t
+	unix.SetKevent(&change, pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_ONESHOT)
+	change.Fflags = unix.NOTE_EXIT
+	if _, err := unix.Kevent(kq, []unix.Kevent_t{change}, nil, nil); err != nil {
+		unix.Close(kq)
+		if err == unix.ESRCH {
+			return func() bool { return true }
+		}
+		return nil
+	}
+	return func() bool {
+		defer unix.Close(kq)
+		events := make([]unix.Kevent_t, 1)
+		for {
+			count, err := unix.Kevent(kq, nil, events, nil)
+			if err == unix.EINTR || (err == nil && count == 0) {
+				continue
+			}
+			return err == nil && events[0].Flags&unix.EV_ERROR == 0 && events[0].Fflags&unix.NOTE_EXIT != 0
+		}
+	}
+}

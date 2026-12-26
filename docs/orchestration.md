@@ -386,9 +386,10 @@ turn ends (never in a worker or advisor lane, nor outside Rex and Herdr). If the
 watch --mine --timeout-min 240` as its own background command. It waits for nothing and decides from local files and
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
 
-- **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, or the session
-  has one still running in its background tasks. For a lane on another machine the local process that forwards the wait
-  is what counts. A settling one counts: its end wakes the session.
+- **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, the session
+  has one still running in its background tasks, or, for a lane on this machine only, the caller's event listener is
+  really alive (below). For a lane on another machine the local process that forwards the wait is what counts. A
+  settling one counts: its end wakes the session.
 - **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
   ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
   for, as `lane start` says, and so is an advisor lane, always.
@@ -406,8 +407,8 @@ while no consultation is pending (`send --new-result`, no `RESULT:` line yet; th
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
-**The event listener (hidden, internal: #550).** `lane subscribe --mine` is the core the harness adapters will build on
-(#553-#555); no contract names it, `lane --help` does not list it, and nobody arms it by hand: until an adapter ships,
+**The event listener (hidden, internal: #550, #551).** `lane subscribe --mine` is the core the harness adapters will
+build on (#553-#555); no contract names it, `lane --help` does not list it, and nobody arms it by hand: until an adapter ships,
 the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
@@ -435,12 +436,34 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
 - Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told
   all of it, no outcome is due and nothing waits for the caller. A resync's id is that start's own.
 - It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
-  reader closes its output; stopped by a signal, with 128 plus its number.
-- One per caller pane (a lock beside the `--mine` watch's marker, freed by the kernel when it dies): a second one is
-  refused. The caller is the pane its multiplexer says it is in: an `--as` or a pane variable naming another one (a
-  shared Codex app-server's inherited `HERDR_PANE_ID`) is refused. An advisor lane runs none.
-- Not yet: it counts as no armed wait, so `lane status`, `lane checkpoint` and a `send --no-wait` still say none is
-  armed (#551); a lane on another machine gets one `resync` line naming `lane watch <lane>` and is not followed (#552).
+  reader closes its output or a process it lives by ends (below); with exit 5 when a newer one replaces it (not an
+  event: nothing to start again); stopped by a signal, with 128 plus its number.
+- One per caller pane (a lock beside the `--mine` watch's marker, freed by the kernel when it dies): a second one takes
+  its place. It stops the first (SIGTERM to that process alone, checked by pid, start time and command, never its
+  group), waits up to 10 s for its lock, else is refused, and starts as any other: what the first had not committed is
+  past the caller's cursor, so it is told again under the same id, never lost. The caller is the pane its multiplexer
+  says it is in: an `--as` or a pane variable naming another one (a shared Codex app-server's inherited
+  `HERDR_PANE_ID`) is refused. An advisor lane runs none.
+- Not yet: a lane on another machine gets one `resync` line naming `lane watch <lane>` and is not followed (#552).
+
+**When a listener counts as armed (#551).** A running listener keeps a marker beside its lock, `subscribe-<pane>.pid`,
+naming four processes, each by pid and start time: itself; its *consumer*, the process that reads its lines or gets its
+pushes (its parent, or `--consumer-pid PID` from an adapter that starts it detached); the program its multiplexer
+started in the caller's pane (the pane's instance); and the harness there (the process that program started above the
+consumer; for a consumer outside the pane, a shared app-server, the pane's foreground program). It is alive only while
+all four are the same live processes and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that
+does not answer is no armed wait.
+
+- The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH), read
+  by `lane checkpoint`, `lane status`, the coverage line of a `send --no-wait` (`Your listener (pid N) carries on`), the
+  Rex gap line of a start, wait or watch, laneguard and the turn-end guard.
+- It covers the open lanes of its caller on this machine, as `watch --mine` counts them. It never covers one it only
+  names, a lane on another machine: a caller with only such lanes is not covered.
+- `lane status` ends with one line per coordinator pane it lists, `listener of <pane>: alive (pid N, read by pid M)` or
+  `listener of <pane>: none`; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
+- The listener ends once its consumer, the pane's program or the harness does, on the OS's own event (a pidfd on Linux,
+  kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
+  refused, before it stops an earlier one, when it cannot name those processes.
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.

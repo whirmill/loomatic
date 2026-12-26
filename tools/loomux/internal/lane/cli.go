@@ -293,6 +293,8 @@ func buildParser() *parsed {
 	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
 		"--mine")
 	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
+	listener.Int(&p.subscribe.ConsumerPID, "the process that gets its events, when that is not its parent (an adapter "+
+		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
 	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",
 		"--as").Metavar("PANE")
 

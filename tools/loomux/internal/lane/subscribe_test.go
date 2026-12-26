@@ -792,8 +792,11 @@ func TestASubscriberIsItsCallersOwnAndHidden(t *testing.T) {
 	})
 }
 
-func TestASecondSubscriberOfAPaneIsRefusedWhileTheFirstRuns(t *testing.T) {
+func TestASubscriberIsRefusedWhileTheOneBeforeItDoesNotEnd(t *testing.T) {
 	osTest(t, "it takes a flock(2) lock")
+	saved := subscribeReplaceS
+	t.Cleanup(func() { subscribeReplaceS = saved })
+	subscribeReplaceS = 0.1
 	eachBackend(t, func(t *testing.T, e *engine) {
 		path, _ := SubscribeLock(e.fake.Own)
 		os.MkdirAll(filepath.Dir(path), 0o755)
@@ -808,7 +811,8 @@ func TestASecondSubscriberOfAPaneIsRefusedWhileTheFirstRuns(t *testing.T) {
 			t.Fatal(taken, err)
 		}
 		if code, out, errs := e.run("subscribe", "--mine"); code != 1 || out != "" ||
-			!strings.Contains(errs, "a listener of your pane ("+e.fake.Own+") already runs") {
+			!strings.Contains(errs, "the earlier listener of your pane ("+e.fake.Own+"; it names no running process) did not end "+
+				"within 0.1 s: one per caller; nothing was started") {
 			t.Errorf("beside the first: %d %q %q", code, out, errs)
 		}
 		release()

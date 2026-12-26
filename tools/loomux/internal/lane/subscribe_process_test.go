@@ -2,14 +2,17 @@ package lane
 
 // #550: `lane subscribe --mine` as a process, on the Rex and Herdr CLI fakes: killed (SIGKILL) with a result's line
 // written and its cursor not moved yet, it tells the result again under the same id at its next start; it ends once its
-// reader closes its end, however idle; a second one of the same pane is refused meanwhile, and a killed one leaves no
-// lock behind.
+// reader closes its end, however idle, and a killed one leaves no lock behind. #551: a second one of the same pane takes
+// the first one's place (exit 5), one ends with its consumer, and `lane status` counts it as armed only while it lives.
 
 import (
 	"bufio"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -74,10 +77,6 @@ func subscribeScene(t *testing.T, m mineScene, command func(args ...string) *exe
 	_, _, finish := m.task("lane-x")
 	first := listen()
 	first.next(t, "resync")
-	if second := m.lane([]string{"subscribe", "--mine"}); second.code != 1 || second.stdout != "" ||
-		!strings.Contains(second.stderr, "already runs: one per caller") {
-		t.Error("beside the first:", second)
-	}
 	lock := holdLock(t, m.lanes) // the cursor waits for it: the listener stands between the line and its cursor
 	finish()
 	told := first.next(t, "result")
@@ -115,24 +114,118 @@ func subscribeScene(t *testing.T, m mineScene, command func(args ...string) *exe
 	}
 }
 
-func TestARexSubscriberKilledMidEventTellsItAgainAndEndsWithItsReader(t *testing.T) {
-	f := newRexFixture(t)
-	subscribeScene(t, rexMineScene(t, f), func(args ...string) *exec.Cmd {
+// listenerScene: the listener of a pane is replaced by the next one, which tells what the first had not, and ends with
+// its consumer; the lane counts as armed while one lives, and not once it was killed.
+func listenerScene(t *testing.T, m mineScene, command func(args ...string) *exec.Cmd) {
+	m.start("lane-x")
+	_, _, finish := m.task("lane-x")
+	armed := func(when string, by *piped) {
+		t.Helper()
+		row := rowsByLane(t, m.lane([]string{"status", "--json"}).stdout)["lane-x"]
+		found, _ := row["listener"].(map[string]any)
+		if (by != nil) != (row["wait_armed"] == true) || by != nil && found["pid"] != float64(by.command.Process.Pid) ||
+			by == nil && row["listener"] != nil {
+			t.Errorf("%s: armed %v, listener %v", when, row["wait_armed"], row["listener"])
+		}
+	}
+	armed("none started", nil)
+	consumer := exec.Command("cat") // lives until its input closes
+	input, _ := consumer.StdinPipe()
+	if err := consumer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := make(chan struct{})
+	end := sync.OnceFunc(func() { input.Close(); <-reaped })
+	go func() { consumer.Wait(); close(reaped) }()
+	t.Cleanup(end)
+	listen := func() *piped {
+		t.Helper()
+		p := overPipe(t, command("subscribe", "--mine"))
+		p.next(t, "resync")
+		return p
+	}
+	first := listen()
+	armed("the first", first)
+	lock := holdLock(t, m.lanes) // the first stands between the result's line and its cursor when it is replaced
+	finish()
+	told := first.next(t, "result")
+	second := overPipe(t, command("subscribe", "--mine", "--consumer-pid", strconv.Itoa(consumer.Process.Pid)))
+	if ended := first.wait(t, 10*time.Second); ended.code != ReplacedExit || ended.stderr != "" {
+		t.Error("the first, replaced:", ended)
+	}
+	if line, open := <-first.lines; open {
+		t.Errorf("the first after its last event: %q", line)
+	}
+	lock.release()
+	second.next(t, "resync")
+	if line := second.next(t, "result"); idOf(line) != idOf(told) {
+		t.Errorf("the second: %q, the first told %q", line, told)
+	}
+	armed("the second", second)
+	end() // its output stays open: only the process it lives by is gone
+	if ended := second.wait(t, 10*time.Second); ended.code != 0 || ended.stderr != "" {
+		t.Error("the second, its consumer gone:", ended)
+	}
+	if line, open := <-second.lines; open {
+		t.Errorf("the second after its consumer: %q", line)
+	}
+	if left, _ := filepath.Glob(m.lanes + "/.watch-mine/*"); len(left) != 1 || !strings.HasSuffix(left[0], ".lock") {
+		t.Errorf("left behind: %v", left)
+	}
+	armed("its consumer gone", nil)
+	third := listen()
+	armed("the third", third)
+	third.command.Process.Kill()
+	third.wait(t, 10*time.Second)
+	armed("the third, killed", nil)
+}
+
+// withPaneProgram gives the fake Rex's caller block a program that runs.
+func withPaneProgram(f *rexFixture) *rexFixture {
+	f.editState(func(state map[string]any) {
+		state["blocks"].(map[string]any)[rexCaller].(map[string]any)["pid"] = shellStandIn()
+	})
+	return f
+}
+
+func rexSubscribe(f *rexFixture) func(args ...string) *exec.Cmd {
+	return func(args ...string) *exec.Cmd {
 		command := exec.Command(f.laneBin, args...)
 		command.Env, command.Dir = f.env(), f.tmp
 		return command
-	})
+	}
+}
+
+func herdrSubscribe(l *lifecycle) func(args ...string) *exec.Cmd {
+	return func(args ...string) *exec.Cmd {
+		command := exec.Command(l.laneBin, args...)
+		command.Env = l.env("LANE_IDLE_GRACE_S=600")
+		return command
+	}
+}
+
+func TestARexListenerIsReplacedAndEndsWithItsConsumer(t *testing.T) {
+	f := newRexFixture(t)
+	listenerScene(t, rexMineScene(t, withPaneProgram(f)), rexSubscribe(f))
+}
+
+func TestAHerdrListenerIsReplacedAndEndsWithItsConsumer(t *testing.T) {
+	l := newLifecycle(t)
+	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
+	l.fixed = append(l.fixed, "HERDR_PANE_ID=w1:p1")
+	listenerScene(t, herdrMineScene(t, l), herdrSubscribe(l))
+}
+
+func TestARexSubscriberKilledMidEventTellsItAgainAndEndsWithItsReader(t *testing.T) {
+	f := newRexFixture(t)
+	subscribeScene(t, rexMineScene(t, withPaneProgram(f)), rexSubscribe(f))
 }
 
 func TestAHerdrSubscriberKilledMidEventTellsItAgainAndEndsWithItsReader(t *testing.T) {
 	l := newLifecycle(t)
 	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
 	l.fixed = append(l.fixed, "HERDR_PANE_ID=w1:p1") // the caller's own pane, as its session says
-	subscribeScene(t, herdrMineScene(t, l), func(args ...string) *exec.Cmd {
-		command := exec.Command(l.laneBin, args...)
-		command.Env = l.env("LANE_IDLE_GRACE_S=600")
-		return command
-	})
+	subscribeScene(t, herdrMineScene(t, l), herdrSubscribe(l))
 }
 
 func TestAHerdrSubscriberTakesItsCallerFromHerdrNotFromAnInheritedVariable(t *testing.T) {
