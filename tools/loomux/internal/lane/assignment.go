@@ -266,6 +266,12 @@ func Kickoff(record *jsonvalue.Object) string {
 	text := fmt.Sprintf("You are a delegated root %s. Read and follow %s. Write your whole result to %s; its last "+
 		"line is `RESULT: done` or `RESULT: BLOCKED <reason>`.", who, jsonvalue.Str(record.Value("brief")),
 		jsonvalue.Str(record.Value("brief_result")))
+	if AdviseRecord(record) { // the brief opens an advisor; a question to answer is a consultation (#533)
+		text = fmt.Sprintf("You are an advisor %s. Read and follow %s: it opens your lane. Write %s only if it asks "+
+			"you something (its last line `RESULT: done` or `RESULT: BLOCKED <reason>`); a question that expects your "+
+			"answer comes later with its own result file.", who, jsonvalue.Str(record.Value("brief")),
+			jsonvalue.Str(record.Value("brief_result")))
+	}
 	if note, ok := record.Value("brief_note").(string); ok {
 		text += note
 	}

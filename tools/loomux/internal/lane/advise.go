@@ -165,6 +165,23 @@ func CallerWait(lane, who string) *Running {
 	return nil
 }
 
+// PendingConsultation is whether advisor lane owes the result of a consultation in its result file path (#533): path
+// is new, a result file other than its brief's (start record brief_result: the brief opens the lane, the owner talks
+// to it after), and has no RESULT: line yet. Only then does an idle advisor lane count as stuck: a wait or watch
+// ends on its quiet, failure or own job, and `lane status` marks it [IDLE, NO RESULT]; otherwise it waits for the
+// owner. A RESULT: line in any of its files still ends a wait or watch.
+func PendingConsultation(lane, path string) bool {
+	if path == "" {
+		return false
+	}
+	if brief := StartRecord(lane).Str("brief_result"); brief != "" &&
+		filepath.Clean(expandUser(brief)) == filepath.Clean(expandUser(path)) {
+		return false
+	}
+	line, _ := ReadResult(path)
+	return line == ""
+}
+
 // otherKinds are the kinds of untold that are none of AdviseKinds (a line no kind names counts as a summary), sorted.
 func (untold Untold) otherKinds() []string {
 	var kinds []string

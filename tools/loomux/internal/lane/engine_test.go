@@ -118,6 +118,8 @@ func TestEveryOutcomeAndItsPrecedence(t *testing.T) {
 	}
 	withJob := func(o *Observation) { o.Job = func() *Job { return job } }
 	quiet := func(s float64) observation { return func(o *Observation) { o.QuietS = float(s) } }
+	listening := func(o *Observation) { o.Listening = true }
+	pending := func(o *Observation) { o.Pending = true }
 	reported := func(kind string) observation {
 		return func(o *Observation) { o.Reported = map[string]bool{kind: true} }
 	}
@@ -145,6 +147,19 @@ func TestEveryOutcomeAndItsPrecedence(t *testing.T) {
 		{look("idle", "", hasFile, quiet(300), reported("quiet")), OutcomeQuiet, false},
 		{look("idle", "", reported("settled")), OutcomeSettled, false},
 		{look("idle", "", screen(harnessError), reported("failed")), OutcomeFailed, false},
+		// an advisor lane a wait or watch follows, owing no consultation's result (#533): a result, a checkpoint, a
+		// dialog or its end still end it; failed, idle on a job, settled and quiet are no outcome
+		{look("idle", "", listening, hasFile, result), OutcomeResult, true},
+		{look("idle", "", listening, hasFile, func(o *Observation) { o.Checkpoints = []any{"a decision"} }), OutcomeCheckpoint, true},
+		{look("blocked", "", listening, hasFile), OutcomeBlocked, true},
+		{look("", "agent_not_found", listening, hasFile), OutcomeGone, true},
+		{look("idle", "", listening, hasFile, screen(harnessError)), OutcomeIdle, false},
+		{look("idle", "", listening, hasFile, quiet(9e9), withJob), OutcomeIdle, false},
+		{look("done", "", listening), OutcomeIdle, false},
+		{look("idle", "", listening, hasFile, quiet(9e9)), OutcomeIdle, false},
+		// a consultation pending: judged as any lane
+		{look("idle", "", listening, pending, hasFile, quiet(300)), OutcomeQuiet, true},
+		{look("idle", "", listening, pending, hasFile, screen(harnessError)), OutcomeFailed, true},
 	}
 	seen := map[Outcome]bool{}
 	for index, test := range cases {

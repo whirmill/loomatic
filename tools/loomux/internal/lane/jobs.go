@@ -146,8 +146,13 @@ func JobIn(listing string, root int) *Job {
 				}
 			}
 		}
+		var next []int
 		for _, pid := range below {
 			age, started := ages[pid], ages[harness[pid]]
+			if Shells[names[pid]] && harnessDaemon(children[pid], names) {
+				continue // nor anything below it: the wrapper's own subshells
+			}
+			next = append(next, pid)
 			if Shells[names[pid]] && age != nil && started != nil && *age >= JobMinS &&
 				*started-*age >= HarnessGraceS {
 				inner := pid
@@ -167,9 +172,39 @@ func JobIn(listing string, root int) *Job {
 				return &Job{pid, names[pid], command, *age}
 			}
 		}
-		level = below
+		level = next
 	}
 	return nil
+}
+
+// harnessDaemon is whether a shell, by its children kids, wraps a git daemon a harness keeps for itself (#533):
+// Claude Code starts `git fsmonitor--daemon run` under `sh -c 'exec 3<&0; "$@" & ...'`, which lives as long as the
+// harness and is no job of the lane's. Only a git child's arguments are read, and only the consecutive words
+// `fsmonitor--daemon run` match (`git log -S fsmonitor--daemon` is a job).
+func harnessDaemon(kids []int, names map[int]string) bool {
+	for _, kid := range kids {
+		if names[kid] != "git" {
+			continue
+		}
+		words := strings.Fields(commandLine(kid))
+		for index := 0; index+1 < len(words); index++ {
+			if words[index] == "fsmonitor--daemon" && words[index+1] == "run" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// commandLine is a process's command line, "" when it cannot be read (a seam: the tests give their listing's).
+var commandLine = func(pid int) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return ""
+	}
+	return string(output)
 }
 
 // OwnMuxJob is the target's own running loomux-job on this machine, filtered to its instance.

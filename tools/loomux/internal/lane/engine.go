@@ -39,8 +39,10 @@ type Observation struct {
 	Dialog          string
 	ResultUnsettled bool
 	// Listening: an advisor lane a wait or watch follows (#470): it never settles unless a consultation's result is
-	// owed
+	// owed (Pending)
 	Listening bool
+	// Pending: the advisor lane owes a consultation's result (PendingConsultation, #533)
+	Pending bool
 }
 
 // NewObservation is Look(state) with its defaults.
@@ -89,8 +91,8 @@ func Judge(look Observation) Verdict {
 	if !contains(SettledStates, look.State) {
 		return Verdict{OutcomeWorking, false, look.State, nil}
 	}
-	if !look.Owed || look.Listening && (!look.HasFile || look.Delivered) {
-		// an advisor lane owing no consultation's result (#470): the owner's turns in its pane are no outcome
+	if !look.Owed || look.Listening && !look.Pending {
+		// an advisor lane owing no consultation's result (#470, #533): the owner's turns in its pane are no outcome
 		return Verdict{OutcomeIdle, false, look.State, nil}
 	}
 	once := func(kind Outcome) bool { return !look.Reported[string(kind)] }
@@ -493,7 +495,7 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 	look := Observation{State: t.State, Error: t.Error, HasFile: t.Path != "", Result: result, Delivered: delivered,
 		Checkpoints: texts, Owed: t.Owed, QuietS: t.QuietS(now), Reported: copySet(t.Reported), Screen: t.Screen,
 		Job: t.Job, GraceS: IdleGraceS, IdleS: t.IdleS(now), Notice: t.NoticeOn, NoticeS: JobNoticeS,
-		ResultUnsettled: t.ResultUnsettled, Listening: t.Listening}
+		ResultUnsettled: t.ResultUnsettled, Listening: t.Listening, Pending: t.Listening && PendingConsultation(t.Lane, t.Path)}
 	if contains(SettledStates, t.State) {
 		look.Failure = t.Note
 	}
