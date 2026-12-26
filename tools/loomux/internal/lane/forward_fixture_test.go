@@ -90,7 +90,9 @@ func newForward(t *testing.T) *forward {
 	}
 	f.laneBin = installLane(t, f.bin)
 	writeScript(t, base+"/heavy-status", "#!/bin/sh\necho '{\"max\": 4, \"slots\": [], \"cores\": 16, \"lane_budget\": 10, \"load\": [0.5, 0.5, 0.5]}'\n")
-	f.constants = map[string]any{"mux_lane.forwarding.MACHINE_LABEL": "mac", "mux_lane.api.HEAVY_BIN": base + "/heavy-status"}
+	// AGY_BANNER_S: the fake screens name no agy model, so one read says so; modelline_test.go tests the real bound
+	f.constants = map[string]any{"mux_lane.forwarding.MACHINE_LABEL": "mac", "mux_lane.api.HEAVY_BIN": base + "/heavy-status",
+		"mux_lane.starting.AGY_BANNER_S": 0.0}
 	return f
 }
 

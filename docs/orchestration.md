@@ -64,8 +64,9 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
   configured. Scope still comes from the assignment: no paid smoke prompts, login automation, fallback beyond a declared
   chain or trust beyond [workspace trust](#workspace-trust).
 - **Startup.** `start` checks the target CLI's login, runs [fresh main](#fresh-main), and prints the model line from the
-  lane's screen: check it before briefing. Exit 3 is a startup dialog or sign-in, left untouched: read it in full and
-  handle it as a question.
+  lane's screen: check it before briefing. agy shows its model's display name ("Gemini Carbon (High)"), not the ID: the
+  start looks for the name `agy models` gives the ID, for up to 10 s while agy draws its banner. Exit 3 is a startup
+  dialog or sign-in, left untouched: read it in full and handle it as a question.
 - **Advisors** ([advisors](#advisors)). `--role advisor` starts an advisor lane, placed elsewhere only with
   `--machine`. `--role coordinator --owner-facing` (from a root, on this machine only) starts a coordinator lane that
   answers to the user in its own pane.

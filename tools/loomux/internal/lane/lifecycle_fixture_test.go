@@ -60,7 +60,8 @@ func newLifecycle(t *testing.T) *lifecycle {
 	writeJSONFile(t, l.state, map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1",
 		"workspace_id": "w1", "label": "coordinator", "agent_session": map[string]any{"value": "own-session"}}}})
 	l.laneBin = installLane(t, l.bin)
-	l.constants = map[string]any{"mux_lane.api.HEAVY_BIN": base + "/heavy-status"}
+	// AGY_BANNER_S: the fake screens name no agy model, so one read says so; modelline_test.go tests the real bound
+	l.constants = map[string]any{"mux_lane.api.HEAVY_BIN": base + "/heavy-status", "mux_lane.starting.AGY_BANNER_S": 0.0}
 	return l
 }
 
