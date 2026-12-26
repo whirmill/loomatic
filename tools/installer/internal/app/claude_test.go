@@ -227,8 +227,14 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	}
 	guardGroup := py.NewObject("matcher", "^Bash$", "hooks", []any{py.NewObject("type", "command", "command", guard,
 		"timeout", int64(10))})
+	stop, err := hconfig.StopGuardCommand(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopGroup := py.NewObject("hooks", []any{py.NewObject("type", "command", "command", stop, "timeout", int64(10))})
 	baseline := claudeBaseline(t, repo)
-	want := merged(t, custom, baseline).Set("hooks", py.NewObject("Stop", py.Dict(custom.Value("hooks")).Value("Stop"),
+	want := merged(t, custom, baseline).Set("hooks", py.NewObject("Stop",
+		append(slices.Clone(py.Iter(py.Dict(custom.Value("hooks")).Value("Stop"))), stopGroup),
 		"PreToolUse", []any{notify.Value("PreToolUse"), guardGroup}, "Notification", []any{notify.Value("Notification")}))
 	if !py.Equal(first, want) {
 		t.Fatalf("settings %s", py.Repr(first))

@@ -119,8 +119,14 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   denies a `run_in_background` Bash call that is not a lane or `loomux-job` wait, pointing to `loomux-job run` and
   `loomux-service start`, and any Bash call that runs a harness non-interactively (`codex exec`, `claude -p`, ...,
   #370), pointing to `lane start <name> --role <role>` (a review: `--role review`); outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
-  blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it and the notifier
-  groups together, so neither drops the other.
+  blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it, the notifier
+  groups and the turn-end guard together, so none drops another.
+- Turn-end guard (`hooks.Stop`, `lane stop-guard --claude`, hidden, #556): when a root or a coordinator lane inside
+  Rex or Herdr ends its turn with open lanes that no live wait or watch covers, it blocks the stop once, naming them
+  and `lane watch --mine --timeout-min 240` ([what counts as covered](orchestration.md#the-turn-end-guard)). It never
+  blocks a stop a hook already continued (`stop_hook_active`), nor the same lanes again within 10 minutes unless they
+  were covered in between, and it lets the stop through on any error, at its 10 s timeout or without loomux. Claude
+  Code runs no `Stop` hook when you interrupt the turn (its hooks reference, read for 2.1.358; not tried live).
 - No custom subagent profiles. The native Agent tool is denied by default,
   preserving existing permission rules. All delegation is root-only through
   [Rex or Herdr](orchestration.md), including same-harness work.

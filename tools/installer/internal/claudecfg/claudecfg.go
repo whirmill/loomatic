@@ -1,7 +1,7 @@
 // Package claudecfg is the exact Claude Code source whitelist and the non-destructive native settings plan (the
-// Python's claude_config.py). The settings merge also owns the root notifier's hook groups and the background-launch
-// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`). A key, rule or hook group the baseline no longer manages
-// stays until the user removes it (docs/cleanup.md).
+// Python's claude_config.py). The settings merge also owns the root notifier's hook groups, the background-launch
+// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the turn-end guard's Stop group (`lane stop-guard`). A
+// key, rule or hook group the baseline no longer manages stays until the user removes it (docs/cleanup.md).
 package claudecfg
 
 import (
@@ -155,7 +155,7 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 	if err != nil {
 		return nil, err
 	}
-	// Every earlier sync's form of the notifier and the guard goes (replaced, never doubled), in one call: a second
+	// Every earlier sync's form of the notifier and the guards goes (replaced, never doubled), in one call: a second
 	// call would drop the first one's loomux hook (DropHookMatching keeps only the commands it is given).
 	merged, err = hconfig.WithHooks(merged, loomux, "Claude", home, []string{filepath.Join(home, hconfig.Notifier), filepath.Join(home, hconfig.Loomux)},
 		"~/"+harness.Claude.Hooks+" hooks")

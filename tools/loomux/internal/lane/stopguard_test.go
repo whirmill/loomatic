@@ -1,0 +1,321 @@
+package lane
+
+// Claude Code's turn-end Stop guard (#556): `lane stop-guard --claude` blocks the stop once when the caller's pane owns
+// an open lane whose outcome is still to come and that nothing armed here follows, naming the lanes and `lane watch
+// --mine`; it never blocks twice in a row, lets the stop through on any error, says nothing in a worker or advisor lane
+// or outside Rex and Herdr, and asks no multiplexer.
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
+)
+
+// stopScene is an engine in a coordinator's pane, the guard's stdin and the processes ps shows (pid: command line).
+type stopScene struct {
+	*engine
+	t         *testing.T
+	processes map[int64]string
+}
+
+func eachStopScene(t *testing.T, body func(t *testing.T, s *stopScene)) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		if e.name == "herdr" {
+			t.Setenv("HERDR_ENV", "1")
+		}
+		s := &stopScene{e, t, map[int64]string{}}
+		saved := psCommand
+		t.Cleanup(func() { psCommand = saved })
+		psCommand = func(pid int64) (string, bool) { return s.processes[pid], true }
+		body(t, s)
+	})
+}
+
+// stop runs the guard on payload: its reason, "" when it lets the stop through. Always exit 0, nothing on stderr and
+// no multiplexer call.
+func (s *stopScene) stop(payload string) string {
+	s.t.Helper()
+	saved := stopGuardIn
+	defer func() { stopGuardIn = saved }()
+	stopGuardIn = strings.NewReader(payload)
+	before := len(s.fake.callList())
+	code, out, errs := s.run(StopGuardCommand, "--claude")
+	if code != 0 || errs != "" {
+		s.t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+	if calls := s.fake.callList()[before:]; len(calls) != 0 {
+		s.t.Fatalf("it asked the multiplexer: %v", calls)
+	}
+	if out == "" {
+		return ""
+	}
+	var answer map[string]string
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || len(answer) != 2 || answer["decision"] != "block" ||
+		answer["reason"] == "" || strings.Count(out, "\n") != 1 {
+		s.t.Fatalf("not one block answer: %q (%v)", out, err)
+	}
+	return answer["reason"]
+}
+
+// fresh forgets the last block.
+func (s *stopScene) fresh() { os.Remove(stopGuardStamp(s.fake.Own)) }
+
+const (
+	stopNow   = `{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[],"session_crons":[]}`
+	stopAgain = `{"hook_event_name":"Stop","stop_hook_active":true,"background_tasks":[],"session_crons":[]}`
+	stopWatch = "lane watch --mine --timeout-min 240"
+)
+
+func TestTheStopGuardBlocksOnceNamingTheUncoveredLanes(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		if reason := s.stop(stopNow); reason != "" {
+			t.Fatal("no lane:", reason)
+		}
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		farLane(t, s.engine, "far-b")
+		s.lane("lane-x", "working")
+		s.updateStart("lane-x", func(data *jsonvalue.Object) { data.Set("coordinator", "another-pane") })
+		reason := s.stop(stopNow)
+		for _, want := range []string{"far-b (on box2), lane-a:", "`" + stopWatch + "`", "its own background command"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("no %q: %q", want, reason)
+			}
+		}
+		if strings.Contains(reason, "lane-x") {
+			t.Error("another pane's lane:", reason)
+		}
+		// never twice in a row: neither the stop it continued nor the next turn's, the same lanes still uncovered
+		if again, next := s.stop(stopAgain), s.stop(stopNow); again != "" || next != "" {
+			t.Errorf("twice in a row: %q, %q", again, next)
+		}
+		// another set of lanes is news, never in a stop a hook continued
+		s.lane("lane-c", "working")
+		if again := s.stop(stopAgain); again != "" {
+			t.Error("a continued stop:", again)
+		}
+		if reason := s.stop(stopNow); !strings.Contains(reason, "lane-c") {
+			t.Error("a new lane:", reason)
+		}
+		// and so is the same set once the window is over
+		stamp := stopGuardStamp(s.fake.Own)
+		writeJSONFile(t, stamp, readJSON(stamp).Set("time", now()-stopGuardQuietS-1))
+		if reason := s.stop(stopNow); !strings.Contains(reason, "lane-c") {
+			t.Error("after the window:", reason)
+		}
+	})
+}
+
+func TestTheStopGuardLetsACoveredLaneThrough(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		farLane(t, s.engine, "far-b")
+		own, pid := s.fake.Own, int64(4242)
+		metaA, _ := LaneMeta("lane-a")
+		metaB, _ := LaneMeta("far-b")
+		mine := filepath.Join(StateDir(), ".watch-mine", WatchPrefix+own+".pid")
+		os.MkdirAll(filepath.Dir(mine), 0o755)
+		task := func(command string) string {
+			return `{"stop_hook_active":false,"background_tasks":[{"id":"1","type":"shell","status":"running","command":"` +
+				command + `"}]}`
+		}
+		for _, item := range []struct {
+			name, marker, command, payload string
+			fields                         []any
+			uncovered                      []string // the lanes still named
+		}{
+			{"--mine", mine, "lane watch --mine --foreground", stopNow, []any{"mine", true, "panes", []any{own}}, nil},
+			{"a wait on lane-a", metaA + "/" + WaitPrefix + own + ".pid", "lane wait lane-a", stopNow, nil, []string{"far-b"}},
+			{"a watch on lane-a", metaA + "/" + WatchPrefix + own + ".pid", "lane watch lane-a", stopNow, nil,
+				[]string{"far-b"}},
+			{"the process forwarding a wait on far-b", metaB + "/" + WaitPrefix + own + ".pid", "lane wait far-b", stopNow, nil,
+				[]string{"lane-a"}},
+			{"the process forwarding a watch on far-b", metaB + "/watch", "lane watch far-b", stopNow,
+				[]any{"by", own}, []string{"lane-a"}},
+			{"another caller's forwarding watch", metaB + "/watch", "lane watch far-b", stopNow,
+				[]any{"by", "another-pane"}, []string{"far-b", "lane-a"}},
+			{"another caller's wait", metaA + "/" + WaitPrefix + "another-pane.pid", "lane wait lane-a", stopNow, nil,
+				[]string{"far-b", "lane-a"}},
+			{"a dead wait", metaA + "/" + WaitPrefix + own + ".pid", "", stopNow, nil, []string{"far-b", "lane-a"}},
+			{"a background --mine whose marker is not written yet", "", "", task(stopWatch), nil, nil},
+			{"a background wait on lane-a", "", "", task("lane wait lane-a"), nil, []string{"far-b"}},
+			{"an unrelated background task", "", "", task("make test"), nil, []string{"far-b", "lane-a"}},
+		} {
+			s.fresh()
+			s.processes[pid] = item.command
+			if item.marker != "" {
+				writeJSONFile(t, item.marker, jsonvalue.NewObject(append([]any{"pid", pid, "lane", ""}, item.fields...)...))
+			}
+			reason := s.stop(item.payload)
+			if item.marker != "" {
+				os.Remove(item.marker)
+			}
+			want := ""
+			if len(item.uncovered) > 0 {
+				want = strings.ReplaceAll(strings.Join(item.uncovered, ", "), "far-b", "far-b (on box2)") + ":"
+			}
+			if (want == "") != (reason == "") || !strings.Contains(reason, "lane(s) "+want) && want != "" {
+				t.Errorf("%s: want %q, got %q", item.name, want, reason)
+			}
+		}
+	})
+}
+
+// A stop with every lane covered ends the spell: the same lane uncovered again (its watch woke the session, which did
+// not re-arm) is told at once, inside the window.
+func TestTheStopGuardTellsTheSameLaneAgainAfterItWasCovered(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		meta, _ := LaneMeta("lane-a")
+		if s.stop(stopNow) == "" {
+			t.Fatal("not blocked")
+		}
+		marker := meta + "/" + WaitPrefix + s.fake.Own + ".pid"
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 4242, "lane", "lane-a"))
+		s.processes[4242] = "lane wait lane-a"
+		if reason := s.stop(stopAgain); reason != "" { // the stop the block continued, the wait armed
+			t.Fatal("covered:", reason)
+		}
+		os.Remove(marker)
+		if s.stop(stopNow) == "" {
+			t.Error("uncovered again: let through")
+		}
+	})
+}
+
+// A lane whose result its coordinator has is owed no wait: as an ended wait, which prints no gap line then.
+func TestTheStopGuardIgnoresALaneWhoseResultWasDelivered(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "idle")
+		result := s.assign("lane-a", "")
+		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
+		if s.stop(stopNow) == "" {
+			t.Fatal("a result nobody was given: let through")
+		}
+		s.fresh()
+		if code, out, errs := s.run("wait", "lane-a", "--foreground", "--timeout-min", "0.1"); code != 0 ||
+			!strings.Contains(out, "RESULT: done") {
+			t.Fatal(code, out, errs)
+		}
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("its result was delivered:", reason)
+		}
+		s.assign("lane-a", s.base+"/second.md") // a new send
+		if s.stop(stopNow) == "" {
+			t.Error("a new send: let through")
+		}
+		s.fresh()
+		os.RemoveAll(LaneDir("lane-a")) // closed
+
+		// a lane of another machine: the cursor its forwarded wait left here
+		farLane(t, s.engine, "far-b")
+		cursor := jsonvalue.NewObject("caller", s.fake.Own, "send_id", "send-1", "sent", 1.5, "kind", "result", "result", "sha")
+		meta, _ := LaneMeta("far-b")
+		path, _ := CursorPath(meta, s.fake.Own)
+		writeJSONFile(t, path, cursor)
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("a remote result delivered here:", reason)
+		}
+		pointer := readJSON(PointerPath("far-b"))
+		writeJSONFile(t, PointerPath("far-b"), pointer.Set("role", "advisor").Set("role_class", ClassAdvise))
+		if s.stop(stopNow) == "" {
+			t.Error("an advisor lane is never finished: let through")
+		}
+	})
+}
+
+func TestTheStopGuardSpeaksOnlyInARootOrACoordinatorLane(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		record := func(fields ...any) {
+			path := s.statePath("me", ".lane")
+			os.MkdirAll(filepath.Dir(path), 0o755)
+			writeJSONFile(t, path, jsonvalue.NewObject(append([]any{"pane_id", s.fake.Own, "coordinator", "root"}, fields...)...))
+		}
+		for _, item := range []struct {
+			name, variable string
+			fields         []any
+			speaks         bool
+		}{
+			{"a worker lane", "me", []any{"role", "writer", "role_class", ClassWrite}, false},
+			{"an advisor lane", "me", []any{"role", "advisor", "role_class", ClassAdvise}, false},
+			{"a worker that lost its variable", "", []any{"role", "writer", "role_class", ClassWrite}, false},
+			{"a coordinator lane", "me", []any{"role", "coordinator", "role_class", ClassCoordinator, "orchestrate", true,
+				"depth", 1}, true},
+			{"a lane with no record here", "elsewhere", nil, false},
+		} {
+			s.fresh()
+			record(item.fields...)
+			t.Setenv("LOOMATIC_LANE", item.variable)
+			if reason := s.stop(stopNow); (reason != "") != item.speaks {
+				t.Errorf("%s: %q", item.name, reason)
+			}
+		}
+		// what the hook's shell gate reads of a coordinator lane's record (hconfig.StopGuardCommand)
+		record("orchestrate", true)
+		path := s.statePath("me", ".lane")
+		if !strings.HasSuffix(path, "/lane/me/.meta/lane.json") ||
+			!regexp.MustCompile(`"orchestrate":\s*true`).MatchString(fileText(path)) {
+			t.Errorf("%s: %s", path, fileText(path))
+		}
+		os.RemoveAll(LaneDir("me"))
+		t.Setenv("LOOMATIC_LANE", "")
+		if s.stop(stopNow) == "" {
+			t.Error("a root: let through")
+		}
+		s.fresh()
+		for _, name := range []string{"REX_BLOCK", "HERDR_ENV"} {
+			t.Setenv(name, "")
+		}
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("outside Rex and Herdr:", reason)
+		}
+	})
+}
+
+func TestTheStopGuardLetsTheStopThroughOnAnyError(t *testing.T) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		for _, payload := range []string{"", "null", "[]", `"x"`, `{"stop_hook_active":`, `{"stop_hook_active":"yes"}`,
+			`{"background_tasks":3}`, stopNow + "{}", strings.Repeat(" ", stopGuardMax) + stopNow} {
+			if reason := s.stop(payload); reason != "" {
+				t.Errorf("%.40q: %q", payload, reason)
+			}
+		}
+		for _, argv := range [][]string{{StopGuardCommand}, {StopGuardCommand, "--agy"}, {StopGuardCommand, "--claude", "x"}} {
+			if code, out, errs := s.run(argv...); code != 0 || out != "" || errs != "" {
+				t.Errorf("%v: %d %q %q", argv, code, out, errs)
+			}
+		}
+		saved := psCommand
+		meta, _ := LaneMeta("lane-a")
+		marker := meta + "/" + WaitPrefix + s.fake.Own + ".pid"
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 4242, "lane", "lane-a"))
+		psCommand = func(int64) (string, bool) { panic("ps") }
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("a panic:", reason)
+		}
+		psCommand = saved
+		os.Remove(marker)
+		// no stamp can be kept: a block would come back at every stop
+		if err := os.Mkdir(stopGuardStamp(s.fake.Own), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if reason := s.stop(stopNow); reason != "" {
+			t.Error("no stamp kept:", reason)
+		}
+		os.Remove(stopGuardStamp(s.fake.Own))
+		if s.stop(stopNow) == "" {
+			t.Error("the same scene without an error: let through")
+		}
+	})
+}
