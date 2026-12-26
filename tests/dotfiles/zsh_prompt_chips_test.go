@@ -22,6 +22,7 @@ const (
 	merinoBackground = "#0d1117"
 	merinoText       = "#e6edf3"
 	promptDim        = "#8f959b" // merinoText mixed 60% into merinoBackground
+	promptParents    = "#9aa0a6" // the directory's parents, on its chip
 	minContrast      = 4.5
 )
 
@@ -157,8 +158,11 @@ func TestPromptChipColours(t *testing.T) {
 			known[name] = true
 			want := map[string]string{"BACKGROUND": block, "FOREGROUND": text, "VISUAL_IDENTIFIER_COLOR": text,
 				"PREFIX": "%k%F{" + block + "}\ue0b6%K{" + block + "}%F{" + text + "}", "SUFFIX": "%k%F{" + block + "}\ue0b4"}
-			if name == "DIR" { // the path's parents are dim (the owner's colour, 4.40:1); its anchors have the chip's text
-				want["FOREGROUND"], want["SHORTENED_FOREGROUND"], want["ANCHOR_FOREGROUND"] = promptDim, promptDim, text
+			if name == "DIR" { // the path's parents are dimmer than its anchors, which have the chip's text
+				want["FOREGROUND"], want["SHORTENED_FOREGROUND"], want["ANCHOR_FOREGROUND"] = promptParents, promptParents, text
+				if ratio := contrast(t, promptParents, block); ratio < minContrast {
+					t.Errorf("the directory's parents: %s on %s is %.2f:1, under %.1f:1", promptParents, block, ratio, minContrast)
+				}
 			}
 			for part, value := range want {
 				if got, set := parameters[name+"_"+part]; !set || got != value {

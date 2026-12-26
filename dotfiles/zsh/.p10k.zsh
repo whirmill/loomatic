@@ -7,7 +7,8 @@
 #   block = the tone mixed 14% into the background (each channel: tone*0.14 + background*0.86, rounded);
 #   text  = the tone, or, while it is under 4.5:1 (WCAG contrast) on the block, the tone mixed with the text
 #           colour, 10% more of it at each step.
-# Dim text (#8f959b) is the text colour mixed 60% into the background.
+# Dim text (#8f959b) is the text colour mixed 60% into the background; the directory's parents are a little lighter
+# (#9aa0a6), to reach 4.5:1 on their chip.
 # tests/dotfiles/zsh_prompt_chips_test.go holds the tones and applies the rule: for another theme or tone, change
 # it there, run the test and copy the pairs it reports into the _p10k_chip lines below.
 
@@ -204,7 +205,7 @@
 
   # ------------------------ SEGMENTS ------------------------
   # dir — the parents dim, the anchors (the last directory, and those holding a marker below) bold
-  typeset -g POWERLEVEL9K_DIR_{FOREGROUND,SHORTENED_FOREGROUND}=$dim
+  typeset -g POWERLEVEL9K_DIR_{FOREGROUND,SHORTENED_FOREGROUND}='#9aa0a6'
   typeset -g POWERLEVEL9K_DIR_ANCHOR_FOREGROUND='#e6edf3'
   typeset -g POWERLEVEL9K_SHORTEN_STRATEGY=truncate_to_unique
   typeset -g POWERLEVEL9K_SHORTEN_DELIMITER='…'
