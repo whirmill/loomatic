@@ -59,12 +59,13 @@ func TestAWaitOrWatchOfAnAdvisorWaitingForTheOwnerNeverEndsQuiet(t *testing.T) {
 			}
 		}
 		pane, _ := briefedAdvisor(t, e, "adv-a")
-		// its checkpoint still ends it
+		// its checkpoint still ends it (the log's path taken before the run: statePath resets the context it reads)
+		checkpoints := e.statePath("adv-a", ".checkpoints")
 		r := e.background("watch", "adv-a", "--foreground", "--timeout-min", "30")
 		if !r.stillRunning(5 * time.Second) {
 			t.Fatalf("it ended before the decision: %d %s %s", r.code, r.out, r.errs)
 		}
-		kindCheckpoint(t, e.statePath("adv-a", ".checkpoints"), pane, "decision", "the owner: \"blue\". It sets the colour.")
+		kindCheckpoint(t, checkpoints, pane, "decision", "the owner: \"blue\". It sets the colour.")
 		r.wait(t, time.Minute)
 		if r.code != 4 || !strings.Contains(r.out, "OWNER DECISION (relayed by an advisor): the owner: \"blue\"") {
 			t.Fatalf("its decision: %d %s %s", r.code, r.out, r.errs)
