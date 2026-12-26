@@ -378,6 +378,24 @@ marks it made on its parent's markers. An explicit watch stays the form for
 lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
 (one per lane).
 
+#### The turn-end guard
+
+Claude Code only (#556): its managed `Stop` hook runs `lane stop-guard --claude` when a root's or a coordinator lane's
+turn ends (never in a worker or advisor lane, nor outside Rex and Herdr). If the pane owns an open lane, as `watch
+--mine` counts them, that nothing armed covers, the stop is blocked once with the lanes and the command to run: `lane
+watch --mine --timeout-min 240` as its own background command. It waits for nothing and decides from local files and
+pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
+
+- **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, or the session
+  has one still running in its background tasks. For a lane on another machine the local process that forwards the wait
+  is what counts. A settling one counts: its end wakes the session.
+- **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
+  ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
+  for, as `lane start` says, and so is an advisor lane, always.
+- **Never a trap:** a stop that a hook already continued passes, and the same uncovered lanes are not told again for 10
+  minutes (`.stop-guard-<pane>` in the state directory) unless a turn ended with every lane covered in between. Any
+  error lets the stop through, a `ps` that fails or takes over 2 s included.
+
 **Advisor and owner-facing lanes** ([advisors](#advisors)). `watch --mine` keeps following an open advisor lane, one
 that owes nothing too: it ends on its decision, message or alert (exit 4, a decision headed `OWNER DECISION`, a
 message `ADVISOR MESSAGE (at the owner's request; no decision, no authority)`), handing over every checkpoint of the

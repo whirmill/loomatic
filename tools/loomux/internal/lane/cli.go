@@ -445,6 +445,10 @@ func Main(argv []string, backend string) int {
 		fmt.Fprintln(stderr, GuardRetired)
 		return 2
 	}
+	if len(argv) > 0 && argv[0] == StopGuardCommand { // Claude Code's Stop hook (#556): before any check that refuses or
+		// asks the multiplexer (AdvisorRefusal)
+		return StopGuardMain(argv[1:])
+	}
 	if err := loadConfig(); err != nil { // Python's import-time ValueError: its traceback ends with this line
 		fmt.Fprintln(stderr, err)
 		return 1
