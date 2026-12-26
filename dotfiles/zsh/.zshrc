@@ -20,6 +20,12 @@ if (( ZSH_HAS_TTY )) && (( ${+commands[direnv]} )) \
   emulate zsh -c "$(command direnv export zsh)"
 fi
 
+# The instant prompt draws ~/.p10k.zsh's hex colours before that file loads zsh/nearcolor, so without truecolor load
+# it here. Not for the xterm-256color that env.zsh, below, declares truecolor: the module would stay loaded.
+if (( ZSH_HAS_TTY )) && [[ "${COLORTERM:-}" != (24bit|truecolor) && ( -n "${COLORTERM:-}" || "$TERM" != xterm-256color ) ]]; then
+  zmodload zsh/nearcolor 2>/dev/null
+fi
+
 # Enable Powerlevel10k instant prompt. Should stay close to the top of ~/.zshrc.
 # Initialization code that may require console input (password prompts, [y/n]
 # confirmations, etc.) must go above this block; everything else may go below.

@@ -131,9 +131,11 @@
   # that same right side left-aligned on a line of its own, above the prompt character. p10k expands this parameter
   # unescaped at each prompt, so it follows a resize and a chip that appears while typing. It reads three private
   # p10k names: _p9k__m, _p9k__rprompt (line 1's rendered right side) and _p9k__1 (unset while line 1 is shown).
-  # Fail-safe: if p10k renames them this prints nothing, and the right side is dropped as p10k does by itself.
+  # Fail-safe: if p10k renames them this prints nothing (under nounset too), and the right side is dropped as p10k
+  # does by itself. Nor does it print a right side of no visible width (%1(l.1.0), p10k's own test): p10k's is never
+  # empty, and would leave a blank line.
   # It relies on this layout: two lines, dir on the first.
-  typeset -g POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX='${_p9k__1-${${$((_p9k__m<0)):#0}:+${_p9k__rprompt:+${_p9k__rprompt}%b%k%f\n}}}'
+  typeset -g POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX='${_p9k__1-${${$((${_p9k__m:-0}<0)):#0}:+${${${(%):-${_p9k__rprompt-}%1(l.1.0)}[-1]:#0}:+${_p9k__rprompt-}%b%k%f\n}}}'
 
   # Chips a column apart: the separators are one plain space, and each chip brings its own caps (_p10k_chip)
   typeset -g POWERLEVEL9K_{LEFT,RIGHT}_{SEGMENT,SUBSEGMENT}_SEPARATOR='%k '
@@ -230,6 +232,10 @@
   typeset -g POWERLEVEL9K_VCS_BACKENDS=(git)
   typeset -g POWERLEVEL9K_VCS_BRANCH_ICON='\uF126 '
   typeset -g POWERLEVEL9K_VCS_UNTRACKED_ICON='?'
+  # p10k has no conflicted state by default: the chip would stay green or yellow
+  typeset -g POWERLEVEL9K_VCS_CONFLICTED_STATE=true
+  # " | merge", " | rebase": p10k's default is the terminal's red
+  typeset -g POWERLEVEL9K_VCS_ACTIONFORMAT_FOREGROUND='#ff7b72'
   # counters always enabled
   typeset -g POWERLEVEL9K_VCS_{STAGED,UNSTAGED,UNTRACKED,CONFLICTED,COMMITS_AHEAD,COMMITS_BEHIND}_MAX_NUM=-1
 

@@ -156,6 +156,13 @@ func TestPromptChipColours(t *testing.T) {
 		}
 		for _, name := range names {
 			known[name] = true
+			if action := parameters["VCS_ACTIONFORMAT_FOREGROUND"]; strings.HasPrefix(name, "VCS_") && name != "VCS_LOADING" {
+				if !strings.HasPrefix(action, "#") { // " | merge", in the chip: Powerlevel10k's default is the terminal's red
+					t.Errorf("VCS_ACTIONFORMAT_FOREGROUND is %q, no fixed colour", action)
+				} else if ratio := contrast(t, action, block); ratio < minContrast {
+					t.Errorf("VCS_ACTIONFORMAT_FOREGROUND %s on %s's %s is %.2f:1, under %.1f:1", action, name, block, ratio, minContrast)
+				}
+			}
 			want := map[string]string{"BACKGROUND": block, "FOREGROUND": text, "VISUAL_IDENTIFIER_COLOR": text,
 				"PREFIX": "%k%F{" + block + "}\ue0b6%K{" + block + "}%F{" + text + "}", "SUFFIX": "%k%F{" + block + "}\ue0b4"}
 			if name == "DIR" { // the path's parents are dimmer than its anchors, which have the chip's text
@@ -209,6 +216,7 @@ func TestPromptSettings(t *testing.T) {
 		"KUBECONTEXT_SHOW_ON_COMMAND": "kubectl|helm|kubens|kubectx|oc|istioctl|kogito|k9s|helmfile|flux|fluxctl|stern|kubeseal|" +
 			"skaffold|kubent|kubecolor|cmctl|sparkctl|argocd|kustomize",
 		"AWS_SHOW_ON_COMMAND": "aws|awless|cdk|" + infra, "AZURE_SHOW_ON_COMMAND": "az|" + infra,
+		"VCS_CONFLICTED_STATE":   "true", // else Powerlevel10k never uses the VCS_CONFLICTED chip
 		"GCLOUD_SHOW_ON_COMMAND": "gcloud|gcs|gsutil", "GOOGLE_APP_CRED_SHOW_ON_COMMAND": infra,
 	}
 	for name, value := range want {
@@ -228,13 +236,19 @@ func TestPromptSettings(t *testing.T) {
 
 // The dropped right side on a line of its own: the parameter expanded as Powerlevel10k does, on its private names.
 func TestPromptWrapsTheRightSide(t *testing.T) {
-	const expand = `; setopt extended_glob; v=${(g::)POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX}; print -rn -- "[${(e)v}]"`
+	// COLUMNS as Powerlevel10k sets it while a prompt expands: 0, without a terminal, would hang zsh's width test.
+	const expand = `; COLUMNS=1024; setopt extended_glob; v=${(g::)POWERLEVEL9K_MULTILINE_LAST_PROMPT_PREFIX}; print -rn -- "[${(e)v}]"`
 	for name, test := range map[string]struct{ state, want string }{
 		"no room":              {"_p9k__m=-1 _p9k__rprompt=RIGHT", "[RIGHT%b%k%f\n]"},
 		"it fits":              {"_p9k__m=0 _p9k__rprompt=RIGHT", "[]"},
 		"nothing on the right": {"_p9k__m=-1 _p9k__rprompt=", "[]"},
 		"line 1 hidden":        {"_p9k__m=-1 _p9k__rprompt=RIGHT _p9k__1=", "[]"},
 		"names gone":           {":", "[]"},
+		"nounset, names gone":  {"setopt nounset", "[]"},
+		"nounset, no rprompt":  {"setopt nounset; _p9k__m=-1", "[]"},
+		"nounset, no room":     {"setopt nounset; _p9k__m=-1 _p9k__rprompt=RIGHT", "[RIGHT%b%k%f\n]"},
+		"nothing visible":      {"_p9k__m=-1 _p9k__rprompt='%{%}%b%k%f'", "[]"}, // every right segment hidden
+		"a chip":               {"_p9k__m=-1 _p9k__rprompt='%K{#2b3036}%F{#e6edf3}x%k%f'", "[%K{#2b3036}%F{#e6edf3}x%k%f%b%k%f\n]"},
 	} {
 		if got := promptShell(t, tempRoot(t), test.state+expand); got != test.want {
 			t.Errorf("%s: %q, not %q", name, got, test.want)
@@ -246,6 +260,31 @@ func TestPromptNearcolorWithoutTruecolor(t *testing.T) {
 	for colorterm, want := range map[string]string{"truecolor": "0", "24bit": "0", "": "1"} {
 		if got := promptShell(t, tempRoot(t), `zmodload -e zsh/nearcolor && print -n 1 || print -n 0`, "COLORTERM="+colorterm); got != want {
 			t.Errorf("COLORTERM=%q: nearcolor loaded %s, not %s", colorterm, got, want)
+		}
+	}
+}
+
+// The instant prompt is drawn by .zshrc before it sources .p10k.zsh: nearcolor is loaded by then too, but not where
+// env.zsh later declares truecolor, whose real prompt it would leave in 256 colours.
+func TestInstantPromptNearcolorWithoutTruecolor(t *testing.T) {
+	for _, test := range []struct{ term, colorterm, want string }{
+		{"screen-256color", "", "instant=1 end=1"},
+		{"xterm-256color", "no", "instant=1 end=1"},
+		{"screen-256color", "truecolor", "instant=0 end=0"},
+		{"xterm-256color", "24bit", "instant=0 end=0"},
+		{"xterm-256color", "", "instant=0 end=0"},
+	} {
+		home := tempRoot(t)
+		env := zshFixture(t, home).without("COLORTERM").with("TERM=" + test.term)
+		if test.colorterm != "" {
+			env["COLORTERM"] = test.colorterm
+		}
+		user := runZsh(t, []string{"-fc", "print -rn -- ${(%):-%n}"}, env, false, home)
+		writeFile(t, filepath.Join(home, ".cache/p10k-instant-prompt-"+user+".zsh"), "zmodload -e zsh/nearcolor; instant=$((!$?))\n", 0o644)
+		writeFile(t, filepath.Join(home, ".p10k.zsh"), readFile(t, repoPath(t, "dotfiles/zsh/.p10k.zsh")), 0o644)
+		output := runZsh(t, []string{"-ic", "zmodload -e zsh/nearcolor; print -r -- instant=$instant end=$((!$?))"}, env, true, home)
+		if !strings.Contains(output, test.want) {
+			t.Errorf("TERM=%s COLORTERM=%q: %q, not %q", test.term, test.colorterm, output, test.want)
 		}
 	}
 }
