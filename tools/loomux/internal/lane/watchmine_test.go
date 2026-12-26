@@ -291,7 +291,12 @@ func mineReplacements(t *testing.T, m mineScene) {
 
 func TestARexMineWatchJoinsNewLanesAndIsReplacedOnlyByAWiderWatch(t *testing.T) {
 	f := newRexFixture(t)
-	mineReplacements(t, mineScene{lanes: f.lanes, lane: f.lane, spawn: f.spawn,
+	mineReplacements(t, rexMineScene(t, f))
+}
+
+// rexMineScene is mineScene on the Rex CLI fake.
+func rexMineScene(t *testing.T, f *rexFixture) mineScene {
+	return mineScene{lanes: f.lanes, lane: f.lane, spawn: f.spawn,
 		start: func(name string) { f.start(name, "claude", "idle") },
 		task: func(name string) (string, string, func()) {
 			result := f.nameResult(name, fmt.Sprintf("%s/%s-%d.md", f.tmp, name, time.Now().UnixNano()))
@@ -301,13 +306,18 @@ func TestARexMineWatchJoinsNewLanesAndIsReplacedOnlyByAWiderWatch(t *testing.T) 
 				t.Fatal(sent)
 			}
 			return result, sent.stdout, func() { writeScript(t, gate, "") }
-		}})
+		}}
 }
 
 func TestAHerdrMineWatchJoinsNewLanesAndIsReplacedOnlyByAWiderWatch(t *testing.T) {
 	l := newLifecycle(t)
 	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
-	mineReplacements(t, mineScene{lanes: l.lanes(), lane: l.lane,
+	mineReplacements(t, herdrMineScene(t, l))
+}
+
+// herdrMineScene is mineScene on the Herdr CLI fake.
+func herdrMineScene(t *testing.T, l *lifecycle) mineScene {
+	return mineScene{lanes: l.lanes(), lane: l.lane,
 		spawn: func(args []string, extra ...string) *spawned {
 			return l.spawn(args, append([]string{"LANE_IDLE_GRACE_S=600"}, extra...)...)
 		},
@@ -323,7 +333,7 @@ func TestAHerdrMineWatchJoinsNewLanesAndIsReplacedOnlyByAWiderWatch(t *testing.T
 				os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
 				l.setStatus(name, "idle")
 			}
-		}})
+		}}
 }
 
 // mineMachines is a forwarding fixture as the remote --mine scenario drives it: a lane here kept working, a lane

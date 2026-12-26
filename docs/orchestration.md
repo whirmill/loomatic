@@ -388,6 +388,36 @@ while no consultation is pending (`send --new-result`, no `RESULT:` line yet; th
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
+**The event listener (hidden, internal: #550).** `lane subscribe --mine` is the core the harness adapters will build on
+(#553-#555); no contract names it, `lane --help` does not list it, and nobody arms it by hand: until an adapter ships,
+the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
+and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
+most 480 bytes (`--json`: one JSON object per line):
+
+```text
+lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=local text="RESULT: done (lane idle)" next: lane result <lane>
+```
+
+- Kinds: `result`, `blocked`, `checkpoint` (a question's text begins with `question:`), `decision`, `message`, `alert`,
+  `gone`, `resync`, `end`. An outcome with no kind of its own (failed, quiet, settled, a job notice) is an `alert` whose
+  text begins with its name. The text is data, quoted on one line; one that does not fit ends with `[cut]`, and the
+  `next:` command prints it in full.
+- An event keeps its id when it is told again: a checkpoint's is its number in the log, a result's its content's
+  digest under its assignment, a state's a count of the states told.
+- The caller's cursor moves after the line is written: a listener killed in between tells the event again at its next
+  start, under the same id. What a cursor cannot keep (it starts over with each send) is in the lane's
+  `.meta/heard-<caller>`: the checkpoints told, the states told and the one still standing, so a checkpoint recorded with
+  no listener running is told even when a send came after it. An open dialog or an ended agent is told once, and again
+  after the lane was seen out of it.
+- Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told all of it
+  and nothing waits for the caller. A resync's id is that start's own.
+- It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
+  reader closes its output; stopped by a signal, with 128 plus its number.
+- One per caller pane (a lock beside the `--mine` watch's marker, freed by the kernel when it dies): a second one is
+  refused, and so is one for another caller's pane (`--as` names a pane only to check it is the caller's own). An advisor lane runs none.
+- Not yet: it counts as no armed wait, so `lane status`, `lane checkpoint` and a `send --no-wait` still say none is
+  armed (#551); a lane on another machine gets one `resync` line naming `lane watch <lane>` and is not followed (#552).
+
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.
 
