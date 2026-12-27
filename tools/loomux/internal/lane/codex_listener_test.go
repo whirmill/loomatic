@@ -402,7 +402,7 @@ func TestACodexListenersSupervisorStartsNoneBesideAnotherNorForADeadCodex(t *tes
 }
 
 func TestACodexListenersArgumentsAreChecked(t *testing.T) {
-	eachBackend(t, func(t *testing.T, e *engine) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		for _, item := range []struct{ argv, says string }{
 			{"--supervise", "--supervise keeps a --codex-thread listener"},
 			{"--codex-thread -x", ""},
