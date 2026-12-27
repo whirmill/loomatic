@@ -55,12 +55,14 @@ func streamScene(t *testing.T, m mineMachines, bin string, command func(extra []
 	waited := func(when string, want bool) {
 		t.Helper()
 		row := rowsByLane(t, m.lane([]string{"status", "--json"}, m.working).stdout)["fwd-r"]
-		if (row["wait_armed"] == true) != want || (row["listener"] != nil) != want {
-			t.Errorf("%s: armed %v, listener %v", when, row["wait_armed"], row["listener"])
+		if (row["wait_armed"] == true) != want || (row["listener"] != nil) != want ||
+			row["listened"] != want {
+			t.Errorf("%s: armed %v, listener %v, listened %v", when, row["wait_armed"], row["listener"], row["listened"])
 		}
 	}
 	waited("no listener", false)
 	listener := overPipe(t, command([]string{m.working, "FAKE_STREAM_DROP=" + drop}, "subscribe", "--mine"))
+	listener.next(t, "ready") // none of its lanes is here: it runs, whatever box2 does
 	if line := listener.next(t, "resync"); !strings.Contains(line, " lane=fwd-r machine=box2 ") {
 		t.Errorf("its lane there first: %q", line)
 	}

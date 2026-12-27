@@ -318,13 +318,22 @@ as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi
 - **When it ends:** the [adapter's table](orchestration.md#watching-several-lanes). After `end`, a reader gone or
   `refused:`, nothing runs until the next lane start; after exit 5, nothing for the rest of the session; after a signal
   or another failure it starts again in 1 s, doubling, at most 5 times in a row (one that ran 60 s starts the count
-  again). A refusal, a replacement and the last failure are told once, naming `lane_wait` as the wait to use meanwhile.
+  again). A refusal, a replacement and the last failure are told once, naming `lane_wait` as the wait to use meanwhile. Without a
+  `lane` command nothing is tried again before the next lane start, and that is told once.
 - **`lane_wait`** (a wrapper around `~/.local/bin/lane`, else `lane` on PATH) stays the way to send. While the listener
-  follows the lane it runs `lane send --no-wait`, returns that answer and does not end the turn; with the lane alone it
-  says that no wait is needed. Where no listener runs (a worker lane, RPC) it is the wait it was: a follow-up message
-  when the lane settles. With a listener that does not follow the lane (another coordinator's, one on a machine not
-  streamed yet) it sends, then waits; that wait is stopped once the listener tells of the lane. One exception: a send
-  made while the listener is down keeps its own wait, so one outcome may come twice.
+  follows the lane (the send's coverage line, or the lane's `listened` in `lane status --json`) it runs `lane send
+  --no-wait`, returns that answer and does not end the turn; with the lane alone it says that no wait is needed. In a
+  session that never runs a listener (a worker lane, RPC) it is the wait it was: a follow-up message when the lane
+  settles. When no listener follows the lane now (another coordinator's, one on a machine not streamed yet, the listener
+  down) it sends, then arms a wait of its own; that wait is stopped once the listener tells of the lane, unless it ends
+  with its outcome first: that is told, twice at worst.
+- **A silent lane:** the listener tells events, and some lanes have none to tell: one stuck `working`, or a Codex lane
+  on Herdr whose state stays `unknown`. `timeout_minutes` (default 60) therefore bounds the silence of a followed lane:
+  when no event of it came in that time since the `lane_wait` or its last event, one `silent` entry wakes Pi with the
+  lane's state now and `next: lane read <lane>`. It is said once per `lane_wait` or event, and not for a lane that gave
+  its result, ended or was closed. A lane sent to with `bash` instead of `lane_wait` has no such bound.
+- **Cost:** `lane status` takes no lane name, so a `lane_wait` with the lane alone, and a `silent` check, ask every
+  machine that holds a lane of the caller's (one SSH call each). A send does not.
 
 `pi-packages/pi-loomatic-core/test/test_pi_listener.mjs` tests it on a stub SDK and a fake `lane`.
 Every Pi session, delegated lanes included, waits on its own long jobs with the

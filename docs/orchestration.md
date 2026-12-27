@@ -376,7 +376,9 @@ machine forwarded the lane a send while it ran other than the one whose outcome 
 wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
 marks it made on its parent's markers. An explicit watch stays the form for
 lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A Pi
-coordinator arms none: its extension runs the event listener below ([pi-harness](pi-harness.md)).
+coordinator arms none: its extension runs the event listener below ([pi-harness](pi-harness.md)). The listener has no timeout, and no
+event for a lane stuck `working` or one whose state stays `unknown` (Codex on Herdr): `lane_wait`'s `timeout_minutes`
+bounds that silence, with one message that names `lane read <lane>`.
 
 #### The turn-end guard
 
@@ -418,7 +420,7 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
 ```
 
 - Kinds: `result`, `blocked`, `gone`, `notice`, `checkpoint`, `question`, `alert`, `decision`, `message`, `resync`,
-  `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
+  `ready`, `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
   with no kind of its own (failed, quiet, settled, a job notice) is a `notice` whose text begins with its name. The text
   is data, quoted on one line; one that does not fit ends with `[cut]`, and the `next:` command prints it in full.
 - An event keeps its id when it is told again: a checkpoint's is its number in the log, a result's its content's
@@ -435,6 +437,8 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   not told as an event (`lane checkpoints <lane>` has it).
 - Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told
   all of it, no outcome is due and nothing waits for the caller. A resync's id is that start's own.
+  A start with no lane of the caller's on this machine writes one `ready` line instead (`seen`, no lane), before any
+  other machine answers: it runs, and covers a lane started here from then on.
 - It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
   reader closes its output or a process it lives by ends (below); with exit 5 and one line on stderr when a newer one
   replaces it; stopped by a signal, with 128 plus its number. What an adapter does then:
@@ -499,7 +503,9 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
 - On that other machine the far end is the armed wait its `lane checkpoint` and `lane status` see
   (`.meta/stream-<digest>.pid`), until its input ends.
 - `lane status` prints `listener of <pane>: alive (pid N, read by pid M)` for each coordinator pane it lists that has a
-  live one, with the lanes on other machines it follows now, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
+  live one, with the lanes on other machines it follows now, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`): that pane has
+  one; and `listened`: it follows this lane now (`listenerOn`: not an owner-facing lane, nor one on a machine whose stream
+  does not serve it).
 - The listener ends once its consumer, the pane's program or the harness does, on the OS's own event (a pidfd on Linux,
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
   refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or

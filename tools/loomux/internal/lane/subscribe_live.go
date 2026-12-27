@@ -422,6 +422,11 @@ func (s *statusListeners) of(pane string) any {
 	return jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
 }
 
+// follow is whether pane's live listener follows lane now (listenerOn): the row's `listener` only says that pane has one.
+func (s *statusListeners) follow(lane, pane string) bool {
+	return s.of(pane) != nil && listenerOn(lane, pane) != nil
+}
+
 // streamedLanes are pane's lanes on other machines that its live listener follows now.
 func streamedLanes(pane string) []string {
 	var found []string

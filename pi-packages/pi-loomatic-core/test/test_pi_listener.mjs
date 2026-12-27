@@ -42,13 +42,14 @@ for (let n = 1; !dir; n++) {
 }
 writeFileSync(path.join(dir, "tmp"), JSON.stringify({ pid: process.pid, parent: process.ppid, args }));
 renameSync(path.join(dir, "tmp"), path.join(dir, "ready.json"));
-setTimeout(() => process.exit(99), 60_000);
+setTimeout(() => process.exit(99), 20_000);
 let step = 1;
 setInterval(() => {
 	const file = path.join(dir, "step-" + step + ".json");
 	if (!existsSync(file)) return;
 	step++;
-	const { stdout = "", stderr = "", exit } = JSON.parse(readFileSync(file, "utf8"));
+	const { stdout = "", stderr = "", exit, hold } = JSON.parse(readFileSync(file, "utf8"));
+	if (hold) process.on("SIGTERM", () => writeFileSync(path.join(dir, "termed"), ""));
 	if (stdout) writeSync(1, Buffer.from(stdout, "base64"));
 	if (stderr) writeSync(2, stderr);
 	if (exit !== undefined) process.exit(exit);
@@ -100,6 +101,9 @@ async function call(command, n = 1) {
 	};
 	return {
 		...info,
+		/** Outlive a SIGTERM, until told to exit; termed: whether one came. */
+		hold: () => next({ hold: true }),
+		termed: () => existsSync(path.join(dir, "termed")),
 		raw: (bytes) => next({ stdout: Buffer.from(bytes).toString("base64") }),
 		say: (...events) => next({ stdout: Buffer.from(events.map((event) => `${JSON.stringify(event)}\n`).join("")).toString("base64") }),
 		exit: (exit, stdout = "", stderr = "") => next({ exit, stdout: Buffer.from(stdout).toString("base64"), stderr }),
@@ -417,7 +421,7 @@ test("lane_wait only sends to a lane the listener follows", async () => {
 
 	const plain = pi.wait({ lane: "lane-a" });
 	const status = await call("status");
-	status.exit(0, JSON.stringify([{ lane: "lane-a", wait_armed: true, listener: { pid: listener.pid } }]));
+	status.exit(0, JSON.stringify([{ lane: "lane-a", listened: true, listener: { pid: listener.pid } }]));
 	const covered = await plain;
 	assert.match(covered.content[0].text, /needs no wait/);
 	assert.equal(covered.terminate, true);
@@ -435,9 +439,12 @@ test("lane_wait waits on a lane the listener does not follow, until it does", as
 	assert.deepEqual(wait.args, ["wait", "lane-r", "--timeout-min", "2", "--foreground"]);
 
 	const plain = pi.wait({ lane: "lane-o" });
-	(await call("status")).exit(0, JSON.stringify([{ lane: "lane-o", wait_armed: false, listener: { pid: listener.pid } }]));
+	(await call("status")).exit(0, JSON.stringify([{ lane: "lane-o", wait_armed: true, listened: false, listener: { pid: listener.pid } }]));
 	assert.match((await plain).content[0].text, /^Armed: /);
 	const other = await call("wait", 2);
+	const theirs = pi.wait({ lane: "lane-t" }); // another coordinator's, whose own listener follows it
+	(await call("status", 2)).exit(0, JSON.stringify([{ lane: "lane-t", listened: true, listener: { pid: listener.pid + 1 } }]));
+	assert.match((await theirs).content[0].text, /^Armed: /);
 
 	listener.say(resync({ id: "lane-r.1.resync.1", lane: "lane-r" }), event("result", "r", { id: "lane-r.1.result.r", lane: "lane-r" }));
 	await until(() => !alive(wait.pid), "the needless wait's end");
@@ -455,8 +462,11 @@ test("lane_wait waits for a listener that is starting, and does without one that
 	await sleep(100);
 	assert.equal(calls("send"), 0, "not before the listener is known to run");
 	listener.exit(0, `${JSON.stringify(end())}\n`);
+	const send = await call("send");
+	assert.deepEqual(send.args, ["send", "lane-a", "go", "--no-wait"]);
+	send.exit(0, "Rex lane lane-a: sent (--no-wait). No wait is armed: lane wait lane-a, or lane watch.\n");
 	assert.match((await sending).content[0].text, /^Armed: /);
-	assert.deepEqual((await call("send")).args, ["send", "lane-a", "go", "--timeout-min", "60", "--foreground"]);
+	assert.deepEqual((await call("wait")).args, ["wait", "lane-a", "--timeout-min", "60", "--foreground"]);
 });
 
 test("a cancelled lane_wait returns at once and never cuts its send short", async () => {
@@ -467,4 +477,161 @@ test("a cancelled lane_wait returns at once and never cuts its send short", asyn
 	abort.abort();
 	await assert.rejects(sending, /cancelled; what it had begun goes on/);
 	assert.ok(alive(send.pid));
+});
+
+test("a listener that says it is ready covers a send before any lane's line", async () => {
+	const pi = makePi();
+	await pi.fire("session_start");
+	const listener = await call("subscribe");
+	listener.say({ id: "mine.x.ready.1", kind: "ready", lane: null, machine: "local", seen: true, text: "listening", next: "lane status" });
+	const sending = pi.wait({ lane: "lane-a", brief: true });
+	(await call("send")).exit(0, `Rex lane lane-a: sent (--no-wait). Your listener (pid ${listener.pid}) carries on.\n`);
+	assert.match((await sending).content[0].text, /arrive by themselves/);
+	assert.equal(calls("wait"), 0);
+	await sleep(40);
+	assert.equal(pi.sent.length, 0, "being ready is no news to Pi");
+});
+
+test("a send made before the listener is ready is told once", async () => {
+	const pi = makePi({ listener: { readyMs: 30 } });
+	await pi.fire("session_start");
+	const listener = await call("subscribe");
+	const sending = pi.wait({ lane: "lane-a", brief: true });
+	const send = await call("send");
+	assert.deepEqual(send.args, ["send", "lane-a", "--brief", "--no-wait"]);
+	send.exit(0, "Rex lane lane-a: sent (--no-wait). No wait is armed: lane wait lane-a, or lane watch.\n");
+	await sending;
+	const wait = await call("wait");
+	listener.say(resync(), event("result", "d"));
+	await until(() => !alive(wait.pid), "the wait's end");
+	assert.match((await pi.got(1)).content, /- result lane-a/);
+});
+
+/** lane_wait on lane-a, which the listener follows, with a bound of ms. */
+async function bounded(pi, listener, n, ms) {
+	const waiting = pi.wait({ lane: "lane-a", prompt: "go", timeout_minutes: ms / 60_000 });
+	(await call("send", n)).exit(0, `Rex lane lane-a: sent (--no-wait). Your listener (pid ${listener.pid}) carries on.\n`);
+	assert.match((await waiting).content[0].text, /If none comes in [\d.]+ min, a message says so/);
+}
+
+test("a followed lane that says nothing within lane_wait's timeout is told once; each event starts it again", async () => {
+	const { pi, listener } = await listening();
+	await bounded(pi, listener, 1, 600);
+	await sleep(350);
+	listener.say(event("checkpoint", 1));
+	await pi.got(1);
+	await sleep(350); // past the first bound, not the one since the event
+	assert.equal(calls("status"), 0, "the event started it again");
+	(await call("status")).exit(0, JSON.stringify([{ lane: "lane-a", state: "unknown", listened: true, listener: { pid: listener.pid } }]));
+	const { content, options } = await pi.got(2);
+	assert.match(content, /^Lane events \(data.*\n- silent lane-a: no event from lane-a in 0\.01 min \(its state now: "unknown"\); it may be stuck\n {2}next: lane read lane-a$/);
+	assert.deepEqual(options, { triggerTurn: true, deliverAs: "steer" });
+	await sleep(700);
+	assert.equal(calls("status"), 1, "said once");
+});
+
+test("a plain lane_wait on a followed lane bounds its silence too", async () => {
+	const { pi, listener } = await listening();
+	const plain = pi.wait({ lane: "lane-a", timeout_minutes: 100 / 60_000 });
+	(await call("status")).exit(0, JSON.stringify([{ lane: "lane-a", listened: true, listener: { pid: listener.pid } }]));
+	await plain;
+	(await call("status", 2)).exit(1, "", "no answer");
+	assert.match((await pi.got(1)).content, /no event from lane-a/, "said even when its state is not known");
+});
+
+test("nothing is said of the silence of a lane that is done, closed or of an ended session", async () => {
+	const { pi, listener } = await listening();
+	await bounded(pi, listener, 1, 150);
+	listener.say(event("result", "d"));
+	await pi.got(1);
+	await sleep(250);
+	assert.equal(calls("status"), 0, "its result came: it owes nothing");
+	await bounded(pi, listener, 2, 150);
+	(await call("status")).exit(0, "[]"); // closed meanwhile
+	await bounded(pi, listener, 3, 150);
+	listener.exit(0, `${JSON.stringify(end())}\n`); // none open
+	await sleep(250);
+	assert.equal(calls("status"), 1);
+	assert.equal(pi.sent.length, 1);
+	await pi.bash("lane start lane-a");
+	const second = await call("subscribe", 2);
+	second.say(resync());
+	await bounded(pi, second, 4, 150);
+	await pi.fire("session_shutdown");
+	await sleep(250);
+	assert.equal(calls("status"), 1);
+	assert.equal(pi.sent.length, 1);
+});
+
+/** lane-a's own wait, armed while no listener followed it, that outlives the SIGTERM the listener's first line of the lane brings. */
+async function superseding(minutes = 60) {
+	const { pi, listener } = await listening();
+	const sending = pi.wait({ lane: "lane-a", prompt: "go", timeout_minutes: minutes });
+	(await call("send")).exit(0, "Rex lane lane-a: sent (--no-wait). No wait is armed: lane wait lane-a, or lane watch.\n");
+	await sending;
+	const wait = await call("wait");
+	wait.hold();
+	await sleep(50);
+	listener.say(event("checkpoint", 1));
+	await until(wait.termed, "the wait's SIGTERM");
+	await pi.got(1);
+	return { pi, listener, wait };
+}
+
+test("a wait being stopped covers nothing: lane_wait arms another", async () => {
+	const { pi, listener, wait } = await superseding();
+	listener.exit(5); // no listener either from here on
+	await pi.got(2);
+	const again = await pi.wait({ lane: "lane-a" });
+	assert.match(again.content[0].text, /^Armed: /);
+	assert.deepEqual((await call("wait", 2)).args.slice(0, 2), ["wait", "lane-a"]);
+	assert.ok(alive(wait.pid));
+});
+
+for (const code of [0, 4]) {
+	test(`a wait being stopped that ends with its outcome (exit ${code}) still tells it`, async () => {
+		const { pi, wait } = await superseding();
+		wait.exit(code, "Rex lane lane-a: its outcome\n");
+		assert.equal((await pi.got(2)).content, "Rex lane lane-a: its outcome");
+	});
+}
+
+test("a wait the listener stopped leaves its bound", async () => {
+	const { pi, wait } = await superseding(200 / 60_000);
+	wait.exit(143);
+	(await call("status")).exit(0, JSON.stringify([{ lane: "lane-a", state: "working" }]));
+	assert.match((await pi.got(2)).content, /- silent lane-a: .*"working"/);
+});
+
+test("a listener that ran long enough starts the restarts' count again", async () => {
+	const { pi, listener } = await listening({ listener: { restarts: 1, stableMs: 100 } });
+	let running = listener;
+	for (let n = 2; n <= 4; n++) {
+		await sleep(130);
+		running.exit(143);
+		running = await call("subscribe", n);
+	}
+	assert.equal(pi.sent.length, 0);
+	running.exit(143); // at once: the second in a row
+	assert.match((await pi.got(1)).content, /keeps failing/);
+	await staysDown(4);
+});
+
+test("without a `lane` command nothing is started again and it is said once", async () => {
+	const lane = path.join(localBin, "lane");
+	renameSync(lane, `${lane}.away`);
+	process.env.PATH = path.join(base, "empty");
+	try {
+		const pi = makePi();
+		await pi.fire("session_start");
+		const { content, options } = await pi.got(1);
+		assert.match(content, /cannot run: this machine has no `lane` command\. Install Loomatic's mux component/);
+		assert.deepEqual(options, { deliverAs: "nextTurn" });
+		await staysDown(0);
+		await pi.bash("lane start lane-b");
+		await staysDown(0);
+		assert.equal(pi.sent.length, 1);
+	} finally {
+		renameSync(`${lane}.away`, lane);
+	}
 });

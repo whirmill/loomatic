@@ -390,12 +390,59 @@ func TestADroppedStreamStartsAgainAndLosesNoEvent(t *testing.T) {
 	})
 }
 
+// A listener that starts with none of the caller's lanes here says at once that it runs, once, whatever the other
+// machine does: from then on it covers a lane started here (#553 review). One that has a lane here says that lane's
+// resync instead.
+func TestAListenerWithNoLaneHereSaysItIsReady(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		sentWorking(t, e, "lane-a")
+		aside := e.base + "/aside-a"
+		dir := LaneDir("lane-a")
+		os.Rename(dir, aside)
+		away(t, e, "far-b")
+		box := newFarBox(t, e)
+		box.setDown(true)
+		covered := make(chan bool, 8)
+		r := subscribed(t, e, func(got toldEvent) error {
+			if got.Kind == "ready" {
+				os.Rename(aside, dir)
+				covered <- MineCoverage("lane-a", e.fake.Own) != nil
+			}
+			return nil
+		})
+		r.await(t, 1, "notice")
+		if !r.stillRunning(time.Minute) {
+			t.Fatalf("it ended: %d %s", r.code, r.errs)
+		}
+		all := r.events()
+		if all[0].Kind != "ready" || !all[0].Seen || all[0].Lane != "" || len(r.events("ready")) != 1 {
+			t.Fatalf("%+v", all)
+		}
+		if !<-covered {
+			t.Error("ready, and a lane started here is not covered")
+		}
+		r.stop(t)
+		again := subscribed(t, e, nil)
+		again.await(t, 1, "resync")
+		if told := again.events("ready"); len(told) != 0 {
+			t.Errorf("with a lane here: %+v", told)
+		}
+		again.stop(t)
+	})
+}
+
 func TestAFarEventNotWrittenIsNeverAcknowledged(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		cursor, _ := away(t, e, "far-b")
 		box := newFarBox(t, e)
-		r := subscribed(t, e, func(got toldEvent) error { return errors.New("disk full") })
+		r := subscribed(t, e, func(got toldEvent) error {
+			if got.Kind == "ready" { // written before the disk was full
+				return nil
+			}
+			return errors.New("disk full")
+		})
 		first := box.call(t, 0)
 		first.serve("far-b")
 		first.result(1, "far-b")
@@ -515,7 +562,7 @@ func TestALaneItsMachineNoLongerRecordsIsSaidOnce(t *testing.T) {
 		os.Rename(LaneDir("far-c"), e.base+"/closed-c")
 		first.drop() // nothing left there: it ends
 		gone := r.await(t, 1, "notice")
-		if !r.stillRunning(time.Hour) || len(r.events()) != 1 || gone[0].Lane != "far-b" || gone[0].Machine != "box2" ||
+		if !r.stillRunning(time.Hour) || len(r.events()) != 2 || r.events()[0].Kind != "ready" || gone[0].Lane != "far-b" || gone[0].Machine != "box2" ||
 			gone[0].Next != "lane close far-b" || len(box.dialed()) != 1 {
 			t.Errorf("%d streams, %+v", len(box.dialed()), r.events())
 		}
@@ -1031,7 +1078,7 @@ func TestNothingAfterARejectedEventCounts(t *testing.T) {
 		time.Sleep(time.Second)
 		close(wrote)
 		box.call(t, 1)
-		if told := r.events(); len(told) != 1 || told[0].Kind != "question" || exists(cursor) || exists(place) {
+		if told := r.events(); len(told) != 2 || told[0].Kind != "ready" || told[1].Kind != "question" || exists(cursor) || exists(place) {
 			t.Errorf("after a rejected event: %+v; cursor kept %v, place kept %v", told, exists(cursor), exists(place))
 		}
 		if first.acked("3") || first.acked("2") {

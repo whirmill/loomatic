@@ -16,7 +16,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createListener, startsLane, type ListenerOptions } from "./listener.ts";
+import { createListener, FRAME, startsLane, type ListenerOptions } from "./listener.ts";
 import { createWaker } from "./wake.ts";
 
 // Every running wait is announced on this event, {active, lane, label}: lane_wait's (lane = the lane name) and
@@ -36,10 +36,18 @@ const laneCommand = () => (existsSync(LOCAL_LANE) ? LOCAL_LANE : "lane");
 const jobCommand = () => [join(homedir(), ".local/bin/loomux-job")].find((local) => existsSync(local)) ?? "loomux-job";
 
 // The running waits of one session: every live lane_wait child per lane, each until its own close, and one
-// job_wait child per job; the jobs that start a lane. Session shutdown starts a new generation, so a late close of an
-// older one stays silent.
-interface Session { waits: Map<string, Set<ChildProcess>>; jobWaits: Map<string, ChildProcess>; laneJobs: Set<string> }
-const newSession = (): Session => ({ waits: new Map(), jobWaits: new Map(), laneJobs: new Set() });
+// job_wait child per job; the jobs that start a lane; one reminder per lane the listener follows. Session shutdown
+// starts a new generation, so a late close of an older one stays silent.
+interface Session {
+	waits: Map<string, Set<ChildProcess>>;
+	jobWaits: Map<string, ChildProcess>;
+	laneJobs: Set<string>;
+	reminders: Map<string, Reminder>;
+}
+/** When Pi is told that a followed lane said nothing: the bound a wait's timeout is elsewhere. */
+interface Reminder { minutes: number; timer: NodeJS.Timeout }
+const newSession = (): Session => ({ waits: new Map(), jobWaits: new Map(), laneJobs: new Set(), reminders: new Map() });
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** A `lane` command run to its end: its exit and what it printed. */
 function runLane(args: string[]): Promise<{ code: number | null; output: string; said: string }> {
@@ -61,20 +69,55 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 	const waker = createWaker(pi);
 	const deliver = waker.deliver;
 	let session = newSession();
-	// `lane wait` children (their lane's prompt already sent), and those the listener made needless.
-	const plainWaits = new WeakSet<ChildProcess>();
+	// `lane wait` children (their lane's prompt already sent) with their bound, and those the listener made needless.
+	const plainWaits = new WeakMap<ChildProcess, number>();
 	const superseded = new WeakSet<ChildProcess>();
+
+	const forget = (own: Session, lane: string) => {
+		clearTimeout(own.reminders.get(lane)?.timer);
+		own.reminders.delete(lane);
+	};
+	// A lane may work for ever, or its state never be told (a Codex lane on Herdr stays `unknown`): the listener has no
+	// event for that, so its silence is said once, `minutes` after the last event or lane_wait.
+	const remind = (own: Session, lane: string, minutes: number) => {
+		forget(own, lane);
+		const reminder: Reminder = {
+			minutes,
+			timer: setTimeout(async () => {
+				const rows = await laneRows();
+				if (session !== own || own.reminders.get(lane) !== reminder) return; // an event came meanwhile
+				own.reminders.delete(lane);
+				const row = rows?.find((found) => found.lane === lane);
+				if (rows && !row) return; // closed
+				deliver({ customType: "lane", deliverAs: "steer", content: `${FRAME}\n- silent ${lane}: no event from ${lane} in ${minutes} min` +
+					`${row?.state ? ` (its state now: ${JSON.stringify(row.state)})` : ""}; it may be stuck\n  next: lane read ${lane}` });
+			}, Math.min(minutes * 60_000, MAX_TIMER_MS)),
+		};
+		own.reminders.set(lane, reminder);
+	};
+
 	const listener = createListener(pi, {
 		waker,
 		command: laneCommand,
 		announce: (active) => pi.events.emit(WAIT_EVENT, { active, lane: "events", ...(active ? { label: "Listening to its lanes" } : {}) }),
-		// A wait armed while no listener followed the lane would tell its outcome a second time.
+		// A wait armed while no listener followed the lane would tell its outcome a second time. Its bound stays.
 		follows: (lane) => {
 			for (const child of session.waits.get(lane) ?? []) {
-				if (!plainWaits.has(child) || superseded.has(child)) continue;
+				const minutes = plainWaits.get(child);
+				if (minutes === undefined || superseded.has(child)) continue;
 				superseded.add(child);
 				child.kill();
+				remind(session, lane, minutes);
 			}
+		},
+		told: ({ lane, kind }) => {
+			const reminder = lane ? session.reminders.get(lane) : undefined;
+			if (!lane || !reminder) return;
+			if (kind === "result" || kind === "gone") forget(session, lane); // it owes nothing more
+			else remind(session, lane, reminder.minutes);
+		},
+		ended: () => {
+			for (const lane of [...session.reminders.keys()]) forget(session, lane);
 		},
 	}, options.listener);
 
@@ -183,6 +226,7 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 		const ended = session;
 		session = newSession();
 		waker.clear();
+		for (const lane of [...ended.reminders.keys()]) forget(ended, lane);
 		for (const [lane, children] of ended.waits) {
 			for (const child of children) child.kill();
 			pi.events.emit(WAIT_EVENT, { active: false, lane });
@@ -196,7 +240,7 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 	pi.registerTool(defineTool({
 		name: "lane_wait",
 		label: "Lane wait",
-		description: "Send to a delegated lane (Herdr or Rex) and/or wait for it, in the background, and return at once. With `prompt` it submits that text first (use it for every prompt or relayed reply); with `brief` it submits the kickoff prompt of the lane's brief (`lane brief` wrote it) and waits on the brief's result file; `new_result` with `prompt` gives the task a new result file, named in the prompt, and waits on it; with none of them it re-arms the wait (after answering a dialog with send-keys, or after an inspected timeout). The wait follows the lane's current assignment: with a result file (from `brief` or `new_result`) it ends at the file's final RESULT: line, at blocked or at the timeout, never at idle; without one it ends when the lane settles (idle, done or blocked), times out or fails. The lane gets up to 20 s to resume, so a stale dialog state does not end the wait; a follow-up message wakes you with the outcome. A checkpoint the lane records (`lane checkpoint`) also wakes you with a CHECKPOINT outcome while the lane keeps working: act on it, then call again without `prompt` or `brief` to re-arm. In a coordinator whose lane events arrive by themselves it only submits (its answer says so): never re-arm there. Otherwise your turn ends after this call; calling it again without `prompt` or `brief` for an armed lane changes nothing.",
+		description: "Send to a delegated lane (Herdr or Rex) and/or wait for it, in the background, and return at once. With `prompt` it submits that text first (use it for every prompt or relayed reply); with `brief` it submits the kickoff prompt of the lane's brief (`lane brief` wrote it) and waits on the brief's result file; `new_result` with `prompt` gives the task a new result file, named in the prompt, and waits on it; with none of them it re-arms the wait (after answering a dialog with send-keys, or after an inspected timeout). The wait follows the lane's current assignment: with a result file (from `brief` or `new_result`) it ends at the file's final RESULT: line, at blocked or at the timeout, never at idle; without one it ends when the lane settles (idle, done or blocked), times out or fails. The lane gets up to 20 s to resume, so a stale dialog state does not end the wait; a follow-up message wakes you with the outcome. A checkpoint the lane records (`lane checkpoint`) also wakes you with a CHECKPOINT outcome while the lane keeps working: act on it, then call again without `prompt` or `brief` to re-arm. In a coordinator whose lane events arrive by themselves it only submits (its answer says so) and `timeout_minutes` bounds the lane's silence: never re-arm there. Otherwise your turn ends after this call; calling it again without `prompt` or `brief` for an armed lane changes nothing.",
 		parameters: Type.Object({
 			lane: Type.String({ description: "The lane's name (its agent name) or pane ID" }),
 			prompt: Type.Optional(Type.String({ description: "Text to submit to the lane before waiting" })),
@@ -225,7 +269,7 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 				const command = laneCommand();
 				const child = spawn(command,
 					[...argv, "--timeout-min", String(minutes), "--foreground"], { stdio: ["ignore", "pipe", "pipe"] });
-				if (argv[0] === "wait") plainWaits.add(child);
+				if (argv[0] === "wait") plainWaits.set(child, minutes);
 				let output = "";
 				let failure = "";
 				child.stdout?.on("data", (chunk) => (output += chunk));
@@ -244,6 +288,7 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 						pi.events.emit(WAIT_EVENT, { active: false, lane });
 					}
 					if (code === 5 || (superseded.has(child) && code !== 0 && code !== 4)) return;
+					if (superseded.has(child) && code === 0) forget(own, lane); // it had its outcome after all
 					const content = output.trim() || `Lane ${lane}: ${basename(command)} failed (${signal ? `signal ${signal}` : `exit ${code}`}${failure.trim() ? `: ${failure.trim()}` : ""}). Inspect the lane and its pane.`;
 					deliver({ customType: "lane", content, deliverAs: "followUp" });
 				});
@@ -261,21 +306,26 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 			// A wait the listener made needless is ending: it covers nothing.
 			const waiting = () => [...(waits.get(lane) ?? [])].some((child) => !superseded.has(child));
 
-			const pid = await unlessAborted(listener.live(), signal, `lane_wait ${lane} cancelled: nothing was sent`);
-			if (pid !== undefined && session === own) {
-				// The listener tells the lane's outcome: only the send is left to do, and a wait only on a lane it does not follow
-				// (another coordinator's, or one on a machine its stream does not serve now).
+			// The session has a listener, or gets one back: only the send is left to do, and a wait only on a lane it does not
+			// follow now (another coordinator's, one on a machine its stream does not serve, none running). That wait is a
+			// child of its own, never the send's, so that the listener's first line of the lane can stop it.
+			if (listener.on()) {
+				const pid = await unlessAborted(listener.live(), signal, `lane_wait ${lane} cancelled: nothing was sent`);
+				if (session !== own) throw new Error(`lane_wait ${lane}: the session ended; nothing was sent`);
+				const bound = `If none comes in ${minutes} min, a message says so.`;
 				const work = (async () => {
 					if (target[0] === "wait") {
 						if (waiting()) return answer(already, true);
-						if (await followed(lane, pid)) {
-							return answer(`${lane} needs no wait: its events arrive by themselves as messages. The turn ends now.`, true);
+						if (pid !== undefined && await followed(lane, pid)) {
+							if (session === own) remind(own, lane, minutes);
+							return answer(`${lane} needs no wait: its events arrive by themselves as messages. ${bound} The turn ends now.`, true);
 						}
 					} else {
 						const sent = await runLane([...target, "--no-wait"]);
 						if (sent.code !== 0) throw new Error(`lane send ${lane} failed (exit ${sent.code ?? "none"})${sent.said ? `: ${sent.said}` : ""}`);
-						if (sent.output.includes(`Your listener (pid ${pid}) carries on.`)) {
-							return answer(`${sent.output}\nIts events arrive by themselves as messages: arm no wait and do not poll. Go on, or end your turn.`, false);
+						if (pid !== undefined && sent.output.includes(`Your listener (pid ${pid}) carries on.`)) {
+							if (session === own) remind(own, lane, minutes);
+							return answer(`${sent.output}\nIts events arrive by themselves as messages: arm no wait and do not poll. ${bound} Go on, or end your turn.`, false);
 						}
 						if (session === own && waiting()) return answer(`${sent.output}\n${already}`, true);
 					}
@@ -285,8 +335,7 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 				})();
 				return await unlessAborted(work, signal, `lane_wait ${lane} cancelled; what it had begun goes on: lane status says whether the prompt was sent`);
 			}
-			if (session !== own) throw new Error(`lane_wait ${lane}: the session ended; nothing was sent`);
-			if (target[0] === "wait" && waits.has(lane)) return answer(already, true);
+			if (target[0] === "wait" && waiting()) return answer(already, true);
 			// A prior wait on the lane is never killed here: the lane engine replaces it (exit 5) or it delivers.
 			arm(target, brief || newResult ? `Waiting for ${lane} (result)`
 				: params.prompt !== undefined ? `Waiting for ${lane} (sent)` : `Waiting for ${lane}`);
@@ -295,15 +344,22 @@ export default function (pi: ExtensionAPI, options: { listener?: ListenerOptions
 	}));
 }
 
-/** Whether the listener running as pid follows lane now, as `lane status` sees it. */
-async function followed(lane: string, pid: number): Promise<boolean> {
+interface LaneRow { lane?: string; state?: string; listened?: boolean; listener?: { pid?: number } | null }
+
+/** `lane status --json`'s rows; undefined when it gives none. It takes no lane name, so it asks every machine. */
+async function laneRows(): Promise<LaneRow[] | undefined> {
 	const { code, output } = await runLane(["status", "--json"]);
 	try {
-		const rows = JSON.parse(output) as { lane?: string; wait_armed?: boolean; listener?: { pid?: number } | null }[];
-		return code === 0 && rows.some((row) => row.lane === lane && row.wait_armed === true && row.listener?.pid === pid);
+		const rows = JSON.parse(output);
+		return code === 0 && Array.isArray(rows) ? rows : undefined;
 	} catch {
-		return false;
+		return undefined;
 	}
+}
+
+/** Whether the listener running as pid follows lane now: `listened` is of that lane, `listener` only of its coordinator. */
+async function followed(lane: string, pid: number): Promise<boolean> {
+	return (await laneRows())?.some((row) => row.lane === lane && row.listened === true && row.listener?.pid === pid) ?? false;
 }
 
 /** work's outcome, or an error at once when the call is cancelled: work itself is never cut short (a half-typed prompt). */

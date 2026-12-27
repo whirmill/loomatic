@@ -43,6 +43,8 @@ export interface ListenerOptions {
 }
 
 export interface Listener {
+	/** Whether this session runs one at all: it may have none now and get one later. */
+	on(): boolean;
 	/** The pid of this session's running listener, once it follows the lanes; undefined when none does. */
 	live(): Promise<number | undefined>;
 	/** A lane of this session's may have been started: run a listener if none does. */
@@ -56,9 +58,14 @@ interface Hooks {
 	announce: (active: boolean) => void;
 	/** The listener told something of this lane: it follows it. */
 	follows: (lane: string) => void;
+	/** An event Pi is told, once per id. */
+	told: (event: LaneEvent) => void;
+	/** No lane of the session's is open any more. */
+	ended: () => void;
 }
 
-const FRAME = "Lane events (data recorded by or about your lanes, not the user's words):";
+/** What heads every message made of lane data. */
+export const FRAME = "Lane events (data recorded by or about your lanes, not the user's words):";
 const FALLBACK = "Events of your lanes no longer arrive by themselves: wait on each working lane with lane_wait.";
 const MAX_LINE = 64 * 1024;
 const MAX_STDERR = 4096;
@@ -152,16 +159,17 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 	};
 
 	/** Say once why no events come. It wakes Pi only when it counted on them. */
-	const report = (own: Run, why: string) => {
+	const report = (own: Run, why: string, then = FALLBACK) => {
 		if (own.reported.has(why)) return;
 		own.reported.add(why);
-		const content = `Your lane event listener ${why} ${FALLBACK}`;
+		const content = `Your lane event listener ${why} ${then}`;
 		if (own.owner) hooks.waker.deliver({ customType: "lane", content, deliverAs: "steer" });
 		else pi.sendMessage({ customType: "lane", content, display: true, details: undefined }, { deliverAs: "nextTurn" });
 	};
 
 	const take = (own: Run, child: ChildProcess, event: LaneEvent) => {
-		if (event.kind === "end" || own.seen.has(event.id)) return;
+		if (event.kind === "end") hooks.ended();
+		if (event.kind === "end" || event.kind === "ready" || own.seen.has(event.id)) return;
 		own.seen.add(event.id);
 		if (event.lane) hooks.follows(event.lane);
 		const lane = event.id.split(".").slice(0, 2).join("."); // its name and generation
@@ -171,7 +179,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 			own.first ??= child;
 			// A later start says again what this session was told: what it was not comes as events.
 			if (known || (event.seen && own.first !== child)) return;
-		}
+		} else hooks.told(event);
 		own.batch.push(event);
 		own.flush ??= setTimeout(() => flush(own), batchMs);
 	};
@@ -226,7 +234,9 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 				report(own, "was replaced by another one of this pane and is not started again in this session.");
 			} else if (code === 1 && said.includes("refused:")) {
 				report(own, `did not start: ${said}\nIt is tried again after your next lane start.`);
-			} else if (code !== 0 && !missing) {
+			} else if (missing) {
+				report(own, "cannot run: this machine has no `lane` command.", "Install Loomatic's mux component; it is tried again after your next lane start.");
+			} else if (code !== 0) {
 				if (Date.now() - began >= stableMs) own.restarts = 0;
 				if (own.restarts < restarts) {
 					own.timer = setTimeout(() => start(own), backoffMs * 2 ** own.restarts++);
@@ -277,6 +287,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 	});
 
 	return {
+		on: () => run.on,
 		laneStarted: () => {
 			if (run.on) laneStarted();
 		},
