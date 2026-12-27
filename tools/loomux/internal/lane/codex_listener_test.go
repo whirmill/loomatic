@@ -53,6 +53,9 @@ func supervisors(t *testing.T, e *engine, fails *string) (argvs *[]string, envs 
 		if generation := args[slices.Index(args, "--generation")+1]; readCodexRecord(e.fake.Own).generation != generation {
 			t.Errorf("started before it was recorded: %+v, want %s", readCodexRecord(e.fake.Own), generation)
 		}
+		if !codexPaneHeld(e) {
+			t.Error("started with the pane's lock free: another start could look now")
+		}
 		if dir != StateDir() {
 			t.Errorf("it runs in %q", dir)
 		}
@@ -71,6 +74,15 @@ func supervisors(t *testing.T, e *engine, fails *string) (argvs *[]string, envs 
 		return supervisor, ended, mark.write(path)
 	}
 	return argvs, envs
+}
+
+// codexPaneHeld is whether somebody holds the caller's Codex lock.
+func codexPaneHeld(e *engine) bool {
+	taken, release, err := claim(strings.TrimSuffix(codexRecordPath(e.fake.Own), ".json") + ".lock")
+	if taken {
+		release()
+	}
+	return err == nil && !taken
 }
 
 // recorded makes generation the current one of the caller's pane, for thread t-1 in its Codex, kept by supervisor pid (0:
@@ -175,7 +187,8 @@ func TestAnEarlierCodexListenerNeverTakesThePaneOfALaterOne(t *testing.T) {
 			"--generation", "g-1"}
 		gone := make(chan struct{})
 		anyExited = func(...liveProcess) <-chan struct{} { return gone } // restored with the engine's
-		e.unblock(sync.OnceFunc(func() { close(gone) }))
+		end := sync.OnceFunc(func() { close(gone) })
+		e.unblock(end)
 		release, err := holdCodexPane(own) // a start of the next thread holds it
 		if err != nil {
 			t.Fatal(err)
@@ -192,6 +205,18 @@ func TestAnEarlierCodexListenerNeverTakesThePaneOfALaterOne(t *testing.T) {
 		if r.code != ReplacedExit || !strings.Contains(r.errs, "recorded another listener: start none (exit 5)") {
 			t.Errorf("no longer the pane's: %d %q %q", r.code, r.out, r.errs)
 		}
+		os.Remove(marker)
+		recorded(t, e, "g-1", 0) // the pane's: it holds the lock until it is up, and no longer
+		held := false
+		anyExited = func(...liveProcess) <-chan struct{} { held = codexPaneHeld(e) && !exists(marker); return gone }
+		e.ps.setRow(6311, nil)
+		r = e.background(earlier...)
+		time.Sleep(time.Second) // sleep virtual: it is up by then
+		if !held || !exists(marker) || codexPaneHeld(e) {
+			t.Errorf("on its way up it held the lock: %v; up: %v; held still: %v", held, exists(marker), codexPaneHeld(e))
+		}
+		end()
+		r.wait(t, time.Minute)
 		os.Remove(marker)
 		codexCaller(t, e, "t-1")
 		argvs, _ := supervisors(t, e, &fails)

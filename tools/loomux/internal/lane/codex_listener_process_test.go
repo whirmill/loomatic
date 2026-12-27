@@ -318,6 +318,9 @@ func farCodexScene(t *testing.T, bin, queue, lanes, peerLanes string, run *exec.
 	if line := pushesIn(queue, "question")[0]; !strings.Contains(line, ` lane=fwd-r machine=box2 text="from afar"`) {
 		t.Errorf("pushed %q", line)
 	}
+	if ready := pushesIn(queue, "ready"); len(ready) != 0 { // it started with no lane on this machine
+		t.Errorf("pushed %q", ready)
+	}
 	syscall.Kill(keeper, syscall.SIGTERM)
 	if !waitUntil(20*time.Second, func() bool { return !processAlive(listener) && !processAlive(keeper) }) {
 		t.Error("stopping the supervisor left something running")
