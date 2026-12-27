@@ -328,9 +328,12 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 		return 0, Fail("%s", reason)
 	}
 	if AsyncList() {
+		how := "send as its own command (Claude Code: one run_in_background command per lane)"
+		if rewakeHooked() {
+			how = "send --no-wait (its events reach you by themselves)"
+		}
 		fmt.Fprintf(stderr, "%s start: warning: this runs as `... &` inside a compound shell command. start arms no "+
-			"wait: once %s is up, send its prompt with %s send as its own command (Claude Code: one run_in_background "+
-			"command per lane), never `... &`.\n", Tool, args.Name, Tool)
+			"wait: once %s is up, send its prompt with %s %s, never `... &`.\n", Tool, args.Name, Tool, how)
 	}
 	if !LaneName.MatchString(args.Name) {
 		return 0, argError("the name must match [a-z][a-z0-9_-]{0,31}")

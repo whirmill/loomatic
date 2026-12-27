@@ -479,9 +479,9 @@ func (g *Guard) untoldAdvice(found *guardRow, untold Untold) {
 	}
 	g.notify(fmt.Sprintf("Advisor lane %s has %d checkpoint(s) its coordinator was not told", found.lane, untold.Total),
 		fmt.Sprintf("Coordinator pane %s was not told %s of advisor lane %s, and no %s wait or watch of that pane "+
-			"follows it. In that pane: %s watch --mine or %s wait %s (Claude Code: as one background command) hands "+
+			"follows it. In that pane: %s watch --mine or %s wait %s %s hands "+
 			"them over; %s checkpoints %s only shows them.", coordinator, strings.Join(untold.Counted(), ", "),
-			found.lane, Tool, Tool, Tool, found.lane, Tool, found.lane))
+			found.lane, Tool, Tool, Tool, found.lane, claudeWaits(), Tool, found.lane))
 }
 
 // unwaited is one lane a coordinator pane started that needs a wait and has none armed, with why.
@@ -549,8 +549,8 @@ func (g *Guard) idleNotify(pane string) {
 	}
 	g.notify(fmt.Sprintf("Coordinator pane %s stopped with %d lane(s) nobody waits on", pane, len(lanes)),
 		fmt.Sprintf("Lanes: %s. No %s wait or watch is armed on them, so nothing wakes the coordinator when they end "+
-			"or ask. In that pane re-arm: %s watch %s (Claude Code: as one background command); %s status shows them.",
-			strings.Join(shown, ", "), Tool, Tool, strings.Join(names, " "), Tool))
+			"or ask. In that pane re-arm: %s watch %s %s; %s status shows them.",
+			strings.Join(shown, ", "), Tool, Tool, strings.Join(names, " "), claudeWaits(), Tool))
 }
 
 func (g *Guard) coordinatorIdle(pane string) {

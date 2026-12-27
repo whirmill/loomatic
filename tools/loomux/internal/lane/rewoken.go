@@ -22,13 +22,18 @@ const rewakeHook = "--as=lane rewake --claude"
 const rewokenSend = " --no-wait (its events reach you by themselves: arm no wait)"
 
 // rewakeHooked is whether the caller is a Claude Code that the managed hook wakes: a command of its own (CLAUDECODE, and no
-// other harness's session below it) inside Rex or Herdr, as the hook's gate asks, whose user settings hold the hook at turn
-// end. The entry itself is read, never a record of the install: the one a user removed wakes nobody.
+// other harness's session below it) inside Rex or Herdr, as the hook's gate asks, with the hook installed.
 func rewakeHooked() bool {
 	if Forwarded != nil || os.Getenv("CLAUDECODE") != "1" || os.Getenv("CODEX_THREAD_ID") != "" ||
 		os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" || os.Getenv("REX_BLOCK") == "" && os.Getenv("HERDR_ENV") != "1" {
 		return false
 	}
+	return rewakeInstalled()
+}
+
+// rewakeInstalled is whether this user's Claude Code settings hold the managed hook at turn end. The entry itself is read,
+// never a record of the install: the one a user removed wakes nobody.
+func rewakeInstalled() bool {
 	config := os.Getenv("CLAUDE_CONFIG_DIR")
 	if config == "" {
 		config = filepath.Join(shared.Home(), ".claude")
@@ -66,6 +71,16 @@ func rewoken(lanes ...string) bool {
 		record := StartRecord(lane)
 		return record == nil || !mineHere(record, who)
 	})
+}
+
+// claudeWaits is how a notice for a pane whose harness it does not know tells a Claude Code there to wait: by hand, or only
+// once its hook said that it cannot.
+func claudeWaits() string {
+	if rewakeInstalled() {
+		return fmt.Sprintf("(Claude Code: its rewake hook starts a wait when a turn ends; by hand, as one background command, "+
+			"only if %s rewake reports that it cannot arm)", Tool)
+	}
+	return "(Claude Code: as one background command)"
 }
 
 // rewokenNoWait is what such a caller is told in place of arming a wait.

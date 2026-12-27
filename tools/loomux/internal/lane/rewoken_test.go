@@ -260,3 +260,49 @@ func TestAHerdrStartAndRerouteAskARewokenClaudeCodeForNoWait(t *testing.T) {
 	table := l.routing(rerouteNoNetTable, true)
 	rewokenStarts(t, rerouteScene{lane: l.lane, cwd: l.cwd, task: l.base + "/task.md", backend: "herdr"}, l.base+"/home/.claude", table, "HERDR_PANE_ID=w1:p1")
 }
+
+func TestTheLaneGuardsNoticesNameAHandArmedWaitOnlyAsTheHooksFallback(t *testing.T) {
+	const byHand = "(Claude Code: as one background command)"
+	const fallback = "(Claude Code: its rewake hook starts a wait when a turn ends; by hand, as one background command, only if " +
+		"lane rewake reports that it cannot arm)"
+	for _, c := range []struct{ entry, want, other string }{{guardEntry, byHand, "rewake"}, {rewakeEntry, fallback, byHand}} {
+		s, log := advisorScene(t, nil)
+		t.Setenv("HOME", s.base+"/home")
+		unsetenv(t, "CLAUDE_CONFIG_DIR")
+		claudeSettings(t, s.base+"/home/.claude", stopEntries(c.entry))
+		kindCheckpoint(t, log, "w1:p5", Decision, `the owner: "ship it"`)
+		told := s.fire("w1:p5", "idle", "")
+		if len(told) != 1 || !strings.Contains(told[0].body, "lane watch --mine or lane wait adv-a "+c.want+" hands them over") ||
+			strings.Contains(told[0].body, c.other) {
+			t.Errorf("an advisor's untold checkpoint: %v", told)
+		}
+		s = newGuardScene(t)
+		t.Setenv("HOME", s.base+"/home")
+		claudeSettings(t, s.base+"/home/.claude", stopEntries(c.entry))
+		s.coordinate(map[string]string{"fix-db": "working"}, map[string]map[string]any{"fix-db": {"pane_id": "w1:p5"}})
+		told = s.fire("w1:p1", "idle", "")
+		if len(told) != 1 || !strings.Contains(told[0].body, "re-arm: lane watch fix-db "+c.want+"; lane status") ||
+			strings.Contains(told[0].body, c.other) {
+			t.Errorf("an idle coordinator: %v", told)
+		}
+	}
+}
+
+func TestABackgroundedStartsWarningAsksARewokenClaudeCodeForNoWait(t *testing.T) {
+	l := newLifecycle(t)
+	for name, hooked := range map[string]bool{"lane-y": false, "lane-z": true} {
+		entry := guardEntry
+		if hooked {
+			entry = rewakeEntry
+		}
+		claudeSettings(t, l.base+"/home/.claude", stopEntries(entry))
+		done := runProgram(t, "sh", []string{"-c", "'" + l.laneBin + "' start " + name + " --force --kind claude --cwd '" + l.cwd +
+			"' & wait $!"}, l.env("CLAUDECODE=1", "HERDR_ENV=1", "HERDR_PANE_ID=w1:p1"))
+		if done.code != 0 {
+			t.Fatal(done)
+		}
+		asks(t, "a start as `&`", hooked, done.stderr,
+			[]string{"with lane send as its own command (Claude Code: one run_in_background command per lane), never `... &`."},
+			[]string{"with lane send --no-wait (its events reach you by themselves), never `... &`."})
+	}
+}
