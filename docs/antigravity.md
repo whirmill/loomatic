@@ -168,8 +168,8 @@ the guard reads the command from any `CommandLine`/`command` key.
 
 The `loomatic-stop-guard` group runs `lane stop-guard --agy` (hidden, #557) when a root's or a coordinator lane's turn
 ends inside Rex or Herdr. If the pane owns an open lane that nothing armed covers, it holds the stop once and tells the
-session to start its listener, `lane subscribe --mine --agy`, or, if that is refused, to wait with `lane watch --mine
---foreground`; the rules are Claude Code's ([orchestration](orchestration.md#the-turn-end-guard)). What is agy's own, from
+session to wait with `lane watch --mine --foreground`: the listener that `lane start` ensures does not run, or does not
+serve that lane's machine. The rules are Claude Code's ([orchestration](orchestration.md#the-turn-end-guard)). What is agy's own, from
 the hooks docs bundled with agy 1.6.1:
 
 - **Answer:** `{"decision":"continue","reason":…}` keeps the turn going, the reason as a system message. Any other
@@ -245,14 +245,13 @@ model). On a Linux machine signed in only from its desktop session, the check
 over SSH fails with "You are not logged into Antigravity", and on a Linux
 machine its refusal names that section: see
 [Linux: sign in for headless use](#linux-sign-in-for-headless-use). As a
-coordinator, Antigravity is told of its lanes by a listener it starts once, after
-its first `lane start`: `lane subscribe --mine --agy` in an async `run_command`,
-left running. Each event of its lanes then comes as a system message, which wakes
-an idle session, so it sends with `--no-wait` and arms no wait; the command's last
-line says whether to start it again ([the agy
-listener](orchestration.md#the-agy-listener)). If it is refused, agy waits with
-`lane watch --mine --foreground` in an async `run_command` and re-arms it after
-each event ([per harness](orchestration.md#4-sending-waiting-and-watching)).
+coordinator, Antigravity is told of its lanes by a listener that `lane start`
+ensures, detached (`agy listener: started` or `alive`; [the agy
+listener](orchestration.md#the-agy-listener)). Each event of its lanes comes as a
+system message, which wakes an idle session, so it sends with `--no-wait`, starts
+nothing itself and arms no wait. When a start says `agy listener: none`, agy waits
+with `lane watch --mine --foreground` in an async `run_command` and re-arms it
+after each event ([per harness](orchestration.md#4-sending-waiting-and-watching)).
 
 **Full access.** The lane runs
 `agy --dangerously-skip-permissions --settings '{"agentMode":""}'`: every tool

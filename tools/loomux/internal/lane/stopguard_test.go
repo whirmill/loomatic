@@ -419,7 +419,7 @@ func eachAgyStopScene(t *testing.T, body func(t *testing.T, s *stopScene)) {
 	})
 }
 
-func TestTheAgyStopGuardBlocksOnceNamingItsListener(t *testing.T) {
+func TestTheAgyStopGuardBlocksOnceNamingTheWait(t *testing.T) {
 	now, again := agyStopInput("NO_TOOL_CALL", false), agyStopInput("NO_TOOL_CALL", true)
 	eachAgyStopScene(t, func(t *testing.T, s *stopScene) {
 		if reason := s.stop(now); reason != "" {
@@ -432,14 +432,14 @@ func TestTheAgyStopGuardBlocksOnceNamingItsListener(t *testing.T) {
 			t.Error("a stop a hook already continued:", reason)
 		}
 		reason := s.stop(now)
-		for _, want := range []string{"lane(s) far-b (on box2), lane-a:", "`lane subscribe --mine --agy` in an async run_command",
-			"if it is refused, wait for your lanes with lane watch --mine --foreground in an async run_command"} {
+		for _, want := range []string{"lane(s) far-b (on box2), lane-a:", "Your listener does not run (your next lane start ensures it): ",
+			"wait for your lanes with lane watch --mine --foreground in an async run_command, again after each event"} {
 			if !strings.Contains(reason, want) {
 				t.Errorf("no %q: %q", want, reason)
 			}
 		}
-		if strings.Contains(reason, "run_in_background") {
-			t.Error("Claude Code's command:", reason)
+		if strings.Contains(reason, "run_in_background") || strings.Contains(reason, "subscribe") {
+			t.Error("Claude Code's command, or the listener's own:", reason)
 		}
 		if next := s.stop(now); next != "" {
 			t.Error("the next turn, the same lanes:", next)
@@ -483,13 +483,13 @@ func TestTheAgyStopGuardJudgesItsListenerByTheArmedRule(t *testing.T) {
 		s.lane("lane-a", "working")
 		s.assign("lane-a", "")
 		marked(t, s.engine)
-		s.ps.setRow(5001, &processRow{5002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --agy"})
+		s.ps.setRow(5001, &processRow{5002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --agy --consumer-pid 5002 --generation g-1"})
 		if reason := s.stop(now); reason != "" {
 			t.Error("its listener runs:", reason)
 		}
 		farLane(t, s.engine, "far-b")
 		reason := s.stop(now)
-		for _, want := range []string{"lane(s) far-b (on box2):", "listener (pid 5001) runs", "do not start another",
+		for _, want := range []string{"lane(s) far-b (on box2):", "listener (pid 5001) runs, but its stream",
 			"lane watch --mine --foreground"} {
 			if !strings.Contains(reason, want) {
 				t.Errorf("no %q: %q", want, reason)
@@ -513,7 +513,7 @@ func TestTheAgyStopGuardJudgesItsListenerByTheArmedRule(t *testing.T) {
 		}
 		processRows = rows
 		s.ps.setRow(5002, nil) // its agy ended
-		if reason := s.stop(now); !strings.Contains(reason, "far-b (on box2), lane-a:") || !strings.Contains(reason, "--agy") {
+		if reason := s.stop(now); !strings.Contains(reason, "far-b (on box2), lane-a:") || !strings.Contains(reason, "listener does not run") {
 			t.Error("a dead listener:", reason)
 		}
 	})

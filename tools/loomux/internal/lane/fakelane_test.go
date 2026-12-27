@@ -873,13 +873,13 @@ func newEngine(t *testing.T, name string) *engine {
 	dialStream = func(target Target, _ int) (*streamCall, error) { return nil, Fail("%s: no such machine", target.Label) }
 	// Nor does it detach a copy of its program: that is this test binary, whose copy would run the tests again, and theirs
 	// in turn. A test that means to detach sets its own.
-	detach, supervise, listen, forward := sharedDetach, startCodexSupervisor, runCodexListener, forwardArgv
+	detach, supervise, listen, forward := sharedDetach, startSupervisor, runKeptListener, forwardArgv
 	sharedDetach = func(bool) (bool, error) { return false, Fail("an engine test detaches nothing") }
-	startCodexSupervisor = func([]string, []string, string) (int, <-chan struct{}, error) {
+	startSupervisor = func([]string, []string, string) (int, <-chan struct{}, error) {
 		return 0, nil, Fail("an engine test starts no supervisor")
 	}
-	runCodexListener = func(string) codexRun {
-		return codexRun{1, "lane subscribe: refused: an engine test runs no listener\n", 0}
+	runKeptListener = func(string) keptRun {
+		return keptRun{1, "lane subscribe: refused: an engine test runs no listener\n", 0}
 	}
 	forwardArgv = func(target Target, iface int) []string {
 		if target.Local {
@@ -888,8 +888,8 @@ func newEngine(t *testing.T, name string) *engine {
 		return forward(target, iface)
 	}
 	t.Cleanup(func() {
-		newBackend, dialStream, sharedDetach, startCodexSupervisor = before, dial, detach, supervise
-		runCodexListener, forwardArgv = listen, forward
+		newBackend, dialStream, sharedDetach, startSupervisor = before, dial, detach, supervise
+		runKeptListener, forwardArgv = listen, forward
 		resetCtx()
 	})
 	return &engine{t: t, name: name, base: base, fake: fake, ps: liveProcesses(t)}

@@ -29,8 +29,8 @@ printf '%s|%s\n' "$3" "$(printf '%s' "$5" | tr '\n' ' ')" >> "$FAKE_CODEX"
 while [ -e "$FAKE_CODEX.hold" ] || [ -e "$FAKE_CODEX.hold-$3" ]; do sleep 0.05; done
 `
 
-// startedLine is what a start says of the listener it started: its pid and its supervisor's.
-var startedCodexLine = regexp.MustCompile("(?m)^codex listener: started \\(pid (\\d+)\\).*`kill (\\d+)`$")
+// startedListenerLine is what a start says of the listener it started for a harness: its pid and its supervisor's.
+var startedListenerLine = regexp.MustCompile("(?m)^(codex|agy) listener: started \\(pid (\\d+)\\).*`kill (\\d+)`$")
 
 // codexTerminal is a stand-in for Codex in the caller's pane: a process named codex that ends when told to.
 func codexTerminal(t *testing.T) (int, func()) {
@@ -129,12 +129,18 @@ func listenedTo(t *testing.T, lanes, lane string) {
 // startedCodex are the pids a start's output names: the listener it started and its supervisor, stopped with the test.
 func startedCodex(t *testing.T, out string) (int, int) {
 	t.Helper()
-	said := startedCodexLine.FindStringSubmatch(out)
-	if said == nil {
+	return startedListener(t, "codex", out)
+}
+
+// startedListener is startedCodex for the harness name.
+func startedListener(t *testing.T, name, out string) (int, int) {
+	t.Helper()
+	said := startedListenerLine.FindStringSubmatch(out)
+	if said == nil || said[1] != name {
 		t.Fatalf("no listener was started:\n%s", out)
 	}
-	listener, _ := strconv.Atoi(said[1])
-	keeper, _ := strconv.Atoi(said[2])
+	listener, _ := strconv.Atoi(said[2])
+	keeper, _ := strconv.Atoi(said[3])
 	t.Cleanup(func() { // waited for: they write below the test's temporary directory
 		syscall.Kill(keeper, syscall.SIGTERM)
 		if !waitUntil(20*time.Second, func() bool { return !processAlive(listener) && !processAlive(keeper) }) {
