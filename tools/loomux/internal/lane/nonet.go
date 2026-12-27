@@ -8,7 +8,6 @@ package lane
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,19 +44,24 @@ func NoNetLine(lanes ...string) string {
 		shared.PaneStateHook.Flag, subject, Tool)
 }
 
-// piListener is the variable Pi's extension (pi-packages/pi-loomatic-core/listener.ts) sets to Pi's own pid while its
-// session runs a listener after each lane start.
+// piListener is the variable Pi's extension (pi-packages/pi-loomatic-core/listener.ts) exports, "<pid>:<start time>" of
+// Pi's own process, only while a bash call that it takes for a lane start runs: it starts a listener once that call ends.
 const piListener = "LOOMATIC_PI_LISTENER"
 
-// piStartsLane is the extension's startsLane: the shell command after which it starts that listener.
-var piStartsLane = regexp.MustCompile(`\blane["']?\s+(?:start|reroute)\b`)
+// listeningPi is the process that variable names; ok false for none, or another value.
+func listeningPi() (liveProcess, bool) {
+	pid, since, found := strings.Cut(os.Getenv(piListener), ":")
+	p, pidErr := strconv.ParseInt(pid, 10, 64)
+	at, sinceErr := strconv.ParseInt(since, 10, 64)
+	return liveProcess{p, at}, found && pidErr == nil && sinceErr == nil && p > 1 && at > 0
+}
 
 // piWillListen is whether the caller's Pi starts a listener that follows lane once this start's command ends: the
-// extension says so in the variable, this runs below that very Pi (the variable is inherited further than that), in a
-// command the extension takes for a lane start (a script that hides one starts none), and lane is who's.
+// variable names a live process this one runs below (a helper may have inherited it, and outlived that Pi), and lane is
+// who's.
 func piWillListen(lane, who string) bool {
-	pi, err := strconv.ParseInt(os.Getenv(piListener), 10, 64)
-	if err != nil || pi <= 1 || !LaneName.MatchString(lane) {
+	pi, ok := listeningPi()
+	if !ok || !LaneName.MatchString(lane) {
 		return false
 	}
 	if pointer := Pointer(lane); pointer != nil {
@@ -68,11 +72,11 @@ func piWillListen(lane, who string) bool {
 		return false
 	}
 	rows, ok := processRows()
-	if !ok {
+	if !ok || !pi.in(rows) {
 		return false
 	}
-	command, below := startedBelow(rows, int64(os.Getpid()), pi)
-	return below && command != pi && piStartsLane.MatchString(rows[command].command)
+	_, below := startedBelow(rows, int64(os.Getpid()), pi.pid)
+	return below
 }
 
 // startGap is a start's line: an owner-facing lane is nobody's to wait on, a --mine watch or live listener of the

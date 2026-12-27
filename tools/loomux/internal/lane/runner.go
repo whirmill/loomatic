@@ -142,6 +142,7 @@ func RunnerMain(argv []string) int {
 		fmt.Fprintln(stderr, runnerUsage)
 		return 2
 	}
+	os.Unsetenv(piListener) // another command's, where the multiplexer was started below a Pi
 	name, generation := argv[0], argv[2]
 	var options []string
 	if split > 3 {

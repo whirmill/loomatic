@@ -540,6 +540,8 @@ func (l *listener) resync(tracker *Tracker) {
 		if tracker.Note != "" {
 			state += " on " + jsonvalue.Quote(cut(tracker.Note, 120))
 		}
+	case tracker.Error == "agent_not_found" && closedBy(lane, l.watch.Who):
+		state = "being closed by you" // gone is told if that close fails, as while the listener runs (track)
 	case tracker.Error == "agent_not_found":
 		waits, state, next = true, "no agent in its pane", Tool+" close "+lane
 	case tracker.Error != "":

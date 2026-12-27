@@ -940,6 +940,34 @@ func TestASubscriberTellsNoGoneOfALaneItsCallerIsClosing(t *testing.T) {
 	})
 }
 
+// A listener that starts while its caller's close is under way (a restart, a stream made again) says so in its first
+// line, which asks nothing, and tells the lane gone only if that close fails.
+func TestASubscriberStartedDuringItsCallersCloseAsksForNoClose(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		paneA, _ := sentWorking(t, e, "lane-a")
+		paneB, _ := sentWorking(t, e, "lane-b")
+		mark := closingMark(t, "lane-a", e.fake.Own, "", int64(os.Getpid()))
+		e.fake.Vanish(paneA)
+		e.fake.Vanish(paneB) // nobody closes this one
+		r := subscribed(t, e, nil)
+		for _, first := range r.await(t, 2, "resync") {
+			if closing := first.Lane == "lane-a"; first.Seen != closing || (first.Next == "lane close "+first.Lane) == closing ||
+				strings.HasPrefix(first.Text, "being closed by you; ") != closing {
+				t.Errorf("%+v", first)
+			}
+		}
+		// sleep virtual: past every backstop
+		time.Sleep(10 * time.Minute)
+		if gone := r.events("gone"); len(gone) != 1 || gone[0].Lane != "lane-b" {
+			t.Errorf("%+v", gone)
+		}
+		os.Remove(mark)
+		r.await(t, 2, "gone")
+		r.stop(t)
+	})
+}
+
 // The mark stands while the pane goes, goes with a close that failed, and is in the archive after one that did not.
 func TestACloseMarksItsLaneOnlyWhileItTakesThePaneDown(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
