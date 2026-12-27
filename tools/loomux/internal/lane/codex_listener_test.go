@@ -460,65 +460,221 @@ func TestAStartFromASharedCodexEnsuresOneListener(t *testing.T) {
 	})
 }
 
-// A thread whose pane another one takes is told once that its lanes' events go there now, by a message that says a program
-// wrote it; a start of the thread that has the pane tells nobody, and a message not taken is no matter to the start.
-func TestAThreadThatLosesThePaneIsTold(t *testing.T) {
+// takeover is a pane whose earlier listener runs, and what a thread is told as one of t-2 replaces it.
+type takeover struct {
+	*engine
+	t            *testing.T
+	asked        func() []string
+	slow         time.Duration // how long a message to t-1 takes
+	fails        error         // what comes of it
+	end          func()        // ends the listener that runs
+	pane, result string        // of lane-a, sent to and working
+}
+
+func newTakeover(t *testing.T, e *engine) *takeover {
+	k := &takeover{engine: e, t: t}
+	k.pane, k.result = sentWorking(t, e, "lane-a")
+	kill, exited := sysKill, anyExited
+	t.Cleanup(func() { sysKill, anyExited = kill, exited })
+	var mu sync.Mutex
+	var asked []string
+	saved := queueCodex
+	t.Cleanup(func() { queueCodex = saved })
+	queueCodex = func(thread, message string) error {
+		mu.Lock()
+		asked = append(asked, thread+" "+message)
+		mu.Unlock()
+		if thread == "t-1" {
+			time.Sleep(k.slow) // sleep virtual: a codex queue that hangs
+			return k.fails
+		}
+		return nil
+	}
+	k.asked = func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(asked) }
+	return k
+}
+
+// earlier makes the pane's running listener one of command, which ends (and stopped runs) once it is told to stop.
+func (k *takeover) earlier(command string, stopped func()) {
+	k.t.Helper()
+	lock, _ := SubscribeLock(k.fake.Own)
+	os.MkdirAll(filepath.Dir(lock), 0o755)
+	taken, release, err := claim(lock)
+	if err != nil || !taken {
+		k.t.Fatal(taken, err)
+	}
+	codexUp(k.engine, 6311, otherSupervisor, "g-1")
+	k.ps.setRow(6311, &processRow{otherSupervisor, otherSupervisor, -1, 1100, command})
+	sysKill = func(pid int, _ syscall.Signal) error {
+		if pid != 6311 {
+			k.t.Errorf("it stopped %d", pid)
+		}
+		k.ps.setRow(6311, nil)
+		stopped()
+		release()
+		return nil
+	}
+}
+
+// listens starts the listener argv, up for thread t-2 under generation g-2 unless argv says otherwise.
+func (k *takeover) listens(argv ...string) *ran {
+	gone := make(chan struct{})
+	anyExited = func(...liveProcess) <-chan struct{} { return gone }
+	k.end = sync.OnceFunc(func() { close(gone) })
+	k.unblock(k.end)
+	if len(argv) == 0 {
+		argv = []string{"--codex-thread", "t-2", "--generation", "g-2"}
+	}
+	return k.background(append([]string{"subscribe", "--mine", "--consumer-pid", fmt.Sprint(os.Getppid())}, argv...)...)
+}
+
+// told are the threads told that they lost their listener.
+func (k *takeover) told() (threads []string) {
+	k.t.Helper()
+	for _, message := range k.asked() {
+		thread, text, _ := strings.Cut(message, " ")
+		if !strings.Contains(text, "another Codex thread ran lane start") {
+			continue
+		}
+		if threads = append(threads, thread); !strings.HasPrefix(text, "[lane listener] From a program, not the user: ") ||
+			!strings.Contains(text, "for pane "+k.fake.Own+", ") || strings.Contains(text, "t-1") || strings.Contains(text, "t-2") {
+			k.t.Errorf("told %q", text)
+		}
+	}
+	return threads
+}
+
+const listenerOfT1 = "lane subscribe --mine --codex-thread t-1 --generation g-1"
+
+// A thread whose listener another thread's replaced is told once, by a message that says a program wrote it; nobody is
+// when the listener replaced was the thread's own or pushed to none, or when the new one is no Codex's.
+func TestAThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		checks, fails := e.logins(), ""
-		codexCaller(t, e, "t-1")
-		supervisors(t, e, &fails)
-		down := false
-		asked := queued(t, func(string) error {
-			if down {
-				return errors.New("codex queue exit 1: no thread <thread>")
+		k := newTakeover(t, e)
+		want := []string{}
+		for _, item := range []struct {
+			name, earlier string // "": none runs, as at a restart by its supervisor
+			argv          []string
+			fails         error
+			tells         bool
+		}{
+			{"another thread's", listenerOfT1, nil, nil, true}, {"its restart", "", nil, nil, false},
+			{"its own", "lane subscribe --mine --codex-thread t-2 --generation g-1", nil, nil, false},
+			{"one that writes its lines", "lane subscribe --mine --json", nil, nil, false},
+			{"by one that writes its lines", listenerOfT1, []string{"--json"}, nil, false},
+			{"a message not taken", listenerOfT1, nil, errors.New("codex queue exit 1: no thread <thread>"), true},
+		} {
+			recordedFor(t, e, "t-2", "g-2", 0)
+			k.fails = item.fails
+			if item.earlier != "" {
+				k.earlier(item.earlier, func() {})
 			}
-			return nil
-		})
-		serial := 0
-		start := func(thread string) {
-			t.Helper()
-			t.Setenv("CODEX_THREAD_ID", thread)
-			serial++
-			if code, out, errs := e.start(checks, fmt.Sprint("lane-", serial), "--kind", "claude"); code != 0 ||
-				!strings.Contains(out, "codex listener: ") || strings.Contains(out, "codex listener: none") {
-				t.Errorf("%s: %d %s %s", thread, code, out, errs)
+			r := k.listens(item.argv...)
+			time.Sleep(time.Second) // sleep virtual: it is up and has told by then
+			if item.tells {
+				want = append(want, "t-1")
 			}
-		}
-		told := func(what string, threads ...string) {
-			t.Helper()
-			var got []string
-			for _, message := range asked() {
-				thread, text, _ := strings.Cut(message, " ")
-				if got = append(got, thread); !strings.HasPrefix(text, "[lane listener] From a program, not the user: ") ||
-					!strings.Contains(text, "for pane "+e.fake.Own+", ") || strings.Contains(text, "t-1") || strings.Contains(text, "t-2") {
-					t.Errorf("%s: %q", what, text)
-				}
+			if got := k.told(); !slices.Equal(got, want) {
+				t.Errorf("%s: told %q, want %q", item.name, got, want)
 			}
-			if !slices.Equal(got, threads) {
-				t.Errorf("%s: told %q, want %q", what, got, threads)
+			k.end()
+			if r.wait(t, time.Minute); r.code != 0 {
+				t.Errorf("%s: %d %q", item.name, r.code, r.errs)
 			}
 		}
-		start("t-1")
-		start("t-1")
-		told("one thread")
-		start("t-2")
-		start("t-2")
-		told("another took the pane", "t-1")
-		e.ps.setRow(listenerPID, nil) // its listener is being started again: its supervisor has the pane
-		start("t-1")
-		told("the first came back", "t-1", "t-2")
-		e.ps.setRow(supervisor, nil) // the listener alone
-		start("t-2")
-		told("from a listener with no supervisor", "t-1", "t-2", "t-1")
-		recordedFor(t, e, "t-2", "g-7", 0) // its own listener is an earlier start's by now
-		start("t-2")
-		told("its own listener replaced", "t-1", "t-2", "t-1")
-		down = true
-		start("t-1")
-		if log := fileText(CodexListenerLog(e.fake.Own)); !strings.Contains(log, "the thread that lost the pane was not told: codex queue exit 1") ||
-			strings.Contains(log, "t-2") {
+		if log := fileText(CodexListenerLog(e.fake.Own)); !strings.Contains(log, "was not told: codex queue exit 1") || strings.Contains(log, "t-1") {
 			t.Errorf("its log: %s", log)
 		}
+	})
+}
+
+// A takeover that did not come about is told to nobody: the new listener never came up, or the pane's record named
+// another start's by the time it did.
+func TestATakeoverThatFailsIsNotTold(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, k := e.logins(), newTakeover(t, e)
+		consumer := int64(os.Getppid())
+		rows, _ := processRows(consumer)
+		reclaimed := func() { recordedFor(t, e, "t-1", "g-3", 0) }
+		for _, item := range []struct {
+			name      string
+			before    func() // the new one starts
+			stopped   func() // the earlier one was told to stop
+			code      int
+			untouched bool // the earlier one still runs
+		}{
+			{"it is refused once it stopped the other", func() {}, func() { e.ps.setRow(consumer, nil) }, 1, false},
+			{"the first thread reclaimed the pane before it", reclaimed, func() {}, ReplacedExit, true},
+			{"the first thread reclaimed the pane as it came up", func() {}, reclaimed, 0, false},
+		} {
+			row := rows[consumer]
+			e.ps.setRow(consumer, &row)
+			recordedFor(t, e, "t-2", "g-2", 0)
+			k.earlier(listenerOfT1, item.stopped)
+			item.before()
+			r := k.listens()
+			time.Sleep(time.Second) // sleep virtual: it ended or is up by then
+			_, runs := func() (processRow, bool) { rows, _ := processRows(6311); row, ok := rows[6311]; return row, ok }()
+			if got := k.told(); len(got) != 0 || runs != item.untouched {
+				t.Errorf("%s: told %q; the earlier one runs: %v", item.name, got, runs)
+			}
+			k.end()
+			if r.wait(t, time.Minute); r.code != item.code {
+				t.Errorf("%s: %d %q", item.name, r.code, r.errs)
+			}
+			if item.untouched {
+				sysKill(6311, syscall.SIGTERM)
+			}
+		}
+		row := rows[consumer]
+		e.ps.setRow(consumer, &row)
+		fails := "listener ended (exit 1): lane subscribe: refused: no such pane"
+		codexCaller(t, e, "t-2")
+		supervisors(t, e, &fails)
+		k.earlier(listenerOfT1, func() {})
+		if code, out, errs := e.start(checks, "lane-b", "--kind", "claude"); code != 0 ||
+			!strings.Contains(out, "codex listener: none (it ended: ") || len(k.told()) != 0 {
+			t.Errorf("a start whose listener fails: %d %s %s; told %q", code, out, errs, k.told())
+		}
+	})
+}
+
+// Nobody waits for that message: not the start that takes the pane, nor the events of the listener that sends it.
+func TestATakeoverWaitsForNoMessage(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, k, fails := e.logins(), newTakeover(t, e), ""
+		k.slow = seconds(CodexQueueTimeoutS)
+		codexCaller(t, e, "t-2")
+		supervisors(t, e, &fails)
+		k.earlier(listenerOfT1, func() {})
+		began := time.Now()
+		if code, out, errs := e.start(checks, "lane-b", "--kind", "claude"); code != 0 || !strings.Contains(out, "codex listener: started") {
+			t.Errorf("%d %s %s", code, out, errs)
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Errorf("the start took %v", took)
+		}
+		os.Unsetenv("CODEX_THREAD_ID")
+		e.ps.setRow(int64(os.Getpid()), &processRow{int64(os.Getppid()), 0, 0, 1000, "lane subscribe --mine"})
+		sysKill(6311, syscall.SIGTERM) // the start's stand-in listener took no lock
+		recordedFor(t, e, "t-2", "g-2", 0)
+		k.earlier(listenerOfT1, func() {})
+		r := k.listens()
+		time.Sleep(time.Second) // sleep virtual: it is up and is telling t-1
+		if got := k.told(); !slices.Equal(got, []string{"t-1"}) {
+			t.Errorf("told %q", got)
+		}
+		os.WriteFile(k.result, []byte("done\nRESULT: done\n"), 0o644)
+		e.idle(k.pane)
+		time.Sleep(10 * time.Second) // sleep virtual: past the grace of an idle lane, not of that message
+		if !slices.ContainsFunc(k.asked(), func(message string) bool {
+			return strings.HasPrefix(message, "t-2 ") && strings.Contains(message, "lane-event result ")
+		}) {
+			t.Errorf("its events waited: %q", k.asked())
+		}
+		k.end()
+		r.wait(t, time.Minute)
+		time.Sleep(k.slow) // sleep virtual: that message's end
 	})
 }
 

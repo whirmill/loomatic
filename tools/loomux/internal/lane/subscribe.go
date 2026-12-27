@@ -165,7 +165,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 			return ReplacedExit, nil
 		}
 	}
-	release, err := replaceListener(path, marker, who)
+	release, lost, err := replaceListener(path, marker, who)
 	if err != nil {
 		return 0, err
 	}
@@ -209,6 +209,9 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		return 0, Fail("%s", osErrorText(err))
 	}
 	up()
+	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {
+		go tellReplacedThread(who, lost, args.Generation)
+	}
 	return l.run()
 }
 

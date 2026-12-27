@@ -304,6 +304,47 @@ func TestHerdrStartsThatRunTogetherShareOneCodexListener(t *testing.T) {
 	parallelScene(t, l.bin, command, codex)
 }
 
+// takeoverScene: another thread of the app-server starts a lane from the same pane: its listener replaces the first
+// thread's, which is told once, and the events go to the new one.
+func takeoverScene(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) {
+	fakeCodexIn(t, bin)
+	start := func(name, thread string) (int, int) {
+		t.Helper()
+		run := command("start", name, "--kind", "claude", "--share-cwd")
+		run.Env = append(run.Env, "CODEX_THREAD_ID="+thread)
+		return startedCodex(t, servedByCodex(t, run))
+	}
+	first, keeper := start("lane-x", "t-1")
+	second, _ := start("lane-y", "t-2")
+	lines := func(prefix string) int { return strings.Count("\n"+fileText(queue), "\n"+prefix) }
+	if !waitUntil(30*time.Second, func() bool { return lines("t-1|[lane listener] From a program, not the user: another ") == 1 }) {
+		t.Errorf("the first thread was not told:\n%s", fileText(queue))
+	}
+	if !waitUntil(20*time.Second, func() bool { return !processAlive(first) && !processAlive(keeper) }) || !processAlive(second) {
+		t.Error("not one listener is left, the second thread's")
+	}
+	listenedTo(t, lanes, "lane-x")
+	askedIn(t, lanes+"/lane-x/.meta/checkpoints", "whose")
+	if !waitUntil(30*time.Second, func() bool { return lines("t-2|"+codexEventHead+" lane-event question ") == 1 }) ||
+		lines("t-1|") != 1 {
+		t.Errorf("the queue:\n%s", fileText(queue))
+	}
+}
+
+func TestARexThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, _, _ := codexOnRex(t, f)
+	takeoverScene(t, f.bin, queue, f.lanes, command)
+}
+
+func TestAHerdrThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, _, _ := codexOnHerdr(t, l)
+	writeJSONFile(t, l.state, map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1",
+		"workspace_id": "w1", "label": "coordinator"}}}) // no session: it would name one thread only
+	takeoverScene(t, l.bin, queue, l.lanes(), command)
+}
+
 // slowStreamSSH stands in front of the fixture's ssh: a listener's calls wait 2 s.
 const slowStreamSSH = `#!/bin/sh
 case "$(ps -o command= -p $PPID)" in *" subscribe "*) sleep 2 ;; esac
