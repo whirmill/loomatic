@@ -290,7 +290,7 @@ acceptance.
 |---|---|---|
 | Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
 | Codex | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
-| Pi | the `lane_wait` tool (`prompt`, `brief`, `new_result`) | a follow-up message; a replaced wait stays silent |
+| Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) |
 | Antigravity | `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion |
 
 Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
@@ -333,7 +333,7 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 
 ### Watching several lanes
 
-`lane watch <a> <b> …` is one wait across lanes (Pi: one `lane_wait` per lane). It ends at the first outcome of any of
+`lane watch <a> <b> …` is one wait across lanes (Pi: its listener, else one `lane_wait` per lane). It ends at the first outcome of any of
 them, at once; every other lane is judged once more first, so lanes that finished together come in one output, and
 nothing is held back to batch it. It counts as armed for `status` and laneguard, never replaces a lane's `wait`, and is
 replaced by the same caller's covering watch (exit 5). Other machines' lanes get one forwarded watch each; the first
@@ -375,8 +375,8 @@ its `--mine` watch here, carrying on or settling, instead of that machine's `No 
 machine forwarded the lane a send while it ran other than the one whose outcome it brings back, adds `re-arm with lane
 wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
 marks it made on its parent's markers. An explicit watch stays the form for
-lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
-(one per lane).
+lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A Pi
+coordinator arms none: its extension runs the event listener below ([pi-harness](pi-harness.md)).
 
 #### The turn-end guard
 
@@ -407,9 +407,9 @@ while no consultation is pending (`send --new-result`, no `RESULT:` line yet; th
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
-**The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters will
-build on (#553-#555); no contract names it, `lane --help` does not list it, and nobody arms it by hand: until an adapter ships,
-the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
+**The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
+build on: Pi's ships (#553, [pi-harness](pi-harness.md)), Codex's and agy's do not yet (#554, #555). No contract names it, `lane --help`
+does not list it, and nobody arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
 

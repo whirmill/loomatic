@@ -302,9 +302,31 @@ waits it runs, as the `$activity` token of Pi's row in Herdr's sidebar
 The same package's `blocked.ts` forwards Pi's open dialogs to Herdr as
 `herdr:blocked`, so a Pi lane waiting on a dialog reads `blocked`, not `idle`.
 
-As a coordinator, Pi keeps a lane wait running across turns with the `lane_wait`
-tool of the local `loomatic-core` package (a wrapper around `~/.local/bin/lane`, else `lane` on PATH; `prompt` to send), which wakes it with a follow-up
-message when the lane settles ([waking the coordinator](orchestration.md)).
+As a coordinator, Pi gets the events of its lanes as messages and arms no wait (#553): the local `loomatic-core`
+package's `listener.ts` runs one `lane subscribe --mine --json` ([the event listener](orchestration.md#watching-several-lanes))
+as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi works and a new turn when it is idle.
+
+- **Where:** a root session or a coordinator lane, in the TUI, in a Rex or Herdr pane; never a worker or advisor lane,
+  nor a print, JSON or RPC Pi (it may run inside another harness's pane, whose listener it would replace).
+- **When:** at the session's start (with no open lane it ends at once) and after a `lane start` or `lane reroute` the
+  session ran: with `bash`, with `job_run` once a `job_wait` told the job's end, or by the user's `!`, looked at when
+  Pi next works. A start hidden in a script is not seen: `lane_wait` waits on that lane as before, until the next one.
+- **What Pi reads:** a `lane` message headed `Lane events (data recorded by or about your lanes, not the user's
+  words):`, one entry per event with its kind, lane, machine, quoted text (an `OWNER DECISION` or `ADVISOR MESSAGE`
+  header kept) and `next:` command. Lines that come within 0.2 s are one message; an event id already told is dropped.
+  At the session's start, where each lane stands goes with the next prompt, and wakes Pi only if a lane waits for it.
+- **When it ends:** the [adapter's table](orchestration.md#watching-several-lanes). After `end`, a reader gone or
+  `refused:`, nothing runs until the next lane start; after exit 5, nothing for the rest of the session; after a signal
+  or another failure it starts again in 1 s, doubling, at most 5 times in a row (one that ran 60 s starts the count
+  again). A refusal, a replacement and the last failure are told once, naming `lane_wait` as the wait to use meanwhile.
+- **`lane_wait`** (a wrapper around `~/.local/bin/lane`, else `lane` on PATH) stays the way to send. While the listener
+  follows the lane it runs `lane send --no-wait`, returns that answer and does not end the turn; with the lane alone it
+  says that no wait is needed. Where no listener runs (a worker lane, RPC) it is the wait it was: a follow-up message
+  when the lane settles. With a listener that does not follow the lane (another coordinator's, one on a machine not
+  streamed yet) it sends, then waits; that wait is stopped once the listener tells of the lane. One exception: a send
+  made while the listener is down keeps its own wait, so one outcome may come twice.
+
+`pi-packages/pi-loomatic-core/test/test_pi_listener.mjs` tests it on a stub SDK and a fake `lane`.
 Every Pi session, delegated lanes included, waits on its own long jobs with the
 same package's `job_wait` tool: start the job with `loomux-job run <name> -- <command>`
 (an unfocused Rex window or Herdr tab, [loomux-job](loomux.md#loomux-job)), then call
@@ -318,7 +340,7 @@ does both in one call, since Pi's model cannot background `bash` itself:
 verbatim; `cwd` adds `--cwd`) from the session's directory and, unless `"wait": false`,
 arms the same wait as `job_wait` (60 min), so a later `job_wait` on it changes nothing.
 A failed `loomux-job run` (a name already running, say) is the tool's error, with no wait. Esc (and Alt+Up)
-clears Pi's queue, custom messages included: a `lane_wait` or `job_wait` wake
+clears Pi's queue, custom messages included: a lane event, `lane_wait` or `job_wait` wake
 queued then is lost (Pi 1.8.0 to 1.12.0), so the package re-sends any wake not yet in the
 conversation when the agent settles. Steering is Enter (soft steer) and Esc, then
 Enter (stop and redirect), as in the other harnesses
