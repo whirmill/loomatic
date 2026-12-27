@@ -132,6 +132,9 @@ func RestartNote(name, why string, writes bool) string {
 // brief.
 func (p *parsed) reroute() (int, error) {
 	name := p.lane
+	if err := codexOwn.unknown(); err != nil { // its start would refuse it after the close
+		return 0, err
+	}
 	if _, err := PlacementConfig("nothing was done"); err != nil { // its start would refuse it after the close
 		return 0, err
 	}

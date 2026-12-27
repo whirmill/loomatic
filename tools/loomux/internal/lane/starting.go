@@ -1446,7 +1446,6 @@ func ForwardStart(args *StartArgs) (int, error) {
 		fmt.Fprintf(stdout, "base %s (%s) is not on origin: it travels to %s in a bundle (%s, %d bytes)\n",
 			bundle.Ref, cut(bundle.Commit, 12), target.Label, commits, len(bundle.Data))
 	}
-	nameCodexPane()
 	nonce, coordinator := tokenHex(16), CoordinatorPane()
 	if Sub != nil {
 		coordinator = Sub.Pane // as the target records it (callerObject)

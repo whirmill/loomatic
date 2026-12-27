@@ -987,7 +987,7 @@ func WatchMain(args *WatchArgs) (int, error) {
 	clearCall()
 	who, err := CallerName(CallerEnv(), args.AsName)
 	if err != nil {
-		return 0, argError("%s", errText(err))
+		return 0, callerRefusal(err)
 	}
 	Caller = who
 	var bad []string
@@ -1017,6 +1017,9 @@ func WatchMain(args *WatchArgs) (int, error) {
 	if args.Mine {
 		if Forwarded == nil {
 			args.panes = MinePanes()
+		}
+		if err := codexOwn.unknown(); err != nil { // --as names a caller, no pane
+			return 0, err
 		}
 		if len(args.panes) == 0 {
 			return 0, argError("--mine follows the lanes whose coordinator is your pane: no pane here; name the lanes")

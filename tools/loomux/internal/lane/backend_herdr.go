@@ -56,6 +56,14 @@ func runBound(argv []string, timeout float64, env []string) (callResult, error) 
 // call may still hold its pipes): the call's output until its pipes close or the bound, whichever comes first;
 // errCallTimedOut past it, the call killed and reaped. tracked: in Current while it runs, and through finishedCall.
 func boundedRun(argv, env []string, timeout float64, tracked bool) (callResult, error) {
+	return boundedRunUntil(argv, env, timeout, tracked, nil)
+}
+
+// errCallEnded is a call killed as its caller wanted no more of it.
+var errCallEnded = errors.New("stopped")
+
+// boundedRunUntil is boundedRun that also kills and reaps the call once end is closed: errCallEnded.
+func boundedRunUntil(argv, env []string, timeout float64, tracked bool, end <-chan struct{}) (callResult, error) {
 	command := exec.Command(argv[0], argv[1:]...)
 	command.Env = env
 	outRead, outWrite, err := os.Pipe()
@@ -96,19 +104,24 @@ func boundedRun(argv, env []string, timeout float64, tracked bool) (callResult, 
 	}
 	var state *os.ProcessState
 	finished := 0
+	killed := func(why error) (callResult, error) {
+		command.Process.Kill()
+		if state == nil {
+			<-exited
+		}
+		outRead.Close()
+		errRead.Close()
+		return callResult{}, why
+	}
 	for state == nil || finished < 2 {
 		select {
 		case state = <-exited:
 		case <-copied:
 			finished++
 		case <-timer:
-			command.Process.Kill()
-			if state == nil {
-				<-exited
-			}
-			outRead.Close()
-			errRead.Close()
-			return callResult{}, errCallTimedOut
+			return killed(errCallTimedOut)
+		case <-end:
+			return killed(errCallEnded)
 		}
 	}
 	outRead.Close()
@@ -308,7 +321,8 @@ func objectList(value any) bool {
 	return true
 }
 
-// OwnPane is the caller's Herdr pane: the one carrying its agent session, else HERDR_PANE_ID's.
+// OwnPane is the caller's Herdr pane: the one carrying its agent session, else HERDR_PANE_ID's; that one alone for a
+// Codex on the shared app-server, whose pane it names by now (callerPane).
 func (h *HerdrBackend) OwnPane() (*jsonvalue.Object, error) {
 	result, err := HerdrJSON(nil, "pane", "list")
 	if err != nil {
@@ -317,7 +331,7 @@ func (h *HerdrBackend) OwnPane() (*jsonvalue.Object, error) {
 	panes := objects(result.Value("panes"))
 	sessions := map[string]bool{}
 	for _, key := range []string{"CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"} {
-		if value := os.Getenv(key); value != "" {
+		if value := os.Getenv(key); value != "" && !codexOwn.shared {
 			sessions[value] = true
 		}
 	}
@@ -614,8 +628,8 @@ func (h *HerdrBackend) LaneSendKeys(pane string, keys ...string) error {
 }
 
 // ShellPID is the pid of the pane's shell.
-func (h *HerdrBackend) ShellPID(pane string) (int, error) {
-	result, err := HerdrJSON(nil, "pane", "process-info", "--pane", pane)
+func (h *HerdrBackend) ShellPID(pane string, timeout *float64) (int, error) {
+	result, err := HerdrJSON(timeout, "pane", "process-info", "--pane", pane)
 	if err != nil {
 		return 0, err
 	}
