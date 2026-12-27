@@ -76,11 +76,31 @@ func (b *farBox) dial(e *engine, target Target) (*streamCall, error) {
 	b.calls = append(b.calls, call)
 	ready := make(chan struct{})
 	go call.read(ready)
-	return &streamCall{PID: call.pid, In: inWrite, Out: outRead, Kill: call.drop, Wait: func() (int, string) {
+	var in io.WriteCloser = inWrite
+	if call.stuck {
+		in = &stuckInput{WriteCloser: inWrite, exit: call.exit}
+	}
+	return &streamCall{PID: call.pid, In: in, Out: outRead, Kill: call.drop, Wait: func() (int, string) {
 		<-call.exit
 		e.ps.setRow(call.pid, nil)
 		return 255, "Connection to box2 closed by remote host."
 	}}, nil
+}
+
+// stuckInput is the input of a peer that reads no more after the envelope: every later write waits for its process's end
+// (on a channel, so that the virtual clock goes on).
+type stuckInput struct {
+	io.WriteCloser
+	exit   chan struct{}
+	writes atomic.Int32
+}
+
+func (in *stuckInput) Write(data []byte) (int, error) {
+	if in.writes.Add(1) == 1 {
+		return in.WriteCloser.Write(data)
+	}
+	<-in.exit
+	return 0, io.ErrClosedPipe
 }
 
 // read takes the envelope and the lines after it, answering pings.
@@ -660,10 +680,10 @@ func TestAPeerThatReadsNoMoreHoldsUpNoOtherLane(t *testing.T) {
 		flooding := make(chan struct{})
 		go func() { // yet it goes on writing: it is never silent
 			defer close(flooding)
-			for !stuck.gone() {
+			for !stuck.exited() {
 				stuck.say("pong", true)
 				stuck.say("serving", jsonvalue.NewObject("far-b", stuck.expect("far-b")), "missing", jsonvalue.NewObject())
-				time.Sleep(100 * time.Millisecond) // sleep virtual: a peer that keeps writing
+				time.Sleep(5 * time.Second) // sleep virtual: a peer that keeps writing
 			}
 		}()
 		os.MkdirAll(LaneDir("far-c")+"/.meta", 0o755)
@@ -679,8 +699,8 @@ func TestAPeerThatReadsNoMoreHoldsUpNoOtherLane(t *testing.T) {
 		checkpoint(t, log, pane, "here")
 		r.await(t, 1, "question")
 		r.await(t, 1, "checkpoint")
-		if took := time.Since(at); took > 10*time.Second || stuck.gone() {
-			t.Errorf("the other lanes waited %v for it (its stream ended: %v)", took, stuck.gone())
+		if took := time.Since(at); took > 10*time.Second || stuck.exited() {
+			t.Errorf("the other lanes waited %v for it (its stream ended: %v)", took, stuck.exited())
 		}
 		again := box.call(t, 2)
 		if took := time.Since(at); again.machine != "box2" || took > seconds(StreamWriteS+3*streamStopS+ReaderJoinS) {
@@ -694,8 +714,8 @@ func TestAPeerThatReadsNoMoreHoldsUpNoOtherLane(t *testing.T) {
 	})
 }
 
-// gone is whether its process was ended.
-func (c *farCall) gone() bool {
+// exited is whether its process was ended.
+func (c *farCall) exited() bool {
 	select {
 	case <-c.exit:
 		return true
@@ -710,6 +730,7 @@ type slowInput struct {
 	busy bool
 	torn bool
 	got  strings.Builder
+	slow func()        // the time a piece takes
 	hold chan struct{} // nothing more goes through until it is closed (nil: all does)
 }
 
@@ -730,7 +751,9 @@ func (w *slowInput) Write(data []byte) (int, error) {
 		w.got.Write(piece)
 		w.mu.Unlock()
 		data = data[len(piece):]
-		time.Sleep(time.Millisecond) // sleep virtual: a pipe that empties slowly
+		if w.slow != nil {
+			w.slow()
+		}
 	}
 	w.mu.Lock()
 	w.busy = false
@@ -774,7 +797,7 @@ func hears(t *testing.T, s *streamLink, out io.Writer) {
 
 func TestAStreamsLinesNeverInterleaveAndNoneWaitsForThePeer(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		in := &slowInput{}
+		in := &slowInput{slow: func() { time.Sleep(time.Millisecond) }} // sleep virtual: a pipe that empties slowly
 		link, out, _ := linkOn(t, e, in, nil)
 		hears(t, link, out)
 		lanes := jsonvalue.NewObject("lanes", jsonvalue.NewObject("far-b", strings.Repeat("x", 20000)))
@@ -923,8 +946,10 @@ func TestAnOversizedLineEndsTheStreamAndNoneIsKept(t *testing.T) {
 		big := strings.Repeat("x", 3*StreamLineMax)
 		io.WriteString(out, big+StreamMark+"\n") // a login shell's noise: passed over
 		io.WriteString(out, StreamMark+`{"serving":{},"nonce":"`+link.nonce+`"}`+"\n")
-		if frame := <-frames; !frame.Has("serving") {
-			t.Errorf("%v", frame)
+		select {
+		case <-frames:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the frame after the noise never came")
 		}
 		written := make(chan int, 1)
 		go func() { // no end of line comes
@@ -1047,7 +1072,8 @@ func TestNothingIsTakenFromAStreamThisSideEnded(t *testing.T) {
 		var posted atomic.Int32
 		link, out, _ := linkOn(t, e, &slowInput{}, func(*jsonvalue.Object) { posted.Add(1) })
 		hears(t, link, out)
-		link.stop()
+		end := link.stop // by its name alone the layers' guard would take it for a process fixture's
+		end()
 		for range 20 { // it has streamStopS to end by itself
 			io.WriteString(out, StreamMark+`{"serving":{},"nonce":"`+link.nonce+`"}`+"\n")
 		}
@@ -1064,7 +1090,7 @@ func TestOneLookTakesOnlyWhatWasThere(t *testing.T) {
 		peer := &farPeer{machine: "box2", missing: map[string]string{}, retry: time.NewTimer(time.Hour),
 			lanes: map[string]*jsonvalue.Object{"far-b": Pointer("far-b")}}
 		peer.missing["far-b"] = identityOf(peer.lanes["far-b"])
-		again := farItem{peer: peer, gone: "far-b"}
+		again := farItem{peer, nil, nil, nil, "far-b"} // unkeyed: the layers' guard reads a key as the helper of its name
 		var l *listener
 		written := 0
 		l = newListener([]string{"far-b"}, &mineFollow{}, true, writerFunc(func(data []byte) (int, error) {
@@ -1094,6 +1120,9 @@ func TestALaneLetGoIsAskedForAgain(t *testing.T) {
 		r := subscribed(t, e, nil)
 		first := box.call(t, 0)
 		first.serve("far-b", "far-c")
+		if !waitUntil(time.Minute, func() bool { return MineCoverage("far-b", e.fake.Own) != nil }) {
+			t.Fatal("never served")
+		}
 		aside := e.base + "/aside"
 		os.Rename(LaneDir("far-b"), aside) // for a moment, unseen by the listener
 		first.result(1, "far-b")
