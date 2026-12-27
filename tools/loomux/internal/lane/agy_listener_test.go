@@ -257,7 +257,8 @@ func TestAnAgyListenerThatCannotServeIsRefusedAndNotStartedAgain(t *testing.T) {
 		e.ps.setRow(4242, nil)
 		check("no process 4242 (the program of your pane")
 		for words, argv := range map[string][]string{"--json is of what a listener writes": {"--json"},
-			"no --consumer-pid": {"--consumer-pid", "77"}} {
+			"no --consumer-pid": {"--consumer-pid", "77"}, "--codex-thread, --generation and --supervise are": {"--codex-thread", "t-1"},
+			"--generation and --supervise are a Codex": {"--generation", "g-1"}, "and --supervise are a Codex listener's": {"--supervise"}} {
 			if code, _, errs := agyRan(t, e, argv...); code != 2 || !strings.Contains(errs, words) {
 				t.Errorf("%v: %d %q", argv, code, errs)
 			}

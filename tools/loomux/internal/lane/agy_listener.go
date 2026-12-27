@@ -67,6 +67,8 @@ func subscribeAgy(args *SubscribeArgs) (int, error) {
 		return 0, argError("--agy pushes to this machine's agy: it is not forwarded")
 	case args.JSON:
 		return 0, argError("--json is of what a listener writes: an --agy listener pushes its events")
+	case args.CodexThread != "" || args.Generation != "" || args.Supervise:
+		return 0, argError("--codex-thread, --generation and --supervise are a Codex listener's: not with --agy")
 	case args.ConsumerPID != 0:
 		return 0, argError("an --agy listener finds the agy it runs below itself: no --consumer-pid")
 	}

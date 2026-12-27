@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -37,6 +38,12 @@ type SubscribeArgs struct {
 	agy *agyListener // that listener, once it runs
 	// ConsumerPID is the process that gets its events, 0 for its parent: it lives as long as that one.
 	ConsumerPID int
+	// CodexThread is the Codex thread its events are pushed to instead of being written (codex_listener.go, #554).
+	CodexThread string
+	// Generation is the pane's record it was started under: it starts only while that is the current one ("": unchecked).
+	Generation string
+	// Supervise keeps such a listener running, as its exits say, instead of being one.
+	Supervise bool
 }
 
 // SubscribeLock is the lock file of who's listener: one per caller pane.
@@ -108,8 +115,14 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if !args.Mine {
 		return 0, argError("subscribe takes --mine (every open lane of yours)")
 	}
+	if err := codexListenerArgs(args); err != nil {
+		return 0, err
+	}
 	if Forwarded != nil {
 		return subscribeForwarded(args)
+	}
+	if args.Supervise {
+		return superviseCodexListener(args)
 	}
 	consumer := int64(args.ConsumerPID)
 	if consumer < 0 || consumer == 1 {
@@ -140,6 +153,18 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return 0, Fail("%s", osErrorText(err))
 	}
+	up := func() {}
+	if args.Generation != "" { // a Codex pane's: neither beside another start nor once that recorded another one
+		if up, err = holdCodexPane(who, time.Now().Add(seconds(codexListenerUpS))); err != nil {
+			return 0, err
+		}
+		defer up()
+		if !codexCurrent(who, args.Generation) {
+			fmt.Fprintf(stderr, "%s subscribe: a later start of your pane (%s) recorded another listener: start none (exit %d).\n",
+				Tool, who, ReplacedExit)
+			return ReplacedExit, nil
+		}
+	}
 	release, err := replaceListener(path, marker, who)
 	if err != nil {
 		return 0, err
@@ -165,8 +190,15 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 			"was started", consumer) // read again now that they are watched: one that ended before would not be reported
 	}
 	out := subscribeOut()
-	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, subscribeClosed(out))
-	l.served, l.watch.mine.rebound = served, l.farMoved
+	var gone <-chan struct{}
+	var push func(event) error
+	if args.CodexThread == "" {
+		gone = subscribeClosed(out)
+	} else { // it writes nothing: only a push that fails, or its consumer's end, ends it
+		push = codexPush(args.CodexThread, codexLog(who, args.Generation))
+	}
+	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, gone)
+	l.served, l.watch.mine.rebound, l.push = served, l.farMoved, push
 	atStop(l.far.unmark)
 	if args.agy != nil {
 		if err := args.agy.up(l, who); err != nil {
@@ -176,6 +208,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
 	}
+	up()
 	return l.run()
 }
 

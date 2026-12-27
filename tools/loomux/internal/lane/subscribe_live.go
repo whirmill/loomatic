@@ -406,6 +406,7 @@ func pollExit(p liveProcess) {
 type statusListeners struct {
 	order []string
 	found map[string]*listenerMark
+	kept  map[string]int64 // the supervisors of those that push to a Codex thread (#554)
 }
 
 // of is pane's live listener as a status row holds it: its pid and its consumer's; nil for none, or no pane here.
@@ -420,11 +421,38 @@ func (s *statusListeners) of(pane string) any {
 		}
 		m = LiveListener(pane)
 		s.found[pane], s.order = m, append(s.order, pane)
+		if pid := supervisorOf(m); pid != 0 {
+			if s.kept == nil {
+				s.kept = map[string]int64{}
+			}
+			s.kept[pane] = pid
+		}
 	}
 	if m == nil {
 		return nil
 	}
-	return jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
+	row := jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
+	if pid := s.kept[pane]; pid != 0 {
+		row.Set("supervisor_pid", pid)
+	}
+	return row
+}
+
+// supervisorOf is the process that keeps m's listener running (codex_listener.go); 0 for none.
+func supervisorOf(m *listenerMark) int64 {
+	if m == nil {
+		return 0
+	}
+	rows, _ := processRows(m.listener.pid)
+	parent := rows[m.listener.pid].parent
+	if parent <= 1 || listeningThread(rows[m.listener.pid].command) == "" {
+		return 0
+	}
+	rows, _ = processRows(parent)
+	if !listens.MatchString(rows[parent].command) || !contains(strings.Fields(rows[parent].command), "--supervise") {
+		return 0
+	}
+	return parent
 }
 
 // follow is whether pane's live listener follows lane now (listenerOn): the row's `listener` only says that pane has one.
@@ -453,6 +481,10 @@ func (s *statusListeners) lines() []string {
 				pane, m.listener.pid, m.consumer.pid)
 			if away := streamedLanes(pane); len(away) > 0 {
 				line += " and, on other machines, " + strings.Join(away, ", ")
+			}
+			if pid := s.kept[pane]; pid != 0 {
+				line += fmt.Sprintf("; it queues their events in that pane's Codex thread (`kill %d`, its supervisor, stops it)",
+					pid)
 			}
 			lines = append(lines, line)
 		}
