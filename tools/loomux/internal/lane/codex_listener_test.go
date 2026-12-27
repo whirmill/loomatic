@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -207,13 +208,16 @@ func TestAnEarlierCodexListenerNeverTakesThePaneOfALaterOne(t *testing.T) {
 		}
 		os.Remove(marker)
 		recorded(t, e, "g-1", 0) // the pane's: it holds the lock until it is up, and no longer
-		held := false
-		anyExited = func(...liveProcess) <-chan struct{} { held = codexPaneHeld(e) && !exists(marker); return gone }
+		var held atomic.Bool
+		anyExited = func(...liveProcess) <-chan struct{} {
+			held.Store(codexPaneHeld(e) && !exists(marker))
+			return gone
+		}
 		e.ps.setRow(6311, nil)
 		r = e.background(earlier...)
 		time.Sleep(time.Second) // sleep virtual: it is up by then
-		if !held || !exists(marker) || codexPaneHeld(e) {
-			t.Errorf("on its way up it held the lock: %v; up: %v; held still: %v", held, exists(marker), codexPaneHeld(e))
+		if !held.Load() || !exists(marker) || codexPaneHeld(e) {
+			t.Errorf("on its way up it held the lock: %v; up: %v; held still: %v", held.Load(), exists(marker), codexPaneHeld(e))
 		}
 		end()
 		r.wait(t, time.Minute)
