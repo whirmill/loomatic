@@ -161,19 +161,11 @@ func stopGuardProcesses(until time.Time) func() {
 
 // stopReason is why this stop is blocked, "" to let it through.
 func stopReason(payload *stopPayload, command func(who string) string) string {
-	if os.Getenv("REX_BLOCK") == "" && (os.Getenv("HERDR_ENV") != "1" || os.Getenv("HERDR_PANE_ID") == "") {
+	who := hookCaller()
+	if who == "" {
 		return ""
 	}
-	if lane, inside := shared.LaneCaller(nil); inside {
-		if sub, _ := CoordinatorLane(lane); sub == nil { // a worker or an advisor lane
-			return ""
-		}
-	}
-	who, err := CallerName(nil, nil)
-	if err != nil {
-		return ""
-	}
-	lanes := uncoveredLanes(who, payload)
+	lanes := uncoveredLanes(who, payload, func(int64) bool { return true })
 	stamp := stopGuardStamp(who)
 	if len(lanes) == 0 {
 		os.Remove(stamp) // the spell is over: the same lanes uncovered again later are told again
@@ -191,15 +183,33 @@ func stopReason(payload *stopPayload, command func(who string) string) string {
 	return reason
 }
 
+// hookCaller is the pane a harness's hook runs for, by its variables; "" outside Rex and Herdr and in a lane that has no
+// lanes of its own (a worker's or an advisor's).
+func hookCaller() string {
+	if os.Getenv("REX_BLOCK") == "" && (os.Getenv("HERDR_ENV") != "1" || os.Getenv("HERDR_PANE_ID") == "") {
+		return ""
+	}
+	if lane, inside := shared.LaneCaller(nil); inside {
+		if sub, _ := CoordinatorLane(lane); sub == nil {
+			return ""
+		}
+	}
+	who, err := CallerName(nil, nil)
+	if err != nil {
+		return ""
+	}
+	return who
+}
+
 // uncoveredLanes are who's open lanes (MineLanes) with an outcome still to come that nothing armed here follows.
-func uncoveredLanes(who string, payload *stopPayload) []string {
+func uncoveredLanes(who string, payload *stopPayload, wakes func(pid int64) bool) []string {
 	panes := []string{who}
 	if pane := CoordinatorPane(); pane != "" && pane != who {
 		panes = append(panes, pane)
 	}
 	var lanes []string
 	for _, lane := range MineLanes(panes) {
-		if !outcomeDelivered(lane, who) && !stopCovered(lane, who, payload) {
+		if !outcomeDelivered(lane, who) && !stopCovered(lane, who, payload, wakes) {
 			lanes = append(lanes, lane)
 		}
 	}
@@ -229,27 +239,31 @@ func outcomeDelivered(lane, who string) bool {
 // really alive (MineCoverage), its wait or watch on the lane (for a lane of another machine, the local process that
 // forwards it, the listener's stream included: that machine is never asked), or a
 // background task of the session still running one (its pid marker may not be written yet when the turn ends at once). One
-// that is settling counts: it is about to end, which wakes the session.
-func stopCovered(lane, who string, payload *stopPayload) bool {
+// that is settling counts: it is about to end, which wakes the session. wakes is whether a process's end reaches the session
+// asked about.
+func stopCovered(lane, who string, payload *stopPayload, wakes func(pid int64) bool) bool {
 	for _, task := range payload.Tasks {
 		if (task.Status == "running" || task.Status == "") && task.Command != "" && WaitsOn(task.Command, lane) {
 			return true
 		}
 	}
-	if MineCoverage(lane, who) != nil {
+	if mine := MineCoverage(lane, who); mine != nil && wakes(mine.PID) {
 		return true
 	}
+	waits := func(marker string) bool {
+		wait := RunningWait(marker, lane)
+		return wait != nil && wakes(wait.PID)
+	}
 	if meta, err := LaneMeta(lane); err == nil {
-		if RunningWait(filepath.Join(meta, WaitPrefix+who+".pid"), lane) != nil ||
-			RunningWait(filepath.Join(meta, WatchPrefix+who+".pid"), lane) != nil {
+		if waits(filepath.Join(meta, WaitPrefix+who+".pid")) || waits(filepath.Join(meta, WatchPrefix+who+".pid")) {
 			return true
 		}
 	}
 	// the markers that name no caller in their file name: a watch's says who armed it, when it knows
-	if watch := RunningWatch(StatePath(lane, ".watch"), lane); watch != nil && (watch.By == "" || watch.By == who) {
+	if watch := RunningWatch(StatePath(lane, ".watch"), lane); watch != nil && (watch.By == "" || watch.By == who) && wakes(watch.PID) {
 		return true
 	}
-	return RunningWait(StatePath(lane, ".pid"), lane) != nil
+	return waits(StatePath(lane, ".pid"))
 }
 
 // stopGuardStamp is where the guard keeps the last block of who's pane (a dot name, never a lane's).

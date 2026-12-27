@@ -36,6 +36,8 @@ type SubscribeArgs struct {
 	AsName *string
 	// Agy pushes its events to the agy conversation its environment names instead of writing them (agy_listener.go, #555).
 	Agy bool
+	// rewake is the hook's run it is, ending at its first batch (rewake.go, #587); nil for any other listener.
+	rewake *rewake
 	// ConsumerPID is the process that gets its events, 0 for its parent: it lives as long as that one.
 	ConsumerPID int
 	// CodexThread is the Codex thread its events are pushed to instead of being written (codex_listener.go, #554).
@@ -163,7 +165,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	mark, err := newListenerMark(who, consumer, args.Agy) // refused before an earlier listener is told to stop
+	mark, err := newListenerMark(who, consumer, args.Agy || args.rewake != nil) // refused before an earlier listener is told to stop
 	if err != nil {
 		return 0, err
 	}
@@ -182,7 +184,18 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 			return ReplacedExit, nil
 		}
 	}
-	release, lost, err := replaceListener(path, marker, who)
+	var yields func(earlier *listenerMark) bool
+	if args.rewake != nil {
+		rows, ok := processRows()
+		if !ok {
+			return 0, Fail("refused: ps does not answer; nothing was started")
+		}
+		if hosted(rows, consumer, mark.pane.pid) {
+			return 0, errNotOurs
+		}
+		yields = func(earlier *listenerMark) bool { return earlier.consumer.same(mark.consumer) }
+	}
+	release, lost, err := replaceListener(path, marker, who, yields)
 	if err != nil {
 		return 0, err
 	}
@@ -193,7 +206,9 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		number, _ := sig.(syscall.Signal)
 		releaseMarker(marker)     // its own only: a newer listener may run by now
 		code := 128 + int(number) // no `end` line: its lanes are still open
-		if over.Load() {
+		if args.rewake != nil {
+			code = args.rewake.done() // the lock is still held
+		} else if over.Load() {
 			code = 0
 		} else if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
 			code = ReplacedExit
@@ -227,16 +242,29 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	out := subscribeOut()
 	var gone <-chan struct{}
 	var push func(event) error
-	if kept == nil {
+	switch {
+	case args.rewake != nil:
+		gone, push = args.rewake.end, args.rewake.push
+	case kept == nil:
 		gone = subscribeClosed(out)
-	} else { // it writes nothing: only a push that fails, or its consumer's end, ends it
+	default: // it writes nothing: only a push that fails, or its consumer's end, ends it
 		push = kept.push(target, kept.log(who, args.Generation))
 	}
 	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, gone)
 	l.served, l.watch.mine.rebound, l.push = served, l.farMoved, push
 	atStop(l.far.unmark)
+	if args.rewake != nil {
+		if err := args.rewake.up(l, who); err != nil {
+			return 0, err
+		}
+		defer args.rewake.done()
+	}
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
+	}
+	if args.rewake != nil {
+		args.rewake.armed = true
+		os.Remove(unarmedStamp(who)) // why it could not is news again
 	}
 	up()
 	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {

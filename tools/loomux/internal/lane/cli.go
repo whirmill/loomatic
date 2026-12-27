@@ -470,6 +470,9 @@ func Main(argv []string, backend string) int {
 		// asks the multiplexer (AdvisorRefusal)
 		return StopGuardMain(argv[1:])
 	}
+	if len(argv) > 0 && argv[0] == RewakeCommand { // Claude Code's asyncRewake hook (#587): as above, and no usage error's exit 2
+		return RewakeMain(argv[1:])
+	}
 	if err := loadConfig(); err != nil { // Python's import-time ValueError: its traceback ends with this line
 		fmt.Fprintln(stderr, err)
 		return 1
