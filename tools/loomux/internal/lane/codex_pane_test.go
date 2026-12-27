@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
@@ -140,6 +141,9 @@ func TestASharedCodexWhosePaneCannotBeToldIsRefused(t *testing.T) {
 		foreign := foreignPane(e)
 		second := func() { e.ps.setRow(6400, &processRow{6399, 6400, 6400, 840, "codex resume"}) }
 		lanes := func() int { return len(LaneRecords(".lane")) }
+		ended := make(chan struct{}) // a listener that is not refused ends at once: the test fails, it does not hang
+		close(ended)
+		anyExited = func(...liveProcess) <-chan struct{} { return ended } // restored with the engine's
 		for _, item := range []struct {
 			name, pane, why, fix string
 			change               func()
@@ -205,28 +209,28 @@ func TestOnlyASharedAppServersCommandLosesItsPaneVariable(t *testing.T) {
 		self := int64(os.Getpid())
 		const server = "/home/u/.codex/bin/codex app-server --listen unix://"
 		for _, item := range []struct {
-			name   string
-			shared bool
-			rows   map[int64]processRow // above the command (its parent is 6101); its pane's program is 4242
-			asked  []string             // of the multiplexer
+			name    string
+			shared  bool
+			rows    map[int64]processRow // above the command (its parent is 6101); its pane's program is 4242
+			unasked bool                 // the processes alone tell
 		}{
 			{"an embedded Codex", false, map[int64]processRow{6101: {codexPID, 6101, codexPID, 990, "zsh -c lane"},
-				codexPID: {4242, codexPID, codexPID, 850, "codex --no-daemon"}}, nil},
+				codexPID: {4242, codexPID, codexPID, 850, "codex --no-daemon"}}, true},
 			{"an embedded Codex by its default", false, map[int64]processRow{6101: {codexPID, 6101, codexPID, 990, "zsh -c lane"},
-				codexPID: {4242, codexPID, codexPID, 850, "codex"}}, nil},
-			{"another harness", false, map[int64]processRow{6101: {4242, 6101, 6101, 990, "claude"}}, nil},
+				codexPID: {4242, codexPID, codexPID, 850, "codex"}}, true},
+			{"another harness", false, map[int64]processRow{6101: {4242, 6101, 6101, 990, "claude"}}, true},
 			{"a harness that is no Codex below one that serves it", false, map[int64]processRow{6101: {6102, 6101, 6101, 990, "claude"},
-				6102: {4242, 6102, 6102, 980, "codex mcp-server"}}, nil},
+				6102: {4242, 6102, 6102, 980, "codex mcp-server"}}, true},
 			{"a program's own app-server in the pane", false, map[int64]processRow{6101: {6102, 6101, 6101, 990, "zsh -c lane"},
-				6102: {6103, 6102, 6102, 980, "codex app-server"}, 6103: {4242, 6103, 6103, 970, "nvim"}}, nil},
+				6102: {6103, 6102, 6102, 980, "codex app-server"}, 6103: {4242, 6103, 6103, 970, "nvim"}}, false},
 			{"a pane whose multiplexer a Codex started", false, map[int64]processRow{6101: {4242, 6101, 6101, 990, "claude"},
 				4242: {6102, 4242, 6101, 800, "zsh"}, 6102: {appServerPID, 6102, -1, 780, "rex server"},
-				appServerPID: {1, appServerPID, -1, 700, server}}, nil},
+				appServerPID: {1, appServerPID, -1, 700, server}}, false},
 			{"the shared app-server", true, map[int64]processRow{6101: {appServerPID, 6101, -1, 990, "zsh -c lane"},
-				appServerPID: {1, appServerPID, -1, 700, server}, codexPID: {4242, codexPID, codexPID, 850, "codex"}}, nil},
+				appServerPID: {1, appServerPID, -1, 700, server}, codexPID: {4242, codexPID, codexPID, 850, "codex"}}, false},
 			{"the shared app-server below a pane's program", true, map[int64]processRow{6101: {appServerPID, 6101, -1, 990, "zsh -c lane"},
 				appServerPID: {codexPID, appServerPID, -1, 860, "codex -c a=b app-server --listen=unix://"},
-				codexPID:     {4242, codexPID, codexPID, 850, "codex"}}, nil},
+				codexPID:     {4242, codexPID, codexPID, 850, "codex"}}, false},
 		} {
 			for pid := range e.ps.rows {
 				e.ps.setRow(pid, nil)
@@ -249,6 +253,14 @@ func TestOnlyASharedAppServersCommandLosesItsPaneVariable(t *testing.T) {
 			}
 			if calls := e.fake.callList(); !item.shared && len(calls) != 0 {
 				t.Errorf("%s: it asked for %v", item.name, calls)
+			}
+			if item.unasked { // not even its pane, which the multiplexer need not know
+				resetCtx()
+				LauncherBackend = e.name
+				t.Setenv(paneEnvOf[e.name], "w8:p8")
+				if callerPane("status", false); codexOwn.shared || os.Getenv(paneEnvOf[e.name]) != "w8:p8" {
+					t.Errorf("%s: its pane was looked for: %+v", item.name, codexOwn)
+				}
 			}
 		}
 	})
@@ -313,6 +325,27 @@ func TestAHerdrStartFromASharedCodexWithAnotherSessionsVariables(t *testing.T) {
 	run := command("start", "lane-x", "--kind", "claude", "--share-cwd")
 	run.Env = append(run.Env, "HERDR_PANE_ID=w8:p8", "CLAUDE_CODE_SESSION_ID=claude-1")
 	coordinatorOf(t, run, l.lanes(), "w1:p1")
+}
+
+// A pane that carries the thread's session but runs no Codex on the shared app-server was passed over: OwnPane does not
+// go back to it.
+func TestTheHerdrPaneOfASharedCodexIsTheOneSettled(t *testing.T) {
+	osTest(t, "a herdr script")
+	bin := t.TempDir()
+	writeScript(t, bin+"/herdr", `#!/bin/sh
+echo '{"result": {"panes": [{"pane_id": "w1:p1"}, {"pane_id": "w1:p7", "agent_session": {"value": "t-1"}}]}}'
+`)
+	t.Setenv("PATH", gokit.SystemPath(bin))
+	t.Setenv("CODEX_THREAD_ID", "t-1")
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	t.Cleanup(resetCtx)
+	for pane, own := range map[string]codexPane{"w1:p1": {shared: true, pane: "w1:p1"}, "w1:p7": {}} {
+		resetCtx()
+		codexOwn = own
+		if found, err := newBackend("herdr").OwnPane(); err != nil || found.Value("pane_id") != pane {
+			t.Errorf("%+v: %v %v, want %s", own, found, err, pane)
+		}
+	}
 }
 
 // coordinatorOf runs a start of lane-x as the app-server does: its listener and its record are for pane.
