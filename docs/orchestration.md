@@ -559,8 +559,8 @@ it wrote on stderr. The command is the listener above ending at its first batch:
   [turn-end guard](#the-turn-end-guard) stays, and the wait is a background `lane watch --mine`. Like the guard, the hook
   does nothing outside Rex and Herdr or in a worker or advisor lane.
 - **Armed by** each turn's end (`Stop`), a session's start (`SessionStart`: a wait dies with its session, so `--resume` arms
-  a new one) and, within a long turn, a shell call whose input names `lane start` or `lane send` (`PostToolUse` on `^Bash$`;
-  the hook's shell drops every other call).
+  a new one) and, within a long turn, a shell call whose hook payload, the call or its output, names `lane start` or `lane
+  send` (`PostToolUse` on `^Bash$`; the hook's shell drops every other call).
 - **It ends silently (exit 0)** when it has nothing to wait for or another wait serves: no open lane has an outcome to come,
   the pane's listener already runs for the same Claude Code, or a `lane watch --mine` runs below that Claude Code. So does a
   stopped one, and any error but the one under the fallback.
