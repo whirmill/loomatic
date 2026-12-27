@@ -510,6 +510,9 @@ func TestAThreadThatLosesThePaneIsTold(t *testing.T) {
 		e.ps.setRow(supervisor, nil) // the listener alone
 		start("t-2")
 		told("from a listener with no supervisor", "t-1", "t-2", "t-1")
+		recordedFor(t, e, "t-2", "g-7", 0) // its own listener is an earlier start's by now
+		start("t-2")
+		told("its own listener replaced", "t-1", "t-2", "t-1")
 		down = true
 		start("t-1")
 		if log := fileText(CodexListenerLog(e.fake.Own)); !strings.Contains(log, "the thread that lost the pane was not told: codex queue exit 1") ||
