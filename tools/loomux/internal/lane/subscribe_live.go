@@ -216,7 +216,7 @@ func newListenerMark(who string, consumer int64, below bool) (*listenerMark, err
 	refused := func(why string, args ...any) (*listenerMark, error) {
 		return nil, Fail("refused: %s; nothing was started", fmt.Sprintf(why, args...))
 	}
-	program, err := Named(LauncherBackend).ShellPID(who)
+	program, err := Named(LauncherBackend).ShellPID(who, nil)
 	if err != nil {
 		return refused("%s does not say which program your pane (%s) runs (%s), so nothing could tell whether a "+
 			"listener still serves it", LauncherLabel(), who, errText(err))
@@ -318,26 +318,28 @@ func hostsHarness(command string) bool {
 
 // replaceListener takes who's listener lock at lock: an earlier listener of who's, named by marker, is told to stop
 // and its end waited for. What it had not told yet is in the lanes' records, past the caller's cursor: this one tells
-// it. Only a process that is that listener is signalled, and never its group (it may be the harness's).
-func replaceListener(lock, marker, who string) (func(), error) {
+// it. Only a process that is that listener is signalled, and never its group (it may be the harness's). It returns the
+// lock's release and the Codex thread the earlier one pushed to ("" for none, or no earlier one).
+func replaceListener(lock, marker, who string) (func(), string, error) {
 	deadline := time.Now().Add(seconds(subscribeReplaceS))
 	earlier, looked := liveProcess{}, listenerMark{} // the one told to stop; the marker looked at, once each
+	lost := ""                                       // the Codex thread the one told to stop pushed to
 	var again time.Time                              // when to ask a ps that did not answer again
 	for {
 		taken, release, err := claim(lock)
 		if err != nil {
-			return nil, Fail("%s", osErrorText(err))
+			return nil, "", Fail("%s", osErrorText(err))
 		}
 		if taken {
 			os.Remove(ReplacedMarker(marker))
-			return release, nil
+			return release, lost, nil
 		}
 		if !time.Now().Before(deadline) {
 			name := "it names no running process"
 			if earlier.pid != 0 {
 				name = fmt.Sprintf("pid %d", earlier.pid)
 			}
-			return nil, Fail("refused: the earlier listener of your pane (%s; %s) did not end within %s s: one per "+
+			return nil, "", Fail("refused: the earlier listener of your pane (%s; %s) did not end within %s s: one per "+
 				"caller; nothing was started", who, name, jsonvalue.FormatG(subscribeReplaceS))
 		}
 		if m := readListener(marker, who); m != nil && *m != looked && !time.Now().Before(again) {
@@ -348,7 +350,7 @@ func replaceListener(lock, marker, who string) (func(), error) {
 				again = time.Now().Add(time.Second)
 			}
 			if ok && m.runs(rows) {
-				earlier = m.listener
+				earlier, lost = m.listener, listeningThread(rows[m.listener.pid].command)
 				writeJSON(ReplacedMarker(marker), jsonvalue.NewObject("pid", earlier.pid, "by", os.Getpid()))
 				sysKill(int(earlier.pid), syscall.SIGTERM)
 			}

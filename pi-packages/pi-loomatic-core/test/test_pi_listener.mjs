@@ -272,7 +272,68 @@ test("exit 5 is never restarted, a lane start included", async () => {
 	assert.equal(pi.sent.length, 1);
 });
 
-test("a refusal is said once and not restarted; the next lane start tries again", async () => {
+/** What a bash command (or another tool) of Pi's would inherit, called and ended as Pi does. */
+async function marked(pi, command, { tool = "bash", id = "call-1", end = true } = {}) {
+	await pi.fire("tool_call", { toolName: tool, toolCallId: id, input: { command } });
+	const told = process.env.LOOMATIC_PI_LISTENER;
+	if (end) await pi.fire("tool_execution_end", { toolName: tool, toolCallId: id });
+	return told;
+}
+const told = () => process.env.LOOMATIC_PI_LISTENER;
+
+test("a bash call that starts a lane, and only it, is told that this very Pi listens next", async () => {
+	process.env.LOOMATIC_PI_LISTENER = "1:1"; // another Pi's, inherited
+	const { pi } = await listening();
+	assert.equal(told(), undefined);
+	const [pid, since] = (await marked(pi, "cd x && lane start lane-b", { end: false })).split(":").map(Number);
+	assert.equal(pid, process.pid);
+	assert.ok(Math.abs(since - (Date.now() / 1000 - process.uptime())) <= 5, `started at ${since}`);
+	await marked(pi, "lane reroute lane-c", { id: "call-2", end: false });
+	await pi.fire("tool_execution_end", { toolName: "bash", toolCallId: "call-1" });
+	assert.ok(told(), "another start still runs");
+	await pi.fire("tool_execution_end", { toolName: "bash", toolCallId: "call-2" });
+	assert.equal(told(), undefined, "nothing after them inherits it");
+	assert.equal(await marked(pi, "./start-lanes.sh"), undefined, "a script that ends in `exec lane start`");
+	assert.equal(await marked(pi, "lane start lane-b", { tool: "job_run" }), undefined, "another tool");
+	await pi.fire("user_bash", { command: "lane start lane-b" });
+	assert.equal(told(), undefined, "the user's own start: looked at only when Pi next works");
+	await marked(pi, "lane start lane-b", { end: false });
+	await pi.fire("session_shutdown");
+	assert.equal(told(), undefined, "the session ended");
+});
+
+test("a print Pi tells a lane start nothing", async () => {
+	const pi = makePi({ mode: "print" });
+	await pi.fire("session_start");
+	assert.equal(await marked(pi, "lane start lane-b"), undefined);
+});
+
+test("a listener that is refused, or replaced, is not said to come next", async () => {
+	const pi = makePi();
+	await pi.fire("session_start");
+	(await call("subscribe")).exit(1, "", "lane subscribe: refused: no harness in the foreground");
+	await pi.got(1);
+	assert.equal(await marked(pi, "lane start lane-b"), undefined, "refused at the session's start");
+	await pi.bash("lane start lane-b");
+	const second = await call("subscribe", 2);
+	second.say(resync());
+	await until(() => pi.waits.length === 1, "the second listener's first line");
+	assert.ok(await marked(pi, "lane start lane-c", { end: false }), "one runs again");
+	second.exit(5, "", "a newer listener took over");
+	await until(() => told() === undefined, "the replacement");
+	await pi.fire("tool_execution_end", { toolName: "bash", toolCallId: "call-1" });
+	assert.equal(await marked(pi, "lane start lane-d"), undefined, "replaced: none is started again");
+});
+
+test("a listener that keeps failing is not said to come next", async () => {
+	const { pi, listener } = await listening();
+	listener.exit(143);
+	for (let n = 2; n <= 4; n++) (await call("subscribe", n)).exit(143);
+	await pi.got(1);
+	assert.equal(await marked(pi, "lane start lane-b"), undefined);
+});
+
+test("a refusal is not restarted; the next lane start tries again, and a refusal of that one is said too", async () => {
 	const pi = makePi();
 	await pi.fire("session_start");
 	(await call("subscribe")).exit(1, "", "lane subscribe: refused: no harness in the foreground");
@@ -283,7 +344,9 @@ test("a refusal is said once and not restarted; the next lane start tries again"
 	await pi.bash("lane start lane-b");
 	(await call("subscribe", 2)).exit(1, "", "lane subscribe: refused: no harness in the foreground");
 	await staysDown(2);
-	assert.equal(pi.sent.length, 1, "said once");
+	const again = await pi.got(2);
+	assert.match(again.content, /did not start: lane subscribe: refused: no harness/);
+	assert.equal(again.options.triggerTurn, true, "that lane has no listener: Pi is woken");
 });
 
 test("exit 1 without `refused:` is a failure like any other", async () => {
@@ -617,7 +680,7 @@ test("a listener that ran long enough starts the restarts' count again", async (
 	await staysDown(4);
 });
 
-test("without a `lane` command nothing is started again and it is said once", async () => {
+test("without a `lane` command nothing is started again and each lane start is told so once", async () => {
 	const lane = path.join(localBin, "lane");
 	renameSync(lane, `${lane}.away`);
 	process.env.PATH = path.join(base, "empty");
@@ -630,7 +693,8 @@ test("without a `lane` command nothing is started again and it is said once", as
 		await staysDown(0);
 		await pi.bash("lane start lane-b");
 		await staysDown(0);
-		assert.equal(pi.sent.length, 1);
+		assert.equal(await marked(pi, "lane start lane-c"), undefined, "none comes next");
+		assert.equal((await pi.got(2)).options.triggerTurn, true);
 	} finally {
 		renameSync(`${lane}.away`, lane);
 	}

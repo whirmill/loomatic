@@ -78,7 +78,7 @@ func SendOrWait(args *SendArgs) (int, error) {
 	clearCall()
 	who, err := CallerName(CallerEnv(), args.AsName)
 	if err != nil {
-		return 0, argError("%s", errText(err))
+		return 0, callerRefusal(err)
 	}
 	var remote *jsonvalue.Object
 	if Forwarded == nil && LaneName.MatchString(args.Lane) {

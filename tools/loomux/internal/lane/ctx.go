@@ -93,7 +93,7 @@ func resetCtx() {
 	LeftWorking = false
 	Delivery, Caller, Delivering, Stopping = nil, "default", false, false
 	WatchLines = map[string]string{}
-	Backend, LauncherBackend, Tool, Sub = "", "", "lane", nil
+	Backend, LauncherBackend, Tool, Sub, codexOwn = "", "", "lane", nil, codexPane{}
 	Forwarded, Overlay, ForwardResult, AtStop = nil, "", nil, nil
 	StartTouched, placingToken = false, ""
 	clearCall()

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -165,24 +166,42 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 			return ReplacedExit, nil
 		}
 	}
-	release, err := replaceListener(path, marker, who)
+	release, lost, err := replaceListener(path, marker, who)
 	if err != nil {
 		return 0, err
 	}
-	defer release() // the kernel lets it go with a killed process
+	var over atomic.Bool // its run ended by itself: only the message below may still be under way
 	defer installStop(func(sig os.Signal) {
 		Current.Terminate()
-		runAtStop()
+		runAtStop() // nothing once its run ended
 		number, _ := sig.(syscall.Signal)
-		releaseMarker(marker)
+		releaseMarker(marker)     // its own only: a newer listener may run by now
 		code := 128 + int(number) // no `end` line: its lanes are still open
-		if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
+		if over.Load() {
+			code = 0
+		} else if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
 			code = ReplacedExit
 			fmt.Fprintf(stderr, "%s subscribe: a newer listener of your pane (%s; pid %s) took over: start none (exit %d).\n",
 				Tool, who, jsonvalue.Str(readJSON(replaced).Value("by")), code)
 		}
 		watchStopExit(code)
 	})()
+	// What ends it, last first: its marker, its lock (so that the next listener waits for neither), the message under way,
+	// and only then the handler, without which a stop would leave that message's process behind.
+	var telling chan struct{} // closed at that message's end; nil without one
+	enough := make(chan struct{})
+	defer func() {
+		if telling == nil {
+			return
+		}
+		select {
+		case <-telling:
+		case <-time.After(seconds(codexDrainS)):
+			close(enough)
+			<-telling
+		}
+	}()
+	defer release()             // the kernel lets it go with a killed process
 	defer releaseMarker(marker) // before the lock: never a newer one's
 	served := anyExited(mark.consumer, mark.pane, mark.harness)
 	if rows, ok := processRows(mark.consumer.pid, mark.pane.pid, mark.harness.pid); !ok || !mark.serves(rows) {
@@ -209,7 +228,16 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		return 0, Fail("%s", osErrorText(err))
 	}
 	up()
-	return l.run()
+	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {
+		telling = make(chan struct{})
+		go func() {
+			defer close(telling)
+			tellReplacedThread(who, lost, args.Generation, enough)
+		}()
+	}
+	code, err := l.run()
+	over.Store(err == nil && code == 0)
+	return code, err
 }
 
 // listener is one running `lane subscribe --mine`.
@@ -403,7 +431,12 @@ func (l *listener) track(lane string) (*Tracker, error) {
 		h.send = view.sendIDText() + jsonvalue.Str(view.RecordSent())
 	}
 	h.count(tracker)
-	tracker.Told = func(verdict Verdict) bool { return h.told(tracker, verdict) }
+	tracker.Told = func(verdict Verdict) bool {
+		if verdict.Kind == OutcomeGone && closedBy(lane, w.Who) {
+			return true // its caller is closing it: nothing to tell, unless that close fails (judged again at the backstop)
+		}
+		return h.told(tracker, verdict)
+	}
 	return tracker, nil
 }
 
@@ -421,6 +454,9 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		return
 	}
 	h := l.heard[lane]
+	if verdict.Kind == OutcomeGone && generationOf(StartRecord(lane)) != h.generation {
+		return // closed since it was judged
+	}
 	// the watch's own report of it: its words, its record and cursor staged, a quota error's marker set
 	reported := w.localEvents([]Found{{tracker, verdict}})[0].message
 	w.told, w.order = nil, nil
@@ -532,6 +568,8 @@ func (l *listener) resync(tracker *Tracker) {
 		if tracker.Note != "" {
 			state += " on " + jsonvalue.Quote(cut(tracker.Note, 120))
 		}
+	case tracker.Error == "agent_not_found" && closedBy(lane, l.watch.Who):
+		state = "being closed by you" // gone is told if that close fails, as while the listener runs (track)
 	case tracker.Error == "agent_not_found":
 		waits, state, next = true, "no agent in its pane", Tool+" close "+lane
 	case tracker.Error != "":

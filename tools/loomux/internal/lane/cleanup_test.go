@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/envfiles"
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // closedWriter is fetchWriter's fix-x closed with a commit on feat/x there: the writer, this machine's clone and the
@@ -434,4 +435,41 @@ func TestALaneCleanupIsRefusedInsideAWorkerLane(t *testing.T) {
 		t.Fatal(refused)
 	}
 	w.kept(commit, refused)
+}
+
+// #581: a lane that ran here and was closed has nothing to clean up, which is no failure. A name nobody closed here (a
+// typo), a lane that still runs, a filter that matches nothing and a record that cannot be read are.
+func TestALaneCleanupOfALaneClosedHereExitsZero(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.lane("lane-a", "idle")
+		e.updateStart("lane-a", func(data *jsonvalue.Object) { data.Set("generation", "0a1b") })
+		refused := func(when, said string, argv ...string) {
+			t.Helper()
+			if code, out, errs := e.run(append([]string{"cleanup"}, argv...)...); code != 1 || out != "" || !strings.Contains(errs, said) {
+				t.Errorf("%s: %d %q %q", when, code, out, errs)
+			}
+		}
+		cleaned := func(when string) {
+			t.Helper()
+			if code, out, errs := e.run("cleanup", "lane-a"); code != 0 || errs != "" ||
+				out != "lane-a ran on this machine and is closed: it left no worktree on another one; nothing removed\n" {
+				t.Errorf("%s: %d %q %q", when, code, out, errs)
+			}
+		}
+		refused("still open", "lane-a runs on this machine", "lane-a")
+		if code, out, errs := e.run("close", "lane-a"); code != 0 {
+			t.Fatal(out, errs)
+		}
+		cleaned("closed here")
+		refused("a typo", "no lane lane-b on another machine and no left-behind record of it here", "lane-b")
+		refused("a filter", "no left-behind record of lane-a matching", "lane-a", "--branch", "feat/x")
+		for _, path := range []string{e.statePath("lane-a", ".lane"), PointerPath("lane-a"), PendingPath("lane-a"),
+			LeftBehindDir() + "/0123.json"} {
+			os.MkdirAll(filepath.Dir(path), 0o755)
+			os.WriteFile(path, []byte("{half"), 0o644)
+			refused("unreadable", path+" cannot be read", "lane-a")
+			os.Remove(path)
+		}
+		cleaned("closed here, again")
+	})
 }

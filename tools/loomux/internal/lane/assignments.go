@@ -333,6 +333,11 @@ func RestoreAssignment(directory string, where Instance, prior, snapshot *jsonva
 
 // CallerName is assignments.caller: who reads a target's outcomes (env nil: the process's; asName nil: no --as).
 func CallerName(env shared.Env, asName *string) (string, error) {
+	if env == nil && asName == nil {
+		if err := codexOwn.unknown(); err != nil {
+			return "", err
+		}
+	}
 	rex, herdr := env.Get("REX_BLOCK"), env.Get("HERDR_PANE_ID")
 	terminal := rex
 	if env.Get("HERDR_ENV") == "1" && herdr != "" {

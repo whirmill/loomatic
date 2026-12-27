@@ -7,7 +7,9 @@ package lane
 
 import (
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -42,16 +44,57 @@ func NoNetLine(lanes ...string) string {
 		shared.PaneStateHook.Flag, subject, Tool)
 }
 
+// piListener is the variable Pi's extension (pi-packages/pi-loomatic-core/listener.ts) exports, "<pid>:<start time>" of
+// Pi's own process, only while a bash call that it takes for a lane start runs: it starts a listener once that call ends.
+const piListener = "LOOMATIC_PI_LISTENER"
+
+// listeningPi is the process that variable names; ok false for none, or another value.
+func listeningPi() (liveProcess, bool) {
+	pid, since, found := strings.Cut(os.Getenv(piListener), ":")
+	p, pidErr := strconv.ParseInt(pid, 10, 64)
+	at, sinceErr := strconv.ParseInt(since, 10, 64)
+	return liveProcess{p, at}, found && pidErr == nil && sinceErr == nil && p > 1 && at > 0
+}
+
+// piWillListen is whether the caller's Pi starts a listener that follows lane once this start's command ends: the
+// variable names a live process this one runs below (a helper may have inherited it, and outlived that Pi), and lane is
+// who's.
+func piWillListen(lane, who string) bool {
+	pi, ok := listeningPi()
+	if !ok || !LaneName.MatchString(lane) {
+		return false
+	}
+	if pointer := Pointer(lane); pointer != nil {
+		if !mineOf(pointer, []string{who}) {
+			return false
+		}
+	} else if record := StartRecord(lane); record == nil || !mineHere(record, []string{who}) {
+		return false
+	}
+	rows, ok := processRows()
+	if !ok || !pi.in(rows) {
+		return false
+	}
+	_, below := startedBelow(rows, int64(os.Getpid()), pi.pid)
+	return below
+}
+
 // startGap is a start's line: an owner-facing lane is nobody's to wait on, a --mine watch or live listener of the
-// caller's that follows the new lane covers it, and a reroute that resends the lane's brief next says it after that send (resends).
+// caller's that follows the new lane covers it, as does the one its Pi starts next (piWillListen), and a reroute that
+// resends the lane's brief next says it after that send (resends).
 func startGap(lane string, ownerFacing, resends bool) string {
 	if ownerFacing || resends {
 		return ""
 	}
-	if running := MineCoverage(lane, DeliveryCaller(nil)); running != nil && !running.Settling {
+	who := DeliveryCaller(nil)
+	if running := MineCoverage(lane, who); running != nil && !running.Settling {
 		return ""
 	}
-	return NoNetLine(lane)
+	line := NoNetLine(lane)
+	if line != "" && piWillListen(lane, who) {
+		return ""
+	}
+	return line
 }
 
 // waitGap is an ended wait's line: its lane still works (a checkpoint, a job notice, a timeout; a forwarded wait's

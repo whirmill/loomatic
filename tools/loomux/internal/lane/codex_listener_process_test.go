@@ -22,11 +22,11 @@ import (
 )
 
 // fakeCodexQueue is `codex` for the scene: a queue call logs its thread and message, one line each, then waits while
-// $FAKE_CODEX.hold is there; anything else is a login check.
+// $FAKE_CODEX.hold is there, or $FAKE_CODEX.hold-<thread>; anything else is a login check.
 const fakeCodexQueue = `#!/bin/sh
 [ "$1" = queue ] || { echo "Logged in using ChatGPT"; exit 0; }
 printf '%s|%s\n' "$3" "$(printf '%s' "$5" | tr '\n' ' ')" >> "$FAKE_CODEX"
-while [ -e "$FAKE_CODEX.hold" ]; do sleep 0.05; done
+while [ -e "$FAKE_CODEX.hold" ] || [ -e "$FAKE_CODEX.hold-$3" ]; do sleep 0.05; done
 `
 
 // startedLine is what a start says of the listener it started: its pid and its supervisor's.
@@ -62,7 +62,7 @@ esac
 // program. It returns the output.
 func servedByCodex(t *testing.T, run *exec.Cmd) string {
 	t.Helper()
-	out, err := asCodex(run).CombinedOutput()
+	out, err := asCodex(t, run).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %v\n%s", run.Args, err, out)
 	}
@@ -80,10 +80,15 @@ func fakeCodexIn(t *testing.T, bin string) {
 	writeScript(t, bin+"/ps", strings.ReplaceAll(codexPS, "PS ", ps+" "))
 }
 
-// asCodex is run below a process named codex.
-func asCodex(run *exec.Cmd) *exec.Cmd {
-	served := exec.Command("/bin/sh", append([]string{"-c", `"$@"; exit $?`, "app-server"}, run.Args...)...)
-	served.Args[0], served.Env, served.Dir = "codex", run.Env, run.Dir
+// asCodex is run below a process whose command line is Codex's app-server's: a shell that reads the script app-server.
+func asCodex(t *testing.T, run *exec.Cmd) *exec.Cmd {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/app-server", []byte("shift 2; cd \"$1\"; shift; \"$@\"; exit $?\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	served := exec.Command("/bin/sh", append([]string{"app-server", "--listen", "unix://", run.Dir}, run.Args...)...)
+	served.Args[0], served.Env, served.Dir = "codex", run.Env, dir
 	served.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // on no terminal, as the app-server's daemon
 	return served
 }
@@ -130,7 +135,12 @@ func startedCodex(t *testing.T, out string) (int, int) {
 	}
 	listener, _ := strconv.Atoi(said[1])
 	keeper, _ := strconv.Atoi(said[2])
-	t.Cleanup(func() { syscall.Kill(keeper, syscall.SIGTERM) })
+	t.Cleanup(func() { // waited for: they write below the test's temporary directory
+		syscall.Kill(keeper, syscall.SIGTERM)
+		if !waitUntil(20*time.Second, func() bool { return !processAlive(listener) && !processAlive(keeper) }) {
+			t.Errorf("listener %d or its supervisor %d outlived a stop", listener, keeper)
+		}
+	})
 	return listener, keeper
 }
 
@@ -209,10 +219,14 @@ func parallelScene(t *testing.T, bin string, command func(args ...string) *exec.
 	fakeCodexIn(t, bin)
 	names := []string{"lane-x", "lane-y", "lane-z"}
 	outs := make([]string, len(names))
+	var commands []*exec.Cmd
+	for _, name := range names {
+		commands = append(commands, asCodex(t, command("start", name, "--kind", "claude", "--share-cwd")))
+	}
 	var all sync.WaitGroup
-	for index, name := range names {
+	for index := range names {
 		all.Go(func() {
-			out, err := asCodex(command("start", name, "--kind", "claude", "--share-cwd")).CombinedOutput()
+			out, err := commands[index].CombinedOutput()
 			outs[index] = fmt.Sprint(string(out), err)
 		})
 	}
@@ -293,6 +307,158 @@ func TestHerdrStartsThatRunTogetherShareOneCodexListener(t *testing.T) {
 	l := newLifecycle(t)
 	_, command, codex, _ := codexOnHerdr(t, l)
 	parallelScene(t, l.bin, command, codex)
+}
+
+// takeoverScene: another thread of the app-server starts a lane from the same pane: its listener replaces the first
+// thread's, which is told once, and the events go to the new one.
+func takeoverScene(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) {
+	fakeCodexIn(t, bin)
+	start := func(name, thread string) (int, int) {
+		t.Helper()
+		run := command("start", name, "--kind", "claude", "--share-cwd")
+		run.Env = append(run.Env, "CODEX_THREAD_ID="+thread)
+		return startedCodex(t, servedByCodex(t, run))
+	}
+	first, keeper := start("lane-x", "t-1")
+	second, _ := start("lane-y", "t-2")
+	lines := func(prefix string) int { return strings.Count("\n"+fileText(queue), "\n"+prefix) }
+	if !waitUntil(30*time.Second, func() bool { return lines("t-1|[lane listener] From a program, not the user: another ") == 1 }) {
+		t.Errorf("the first thread was not told:\n%s", fileText(queue))
+	}
+	if !waitUntil(20*time.Second, func() bool { return !processAlive(first) && !processAlive(keeper) }) || !processAlive(second) {
+		t.Error("not one listener is left, the second thread's")
+	}
+	listenedTo(t, lanes, "lane-x")
+	askedIn(t, lanes+"/lane-x/.meta/checkpoints", "whose")
+	if !waitUntil(30*time.Second, func() bool { return lines("t-2|"+codexEventHead+" lane-event question ") == 1 }) ||
+		lines("t-1|") != 1 {
+		t.Errorf("the queue:\n%s", fileText(queue))
+	}
+}
+
+// draining leaves a listener that ended with its message to the thread it replaced still under way (codex queue hangs): the
+// second thread's took the pane of the first's, then their lanes were closed. It returns that listener, its supervisor and
+// the process of the message, and how to start a lane.
+func draining(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) (listener, keeper int, message int64,
+	start func(name, thread string) string) {
+	t.Helper()
+	fakeCodexIn(t, bin)
+	start = func(name, thread string) string {
+		t.Helper()
+		run := command("start", name, "--kind", "claude", "--share-cwd")
+		run.Env = append(run.Env, "CODEX_THREAD_ID="+thread)
+		return servedByCodex(t, run)
+	}
+	startedCodex(t, start("lane-x", "t-1"))
+	os.WriteFile(queue+".hold-t-1", nil, 0o644)          // its events for the second thread are taken
+	t.Cleanup(func() { os.Remove(queue + ".hold-t-1") }) // frees a message left behind
+	listener, keeper = startedCodex(t, start("lane-y", "t-2"))
+	if !waitUntil(30*time.Second, func() bool {
+		rows, _ := psRows()
+		for pid, row := range rows {
+			if row.parent == int64(listener) && strings.Contains(row.command, "queue --thread t-1 ") {
+				message = pid
+			}
+		}
+		return message != 0
+	}) {
+		t.Fatalf("no message to the first thread is under way:\n%s", fileText(queue))
+	}
+	listenedTo(t, lanes, "lane-x")
+	listenedTo(t, lanes, "lane-y")
+	for _, lane := range []string{"lane-x", "lane-y"} {
+		if err := os.Rename(lanes+"/"+lane, filepath.Dir(lanes)+"/closed-"+lane); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !waitUntil(30*time.Second, func() bool {
+		found, _ := filepath.Glob(lanes + "/.watch-mine/subscribe-*.pid")
+		return len(found) == 0
+	}) {
+		logs, _ := filepath.Glob(lanes + "/.watch-mine/codex-*.log")
+		t.Fatalf("it did not end with its last lane:\n%s\n%s", fileText(queue), fileText(strings.Join(logs, "")))
+	}
+	return listener, keeper, message, start
+}
+
+// drainingStartScene: a start of the same thread while its earlier listener ends its message gets a listener of its own, soon.
+func drainingStartScene(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) {
+	earlier, _, message, start := draining(t, bin, queue, lanes, command)
+	began := time.Now()
+	listener, _ := startedCodex(t, start("lane-z", "t-2"))
+	if took := time.Since(began); listener == earlier || took > 12*time.Second {
+		t.Errorf("listener %d (the earlier one: %d) after %v", listener, earlier, took)
+	}
+	if processAlive(earlier) || processAlive(int(message)) {
+		t.Error("the earlier listener or its message still runs")
+	}
+	listenedTo(t, lanes, "lane-z")
+}
+
+// drainingStopScene: a stop while a listener that ended ends its message stops that message too, and is no failure.
+func drainingStopScene(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) {
+	listener, keeper, message, _ := draining(t, bin, queue, lanes, command)
+	if !processAlive(int(message)) {
+		t.Fatal("the message had ended by the stop")
+	}
+	syscall.Kill(listener, syscall.SIGTERM)
+	if !waitUntil(10*time.Second, func() bool { return !processAlive(listener) && !processAlive(keeper) }) {
+		t.Error("the listener or its supervisor outlived the stop")
+	}
+	if !waitUntil(5*time.Second, func() bool { return !processAlive(int(message)) }) {
+		t.Error("its message was left running")
+	}
+	logs, _ := filepath.Glob(lanes + "/.watch-mine/codex-*.log")
+	if len(logs) != 1 || strings.Count(fileText(logs[0]), "listener ended (exit 0)") != 1 ||
+		strings.Count(fileText(logs[0]), "listener ended ") != 1 {
+		t.Errorf("logs %v: %s", logs, fileText(logs[0]))
+	}
+}
+
+func TestAStartOnRexBesideAListenerEndingItsMessageGetsItsOwn(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, _, _ := codexOnRex(t, f)
+	drainingStartScene(t, f.bin, queue, f.lanes, command)
+}
+
+func TestAStartOnHerdrBesideAListenerEndingItsMessageGetsItsOwn(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, _, _ := codexOnHerdr(t, l)
+	unknownSession(t, l)
+	drainingStartScene(t, l.bin, queue, l.lanes(), command)
+}
+
+func TestAStopOnRexOfAListenerEndingItsMessageStopsThat(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, _, _ := codexOnRex(t, f)
+	drainingStopScene(t, f.bin, queue, f.lanes, command)
+}
+
+func TestAStopOnHerdrOfAListenerEndingItsMessageStopsThat(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, _, _ := codexOnHerdr(t, l)
+	unknownSession(t, l)
+	drainingStopScene(t, l.bin, queue, l.lanes(), command)
+}
+
+// unknownSession makes Herdr say nothing of the thread in the caller's pane: it would name one only.
+func unknownSession(t *testing.T, l *lifecycle) {
+	t.Helper()
+	writeJSONFile(t, l.state, map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1",
+		"workspace_id": "w1", "label": "coordinator"}}})
+}
+
+func TestARexThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, _, _ := codexOnRex(t, f)
+	takeoverScene(t, f.bin, queue, f.lanes, command)
+}
+
+func TestAHerdrThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, _, _ := codexOnHerdr(t, l)
+	unknownSession(t, l)
+	takeoverScene(t, l.bin, queue, l.lanes(), command)
 }
 
 // slowStreamSSH stands in front of the fixture's ssh: a listener's calls wait 2 s.

@@ -251,7 +251,7 @@ func CheckpointCommand(text, kind string) error {
 func RecordCheckpoint(text, kind string) error {
 	own, err := OwnPane()
 	if err != nil {
-		if !isLane(err) {
+		if !isLane(err) || codexOwn.why != "" {
 			return err
 		}
 		backend, _ := CurrentBackend()

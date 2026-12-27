@@ -897,3 +897,92 @@ func TestAVerdictItsCallerWasToldDoesNotEndTheTracker(t *testing.T) {
 		}
 	})
 }
+
+// closingMark leaves the mark of a close of lane by who, on machine, run by the process pid (started at 1000).
+func closingMark(t *testing.T, lane, who, machine string, pid int64) string {
+	t.Helper()
+	path := filepath.Join(LaneDir(lane), Meta, closingName)
+	writeJSONFile(t, path, liveProcess{pid, 1000}.record().Set("who", who).Set("machine", machine))
+	return path
+}
+
+// #581: the pane its caller's own close takes down is no `gone`; it is one when that close fails, when the closing
+// process is no longer there, and when another caller closes the lane.
+func TestASubscriberTellsNoGoneOfALaneItsCallerIsClosing(t *testing.T) {
+	own := int64(os.Getpid())
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		panes := map[string]string{}
+		for _, lane := range []string{"lane-a", "lane-b", "lane-c", "lane-d"} {
+			panes[lane], _ = sentWorking(t, e, lane)
+		}
+		mine := closingMark(t, "lane-a", e.fake.Own, "", own)
+		closingMark(t, "lane-b", "w7:p7", "", own)             // another caller's close
+		closingMark(t, "lane-c", e.fake.Own, "", 7777)         // a close that was killed
+		closingMark(t, "lane-d", e.fake.Own, "elsewhere", own) // the same pane id on another machine
+		r := subscribed(t, e, nil)
+		r.await(t, 4, "resync")
+		for _, pane := range panes {
+			e.fake.Vanish(pane)
+		}
+		told := map[string]bool{}
+		for _, gone := range r.await(t, 3, "gone") {
+			told[gone.Lane] = true
+		}
+		if !r.stillRunning(time.Hour) || told["lane-a"] || len(r.events("gone")) != 3 {
+			t.Errorf("closing lane-a: %+v", r.events("gone"))
+		}
+		os.Remove(mine) // that close failed: the lane is still open, with no agent
+		if gone := r.await(t, 4, "gone"); gone[3].Lane != "lane-a" || gone[3].Next != "lane close lane-a" {
+			t.Errorf("after a failed close: %+v", gone)
+		}
+		r.stop(t)
+	})
+}
+
+// A listener that starts while its caller's close is under way (a restart, a stream made again) says so in its first
+// line, which asks nothing, and tells the lane gone only if that close fails.
+func TestASubscriberStartedDuringItsCallersCloseAsksForNoClose(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		paneA, _ := sentWorking(t, e, "lane-a")
+		paneB, _ := sentWorking(t, e, "lane-b")
+		mark := closingMark(t, "lane-a", e.fake.Own, "", int64(os.Getpid()))
+		e.fake.Vanish(paneA)
+		e.fake.Vanish(paneB) // nobody closes this one
+		r := subscribed(t, e, nil)
+		for _, first := range r.await(t, 2, "resync") {
+			if closing := first.Lane == "lane-a"; first.Seen != closing || (first.Next == "lane close "+first.Lane) == closing ||
+				strings.HasPrefix(first.Text, "being closed by you; ") != closing {
+				t.Errorf("%+v", first)
+			}
+		}
+		// sleep virtual: past every backstop
+		time.Sleep(10 * time.Minute)
+		if gone := r.events("gone"); len(gone) != 1 || gone[0].Lane != "lane-b" {
+			t.Errorf("%+v", gone)
+		}
+		os.Remove(mark)
+		r.await(t, 2, "gone")
+		r.stop(t)
+	})
+}
+
+// The mark stands while the pane goes, goes with a close that failed, and is in the archive after one that did not.
+func TestACloseMarksItsLaneOnlyWhileItTakesThePaneDown(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		pane := e.lane("lane-a", "idle")
+		e.statePath("lane-a", ".lane")
+		mark := filepath.Join(LaneDir("lane-a"), Meta, closingName)
+		e.setPane(pane, func(p *fakes.Pane) { p.Agent = strPtr("working") })
+		if code, out, _ := e.run("close", "lane-a"); code == 0 || exists(mark) {
+			t.Errorf("a refused close: %d %s; its mark left %v", code, out, exists(mark))
+		}
+		e.setPane(pane, func(p *fakes.Pane) { p.Agent = strPtr("idle") })
+		code, out, errs := e.run("close", "lane-a")
+		archived, _ := filepath.Glob(filepath.Join(ArchiveDir(), "lane-a-*", Meta, closingName))
+		if code != 0 || len(archived) != 1 || readJSON(archived[0]).Str("who") != e.fake.Own {
+			t.Errorf("%d %s %s: %v", code, out, errs, archived)
+		}
+	})
+}

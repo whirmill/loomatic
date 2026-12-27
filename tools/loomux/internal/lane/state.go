@@ -559,15 +559,26 @@ func appendLive(directory string, armed *fileID, relative, line string) {
 	file.WriteString(line)
 }
 
+// logLine is message as a log's line.
+func logLine(message string) string {
+	return time.Now().Format("2006-01-02 15:04:05") + " " + message + "\n"
+}
+
 // Log appends to a lane log; a log that cannot be written never stops a wait (state.log).
 func Log(path, message string) {
-	line := time.Now().Format("2006-01-02 15:04:05") + " " + message + "\n"
+	line := logLine(message)
 	for directory, armed := range Live {
 		if relative, ok := relativeTo(path, directory); ok {
 			appendLive(directory, armed, relative, line)
 			return
 		}
 	}
+	appendLog(path, line)
+}
+
+// appendLog appends line to a log outside every lane's directory. It reads none of this process's state, so any goroutine
+// may call it; Log, which reads Live, is the main flow's.
+func appendLog(path, line string) {
 	if os.MkdirAll(filepath.Dir(path), 0o777) != nil {
 		return
 	}
