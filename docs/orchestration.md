@@ -559,7 +559,7 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   writes its lines. The new listener tells the thread whose listener it replaced, once: one message, queued as an event is
   and saying that a program wrote it. The events go to another thread now, and `lane wait <lane>` still follows one lane
   from there. It is sent once the new listener is up and only while the pane is still its own, also after `/new` and
-  `/resume`; no start and no event waits for it. Best effort: a failure is logged, and a thread whose listener was not
+  `/resume`; no start and no event waits for it, and a listener that ends stops it after 2 s. Best effort: a failure is logged, and a thread whose listener was not
   running just then (killed, about to be started again) is not told.
 - **One per pane:** `<state dir>/.watch-mine/codex-<pane>.json` records the current supervisor, with a digest of its thread
   and Codex and the generation its start gave it (`--generation`). A supervisor checks it before every run of the listener,

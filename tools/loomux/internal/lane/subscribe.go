@@ -17,7 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -170,22 +170,38 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var telling sync.WaitGroup
-	defer telling.Wait() // last, its marker and lock gone: a message under way is not abandoned (a stop ends it)
-	defer release()      // the kernel lets it go with a killed process
+	var over atomic.Bool // its run ended by itself: only the message below may still be under way
 	defer installStop(func(sig os.Signal) {
 		Current.Terminate()
-		runAtStop()
+		runAtStop() // nothing once its run ended
 		number, _ := sig.(syscall.Signal)
-		releaseMarker(marker)
+		releaseMarker(marker)     // its own only: a newer listener may run by now
 		code := 128 + int(number) // no `end` line: its lanes are still open
-		if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
+		if over.Load() {
+			code = 0
+		} else if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
 			code = ReplacedExit
 			fmt.Fprintf(stderr, "%s subscribe: a newer listener of your pane (%s; pid %s) took over: start none (exit %d).\n",
 				Tool, who, jsonvalue.Str(readJSON(replaced).Value("by")), code)
 		}
 		watchStopExit(code)
 	})()
+	// What ends it, last first: its marker, its lock (so that the next listener waits for neither), the message under way,
+	// and only then the handler, without which a stop would leave that message's process behind.
+	var telling chan struct{} // closed at that message's end; nil without one
+	enough := make(chan struct{})
+	defer func() {
+		if telling == nil {
+			return
+		}
+		select {
+		case <-telling:
+		case <-time.After(seconds(codexDrainS)):
+			close(enough)
+			<-telling
+		}
+	}()
+	defer release()             // the kernel lets it go with a killed process
 	defer releaseMarker(marker) // before the lock: never a newer one's
 	served := anyExited(mark.consumer, mark.pane, mark.harness)
 	if rows, ok := processRows(mark.consumer.pid, mark.pane.pid, mark.harness.pid); !ok || !mark.serves(rows) {
@@ -213,9 +229,15 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	up()
 	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {
-		telling.Go(func() { tellReplacedThread(who, lost, args.Generation) })
+		telling = make(chan struct{})
+		go func() {
+			defer close(telling)
+			tellReplacedThread(who, lost, args.Generation, enough)
+		}()
 	}
-	return l.run()
+	code, err := l.run()
+	over.Store(err == nil && code == 0)
+	return code, err
 }
 
 // listener is one running `lane subscribe --mine`.

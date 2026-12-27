@@ -479,18 +479,23 @@ func newTakeover(t *testing.T, e *engine) *takeover {
 	t.Cleanup(func() { sysKill, anyExited = kill, exited })
 	var mu sync.Mutex
 	var asked []string
-	saved := queueCodex
-	t.Cleanup(func() { queueCodex = saved })
-	queueCodex = func(thread, message string) error {
+	saved, savedUntil := queueCodex, queueCodexUntil
+	t.Cleanup(func() { queueCodex, queueCodexUntil = saved, savedUntil })
+	queueCodexUntil = func(thread, message string, end <-chan struct{}) error {
 		mu.Lock()
 		asked = append(asked, thread+" "+message)
 		mu.Unlock()
-		if thread == "t-1" {
-			time.Sleep(k.slow) // sleep virtual: a codex queue that hangs
-			return k.fails
+		if thread != "t-1" {
+			return nil
 		}
-		return nil
+		select {
+		case <-time.After(k.slow): // sleep virtual: a codex queue that takes its time, or hangs
+			return k.fails
+		case <-end:
+			return errors.New("codex queue was stopped")
+		}
 	}
+	queueCodex = func(thread, message string) error { return queueCodexUntil(thread, message, nil) }
 	k.asked = func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(asked) }
 	return k
 }
@@ -656,6 +661,36 @@ func TestATakeoverThatFailsIsNotTold(t *testing.T) {
 	})
 }
 
+// The message is sent, and logged, beside the listener's own loop, which arms the lanes it finds meanwhile: it touches none
+// of that loop's state.
+func TestTheMessageOfATakeoverSharesNothingWithTheListenersLoop(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.statePath("lane-a", ".lane") // the engine's settings
+		recordedFor(t, e, "t-2", "g-2", 0)
+		saved := queueCodexUntil
+		t.Cleanup(func() { queueCodexUntil = saved })
+		queueCodexUntil = func(string, string, <-chan struct{}) error { return nil }
+		told := make(chan struct{})
+		go func() {
+			defer close(told)
+			for range 300 {
+				tellReplacedThread(e.fake.Own, "t-1", "g-2", nil)
+			}
+		}()
+		for armed := 0; ; armed++ {
+			ArmLive(fmt.Sprint("lane-", armed%50))
+			select {
+			case <-told:
+				if lines := strings.Count(fileText(CodexListenerLog(e.fake.Own)), "told the thread"); lines != 300 || armed == 0 {
+					t.Errorf("%d lines, %d lanes armed", lines, armed)
+				}
+				return
+			default:
+			}
+		}
+	})
+}
+
 // Nobody waits for that message: not the start that takes the pane, nor the events of the listener that sends it.
 func TestATakeoverWaitsForNoMessage(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
@@ -690,16 +725,28 @@ func TestATakeoverWaitsForNoMessage(t *testing.T) {
 		}) {
 			t.Errorf("its events waited: %q", k.asked())
 		}
-		k.end()
+		log := func() string { return fileText(CodexListenerLog(e.fake.Own)) }
 		marker, _ := ListenerMarker(e.fake.Own)
 		lock, _ := SubscribeLock(e.fake.Own)
-		time.Sleep(time.Second) // sleep virtual: its other work ended by then
-		if exists(marker) || !isFree(t, lock) {
-			t.Error("it holds the pane while it ends that message")
+		ends := func(what, says string, within time.Duration) {
+			t.Helper()
+			k.end()
+			began := time.Now()
+			time.Sleep(500 * time.Millisecond) // sleep virtual: its other work ended by then
+			if exists(marker) || !isFree(t, lock) {
+				t.Errorf("%s: it holds the pane while it ends that message", what)
+			}
+			r.wait(t, time.Minute)
+			if took := time.Since(began); r.code != 0 || took > within || !strings.Contains(log(), says) {
+				t.Errorf("%s: it ended in %v: %d %q, log %s", what, took, r.code, r.errs, log())
+			}
 		}
-		if r.wait(t, time.Minute); r.code != 0 || !strings.Contains(fileText(CodexListenerLog(e.fake.Own)), "told the thread") {
-			t.Errorf("it abandoned that message: %d %q", r.code, r.errs)
-		}
+		ends("a message that hangs", "was not told: codex queue was stopped", 3*time.Second)
+		k.slow = 3 * time.Second
+		k.earlier(listenerOfT1, func() {})
+		r = k.listens()
+		time.Sleep(2 * time.Second) // sleep virtual: a second is left of that message
+		ends("a message that takes its time", "told the thread whose listener", 2*time.Second)
 	})
 }
 

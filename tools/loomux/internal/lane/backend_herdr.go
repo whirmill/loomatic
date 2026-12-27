@@ -56,6 +56,14 @@ func runBound(argv []string, timeout float64, env []string) (callResult, error) 
 // call may still hold its pipes): the call's output until its pipes close or the bound, whichever comes first;
 // errCallTimedOut past it, the call killed and reaped. tracked: in Current while it runs, and through finishedCall.
 func boundedRun(argv, env []string, timeout float64, tracked bool) (callResult, error) {
+	return boundedRunUntil(argv, env, timeout, tracked, nil)
+}
+
+// errCallEnded is a call killed as its caller wanted no more of it.
+var errCallEnded = errors.New("stopped")
+
+// boundedRunUntil is boundedRun that also kills and reaps the call once end is closed: errCallEnded.
+func boundedRunUntil(argv, env []string, timeout float64, tracked bool, end <-chan struct{}) (callResult, error) {
 	command := exec.Command(argv[0], argv[1:]...)
 	command.Env = env
 	outRead, outWrite, err := os.Pipe()
@@ -96,19 +104,24 @@ func boundedRun(argv, env []string, timeout float64, tracked bool) (callResult, 
 	}
 	var state *os.ProcessState
 	finished := 0
+	killed := func(why error) (callResult, error) {
+		command.Process.Kill()
+		if state == nil {
+			<-exited
+		}
+		outRead.Close()
+		errRead.Close()
+		return callResult{}, why
+	}
 	for state == nil || finished < 2 {
 		select {
 		case state = <-exited:
 		case <-copied:
 			finished++
 		case <-timer:
-			command.Process.Kill()
-			if state == nil {
-				<-exited
-			}
-			outRead.Close()
-			errRead.Close()
-			return callResult{}, errCallTimedOut
+			return killed(errCallTimedOut)
+		case <-end:
+			return killed(errCallEnded)
 		}
 	}
 	outRead.Close()

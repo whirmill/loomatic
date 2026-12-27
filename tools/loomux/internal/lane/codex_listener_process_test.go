@@ -336,6 +336,117 @@ func takeoverScene(t *testing.T, bin, queue, lanes string, command func(args ...
 	}
 }
 
+// draining leaves a listener that ended with its message to the thread it replaced still under way (codex queue hangs): the
+// second thread's took the pane of the first's, then their lanes were closed. It returns that listener, its supervisor and
+// the process of the message, and how to start a lane.
+func draining(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) (listener, keeper int, message int64,
+	start func(name, thread string) string) {
+	t.Helper()
+	fakeCodexIn(t, bin)
+	start = func(name, thread string) string {
+		t.Helper()
+		run := command("start", name, "--kind", "claude", "--share-cwd")
+		run.Env = append(run.Env, "CODEX_THREAD_ID="+thread)
+		return servedByCodex(t, run)
+	}
+	startedCodex(t, start("lane-x", "t-1"))
+	os.WriteFile(queue+".hold", nil, 0o644)
+	t.Cleanup(func() { os.Remove(queue + ".hold") }) // frees a message left behind
+	listener, keeper = startedCodex(t, start("lane-y", "t-2"))
+	if !waitUntil(30*time.Second, func() bool {
+		rows, _ := psRows()
+		for pid, row := range rows {
+			if row.parent == int64(listener) && strings.Contains(row.command, "queue --thread t-1 ") {
+				message = pid
+			}
+		}
+		return message != 0
+	}) {
+		t.Fatalf("no message to the first thread is under way:\n%s", fileText(queue))
+	}
+	listenedTo(t, lanes, "lane-x")
+	listenedTo(t, lanes, "lane-y")
+	for _, lane := range []string{"lane-x", "lane-y"} {
+		if err := os.Rename(lanes+"/"+lane, filepath.Dir(lanes)+"/closed-"+lane); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !waitUntil(30*time.Second, func() bool {
+		found, _ := filepath.Glob(lanes + "/.watch-mine/subscribe-*.pid")
+		return len(found) == 0
+	}) {
+		t.Fatal("it did not end with its last lane")
+	}
+	return listener, keeper, message, start
+}
+
+// drainingStartScene: a start of the same thread while its earlier listener ends its message gets a listener of its own, soon.
+func drainingStartScene(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) {
+	earlier, _, message, start := draining(t, bin, queue, lanes, command)
+	began := time.Now()
+	listener, _ := startedCodex(t, start("lane-z", "t-2"))
+	if took := time.Since(began); listener == earlier || took > 12*time.Second {
+		t.Errorf("listener %d (the earlier one: %d) after %v", listener, earlier, took)
+	}
+	if processAlive(earlier) || processAlive(int(message)) {
+		t.Error("the earlier listener or its message still runs")
+	}
+	listenedTo(t, lanes, "lane-z")
+}
+
+// drainingStopScene: a stop while a listener that ended ends its message stops that message too, and is no failure.
+func drainingStopScene(t *testing.T, bin, queue, lanes string, command func(args ...string) *exec.Cmd) {
+	listener, keeper, message, _ := draining(t, bin, queue, lanes, command)
+	if !processAlive(int(message)) {
+		t.Fatal("the message had ended by the stop")
+	}
+	syscall.Kill(listener, syscall.SIGTERM)
+	if !waitUntil(10*time.Second, func() bool { return !processAlive(listener) && !processAlive(keeper) }) {
+		t.Error("the listener or its supervisor outlived the stop")
+	}
+	if !waitUntil(5*time.Second, func() bool { return !processAlive(int(message)) }) {
+		t.Error("its message was left running")
+	}
+	logs, _ := filepath.Glob(lanes + "/.watch-mine/codex-*.log")
+	if len(logs) != 1 || strings.Count(fileText(logs[0]), "listener ended (exit 0)") != 1 ||
+		strings.Count(fileText(logs[0]), "listener ended ") != 1 {
+		t.Errorf("logs %v: %s", logs, fileText(logs[0]))
+	}
+}
+
+func TestAStartOnRexBesideAListenerEndingItsMessageGetsItsOwn(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, _, _ := codexOnRex(t, f)
+	drainingStartScene(t, f.bin, queue, f.lanes, command)
+}
+
+func TestAStartOnHerdrBesideAListenerEndingItsMessageGetsItsOwn(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, _, _ := codexOnHerdr(t, l)
+	unknownSession(t, l)
+	drainingStartScene(t, l.bin, queue, l.lanes(), command)
+}
+
+func TestAStopOnRexOfAListenerEndingItsMessageStopsThat(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, _, _ := codexOnRex(t, f)
+	drainingStopScene(t, f.bin, queue, f.lanes, command)
+}
+
+func TestAStopOnHerdrOfAListenerEndingItsMessageStopsThat(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, _, _ := codexOnHerdr(t, l)
+	unknownSession(t, l)
+	drainingStopScene(t, l.bin, queue, l.lanes(), command)
+}
+
+// unknownSession makes Herdr say nothing of the thread in the caller's pane: it would name one only.
+func unknownSession(t *testing.T, l *lifecycle) {
+	t.Helper()
+	writeJSONFile(t, l.state, map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1",
+		"workspace_id": "w1", "label": "coordinator"}}})
+}
+
 func TestARexThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
 	f := newRexFixture(t)
 	queue, command, _, _ := codexOnRex(t, f)
@@ -345,8 +456,7 @@ func TestARexThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
 func TestAHerdrThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
 	l := newLifecycle(t)
 	queue, command, _, _ := codexOnHerdr(t, l)
-	writeJSONFile(t, l.state, map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1",
-		"workspace_id": "w1", "label": "coordinator"}}}) // no session: it would name one thread only
+	unknownSession(t, l)
 	takeoverScene(t, l.bin, queue, l.lanes(), command)
 }
 

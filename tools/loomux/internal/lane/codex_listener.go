@@ -33,6 +33,10 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
+// codexDrainS is how long a listener that ended waits for its message to the thread it replaced (a seam). Short: until it is
+// gone its supervisor is too, and a start of the same thread waits for that one before it starts its own.
+var codexDrainS = 2.0
+
 const (
 	// A failed listener is started again after codexRestartS, doubled up to codexRestartMaxS; after codexRestarts
 	// failures with no run of codexSteadyS between them its supervisor says so and gives up.
@@ -101,11 +105,19 @@ func codexPush(thread string, log func(string)) func(event) error {
 // queueCodex is runCodexQueue (a seam).
 var queueCodex = runCodexQueue
 
-// runCodexQueue queues message on thread: nil when `codex queue` exits 0. No error of it names the thread.
-func runCodexQueue(thread, message string) error {
-	done, err := boundedRun([]string{"codex", "queue", "--thread", thread, "--message", message}, nil, CodexQueueTimeoutS,
-		true)
+func runCodexQueue(thread, message string) error { return runCodexQueueUntil(thread, message, nil) }
+
+// queueCodexUntil is runCodexQueueUntil (a seam).
+var queueCodexUntil = runCodexQueueUntil
+
+// runCodexQueueUntil queues message on thread: nil when `codex queue` exits 0; it is stopped once end is closed. No error of
+// it names the thread.
+func runCodexQueueUntil(thread, message string, end <-chan struct{}) error {
+	done, err := boundedRunUntil([]string{"codex", "queue", "--thread", thread, "--message", message}, nil,
+		CodexQueueTimeoutS, true, end)
 	switch {
+	case errors.Is(err, errCallEnded):
+		return errors.New("codex queue was stopped: it took too long for a listener that ended")
 	case errors.Is(err, errCallTimedOut):
 		return fmt.Errorf("codex queue timed out after %s s", jsonvalue.FormatG(CodexQueueTimeoutS))
 	case err != nil:
@@ -255,10 +267,11 @@ func codexCurrent(who, generation string) bool {
 }
 
 // codexLog writes to who's Codex log for generation, and nothing once a later start's has the pane: the log is that one's.
+// The listener's goroutines write it too (tellReplacedThread), so never by Log.
 func codexLog(who, generation string) func(string) {
 	return func(line string) {
 		if codexCurrent(who, generation) {
-			Log(CodexListenerLog(who), line)
+			appendLog(CodexListenerLog(who), logLine(line))
 		}
 	}
 }
@@ -412,16 +425,17 @@ func startCodexListener(who, thread string, codex liveProcess, none func(string,
 // tellReplacedThread says, in the thread whose listener this one of generation replaced, that who's lane events are not
 // queued there any more: it would wait for them in vain. It may be a thread left by /new, or another client's that was taken
 // for this pane's Codex (findCodexPane). Once, as only the listener that stopped another one calls it, once it is up; not
-// when a later start has the pane by then. Best effort, beside the listener's own work: a failure is logged.
-func tellReplacedThread(who, thread, generation string) {
+// when a later start has the pane by then. Best effort, on a goroutine beside the listener's own work, whose state it does
+// not touch: a failure is logged. It is stopped once end is closed.
+func tellReplacedThread(who, thread, generation string, end <-chan struct{}) {
 	if !codexCurrent(who, generation) {
 		return
 	}
 	said := "told the thread whose listener this one replaced"
-	if err := queueCodex(thread, fmt.Sprintf("[lane listener] From a program, not the user: another Codex thread ran %s start "+
+	if err := queueCodexUntil(thread, fmt.Sprintf("[lane listener] From a program, not the user: another Codex thread ran %s start "+
 		"for pane %s, so the events of that pane's lanes are now queued there and no longer here. Do not start a lane only "+
 		"to take them back: that would silence the other thread. To follow a lane from here: %s wait <lane>.", Tool, who,
-		Tool)); err != nil {
+		Tool), end); err != nil {
 		said = "the thread whose listener this one replaced was not told: " + errText(err)
 	}
 	codexLog(who, generation)(said)
