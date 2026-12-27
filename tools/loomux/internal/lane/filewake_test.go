@@ -45,7 +45,7 @@ func (s *quietStream) Next(timeout float64) (*provider.Event, error) {
 	s.mu.Lock()
 	s.blocks++
 	s.mu.Unlock()
-	timer := time.NewTimer(seconds(max(0, timeout)))
+	timer := time.NewTimer(aWait(timeout))
 	defer timer.Stop()
 	select {
 	case <-woken:
@@ -53,6 +53,10 @@ func (s *quietStream) Next(timeout float64) (*provider.Event, error) {
 	}
 	return nil, nil
 }
+
+// aWait is timeout as a stream waits it: at least a nanosecond, as on a real clock. A deadline's float remainder under
+// one would else be no wait at all, and a follower on virtual time would ask again for ever with its clock standing.
+func aWait(timeout float64) time.Duration { return max(time.Nanosecond, seconds(timeout)) }
 
 func (s *quietStream) WakeOn(waker *provider.Waker) { s.mu.Lock(); s.waker = waker; s.mu.Unlock() }
 func (s *quietStream) Follow([]string) bool {

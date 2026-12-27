@@ -24,6 +24,7 @@ import (
 
 // fakeLane is the fake provider as a lane backend named name.
 type fakeLane struct {
+	ownSession string // the agent session its own pane carries ("" for none, as on Rex)
 	*fakes.Provider
 	name, label, paneEnv string
 	ListingS             float64 // how long Panes takes to list (past a caller's timeout: unresponsive)
@@ -160,7 +161,11 @@ func (f *fakeLane) OwnPane() (*jsonvalue.Object, error) {
 	if !ok {
 		return nil, provider.Fail("cannot find your own fake pane: pass --workspace")
 	}
-	return jsonvalue.NewObject("pane_id", pane.PaneID, "tab_id", nil, "workspace_id", pane.Workspace, "label", pane.Label), nil
+	own := jsonvalue.NewObject("pane_id", pane.PaneID, "tab_id", nil, "workspace_id", pane.Workspace, "label", pane.Label)
+	if f.ownSession != "" {
+		own.Set("agent_session", jsonvalue.NewObject("value", f.ownSession))
+	}
+	return own, nil
 }
 
 func (f *fakeLane) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
@@ -842,7 +847,9 @@ func newEngine(t *testing.T, name string) *engine {
 	t.Setenv("PATH", gokit.SystemPath(base+"/bin"))
 	before := newBackend
 	newBackend = func(string) LaneBackend { return fake }
-	t.Cleanup(func() { newBackend = before; resetCtx() })
+	dial := dialStream // no engine test reaches another machine: farBox answers as one
+	dialStream = func(target Target, _ int) (*streamCall, error) { return nil, Fail("%s: no such machine", target.Label) }
+	t.Cleanup(func() { newBackend, dialStream = before, dial; resetCtx() })
 	return &engine{t: t, name: name, base: base, fake: fake, ps: liveProcesses(t)}
 }
 

@@ -6,7 +6,8 @@ package lane
 // marker names four processes, each by pid and start time (a pid alone may be another process's by now): the listener,
 // its consumer (the process that reads its lines or gets its pushes), the program its multiplexer started in the
 // caller's pane (that pane's instance) and the harness running there. All four must be the same live processes. The
-// listener ends once one of the last three does. A second listener of the same pane takes the first one's place.
+// listener ends once one of the last three does. A second listener of the same pane takes the first one's place. For a
+// lane on another machine the listener's stream to that machine must serve it too (subscribe_far.go, #552).
 
 import (
 	"fmt"
@@ -158,29 +159,38 @@ func (m *listenerMark) serves(rows map[int64]processRow) bool {
 
 // LiveListener is who's listener while it is really alive, nil otherwise (also when ps cannot tell).
 func LiveListener(who string) *listenerMark {
-	if !callerName.MatchString(who) {
-		return nil
-	}
-	path, err := ListenerMarker(who)
-	if err != nil {
-		return nil
-	}
-	m := readListener(path, who)
-	if m == nil {
-		return nil
-	}
-	rows, ok := processRows(m.listener.pid, m.consumer.pid, m.pane.pid, m.harness.pid)
-	if !ok || !m.runs(rows) || !m.serves(rows) {
-		return nil
-	}
+	m, _ := liveListener(who)
 	return m
 }
 
+// liveListener is LiveListener, with the rows of its processes and of also's, all from one ps call.
+func liveListener(who string, also ...int64) (*listenerMark, map[int64]processRow) {
+	if !callerName.MatchString(who) {
+		return nil, nil
+	}
+	path, err := ListenerMarker(who)
+	if err != nil {
+		return nil, nil
+	}
+	m := readListener(path, who)
+	if m == nil {
+		return nil, nil
+	}
+	rows, ok := processRows(append([]int64{m.listener.pid, m.consumer.pid, m.pane.pid, m.harness.pid}, also...)...)
+	if !ok || !m.runs(rows) || !m.serves(rows) {
+		return nil, nil
+	}
+	return m, rows
+}
+
 // listenerOn is who's live listener when it follows lane: an open lane of who's on this machine, as `watch --mine`
-// counts them. Never one it only names, a lane on another machine (#552 will follow those).
+// counts them, or one on another machine while the listener's stream to that machine serves it (streamOn, #552).
 func listenerOn(lane, who string) *listenerMark {
-	if !LaneName.MatchString(lane) || Pointer(lane) != nil {
+	if !LaneName.MatchString(lane) {
 		return nil
+	}
+	if pointer := Pointer(lane); pointer != nil {
+		return streamOn(lane, who, pointer)
 	}
 	if record := StartRecord(lane); record == nil || !mineHere(record, []string{who}) {
 		return nil
@@ -193,11 +203,16 @@ func listenerOf(lane string) *listenerMark {
 	if !LaneName.MatchString(lane) {
 		return nil
 	}
-	return listenerOn(lane, textOf(StartRecord(lane).Value("coordinator")))
+	record := Pointer(lane)
+	if record == nil {
+		record = StartRecord(lane)
+	}
+	return listenerOn(lane, textOf(record.Value("coordinator")))
 }
 
-// newListenerMark is the marker of a listener starting now in who's pane, read by the process consumer.
-func newListenerMark(who string, consumer int64) (*listenerMark, error) {
+// newListenerMark is the marker of a listener starting now in who's pane, read by the process consumer. below: a consumer
+// outside that pane is another pane's, never the shared server of the harness there (agy: who may be an inherited name).
+func newListenerMark(who string, consumer int64, below bool) (*listenerMark, error) {
 	refused := func(why string, args ...any) (*listenerMark, error) {
 		return nil, Fail("refused: %s; nothing was started", fmt.Sprintf(why, args...))
 	}
@@ -212,6 +227,10 @@ func newListenerMark(who string, consumer int64) (*listenerMark, error) {
 	}
 	pane := int64(program)
 	harness, inside := startedBelow(rows, consumer, pane)
+	if !inside && below {
+		return refused("the process that gets its events (pid %d) does not run in the pane named as yours (%s): that is another "+
+			"session's", consumer, who)
+	}
 	if !inside { // a consumer outside the pane (a shared app-server)
 		found, ok := foregroundHarness(rows, pane)
 		if !ok {
@@ -387,6 +406,7 @@ func pollExit(p liveProcess) {
 type statusListeners struct {
 	order []string
 	found map[string]*listenerMark
+	kept  map[string]int64 // the supervisors of those that push to a Codex thread (#554)
 }
 
 // of is pane's live listener as a status row holds it: its pid and its consumer's; nil for none, or no pane here.
@@ -401,11 +421,54 @@ func (s *statusListeners) of(pane string) any {
 		}
 		m = LiveListener(pane)
 		s.found[pane], s.order = m, append(s.order, pane)
+		if pid := supervisorOf(m); pid != 0 {
+			if s.kept == nil {
+				s.kept = map[string]int64{}
+			}
+			s.kept[pane] = pid
+		}
 	}
 	if m == nil {
 		return nil
 	}
-	return jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
+	row := jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
+	if pid := s.kept[pane]; pid != 0 {
+		row.Set("supervisor_pid", pid)
+	}
+	return row
+}
+
+// supervisorOf is the process that keeps m's listener running (codex_listener.go); 0 for none.
+func supervisorOf(m *listenerMark) int64 {
+	if m == nil {
+		return 0
+	}
+	rows, _ := processRows(m.listener.pid)
+	parent := rows[m.listener.pid].parent
+	if parent <= 1 || listeningThread(rows[m.listener.pid].command) == "" {
+		return 0
+	}
+	rows, _ = processRows(parent)
+	if !listens.MatchString(rows[parent].command) || !contains(strings.Fields(rows[parent].command), "--supervise") {
+		return 0
+	}
+	return parent
+}
+
+// follow is whether pane's live listener follows lane now (listenerOn): the row's `listener` only says that pane has one.
+func (s *statusListeners) follow(lane, pane string) bool {
+	return s.of(pane) != nil && listenerOn(lane, pane) != nil
+}
+
+// streamedLanes are pane's lanes on other machines that its live listener follows now.
+func streamedLanes(pane string) []string {
+	var found []string
+	for _, row := range Pointers() {
+		if streamOn(row.Lane, pane, row.Record) != nil {
+			found = append(found, row.Lane)
+		}
+	}
+	return found
 }
 
 // lines name each caller's live listener. None is said of a caller without one: a ps that does not answer looks the same
@@ -414,8 +477,16 @@ func (s *statusListeners) lines() []string {
 	var lines []string
 	for _, pane := range s.order {
 		if m := s.found[pane]; m != nil {
-			lines = append(lines, fmt.Sprintf("listener of %s: alive (pid %d, read by pid %d); it follows that pane's lanes "+
-				"on this machine only", pane, m.listener.pid, m.consumer.pid))
+			line := fmt.Sprintf("listener of %s: alive (pid %d, read by pid %d); it follows that pane's lanes on this machine",
+				pane, m.listener.pid, m.consumer.pid)
+			if away := streamedLanes(pane); len(away) > 0 {
+				line += " and, on other machines, " + strings.Join(away, ", ")
+			}
+			if pid := s.kept[pane]; pid != 0 {
+				line += fmt.Sprintf("; it queues their events in that pane's Codex thread (`kill %d`, its supervisor, stops it)",
+					pid)
+			}
+			lines = append(lines, line)
 		}
 	}
 	return lines

@@ -255,8 +255,9 @@ recorded before any send, or after a delivered result, still reaches the caller 
 ## 4. Sending, waiting and watching
 
 The multiplexer never pushes a lane's completion, so **every input to a lane (prompt, dialog answer, relayed reply,
-stalled submission) is followed by one bounded wait on its lifecycle state, kept running across turns**: no turn ends
-with a working lane and no armed wait. Waits are complete reads: no duplicate writer, second watch or polling loop on
+stalled submission) is followed by one bounded wait on its lifecycle state, kept running across turns**, or falls to the
+coordinator's own event listener where its harness has one (the table below): no turn ends
+with a working lane and neither of them on it. Waits are complete reads: no duplicate writer, second watch or polling loop on
 the same thing. A timeout does not prove a prompt was lost (inspect before resubmitting); `done` is readiness, not
 acceptance.
 
@@ -286,12 +287,19 @@ acceptance.
   harness that ignores both signals on every command sets `LANE_ASYNC_OK=1`.
 - Never send to the coordinator's own pane: the text merges with the user's draft.
 
-| Harness | Waits with | Wakes by |
-|---|---|---|
-| Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
-| Codex | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
-| Pi | the `lane_wait` tool (`prompt`, `brief`, `new_result`) | a follow-up message; a replaced wait stays silent |
-| Antigravity | `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion |
+Per harness, who waits for a coordinator's lanes and who arms the wait again:
+
+| Harness | Waits with | Wakes by | Re-arms |
+|---|---|---|---|
+| Claude Code | one `lane watch --mine` for all its lanes ([the pattern](#watching-several-lanes)), or `lane send\|wait\|watch …`, as a `run_in_background` command (`--foreground` implied) | the command's exit | the model, after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
+| Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event | nobody: a supervisor restarts the listener, and the next `lane start` ensures it |
+| Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it | the model, one wait per event |
+| Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) | nobody: the extension restarts the listener, and runs it again after a `lane start`; the model only a `lane_wait` that says it armed |
+| Antigravity | a coordinator's own [event listener](#the-agy-listener), which it starts once: `lane subscribe --mine --agy` in an async `run_command`; send with `--no-wait`. If it is refused, `lane watch --mine --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | `agy agentapi send-message`, one message per event; a wait: agy's background completion | nobody while it runs; the model starts it again only as its last line says, and re-arms the fallback watch after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
+
+**Not yet proven live (#558).** The Pi, Codex and agy adapters and the turn-end guards were tested against fakes; of the
+agy one, only the `agentapi` push was seen live. Each needs one check in a real coordinator session of its harness (start a
+lane, end the turn, see its result wake the session) before you rely on it unattended.
 
 Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
 state and dialogs (`blocked.ts`).
@@ -333,7 +341,7 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 
 ### Watching several lanes
 
-`lane watch <a> <b> …` is one wait across lanes (Pi: one `lane_wait` per lane). It ends at the first outcome of any of
+`lane watch <a> <b> …` is one wait across lanes (a harness with [its own listener](#4-sending-waiting-and-watching) needs none). It ends at the first outcome of any of
 them, at once; every other lane is judged once more first, so lanes that finished together come in one output, and
 nothing is held back to batch it. It counts as armed for `status` and laneguard, never replaces a lane's `wait`, and is
 replaced by the same caller's covering watch (exit 5). Other machines' lanes get one forwarded watch each; the first
@@ -357,7 +365,7 @@ takes the screen before the prompt for the send's outcome. A machine whose watch
 line. A closed lane is dropped (noted `closed: dropped`; a lane its machine no longer records is never named again, though
 its pointer here stays); once none is left it exits 0 with `none of your lanes is open any more`, and armed with none
 it exits 0 at once. Ending with no outcome (none left, or its timeout), it removes its markers before its machines'
-watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a
+watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern in Claude Code, so a
 background wait is never replaced:
 
 1. start the lanes (foreground), then arm one background `lane watch --mine`;
@@ -375,25 +383,30 @@ its `--mine` watch here, carrying on or settling, instead of that machine's `No 
 machine forwarded the lane a send while it ran other than the one whose outcome it brings back, adds `re-arm with lane
 wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
 marks it made on its parent's markers. An explicit watch stays the form for
-lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
-(one per lane).
+lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A coordinator with
+the event listener below (Pi, Codex on the shared app-server, agy) arms none. The listener has no timeout, and no
+event for a lane stuck `working` or one whose state stays `unknown` (Codex on Herdr): on Pi `lane_wait`'s `timeout_minutes`
+bounds that silence, with one message that names `lane read <lane>`; on Codex and agy nothing does, so read such a lane yourself.
 
 #### The turn-end guard
 
-Claude Code only (#556): its managed `Stop` hook runs `lane stop-guard --claude` when a root's or a coordinator lane's
+Claude Code (#556) and agy (#557): a managed `Stop` hook runs `lane stop-guard --claude` or `--agy` when a root's or a coordinator lane's
 turn ends (never in a worker or advisor lane, nor outside Rex and Herdr). If the pane owns an open lane, as `watch
 --mine` counts them, that nothing armed covers, the stop is blocked once with the lanes and the command to run: `lane
-watch --mine --timeout-min 240` as its own background command. It waits for nothing and decides from local files and
+watch --mine --timeout-min 240` as its own background command, or on agy its listener, `lane subscribe --mine --agy`, with
+`lane watch --mine --foreground` if that is refused. It waits for nothing and decides from local files and
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
 
 - **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, the session
-  has one still running in its background tasks, or, for a lane on this machine only, the caller's event listener is
-  really alive (below). For a lane on another machine the local process that forwards the wait is what counts. A
-  settling one counts: its end wakes the session.
+  has one still running in its background tasks (Claude Code only: agy does not name them), or the caller's event listener is really alive (below). For a lane on
+  another machine the local process that forwards the wait, or the listener's stream to that machine while it serves the
+  lane, is what counts. A settling one counts: its end wakes the session. An agy whose listener runs while its stream to a
+  machine does not serve a lane there is told to wait with the watch, not to start a second listener.
 - **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
   ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
   for, as `lane start` says, and so is an advisor lane, always.
-- **Never a trap:** a stop that a hook already continued passes, and the same uncovered lanes are not told again for 10
+- **Never a trap:** a stop that a hook already continued passes (so does, on agy, any that is not the model ending its own
+  turn: the owner's interrupt, an error, a limit), and the same uncovered lanes are not told again for 10
   minutes (`.stop-guard-<pane>` in the state directory) unless a turn ended with every lane covered in between. Any
   error lets the stop through, a `ps` that fails or takes over 2 s included.
 
@@ -407,9 +420,9 @@ while no consultation is pending (`send --new-result`, no `RESULT:` line yet; th
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
-**The event listener (hidden, internal: #550, #551).** `lane subscribe --mine` is the core the harness adapters will
-build on (#553-#555); no contract names it, `lane --help` does not list it, and nobody arms it by hand: until an adapter ships,
-the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
+**The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
+build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554) and [agy's](#the-agy-listener) (#555). Only agy's contract names it, `lane --help`
+does not list it, and nobody but an agy session arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
 
@@ -418,7 +431,7 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
 ```
 
 - Kinds: `result`, `blocked`, `gone`, `notice`, `checkpoint`, `question`, `alert`, `decision`, `message`, `resync`,
-  `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
+  `ready`, `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
   with no kind of its own (failed, quiet, settled, a job notice) is a `notice` whose text begins with its name. The text
   is data, quoted on one line; one that does not fit ends with `[cut]`, and the `next:` command prints it in full.
 - An event keeps its id when it is told again: a checkpoint's is its number in the log, a result's its content's
@@ -435,6 +448,8 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   not told as an event (`lane checkpoints <lane>` has it).
 - Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told
   all of it, no outcome is due and nothing waits for the caller. A resync's id is that start's own.
+  A start with no lane of the caller's on this machine writes one `ready` line instead (`seen`, no lane), before any
+  other machine answers: it runs, and covers a lane started here from then on.
 - It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
   reader closes its output or a process it lives by ends (below); with exit 5 and one line on stderr when a newer one
   replaces it; stopped by a signal, with 128 plus its number. What an adapter does then:
@@ -453,7 +468,30 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   past the caller's cursor, so it is told again under the same id, never lost. The caller is the pane its multiplexer
   says it is in: an `--as` or a pane variable naming another one (a shared Codex app-server's inherited
   `HERDR_PANE_ID`) is refused. An advisor lane runs none.
-- Not yet: a lane on another machine gets one `resync` line naming `lane watch <lane>` and is not followed (#552).
+
+**Lanes on other machines (#552).** The listener follows them over one stream per machine: one held SSH call whose `lane
+forwarded` runs the same listener there for the caller's lanes on it. Its events are ordinary lines, with that machine's
+name in `machine=`, and ids that do not change with the stream, the machine or the start.
+
+- **Commit after write, end to end:** the listener acknowledges an event once its line is written here. Only then does
+  the other machine's record take it (`delivered`) and send back the caller's cursor and place, which are kept here with
+  the lane's pointer (`cursor-<caller>`, `heard-<caller>`), as a forwarded wait's cursor is. Whatever breaks in between,
+  the event is told again under the same id: a duplicate, never a loss.
+- **A drop:** the far end exits on the end of its input. The listener starts the stream again after 1 s, doubling to
+  60 s while it fails, sends the caller's cursors with it, and gets a `resync` line per lane and then what is past them.
+  Both sides ping every 15 s and end a stream silent for 60 s, so a connection that dies without a word is a drop too.
+- **A machine that cannot be reached** is one `notice` per outage (no lane, `machine=` its name), and retried for as long
+  as the listener runs; the other lanes go on. So is one whose `lane` is too old to stream: sync the mux component
+  there, and `lane watch --mine` meanwhile. The outage is over once a stream served for 60 s.
+- **Lanes join and leave** the running stream as they are started and closed. The stream ends when none is left on that
+  machine. A lane that machine no longer records (closed there, or its name reused) while its pointer stays here is told
+  once, 30 s later, as a `notice` whose `next:` closes it.
+- A line's `next:` is always one of the listener's own commands about that lane, never text the other machine chose.
+- No machine holds up the others: what goes to one is queued, and a machine that reads no more (a line stuck for 15 s, or
+  64 waiting) has its stream ended and started again. So does one that sends a line above 256 KiB or an event no
+  listener writes; nothing it said after that counts.
+- What a stream says of a lane is checked against the lane's pointer as it is on disk then: a late result of a lane
+  closed or started again since is neither told nor kept.
 
 **When a listener counts as armed (#551).** A running listener keeps a marker beside its lock, `subscribe-<pane>.pid`,
 naming four processes, each by pid and start time: itself; its *consumer*, the process that reads its lines or gets its
@@ -465,20 +503,107 @@ one: with nothing else in the foreground the listener is refused, and the adapte
 or names the harness's own process with `--consumer-pid`. It is alive only while all four are the same live processes
 and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
 
-- The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH), read
+- The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH; with
+  `streamOn` for a lane on another machine), read
   by `lane checkpoint`, `lane status`, the coverage line of a `send --no-wait` (`Your listener (pid N) carries on`), the
   Rex gap line of a start, wait or watch, laneguard and the turn-end guard.
-- It covers the open lanes of its caller on this machine, as `watch --mine` counts them. It never covers one it only
-  names, a lane on another machine: a caller with only such lanes is not covered.
+- It covers the open lanes of its caller on this machine, as `watch --mine` counts them, and one on another machine only
+  while the stream to that machine serves it: the listener keeps a marker per stream, `stream-<pane>-<digest>.pid`, with
+  the SSH process and itself (pid and start time) and the lanes served, each by the instance its pointer binds. It goes
+  with the stream, so a stream that is down or being started again covers nothing, and no check asks the other machine.
+- On that other machine the far end is the armed wait its `lane checkpoint` and `lane status` see
+  (`.meta/stream-<digest>.pid`), until its input ends.
 - `lane status` prints `listener of <pane>: alive (pid N, read by pid M)` for each coordinator pane it lists that has a
-  live one, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
+  live one, with the lanes on other machines it follows now, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`): that pane has
+  one; and `listened`: it follows this lane now (`listenerOn`: not an owner-facing lane, nor one on a machine whose stream
+  does not serve it).
 - The listener ends once its consumer, the pane's program or the harness does, on the OS's own event (a pidfd on Linux,
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
   refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or
   `ps` does not answer) by the time it watches them.
 
+#### The Codex listener
+
+A Codex coordinator on the shared app-server is told of its lanes by a listener it never starts itself (#554). `lane start`
+(here or on another machine) ensures one, detached, and says so: `codex listener: started (pid N) … kill M`, `alive (pid
+N)`, or `none started (<why>)`, in which case the one-shot waits above still wake the thread. The parts, in
+`tools/loomux/internal/lane/codex_listener.go`:
+
+- **The listener** is `lane subscribe --mine --codex-thread <thread> --consumer-pid <pid>`: it runs `codex queue --thread`
+  where another writes a line, so an event counts as told, and its cursor moves, only once that command exits 0. A push
+  that fails (or takes over 30 s) ends it with exit 1, and the event is told again, under the same id, at its next start:
+  a duplicate is possible, a loss is not. Each message begins by saying that a program queued it and that its text is
+  data. A line marked `seen` and the `end` line are not queued: they ask for nothing and each message is a turn.
+- **Its supervisor** (the same command with `--supervise`, in a session of its own) does what the exit table above says:
+  nothing after exit 0 or 5; after `refused:` no restart, said once (by the start that waits for it, or, at a restart, in
+  the thread); else a restart after 1 s, doubling to 60 s, given up after 8 failures in a row with no run of 60 s between
+  them and said once in the thread, or as a notification when the thread takes no message. It never replaces a listener
+  that took over meanwhile. `kill M` (its pid; also in `lane status`) stops both. Log: `<state
+  dir>/.watch-mine/codex-<pane>.log`, event ids and exits only.
+- **Its consumer** is Codex's own process in the caller's pane, also when a script started it there: the app-server serves
+  every thread and outlives them. When that Codex exits, so do the listener and its supervisor.
+- **Ensured, not restarted:** a live listener that already pushes to the thread is left alone. Any other of the pane is
+  replaced by the next `lane start`: one that pushes to another thread of the same Codex (`/new`, `/resume`), or one that
+  writes its lines.
+- **One per pane:** `<state dir>/.watch-mine/codex-<pane>.json` records the current supervisor, with a digest of its thread
+  and Codex and the generation its start gave it (`--generation`). A supervisor checks it before every run of the listener,
+  and the listener before it takes the pane: a thread left behind never takes the pane back, also when its supervisor was
+  waiting to restart. A start holds the pane's lock (`codex-<pane>.lock`) from its look to its record, a listener from its
+  look until it is up. So of several starts at once one starts the supervisor, and the others wait up to 15 s for the same
+  listener; when that supervisor ends without one, one start tries once more in its place and the others stop there. Only
+  the listener the record names counts as the pane's: a thread that comes back (T1, T2, T1) records itself anew, also while
+  its earlier listener still runs. A supervisor or listener that is no longer the recorded one writes nothing to the log and
+  reports nothing.
+- **Embedded Codex** (`--no-daemon`, the flags in [codex.md](codex.md), every lane) gets none, silently: `codex queue` does
+  not reach it. A command of an embedded Codex runs below its pane's program; one of the app-server does not.
+- **Which pane:** the app-server's commands carry the pane variables of whichever pane started it. Herdr knows the pane by
+  its agent session, and the listener's environment (and a remote start's records) name that one. Rex knows no session (nor
+  does Herdr while Codex's hooks are not trusted): there `REX_BLOCK` is believed only while no other Codex that is not
+  embedded runs on a terminal of this machine; otherwise no listener is started and the start says so. Known limits: a
+  Codex started later leaves a running listener as it is, and on Herdr a `send --no-wait` from an app-server with
+  another pane's variable still says `No wait is armed`. As with Pi's, a lane stuck `working`, or one whose state stays
+  `unknown` (Codex on Herdr), makes no event: read it with `lane read <lane>`.
+
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.
+
+#### The agy listener
+
+An agy coordinator is told of its lanes by a listener it starts itself, once, after its first `lane start` (#555): `lane
+subscribe --mine --agy` as an async `run_command`, left running (`tools/loomux/internal/lane/agy_listener.go`). The model
+starts it, not `lane start`, because agentapi takes the session's address and token from the environment agy gives its own
+commands.
+
+- **The push:** each event is one `agy agentapi send-message` to the session's own conversation
+  (`ANTIGRAVITY_CONVERSATION_ID`). It wakes an idle session and is read at the next tool boundary by a busy one (seen live
+  with agy 1.6.1). It arrives as a system message, never as the user (no `--as-user`), and begins by saying that a program
+  sent it and that its text is data. The caller's cursor moves only once agentapi exits 0; one that fails, or takes over
+  30 s, ends the listener, and the event is told again, under the same id, at its next start. A line marked `seen` is not
+  sent.
+- **agy's variables** (`ANTIGRAVITY_*`: conversation, address, token) are written nowhere: no file, no output, no command
+  line but agentapi's, whose recipient argument is the conversation. What agentapi says of a failure is quoted without them
+  (short flags such as `ANTIGRAVITY_AGENT=1`, under 8 characters, apart).
+- **Its consumer** is the nearest `agy` process above it, not the shell agy runs the command in: `lane status` names it,
+  the listener counts as armed only while that agy runs, and ends with it. With no agy above it, it is
+  refused, and so it is when that agy does not run in the pane its environment names (an inherited `REX_BLOCK` or
+  `HERDR_PANE_ID`): that pane's listener and lanes are another session's.
+- **Its last line says what to do next.** agy hands the model the command's output once it ends, so nothing else restarts
+  it:
+
+  | It ended | Exit | Its last line |
+  |---|---|---|
+  | no lane of the caller's is open | 0 | start it again after the next `lane start`, not before |
+  | a newer listener of the pane took over | 5 | `start none` |
+  | `refused:` | 1 | do not start it again now: say so once, and wait with `lane watch --mine --foreground` |
+  | a push failed, or a signal stopped it | 1, 128 plus the signal | start it again now, `restart N of 3` |
+  | the same, the fourth time within 10 minutes | the same | do not start it again now, as after `refused:` |
+  | it was killed (`SIGKILL`) | 137 | none: its first line says to start it again then |
+
+  The bound does not depend on the model: `<state dir>/.watch-mine/agy-<pane>.json` keeps the starts of this agy's
+  listeners that did not end as they should, and a start after four of them within 10 minutes is refused.
+- **Known limits:** a new conversation in the same agy (`/new`, `/resume`) needs a listener of its own: the running one
+  still pushes to the conversation it was started in, until the new one's replaces it. Like Pi's, it has no event for a lane
+  stuck `working`. A session that never started one is reminded by the [turn-end guard](#the-turn-end-guard).
 
 ### Steering a busy harness
 

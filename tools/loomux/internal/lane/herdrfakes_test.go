@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 )
 
 // shGuard is SH_GUARD: a fake ends once the test that started it (FAKE_REX_OWNER) is gone.
@@ -137,10 +138,12 @@ var (
 )
 
 // shellStandIn is the shell PID a fake Herdr's `pane process-info` names (tools/mux/tests/conftest.py's FAKE_SHELL_PID):
-// one live process with no children for the whole run; it reads its stdin until this test binary ends.
+// one live process with no children for the whole run; it reads its stdin until this test binary ends. In a session of
+// its own: with the terminal the tests run in, a listener would judge what is in that terminal's foreground.
 func shellStandIn() int {
 	standInOnce.Do(func() {
 		command := exec.Command("cat")
+		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		standInPipe, _ = command.StdinPipe()
 		if command.Start() == nil {
 			standInPID = command.Process.Pid

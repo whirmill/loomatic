@@ -131,7 +131,7 @@ func (s *waitingStream) Next(timeout float64) (*provider.Event, error) {
 	if s.Waker != nil {
 		woken = s.Waker.C()
 	}
-	timer := time.NewTimer(seconds(max(0, timeout)))
+	timer := time.NewTimer(aWait(timeout))
 	defer timer.Stop()
 	select {
 	case <-woken:

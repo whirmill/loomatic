@@ -66,7 +66,8 @@ var contractHarnessMarkers = map[string][]string{
 		"OpenRouter only explicitly or as a listed route", "job_wait", "lane_wait", "launch jobs with job_run"},
 	"antigravity": {"Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
 		"automatic model/provider fallback", "invoke_subagent", "ask_question",
-		"Do not change your own permission mode.", "loomem checkpoint", "`--foreground`"},
+		"Do not change your own permission mode.", "loomem checkpoint", "`--foreground`",
+		"for your lanes, once, `lane subscribe --mine --agy`"},
 }
 
 // bilingualProfile sets every value (synthetic values).

@@ -202,11 +202,21 @@ SessionStart hook come from `rex skill setup`, run by the `rex` component
 ([Rex: agent skill and hooks](rex.md#agent-skill-and-hooks)). A Codex sync keeps
 both.
 
-As a coordinator, Codex keeps a lane wait running across turns with
+As a coordinator on the shared app-server, Codex is told of its lanes by a
+listener that `lane start` ensures: each event of a lane (a result, a question,
+a dialog) is queued in the thread with `codex queue`, busy or idle, until that
+Codex exits or its last lane closes. Codex sends with `--no-wait` and arms no
+wait ([the Codex listener](orchestration.md#the-codex-listener)). An embedded
+Codex has no listener and keeps the one-shot wait, as does one whose `lane
+start` says `codex listener: none`: it arms one wait per event
+([per harness](orchestration.md#4-sending-waiting-and-watching)).
+
+That one-shot wait runs across turns with
 `lane send|wait <lane> … --timeout-min <n>` (mux component), which detaches and
 wakes the thread with `codex queue` when the lane settles; a plain `nohup … &`
 dies when the command ends ([waking the coordinator](orchestration.md)).
-`codex queue` reaches only threads on the shared app-server, so a coordinator
+`codex queue` reaches only threads on the shared app-server (an embedded Codex
+gets the wait's notification only), so a coordinator
 must not be started in embedded mode (`--no-daemon`, `-c`, `--profile`,
 `--dangerously-bypass-hook-trust`, ...); delegated lanes may be.
 

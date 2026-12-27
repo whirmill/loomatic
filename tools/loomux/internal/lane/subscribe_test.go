@@ -346,12 +346,12 @@ func TestASubscriberJoinsAndDropsLanesAndEndsWithTheLast(t *testing.T) {
 		if err := os.Rename(dirB, aside); err != nil {
 			t.Fatal(err)
 		}
-		far := farLane(t, e, "far-b") // on another machine: named once, not followed (#552)
+		far := farLane(t, e, "far-b") // on another machine, which does not answer: said once, and the rest goes on (#552)
 		r := subscribed(t, e, nil)
-		named := r.await(t, 2, "resync")
-		if named[0].Lane != "far-b" || named[0].Machine != "box2" || named[0].Next != "lane watch far-b" ||
-			named[0].Seen || named[1].Lane != "lane-a" {
-			t.Errorf("%+v", named)
+		named, away := r.await(t, 1, "resync"), r.await(t, 1, "notice")
+		if named[0].Lane != "lane-a" || away[0].Machine != "box2" || away[0].Lane != "" || away[0].Next != "lane status" ||
+			!strings.HasPrefix(away[0].Text, "box2 cannot be followed: box2: no such machine. Its lanes (far-b) are not followed") {
+			t.Errorf("%+v %+v", named, away)
 		}
 		if err := os.Rename(aside, dirB); err != nil { // started while it runs
 			t.Fatal(err)
@@ -371,7 +371,7 @@ func TestASubscriberJoinsAndDropsLanesAndEndsWithTheLast(t *testing.T) {
 		r.wait(t, time.Minute)
 		all := r.events()
 		if last := all[len(all)-1]; r.code != 0 || last.Kind != "end" || last.Next != "lane subscribe --mine" ||
-			len(r.events("end")) != 1 || len(r.events("resync")) != 2 {
+			len(r.events("end")) != 1 || len(r.events("resync")) != 1 || len(r.events("notice")) != 1 {
 			t.Errorf("%d %s %+v", r.code, r.errs, all)
 		}
 		// with no lane at all: the end line, at once

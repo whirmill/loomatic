@@ -218,6 +218,17 @@ type mineFollow struct {
 	adopted  map[string]bool      // lanes found while it runs: their first tracker holds a send's resume guard
 	switched bool                 // a lane of another machine is the caller's now: the fan-out follows from here
 	onSet    func(lanes []string) // the lanes followed now (their pid markers)
+	given    func() []string      // the lanes followed, when not those of panes (a forwarded listener's, #552)
+	changed  func() bool          // whether they are others than at the last look, asked at each one
+	rebound  func() bool          // whether a lane is another one of its name now, asked when a record moved
+}
+
+// lanes are the lanes to follow now.
+func (m *mineFollow) lanes() []string {
+	if m.given != nil {
+		return m.given()
+	}
+	return MineLanes(m.panes)
 }
 
 // refreshMine follows the caller's lanes as they are now: those started since join, those closed (or no longer the
@@ -226,7 +237,7 @@ func (w *Watch) refreshMine() {
 	m := w.mine
 	m.wake, m.wakes = w.held.wake, w.held.wake.count() // taken before the look: a change during it is looked at again
 	m.paths, m.stamp, m.checked = minePaths(), mineStamp(), laneNow()
-	fresh := MineLanes(m.panes)
+	fresh := m.lanes()
 	now := map[string]bool{}
 	changed := false
 	for _, lane := range fresh {
@@ -271,6 +282,9 @@ func (w *Watch) refreshMine() {
 // another wake), else every mineEvery.
 func (w *Watch) mineMoved() bool {
 	m := w.mine
+	if m.changed != nil && m.changed() {
+		return true
+	}
 	wake := w.held.wake
 	count := wake.count()
 	if wake == m.wake && count == m.wakes && laneNow().Sub(m.checked) < seconds(mineEvery(wake)) {
@@ -285,7 +299,7 @@ func (w *Watch) mineMoved() bool {
 		return false
 	}
 	m.stamp = stamp
-	return !sameSet(MineLanes(m.panes), w.Lanes)
+	return !sameSet(m.lanes(), w.Lanes) || m.rebound != nil && m.rebound()
 }
 
 // mineEmptyText is a --mine watch's end once none of the caller's lanes is open.

@@ -3,10 +3,11 @@ package lane
 // Claude Code's turn-end Stop guard (#556): `lane stop-guard --claude` blocks the stop once when the caller's pane owns
 // an open lane whose outcome is still to come and that nothing armed here follows, naming the lanes and `lane watch
 // --mine`; it never blocks twice in a row, lets the stop through on any error, says nothing in a worker or advisor lane
-// or outside Rex and Herdr, and asks no multiplexer.
+// or outside Rex and Herdr, and asks no multiplexer. `--agy` (#557) is the same guard on agy's payload and answer.
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ type stopScene struct {
 	*engine
 	t         *testing.T
 	processes map[int64]string
+	agy       bool // its Stop hook is agy's
 }
 
 func eachStopScene(t *testing.T, body func(t *testing.T, s *stopScene)) {
@@ -29,7 +31,7 @@ func eachStopScene(t *testing.T, body func(t *testing.T, s *stopScene)) {
 		if e.name == "herdr" {
 			t.Setenv("HERDR_ENV", "1")
 		}
-		s := &stopScene{e, t, map[int64]string{}}
+		s := &stopScene{engine: e, t: t, processes: map[int64]string{}}
 		saved := psCommand
 		t.Cleanup(func() { psCommand = saved })
 		psCommand = func(pid int64) (string, bool) { return s.processes[pid], true }
@@ -45,7 +47,11 @@ func (s *stopScene) stop(payload string) string {
 	defer func() { stopGuardIn = saved }()
 	stopGuardIn = strings.NewReader(payload)
 	before := len(s.fake.callList())
-	code, out, errs := s.run(StopGuardCommand, "--claude")
+	flag, decision := "--claude", "block"
+	if s.agy {
+		flag, decision = "--agy", "continue"
+	}
+	code, out, errs := s.run(StopGuardCommand, flag)
 	if code != 0 || errs != "" {
 		s.t.Fatalf("exit %d, stderr %q", code, errs)
 	}
@@ -56,7 +62,7 @@ func (s *stopScene) stop(payload string) string {
 		return ""
 	}
 	var answer map[string]string
-	if err := json.Unmarshal([]byte(out), &answer); err != nil || len(answer) != 2 || answer["decision"] != "block" ||
+	if err := json.Unmarshal([]byte(out), &answer); err != nil || len(answer) != 2 || answer["decision"] != decision ||
 		answer["reason"] == "" || strings.Count(out, "\n") != 1 {
 		s.t.Fatalf("not one block answer: %q (%v)", out, err)
 	}
@@ -298,7 +304,8 @@ func TestTheStopGuardLetsTheStopThroughOnAnyError(t *testing.T) {
 				t.Errorf("%.40q: %q", payload, reason)
 			}
 		}
-		for _, argv := range [][]string{{StopGuardCommand}, {StopGuardCommand, "--agy"}, {StopGuardCommand, "--claude", "x"}} {
+		for _, argv := range [][]string{{StopGuardCommand}, {StopGuardCommand, "--pi"}, {StopGuardCommand, "--claude", "x"},
+			{StopGuardCommand, "--agy", "x"}} {
 			if code, out, errs := s.run(argv...); code != 0 || out != "" || errs != "" {
 				t.Errorf("%v: %d %q %q", argv, code, out, errs)
 			}
@@ -394,6 +401,152 @@ func TestTheStopGuardLetsTheStopThroughWhenPsCannotAnswer(t *testing.T) {
 		}
 		if s.stop(stopNow) == "" { // ps answers: the wait is dead
 			t.Error("a dead wait: let through")
+		}
+	})
+}
+
+// agy's Stop input as its bundled hooks.md gives it (1.6.1), with the fields the guard does not read.
+func agyStopInput(reason string, active bool) string {
+	return fmt.Sprintf(`{"executionNum":1,"terminationReason":%q,"error":"","fullyIdle":false,"continuationActive":%v,`+
+		`"finalModelOutput":"done","conversationId":"c-1","workspacePaths":["/w"],"modelName":"auto","lastUserInput":"go",`+
+		`"hookEventName":"Stop","cwd":"/w"}`, reason, active)
+}
+
+func eachAgyStopScene(t *testing.T, body func(t *testing.T, s *stopScene)) {
+	eachStopScene(t, func(t *testing.T, s *stopScene) {
+		s.agy = true
+		body(t, s)
+	})
+}
+
+func TestTheAgyStopGuardBlocksOnceNamingItsListener(t *testing.T) {
+	now, again := agyStopInput("NO_TOOL_CALL", false), agyStopInput("NO_TOOL_CALL", true)
+	eachAgyStopScene(t, func(t *testing.T, s *stopScene) {
+		if reason := s.stop(now); reason != "" {
+			t.Fatal("no lane:", reason)
+		}
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		farLane(t, s.engine, "far-b")
+		if reason := s.stop(again); reason != "" {
+			t.Error("a stop a hook already continued:", reason)
+		}
+		reason := s.stop(now)
+		for _, want := range []string{"lane(s) far-b (on box2), lane-a:", "`lane subscribe --mine --agy` in an async run_command",
+			"if it is refused, wait for your lanes with lane watch --mine --foreground in an async run_command"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("no %q: %q", want, reason)
+			}
+		}
+		if strings.Contains(reason, "run_in_background") {
+			t.Error("Claude Code's command:", reason)
+		}
+		if next := s.stop(now); next != "" {
+			t.Error("the next turn, the same lanes:", next)
+		}
+		s.lane("lane-c", "working")
+		if reason := s.stop(now); !strings.Contains(reason, "lane-c") {
+			t.Error("a new lane:", reason)
+		}
+	})
+}
+
+// Only a turn the model ended itself is held: never the owner's interrupt, an error, a limit, or an input that says
+// nothing the guard knows.
+func TestTheAgyStopGuardLetsAnyOtherEndOfATurnThrough(t *testing.T) {
+	eachAgyStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		payloads := []string{"", "null", "[]", "{}", stopNow, `{"terminationReason":3}`,
+			`{"terminationReason":"NO_TOOL_CALL","continuationActive":"yes"}`,
+			strings.Repeat(" ", stopGuardMax) + agyStopInput("NO_TOOL_CALL", false)}
+		for _, reason := range []string{"USER_CANCELED", "ERROR", "MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS",
+			"MAX_TOKEN_BUDGET_EXCEEDED", "TERMINAL_STEP_TYPE", "TERMINAL_CUSTOM_HOOK", "INJECTED_RESPONSE", ""} {
+			payloads = append(payloads, agyStopInput(reason, false))
+		}
+		for _, payload := range payloads {
+			if reason := s.stop(payload); reason != "" {
+				t.Errorf("%.80q: %q", payload, reason)
+			}
+		}
+		if s.stop(agyStopInput("NO_TOOL_CALL", false)) == "" {
+			t.Error("the same scene, a turn that ended: let through")
+		}
+	})
+}
+
+// Its listener covers what the one armed rule says: the lanes here, and a machine's while its stream serves them. With
+// it alive the guard never asks for a second one. ps failing lets the stop through.
+func TestTheAgyStopGuardJudgesItsListenerByTheArmedRule(t *testing.T) {
+	now := agyStopInput("NO_TOOL_CALL", false)
+	eachAgyStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		marked(t, s.engine)
+		s.ps.setRow(5001, &processRow{5002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --agy"})
+		if reason := s.stop(now); reason != "" {
+			t.Error("its listener runs:", reason)
+		}
+		farLane(t, s.engine, "far-b")
+		reason := s.stop(now)
+		for _, want := range []string{"lane(s) far-b (on box2):", "listener (pid 5001) runs", "do not start another",
+			"lane watch --mine --foreground"} {
+			if !strings.Contains(reason, want) {
+				t.Errorf("no %q: %q", want, reason)
+			}
+		}
+		if strings.Contains(reason, "subscribe") {
+			t.Error("a second listener:", reason)
+		}
+		path, _ := StreamMarker(s.fake.Own, "box2")
+		writeJSONFile(t, path, jsonvalue.NewObject("pid", 5009, "started", 1100, "machine", "box2", "listener",
+			testMark.listener.record(), "lanes", jsonvalue.NewObject("far-b", identityOf(Pointer("far-b")))))
+		s.ps.setRow(5009, &processRow{5001, 0, 0, 1100, "ssh box2"})
+		s.fresh()
+		if reason := s.stop(now); reason != "" {
+			t.Error("its stream serves the lane there:", reason)
+		}
+		rows := processRows
+		processRows = func(...int64) (map[int64]processRow, bool) { return nil, false }
+		if reason := s.stop(now); reason != "" {
+			t.Error("ps failed:", reason)
+		}
+		processRows = rows
+		s.ps.setRow(5002, nil) // its agy ended
+		if reason := s.stop(now); !strings.Contains(reason, "far-b (on box2), lane-a:") || !strings.Contains(reason, "--agy") {
+			t.Error("a dead listener:", reason)
+		}
+	})
+}
+
+func TestTheAgyStopGuardSpeaksOnlyInARootOrACoordinatorLane(t *testing.T) {
+	now := agyStopInput("NO_TOOL_CALL", false)
+	eachAgyStopScene(t, func(t *testing.T, s *stopScene) {
+		s.lane("lane-a", "working")
+		s.assign("lane-a", "")
+		path := s.statePath("me", ".lane")
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		t.Setenv("LOOMATIC_LANE", "me")
+		for class, speaks := range map[string]bool{ClassWrite: false, ClassAdvise: false, ClassCoordinator: true} {
+			s.fresh()
+			record := jsonvalue.NewObject("pane_id", s.fake.Own, "coordinator", "root", "role_class", class)
+			if speaks {
+				record.Set("orchestrate", true)
+				record.Set("depth", 1)
+			}
+			writeJSONFile(t, path, record)
+			if reason := s.stop(now); (reason != "") != speaks {
+				t.Errorf("a %s lane: %q", class, reason)
+			}
+		}
+		t.Setenv("LOOMATIC_LANE", "")
+		os.RemoveAll(LaneDir("me"))
+		for _, name := range []string{"REX_BLOCK", "HERDR_ENV"} {
+			t.Setenv(name, "")
+		}
+		s.fresh()
+		if reason := s.stop(now); reason != "" {
+			t.Error("outside Rex and Herdr:", reason)
 		}
 	})
 }

@@ -8,8 +8,8 @@ user decision.
 ## Root-only orchestration
 
 {{common/orchestration.md}}
-No invoke_subagent, define_subagent, /swarm or custom agents (a managed hook
-denies them). Ask with ask_question.
+No invoke_subagent, define_subagent, /swarm or custom agents.
+Ask with ask_question.
 
 {{common/worktrees.md}}
 Use `wt` for every worktree.
@@ -20,7 +20,8 @@ Use `wt` for every worktree.
 Do not change your own permission mode.
 
 {{common/processes.md}}
-with `--foreground` in an async run_command.
+with `--foreground` in an async run_command; for your lanes, once,
+`lane subscribe --mine --agy`.
 
 {{common/forge.md}}
 

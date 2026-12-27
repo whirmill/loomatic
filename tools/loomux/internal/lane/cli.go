@@ -288,13 +288,22 @@ func buildParser() *parsed {
 	watchThread := watcher.String(&p.watch.Thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
 	watcher.Exclusive(watchForeground, watchThread)
 
-	// `lane subscribe --mine` (#550), hidden until a harness adapter ships (docs/orchestration.md).
+	// `lane subscribe --mine` (#550), hidden from `lane help` because only the harness adapters and contracts start it
+	// (docs/orchestration.md).
 	listener := p.command("subscribe", "", false)
 	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
 		"--mine")
 	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
+	listener.Flag(&p.subscribe.Agy, "push each event to the agy conversation this runs in (agy agentapi send-message) "+
+		"instead of writing it", "--agy")
 	listener.Int(&p.subscribe.ConsumerPID, "the process that gets its events, when that is not its parent (an adapter "+
 		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
+	listener.String(&p.subscribe.CodexThread, "push each event to this Codex thread (codex queue) instead of writing it",
+		"--codex-thread").Metavar("THREAD")
+	listener.String(&p.subscribe.Generation, "the start that recorded this Codex listener's supervisor: it runs only while "+
+		"that is the pane's current one", "--generation").Metavar("ID")
+	listener.Flag(&p.subscribe.Supervise, "keep that Codex listener running (what lane start runs, detached)",
+		"--supervise")
 	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",
 		"--as").Metavar("PANE")
 
@@ -457,7 +466,7 @@ func Main(argv []string, backend string) int {
 		fmt.Fprintln(stderr, GuardRetired)
 		return 2
 	}
-	if len(argv) > 0 && argv[0] == StopGuardCommand { // Claude Code's Stop hook (#556): before any check that refuses or
+	if len(argv) > 0 && argv[0] == StopGuardCommand { // a harness's Stop hook (#556, #557): before any check that refuses or
 		// asks the multiplexer (AdvisorRefusal)
 		return StopGuardMain(argv[1:])
 	}

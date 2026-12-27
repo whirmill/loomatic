@@ -121,6 +121,8 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   #370), pointing to `lane start <name> --role <role>` (a review: `--role review`); outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
   blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it, the notifier
   groups and the turn-end guard together, so none drops another.
+- Lane waits: Claude Code has no lane listener. A coordinator keeps one background `lane watch --mine` and re-arms it after
+  each event; `Monitor` stays denied ([per harness](orchestration.md#4-sending-waiting-and-watching)).
 - Turn-end guard (`hooks.Stop`, `lane stop-guard --claude`, hidden, #556): when a root or a coordinator lane inside
   Rex or Herdr ends its turn with open lanes that no live wait or watch (or, for a lane on this machine, live event
   listener) covers, it blocks the stop once, naming them and `lane watch --mine --timeout-min 240` ([what counts as covered](orchestration.md#the-turn-end-guard)). It never

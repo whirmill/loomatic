@@ -114,6 +114,7 @@ func WaitArmed(lane string) bool {
 	}
 	paths = append(paths, WaitMarkers(meta, WaitPrefix)...)
 	paths = append(paths, WaitMarkers(meta, WatchPrefix)...)
+	paths = append(paths, WaitMarkers(meta, StreamPrefix)...)
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {

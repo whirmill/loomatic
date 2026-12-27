@@ -28,8 +28,8 @@ Declined or deferred is not approval. Delegated roots end result files with `RES
 Answer the user in English in sessions they talk to directly.
 Coordinator-lane traffic is English only (every message and file,
 a lane's pane).
-No invoke_subagent, define_subagent, /swarm or custom agents (a managed hook
-denies them). Ask with ask_question.
+No invoke_subagent, define_subagent, /swarm or custom agents.
+Ask with ask_question.
 
 Implementation starts on a Worktrunk task branch/worktree (named per orchestration), never raw
 git branch/switch/worktree; read `wt` help first, use only flags it lists (`--no-hooks`, not
@@ -77,7 +77,8 @@ builds) with `loomux-job run`, servers and watchers with `loomux-service start`;
 background mode only waits. Databases: only Docker on 127.0.0.1 via `docker exec`, removed
 unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Wait
 on a `loomux-job` or a lane (`lane send`/`wait`/`watch`)
-with `--foreground` in an async run_command.
+with `--foreground` in an async run_command; for your lanes, once,
+`lane subscribe --mine --agy`.
 
 ## Forge
 
