@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -58,6 +59,9 @@ func inAgy(t *testing.T, e *engine) *agySent {
 		t.Setenv(name, value)
 	}
 	e.ps.setRow(int64(os.Getppid()), &processRow{4242, 0, 0, 900, "/home/u/.local/bin/agy --dangerously-skip-permissions"})
+	gone := make(chan struct{})
+	anyExited = func(...liveProcess) <-chan struct{} { return gone } // restored with the engine's
+	e.unblock(func() { close(gone) })
 	sent, saved := &agySent{}, sendAgy
 	t.Cleanup(func() { sendAgy = saved })
 	sendAgy = func(conversation, message string) error {
@@ -70,6 +74,14 @@ func inAgy(t *testing.T, e *engine) *agySent {
 		return sent.fails
 	}
 	return sent
+}
+
+// agyRan is a listener run that is to end by itself: one that does not fails the test.
+func agyRan(t *testing.T, e *engine, argv ...string) (int, string, string) {
+	t.Helper()
+	r := e.background(append([]string{"subscribe", "--mine", "--agy"}, argv...)...)
+	r.wait(t, 20*time.Minute)
+	return r.code, r.out, r.errs
 }
 
 // noAgyValue fails when one of agy's values is in text, or in a file below the state directory.
@@ -161,7 +173,7 @@ func TestAnAgyListenerIsStartedAgainOnlySoManyTimesAndNotCountedOnceItsLanesAreO
 		sent := inAgy(t, e)
 		over := func(when string) {
 			t.Helper()
-			if code, out, errs := e.run("subscribe", "--mine", "--agy"); code != 0 || !strings.HasSuffix(out, agyOver) || errs != "" {
+			if code, out, errs := agyRan(t, e); code != 0 || !strings.HasSuffix(out, agyOver) || errs != "" {
 				t.Errorf("%s, no lane open: %d %q %q", when, code, out, errs)
 			}
 		}
@@ -174,7 +186,7 @@ func TestAnAgyListenerIsStartedAgainOnlySoManyTimesAndNotCountedOnceItsLanesAreO
 		fails := func(want string) {
 			t.Helper()
 			before := len(sent.all())
-			code, _, errs := e.run("subscribe", "--mine", "--agy")
+			code, _, errs := agyRan(t, e)
 			if code != 1 || !strings.Contains(errs, want) || strings.Contains(errs, agyNever) != (want == agyNever) ||
 				strings.Contains(errs, "Start it again") == (want == agyNever) || len(sent.all()) != before+1 {
 				t.Errorf("want %q: %d %q, %d push(es)", want, code, errs, len(sent.all())-before)
@@ -183,7 +195,7 @@ func TestAnAgyListenerIsStartedAgainOnlySoManyTimesAndNotCountedOnceItsLanesAreO
 		refused := func() {
 			t.Helper()
 			before := len(sent.all())
-			if code, out, errs := e.run("subscribe", "--mine", "--agy"); code != 1 || out != "" || len(sent.all()) != before ||
+			if code, out, errs := agyRan(t, e); code != 1 || out != "" || len(sent.all()) != before ||
 				!strings.Contains(errs, "refused: your listener ended 4 times within 10 min") || !strings.Contains(errs, agyNever) {
 				t.Errorf("once too often: %d %q %q", code, out, errs)
 			}
@@ -205,7 +217,7 @@ func TestAnAgyListenerIsStartedAgainOnlySoManyTimesAndNotCountedOnceItsLanesAreO
 		}
 		fails(agyNever)
 		refused()
-		time.Sleep(seconds(agyWindowS)) // sleep virtual
+		time.Sleep(seconds(agyWindowS)) // sleep virtual: the starts counted are out of the window
 		fails(fmt.Sprintf(agyAgain, 1))
 	})
 }
@@ -218,7 +230,7 @@ func TestAnAgyListenerThatCannotServeIsRefusedAndNotStartedAgain(t *testing.T) {
 		agy := int64(os.Getppid())
 		check := func(why string) {
 			t.Helper()
-			code, out, errs := e.run("subscribe", "--mine", "--agy")
+			code, out, errs := agyRan(t, e)
 			if code != 1 || out != "" || !strings.HasPrefix(errs, "lane subscribe: refused: ") || !strings.Contains(errs, why) ||
 				!strings.HasSuffix(errs, ". Do not start it again now: say so once and wait for your lanes with lane watch --mine "+
 					"--foreground in an async run_command.\n") || strings.Contains(errs, "Start it again") {
@@ -244,7 +256,7 @@ func TestAnAgyListenerThatCannotServeIsRefusedAndNotStartedAgain(t *testing.T) {
 		check("no process 4242 (the program of your pane")
 		for words, argv := range map[string][]string{"--json is of what a listener writes": {"--json"},
 			"no --consumer-pid": {"--consumer-pid", "77"}} {
-			if code, _, errs := e.run(append([]string{"subscribe", "--mine", "--agy"}, argv...)...); code != 2 || !strings.Contains(errs, words) {
+			if code, _, errs := agyRan(t, e, argv...); code != 2 || !strings.Contains(errs, words) {
 				t.Errorf("%v: %d %q", argv, code, errs)
 			}
 		}
@@ -252,6 +264,28 @@ func TestAnAgyListenerThatCannotServeIsRefusedAndNotStartedAgain(t *testing.T) {
 			t.Errorf("no --mine: %d %q", code, errs)
 		}
 	})
+}
+
+// A push that a stop ended is no failed push: the stop's handler says how the listener ends (exit 5 when replaced).
+func TestAPushThatAStopEndedLeavesTheListenersEndToTheStop(t *testing.T) {
+	saved, await := sendAgy, awaitStop
+	stop := func(on bool) { stopMu.Lock(); Stopping = on; stopMu.Unlock() }
+	t.Cleanup(func() { sendAgy, awaitStop = saved, await; stop(false) })
+	awaitStop = runtime.Goexit
+	for _, stopping := range []bool{false, true} {
+		stop(stopping)
+		sendAgy = func(string, string) error { return errors.New("terminated") }
+		returned := false
+		var done sync.WaitGroup
+		done.Go(func() {
+			(&agyListener{}).push(event{ID: "a", Kind: "question", Lane: "lane-a"})
+			returned = true
+		})
+		done.Wait()
+		if returned == stopping {
+			t.Errorf("stopping %v: returned %v", stopping, returned)
+		}
+	}
 }
 
 func TestTheNearestAgyAboveACommandIsItsConsumer(t *testing.T) {
