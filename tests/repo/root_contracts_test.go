@@ -67,7 +67,7 @@ var contractHarnessMarkers = map[string][]string{
 	"antigravity": {"Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
 		"automatic model/provider fallback", "invoke_subagent", "ask_question",
 		"Do not change your own permission mode.", "loomem checkpoint", "`--foreground`",
-		"for your lanes, once, `lane subscribe --mine --agy`"},
+		"lanes only if `lane start` says `agy listener: none`"},
 }
 
 // bilingualProfile sets every value (synthetic values).

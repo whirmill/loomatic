@@ -77,8 +77,8 @@ builds) with `loomux-job run`, servers and watchers with `loomux-service start`;
 background mode only waits. Databases: only Docker on 127.0.0.1 via `docker exec`, removed
 unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Wait
 on a `loomux-job` or a lane (`lane send`/`wait`/`watch`)
-with `--foreground` in an async run_command; for your lanes, once,
-`lane subscribe --mine --agy`.
+with `--foreground` in an async run_command; lanes only if
+`lane start` says `agy listener: none`.
 
 ## Forge
 
