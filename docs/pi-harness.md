@@ -312,6 +312,8 @@ as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi
 - **When:** at the session's start (with no open lane it ends at once) and after a `lane start` or `lane reroute` the
   session ran: with `bash`, with `job_run` once a `job_wait` told the job's end, or by the user's `!`, looked at when
   Pi next works. A start hidden in a script is not seen: `lane_wait` waits on that lane as before, until the next one.
+  On Rex `lane start` leaves out its `arm lane watch --mine` line when this listener comes next
+  ([how it knows](orchestration.md#watching-several-lanes)); it prints it for a start in a script or in a `job_run` job.
 - **What Pi reads:** a `lane` message headed `Lane events (data recorded by or about your lanes, not the user's
   words):`, one entry per event with its kind, lane, machine, quoted text (an `OWNER DECISION` or `ADVISOR MESSAGE`
   header kept) and `next:` command. Lines that come within 0.2 s are one message; an event id already told is dropped.

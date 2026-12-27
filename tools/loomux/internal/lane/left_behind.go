@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,14 @@ func leftBehindFiles() []leftBehindFile {
 		return floatOf(out[i].record.Value("left")) < floatOf(out[j].record.Value("left"))
 	})
 	return out
+}
+
+// leftNothing is whether no left-behind record here is of lane; false when one cannot be read: it may be.
+func leftNothing(lane string) bool {
+	found, err := filepath.Glob(filepath.Join(globEscape(LeftBehindDir()), "*.json"))
+	files := leftBehindFiles()
+	return err == nil && len(found) == len(files) &&
+		!slices.ContainsFunc(files, func(file leftBehindFile) bool { return file.record.Str("lane") == lane })
 }
 
 // LeftBehind is every left-behind record here, oldest first.

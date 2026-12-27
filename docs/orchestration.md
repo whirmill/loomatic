@@ -443,6 +443,10 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   even when a send came after it. It is written last, so a kill leaves it behind the others, never ahead, and goes to
   the archive with the lane. An open dialog or an ended agent is told once, and again after the lane was seen out of it
   or sent to.
+- A lane its own caller is closing yields no `gone` (#581): `lane close` leaves a mark in the lane's `.meta`
+  (`closing.json`: its caller, that caller's machine and its own process) from just before the pane goes until the lane is
+  in the archive. A close that fails takes it back and one that was killed no longer counts, so the ended agent is then
+  told; so is the end of a lane that another caller closes, if it is seen before that close is over.
 - Known limit, a listener used together with waits: a checkpoint recorded with no listener running, then a send whose
   own wait or watch tells an outcome (its cursor counts from that send), then a listener's start: that checkpoint is
   not told as an event (`lane checkpoints <lane>` has it).
@@ -507,6 +511,9 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
   `streamOn` for a lane on another machine), read
   by `lane checkpoint`, `lane status`, the coverage line of a `send --no-wait` (`Your listener (pid N) carries on`), the
   Rex gap line of a start, wait or watch, laneguard and the turn-end guard.
+- One listener is counted before it runs, and only by the gap line of a start (#581): Pi's, whose extension starts it once
+  the `lane start` command ends. The extension sets `LOOMATIC_PI_LISTENER` to Pi's pid while it does so, and the line is left out
+  only for a start below that very Pi, in a shell command the extension takes for a lane start.
 - It covers the open lanes of its caller on this machine, as `watch --mine` counts them, and one on another machine only
   while the stream to that machine serves it: the listener keeps a marker per stream, `stream-<pane>-<digest>.pid`, with
   the SSH process and itself (pid and start time) and the lanes served, each by the instance its pointer binds. It goes
@@ -1282,6 +1289,8 @@ nothing it made there is lost when it closes or reroutes (#407).
   mounted is), no start of it in flight and no lane, `loomux-job` or `loomux-service` recorded in that path (checked
   as above), and its commits are here or on origin there, as above; otherwise (no network origin, no or several
   clones, the branch gone too) the record stays. A pending start of that lane refuses it (`lane status` resolves it).
+  With no record of that lane here (it ran on this machine, or was cleaned up already) it says so and exits 0; a record
+  that cannot be read, a filter that matches none or a lane still running here exits 1.
   Refused inside a worker lane. A machine without `lane cleanup` refuses it (sync it).
 
 ### Cutover

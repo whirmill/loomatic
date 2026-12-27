@@ -299,3 +299,36 @@ func TestAMineWatchOverMachinesThatTimesOutSaysTheNoNetGap(t *testing.T) {
 		noNetCount(t, "a --mine watch over machines that timed out", e.name, out, "", 1)
 	})
 }
+
+// #581: a start names no gap when its caller's Pi starts a listener right after it: its extension says so in a variable,
+// and the start runs below that very Pi in a command the extension takes for a lane start.
+func TestAStartBelowAPiThatListensNextNamesNoGap(t *testing.T) {
+	own := int64(os.Getpid())
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.lane("lane-a", "idle")
+		e.lane("lane-o", "idle")
+		e.updateStart("lane-o", func(data *jsonvalue.Object) { data.Set("coordinator", "w7:p7") })
+		look := func(name, lane, pi, command string, covered bool) {
+			t.Helper()
+			t.Setenv(piListener, pi)
+			e.ps.setRow(own, &processRow{7001, 0, 0, 1000, "lane start " + lane})
+			e.ps.setRow(7001, &processRow{7002, 0, 0, 990, command})
+			e.ps.setRow(7002, &processRow{4242, 0, 0, 900, "pi"})
+			e.statePath(lane, ".lane")
+			LauncherBackend = e.name
+			if line := startGap(lane, false, false); (line != "") != (!covered && e.name == "rex") {
+				t.Errorf("%s: %q", name, line)
+			}
+		}
+		shell := "/bin/bash -c cd x && lane start lane-a --role builder"
+		look("its Pi listens next", "lane-a", "7002", shell, true)
+		look("a reroute", "lane-a", "7002", "bash -c lane reroute lane-a", true)
+		look("no extension", "lane-a", "", shell, false)
+		look("not a pid", "lane-a", "pi", shell, false)
+		look("another Pi's, inherited", "lane-a", "7003", shell, false)
+		look("a script that hides the start", "lane-a", "7002", "bash -c ./start-lanes.sh", false)
+		look("another coordinator's lane", "lane-o", "7002", shell, false)
+		e.ps.deaf = true
+		look("ps does not answer", "lane-a", "7002", shell, false)
+	})
+}

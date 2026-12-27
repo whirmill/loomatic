@@ -272,6 +272,28 @@ test("exit 5 is never restarted, a lane start included", async () => {
 	assert.equal(pi.sent.length, 1);
 });
 
+test("`lane start` is told that a listener follows it only while this Pi runs one", async () => {
+	const told = () => process.env.LOOMATIC_PI_LISTENER;
+	process.env.LOOMATIC_PI_LISTENER = "1"; // another Pi's, inherited
+	const print = makePi({ mode: "print" });
+	await print.fire("session_start");
+	assert.equal(told(), undefined, "a print Pi runs none");
+	const { pi, listener } = await listening();
+	assert.equal(told(), String(process.pid));
+	listener.exit(0, `${JSON.stringify(end())}\n`);
+	await staysDown(1);
+	assert.equal(told(), String(process.pid), "the next lane start starts one again");
+	await pi.bash("lane start lane-b");
+	(await call("subscribe", 2)).exit(5, "", "a newer listener took over");
+	await pi.got(1);
+	assert.equal(told(), undefined, "replaced: none is started again");
+	const next = makePi();
+	await next.fire("session_start");
+	assert.equal(told(), String(process.pid));
+	await next.fire("session_shutdown");
+	assert.equal(told(), undefined);
+});
+
 test("a refusal is said once and not restarted; the next lane start tries again", async () => {
 	const pi = makePi();
 	await pi.fire("session_start");

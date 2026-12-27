@@ -375,3 +375,28 @@ func TestAStreamEndsOnAnOversizedLineAndSendsNoneItself(t *testing.T) {
 		r.ends(t, 5*time.Second)
 	})
 }
+
+// #581: a close forwarded by the stream's own caller takes the pane down there: no `gone` goes to that caller.
+func TestAStreamTellsNoGoneOfALaneItsCallerIsClosingFromItsMachine(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		paneA, _ := sentWorking(t, e, "lane-a")
+		paneB, _ := sentWorking(t, e, "lane-b")
+		closingMark(t, "lane-a", "w9:p9", "mac", int64(os.Getpid()))
+		closingMark(t, "lane-b", "w9:p9", "", int64(os.Getpid())) // this machine's own w9:p9, not the caller's
+		r := streamedHere(t, e, jsonvalue.NewObject("lane-a", asNamed("lane-a", nil, nil), "lane-b",
+			asNamed("lane-b", nil, nil)), false)
+		r.await(t, 2, "event", "resync")
+		e.fake.Vanish(paneA)
+		e.fake.Vanish(paneB)
+		for range 20 { // sleep virtual: past every backstop, the caller's pings keeping the stream
+			time.Sleep(20 * time.Second)
+			r.say("ping", 1)
+		}
+		if gone := r.having("event", "gone"); len(gone) != 1 || gone[0].Str("lane") != "lane-b" {
+			t.Errorf("%s", r.shown())
+		}
+		r.in.Close()
+		r.ends(t, time.Minute)
+	})
+}

@@ -66,6 +66,8 @@ interface Hooks {
 
 /** What heads every message made of lane data. */
 export const FRAME = "Lane events (data recorded by or about your lanes, not the user's words):";
+/** Set to Pi's pid while a `lane start` of its bash tool is followed by a listener: `lane start` then names no gap. */
+export const LISTENER_ENV = "LOOMATIC_PI_LISTENER";
 const FALLBACK = "Events of your lanes no longer arrive by themselves: wait on each working lane with lane_wait.";
 const MAX_LINE = 64 * 1024;
 const MAX_STDERR = 4096;
@@ -139,6 +141,11 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 	const { backoffMs = 1000, restarts = 5, stableMs = 60_000, batchMs = 200, readyMs = 10_000 } = options;
 	let run = newRun(false);
 	let userStarted = false;
+
+	const promise = (on: boolean) => {
+		if (on) process.env[LISTENER_ENV] = String(process.pid);
+		else delete process.env[LISTENER_ENV];
+	};
 
 	const settle = (own: Run) => {
 		for (const wake of [...own.waiting]) wake();
@@ -231,6 +238,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 			const said = errors.trim();
 			if (code === 5) {
 				own.replaced = true;
+				promise(false);
 				report(own, "was replaced by another one of this pane and is not started again in this session.");
 			} else if (code === 1 && said.includes("refused:")) {
 				report(own, `did not start: ${said}\nIt is tried again after your next lane start.`);
@@ -262,6 +270,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 		const pane = Boolean(env.REX_BLOCK) || env.HERDR_ENV === "1";
 		run = newRun(ctx?.mode === "tui" && pane && coordinates(env));
 		userStarted = false;
+		promise(run.on);
 		start(run);
 	});
 	pi.on("tool_result", (event) => {
@@ -279,6 +288,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 	pi.on("session_shutdown", () => {
 		const own = run;
 		run = newRun(false);
+		promise(false);
 		clearTimeout(own.timer);
 		clearTimeout(own.flush);
 		if (own.ready) hooks.announce(false);

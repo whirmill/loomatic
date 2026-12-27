@@ -77,7 +77,7 @@ func TestALaneCleanupRemovesALeftBehindWorktreeKeepsItsBranchAndDropsTheRecordAf
 		}
 	}
 	again := w.cleanup(local)
-	if again.code == 0 || !strings.Contains(again.stderr, "no lane fix-x on another machine and no left-behind record of it here") {
+	if again.code != 0 || again.stderr != "" || !strings.Contains(again.stdout, "no lane fix-x on another machine and no left-behind record of it here") {
 		t.Fatal(again)
 	}
 }
@@ -434,4 +434,33 @@ func TestALaneCleanupIsRefusedInsideAWorkerLane(t *testing.T) {
 		t.Fatal(refused)
 	}
 	w.kept(commit, refused)
+}
+
+// #581: a lane with nothing to clean up (one that ran here and was closed, or a name never used) is no failure; a lane
+// that still runs here, a filter that matches nothing and a record that cannot be read are.
+func TestALaneCleanupOfNothingExitsZero(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.lane("lane-a", "idle")
+		if code, out, errs := e.run("cleanup", "lane-a"); code == 0 || !strings.Contains(errs, "lane-a runs on this machine") {
+			t.Errorf("still open: %d %s %s", code, out, errs)
+		}
+		if code, out, errs := e.run("close", "lane-a"); code != 0 {
+			t.Fatal(out, errs)
+		}
+		for _, lane := range []string{"lane-a", "never-was"} {
+			code, out, errs := e.run("cleanup", lane)
+			if code != 0 || errs != "" || out != "no lane "+lane+" on another machine and no left-behind record of it here (lane "+
+				"prune lists them); nothing removed\n" {
+				t.Errorf("%s: %d %q %q", lane, code, out, errs)
+			}
+		}
+		if code, out, errs := e.run("cleanup", "lane-a", "--branch", "feat/x"); code == 0 || !strings.Contains(errs, "no left-behind record of lane-a matching") {
+			t.Errorf("a filter: %d %s %s", code, out, errs)
+		}
+		os.MkdirAll(LeftBehindDir(), 0o755)
+		os.WriteFile(LeftBehindDir()+"/0123.json", []byte("{half"), 0o644)
+		if code, out, errs := e.run("cleanup", "lane-a"); code == 0 || !strings.Contains(errs, "nothing removed") {
+			t.Errorf("an unreadable record: %d %s %s", code, out, errs)
+		}
+	})
 }
