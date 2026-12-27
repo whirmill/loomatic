@@ -224,8 +224,13 @@ model). On a Linux machine signed in only from its desktop session, the check
 over SSH fails with "You are not logged into Antigravity", and on a Linux
 machine its refusal names that section: see
 [Linux: sign in for headless use](#linux-sign-in-for-headless-use). As a
-coordinator, Antigravity waits on lanes with `lane wait|send ... --foreground`
-in an async `run_command`.
+coordinator, Antigravity is told of its lanes by a listener it starts once, after
+its first `lane start`: `lane subscribe --mine --agy` in an async `run_command`,
+left running. Each event of its lanes then comes as a system message, which wakes
+an idle session, so it sends with `--no-wait` and arms no wait; the command's last
+line says whether to start it again ([the agy
+listener](orchestration.md#the-agy-listener)). Without one it waits with `lane
+wait|send|watch ... --foreground` in an async `run_command`.
 
 **Full access.** The lane runs
 `agy --dangerously-skip-permissions --settings '{"agentMode":""}'`: every tool

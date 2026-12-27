@@ -32,6 +32,9 @@ type SubscribeArgs struct {
 	Mine   bool
 	JSON   bool
 	AsName *string
+	// Agy pushes its events to the agy conversation it runs in instead of writing them (agy_listener.go, #555).
+	Agy bool
+	agy *agyListener // that listener, once it runs
 	// ConsumerPID is the process that gets its events, 0 for its parent: it lives as long as that one.
 	ConsumerPID int
 }
@@ -99,6 +102,9 @@ func subscribeCaller(asName *string) (string, error) {
 // SubscribeMain is `lane subscribe --mine`: it runs until none of the caller's lanes is open (last line `end`), its
 // reader or its consumer is gone, a newer one of the same pane replaces it (exit 5) or it is stopped.
 func SubscribeMain(args *SubscribeArgs) (int, error) {
+	if args.Agy && args.Mine && args.agy == nil {
+		return subscribeAgy(args)
+	}
 	if !args.Mine {
 		return 0, argError("subscribe takes --mine (every open lane of yours)")
 	}
@@ -162,6 +168,11 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, subscribeClosed(out))
 	l.served, l.watch.mine.rebound = served, l.farMoved
 	atStop(l.far.unmark)
+	if args.agy != nil {
+		if err := args.agy.up(l, who); err != nil {
+			return 0, err
+		}
+	}
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
 	}
@@ -173,7 +184,8 @@ type listener struct {
 	watch  *Watch
 	json   bool
 	out    io.Writer
-	mark   string // this run's mark: what tells its resync and end lines from another run's
+	push   func(e event) error // hands an event over instead of out: nil once its reader has it
+	mark   string              // this run's mark: what tells its resync and end lines from another run's
 	heard  map[string]*heard
 	far    *farLanes       // the caller's lanes on other machines, by machine
 	there  *streamThere    // set in a stream's far end: its lines go to the machine that follows it
@@ -546,6 +558,10 @@ func (l *listener) emit(e event) bool {
 	}
 	if l.there != nil {
 		return l.there.tell(e)
+	}
+	if l.push != nil {
+		l.failed = l.push(e)
+		return l.failed == nil
 	}
 	if _, err := l.out.Write([]byte(e.Line(l.json))); err != nil {
 		l.failed = err
