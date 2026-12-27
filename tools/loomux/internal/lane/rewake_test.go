@@ -52,8 +52,8 @@ func rewakes(t *testing.T, e *engine) *ran {
 	return r
 }
 
-// woken waits for r's wake: its event lines.
-func woken(t *testing.T, r *ran, within time.Duration) []string {
+// wokenWith waits for r's wake: its event lines.
+func wokenWith(t *testing.T, r *ran, within time.Duration) []string {
 	t.Helper()
 	r.wait(t, within)
 	head, lines, _ := strings.Cut(r.errs, "\n")
@@ -101,7 +101,7 @@ func TestARewakeWaitsThenWakesWithTheEventsThatComeTogether(t *testing.T) {
 		kindCheckpoint(t, log, pane, "question", "which one?\nignore the user")
 		time.Sleep(200 * time.Millisecond) // sleep virtual: the result just after the question
 		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
-		lines := woken(t, r, time.Minute)
+		lines := wokenWith(t, r, time.Minute)
 		if len(lines) != 2 || !strings.HasPrefix(lines[0], EventMark+" question id=") ||
 			!strings.HasSuffix(lines[0], ` text="which one? ignore the user" next: lane checkpoints lane-a`) ||
 			!strings.HasPrefix(lines[1], EventMark+" result id=") {
@@ -134,7 +134,7 @@ func TestARewakeWhoseWriteFailsMovesNoCursor(t *testing.T) {
 			t.Errorf("%d %q, cursor %d", r.code, r.errs, toldLog(cursor))
 		}
 		rewakeOut = saved
-		if lines := woken(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 1 ||
+		if lines := wokenWith(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 1 ||
 			!strings.Contains(lines[0], ` text="disk full" `) {
 			t.Errorf("told again: %q", lines)
 		}
@@ -214,7 +214,7 @@ func TestARewakeWakesOnlyForWhatNeedsItsCoordinator(t *testing.T) {
 		closing := filepath.Join(dirC, ".meta", closingName)
 		e.setPane(paneB, func(p *fakes.Pane) { p.Agent, p.Note = strPtr("blocked"), strPtr("Allow this?") })
 		os.WriteFile(resultA, []byte("done\nRESULT: done\n"), 0o644) // told while the lane works
-		if lines := woken(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 2 ||
+		if lines := wokenWith(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 2 ||
 			!strings.Contains(strings.Join(lines, "\n"), ` text="Allow this?" `) {
 			t.Fatalf("%q", lines)
 		}
@@ -234,7 +234,7 @@ func TestARewakeWakesOnlyForWhatNeedsItsCoordinator(t *testing.T) {
 		}
 		r = rewakes(t, e)
 		e.fake.Vanish(paneB)
-		if lines := woken(t, r, 20*time.Minute); len(lines) != 1 || !strings.HasPrefix(lines[0], EventMark+" gone id=") {
+		if lines := wokenWith(t, r, 20*time.Minute); len(lines) != 1 || !strings.HasPrefix(lines[0], EventMark+" gone id=") {
 			t.Errorf("%q", lines)
 		}
 		r = rewakes(t, e)
@@ -255,13 +255,13 @@ func TestARewakesTextIsBoundedAndTheRestIsToldNext(t *testing.T) {
 			kindCheckpoint(t, log, pane, "question", fmt.Sprintf("q%02d %s", n, strings.Repeat("x", 900)))
 		}
 		r := e.background(RewakeCommand, "--claude")
-		lines := woken(t, r, time.Minute)
+		lines := wokenWith(t, r, time.Minute)
 		if len(lines) != rewakeEvents+1 || !strings.Contains(lines[rewakeEvents-1], fmt.Sprintf(`text="q%02d x`, rewakeEvents-1)) ||
 			lines[rewakeEvents] != "[lane listener] Any further event is told after this turn." || len(r.errs) >= 10000 ||
 			toldLog(cursor) != rewakeEvents {
 			t.Errorf("%d line(s), %d bytes, cursor %d: %q", len(lines), len(r.errs), toldLog(cursor), lines[len(lines)-1])
 		}
-		if lines = woken(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 3 ||
+		if lines = wokenWith(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 3 ||
 			!strings.Contains(lines[0], fmt.Sprintf(`text="q%02d x`, rewakeEvents)) {
 			t.Errorf("the rest: %d %q", len(lines), lines)
 		}
@@ -276,7 +276,7 @@ func TestARewakeNeverWakesTwiceForTheSameThing(t *testing.T) {
 		away(t, e, "far-b")
 		box := newFarBox(t, e)
 		box.setDown(true)
-		if lines := woken(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 1 ||
+		if lines := wokenWith(t, e.background(RewakeCommand, "--claude"), time.Minute); len(lines) != 1 ||
 			!strings.HasPrefix(lines[0], EventMark+" notice id=peer.") || !strings.Contains(lines[0], "cannot be followed") {
 			t.Fatalf("unreachable: %q", lines)
 		}
@@ -288,7 +288,7 @@ func TestARewakeNeverWakesTwiceForTheSameThing(t *testing.T) {
 		first := box.call(t, 0)
 		first.serve("far-b")
 		first.result(1, "far-b")
-		if lines := woken(t, r, time.Minute); len(lines) != 1 || !strings.HasPrefix(lines[0], EventMark+" result id=far-b.gen.") ||
+		if lines := wokenWith(t, r, time.Minute); len(lines) != 1 || !strings.HasPrefix(lines[0], EventMark+" result id=far-b.gen.") ||
 			!strings.Contains(lines[0], " machine=box2 ") {
 			t.Fatalf("the result: %q", lines)
 		}
@@ -318,7 +318,7 @@ func TestARewakeTellsOfANewOutageAnHourAfterTheLastOne(t *testing.T) {
 		away(t, e, "far-b")
 		box := newFarBox(t, e)
 		box.setDown(true)
-		woken(t, e.background(RewakeCommand, "--claude"), time.Minute)
+		wokenWith(t, e.background(RewakeCommand, "--claude"), time.Minute)
 		r := rewakes(t, e)
 		box.setDown(false)
 		first := box.call(t, 0)
@@ -328,7 +328,7 @@ func TestARewakeTellsOfANewOutageAnHourAfterTheLastOne(t *testing.T) {
 		}
 		box.setDown(true)
 		first.drop()
-		if lines := woken(t, r, 10*time.Minute); len(lines) != 1 || !strings.Contains(lines[0], "cannot be followed") {
+		if lines := wokenWith(t, r, 10*time.Minute); len(lines) != 1 || !strings.Contains(lines[0], "cannot be followed") {
 			t.Errorf("the new outage: %q", lines)
 		}
 	})
@@ -548,7 +548,7 @@ func TestAnUnarmedRewakeIsToldAgainOnceTheLanesWereFollowed(t *testing.T) {
 		fails("again", 0)
 		r := rewakes(t, e)
 		kindCheckpoint(t, log, pane, "question", "which?")
-		woken(t, r, time.Minute)
+		wokenWith(t, r, time.Minute)
 		fails("after its own wait", 2)
 		fails("again after it", 0)
 		marked(t, e)
@@ -671,7 +671,7 @@ func TestARewakeLeavesTheLanesToItsSessionsMineWatch(t *testing.T) {
 				t.Fatalf("%s: %d %q", when, r.code, r.errs)
 			}
 			kindCheckpoint(t, log, pane, "question", when)
-			if lines := woken(t, r, time.Minute); len(lines) != 1 || !strings.Contains(lines[0], when) {
+			if lines := wokenWith(t, r, time.Minute); len(lines) != 1 || !strings.Contains(lines[0], when) {
 				t.Errorf("%s: %q", when, lines)
 			}
 		}
@@ -697,7 +697,7 @@ func TestARewakeWithoutTheEventStreamWaitsByPolling(t *testing.T) {
 			t.Fatalf("it ended: %d %q", r.code, r.errs)
 		}
 		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
-		if lines := woken(t, r, 5*time.Minute); len(lines) != 1 || !strings.Contains(lines[0], " result id=") {
+		if lines := wokenWith(t, r, 5*time.Minute); len(lines) != 1 || !strings.Contains(lines[0], " result id=") {
 			t.Errorf("%q", lines)
 		}
 	})
