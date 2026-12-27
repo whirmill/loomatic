@@ -842,7 +842,9 @@ func newEngine(t *testing.T, name string) *engine {
 	t.Setenv("PATH", gokit.SystemPath(base+"/bin"))
 	before := newBackend
 	newBackend = func(string) LaneBackend { return fake }
-	t.Cleanup(func() { newBackend = before; resetCtx() })
+	dial := dialStream // no engine test reaches another machine: farBox answers as one
+	dialStream = func(target Target, _ int) (*streamCall, error) { return nil, Fail("%s: no such machine", target.Label) }
+	t.Cleanup(func() { newBackend, dialStream = before, dial; resetCtx() })
 	return &engine{t: t, name: name, base: base, fake: fake, ps: liveProcesses(t)}
 }
 

@@ -188,6 +188,7 @@ func AnyWait(lane string) *Running {
 		meta, _ := LaneMeta(lane)
 		paths = append(paths, WaitMarkers(meta, WaitPrefix)...)
 		paths = append(paths, WaitMarkers(meta, WatchPrefix)...)
+		paths = append(paths, WaitMarkers(meta, StreamPrefix)...) // a listener on another machine (#552)
 	}
 	paths = append(paths, StatePath(lane, ".watch"), StatePath(lane, ".remote-pid"))
 	for _, path := range paths {

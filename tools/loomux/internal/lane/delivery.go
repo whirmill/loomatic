@@ -685,25 +685,9 @@ func KeepCursors(rows any, who string, lanes []string) int {
 			continue
 		}
 		target := jsonvalue.Str(row.Value("target"))
-		sendID, ok := row.Value("send_id").(string)
-		sent := row.Value("sent")
-		_, sentIsBool := sent.(bool)
-		_, sentIsNumber := jsonvalue.Float(sent)
-		if !contains(lanes, target) || !jsonvalue.Eq(row.Value("who"), who) || !ok || sendID == "" || !sentIsNumber ||
-			sentIsBool || !row.Has("fields") || !row.Has("kind") {
+		if !contains(lanes, target) || !jsonvalue.Eq(row.Value("who"), who) {
 			continue
 		}
-		fields, ok := row.Value("fields").(*jsonvalue.Object)
-		if !ok {
-			fields = jsonvalue.NewObject()
-		}
-		kept := jsonvalue.NewObject()
-		for _, key := range written {
-			if fields.Has(key) {
-				kept.Set(key, fields.Value(key))
-			}
-		}
-		cursor := cursorFields(jsonvalue.Str(row.Value("kind")), kept)
 		directory, err := LaneMeta(target)
 		if err != nil {
 			continue
@@ -714,23 +698,11 @@ func KeepCursors(rows any, who string, lanes []string) int {
 			if err != nil {
 				return err
 			}
-			held := readJSON(path)
-			if held == nil {
-				held = jsonvalue.NewObject()
+			moved := movedCursor(readJSON(path), row)
+			if moved == nil {
+				return nil
 			}
-			if previous, ok := jsonvalue.Float(held.Value("sent")); ok {
-				if _, isBool := held.Value("sent").(bool); !isBool && previous > floatOf(sent) {
-					return nil
-				}
-			}
-			keptHeld := withoutMeta(held)
-			if !jsonvalue.Eq(held.Value("send_id"), sendID) {
-				keptHeld = jsonvalue.NewObject()
-			} else if !jsonvalue.Eq(keptHeld.Value("sent"), sent) {
-				keptHeld = assignmentPart(keptHeld)
-			}
-			if _, err := WriteCursor(directory, who, sendID,
-				merge(mergedCursor(keptHeld, cursor), jsonvalue.NewObject("sent", sent))); err != nil {
+			if _, err := WriteCursor(directory, who, moved.Str("send_id"), withoutMeta(moved)); err != nil {
 				return err
 			}
 			count++
@@ -738,6 +710,44 @@ func KeepCursors(rows any, who string, lanes []string) int {
 		})
 	}
 	return count
+}
+
+// movedCursor is the cursor held (nil for none) after a forwarded command's delivered outcome (its trailer's or stream's
+// row), its send_id with it; nil for a malformed row or one of an earlier send than held's.
+func movedCursor(held, row *jsonvalue.Object) *jsonvalue.Object {
+	sendID, ok := row.Value("send_id").(string)
+	sent := row.Value("sent")
+	_, sentIsBool := sent.(bool)
+	_, sentIsNumber := jsonvalue.Float(sent)
+	if !ok || sendID == "" || !sentIsNumber || sentIsBool || !row.Has("fields") || !row.Has("kind") {
+		return nil
+	}
+	fields, ok := row.Value("fields").(*jsonvalue.Object)
+	if !ok {
+		fields = jsonvalue.NewObject()
+	}
+	kept := jsonvalue.NewObject()
+	for _, key := range written {
+		if fields.Has(key) {
+			kept.Set(key, fields.Value(key))
+		}
+	}
+	if held == nil {
+		held = jsonvalue.NewObject()
+	}
+	if previous, ok := jsonvalue.Float(held.Value("sent")); ok {
+		if _, isBool := held.Value("sent").(bool); !isBool && previous > floatOf(sent) {
+			return nil
+		}
+	}
+	keptHeld := withoutMeta(held)
+	if !jsonvalue.Eq(held.Value("send_id"), sendID) {
+		keptHeld = jsonvalue.NewObject()
+	} else if !jsonvalue.Eq(keptHeld.Value("sent"), sent) {
+		keptHeld = assignmentPart(keptHeld)
+	}
+	return merge(mergedCursor(keptHeld, cursorFields(jsonvalue.Str(row.Value("kind")), kept)),
+		jsonvalue.NewObject("sent", sent, "send_id", sendID))
 }
 
 // DropStaleCursors drops every caller's cursor of a lane on another machine, kept here (an addendum's keeps the
@@ -786,9 +796,11 @@ func DropKeptCursors(lane string) {
 	timeout := lockTimeout()
 	RecordsLocked(&timeout, true, func() error {
 		DropCursors(directory, "")
-		told, _ := filepath.Glob(filepath.Join(globEscape(directory), ToldPrefix+"*"))
-		for _, path := range told {
-			os.Remove(path)
+		for _, prefix := range []string{ToldPrefix, HeardPrefix} { // and what a listener told of it (#552)
+			found, _ := filepath.Glob(filepath.Join(globEscape(directory), prefix+"*"))
+			for _, path := range found {
+				os.Remove(path)
+			}
 		}
 		if os.Remove(directory) == nil {
 			os.Remove(filepath.Dir(directory))

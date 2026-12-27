@@ -6,8 +6,9 @@ package lane
 // was told is its cursor (and its place in the lane, heard), moved on only once the event's line is written, so a
 // listener killed in between repeats the event and never loses it (its reader drops an id it has seen). Its first lines
 // say where each lane stands now, told or not. It drives no lane: it only reads, writes its lines and keeps what it
-// told. While it is really alive it counts as an armed wait on the caller's lanes here (subscribe_live.go, #551); a
-// lane on another machine is only named (#552).
+// told. While it is really alive it counts as an armed wait on the caller's lanes here (subscribe_live.go, #551). The
+// caller's lanes on another machine come over one stream per machine, whose far end runs this same listener for them
+// (#552: subscribe_far.go here, subscribe_there.go there).
 
 import (
 	"fmt"
@@ -101,6 +102,9 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if !args.Mine {
 		return 0, argError("subscribe takes --mine (every open lane of yours)")
 	}
+	if Forwarded != nil {
+		return subscribeForwarded(args)
+	}
 	consumer := int64(args.ConsumerPID)
 	if consumer < 0 || consumer == 1 {
 		return 0, argError("--consumer-pid must be the pid of the process that gets the events")
@@ -154,8 +158,10 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		return 0, Fail("refused: its consumer (pid %d) or your pane's harness ended meanwhile, or ps does not answer; nothing "+
 			"was started", consumer) // read again now that they are watched: one that ended before would not be reported
 	}
-	l := newListener([]string{who}, args.JSON)
-	l.served = served
+	out := subscribeOut()
+	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, subscribeClosed(out))
+	l.served, l.watch.mine.rebound = served, l.farMoved
+	atStop(l.far.unmark)
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
 	}
@@ -169,19 +175,22 @@ type listener struct {
 	out    io.Writer
 	mark   string // this run's mark: what tells its resync and end lines from another run's
 	heard  map[string]*heard
-	far    map[string]bool // the lanes on other machines it named
+	far    *farLanes       // the caller's lanes on other machines, by machine
+	there  *streamThere    // set in a stream's far end: its lines go to the machine that follows it
 	gone   <-chan struct{} // closed once its reader is gone
 	served <-chan struct{} // closed once its consumer, or the caller's pane or harness, is
 	failed error           // the write that failed
 }
 
-func newListener(panes []string, asJSON bool) *listener {
-	watch := NewWatch(MineLanes(panes), 0, Caller)
-	watch.mine = &mineFollow{panes: panes, adopted: map[string]bool{}}
-	out := subscribeOut()
-	return &listener{watch: watch, json: asJSON, out: out, gone: subscribeClosed(out),
+func newListener(lanes []string, mine *mineFollow, asJSON bool, out io.Writer, gone <-chan struct{}) *listener {
+	watch := NewWatch(lanes, 0, Caller)
+	mine.adopted = map[string]bool{}
+	watch.mine = mine
+	l := &listener{watch: watch, json: asJSON, out: out, gone: gone,
 		mark:  strconv.FormatInt(laneNow().UnixMilli(), 36) + "-" + strconv.FormatInt(int64(os.Getpid()), 36),
-		heard: map[string]*heard{}, far: map[string]bool{}}
+		heard: map[string]*heard{}, far: &farLanes{peers: map[string]*farPeer{}, marks: map[string]bool{},
+			wake: watch.waker.Set}}
+	return l
 }
 
 // over is whether nobody gets its lines any more.
@@ -209,6 +218,7 @@ func (l *listener) run() (int, error) {
 	w := l.watch
 	defer w.held.Close()
 	defer w.held.CloseFiles()
+	defer l.endFar()
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -229,14 +239,25 @@ func (l *listener) run() (int, error) {
 		w.refreshMine()
 		local := w.groups()
 		w.notes = nil
+		if l.there != nil {
+			l.there.follows(local)
+		} else {
+			l.followFar()
+			l.drainFar()
+		}
 		if len(w.Lanes) == 0 {
-			l.emit(l.endEvent())
+			if l.there == nil {
+				l.emit(l.endEvent())
+			}
 			return l.ended()
 		}
-		l.nameFar()
-		for lane := range l.heard {
+		for lane, h := range l.heard {
 			if !contains(local, lane) {
 				delete(l.heard, lane)
+			} else if h.generation != generationOf(StartRecord(lane)) { // another lane of that name since the last round
+				delete(l.heard, lane)
+				delete(w.trackers, lane)
+				w.mine.adopted[lane] = true
 			}
 		}
 		var trackers []*Tracker
@@ -281,6 +302,9 @@ func (l *listener) run() (int, error) {
 // judges it).
 func (l *listener) moved(local []string, seen *string) bool {
 	w := l.watch
+	if l.there == nil {
+		l.drainFar()
+	}
 	if l.over() || w.mineMoved() {
 		return true
 	}
@@ -315,7 +339,11 @@ func (l *listener) track(lane string) (*Tracker, error) {
 	h := l.heard[lane]
 	if h == nil {
 		ArmLive(lane)
-		h = readHeard(lane, w.Who, tracker, w.views[lane])
+		if l.there != nil {
+			h = l.there.heardOf(lane, tracker, w.views[lane])
+		} else {
+			h = readHeard(lane, w.Who, tracker, w.views[lane])
+		}
 		l.heard[lane] = h
 		if !w.mine.adopted[lane] {
 			recentHold(tracker, w.views[lane].Marker(), laneNow())
@@ -363,7 +391,7 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		Delivery = nil
 		return
 	}
-	commitDelivery(true, false) // the records others read first: killed here, the place is behind them, never ahead
+	l.deliver(lane) // the records others read first: killed here, the place is behind them, never ahead
 	h.States, h.Telling, h.Standing = h.States+1, "", ""
 	if !Once[verdict.Kind] { // a once-per-send outcome is the cursor's to hold back (Tracker.Reported)
 		h.Standing = key
@@ -426,7 +454,16 @@ func (l *listener) commit(view *View, kind string, fields *jsonvalue.Object) {
 		return
 	}
 	Stage(view, kind, fields)
+	l.deliver(view.Target)
+}
+
+// deliver commits what was staged of lane, its event's line written: in a stream's far end the caller's cursor goes back to its
+// machine.
+func (l *listener) deliver(lane string) {
 	commitDelivery(true, false)
+	if l.there != nil {
+		l.there.delivered(lane)
+	}
 }
 
 // resync says where a lane stands at the listener's start, from its records and its pane now: `seen` when the caller was
@@ -485,25 +522,6 @@ func (t *Tracker) outcomeDue() bool {
 	return verdict.Ends && heldBack[verdict.Kind]
 }
 
-// nameFar names, once each, the caller's lanes on other machines: this listener does not follow them yet (#552).
-func (l *listener) nameFar() {
-	for lane := range l.far {
-		if !contains(l.watch.Lanes, lane) {
-			delete(l.far, lane)
-		}
-	}
-	for _, lane := range l.watch.Lanes {
-		record := watchPointer(lane)
-		if record == nil || l.far[lane] || l.over() {
-			continue
-		}
-		l.far[lane] = true
-		l.emit(event{ID: eventID(lane, generationOf(record), "resync", l.mark), Kind: "resync", Lane: lane,
-			Machine: jsonvalue.Str(record.Value("machine")), Next: Tool + " watch " + lane,
-			Text: "on another machine: not followed by this listener, watch it yourself"})
-	}
-}
-
 // endEvent is a listener's last line: none of the caller's lanes is open.
 func (l *listener) endEvent() event {
 	return event{ID: eventID("mine", shortDigest(Caller), "end", l.mark), Kind: "end",
@@ -515,6 +533,9 @@ func (l *listener) endEvent() event {
 func (l *listener) emit(e event) bool {
 	if l.over() {
 		return false
+	}
+	if l.there != nil {
+		return l.there.tell(e)
 	}
 	if _, err := l.out.Write([]byte(e.Line(l.json))); err != nil {
 		l.failed = err
@@ -535,31 +556,34 @@ type heard struct {
 	send                   string // the send the lane works on: the same dialog in the next one is another
 	Log, States            int
 	Telling, Standing      string
+	keep                   func(place *jsonvalue.Object) // keeps it elsewhere than at path (a stream's far end)
 }
 
 // readHeard is who's place in lane: as its last listener left it, or for a first one the checkpoint baseline tracker has
 // (kept at once: a send before the next start would move the record's). A wait or watch may have told more since.
 func readHeard(lane, who string, tracker *Tracker, view *View) *heard {
-	h := &heard{lane: lane}
-	record := StartRecord(lane)
+	h := &heard{lane: lane, path: heardPath(lane, who)}
+	h.read(readJSON(h.path), tracker, view)
+	return h
+}
+
+// read takes the place kept (nil for none) as this listener's start.
+func (h *heard) read(kept *jsonvalue.Object, tracker *Tracker, view *View) {
+	record := StartRecord(h.lane)
 	if record == nil { // closed meanwhile: no place to keep
-		return h
+		return
 	}
 	h.generation = generationOf(record)
-	if meta, err := LaneMeta(lane); err == nil {
-		h.path = filepath.Join(meta, HeardPrefix+who)
-	}
 	told := func() int { // the checkpoints tracker does not count as news
 		news := CheckpointNews(tracker.Spec)
 		texts, _ := jsonvalue.List(news.Value("texts"))
 		log, _ := jsonvalue.Int(news.Value("log"))
 		return max(0, int(log)-len(texts))
 	}
-	kept := readJSON(h.path)
 	if kept == nil || kept.Str("generation") != h.generation {
 		h.Log = told()
 		h.save()
-		return h
+		return
 	}
 	number := func(key string) int {
 		value, _ := jsonvalue.Int(kept.Value(key))
@@ -567,23 +591,26 @@ func readHeard(lane, who string, tracker *Tracker, view *View) *heard {
 	}
 	h.Log, h.States = number("log"), number("states")
 	h.Telling, h.Standing = kept.Str("telling"), kept.Str("standing")
-	if view != nil && view.CurrentCursor() || AdviseLane(lane) {
+	if view != nil && view.CurrentCursor() || AdviseLane(h.lane) {
 		if since := told(); since > h.Log {
 			h.Log = since
 			h.save() // kept: the next send starts the cursor over
 		}
 	}
-	return h
 }
 
 // save keeps the caller's place, never in the directory of a lane closed (or started again) meanwhile.
 func (h *heard) save() {
 	record := StartRecord(h.lane)
-	if h.path == "" || record == nil || generationOf(record) != h.generation {
+	if h.path == "" && h.keep == nil || record == nil || generationOf(record) != h.generation {
 		return
 	}
 	data := jsonvalue.NewObject("generation", h.generation, "log", h.Log, "standing", h.Standing, "states", h.States,
 		"telling", h.Telling)
+	if h.keep != nil {
+		h.keep(data)
+		return
+	}
 	if err := shared.WritePrivate(h.path, []byte(jsonvalue.Dump(data)), true); err != nil {
 		Log(StatePath(h.lane, ".log"), "subscribe: the caller's place was not kept: "+osErrorText(err))
 	}

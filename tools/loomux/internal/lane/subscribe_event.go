@@ -37,13 +37,7 @@ type event struct {
 // Line is the event as its reader gets it: a text line or, asJSON, a JSON object. The text is data: on one line, with
 // no control character, quoted, so that nothing in it reads as another field.
 func (e event) Line(asJSON bool) string {
-	text := strings.ToValidUTF8(e.Text, "�")
-	text = collapseSpaces(strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return ' '
-	}, text))
+	text := oneLine(e.Text)
 	line := e.encode(text, asJSON)
 	for keep := len(text); len(line) > EventLineMax && keep > 0; {
 		keep = max(0, keep-(len(line)-EventLineMax))
@@ -53,6 +47,16 @@ func (e event) Line(asJSON bool) string {
 		line = e.encode(text[:keep]+eventCut, asJSON)
 	}
 	return line
+}
+
+// oneLine is text on one line, with no control character.
+func oneLine(text string) string {
+	return collapseSpaces(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return ' '
+	}, strings.ToValidUTF8(text, "�")))
 }
 
 func (e event) encode(text string, asJSON bool) string {

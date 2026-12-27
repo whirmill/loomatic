@@ -6,7 +6,8 @@ package lane
 // marker names four processes, each by pid and start time (a pid alone may be another process's by now): the listener,
 // its consumer (the process that reads its lines or gets its pushes), the program its multiplexer started in the
 // caller's pane (that pane's instance) and the harness running there. All four must be the same live processes. The
-// listener ends once one of the last three does. A second listener of the same pane takes the first one's place.
+// listener ends once one of the last three does. A second listener of the same pane takes the first one's place. For a
+// lane on another machine the listener's stream to that machine must serve it too (subscribe_far.go, #552).
 
 import (
 	"fmt"
@@ -158,29 +159,38 @@ func (m *listenerMark) serves(rows map[int64]processRow) bool {
 
 // LiveListener is who's listener while it is really alive, nil otherwise (also when ps cannot tell).
 func LiveListener(who string) *listenerMark {
-	if !callerName.MatchString(who) {
-		return nil
-	}
-	path, err := ListenerMarker(who)
-	if err != nil {
-		return nil
-	}
-	m := readListener(path, who)
-	if m == nil {
-		return nil
-	}
-	rows, ok := processRows(m.listener.pid, m.consumer.pid, m.pane.pid, m.harness.pid)
-	if !ok || !m.runs(rows) || !m.serves(rows) {
-		return nil
-	}
+	m, _ := liveListener(who)
 	return m
 }
 
+// liveListener is LiveListener, with the rows of its processes and of also's, all from one ps call.
+func liveListener(who string, also ...int64) (*listenerMark, map[int64]processRow) {
+	if !callerName.MatchString(who) {
+		return nil, nil
+	}
+	path, err := ListenerMarker(who)
+	if err != nil {
+		return nil, nil
+	}
+	m := readListener(path, who)
+	if m == nil {
+		return nil, nil
+	}
+	rows, ok := processRows(append([]int64{m.listener.pid, m.consumer.pid, m.pane.pid, m.harness.pid}, also...)...)
+	if !ok || !m.runs(rows) || !m.serves(rows) {
+		return nil, nil
+	}
+	return m, rows
+}
+
 // listenerOn is who's live listener when it follows lane: an open lane of who's on this machine, as `watch --mine`
-// counts them. Never one it only names, a lane on another machine (#552 will follow those).
+// counts them, or one on another machine while the listener's stream to that machine serves it (streamOn, #552).
 func listenerOn(lane, who string) *listenerMark {
-	if !LaneName.MatchString(lane) || Pointer(lane) != nil {
+	if !LaneName.MatchString(lane) {
 		return nil
+	}
+	if pointer := Pointer(lane); pointer != nil {
+		return streamOn(lane, who, pointer)
 	}
 	if record := StartRecord(lane); record == nil || !mineHere(record, []string{who}) {
 		return nil
@@ -193,7 +203,11 @@ func listenerOf(lane string) *listenerMark {
 	if !LaneName.MatchString(lane) {
 		return nil
 	}
-	return listenerOn(lane, textOf(StartRecord(lane).Value("coordinator")))
+	record := Pointer(lane)
+	if record == nil {
+		record = StartRecord(lane)
+	}
+	return listenerOn(lane, textOf(record.Value("coordinator")))
 }
 
 // newListenerMark is the marker of a listener starting now in who's pane, read by the process consumer.
@@ -408,14 +422,29 @@ func (s *statusListeners) of(pane string) any {
 	return jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
 }
 
+// streamedLanes are pane's lanes on other machines that its live listener follows now.
+func streamedLanes(pane string) []string {
+	var found []string
+	for _, row := range Pointers() {
+		if streamOn(row.Lane, pane, row.Record) != nil {
+			found = append(found, row.Lane)
+		}
+	}
+	return found
+}
+
 // lines name each caller's live listener. None is said of a caller without one: a ps that does not answer looks the same
 // (--json says null).
 func (s *statusListeners) lines() []string {
 	var lines []string
 	for _, pane := range s.order {
 		if m := s.found[pane]; m != nil {
-			lines = append(lines, fmt.Sprintf("listener of %s: alive (pid %d, read by pid %d); it follows that pane's lanes "+
-				"on this machine only", pane, m.listener.pid, m.consumer.pid))
+			line := fmt.Sprintf("listener of %s: alive (pid %d, read by pid %d); it follows that pane's lanes on this machine",
+				pane, m.listener.pid, m.consumer.pid)
+			if away := streamedLanes(pane); len(away) > 0 {
+				line += " and, on other machines, " + strings.Join(away, ", ")
+			}
+			lines = append(lines, line)
 		}
 	}
 	return lines

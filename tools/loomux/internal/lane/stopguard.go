@@ -176,7 +176,8 @@ func outcomeDelivered(lane, who string) bool {
 }
 
 // stopCovered is whether something armed here wakes who about lane: its --mine watch, or its listener while that is
-// really alive and only for a lane on this machine (MineCoverage), its wait or watch on the lane (for a lane of another machine, the local process that forwards it: that machine is never asked), or a
+// really alive (MineCoverage), its wait or watch on the lane (for a lane of another machine, the local process that
+// forwards it, the listener's stream included: that machine is never asked), or a
 // background task of the session still running one (its pid marker may not be written yet when the turn ends at once). One
 // that is settling counts: it is about to end, which wakes the session.
 func stopCovered(lane, who string, payload *stopPayload) bool {

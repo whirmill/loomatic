@@ -27,7 +27,7 @@ const (
 // forwardedCommands are the commands a caller forwards here.
 var forwardedCommands = map[string]bool{"start": true, "brief": true, "send": true, "wait": true, "watch": true,
 	"read": true, "result": true, "close": true, "status": true, "put": true, "fetch": true, "locate": true,
-	"clone": true, "env-files": true, "cleanup": true, "checkpoints": true}
+	"clone": true, "env-files": true, "cleanup": true, "checkpoints": true, SubscribeCommand: true}
 
 var noncePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -458,7 +458,9 @@ func ForwardedMain(iface int, run func([]string) int) int {
 				os.WriteFile(marker, []byte(jsonvalue.Dump(jsonvalue.NewObject("pid", os.Getpid(), "lane", lane))), 0o666)
 			}
 		}
-		watchStdin()
+		if envelope.Argv[0] != SubscribeCommand { // a stream reads its caller's lines there, and ends with them
+			watchStdin()
+		}
 	}
 	code := 1
 	ForwardResult = jsonvalue.NewObject()
