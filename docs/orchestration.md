@@ -255,8 +255,9 @@ recorded before any send, or after a delivered result, still reaches the caller 
 ## 4. Sending, waiting and watching
 
 The multiplexer never pushes a lane's completion, so **every input to a lane (prompt, dialog answer, relayed reply,
-stalled submission) is followed by one bounded wait on its lifecycle state, kept running across turns**: no turn ends
-with a working lane and no armed wait. Waits are complete reads: no duplicate writer, second watch or polling loop on
+stalled submission) is followed by one bounded wait on its lifecycle state, kept running across turns**, or falls to the
+coordinator's own event listener where its harness has one (the table below): no turn ends
+with a working lane and neither of them on it. Waits are complete reads: no duplicate writer, second watch or polling loop on
 the same thing. A timeout does not prove a prompt was lost (inspect before resubmitting); `done` is readiness, not
 acceptance.
 
@@ -286,13 +287,19 @@ acceptance.
   harness that ignores both signals on every command sets `LANE_ASYNC_OK=1`.
 - Never send to the coordinator's own pane: the text merges with the user's draft.
 
-| Harness | Waits with | Wakes by |
-|---|---|---|
-| Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
-| Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event |
-| Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
-| Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) |
-| Antigravity | a coordinator's own [event listener](#the-agy-listener), which it starts once: `lane subscribe --mine --agy` in an async `run_command`; send with `--no-wait`. Else `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | `agy agentapi send-message`, one message per event; a wait: agy's background completion |
+Per harness, who waits for a coordinator's lanes and who arms the wait again:
+
+| Harness | Waits with | Wakes by | Re-arms |
+|---|---|---|---|
+| Claude Code | one `lane watch --mine` for all its lanes ([the pattern](#watching-several-lanes)), or `lane send\|wait\|watch …`, as a `run_in_background` command (`--foreground` implied) | the command's exit | the model, after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
+| Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event | nobody: a supervisor restarts the listener, and the next `lane start` ensures it |
+| Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it | the model, one wait per event |
+| Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) | nobody: the extension restarts the listener, and runs it again after a `lane start`; the model only a `lane_wait` that says it armed |
+| Antigravity | a coordinator's own [event listener](#the-agy-listener), which it starts once: `lane subscribe --mine --agy` in an async `run_command`; send with `--no-wait`. If it is refused, `lane watch --mine --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | `agy agentapi send-message`, one message per event; a wait: agy's background completion | nobody while it runs; the model starts it again only as its last line says, and re-arms the fallback watch after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
+
+**Not yet proven live (#558).** The Pi, Codex and agy adapters and the turn-end guards were tested against fakes; of the
+agy one, only the `agentapi` push was seen live. Each needs one check in a real coordinator session of its harness (start a
+lane, end the turn, see its result wake the session) before you rely on it unattended.
 
 Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
 state and dialogs (`blocked.ts`).
@@ -334,7 +341,7 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 
 ### Watching several lanes
 
-`lane watch <a> <b> …` is one wait across lanes (Pi: its listener, else one `lane_wait` per lane). It ends at the first outcome of any of
+`lane watch <a> <b> …` is one wait across lanes (a harness with [its own listener](#4-sending-waiting-and-watching) needs none). It ends at the first outcome of any of
 them, at once; every other lane is judged once more first, so lanes that finished together come in one output, and
 nothing is held back to batch it. It counts as armed for `status` and laneguard, never replaces a lane's `wait`, and is
 replaced by the same caller's covering watch (exit 5). Other machines' lanes get one forwarded watch each; the first
@@ -358,7 +365,7 @@ takes the screen before the prompt for the send's outcome. A machine whose watch
 line. A closed lane is dropped (noted `closed: dropped`; a lane its machine no longer records is never named again, though
 its pointer here stays); once none is left it exits 0 with `none of your lanes is open any more`, and armed with none
 it exits 0 at once. Ending with no outcome (none left, or its timeout), it removes its markers before its machines'
-watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern, so a
+watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern in Claude Code, so a
 background wait is never replaced:
 
 1. start the lanes (foreground), then arm one background `lane watch --mine`;
@@ -376,10 +383,10 @@ its `--mine` watch here, carrying on or settling, instead of that machine's `No 
 machine forwarded the lane a send while it ran other than the one whose outcome it brings back, adds `re-arm with lane
 wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
 marks it made on its parent's markers. An explicit watch stays the form for
-lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A Pi
-coordinator arms none: its extension runs the event listener below ([pi-harness](pi-harness.md)). The listener has no timeout, and no
-event for a lane stuck `working` or one whose state stays `unknown` (Codex on Herdr): `lane_wait`'s `timeout_minutes`
-bounds that silence, with one message that names `lane read <lane>`.
+lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A coordinator with
+the event listener below (Pi, Codex on the shared app-server, agy) arms none. The listener has no timeout, and no
+event for a lane stuck `working` or one whose state stays `unknown` (Codex on Herdr): on Pi `lane_wait`'s `timeout_minutes`
+bounds that silence, with one message that names `lane read <lane>`; on Codex and agy nothing does, so read such a lane yourself.
 
 #### The turn-end guard
 

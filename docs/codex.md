@@ -208,7 +208,8 @@ a dialog) is queued in the thread with `codex queue`, busy or idle, until that
 Codex exits or its last lane closes. Codex sends with `--no-wait` and arms no
 wait ([the Codex listener](orchestration.md#the-codex-listener)). An embedded
 Codex has no listener and keeps the one-shot wait, as does one whose `lane
-start` says `codex listener: none`.
+start` says `codex listener: none`: it arms one wait per event
+([per harness](orchestration.md#4-sending-waiting-and-watching)).
 
 That one-shot wait runs across turns with
 `lane send|wait <lane> … --timeout-min <n>` (mux component), which detaches and

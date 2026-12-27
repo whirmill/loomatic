@@ -302,7 +302,8 @@ waits it runs, as the `$activity` token of Pi's row in Herdr's sidebar
 The same package's `blocked.ts` forwards Pi's open dialogs to Herdr as
 `herdr:blocked`, so a Pi lane waiting on a dialog reads `blocked`, not `idle`.
 
-As a coordinator, Pi gets the events of its lanes as messages and arms no wait (#553): the local `loomatic-core`
+As a coordinator, Pi gets the events of its lanes as messages and arms no wait (#553; the other harnesses:
+[per harness](orchestration.md#4-sending-waiting-and-watching)): the local `loomatic-core`
 package's `listener.ts` runs one `lane subscribe --mine --json` ([the event listener](orchestration.md#watching-several-lanes))
 as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi works and a new turn when it is idle.
 
