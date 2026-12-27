@@ -259,3 +259,51 @@ func TestAHerdrSubscriberTakesItsCallerFromHerdrNotFromAnInheritedVariable(t *te
 		}
 	}
 }
+
+// slowClose stands in front of a fixture's multiplexer: its answer to a pane's close comes 2 s after the pane is gone.
+const slowClose = `#!/bin/sh
+"$0-held" "$@"
+code=$?
+case " $* " in *" pane close "*|*" block close "*) sleep 2 ;; esac
+exit $code
+`
+
+// closeScene: the caller closes a lane its listener follows (#581): however long the close takes once the pane is gone,
+// the listener tells no `gone`, only that no lane is left.
+func closeScene(t *testing.T, m mineScene, mux string, command func(args ...string) *exec.Cmd) {
+	m.start("lane-x")
+	listener := overPipe(t, command("subscribe", "--mine"))
+	listener.next(t, "resync")
+	if err := os.Rename(mux, mux+"-held"); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, mux, slowClose)
+	began := time.Now()
+	if closed := m.lane([]string{"close", "lane-x", "--wait"}); closed.code != 0 || time.Since(began) < 2*time.Second || !strings.Contains(closed.stdout, "closed and released") {
+		t.Fatal(closed)
+	}
+	if ended := listener.wait(t, 20*time.Second); ended.code != 0 || ended.stderr != "" {
+		t.Error("the listener:", ended)
+	}
+	last := ""
+	for line := range listener.lines {
+		if last = line; strings.HasPrefix(line, EventMark+" gone ") {
+			t.Errorf("told of the lane its caller closed: %q", line)
+		}
+	}
+	if !strings.HasPrefix(last, EventMark+" end ") {
+		t.Errorf("its last line: %q", last)
+	}
+}
+
+func TestARexListenerTellsNoGoneOfTheLaneItsCallerCloses(t *testing.T) {
+	f := newRexFixture(t)
+	closeScene(t, rexMineScene(t, withPaneProgram(f)), f.bin+"/rex", rexSubscribe(f))
+}
+
+func TestAHerdrListenerTellsNoGoneOfTheLaneItsCallerCloses(t *testing.T) {
+	l := newLifecycle(t)
+	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
+	l.fixed = append(l.fixed, "HERDR_PANE_ID=w1:p1")
+	closeScene(t, herdrMineScene(t, l), l.bin+"/herdr", herdrSubscribe(l))
+}

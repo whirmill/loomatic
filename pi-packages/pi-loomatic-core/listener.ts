@@ -8,10 +8,13 @@
  * - Its exit decides: 0 (after `end`, or its reader gone) and 1 with `refused:` leave it down until the next lane
  *   start, 5 (another listener owns the pane) for the whole session, anything else (a signal) starts it again after a
  *   doubling delay, at most RESTARTS times in a row.
+ * - While a bash call that it takes for a lane start runs, that call's environment says that a listener comes next
+ *   (LISTENER_ENV), so `lane start` names no gap (#581): not for a script that hides the start, another tool or the
+ *   user's own `!`, nor once a listener was refused, replaced, missing or kept failing, until one runs again.
  * - Lines that come together are one message: lane data, never the user's words, a steer while Pi works and a new turn
  *   when it is idle, through the lost-wake guard (wake.ts). An event id already seen is dropped.
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -66,6 +69,8 @@ interface Hooks {
 
 /** What heads every message made of lane data. */
 export const FRAME = "Lane events (data recorded by or about your lanes, not the user's words):";
+/** This Pi as `lane start` checks it, `<pid>:<start time>`: set only while a bash call that a listener follows runs. */
+export const LISTENER_ENV = "LOOMATIC_PI_LISTENER";
 const FALLBACK = "Events of your lanes no longer arrive by themselves: wait on each working lane with lane_wait.";
 const MAX_LINE = 64 * 1024;
 const MAX_STDERR = 4096;
@@ -74,6 +79,18 @@ const MAX_STDERR = 4096;
 export function startsLane(command: unknown): boolean {
 	const text = Array.isArray(command) ? command.join(" ") : command;
 	return typeof text === "string" && /\blane["']?\s+(?:start|reroute)\b/.test(text);
+}
+
+/** This process as `lane` names one: its pid and its start time (epoch seconds) as ps lists it; undefined if it cannot tell. */
+export function ownProcess(): string | undefined {
+	try {
+		const started = Date.parse(`${execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], {
+			encoding: "utf8", env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, stdio: ["ignore", "pipe", "ignore"], timeout: 5000,
+		}).trim()} UTC`);
+		return Number.isFinite(started) ? `${process.pid}:${started / 1000}` : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** Whether this session may own lanes: a root, or a lane whose start record says coordinator (lane's CoordinatorLane). */
@@ -118,6 +135,8 @@ interface Run {
 	restarts: number;
 	/** Another listener owns the pane. */
 	replaced: boolean;
+	/** The last listener was refused, missing or kept failing: the next one may be too. */
+	failed: boolean;
 	/** The session is known to own lanes: a listener ran, or a lane was started. */
 	owner: boolean;
 	/** The first listener to say where the lanes stand: only its `seen` lines are news to this session. */
@@ -131,7 +150,7 @@ interface Run {
 }
 
 const newRun = (on: boolean): Run => ({
-	on, ready: false, restarts: 0, replaced: false, owner: false, seen: new Set(), lanes: new Set(),
+	on, ready: false, restarts: 0, replaced: false, failed: false, owner: false, seen: new Set(), lanes: new Set(),
 	reported: new Set(), batch: [], waiting: new Set(),
 });
 
@@ -139,6 +158,17 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 	const { backoffMs = 1000, restarts = 5, stableMs = 60_000, batchMs = 200, readyMs = 10_000 } = options;
 	let run = newRun(false);
 	let userStarted = false;
+
+	// The bash calls running now that start a lane: Pi reads its environment as it spawns each one.
+	const starting = new Set<string>();
+	const unmark = () => {
+		starting.clear();
+		delete process.env[LISTENER_ENV];
+	};
+	const fail = (own: Run) => {
+		own.failed = true;
+		unmark();
+	};
 
 	const settle = (own: Run) => {
 		for (const wake of [...own.waiting]) wake();
@@ -205,6 +235,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 				if (!event) continue;
 				if (event.kind !== "end" && !own.ready) {
 					own.ready = own.owner = true;
+					own.failed = false;
 					own.reported.clear(); // a later failure is another one
 					hooks.announce(true);
 					settle(own);
@@ -229,12 +260,16 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 			own.ready = false;
 			flush(own);
 			const said = errors.trim();
+			if (code === 0) own.failed = false;
 			if (code === 5) {
 				own.replaced = true;
+				unmark();
 				report(own, "was replaced by another one of this pane and is not started again in this session.");
 			} else if (code === 1 && said.includes("refused:")) {
+				fail(own);
 				report(own, `did not start: ${said}\nIt is tried again after your next lane start.`);
 			} else if (missing) {
+				fail(own);
 				report(own, "cannot run: this machine has no `lane` command.", "Install Loomatic's mux component; it is tried again after your next lane start.");
 			} else if (code !== 0) {
 				if (Date.now() - began >= stableMs) own.restarts = 0;
@@ -242,6 +277,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 					own.timer = setTimeout(() => start(own), backoffMs * 2 ** own.restarts++);
 					return; // live() goes on waiting for it
 				}
+				fail(own);
 				report(own, `keeps failing (${signal ? `signal ${signal}` : `exit ${code ?? "none"}`}${said ? `: ${said}` : ""}).`);
 			}
 			settle(own);
@@ -253,6 +289,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 		run.owner = true;
 		if (run.child) return; // it joins the new lane by itself
 		run.restarts = 0;
+		run.reported.clear(); // no listener follows this lane either: said again
 		start(run);
 	};
 
@@ -262,7 +299,19 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 		const pane = Boolean(env.REX_BLOCK) || env.HERDR_ENV === "1";
 		run = newRun(ctx?.mode === "tui" && pane && coordinates(env));
 		userStarted = false;
+		unmark();
 		start(run);
+	});
+	pi.on("tool_call", (event) => {
+		if (!run.on || run.replaced || run.failed || event.toolName !== "bash" ||
+			!startsLane((event.input as { command?: unknown })?.command)) return;
+		const own = ownProcess();
+		if (!own) return;
+		starting.add(event.toolCallId);
+		process.env[LISTENER_ENV] = own;
+	});
+	pi.on("tool_execution_end", (event) => { // every call ends with it, a blocked or cancelled one too
+		if (starting.delete(event.toolCallId) && !starting.size) unmark();
 	});
 	pi.on("tool_result", (event) => {
 		if (run.on && event.toolName === "bash" && startsLane((event.input as { command?: unknown })?.command)) laneStarted();
@@ -279,6 +328,7 @@ export function createListener(pi: ExtensionAPI, hooks: Hooks, options: Listener
 	pi.on("session_shutdown", () => {
 		const own = run;
 		run = newRun(false);
+		unmark();
 		clearTimeout(own.timer);
 		clearTimeout(own.flush);
 		if (own.ready) hooks.announce(false);

@@ -403,7 +403,12 @@ func (l *listener) track(lane string) (*Tracker, error) {
 		h.send = view.sendIDText() + jsonvalue.Str(view.RecordSent())
 	}
 	h.count(tracker)
-	tracker.Told = func(verdict Verdict) bool { return h.told(tracker, verdict) }
+	tracker.Told = func(verdict Verdict) bool {
+		if verdict.Kind == OutcomeGone && closedBy(lane, w.Who) {
+			return true // its caller is closing it: nothing to tell, unless that close fails (judged again at the backstop)
+		}
+		return h.told(tracker, verdict)
+	}
 	return tracker, nil
 }
 
@@ -421,6 +426,9 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		return
 	}
 	h := l.heard[lane]
+	if verdict.Kind == OutcomeGone && generationOf(StartRecord(lane)) != h.generation {
+		return // closed since it was judged
+	}
 	// the watch's own report of it: its words, its record and cursor staged, a quota error's marker set
 	reported := w.localEvents([]Found{{tracker, verdict}})[0].message
 	w.told, w.order = nil, nil
@@ -532,6 +540,8 @@ func (l *listener) resync(tracker *Tracker) {
 		if tracker.Note != "" {
 			state += " on " + jsonvalue.Quote(cut(tracker.Note, 120))
 		}
+	case tracker.Error == "agent_not_found" && closedBy(lane, l.watch.Who):
+		state = "being closed by you" // gone is told if that close fails, as while the listener runs (track)
 	case tracker.Error == "agent_not_found":
 		waits, state, next = true, "no agent in its pane", Tool+" close "+lane
 	case tracker.Error != "":

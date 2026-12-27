@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -212,6 +213,55 @@ func closePane(name, recorded string, check func() error, force bool) (string, e
 	return pane, check()
 }
 
+// closingName is, in a lane's .meta directory, the mark of a close that is taking the lane's pane down: who closes it and
+// its process. It goes to the archive with the lane.
+const closingName = "closing.json"
+
+// closer is who a close runs for, and the machine it was forwarded from ("" for this one: pane ids repeat).
+func closer() (string, string) {
+	if Forwarded != nil {
+		return Forwarded.Coordinator(), Forwarded.Machine()
+	}
+	return DeliveryCaller(nil), ""
+}
+
+// markClosing marks lane as being closed by this process; the function returned takes the mark back, for a close that
+// left the lane open. No mark (ps does not answer) only means that the caller's listener may tell the pane's end.
+func markClosing(lane string) func() {
+	own := int64(os.Getpid())
+	rows, ok := processRows(own)
+	meta, err := LaneMeta(lane)
+	if err != nil || !ok || rows[own].since <= 0 {
+		return func() {}
+	}
+	path := filepath.Join(meta, closingName)
+	who, machine := closer()
+	if writeJSON(path, liveProcess{own, rows[own].since}.record().Set("who", who).Set("machine", machine)) != nil {
+		return func() {}
+	}
+	return func() { os.Remove(path) }
+}
+
+// closedBy is whether a close of who's (of the machine this command was forwarded from, if it was) that still runs is
+// taking lane's pane down.
+func closedBy(lane, who string) bool {
+	meta, err := LaneMeta(lane)
+	if err != nil {
+		return false
+	}
+	record := readJSON(filepath.Join(meta, closingName))
+	machine := ""
+	if Forwarded != nil {
+		machine = Forwarded.Machine()
+	}
+	process, ok := processIn(record)
+	if !ok || record.Str("who") != who || record.Str("machine") != machine {
+		return false
+	}
+	rows, ok := processRows(process.pid)
+	return ok && process.in(rows)
+}
+
 // CloseLane closes the lane using one snapshot: (closed, message).
 func CloseLane(name string, snapshot *jsonvalue.Object, force bool) (bool, string, error) {
 	return closeLaneWait(name, snapshot, 0, force)
@@ -274,6 +324,7 @@ func closeLaneWait(name string, snapshot *jsonvalue.Object, waitMin float64, for
 			return false, name + ": another start or close owns this lane; left untouched", nil
 		}
 		defer release()
+		defer markClosing(name)() // after a close that succeeded it is in the archive
 		pane, err := closePane(name, recorded, check, force)
 		if err != nil {
 			return false, "", err

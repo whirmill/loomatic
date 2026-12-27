@@ -443,6 +443,11 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   even when a send came after it. It is written last, so a kill leaves it behind the others, never ahead, and goes to
   the archive with the lane. An open dialog or an ended agent is told once, and again after the lane was seen out of it
   or sent to.
+- A lane its own caller is closing yields no `gone` (#581): `lane close` leaves a mark in the lane's `.meta`
+  (`closing.json`: its caller, that caller's machine and its own process) from just before the pane goes until the lane is
+  in the archive. A close that fails takes it back and one that was killed no longer counts, so the ended agent is then
+  told; so is the end of a lane that another caller closes, if it is seen before that close is over. A listener that
+  starts meanwhile says `being closed by you` in that lane's `resync`, marked `seen`.
 - Known limit, a listener used together with waits: a checkpoint recorded with no listener running, then a send whose
   own wait or watch tells an outcome (its cursor counts from that send), then a listener's start: that checkpoint is
   not told as an event (`lane checkpoints <lane>` has it).
@@ -507,6 +512,13 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
   `streamOn` for a lane on another machine), read
   by `lane checkpoint`, `lane status`, the coverage line of a `send --no-wait` (`Your listener (pid N) carries on`), the
   Rex gap line of a start, wait or watch, laneguard and the turn-end guard.
+- One listener is counted before it runs, and only by the gap line of a start (#581): Pi's, whose extension starts it once
+  the `lane start` command ends. While a `bash` call that it takes for a lane start runs, and only then, the extension
+  exports `LOOMATIC_PI_LISTENER` (`<pid>:<start time>` of Pi's process), and the line is left out only for a start below that
+  very process, of a lane of the caller's. The line stays for a start in a script (`exec lane start` too), in a `job_run`
+  job, by another tool or by the user's own `!`, and while the last listener was refused, replaced, missing or kept
+  failing. Known limit: a command that Pi starts beside such a call, at the same moment, gets the variable as well; the
+  listener that follows that call covers its lane too.
 - It covers the open lanes of its caller on this machine, as `watch --mine` counts them, and one on another machine only
   while the stream to that machine serves it: the listener keeps a marker per stream, `stream-<pane>-<digest>.pid`, with
   the SSH process and itself (pid and start time) and the lanes served, each by the instance its pointer binds. It goes
@@ -1282,6 +1294,10 @@ nothing it made there is lost when it closes or reroutes (#407).
   mounted is), no start of it in flight and no lane, `loomux-job` or `loomux-service` recorded in that path (checked
   as above), and its commits are here or on origin there, as above; otherwise (no network origin, no or several
   clones, the branch gone too) the record stays. A pending start of that lane refuses it (`lane status` resolves it).
+  A lane that ran on this machine and was closed (its start record is in the archive here) left nothing: it says so and
+  exits 0. A name with neither (a typo, a remote lane cleaned up already, a local one whose archive was pruned), a filter
+  that matches none and a lane still running here exit 1, and so does a record of the lane, or a left-behind record, that
+  cannot be read: the refusal names the file.
   Refused inside a worker lane. A machine without `lane cleanup` refuses it (sync it).
 
 ### Cutover
