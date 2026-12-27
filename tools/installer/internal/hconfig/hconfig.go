@@ -384,8 +384,8 @@ const RewakeArgs = "--as=lane rewake --claude"
 // RewakeAfterLaneCommand is RewakeCommand for PostToolUse on the shell tool (#589): the wait starts within the turn that
 // started or sent to a lane, which may go on for long. The hook sees every shell call, so sh itself drops the others: the
 // payload names neither command, and no loomux starts. (In loomux that filter would cost a process per call.) A payload
-// that only quotes one starts a wait that ends at once, or that the turn's end would start. The payload is read by then:
-// `lane rewake` uses nothing of it, and gets an empty stdin.
+// that only quotes one starts a wait that ends at once, or that the turn's end would start. The payload is read by then,
+// so `lane rewake` gets an empty stdin: what it reads there, the background tasks, only a Stop payload has.
 func RewakeAfterLaneCommand(home string) (string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
