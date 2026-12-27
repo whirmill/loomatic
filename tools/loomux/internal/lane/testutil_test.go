@@ -18,6 +18,7 @@ import (
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 // mustObject is a JSON object literal.
@@ -92,7 +93,7 @@ func assign(t *testing.T, directory, lane string, sent float64, resultFile, send
 		start["instance"] = "fake-instance-" + lane
 	}
 	data, _ = json.Marshal(start)
-	os.WriteFile(startPath, data, 0o644)
+	replaceRecord(t, startPath, data)
 	provider := "herdr"
 	if backend, ok := start["backend"].(string); ok && backend != "" {
 		provider = backend
@@ -113,10 +114,18 @@ func assign(t *testing.T, directory, lane string, sent float64, resultFile, send
 	}
 	data, _ = json.Marshal(record)
 	os.MkdirAll(filepath.Dir(startPath), 0o755)
-	if err := os.WriteFile(filepath.Join(directory, lane, ".meta", "assignment.json"), data, 0o644); err != nil {
+	replaceRecord(t, filepath.Join(directory, lane, ".meta", "assignment.json"), data)
+	return record
+}
+
+// replaceRecord writes a lane's record as lane does (shared.ReplaceFile: a rename). A watch may follow the lane already,
+// woken by the write itself: os.WriteFile's empty file, before its data, read as a lane with no start record, which a
+// --mine watch dropped as gone for good (#584).
+func replaceRecord(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := shared.ReplaceFile(path, data, false, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return record
 }
 
 // detachedSleep is a process in its own group whose parent exits at once (a running loomux-job's runner and job group);
