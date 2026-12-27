@@ -22,11 +22,11 @@ import (
 )
 
 // fakeCodexQueue is `codex` for the scene: a queue call logs its thread and message, one line each, then waits while
-// $FAKE_CODEX.hold is there; anything else is a login check.
+// $FAKE_CODEX.hold is there, or $FAKE_CODEX.hold-<thread>; anything else is a login check.
 const fakeCodexQueue = `#!/bin/sh
 [ "$1" = queue ] || { echo "Logged in using ChatGPT"; exit 0; }
 printf '%s|%s\n' "$3" "$(printf '%s' "$5" | tr '\n' ' ')" >> "$FAKE_CODEX"
-while [ -e "$FAKE_CODEX.hold" ]; do sleep 0.05; done
+while [ -e "$FAKE_CODEX.hold" ] || [ -e "$FAKE_CODEX.hold-$3" ]; do sleep 0.05; done
 `
 
 // startedLine is what a start says of the listener it started: its pid and its supervisor's.
@@ -350,8 +350,8 @@ func draining(t *testing.T, bin, queue, lanes string, command func(args ...strin
 		return servedByCodex(t, run)
 	}
 	startedCodex(t, start("lane-x", "t-1"))
-	os.WriteFile(queue+".hold", nil, 0o644)
-	t.Cleanup(func() { os.Remove(queue + ".hold") }) // frees a message left behind
+	os.WriteFile(queue+".hold-t-1", nil, 0o644)          // its events for the second thread are taken
+	t.Cleanup(func() { os.Remove(queue + ".hold-t-1") }) // frees a message left behind
 	listener, keeper = startedCodex(t, start("lane-y", "t-2"))
 	if !waitUntil(30*time.Second, func() bool {
 		rows, _ := psRows()
@@ -375,7 +375,8 @@ func draining(t *testing.T, bin, queue, lanes string, command func(args ...strin
 		found, _ := filepath.Glob(lanes + "/.watch-mine/subscribe-*.pid")
 		return len(found) == 0
 	}) {
-		t.Fatal("it did not end with its last lane")
+		logs, _ := filepath.Glob(lanes + "/.watch-mine/codex-*.log")
+		t.Fatalf("it did not end with its last lane:\n%s\n%s", fileText(queue), fileText(strings.Join(logs, "")))
 	}
 	return listener, keeper, message, start
 }
