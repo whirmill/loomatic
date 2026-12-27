@@ -187,7 +187,8 @@ func TestAStreamCommitsAnEventOnlyOnceItsCallerWroteIt(t *testing.T) {
 		places := r.await(t, 2, "place")
 		cursor := movedCursor(nil, row)
 		place := places[len(places)-1].Object("place")
-		if place.Str("log") != "1" || places[0].Str("lane") != "lane-a" {
+		if !jsonvalue.Eq(rows.Value("expect"), Expected(StartRecord("lane-a"))) || !jsonvalue.Eq(told.Value("expect"),
+			rows.Value("expect")) || place.Str("log") != "1" || places[0].Str("lane") != "lane-a" {
 			t.Errorf("%v", places)
 		}
 		r.in.Close()

@@ -391,7 +391,7 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		Delivery = nil
 		return
 	}
-	l.deliver() // the records others read first: killed here, the place is behind them, never ahead
+	l.deliver(lane) // the records others read first: killed here, the place is behind them, never ahead
 	h.States, h.Telling, h.Standing = h.States+1, "", ""
 	if !Once[verdict.Kind] { // a once-per-send outcome is the cursor's to hold back (Tracker.Reported)
 		h.Standing = key
@@ -454,15 +454,15 @@ func (l *listener) commit(view *View, kind string, fields *jsonvalue.Object) {
 		return
 	}
 	Stage(view, kind, fields)
-	l.deliver()
+	l.deliver(view.Target)
 }
 
-// deliver commits what was staged, its event's line written: in a stream's far end the caller's cursor goes back to its
+// deliver commits what was staged of lane, its event's line written: in a stream's far end the caller's cursor goes back to its
 // machine.
-func (l *listener) deliver() {
+func (l *listener) deliver(lane string) {
 	commitDelivery(true, false)
 	if l.there != nil {
-		l.there.delivered()
+		l.there.delivered(lane)
 	}
 }
 

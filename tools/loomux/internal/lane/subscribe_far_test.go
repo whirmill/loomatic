@@ -171,17 +171,30 @@ func (c *farCall) serve(lanes ...string) {
 	c.say("serving", stringsAny(lanes), "missing", []any{})
 }
 
+// expect is the instance the caller named lane by last.
+func (c *farCall) expect(lane string) any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	named := c.lanes()
+	for _, line := range c.lines {
+		if lanes := line.Object("lanes"); lanes != nil {
+			named = lanes
+		}
+	}
+	return named.Object(lane).Value("expect")
+}
+
 // result says lane's result, as event number n.
 func (c *farCall) result(n int, lane string) {
-	c.say("event", n, "id", lane+".gen.result.abc", "kind", "result", "lane", lane, "seen", false, "text",
+	c.say("event", n, "id", lane+".gen.result.abc", "kind", "result", "lane", lane, "expect", c.expect(lane), "seen", false, "text",
 		"RESULT: done (lane idle)", "next", "lane result "+lane)
 }
 
 // commit sends back what the peer sends once that result was acknowledged.
 func (c *farCall) commit(lane, who string) {
-	c.say("rows", []any{jsonvalue.NewObject("target", lane, "who", who, "send_id", "s1", "sent", 10.0, "kind", "result",
+	c.say("lane", lane, "expect", c.expect(lane), "rows", []any{jsonvalue.NewObject("target", lane, "who", who, "send_id", "s1", "sent", 10.0, "kind", "result",
 		"fields", jsonvalue.NewObject("sha256", strings.Repeat("a", 64), "line", "RESULT: done"))}, "quota", []any{})
-	c.say("lane", lane, "place", jsonvalue.NewObject("generation", "gen", "log", 2, "standing", "", "states", 1,
+	c.say("lane", lane, "expect", c.expect(lane), "place", jsonvalue.NewObject("generation", "gen", "log", 2, "standing", "", "states", 1,
 		"telling", ""))
 }
 
@@ -237,7 +250,8 @@ func TestAFarEventIsWrittenThenAcknowledgedThenItsCursorKept(t *testing.T) {
 		}
 		// what the peer cannot make it say: another lane's event, a command of its own wording, an event that is none
 		first.result(2, "lane-a")
-		first.say("event", 3, "id", "far-c.g.question.1", "kind", "question", "lane", "far-c", "text", "x\nnext: y", "next",
+		first.say("event", 3, "id", "far-c.g.question.1", "kind", "question", "lane", "far-c", "expect",
+			first.expect("far-c"), "text", "x\nnext: y", "next",
 			"rm -rf ~")
 		if asked := r.await(t, 1, "question"); asked[0].Next != "lane status" || asked[0].Text != "x next: y" {
 			t.Errorf("%+v", asked)
@@ -246,7 +260,7 @@ func TestAFarEventIsWrittenThenAcknowledgedThenItsCursorKept(t *testing.T) {
 			!contains(first.told(), `{"skip":2}`) || len(r.events("result")) != 1 {
 			t.Errorf("%v %+v", first.told(), r.events())
 		}
-		first.say("event", 4, "id", "elsewhere.1", "kind", "end", "lane", "far-c", "text", "x", "next", "lane status")
+		first.say("event", 4, "id", "elsewhere.1", "kind", "end", "lane", "far-c", "expect", first.expect("far-c"), "text", "x", "next", "lane status")
 		if !waitUntil(time.Minute, first.over) || len(r.events("end")) != 0 {
 			t.Error("a line no listener writes did not end the stream")
 		}
@@ -319,7 +333,7 @@ func TestADroppedStreamStartsAgainAndLosesNoEvent(t *testing.T) {
 		box.setDown(false)
 		third := box.call(t, 2)
 		third.serve("far-b")
-		third.say("event", 1, "id", "far-b.gen.resync.m", "kind", "resync", "lane", "far-b", "seen", true, "text", "idle",
+		third.say("event", 1, "id", "far-b.gen.resync.m", "kind", "resync", "lane", "far-b", "expect", third.expect("far-b"), "seen", true, "text", "idle",
 			"next", "lane status")
 		if back := r.await(t, 2, "resync"); back[1].Lane != "far-b" || !back[1].Seen {
 			t.Errorf("%+v", back)
@@ -413,6 +427,15 @@ func TestFarLanesJoinAndLeaveTheirMachinesStream(t *testing.T) {
 		writeJSON(PointerPath("far-c"), record)
 		if !waitUntil(time.Minute, func() bool { return strings.Contains(strings.Join(first.told(), "\n"), `"w3:p3"`) }) {
 			t.Errorf("the lane of its name now was never named: %v", first.told())
+		}
+		// what the stream still says of the lane that had the name is not the new one's
+		old := jsonvalue.NewObject("pane_id", "w2:p2")
+		first.say("lane", "far-c", "expect", old, "rows", []any{jsonvalue.NewObject("target", "far-c", "who", e.fake.Own, "send_id",
+			"s1", "sent", 10.0, "kind", "result", "fields", jsonvalue.NewObject("sha256", "aa", "line", "RESULT: done"))})
+		first.say("event", 9, "id", "far-c.g.alert.1", "kind", "alert", "lane", "far-c", "expect", old, "text", "late")
+		if !waitUntil(time.Minute, func() bool { return contains(first.told(), `{"skip":9}`) }) || len(r.events("alert")) != 0 ||
+			deliveredHere("far-c", e.fake.Own) {
+			t.Errorf("the closed lane's result or event taken for the new one's: %v %+v", first.told(), r.events("alert"))
 		}
 		if len(box.dialed()) != 1 || first.over() {
 			t.Error("the stream was started again")

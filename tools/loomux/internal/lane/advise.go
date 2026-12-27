@@ -162,10 +162,14 @@ func CallerWait(lane, who string) *Running {
 			return found
 		}
 	}
-	if remote { // the stream of who's listener there
+	if remote { // the stream of who's listener on its machine
+		machine := StartRecord(lane).Str("coordinator_machine")
+		if ForwardedHere() {
+			machine = Forwarded.Machine()
+		}
 		if meta, err := LaneMeta(lane); err == nil {
 			for _, path := range WaitMarkers(meta, StreamPrefix) {
-				if marker := readJSON(path); jsonvalue.Eq(marker.Value("who"), who) {
+				if marker := readJSON(path); jsonvalue.Eq(marker.Value("who"), who) && marker.Str("machine") == machine {
 					if found := RunningWait(path, lane); found != nil {
 						return found
 					}

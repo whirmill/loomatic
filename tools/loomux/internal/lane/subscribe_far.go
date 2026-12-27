@@ -250,6 +250,10 @@ func (l *listener) drainFar() {
 // farFrame handles one line of peer's stream.
 func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 	lane := frame.Str("lane")
+	record := peer.lanes[lane]
+	if record != nil && !jsonvalue.Eq(frame.Value("expect"), Expected(record)) {
+		record = nil // of a lane closed since, whose name another one has now
+	}
 	switch {
 	case frame.Has("serving"):
 		l.farServing(peer, jsonvalue.Strings(frame.Value("serving")), jsonvalue.Strings(frame.Value("missing")))
@@ -258,7 +262,7 @@ func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 			return
 		}
 		answer := "skip"
-		if peer.lanes[lane] != nil {
+		if record != nil {
 			e, ok := farEvent(frame, lane, peer.machine)
 			if !ok {
 				peer.link.stop()
@@ -270,12 +274,10 @@ func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 			answer = "ack"
 		}
 		peer.link.send(jsonvalue.NewObject(answer, frame.Value("event")))
-	case frame.Has("place"):
-		if peer.lanes[lane] != nil {
-			keepPlace(lane, peer.lanes[lane], frame.Object("place"))
-		}
-	case frame.Has("rows"):
-		KeepCursors(frame.Value("rows"), Caller, sortedLanes(peer.lanes))
+	case record != nil && frame.Has("place"):
+		keepPlace(lane, record, frame.Object("place"))
+	case record != nil && frame.Has("rows"):
+		KeepCursors(frame.Value("rows"), Caller, []string{lane})
 		applyQuota(frame)
 	}
 }

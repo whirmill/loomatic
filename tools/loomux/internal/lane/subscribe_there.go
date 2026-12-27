@@ -137,6 +137,16 @@ func (s *streamThere) frame(fields ...any) bool {
 	return err == nil
 }
 
+// about is frame, about lane: with the instance the caller named it by, so that nothing of a lane it closed since is
+// taken for another one of its name.
+func (s *streamThere) about(lane string, fields ...any) bool {
+	var expect any
+	if item := s.lanes[lane]; item != nil {
+		expect = item.Value("expect")
+	}
+	return s.frame(append([]any{"lane", lane, "expect", expect}, fields...)...)
+}
+
 // renamed takes the lanes the caller named since the last look: whether they changed.
 func (s *streamThere) renamed() bool {
 	s.mu.Lock()
@@ -229,8 +239,7 @@ func (s *streamThere) unmark() { s.mark(nil) }
 // tell sends event and waits until the caller wrote its line; false when it did not.
 func (s *streamThere) tell(e event) bool {
 	s.number++
-	if !s.frame("event", s.number, "id", e.ID, "kind", e.Kind, "lane", e.Lane, "seen", e.Seen, "text", e.Text, "next",
-		e.Next) {
+	if !s.about(e.Lane, "event", s.number, "id", e.ID, "kind", e.Kind, "seen", e.Seen, "text", e.Text, "next", e.Next) {
 		return false
 	}
 	for {
@@ -256,15 +265,15 @@ func (s *streamThere) heardOf(lane string, tracker *Tracker, view *View) *heard 
 		if item := s.lanes[lane]; item != nil {
 			item.Set("place", place) // where it starts from if the lane leaves and joins again
 		}
-		s.frame("lane", lane, "place", place)
+		s.about(lane, "place", place)
 	}}
 	h.read(s.lanes[lane].Object("place"), tracker, view)
 	return h
 }
 
-// delivered sends back what the event just told moves on the caller's machine: its cursor, and the quota marker a
+// delivered sends back what lane's event just told moves on the caller's machine: its cursor, and the quota marker a
 // failure set. The cursor this stream judges by moves with it.
-func (s *streamThere) delivered() {
+func (s *streamThere) delivered(lane string) {
 	rows, _ := jsonvalue.List(ForwardResult.Value("deliveries"))
 	ForwardResult.Delete("deliveries")
 	quota := []any{}
@@ -284,8 +293,8 @@ func (s *streamThere) delivered() {
 		if !ok {
 			continue
 		}
-		cursor, _ := Forwarded.Cursors.Value(row.Str("target")).(*jsonvalue.Object)
-		if cursor == nil {
+		cursor := Forwarded.Cursors.Object(lane)
+		if cursor == nil || row.Str("target") != lane {
 			continue
 		}
 		if told, ok := jsonvalue.Int(row.Value("told")); ok {
@@ -295,5 +304,5 @@ func (s *streamThere) delivered() {
 			cursor.Set("cursor", moved)
 		}
 	}
-	s.frame("rows", rows, "quota", quota)
+	s.about(lane, "rows", rows, "quota", quota)
 }
