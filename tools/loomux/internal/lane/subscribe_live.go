@@ -210,8 +210,9 @@ func listenerOf(lane string) *listenerMark {
 	return listenerOn(lane, textOf(record.Value("coordinator")))
 }
 
-// newListenerMark is the marker of a listener starting now in who's pane, read by the process consumer.
-func newListenerMark(who string, consumer int64) (*listenerMark, error) {
+// newListenerMark is the marker of a listener starting now in who's pane, read by the process consumer. below: a consumer
+// outside that pane is another pane's, never the shared server of the harness there (agy: who may be an inherited name).
+func newListenerMark(who string, consumer int64, below bool) (*listenerMark, error) {
 	refused := func(why string, args ...any) (*listenerMark, error) {
 		return nil, Fail("refused: %s; nothing was started", fmt.Sprintf(why, args...))
 	}
@@ -226,6 +227,10 @@ func newListenerMark(who string, consumer int64) (*listenerMark, error) {
 	}
 	pane := int64(program)
 	harness, inside := startedBelow(rows, consumer, pane)
+	if !inside && below {
+		return refused("the process that gets its events (pid %d) does not run in the pane named as yours (%s): that is another "+
+			"session's", consumer, who)
+	}
 	if !inside { // a consumer outside the pane (a shared app-server)
 		found, ok := foregroundHarness(rows, pane)
 		if !ok {

@@ -33,6 +33,9 @@ type SubscribeArgs struct {
 	Mine   bool
 	JSON   bool
 	AsName *string
+	// Agy pushes its events to the agy conversation it runs in instead of writing them (agy_listener.go, #555).
+	Agy bool
+	agy *agyListener // that listener, once it runs
 	// ConsumerPID is the process that gets its events, 0 for its parent: it lives as long as that one.
 	ConsumerPID int
 	// CodexThread is the Codex thread its events are pushed to instead of being written (codex_listener.go, #554).
@@ -106,6 +109,9 @@ func subscribeCaller(asName *string) (string, error) {
 // SubscribeMain is `lane subscribe --mine`: it runs until none of the caller's lanes is open (last line `end`), its
 // reader or its consumer is gone, a newer one of the same pane replaces it (exit 5) or it is stopped.
 func SubscribeMain(args *SubscribeArgs) (int, error) {
+	if args.Agy && args.Mine && args.agy == nil {
+		return subscribeAgy(args)
+	}
 	if !args.Mine {
 		return 0, argError("subscribe takes --mine (every open lane of yours)")
 	}
@@ -140,7 +146,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	mark, err := newListenerMark(who, consumer) // refused before an earlier listener is told to stop
+	mark, err := newListenerMark(who, consumer, args.agy != nil) // refused before an earlier listener is told to stop
 	if err != nil {
 		return 0, err
 	}
@@ -194,6 +200,11 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, gone)
 	l.served, l.watch.mine.rebound, l.push = served, l.farMoved, push
 	atStop(l.far.unmark)
+	if args.agy != nil {
+		if err := args.agy.up(l, who); err != nil {
+			return 0, err
+		}
+	}
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
 	}

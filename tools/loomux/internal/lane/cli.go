@@ -293,6 +293,8 @@ func buildParser() *parsed {
 	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
 		"--mine")
 	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
+	listener.Flag(&p.subscribe.Agy, "push each event to the agy conversation this runs in (agy agentapi send-message) "+
+		"instead of writing it", "--agy")
 	listener.Int(&p.subscribe.ConsumerPID, "the process that gets its events, when that is not its parent (an adapter "+
 		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
 	listener.String(&p.subscribe.CodexThread, "push each event to this Codex thread (codex queue) instead of writing it",
