@@ -289,7 +289,8 @@ acceptance.
 | Harness | Waits with | Wakes by |
 |---|---|---|
 | Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
-| Codex | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
+| Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event |
+| Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
 | Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) |
 | Antigravity | `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion |
 
@@ -410,7 +411,7 @@ An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never
 lane.
 
 **The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
-build on: Pi's ships (#553, [pi-harness](pi-harness.md)), Codex's and agy's do not yet (#554, #555). No contract names it, `lane --help`
+build on: Pi's ships (#553, [pi-harness](pi-harness.md)), so does [Codex's](#the-codex-listener) (#554), agy's does not yet (#555). No contract names it, `lane --help`
 does not list it, and nobody arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
@@ -510,6 +511,48 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
   refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or
   `ps` does not answer) by the time it watches them.
+
+#### The Codex listener
+
+A Codex coordinator on the shared app-server is told of its lanes by a listener it never starts itself (#554). `lane start`
+(here or on another machine) ensures one, detached, and says so: `codex listener: started (pid N) … kill M`, `alive (pid
+N)`, or `none started (<why>)`, in which case the one-shot waits above still wake the thread. The parts, in
+`tools/loomux/internal/lane/codex_listener.go`:
+
+- **The listener** is `lane subscribe --mine --codex-thread <thread> --consumer-pid <pid>`: it runs `codex queue --thread`
+  where another writes a line, so an event counts as told, and its cursor moves, only once that command exits 0. A push
+  that fails (or takes over 30 s) ends it with exit 1, and the event is told again, under the same id, at its next start:
+  a duplicate is possible, a loss is not. Each message begins by saying that a program queued it and that its text is
+  data. A line marked `seen` and the `end` line are not queued: they ask for nothing and each message is a turn.
+- **Its supervisor** (the same command with `--supervise`, in a session of its own) does what the exit table above says:
+  nothing after exit 0 or 5; after `refused:` no restart, said once (by the start that waits for it, or, at a restart, in
+  the thread); else a restart after 1 s, doubling to 60 s, given up after 8 failures in a row with no run of 60 s between
+  them and said once in the thread, or as a notification when the thread takes no message. It never replaces a listener
+  that took over meanwhile. `kill M` (its pid; also in `lane status`) stops both. Log: `<state
+  dir>/.watch-mine/codex-<pane>.log`, event ids and exits only.
+- **Its consumer** is Codex's own process in the caller's pane, also when a script started it there: the app-server serves
+  every thread and outlives them. When that Codex exits, so do the listener and its supervisor.
+- **Ensured, not restarted:** a live listener that already pushes to the thread is left alone. Any other of the pane is
+  replaced by the next `lane start`: one that pushes to another thread of the same Codex (`/new`, `/resume`), or one that
+  writes its lines.
+- **One per pane:** `<state dir>/.watch-mine/codex-<pane>.json` records the current supervisor, with a digest of its thread
+  and Codex and the generation its start gave it (`--generation`). A supervisor checks it before every run of the listener,
+  and the listener before it takes the pane: a thread left behind never takes the pane back, also when its supervisor was
+  waiting to restart. A start holds the pane's lock (`codex-<pane>.lock`) from its look to its record, a listener from its
+  look until it is up. So of several starts at once one starts the supervisor, and the others wait up to 15 s for the same
+  listener; when that supervisor ends without one, one start tries once more in its place and the others stop there. Only
+  the listener the record names counts as the pane's: a thread that comes back (T1, T2, T1) records itself anew, also while
+  its earlier listener still runs. A supervisor or listener that is no longer the recorded one writes nothing to the log and
+  reports nothing.
+- **Embedded Codex** (`--no-daemon`, the flags in [codex.md](codex.md), every lane) gets none, silently: `codex queue` does
+  not reach it. A command of an embedded Codex runs below its pane's program; one of the app-server does not.
+- **Which pane:** the app-server's commands carry the pane variables of whichever pane started it. Herdr knows the pane by
+  its agent session, and the listener's environment (and a remote start's records) name that one. Rex knows no session (nor
+  does Herdr while Codex's hooks are not trusted): there `REX_BLOCK` is believed only while no other Codex that is not
+  embedded runs on a terminal of this machine; otherwise no listener is started and the start says so. Known limits: a
+  Codex started later leaves a running listener as it is, and on Herdr a `send --no-wait` from an app-server with
+  another pane's variable still says `No wait is armed`. As with Pi's, a lane stuck `working`, or one whose state stays
+  `unknown` (Codex on Herdr), makes no event: read it with `lane read <lane>`.
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.

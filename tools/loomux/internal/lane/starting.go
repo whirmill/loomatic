@@ -892,6 +892,9 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 	coordinatorWorkspace any) error {
 	up, err := startHarness(args, record, reservation, cwd, coordinator, coordinatorWorkspace)
 	if err != nil {
+		if StartRecord(args.Name) != nil { // it runs, its start not over (a dialog): its events are told all the same
+			sayCodexListener(args)
+		}
 		return err
 	}
 	resumed := ""
@@ -909,25 +912,32 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 	if up.trust != "" {
 		fmt.Fprintln(stdout, up.trust)
 	}
+	listening := sayCodexListener(args)
 	if resumed != "" && args.OwnerFacing {
 		fmt.Fprintln(stdout, "next: check the model line above; it answers to the owner in its pane: arm no wait on it")
+	} else if resumed != "" && listening {
+		fmt.Fprintln(stdout, "next: check the model line above; your listener tells you its events")
 	} else if resumed != "" {
 		fmt.Fprintf(stdout, "next: check the model line above, then arm a wait or watch on it (%s watch %s)\n", Tool,
 			args.Name)
 	} else {
 		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
-			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing))
+			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing, listening))
 	}
-	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" {
+	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" && !listening {
 		fmt.Fprintln(stdout, line)
 	}
 	return nil
 }
 
-// noWaitFor is what a printed send command adds for an owner-facing lane: nobody waits on it.
-func noWaitFor(ownerFacing bool) string {
+// noWaitFor is what a printed send command adds for an owner-facing lane (nobody waits on it) and for a caller whose
+// Codex listener tells it the lane's events.
+func noWaitFor(ownerFacing, listening bool) string {
 	if ownerFacing {
 		return " --no-wait (it answers to the owner: arm no wait on it)"
+	}
+	if listening {
+		return " --no-wait (your listener tells you its events)"
 	}
 	return ""
 }
@@ -1436,6 +1446,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		fmt.Fprintf(stdout, "base %s (%s) is not on origin: it travels to %s in a bundle (%s, %d bytes)\n",
 			bundle.Ref, cut(bundle.Commit, 12), target.Label, commits, len(bundle.Data))
 	}
+	nameCodexPane()
 	nonce, coordinator := tokenHex(16), CoordinatorPane()
 	if Sub != nil {
 		coordinator = Sub.Pane // as the target records it (callerObject)
@@ -1620,6 +1631,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return 0, err
 	}
 	if walked != nil {
+		sayCodexListener(args)
 		return 0, walked // it runs there, and its pointer binds it, but its start failed (a dialog, a login blocker)
 	}
 	label, ok := shared.BackendLabels[target.Backend]
@@ -1628,7 +1640,8 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	fmt.Fprintf(stdout, "forwarded to %s (%s): %s commands on %s run there; this machine keeps its pointer and your "+
 		"cursors\n", target.Label, label, Tool, args.Name)
-	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" {
+	listening := sayCodexListener(args) // its stream to that machine may not serve the lane yet
+	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" && !listening {
 		fmt.Fprintln(stdout, line)
 	}
 	return 0, nil
