@@ -12,8 +12,8 @@ package lane
 //     leaves at once, and never replaces it.
 //   - An event is written, then its cursor moves, as for any listener. One whose cursor could not be kept, or whose id is a
 //     run's own (a machine that cannot be reached), would wake every turn end again: what woke is remembered for rewakeQuietS.
-//   - It is one process. Its children (the multiplexer's event stream, a stream per machine) end with it, on a stop signal too;
-//     killed outright they end by themselves, their pipes closed. It ends before its hook's timeout, which kills it alone.
+//   - Its children (the multiplexer's event stream, a stream per machine) end with it: on a stop signal, and killed outright
+//     by what they hold of it closing (provider.NewRexStream's lifeline, ssh's input). It ends before its hook's timeout.
 
 import (
 	"errors"
@@ -71,6 +71,7 @@ type rewake struct {
 
 	mu     sync.Mutex
 	closed bool // end is
+	kept   bool // done ran
 	wrote  bool // something for the model: exit rewakeExit
 	events int
 	woke   map[string]float64 // what woke the session, and when
@@ -121,7 +122,9 @@ func rewakeDue(who string) bool {
 	return slices.ContainsFunc(MineLanes([]string{who}), func(lane string) bool { return !outcomeDelivered(lane, who) })
 }
 
-// claudeAbove is the Claude Code that pid runs below, the zero process for none or for another harness's command.
+// claudeAbove is the Claude Code whose hook pid is: the one it runs below with nothing but shells between, as Claude Code
+// starts a hook; the zero process for none. What a tool, a test or a multiplexer below a session runs is not its hook: armed
+// for it, it would take the events and wake nobody.
 func claudeAbove(rows map[int64]processRow, pid int64) liveProcess {
 	for range shared.AncestryMax {
 		row, ok := rows[pid]
@@ -129,9 +132,11 @@ func claudeAbove(rows map[int64]processRow, pid int64) liveProcess {
 			break
 		}
 		pid = row.parent
-		if command := rows[pid].command; claudeSession(command) {
+		command := rows[pid].command
+		if claudeSession(command) {
 			return liveProcess{pid, rows[pid].since}
-		} else if otherHarness(command) {
+		}
+		if name, _ := programOf(command); !Shells[strings.TrimLeft(filepath.Base(name), "-")] {
 			break
 		}
 	}
@@ -153,28 +158,38 @@ func hosted(rows map[int64]processRow, pid, pane int64) bool {
 	return false
 }
 
+// programOf is the program a command line runs, its own or the script node or bun runs, and whether it is such a script.
+func programOf(command string) (string, bool) {
+	words := strings.Fields(command)
+	if len(words) == 0 {
+		return "", false
+	}
+	if name := filepath.Base(words[0]); name == "node" || name == "bun" {
+		for _, word := range words[1:] { // past node's own flags; one with its value apart hides the script
+			if !strings.HasPrefix(word, "-") {
+				return word, true
+			}
+		}
+	}
+	return words[0], false
+}
+
 // claudeSession is whether a command line is Claude Code's: its launcher, the versioned program that one links to, or its
 // script under node.
 func claudeSession(command string) bool {
-	words := strings.Fields(command)
-	if len(words) == 0 {
-		return false
-	}
-	program := words[0]
-	if name := filepath.Base(program); (name == "node" || name == "bun") && len(words) > 1 {
-		program = words[1]
-	}
+	program, _ := programOf(command)
 	return filepath.Base(program) == "claude" || strings.Contains(program, "/claude/versions/") ||
 		strings.Contains(program, "/@anthropic-ai/claude-code/")
 }
 
-// otherHarness is whether a command line is of another harness's session.
+// otherHarness is whether a command line is of another harness's session; Pi's is its script under node.
 func otherHarness(command string) bool {
 	if session, _ := codexSession(command); session {
 		return true
 	}
-	words := strings.Fields(command)
-	return len(words) > 0 && slices.Contains([]string{"agy", "antigravity", "pi"}, filepath.Base(words[0]))
+	program, _ := programOf(command)
+	return slices.Contains([]string{"agy", "antigravity", "pi"}, filepath.Base(program)) ||
+		strings.Contains(program, "/pi-coding-agent/")
 }
 
 func rewakePath(who string) string {
@@ -189,7 +204,7 @@ func (r *rewake) up(l *listener, who string) error {
 	r.who, r.run, r.woke = who, l.mark, map[string]float64{}
 	kept := readJSON(rewakePath(who)).Object("woke")
 	for _, key := range kept.Keys() {
-		if at := numberOf(kept.Value(key)); at != nil && now()-*at >= 0 && now()-*at < rewakeQuietS {
+		if at := numberOf(kept.Value(key)); at != nil {
 			r.woke[key] = *at
 		}
 	}
@@ -200,11 +215,19 @@ func (r *rewake) up(l *listener, who string) error {
 	return nil
 }
 
-// keep writes what woke the session (under mu).
+// quiet is whether key woke the session less than rewakeQuietS ago (under mu).
+func (r *rewake) quiet(key string) bool {
+	at, woke := r.woke[key]
+	return woke && now()-at >= 0 && now()-at < rewakeQuietS
+}
+
+// keep writes what woke the session lately (under mu).
 func (r *rewake) keep() error {
 	woke := jsonvalue.NewObject()
 	for key, at := range r.woke {
-		woke.Set(key, at)
+		if r.quiet(key) {
+			woke.Set(key, at)
+		}
 	}
 	return writeJSON(rewakePath(r.who), jsonvalue.NewObject("woke", woke))
 }
@@ -217,7 +240,7 @@ func (r *rewake) push(e event) error {
 	if strings.Contains(key, r.run) { // another one at the next run
 		key = strings.Join([]string{e.Kind, e.Machine, e.Lane}, " ")
 	}
-	if _, again := r.woke[key]; again || !r.needs(e) {
+	if r.quiet(key) || !r.needs(e) {
 		return nil
 	}
 	if r.closed { // a stop, whose exit is settled: told by the next one
@@ -275,6 +298,9 @@ func (r *rewake) bound() {
 
 // finish makes the listener end (under mu).
 func (r *rewake) finish() {
+	for _, timer := range r.timers {
+		timer.Stop()
+	}
 	if !r.closed {
 		r.closed = true
 		if r.end != nil {
@@ -283,23 +309,29 @@ func (r *rewake) finish() {
 	}
 }
 
-// done keeps what woke the session, the listener ended and its lock still held.
-func (r *rewake) done() {
+// done ends r while its lock is still held, at its listener's end or from a stop's handler, whichever comes first: what
+// woke the session is kept, and nothing is written after it. It says r's exit.
+func (r *rewake) done() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, timer := range r.timers {
-		timer.Stop()
-	}
-	if r.events > 0 {
+	r.finish()
+	if !r.kept && r.events > 0 {
 		r.keep()
 	}
+	r.kept = true
+	return r.exit()
 }
 
-// stopped ends r and says its exit: nothing is written after it.
+// stopped ends r and says its exit, its lock maybe another's by now.
 func (r *rewake) stopped() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.finish()
+	return r.exit()
+}
+
+// exit is r's exit (under mu).
+func (r *rewake) exit() int {
 	if r.wrote {
 		return rewakeExit
 	}

@@ -187,7 +187,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		releaseMarker(marker)     // its own only: a newer listener may run by now
 		code := 128 + int(number) // no `end` line: its lanes are still open
 		if args.rewake != nil {
-			code = args.rewake.stopped()
+			code = args.rewake.done() // the lock is still held
 		} else if over.Load() {
 			code = 0
 		} else if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {

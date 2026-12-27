@@ -277,6 +277,7 @@ type RexStream struct {
 	closed  bool
 	pending []string
 	pipe    *os.File      // the read end of its stdout
+	alive   *os.File      // the write end of its lifeline (lifelineScript)
 	reading chan struct{} // closed when its reader ends
 }
 
@@ -297,13 +298,23 @@ func (s *RexStream) Push(line string) {
 	s.signal()
 }
 
+// lifelineScript becomes the command it is given, under its own pid, once it left a watcher beside it that ends that
+// command when fd 3 closes: when the stream does or, however it dies, this process. `rex events` reads no stdin and learns
+// of its closed stdout only when it next writes, on an idle server perhaps never; macOS has no parent-death signal.
+const lifelineScript = `(read -r _ <&3; kill $$) >/dev/null 2>&1 & exec "$@" 3<&-`
+
 // NewRexStream opens the stream with binary (route before the command); probe is a rex call that shows on the
 // stream, made until it carries a first line within StreamReadyS.
 func NewRexStream(blocks []string, binary string, route []string, running Running, probe func()) (*RexStream,
 	error) {
 	stream := &RexStream{notify: make(chan struct{}, 1), running: running}
 	stream.Follow(blocks)
-	command := exec.Command(binary, RexCommand(binary, []string{"events", "--all", "--json"}, route)[1:]...)
+	found, err := exec.LookPath(binary)
+	if err != nil {
+		return nil, Coded("rex events: "+shared.OSErrorText(err), EventsUnavailable)
+	}
+	command := exec.Command("/bin/sh", append([]string{"-c", lifelineScript, "sh", found},
+		RexCommand(binary, []string{"events", "--all", "--json"}, route)[1:]...)...)
 	command.Env = ScopeEnv([]string{"events", "--all", "--json"}, false)
 	command.Stdin = nil
 	// Its own pipe, not StdoutPipe: Close reaps the process alone, then closes the pipe and waits for the reader
@@ -312,14 +323,22 @@ func NewRexStream(blocks []string, binary string, route []string, running Runnin
 	if err != nil {
 		return nil, Coded("rex events: "+shared.OSErrorText(err), EventsUnavailable)
 	}
-	command.Stdout = write
-	err = command.Start()
-	write.Close()
+	watched, alive, err := os.Pipe()
 	if err != nil {
 		pipe.Close()
+		write.Close()
 		return nil, Coded("rex events: "+shared.OSErrorText(err), EventsUnavailable)
 	}
-	stream.command, stream.pipe, stream.reading = command, pipe, make(chan struct{})
+	command.Stdout, command.ExtraFiles = write, []*os.File{watched}
+	err = command.Start()
+	write.Close()
+	watched.Close()
+	if err != nil {
+		pipe.Close()
+		alive.Close()
+		return nil, Coded("rex events: "+shared.OSErrorText(err), EventsUnavailable)
+	}
+	stream.command, stream.pipe, stream.alive, stream.reading = command, pipe, alive, make(chan struct{})
 	if running != nil {
 		running.Add(command)
 	}
@@ -441,6 +460,7 @@ func (s *RexStream) Close() {
 		<-s.reading
 	}()
 	process := s.command.Process
+	s.alive.Close() // before it is reaped: its watcher signals its pid
 	process.Signal(unix.SIGTERM)
 	done := make(chan struct{})
 	go func() { s.command.Wait(); close(done) }()

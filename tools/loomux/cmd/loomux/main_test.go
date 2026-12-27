@@ -13,17 +13,24 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/tests/gokit"
 )
 
-const childMarker = "LOOMUX_CMD_TEST_CHILD"
+const (
+	childMarker = "LOOMUX_CMD_TEST_CHILD"
+	panicMarker = "LOOMUX_CMD_TEST_PANIC"
+)
 
 func TestMain(m *testing.M) {
 	if code, ok := runFake(); ok { // a fake CLI first: a tool's own marker reaches the fakes it runs
 		os.Exit(code)
 	}
 	if os.Getenv(childMarker) == "1" {
+		if os.Getenv(panicMarker) == "1" { // as any goroutine of the binary could, once it runs
+			time.AfterFunc(time.Second, func() { panic("a goroutine's") })
+		}
 		main() // the binary's own entry, environment handling included
 	}
 	os.Exit(gokit.Main(m))

@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
@@ -30,5 +31,19 @@ func TestTheRewakeHookNeverEndsWithTheExitOfAFailure(t *testing.T) {
 	}
 	if code, _ := run("no-such-backend", "status"); code != 2 {
 		t.Errorf("another command: exit %d", code)
+	}
+}
+
+// Go ends a process with exit 2 when any of its goroutines panics, which no recover of the hook's own can catch.
+func TestTheRewakeHookDoesNotWakeTheSessionWithAPanic(t *testing.T) {
+	l := newLaunchers(t)
+	command := exec.Command(filepath.Join(l.bin, "loomux"), "--as=lane", "rewake", "--claude")
+	command.Env = gokit.Env(t, "PATH="+gokit.SystemPath(), "HOME="+l.home, childMarker+"=1", panicMarker+"=1", "LOOMUX_BACKEND=rex")
+	input, _ := command.StdinPipe() // it reads its input to the end: it still runs when the panic comes
+	defer input.Close()
+	out, _ := command.CombinedOutput()
+	status := command.ProcessState.Sys().(syscall.WaitStatus)
+	if !strings.Contains(string(out), "a goroutine's") || !status.Signaled() || status.Signal() != syscall.SIGABRT {
+		t.Errorf("%v (exit %d): %.300s", command.ProcessState, command.ProcessState.ExitCode(), out)
 	}
 }

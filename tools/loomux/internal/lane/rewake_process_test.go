@@ -7,6 +7,7 @@ package lane
 import (
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -128,8 +129,8 @@ func rewakeScene(t *testing.T, m mineScene, log string, claude *exec.Cmd, inPane
 	left = children(waiter)
 	syscall.Kill(int(waiter), syscall.SIGKILL)
 	over(killed, 128+int(syscall.SIGKILL))
+	gone("killed", left) // with no event of the multiplexer's since
 	finish()
-	gone("killed", left)
 	head, line, _ := strings.Cut(over(hook(), rewakeExit), "\n")
 	if head != rewakeHead || !strings.HasPrefix(line, EventMark+" result id=lane-x.") || strings.Count(line, "\n") != 1 {
 		t.Errorf("the wake: %q %q", head, line)
@@ -143,8 +144,19 @@ func rewakeScene(t *testing.T, m mineScene, log string, claude *exec.Cmd, inPane
 	gone("its Claude Code ended", left)
 }
 
+// quietRex stands in front of the Rex fake: its event stream is the fake's below a shell, so that the fake's own look at its
+// parent does not end it with the wait, which the real `rex events` has none of.
+const quietRex = `#!/bin/sh
+case " $* " in *" events "*) "$0-held" "$@"; exit $? ;; esac
+exec "$0-held" "$@"
+`
+
 func TestARexClaudeSessionIsWokenByItsHook(t *testing.T) {
 	f := newRexFixture(t)
+	if err := os.Rename(f.bin+"/rex", f.bin+"/rex-held"); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, f.bin+"/rex", quietRex)
 	log := f.tmp + "/claude-log"
 	f.fixed = append(f.fixed, "FAKE_CLAUDE="+log, "FAKE_CLAUDE_LANE="+f.laneBin)
 	claude := exec.Command("/bin/sh")

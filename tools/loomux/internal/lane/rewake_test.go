@@ -168,7 +168,8 @@ func TestARewakeWithNothingToWaitForLeavesAtOnceAndSilent(t *testing.T) {
 		back()
 		e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "zsh"})
 		check("no Claude Code above it", "--claude")
-		for _, host := range []string{"/x/claude/versions/2.1.358 --model opus", "codex", "pi"} {
+		for _, host := range []string{"/x/claude/versions/2.1.358 --model opus", "codex", "pi", piCommand,
+			"node --max-old-space-size=8192 " + strings.TrimPrefix(piCommand, "/m/bin/node ")} {
 			e.ps.setRow(5100, &processRow{4242, 0, 0, 850, host})
 			e.ps.setRow(claude.pid, &processRow{5100, 0, 0, 900, "claude -p x"})
 			leftSilent(t, "a Claude Code run by "+host, e.background(RewakeCommand, "--claude"))
@@ -313,6 +314,74 @@ func TestARewakeNeverWakesTwiceForTheSameThing(t *testing.T) {
 	})
 }
 
+// What woke the session is quiet for an hour, not for as long as the next wait runs.
+func TestARewakeTellsOfANewOutageAnHourAfterTheLastOne(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		inClaude(t, e)
+		away(t, e, "far-b")
+		box := newFarBox(t, e)
+		box.setDown(true)
+		woken(t, e.background(RewakeCommand, "--claude"), time.Minute)
+		r := rewakes(t, e)
+		box.setDown(false)
+		first := box.call(t, 0)
+		first.serve("far-b")
+		if !r.stillRunning(70 * time.Minute) {
+			t.Fatalf("woken: %d %q", r.code, r.errs)
+		}
+		box.setDown(true)
+		first.drop()
+		if lines := woken(t, r, 10*time.Minute); len(lines) != 1 || !strings.Contains(lines[0], "cannot be followed") {
+			t.Errorf("the new outage: %q", lines)
+		}
+	})
+}
+
+// A stop that comes with an event written wakes the session with it, and that is remembered too.
+func TestARewakeStoppedAfterItWroteKeepsWhatWoke(t *testing.T) {
+	exit, await := watchStopExit, awaitStop
+	t.Cleanup(func() { watchStopExit, awaitStop = exit, await })
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		inClaude(t, e)
+		away(t, e, "far-b")
+		box := newFarBox(t, e)
+		box.setDown(true)
+		kept, code := rewakePath(e.fake.Own), -1
+		exited := make(chan string, 1)
+		watchStopExit = func(with int) { code = with; exited <- fileText(kept) }
+		written := make(chan struct{})
+		saved := rewakeOut
+		t.Cleanup(func() { rewakeOut = saved })
+		rewakeOut = func() io.Writer {
+			return writerFunc(func(data []byte) (int, error) { close(written); return len(data), nil })
+		}
+		r := e.background(RewakeCommand, "--claude")
+		<-written
+		stopMu.Lock()
+		handler := stopHandlers[len(stopHandlers)-1]
+		stopMu.Unlock()
+		handler.run(syscall.SIGTERM) // within the second it takes further events in
+		if at := <-exited; code != 2 || !strings.Contains(at, "notice box2 ") {
+			t.Errorf("exit %d, kept at its exit: %q", code, at)
+		}
+		r.wait(t, time.Minute)
+	})
+}
+
+// Its bound that comes as it ends says nothing more.
+func TestARewakeThatEndedIsNotWokenByItsBound(t *testing.T) {
+	var out strings.Builder
+	r := &rewake{out: &out, end: make(chan struct{})}
+	if code := r.done(); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+	if r.bound(); out.Len() != 0 || r.stopped() != 0 {
+		t.Errorf("after its end: %q", out.String())
+	}
+}
+
 // A session is never woken by a wait that could not remember it: at every turn's end it would be again.
 func TestARewakeThatCannotKeepWhatWokeDoesNotStart(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
@@ -368,19 +437,32 @@ type panicReader struct{}
 
 func (panicReader) Read([]byte) (int, error) { panic("no stdin") }
 
+// piCommand is Pi's command line as its shim starts it (installer, WriteNodeShim).
+const piCommand = "/m/bin/node /m/installs/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --model x"
+
 func TestTheClaudeCodeOfAHookIsTheOneItsPaneRuns(t *testing.T) {
 	rows := map[int64]processRow{10: {1, 0, 0, 100, "/x/loomux --as=lane-runner lane-a -- claude"}, 20: {10, 0, 0, 200, "claude --model m"},
 		30: {20, 0, 0, 300, "/bin/sh -c '/x/loomux' --as=lane rewake --claude"}, 40: {30, 0, 0, 400, "lane"},
 		50: {20, 0, 0, 500, "/bin/zsh -c claude -p x"}, 60: {50, 0, 0, 600, "/h/.local/share/claude/versions/2.1.358 -p x"}, 70: {60, 0, 0, 700, "lane"},
 		80: {10, 0, 0, 800, "node /n/lib/node_modules/@anthropic-ai/claude-code/cli.js"}, 90: {80, 0, 0, 900, "lane"},
 		100: {10, 0, 0, 900, "vim claude.md"}, 110: {100, 0, 0, 900, "lane"}, 120: {20, 0, 0, 900, "agy"}, 130: {120, 0, 0, 900, "lane"},
-		140: {141, 0, 0, 900, "lane"}, 141: {140, 0, 0, 900, "a loop"}}
-	for pid, want := range map[int64]liveProcess{40: {20, 200}, 30: {20, 200}, 70: {60, 600}, 90: {80, 800}, 110: {}, 130: {}, 140: {}, 999: {}} {
+		140: {141, 0, 0, 900, "lane"}, 141: {140, 0, 0, 900, "sh -c 'a loop'"},
+		150: {10, 0, 0, 900, "node --expose-gc /n/lib/node_modules/@anthropic-ai/claude-code/cli.js"}, 160: {150, 0, 0, 900, "lane"},
+		170: {20, 0, 0, 900, piCommand}, 180: {170, 0, 0, 900, "bash -c lane"}, 190: {180, 0, 0, 900, "lane"}}
+	want := map[int64]liveProcess{40: {20, 200}, 30: {20, 200}, 70: {60, 600}, 90: {80, 800}, 110: {}, 130: {}, 140: {}, 160: {150, 900}, 190: {}, 999: {}}
+	// what a session runs that is no shell is not its hook, whatever runs below it
+	for n, program := range []string{"tmux new -d", "tmux: server", "herdr server", "screen", "zellij", "sshd: u", "login -f u", "go test ./...", "make"} {
+		pid := int64(1000 + 10*n)
+		rows[pid], rows[pid+1], rows[pid+2] = processRow{20, 0, 0, 900, program}, processRow{pid, 0, 0, 900, "-zsh"}, processRow{pid + 1, 0, 0, 900, "lane"}
+		want[pid+2] = liveProcess{}
+	}
+	for pid, want := range want {
 		if got := claudeAbove(rows, pid); got != want {
 			t.Errorf("%d: %+v, want %+v", pid, got, want)
 		}
 	}
-	for ends, want := range map[[2]int64]bool{{20, 10}: false, {60, 10}: true, {60, 50}: false, {60, 20}: true, {20, 20}: false, {120, 10}: true} {
+	for ends, want := range map[[2]int64]bool{{20, 10}: false, {60, 10}: true, {60, 50}: false, {60, 20}: true, {20, 20}: false, {120, 10}: true,
+		{190, 170}: true, {180, 180}: false} {
 		if got := hosted(rows, ends[0], ends[1]); got != want {
 			t.Errorf("%v hosted: %v", ends, got)
 		}
