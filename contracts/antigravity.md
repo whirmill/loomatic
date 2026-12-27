@@ -20,8 +20,8 @@ Use `wt` for every worktree.
 Do not change your own permission mode.
 
 {{common/processes.md}}
-with `--foreground` in an async run_command (your lanes: only if
-`lane start` says `agy listener: none`).
+with `--foreground` in an async run_command; lanes only if
+`lane start` says `agy listener: none`.
 
 {{common/forge.md}}
 
