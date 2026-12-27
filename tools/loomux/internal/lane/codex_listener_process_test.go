@@ -135,7 +135,12 @@ func startedCodex(t *testing.T, out string) (int, int) {
 	}
 	listener, _ := strconv.Atoi(said[1])
 	keeper, _ := strconv.Atoi(said[2])
-	t.Cleanup(func() { syscall.Kill(keeper, syscall.SIGTERM) })
+	t.Cleanup(func() { // waited for: they write below the test's temporary directory
+		syscall.Kill(keeper, syscall.SIGTERM)
+		if !waitUntil(20*time.Second, func() bool { return !processAlive(listener) && !processAlive(keeper) }) {
+			t.Errorf("listener %d or its supervisor %d outlived a stop", listener, keeper)
+		}
+	})
 	return listener, keeper
 }
 

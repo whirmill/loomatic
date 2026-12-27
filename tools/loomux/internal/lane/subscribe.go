@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -169,7 +170,9 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer release() // the kernel lets it go with a killed process
+	var telling sync.WaitGroup
+	defer telling.Wait() // last, its marker and lock gone: a message under way is not abandoned (a stop ends it)
+	defer release()      // the kernel lets it go with a killed process
 	defer installStop(func(sig os.Signal) {
 		Current.Terminate()
 		runAtStop()
@@ -210,7 +213,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	up()
 	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {
-		go tellReplacedThread(who, lost, args.Generation)
+		telling.Go(func() { tellReplacedThread(who, lost, args.Generation) })
 	}
 	return l.run()
 }

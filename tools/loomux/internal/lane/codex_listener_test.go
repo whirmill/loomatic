@@ -467,6 +467,7 @@ type takeover struct {
 	asked        func() []string
 	slow         time.Duration // how long a message to t-1 takes
 	fails        error         // what comes of it
+	stop         func()        // what stopping the earlier listener does
 	end          func()        // ends the listener that runs
 	pane, result string        // of lane-a, sent to and working
 }
@@ -494,6 +495,18 @@ func newTakeover(t *testing.T, e *engine) *takeover {
 	return k
 }
 
+// isFree is whether nobody holds the lock at path.
+func isFree(t *testing.T, path string) bool {
+	taken, release, err := claim(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if taken {
+		release()
+	}
+	return taken
+}
+
 // earlier makes the pane's running listener one of command, which ends (and stopped runs) once it is told to stop.
 func (k *takeover) earlier(command string, stopped func()) {
 	k.t.Helper()
@@ -505,13 +518,16 @@ func (k *takeover) earlier(command string, stopped func()) {
 	}
 	codexUp(k.engine, 6311, otherSupervisor, "g-1")
 	k.ps.setRow(6311, &processRow{otherSupervisor, otherSupervisor, -1, 1100, command})
+	k.stop = sync.OnceFunc(func() {
+		k.ps.setRow(6311, nil)
+		stopped()
+		release()
+	})
 	sysKill = func(pid int, _ syscall.Signal) error {
 		if pid != 6311 {
 			k.t.Errorf("it stopped %d", pid)
 		}
-		k.ps.setRow(6311, nil)
-		stopped()
-		release()
+		k.stop()
 		return nil
 	}
 }
@@ -592,7 +608,8 @@ func TestAThreadWhoseListenerIsReplacedIsTold(t *testing.T) {
 // another start's by the time it did.
 func TestATakeoverThatFailsIsNotTold(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		checks, k := e.logins(), newTakeover(t, e)
+		checks := e.logins()
+		k := newTakeover(t, e)
 		consumer := int64(os.Getppid())
 		rows, _ := processRows(consumer)
 		reclaimed := func() { recordedFor(t, e, "t-1", "g-3", 0) }
@@ -623,7 +640,7 @@ func TestATakeoverThatFailsIsNotTold(t *testing.T) {
 				t.Errorf("%s: %d %q", item.name, r.code, r.errs)
 			}
 			if item.untouched {
-				sysKill(6311, syscall.SIGTERM)
+				k.stop()
 			}
 		}
 		row := rows[consumer]
@@ -642,7 +659,8 @@ func TestATakeoverThatFailsIsNotTold(t *testing.T) {
 // Nobody waits for that message: not the start that takes the pane, nor the events of the listener that sends it.
 func TestATakeoverWaitsForNoMessage(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		checks, k, fails := e.logins(), newTakeover(t, e), ""
+		checks, fails := e.logins(), ""
+		k := newTakeover(t, e)
 		k.slow = seconds(CodexQueueTimeoutS)
 		codexCaller(t, e, "t-2")
 		supervisors(t, e, &fails)
@@ -656,7 +674,7 @@ func TestATakeoverWaitsForNoMessage(t *testing.T) {
 		}
 		os.Unsetenv("CODEX_THREAD_ID")
 		e.ps.setRow(int64(os.Getpid()), &processRow{int64(os.Getppid()), 0, 0, 1000, "lane subscribe --mine"})
-		sysKill(6311, syscall.SIGTERM) // the start's stand-in listener took no lock
+		k.stop() // the start's stand-in listener took no lock
 		recordedFor(t, e, "t-2", "g-2", 0)
 		k.earlier(listenerOfT1, func() {})
 		r := k.listens()
@@ -673,8 +691,15 @@ func TestATakeoverWaitsForNoMessage(t *testing.T) {
 			t.Errorf("its events waited: %q", k.asked())
 		}
 		k.end()
-		r.wait(t, time.Minute)
-		time.Sleep(k.slow) // sleep virtual: that message's end
+		marker, _ := ListenerMarker(e.fake.Own)
+		lock, _ := SubscribeLock(e.fake.Own)
+		time.Sleep(time.Second) // sleep virtual: its other work ended by then
+		if exists(marker) || !isFree(t, lock) {
+			t.Error("it holds the pane while it ends that message")
+		}
+		if r.wait(t, time.Minute); r.code != 0 || !strings.Contains(fileText(CodexListenerLog(e.fake.Own)), "told the thread") {
+			t.Errorf("it abandoned that message: %d %q", r.code, r.errs)
+		}
 	})
 }
 
