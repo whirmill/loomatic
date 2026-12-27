@@ -297,6 +297,8 @@ func buildParser() *parsed {
 		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
 	listener.String(&p.subscribe.CodexThread, "push each event to this Codex thread (codex queue) instead of writing it",
 		"--codex-thread").Metavar("THREAD")
+	listener.String(&p.subscribe.Generation, "the start that recorded this Codex listener's supervisor: it runs only while "+
+		"that is the pane's current one", "--generation").Metavar("ID")
 	listener.Flag(&p.subscribe.Supervise, "keep that Codex listener running (what lane start runs, detached)",
 		"--supervise")
 	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",

@@ -924,7 +924,7 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
 			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing, listening))
 	}
-	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" {
+	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" && !listening {
 		fmt.Fprintln(stdout, line)
 	}
 	return nil
@@ -1640,8 +1640,8 @@ func ForwardStart(args *StartArgs) (int, error) {
 	}
 	fmt.Fprintf(stdout, "forwarded to %s (%s): %s commands on %s run there; this machine keeps its pointer and your "+
 		"cursors\n", target.Label, label, Tool, args.Name)
-	sayCodexListener(args)
-	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" {
+	listening := sayCodexListener(args) // its stream to that machine may not serve the lane yet
+	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" && !listening {
 		fmt.Fprintln(stdout, line)
 	}
 	return 0, nil

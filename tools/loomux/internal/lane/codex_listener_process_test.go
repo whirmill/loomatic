@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -59,7 +60,17 @@ esac
 
 // servedByCodex is run as Codex's app-server runs a command: below a process named codex that is not below the pane's
 // program. It returns the output.
-func servedByCodex(t *testing.T, bin string, run *exec.Cmd) string {
+func servedByCodex(t *testing.T, run *exec.Cmd) string {
+	t.Helper()
+	out, err := asCodex(run).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", run.Args, err, out)
+	}
+	return string(out)
+}
+
+// fakeCodexIn puts the scene's codex and ps in bin, once: a running supervisor may be running them.
+func fakeCodexIn(t *testing.T, bin string) {
 	t.Helper()
 	writeScript(t, bin+"/codex", fakeCodexQueue)
 	ps, err := exec.LookPath("ps")
@@ -67,14 +78,14 @@ func servedByCodex(t *testing.T, bin string, run *exec.Cmd) string {
 		t.Fatal(err)
 	}
 	writeScript(t, bin+"/ps", strings.ReplaceAll(codexPS, "PS ", ps+" "))
+}
+
+// asCodex is run below a process named codex.
+func asCodex(run *exec.Cmd) *exec.Cmd {
 	served := exec.Command("/bin/sh", append([]string{"-c", `"$@"; exit $?`, "app-server"}, run.Args...)...)
 	served.Args[0], served.Env, served.Dir = "codex", run.Env, run.Dir
 	served.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // on no terminal, as the app-server's daemon
-	out, err := served.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%v: %v\n%s", run.Args, err, out)
-	}
-	return string(out)
+	return served
 }
 
 // pushesIn are the events of kind pushed to thread t-1 in the queue calls logged at path.
@@ -125,9 +136,10 @@ func startedCodex(t *testing.T, out string) (int, int) {
 
 // codexScene is that scene: lane runs `lane` as Codex's app-server would, for thread t-1.
 func codexScene(t *testing.T, m mineScene, bin, queue string, command func(args ...string) *exec.Cmd, codex int, end func()) {
+	fakeCodexIn(t, bin)
 	start := func(name string) string {
 		t.Helper()
-		return servedByCodex(t, bin, command("start", name, "--kind", "claude", "--share-cwd"))
+		return servedByCodex(t, command("start", name, "--kind", "claude", "--share-cwd"))
 	}
 	pushes := func(kind string) []string { return pushesIn(queue, kind) }
 	arrived := func(kind string, count int) string {
@@ -192,42 +204,112 @@ func codexScene(t *testing.T, m mineScene, bin, queue string, command func(args 
 	}
 }
 
-func TestARexStartKeepsACodexListenerUntilItsCodexEnds(t *testing.T) {
-	f := newRexFixture(t)
-	codex, end := codexTerminal(t)
+// parallelScene: starts of one pane that run together share one listener and one supervisor, and each says so.
+func parallelScene(t *testing.T, bin string, command func(args ...string) *exec.Cmd, codex int) {
+	fakeCodexIn(t, bin)
+	names := []string{"lane-x", "lane-y", "lane-z"}
+	outs := make([]string, len(names))
+	var all sync.WaitGroup
+	for index, name := range names {
+		all.Go(func() {
+			out, err := asCodex(command("start", name, "--kind", "claude", "--share-cwd")).CombinedOutput()
+			outs[index] = fmt.Sprint(string(out), err)
+		})
+	}
+	all.Wait()
+	listeners := map[string]bool{}
+	for _, out := range outs {
+		if said := regexp.MustCompile(`(?m)^codex listener: (?:started|alive) \(pid (\d+)\)`).FindStringSubmatch(out); said != nil {
+			listeners[said[1]] = true
+			if strings.Contains(out, "started (pid") {
+				startedCodex(t, out)
+			}
+		} else {
+			t.Errorf("it names no listener:\n%s", out)
+		}
+	}
+	rows, _ := psRows()
+	supervisors := 0
+	for _, row := range rows {
+		if strings.Contains(row.command, fmt.Sprintf("--consumer-pid %d ", codex)) && strings.HasSuffix(row.command, " --supervise") {
+			supervisors++
+		}
+	}
+	if len(listeners) != 1 || supervisors != 1 {
+		t.Errorf("listeners %v, %d supervisors:\n%s", listeners, supervisors, strings.Join(outs, "\n"))
+	}
+}
+
+// codexOnRex is the Rex scene's fixture: its caller's pane runs a stand-in Codex.
+func codexOnRex(t *testing.T, f *rexFixture) (queue string, command func(args ...string) *exec.Cmd, codex int, end func()) {
+	codex, end = codexTerminal(t)
 	f.editState(func(state map[string]any) {
 		state["blocks"].(map[string]any)[rexCaller].(map[string]any)["pid"] = codex
 	})
-	queue := f.tmp + "/codex-queue"
+	queue = f.tmp + "/codex-queue"
 	f.fixed = append(f.fixed, "FAKE_CODEX="+queue)
-	codexScene(t, rexMineScene(t, f), f.bin, queue, func(args ...string) *exec.Cmd {
+	return queue, func(args ...string) *exec.Cmd {
 		command := exec.Command(f.laneBin, append(args, "--cwd", f.cwd)...)
 		command.Env, command.Dir = f.env("CODEX_THREAD_ID=t-1", "CLAUDE_CODE_SESSION_ID=", "FAKE_AGENT_MODE=idle"), f.tmp
 		return command
-	}, codex, end)
+	}, codex, end
 }
 
-// The app-server's HERDR_PANE_ID names another pane (the fixture's w9:p9): the listener is for the one Herdr says the
-// thread is in.
-func TestAHerdrStartKeepsACodexListenerUntilItsCodexEnds(t *testing.T) {
-	l := newLifecycle(t)
-	codex, end := codexTerminal(t)
-	queue := l.base + "/codex-queue"
+// codexOnHerdr is the Herdr scene's: the app-server's HERDR_PANE_ID names another pane (the fixture's w9:p9), and the
+// listener is for the one Herdr says the thread is in.
+func codexOnHerdr(t *testing.T, l *lifecycle) (queue string, command func(args ...string) *exec.Cmd, codex int, end func()) {
+	codex, end = codexTerminal(t)
+	queue = l.base + "/codex-queue"
 	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
 	l.fixed = append(l.fixed, "FAKE_CODEX="+queue, fmt.Sprintf("FAKE_SHELL_PID=%d", codex), "LANE_IDLE_GRACE_S=600")
 	writeJSONFile(t, l.state, map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1",
 		"workspace_id": "w1", "label": "coordinator", "agent_session": map[string]any{"value": "t-1"}}}})
-	codexScene(t, herdrMineScene(t, l), l.bin, queue, func(args ...string) *exec.Cmd {
+	return queue, func(args ...string) *exec.Cmd {
 		command := exec.Command(l.laneBin, append(args, "--cwd", l.cwd)...)
 		command.Env, command.Dir = l.env("CODEX_THREAD_ID=t-1", "CLAUDE_CODE_SESSION_ID="), l.base
 		return command
-	}, codex, end)
+	}, codex, end
 }
+
+func TestARexStartKeepsACodexListenerUntilItsCodexEnds(t *testing.T) {
+	f := newRexFixture(t)
+	queue, command, codex, end := codexOnRex(t, f)
+	codexScene(t, rexMineScene(t, f), f.bin, queue, command, codex, end)
+}
+
+func TestAHerdrStartKeepsACodexListenerUntilItsCodexEnds(t *testing.T) {
+	l := newLifecycle(t)
+	queue, command, codex, end := codexOnHerdr(t, l)
+	codexScene(t, herdrMineScene(t, l), l.bin, queue, command, codex, end)
+}
+
+func TestRexStartsThatRunTogetherShareOneCodexListener(t *testing.T) {
+	f := newRexFixture(t)
+	_, command, codex, _ := codexOnRex(t, f)
+	parallelScene(t, f.bin, command, codex)
+}
+
+func TestHerdrStartsThatRunTogetherShareOneCodexListener(t *testing.T) {
+	l := newLifecycle(t)
+	_, command, codex, _ := codexOnHerdr(t, l)
+	parallelScene(t, l.bin, command, codex)
+}
+
+// slowStreamSSH stands in front of the fixture's ssh: a listener's calls wait 2 s.
+const slowStreamSSH = `#!/bin/sh
+case "$(ps -o command= -p $PPID)" in *" subscribe "*) sleep 2 ;; esac
+exec "$(dirname "$0")/ssh-held" "$@"
+`
 
 // farCodexScene: a start sent to another machine ensures the listener too, which queues that lane's events; stopping its
 // supervisor stops it.
 func farCodexScene(t *testing.T, bin, queue, lanes, peerLanes string, run *exec.Cmd) {
-	listener, keeper := startedCodex(t, servedByCodex(t, bin, run))
+	fakeCodexIn(t, bin)
+	out := servedByCodex(t, run)
+	if strings.Contains(out, "runs no hook on a lane's state") {
+		t.Errorf("beside a listener it names a gap:\n%s", out)
+	}
+	listener, keeper := startedCodex(t, out)
 	listenedTo(t, lanes, "fwd-r")
 	askedIn(t, peerLanes+"/fwd-r/.meta/checkpoints", "from afar")
 	if !waitUntil(30*time.Second, func() bool { return len(pushesIn(queue, "question")) == 1 }) {
@@ -249,6 +331,11 @@ func TestARexStartOnAnotherMachineEnsuresTheCodexListenerHere(t *testing.T) {
 		state["blocks"].(map[string]any)[rexCaller].(map[string]any)["pid"] = codex
 	})
 	queue := r.tmp + "/codex-queue"
+	// its stream to box2 is slow: the lane is not served yet when the start ends
+	if err := os.Rename(r.bin+"/ssh", r.bin+"/ssh-held"); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, r.bin+"/ssh", slowStreamSSH)
 	command := exec.Command(r.laneBin, "start", "fwd-r", "--kind", "claude", "--machine", "box2", "--cwd", r.cwd)
 	command.Env, command.Dir = r.env("CODEX_THREAD_ID=t-1", "CLAUDE_CODE_SESSION_ID=", "FAKE_AGENT_MODE=working",
 		"FAKE_CODEX="+queue), r.tmp

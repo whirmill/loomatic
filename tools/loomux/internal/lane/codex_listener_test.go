@@ -10,9 +10,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,7 +49,10 @@ func supervisors(t *testing.T, e *engine, fails *string) (argvs *[]string, envs 
 	startCodexSupervisor = func(args, env []string, dir string) (int, <-chan struct{}, error) {
 		at := slices.Index(args, "subscribe")
 		line := strings.Join(args[at:], " ")
-		*argvs, *envs = append(*argvs, line), append(*envs, env)
+		*argvs, *envs = append(*argvs, regexp.MustCompile(` --generation [0-9a-f]{16}`).ReplaceAllString(line, "")), append(*envs, env)
+		if generation := args[slices.Index(args, "--generation")+1]; readCodexRecord(e.fake.Own).generation != generation {
+			t.Errorf("started before it was recorded: %+v, want %s", readCodexRecord(e.fake.Own), generation)
+		}
 		if dir != StateDir() {
 			t.Errorf("it runs in %q", dir)
 		}
@@ -66,6 +71,162 @@ func supervisors(t *testing.T, e *engine, fails *string) (argvs *[]string, envs 
 		return supervisor, ended, mark.write(path)
 	}
 	return argvs, envs
+}
+
+// recorded makes generation the current one of the caller's pane, for thread t-1 in its Codex, kept by supervisor pid (0:
+// it has none yet).
+func recorded(t *testing.T, e *engine, generation string, pid int64) {
+	t.Helper()
+	path := codexRecordPath(e.fake.Own)
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	record := codexRecord{codexServes("t-1", liveProcess{codexPID, 850}), generation, liveProcess{pid, 1095}}
+	if err := record.write(e.fake.Own); err != nil {
+		t.Fatal(err)
+	}
+	if pid != 0 {
+		e.ps.setRow(pid, &processRow{1, pid, -1, 1095, "lane subscribe --mine --codex-thread t-1 --supervise"})
+	}
+}
+
+// otherSupervisor is another start's supervisor, whose listener otherUp brings up.
+const otherSupervisor = 6310
+
+func otherUp(e *engine) {
+	path, _ := ListenerMarker(e.fake.Own)
+	mark := &listenerMark{e.fake.Own, liveProcess{6311, 1100}, liveProcess{codexPID, 850}, liveProcess{4242, 800},
+		liveProcess{codexPID, 850}}
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	e.ps.setRow(6311, &processRow{otherSupervisor, otherSupervisor, -1, 1100, "lane subscribe --mine --codex-thread=t-1"})
+	mark.write(path)
+}
+
+// Of the starts of one pane that run together one starts the supervisor, and each says the listener that comes up.
+func TestAStartWaitsForTheListenerThatAnotherStartsSupervisorBringsUp(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, fails := e.logins(), ""
+		codexCaller(t, e, "t-1")
+		argvs, _ := supervisors(t, e, &fails)
+		stood := startCodexSupervisor
+		theirs := fmt.Sprintf("codex listener: started (pid 6311): it queues your lanes' events in this thread; it ends with this "+
+			"Codex or your last lane, or by `kill %d`", otherSupervisor)
+		start := func(name, want string, starts int) {
+			t.Helper()
+			*argvs = nil
+			if code, out, errs := e.start(checks, name, "--kind", "claude"); code != 0 || !strings.Contains(out, want) ||
+				len(*argvs) != starts {
+				t.Errorf("%s: %d %s %s: started %d, want %d and %q", name, code, out, errs, len(*argvs), starts, want)
+			}
+		}
+		down := func() {
+			path, _ := ListenerMarker(e.fake.Own)
+			os.Remove(path)
+			for _, pid := range []int64{6311, otherSupervisor, listenerPID, supervisor} {
+				e.ps.setRow(pid, nil)
+			}
+		}
+		recorded(t, e, "g-9", otherSupervisor)
+		time.AfterFunc(3*time.Second, func() { otherUp(e) })
+		start("lane-a", theirs, 0)
+		down()
+		// this start's own yields to one recorded meanwhile, and exits 0 at once
+		startCodexSupervisor = func(args, env []string, dir string) (int, <-chan struct{}, error) {
+			time.AfterFunc(time.Second, func() { otherUp(e) })
+			*argvs = append(*argvs, "yields")
+			ended := make(chan struct{})
+			time.AfterFunc(100*time.Millisecond, func() { recorded(t, e, "g-9", otherSupervisor); close(ended) })
+			return supervisor, ended, nil
+		}
+		start("lane-b", theirs, 1)
+		down()
+		// ... or has not ended yet when the listener is up: the one that keeps it is named
+		startCodexSupervisor = func(args, env []string, dir string) (int, <-chan struct{}, error) {
+			*argvs = append(*argvs, "yields later")
+			time.AfterFunc(time.Second, func() { recorded(t, e, "g-9", otherSupervisor); otherUp(e) })
+			return supervisor, make(chan struct{}), nil
+		}
+		start("lane-e", theirs, 1)
+		down()
+		startCodexSupervisor = stood
+		// the other one ends with no listener (its last lane closed as this one started): this start's own comes up
+		recorded(t, e, "g-9", otherSupervisor)
+		time.AfterFunc(3*time.Second, func() { e.ps.setRow(otherSupervisor, nil) })
+		start("lane-c", fmt.Sprintf("codex listener: started (pid %d)", listenerPID), 1)
+		down()
+		recorded(t, e, "g-9", otherSupervisor) // it neither ends nor brings one up
+		began := time.Now()
+		start("lane-d", "codex listener: none (not up within 15 s, still tried", 0)
+		if took := time.Since(began); took < 15*time.Second || took > 20*time.Second {
+			t.Errorf("it waited %v", took)
+		}
+	})
+}
+
+// A start and a listener of one pane never act on what the other is changing: each waits for the pane's lock.
+func TestAnEarlierCodexListenerNeverTakesThePaneOfALaterOne(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, fails, own := e.logins(), "", e.fake.Own
+		sentWorking(t, e, "lane-a")
+		recorded(t, e, "g-1", 0)
+		marker, _ := ListenerMarker(own)
+		kill := sysKill
+		t.Cleanup(func() { sysKill = kill })
+		sysKill = func(pid int, _ syscall.Signal) error { t.Errorf("it stopped %d", pid); return nil }
+		earlier := []string{"subscribe", "--mine", "--codex-thread", "t-1", "--consumer-pid", fmt.Sprint(os.Getppid()),
+			"--generation", "g-1"}
+		gone := make(chan struct{})
+		anyExited = func(...liveProcess) <-chan struct{} { return gone } // restored with the engine's
+		e.unblock(sync.OnceFunc(func() { close(gone) }))
+		release, err := holdCodexPane(own) // a start of the next thread holds it
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := e.background(earlier...)
+		time.Sleep(5 * time.Second) // sleep virtual: it would be up by then
+		if exists(marker) {
+			t.Error("it started beside a start")
+		}
+		recorded(t, e, "g-2", 0)
+		otherUp(e)
+		release()
+		r.wait(t, time.Minute)
+		if r.code != ReplacedExit || !strings.Contains(r.errs, "recorded another listener: start none (exit 5)") {
+			t.Errorf("no longer the pane's: %d %q %q", r.code, r.out, r.errs)
+		}
+		os.Remove(marker)
+		codexCaller(t, e, "t-1")
+		argvs, _ := supervisors(t, e, &fails)
+		if release, err = holdCodexPane(own); err != nil { // a listener on its way up holds it
+			t.Fatal(err)
+		}
+		time.AfterFunc(5*time.Second, func() { otherUp(e); release() })
+		if code, out, errs := e.start(checks, "lane-b", "--kind", "claude"); code != 0 || len(*argvs) != 0 ||
+			!strings.Contains(out, "codex listener: alive (pid 6311)") {
+			t.Errorf("a start beside a listener on its way up: %d %s %s: started %q", code, out, errs, *argvs)
+		}
+	})
+}
+
+func TestTheThreadOfAListenersCommandLine(t *testing.T) {
+	for command, want := range map[string]string{"lane subscribe --mine --codex-thread t-1 --as x": "t-1",
+		"lane subscribe --codex-thread=t-1 --mine": "t-1", "lane subscribe --mine --json": "", "lane subscribe --codex-thread": ""} {
+		if got := listeningThread(command); got != want {
+			t.Errorf("%q: %q, want %q", command, got, want)
+		}
+	}
+}
+
+func TestNoSeenLineIsPushedToCodex(t *testing.T) {
+	asked := queued(t, func(string) error { return nil })
+	push := codexPush("t-1", t.TempDir()+"/log")
+	for _, e := range []event{{ID: "a", Kind: "ready", Seen: true}, {ID: "b", Kind: "resync", Lane: "lane-a", Seen: true},
+		{ID: "c", Kind: "end"}, {ID: "d", Kind: "resync", Lane: "lane-a"}} {
+		if err := push(e); err != nil {
+			t.Error(err)
+		}
+	}
+	if got := asked(); len(got) != 1 || !strings.Contains(got[0], " id=d ") {
+		t.Errorf("pushed %q", got)
+	}
 }
 
 const supervised = "subscribe --mine --codex-thread %s --consumer-pid %d --as %s --supervise"
@@ -114,8 +275,19 @@ func TestAStartFromASharedCodexEnsuresOneListener(t *testing.T) {
 		if want := fmt.Sprintf(supervised, "t-2", codexPID, own); len(*argvs) != 2 || (*argvs)[1] != want {
 			t.Errorf("another thread: %q", *argvs)
 		}
+		if earlier, later := readCodexRecord(own), codexServes("t-2", liveProcess{codexPID, 850}); earlier.serves != later ||
+			earlier.supervisor != (liveProcess{supervisor, 1090}) {
+			t.Errorf("the pane's record: %+v", earlier)
+		}
+		e.ps.setRow(listenerPID, &processRow{1, listenerPID, -1, 1100, "/x/bin/lane subscribe --mine --json"}) // tells no thread
+		e.ps.setRow(supervisor, nil)                                                                           // its own was replaced by that one
+		start("lane-e", true, "codex listener: started")
+		if len(*argvs) != 3 {
+			t.Errorf("a listener that writes its lines was taken for a Codex one: %q", *argvs)
+		}
 		marker, _ := ListenerMarker(own)
 		os.Remove(marker)
+		e.ps.setRow(supervisor, nil)
 		fails = "listener ended (exit 1): lane subscribe: refused: no such pane"
 		start("lane-d", false, "codex listener: none (it ended: ", fails+"; log ", "lane send and lane wait wake this thread")
 	})
@@ -254,7 +426,8 @@ func TestACodexListenersCursorMovesOnlyOnceItsPushExitedZero(t *testing.T) {
 		closed := make(chan struct{})
 		saved := subscribeClosed
 		t.Cleanup(func() { subscribeClosed = saved })
-		subscribeClosed = func(io.Writer) <-chan struct{} { return closed }
+		subscribeClosed = func(io.Writer) <-chan struct{} { t.Error("it watches an output it does not write"); return nil }
+		anyExited = func(...liveProcess) <-chan struct{} { return closed } // restored with the engine's
 		end := sync.OnceFunc(func() { close(closed) })
 		e.unblock(end)
 		first := codexListen(e)
@@ -312,6 +485,24 @@ func TestACodexQueueIsAPushOnlyWhenItExitsZero(t *testing.T) {
 	})
 }
 
+// A thread's id is taken out before what a listener said is cut to its length: no part of it stays.
+func TestACodexListenersLogKeepsNoPartOfAThread(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.ps.setRow(codexPID, &processRow{4242, codexPID, codexPID, 850, "codex"})
+		recorded(t, e, "g-1", 0)
+		saved := runCodexListener
+		t.Cleanup(func() { runCodexListener = saved })
+		runCodexListener = func(string) codexRun {
+			return codexRun{1, "lane subscribe: refused: " + strings.Repeat("x", 365) + " thread-0123456789\n", 0}
+		}
+		e.run("subscribe", "--mine", "--codex-thread", "thread-0123456789", "--consumer-pid", fmt.Sprint(codexPID), "--as",
+			e.fake.Own, "--generation", "g-1", "--supervise")
+		if log := fileText(CodexListenerLog(e.fake.Own)); !strings.Contains(log, "xxx <th") || strings.Contains(log, "thread-") {
+			t.Errorf("its log: %q", log)
+		}
+	})
+}
+
 func TestACodexListenersSupervisorFollowsItsExits(t *testing.T) {
 	failed, killed := codexRun{1, "lane subscribe: its line could not be written (codex queue t-1)\n", 0}, codexRun{-1, "", 0}
 	refusal := codexRun{1, "lane subscribe: refused: no harness of t-1\n", 0}
@@ -339,6 +530,7 @@ func TestACodexListenersSupervisorFollowsItsExits(t *testing.T) {
 		t.Run(item.name, func(t *testing.T) {
 			eachBackendVirtual(t, func(t *testing.T, e *engine) {
 				e.ps.setRow(codexPID, &processRow{4242, codexPID, codexPID, 850, "codex"})
+				recorded(t, e, "g-1", 0)
 				asked := queued(t, func(string) error { return nil })
 				ran := 0
 				saved := runCodexListener
@@ -346,7 +538,7 @@ func TestACodexListenersSupervisorFollowsItsExits(t *testing.T) {
 				runCodexListener = func(string) codexRun { ran++; return item.runs[min(ran, len(item.runs))-1] }
 				began := time.Now()
 				code, out, errs := e.run("subscribe", "--mine", "--codex-thread", "t-1", "--consumer-pid", fmt.Sprint(codexPID),
-					"--as", e.fake.Own, "--supervise")
+					"--as", e.fake.Own, "--generation", "g-1", "--supervise")
 				took := time.Since(began).Truncate(time.Second)
 				ends := item.runs[len(item.runs)-1]
 				if want := map[bool]int{true: 1}[ends.code == 1]; code != want || out != "" || errs != "" || ran != len(item.runs) ||
@@ -370,6 +562,7 @@ func TestACodexListenersSupervisorStartsNoneBesideAnotherNorForADeadCodex(t *tes
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		e.ps.setRow(codexPID, &processRow{4242, codexPID, codexPID, 850, "codex"})
 		queued(t, func(string) error { return nil })
+		recorded(t, e, "g-1", 0)
 		savedRun, savedExited := runCodexListener, anyExited
 		t.Cleanup(func() { runCodexListener, anyExited = savedRun, savedExited })
 		gone, ran := make(chan struct{}), 0
@@ -385,7 +578,7 @@ func TestACodexListenersSupervisorStartsNoneBesideAnotherNorForADeadCodex(t *tes
 			t.Helper()
 			ran = 0
 			got, _, errs := e.run("subscribe", "--mine", "--codex-thread", "t-1", "--consumer-pid", fmt.Sprint(codexPID), "--as",
-				e.fake.Own, "--supervise")
+				e.fake.Own, "--generation", "g-1", "--supervise")
 			if got != code || ran != runs || errs != "" {
 				t.Errorf("%s: %d %q, ran %d times", what, got, errs, ran)
 			}
@@ -394,6 +587,11 @@ func TestACodexListenersSupervisorStartsNoneBesideAnotherNorForADeadCodex(t *tes
 		supervise("another listener took over", 0, 1)
 		path, _ := ListenerMarker(e.fake.Own)
 		os.Remove(path)
+		during = func() { recorded(t, e, "g-2", 0) } // /new in the same Codex, its listener not up yet
+		supervise("a later start's is the pane's", 0, 1)
+		during = func() {}
+		supervise("a later start's was before its first run", 0, 0)
+		recorded(t, e, "g-1", 0)
 		during = func() { close(gone) }
 		supervise("its Codex ended", 0, 1)
 		e.ps.setRow(codexPID, nil)
@@ -411,6 +609,7 @@ func TestACodexListenersArgumentsAreChecked(t *testing.T) {
 			{"--codex-thread t-1", "needs --consumer-pid"},
 			{"--codex-thread t-1 --consumer-pid 9 --supervise", "--supervise needs --as"},
 			{"--codex-thread t-1 --consumer-pid 9 --supervise --as ../x", "--supervise needs --as"},
+			{"--codex-thread t-1 --consumer-pid 9 --supervise --as w1:p1", "--supervise needs --generation"},
 		} {
 			if code, out, errs := e.run(append([]string{"subscribe", "--mine"}, strings.Fields(item.argv)...)...); code != 2 || out != "" ||
 				!strings.Contains(errs, item.says) {

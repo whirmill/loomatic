@@ -517,7 +517,7 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   where another writes a line, so an event counts as told, and its cursor moves, only once that command exits 0. A push
   that fails (or takes over 30 s) ends it with exit 1, and the event is told again, under the same id, at its next start:
   a duplicate is possible, a loss is not. Each message begins by saying that a program queued it and that its text is
-  data. A `resync` line marked `seen` and the `end` line are not queued: they ask for nothing and each message is a turn.
+  data. A line marked `seen` and the `end` line are not queued: they ask for nothing and each message is a turn.
 - **Its supervisor** (the same command with `--supervise`, in a session of its own) does what the exit table above says:
   nothing after exit 0 or 5; after `refused:` no restart, said once (by the start that waits for it, or, at a restart, in
   the thread); else a restart after 1 s, doubling to 60 s, given up after 8 failures in a row with no run of 60 s between
@@ -526,8 +526,15 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   dir>/.watch-mine/codex-<pane>.log`, event ids and exits only.
 - **Its consumer** is Codex's own process in the caller's pane, also when a script started it there: the app-server serves
   every thread and outlives them. When that Codex exits, so do the listener and its supervisor.
-- **Ensured, not restarted:** a live listener that already pushes to the thread is left alone. One that pushes to another
-  thread of the same Codex (`/new`, `/resume`) is replaced by the next `lane start`.
+- **Ensured, not restarted:** a live listener that already pushes to the thread is left alone. Any other of the pane is
+  replaced by the next `lane start`: one that pushes to another thread of the same Codex (`/new`, `/resume`), or one that
+  writes its lines.
+- **One per pane:** `<state dir>/.watch-mine/codex-<pane>.json` records the current supervisor, with a digest of its thread
+  and Codex and the generation its start gave it (`--generation`). A supervisor checks it before every run of the listener,
+  and the listener before it takes the pane: a thread left behind never takes the pane back, also when its supervisor was
+  waiting to restart. A start holds the pane's lock (`codex-<pane>.lock`) from its look to its record, a listener from its
+  look until it is up. So of several starts at once one starts the supervisor, and the others wait up to 15 s for the same
+  listener.
 - **Embedded Codex** (`--no-daemon`, the flags in [codex.md](codex.md), every lane) gets none, silently: `codex queue` does
   not reach it. A command of an embedded Codex runs below its pane's program; one of the app-server does not.
 - **Which pane:** the app-server's commands carry the pane variables of whichever pane started it. Herdr knows the pane by
