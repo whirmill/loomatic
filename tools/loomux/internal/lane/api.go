@@ -137,7 +137,7 @@ func ShellPID(pane string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return backend.ShellPID(pane)
+	return backend.ShellPID(pane, nil)
 }
 
 // ClosePaneID closes a lane's pane.

@@ -585,6 +585,11 @@ When the pane cannot be told, no variable is used in its place. `start`, `send`,
 | no such Codex runs in a pane of this multiplexer | run it in one |
 | `ps` or the multiplexer does not answer | run the command again |
 
+The multiplexer itself is still chosen by the inherited variables (`HERDR_ENV=1`, else `REX_BLOCK`), before any of this. So
+on a machine that runs both, set `LOOMUX_BACKEND=rex|herdr` for a shared Codex: in the other multiplexer's panes no Codex is
+found, and the command is refused. An inherited `REX_SESSION` is dropped with the pane variables. The turn-end guard asks the
+multiplexer within its own budget (4 s) and lets the stop through past it.
+
 Without the pane, `lane start --workspace ID` still opens a lane, with no coordinator pane and so no listener, and `--as
 NAME` names the caller of a `send`, `wait` or `watch <lane>`.
 

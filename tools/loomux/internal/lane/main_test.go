@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -178,9 +179,12 @@ func TestMain(m *testing.M) {
 			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: HeavyLive}))
 		}
 	}
-	if os.Getenv(shared.DetachedEnv) == "1" || slices.Contains(os.Args, "--supervise") {
-		// a test let the engine detach a copy of its program, which here is every test again, each of which would too
-		fmt.Fprintln(os.Stderr, "lane tests: a test started the test binary itself as a detached lane: nothing runs")
+	if os.Getenv(shared.DetachedEnv) == "1" || slices.ContainsFunc(os.Args[1:], func(word string) bool {
+		return !strings.HasPrefix(word, "-test.") // every lane command: `forwarded`, `subscribe`, ... (go test's are -test.x=y)
+	}) {
+		// a test let the engine start its own program, which here is every test again, each of which would too. A copy
+		// meant to be lane is one by now (LANE_TEST_CHILD=1, run by lane's name), any other mode too.
+		fmt.Fprintln(os.Stderr, "lane tests: a test started the test binary itself as a lane: nothing runs (by hand: -test.run=REGEX)")
 		os.Exit(2)
 	}
 	if why := checkTestLayer(os.Getenv(testLayerEnv)); why != "" {

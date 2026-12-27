@@ -32,21 +32,43 @@ func TestAnEngineThatWouldDetachFailsAtOnce(t *testing.T) {
 	})
 }
 
+// Nor does it run a listener under its supervisor or forward a command to a copy of itself on this machine.
+func TestAnEngineRunsNoCopyOfItself(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		if run := runCodexListener("/no/such/program"); !run.refused() || !strings.Contains(run.stderr, "an engine test runs no listener") {
+			t.Errorf("a supervisor runs its listener: %+v", run)
+		}
+		if argv := strings.Join(forwardArgv(Target{Label: "here", Local: true}, 7), " "); !strings.Contains(argv, "forwards to no copy of itself") {
+			t.Errorf("a command forwarded here runs %q", argv)
+		}
+		if argv := forwardArgv(Target{Label: "box2", SSHTarget: "me@box2"}, 7); argv[0] != "ssh" {
+			t.Errorf("one forwarded to another machine runs %q", argv)
+		}
+	})
+}
+
 // The copies asked for here select no test, so that without the guard they end too.
-func TestADetachedCopyOfTheTestBinaryRunsNoTest(t *testing.T) {
+func TestACopyOfTheTestBinaryThatIsToBeLaneRunsNoTest(t *testing.T) {
 	osTest(t, "it runs the test binary")
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []struct{ name, env, argument string }{
-		{"a detached wait", shared.DetachedEnv + "=1", "wait"}, {"a listener's supervisor", "", "--supervise"},
+	for _, item := range []struct {
+		name, env string
+		words     []string
+	}{
+		{"a detached wait", shared.DetachedEnv + "=1", nil},
+		{"a listener's supervisor", "", []string{"subscribe", "--mine", "--supervise"}},
+		{"a supervisor's listener", "", []string{"subscribe", "--mine", "--codex-thread", "t-1"}},
+		{"a command forwarded here", "", []string{"forwarded", "--interface", "7"}},
+		{"one by a lane of a test, not by lane's name", testChildEnv + "=1", []string{"forwarded", "--interface", "7"}},
 	} {
-		command := exec.Command(self, "-test.run=^$", item.argument)
+		command := exec.Command(self, append([]string{"-test.run=^$"}, item.words...)...)
 		command.Env = append(os.Environ(), item.env)
 		command.WaitDelay = 10 * time.Second
 		out, _ := command.CombinedOutput()
-		if code := command.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "started the test binary itself") {
+		if code := command.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "started the test binary itself as a lane") {
 			t.Errorf("%s: exit %d: %s", item.name, code, out)
 		}
 	}

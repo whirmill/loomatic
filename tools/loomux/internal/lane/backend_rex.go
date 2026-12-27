@@ -772,8 +772,12 @@ func (r *RexBackend) LaneSendKeys(pane string, keys ...string) error {
 }
 
 // ShellPID is the lane runner's pid (the block's child).
-func (r *RexBackend) ShellPID(pane string) (int, error) {
-	process, err := RexJSON(0, false, "block", "call", "-b", pane, "process")
+func (r *RexBackend) ShellPID(pane string, timeout *float64) (int, error) {
+	bound := 0.0 // the call's own
+	if timeout != nil {
+		bound = *timeout
+	}
+	process, err := RexJSON(bound, false, "block", "call", "-b", pane, "process")
 	if err != nil {
 		return 0, err
 	}

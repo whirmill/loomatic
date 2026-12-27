@@ -216,7 +216,7 @@ func newListenerMark(who string, consumer int64, below bool) (*listenerMark, err
 	refused := func(why string, args ...any) (*listenerMark, error) {
 		return nil, Fail("refused: %s; nothing was started", fmt.Sprintf(why, args...))
 	}
-	program, err := Named(LauncherBackend).ShellPID(who)
+	program, err := Named(LauncherBackend).ShellPID(who, nil)
 	if err != nil {
 		return refused("%s does not say which program your pane (%s) runs (%s), so nothing could tell whether a "+
 			"listener still serves it", LauncherLabel(), who, errText(err))

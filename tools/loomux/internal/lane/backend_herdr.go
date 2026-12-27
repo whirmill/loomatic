@@ -615,8 +615,8 @@ func (h *HerdrBackend) LaneSendKeys(pane string, keys ...string) error {
 }
 
 // ShellPID is the pid of the pane's shell.
-func (h *HerdrBackend) ShellPID(pane string) (int, error) {
-	result, err := HerdrJSON(nil, "pane", "process-info", "--pane", pane)
+func (h *HerdrBackend) ShellPID(pane string, timeout *float64) (int, error) {
+	result, err := HerdrJSON(timeout, "pane", "process-info", "--pane", pane)
 	if err != nil {
 		return 0, err
 	}

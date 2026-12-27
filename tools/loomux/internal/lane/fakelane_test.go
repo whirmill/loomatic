@@ -24,8 +24,9 @@ import (
 
 // fakeLane is the fake provider as a lane backend named name.
 type fakeLane struct {
-	ownSession string // the agent session its own pane carries ("" for none, as on Rex)
-	byVariable bool   // its own pane is the one the caller's variable names, as Rex tells it (else always Own)
+	ownSession string  // the agent session its own pane carries ("" for none, as on Rex)
+	AskS       float64 // how long ShellPID takes to answer (past a caller's timeout: unresponsive, once that is over)
+	byVariable bool    // its own pane is the one the caller's variable names, as Rex tells it (else always Own)
 	*fakes.Provider
 	name, label, paneEnv string
 	ListingS             float64 // how long Panes takes to list (past a caller's timeout: unresponsive)
@@ -363,9 +364,17 @@ func (f *fakeLane) LaneSendKeys(target string, keys ...string) error {
 	return f.Provider.SendKeys(target, keys...)
 }
 
-func (f *fakeLane) ShellPID(pane string) (int, error) {
+func (f *fakeLane) ShellPID(pane string, timeout *float64) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.AskS > 0 {
+		f.record("shell_pid", pane)
+		if timeout != nil && f.AskS > *timeout {
+			time.Sleep(seconds(*timeout)) // sleep virtual: a multiplexer that hangs
+			return 0, provider.Coded("fake process failed (fake_unresponsive)", "fake_unresponsive")
+		}
+		time.Sleep(seconds(f.AskS)) // sleep virtual: a slow one
+	}
 	found, ok := f.Provider.Panes[pane]
 	if !ok {
 		return 0, provider.Coded("no fake pane "+pane, "pane_not_found")
@@ -860,13 +869,23 @@ func newEngine(t *testing.T, name string) *engine {
 	dialStream = func(target Target, _ int) (*streamCall, error) { return nil, Fail("%s: no such machine", target.Label) }
 	// Nor does it detach a copy of its program: that is this test binary, whose copy would run the tests again, and theirs
 	// in turn. A test that means to detach sets its own.
-	detach, supervise := sharedDetach, startCodexSupervisor
+	detach, supervise, listen, forward := sharedDetach, startCodexSupervisor, runCodexListener, forwardArgv
 	sharedDetach = func(bool) (bool, error) { return false, Fail("an engine test detaches nothing") }
 	startCodexSupervisor = func([]string, []string, string) (int, <-chan struct{}, error) {
 		return 0, nil, Fail("an engine test starts no supervisor")
 	}
+	runCodexListener = func(string) codexRun {
+		return codexRun{1, "lane subscribe: refused: an engine test runs no listener\n", 0}
+	}
+	forwardArgv = func(target Target, iface int) []string {
+		if target.Local {
+			return []string{"/bin/sh", "-c", "echo an engine test forwards to no copy of itself >&2; exit 2"}
+		}
+		return forward(target, iface)
+	}
 	t.Cleanup(func() {
 		newBackend, dialStream, sharedDetach, startCodexSupervisor = before, dial, detach, supervise
+		runCodexListener, forwardArgv = listen, forward
 		resetCtx()
 	})
 	return &engine{t: t, name: name, base: base, fake: fake, ps: liveProcesses(t)}

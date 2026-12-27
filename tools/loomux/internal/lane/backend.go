@@ -40,7 +40,7 @@ type LaneBackend interface {
 	ScreenLines(name string) []string // nil when unreadable
 	ScreenText(lane string, lines int) (*string, string)
 	LaneSendKeys(target string, keys ...string) error
-	ShellPID(pane string) (int, error)
+	ShellPID(pane string, timeout *float64) (int, error) // timeout: a tighter bound than its call's own
 	OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string, argv []string,
 		generation string) (*jsonvalue.Object, error)
 	StartAgent(name, kind, pane string, env [][2]string, argv []string) error

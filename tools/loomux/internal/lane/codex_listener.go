@@ -329,7 +329,7 @@ func ensureCodexListener() (string, bool) {
 	if !ok {
 		return none("ps does not answer")
 	}
-	program, err := Named(LauncherBackend).ShellPID(who)
+	program, err := Named(LauncherBackend).ShellPID(who, nil)
 	if err != nil {
 		return none("%s does not say which program your pane %s runs: %s", LauncherLabel(), who, errText(err))
 	}

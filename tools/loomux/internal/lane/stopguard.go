@@ -38,7 +38,7 @@ const (
 )
 
 // The guard's process checks stay well under the hook's timeout (10 s, hconfig): stopGuardPS bounds one ps call,
-// stopGuardBudget (a seam) is how long after its first one another may still start.
+// stopGuardBudget (a seam) is how long after the first one another may still start; a look for the caller's pane ends by it.
 const stopGuardPS = 2 * time.Second
 
 var stopGuardBudget = 4 * time.Second
@@ -112,8 +112,9 @@ func StopGuardMain(argv []string) (code int) {
 	if payload == nil {
 		return 0
 	}
-	defer stopGuardProcesses()()
-	if callerPane(StopGuardCommand, false); codexOwn.why != "" {
+	until := time.Now().Add(stopGuardBudget)
+	defer stopGuardProcesses(until)()
+	if callerPane(StopGuardCommand, false, time.Until(until)); codexOwn.why != "" {
 		return 0
 	}
 	reason := stopReason(payload, harness.command)
@@ -132,9 +133,8 @@ func StopGuardMain(argv []string) (code int) {
 // stopGuardProcesses makes a process check that cannot tell end the guard, the stop let through: a ps that fails or
 // times out reads as "not running" to every other caller (RunningWait), which here would block a covered session. It
 // panics to StopGuardMain's recover; the function it returns undoes it.
-func stopGuardProcesses() func() {
+func stopGuardProcesses(until time.Time) func() {
 	command, rows, timeout := psCommand, processRows, psTimeout
-	until := time.Now().Add(stopGuardBudget)
 	psTimeout = stopGuardPS
 	psCommand = func(pid int64) (string, bool) {
 		if !time.Now().Before(until) {

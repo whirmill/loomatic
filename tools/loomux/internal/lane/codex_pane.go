@@ -18,7 +18,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// codexPaneS bounds the look through the panes: past it no other pane is asked.
+// codexPaneS bounds the look through the panes, every call of it included; the turn-end guard's has less (its budget).
 const codexPaneS = 20.0
 
 // codexOwn is what callerPane found of this process's caller.
@@ -46,14 +46,14 @@ func (c codexPane) unknown() error {
 
 // callerPane settles whose pane this process's variables name, once, before command acts. Not for a command that is told
 // its caller: a forwarded one (its envelope), a detached copy and a Codex listener (their environment is what the
-// process that started them settled).
-func callerPane(command string, listener bool) {
+// process that started them settled). budget bounds what it asks of the multiplexer.
+func callerPane(command string, listener bool, budget time.Duration) {
 	if command == "help" || command == "forwarded" || listener || Forwarded != nil || LauncherBackend == "" ||
 		os.Getenv("CODEX_THREAD_ID") == "" || DetachedState() != nil {
 		return
 	}
 	variable := Named(LauncherBackend).PaneEnv()
-	codexOwn = findCodexPane(os.Getenv("CODEX_THREAD_ID"), os.Getenv(variable))
+	codexOwn = findCodexPane(os.Getenv("CODEX_THREAD_ID"), os.Getenv(variable), time.Now().Add(budget))
 	if !codexOwn.shared {
 		return
 	}
@@ -64,6 +64,7 @@ func callerPane(command string, listener bool) {
 			os.Unsetenv(key)
 		}
 	}
+	os.Unsetenv("REX_SESSION") // rex prefers it to the block's own session
 	os.Unsetenv("CLAUDE_CODE_SESSION_ID")
 	os.Unsetenv("ANTIGRAVITY_CONVERSATION_ID")
 	if LauncherBackend == "herdr" {
@@ -77,7 +78,7 @@ func callerPane(command string, listener bool) {
 // findCodexPane is the pane of the Codex whose thread runs this command, named being the one its environment names. A
 // pane counts only while a Codex on the shared app-server runs in it: the one the multiplexer says the thread is in
 // (Herdr), else the only one there is on this machine's terminals.
-func findCodexPane(thread, named string) codexPane {
+func findCodexPane(thread, named string, deadline time.Time) codexPane {
 	untold := func(fix, why string, args ...any) codexPane {
 		return codexPane{shared: true, why: fmt.Sprintf(why, args...), fix: fix}
 	}
@@ -90,12 +91,15 @@ func findCodexPane(thread, named string) codexPane {
 	if server == 0 {
 		return codexPane{}
 	}
-	mux, deadline := Named(LauncherBackend), time.Now().Add(seconds(codexPaneS))
+	mux := Named(LauncherBackend)
+	left := func() *float64 { value := time.Until(deadline).Seconds(); return &value }
 	program := func(pane string) int64 {
-		if !callerName.MatchString(pane) || !time.Now().Before(deadline) {
+		bound := left()
+		if !callerName.MatchString(pane) || *bound <= 0.05 {
 			return 0
 		}
-		pid, err := mux.ShellPID(pane)
+		*bound = min(*bound, CallS)
+		pid, err := mux.ShellPID(pane, bound)
 		if err != nil || pid <= 1 {
 			return 0
 		}
@@ -107,7 +111,7 @@ func findCodexPane(thread, named string) codexPane {
 			return codexPane{} // a program of that pane between them, or its private app-server: the variable is the pane's own
 		}
 	}
-	panes, err := mux.Panes(nil)
+	panes, err := mux.Panes(left())
 	if err != nil {
 		return untold("run the command again once it answers", "%s does not list its panes (%s)", LauncherLabel(), errText(err))
 	}
@@ -142,9 +146,9 @@ func findCodexPane(thread, named string) codexPane {
 		}
 		return codexPane{shared: true, pane: pane}
 	}
-	if !time.Now().Before(deadline) {
-		return untold("run the command again once it answers", "%s did not say in %s s what runs in its %d panes",
-			LauncherLabel(), jsonvalue.FormatG(codexPaneS), len(ids))
+	if *left() <= 0.05 {
+		return untold("run the command again once it answers", "%s did not say in time what runs in its %d panes",
+			LauncherLabel(), len(ids))
 	}
 	return untold(fmt.Sprintf("run this Codex in a %s pane of this machine", LauncherLabel()),
 		"no Codex on the shared app-server runs in any of its panes")

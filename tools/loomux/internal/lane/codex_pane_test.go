@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tests/gokit"
@@ -28,6 +29,7 @@ func inheritedPane(t *testing.T, e *engine, pane string) {
 	t.Setenv(other, map[string]string{"rex": "w7:p7", "herdr": "block:77"}[e.name])
 	t.Setenv("HERDR_ENV", "1") // on Rex too: a stale one makes HERDR_PANE_ID win
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "claude-1")
+	t.Setenv("REX_SESSION", "session:gone")
 	t.Setenv(paneEnvOf[e.name], pane)
 	if pane == "" {
 		os.Unsetenv(paneEnvOf[e.name])
@@ -99,7 +101,7 @@ func TestEveryCommandOfASharedCodexActsForThePaneItRunsIn(t *testing.T) {
 			for _, env := range *envs {
 				var panes []string
 				for _, line := range env {
-					if name, _, _ := strings.Cut(line, "="); name == "REX_BLOCK" || name == "HERDR_PANE_ID" {
+					if name, _, _ := strings.Cut(line, "="); name == "REX_BLOCK" || name == "HERDR_PANE_ID" || name == "REX_SESSION" {
 						panes = append(panes, line)
 					}
 				}
@@ -246,7 +248,7 @@ func TestOnlyASharedAppServersCommandLosesItsPaneVariable(t *testing.T) {
 			e.fake.resetCalls()
 			resetCtx()
 			LauncherBackend = e.name
-			callerPane("status", false)
+			callerPane("status", false, time.Minute)
 			if codexOwn.shared != item.shared || codexOwn.why != "" || os.Getenv(paneEnvOf[e.name]) != e.fake.Own ||
 				(os.Getenv("CLAUDE_CODE_SESSION_ID") == "") != item.shared {
 				t.Errorf("%s: %+v, variable %q", item.name, codexOwn, os.Getenv(paneEnvOf[e.name]))
@@ -258,7 +260,7 @@ func TestOnlyASharedAppServersCommandLosesItsPaneVariable(t *testing.T) {
 				resetCtx()
 				LauncherBackend = e.name
 				t.Setenv(paneEnvOf[e.name], "w8:p8")
-				if callerPane("status", false); codexOwn.shared || os.Getenv(paneEnvOf[e.name]) != "w8:p8" {
+				if callerPane("status", false, time.Minute); codexOwn.shared || os.Getenv(paneEnvOf[e.name]) != "w8:p8" {
 					t.Errorf("%s: its pane was looked for: %+v", item.name, codexOwn)
 				}
 			}
@@ -285,7 +287,7 @@ func TestACommandToldItsCallerIsNotAskedForItsPane(t *testing.T) {
 			for key, value := range item.env {
 				t.Setenv(key, value)
 			}
-			callerPane(item.command, item.listener)
+			callerPane(item.command, item.listener, time.Minute)
 			if codexOwn.shared != item.settled || (os.Getenv(paneEnvOf[e.name]) == "") != item.settled {
 				t.Errorf("%s: %+v, variable %q", item.name, codexOwn, os.Getenv(paneEnvOf[e.name]))
 			}
@@ -345,6 +347,56 @@ echo '{"result": {"panes": [{"pane_id": "w1:p1"}, {"pane_id": "w1:p7", "agent_se
 		if found, err := newBackend("herdr").OwnPane(); err != nil || found.Value("pane_id") != pane {
 			t.Errorf("%+v: %v %v, want %s", own, found, err, pane)
 		}
+	}
+}
+
+// The turn-end guard has a hook's timeout: what it asks of a multiplexer that is slow or hangs ends with its budget, and
+// the stop goes through, unsaid.
+func TestTheTurnEndGuardOfASharedCodexEndsWithinItsBudget(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.idle(e.startedLane("lane-a"))
+		guard := stopGuardIn
+		t.Cleanup(func() { stopGuardIn = guard })
+		for _, takes := range []float64{1.5, 60} { // each answer
+			for range 6 {
+				foreignPane(e)
+			}
+			inheritedPane(t, e, foreignPane(e))
+			e.fake.AskS, stopGuardIn = takes, strings.NewReader(stopNow)
+			e.fake.resetCalls()
+			began := time.Now()
+			code, out, errs := e.run(StopGuardCommand, "--claude")
+			if took := time.Since(began); code != 0 || out+errs != "" || took > stopGuardBudget+time.Second || took < time.Second {
+				t.Errorf("answers in %v s: %d %q %q in %v", takes, code, out, errs, took)
+			}
+			if len(e.fake.callList()) == 0 {
+				t.Errorf("answers in %v s: it asked nothing", takes)
+			}
+		}
+	})
+}
+
+func TestTheTurnEndGuardOutlivesAHangingMultiplexer(t *testing.T) {
+	osTest(t, "rex and herdr scripts that hang")
+	for _, name := range shared.BackendNames {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			for _, tool := range []string{"rex", "herdr"} {
+				writeScript(t, bin+"/"+tool, "#!/bin/sh\nexec sleep 12\n")
+			}
+			t.Setenv("PATH", gokit.SystemPath(bin))
+			t.Setenv("LANE_REX", bin+"/rex")
+			codexCaller(t, &engine{ps: liveProcesses(t)}, "t-1")
+			t.Setenv(paneEnvOf[name], map[string]string{"rex": "block:01", "herdr": "w1:p1"}[name])
+			savedIn, savedBudget := stopGuardIn, stopGuardBudget
+			t.Cleanup(func() { stopGuardIn, stopGuardBudget = savedIn, savedBudget; resetCtx() })
+			stopGuardIn, stopGuardBudget = strings.NewReader(stopNow), time.Second
+			began := time.Now()
+			code := Main([]string{StopGuardCommand, "--claude"}, name)
+			if took := time.Since(began); code != 0 || took > 5*time.Second || codexOwn.why == "" {
+				t.Errorf("%d in %v: %+v", code, took, codexOwn)
+			}
+		})
 	}
 }
 
