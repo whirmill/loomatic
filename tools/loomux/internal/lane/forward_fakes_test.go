@@ -110,7 +110,11 @@ func herdrForwardMain(args []string) int {
 			if value, ok := os.LookupEnv("FAKE_PANE_LABEL"); ok {
 				label = value
 			}
-			rows = append(rows, map[string]any{"pane_id": id, "workspace_id": "w9", "agent_session": nil, "label": label})
+			var session any
+			if value := os.Getenv("FAKE_PANE_SESSION"); where == "local" && value != "" { // the agent session of the caller's pane
+				session = map[string]any{"value": value}
+			}
+			rows = append(rows, map[string]any{"pane_id": id, "workspace_id": "w9", "agent_session": session, "label": label})
 		}
 		if also := os.Getenv("FAKE_PEER_ALSO"); where != "local" && also != "" {
 			rows = append(rows, map[string]any{"pane_id": also, "workspace_id": "w9", "agent_session": nil})

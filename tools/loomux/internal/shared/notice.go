@@ -319,25 +319,35 @@ func Detach(remember bool) (bool, error) {
 	if remember {
 		RememberTerminal()
 	}
-	self, err := os.Executable()
+	process, err := StartDetached(os.Args[1:], append(os.Environ(), DetachedEnv+"=1"), "")
 	if err != nil {
 		return false, err
+	}
+	process.Release()
+	return false, nil
+}
+
+// StartDetached runs this program with args in a session of its own, stdio on /dev/null, in directory dir ("": this
+// one's).
+func StartDetached(args, env []string, dir string) (*os.Process, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
 	}
 	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer null.Close()
 	command := exec.Command(self)
-	command.Args = append([]string{os.Args[0]}, os.Args[1:]...)
-	command.Env = append(os.Environ(), DetachedEnv+"=1")
+	command.Args = append([]string{os.Args[0]}, args...)
+	command.Env, command.Dir = env, dir
 	command.Stdin, command.Stdout, command.Stderr = null, null, null
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
-		return false, err
+		return nil, err
 	}
-	command.Process.Release()
-	return false, nil
+	return command.Process, nil
 }
 
 // AnchorHolds is whether the anchor ("<pid> <start time>") still runs, the same process, on terminal path.

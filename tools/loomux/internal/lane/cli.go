@@ -295,6 +295,10 @@ func buildParser() *parsed {
 	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
 	listener.Int(&p.subscribe.ConsumerPID, "the process that gets its events, when that is not its parent (an adapter "+
 		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
+	listener.String(&p.subscribe.CodexThread, "push each event to this Codex thread (codex queue) instead of writing it",
+		"--codex-thread").Metavar("THREAD")
+	listener.Flag(&p.subscribe.Supervise, "keep that Codex listener running (what lane start runs, detached)",
+		"--supervise")
 	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",
 		"--as").Metavar("PANE")
 
