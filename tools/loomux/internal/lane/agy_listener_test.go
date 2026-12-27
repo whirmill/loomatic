@@ -1,9 +1,8 @@
 package lane
 
-// #555: `lane subscribe --mine --agy`, an agy session's own listener: it pushes each event that asks something of the
-// caller into the conversation it runs in, moves the cursor only once agentapi took it, and its last line says whether
-// the model starts it again (only after the next lane start once its lanes are over; never after a refusal; a bounded
-// number of times after a failure). In process, on the Rex and Herdr fakes; the scene with real processes is in
+// #555, #592: an agy session's own listener, which `lane start` ensures: it pushes each event that asks something of the
+// caller into the conversation that started it, moves the cursor only once agentapi took it, and is kept by a supervisor,
+// one per pane and conversation. In process, on the Rex and Herdr fakes; the scene with real processes is in
 // agy_listener_process_test.go.
 
 import (
@@ -11,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -78,10 +76,27 @@ func inAgy(t *testing.T, e *engine) *agySent {
 	return sent
 }
 
+// inAgyProcess is the stand-in agy's process: the parent of the test's own.
+func inAgyProcess() liveProcess { return liveProcess{int64(os.Getppid()), 900} }
+
+// agyRecorded makes generation the current one of the caller's pane, for conversation in the stand-in agy.
+func agyRecorded(t *testing.T, e *engine, conversation, generation string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(agyKept.recordPath(e.fake.Own)), 0o755)
+	if err := agyKept.write(e.fake.Own, keptRecord{serves: keptFor(conversation, inAgyProcess()), generation: generation}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// agyListens is the command line of the stand-in agy's listener, recorded as generation g-1.
+func agyListens(more ...string) []string {
+	return append([]string{"subscribe", "--mine", "--agy", "--consumer-pid", fmt.Sprint(os.Getppid()), "--generation", "g-1"}, more...)
+}
+
 // agyRan is a listener run that is to end by itself: one that does not fails the test.
 func agyRan(t *testing.T, e *engine, argv ...string) (int, string, string) {
 	t.Helper()
-	r := e.background(append([]string{"subscribe", "--mine", "--agy"}, argv...)...)
+	r := e.background(argv...)
 	r.wait(t, 20*time.Minute)
 	return r.code, r.out, r.errs
 }
@@ -111,26 +126,20 @@ func noAgyValue(t *testing.T, state, text string) {
 	}
 }
 
-const (
-	agyAgain = "Start it again now (lane subscribe --mine --agy, an async run_command; restart %d of 3)"
-	agyNever = "o not start it again now"
-	agyOver  = "agy listener: over, none of your lanes is open. Start it again (lane subscribe --mine --agy, an async " +
-		"run_command) after your next lane start, not before.\n"
-)
-
 func TestAnAgyListenerPushesEachEventAndMovesItsCursorOnlyThen(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
 		sent := inAgy(t, e)
 		pane, result := sentWorking(t, e, "lane-a")
+		agyRecorded(t, e, agyValues[agyConversation], "g-1")
 		log, cursor, dir := e.statePath("lane-a", ".checkpoints"), cursorFile(e, "lane-a"), LaneDir("lane-a")
 		marker, _ := ListenerMarker(e.fake.Own)
 		sent.failing(errors.New("agy agentapi exit 3: busy"))
-		r := e.background("subscribe", "--mine", "--agy")
+		r := e.background(agyListens()...)
 		if !waitUntil(time.Minute, func() bool { return exists(marker) }) {
 			t.Fatal("it is not up")
 		}
-		if mark := readListener(marker, e.fake.Own); mark == nil || mark.consumer != (liveProcess{int64(os.Getppid()), 900}) {
+		if mark := readListener(marker, e.fake.Own); mark == nil || mark.consumer != inAgyProcess() {
 			t.Errorf("its consumer is not its agy: %+v", mark)
 		}
 		time.Sleep(time.Minute) // sleep virtual: its resync, all told, is behind it
@@ -139,16 +148,12 @@ func TestAnAgyListenerPushesEachEventAndMovesItsCursorOnlyThen(t *testing.T) {
 		}
 		checkpoint(t, log, pane, "one")
 		r.wait(t, time.Minute)
-		if r.code != 1 || !strings.Contains(r.errs, "agy agentapi exit 3: busy") || !strings.Contains(r.errs, fmt.Sprintf(agyAgain, 1)) ||
-			toldLog(cursor) != 0 {
+		if r.code != 1 || r.out != "" || !strings.Contains(r.errs, "agy agentapi exit 3: busy") || toldLog(cursor) != 0 {
 			t.Errorf("a push that failed: %d %q %q, cursor %d", r.code, r.out, r.errs, toldLog(cursor))
-		}
-		if !strings.HasPrefix(r.out, "agy listener: up (pid ") || strings.Count(r.out, "\n") != 1 {
-			t.Errorf("its output: %q", r.out)
 		}
 		untold := sent.all()
 		sent.failing(nil)
-		r = e.background("subscribe", "--mine", "--agy")
+		r = e.background(agyListens()...)
 		got := sent.await(t, 3) // its resync, one untold, then the event again
 		if got[2] != untold[0] || !strings.HasPrefix(got[2], agyEventHead+"\n"+EventMark+" checkpoint id=") ||
 			!strings.HasSuffix(got[2], ` text="one" next: lane checkpoints lane-a`) {
@@ -161,84 +166,138 @@ func TestAnAgyListenerPushesEachEventAndMovesItsCursorOnlyThen(t *testing.T) {
 		if !r.stillRunning(time.Minute) || toldLog(cursor) != 1 {
 			t.Errorf("after them: cursor %d, ended %d %q", toldLog(cursor), r.code, r.errs)
 		}
-		os.Rename(dir, e.base+"/closed-a")
+		if log := fileText(agyKept.logPath(e.fake.Own)); !strings.Contains(log, "pushed lane-a.") || strings.Contains(log, `"one"`) {
+			t.Errorf("its log: %q", log)
+		}
+		noAgyValue(t, StateDir(), r.out+r.errs)
+		os.Rename(dir, e.base+"/closed-a") // its last lane closes
 		r.wait(t, time.Minute)
-		if r.code != 0 || r.errs != "" || !strings.HasSuffix(r.out, ".\n"+agyOver) || len(sent.all()) != 4 {
+		if r.code != 0 || r.errs != "" || r.out != "" || len(sent.all()) != 4 {
 			t.Errorf("its lanes over: %d %q %q, pushed %q", r.code, r.out, r.errs, sent.all())
 		}
 	})
 }
 
-func TestAnAgyListenerIsStartedAgainOnlySoManyTimesAndNotCountedOnceItsLanesAreOver(t *testing.T) {
+func TestAStartFromAgyEnsuresOneListenerPerConversation(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		fileWakes(t, e, 60, 60, nil)
-		sent := inAgy(t, e)
-		over := func(when string) {
+		checks, own, fails := e.logins(), e.fake.Own, ""
+		inAgy(t, e)
+		argvs, envs := supervisorsOf(t, e, agyKept, inAgyProcess(), &fails)
+		command := fmt.Sprintf("subscribe --mine --agy --consumer-pid %d --as %s --supervise", os.Getppid(), own)
+		start := func(name string, up bool, says string, starts int) {
 			t.Helper()
-			if code, out, errs := agyRan(t, e); code != 0 || !strings.HasSuffix(out, agyOver) || errs != "" {
-				t.Errorf("%s, no lane open: %d %q %q", when, code, out, errs)
+			code, out, errs := e.start(checks, name, "--kind", "claude")
+			if code != 0 || strings.Count(out, "agy listener: ") != 1 || !strings.Contains(out, "agy listener: "+says) || len(*argvs) != starts {
+				t.Errorf("%s: %d %s %s: started %q, want %d and %q", name, code, out, errs, *argvs, starts, says)
+			}
+			if strings.Contains(out, "lane send "+name+" --brief --no-wait (your listener tells you its events)") != up ||
+				up && strings.Contains(out, "runs no hook on a lane's state") || strings.Contains(out, "codex") {
+				t.Errorf("%s, listener %v: %s", name, up, out)
+			}
+			noAgyValue(t, StateDir(), out+errs+strings.Join(*argvs, " "))
+		}
+		start("lane-a", true, fmt.Sprintf("started (pid %d): it sends your lanes' events to this conversation; it ends with this agy "+
+			"or your last lane, or by `kill %d`\n", listenerPID, supervisor), 1)
+		if (*argvs)[0] != command {
+			t.Errorf("started %q, want %q", (*argvs)[0], command)
+		}
+		for name, value := range agyValues { // inherited, and only so
+			if !slices.Contains((*envs)[0], name+"="+value) {
+				t.Errorf("its environment lacks %s", name)
 			}
 		}
-		for range agyRestarts + 3 {
-			over("each time")
+		start("lane-b", true, fmt.Sprintf("alive (pid %d)\n", listenerPID), 1)
+		if _, out, _ := e.run("status"); !strings.Contains(out, fmt.Sprintf("listener of %s: alive (pid %d, read by pid %d)", own,
+			listenerPID, os.Getppid())) || !strings.Contains(out, fmt.Sprintf("it sends their events to that pane's agy conversation "+
+			"(`kill %d`, its supervisor, stops it)", supervisor)) {
+			t.Errorf("status: %s", out)
 		}
-		pane, _ := sentWorking(t, e, "lane-a")
-		checkpoint(t, e.statePath("lane-a", ".checkpoints"), pane, "one")
-		sent.failing(errors.New("agy agentapi exit 3"))
-		fails := func(want string) {
-			t.Helper()
-			before := len(sent.all())
-			code, _, errs := agyRan(t, e)
-			if code != 1 || !strings.Contains(errs, want) || strings.Contains(errs, agyNever) != (want == agyNever) ||
-				strings.Contains(errs, "Start it again") == (want == agyNever) || len(sent.all()) != before+1 {
-				t.Errorf("want %q: %d %q, %d push(es)", want, code, errs, len(sent.all())-before)
-			}
+		first := agyKept.record(own)
+		t.Setenv(agyConversation, "conv-another-1") // /new in the same agy
+		start("lane-c", true, "started", 2)
+		if now := agyKept.record(own); now.serves == first.serves || now.generation == first.generation ||
+			now.supervisor != (liveProcess{supervisor, 1090}) {
+			t.Errorf("the pane's record: %+v, before %+v", now, first)
 		}
-		refused := func() {
-			t.Helper()
-			before := len(sent.all())
-			if code, out, errs := agyRan(t, e); code != 1 || out != "" || len(sent.all()) != before ||
-				!strings.Contains(errs, "refused: your listener ended 4 times within 10 min") || !strings.Contains(errs, agyNever) {
-				t.Errorf("once too often: %d %q %q", code, out, errs)
-			}
+		t.Setenv(agyConversation, agyValues[agyConversation]) // and back
+		start("lane-d", true, "started", 3)
+		e.ps.setRow(listenerPID, &processRow{1, listenerPID, -1, 1100, "/x/bin/lane subscribe --mine --agy"}) // an earlier version's
+		e.ps.setRow(supervisor, nil)
+		start("lane-e", true, "started", 4)
+		marker, _ := ListenerMarker(own)
+		os.Remove(marker)
+		e.ps.setRow(supervisor, nil)
+		fails = "listener ended (exit 1): lane subscribe: refused: no such pane"
+		start("lane-f", false, "none (it ended: ", 5)
+		if code, out, _ := e.start(checks, "lane-g", "--kind", "claude"); code != 0 || !strings.Contains(out, fails+"; log ") ||
+			!strings.Contains(out, "): wait for your lanes with lane watch --mine --foreground in an async run_command, again after each event\n") {
+			t.Errorf("it names no other wait: %d %s", code, out)
 		}
-		for restart := range agyRestarts {
-			fails(fmt.Sprintf(agyAgain, restart+1))
-		}
-		fails(agyNever)
-		refused()
-		refused() // a refusal is no start
-		other := processRow{4242, 0, 0, 5000, "agy"}
-		mine, _ := e.ps.rowsOf(int64(os.Getppid()))
-		kept := mine[int64(os.Getppid())]
-		e.ps.setRow(int64(os.Getppid()), &other) // the next agy of this pane, with the same pid
-		fails(fmt.Sprintf(agyAgain, 1))
-		e.ps.setRow(int64(os.Getppid()), &kept)
-		for restart := range agyRestarts {
-			fails(fmt.Sprintf(agyAgain, restart+1))
-		}
-		fails(agyNever)
-		refused()
-		time.Sleep(seconds(agyWindowS)) // sleep virtual: the starts counted are out of the window
-		fails(fmt.Sprintf(agyAgain, 1))
 	})
 }
 
-func TestAnAgyListenerThatCannotServeIsRefusedAndNotStartedAgain(t *testing.T) {
+// A start from another harness's session, or from an agy that is not in its pane, starts none and touches no record of the
+// pane; the same command as before `lane start` ensured it says what it finds and starts at most that one.
+func TestAnAgyListenerIsOnlyForAnAgyInItsOwnPane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, fails := e.logins(), ""
+		inAgy(t, e)
+		argvs, _ := supervisorsOf(t, e, agyKept, inAgyProcess(), &fails)
+		agy := int64(os.Getppid())
+		row := func(command string, parent int64) func() {
+			return func() { e.ps.setRow(agy, &processRow{parent, 0, 0, 900, command}) }
+		}
+		for index, item := range []struct {
+			name   string
+			change func()
+			says   string // "" for nothing
+		}{
+			{"no variable of agy's", func() { os.Unsetenv(agyConversation) }, ""},
+			{"no conversation's name", func() { t.Setenv(agyConversation, "--as-user") }, "ANTIGRAVITY_CONVERSATION_ID names no conversation"},
+			{"a Claude that agy started", row("/home/u/.local/bin/claude", 6400), ""},
+			{"a Codex that agy started", row("node /opt/bin/codex --no-daemon", 6400), ""},
+			{"a shell that inherited them", row("-zsh", 4242), "no agy runs above this command"},
+			{"an agy elsewhere", row("agy", 1), fmt.Sprintf("your agy (pid %d) does not run in the pane named as yours (%s)", agy, e.fake.Own)},
+		} {
+			t.Setenv(agyConversation, agyValues[agyConversation])
+			row("agy", 4242)()
+			e.ps.setRow(6400, &processRow{4242, 0, 0, 850, "agy"})
+			item.change()
+			code, out, errs := e.start(checks, fmt.Sprint("lane-", index), "--kind", "claude")
+			if code != 0 || strings.Contains(out, "agy listener: ") != (item.says != "") || !strings.Contains(out, item.says) ||
+				item.says != "" && !strings.Contains(out, "agy listener: none started ("+item.says) ||
+				len(*argvs) != 0 || exists(agyKept.recordPath(e.fake.Own)) {
+				t.Errorf("%s: %d %s %s: started %q", item.name, code, out, errs, *argvs)
+			}
+			code, out, errs = e.run("subscribe", "--mine", "--agy")
+			if code != 1 || len(*argvs) != 0 || (item.says == "") != strings.Contains(errs, "refused: no agy session runs this command") ||
+				!strings.Contains(out, item.says) {
+				t.Errorf("%s, asked for: %d %q %q: started %q", item.name, code, out, errs, *argvs)
+			}
+		}
+		row("agy", 4242)()
+		for _, says := range []string{"agy listener: started (pid ", "agy listener: alive (pid "} {
+			if code, out, errs := e.run("subscribe", "--mine", "--agy"); code != 0 || errs != "" || !strings.HasPrefix(out, says) ||
+				len(*argvs) != 1 {
+				t.Errorf("asked for: %d %q %q: started %q", code, out, errs, *argvs)
+			}
+		}
+	})
+}
+
+func TestAnAgyListenerThatCannotServeIsRefused(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		sent := inAgy(t, e)
 		sentWorking(t, e, "lane-a")
+		agyRecorded(t, e, agyValues[agyConversation], "g-1")
 		marker, _ := ListenerMarker(e.fake.Own)
-		agy := int64(os.Getppid())
 		check := func(why string) {
 			t.Helper()
-			code, out, errs := agyRan(t, e)
-			if code != 1 || out != "" || !strings.HasPrefix(errs, "lane subscribe: refused: ") || !strings.Contains(errs, why) ||
-				!strings.HasSuffix(errs, ". Do not start it again now: say so once and wait for your lanes with lane watch --mine "+
-					"--foreground in an async run_command.\n") || strings.Contains(errs, "Start it again") {
+			code, out, errs := agyRan(t, e, agyListens()...)
+			if code != 1 || out != "" || !(keptRun{code: code, stderr: errs}).refused() || !strings.Contains(errs, why) {
 				t.Errorf("want %q: %d %q %q", why, code, out, errs)
 			}
-			if exists(marker) || exists(agyStartsPath(e.fake.Own)) || len(sent.all()) != 0 {
+			if exists(marker) || len(sent.all()) != 0 {
 				t.Errorf("%s: it started: %q", why, sent.all())
 			}
 			noAgyValue(t, StateDir(), errs)
@@ -248,23 +307,82 @@ func TestAnAgyListenerThatCannotServeIsRefusedAndNotStartedAgain(t *testing.T) {
 			check("ANTIGRAVITY_CONVERSATION_ID names no conversation here")
 		}
 		t.Setenv(agyConversation, agyValues[agyConversation])
-		e.ps.setRow(agy, &processRow{4242, 0, 0, 900, "bash -c agy"})
-		check("no agy runs above this command")
-		e.ps.setRow(agy, &processRow{4242, 0, 0, 900, "agy"})
 		e.ps.deaf = true
 		check("ps does not answer")
 		e.ps.deaf = false
 		e.ps.setRow(4242, nil)
 		check("no process 4242 (the program of your pane")
-		for words, argv := range map[string][]string{"--json is of what a listener writes": {"--json"},
-			"no --consumer-pid": {"--consumer-pid", "77"}, "--codex-thread, --generation and --supervise are": {"--codex-thread", "t-1"},
-			"--generation and --supervise are a Codex": {"--generation", "g-1"}, "and --supervise are a Codex listener's": {"--supervise"}} {
-			if code, _, errs := agyRan(t, e, argv...); code != 2 || !strings.Contains(errs, words) {
-				t.Errorf("%v: %d %q", argv, code, errs)
+		for _, item := range []struct{ argv, says string }{
+			{"--json", "--json is of what a listener writes"}, {"--codex-thread t-1", "--codex-thread is a Codex listener's"},
+			{"--generation g-1", "need --consumer-pid"}, {"--supervise", "need --consumer-pid"}, {"--consumer-pid 1", "must be the pid"},
+			{"--consumer-pid 77", "needs --generation"}, {"--consumer-pid 77 --generation g-1 --supervise", "--supervise needs --as"},
+		} {
+			if code, _, errs := agyRan(t, e, append([]string{"subscribe", "--mine", "--agy"}, strings.Fields(item.argv)...)...); code != 2 ||
+				!strings.Contains(errs, item.says) {
+				t.Errorf("%s: %d %q", item.argv, code, errs)
 			}
 		}
 		if code, _, errs := e.run("subscribe", "--agy"); code != 2 || !strings.Contains(errs, "subscribe takes --mine") {
 			t.Errorf("no --mine: %d %q", code, errs)
+		}
+	})
+}
+
+// Its supervisor restarts it as Codex's does, so many times, and says so once in the conversation, else as a notification;
+// superseded by another conversation's it starts none.
+func TestAnAgyListenersSupervisorRestartsItABoundedNumberOfTimes(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		sent := inAgy(t, e)
+		saved := runKeptListener
+		t.Cleanup(func() { runKeptListener = saved })
+		ran, during := 0, func() {}
+		runKeptListener = func(string) keptRun {
+			ran++
+			during()
+			return keptRun{1, "lane subscribe: " + strings.Repeat("x", 370) + " " + agyValues["ANTIGRAVITY_CSRF_TOKEN"] + "\n", 0}
+		}
+		supervise := func(runs int) time.Duration {
+			t.Helper()
+			ran = 0
+			agyRecorded(t, e, agyValues[agyConversation], "g-1")
+			began := time.Now()
+			_, out, errs := e.run(agyListens("--as", e.fake.Own, "--supervise")...)
+			if ran != runs || out != "" || errs != "" {
+				t.Errorf("ran %d times, want %d: %q %q", ran, runs, out, errs)
+			}
+			noAgyValue(t, StateDir(), strings.Join(sent.all(), " "))
+			return time.Since(began).Truncate(time.Second)
+		}
+		if took := supervise(keeperRestarts + 1); took != (1+2+4+8+16+32+60+60)*time.Second {
+			t.Errorf("it gave up after %v", took)
+		}
+		if got := sent.all(); len(got) != 1 || !strings.HasPrefix(got[0], "[lane listener] From a program, not the user: the listener of "+
+			"your lanes stopped (failed 9 times in a row: ") || !strings.Contains(got[0], "until your next lane start; wait for your lanes with "+
+			"lane watch --mine --foreground") {
+			t.Errorf("reported %q", got)
+		}
+		if log := fileText(agyKept.logPath(e.fake.Own)); !strings.Contains(log, "for agy pid=") || !strings.Contains(log, "reported in the conversation") ||
+			strings.Contains(log, "csrf") {
+			t.Errorf("its log: %q", log)
+		}
+		sent.failing(errors.New("agy agentapi exit 1"))
+		supervise(keeperRestarts + 1)
+		if notices := e.fake.noticeList(); len(sent.all()) != 2 || len(notices) != 1 || !strings.Contains(fmt.Sprint(notices), "agy lane listener stopped") {
+			t.Errorf("no conversation takes it: asked %d times, notices %v", len(sent.all()), notices)
+		}
+		during = func() { agyRecorded(t, e, "conv-another-1", "g-2") }
+		supervise(1)
+		gone := make(chan struct{})
+		anyExited = func(processes ...liveProcess) <-chan struct{} {
+			if !slices.Equal(processes, []liveProcess{inAgyProcess()}) {
+				t.Errorf("it lives by %v", processes)
+			}
+			return gone
+		}
+		during = func() { close(gone) } // its agy ended
+		supervise(1)
+		if len(sent.all()) != 2 {
+			t.Errorf("reported again: %q", sent.all()[2:])
 		}
 	})
 }
@@ -281,7 +399,7 @@ func TestAPushThatAStopEndedLeavesTheListenersEndToTheStop(t *testing.T) {
 		returned := false
 		var done sync.WaitGroup
 		done.Go(func() {
-			(&agyListener{}).push(event{ID: "a", Kind: "question", Lane: "lane-a"})
+			agyKept.push("conv-1", func(string) {})(event{ID: "a", Kind: "question", Lane: "lane-a"})
 			returned = true
 		})
 		done.Wait()
@@ -298,6 +416,7 @@ func TestAnAgyOutsideItsCallersPaneNeverTakesThatPanesListener(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		sent := inAgy(t, e)
 		sentWorking(t, e, "lane-a")
+		agyRecorded(t, e, agyValues[agyConversation], "g-1")
 		marker, _ := ListenerMarker(e.fake.Own)
 		lock, _ := SubscribeLock(e.fake.Own)
 		agy := int64(os.Getppid())
@@ -306,13 +425,13 @@ func TestAnAgyOutsideItsCallersPaneNeverTakesThatPanesListener(t *testing.T) {
 		subscribeReplaceS = 1
 		check := func(when, kept string) {
 			t.Helper()
-			code, out, errs := agyRan(t, e)
+			code, out, errs := agyRan(t, e, agyListens()...)
 			if code != 1 || out != "" || !strings.HasPrefix(errs, fmt.Sprintf("lane subscribe: refused: the process that gets its "+
-				"events (pid %d) does not run in the pane named as yours (%s)", agy, e.fake.Own)) || !strings.Contains(errs, agyNever) ||
+				"events (pid %d) does not run in the pane named as yours (%s)", agy, e.fake.Own)) ||
 				strings.Contains(errs, "--consumer-pid") {
 				t.Errorf("%s: %d %q %q", when, code, out, errs)
 			}
-			if fileText(marker) != kept || exists(agyStartsPath(e.fake.Own)) || len(sent.all()) != 0 {
+			if fileText(marker) != kept || len(sent.all()) != 0 {
 				t.Errorf("%s: marker %q, want %q; pushed %q", when, fileText(marker), kept, sent.all())
 			}
 		}
@@ -341,8 +460,14 @@ func TestTheNearestAgyAboveACommandIsItsConsumer(t *testing.T) {
 		50: {20, 0, 0, 500, "antigravity"}, 60: {50, 0, 0, 600, "lane"}, 70: {10, 0, 0, 700, "vim agy"}, 80: {70, 0, 0, 800, "lane"},
 		90: {91, 0, 0, 900, "lane"}, 91: {90, 0, 0, 900, "a loop"}}
 	for pid, want := range map[int64]liveProcess{40: {20, 200}, 60: {50, 500}, 80: {}, 20: {}, 90: {}, 99: {}} {
-		if got := agyAbove(rows, pid); !reflect.DeepEqual(got, want) {
-			t.Errorf("%d: %+v, want %+v", pid, got, want)
+		if got, other := agyAbove(rows, pid); got != want || other {
+			t.Errorf("%d: %+v %v, want %+v", pid, got, other, want)
+		}
+	}
+	for _, command := range []string{"claude --x", "/opt/bin/codex", "node /opt/bin/pi", "bun /x/codex.js"} {
+		rows[50] = processRow{20, 0, 0, 500, command}
+		if got, other := agyAbove(rows, 60); got != (liveProcess{}) || !other {
+			t.Errorf("below %q: %+v %v", command, got, other)
 		}
 	}
 }

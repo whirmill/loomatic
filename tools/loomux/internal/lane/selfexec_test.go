@@ -29,13 +29,20 @@ func TestAnEngineThatWouldDetachFailsAtOnce(t *testing.T) {
 			!strings.Contains(out, "none started (an engine test starts no supervisor)") {
 			t.Errorf("start: %d %s %s", code, out, errs)
 		}
+		unsetenv(t, "CODEX_THREAD_ID")
+		inAgy(t, e)
+		e.ps.setRow(int64(os.Getpid()), &processRow{int64(os.Getppid()), 0, 0, 1000, "lane start lane-c"})
+		if code, out, errs := e.start(checks, "lane-c", "--kind", "claude"); code != 0 ||
+			!strings.Contains(out, "agy listener: none started (an engine test starts no supervisor)") {
+			t.Errorf("start from agy: %d %s %s", code, out, errs)
+		}
 	})
 }
 
 // Nor does it run a listener under its supervisor or forward a command to a copy of itself on this machine.
 func TestAnEngineRunsNoCopyOfItself(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		if run := runCodexListener("/no/such/program"); !run.refused() || !strings.Contains(run.stderr, "an engine test runs no listener") {
+		if run := runKeptListener("/no/such/program"); !run.refused() || !strings.Contains(run.stderr, "an engine test runs no listener") {
 			t.Errorf("a supervisor runs its listener: %+v", run)
 		}
 		if argv := strings.Join(forwardArgv(Target{Label: "here", Local: true}, 7), " "); !strings.Contains(argv, "forwards to no copy of itself") {
@@ -61,6 +68,7 @@ func TestACopyOfTheTestBinaryThatIsToBeLaneRunsNoTest(t *testing.T) {
 		{"a detached wait", shared.DetachedEnv + "=1", nil},
 		{"a listener's supervisor", "", []string{"subscribe", "--mine", "--supervise"}},
 		{"a supervisor's listener", "", []string{"subscribe", "--mine", "--codex-thread", "t-1"}},
+		{"a supervisor's agy listener", "", []string{"subscribe", "--mine", "--agy", "--consumer-pid", "2"}},
 		{"a command forwarded here", "", []string{"forwarded", "--interface", "7"}},
 		{"one by a lane of a test, not by lane's name", testChildEnv + "=1", []string{"forwarded", "--interface", "7"}},
 	} {
