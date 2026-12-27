@@ -81,6 +81,23 @@ func (l *Lists) Names(source string) []string {
 	return nil
 }
 
+// MisePin is key's version in repo's installer/mise.toml (a plain entry, or a table's version).
+func MisePin(repo, key string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(repo, MiseConfig))
+	if err != nil {
+		return "", err
+	}
+	table, err := py.LoadsTOML(string(data))
+	if err != nil {
+		return "", err
+	}
+	entry := py.Dict(table.Value("tools")).Value(key)
+	if object, ok := entry.(*py.Object); ok {
+		return py.Str(object.Value("version")), nil
+	}
+	return py.Str(entry), nil
+}
+
 func readTOML(path string, problems *[]string) *py.Object {
 	data, err := os.ReadFile(path)
 	if err != nil {

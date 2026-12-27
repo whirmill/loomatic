@@ -21,7 +21,7 @@ Keep notes for the report as you go, in `~/.local/state/loomatic/live-tests/repo
 
 **A killed waiter**
 
-The hook's process waits only while you are idle, so the user stops it, not you. This part shows what brings you back once nothing waits for your lanes.
+The user stops the hook's process while you are idle, not you. This part shows what brings you back once nothing waits for your lanes.
 
 8. Run `lane status` and note your pane's id (`own pane: <id>`). Then `lane brief live-claude-w --task docs/live-tests/worker-resume.md --read-only` and `lane send live-claude-w --brief --no-wait`: the result comes after about four minutes.
 9. In the same turn, ask the user (as plain text, not with your question tool) to do this, with your pane's id filled in, and then end your turn:
@@ -31,7 +31,7 @@ The hook's process waits only while you are idle, so the user stops it, not you.
    - type nothing here for ten minutes, and note any notification that comes meanwhile, with its time and text;
    - then type here `The ten minutes are over`, with the time of the kill and what was seen.
    If the result wakes you before the user's message, note the time and whether the kill came first. If it did not, repeat steps 8 and 9.
-10. At the user's message, run no `lane` command: write into the report the times, the notifications, and whether anything woke you between the kill and that message. Then end your turn.
+10. At the user's message, run no `lane` command, and name none in what you write (a shell call that names `lane start` or `lane send` starts the hook too): write into the report the times, the notifications, and whether anything woke you between the kill and that message. Then end your turn.
 11. That turn's end must start the hook again, and the result, written long before, must wake you at once. Note how long after the turn's end it came, then run `lane result live-claude-w`.
 12. Write into the report what brought you back, one line each:
     - the kill itself: expected not to wake you (a stopped waiter exits 0, silently);

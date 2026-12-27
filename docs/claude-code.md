@@ -121,13 +121,16 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   #370), pointing to `lane start <name> --role <role>` (a review: `--role review`); outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
   blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it, the notifier
   groups, the lane events' groups and the turn-end guard together, so none drops another.
-- Lane events (`hooks.Stop`, `hooks.SessionStart` and `hooks.PostToolUse`, `lane rewake --claude` with `asyncRewake`,
-  #587, #588, #589; Claude Code 2.1.358 or later): a coordinator arms no wait. The hook waits while Claude Code goes on and
-  wakes it with its lanes' events ([the Claude Code hook](orchestration.md#the-claude-code-hook)). `lane watch --mine` as
-  a background command is only the fallback the hook names when it cannot wait, and an older Claude Code's way;
-  `Monitor` stays denied ([per harness](orchestration.md#4-sending-waiting-and-watching)).
-- Turn-end guard (`hooks.Stop`, `lane stop-guard --claude`, hidden, #556), only without the hook above (an older Claude
-  Code): when a root or a coordinator lane inside Rex or Herdr ends its turn with open lanes that no live wait or watch
+- Lane events (`hooks.Stop`, `hooks.SessionStart`, and `hooks.PostToolUse` on `^Bash$` for a `lane start` or `lane send`;
+  `lane rewake --claude` with `asyncRewake`, timeout 14700 s; #587, #588, #589): a coordinator arms no wait. The hook waits
+  while Claude Code goes on and wakes it with its lanes' events ([the Claude Code
+  hook](orchestration.md#the-claude-code-hook)). `lane watch --mine` as a background command is only the fallback the hook
+  names when it cannot wait, and the way without the hook; `Monitor` stays denied ([per
+  harness](orchestration.md#4-sending-waiting-and-watching)). Sync installs these entries when Claude Code is 2.1.358 or
+  later (the version `~/.local/bin/claude` leads to, else the pin and what the `claude` on PATH says) and the installed
+  loomux runs the command; otherwise it keeps the turn-end guard.
+- Turn-end guard (`hooks.Stop`, `lane stop-guard --claude`, hidden, #556), only without the hook above:
+  when a root or a coordinator lane inside Rex or Herdr ends its turn with open lanes that no live wait or watch
   (or, for a lane on this machine, live event listener) covers, it blocks the stop once, naming them and `lane watch --mine --timeout-min 240` ([what counts as covered](orchestration.md#the-turn-end-guard)). It never
   blocks a stop a hook already continued (`stop_hook_active`), nor the same lanes again within 10 minutes unless they
   were covered in between, and it lets the stop through on any error, at its 10 s timeout or without loomux. Claude

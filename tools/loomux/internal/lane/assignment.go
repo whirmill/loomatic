@@ -436,6 +436,8 @@ func Brief(args BriefArgs) error {
 	next := " --timeout-min <n> (Claude Code: its own run_in_background command; Pi: lane_wait with brief)"
 	if OwnerFacing(record) {
 		next = noWaitFor(true, false)
+	} else if rewoken(args.Lane) {
+		next = rewokenSend
 	}
 	fmt.Fprintf(stdout, "brief: %s%s\nresult: %s%s\nprompt: %s\nnext: %s send %s --brief%s\n", path, where, result, where,
 		Kickoff(record), Tool, args.Lane, next)

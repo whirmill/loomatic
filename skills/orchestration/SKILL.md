@@ -75,7 +75,7 @@ says so (no route, brief or result file there).
   - Claude Code: nothing, its hook listens (send `--no-wait`); `lane watch --mine` only if it asks.
   - Pi: nothing, its extension listens; send by `lane_wait`.
   - Codex: nothing if `lane start` says `codex listener: started` or `alive`; else a wait per event.
-  - agy: `lane subscribe --mine --agy` once, after the first start; again only as its last line says.
+  - agy: likewise, by `agy listener:`; else an async `lane watch --mine --foreground` per event.
 - Never end a turn with a working lane and no wait or listener on it, prompt your own pane, or run a second watch
   or poll on one thing (a CI watch may run beside).
 - On an event, do as its full text says: `lane result <name>`, else `lane read <name>`. With no listener,

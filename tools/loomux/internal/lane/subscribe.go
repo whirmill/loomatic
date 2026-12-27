@@ -34,17 +34,30 @@ type SubscribeArgs struct {
 	Mine   bool
 	JSON   bool
 	AsName *string
-	// Agy pushes its events to the agy conversation it runs in instead of writing them (agy_listener.go, #555).
+	// Agy pushes its events to the agy conversation its environment names instead of writing them (agy_listener.go, #555).
 	Agy bool
-	agy *agyListener // that listener, once it runs
+	// rewake is the hook's run it is, ending at its first batch (rewake.go, #587); nil for any other listener.
+	rewake *rewake
 	// ConsumerPID is the process that gets its events, 0 for its parent: it lives as long as that one.
 	ConsumerPID int
 	// CodexThread is the Codex thread its events are pushed to instead of being written (codex_listener.go, #554).
 	CodexThread string
-	// Generation is the pane's record it was started under: it starts only while that is the current one ("": unchecked).
+	// Generation is the pane's record it was started under (listener_keeper.go): it starts only while that is the current
+	// one ("": unchecked).
 	Generation string
 	// Supervise keeps such a listener running, as its exits say, instead of being one.
 	Supervise bool
+}
+
+// kept is the harness a listener of args pushes to, and where; nil for one that writes its lines.
+func (args *SubscribeArgs) kept() (*keptHarness, string) {
+	switch {
+	case args.Agy:
+		return agyKept, os.Getenv(agyConversation)
+	case args.CodexThread != "":
+		return codexKept, args.CodexThread
+	}
+	return nil, ""
 }
 
 // SubscribeLock is the lock file of who's listener: one per caller pane.
@@ -110,20 +123,25 @@ func subscribeCaller(asName *string) (string, error) {
 // SubscribeMain is `lane subscribe --mine`: it runs until none of the caller's lanes is open (last line `end`), its
 // reader or its consumer is gone, a newer one of the same pane replaces it (exit 5) or it is stopped.
 func SubscribeMain(args *SubscribeArgs) (int, error) {
-	if args.Agy && args.Mine && args.agy == nil {
-		return subscribeAgy(args)
-	}
 	if !args.Mine {
 		return 0, argError("subscribe takes --mine (every open lane of yours)")
 	}
-	if err := codexListenerArgs(args); err != nil {
+	if args.Agy {
+		if err := agyListenerArgs(args); err != nil {
+			return 0, err
+		}
+		if args.ConsumerPID == 0 {
+			return askedAgyListener(args.AsName)
+		}
+	} else if err := codexListenerArgs(args); err != nil {
 		return 0, err
 	}
+	kept, target := args.kept()
 	if Forwarded != nil {
 		return subscribeForwarded(args)
 	}
 	if args.Supervise {
-		return superviseCodexListener(args)
+		return kept.supervise(args, target)
 	}
 	consumer := int64(args.ConsumerPID)
 	if consumer < 0 || consumer == 1 {
@@ -147,7 +165,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	mark, err := newListenerMark(who, consumer, args.agy != nil) // refused before an earlier listener is told to stop
+	mark, err := newListenerMark(who, consumer, args.Agy || args.rewake != nil) // refused before an earlier listener is told to stop
 	if err != nil {
 		return 0, err
 	}
@@ -155,18 +173,29 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		return 0, Fail("%s", osErrorText(err))
 	}
 	up := func() {}
-	if args.Generation != "" { // a Codex pane's: neither beside another start nor once that recorded another one
-		if up, err = holdCodexPane(who, time.Now().Add(seconds(codexListenerUpS))); err != nil {
+	if kept != nil && args.Generation != "" { // neither beside another start nor once that recorded another one
+		if up, err = kept.hold(who, time.Now().Add(seconds(listenerUpS))); err != nil {
 			return 0, err
 		}
 		defer up()
-		if !codexCurrent(who, args.Generation) {
+		if !kept.current(who, args.Generation) {
 			fmt.Fprintf(stderr, "%s subscribe: a later start of your pane (%s) recorded another listener: start none (exit %d).\n",
 				Tool, who, ReplacedExit)
 			return ReplacedExit, nil
 		}
 	}
-	release, lost, err := replaceListener(path, marker, who)
+	var yields func(earlier *listenerMark) bool
+	if args.rewake != nil {
+		rows, ok := processRows()
+		if !ok {
+			return 0, Fail("refused: ps does not answer; nothing was started")
+		}
+		if hosted(rows, consumer, mark.pane.pid) {
+			return 0, errNotOurs
+		}
+		yields = func(earlier *listenerMark) bool { return earlier.consumer.same(mark.consumer) }
+	}
+	release, lost, err := replaceListener(path, marker, who, yields)
 	if err != nil {
 		return 0, err
 	}
@@ -177,7 +206,9 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 		number, _ := sig.(syscall.Signal)
 		releaseMarker(marker)     // its own only: a newer listener may run by now
 		code := 128 + int(number) // no `end` line: its lanes are still open
-		if over.Load() {
+		if args.rewake != nil {
+			code = args.rewake.done() // the lock is still held
+		} else if over.Load() {
 			code = 0
 		} else if replaced := ReplacedMarker(marker); namesThisProcess(replaced) {
 			code = ReplacedExit
@@ -211,21 +242,29 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	out := subscribeOut()
 	var gone <-chan struct{}
 	var push func(event) error
-	if args.CodexThread == "" {
+	switch {
+	case args.rewake != nil:
+		gone, push = args.rewake.end, args.rewake.push
+	case kept == nil:
 		gone = subscribeClosed(out)
-	} else { // it writes nothing: only a push that fails, or its consumer's end, ends it
-		push = codexPush(args.CodexThread, codexLog(who, args.Generation))
+	default: // it writes nothing: only a push that fails, or its consumer's end, ends it
+		push = kept.push(target, kept.log(who, args.Generation))
 	}
 	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, gone)
 	l.served, l.watch.mine.rebound, l.push = served, l.farMoved, push
 	atStop(l.far.unmark)
-	if args.agy != nil {
-		if err := args.agy.up(l, who); err != nil {
+	if args.rewake != nil {
+		if err := args.rewake.up(l, who); err != nil {
 			return 0, err
 		}
+		defer args.rewake.done()
 	}
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
+	}
+	if args.rewake != nil {
+		args.rewake.armed = true
+		os.Remove(unarmedStamp(who)) // why it could not is news again
 	}
 	up()
 	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {

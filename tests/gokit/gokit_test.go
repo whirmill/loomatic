@@ -30,6 +30,14 @@ func TestScrub(t *testing.T) {
 			want:   map[string]string{"KEEP": "1"},
 		},
 		{
+			name: "drops what a harness session sets for the commands it runs",
+			environ: []string{"CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=s", "CLAUDE_CODE_ENTRYPOINT=cli", "CODEX_THREAD_ID=t",
+				"CODEX_SANDBOX=x", "ANTIGRAVITY_CONVERSATION_ID=c", "ANTIGRAVITY_AGENT=1", "CLAUDECODER=1", "MY_CODEX_HOME=/x"},
+			absent: []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CODEX_SANDBOX",
+				"ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_AGENT"},
+			want: map[string]string{"CLAUDECODER": "1", "MY_CODEX_HOME": "/x"},
+		},
+		{
 			name:    "drops the caller's sources root: a clone test never reaches the real clones",
 			environ: []string{"SOURCES_ROOT=/Volumes/Sources", "KEEP=1"},
 			absent:  []string{"SOURCES_ROOT"},

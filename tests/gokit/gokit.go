@@ -57,6 +57,15 @@ var CallerVariables = []string{
 	"LOOMATIC_TEST_CONSTANTS", "SOURCES_ROOT",
 }
 
+// harnessPrefixes begin the variables a harness session (Claude Code, Codex, Antigravity) sets for what it runs, with
+// CLAUDECODE: a caller's never reaches a test, which reads them to tell the harness it runs below. A test sets its own.
+var harnessPrefixes = []string{"CLAUDE_CODE_", "CODEX_", "ANTIGRAVITY_"}
+
+// isHarnessVariable reports CLAUDECODE or a name that one of harnessPrefixes begins.
+func isHarnessVariable(key string) bool {
+	return key == "CLAUDECODE" || slices.ContainsFunc(harnessPrefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) })
+}
+
 // SecretVariables are the credentials the repository's code reads from the environment: a caller's (a lane's shell
 // often exports them from ~/.config/zsh/secrets.zsh) never reaches a test, which could otherwise send a real one to a
 // fake or print it. Scrub also drops any other *_TOKEN or *_API_KEY variable (isSecretVariable).
@@ -221,8 +230,8 @@ func entries(env map[string]string, order []string) []string {
 }
 
 // Scrub returns the hermetic environment of environ: the source settings set, then the lane markers
-// (WithoutLaneMarkers), the XDG base directories, every lane-heavy variable, the caller variables and the credentials
-// (SecretVariables, any *_TOKEN or *_API_KEY) dropped.
+// (WithoutLaneMarkers), the XDG base directories, every lane-heavy variable, the caller variables, a harness session's
+// (isHarnessVariable) and the credentials (SecretVariables, any *_TOKEN or *_API_KEY) dropped.
 // HOME is left as it is: Main and Env point it at a temporary home.
 func Scrub(environ []string) []string {
 	var env []string
@@ -241,7 +250,7 @@ func Scrub(environ []string) []string {
 	var result []string
 	for _, entry := range WithoutLaneMarkers(env) {
 		key := keyOf(entry)
-		if dropped[key] || strings.HasPrefix(key, HeavyPrefix) || isSecretVariable(key) {
+		if dropped[key] || strings.HasPrefix(key, HeavyPrefix) || isHarnessVariable(key) || isSecretVariable(key) {
 			continue
 		}
 		result = append(result, entry)

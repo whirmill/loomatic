@@ -375,7 +375,8 @@ func BinaryFile(path, name string) (*jsonvalue.Object, error) {
 	return jsonvalue.NewObject("name", name, "b64", base64.StdEncoding.EncodeToString(data)), nil
 }
 
-// callerObject is who forwards: this machine, the coordinator pane and the lane it runs in.
+// callerObject is who forwards: this machine, the coordinator pane, the lane it runs in, and whether its rewake hook tells
+// it its lanes' events (rewakeHooked).
 func callerObject() *jsonvalue.Object {
 	pane := CoordinatorPane()
 	if Sub != nil {
@@ -384,6 +385,9 @@ func callerObject() *jsonvalue.Object {
 	data := jsonvalue.NewObject("machine", ThisMachine(), "pane", strOrNone(pane))
 	if Sub != nil {
 		data.Set("lane", Sub.Name)
+	}
+	if rewakeHooked() {
+		data.Set(rewokenCaller, true)
 	}
 	return data
 }
