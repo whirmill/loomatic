@@ -565,7 +565,9 @@ and streams (`tools/loomux/internal/lane/rewake.go`).
   again (its text begins with `[lane listener] Events of your lanes`), or `lane status` shows the pane's listener alive,
   the model stops the watch's background task and arms no other.
 - **Known limits:** like Pi's listener, it has no event for a lane stuck `working`. Interrupting a turn runs no `Stop` hook;
-  a wait already armed goes on.
+  a wait already armed goes on. A waiter that is killed wakes nobody, and its 240-minute bound ends with it: until the
+  next turn's end or session start arms another, an idle session is not told of its lanes (Herdr's laneguard notifies the
+  user, Rex nothing). No event is lost meanwhile.
 
 #### The Codex listener
 

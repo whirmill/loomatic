@@ -10,7 +10,7 @@ tests' lanes may run in it. Also after a change to an adapter (`lane rewake`, a 
 
 | Harness | Prompt | Lane it starts | What it checks |
 |---|---|---|---|
-| Claude Code | [prompt-claude.md](prompt-claude.md) | `live-claude-w` | the managed hook: idle, busy, a long idle, `--resume` |
+| Claude Code | [prompt-claude.md](prompt-claude.md) | `live-claude-w` | the managed hook: idle, busy, a long idle, a killed waiter, `--resume` |
 | Codex (shared app-server) | [prompt-codex.md](prompt-codex.md) | `live-codex-w` | the listener `lane start` ensures: idle, busy |
 | Pi | [prompt-pi.md](prompt-pi.md) | `live-pi-w` | the extension's listener: idle, busy |
 | Antigravity | [prompt-agy.md](prompt-agy.md) | `live-agy-w` | the listener `lane start` ensures: idle, busy |
@@ -30,13 +30,14 @@ You open the sessions: a harness's own session is what is tested, so no lane and
    ```
 
 4. Leave the session alone until it tells you that its report is written: a prompt of yours starts a turn, which hides
-   whether the event woke it. Claude Code's asks you for one thing, to leave and resume it (step 9 of its prompt).
+   whether the event woke it. Claude Code's asks you for two things: to stop its waiting process from another
+   pane (step 9 of its prompt), and to leave and resume it (step 14).
 5. Read the reports, `~/.local/state/loomatic/live-tests/report-<harness>.md`. They stay on that machine, never in the
    repository, and the next run replaces them.
 6. In the bump's pull request, write one line per harness: its version, the date, passed or failed, and what failed.
 
 Each test starts one `editor` lane by the machine's routing table and runs [worker.md](worker.md) in it, so it uses the
-quota of the harness and of that route. Codex, Pi and Antigravity take a few minutes, Claude Code about an hour and a half:
+quota of the harness and of that route. Codex, Pi and Antigravity take a few minutes, Claude Code under two hours:
 its long idle is 64 minutes of [worker-idle.md](worker-idle.md), and [worker-resume.md](worker-resume.md) writes its result
 while the session is closed.
 
@@ -50,9 +51,10 @@ A harness passes when its report shows all of these, and ends with `RESULT: done
 
 - every event of the lane reached the session once: none lost, none told twice;
 - the session armed nothing: no `lane wait`, no `lane watch`, no listener started by hand;
-- the events of an idle session started a turn with no prompt of yours;
+- the events of an idle session started a turn with no prompt of yours (but for the killed waiter's);
 - the event of a busy session did not interrupt the running command, and came at the latest right after that turn;
-- Claude Code also: the wake after the long idle, and one after `--resume` for a result written while it was closed.
+- Claude Code also: the wake after the long idle; after its waiter was killed, the event at the end of the next turn, none
+  lost; and the wake after `--resume` for a result written while it was closed.
 
 `RESULT: done` says that the steps ran, not that they passed: compare the report with this list. After a failure the pin
 does not merge: open an issue with the harness's version and the report's lines about that event (no other transcript), and
