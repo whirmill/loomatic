@@ -526,6 +526,83 @@ func TestAnUnarmedRewakeIsToldAgainOnceTheFallbackEnded(t *testing.T) {
 	})
 }
 
+// The quiet time ends too once the wait itself ran, was found running, or no lane had an outcome to come.
+func TestAnUnarmedRewakeIsToldAgainOnceTheLanesWereFollowed(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		claude := inClaude(t, e)
+		pane, _ := sentWorking(t, e, "lane-a")
+		log, dir := e.statePath("lane-a", ".checkpoints"), LaneDir("lane-a")
+		listener, _ := ListenerMarker(e.fake.Own)
+		fails := func(when string, code int) {
+			t.Helper()
+			e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "make"})
+			r := e.background(RewakeCommand, "--claude")
+			r.wait(t, time.Minute)
+			if r.code != code || strings.Contains(r.errs, "could not start") != (code == 2) {
+				t.Errorf("%s: %d %q", when, r.code, r.errs)
+			}
+			e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "claude"})
+		}
+		fails("first", 2)
+		fails("again", 0)
+		r := rewakes(t, e)
+		kindCheckpoint(t, log, pane, "question", "which?")
+		woken(t, r, time.Minute)
+		fails("after its own wait", 2)
+		fails("again after it", 0)
+		marked(t, e)
+		mark := readListener(listener, e.fake.Own)
+		mark.consumer = claude
+		mark.write(listener)
+		leftSilent(t, "it already waits", e.background(RewakeCommand, "--claude"))
+		os.Remove(listener)
+		fails("after one that was running", 2)
+		fails("again after that", 0)
+		os.Rename(dir, e.base+"/aside")
+		leftSilent(t, "no lane", e.background(RewakeCommand, "--claude"))
+		os.Rename(e.base+"/aside", dir)
+		fails("the next lanes", 2)
+	})
+}
+
+// A watch or wait that an earlier session left follows the lanes for nobody here: the failure is told.
+func TestAnUnarmedRewakeDoesNotCountAnotherSessionsWaits(t *testing.T) {
+	saved := psCommand
+	t.Cleanup(func() { psCommand = saved })
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		claude := inClaude(t, e)
+		sentWorking(t, e, "lane-a")
+		e.statePath("lane-a", ".lane") // the engine's settings
+		meta, _ := LaneMeta("lane-a")
+		mine, _ := MineMarker(e.fake.Own)
+		lock, _ := SubscribeLock(e.fake.Own)
+		os.MkdirAll(filepath.Dir(lock), 0o755)
+		_, release, err := claim(lock) // what the wait is refused for
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		for _, item := range []struct{ marker, command string }{{mine, stopWatch}, {meta + "/" + WaitPrefix + e.fake.Own + ".pid", "lane wait lane-a"},
+			{meta + "/" + WatchPrefix + e.fake.Own + ".pid", "lane watch lane-a"}, {meta + "/watch", "lane watch lane-a"}, {meta + "/pid", "lane wait lane-a"}} {
+			psCommand = func(pid int64) (string, bool) { return map[int64]string{5300: item.command}[pid], true }
+			writeJSONFile(t, item.marker, jsonvalue.NewObject("pid", 5300, "lane", "", "panes", []any{e.fake.Own}))
+			for _, below := range []bool{false, true} {
+				e.ps.setRow(5300, &processRow{map[bool]int64{false: 1, true: claude.pid}[below], 0, 0, 950, item.command})
+				os.Remove(unarmedStamp(e.fake.Own))
+				rewakeIn = strings.NewReader(stopNow)
+				r := e.background(RewakeCommand, "--claude")
+				r.wait(t, time.Minute)
+				if r.code != map[bool]int{false: 2, true: 0}[below] || strings.Contains(r.errs, "could not start") == below {
+					t.Errorf("%s (%s), run by this session %v: %d %q", item.command, item.marker, below, r.code, r.errs)
+				}
+			}
+			os.Remove(item.marker)
+		}
+	})
+}
+
 // The same refusal names another pid at each run, and one that could not be remembered would be told at every turn's end.
 func TestAnUnarmedRewakeIsToldByItsReasonAndOnlyWhenItIsKept(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
@@ -539,7 +616,7 @@ func TestAnUnarmedRewakeIsToldByItsReasonAndOnlyWhenItIsKept(t *testing.T) {
 		says := func(want int, reason string) {
 			t.Helper()
 			out.Reset()
-			if code := unarmed(e.fake.Own, &stopPayload{}, reason); code != want || (out.Len() > 0) != (want == 2) {
+			if code := unarmed(e.fake.Own, &stopPayload{}, nil, liveProcess{}, reason); code != want || (out.Len() > 0) != (want == 2) {
 				t.Errorf("%s: %d %q, want %d", reason, code, out.String(), want)
 			}
 		}

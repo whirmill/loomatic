@@ -299,9 +299,10 @@ func (s *RexStream) Push(line string) {
 }
 
 // lifelineScript becomes the command it is given, under its own pid, once it left a watcher beside it that ends that
-// command when fd 3 closes: when the stream does or, however it dies, this process. `rex events` reads no stdin and learns
-// of its closed stdout only when it next writes, on an idle server perhaps never; macOS has no parent-death signal.
-const lifelineScript = `(read -r _ <&3; kill $$) >/dev/null 2>&1 & exec "$@" 3<&-`
+// command when fd 3 closes with no line on it: once this process died, however. `rex events` reads no stdin and learns of its
+// closed stdout only when it next writes, on an idle server perhaps never; macOS has no parent-death signal. A line
+// (disarm) ends the watcher alone.
+const lifelineScript = `(read -r _ <&3 || kill $$) >/dev/null 2>&1 & exec "$@" 3<&-`
 
 // NewRexStream opens the stream with binary (route before the command); probe is a rex call that shows on the
 // stream, made until it carries a first line within StreamReadyS.
@@ -445,6 +446,13 @@ func (s *RexStream) Follow(blocks []string) bool {
 // WakeOn lets waker end a Next at once (with no event).
 func (s *RexStream) WakeOn(waker *Waker) { s.waker = waker }
 
+// disarm ends the lifeline's watcher, which then signals nothing: once this process reaps the command itself, its pid may be
+// another process's.
+func (s *RexStream) disarm() {
+	s.alive.Write([]byte("\n"))
+	s.alive.Close()
+}
+
 // Close ends the stream: SIGTERM, then SIGKILL after 5 s; once reaped, its pipe closed and its reader ended. Only
 // the first of concurrent Closes stops it; the others return at once.
 func (s *RexStream) Close() {
@@ -460,7 +468,7 @@ func (s *RexStream) Close() {
 		<-s.reading
 	}()
 	process := s.command.Process
-	s.alive.Close() // before it is reaped: its watcher signals its pid
+	s.disarm()
 	process.Signal(unix.SIGTERM)
 	done := make(chan struct{})
 	go func() { s.command.Wait(); close(done) }()

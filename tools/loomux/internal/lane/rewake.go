@@ -106,17 +106,19 @@ func RewakeMain(argv []string) (code int) {
 		return 0
 	}
 	if !rewakeDue(who) {
+		os.Remove(unarmedStamp(who)) // nothing is left unfollowed: the next lanes' failure is news
 		return 0
 	}
 	rows, ok := processRows()
 	claude := claudeAbove(rows, int64(os.Getpid()))
 	if !ok {
-		return unarmed(who, payload, "ps does not answer, so nothing could tell which Claude Code to wake")
+		return unarmed(who, payload, nil, claude, "ps does not answer, so nothing could tell which Claude Code to wake")
 	}
 	if claude.pid == 0 {
-		return unarmed(who, payload, "no Claude Code runs right above this command, so it has none to wake")
+		return unarmed(who, payload, rows, claude, "no Claude Code runs right above this command, so it has none to wake")
 	}
 	if m := LiveListener(who); m != nil && m.consumer.same(claude) || mineWatched(rows, who, claude, payload) {
+		os.Remove(unarmedStamp(who))
 		return 0
 	}
 	r.out, r.until, r.end = rewakeOut(), until, make(chan struct{})
@@ -125,7 +127,7 @@ func RewakeMain(argv []string) (code int) {
 		return code
 	}
 	if refusal := asLane(err); refusal != nil && !r.armed {
-		return unarmed(who, payload, refusal.Message)
+		return unarmed(who, payload, rows, claude, refusal.Message)
 	}
 	fmt.Fprintf(stderr, "%s %s: %s\n", Tool, RewakeCommand, errText(err)) // with exit 0 the model does not get it
 	return 0
@@ -136,10 +138,22 @@ var numbers = regexp.MustCompile(`[0-9]+`)
 
 // unarmed tells the session once why the wait for its lanes could not start, and what to run instead: rewakeExit. It says
 // nothing (0) when something else armed here follows them all (that fallback, once it runs), for a reason told less than
-// stopGuardQuietS ago, or when it could not remember having told it. A watch --mine that started since (watchArmed), or any
-// wait seen here, ends that quiet time: once it is over the lanes are followed by nothing again.
-func unarmed(who string, payload *stopPayload, reason string) int {
-	if len(uncoveredLanes(who, payload)) == 0 {
+// stopGuardQuietS ago, or when it could not remember having told it. That quiet time ends once the lanes were followed (by
+// this wait, a watch --mine that started since, or any wait a hook sees) or none was due: a failure after that is news.
+// Only what claude runs follows them for it, when it is known: what an earlier session left wakes nobody here.
+func unarmed(who string, payload *stopPayload, rows map[int64]processRow, claude liveProcess, reason string) int {
+	wakes := func(pid int64) bool {
+		if claude.pid == 0 {
+			return true
+		}
+		now, ok := processRows() // it may have started since rows were read
+		if !ok {
+			now = rows
+		}
+		_, below := startedBelow(now, pid, claude.pid)
+		return below
+	}
+	if len(uncoveredLanes(who, payload, wakes)) == 0 {
 		os.Remove(unarmedStamp(who))
 		return 0
 	}

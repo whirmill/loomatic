@@ -264,6 +264,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	if args.rewake != nil {
 		args.rewake.armed = true
+		os.Remove(unarmedStamp(who)) // why it could not is news again
 	}
 	up()
 	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {
