@@ -193,6 +193,14 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	repo := fixtureRepo(t)
 	home := tempHome(t)
 	root := filepath.Join(home, ".claude")
+	claude := filepath.Join(tempHome(t), "2.1.358/claude") // the pinned Claude Code, as an explicit install links it
+	writeFile(t, claude, []byte("#!/bin/sh\n"), 0o755)
+	if err := os.MkdirAll(filepath.Join(home, ".local/bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(claude, filepath.Join(home, ".local/bin/claude")); err != nil {
+		t.Fatal(err)
+	}
 	custom := py.NewObject("theme", "dark",
 		"hooks", py.NewObject("Stop", []any{py.NewObject("hooks", []any{py.NewObject("type", "command", "command", "local-notify")})}),
 		"env", py.NewObject("LOCAL_ONLY", "yes", "ANTHROPIC_API_KEY", "opaque-fixture",
@@ -227,14 +235,22 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	}
 	guardGroup := py.NewObject("matcher", "^Bash$", "hooks", []any{py.NewObject("type", "command", "command", guard,
 		"timeout", int64(10))})
-	stop, err := hconfig.StopGuardCommand(home)
+	rewake, err := hconfig.RewakeCommand(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopGroup := py.NewObject("hooks", []any{py.NewObject("type", "command", "command", stop, "timeout", int64(10))})
+	after, err := hconfig.RewakeAfterLaneCommand(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := func(command string) []any { // the exact entry: above `lane rewake`'s own 240 min
+		return []any{py.NewObject("type", "command", "command", command, "asyncRewake", true, "timeout", int64(14700))}
+	}
+	rewakeGroup := py.NewObject("hooks", waits(rewake))
 	baseline := claudeBaseline(t, repo)
 	want := merged(t, custom, baseline).Set("hooks", py.NewObject("Stop",
-		append(slices.Clone(py.Iter(py.Dict(custom.Value("hooks")).Value("Stop"))), stopGroup),
+		append(slices.Clone(py.Iter(py.Dict(custom.Value("hooks")).Value("Stop"))), rewakeGroup),
+		"SessionStart", []any{rewakeGroup}, "PostToolUse", []any{py.NewObject("matcher", "^Bash$", "hooks", waits(after))},
 		"PreToolUse", []any{notify.Value("PreToolUse"), guardGroup}, "Notification", []any{notify.Value("Notification")}))
 	if !py.Equal(first, want) {
 		t.Fatalf("settings %s", py.Repr(first))
@@ -271,7 +287,7 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	if !reflect.DeepEqual(before, snapshotPaths(t, targets)) {
 		t.Fatal("a repeat rewrote a file")
 	}
-	if writes, err := claudecfg.Plan(repo, home, nil, nil); err != nil || len(writes) > 0 {
+	if writes, err := claudecfg.Plan(repo, home, nil, nil, claudecfg.ProbeNever); err != nil || len(writes) > 0 {
 		t.Fatalf("plans %v %v", writes, err)
 	}
 	for name, body := range protected {
@@ -307,11 +323,61 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 		return nil
 	})
 	// No interpreter link either: the installer records none since the managed CPython retired (#311).
-	expected := []string{".local/state/loomatic/installed.json"}
+	expected := []string{".local/bin/claude", ".local/state/loomatic/installed.json"}
 	slices.Sort(written)
 	if !reflect.DeepEqual(written, expected) {
 		t.Fatalf("~/.local %v", written)
 	}
+}
+
+// The Claude plan asks the claude on PATH and home's loomux what they are only in a sync that writes the account's own
+// home, once each; a check, a dry run and a sync of another home run neither.
+func TestOnlyASyncOfTheAccountsOwnHomeRunsTheProgramsItAsks(t *testing.T) {
+	home, bin := tempHome(t), tempHome(t)
+	log := filepath.Join(bin, "asked")
+	says := func(path, answer string) {
+		writeFile(t, path, []byte("#!/bin/sh\necho \"${0##*/} $*\" >> '"+log+"'\n"+answer+"\n"), 0o755)
+	}
+	says(filepath.Join(bin, "claude"), "echo '2.1.358 (Claude Code)'")
+	says(filepath.Join(home, hconfig.Loomux), "exit 0")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	settings := filepath.Join(home, ".claude/settings.json")
+	step := func(name string, own, dryRun bool, run func(a *testApp) error, asked string, rewake bool) *testApp {
+		t.Helper()
+		os.Remove(log)
+		a := newTestApp(t, fixtureRepo(t), home, dryRun, nil)
+		if a.userHome = filepath.Join(home, "elsewhere"); own {
+			a.userHome = home
+		}
+		if err := run(a); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, _ := os.ReadFile(log); string(got) != asked {
+			t.Errorf("%s: it ran %q, not %q", name, got, asked)
+		}
+		if got := fileExists(settings) && strings.Contains(string(readFile(t, settings)), "lane rewake --claude"); got != rewake {
+			t.Errorf("%s: rewake hooks %v", name, got)
+		}
+		return a
+	}
+	check := func(a *testApp) error {
+		if problems := a.CustomComponentProblems(CustomKinds["sync_claude"], "claude"); len(problems) > 0 {
+			return errors.New(strings.Join(problems, "; "))
+		}
+		return nil
+	}
+	install := func(a *testApp) error { return a.ApplyInstall([]string{"claude"}, true) }
+	const both = "claude --version\nloomux --as=lane rewake --claude\n"
+	step("another home's sync", false, false, install, "", false)
+	step("a check", true, false, check, "", false)
+	step("a dry run", true, true, install, "", false)
+	step("the own home's sync", true, false, install, both, true)
+	step("a check with the hooks", true, false, check, "", true)
+	if a := step("a dry run with the hooks", true, true, install, "", true); strings.Contains(a.out.String(), settings) {
+		t.Errorf("a dry run of a synced home plans its settings again: %s", a.out)
+	}
+	step("another home's sync with the hooks", false, false, install, "", false) // nobody says that they still work
 }
 
 func TestClaudeDryRunAndInvalidSettingsWriteNothing(t *testing.T) {

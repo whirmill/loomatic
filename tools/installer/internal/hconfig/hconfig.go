@@ -348,12 +348,12 @@ func BgGuardCommand(home string) (string, error) {
 		`) ;; *) exit 0;; esac; printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
 }
 
-// StopGuardCommand is Claude Code's turn-end guard (Stop, #556): a POSIX sh gate returns at once, spawning nothing of
-// loomux, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the loomux binary, and in a worker or advisor
-// lane (LOOMATIC_LANE set, and its start record not a coordinator lane's: `"orchestrate": true`, as `lane start` writes
-// it; loomux checks the record again); otherwise `lane stop-guard --claude` reads the payload and blocks the stop once
-// when an open lane of the pane has no wait or watch armed. It always exits 0, silent on stderr: a guard that fails, or
-// that Claude Code cancels at the hook's timeout, lets the stop through.
+// StopGuardCommand is the turn-end guard (Stop, #556) of a Claude Code without the rewake hooks (LoomuxHooks): a POSIX sh
+// gate returns at once, spawning nothing of loomux, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the
+// loomux binary, and in a worker or advisor lane (LOOMATIC_LANE set, and its start record not a coordinator lane's:
+// `"orchestrate": true`, as `lane start` writes it; loomux checks the record again); otherwise `lane stop-guard
+// --claude` reads the payload and blocks the stop once when an open lane of the pane has no wait or watch armed. It always
+// exits 0, silent on stderr: a guard that fails, or that Claude Code cancels at the hook's timeout, lets the stop through.
 func StopGuardCommand(home string) (string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
@@ -362,8 +362,70 @@ func StopGuardCommand(home string) (string, error) {
 	return stopGuardGate(paths[0]) + ` || exit 0; '` + paths[0] + `' --as=lane stop-guard --claude 2>/dev/null; exit 0`, nil
 }
 
-// stopGuardGate is the shell test a turn-end guard passes before it runs loomux: inside Rex or Herdr, the binary
-// installed, and a root or a coordinator lane.
+// RewakeTimeout is the asyncRewake hooks' timeout in seconds: above the 240 min after which `lane rewake` ends by itself,
+// so that it, not Claude Code's silent kill, ends the wait.
+const RewakeTimeout = 14700
+
+// RewakeCommand is Claude Code's asyncRewake hook (Stop and SessionStart, #588): behind the turn-end guard's gate, `lane
+// rewake --claude` waits in the background for the events of the pane's lanes, and its exit 2 wakes the session with what
+// it wrote on stderr. The shell becomes loomux (exec): Claude Code kills only the hook's own process at the timeout, and a
+// shell above would leave the wait orphaned. Its stderr is the message, so it is never redirected.
+func RewakeCommand(home string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	return stopGuardGate(paths[0]) + ` || exit 0; exec '` + paths[0] + `' ` + RewakeArgs, nil
+}
+
+// RewakeArgs is how the hooks run it; loomux finds its installed hook by these words (lane's rewakeHook).
+const RewakeArgs = "--as=lane rewake --claude"
+
+// RewakeAfterLaneCommand is RewakeCommand for PostToolUse on the shell tool (#589): the wait starts within the turn that
+// started or sent to a lane, which may go on for long. The hook sees every shell call, so sh itself drops the others: the
+// payload names neither command, and no loomux starts. (In loomux that filter would cost a process per call.) A payload
+// that only quotes one starts a wait that ends at once, or that the turn's end would start. The payload is read by then,
+// so `lane rewake` gets an empty stdin: what it reads there, the background tasks, only a Stop payload has.
+func RewakeAfterLaneCommand(home string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	return stopGuardGate(paths[0]) + ` || exit 0; i=$(cat); case $i in *'lane start'*|*'lane send'*) ;; *) exit 0;; esac; ` +
+		`exec '` + paths[0] + `' ` + RewakeArgs + ` </dev/null`, nil
+}
+
+// rewakeHooks is Claude Code's asyncRewake groups: a wait at each turn's end, at each session's start (a wait dies with its
+// session: a resumed one, or a new one in the pane, starts its own; whatever the source, one that already waits keeps its
+// wait) and after a lane start or send.
+func rewakeHooks(home string) (Hooks, error) {
+	wait, err := RewakeCommand(home)
+	if err != nil {
+		return nil, err
+	}
+	after, err := RewakeAfterLaneCommand(home)
+	if err != nil {
+		return nil, err
+	}
+	rewake := func(command string) []any {
+		return []any{py.NewObject("type", "command", "command", command, "asyncRewake", true, "timeout", int64(RewakeTimeout))}
+	}
+	return py.NewObject("Stop", py.NewObject("hooks", rewake(wait)), "SessionStart", py.NewObject("hooks", rewake(wait)),
+		"PostToolUse", py.NewObject("matcher", "^Bash$", "hooks", rewake(after))), nil
+}
+
+// HoldsRewake is whether a Claude Code settings object holds the current Stop entry of rewakeHooks.
+func HoldsRewake(settings *py.Object, home string) (bool, error) {
+	waits, err := rewakeHooks(home)
+	if err != nil {
+		return false, err
+	}
+	groups, _ := py.Get(asDictOrNil(settings.Value("hooks")), "Stop").([]any)
+	return slices.ContainsFunc(groups, func(group any) bool { return py.Equal(group, waits.Value("Stop")) }), nil
+}
+
+// stopGuardGate is the shell test a turn-end hook (a guard, or the rewake) passes before it runs loomux: inside Rex or
+// Herdr, the binary installed, and a root or a coordinator lane.
 func stopGuardGate(loomux string) string {
 	return `{ [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` + executable(loomux) + ` && { [ -z "` + LaneSet +
 		`" ] || grep -qE '"orchestrate":[[:space:]]*true' ` +
@@ -387,8 +449,10 @@ func AgyStopGuardCommand(home string) (string, error) {
 
 // LoomuxHooks is Claude Code's loomux groups, owned together so that no sync of one drops the other (DropHookMatching
 // keeps only the commands it is given): the root notifier's (NotifyHooks), the background-launch guard, PreToolUse on
-// Bash, beside the notifier's PreToolUse group, and the turn-end guard, Stop (StopGuardCommand).
-func LoomuxHooks(home string) (Hooks, error) {
+// Bash, beside the notifier's PreToolUse group, and what follows the pane's lanes: with rewake (a Claude Code that has it,
+// claudecfg.RewakeFloor) the asyncRewake groups (rewakeHooks), else the turn-end guard, Stop (StopGuardCommand), which they
+// replace: it blocked a stop to ask for the wait that they start.
+func LoomuxHooks(home string, rewake bool) (Hooks, error) {
 	notify, err := NotifyHooks(home)
 	if err != nil {
 		return nil, err
@@ -397,13 +461,24 @@ func LoomuxHooks(home string) (Hooks, error) {
 	if err != nil {
 		return nil, err
 	}
-	stop, err := StopGuardCommand(home)
+	hooks := py.NewObject(
+		"PreToolUse", []any{notify.Value("PreToolUse"), py.NewObject("matcher", "^Bash$", "hooks", []any{hook(guard)})},
+		"Notification", notify.Value("Notification"))
+	if !rewake {
+		stop, err := StopGuardCommand(home)
+		if err != nil {
+			return nil, err
+		}
+		return hooks.Set("Stop", py.NewObject("hooks", []any{hook(stop)})), nil
+	}
+	waits, err := rewakeHooks(home)
 	if err != nil {
 		return nil, err
 	}
-	return py.NewObject(
-		"PreToolUse", []any{notify.Value("PreToolUse"), py.NewObject("matcher", "^Bash$", "hooks", []any{hook(guard)})},
-		"Notification", notify.Value("Notification"), "Stop", py.NewObject("hooks", []any{hook(stop)})), nil
+	for _, event := range waits.Keys() {
+		hooks.Set(event, waits.Value(event))
+	}
+	return hooks, nil
 }
 
 // SafeTarget refuses symlinks on the way to path; allowedLink ("" for none) admits links resolving inside it.
@@ -492,8 +567,9 @@ func Pending(desired []Write) []Write {
 	return out
 }
 
-// quotedPath is a single-quoted absolute path in a hook command, as every sync quoted the paths it wrote.
-var quotedPath = regexp.MustCompile(`'(/[^'\s]*)'`)
+// quotedPath is a single-quoted absolute path in a hook command, as every sync quoted the paths it wrote (quotedPaths: a
+// home may hold spaces).
+var quotedPath = regexp.MustCompile(`'(/[^'\r\n]*)'`)
 
 // ScriptMention is how any command running path names it, however it spells the home: its last two parts.
 func ScriptMention(path string) string {
