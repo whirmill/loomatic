@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whirmill/loomatic/tools/installer/internal/py"
+	"github.com/whirmill/loomatic/tools/installer/internal/pkglists"
 )
 
 // Deps is what a probe reads from its process.
@@ -137,22 +137,8 @@ func run(argv []string, env []string, dir string, timeout time.Duration) result 
 	return out
 }
 
-// misePin is key's version in repo's installer/mise.toml (a plain entry, or a table's version).
-func misePin(repo, key string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(repo, "installer/mise.toml"))
-	if err != nil {
-		return "", err
-	}
-	table, err := py.LoadsTOML(string(data))
-	if err != nil {
-		return "", err
-	}
-	entry := py.Dict(table.Value("tools")).Value(key)
-	if object, ok := entry.(*py.Object); ok {
-		return py.Str(object.Value("version")), nil
-	}
-	return py.Str(entry), nil
-}
+// misePin is pkglists.MisePin.
+func misePin(repo, key string) (string, error) { return pkglists.MisePin(repo, key) }
 
 // wholeFlag reports flag appears in text not preceded or followed by a word character or "-"
 // (`(?<![\w-])flag(?![\w-])`).

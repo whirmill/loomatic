@@ -21,11 +21,19 @@ const rewakeHook = "--as=lane rewake --claude"
 // rewokenSend is what a printed send command adds for a lane whose events reach the caller by themselves.
 const rewokenSend = " --no-wait (its events reach you by themselves: arm no wait)"
 
+// rewokenCaller is the field of a forwarded command's caller that says rewakeHooked of it. A machine of an older version
+// ignores it, and prints the lines that ask for a wait.
+const rewokenCaller = "rewoken"
+
 // rewakeHooked is whether the caller is a Claude Code that the managed hook wakes: a command of its own (CLAUDECODE, and no
-// other harness's session below it) inside Rex or Herdr, as the hook's gate asks, with the hook installed.
+// other harness's session below it) inside Rex or Herdr, as the hook's gate asks, with the hook installed. In a command
+// another machine forwarded here, what that machine says of its caller.
 func rewakeHooked() bool {
-	if Forwarded != nil || os.Getenv("CLAUDECODE") != "1" || os.Getenv("CODEX_THREAD_ID") != "" ||
-		os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" || os.Getenv("REX_BLOCK") == "" && os.Getenv("HERDR_ENV") != "1" {
+	if Forwarded != nil {
+		return Forwarded.Caller.Value(rewokenCaller) == true
+	}
+	if os.Getenv("CLAUDECODE") != "1" || os.Getenv("CODEX_THREAD_ID") != "" || os.Getenv("ANTIGRAVITY_CONVERSATION_ID") != "" ||
+		os.Getenv("REX_BLOCK") == "" && os.Getenv("HERDR_ENV") != "1" {
 		return false
 	}
 	return rewakeInstalled()
@@ -57,20 +65,38 @@ func rewakeInstalled() bool {
 // rewoken is whether the events of every one of lanes reach the caller by themselves: its hook is there, and each is an
 // open lane of its own, the only ones that hook follows. False for no lane.
 func rewoken(lanes ...string) bool {
-	if len(lanes) == 0 || !rewakeHooked() {
+	return len(lanes) > 0 && rewakeHooked() && !slices.ContainsFunc(lanes, func(lane string) bool { return !callersOwn(lane, true) })
+}
+
+// rewokenOnceUp is rewoken for a lane that the caller has just started: its harness may still wait at a dialog.
+func rewokenOnceUp(lane string) bool { return rewakeHooked() && callersOwn(lane, false) }
+
+// callersOwn is whether lane is an open lane of the caller's, as `lane rewake` counts them (MineLanes), here or, in a
+// command another machine forwarded, on this machine for that caller; up: its harness must be up.
+func callersOwn(lane string, up bool) bool {
+	if !LaneName.MatchString(lane) {
 		return false
 	}
-	who := []string{DeliveryCaller(nil)}
-	return !slices.ContainsFunc(lanes, func(lane string) bool {
-		if !LaneName.MatchString(lane) {
-			return true
+	who := DeliveryCaller(nil)
+	if pointer := Pointer(lane); pointer != nil {
+		return Forwarded == nil && mineOf(pointer, []string{who})
+	}
+	record := StartRecord(lane)
+	if record == nil {
+		return false
+	}
+	record = record.Copy()
+	if Forwarded != nil {
+		if record.Str("coordinator_machine") != Forwarded.Machine() {
+			return false
 		}
-		if pointer := Pointer(lane); pointer != nil {
-			return !mineOf(pointer, who)
-		}
-		record := StartRecord(lane)
-		return record == nil || !mineHere(record, who)
-	})
+		who = Forwarded.Coordinator()
+		record.Delete("coordinator_machine")
+	}
+	if !up {
+		record.Delete("starting")
+	}
+	return mineHere(record, []string{who})
 }
 
 // claudeWaits is how a notice for a pane whose harness it does not know tells a Claude Code there to wait: by hand, or only

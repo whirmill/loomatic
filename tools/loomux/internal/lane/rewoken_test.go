@@ -97,12 +97,173 @@ func TestACallerIsRewokenOnlyByTheInstalledHookAndOnlyForItsOwnLanes(t *testing.
 				}
 			})
 		}
-		Forwarded = &Envelope{}
+	})
+}
+
+// A command another machine forwarded here: what that machine says of its caller, for the lanes that caller has here.
+func TestAForwardedCallerIsRewokenAsItsMachineSaysAndForItsOwnLanesHere(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		for lane, item := range map[string][2]string{"lane-a": {"mac", "w9:p1"}, "lane-m": {"box3", "w9:p1"}, "lane-p": {"mac", "w9:p2"},
+			"lane-h": {"", e.fake.Own}} {
+			e.lane(lane, "working")
+			e.updateStart(lane, func(data *jsonvalue.Object) {
+				data.Set("coordinator", item[1])
+				if item[0] != "" {
+					data.Set("coordinator_machine", item[0])
+				}
+			})
+		}
+		claudeCaller(t, e, stopEntries(rewakeEntry)) // never what this machine's own environment says
+		if !callerObject().Truthy(rewokenCaller) {
+			t.Error("the caller does not say it")
+		}
 		defer func() { Forwarded = nil }()
-		if rewoken("lane-a") {
-			t.Error("a command another machine forwarded")
+		for _, says := range []any{true, false, nil, "true"} {
+			Forwarded = &Envelope{Caller: jsonvalue.NewObject("machine", "mac", "pane", "w9:p1", rewokenCaller, says)}
+			for lane, own := range map[string]bool{"lane-a": true, "lane-m": false, "lane-p": false, "lane-h": false} {
+				if got := rewoken(lane); got != (own && says == true) {
+					t.Errorf("its machine says %v: %s %v", says, lane, got)
+				}
+			}
+		}
+		// its line on a send stays plain: the caller's machine knows what is armed there, and rewrites it (remoteCoverage)
+		Forwarded = &Envelope{Caller: jsonvalue.NewObject("machine", "mac", "pane", "w9:p1", rewokenCaller, true)}
+		if line := Coverage("lane-a", "w9:p1", e.base+"/none"); !strings.HasPrefix(line, " No wait is armed: ") {
+			t.Errorf("a forwarded send: %q", line)
+		}
+		Forwarded = nil
+		claudeSettings(t, e.base+"/home/.claude", stopEntries(guardEntry))
+		if callerObject().Has(rewokenCaller) {
+			t.Error("a caller without the hook says it")
 		}
 	})
+}
+
+func TestAnEndedWatchLooksOnlyAtTheLanesStillOpen(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		e.lane("lane-a", "working")
+		e.lane("lane-x", "working")
+		e.updateStart("lane-x", func(data *jsonvalue.Object) { data.Set("coordinator", "another-pane") })
+		claudeCaller(t, e, stopEntries(rewakeEntry))
+		LauncherBackend = e.name
+		saved := LeftWorking
+		defer func() { LeftWorking = saved }()
+		for _, c := range []struct {
+			lanes []string
+			woken bool
+		}{{[]string{"gone-b", "lane-a"}, true}, {[]string{"lane-a"}, true}, {[]string{"lane-a", "lane-x"}, false},
+			{[]string{"lane-a", "w1:p2"}, false}, {[]string{"gone-b"}, false}} {
+			for _, message := range []string{"", "Re-arm: lane watch lane-a --timeout-min 5"} {
+				LeftWorking = message == ""
+				want := ""
+				if e.name == "rex" {
+					if want = noNetMark; c.woken {
+						want = "When your lanes block or end, this session's rewake hook tells you by itself: arm no wait"
+					}
+				}
+				if line := watchGap(message, c.lanes); !strings.Contains(line, want) || (want == "") != (line == "") {
+					t.Errorf("%v, %q: %q", c.lanes, message, line)
+				}
+			}
+		}
+	})
+}
+
+func TestARerouteThatSentNoPromptPrintsARewokenCallersSendWithNoWait(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
+			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
+		checks := e.logins()
+		saved := rerouteStart
+		defer func() { rerouteStart = saved }()
+		for lane, hooked := range map[string]bool{"sub-a": false, "sub-b": true} {
+			entry, noWait := guardEntry, ""
+			if hooked {
+				entry, noWait = rewakeEntry, " --no-wait"
+			}
+			claudeCaller(t, e, stopEntries(entry))
+			reroute := func(code int, words string) {
+				t.Helper()
+				e.updateStart(lane, func(data *jsonvalue.Object) { data.Delete("starting") }) // the dialog before it, answered
+				e.setAgent(e.fake.NamedAgent(lane), "idle")
+				if got, out, errs := e.run("reroute", lane, "--reason", "a test", "--route", "2"); got != code || !strings.Contains(out+errs, words) {
+					t.Errorf("%s: %d, not %d with %q: %s %s", lane, got, code, words, out, errs)
+				}
+			}
+			if code, out, errs := e.start(checks, lane, "--role", "coordinator"); code != 0 {
+				t.Fatalf("%s: %d %s %s", lane, code, out, errs)
+			}
+			prompt := "send its prompt again yourself (lane send " + lane + " <its prompt>" + noWait + ")\n"
+			reroute(0, lane+" restarted; it had no brief from lane brief: "+prompt)
+			rerouteStart = func(p *parsed, args *StartArgs) (int, error) { // it stops at a startup dialog, its record still starting
+				if code, err := saved(p, args); code != 0 || err != nil {
+					t.Fatal(code, err)
+				}
+				UpdateRecord(StatePath(lane, ".lane"), func(data *jsonvalue.Object) bool { data.Set("starting", true); return true }, false, nil)
+				return 0, FailCode(3, "a startup dialog")
+			}
+			reroute(3, "then "+prompt)
+			if code, out, errs := e.run("brief", lane, "--task", briefTask(t, e.base), "--read-only"); code != 0 {
+				t.Fatalf("brief %s: %d %s %s", lane, code, out, errs)
+			}
+			reroute(3, "then resend its brief with the restart note: lane send "+lane+" --brief"+noWait+"\n")
+			rerouteStart = saved
+		}
+	})
+}
+
+// rewokenThere: a start, a resumed one, a brief, a send and the status of lanes on another machine, whose lines that
+// machine writes, by a Claude Code here (config: its user directory) without the hook and with it.
+func rewokenThere(t *testing.T, lane func([]string, ...string) laneRun, cwd, task, config string, env ...string) {
+	t.Helper()
+	os.WriteFile(task, []byte("## Objective\n\nFix it.\n\n## Acceptance\n\nIt works.\n"), 0o644)
+	const only = "arm no wait (lane watch --mine only if lane rewake reports that it cannot arm)"
+	for name, hooked := range map[string]bool{"fwd-g": false, "fwd-h": true} {
+		entry := guardEntry
+		if hooked {
+			entry = rewakeEntry
+		}
+		claudeSettings(t, config, stopEntries(entry))
+		run := func(args ...string) laneRun {
+			t.Helper()
+			done := lane(args, append(env, "CLAUDECODE=1")...)
+			if done.code != 0 {
+				t.Fatalf("%v: %s", args, done)
+			}
+			return done
+		}
+		asks(t, "start there", hooked, run("start", name, "--kind", "claude", "--machine", "box2", "--cwd", cwd).stdout,
+			[]string{"lane send " + name + " --brief\n"},
+			[]string{"lane send " + name + " --brief --no-wait (its events reach you by themselves: arm no wait)\n"})
+		asks(t, "resumed start there", hooked, run("start", name+"-r", "--kind", "claude", "--machine", "box2", "--cwd", cwd, "--resume",
+			"s-1").stdout, []string{"then arm a wait or watch on it (lane watch " + name + "-r)"},
+			[]string{"next: check the model line above; its events reach you by themselves: arm no wait\n"})
+		asks(t, "brief there", hooked, run("brief", name, "--task", task, "--read-only").stdout,
+			[]string{"next: lane send " + name + " --brief --timeout-min <n> (Claude Code: its own run_in_background"},
+			[]string{"next: lane send " + name + " --brief --no-wait (its events reach you by themselves: arm no wait)\n"})
+		asks(t, "send there", hooked, run("send", name, "go", "--no-wait").stdout,
+			[]string{" No wait is armed: lane wait " + name + ", or lane watch."}, []string{" Its events reach you by themselves: " + only + "."})
+		status := run("status")
+		var warned []string
+		for _, line := range splitLines(status.stdout) {
+			if strings.Contains(line, "warning: "+name+" is ") {
+				warned = append(warned, line)
+			}
+		}
+		// working or idle, as the fake harness there got to: today's warning names a wait to arm in both
+		asks(t, "status there", hooked, strings.Join(warned, "\n"), []string{"arm", "lane wait " + name}, []string{name + " is "})
+	}
+}
+
+func TestAHerdrMachinesLinesAskARewokenClaudeCodeForNoWait(t *testing.T) {
+	f := newForward(t)
+	rewokenThere(t, f.lane, f.worktree, f.base+"/task.md", f.base+"/home/.claude", "HERDR_ENV=1")
+}
+
+func TestARexHostsLinesAskARewokenClaudeCodeForNoWait(t *testing.T) {
+	r := newForwardedRex(t)
+	rewokenThere(t, r.lane, r.cwd, r.tmp+"/task.md", r.home+"/.claude")
 }
 
 // armsAWait are the words of every line that asks for one.

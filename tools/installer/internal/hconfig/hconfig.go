@@ -557,8 +557,9 @@ func Pending(desired []Write) []Write {
 	return out
 }
 
-// quotedPath is a single-quoted absolute path in a hook command, as every sync quoted the paths it wrote.
-var quotedPath = regexp.MustCompile(`'(/[^'\s]*)'`)
+// quotedPath is a single-quoted absolute path in a hook command, as every sync quoted the paths it wrote (quotedPaths: a
+// home may hold spaces).
+var quotedPath = regexp.MustCompile(`'(/[^'\r\n]*)'`)
 
 // ScriptMention is how any command running path names it, however it spells the home: its last two parts.
 func ScriptMention(path string) string {

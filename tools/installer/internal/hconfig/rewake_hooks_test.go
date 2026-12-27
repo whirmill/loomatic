@@ -10,7 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/whirmill/loomatic/tests/gokit"
 	"github.com/whirmill/loomatic/tools/installer/internal/claudecfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -86,6 +88,35 @@ func TestAClaudeSyncReplacesTheStopGuardWithTheRewakeHooks(t *testing.T) {
 	}
 }
 
+// A home with a space in its path: what one sync wrote is still known as managed, and replaced, by the next.
+func TestTheGuardAndTheRewakeHooksReplaceEachOtherInAHomeWithASpace(t *testing.T) {
+	home := filepath.Join(newHygiene(t).home, "Jane Doe")
+	settings := filepath.Join(home, ".claude/settings.json")
+	guard, rewake := must(hconfig.StopGuardCommand(home)), must(hconfig.RewakeCommand(home))
+	after := must(hconfig.RewakeAfterLaneCommand(home))
+	for _, step := range []struct {
+		version string
+		want    map[string][][]string
+	}{
+		{"2.1.357", map[string][][]string{"Stop": {{"", guard}}}},
+		{"2.1.358", map[string][][]string{"Stop": {{"", rewake}}, "SessionStart": {{"", rewake}}, "PostToolUse": {{"^Bash$", after}}}},
+		{"2.1.357", map[string][][]string{"Stop": {{"", guard}}}},
+	} {
+		installedClaude(t, home, step.version)
+		syncTwice(t, home, "claude")
+		for _, event := range []string{"Stop", "SessionStart", "PostToolUse"} {
+			if got := matcherGroups(t, settings, event); !reflect.DeepEqual(got, step.want[event]) {
+				t.Errorf("%s: %s %q", step.version, event, got)
+			}
+		}
+	}
+	// another quoted program beside the managed one is the user's edit, however it is spelled
+	edited := "'/opt/my tools/log' && '" + filepath.Join(home, hconfig.Loomux) + "' --as=lane rewake --claude"
+	if got := hconfig.HookInvocation(edited, []string{filepath.Join(home, hconfig.Loomux)}, home); got != "edited" {
+		t.Errorf("%q: %q", edited, got)
+	}
+}
+
 func TestTheRewakeHooksNeedAClaudeCodeTheyWereTriedOn(t *testing.T) {
 	home, repo := newHygiene(t).home, t.TempDir()
 	pin := func(text string) {
@@ -97,21 +128,38 @@ func TestTheRewakeHooksNeedAClaudeCodeTheyWereTriedOn(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const pinned = `"aqua:anthropics/claude-code" = "2.1.358"`
+	bin := filepath.Join(home, "elsewhere/bin")
+	environ := func(key string) (string, bool) {
+		return map[string]string{"PATH": bin + ":" + gokit.SystemPath(), "REX_BLOCK": "block:1", "SECRET": "x"}[key], true
+	}
 	check := func(name string, want bool) {
 		t.Helper()
-		if got, err := claudecfg.Rewakes(repo, home); err != nil || got != want {
+		if got, err := claudecfg.Rewakes(repo, home, environ); err != nil || got != want {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
 	}
+	says := func(body string) { executable(t, filepath.Join(bin, "claude"), "#!/bin/sh\n"+body+"\n") }
+	// no ~/.local/bin/claude: what the claude on PATH says, never the pin alone
+	pin(pinned)
+	check("no claude at all", false)
 	for version, want := range map[string]bool{"2.1.358": true, "2.1.357": false, "2.1.1000": true, "2.10.0": true,
-		"3.0.0": true, "1.9.999": false, "latest": false} { // none installed: the version an explicit install brings
-		pin(`"aqua:anthropics/claude-code" = "` + version + `"`)
-		check("pinned "+version, want)
+		"3.0.0": true, "1.9.999": false, "": false, "v2.1.358": false, "error 2.1.358": false} {
+		says(`[ "$*" = --version ] && [ -z "$REX_BLOCK$SECRET" ] && [ "$HOME" = '` + home + `' ] && echo '` + version + ` (Claude Code)'`)
+		check("on PATH "+version, want)
 	}
-	pin("")
-	check("no pin", false)
-	pin(`"aqua:anthropics/claude-code" = "2.1.358"`)
-	for version, want := range map[string]bool{"2.1.357": false, "2.1.359": true} { // what is installed, never the pin
+	says("echo '2.1.358 (Claude Code)'; exit 1")
+	check("on PATH, failing", false)
+	says("echo '2.1.358 (Claude Code)'")
+	for text, want := range map[string]bool{pinned: true, `"aqua:anthropics/claude-code" = { version = "2.1.358", os = ["macos"] }`: true,
+		`"aqua:anthropics/claude-code" = { version = "2.1.357" }`: false, `"aqua:anthropics/claude-code" = "2.1.357"`: false,
+		`"aqua:anthropics/claude-code" = "latest"`: false, "": false} {
+		pin(text)
+		check("pinned "+text, want)
+	}
+	pin(pinned)
+	for version, want := range map[string]bool{"2.1.357": false, "2.1.359": true} { // what is linked, never the PATH's
+		says("echo '" + map[bool]string{true: "2.1.357", false: "2.1.359"}[want] + "'")
 		installedClaude(t, home, version)
 		check("installed "+version, want)
 		native := filepath.Join(home, ".local/share/claude/versions", version) // the native installer's: a file
@@ -125,6 +173,17 @@ func TestTheRewakeHooksNeedAClaudeCodeTheyWereTriedOn(t *testing.T) {
 	check("a version its path does not name", false)
 	linkedClaude(t, home, filepath.Join(home, "gone/2.1.358/claude"))
 	check("a broken link", false)
+}
+
+func TestAClaudeCodeThatDoesNotAnswerKeepsTheGuard(t *testing.T) {
+	home := newHygiene(t).home
+	bin := filepath.Join(home, "elsewhere/bin")
+	executable(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho '2.1.358 (Claude Code)'\nexec sleep 60\n")
+	began := time.Now()
+	got, err := claudecfg.Rewakes(fixtureRepo(t), home, func(string) (string, bool) { return bin + ":" + gokit.SystemPath(), true })
+	if took := time.Since(began); got || err != nil || took > 20*time.Second {
+		t.Errorf("%v %v after %v", got, err, took)
+	}
 }
 
 // wakingLoomux is a loomux whose `lane rewake` has something to tell; its log is what it was run with, and its process.

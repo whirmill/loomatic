@@ -160,7 +160,7 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 	if err != nil {
 		return nil, err
 	}
-	rewake, err := Rewakes(repo, home)
+	rewake, err := Rewakes(repo, home, environ)
 	if err != nil {
 		return nil, err
 	}
@@ -192,12 +192,21 @@ const RewakeFloor = "2.1.358"
 // miseKey is Claude Code's key in installer/mise.toml.
 const miseKey = "aqua:anthropics/claude-code"
 
-// versionPart is a version that is a directory or file name of an install's path (mise's, the native installer's).
-var versionPart = regexp.MustCompile(`/([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)`)
+// versionPart is a version that is a directory or file name of an install's path (mise's, the native installer's);
+// versionSaid what `claude --version` begins with.
+var (
+	versionPart = regexp.MustCompile(`/([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)`)
+	versionSaid = regexp.MustCompile(`^\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`)
+)
+
+// probeTimeout bounds each program that the plan asks something of.
+const probeTimeout = 5 * time.Second
 
 // Rewakes is whether home's Claude Code is RewakeFloor or newer: the version ~/.local/bin/claude leads to (a
-// configuration-only sync leaves an older one in place), false when its path names none; without that link, the pinned one.
-func Rewakes(repo, home string) (bool, error) {
+// configuration-only sync leaves an older one in place), false when its path names none. Without that link the checkout's
+// pin is what an explicit install would bring, not what runs: the claude on environ's PATH must say that version too, and
+// where there is none, or it does not say, the answer is false.
+func Rewakes(repo, home string, environ paths.Environ) (bool, error) {
 	link := filepath.Join(home, ".local/bin/claude")
 	if _, err := os.Lstat(link); err == nil {
 		target, err := filepath.EvalSymlinks(link)
@@ -207,16 +216,18 @@ func Rewakes(repo, home string) (bool, error) {
 		found := versionPart.FindAllStringSubmatch(target, -1)
 		return len(found) > 0 && atLeast(found[len(found)-1][1], RewakeFloor), nil
 	}
-	data, err := os.ReadFile(filepath.Join(repo, pkglists.MiseConfig))
-	if err != nil {
+	pinned, err := pkglists.MisePin(repo, miseKey)
+	if err != nil || !atLeast(pinned, RewakeFloor) {
 		return false, err
 	}
-	table, err := py.LoadsTOML(string(data))
-	if err != nil {
-		return false, err
+	path, _ := lookup(environ, "PATH")
+	claude := hconfig.LookPath("claude", path)
+	if claude == "" {
+		return false, nil
 	}
-	pinned, _ := py.Dict(table.Value("tools")).Value(miseKey).(string)
-	return atLeast(pinned, RewakeFloor), nil
+	said, err := probe(home, path, claude, "--version")
+	found := versionSaid.FindStringSubmatch(said)
+	return err == nil && found != nil && atLeast(found[1], RewakeFloor), nil
 }
 
 // loomuxRewakes is whether home's loomux runs the hooks' command: outside Rex and Herdr it says nothing and exits 0. An
@@ -227,11 +238,19 @@ func loomuxRewakes(home string) bool {
 	if _, err := os.Stat(loomux); err != nil {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_, err := probe(home, "/usr/bin:/bin", loomux, strings.Fields(hconfig.RewakeArgs)...)
+	return err == nil
+}
+
+// probe is program's stdout, run for at most probeTimeout with no input and only home and path in its environment.
+func probe(home, path, program string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, loomux, strings.Fields(hconfig.RewakeArgs)...)
-	command.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
-	return command.Run() == nil
+	command := exec.CommandContext(ctx, program, args...)
+	command.Env = []string{"HOME=" + home, "PATH=" + path, "DISABLE_AUTOUPDATER=1"}
+	command.WaitDelay = time.Second // a child that holds its output
+	out, err := command.Output()
+	return string(out), err
 }
 
 // atLeast is whether version, three numbers, is floor or newer; false for any other text.

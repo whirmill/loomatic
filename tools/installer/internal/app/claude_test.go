@@ -193,6 +193,9 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	repo := fixtureRepo(t)
 	home := tempHome(t)
 	root := filepath.Join(home, ".claude")
+	elsewhere := tempHome(t) // a Claude Code of no install of this home's: the one on PATH
+	writeFile(t, filepath.Join(elsewhere, "claude"), []byte("#!/bin/sh\necho '2.1.358 (Claude Code)'\n"), 0o755)
+	t.Setenv("PATH", elsewhere+string(os.PathListSeparator)+os.Getenv("PATH"))
 	custom := py.NewObject("theme", "dark",
 		"hooks", py.NewObject("Stop", []any{py.NewObject("hooks", []any{py.NewObject("type", "command", "command", "local-notify")})}),
 		"env", py.NewObject("LOCAL_ONLY", "yes", "ANTHROPIC_API_KEY", "opaque-fixture",

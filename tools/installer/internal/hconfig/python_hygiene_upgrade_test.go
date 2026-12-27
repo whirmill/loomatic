@@ -222,6 +222,7 @@ func TestAHomeSyncedBeforeTheLaneRenameEndsWithOneManagedGroupPerEvent(t *testin
 		"Notification", []any{old["claude_permission"]}, "SessionStart", []any{engramGroup, localGroup})))
 	writeJSON(t, codex, py.NewObject("hooks", py.NewObject("PreToolUse", []any{localGroup},
 		"SessionStart", []any{old["codex_session"]})))
+	installedClaude(t, home, "2.1.358")
 	syncTwice(t, home, "claude", "orchestration", "engram-memory")
 	notify := must(hconfig.NotifyHooks(home))
 	if got := commands(t, settings); !reflect.DeepEqual(got, map[string][]string{

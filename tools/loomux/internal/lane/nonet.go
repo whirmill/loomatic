@@ -139,12 +139,16 @@ func watchGap(message string, lanes []string) string {
 	if len(lanes) > 0 && !slices.ContainsFunc(lanes, func(lane string) bool { return listenerOn(lane, Caller) == nil }) {
 		return ""
 	}
+	open := slices.DeleteFunc(slices.Clone(lanes), func(lane string) bool { // one closed meanwhile leaves no gap
+		return LaneName.MatchString(lane) && Pointer(lane) == nil && StartRecord(lane) == nil
+	})
+	woken := rewoken(open...)
 	if LeftWorking {
-		return gapLine(rewoken(lanes...))
+		return gapLine(woken)
 	}
 	for _, line := range splitLines(message) {
 		if strings.HasPrefix(line, "Re-arm: "+Tool+" watch ") {
-			return gapLine(rewoken(lanes...))
+			return gapLine(woken)
 		}
 	}
 	return ""

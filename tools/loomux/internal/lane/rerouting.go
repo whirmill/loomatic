@@ -376,12 +376,12 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 	if code != 0 {
 		return 0, Fail("%s was not closed (above): nothing was restarted", name)
 	}
-	noWait := []string{} // what a printed send of an owner-facing lane adds: nobody waits on it (#470)
-	if args.OwnerFacing {
+	started, err := rerouteStart(p, args)
+	noWait := []string{} // what a printed send adds where nobody is to wait: an owner-facing lane (#470), a rewoken caller
+	if args.OwnerFacing || rewokenOnceUp(name) {
 		noWait = []string{"--no-wait"}
 	}
 	prompt := strings.Join(append([]string{Tool, "send", name, "<its prompt>"}, noWait...), " ")
-	started, err := rerouteStart(p, args)
 	if err != nil {
 		failure := asLane(err)
 		if failure == nil {

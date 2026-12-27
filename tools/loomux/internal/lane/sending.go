@@ -411,7 +411,7 @@ func Coverage(lane, who, pidPath string) string {
 	if LaneName.MatchString(lane) && OwnerFacing(StartRecord(lane)) {
 		return " It answers to the owner in its pane: arm no wait on it."
 	}
-	if rewoken(lane) {
+	if Forwarded == nil && rewoken(lane) { // the caller's machine rewrites the line below (remoteCoverage)
 		return rewokenCoverage()
 	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
