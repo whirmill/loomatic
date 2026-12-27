@@ -1264,16 +1264,16 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	watchRelease = release
 	defer func() { watchSettling, watchRelease = nil, nil }()
-	write := func(pidFile, lane string, all []string, fields ...any) bool {
-		if os.MkdirAll(filepath.Dir(pidFile), 0o777) != nil {
-			return false
-		}
+	write := func(pidFile, lane string, all []string, fields ...any) (written bool) {
 		record := jsonvalue.NewObject(append([]any{"pid", os.Getpid(), "lane", lane, "lanes", stringsAny(all)},
 			fields...)...)
 		if owner != "" {
 			record.Set("by", owner)
 		}
-		return writeJSON(pidFile, record) == nil
+		unlessStopping(func() {
+			written = os.MkdirAll(filepath.Dir(pidFile), 0o777) == nil && writeJSON(pidFile, record) == nil
+		})
+		return written
 	}
 	arm := func(lane string, all []string) { // its marker (unless another watch holds it), and its log line
 		set.mu.Lock()

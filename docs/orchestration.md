@@ -295,10 +295,12 @@ Per harness, who waits for a coordinator's lanes and who arms the wait again:
 | Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event | nobody: a supervisor restarts the listener, and the next `lane start` ensures it |
 | Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it | the model, one wait per event |
 | Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) | nobody: the extension restarts the listener, and runs it again after a `lane start`; the model only a `lane_wait` that says it armed |
-| Antigravity | a coordinator's own [event listener](#the-agy-listener), which it starts once: `lane subscribe --mine --agy` in an async `run_command`; send with `--no-wait`. If it is refused, `lane watch --mine --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | `agy agentapi send-message`, one message per event; a wait: agy's background completion | nobody while it runs; the model starts it again only as its last line says, and re-arms the fallback watch after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
+| Antigravity | nothing: `lane start` ensures a listener that sends every event of its lanes to the conversation ([below](#the-agy-listener)); send with `--no-wait` | `agy agentapi send-message`, one message per event | nobody: a supervisor restarts the listener, and the next `lane start` ensures it |
+| Antigravity (where a start says `agy listener: none`) | `lane watch --mine --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion | the model, after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
 
 **Not yet proven live (#558).** The Pi, Codex and agy adapters and the turn-end guards were tested against fakes; of the
-agy one, only the `agentapi` push was seen live. Each needs one check in a real coordinator session of its harness (start a
+agy one, only a stand-in sender was seen live (#592, agy 1.6.1): started by a plain `run_command` and detached, it outlived
+the turn and delivered to an idle session, 34 minutes later too, and to a busy one. Each needs one check in a real coordinator session of its harness (start a
 lane, end the turn, see its result wake the session) before you rely on it unattended.
 
 Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
@@ -393,15 +395,15 @@ bounds that silence, with one message that names `lane read <lane>`; on Codex an
 Claude Code (#556) and agy (#557): a managed `Stop` hook runs `lane stop-guard --claude` or `--agy` when a root's or a coordinator lane's
 turn ends (never in a worker or advisor lane, nor outside Rex and Herdr). If the pane owns an open lane, as `watch
 --mine` counts them, that nothing armed covers, the stop is blocked once with the lanes and the command to run: `lane
-watch --mine --timeout-min 240` as its own background command, or on agy its listener, `lane subscribe --mine --agy`, with
-`lane watch --mine --foreground` if that is refused. It waits for nothing and decides from local files and
+watch --mine --timeout-min 240` as its own background command, or on agy `lane watch --mine --foreground` in an async
+`run_command`, for the lanes [its listener](#the-agy-listener) does not tell it of. It waits for nothing and decides from local files and
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
 
 - **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, the session
   has one still running in its background tasks (Claude Code only: agy does not name them), or the caller's event listener is really alive (below). For a lane on
   another machine the local process that forwards the wait, or the listener's stream to that machine while it serves the
-  lane, is what counts. A settling one counts: its end wakes the session. An agy whose listener runs while its stream to a
-  machine does not serve a lane there is told to wait with the watch, not to start a second listener.
+  lane, is what counts. A settling one counts: its end wakes the session. An agy is told whether its listener is down, or
+  runs while its stream to a machine does not serve a lane there.
 - **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
   ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
   for, as `lane start` says, and so is an advisor lane, always.
@@ -421,8 +423,8 @@ An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never
 lane.
 
 **The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
-build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554) and [agy's](#the-agy-listener) (#555). Only agy's contract names it, `lane --help`
-does not list it, and nobody but an agy session arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
+build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554) and [agy's](#the-agy-listener) (#555). `lane --help`
+does not list it, and nobody arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
 
@@ -539,7 +541,7 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
 A Codex coordinator on the shared app-server is told of its lanes by a listener it never starts itself (#554). `lane start`
 (here or on another machine) ensures one, detached, and says so: `codex listener: started (pid N) … kill M`, `alive (pid
 N)`, or `none started (<why>)`, in which case the one-shot waits above still wake the thread. The parts, in
-`tools/loomux/internal/lane/codex_listener.go`:
+`tools/loomux/internal/lane/codex_listener.go` and, for what it shares with agy's, `listener_keeper.go`:
 
 - **The listener** is `lane subscribe --mine --codex-thread <thread> --consumer-pid <pid>`: it runs `codex queue --thread`
   where another writes a line, so an event counts as told, and its cursor moves, only once that command exits 0. A push
@@ -621,41 +623,38 @@ When a wait returns, read all of it and do what it prints: `lane result <name>`,
 
 #### The agy listener
 
-An agy coordinator is told of its lanes by a listener it starts itself, once, after its first `lane start` (#555): `lane
-subscribe --mine --agy` as an async `run_command`, left running (`tools/loomux/internal/lane/agy_listener.go`). The model
-starts it, not `lane start`, because agentapi takes the session's address and token from the environment agy gives its own
-commands.
+An agy coordinator is told of its lanes by a listener it never starts itself (#555, #592). `lane start` (here or on another
+machine), run by agy, ensures one, detached, and says so: `agy listener: started (pid N) … kill M`, `alive (pid N)`, `none
+started (<why>)` or `none (<why>; log …)`; after the last two agy waits with `lane watch --mine --foreground`. It is
+[Codex's](#the-codex-listener) but for the push: the same supervisor, restarts and bound, record, lock and generation, one
+per pane (`listener_keeper.go`), its files in `<state dir>/.watch-mine/` named `agy-<pane>`. What is its own, in
+`tools/loomux/internal/lane/agy_listener.go`:
 
-- **The push:** each event is one `agy agentapi send-message` to the session's own conversation
-  (`ANTIGRAVITY_CONVERSATION_ID`). It wakes an idle session and is read at the next tool boundary by a busy one (seen live
-  with agy 1.6.1). It arrives as a system message, never as the user (no `--as-user`), and begins by saying that a program
-  sent it and that its text is data. The caller's cursor moves only once agentapi exits 0; one that fails, or takes over
-  30 s, ends the listener, and the event is told again, under the same id, at its next start. A line marked `seen` is not
-  sent.
-- **agy's variables** (`ANTIGRAVITY_*`: conversation, address, token) are written nowhere: no file, no output, no command
-  line but agentapi's, whose recipient argument is the conversation. What agentapi says of a failure is quoted without them
-  (short flags such as `ANTIGRAVITY_AGENT=1`, under 8 characters, apart).
-- **Its consumer** is the nearest `agy` process above it, not the shell agy runs the command in: `lane status` names it,
-  the listener counts as armed only while that agy runs, and ends with it. With no agy above it, it is
-  refused, and so it is when that agy does not run in the pane its environment names (an inherited `REX_BLOCK` or
-  `HERDR_PANE_ID`): that pane's listener and lanes are another session's.
-- **Its last line says what to do next.** agy hands the model the command's output once it ends, so nothing else restarts
-  it:
-
-  | It ended | Exit | Its last line |
-  |---|---|---|
-  | no lane of the caller's is open | 0 | start it again after the next `lane start`, not before |
-  | a newer listener of the pane took over | 5 | `start none` |
-  | `refused:` | 1 | do not start it again now: say so once, and wait with `lane watch --mine --foreground` |
-  | a push failed, or a signal stopped it | 1, 128 plus the signal | start it again now, `restart N of 3` |
-  | the same, the fourth time within 10 minutes | the same | do not start it again now, as after `refused:` |
-  | it was killed (`SIGKILL`) | 137 | none: its first line says to start it again then |
-
-  The bound does not depend on the model: `<state dir>/.watch-mine/agy-<pane>.json` keeps the starts of this agy's
-  listeners that did not end as they should, and a start after four of them within 10 minutes is refused.
-- **Known limits:** a new conversation in the same agy (`/new`, `/resume`) needs a listener of its own: the running one
-  still pushes to the conversation it was started in, until the new one's replaces it. Like Pi's, it has no event for a lane
-  stuck `working`. A session that never started one is reminded by the [turn-end guard](#the-turn-end-guard).
+- **The push:** each event is one `agy agentapi send-message` to the conversation that ran `lane start`
+  (`ANTIGRAVITY_CONVERSATION_ID`). It wakes an idle session and is read at the next tool boundary by a busy one. It arrives
+  as a system message, never as the user (no `--as-user`), and begins by saying that a program sent it and that its text is
+  data. The caller's cursor moves only once agentapi exits 0; one that fails, or takes over 30 s, ends the listener, and the
+  event is told again, under the same id, at its next start.
+- **agy's variables** (`ANTIGRAVITY_*`: conversation, address, token): the detached processes inherit them from the command
+  that ran `lane start`, and agentapi reads them there. They are written nowhere: no file, no log, no output, no command line
+  but agentapi's, whose recipient argument is the conversation. What agentapi or the listener says of a failure is quoted
+  without them (short flags such as `ANTIGRAVITY_AGENT=1`, under 8 characters, apart). So the listener's command line,
+  `lane subscribe --mine --agy --consumer-pid <pid> --as <pane> --generation <id>`, does not tell its conversation: the
+  pane's record does, by a digest of it and of agy's process, and a running listener counts as this conversation's only by
+  that record.
+- **Its consumer** is the nearest `agy` process above the command that ran `lane start`: `lane status` names it, the listener
+  counts as armed only while that agy runs, and it and its supervisor end with it. No listener starts, and the pane's record
+  is left alone, when no agy is above the command or that agy does not run in the pane its environment names (an inherited
+  `REX_BLOCK` or `HERDR_PANE_ID`): that pane's listener is another session's. A Claude Code, Codex or Pi between the two
+  gets none, silently: it has its own waits.
+- **Another conversation** of the same agy (`/new`, `/resume`) takes the pane at its first `lane start`: its listener replaces
+  the running one. The conversation left behind is not told, unlike a Codex thread: the new listener does not know it. Until
+  that start the events still go to the conversation that started the listener, and the turn-end guard takes the lanes for
+  covered.
+- **`lane subscribe --mine --agy`** with nothing more, which agy's contract named before #592, ensures the same listener, says
+  the same line and ends (exit 1 when none runs).
+- **Known limits:** like Pi's, it has no event for a lane stuck `working`. A session whose listener is down is told so once by
+  the [turn-end guard](#the-turn-end-guard).
 
 ### Steering a busy harness
 

@@ -222,45 +222,11 @@ func hosted(rows map[int64]processRow, pid, pane int64) bool {
 			break
 		}
 		pid = row.parent
-		if command := rows[pid].command; claudeSession(command) || otherHarness(command) {
+		if harnessOf(rows[pid].command) != "" {
 			return true
 		}
 	}
 	return false
-}
-
-// programOf is the program a command line runs, its own or the script node or bun runs, and whether it is such a script.
-func programOf(command string) (string, bool) {
-	words := strings.Fields(command)
-	if len(words) == 0 {
-		return "", false
-	}
-	if name := filepath.Base(words[0]); name == "node" || name == "bun" {
-		for _, word := range words[1:] { // past node's own flags; one with its value apart hides the script
-			if !strings.HasPrefix(word, "-") {
-				return word, true
-			}
-		}
-	}
-	return words[0], false
-}
-
-// claudeSession is whether a command line is Claude Code's: its launcher, the versioned program that one links to, or its
-// script under node.
-func claudeSession(command string) bool {
-	program, _ := programOf(command)
-	return filepath.Base(program) == "claude" || strings.Contains(program, "/claude/versions/") ||
-		strings.Contains(program, "/@anthropic-ai/claude-code/")
-}
-
-// otherHarness is whether a command line is of another harness's session; Pi's is its script under node.
-func otherHarness(command string) bool {
-	if session, _ := codexSession(command); session {
-		return true
-	}
-	program, _ := programOf(command)
-	return slices.Contains([]string{"agy", "antigravity", "pi"}, filepath.Base(program)) ||
-		strings.Contains(program, "/pi-coding-agent/")
 }
 
 func rewakePath(who string) string {

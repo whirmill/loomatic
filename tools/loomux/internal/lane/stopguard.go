@@ -3,7 +3,7 @@ package lane
 // `lane stop-guard --claude|--agy` (#556, #557): Claude Code's and agy's Stop hook, hidden (the installer's managed hooks
 // run it, hconfig.StopGuardCommand and AgyStopGuardCommand). At turn end it answers one question from local files and pids: does this pane own an open
 // lane whose outcome is still to come and that nothing armed here follows? If so it blocks the stop once, naming the
-// lanes and the command that arms a wait (agy: its listener). It waits for nothing (a hook that held the turn open and waited itself was
+// lanes and the command that arms a wait. It waits for nothing (a hook that held the turn open and waited itself was
 // rejected: the owner's messages queued behind it), calls no multiplexer (but for a session that a shared Codex app-server
 // runs, whose pane its variables do not tell: callerPane) and no other machine, and lets the stop through on any error:
 // it must never trap a session.
@@ -300,14 +300,13 @@ func claudeStopCommand(string) string {
 		stopGuardMinutes)
 }
 
-// agyStopCommand is agy's: its listener (#555), started once, or the wait its refusals name. A live one already covers
-// every lane it can serve (listenerOn): what is left is on a machine its stream does not serve now, and a second
-// listener would only replace it.
+// agyStopCommand is agy's: the wait, for the lanes its listener does not tell it of. `lane start` ensures that one (#592);
+// a live one covers every lane it can serve (listenerOn): what is left is on a machine its stream does not serve now.
 func agyStopCommand(who string) string {
+	why := fmt.Sprintf("Your listener does not run (your next %s start ensures it)", Tool)
 	if running := LiveListener(who); running != nil {
-		return fmt.Sprintf("Your listener (pid %d) runs, but its stream to that machine does not serve them now: do not "+
-			"start another; %s", running.listener.pid, agyWait())
+		why = fmt.Sprintf("Your listener (pid %d) runs, but its stream to that machine does not serve them now",
+			running.listener.pid)
 	}
-	return fmt.Sprintf("Start your listener once: `%s %s` in an async run_command, and leave it running; if it is refused, %s",
-		Tool, agyCommand, agyWait())
+	return why + ": " + agyWait()
 }

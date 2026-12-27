@@ -417,7 +417,7 @@ func pollExit(p liveProcess) {
 type statusListeners struct {
 	order []string
 	found map[string]*listenerMark
-	kept  map[string]int64 // the supervisors of those that push to a Codex thread (#554)
+	kept  map[string]keeper // the supervisors of those that push into their caller's session (#554, #592)
 }
 
 // of is pane's live listener as a status row holds it: its pid and its consumer's; nil for none, or no pane here.
@@ -432,38 +432,45 @@ func (s *statusListeners) of(pane string) any {
 		}
 		m = LiveListener(pane)
 		s.found[pane], s.order = m, append(s.order, pane)
-		if pid := supervisorOf(m); pid != 0 {
+		if kept := supervisorOf(m); kept.pid != 0 {
 			if s.kept == nil {
-				s.kept = map[string]int64{}
+				s.kept = map[string]keeper{}
 			}
-			s.kept[pane] = pid
+			s.kept[pane] = kept
 		}
 	}
 	if m == nil {
 		return nil
 	}
 	row := jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
-	if pid := s.kept[pane]; pid != 0 {
-		row.Set("supervisor_pid", pid)
+	if kept := s.kept[pane]; kept.pid != 0 {
+		row.Set("supervisor_pid", kept.pid)
 	}
 	return row
 }
 
-// supervisorOf is the process that keeps m's listener running (codex_listener.go); 0 for none.
-func supervisorOf(m *listenerMark) int64 {
+// keeper is a listener's supervisor (listener_keeper.go), and the harness it is of.
+type keeper struct {
+	pid int64
+	of  *keptHarness
+}
+
+// supervisorOf is the process that keeps m's listener running; the zero one for none.
+func supervisorOf(m *listenerMark) keeper {
 	if m == nil {
-		return 0
+		return keeper{}
 	}
 	rows, _ := processRows(m.listener.pid)
 	parent := rows[m.listener.pid].parent
-	if parent <= 1 || listeningThread(rows[m.listener.pid].command) == "" {
-		return 0
+	of := keptBy(rows[m.listener.pid].command)
+	if parent <= 1 || of == nil {
+		return keeper{}
 	}
 	rows, _ = processRows(parent)
 	if !listens.MatchString(rows[parent].command) || !contains(strings.Fields(rows[parent].command), "--supervise") {
-		return 0
+		return keeper{}
 	}
-	return parent
+	return keeper{parent, of}
 }
 
 // follow is whether pane's live listener follows lane now (listenerOn): the row's `listener` only says that pane has one.
@@ -493,9 +500,8 @@ func (s *statusListeners) lines() []string {
 			if away := streamedLanes(pane); len(away) > 0 {
 				line += " and, on other machines, " + strings.Join(away, ", ")
 			}
-			if pid := s.kept[pane]; pid != 0 {
-				line += fmt.Sprintf("; it queues their events in that pane's Codex thread (`kill %d`, its supervisor, stops it)",
-					pid)
+			if kept := s.kept[pane]; kept.pid != 0 {
+				line += fmt.Sprintf("; it %s (`kill %d`, its supervisor, stops it)", kept.of.there, kept.pid)
 			}
 			lines = append(lines, line)
 		}
