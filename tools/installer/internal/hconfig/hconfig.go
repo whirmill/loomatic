@@ -348,12 +348,12 @@ func BgGuardCommand(home string) (string, error) {
 		`) ;; *) exit 0;; esac; printf '%s\n' "$i" | '` + loomux + `' --as=bg-guard; exit 0`, nil
 }
 
-// StopGuardCommand is the turn-end guard (Stop, #556) of a Claude Code without the rewake hooks: a POSIX sh gate returns at once, spawning nothing of
-// loomux, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the loomux binary, and in a worker or advisor
-// lane (LOOMATIC_LANE set, and its start record not a coordinator lane's: `"orchestrate": true`, as `lane start` writes
-// it; loomux checks the record again); otherwise `lane stop-guard --claude` reads the payload and blocks the stop once
-// when an open lane of the pane has no wait or watch armed. It always exits 0, silent on stderr: a guard that fails, or
-// that Claude Code cancels at the hook's timeout, lets the stop through.
+// StopGuardCommand is the turn-end guard (Stop, #556) of a Claude Code without the rewake hooks (LoomuxHooks): a POSIX sh
+// gate returns at once, spawning nothing of loomux, outside Rex or Herdr (no REX_BLOCK, HERDR_ENV not 1), without the
+// loomux binary, and in a worker or advisor lane (LOOMATIC_LANE set, and its start record not a coordinator lane's:
+// `"orchestrate": true`, as `lane start` writes it; loomux checks the record again); otherwise `lane stop-guard
+// --claude` reads the payload and blocks the stop once when an open lane of the pane has no wait or watch armed. It always
+// exits 0, silent on stderr: a guard that fails, or that Claude Code cancels at the hook's timeout, lets the stop through.
 func StopGuardCommand(home string) (string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {

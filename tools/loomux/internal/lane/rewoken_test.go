@@ -235,6 +235,12 @@ func rewokenStarts(t *testing.T, s rerouteScene, config string, env ...string) {
 		if done.code != 0 {
 			t.Fatal(done)
 		}
+		resumed := s.lane([]string{"start", name + "-r", "--kind", "claude", "--cwd", s.cwd, "--resume", "s-1"}, env...)
+		if resumed.code != 0 {
+			t.Fatal(resumed)
+		}
+		asks(t, "a resumed start", hooked, resumed.stdout, []string{"then arm a wait or watch on it (lane watch " + name + "-r)"},
+			[]string{"next: check the model line above; its events reach you by themselves: arm no wait\n"})
 		asks(t, "reroute", hooked, done.stdout, []string{"next: arm a wait on it: lane wait " + name},
 			[]string{"sent (--no-wait).", "Its events reach you by themselves: arm no wait"})
 	}
