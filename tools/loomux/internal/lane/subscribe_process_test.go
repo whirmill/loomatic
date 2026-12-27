@@ -125,8 +125,8 @@ func listenerScene(t *testing.T, m mineScene, command func(args ...string) *exec
 		row := rowsByLane(t, m.lane([]string{"status", "--json"}).stdout)["lane-x"]
 		found, _ := row["listener"].(map[string]any)
 		if (by != nil) != (row["wait_armed"] == true) || by != nil && found["pid"] != float64(by.command.Process.Pid) ||
-			by == nil && row["listener"] != nil {
-			t.Errorf("%s: armed %v, listener %v", when, row["wait_armed"], row["listener"])
+			by == nil && row["listener"] != nil || row["listened"] != (by != nil) {
+			t.Errorf("%s: armed %v, listener %v, listened %v", when, row["wait_armed"], row["listener"], row["listened"])
 		}
 	}
 	armed("none started", nil)

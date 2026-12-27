@@ -292,6 +292,7 @@ func Status(all, asJSON bool) int {
 			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
 			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
 			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed, "listener", listener,
+			"listened", listeners.follow(name, textOf(row.coordinator)),
 			"result_file", strOrNone(resultFile), "result", result, "failure", assigned.Record.Value("failure"),
 			"owed", stringsAny(owed), "last_event", cut(LastLine(StatePath(name, ".log")), 200), "heavy", heavyRows)
 		rows = append(rows, object)
@@ -331,7 +332,9 @@ func Status(all, asJSON bool) int {
 			found, warnings = StatusRows(coordinators, ownerPanes, who)
 		}
 		for _, object := range found { // their coordinator is a pane here, and so is its listener
-			object.Set("listener", listeners.of(textOf(Pointer(textOf(object.Value("lane"))).Value("coordinator"))))
+			lane := textOf(object.Value("lane"))
+			pane := textOf(Pointer(lane).Value("coordinator"))
+			object.Set("listener", listeners.of(pane)).Set("listened", listeners.follow(lane, pane))
 			rows = append(rows, object)
 			rowObjects = append(rowObjects, object)
 		}

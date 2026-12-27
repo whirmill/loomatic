@@ -184,6 +184,38 @@ func TestAListenerCoversASendAStartAndAnEndedWatch(t *testing.T) {
 	})
 }
 
+// A status row's `listener` says that its coordinator's pane has one, its `listened` that this one follows the lane: not
+// an owner-facing lane, nor one on a machine it has no stream to, however another wait is armed on it (#553 review).
+func TestAStatusRowSaysWhetherTheListenerFollowsItsLane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		e.lane("lane-a", "working")
+		e.lane("lane-u", "working")
+		e.updateStart("lane-u", func(data *jsonvalue.Object) { data.Set("reports_to", ReportsToUser) })
+		farLane(t, e, "far-b")
+		saved := psCommand
+		t.Cleanup(func() { psCommand = saved })
+		psCommand = func(pid int64) (string, bool) { return "lane wait far-b --foreground", pid == 4711 }
+		writeJSONFile(t, e.statePath("far-b", ".pid"), jsonvalue.NewObject("pid", 4711, "lane", "far-b"))
+		look := func(alive bool) {
+			t.Helper()
+			code, out, errs := e.run("status", "--json")
+			rows := rowsByLane(t, out)
+			for lane, want := range map[string][]bool{"lane-a": {alive, alive}, "lane-u": {alive, false}, "far-b": {alive, false}} {
+				row := rows[lane]
+				if code != 0 || row == nil || (row["listener"] != nil) != want[0] || row["listened"] != want[1] {
+					t.Errorf("alive %v: %s: %d %s: listener %v, listened %v, want %v", alive, lane, code, errs, row["listener"], row["listened"], want)
+				}
+			}
+			if rows["far-b"]["wait_armed"] != true {
+				t.Error("far-b's own wait is not seen")
+			}
+		}
+		look(false)
+		marked(t, e)
+		look(true)
+	})
+}
+
 // Beside a --mine watch that is delivering an outcome, the listener is what carries on.
 func TestAListenerCarriesOnBesideASettlingWatch(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
