@@ -51,13 +51,13 @@ type CustomKind struct {
 var CustomKinds = map[string]*CustomKind{
 	"sync_codex": {Installer: "tools/installer/internal/codexcfg", Style: "codex"},
 	"sync_pi":    {Installer: "tools/installer/internal/picfg", Style: "pi"},
-	"sync_claude": {Installer: "tools/installer/internal/claudecfg", Style: "managed", Label: "Claude", Skills: true,
-		plan: func(a *App, _ bool) ([]hconfig.Write, error) {
+	"sync_claude": {Installer: "tools/installer/internal/claudecfg", Style: "managed", Label: "Claude", Preflight: true,
+		Skills: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
 			optional, err := a.OptionalSkills()
 			if err != nil {
 				return nil, err
 			}
-			return claudecfg.Plan(a.RepoRoot, a.Home, optional, a.Lookup)
+			return claudecfg.Plan(a.RepoRoot, a.Home, optional, a.Lookup, a.claudeProbe(preflight))
 		}, notes: claudecfg.BillingNotes},
 	"sync_antigravity": {Installer: "tools/installer/internal/antigravitycfg", Style: "managed", Label: "Antigravity", Preflight: true,
 		Skills: true, Contract: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {
@@ -104,6 +104,17 @@ func (a *App) RetireUnselectedSkills(component string) error {
 		}
 	}
 	return nil
+}
+
+// claudeProbe is whether the Claude plan may run installed programs: only a sync that writes the account's own home does.
+func (a *App) claudeProbe(preflight bool) claudecfg.Probe {
+	switch {
+	case !a.IsAccountHome():
+		return claudecfg.ProbeNever
+	case preflight || a.Runner.DryRun:
+		return claudecfg.ProbeHeld
+	}
+	return claudecfg.ProbeRun
 }
 
 // IsAccountHome reports the home is this account's own (the password database's), which a live server belongs to.
