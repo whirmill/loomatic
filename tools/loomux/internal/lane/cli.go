@@ -465,7 +465,7 @@ func Main(argv []string, backend string) int {
 		fmt.Fprintln(stderr, GuardRetired)
 		return 2
 	}
-	if len(argv) > 0 && argv[0] == StopGuardCommand { // Claude Code's Stop hook (#556): before any check that refuses or
+	if len(argv) > 0 && argv[0] == StopGuardCommand { // a harness's Stop hook (#556, #557): before any check that refuses or
 		// asks the multiplexer (AdvisorRefusal)
 		return StopGuardMain(argv[1:])
 	}

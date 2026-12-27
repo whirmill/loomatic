@@ -111,7 +111,7 @@ credential moves between machines.
 | `~/.gemini/GEMINI.md` | root contract rendered from `contracts/antigravity.md` (global rule, always on) |
 | `~/.gemini/config/skills/` | the shared method skills of `skills/selection.toml` (same set as Claude Code) and `engram-memory`; Rex's `rex` stub when Rex has set itself up in this home ([Rex](rex.md#agent-skill-and-hooks)). `orchestration` comes from `~/.agents/skills` (orchestration component), which agy reads natively; a copy an earlier sync wrote here is removed by hand ([cleanup.md](cleanup.md)) |
 | `~/.gemini/antigravity-cli/settings.json` | only the baseline's top-level leaves: `model`, `useG1Credits: false`, `showTips: false`, `showFeedbackSurvey: false`, `queuedMessages: "send-immediately"` ([steering](#steering-and-background-jobs)), `altScreenMode: "always"` (agy opens full screen instead of its adaptive default, which often renders inline at partial height; `"never"` forces inline); every other key stays. A key removed from the baseline stays in installed homes until removed by hand ([cleanup.md](cleanup.md); the former `enableTelemetry: false` is one: agy 1.5.28 has no settings.json key for telemetry and rejects it as `unknown setting "enableTelemetry"`; telemetry is an account setting kept on Google's server, `Enable Telemetry` in `/config`, which stays the user's choice) |
-| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)), `loomatic-lane-guard` (PreToolUse on `run_command`: inside a lane, the [lane guard](loomux.md#the-lane-guard), `loomux --as=bg-guard agy`, denies a backgrounding `&` or a destructive git form the lane's brief does not grant, and fails closed; otherwise and outside a lane `ask`) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook (`loomux --as=lane-session`, `tools/loomux/internal/lanesession`) writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>/.meta/session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the groups' former `dotfiles-*` names (a sync before the rename) are removed by hand ([cleanup.md](cleanup.md)); Herdr's `herdr` group and any other group stay |
+| `~/.gemini/config/hooks.json` | the named groups `loomatic-engram`, `loomatic-root-only`, `loomatic-root-notify` ([root notifier](notify.md)), `loomatic-lane-guard` (PreToolUse on `run_command`: inside a lane, the [lane guard](loomux.md#the-lane-guard), `loomux --as=bg-guard agy`, denies a backgrounding `&` or a destructive git form the lane's brief does not grant, and fails closed; otherwise and outside a lane `ask`), `loomatic-stop-guard` (Stop: the [turn-end guard](#turn-end-guard)) and `loomatic-lane-session` (PreInvocation: inside a lane, the lane session hook (`loomux --as=lane-session`, `tools/loomux/internal/lanesession`) writes the lane's own conversation, `conversationId`, to `<state dir>/<lane>/.meta/session` (0600), and answers `{}`; outside a lane it does nothing); the removed YOLO mode's `dotfiles-yolo` group and the groups' former `dotfiles-*` names (a sync before the rename) are removed by hand ([cleanup.md](cleanup.md)); Herdr's `herdr` group and any other group stay |
 
 Project rules come natively from each repository's `AGENTS.md` (and
 `.agents/rules/`, `.agents/skills/`). agy 1.5.28 also loads every skill in the
@@ -163,6 +163,27 @@ normal permission flow: no prompt where none was due, auto-approved under
 is never the neutral answer. The live payload is
 `{"toolCall": {"id", "name", "args": {"CommandLine", …}}, "cwd", "workspacePaths", …}`;
 the guard reads the command from any `CommandLine`/`command` key.
+
+### Turn-end guard
+
+The `loomatic-stop-guard` group runs `lane stop-guard --agy` (hidden, #557) when a root's or a coordinator lane's turn
+ends inside Rex or Herdr. If the pane owns an open lane that nothing armed covers, it holds the stop once and tells the
+session to start its listener, `lane subscribe --mine --agy`, or, if that is refused, to wait with `lane watch --mine
+--foreground`; the rules are Claude Code's ([orchestration](orchestration.md#the-turn-end-guard)). What is agy's own, from
+the hooks docs bundled with agy 1.6.1:
+
+- **Answer:** `{"decision":"continue","reason":…}` keeps the turn going, the reason as a system message. Any other
+  decision ends it, so the hook answers `{"decision":"allow"}` in a worker or advisor lane, outside Rex and Herdr, without
+  the `loomux` binary, and when the guard has nothing to say or fails.
+- **When it speaks:** only when `terminationReason` is `NO_TOOL_CALL`, a turn the model ended itself. The owner's interrupt
+  (`USER_CANCELED`), an error or a limit is never held, nor is a stop while `continuationActive` is true (a hook already
+  kept this turn going).
+- **Failure:** every `Stop` hook fails open, the managed one included: one that crashes, runs past its 10 s or prints no
+  valid JSON lets the turn end.
+- **Your own `Stop` hooks** stay, in groups of any other name.
+- **Known limits:** `fullyIdle` says that some background task runs, not which, so only the listener's or wait's own marker
+  counts as cover. The guard goes by the pane its environment names, so an agy attached to a shared `agy server` (off by
+  default) would be judged by the pane that started the server (not checked). The guard has not run in a live session yet.
 
 ### Engram
 
@@ -301,11 +322,11 @@ installer/sync render-contracts
 `installer/sync verify --changed` runs for `dotfiles/antigravity/`, `skills/`, the Pi package's
 `engram-memory` skill, `tools/installer/internal/antigravitycfg`, `tools/installer/internal/skills` and itself (or a manifest diff naming antigravity). It is offline and read-only: no
 model call, login or write. It fails unless `agy` on `PATH` is the managed copy
-reporting the pin, `~/.gemini/config/hooks.json` holds the five managed groups as
+reporting the pin, `~/.gemini/config/hooks.json` holds the six managed groups as
 rendered for this `$HOME` (their order has no runtime effect and is only noted;
 a group of another name, a retired one included, is only reported:
 [cleanup.md](cleanup.md) removes the retired ones), and every
 selected skill file is installed unchanged; other hook groups and unmanaged skills
 are only reported. Drift means the sync is pending: run the configuration-only
-install above. Without `agy` the gate reports it skipped. agy documents no
-turn-start or turn-end hook, so it has no Worktrunk turn markers.
+install above. Without `agy` the gate reports it skipped. Loomatic sets no
+Worktrunk turn markers for agy.
