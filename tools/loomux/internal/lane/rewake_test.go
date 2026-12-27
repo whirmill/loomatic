@@ -19,6 +19,7 @@ import (
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
+	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 )
 
 // inClaude makes e's caller a hook that Claude Code runs in its pane: that Claude Code.
@@ -166,8 +167,6 @@ func TestARewakeWithNothingToWaitForLeavesAtOnceAndSilent(t *testing.T) {
 		back := inLanePane(t, e, "lane-a", pane)
 		check("a worker lane's own hook", "--claude")
 		back()
-		e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "zsh"})
-		check("no Claude Code above it", "--claude")
 		for _, host := range []string{"/x/claude/versions/2.1.358 --model opus", "codex", "pi", piCommand,
 			"node --max-old-space-size=8192 " + strings.TrimPrefix(piCommand, "/m/bin/node ")} {
 			e.ps.setRow(5100, &processRow{4242, 0, 0, 850, host})
@@ -178,9 +177,6 @@ func TestARewakeWithNothingToWaitForLeavesAtOnceAndSilent(t *testing.T) {
 			}
 		}
 		e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "claude"})
-		e.ps.deaf = true
-		check("ps deaf", "--claude")
-		e.ps.deaf = false
 		// the same Claude Code's waits already: before this one looked, or taking the lock as it did
 		marked(t, e)
 		mark := readListener(marker, e.fake.Own)
@@ -391,9 +387,10 @@ func TestARewakeThatCannotKeepWhatWokeDoesNotStart(t *testing.T) {
 		os.MkdirAll(rewakePath(e.fake.Own)+"/taken", 0o755)
 		r := e.background(RewakeCommand, "--claude")
 		r.wait(t, time.Minute)
-		if r.code != 0 || strings.Contains(r.errs, EventMark) || strings.Count(r.errs, "\n") != 1 {
+		if r.code != 2 || strings.Contains(r.errs, EventMark) || !strings.Contains(r.errs, "could not start") {
 			t.Errorf("%d %q", r.code, r.errs)
 		}
+		leftSilent(t, "told already", e.background(RewakeCommand, "--claude"))
 	})
 }
 
@@ -429,6 +426,117 @@ func TestARewakesExitSaysWhetherItWrote(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		if code, out, errs := e.run(RewakeCommand, "--claude"); code != 0 || out+errs != "" {
 			t.Errorf("a panic: %d %q %q", code, out, errs)
+		}
+	})
+}
+
+// A wait that cannot start is told once, with what to run instead, and again only after the turn-end guard's quiet time; never
+// when no lane has an outcome to come, or something else armed here follows them.
+func TestARewakeThatCannotStartSaysSoOnce(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		claude := inClaude(t, e)
+		hook := func() *ran {
+			rewakeIn = strings.NewReader(stopNow)
+			r := e.background(RewakeCommand, "--claude")
+			r.wait(t, time.Minute)
+			return r
+		}
+		says := func(why string) {
+			t.Helper()
+			r := hook()
+			if r.code != 2 || r.out != "" || strings.Count(r.errs, "\n") != 1 || !strings.Contains(r.errs, "could not start") ||
+				!strings.Contains(r.errs, why) || !strings.Contains(r.errs, "Run `"+stopWatch+"` as its own background command") {
+				t.Errorf("want %q: %d %q %q", why, r.code, r.out, r.errs)
+			}
+		}
+		running := processRow{4242, 0, 0, 900, "claude"}
+		other := processRow{4242, 0, 0, 900, "make"}
+		lock, _ := SubscribeLock(e.fake.Own)
+		var release func()
+		breaks := []struct {
+			why       string
+			with, fix func()
+		}{
+			{"ps does not answer", func() { e.ps.deaf = true }, func() { e.ps.deaf = false }},
+			{"no Claude Code runs right above", func() { e.ps.setRow(claude.pid, &other) }, func() { e.ps.setRow(claude.pid, &running) }},
+			{"no process 4242 (the program of your pane", func() { e.ps.setRow(4242, nil) },
+				func() { e.ps.setRow(4242, &processRow{1, 0, 4242, 800, "zsh"}) }},
+			{"the earlier listener of your pane", func() {
+				os.MkdirAll(filepath.Dir(lock), 0o755)
+				_, release, _ = claim(lock)
+			}, func() { release() }},
+		}
+		for _, item := range breaks {
+			item.with()
+			leftSilent(t, "no lane, "+item.why, hook())
+			item.fix()
+		}
+		sentWorking(t, e, "lane-a")
+		began := time.Now()
+		for _, item := range breaks {
+			item.with()
+			says(item.why)
+			leftSilent(t, "again, "+item.why, hook())
+			item.fix()
+		}
+		breaks[0].with()
+		leftSilent(t, "the first reason after others", hook())
+		time.Sleep(seconds(stopGuardQuietS) - time.Since(began) - time.Second) // sleep virtual: the quiet time but a second
+		leftSilent(t, "within the quiet time", hook())
+		time.Sleep(2 * time.Second) // sleep virtual: over
+		says("ps does not answer")
+		breaks[0].fix()
+		time.Sleep(seconds(stopGuardQuietS)) // sleep virtual: every reason is news again
+		breaks[1].with()
+		rewakeIn = strings.NewReader(`{"stop_hook_active":false,"background_tasks":[{"command":"` + stopWatch + `","status":"running"}]}`)
+		covered := e.background(RewakeCommand, "--claude")
+		leftSilent(t, "the fallback runs", covered)
+		breaks[1].fix()
+	})
+}
+
+// The same refusal names another pid at each run, and one that could not be remembered would be told at every turn's end.
+func TestAnUnarmedRewakeIsToldByItsReasonAndOnlyWhenItIsKept(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		sentWorking(t, e, "lane-a")
+		e.statePath("lane-a", ".lane") // the engine's settings
+		LauncherBackend = e.name
+		var out strings.Builder
+		saved := rewakeOut
+		t.Cleanup(func() { rewakeOut = saved })
+		rewakeOut = func() io.Writer { return &out }
+		says := func(want int, reason string) {
+			t.Helper()
+			out.Reset()
+			if code := unarmed(e.fake.Own, &stopPayload{}, reason); code != want || (out.Len() > 0) != (want == 2) {
+				t.Errorf("%s: %d %q, want %d", reason, code, out.String(), want)
+			}
+		}
+		says(2, "refused: pid 11 did not end")
+		says(0, "refused: pid 4012 did not end")
+		says(2, "refused: ps does not answer")
+		stamp := unarmedStamp(e.fake.Own)
+		os.Remove(stamp)
+		os.MkdirAll(stamp+"/taken", 0o755)
+		says(0, "refused: pid 11 did not end")
+	})
+}
+
+// Without the multiplexer's event stream it still waits, by polling: nothing to report.
+func TestARewakeWithoutTheEventStreamWaitsByPolling(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		inClaude(t, e)
+		_, result := sentWorking(t, e, "lane-a")
+		e.fake.onEvents = func([]string) (provider.EventStream, error) { return nil, &eventsError{"no stream"} }
+		r := rewakes(t, e)
+		if !r.stillRunning(10 * time.Minute) {
+			t.Fatalf("it ended: %d %q", r.code, r.errs)
+		}
+		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
+		if lines := woken(t, r, 5*time.Minute); len(lines) != 1 || !strings.Contains(lines[0], " result id=") {
+			t.Errorf("%q", lines)
 		}
 	})
 }

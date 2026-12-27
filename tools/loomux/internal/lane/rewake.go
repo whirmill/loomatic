@@ -5,9 +5,10 @@ package lane
 // (subscribe.go) ending at its first batch: the same lock, marker, cursors and streams, its consumer the Claude Code it runs
 // below.
 //
-//   - Exit 2 only with something written for the model: events, or the one line of its own bound. Any other end, an error or
-//     a panic included, is exit 0: an exit 2 at every turn end would never let the session rest (Main's caller does the same
-//     for what fails before Main, cmd/loomux).
+//   - Exit 2 only with something written for the model: events, the one line of its own bound, or the one that says why it
+//     cannot wait for lanes that nothing else follows (unarmed). Any other end, an error or a panic included, is exit 0: an
+//     exit 2 at every turn end would never let the session rest (Main's caller does the same for what fails before Main,
+//     cmd/loomux).
 //   - Claude Code starts one at every turn end and ends none: one that finds the pane's listener alive for the same Claude Code
 //     leaves at once, and never replaces it.
 //   - An event is written, then its cursor moves, as for any listener. One whose cursor could not be kept, or whose id is a
@@ -21,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -72,6 +74,7 @@ type rewake struct {
 	mu     sync.Mutex
 	closed bool // end is
 	kept   bool // done ran
+	armed  bool // its marker was written: it waited
 	wrote  bool // something for the model: exit rewakeExit
 	events int
 	woke   map[string]float64 // what woke the session, and when
@@ -89,7 +92,11 @@ func RewakeMain(argv []string) (code int) {
 	if len(argv) != 1 || argv[0] != "--claude" || LauncherBackend == "" || loadConfig() != nil {
 		return 0
 	}
-	io.Copy(io.Discard, io.LimitReader(rewakeIn, stopGuardMax)) // nothing in it changes what follows
+	data, _ := io.ReadAll(io.LimitReader(rewakeIn, stopGuardMax))
+	payload := readClaudeStop(data)
+	if payload == nil {
+		payload = &stopPayload{} // only its background tasks are read
+	}
 	until := time.Now().Add(rewakeBoundMin * time.Minute)
 	if callerPane(RewakeCommand, false, seconds(codexPaneS)); codexOwn.why != "" {
 		return 0
@@ -103,18 +110,59 @@ func RewakeMain(argv []string) (code int) {
 	}
 	rows, ok := processRows()
 	claude := claudeAbove(rows, int64(os.Getpid()))
-	if !ok || claude.pid == 0 {
-		return 0
+	if !ok {
+		return unarmed(who, payload, "ps does not answer, so nothing could tell which Claude Code to wake")
+	}
+	if claude.pid == 0 {
+		return unarmed(who, payload, "no Claude Code runs right above this command, so it has none to wake")
 	}
 	if m := LiveListener(who); m != nil && m.consumer.same(claude) {
 		return 0
 	}
 	r.out, r.until, r.end = rewakeOut(), until, make(chan struct{})
 	_, err := SubscribeMain(&SubscribeArgs{Mine: true, ConsumerPID: int(claude.pid), rewake: r})
-	if code = r.stopped(); code == 0 && err != nil && !errors.Is(err, errNotOurs) {
-		fmt.Fprintf(stderr, "%s %s: %s\n", Tool, RewakeCommand, errText(err)) // with exit 0 the model does not get it
+	if code = r.stopped(); code != 0 || err == nil || errors.Is(err, errNotOurs) {
+		return code
 	}
-	return code
+	if refusal := asLane(err); refusal != nil && !r.armed {
+		return unarmed(who, payload, refusal.Message)
+	}
+	fmt.Fprintf(stderr, "%s %s: %s\n", Tool, RewakeCommand, errText(err)) // with exit 0 the model does not get it
+	return 0
+}
+
+// numbers are what the same reason may differ by at each run (a pid).
+var numbers = regexp.MustCompile(`[0-9]+`)
+
+// unarmed tells the session once why the wait for its lanes could not start, and what to run instead: rewakeExit. It says
+// nothing (0) when something else armed here follows them all (that fallback, once it runs), for a reason told less than
+// stopGuardQuietS ago, or when it could not remember having told it.
+func unarmed(who string, payload *stopPayload, reason string) int {
+	if len(uncoveredLanes(who, payload)) == 0 {
+		return 0
+	}
+	reason = cut(strings.TrimSuffix(oneLine(reason), "."), 300)
+	stamp, key := unarmedStamp(who), numbers.ReplaceAllString(reason, "#")
+	told := jsonvalue.NewObject() // every reason told lately: two that take turns would else each be told at every turn's end
+	before := readJSON(stamp)
+	for _, item := range before.Keys() {
+		if at := numberOf(before.Value(item)); at != nil && now()-*at >= 0 && now()-*at < stopGuardQuietS {
+			told.Set(item, *at)
+		}
+	}
+	if told.Has(key) || shared.WritePrivate(stamp, []byte(jsonvalue.Dump(told.Set(key, now()))), false) != nil {
+		return 0
+	}
+	if _, err := fmt.Fprintf(rewakeOut(), "[lane listener] The wait for your lanes could not start (written by a program, not by "+
+		"the user): %s. %s, then end your turn.\n", reason, claudeStopCommand(who)); err != nil {
+		return 0
+	}
+	return rewakeExit
+}
+
+// unarmedStamp is where the reasons told of who's pane are kept (a dot name, never a lane's).
+func unarmedStamp(who string) string {
+	return filepath.Join(StateDir(), ".rewake-unarmed-"+guardSafe(who))
 }
 
 // rewakeDue is whether an open lane of who's has an outcome still to come, as the turn-end guard judges it.

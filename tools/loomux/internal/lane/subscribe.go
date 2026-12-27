@@ -170,7 +170,11 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	var yields func(earlier *listenerMark) bool
 	if args.rewake != nil {
-		if rows, ok := processRows(); !ok || hosted(rows, consumer, mark.pane.pid) {
+		rows, ok := processRows()
+		if !ok {
+			return 0, Fail("refused: ps does not answer; nothing was started")
+		}
+		if hosted(rows, consumer, mark.pane.pid) {
 			return 0, errNotOurs
 		}
 		yields = func(earlier *listenerMark) bool { return earlier.consumer.same(mark.consumer) }
@@ -246,6 +250,9 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	if err := mark.write(marker); err != nil { // from now on it is an armed wait
 		return 0, Fail("%s", osErrorText(err))
+	}
+	if args.rewake != nil {
+		args.rewake.armed = true
 	}
 	up()
 	if args.CodexThread != "" && lost != "" && lost != args.CodexThread {
