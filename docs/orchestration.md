@@ -291,7 +291,7 @@ acceptance.
 | Claude Code | `lane send\|wait\|watch …` as a `run_in_background` command (`--foreground` implied) | the command's exit |
 | Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event |
 | Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it |
-| Pi | the `lane_wait` tool (`prompt`, `brief`, `new_result`) | a follow-up message; a replaced wait stays silent |
+| Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) |
 | Antigravity | `… --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion |
 
 Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
@@ -334,7 +334,7 @@ caller's cursor are the truth, the agent state a hint; nothing touches the lane.
 
 ### Watching several lanes
 
-`lane watch <a> <b> …` is one wait across lanes (Pi: one `lane_wait` per lane). It ends at the first outcome of any of
+`lane watch <a> <b> …` is one wait across lanes (Pi: its listener, else one `lane_wait` per lane). It ends at the first outcome of any of
 them, at once; every other lane is judged once more first, so lanes that finished together come in one output, and
 nothing is held back to batch it. It counts as armed for `status` and laneguard, never replaces a lane's `wait`, and is
 replaced by the same caller's covering watch (exit 5). Other machines' lanes get one forwarded watch each; the first
@@ -376,8 +376,10 @@ its `--mine` watch here, carrying on or settling, instead of that machine's `No 
 machine forwarded the lane a send while it ran other than the one whose outcome it brings back, adds `re-arm with lane
 wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
 marks it made on its parent's markers. An explicit watch stays the form for
-lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. Pi's `lane_wait` is unchanged
-(one per lane).
+lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A Pi
+coordinator arms none: its extension runs the event listener below ([pi-harness](pi-harness.md)). The listener has no timeout, and no
+event for a lane stuck `working` or one whose state stays `unknown` (Codex on Herdr): `lane_wait`'s `timeout_minutes`
+bounds that silence, with one message that names `lane read <lane>`.
 
 #### The turn-end guard
 
@@ -408,9 +410,9 @@ while no consultation is pending (`send --new-result`, no `RESULT:` line yet; th
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
-**The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters will
-build on (#553-#555; [Codex's](#the-codex-listener) is the first); no contract names it, `lane --help` does not list it, and
-nobody arms it by hand: without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
+**The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
+build on: Pi's ships (#553, [pi-harness](pi-harness.md)), so does [Codex's](#the-codex-listener) (#554), agy's does not yet (#555). No contract names it, `lane --help`
+does not list it, and nobody arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
 
@@ -419,7 +421,7 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
 ```
 
 - Kinds: `result`, `blocked`, `gone`, `notice`, `checkpoint`, `question`, `alert`, `decision`, `message`, `resync`,
-  `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
+  `ready`, `end`. The five from `checkpoint` to `message` are what a lane or an advisor recorded; an outcome the engine judged
   with no kind of its own (failed, quiet, settled, a job notice) is a `notice` whose text begins with its name. The text
   is data, quoted on one line; one that does not fit ends with `[cut]`, and the `next:` command prints it in full.
 - An event keeps its id when it is told again: a checkpoint's is its number in the log, a result's its content's
@@ -436,6 +438,8 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   not told as an event (`lane checkpoints <lane>` has it).
 - Each start first writes one `resync` line per open lane, from its state now: marked `seen` when the caller was told
   all of it, no outcome is due and nothing waits for the caller. A resync's id is that start's own.
+  A start with no lane of the caller's on this machine writes one `ready` line instead (`seen`, no lane), before any
+  other machine answers: it runs, and covers a lane started here from then on.
 - It ends with an `end` line and exit 0 once none of the caller's lanes is open; with exit 0 and no such line when its
   reader closes its output or a process it lives by ends (below); with exit 5 and one line on stderr when a newer one
   replaces it; stopped by a signal, with 128 plus its number. What an adapter does then:
@@ -500,7 +504,9 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
 - On that other machine the far end is the armed wait its `lane checkpoint` and `lane status` see
   (`.meta/stream-<digest>.pid`), until its input ends.
 - `lane status` prints `listener of <pane>: alive (pid N, read by pid M)` for each coordinator pane it lists that has a
-  live one, with the lanes on other machines it follows now, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
+  live one, with the lanes on other machines it follows now, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`): that pane has
+  one; and `listened`: it follows this lane now (`listenerOn`: not an owner-facing lane, nor one on a machine whose stream
+  does not serve it).
 - The listener ends once its consumer, the pane's program or the harness does, on the OS's own event (a pidfd on Linux,
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
   refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or
@@ -542,7 +548,8 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   does Herdr while Codex's hooks are not trusted): there `REX_BLOCK` is believed only while no other Codex that is not
   embedded runs on a terminal of this machine; otherwise no listener is started and the start says so. Known limits: a
   Codex started later leaves a running listener as it is, and on Herdr a `send --no-wait` from an app-server with
-  another pane's variable still says `No wait is armed`.
+  another pane's variable still says `No wait is armed`. As with Pi's, a lane stuck `working`, or one whose state stays
+  `unknown` (Codex on Herdr), makes no event: read it with `lane read <lane>`.
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.

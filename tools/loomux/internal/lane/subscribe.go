@@ -305,6 +305,9 @@ func (l *listener) run() (int, error) {
 			for _, tracker := range trackers {
 				l.resync(tracker)
 			}
+			if len(trackers) == 0 { // no lane to say it runs with, until a stream or a new lane does
+				l.emit(l.readyEvent())
+			}
 			first = false
 		}
 		if l.over() {
@@ -560,6 +563,13 @@ func (l *listener) endEvent() event {
 	return event{ID: eventID("mine", shortDigest(Caller), "end", l.mark), Kind: "end",
 		Text: "none of your lanes is open: nothing left to listen to; start it again after your next lane start",
 		Next: Tool + " subscribe --mine"}
+}
+
+// readyEvent is the first line of a listener that starts with none of the caller's lanes on this machine: it runs, and
+// counts as an armed wait for those started here from now on.
+func (l *listener) readyEvent() event {
+	return event{ID: eventID("mine", shortDigest(Caller), "ready", l.mark), Kind: "ready", Seen: true,
+		Text: "listening; none of your lanes is on this machine yet", Next: Tool + " status"}
 }
 
 // emit writes event's line, whole, with one write: whether its reader has it.
