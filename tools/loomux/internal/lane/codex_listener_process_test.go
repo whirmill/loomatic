@@ -62,7 +62,7 @@ esac
 // program. It returns the output.
 func servedByCodex(t *testing.T, run *exec.Cmd) string {
 	t.Helper()
-	out, err := asCodex(run).CombinedOutput()
+	out, err := asCodex(t, run).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %v\n%s", run.Args, err, out)
 	}
@@ -80,10 +80,15 @@ func fakeCodexIn(t *testing.T, bin string) {
 	writeScript(t, bin+"/ps", strings.ReplaceAll(codexPS, "PS ", ps+" "))
 }
 
-// asCodex is run below a process named codex.
-func asCodex(run *exec.Cmd) *exec.Cmd {
-	served := exec.Command("/bin/sh", append([]string{"-c", `"$@"; exit $?`, "app-server"}, run.Args...)...)
-	served.Args[0], served.Env, served.Dir = "codex", run.Env, run.Dir
+// asCodex is run below a process whose command line is Codex's app-server's: a shell that reads the script app-server.
+func asCodex(t *testing.T, run *exec.Cmd) *exec.Cmd {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/app-server", []byte("shift 2; cd \"$1\"; shift; \"$@\"; exit $?\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	served := exec.Command("/bin/sh", append([]string{"app-server", "--listen", "unix://", run.Dir}, run.Args...)...)
+	served.Args[0], served.Env, served.Dir = "codex", run.Env, dir
 	served.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // on no terminal, as the app-server's daemon
 	return served
 }
@@ -209,10 +214,14 @@ func parallelScene(t *testing.T, bin string, command func(args ...string) *exec.
 	fakeCodexIn(t, bin)
 	names := []string{"lane-x", "lane-y", "lane-z"}
 	outs := make([]string, len(names))
+	var commands []*exec.Cmd
+	for _, name := range names {
+		commands = append(commands, asCodex(t, command("start", name, "--kind", "claude", "--share-cwd")))
+	}
 	var all sync.WaitGroup
-	for index, name := range names {
+	for index := range names {
 		all.Go(func() {
-			out, err := asCodex(command("start", name, "--kind", "claude", "--share-cwd")).CombinedOutput()
+			out, err := commands[index].CombinedOutput()
 			outs[index] = fmt.Sprint(string(out), err)
 		})
 	}

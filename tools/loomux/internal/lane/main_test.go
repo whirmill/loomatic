@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakecli"
 	"github.com/whirmill/loomatic/tools/loomux/internal/heavy"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 const (
@@ -175,6 +177,11 @@ func TestMain(m *testing.M) {
 		case "lane-heavy": // cmd/loomux's lane-heavy entry: the in-process live count from this engine
 			os.Exit(heavy.Main(os.Args[1:], heavy.Deps{Live: HeavyLive}))
 		}
+	}
+	if os.Getenv(shared.DetachedEnv) == "1" || slices.Contains(os.Args, "--supervise") {
+		// a test let the engine detach a copy of its program, which here is every test again, each of which would too
+		fmt.Fprintln(os.Stderr, "lane tests: a test started the test binary itself as a detached lane: nothing runs")
+		os.Exit(2)
 	}
 	if why := checkTestLayer(os.Getenv(testLayerEnv)); why != "" {
 		fmt.Fprintln(os.Stderr, "lane tests:", why)

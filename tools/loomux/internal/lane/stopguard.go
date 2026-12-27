@@ -4,8 +4,9 @@ package lane
 // run it, hconfig.StopGuardCommand and AgyStopGuardCommand). At turn end it answers one question from local files and pids: does this pane own an open
 // lane whose outcome is still to come and that nothing armed here follows? If so it blocks the stop once, naming the
 // lanes and the command that arms a wait (agy: its listener). It waits for nothing (a hook that held the turn open and waited itself was
-// rejected: the owner's messages queued behind it), calls no multiplexer and no other machine, and lets the stop
-// through on any error: it must never trap a session.
+// rejected: the owner's messages queued behind it), calls no multiplexer (but for a session that a shared Codex app-server
+// runs, whose pane its variables do not tell: callerPane) and no other machine, and lets the stop through on any error:
+// it must never trap a session.
 
 import (
 	"encoding/json"
@@ -112,6 +113,9 @@ func StopGuardMain(argv []string) (code int) {
 		return 0
 	}
 	defer stopGuardProcesses()()
+	if callerPane(StopGuardCommand, false); codexOwn.why != "" {
+		return 0
+	}
 	reason := stopReason(payload, harness.command)
 	if reason == "" {
 		return 0

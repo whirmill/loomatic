@@ -11,9 +11,8 @@ package lane
 //     neither an earlier supervisor nor a listener of its starts once another is (/new, /resume).
 //   - Its consumer is Codex's own process in the caller's pane: the app-server that runs Codex's commands serves every
 //     thread and outlives them.
-//   - The pane a command of the app-server is told by a variable may be another Codex's (the app-server keeps the
-//     variables of the pane that started it), so it is taken only when the multiplexer says the thread is there, or when
-//     no other Codex on this machine could be the one meant.
+//   - Which pane that is, codex_pane.go settled as the command began, for this and everything else that acts for its
+//     caller: the listener's environment names it too.
 
 import (
 	"bytes"
@@ -142,7 +141,7 @@ var codexServices = []string{"app-server", "exec-server", "mcp-server", "queue"}
 // embedded in it, by the flags that make it so (docs/codex.md).
 func codexSession(command string) (session, embedded bool) {
 	words, _, ok := codexWords(command)
-	if !ok || len(words) > 0 && slices.Contains(codexServices, words[0]) {
+	if !ok || slices.Contains(codexServices, codexSubcommand(words)) {
 		return false, false
 	}
 	return true, slices.ContainsFunc(words, func(word string) bool {
@@ -170,21 +169,6 @@ func codexIn(rows map[int64]processRow, pane int64) int64 {
 		}
 	}
 	return found
-}
-
-// belowCodex is whether pid was started, at any depth, by a codex process.
-func belowCodex(rows map[int64]processRow, pid int64) bool {
-	for range shared.AncestryMax {
-		row, ok := rows[pid]
-		if !ok || row.parent <= 1 {
-			return false
-		}
-		pid = row.parent
-		if _, _, ok := codexWords(rows[pid].command); ok {
-			return true
-		}
-	}
-	return false
 }
 
 // otherCodex is whether another Codex session that is not known to be embedded runs on a terminal of this machine
@@ -330,45 +314,31 @@ func sayCodexListener(args *StartArgs) bool {
 // thread is left alone; any other of the pane (another thread's: /new, /resume; one that writes its lines) is replaced.
 func ensureCodexListener() (string, bool) {
 	thread := os.Getenv("CODEX_THREAD_ID")
-	if Forwarded != nil || LauncherBackend == "" || !codexThreadID.MatchString(thread) {
+	if !codexOwn.shared || !codexThreadID.MatchString(thread) { // an embedded Codex: codex queue never reaches it
 		return "", false
 	}
 	none := func(why string, args ...any) (string, bool) {
 		return fmt.Sprintf("codex listener: none started (%s): %s send and %s wait wake this thread, one lane at a time",
 			fmt.Sprintf(why, args...), Tool, Tool), false
 	}
+	if codexOwn.why != "" {
+		return none("%s", codexOwn.why)
+	}
+	who := codexOwn.pane
 	rows, ok := processRows()
 	if !ok {
 		return none("ps does not answer")
 	}
-	self := int64(os.Getpid())
-	if !belowCodex(rows, self) {
-		return "", false
-	}
-	here := NewLocalPanes(nil)
-	own := here.Own(LauncherBackend)
-	who, _ := own.Value("pane_id").(string)
-	if !callerName.MatchString(who) {
-		return none("%s", orDefault(here.OwnError(LauncherBackend), "your pane is unknown"))
-	}
 	program, err := Named(LauncherBackend).ShellPID(who)
 	if err != nil {
 		return none("%s does not say which program your pane %s runs: %s", LauncherLabel(), who, errText(err))
-	}
-	if _, inside := startedBelow(rows, self, int64(program)); inside { // an embedded Codex: codex queue never reaches it
-		return "", false
 	}
 	codex := codexIn(rows, int64(program))
 	if codex == 0 {
 		return none("no Codex runs in the foreground of your pane %s", who)
 	}
 	if _, embedded := codexSession(rows[codex].command); embedded {
-		return none("the Codex in the pane named as yours, %s, is embedded, so it is not this thread's", who)
-	}
-	if session, _ := jsonvalue.Get(own.Value("agent_session"), "value").(string); session != thread &&
-		otherCodex(rows, codex) {
-		return none("another Codex runs on this machine and %s does not say in which pane this thread is",
-			LauncherLabel())
+		return none("the Codex in the foreground of your pane %s is embedded, so it is not this thread's", who)
 	}
 	return startCodexListener(who, thread, liveProcess{codex, rows[codex].since}, none)
 }
@@ -406,7 +376,7 @@ func startCodexListener(who, thread string, codex liveProcess, none func(string,
 			argv := append(slices.Clone(os.Args[1:max(1, len(os.Args)-max(0, len(commandWords)-1))]), "subscribe", "--mine",
 				"--codex-thread", thread, "--consumer-pid", strconv.FormatInt(codex.pid, 10), "--as", who, "--generation",
 				current.generation, "--supervise")
-			pid, exited, err := startCodexSupervisor(argv, codexListenerEnv(who), StateDir()) // no worktree is held by its cwd
+			pid, exited, err := startCodexSupervisor(argv, os.Environ(), StateDir()) // no worktree is held by its cwd
 			if err != nil {
 				return err
 			}
@@ -499,32 +469,6 @@ func codexNotUp(who, serves, why string) string {
 func fileOf(path string) string {
 	data, _ := os.ReadFile(path)
 	return string(data)
-}
-
-// codexListenerEnv is this environment naming who as the caller's pane, whatever pane the app-server's names.
-func codexListenerEnv(who string) []string {
-	env := slices.DeleteFunc(os.Environ(), func(item string) bool {
-		name, _, _ := strings.Cut(item, "=")
-		return name == "REX_BLOCK" || name == "HERDR_PANE_ID" || name == "HERDR_ENV"
-	})
-	if LauncherBackend == "herdr" {
-		return append(env, "HERDR_ENV=1", "HERDR_PANE_ID="+who)
-	}
-	return append(env, "REX_BLOCK="+who)
-}
-
-// nameCodexPane makes this process's pane variable name the pane where Herdr says its Codex thread is, for a start sent
-// to another machine: its records name the caller by that variable, and the listener follows the lanes of its own pane.
-func nameCodexPane() {
-	thread := os.Getenv("CODEX_THREAD_ID")
-	if thread == "" || Forwarded != nil || Sub != nil || LauncherBackend != "herdr" {
-		return
-	}
-	own := NewLocalPanes(nil).Own(LauncherBackend)
-	pane, _ := own.Value("pane_id").(string)
-	if session, _ := jsonvalue.Get(own.Value("agent_session"), "value").(string); session == thread && pane != "" {
-		os.Setenv("HERDR_PANE_ID", pane)
-	}
 }
 
 // codexRun is how a listener that a supervisor ran ended.

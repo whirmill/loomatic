@@ -308,7 +308,8 @@ func objectList(value any) bool {
 	return true
 }
 
-// OwnPane is the caller's Herdr pane: the one carrying its agent session, else HERDR_PANE_ID's.
+// OwnPane is the caller's Herdr pane: the one carrying its agent session, else HERDR_PANE_ID's; that one alone for a
+// Codex on the shared app-server, whose pane it names by now (callerPane).
 func (h *HerdrBackend) OwnPane() (*jsonvalue.Object, error) {
 	result, err := HerdrJSON(nil, "pane", "list")
 	if err != nil {
@@ -317,7 +318,7 @@ func (h *HerdrBackend) OwnPane() (*jsonvalue.Object, error) {
 	panes := objects(result.Value("panes"))
 	sessions := map[string]bool{}
 	for _, key := range []string{"CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "ANTIGRAVITY_CONVERSATION_ID"} {
-		if value := os.Getenv(key); value != "" {
+		if value := os.Getenv(key); value != "" && !codexOwn.shared {
 			sessions[value] = true
 		}
 	}

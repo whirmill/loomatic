@@ -203,7 +203,7 @@ func (l *LocalPanes) Live(name string) map[string]bool {
 func (l *LocalPanes) Own(name string) *jsonvalue.Object {
 	if !l.ownRead[name] {
 		l.ownRead[name] = true
-		own, err := Named(name).OwnPane()
+		own, err := ownPaneOn(Named(name))
 		if err != nil {
 			l.own[name] = nil
 			l.ownError[name] = errText(err)

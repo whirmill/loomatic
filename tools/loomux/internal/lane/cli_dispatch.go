@@ -284,6 +284,9 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 			return 0, Fail("%s", reason)
 		}
 	}
+	if err := codexOwn.unknown(); err != nil && args.Workspace == "" {
+		return 0, err
+	}
 	if _, err := StartRole(nil, ""); err != nil {
 		return 0, err
 	}

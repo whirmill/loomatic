@@ -65,7 +65,7 @@ func OwnPane() (*jsonvalue.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return backend.OwnPane()
+	return ownPaneOn(backend)
 }
 
 // OwnPaneEnv is the caller's pane ID from its environment ("" for none).

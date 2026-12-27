@@ -496,7 +496,7 @@ func TestACodexListenerIsOnlyForAThreadItsPaneIsKnownToRun(t *testing.T) {
 			name     string
 			change   func()
 			consumer int64  // of the listener started; 0 for none
-			says     string // what the start says of it; "" for nothing
+			says     string // what the start says of it; "" for nothing. "cannot tell": it is refused, for what follows
 		}{
 			{"below a script in the foreground", all(row(codexPID, 4242, codexPID, codexPID, 850, "/bin/bash ./run-codex"),
 				row(6202, codexPID, codexPID, codexPID, 851, "/opt/codex/codex")), 6202, "started"},
@@ -506,14 +506,17 @@ func TestACodexListenerIsOnlyForAThreadItsPaneIsKnownToRun(t *testing.T) {
 				4242, "started"},
 			{"an embedded Codex elsewhere", row(6400, 6399, 6400, 6400, 840,
 				"codex --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust"), codexPID, "started"},
-			{"another Codex", other, 0, "none started (another Codex runs on this machine and "},
+			{"another Codex", other, 0, "cannot tell: another Codex runs on this machine and "},
 			{"another Codex, the pane known by its thread", all(other, func() { e.fake.ownSession = "t-1" }), codexPID, "started"},
 			{"embedded in its pane", all(row(self, 6101, 6101, codexPID, 1000, "lane start"),
 				row(6101, codexPID, 6101, codexPID, 990, "zsh -c lane start"),
 				row(codexPID, 4242, codexPID, codexPID, 850, "codex --no-daemon")), 0, ""},
 			{"an embedded one in the pane named", row(codexPID, 4242, codexPID, codexPID, 850, "codex --no-daemon"), 0,
-				"none started (the Codex in the pane named as yours, "},
-			{"no Codex in the pane", func() { e.ps.setRow(codexPID, nil) }, 0, "none started (no Codex runs in the foreground"},
+				"cannot tell: no Codex on the shared app-server runs in any of its panes"},
+			{"an embedded one in front of it", all(row(codexPID, 4242, codexPID, 6202, 850, "codex"),
+				row(6202, codexPID, 6202, 6202, 851, "codex --no-daemon")), 0, "none started (the Codex in the foreground of your pane "},
+			{"no Codex in the pane", func() { e.ps.setRow(codexPID, nil) }, 0,
+				"cannot tell: no Codex on the shared app-server runs in any of its panes"},
 			{"in the background there", row(4242, 1, 4242, 4242, 800, "zsh"), 0, ""}, // set below
 			{"no thread", func() { os.Unsetenv("CODEX_THREAD_ID") }, 0, ""},
 			{"not run by Codex", row(6101, 1, 6101, -1, 990, "cron"), 0, ""},
@@ -524,12 +527,21 @@ func TestACodexListenerIsOnlyForAThreadItsPaneIsKnownToRun(t *testing.T) {
 				e.ps.setRow(pid, nil)
 			}
 			codexCaller(t, e, "t-1")
+			t.Setenv(paneEnvOf[e.name], own) // a refused start's process has none by its end
 			item.change()
 			if item.name == "in the background there" {
 				e.ps.setRow(codexPID, &processRow{4242, codexPID, 4242, 850, "codex"})
 				item.says = "none started (no Codex runs in the foreground"
 			}
-			code, out, errs := e.start(checks, fmt.Sprint("lane-", index), "--kind", "claude")
+			name, flags := fmt.Sprint("lane-", index), []string{"--kind", "claude"}
+			if why, refused := strings.CutPrefix(item.says, "cannot tell: "); refused {
+				if code, _, errs := e.start(checks, name, flags...); code != 1 || !strings.Contains(errs, " pane this Codex is in: "+why) {
+					t.Errorf("%s: not refused: %d %s", item.name, code, errs)
+				}
+				t.Setenv(paneEnvOf[e.name], own)
+				flags, item.says = append(flags, "--workspace", "ws1"), "none started ("+why // it asks for no pane of the caller's
+			}
+			code, out, errs := e.start(checks, name, flags...)
 			var want []string
 			if item.consumer != 0 {
 				want = []string{fmt.Sprintf(supervised, "t-1", item.consumer, own)}

@@ -486,6 +486,7 @@ func Main(argv []string, backend string) int {
 	if command == "help" {
 		return ShowHelp(p.topic)
 	}
+	callerPane(command, command == SubscribeCommand && p.subscribe.CodexThread != "")
 	if refusal := AdvisorRefusal(command); refusal != "" {
 		fmt.Fprintf(stderr, "%s %s: %s\n", Tool, command, refusal)
 		return 1
