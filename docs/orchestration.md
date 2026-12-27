@@ -291,17 +291,23 @@ Per harness, who waits for a coordinator's lanes and who arms the wait again:
 
 | Harness | Waits with | Wakes by | Re-arms |
 |---|---|---|---|
-| Claude Code | one `lane watch --mine` for all its lanes ([the pattern](#watching-several-lanes)), or `lane send\|wait\|watch …`, as a `run_in_background` command (`--foreground` implied) | the command's exit | the model, after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
+| Claude Code (2.1.358 or later) | nothing: a [managed hook](#the-claude-code-hook), `lane rewake --claude`, waits from each turn's end, or from a `lane start` or `lane send`; send with `--no-wait` | the hook's exit 2, its events as a system reminder: a turn when idle, between tool calls when busy | nobody: the next turn's end, or a resumed session's start, arms it again |
+| Claude Code (where the hook says it cannot wait) | one `lane watch --mine` as a `run_in_background` command (`--foreground` implied) | the command's exit | nobody: the next turn's end arms the hook, which says so if it still cannot wait |
+| Claude Code (without the hook: an older one) | one `lane watch --mine` for all its lanes ([the pattern](#watching-several-lanes)) as a `run_in_background` command (`--foreground` implied) | the command's exit | the model, after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
 | Codex (shared app-server) | nothing: `lane start` ensures a listener that queues every event of its lanes in the thread ([below](#the-codex-listener)); send with `--no-wait` | `codex queue` on `CODEX_THREAD_ID`, one message per event | nobody: a supervisor restarts the listener, and the next `lane start` ensures it |
 | Codex (embedded, or where a start says `codex listener: none`) | `lane send\|wait\|watch …` as is: it detaches | `codex queue` on `CODEX_THREAD_ID` (shared app-server only: an embedded Codex is not reached); a failure is a notification, recorded `announced`, so the next wait returns it | the model, one wait per event |
 | Pi | a coordinator's own [event listener](#watching-several-lanes), which its extension runs: no wait to arm; the `lane_wait` tool (`prompt`, `brief`, `new_result`) sends, and waits where no listener follows the lane | a message per event: a steer while it works, a turn when idle; a wait's follow-up message (a replaced one stays silent) | nobody: the extension restarts the listener, and runs it again after a `lane start`; the model only a `lane_wait` that says it armed |
 | Antigravity | nothing: `lane start` ensures a listener that sends every event of its lanes to the conversation ([below](#the-agy-listener)); send with `--no-wait` | `agy agentapi send-message`, one message per event | nobody: a supervisor restarts the listener, and the next `lane start` ensures it |
 | Antigravity (where a start says `agy listener: none`) | `lane watch --mine --foreground` in an async `run_command`, `WaitMsBeforeAsync` 500 | agy's background completion | the model, after each event; the [turn-end guard](#the-turn-end-guard) reminds it once |
 
-**Not yet proven live (#558).** The Pi, Codex and agy adapters and the turn-end guards were tested against fakes; of the
-agy one, only a stand-in sender was seen live (#592, agy 1.6.1): started by a plain `run_command` and detached, it outlived
-the turn and delivered to an idle session, 34 minutes later too, and to a busy one. Each needs one check in a real coordinator session of its harness (start a
-lane, end the turn, see its result wake the session) before you rely on it unattended.
+**Proven live by hand.** The tests run these adapters against fakes, so a real coordinator session of each harness checks
+its own: [the live tests](live-tests/README.md), all four at every harness pin bump. On 2026-12-27 Pi's, Codex's and agy's
+passed, agy's with the listener its model started itself. Still to run, each on an installed build:
+
+- agy's listener as `lane start` ensures it (#592): only a stand-in sender was seen live (agy 1.6.1), started by a plain
+  `run_command` and detached. It outlived the turn and delivered to an idle session, 34 minutes later too, and to a busy one.
+- Claude Code's hook (#587, #588): only a stand-in command was seen live (2.1.358), waking an idle session after 66 minutes,
+  delivering to a busy one between tool calls, and started again on `--resume`.
 
 Codex states are screen-detected on Herdr, so an `unknown` Codex lane runs its wait to the timeout; Pi reports its own
 state and dialogs (`blocked.ts`).
@@ -367,8 +373,8 @@ takes the screen before the prompt for the send's outcome. A machine whose watch
 line. A closed lane is dropped (noted `closed: dropped`; a lane its machine no longer records is never named again, though
 its pointer here stays); once none is left it exits 0 with `none of your lanes is open any more`, and armed with none
 it exits 0 at once. Ending with no outcome (none left, or its timeout), it removes its markers before its machines'
-watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern in Claude Code, so a
-background wait is never replaced:
+watches end, so a send then says no wait is armed. Its `Re-arm:` line is `lane watch --mine` again. The pattern in a Claude Code
+without the [hook](#the-claude-code-hook), so a background wait is never replaced:
 
 1. start the lanes (foreground), then arm one background `lane watch --mine`;
 2. every later start, and every send to one of your lanes with `--no-wait`, runs in the foreground: the send says
@@ -386,9 +392,10 @@ machine forwarded the lane a send while it ran other than the one whose outcome 
 wait <lane>`. A fan-out's local child stopped (started again with its new lanes) clears the settling
 marks it made on its parent's markers. An explicit watch stays the form for
 lanes that are not yours (adopted, orphaned) and exit 5 the fallback of explicit re-arms. A coordinator with
-the event listener below (Pi, Codex on the shared app-server, agy) arms none. The listener has no timeout, and no
+the event listener below (Pi, Codex on the shared app-server, agy) or the [Claude Code hook](#the-claude-code-hook) arms
+none. The listener has no timeout, and no
 event for a lane stuck `working` or one whose state stays `unknown` (Codex on Herdr): on Pi `lane_wait`'s `timeout_minutes`
-bounds that silence, with one message that names `lane read <lane>`; on Codex and agy nothing does, so read such a lane yourself.
+bounds that silence, with one message that names `lane read <lane>`; on Codex, agy and Claude Code nothing does, so read such a lane yourself.
 
 #### The turn-end guard
 
@@ -398,6 +405,9 @@ turn ends (never in a worker or advisor lane, nor outside Rex and Herdr). If the
 watch --mine --timeout-min 240` as its own background command, or on agy `lane watch --mine --foreground` in an async
 `run_command`, for the lanes [its listener](#the-agy-listener) does not tell it of. It waits for nothing and decides from local files and
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
+
+Where Claude Code has [its hook](#the-claude-code-hook), sync installs no guard: the hook waits instead (#588). The rest of
+this section holds for a Claude Code without the hook and for agy.
 
 - **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, the session
   has one still running in its background tasks (Claude Code only: agy does not name them), or the caller's event listener is really alive (below). For a lane on
@@ -423,7 +433,8 @@ An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never
 lane.
 
 **The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
-build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554) and [agy's](#the-agy-listener) (#555). `lane --help`
+build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554), [agy's](#the-agy-listener) (#555)
+and [Claude Code's hook](#the-claude-code-hook) (`lane rewake --claude`, #587). `lane --help`
 does not list it, and nobody arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
@@ -508,7 +519,7 @@ consumer or, for a consumer outside the pane (a shared app-server), the pane's f
 group once the leader ended). A shell or the lane runner is never taken for that harness, since it stays for the next
 one: with nothing else in the foreground the listener is refused, and the adapter starts it again once the harness runs
 or names the harness's own process with `--consumer-pid`. It is alive only while all four are the same live processes
-and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
+and the first is a `lane subscribe` or a `lane rewake`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
 
 - The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH; with
   `streamOn` for a lane on another machine), read
@@ -535,6 +546,39 @@ and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` tha
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
   refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or
   `ps` does not answer) by the time it watches them.
+
+#### The Claude Code hook
+
+A Claude Code coordinator is told of its lanes by a managed hook and arms nothing (#587, #588, #589). The hook runs `lane
+rewake --claude`, hidden, with `asyncRewake`: Claude Code goes on while it waits, and its exit 2 wakes the session with what
+it wrote on stderr. The command is the listener above ending at its first batch: the same lock, marker, cursors and streams
+(`tools/loomux/internal/lane/rewake.go`).
+
+- **Installed by** the claude component's sync (`hconfig.LoomuxHooks`), each entry with a timeout of 14700 s, above the
+  command's own bound, when Claude Code is 2.1.358 or later and the installed loomux runs the command. Otherwise the
+  [turn-end guard](#the-turn-end-guard) stays, and the wait is a background `lane watch --mine`. Like the guard, the hook
+  does nothing outside Rex and Herdr or in a worker or advisor lane.
+- **Armed by** each turn's end (`Stop`), a session's start (`SessionStart`: a wait dies with its session, so `--resume` arms
+  a new one) and, within a long turn, a shell call whose hook payload, the call or its output, names `lane start` or `lane
+  send` (`PostToolUse` on `^Bash$`; the hook's shell drops every other call).
+- **It ends silently (exit 0)** when it has nothing to wait for or another wait serves: no open lane has an outcome to come,
+  the pane's listener already runs for the same Claude Code, or a `lane watch --mine` runs below that Claude Code. So does a
+  stopped one, and any error but the one under the fallback.
+- **It wakes with (exit 2)** at most 16 events, under a heading that says a program wrote them and that they are lane data,
+  not the user's words; the next wait tells the rest. An idle session starts a turn; a busy one, if a wait is armed, reads
+  them once the running tool ends, uninterrupted. An event of a turn with none armed comes right after that turn. After 240
+  minutes without an event it wakes the session with one line that asks nothing, and that turn's end arms it again.
+- **The model** sends with `--no-wait` and ends its turn. It runs no `lane watch --mine` unasked: beside a wait already armed
+  both would tell the same event.
+- **The fallback:** when it cannot wait and nothing else follows the lanes, it wakes the session with the reason and the
+  command to run, `lane watch --mine` as its own background command. The model runs that once and does nothing more: the
+  hook stays silent while the watch runs, the watch ends at its event, and the next turn's end arms the hook. The same
+  reason is not told again for 10 minutes. That time ends early when the watch starts, the hook arms, another wait covers
+  the lanes or none is due, so a hook that still cannot wait after the watch says so again.
+- **Known limits:** like Pi's listener, it has no event for a lane stuck `working`. Interrupting a turn runs no `Stop` hook;
+  a wait already armed goes on. A waiter that is killed wakes nobody, and its 240-minute bound ends with it: until the
+  next turn's end, `lane start` or `lane send`, or session start arms another, an idle session is not told of its lanes
+  (Herdr's laneguard notifies the user, Rex nothing). No event is lost meanwhile.
 
 #### The Codex listener
 
@@ -1672,7 +1716,8 @@ server hook on a block's state (capability `pane-state-hook`, [loomux.md](loomux
 emulating supervisor was retired. A Rex-side notifier is reopened only if Rex ships a server hook on a block's state.
 Until then `lane` prints the gap where it opens, keyed on the caller's machine backend lacking `pane-state-hook` (on
 Herdr [laneguard](#lane-on-herdr) is the net and nothing is printed): one line, `Rex runs no hook on a lane's state ...`,
-naming `lane watch --mine`, at most once per command:
+naming `lane watch --mine`, at most once per command (a Claude Code with [its hook](#the-claude-code-hook) is told instead that
+the hook brings the event and to arm no wait):
 
 - after a `lane start` (not an owner-facing one) and after a `reroute` (once, after its brief's send when it resends one);
 - after a `send --no-wait` that no wait or watch of the caller's covers;

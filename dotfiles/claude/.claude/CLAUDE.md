@@ -35,8 +35,7 @@ git branch/switch/worktree; read `wt` help first, use only flags it lists (`--no
 external system or app, across machines; keep review inputs stable; preserve unrelated edits and
 others' work (never revert, overwrite, stash). Remove only clean task-owned worktrees whose
 processes exited; keep unmerged branches; no `wt merge` cleanup.
-Use `wt`, or `--worktree`/`EnterWorktree` (hooked to `wt`), never
-`.claude/worktrees`.
+`--worktree`/`EnterWorktree` run `wt`; never `.claude/worktrees`.
 
 ## Work
 
@@ -76,8 +75,9 @@ builds) with `loomux-job run`, servers and watchers with `loomux-service start`;
 background mode only waits. Databases: only Docker on 127.0.0.1 via `docker exec`, removed
 unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Wait
 on a `loomux-job` or a lane (`lane send`/`wait`/`watch`)
-as its own `run_in_background` command (implies `--foreground`); a hook denies
-any other background launch.
+as its own `run_in_background` command; a hook denies
+any other background launch. A hook brings lane events:
+await lanes only if it asks.
 
 ## Forge
 

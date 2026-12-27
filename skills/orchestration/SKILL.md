@@ -68,17 +68,17 @@ says so (no route, brief or result file there).
 ## Waiting
 
 - Send every prompt or relayed reply with `lane send <name> '<text>' --timeout-min <n>` (`--file PATH` for quoted text; Pi:
-  `lane_wait`): it waits as your root contract's Processes says; then end the turn. Add `--no-wait` if your
+  `lane_wait`): it waits as your contract's Processes says; then end the turn. Add `--no-wait` if your
   watch or listener follows it.
 - A `send` to a working lane replaces your own wait on it (not another pane's), which exits 5: no event, no re-arm.
-- For all your lanes:
-  - Claude Code: one background `lane watch --mine`, re-armed after each event.
+- Your lanes:
+  - Claude Code: nothing, its hook listens (send `--no-wait`); `lane watch --mine` only if it asks.
   - Pi: nothing, its extension listens; send by `lane_wait`.
   - Codex: nothing if `lane start` says `codex listener: started` or `alive`; else a wait per event.
   - agy: likewise, by `agy listener:`; else an async `lane watch --mine --foreground` per event.
 - Never end a turn with a working lane and no wait or listener on it, prompt your own pane, or run a second watch
   or poll on one thing (a CI watch may run beside).
-- On an event, do as its full text says: `lane result <name>`, else the pane (`lane read <name>`). With no listener,
+- On an event, do as its full text says: `lane result <name>`, else `lane read <name>`. With no listener,
   re-arm (`lane wait`, your watch) after answering a dialog, checkpoint or JOB NOTICE (exit 4) or inspecting a
   timeout; only a lane idle on its own job is re-armed as is. An `unknown` Codex lane on Herdr gives no event;
   `idle`/`done` proves no success.
