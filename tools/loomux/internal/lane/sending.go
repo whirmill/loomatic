@@ -534,8 +534,10 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	}
 	ReplacedMarkers = []string{ReplacedMarker(pidPath)}
 	restore := installStop(stopped)
-	os.MkdirAll(filepath.Dir(pidPath), 0o777)
-	writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
+	unlessStopping(func() {
+		os.MkdirAll(filepath.Dir(pidPath), 0o777)
+		writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
+	})
 	var settled *View // the settling round's view: the send it delivers an outcome of (#444)
 	waitSettling = func(on bool, view *View) {
 		markSettling(Moved(pidPath), on)
@@ -665,7 +667,7 @@ func SettlingMarker(path string) string { return path + ".settling" }
 func markSettling(path string, on bool) {
 	marker := SettlingMarker(path)
 	if on {
-		writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid()))
+		unlessStopping(func() { writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid())) })
 		return
 	}
 	if record := readJSON(marker); record != nil {
@@ -697,7 +699,7 @@ func markSettlingFor(path string, pid int64, on bool) {
 	marker := SettlingMarker(path)
 	if on {
 		if !settlingPid(path, pid) {
-			writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid()))
+			unlessStopping(func() { writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid())) })
 		}
 		return
 	}

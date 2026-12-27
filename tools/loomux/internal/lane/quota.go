@@ -224,10 +224,6 @@ func ActiveMarker(kind, model string, at *float64) *jsonvalue.Object {
 // WriteMarker sets (or replaces) the marker of this route; until nil: held until cleared. fields: key, value pairs
 // (nil values left out).
 func WriteMarker(kind, model string, until *float64, fields ...any) (*jsonvalue.Object, error) {
-	if err := os.MkdirAll(QuotaDir(), 0o700); err != nil {
-		return nil, err
-	}
-	os.Chmod(QuotaDir(), 0o700)
 	key := RouteKey(kind, model)
 	var untilValue any
 	if until != nil {
@@ -240,7 +236,14 @@ func WriteMarker(kind, model string, until *float64, fields ...any) (*jsonvalue.
 			data.Set(fields[index].(string), value)
 		}
 	}
-	return data, writeJSON(MarkerPath(key), data)
+	var failure error
+	unlessStopping(func() { // a forwarded wait's or watch's is in its scratch directory
+		if failure = os.MkdirAll(QuotaDir(), 0o700); failure == nil {
+			os.Chmod(QuotaDir(), 0o700)
+			failure = writeJSON(MarkerPath(key), data)
+		}
+	})
+	return data, failure
 }
 
 // markerLimits are the marker's limits not yet reset at at: its `limits` (#480), else the marker itself as one (one set

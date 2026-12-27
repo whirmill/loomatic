@@ -206,6 +206,21 @@ func beginDelivering() {
 	stopMu.Unlock()
 }
 
+// unlessStopping runs write, a change of the main flow that a stop's cleanup removes (a wait's or watch's markers, a
+// forwarded command's scratch directory): a stop already under way owns the process, so write is not made and this
+// goroutine waits for its exit (else the write made again what the cleanup had just removed, #570); a stop that comes
+// meanwhile waits for write to end. A stop handler, and write itself, never call it.
+func unlessStopping(write func()) {
+	stopMu.Lock()
+	if Stopping {
+		stopMu.Unlock()
+		awaitStop()
+		return
+	}
+	defer stopMu.Unlock()
+	write()
+}
+
 func endDelivering() {
 	stopMu.Lock()
 	Delivering = false
