@@ -379,7 +379,7 @@ func TestAnAgyListenersSupervisorRestartsItABoundedNumberOfTimes(t *testing.T) {
 			}
 			return gone
 		}
-		during = func() { close(gone) } // its agy ended
+		during = sync.OnceFunc(func() { close(gone) }) // its agy ended
 		supervise(1)
 		if len(sent.all()) != 2 {
 			t.Errorf("reported again: %q", sent.all()[2:])
