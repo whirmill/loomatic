@@ -414,6 +414,16 @@ func rewakeHooks(home string) (Hooks, error) {
 		"PostToolUse", py.NewObject("matcher", "^Bash$", "hooks", rewake(after))), nil
 }
 
+// HoldsRewake is whether a Claude Code settings object holds the current Stop entry of rewakeHooks.
+func HoldsRewake(settings *py.Object, home string) (bool, error) {
+	waits, err := rewakeHooks(home)
+	if err != nil {
+		return false, err
+	}
+	groups, _ := py.Get(asDictOrNil(settings.Value("hooks")), "Stop").([]any)
+	return slices.ContainsFunc(groups, func(group any) bool { return py.Equal(group, waits.Value("Stop")) }), nil
+}
+
 // stopGuardGate is the shell test a turn-end hook (a guard, or the rewake) passes before it runs loomux: inside Rex or
 // Herdr, the binary installed, and a root or a coordinator lane.
 func stopGuardGate(loomux string) string {

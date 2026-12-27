@@ -48,9 +48,8 @@ func TestAClaudeSyncReplacesTheStopGuardWithTheRewakeHooks(t *testing.T) {
 	writeJSON(t, settings, py.NewObject("statusLine", statusLine, "hooks", py.NewObject(
 		"Stop", append(user("Stop"), commandGroup("", guard)), "SessionStart", user("SessionStart"),
 		"PostToolUse", user("PostToolUse"))))
-	check := func(step string, want map[string][][]string) {
+	groupsAre := func(step string, want map[string][][]string) {
 		t.Helper()
-		syncTwice(t, h.home, "claude")
 		for event, groups := range want {
 			groups = append([][]string{{"", "local-" + event}}, groups...)
 			if got := matcherGroups(t, settings, event); !reflect.DeepEqual(got, groups) {
@@ -60,6 +59,11 @@ func TestAClaudeSyncReplacesTheStopGuardWithTheRewakeHooks(t *testing.T) {
 		if got := must(hconfig.ReadSettings(settings)).Value("statusLine"); !py.Equal(got, statusLine) {
 			t.Errorf("%s: statusLine %s", step, py.Repr(got))
 		}
+	}
+	check := func(step string, want map[string][][]string) {
+		t.Helper()
+		syncTwice(t, h.home, "claude")
+		groupsAre(step, want)
 	}
 	waits := map[string][][]string{"Stop": {{"", rewake}}, "SessionStart": {{"", rewake}}, "PostToolUse": {{"^Bash$", after}}}
 	installedClaude(t, h.home, claudecfg.RewakeFloor)
@@ -75,12 +79,21 @@ func TestAClaudeSyncReplacesTheStopGuardWithTheRewakeHooks(t *testing.T) {
 	installedClaude(t, h.home, "2.2.0")
 	check("above it", waits)
 	// a loomux without the command would end each hook with exit 2, a usage error that wakes the session
+	own := func(step string, want map[string][][]string) { // only a sync of the account's own home asks it
+		t.Helper()
+		for range 2 {
+			if err := newAppOf(t, h.home, h.home, nil).ApplyInstall([]string{"claude"}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		groupsAre(step, want)
+	}
 	loomux := filepath.Join(h.home, hconfig.Loomux)
 	executable(t, loomux, "#!/bin/sh\nexit 2\n")
-	check("an older loomux", map[string][][]string{"Stop": {{"", guard}}, "SessionStart": nil, "PostToolUse": nil})
+	own("an older loomux", map[string][][]string{"Stop": {{"", guard}}, "SessionStart": nil, "PostToolUse": nil})
 	executable(t, loomux, "#!/bin/sh\n[ \"$*\" = '--as=lane rewake --claude' ] && [ -z \"${REX_BLOCK:-}${HERDR_ENV:-}\" ]\n")
 	t.Setenv("REX_BLOCK", "block:1") // the sync's own pane
-	check("a loomux with it", waits)
+	own("a loomux with it", waits)
 	for _, command := range []string{rewake, after} { // so that a later sync replaces them
 		if got := hconfig.HookInvocation(command, []string{filepath.Join(h.home, hconfig.Loomux)}, h.home); got != "managed" {
 			t.Errorf("%q: %q", command, got)
@@ -135,7 +148,7 @@ func TestTheRewakeHooksNeedAClaudeCodeTheyWereTriedOn(t *testing.T) {
 	}
 	check := func(name string, want bool) {
 		t.Helper()
-		if got, err := claudecfg.Rewakes(repo, home, environ); err != nil || got != want {
+		if got, err := claudecfg.Rewakes(repo, home, environ, claudecfg.ProbeRun, false); err != nil || got != want {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
 	}
@@ -145,7 +158,8 @@ func TestTheRewakeHooksNeedAClaudeCodeTheyWereTriedOn(t *testing.T) {
 	check("no claude at all", false)
 	for version, want := range map[string]bool{"2.1.358": true, "2.1.357": false, "2.1.1000": true, "2.10.0": true,
 		"3.0.0": true, "1.9.999": false, "": false, "v2.1.358": false, "error 2.1.358": false} {
-		says(`[ "$*" = --version ] && [ -z "$REX_BLOCK$SECRET" ] && [ "$HOME" = '` + home + `' ] && echo '` + version + ` (Claude Code)'`)
+		says(`[ "$*" = --version ] && [ -z "$REX_BLOCK$SECRET" ] && [ "$DISABLE_AUTOUPDATER$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" = 11 ] && ` +
+			`[ "$DISABLE_TELEMETRY$DISABLE_ERROR_REPORTING" = 11 ] && [ "$HOME" = '` + home + `' ] && echo '` + version + ` (Claude Code)'`)
 		check("on PATH "+version, want)
 	}
 	says("echo '2.1.358 (Claude Code)'; exit 1")
@@ -180,7 +194,8 @@ func TestAClaudeCodeThatDoesNotAnswerKeepsTheGuard(t *testing.T) {
 	bin := filepath.Join(home, "elsewhere/bin")
 	executable(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho '2.1.358 (Claude Code)'\nexec sleep 60\n")
 	began := time.Now()
-	got, err := claudecfg.Rewakes(fixtureRepo(t), home, func(string) (string, bool) { return bin + ":" + gokit.SystemPath(), true })
+	got, err := claudecfg.Rewakes(fixtureRepo(t), home, func(string) (string, bool) { return bin + ":" + gokit.SystemPath(), true },
+		claudecfg.ProbeRun, true)
 	if took := time.Since(began); got || err != nil || took > 20*time.Second {
 		t.Errorf("%v %v after %v", got, err, took)
 	}

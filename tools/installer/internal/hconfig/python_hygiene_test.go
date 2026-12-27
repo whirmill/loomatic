@@ -80,13 +80,19 @@ func fixtureRepo(t *testing.T) string {
 // newApp is an installer for home on the fixture repository, its output discarded, with stubs.
 func newApp(t *testing.T, home string, stubs *app.Stubs) *app.App {
 	t.Helper()
+	return newAppOf(t, home, "", stubs)
+}
+
+// newAppOf is newApp for an account whose own home is userHome ("": this account's real one, never home).
+func newAppOf(t *testing.T, home, userHome string, stubs *app.Stubs) *app.App {
+	t.Helper()
 	repo := fixtureRepo(t)
 	manifest, err := app.LoadManifest(filepath.Join(repo, "installer/manifest.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a, err := app.New(repo, home, manifest, false, app.Deps{Stdout: &out, Stderr: &out, Stubs: stubs})
+	a, err := app.New(repo, home, manifest, false, app.Deps{Stdout: &out, Stderr: &out, Stubs: stubs, UserHome: userHome})
 	if err != nil {
 		t.Fatal(err)
 	}
