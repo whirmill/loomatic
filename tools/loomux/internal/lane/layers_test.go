@@ -56,8 +56,8 @@ var waitKeys = []string{"(ran).stillRunning", "(ran).wait", "waitUntil", "time.S
 // engineWait stands for a wait, watch or send --foreground the engine runs (e.run or e.background).
 const engineWait = "lane wait, watch or send --foreground"
 
-// engineWaits is whether call, an engine's run or background, runs lane's own wait: a wait, a watch or a foreground
-// send (its first argument a literal, --foreground among the literal others).
+// engineWaits is whether call, an engine's run or background, runs lane's own wait: a wait, a watch, a listener
+// (subscribe) or a foreground send (its first argument a literal, --foreground among the literal others).
 func engineWaits(call *ast.CallExpr) bool {
 	var words []string
 	for _, arg := range call.Args {
@@ -72,7 +72,7 @@ func engineWaits(call *ast.CallExpr) bool {
 		return false
 	}
 	switch words[0] {
-	case "wait", "watch":
+	case "wait", "watch", "subscribe":
 		return true
 	case "send":
 		return slices.Contains(words, "--foreground")

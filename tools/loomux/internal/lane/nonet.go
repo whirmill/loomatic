@@ -7,6 +7,7 @@ package lane
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -41,8 +42,8 @@ func NoNetLine(lanes ...string) string {
 		shared.PaneStateHook.Flag, subject, Tool)
 }
 
-// startGap is a start's line: an owner-facing lane is nobody's to wait on, a --mine watch of the caller's that
-// follows the new lane covers it, and a reroute that resends the lane's brief next says it after that send (resends).
+// startGap is a start's line: an owner-facing lane is nobody's to wait on, a --mine watch or live listener of the
+// caller's that follows the new lane covers it, and a reroute that resends the lane's brief next says it after that send (resends).
 func startGap(lane string, ownerFacing, resends bool) string {
 	if ownerFacing || resends {
 		return ""
@@ -54,7 +55,7 @@ func startGap(lane string, ownerFacing, resends bool) string {
 }
 
 // waitGap is an ended wait's line: its lane still works (a checkpoint, a job notice, a timeout; a forwarded wait's
-// trailer says so) and no --mine watch of the caller's follows it. A forwarded wait here only records it.
+// trailer says so) and no --mine watch or live listener of the caller's follows it. A forwarded wait here only records it.
 func waitGap(lane, who string, pending *Pending) string {
 	left := Checkpointed || LeftWorking
 	if Forwarded != nil {
@@ -78,12 +79,15 @@ func waitGap(lane, who string, pending *Pending) string {
 
 // watchGap is an ended watch's line: it timed out (here, or on a machine it forwarded a watch to: its trailer says so)
 // or its message re-arms a watch (lanes it followed still work), never when nothing is left to watch. A forwarded
-// watch here only records a timeout.
-func watchGap(message string) string {
+// watch here only records a timeout. The caller's live listener that follows every one of the watch's lanes leaves no gap.
+func watchGap(message string, lanes []string) string {
 	if Forwarded != nil {
 		if LeftWorking && ForwardResult != nil {
 			ForwardResult.Set(leftWorkingField, true)
 		}
+		return ""
+	}
+	if len(lanes) > 0 && !slices.ContainsFunc(lanes, func(lane string) bool { return listenerOn(lane, Caller) == nil }) {
 		return ""
 	}
 	if LeftWorking {

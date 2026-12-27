@@ -373,9 +373,9 @@ func TestFreshDefaultBranchHook(t *testing.T) {
 }
 
 func TestClaudeStartsLean(t *testing.T) {
-	// Connectors, the Artifact tool and feedback drafts are off by default, an exported value wins, claude-full turns
-	// all three on (the Artifact switch unset) and the easel mod through --settings (#560), and the shell keeps its
-	// defaults after it; Chrome is never ours.
+	// Connectors and the Artifact tool are off by default, an exported value wins, claude-full turns both on (the
+	// Artifact switch unset) and the easel mod through --settings (#560), and the shell keeps its defaults after it;
+	// Chrome is never ours, and CLAUDE_CODE_SEND_FEEDBACK, which Claude Code removed, is never exported (#565).
 	zshPath(t)
 	home := tempRoot(t)
 	env := zshFixture(t, home).without("ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_ENABLE_CFC", "CLAUDE_CODE_DISABLE_ARTIFACT",
@@ -385,15 +385,14 @@ func TestClaudeStartsLean(t *testing.T) {
 	easel := `--settings {"enabledPlugins":{"cc-plugin-easel@builtin":true}}`
 	for _, mode := range []string{"-lc", "-ic"} {
 		output := runZsh(t, []string{mode, "claude --resume x; claude-full --continue; claude y"}, env, false, home)
-		for _, want := range []string{"claude:false:1:0:unset:--resume x", "claude:true:unset:unset:unset:" + easel + " --continue", "claude:false:1:0:unset:y"} {
+		for _, want := range []string{"claude:false:1:unset:unset:--resume x", "claude:true:unset:unset:unset:" + easel + " --continue", "claude:false:1:unset:unset:y"} {
 			if !strings.Contains(output, want) {
 				t.Errorf("%s: no %q in %q", mode, want, output)
 			}
 		}
 	}
-	output := runZsh(t, []string{"-lc", "claude"}, env.with("ENABLE_CLAUDEAI_MCP_SERVERS=true", "CLAUDE_CODE_DISABLE_ARTIFACT=0",
-		"CLAUDE_CODE_SEND_FEEDBACK=1"), false, home)
-	if !strings.Contains(output, "claude:true:0:1:unset:") {
+	output := runZsh(t, []string{"-lc", "claude"}, env.with("ENABLE_CLAUDEAI_MCP_SERVERS=true", "CLAUDE_CODE_DISABLE_ARTIFACT=0"), false, home)
+	if !strings.Contains(output, "claude:true:0:unset:unset:") {
 		t.Errorf("exported values: %q", output)
 	}
 }

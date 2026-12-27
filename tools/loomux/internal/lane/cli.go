@@ -65,6 +65,8 @@ type parsed struct {
 	brief                                                                   BriefArgs
 	briefResultOpt, branchOpt, forgeOpt, writesOpt, readOnlyOpt             *cli.Option
 	watch                                                                   WatchArgs
+	subscribe                                                               SubscribeArgs
+	subscribeAsOpt                                                          *cli.Option
 	asName                                                                  string
 	asNameOpt                                                               *cli.Option
 	days                                                                    float64
@@ -286,6 +288,16 @@ func buildParser() *parsed {
 	watchThread := watcher.String(&p.watch.Thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
 	watcher.Exclusive(watchForeground, watchThread)
 
+	// `lane subscribe --mine` (#550), hidden until a harness adapter ships (docs/orchestration.md).
+	listener := p.command("subscribe", "", false)
+	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
+		"--mine")
+	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
+	listener.Int(&p.subscribe.ConsumerPID, "the process that gets its events, when that is not its parent (an adapter "+
+		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
+	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",
+		"--as").Metavar("PANE")
+
 	p.checkpointKind = CheckpointKinds[0]
 	mark := p.command("checkpoint", "from a lane's own pane: wake its coordinator's armed wait", true)
 	p.textArg = mark.Arg(&p.text, "text", cli.Optional, "what the coordinator should know or decide (or --file)")
@@ -444,6 +456,10 @@ func Main(argv []string, backend string) int {
 	if len(argv) > 0 && argv[0] == "guard" {
 		fmt.Fprintln(stderr, GuardRetired)
 		return 2
+	}
+	if len(argv) > 0 && argv[0] == StopGuardCommand { // Claude Code's Stop hook (#556): before any check that refuses or
+		// asks the multiplexer (AdvisorRefusal)
+		return StopGuardMain(argv[1:])
 	}
 	if err := loadConfig(); err != nil { // Python's import-time ValueError: its traceback ends with this line
 		fmt.Fprintln(stderr, err)

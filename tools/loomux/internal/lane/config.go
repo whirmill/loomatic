@@ -315,8 +315,7 @@ var Access = map[string][]string{
 
 // LaneEnvByKind is what a lane's pane exports before its root starts, by kind (in order).
 var LaneEnvByKind = map[string][][2]string{
-	"claude": {{"ENABLE_CLAUDEAI_MCP_SERVERS", "false"}, {"CLAUDE_CODE_DISABLE_ARTIFACT", "1"},
-		{"CLAUDE_CODE_SEND_FEEDBACK", "0"}},
+	"claude": {{"ENABLE_CLAUDEAI_MCP_SERVERS", "false"}, {"CLAUDE_CODE_DISABLE_ARTIFACT", "1"}},
 }
 
 // LaneArgs is a lane harness's own arguments after its full access, by kind (none today).

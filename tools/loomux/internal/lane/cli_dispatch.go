@@ -125,6 +125,12 @@ func (p *parsed) dispatch(command string) (int, error) {
 			p.watch.AsName = &p.asName
 		}
 		return WatchMain(&p.watch)
+	case "subscribe":
+		p.subscribe.AsName = nil
+		if p.subscribeAsOpt.Given() {
+			p.subscribe.AsName = &p.asName
+		}
+		return SubscribeMain(&p.subscribe)
 	case "locate":
 		if p.locateStartCwd {
 			return LocateStartCwd(p.locateOrigin, p.machine, p.asJSON)

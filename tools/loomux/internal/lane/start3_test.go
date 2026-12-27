@@ -71,7 +71,7 @@ func TestTheLaneMarkerIsExportedBeforeTheRootStarts(t *testing.T) {
 	}
 	typed := stringsOf(l.pane("lane-a")["typed"])
 	want := " export LOOMATIC_LANE=lane-a LOOMATIC_LANE_GENERATION=" + l.record("lane-a")["generation"].(string) +
-		" ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0"
+		" ENABLE_CLAUDEAI_MCP_SERVERS=false CLAUDE_CODE_DISABLE_ARTIFACT=1"
 	calls := strings.Split(fileText(l.calls), "\n")
 	run, start := -1, -1
 	for index, line := range calls {

@@ -119,8 +119,14 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   denies a `run_in_background` Bash call that is not a lane or `loomux-job` wait, pointing to `loomux-job run` and
   `loomux-service start`, and any Bash call that runs a harness non-interactively (`codex exec`, `claude -p`, ...,
   #370), pointing to `lane start <name> --role <role>` (a review: `--role review`); outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
-  blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it and the notifier
-  groups together, so neither drops the other.
+  blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it, the notifier
+  groups and the turn-end guard together, so none drops another.
+- Turn-end guard (`hooks.Stop`, `lane stop-guard --claude`, hidden, #556): when a root or a coordinator lane inside
+  Rex or Herdr ends its turn with open lanes that no live wait or watch (or, for a lane on this machine, live event
+  listener) covers, it blocks the stop once, naming them and `lane watch --mine --timeout-min 240` ([what counts as covered](orchestration.md#the-turn-end-guard)). It never
+  blocks a stop a hook already continued (`stop_hook_active`), nor the same lanes again within 10 minutes unless they
+  were covered in between, and it lets the stop through on any error, at its 10 s timeout or without loomux. Claude
+  Code runs no `Stop` hook when you interrupt the turn (its hooks reference, read for 2.1.358; not tried live).
 - No custom subagent profiles. The native Agent tool is denied by default,
   preserving existing permission rules. All delegation is root-only through
   [Rex or Herdr](orchestration.md), including same-harness work.
@@ -273,7 +279,7 @@ inside a running session.
   `--resume`) reopens the last conversation with them. To keep them on for a
   machine, export `ENABLE_CLAUDEAI_MCP_SERVERS=true` in
   `~/.config/zsh/secrets.zsh`, which `env.zsh` sources after this default.
-  `claude-full` also turns the Artifact tool, feedback drafts and easel back on
+  `claude-full` also turns the Artifact tool and easel back on
   ([lean tools](#lean-tools)).
 - Chrome: nothing here touches it. It follows Claude Code's own setting
   (`claudeInChromeDefaultEnabled` in `~/.claude.json`, set from `/chrome` or
@@ -299,7 +305,6 @@ context. What the baseline does with the optional tools:
 | Tool | Baseline |
 |---|---|
 | Artifact (+ ArtifactComments) | off by default, on in `claude-full` |
-| SendFeedback | off by default, on in `claude-full` |
 | easel's chart tool (`mcp__easel__chart`) | off by default through `enabledPlugins` ([lean context](#lean-context)), on in `claude-full` (#560) |
 | ScheduleWakeup, CronCreate, CronDelete, CronList | kept: coordinators' heartbeats and scheduled steps |
 | SendMessage, ListAgents | kept |
@@ -313,18 +318,16 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
 | Configuration | Total | System tools |
 |---|---:|---:|
 | Baseline before | 32.0k | 22.1k |
-| `CLAUDE_CODE_DISABLE_ARTIFACT=1 CLAUDE_CODE_SEND_FEEDBACK=0` | 17.7k | 8.5k |
+| `CLAUDE_CODE_DISABLE_ARTIFACT=1`, and the feedback tool Claude Code has since removed (#565) off | 17.7k | 8.5k |
 | + the five deny rules | 17.3k | 8.0k |
 
 - `CLAUDE_CODE_DISABLE_ARTIFACT=1` removes the `Artifact` tool (and with it the
-  artifact skills' listing); `CLAUDE_CODE_SEND_FEEDBACK=0` removes
-  `SendFeedback`. Both are per launch, like the connectors switch:
-  `dotfiles/zsh/.config/zsh/env.zsh` exports them unless already exported, and
-  `lane start` exports them in a Claude lane's pane or block. They are not the
-  settings keys `enableArtifact: false` and `feedbackDrafts: "off"`: a `false`
-  in any settings file cannot be turned back on by any other file, flag or
-  variable.
-- `claude-full` gets them back: it starts `claude` with both variables unset
+  artifact skills' listing). It is per launch, like the connectors switch:
+  `dotfiles/zsh/.config/zsh/env.zsh` exports it unless already exported, and
+  `lane start` exports it in a Claude lane's pane or block. It is not the
+  settings key `enableArtifact: false`: a `false` in any settings file cannot be
+  turned back on by any other file, flag or variable.
+- `claude-full` gets it back: it starts `claude` with the variable unset
   (no value of `CLAUDE_CODE_DISABLE_ARTIFACT` turns the tool on), the
   connectors on and `--settings '{"enabledPlugins":{"cc-plugin-easel@builtin":true}}'`,
   for that session only. `--settings` outranks the user settings, so easel is
@@ -349,8 +352,8 @@ Measured with 2.1.332 (interactive Haiku session in an owned pane,
 - `installer/sync check check_claude_runtime.py` fails when the installed Claude Code, with
   the baseline, offers a tool the baseline denies by bare name (the init
   message's `tools`, no model call). Non-interactive sessions never load
-  `Artifact` or `SendFeedback`, so the two variables were verified by the
-  coordinator in live sessions (`claude` and `claude-full`). A server rule
+  `Artifact`, so its variable was verified by the coordinator in live sessions
+  (`claude` and `claude-full`). A server rule
   (`mcp__claude-code-remote`) covers every offered tool of that server. Whether a
   non-interactive session loads that server at all is not verified, and easel is
   no deny rule: check both in a live session.

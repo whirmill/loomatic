@@ -216,6 +216,9 @@ type Tracker struct {
 	// Listening is a wait's or watch's tracker of an advisor lane (#470): it keeps following it once its result was
 	// delivered, for the decision, message or alert it records next.
 	Listening bool
+	// Told, when set (`lane subscribe`'s trackers, #550; nil for a wait's or watch's), is asked for each verdict: true
+	// for one its caller was told already, which then ends nothing (a dialog still open, an agent still gone).
+	Told func(Verdict) bool
 }
 
 // HoldSend sets the tracker's resume guard for the send marker holds, read at now (ResumeHold): a firm one while its
@@ -508,6 +511,9 @@ func (t *Tracker) Judge(when *time.Time) Verdict {
 	}
 	if t.Hold != nil && verdict.Ends && heldBack[verdict.Kind] {
 		return Verdict{OutcomeIdle, false, t.State, nil} // not reported: the send's own outcome is still to come
+	}
+	if t.Told != nil && t.Told(verdict) {
+		verdict.Ends = false
 	}
 	if verdict.Ends && Once[verdict.Kind] {
 		t.Reported[string(verdict.Kind)] = true

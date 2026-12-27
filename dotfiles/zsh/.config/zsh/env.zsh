@@ -232,10 +232,10 @@ export EDITOR="vim"
 # agy (Antigravity CLI) is pinned by the Loomatic bootstrap; its documented
 # opt-out for the background self-updater (it has no settings.json key).
 export AGY_CLI_DISABLE_AUTO_UPDATE=true
-# Claude Code starts without the claude.ai connectors, the
-# Artifact tool and Claude-drafted feedback, whichever account is
-# signed in: chosen per launch, and a value exported before this keeps winning.
-# `claude-full` starts one session with all three (`claude-full --continue`
+# Claude Code starts without the claude.ai connectors and the
+# Artifact tool, whichever account is signed in: chosen per launch, and a value
+# exported before this keeps winning.
+# `claude-full` starts one session with both (`claude-full --continue`
 # reopens the last conversation with them); it unsets the Artifact switch,
 # since no value of it turns the tool back on. It also turns on the charts mod
 # (easel), which the settings baseline turns off: --settings outranks the user
@@ -244,7 +244,6 @@ export AGY_CLI_DISABLE_AUTO_UPDATE=true
 # set their own (lane start).
 export ENABLE_CLAUDEAI_MCP_SERVERS="${ENABLE_CLAUDEAI_MCP_SERVERS:-false}"
 export CLAUDE_CODE_DISABLE_ARTIFACT="${CLAUDE_CODE_DISABLE_ARTIFACT:-1}"
-export CLAUDE_CODE_SEND_FEEDBACK="${CLAUDE_CODE_SEND_FEEDBACK:-0}"
 # Pi copies to the clipboard of the terminal the user looks at through OSC 52
 # only over SSH or with PI_CLIPBOARD_OSC52=1; a Rex or Herdr server on Linux
 # runs in the desktop session (WAYLAND_DISPLAY, no SSH markers), so Pi would
@@ -254,7 +253,7 @@ if [[ "$OSTYPE" == linux* && -n "${REX_BLOCK:-}${HERDR_ENV:-}" ]]; then
 fi
 claude-full() {
   (
-    unset CLAUDE_CODE_DISABLE_ARTIFACT CLAUDE_CODE_SEND_FEEDBACK
+    unset CLAUDE_CODE_DISABLE_ARTIFACT
     ENABLE_CLAUDEAI_MCP_SERVERS=true command claude \
       --settings '{"enabledPlugins":{"cc-plugin-easel@builtin":true}}' "$@"
   )

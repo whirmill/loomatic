@@ -375,7 +375,8 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue
 // Coverage is what a send --no-wait says of the caller's wait or watch on the lane (never another caller's), read
 // once the record holds the send (#444): it carries on (it follows the record's send), unless it is settling, already
 // delivering an outcome of the send before: then it wakes the caller with that outcome, and the caller re-arms (the
-// wait's message, the watch's Re-arm line, names the lane: its record moved while it settled).
+// wait's message, the watch's Re-arm line, names the lane: its record moved while it settled). A live listener of the
+// caller's that follows the lane carries on too.
 func Coverage(lane, who, pidPath string) string {
 	settling := ""
 	if running := RunningWait(pidPath, lane); running != nil {
@@ -399,7 +400,7 @@ func Coverage(lane, who, pidPath string) string {
 	}
 	if running := MineCoverage(lane, who); running != nil && !running.Settling && !laneWatchSettling(lane, who,
 		running.PID) { // before it saw the lane too
-		return fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
+		return fmt.Sprintf(" Your %s (pid %d) carries on.", running.kind(), running.PID)
 	} else if running != nil && settling == "" {
 		settling = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and will wake you: "+
 			"when it does, re-arm with its Re-arm line (%s watch --mine follows %s).", running.PID, Tool, lane)
