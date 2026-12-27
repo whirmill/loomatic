@@ -59,7 +59,7 @@ var contractInvariants = []string{
 var contractHarnessMarkers = map[string][]string{
 	"claude": {"denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",
 		"automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background",
-		"a hook denies any other background launch"},
+		"a hook denies any other background launch", "await lanes only if it asks"},
 	"codex": {"multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
 		"loomem checkpoint", "codex queue", "`loomux-job wait --foreground`"},
 	"pi": {"No subagent packages", "ask_user_question", "automatic model/provider fallback",
