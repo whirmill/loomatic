@@ -383,20 +383,23 @@ bounds that silence, with one message that names `lane read <lane>`.
 
 #### The turn-end guard
 
-Claude Code only (#556): its managed `Stop` hook runs `lane stop-guard --claude` when a root's or a coordinator lane's
+Claude Code (#556) and agy (#557): a managed `Stop` hook runs `lane stop-guard --claude` or `--agy` when a root's or a coordinator lane's
 turn ends (never in a worker or advisor lane, nor outside Rex and Herdr). If the pane owns an open lane, as `watch
 --mine` counts them, that nothing armed covers, the stop is blocked once with the lanes and the command to run: `lane
-watch --mine --timeout-min 240` as its own background command. It waits for nothing and decides from local files and
+watch --mine --timeout-min 240` as its own background command, or on agy its listener, `lane subscribe --mine --agy`, with
+`lane watch --mine --foreground` if that is refused. It waits for nothing and decides from local files and
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
 
 - **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, the session
-  has one still running in its background tasks, or the caller's event listener is really alive (below). For a lane on
+  has one still running in its background tasks (Claude Code only: agy does not name them), or the caller's event listener is really alive (below). For a lane on
   another machine the local process that forwards the wait, or the listener's stream to that machine while it serves the
-  lane, is what counts. A settling one counts: its end wakes the session.
+  lane, is what counts. A settling one counts: its end wakes the session. An agy whose listener runs while its stream to a
+  machine does not serve a lane there is told to wait with the watch, not to start a second listener.
 - **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
   ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
   for, as `lane start` says, and so is an advisor lane, always.
-- **Never a trap:** a stop that a hook already continued passes, and the same uncovered lanes are not told again for 10
+- **Never a trap:** a stop that a hook already continued passes (so does, on agy, any that is not the model ending its own
+  turn: the owner's interrupt, an error, a limit), and the same uncovered lanes are not told again for 10
   minutes (`.stop-guard-<pane>` in the state directory) unless a turn ended with every lane covered in between. Any
   error lets the stop through, a `ps` that fails or takes over 2 s included.
 
@@ -593,8 +596,7 @@ commands.
   listeners that did not end as they should, and a start after four of them within 10 minutes is refused.
 - **Known limits:** a new conversation in the same agy (`/new`, `/resume`) needs a listener of its own: the running one
   still pushes to the conversation it was started in, until the new one's replaces it. Like Pi's, it has no event for a lane
-  stuck `working`. agy has no turn-end guard yet (#557), so nothing reminds a session that never started one but the gap
-  line of a start or send on Rex and laneguard on Herdr.
+  stuck `working`. A session that never started one is reminded by the [turn-end guard](#the-turn-end-guard).
 
 ### Steering a busy harness
 

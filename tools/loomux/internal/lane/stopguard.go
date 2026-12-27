@@ -1,9 +1,9 @@
 package lane
 
-// `lane stop-guard --claude` (#556): Claude Code's Stop hook, hidden (the installer's managed settings run it,
-// hconfig.StopGuardCommand). At turn end it answers one question from local files and pids: does this pane own an open
+// `lane stop-guard --claude|--agy` (#556, #557): Claude Code's and agy's Stop hook, hidden (the installer's managed hooks
+// run it, hconfig.StopGuardCommand and AgyStopGuardCommand). At turn end it answers one question from local files and pids: does this pane own an open
 // lane whose outcome is still to come and that nothing armed here follows? If so it blocks the stop once, naming the
-// lanes and the command that arms a wait. It waits for nothing (a hook that held the turn open and waited itself was
+// lanes and the command that arms a wait (agy: its listener). It waits for nothing (a hook that held the turn open and waited itself was
 // rejected: the owner's messages queued behind it), calls no multiplexer and no other machine, and lets the stop
 // through on any error: it must never trap a session.
 
@@ -45,8 +45,21 @@ var stopGuardBudget = 4 * time.Second
 // stopGuardIn is the hook's stdin (a seam).
 var stopGuardIn io.Reader = os.Stdin
 
-// stopPayload is what the guard reads of Claude Code's Stop input: whether a stop hook already continued this turn, and
-// the session's background tasks (documented as those in flight, each with its status).
+// stopHarness is one harness's side of the guard: its Stop input (nil lets the stop through), the decision that blocks a
+// stop, and what the session is told to run.
+type stopHarness struct {
+	read     func(data []byte) *stopPayload
+	decision string
+	command  func(who string) string
+}
+
+var stopHarnesses = map[string]stopHarness{
+	"--claude": {readClaudeStop, "block", claudeStopCommand},
+	"--agy":    {readAgyStop, "continue", agyStopCommand},
+}
+
+// stopPayload is what the guard reads of a Stop input, in Claude Code's names: whether a stop hook already continued this
+// turn, and the session's background tasks (documented as those in flight, each with its status; agy names none).
 type stopPayload struct {
 	Active bool `json:"stop_hook_active"`
 	Tasks  []struct {
@@ -55,19 +68,51 @@ type stopPayload struct {
 	} `json:"background_tasks"`
 }
 
-// StopGuardMain is the hook: Claude Code's block answer on stdout, or nothing. Always exit 0.
+func readClaudeStop(data []byte) *stopPayload {
+	var payload *stopPayload
+	if json.Unmarshal(data, &payload) != nil {
+		return nil
+	}
+	return payload
+}
+
+// agyTurnOver is agy's terminationReason for a turn the model ended itself. Any other (USER_CANCELED, the owner's
+// interrupt; ERROR; a limit) is no stop to hold.
+const agyTurnOver = "NO_TOOL_CALL"
+
+// readAgyStop reads agy's Stop input (its bundled hooks.md, 1.6.1). Its fullyIdle says only that some background task
+// runs, not which: it covers no lane.
+func readAgyStop(data []byte) *stopPayload {
+	var payload struct {
+		Active bool   `json:"continuationActive"`
+		Reason string `json:"terminationReason"`
+	}
+	if json.Unmarshal(data, &payload) != nil || payload.Reason != agyTurnOver {
+		return nil
+	}
+	return &stopPayload{Active: payload.Active}
+}
+
+// StopGuardMain is the hook: the harness's block answer on stdout, or nothing. Always exit 0.
 func StopGuardMain(argv []string) (code int) {
 	defer func() { recover() }() // fails open: any panic lets the stop through
-	if len(argv) != 1 || argv[0] != "--claude" || loadConfig() != nil {
+	if len(argv) != 1 {
+		return 0
+	}
+	harness, known := stopHarnesses[argv[0]]
+	if !known || loadConfig() != nil {
 		return 0
 	}
 	data, err := io.ReadAll(io.LimitReader(stopGuardIn, stopGuardMax+1))
-	var payload *stopPayload
-	if err != nil || len(data) > stopGuardMax || json.Unmarshal(data, &payload) != nil || payload == nil {
+	if err != nil || len(data) > stopGuardMax {
+		return 0
+	}
+	payload := harness.read(data)
+	if payload == nil {
 		return 0
 	}
 	defer stopGuardProcesses()()
-	reason := stopReason(payload)
+	reason := stopReason(payload, harness.command)
 	if reason == "" {
 		return 0
 	}
@@ -76,7 +121,7 @@ func StopGuardMain(argv []string) (code int) {
 	encoder.Encode(struct {
 		Decision string `json:"decision"`
 		Reason   string `json:"reason"`
-	}{"block", reason})
+	}{harness.decision, reason})
 	return 0
 }
 
@@ -111,7 +156,7 @@ func stopGuardProcesses() func() {
 }
 
 // stopReason is why this stop is blocked, "" to let it through.
-func stopReason(payload *stopPayload) string {
+func stopReason(payload *stopPayload, command func(who string) string) string {
 	if os.Getenv("REX_BLOCK") == "" && (os.Getenv("HERDR_ENV") != "1" || os.Getenv("HERDR_PANE_ID") == "") {
 		return ""
 	}
@@ -133,12 +178,13 @@ func stopReason(payload *stopPayload) string {
 	if payload.Active || stopGuardTold(stamp, lanes) {
 		return ""
 	}
+	reason := stopGuardReason(lanes, command(who)) // it may run ps: before the stamp, so that a failure leaves none
 	// Written before the block: a stamp that cannot be kept would block again and again.
 	if shared.WritePrivate(stamp, []byte(jsonvalue.Dump(jsonvalue.NewObject("time", now(), "lanes",
 		stringsAny(lanes)))), false) != nil {
 		return ""
 	}
-	return stopGuardReason(lanes)
+	return reason
 }
 
 // uncoveredLanes are who's open lanes (MineLanes) with an outcome still to come that nothing armed here follows.
@@ -218,8 +264,8 @@ func stopGuardTold(stamp string, lanes []string) bool {
 	return ok && age >= 0 && age < stopGuardQuietS && equalStrings(jsonvalue.Strings(record.Value("lanes")), lanes)
 }
 
-// stopGuardReason is what the session reads: the lanes, and the command that covers them.
-func stopGuardReason(lanes []string) string {
+// stopGuardReason is what the session reads: the lanes, and what covers them.
+func stopGuardReason(lanes []string, command string) string {
 	var names []string
 	for _, lane := range lanes[:min(len(lanes), stopGuardNames)] {
 		if pointer := Pointer(lane); pointer != nil {
@@ -231,7 +277,23 @@ func stopGuardReason(lanes []string) string {
 		names = append(names, fmt.Sprintf("%d more", more))
 	}
 	return fmt.Sprintf("No live wait or watch covers your open lane(s) %s: nothing wakes you when one reports, asks or "+
-		"ends. Run `%s watch --mine --timeout-min %d` as its own background command (run_in_background), then end your "+
-		"turn; close a lane you no longer need (%s close <lane>).", strings.Join(names, ", "), Tool, stopGuardMinutes,
-		Tool)
+		"ends. %s, then end your turn; close a lane you no longer need (%s close <lane>).", strings.Join(names, ", "),
+		command, Tool)
+}
+
+func claudeStopCommand(string) string {
+	return fmt.Sprintf("Run `%s watch --mine --timeout-min %d` as its own background command (run_in_background)", Tool,
+		stopGuardMinutes)
+}
+
+// agyStopCommand is agy's: its listener (#555), started once, or the wait its refusals name. A live one already covers
+// every lane it can serve (listenerOn): what is left is on a machine its stream does not serve now, and a second
+// listener would only replace it.
+func agyStopCommand(who string) string {
+	if running := LiveListener(who); running != nil {
+		return fmt.Sprintf("Your listener (pid %d) runs, but its stream to that machine does not serve them now: do not "+
+			"start another; %s", running.listener.pid, agyWait())
+	}
+	return fmt.Sprintf("Start your listener once: `%s %s` in an async run_command, and leave it running; if it is refused, %s",
+		Tool, agyCommand, agyWait())
 }

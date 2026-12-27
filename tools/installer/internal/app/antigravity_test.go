@@ -26,6 +26,9 @@ import (
 	"github.com/whirmill/loomatic/tools/installer/internal/skills"
 )
 
+// userStop is a Stop hook of the user's own, in a group of their naming.
+var userStop = py.NewObject("Stop", []any{py.NewObject("command", "local-notify", "timeout", int64(5), "type", "command")})
+
 var herdrGroup = py.NewObject("PreInvocation", []any{py.NewObject("command",
 	"bash '/fixture/herdr-agent-state.sh' session", "timeout", int64(10), "type", "command")})
 
@@ -38,7 +41,7 @@ func seedAntigravity(t *testing.T, home string) (string, string) {
 	writeFile(t, settings, dumps(py.NewObject("model", "Gemini 3.1 Pro (High)", "colorScheme", "dark",
 		"permissions", py.NewObject("deny", []any{"command(sudo)"}))), 0o644)
 	writeFile(t, hooks, dumps(py.NewObject("herdr", herdrGroup, antigravitycfg.EngramGroup,
-		py.NewObject("SessionStart", []any{}))), 0o644)
+		py.NewObject("SessionStart", []any{}), "mine", userStop)), 0o644)
 	return settings, hooks
 }
 
@@ -164,12 +167,24 @@ func TestFreshRepeatAndLocalPreservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := slices.Sorted(slices.Values(groups.Keys())), slices.Sorted(slices.Values(append([]string{"herdr"},
+	if got, want := slices.Sorted(slices.Values(groups.Keys())), slices.Sorted(slices.Values(append([]string{"herdr", "mine"},
 		managed.Keys()...))); !reflect.DeepEqual(got, want) {
 		t.Fatalf("groups %v", got)
 	}
 	if !py.Equal(groups.Value("herdr"), herdrGroup) {
 		t.Fatal("the herdr group changed")
+	}
+	if !py.Equal(groups.Value("mine"), userStop) {
+		t.Fatal("the user's Stop group changed")
+	}
+	// The turn-end guard (#557): Stop is a flat list of handlers in agy's shape, with no matcher.
+	guard, err := hconfig.AgyStopGuardCommand(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stop := groups.Value(antigravitycfg.StopGuardGroup); !py.Equal(stop, py.NewObject("Stop",
+		[]any{py.NewObject("type", "command", "command", guard, "timeout", int64(10))})) {
+		t.Fatalf("stop guard %s", py.Repr(stop))
 	}
 	// The Go hook the engram-memory component builds (#306; `loomem hook`, #334), never a Python one; without it (a
 	// sync that could not build it) the line naming the explicit install on stderr and as an injected message, exit 0
@@ -347,7 +362,8 @@ func TestAntigravityRuntimeCheckReadsASyncedHomeAndReportsDrift(t *testing.T) {
 	}
 	managed, _ := antigravitycfg.ManagedHooks(home)
 	if !reflect.DeepEqual(managed.Keys(), []string{antigravitycfg.EngramGroup, antigravitycfg.RootOnlyGroup,
-		antigravitycfg.NotifyGroup, antigravitycfg.SessionGroup, antigravitycfg.LaneGuardGroup}) {
+		antigravitycfg.NotifyGroup, antigravitycfg.SessionGroup, antigravitycfg.LaneGuardGroup,
+		antigravitycfg.StopGuardGroup}) {
 		t.Fatalf("managed %v", managed.Keys())
 	}
 	root := filepath.Join(home, harness.Antigravity.Skills)

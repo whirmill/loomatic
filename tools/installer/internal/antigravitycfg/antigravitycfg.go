@@ -1,6 +1,6 @@
 // Package antigravitycfg is the Antigravity CLI (agy) root harness: exact source whitelist, settings leaves and hook
 // groups (the Python's antigravity_config.py). settings.json gets only the baseline's top-level leaves; hooks.json
-// gets five named groups this component owns (loomatic-*); Rex's rex skill stub is copied into the skills only while
+// gets six named groups this component owns (loomatic-*); Rex's rex skill stub is copied into the skills only while
 // Rex has set itself up in this home. Every other key and group is kept.
 package antigravitycfg
 
@@ -24,6 +24,8 @@ const (
 	SessionGroup  = "loomatic-lane-session"
 	// LaneGuardGroup is the lane guard (#478): PreToolUse on run_command, judged by loomux in a lane only.
 	LaneGuardGroup = "loomatic-lane-guard"
+	// StopGuardGroup is the turn-end guard (#557): Stop, judged by loomux in a root or a coordinator lane only.
+	StopGuardGroup = "loomatic-stop-guard"
 	CommandTools   = "^run_command$"
 	QuestionTools  = "ask_question"
 	// SubagentTools are native subagents, the native swarm and native workflows, by tool name as agy 1.5.28 names
@@ -108,6 +110,10 @@ func ManagedHooks(home string) (*py.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	stop, err := hconfig.AgyStopGuardCommand(home)
+	if err != nil {
+		return nil, err
+	}
 	return py.NewObject(
 		EngramGroup, py.NewObject("SessionStart", []any{command(engram, 30)}),
 		RootOnlyGroup, py.NewObject("PreToolUse", []any{py.NewObject("matcher", SubagentTools, "hooks",
@@ -117,6 +123,7 @@ func ManagedHooks(home string) (*py.Object, error) {
 		SessionGroup, py.NewObject("PreInvocation", []any{command(session, 10)}),
 		LaneGuardGroup, py.NewObject("PreToolUse", []any{py.NewObject("matcher", CommandTools, "hooks",
 			[]any{command(guard, 10)})}),
+		StopGuardGroup, py.NewObject("Stop", []any{command(stop, 10)}),
 	), nil
 }
 

@@ -359,11 +359,30 @@ func StopGuardCommand(home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	loomux := paths[0]
+	return stopGuardGate(paths[0]) + ` || exit 0; '` + paths[0] + `' --as=lane stop-guard --claude 2>/dev/null; exit 0`, nil
+}
+
+// stopGuardGate is the shell test a turn-end guard passes before it runs loomux: inside Rex or Herdr, the binary
+// installed, and a root or a coordinator lane.
+func stopGuardGate(loomux string) string {
 	return `{ [ -n "${REX_BLOCK:-}" ] || [ "${HERDR_ENV:-}" = 1 ]; } && ` + executable(loomux) + ` && { [ -z "` + LaneSet +
 		`" ] || grep -qE '"orchestrate":[[:space:]]*true' ` +
-		`"${XDG_STATE_HOME:-$HOME/.local/state}/lane/$LOOMATIC_LANE/.meta/lane.json" 2>/dev/null; } || exit 0; '` + loomux +
-		`' --as=lane stop-guard --claude 2>/dev/null; exit 0`, nil
+		`"${XDG_STATE_HOME:-$HOME/.local/state}/lane/$LOOMATIC_LANE/.meta/lane.json" 2>/dev/null; }`
+}
+
+// AgyStopPass is Antigravity's Stop answer that lets the turn end: any decision but `continue` does.
+const AgyStopPass = `{"decision":"allow"}`
+
+// AgyStopGuardCommand is Antigravity's turn-end guard (Stop, #557): StopGuardCommand's gate, then `lane stop-guard
+// --agy`. agy wants a JSON answer from every hook, so AgyStopPass stands in wherever the guard says nothing, is not run
+// or fails; always exit 0, silent on stderr. A hook agy stops at its timeout lets the turn end too (Stop fails open).
+func AgyStopGuardCommand(home string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	return `if ` + stopGuardGate(paths[0]) + `; then o=$('` + paths[0] + `' --as=lane stop-guard --agy 2>/dev/null) && ` +
+		`[ -n "$o" ] && { printf '%s\n' "$o"; exit 0; }; fi 2>/dev/null; printf '%s\n' '` + AgyStopPass + `'`, nil
 }
 
 // LoomuxHooks is Claude Code's loomux groups, owned together so that no sync of one drops the other (DropHookMatching
