@@ -86,7 +86,7 @@ const codexEventHead = "[lane listener] An event of one of your lanes, queued by
 // codexPush hands events to thread: nil once `codex queue` took it. What asks nothing of the caller is not queued, each
 // message being a turn: what is marked seen (a lane it was told all of, the listener's own start) and the end of its
 // lanes (`lane start` starts the next listener).
-func codexPush(thread, log string) func(event) error {
+func codexPush(thread string, log func(string)) func(event) error {
 	return func(e event) error {
 		if e.Kind == "end" || e.Seen {
 			return nil
@@ -94,7 +94,7 @@ func codexPush(thread, log string) func(event) error {
 		if err := queueCodex(thread, codexEventHead+"\n"+strings.TrimSuffix(e.Line(false), "\n")); err != nil {
 			return err
 		}
-		Log(log, "pushed "+e.ID)
+		log("pushed " + e.ID)
 		return nil
 	}
 }
@@ -200,13 +200,16 @@ func otherCodex(rows map[int64]processRow, own int64) bool {
 }
 
 // listeningThread is the thread a listener's command line pushes to, "" for a listener that writes its lines.
-func listeningThread(command string) string {
+func listeningThread(command string) string { return optionIn(command, "--codex-thread") }
+
+// optionIn is the value of option name in a command line, "" for none.
+func optionIn(command, name string) string {
 	words := strings.Fields(command)
 	for index, word := range words {
-		if thread, ok := strings.CutPrefix(word, "--codex-thread="); ok {
-			return thread
+		if value, ok := strings.CutPrefix(word, name+"="); ok {
+			return value
 		}
-		if word == "--codex-thread" && index+1 < len(words) {
+		if word == name && index+1 < len(words) {
 			return words[index+1]
 		}
 	}
@@ -249,14 +252,42 @@ func (r codexRecord) runs() bool {
 	return ok && r.supervisor.in(rows) && slices.Contains(strings.Fields(rows[r.supervisor.pid].command), "--supervise")
 }
 
+// codexListenerOf is who's live listener when it pushes to thread and is the one the pane's record names, or there is no
+// record; nil otherwise: one of an earlier start ends once the recorded one is up, whatever thread it is for.
+func codexListenerOf(who, thread string) *listenerMark {
+	m, rows := liveListener(who)
+	if m == nil || listeningThread(rows[m.listener.pid].command) != thread {
+		return nil
+	}
+	if named := readCodexRecord(who).generation; named != "" && named != optionIn(rows[m.listener.pid].command, "--generation") {
+		return nil
+	}
+	return m
+}
+
+// codexCurrent is whether generation is the one who's record names ("": nothing recorded it, unchecked).
+func codexCurrent(who, generation string) bool {
+	return generation == "" || readCodexRecord(who).generation == generation
+}
+
+// codexLog writes to who's Codex log for generation, and nothing once a later start's has the pane: the log is that one's.
+func codexLog(who, generation string) func(string) {
+	return func(line string) {
+		if codexCurrent(who, generation) {
+			Log(CodexListenerLog(who), line)
+		}
+	}
+}
+
 // holdCodexPane takes who's Codex lock: a start holds it from its look at the pane to the record of the supervisor it
-// starts, a listener from its look at that record until it is up, so neither acts on what the other changes.
-func holdCodexPane(who string) (func(), error) {
+// starts, a listener from its look at that record until it is up, so neither acts on what the other changes. It waits for
+// it until deadline.
+func holdCodexPane(who string, deadline time.Time) (func(), error) {
 	path := filepath.Join(StateDir(), ".watch-mine", "codex-"+who+".lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, Fail("%s", osErrorText(err))
 	}
-	for deadline := time.Now().Add(seconds(codexListenerUpS)); ; time.Sleep(seconds(replaceLookS)) {
+	for ; ; time.Sleep(seconds(replaceLookS)) {
 		taken, release, err := claim(path)
 		if err != nil {
 			return nil, Fail("%s", osErrorText(err))
@@ -265,8 +296,7 @@ func holdCodexPane(who string) (func(), error) {
 			return sync.OnceFunc(release), nil
 		}
 		if !time.Now().Before(deadline) {
-			return nil, Fail("another start or listener of your pane holds its Codex lock for over %s s",
-				jsonvalue.FormatG(codexListenerUpS))
+			return nil, Fail("another start or listener of your pane still holds its Codex lock")
 		}
 	}
 }
@@ -343,24 +373,30 @@ func ensureCodexListener() (string, bool) {
 	return startCodexListener(who, thread, liveProcess{codex, rows[codex].since}, none)
 }
 
-// startCodexListener is ensureCodexListener once it is known whose thread it is: who's live listener for it, else the
-// one its current supervisor is about to start, else a new supervisor's.
+// startCodexListener is ensureCodexListener once it is known whose thread it is: the pane's listener for it, else the one
+// its current supervisor is about to start, else a new supervisor's. Of the starts that see another's supervisor end with
+// no listener one starts another in its place, once.
 func startCodexListener(who, thread string, codex liveProcess, none func(string, ...any) (string, bool)) (string, bool) {
 	deadline, serves := time.Now().Add(seconds(codexListenerUpS)), codexServes(thread, codex)
+	watched := "" // the generation of another start's supervisor that ended
 	for {
-		alive, current := int64(0), codexRecord{}
+		alive, over, current := int64(0), false, codexRecord{}
 		var ended <-chan struct{} // of a supervisor started here
 		err := func() error {
-			release, err := holdCodexPane(who)
+			release, err := holdCodexPane(who, deadline)
 			if err != nil {
 				return err
 			}
 			defer release()
-			if m, rows := liveListener(who); m != nil && listeningThread(rows[m.listener.pid].command) == thread {
+			if m := codexListenerOf(who, thread); m != nil {
 				alive = m.listener.pid
 				return nil
 			}
-			if current = readCodexRecord(who); current.serves == serves && current.runs() { // another start's
+			current = readCodexRecord(who)
+			if current.serves == serves && current.runs() { // another start's
+				return nil
+			}
+			if over = watched != "" && current.generation != watched; over { // another start took its place already
 				return nil
 			}
 			current = codexRecord{serves: serves, generation: tokenHex(8)}
@@ -370,11 +406,11 @@ func startCodexListener(who, thread string, codex liveProcess, none func(string,
 			argv := append(slices.Clone(os.Args[1:max(1, len(os.Args)-max(0, len(commandWords)-1))]), "subscribe", "--mine",
 				"--codex-thread", thread, "--consumer-pid", strconv.FormatInt(codex.pid, 10), "--as", who, "--generation",
 				current.generation, "--supervise")
-			pid, over, err := startCodexSupervisor(argv, codexListenerEnv(who), StateDir()) // no worktree is held by its cwd
+			pid, exited, err := startCodexSupervisor(argv, codexListenerEnv(who), StateDir()) // no worktree is held by its cwd
 			if err != nil {
 				return err
 			}
-			ended = over
+			ended = exited
 			rows, _ := processRows(int64(pid))
 			current.supervisor = liveProcess{int64(pid), rows[int64(pid)].since}
 			if err := current.write(who); err != nil {
@@ -388,58 +424,75 @@ func startCodexListener(who, thread string, codex liveProcess, none func(string,
 		if alive != 0 {
 			return fmt.Sprintf("codex listener: alive (pid %d)", alive), true
 		}
-		if line, up, over := awaitCodexListener(who, thread, current, ended, deadline); over {
+		if over {
+			return codexNotUp(who, serves, "it ended"), false
+		}
+		own := ended != nil
+		line, up, gone := awaitCodexListener(who, thread, current, ended, deadline)
+		if gone == "" {
 			return line, up
 		}
+		if own || watched != "" {
+			return codexNotUp(who, serves, "it ended"), false
+		}
+		watched = gone
 	}
 }
 
 // awaitCodexListener waits for the listener of the supervisor current: one started here (ended closes once it ended) or
-// another start's (ended nil). over false when that other one ended with no listener: it was on its way out, and this
-// start looks again. One started here that ended because another start's took its place is waited for in its stead.
+// another start's (ended nil). gone is the generation of another start's that ended with no listener ("" otherwise): it
+// may have been on its way out. One started here that ended because another start's took its place is waited for in its
+// stead.
 func awaitCodexListener(who, thread string, current codexRecord, ended <-chan struct{}, deadline time.Time) (line string,
-	up, over bool) {
+	up bool, gone string) {
 	look := time.Now()
 	for {
-		gone := false
+		over := false
 		select {
 		case <-ended:
 			if now := readCodexRecord(who); now.serves == current.serves && now.generation != current.generation && now.runs() {
 				current, ended = now, nil
 			} else {
-				gone = true
+				over = true
 			}
 		default:
 			if ended == nil && !time.Now().Before(look) { // no more than two looks a second at another start's
-				gone, look = !current.runs(), time.Now().Add(500*time.Millisecond)
+				over, look = !current.runs(), time.Now().Add(500*time.Millisecond)
 			}
 		}
-		if m, rows := liveListener(who); m != nil && listeningThread(rows[m.listener.pid].command) == thread {
+		if m := codexListenerOf(who, thread); m != nil {
 			keeper := supervisorOf(m)
 			if keeper == 0 {
 				keeper = current.supervisor.pid
 			}
 			return fmt.Sprintf("codex listener: started (pid %d): it queues your lanes' events in this thread; it ends with "+
-				"this Codex or your last lane, or by `kill %d`", m.listener.pid, keeper), true, true
+				"this Codex or your last lane, or by `kill %d`", m.listener.pid, keeper), true, ""
 		}
 		late := !time.Now().Before(deadline)
-		if gone && ended == nil && !late {
-			return "", false, false
+		if over && ended == nil && !late {
+			return "", false, current.generation
 		}
-		if gone || late {
-			why := "it ended"
-			if !gone {
-				why = fmt.Sprintf("not up within %s s, still tried", jsonvalue.FormatG(codexListenerUpS))
-			}
-			said := splitLines(strings.TrimSpace(fileOf(CodexListenerLog(who))))
-			if len(said) > 0 {
-				why += ": " + cut(oneLine(said[len(said)-1]), 300)
-			}
-			return fmt.Sprintf("codex listener: none (%s; log %s): %s send and %s wait wake this thread, one lane at a time",
-				why, CodexListenerLog(who), Tool, Tool), false, true
+		if over {
+			return codexNotUp(who, current.serves, "it ended"), false, ""
+		}
+		if late {
+			return codexNotUp(who, current.serves, fmt.Sprintf("not up within %s s, still tried",
+				jsonvalue.FormatG(codexListenerUpS))), false, ""
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// codexNotUp says that a start got no listener for what serves names: why, with the last line of its log, unless another
+// thread's start has the pane, and the log, by now.
+func codexNotUp(who, serves, why string) string {
+	if readCodexRecord(who).serves != serves {
+		why = "another thread of this Codex has the pane now"
+	} else if said := splitLines(strings.TrimSpace(fileOf(CodexListenerLog(who)))); len(said) > 0 {
+		why += ": " + cut(oneLine(said[len(said)-1]), 300)
+	}
+	return fmt.Sprintf("codex listener: none (%s; log %s): %s send and %s wait wake this thread, one lane at a time", why,
+		CodexListenerLog(who), Tool, Tool)
 }
 
 // fileOf is a file's text, "" for none.
@@ -507,42 +560,50 @@ var runCodexListener = func(program string) codexRun {
 // superviseCodexListener keeps the listener args names running until it is no longer to be (docs/orchestration.md's
 // exit table): its exit code.
 func superviseCodexListener(args *SubscribeArgs) (int, error) {
-	who, log := *args.AsName, CodexListenerLog(*args.AsName)
-	if err := os.MkdirAll(filepath.Dir(log), 0o777); err != nil {
-		return 0, Fail("%s", osErrorText(err))
+	who := *args.AsName
+	log, current := codexLog(who, args.Generation), func() bool { return codexCurrent(who, args.Generation) }
+	codex := liveProcess{pid: int64(args.ConsumerPID)}
+	// under the pane's lock, so that no later start records its own between the look and the log's removal
+	release, err := holdCodexPane(who, time.Now().Add(seconds(codexListenerUpS)))
+	if err != nil {
+		log(errText(err))
+		return 0, err
 	}
-	os.Remove(log)
+	if !current() {
+		release()
+		return 0, nil
+	}
+	os.Remove(CodexListenerLog(who))
+	log(fmt.Sprintf("supervisor pid=%d for Codex pid=%d", os.Getpid(), codex.pid))
+	release()
 	defer installStop(func(sig os.Signal) {
 		Current.Terminate()
 		number, _ := sig.(syscall.Signal)
-		Log(log, "supervisor stopped")
+		log("supervisor stopped")
 		watchStopExit(128 + int(number))
 	})()
-	codex := liveProcess{pid: int64(args.ConsumerPID)}
 	rows, ok := processRows(codex.pid)
 	if !ok || rows[codex.pid].since == 0 {
-		Log(log, fmt.Sprintf("no Codex process %d runs: nothing was started", codex.pid))
+		log(fmt.Sprintf("no Codex process %d runs: nothing was started", codex.pid))
 		return 1, nil
 	}
 	codex.since = rows[codex.pid].since
 	gone := anyExited(codex)
-	Log(log, fmt.Sprintf("supervisor pid=%d for Codex pid=%d", os.Getpid(), codex.pid))
 	program := Self() // read once: an update that replaces the file leaves this process without one, never the path
 	delay, failures := codexRestartS, 0
 	for {
-		if readCodexRecord(who).generation != args.Generation {
-			Log(log, fmt.Sprintf("supervisor pid=%d: another one is the pane's now", os.Getpid()))
+		if !current() { // a later start's is the pane's
 			return 0, nil
 		}
 		run := runCodexListener(program)
 		said := cut(oneLine(strings.ReplaceAll(run.stderr, args.CodexThread, "<thread>")), 400) // never cut through its id
-		Log(log, strings.TrimSpace(fmt.Sprintf("listener ended (exit %d): %s", run.code, said)))
+		log(strings.TrimSpace(fmt.Sprintf("listener ended (exit %d): %s", run.code, said)))
 		switch {
 		case run.code == 0 || run.code == ReplacedExit:
 			return 0, nil
 		case run.refused():
 			if failures > 0 { // the start that waits for the first one says it
-				reportCodexListener(args.CodexThread, log, "refused at its restart: "+said)
+				reportCodexListener(who, args, "refused at its restart: "+said)
 			}
 			return 1, nil
 		}
@@ -550,7 +611,7 @@ func superviseCodexListener(args *SubscribeArgs) (int, error) {
 			delay, failures = codexRestartS, 0
 		}
 		if failures++; failures > codexRestarts {
-			reportCodexListener(args.CodexThread, log, fmt.Sprintf("failed %d times in a row: %s", failures, said))
+			reportCodexListener(who, args, fmt.Sprintf("failed %d times in a row: %s", failures, said))
 			return 1, nil
 		}
 		timer := time.NewTimer(seconds(delay))
@@ -561,21 +622,31 @@ func superviseCodexListener(args *SubscribeArgs) (int, error) {
 		case <-timer.C:
 		}
 		delay = min(delay*2, codexRestartMaxS)
-		if m := LiveListener(who); m != nil {
-			Log(log, fmt.Sprintf("another listener (pid %d) took over", m.listener.pid))
-			return 0, nil
+		if m, rows := liveListener(who); m != nil {
+			if of := optionIn(rows[m.listener.pid].command, "--generation"); of == "" || of == args.Generation {
+				log(fmt.Sprintf("another listener (pid %d) took over", m.listener.pid))
+				return 0, nil
+			} // else one of an earlier start, which this one replaces
 		}
 	}
 }
 
 // reportCodexListener says once that a caller's lanes are no longer listened to: in its thread, else as a notification.
-func reportCodexListener(thread, log, why string) {
+// Nothing once a later start's has the pane: they are.
+func reportCodexListener(who string, args *SubscribeArgs, why string) {
+	if !codexCurrent(who, args.Generation) {
+		return
+	}
+	log := codexLog(who, args.Generation)
 	message := fmt.Sprintf("[lane listener] From a program, not the user: the listener of your lanes stopped (%s). None of "+
 		"their events is queued here until your next %s start; wait for an open lane with %s wait <lane>. Log: %s", why,
-		Tool, Tool, log)
-	err := queueCodex(thread, message)
+		Tool, Tool, CodexListenerLog(who))
+	err := queueCodex(args.CodexThread, message)
 	if err == nil {
-		Log(log, "reported in the thread")
+		log("reported in the thread")
+		return
+	}
+	if !codexCurrent(who, args.Generation) { // it may have taken its whole time
 		return
 	}
 	timeout := 30.0
@@ -583,5 +654,5 @@ func reportCodexListener(thread, log, why string) {
 	if noticeErr != nil {
 		failed = errText(noticeErr)
 	}
-	Log(log, fmt.Sprintf("not reported in the thread (%s); notification: %s", errText(err), orDefault(failed, "shown")))
+	log(fmt.Sprintf("not reported in the thread (%s); notification: %s", errText(err), orDefault(failed, "shown")))
 }

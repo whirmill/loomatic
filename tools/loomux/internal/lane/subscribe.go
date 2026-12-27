@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -148,11 +149,11 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	}
 	up := func() {}
 	if args.Generation != "" { // a Codex pane's: neither beside another start nor once that recorded another one
-		if up, err = holdCodexPane(who); err != nil {
+		if up, err = holdCodexPane(who, time.Now().Add(seconds(codexListenerUpS))); err != nil {
 			return 0, err
 		}
 		defer up()
-		if readCodexRecord(who).generation != args.Generation {
+		if !codexCurrent(who, args.Generation) {
 			fmt.Fprintf(stderr, "%s subscribe: a later start of your pane (%s) recorded another listener: start none (exit %d).\n",
 				Tool, who, ReplacedExit)
 			return ReplacedExit, nil
@@ -188,7 +189,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if args.CodexThread == "" {
 		gone = subscribeClosed(out)
 	} else { // it writes nothing: only a push that fails, or its consumer's end, ends it
-		push = codexPush(args.CodexThread, CodexListenerLog(who))
+		push = codexPush(args.CodexThread, codexLog(who, args.Generation))
 	}
 	l := newListener(MineLanes([]string{who}), &mineFollow{panes: []string{who}}, args.JSON, out, gone)
 	l.served, l.watch.mine.rebound, l.push = served, l.farMoved, push

@@ -540,7 +540,10 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   and the listener before it takes the pane: a thread left behind never takes the pane back, also when its supervisor was
   waiting to restart. A start holds the pane's lock (`codex-<pane>.lock`) from its look to its record, a listener from its
   look until it is up. So of several starts at once one starts the supervisor, and the others wait up to 15 s for the same
-  listener.
+  listener; when that supervisor ends without one, one start tries once more in its place and the others stop there. Only
+  the listener the record names counts as the pane's: a thread that comes back (T1, T2, T1) records itself anew, also while
+  its earlier listener still runs. A supervisor or listener that is no longer the recorded one writes nothing to the log and
+  reports nothing.
 - **Embedded Codex** (`--no-daemon`, the flags in [codex.md](codex.md), every lane) gets none, silently: `codex queue` does
   not reach it. A command of an embedded Codex runs below its pane's program; one of the app-server does not.
 - **Which pane:** the app-server's commands carry the pane variables of whichever pane started it. Herdr knows the pane by
