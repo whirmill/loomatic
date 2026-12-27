@@ -197,14 +197,16 @@ func (s *streamThere) given() []string {
 // follows says which lanes are followed from now on, and which of those named this machine does not record; their
 // markers here with them.
 func (s *streamThere) follows(lanes []string) {
-	missing := map[string]bool{}
-	for lane, item := range s.lanes {
-		if !SameIdentity(StartRecord(lane), item.Object("expect")) {
-			missing[lane] = true
+	serving, missing := jsonvalue.NewObject(), jsonvalue.NewObject()
+	for _, lane := range sortedLanes(s.lanes) {
+		if expect := s.lanes[lane].Object("expect"); contains(lanes, lane) {
+			serving.Set(lane, expect)
+		} else if !SameIdentity(StartRecord(lane), expect) {
+			missing.Set(lane, expect)
 		}
 	}
 	s.mark(lanes)
-	fields := []any{"serving", stringsAny(lanes), "missing", stringsAny(sortedKeys(missing))}
+	fields := []any{"serving", serving, "missing", missing}
 	if state := jsonvalue.Dump(jsonvalue.NewObject(fields...)); state != s.state {
 		s.state = state
 		s.frame(fields...)

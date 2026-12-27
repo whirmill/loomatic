@@ -168,7 +168,19 @@ func (b *farBox) call(t *testing.T, n int) *farCall {
 // serve says the stream serves lanes.
 func (c *farCall) serve(lanes ...string) {
 	c.say("hello", true)
-	c.say("serving", stringsAny(lanes), "missing", []any{})
+	c.serving(lanes, nil)
+}
+
+// serving says which lanes the stream serves and which its machine does not record.
+func (c *farCall) serving(lanes, missing []string) {
+	named := func(lanes []string) *jsonvalue.Object {
+		found := jsonvalue.NewObject()
+		for _, lane := range lanes {
+			found.Set(lane, c.expect(lane))
+		}
+		return found
+	}
+	c.say("serving", named(lanes), "missing", named(missing))
 }
 
 // expect is the instance the caller named lane by last.
@@ -428,6 +440,15 @@ func TestFarLanesJoinAndLeaveTheirMachinesStream(t *testing.T) {
 		if !waitUntil(time.Minute, func() bool { return strings.Contains(strings.Join(first.told(), "\n"), `"w3:p3"`) }) {
 			t.Errorf("the lane of its name now was never named: %v", first.told())
 		}
+		first.say("serving", jsonvalue.NewObject("far-c", jsonvalue.NewObject("pane_id", "w2:p2")), "missing",
+			jsonvalue.NewObject()) // said before it read of the new one
+		// sleep virtual: the listener takes it
+		time.Sleep(time.Second)
+		if armed := func() bool { return MineCoverage("far-c", e.fake.Own) != nil }; armed() {
+			t.Error("armed for the lane of its name now, which the stream does not serve yet")
+		} else if first.serve("far-c"); !waitUntil(time.Minute, armed) {
+			t.Error("the lane of its name now is served, yet not armed")
+		}
 		// what the stream still says of the lane that had the name is not the new one's
 		old := jsonvalue.NewObject("pane_id", "w2:p2")
 		first.say("lane", "far-c", "expect", old, "rows", []any{jsonvalue.NewObject("target", "far-c", "who", e.fake.Own, "send_id",
@@ -459,7 +480,7 @@ func TestALaneItsMachineNoLongerRecordsIsSaidOnce(t *testing.T) {
 		r := subscribed(t, e, nil)
 		first := box.call(t, 0)
 		first.serve("far-b", "far-c")
-		first.say("serving", []any{}, "missing", []any{"far-b", "far-c"})
+		first.serving(nil, []string{"far-b", "far-c"})
 		// sleep virtual: far-c is being closed from here, its pointer goes a moment later
 		time.Sleep(2 * time.Second)
 		os.Rename(LaneDir("far-c"), e.base+"/closed-c")

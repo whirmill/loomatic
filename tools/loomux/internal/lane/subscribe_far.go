@@ -256,7 +256,7 @@ func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 	}
 	switch {
 	case frame.Has("serving"):
-		l.farServing(peer, jsonvalue.Strings(frame.Value("serving")), jsonvalue.Strings(frame.Value("missing")))
+		l.farServing(peer, frame.Object("serving"), frame.Object("missing"))
 	case frame.Has("event"):
 		if peer.link.ended() || l.over() { // it could not be acknowledged: the next stream tells it
 			return
@@ -282,21 +282,24 @@ func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 	}
 }
 
-// farServing takes which lanes peer's stream serves now, and which its machine does not record.
-func (l *listener) farServing(peer *farPeer, serving, missing []string) {
+// farServing takes which lanes peer's stream serves now, and which its machine does not record, each by its instance.
+func (l *listener) farServing(peer *farPeer, serving, missing *jsonvalue.Object) {
+	is := func(lane string, expect any) bool {
+		return peer.lanes[lane] != nil && jsonvalue.Eq(expect, Expected(peer.lanes[lane]))
+	}
 	if peer.upAt.IsZero() {
 		peer.upAt = time.Now()
 	}
 	peer.served = nil
-	for _, lane := range serving {
-		if peer.lanes[lane] != nil {
+	for _, lane := range serving.Keys() {
+		if is(lane, serving.Value(lane)) {
 			peer.served = append(peer.served, lane)
 			delete(peer.missing, lane)
 		}
 	}
-	for _, lane := range missing {
-		if record := peer.lanes[lane]; record != nil && peer.missing[lane] != identityOf(record) {
-			peer.missing[lane] = identityOf(record)
+	for _, lane := range missing.Keys() {
+		if is(lane, missing.Value(lane)) && peer.missing[lane] != identityOf(peer.lanes[lane]) {
+			peer.missing[lane] = identityOf(peer.lanes[lane])
 			time.AfterFunc(seconds(farGoneS), func() { l.far.post(farItem{peer: peer, gone: lane}) })
 		}
 	}

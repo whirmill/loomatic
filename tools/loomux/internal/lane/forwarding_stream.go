@@ -8,7 +8,7 @@ package lane
 // that nothing a login shell prints reads as one. The caller writes only once the peer's first frame came (the envelope
 // is read as one line).
 //
-//	peer:   hello; serving + missing (lanes); event (its number) + its fields; place; rows + quota; pong
+//	peer:   hello; serving + missing (lanes: instances); event (its number) + its fields; place; rows + quota; pong
 //	caller: lanes (all of them, each time they change); ack or skip (an event's number); ping
 //
 // An event, a place and rows are each about one lane, named with the instance the caller asked for (lane, expect).

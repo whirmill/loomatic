@@ -149,8 +149,8 @@ func TestAStreamCommitsAnEventOnlyOnceItsCallerWroteIt(t *testing.T) {
 		lanes := func() *jsonvalue.Object { return jsonvalue.NewObject("lane-a", asNamed("lane-a", nil, nil)) }
 		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
 		r := streamedHere(t, e, lanes(), true)
-		if up := r.await(t, 1, "serving"); !reflect.DeepEqual(jsonvalue.Strings(up[0].Value("serving")), []string{"lane-a"}) ||
-			len(jsonvalue.Strings(up[0].Value("missing"))) != 0 || !r.having("nonce")[0].Has("hello") {
+		if up := r.await(t, 1, "serving"); !reflect.DeepEqual(up[0].Object("serving").Keys(), []string{"lane-a"}) ||
+			up[0].Object("missing").Len() != 0 || !r.having("nonce")[0].Has("hello") {
 			t.Error(r.shown())
 		}
 		first := r.await(t, 1, "event", "resync")[0]
@@ -243,8 +243,8 @@ func TestAStreamFollowsTheLanesItsCallerNames(t *testing.T) {
 		state := func(n int, serving, missing string) {
 			t.Helper()
 			up := r.await(t, n, "serving")[n-1]
-			if got := strings.Join(jsonvalue.Strings(up.Value("serving")), " "); got != serving ||
-				strings.Join(jsonvalue.Strings(up.Value("missing")), " ") != missing {
+			if got := strings.Join(up.Object("serving").Keys(), " "); got != serving ||
+				strings.Join(up.Object("missing").Keys(), " ") != missing {
 				t.Errorf("state %d: %v", n, up)
 			}
 		}
@@ -275,8 +275,24 @@ func TestAStreamFollowsTheLanesItsCallerNames(t *testing.T) {
 		if readJSON(RecordFile("lane-a")).Truthy("delivered") || len(WaitMarkers(meta, StreamPrefix)) != 0 {
 			t.Error("lane-a: committed though never written, or still marked")
 		}
-		os.Rename(dirB, e.base+"/closed-b")
+		// started again under its name: the same lanes, and the caller is told that it is the new one that is served
+		start, _ := LaneMeta("lane-b")
+		again := readJSON(start+"/lane.json").Set("generation", "gen-new")
+		writeJSONFile(t, start+"/lane.json", again)
 		state(4, "", "lane-b")
+		r.ends(t, time.Minute) // nothing left
+		r = streamedHere(t, e, jsonvalue.NewObject("lane-b", both.Value("lane-b"), "lane-a", both.Value("lane-a")), false)
+		state(1, "lane-a", "lane-b")
+		r.say("lanes", jsonvalue.NewObject("lane-b", asNamed("lane-b", nil, nil), "lane-a", both.Value("lane-a")))
+		state(2, "lane-a lane-b", "")
+		if up := r.having("serving")[1].Object("serving").Object("lane-b"); up.Str("generation") != "gen-new" {
+			t.Errorf("served as %v", up)
+		}
+		os.Rename(LaneDir("lane-a"), e.base+"/closed-a")
+		os.Rename(dirB, e.base+"/closed-b")
+		if last := r.await(t, 3, "serving"); last[len(last)-1].Object("serving").Len() > 1 {
+			t.Error(r.shown())
+		}
 		r.ends(t, time.Minute) // nothing left
 		if left, _ := filepath.Glob(e.base + "/closed-b/.meta/" + StreamPrefix + "*"); len(r.having("event", "end")) != 0 {
 			t.Errorf("an end line is the caller's own: %v (%v)", r.having("event", "end"), left)
