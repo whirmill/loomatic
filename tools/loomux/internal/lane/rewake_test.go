@@ -360,9 +360,9 @@ func TestARewakeStoppedAfterItWroteKeepsWhatWoke(t *testing.T) {
 		r := e.background(RewakeCommand, "--claude")
 		<-written
 		stopMu.Lock()
-		handler := stopHandlers[len(stopHandlers)-1]
+		stop := stopHandlers[len(stopHandlers)-1].run // the handler alone: no process is signalled
 		stopMu.Unlock()
-		handler.run(syscall.SIGTERM) // within the second it takes further events in
+		stop(syscall.SIGTERM) // within the second it takes further events in
 		if at := <-exited; code != 2 || !strings.Contains(at, "notice box2 ") {
 			t.Errorf("exit %d, kept at its exit: %q", code, at)
 		}
