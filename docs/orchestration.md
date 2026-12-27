@@ -528,9 +528,12 @@ commands.
   30 s, ends the listener, and the event is told again, under the same id, at its next start. A line marked `seen` is not
   sent.
 - **agy's variables** (`ANTIGRAVITY_*`: conversation, address, token) are written nowhere: no file, no output, no command
-  line but agentapi's, whose recipient argument is the conversation. What agentapi says of a failure is quoted without them.
+  line but agentapi's, whose recipient argument is the conversation. What agentapi says of a failure is quoted without them
+  (short flags such as `ANTIGRAVITY_AGENT=1`, under 8 characters, apart).
 - **Its consumer** is the nearest `agy` process above it, not the shell agy runs the command in: `lane status` names it,
-  the listener counts as armed only while that agy runs, and ends with it. With no agy above it, it is refused.
+  the listener counts as armed only while that agy runs, and ends with it. With no agy above it, it is
+  refused, and so it is when that agy does not run in the pane its environment names (an inherited `REX_BLOCK` or
+  `HERDR_PANE_ID`): that pane's listener and lanes are another session's.
 - **Its last line says what to do next.** agy hands the model the command's output once it ends, so nothing else restarts
   it:
 

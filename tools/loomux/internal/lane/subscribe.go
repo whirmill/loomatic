@@ -133,7 +133,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	mark, err := newListenerMark(who, consumer) // refused before an earlier listener is told to stop
+	mark, err := newListenerMark(who, consumer, args.agy != nil) // refused before an earlier listener is told to stop
 	if err != nil {
 		return 0, err
 	}

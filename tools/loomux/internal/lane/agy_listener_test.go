@@ -14,8 +14,10 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -288,6 +290,50 @@ func TestAPushThatAStopEndedLeavesTheListenersEndToTheStop(t *testing.T) {
 	}
 }
 
+// The pane's variable may be inherited from another pane: the listener there, or the harness, is not this agy's.
+func TestAnAgyOutsideItsCallersPaneNeverTakesThatPanesListener(t *testing.T) {
+	kill, bound := sysKill, subscribeReplaceS
+	t.Cleanup(func() { sysKill, subscribeReplaceS = kill, bound })
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		sent := inAgy(t, e)
+		sentWorking(t, e, "lane-a")
+		marker, _ := ListenerMarker(e.fake.Own)
+		lock, _ := SubscribeLock(e.fake.Own)
+		agy := int64(os.Getppid())
+		e.ps.setRow(agy, &processRow{1, agy, agy, 900, "agy"}) // on a terminal of its own
+		sysKill = func(pid int, sig syscall.Signal) error { t.Errorf("%d got %v", pid, sig); return nil }
+		subscribeReplaceS = 1
+		check := func(when, kept string) {
+			t.Helper()
+			code, out, errs := agyRan(t, e)
+			if code != 1 || out != "" || !strings.HasPrefix(errs, fmt.Sprintf("lane subscribe: refused: the process that gets its "+
+				"events (pid %d) does not run in the pane named as yours (%s)", agy, e.fake.Own)) || !strings.Contains(errs, agyNever) ||
+				strings.Contains(errs, "--consumer-pid") {
+				t.Errorf("%s: %d %q %q", when, code, out, errs)
+			}
+			if fileText(marker) != kept || exists(agyStartsPath(e.fake.Own)) || len(sent.all()) != 0 {
+				t.Errorf("%s: marker %q, want %q; pushed %q", when, fileText(marker), kept, sent.all())
+			}
+		}
+		e.ps.setRow(6002, &processRow{4242, 6002, 6002, 860, "claude"})
+		e.ps.setRow(4242, &processRow{1, 4242, 6002, 800, "zsh"})
+		check("another harness there", "")
+		e.ps.setRow(4242, &processRow{1, 4242, 4242, 800, "zsh"})
+		check("only a shell there", "")
+		if exists(lock) {
+			t.Error("refused, yet it took the pane's lock")
+		}
+		e.ps.setRow(4242, &processRow{1, 4242, 6002, 800, "zsh"})
+		marked(t, e) // that harness's own listener, which holds the pane's lock
+		_, release, err := claim(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		check("another harness's listener there", fileText(marker))
+	})
+}
+
 func TestTheNearestAgyAboveACommandIsItsConsumer(t *testing.T) {
 	rows := map[int64]processRow{10: {1, 0, 0, 100, "-zsh"}, 20: {10, 0, 0, 200, "/x/bin/agy --model m"},
 		30: {20, 0, 0, 300, "/bin/bash -c lane subscribe --mine --agy"}, 40: {30, 0, 0, 400, "lane subscribe"},
@@ -308,10 +354,12 @@ func TestAFailedAgyPushNamesNoneOfAgysValues(t *testing.T) {
 	for name, value := range agyValues {
 		t.Setenv(name, value)
 	}
-	t.Setenv("ANTIGRAVITY_PART", "csrf") // part of another's value
-	writeScript(t, bin+"/agy", "#!/bin/sh\necho \"no $3 at $ANTIGRAVITY_LS_ADDRESS\"; echo \"token=$ANTIGRAVITY_CSRF_TOKEN\" >&2; exit 4\n")
+	t.Setenv("ANTIGRAVITY_PART", "csrf-0f3e") // part of another's value
+	t.Setenv("ANTIGRAVITY_AGENT", "1")        // a flag: in any number
+	t.Setenv("ANTIGRAVITY_SHELL", "true")
+	writeScript(t, bin+"/agy", "#!/bin/sh\necho \"no $3 at $ANTIGRAVITY_LS_ADDRESS\"; echo \"token=$ANTIGRAVITY_CSRF_TOKEN, 11 of 131 is true\" >&2; exit 4\n")
 	err := runAgySend(agyValues[agyConversation], "text")
-	if want := "agy agentapi exit 4: no <ANTIGRAVITY_CONVERSATION_ID> at <ANTIGRAVITY_LS_ADDRESS> token=<ANTIGRAVITY_CSRF_TOKEN>"; err == nil ||
+	if want := "agy agentapi exit 4: no <ANTIGRAVITY_CONVERSATION_ID> at <ANTIGRAVITY_LS_ADDRESS> token=<ANTIGRAVITY_CSRF_TOKEN>, 11 of 131 is true"; err == nil ||
 		err.Error() != want {
 		t.Errorf("%v, want %q", err, want)
 	}
@@ -319,5 +367,33 @@ func TestAFailedAgyPushNamesNoneOfAgysValues(t *testing.T) {
 	t.Setenv("PATH", bin)
 	if err := runAgySend(agyValues[agyConversation], "text"); err == nil || !strings.HasPrefix(err.Error(), "agy agentapi: ") {
 		t.Errorf("no agy: %v", err)
+	}
+}
+
+// An agentapi that does not answer is a push that failed: it is killed, and none of it is left.
+func TestAnAgentAPIThatHangsIsKilledAtItsBound(t *testing.T) {
+	osTest(t, "a script it writes runs as a real child process, killed at its bound")
+	bin, bound := t.TempDir(), agySendTimeoutS
+	t.Cleanup(func() { agySendTimeoutS = bound })
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("FAKE_AGY_PID", bin+"/pid")
+	writeScript(t, bin+"/agy", "#!/bin/sh\necho $$ > \"$FAKE_AGY_PID\"\nexec sleep 60\n")
+	for agySendTimeoutS = 0.2; ; agySendTimeoutS *= 2 { // longer where it was killed before it ran
+		began := time.Now()
+		err := runAgySend("conv-1", "text")
+		took := time.Since(began)
+		if want := fmt.Sprintf("agy agentapi timed out after %v s", agySendTimeoutS); err == nil || err.Error() != want ||
+			took < seconds(agySendTimeoutS) || took > 30*time.Second {
+			t.Fatalf("after %v: %v, want %q", took, err, want)
+		}
+		pid, _ := strconv.Atoi(strings.TrimSpace(fileText(bin + "/pid")))
+		if pid == 0 && agySendTimeoutS < 10 {
+			continue
+		}
+		if err := syscall.Kill(pid, 0); pid == 0 || err != syscall.ESRCH { // a zombie would still answer
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("pid %d is left: %v", pid, err)
+		}
+		return
 	}
 }

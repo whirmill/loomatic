@@ -32,7 +32,8 @@ while [ -e "$FAKE_AGY.hold" ]; do sleep 0.05; done
 // that run's output and exit in <dir>/<n>.out and .code, and ends with its input.
 const agySession = `n=0; while read -r go; do n=$((n+1)); /bin/sh "$FAKE_AGY.run" "$n" & done`
 
-const agyRun = `"$FAKE_AGY_LANE" subscribe --mine --agy > "$FAKE_AGY.$1.out" 2>&1
+// agyRun is a run's shell, below the stand-in agy: the Herdr fake is told that agy is the pane's program.
+const agyRun = `FAKE_SHELL_PID=$PPID "$FAKE_AGY_LANE" subscribe --mine --agy > "$FAKE_AGY.$1.out" 2>&1
 echo $? > "$FAKE_AGY.$1.code"
 `
 

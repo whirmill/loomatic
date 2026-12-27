@@ -35,11 +35,15 @@ const (
 	// A listener that failed or was stopped is started again at most agyRestarts times within agyWindowS.
 	agyRestarts = 3
 	agyWindowS  = 600.0
-	// agySendTimeoutS bounds one push.
-	agySendTimeoutS = 30.0
+	// agyValueMin is the length from which a value agy gave its commands could identify a session: a shorter one is a flag
+	// (ANTIGRAVITY_AGENT=1), and "1" is in any number.
+	agyValueMin = 8
 	// agyCommand starts it.
 	agyCommand = "subscribe --mine --agy"
 )
+
+// agySendTimeoutS bounds one push (a variable for the tests).
+var agySendTimeoutS = 30.0
 
 // agyConversationID is what a conversation is named by here: never a flag of agentapi's.
 var agyConversationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -178,11 +182,12 @@ func runAgySend(conversation, message string) error {
 	return nil
 }
 
-// withoutAgyValues is text with the value of each ANTIGRAVITY_* variable replaced by its name, the longest first.
+// withoutAgyValues is text with the value of each ANTIGRAVITY_* variable that is no short flag (agyValueMin) replaced by its
+// name, the longest first.
 func withoutAgyValues(text string) string {
 	var pairs [][2]string
 	for _, item := range os.Environ() {
-		if name, value, _ := strings.Cut(item, "="); strings.HasPrefix(name, agyPrefix) && value != "" {
+		if name, value, _ := strings.Cut(item, "="); strings.HasPrefix(name, agyPrefix) && len(value) >= agyValueMin {
 			pairs = append(pairs, [2]string{name, value})
 		}
 	}
