@@ -120,7 +120,7 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   `loomux-service start`, and any Bash call that runs a harness non-interactively (`codex exec`, `claude -p`, ...,
   #370), pointing to `lane start <name> --role <role>` (a review: `--role review`); outside them, with `LOOMUX_BG_GUARD=0` or without loomux it returns at once, and it never
   blocks on its own failure ([background launches](loomux.md#background-launches)). Sync owns it, the notifier
-  groups and the turn-end guard together, so none drops another.
+  groups, the lane events' groups and the turn-end guard together, so none drops another.
 - Lane events (`hooks.Stop`, `hooks.SessionStart` and `hooks.PostToolUse`, `lane rewake --claude` with `asyncRewake`,
   #587, #588, #589; Claude Code 2.1.358 or later): a coordinator arms no wait. The hook waits while Claude Code goes on and
   wakes it with its lanes' events ([the Claude Code hook](orchestration.md#the-claude-code-hook)). `lane watch --mine` as

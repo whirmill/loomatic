@@ -37,8 +37,12 @@ You open the sessions: a harness's own session is what is tested, so no lane and
 
 Each test starts one `editor` lane by the machine's routing table and runs [worker.md](worker.md) in it, so it uses the
 quota of the harness and of that route. Codex, Pi and Antigravity take a few minutes, Claude Code about an hour and a half:
-its long idle is 63 minutes of [worker-idle.md](worker-idle.md), and [worker-resume.md](worker-resume.md) writes its result
+its long idle is 64 minutes of [worker-idle.md](worker-idle.md), and [worker-resume.md](worker-resume.md) writes its result
 while the session is closed.
+
+No worker sleeps longer than 240 seconds at a time. A worker on Antigravity has each sleep moved to the background after 10
+seconds, sits idle and is woken at its end: below `LANE_IDLE_GRACE_S` (300 seconds) that idle spell is no event, so the
+coordinator hears nothing before its time.
 
 ## What passes
 
@@ -47,7 +51,7 @@ A harness passes when its report shows all of these, and ends with `RESULT: done
 - every event of the lane reached the session once: none lost, none told twice;
 - the session armed nothing: no `lane wait`, no `lane watch`, no listener started by hand;
 - the events of an idle session started a turn with no prompt of yours;
-- the busy one did not interrupt the running command, and came at the latest right after that turn;
+- the event of a busy session did not interrupt the running command, and came at the latest right after that turn;
 - Claude Code also: the wake after the long idle, and one after `--resume` for a result written while it was closed.
 
 `RESULT: done` says that the steps ran, not that they passed: compare the report with this list. After a failure the pin

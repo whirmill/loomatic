@@ -16,7 +16,7 @@ Keep notes for the report as you go, in `~/.local/state/loomatic/live-tests/repo
 
 **A long idle**
 
-6. `lane brief live-claude-w --task docs/live-tests/worker-idle.md --read-only`, then `lane send live-claude-w --brief --no-wait`, and end your turn. The result comes after about 63 minutes and must wake you.
+6. `lane brief live-claude-w --task docs/live-tests/worker-idle.md --read-only`, then `lane send live-claude-w --brief --no-wait`, and end your turn. The result comes after a little over 64 minutes and must wake you.
 7. When it arrives, note how long you were idle and run `lane result live-claude-w`.
 
 **Resume**

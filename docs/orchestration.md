@@ -427,7 +427,8 @@ An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never
 lane.
 
 **The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters
-build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554) and [agy's](#the-agy-listener) (#555). Only agy's contract names it, `lane --help`
+build on: Pi's ([pi-harness](pi-harness.md), #553), [Codex's](#the-codex-listener) (#554), [agy's](#the-agy-listener) (#555)
+and [Claude Code's hook](#the-claude-code-hook) (`lane rewake --claude`, #587). Only agy's contract names it, `lane --help`
 does not list it, and nobody but an agy session arms it by hand: in a harness without an adapter the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
 most 480 bytes (`--json`: one JSON object per line):
@@ -512,7 +513,7 @@ consumer or, for a consumer outside the pane (a shared app-server), the pane's f
 group once the leader ended). A shell or the lane runner is never taken for that harness, since it stays for the next
 one: with nothing else in the foreground the listener is refused, and the adapter starts it again once the harness runs
 or names the harness's own process with `--consumer-pid`. It is alive only while all four are the same live processes
-and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
+and the first is a `lane subscribe` or a `lane rewake`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
 
 - The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH; with
   `streamOn` for a lane on another machine), read
@@ -555,9 +556,14 @@ and streams (`tools/loomux/internal/lane/rewake.go`).
   armed comes right after that turn. After 240 minutes without an event it wakes the session with one line that asks
   nothing.
 - **The model** sends with `--no-wait`, ends its turn and runs no `lane watch --mine` beside the hook: a second waiter
-  would take the pane's events, or tell them twice. Only when the hook says that it cannot wait, and names the
-  command, does it run `lane watch --mine` as its own background command, re-armed after each event (the pattern under
-  [Watching several lanes](#watching-several-lanes)).
+  would take the pane's events, or tell them twice.
+- **The fallback:** a hook that cannot wait for a lane nothing else follows wakes the session once with the reason and
+  the command to run, `lane watch --mine` as its own background command; the same reason is not told again for 10
+  minutes. The model runs it and re-arms it after each event (the pattern under
+  [Watching several lanes](#watching-several-lanes)). Each turn's end still tries the hook: after a transient failure it
+  arms again beside that watch, which it neither sees nor stops, and does not say so. So once an event comes from the hook
+  again (its text begins with `[lane listener] Events of your lanes`), or `lane status` shows the pane's listener alive,
+  the model stops the watch's background task and arms no other.
 - **Known limits:** like Pi's listener, it has no event for a lane stuck `working`. Interrupting a turn runs no `Stop` hook;
   a wait already armed goes on.
 
