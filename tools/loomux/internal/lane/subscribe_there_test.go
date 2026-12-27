@@ -389,7 +389,8 @@ func TestAStreamTellsNoGoneOfALaneItsCallerIsClosingFromItsMachine(t *testing.T)
 		r.await(t, 2, "event", "resync")
 		e.fake.Vanish(paneA)
 		e.fake.Vanish(paneB)
-		for range 20 { // sleep virtual: past every backstop, the caller's pings keeping the stream
+		for range 20 { // past every backstop, the caller's pings keeping the stream
+			// sleep virtual: under the caller's silence bound
 			time.Sleep(20 * time.Second)
 			r.say("ping", 1)
 		}
