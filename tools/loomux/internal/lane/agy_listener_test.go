@@ -256,6 +256,9 @@ func TestAnAgyListenerIsOnlyForAnAgyInItsOwnPane(t *testing.T) {
 			{"no conversation's name", func() { t.Setenv(agyConversation, "--as-user") }, "ANTIGRAVITY_CONVERSATION_ID names no conversation"},
 			{"a Claude that agy started", row("/home/u/.local/bin/claude", 6400), ""},
 			{"a Codex that agy started", row("node /opt/bin/codex --no-daemon", 6400), ""},
+			{"a managed Pi that agy started", row(managedPi, 6400), ""},
+			{"a managed Pi that inherited them", row(managedPi, 4242), ""},
+			{"a Pi under node with a flag", row("node --no-warnings /opt/bin/pi", 6400), ""},
 			{"a shell that inherited them", row("-zsh", 4242), "no agy runs above this command"},
 			{"an agy elsewhere", row("agy", 1), fmt.Sprintf("your agy (pid %d) does not run in the pane named as yours (%s)", agy, e.fake.Own)},
 		} {
@@ -276,10 +279,19 @@ func TestAnAgyListenerIsOnlyForAnAgyInItsOwnPane(t *testing.T) {
 			}
 		}
 		row("agy", 4242)()
+		if code, out, errs := e.run("subscribe", "--mine", "--agy", "--as", "w9:p9"); code != 1 || out != "" || len(*argvs) != 0 ||
+			!strings.Contains(errs, "refused: a listener for another caller's pane (w9:p9; yours: "+e.fake.Own+")") ||
+			exists(agyKept.recordPath(e.fake.Own)) {
+			t.Errorf("asked for another pane's: %d %q %q: started %q", code, out, errs, *argvs)
+		}
 		for _, says := range []string{"agy listener: started (pid ", "agy listener: alive (pid "} {
 			if code, out, errs := e.run("subscribe", "--mine", "--agy"); code != 0 || errs != "" || !strings.HasPrefix(out, says) ||
 				len(*argvs) != 1 {
 				t.Errorf("asked for: %d %q %q: started %q", code, out, errs, *argvs)
+			}
+			if code, out, errs := e.run("subscribe", "--mine", "--agy", "--as", e.fake.Own); code != 0 || errs != "" ||
+				!strings.HasPrefix(out, "agy listener: alive (pid ") || len(*argvs) != 1 {
+				t.Errorf("asked for by its own name: %d %q %q: started %q", code, out, errs, *argvs)
 			}
 		}
 	})
@@ -464,7 +476,8 @@ func TestTheNearestAgyAboveACommandIsItsConsumer(t *testing.T) {
 			t.Errorf("%d: %+v %v, want %+v", pid, got, other, want)
 		}
 	}
-	for _, command := range []string{"claude --x", "/opt/bin/codex", "node /opt/bin/pi", "bun /x/codex.js"} {
+	for _, command := range []string{"claude --x", "/opt/bin/codex", "node /opt/bin/pi", "bun /x/codex.js", managedPi,
+		"node --no-warnings /opt/bin/pi"} {
 		rows[50] = processRow{20, 0, 0, 500, command}
 		if got, other := agyAbove(rows, 60); got != (liveProcess{}) || !other {
 			t.Errorf("below %q: %+v %v", command, got, other)

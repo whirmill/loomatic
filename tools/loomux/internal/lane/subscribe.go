@@ -129,7 +129,7 @@ func SubscribeMain(args *SubscribeArgs) (int, error) {
 			return 0, err
 		}
 		if args.ConsumerPID == 0 {
-			return askedAgyListener()
+			return askedAgyListener(args.AsName)
 		}
 	} else if err := codexListenerArgs(args); err != nil {
 		return 0, err

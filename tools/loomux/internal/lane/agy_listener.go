@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -93,8 +92,14 @@ func agyListenerArgs(args *SubscribeArgs) error {
 }
 
 // askedAgyListener is `lane subscribe --mine --agy` with nothing more, which the model ran before `lane start` ensured its
-// listener (#555), and may still run: it ensures the same one, says so and ends.
-func askedAgyListener() (int, error) {
+// listener (#555), and may still run: it ensures the same one, says so and ends. asName is refused when it names another
+// pane than the caller's, as any listener's is.
+func askedAgyListener(asName *string) (int, error) {
+	if asName != nil {
+		if _, err := subscribeCaller(asName); err != nil {
+			return 0, err
+		}
+	}
 	line, up := ensureAgyListener()
 	if line == "" {
 		return 0, Fail("refused: no agy session runs this command (%s, and an agy above it); nothing was started",
@@ -154,27 +159,15 @@ func agyAbove(rows map[int64]processRow, pid int64) (agy liveProcess, other bool
 			break
 		}
 		pid = row.parent
-		switch sessionName(rows[pid].command) {
-		case "agy", "antigravity":
+		switch harnessOf(rows[pid].command) {
+		case "agy":
 			return liveProcess{pid, rows[pid].since}, false
-		case "claude", "codex", "pi":
+		case "":
+		default:
 			return liveProcess{}, true
 		}
 	}
 	return liveProcess{}, false
-}
-
-// sessionName is the program a command line is of, its script's name under node or bun.
-func sessionName(command string) string {
-	words := strings.Fields(command)
-	if len(words) == 0 {
-		return ""
-	}
-	name := filepath.Base(words[0])
-	if (name == "node" || name == "bun") && len(words) > 1 {
-		name = strings.TrimSuffix(filepath.Base(words[1]), ".js")
-	}
-	return name
 }
 
 // pushAgy is sendAgy; one that a stop of this process ended does not return: the stop's handler says how it ends.
