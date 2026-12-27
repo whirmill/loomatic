@@ -1201,6 +1201,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		}
 		mine = marker
 		set.pidFiles, set.replaced = []string{mine}, []string{ReplacedMarker(mine)}
+		os.Remove(unarmedStamp(Caller)) // what `lane rewake` said led to this watch: news again once it ended
 	}
 	for _, lane := range lanes {
 		marker, err := WatchMarkerOf(lane)

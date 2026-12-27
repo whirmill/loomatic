@@ -496,6 +496,36 @@ func TestARewakeThatCannotStartSaysSoOnce(t *testing.T) {
 	})
 }
 
+// The fallback ends the quiet time of the report that led to it: once it ended nothing follows the lanes, whether a hook ran
+// beside it or not. A wait seen only by a hook does too.
+func TestAnUnarmedRewakeIsToldAgainOnceTheFallbackEnded(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		claude := inClaude(t, e)
+		sentWorking(t, e, "lane-a")
+		e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "make"})
+		hook := func(when string, code int, payload string) {
+			t.Helper()
+			rewakeIn = strings.NewReader(payload)
+			r := e.background(RewakeCommand, "--claude")
+			r.wait(t, time.Minute)
+			if r.code != code || strings.Contains(r.errs, "could not start") != (code == 2) {
+				t.Errorf("%s: %d %q", when, r.code, r.errs)
+			}
+		}
+		hook("first", 2, stopNow)
+		hook("again", 0, stopNow)
+		if code, out, errs := e.run("watch", "--mine", "--foreground", "--timeout-min", "0.1"); code != 0 || !strings.Contains(out, "no event") {
+			t.Fatal(code, out, errs)
+		}
+		hook("the watch ended, no hook beside it", 2, stopNow)
+		hook("again after it", 0, stopNow)
+		hook("a wait on its lane", 0, `{"stop_hook_active":false,"background_tasks":[{"command":"lane wait lane-a","status":"running"}]}`)
+		hook("that wait ended", 2, stopNow)
+		hook("again after that", 0, stopNow)
+	})
+}
+
 // The same refusal names another pid at each run, and one that could not be remembered would be told at every turn's end.
 func TestAnUnarmedRewakeIsToldByItsReasonAndOnlyWhenItIsKept(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {

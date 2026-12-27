@@ -136,9 +136,11 @@ var numbers = regexp.MustCompile(`[0-9]+`)
 
 // unarmed tells the session once why the wait for its lanes could not start, and what to run instead: rewakeExit. It says
 // nothing (0) when something else armed here follows them all (that fallback, once it runs), for a reason told less than
-// stopGuardQuietS ago, or when it could not remember having told it.
+// stopGuardQuietS ago, or when it could not remember having told it. A watch --mine that started since (watchArmed), or any
+// wait seen here, ends that quiet time: once it is over the lanes are followed by nothing again.
 func unarmed(who string, payload *stopPayload, reason string) int {
 	if len(uncoveredLanes(who, payload)) == 0 {
+		os.Remove(unarmedStamp(who))
 		return 0
 	}
 	reason = cut(strings.TrimSuffix(oneLine(reason), "."), 300)
