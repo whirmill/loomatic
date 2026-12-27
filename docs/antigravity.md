@@ -250,8 +250,9 @@ its first `lane start`: `lane subscribe --mine --agy` in an async `run_command`,
 left running. Each event of its lanes then comes as a system message, which wakes
 an idle session, so it sends with `--no-wait` and arms no wait; the command's last
 line says whether to start it again ([the agy
-listener](orchestration.md#the-agy-listener)). Without one it waits with `lane
-wait|send|watch ... --foreground` in an async `run_command`.
+listener](orchestration.md#the-agy-listener)). If it is refused, agy waits with
+`lane watch --mine --foreground` in an async `run_command` and re-arms it after
+each event ([per harness](orchestration.md#4-sending-waiting-and-watching)).
 
 **Full access.** The lane runs
 `agy --dangerously-skip-permissions --settings '{"agentMode":""}'`: every tool

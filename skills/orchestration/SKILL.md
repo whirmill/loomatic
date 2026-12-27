@@ -68,18 +68,20 @@ says so (no route, brief or result file there).
 ## Waiting
 
 - Send every prompt or relayed reply with `lane send <name> '<text>' --timeout-min <n>` (`--file PATH` for quoted text; Pi:
-  the `lane_wait` tool): it submits and waits as your root contract's Processes says; then end the turn.
-- A `send` to a working lane replaces your own wait on it (not another pane's), which exits 5 in Claude Code: not an
-  event, no re-arm. `send --no-wait` only submits.
-- Several lanes: one background `lane watch --mine` (all yours, new ones too), each send to them foreground with
-  `--no-wait`; re-arm it only once it ended (Pi: one `lane_wait` per lane).
-- Never end a turn with a working lane and no armed wait; never prompt your own pane to wake yourself; never a second
-  watch or polling loop on one thing (a CI watch may run beside a lane wait).
-- When a wait returns, read all its output and do as it says: each result via `lane result <name>`, else the pane
-  (`lane read <name>`). Re-arm with `lane wait` (same result file; Pi: `lane_wait` with the lane only) after
-  answering a dialog, a checkpoint or JOB NOTICE (exit 4: act or answer first) or inspecting a timeout; only a lane
-  idle on its own background job is re-armed as is. An `unknown` Codex lane on Herdr runs to its timeout; `idle`/`done`
-  is not proof of success.
+  `lane_wait`): it waits as your root contract's Processes says; then end the turn. Add `--no-wait` if your
+  watch or listener follows it.
+- A `send` to a working lane replaces your own wait on it (not another pane's), which exits 5: no event, no re-arm.
+- For all your lanes:
+  - Claude Code: one background `lane watch --mine`, re-armed after each event.
+  - Pi: nothing, its extension listens; send by `lane_wait`.
+  - Codex: nothing if `lane start` says `codex listener: started` or `alive`; else a wait per event.
+  - agy: `lane subscribe --mine --agy` once, after the first start; again only as its last line says.
+- Never end a turn with a working lane and no wait or listener on it, prompt your own pane, or run a second watch
+  or poll on one thing (a CI watch may run beside).
+- On an event, do as its full text says: `lane result <name>`, else the pane (`lane read <name>`). With no listener,
+  re-arm (`lane wait`, your watch) after answering a dialog, checkpoint or JOB NOTICE (exit 4) or inspecting a
+  timeout; only a lane idle on its own job is re-armed as is. An `unknown` Codex lane on Herdr gives no event;
+  `idle`/`done` proves no success.
 
 ## Questions, acceptance
 
