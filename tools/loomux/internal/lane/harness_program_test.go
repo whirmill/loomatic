@@ -18,6 +18,11 @@ func TestTheHarnessOfACommandLine(t *testing.T) {
 		"/home/u/.local/bin/agy --x": "agy", "antigravity": "agy",
 		"": "", "-zsh": "", "node": "", "node --version": "", "node /srv/app/cli.js": "", "vim /n/pi-coding-agent/README.md": "",
 		"node build.js /n/pi-coding-agent/dist": "", "/bin/bash -c pi": "",
+		`node -e import("/n/pi-coding-agent/dist/x")`: "", "node --no-warnings --eval pi": "", "node -p claude": "",
+		"node --print codex": "", "node -pe agy": "", "bun -e pi": "", "node --eval=1; pi": "", "node - pi": "",
+		"node --env-file-if-exists .env /opt/bin/pi": "pi", "node --input-type module /opt/bin/pi": "pi",
+		"/home/u/Sources/pi-coding-agent/dist/tool": "", "/n/@anthropic-ai/claude-code/vendor/rg": "",
+		"node /home/u/Sources/pi-coding-agent/scripts/build.js": "", "node /opt/bin/claude.js": "claude",
 	} {
 		if got := harnessOf(command); got != want {
 			t.Errorf("%q: %q, want %q", command, got, want)
