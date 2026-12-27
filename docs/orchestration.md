@@ -466,8 +466,8 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   its place. It stops the first (SIGTERM to that process alone, checked by pid, start time and command, never its
   group), waits up to 10 s for its lock, else is refused, and starts as any other: what the first had not committed is
   past the caller's cursor, so it is told again under the same id, never lost. The caller is the pane its multiplexer
-  says it is in: an `--as` or a pane variable naming another one (a shared Codex app-server's inherited
-  `HERDR_PANE_ID`) is refused. An advisor lane runs none.
+  says it is in: an `--as` or a pane variable naming another one is refused (a shared Codex app-server's
+  variables are [settled first](#which-pane-a-shared-codex-is-in)). An advisor lane runs none.
 
 **Lanes on other machines (#552).** The listener follows them over one stream per machine: one held SSH call whose `lane
 forwarded` runs the same listener there for the caller's lanes on it. Its events are ordinary lines, with that machine's
@@ -556,13 +556,37 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   reports nothing.
 - **Embedded Codex** (`--no-daemon`, the flags in [codex.md](codex.md), every lane) gets none, silently: `codex queue` does
   not reach it. A command of an embedded Codex runs below its pane's program; one of the app-server does not.
-- **Which pane:** the app-server's commands carry the pane variables of whichever pane started it. Herdr knows the pane by
-  its agent session, and the listener's environment (and a remote start's records) name that one. Rex knows no session (nor
-  does Herdr while Codex's hooks are not trusted): there `REX_BLOCK` is believed only while no other Codex that is not
-  embedded runs on a terminal of this machine; otherwise no listener is started and the start says so. Known limits: a
-  Codex started later leaves a running listener as it is, and on Herdr a `send --no-wait` from an app-server with
-  another pane's variable still says `No wait is armed`. As with Pi's, a lane stuck `working`, or one whose state stays
-  `unknown` (Codex on Herdr), makes no event: read it with `lane read <lane>`.
+- **Which pane:** the one every `lane` command of that Codex acts for ([below](#which-pane-a-shared-codex-is-in)). When
+  it cannot be told, no listener starts. Known limits: a Codex started later leaves a running listener as it is. As with
+  Pi's, a lane stuck `working`, or one whose state stays `unknown` (Codex on Herdr), makes no event: read it with `lane
+  read <lane>`.
+
+##### Which pane a shared Codex is in
+
+The app-server runs the commands of every thread with the pane variables of whichever pane started it: one closed since, or
+another Codex's. So `lane` never believes `REX_BLOCK` or `HERDR_PANE_ID` in a command of the shared app-server (#580,
+`tools/loomux/internal/lane/codex_pane.go`). As the command begins it finds the pane from the process tree and names it in
+its own environment, so that `start` (here or on another machine), `send`, `wait`, `watch --mine`, `status`, the listener
+and the turn-end guard all act for that one:
+
+1. on Herdr, the pane whose agent session is the thread, if a Codex on the shared app-server runs in it;
+2. else the pane with the only such Codex on this machine's terminals.
+
+An embedded Codex does not count, nor is it asked about: its commands run below it and carry their own pane, as those of
+every other harness do. The same goes for an app-server that a program in the pane runs for itself, on its stdin.
+
+When the pane cannot be told, no variable is used in its place. `start`, `send`, `wait`, `watch`, `subscribe`, `reroute` and
+`checkpoint` are refused before they do anything (`cannot tell which Rex pane this Codex is in: …`), `lane status` says
+`own pane: unknown (…)` and the turn-end guard lets the stop through. The refusal names the fix:
+
+| Why | Fix |
+|---|---|
+| another Codex that is not embedded runs on a terminal of this machine (Rex; Herdr while Codex's hooks are not trusted) | end the others or run them with `codex --no-daemon`; on Herdr, trust its hook in Codex (`/hooks`) |
+| no such Codex runs in a pane of this multiplexer | run it in one |
+| `ps` or the multiplexer does not answer | run the command again |
+
+Without the pane, `lane start --workspace ID` still opens a lane, with no coordinator pane and so no listener, and `--as
+NAME` names the caller of a `send`, `wait` or `watch <lane>`.
 
 When a wait returns, read all of it and do what it prints: `lane result <name>`, else `lane read <lane> [--lines N]`
 (read-only, also forwarded). Only a lane idle on its own job is re-armed as is.

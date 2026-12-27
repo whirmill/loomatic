@@ -211,6 +211,13 @@ Codex has no listener and keeps the one-shot wait, as does one whose `lane
 start` says `codex listener: none`: it arms one wait per event
 ([per harness](orchestration.md#4-sending-waiting-and-watching)).
 
+The app-server gives every thread's commands the `REX_BLOCK` or `HERDR_PANE_ID`
+of the pane that started it, which may be closed or another Codex's. `lane`
+finds the pane this Codex runs in instead, and refuses with the fix when it
+cannot: on Rex, two Codex sessions on the shared app-server at once cannot be
+told apart, so run all but one with `codex --no-daemon`
+([which pane](orchestration.md#which-pane-a-shared-codex-is-in)).
+
 That one-shot wait runs across turns with
 `lane send|wait <lane> … --timeout-min <n>` (mux component), which detaches and
 wakes the thread with `codex queue` when the lane settles; a plain `nohup … &`
