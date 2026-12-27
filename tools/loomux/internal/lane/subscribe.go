@@ -1,7 +1,7 @@
 package lane
 
-// `lane subscribe --mine` (#550), hidden until a harness adapter ships: `lane watch --mine`'s follow that does not end
-// at its first outcome. It keeps its multiplexer stream and file watch open, joins and drops the caller's lanes in
+// `lane subscribe --mine` (#550), hidden from `lane help` because only the harness adapters and contracts start it:
+// `lane watch --mine`'s follow that does not end at its first outcome. It keeps its multiplexer stream and file watch open, joins and drops the caller's lanes in
 // place, and writes one line per event (subscribe_event.go). The records stay the only store of events: what the caller
 // was told is its cursor (and its place in the lane, heard), moved on only once the event's line is written, so a
 // listener killed in between repeats the event and never loses it (its reader drops an id it has seen). Its first lines

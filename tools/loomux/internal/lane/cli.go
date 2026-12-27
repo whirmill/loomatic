@@ -288,7 +288,8 @@ func buildParser() *parsed {
 	watchThread := watcher.String(&p.watch.Thread, "Codex thread to wake (default CODEX_THREAD_ID)", "--thread")
 	watcher.Exclusive(watchForeground, watchThread)
 
-	// `lane subscribe --mine` (#550), hidden until a harness adapter ships (docs/orchestration.md).
+	// `lane subscribe --mine` (#550), hidden from `lane help` because only the harness adapters and contracts start it
+	// (docs/orchestration.md).
 	listener := p.command("subscribe", "", false)
 	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
 		"--mine")
