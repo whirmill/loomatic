@@ -39,9 +39,10 @@ func ShortS() float64 {
 	return value
 }
 
-// forwardPaneEnv are the pane variables that never cross SSH, and a local child gets none.
-var forwardPaneEnv = append([]string{"REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV", "HERDR_SOCKET_PATH", shared.LaneVar},
-	shared.LaneMarkers...)
+// forwardPaneEnv are the pane variables (and what its Pi told this command) that never cross SSH, and a local child gets
+// none.
+var forwardPaneEnv = append([]string{"REX_BLOCK", "HERDR_PANE_ID", "HERDR_ENV", "HERDR_SOCKET_PATH", piListener,
+	shared.LaneVar}, shared.LaneMarkers...)
 
 // Target is a machine a command is forwarded to.
 type Target struct {

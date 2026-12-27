@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -53,6 +54,47 @@ func leftBehindFiles() []leftBehindFile {
 		return floatOf(out[i].record.Value("left")) < floatOf(out[j].record.Value("left"))
 	})
 	return out
+}
+
+// leftNothing is whether no left-behind record here is of lane.
+func leftNothing(lane string) bool {
+	return !slices.ContainsFunc(leftBehindFiles(), func(file leftBehindFile) bool { return file.record.Str("lane") == lane })
+}
+
+// unreadRecord is the first file that may say where lane runs or what it left and cannot be read as such: its start
+// record, its pointer or pending pointer, or, while no left-behind record is known to be its, any left-behind record. ""
+// for none.
+func unreadRecord(lane string) string {
+	for _, kind := range []struct {
+		path string
+		read bool
+	}{{StatePath(lane, ".lane"), StartRecord(lane).Len() > 0}, {PointerPath(lane), Pointer(lane) != nil},
+		{PendingPath(lane), PendingPointer(lane) != nil}} {
+		if !kind.read && lexists(kind.path) {
+			return kind.path
+		}
+	}
+	if !leftNothing(lane) {
+		return ""
+	}
+	found, _ := filepath.Glob(filepath.Join(globEscape(LeftBehindDir()), "*.json"))
+	files := leftBehindFiles()
+	for _, path := range found {
+		if !slices.ContainsFunc(files, func(file leftBehindFile) bool { return file.path == path }) {
+			return path
+		}
+	}
+	return ""
+}
+
+// closedHere is whether a lane of that name ran on this machine and was closed: its archive holds its start record (a
+// lane on another machine leaves none here; prune removes old ones).
+func closedHere(lane string) bool {
+	start := filepath.Join(Meta, filepath.Base(StatePath(lane, ".lane")))
+	return slices.ContainsFunc(Archived(lane), func(directory string) bool {
+		record := readJSON(filepath.Join(directory, start))
+		return record.Len() > 0 && !record.Truthy("machine")
+	})
 }
 
 // LeftBehind is every left-behind record here, oldest first.

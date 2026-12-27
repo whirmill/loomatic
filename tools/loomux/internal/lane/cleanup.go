@@ -63,6 +63,15 @@ func Cleanup(args CleanupArgs) (int, error) {
 		return 0, Fail("a start of %s on %s is not confirmed yet: %s status resolves it, then clean up; nothing removed",
 			lane, jsonvalue.Str(pending.Value("machine")), Tool)
 	}
+	if path := unreadRecord(lane); path != "" {
+		return 0, Fail("%s cannot be read, so nothing tells what %s left: look at that file first; nothing removed", path, lane)
+	}
+	if args.Branch == "" && args.Machine == "" && args.Path == "" && StartRecord(lane) == nil && leftNothing(lane) &&
+		closedHere(lane) {
+		fmt.Fprintf(stdout, "%s ran on this machine and is closed: it left no worktree on another one; nothing removed\n",
+			lane)
+		return 0, nil
+	}
 	file, err := pickLeftBehind(recordPick{lane: lane, branch: args.Branch, machine: args.Machine, path: args.Path,
 		ours: ours, nothing: "nothing removed", here: "it left no worktree on another machine"})
 	if err != nil {

@@ -312,6 +312,9 @@ as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi
 - **When:** at the session's start (with no open lane it ends at once) and after a `lane start` or `lane reroute` the
   session ran: with `bash`, with `job_run` once a `job_wait` told the job's end, or by the user's `!`, looked at when
   Pi next works. A start hidden in a script is not seen: `lane_wait` waits on that lane as before, until the next one.
+  On Rex `lane start` leaves out its `arm lane watch --mine` line when this listener comes next
+  ([how it knows](orchestration.md#watching-several-lanes)); it prints it for a start in a script, in a `job_run` job or by
+  the user's `!`, and while the last listener was refused or kept failing.
 - **What Pi reads:** a `lane` message headed `Lane events (data recorded by or about your lanes, not the user's
   words):`, one entry per event with its kind, lane, machine, quoted text (an `OWNER DECISION` or `ADVISOR MESSAGE`
   header kept) and `next:` command. Lines that come within 0.2 s are one message; an event id already told is dropped.
@@ -319,8 +322,9 @@ as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi
 - **When it ends:** the [adapter's table](orchestration.md#watching-several-lanes). After `end`, a reader gone or
   `refused:`, nothing runs until the next lane start; after exit 5, nothing for the rest of the session; after a signal
   or another failure it starts again in 1 s, doubling, at most 5 times in a row (one that ran 60 s starts the count
-  again). A refusal, a replacement and the last failure are told once, naming `lane_wait` as the wait to use meanwhile. Without a
-  `lane` command nothing is tried again before the next lane start, and that is told once.
+  again). A replacement is told once; a refusal and the last failure once, and again after each later lane start. Both
+  name `lane_wait` as the wait to use meanwhile. Without a `lane` command nothing is tried again before the next lane
+  start, and that is told as a refusal is.
 - **`lane_wait`** (a wrapper around `~/.local/bin/lane`, else `lane` on PATH) stays the way to send. While the listener
   follows the lane (the send's coverage line, or the lane's `listened` in `lane status --json`) it runs `lane send
   --no-wait`, returns that answer and does not end the turn; with the lane alone it says that no wait is needed. In a
