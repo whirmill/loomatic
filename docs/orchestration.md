@@ -387,9 +387,9 @@ watch --mine --timeout-min 240` as its own background command. It waits for noth
 pids, with no multiplexer call and no SSH, the same on Rex and Herdr.
 
 - **Covered:** the caller's live `--mine` watch follows the lane, its own `wait` or `watch` runs on it, the session
-  has one still running in its background tasks, or, for a lane on this machine only, the caller's event listener is
-  really alive (below). For a lane on another machine the local process that forwards the wait is what counts. A
-  settling one counts: its end wakes the session.
+  has one still running in its background tasks, or the caller's event listener is really alive (below). For a lane on
+  another machine the local process that forwards the wait, or the listener's stream to that machine while it serves the
+  lane, is what counts. A settling one counts: its end wakes the session.
 - **Not asked for:** a lane whose current result this caller itself was given (another pane's read does not count; an
   ended wait prints no gap line then either), an owner-facing lane, one still starting. A lane not sent to yet is asked
   for, as `lane start` says, and so is an advisor lane, always.
@@ -407,7 +407,7 @@ while no consultation is pending (`send --new-result`, no `RESULT:` line yet; th
 An explicit `wait` or `watch` on it judges it the same way. `watch --mine` never follows an owner-facing coordinator
 lane.
 
-**The event listener (hidden, internal: #550, #551).** `lane subscribe --mine` is the core the harness adapters will
+**The event listener (hidden, internal: #550, #551, #552).** `lane subscribe --mine` is the core the harness adapters will
 build on (#553-#555); no contract names it, `lane --help` does not list it, and nobody arms it by hand: until an adapter ships,
 the wait is `lane watch --mine`. It is that watch's follow, not ending at the first outcome: it keeps its event stream
 and file watch open, joins and drops the caller's lanes in place, and writes one line per event, with one write of at
@@ -453,7 +453,25 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   past the caller's cursor, so it is told again under the same id, never lost. The caller is the pane its multiplexer
   says it is in: an `--as` or a pane variable naming another one (a shared Codex app-server's inherited
   `HERDR_PANE_ID`) is refused. An advisor lane runs none.
-- Not yet: a lane on another machine gets one `resync` line naming `lane watch <lane>` and is not followed (#552).
+
+**Lanes on other machines (#552).** The listener follows them over one stream per machine: one held SSH call whose `lane
+forwarded` runs the same listener there for the caller's lanes on it. Its events are ordinary lines, with that machine's
+name in `machine=`, and ids that do not change with the stream, the machine or the start.
+
+- **Commit after write, end to end:** the listener acknowledges an event once its line is written here. Only then does
+  the other machine's record take it (`delivered`) and send back the caller's cursor and place, which are kept here with
+  the lane's pointer (`cursor-<caller>`, `heard-<caller>`), as a forwarded wait's cursor is. Whatever breaks in between,
+  the event is told again under the same id: a duplicate, never a loss.
+- **A drop:** the far end exits on the end of its input. The listener starts the stream again after 1 s, doubling to
+  60 s while it fails, sends the caller's cursors with it, and gets a `resync` line per lane and then what is past them.
+  Both sides ping every 15 s and end a stream silent for 60 s, so a connection that dies without a word is a drop too.
+- **A machine that cannot be reached** is one `notice` per outage (no lane, `machine=` its name), and retried for as long
+  as the listener runs; the other lanes go on. So is one whose `lane` is too old to stream: sync the mux component
+  there, and `lane watch --mine` meanwhile. The outage is over once a stream served for 60 s.
+- **Lanes join and leave** the running stream as they are started and closed. The stream ends when none is left on that
+  machine. A lane that machine no longer records (closed there, or its name reused) while its pointer stays here is told
+  once, 30 s later, as a `notice` whose `next:` closes it.
+- A line's `next:` is always one of the listener's own commands about that lane, never text the other machine chose.
 
 **When a listener counts as armed (#551).** A running listener keeps a marker beside its lock, `subscribe-<pane>.pid`,
 naming four processes, each by pid and start time: itself; its *consumer*, the process that reads its lines or gets its
@@ -465,13 +483,18 @@ one: with nothing else in the foreground the listener is refused, and the adapte
 or names the harness's own process with `--consumer-pid`. It is alive only while all four are the same live processes
 and the first is a `lane subscribe`; a dead consumer, a reused pid or a `ps` that does not answer is no armed wait.
 
-- The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH), read
+- The rule is one function (`LiveListener` in `subscribe_live.go`: the marker and one `ps`, no multiplexer, no SSH; with
+  `streamOn` for a lane on another machine), read
   by `lane checkpoint`, `lane status`, the coverage line of a `send --no-wait` (`Your listener (pid N) carries on`), the
   Rex gap line of a start, wait or watch, laneguard and the turn-end guard.
-- It covers the open lanes of its caller on this machine, as `watch --mine` counts them. It never covers one it only
-  names, a lane on another machine: a caller with only such lanes is not covered.
+- It covers the open lanes of its caller on this machine, as `watch --mine` counts them, and one on another machine only
+  while the stream to that machine serves it: the listener keeps a marker per stream, `stream-<pane>-<digest>.pid`, with
+  the SSH process and itself (pid and start time) and the lanes served, each by the instance its pointer binds. It goes
+  with the stream, so a stream that is down or being started again covers nothing, and no check asks the other machine.
+- On that other machine the far end is the armed wait its `lane checkpoint` and `lane status` see
+  (`.meta/stream-<digest>.pid`), until its input ends.
 - `lane status` prints `listener of <pane>: alive (pid N, read by pid M)` for each coordinator pane it lists that has a
-  live one, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
+  live one, with the lanes on other machines it follows now, and nothing for the others; `--json` has `listener` in each row (`pid`, `consumer_pid`, or `null`).
 - The listener ends once its consumer, the pane's program or the harness does, on the OS's own event (a pidfd on Linux,
   kqueue on macOS; a look every 5 s only where the OS gives none), and removes its marker on every end but a kill. It is
   refused, before it stops an earlier one, when it cannot name those processes, and once more if one of them ended (or

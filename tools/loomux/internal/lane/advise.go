@@ -162,7 +162,17 @@ func CallerWait(lane, who string) *Running {
 			return found
 		}
 	}
-	if !remote {
+	if remote { // the stream of who's listener there
+		if meta, err := LaneMeta(lane); err == nil {
+			for _, path := range WaitMarkers(meta, StreamPrefix) {
+				if marker := readJSON(path); jsonvalue.Eq(marker.Value("who"), who) {
+					if found := RunningWait(path, lane); found != nil {
+						return found
+					}
+				}
+			}
+		}
+	} else {
 		if found := listenerOn(lane, who); found != nil {
 			return &Running{PID: found.listener.pid}
 		}

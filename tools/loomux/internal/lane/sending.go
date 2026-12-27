@@ -445,7 +445,7 @@ func remoteCoverage(lane, who, pidPath, text string) string {
 	if running := RunningWait(pidPath, lane); running != nil && !running.Settling {
 		covered = fmt.Sprintf(" The armed wait (pid %d) carries on.", running.PID)
 	} else if running := MineCoverage(lane, who); running != nil && !running.Settling {
-		covered = fmt.Sprintf(" Your watch (pid %d) carries on.", running.PID)
+		covered = fmt.Sprintf(" Your %s (pid %d) carries on.", running.kind(), running.PID)
 	} else if running != nil {
 		covered = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and will wake you: "+
 			"when it does, re-arm with its Re-arm line (%s watch --mine follows %s).", running.PID, Tool, lane)
