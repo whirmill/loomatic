@@ -77,7 +77,9 @@ func callerPane(command string, listener bool, budget time.Duration) {
 
 // findCodexPane is the pane of the Codex whose thread runs this command, named being the one its environment names. A
 // pane counts only while a Codex on the shared app-server runs in it: the one the multiplexer says the thread is in
-// (Herdr), else the only one there is on this machine's terminals.
+// (Herdr), else the only one there is on this machine's terminals, unless the multiplexer says that another thread is
+// there. On Rex that last one is not proven: a thread of a client with no terminal (a desktop app, an IDE) is taken for the
+// terminal Codex's (docs/orchestration.md).
 func findCodexPane(thread, named string, deadline time.Time) codexPane {
 	untold := func(fix, why string, args ...any) codexPane {
 		return codexPane{shared: true, why: fmt.Sprintf(why, args...), fix: fix}
@@ -116,13 +118,19 @@ func findCodexPane(thread, named string, deadline time.Time) codexPane {
 		return untold("run the command again once it answers", "%s does not list its panes (%s)", LauncherLabel(), errText(err))
 	}
 	var ids, session []string
+	others := map[string]bool{} // the panes where another thread is
 	for _, row := range panes {
 		pane, _ := row.Value("pane_id").(string)
 		if pane == "" {
 			continue
 		}
-		if ids = append(ids, pane); jsonvalue.Eq(jsonvalue.Get(row.Value("agent_session"), "value"), thread) {
+		ids = append(ids, pane)
+		switch there := codexThreadIn(row); there {
+		case "":
+		case thread:
 			session = append(session, pane)
+		default:
+			others[pane] = true
 		}
 	}
 	if len(session) == 1 && codexOnServer(rows, program(session[0])) != 0 {
@@ -131,9 +139,14 @@ func findCodexPane(thread, named string, deadline time.Time) codexPane {
 	if slices.Contains(ids, named) { // the likeliest first
 		ids = append([]string{named}, slices.DeleteFunc(ids, func(id string) bool { return id == named })...)
 	}
+	elsewhere := ""
 	for _, pane := range ids {
 		codex := codexOnServer(rows, program(pane))
 		if codex == 0 {
+			continue
+		}
+		if others[pane] {
+			elsewhere = pane
 			continue
 		}
 		if otherCodex(rows, codex) {
@@ -150,8 +163,23 @@ func findCodexPane(thread, named string, deadline time.Time) codexPane {
 		return untold("run the command again once it answers", "%s did not say in time what runs in its %d panes",
 			LauncherLabel(), len(ids))
 	}
+	if elsewhere != "" {
+		return untold(fmt.Sprintf("run this thread's Codex in a %s pane of this machine, with Herdr's hook trusted (/hooks)",
+			LauncherLabel()), "%s says that the Codex in pane %s is in another thread", LauncherLabel(), elsewhere)
+	}
 	return untold(fmt.Sprintf("run this Codex in a %s pane of this machine", LauncherLabel()),
 		"no Codex on the shared app-server runs in any of its panes")
+}
+
+// codexThreadIn is the Codex thread a multiplexer's pane row says is there; "" when it says none, or another harness's
+// session.
+func codexThreadIn(row *jsonvalue.Object) string {
+	session := row.Value("agent_session")
+	if agent, _ := jsonvalue.Get(session, "agent").(string); agent != "" && agent != "codex" {
+		return ""
+	}
+	thread, _ := jsonvalue.Get(session, "value").(string)
+	return thread
 }
 
 // codexServer is the app-server that runs pid, 0 when the nearest Codex above it is a session of its own (embedded: its

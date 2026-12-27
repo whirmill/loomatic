@@ -24,9 +24,10 @@ import (
 
 // fakeLane is the fake provider as a lane backend named name.
 type fakeLane struct {
-	ownSession string  // the agent session its own pane carries ("" for none, as on Rex)
-	AskS       float64 // how long ShellPID takes to answer (past a caller's timeout: unresponsive, once that is over)
-	byVariable bool    // its own pane is the one the caller's variable names, as Rex tells it (else always Own)
+	ownSession string                       // the agent session its own pane carries ("" for none, as on Rex)
+	sessions   map[string]*jsonvalue.Object // the agent sessions other panes carry, by pane
+	AskS       float64                      // how long ShellPID takes to answer (past a caller's timeout: unresponsive, once that is over)
+	byVariable bool                         // its own pane is the one the caller's variable names, as Rex tells it (else always Own)
 	*fakes.Provider
 	name, label, paneEnv string
 	ListingS             float64 // how long Panes takes to list (past a caller's timeout: unresponsive)
@@ -195,6 +196,9 @@ func (f *fakeLane) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 		row := jsonvalue.NewObject("pane_id", id, "label", f.Provider.Panes[id].Label)
 		if id == f.Own && f.ownSession != "" {
 			row.Set("agent_session", jsonvalue.NewObject("value", f.ownSession))
+		}
+		if session := f.sessions[id]; session != nil {
+			row.Set("agent_session", session)
 		}
 		out = append(out, row)
 	}

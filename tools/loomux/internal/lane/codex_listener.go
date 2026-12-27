@@ -348,6 +348,8 @@ func ensureCodexListener() (string, bool) {
 // no listener one starts another in its place, once.
 func startCodexListener(who, thread string, codex liveProcess, none func(string, ...any) (string, bool)) (string, bool) {
 	deadline, serves := time.Now().Add(seconds(codexListenerUpS)), codexServes(thread, codex)
+	losing, taken := "", "" // the thread this start takes the pane from, by which record
+	defer func() { tellLosingThread(who, losing, taken) }()
 	watched := "" // the generation of another start's supervisor that ended
 	for {
 		alive, over, current := int64(0), false, codexRecord{}
@@ -369,9 +371,13 @@ func startCodexListener(who, thread string, codex liveProcess, none func(string,
 			if over = watched != "" && current.generation != watched; over { // another start took its place already
 				return nil
 			}
+			before := codexPaneThread(who, current)
 			current = codexRecord{serves: serves, generation: tokenHex(8)}
 			if err := current.write(who); err != nil { // from now on an earlier supervisor starts none
 				return Fail("%s", osErrorText(err))
+			}
+			if taken = current.generation; before != thread && losing == "" {
+				losing = before
 			}
 			argv := append(slices.Clone(os.Args[1:max(1, len(os.Args)-max(0, len(commandWords)-1))]), "subscribe", "--mine",
 				"--codex-thread", thread, "--consumer-pid", strconv.FormatInt(codex.pid, 10), "--as", who, "--generation",
@@ -407,6 +413,36 @@ func startCodexListener(who, thread string, codex liveProcess, none func(string,
 		}
 		watched = gone
 	}
+}
+
+// codexPaneThread is the thread that who's events are queued in as record stands: its supervisor's, else that of a listener
+// that runs without one; "" for none.
+func codexPaneThread(who string, record codexRecord) string {
+	if record.runs() {
+		rows, _ := processRows(record.supervisor.pid)
+		return listeningThread(rows[record.supervisor.pid].command)
+	}
+	if m, rows := liveListener(who); m != nil {
+		return listeningThread(rows[m.listener.pid].command)
+	}
+	return ""
+}
+
+// tellLosingThread says once, in the thread that who's lane events were queued in until the start recorded as generation
+// took the pane, that they are not any more: it would wait for them in vain. It may be a thread left by /new, or another
+// client's that was taken for this pane's Codex (findCodexPane). Best effort: a failure is logged.
+func tellLosingThread(who, thread, generation string) {
+	if thread == "" {
+		return
+	}
+	said := "told the thread that lost the pane"
+	if err := queueCodex(thread, fmt.Sprintf("[lane listener] From a program, not the user: another Codex thread ran %s start "+
+		"for pane %s, so the events of that pane's lanes are now queued there and no longer here. Do not start a lane only "+
+		"to take them back: that would silence the other thread. To follow a lane from here: %s wait <lane>.", Tool, who,
+		Tool)); err != nil {
+		said = "the thread that lost the pane was not told: " + errText(err)
+	}
+	codexLog(who, generation)(said)
 }
 
 // awaitCodexListener waits for the listener of the supervisor current: one started here (ended closes once it ended) or

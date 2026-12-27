@@ -215,7 +215,10 @@ The app-server gives every thread's commands the `REX_BLOCK` or `HERDR_PANE_ID`
 of the pane that started it, which may be closed or another Codex's. `lane`
 finds the pane this Codex runs in instead, and refuses with the fix when it
 cannot: on Rex, two Codex sessions on the shared app-server at once cannot be
-told apart, so run all but one with `codex --no-daemon`
+told apart, so run all but one with `codex --no-daemon`. With one, `lane` takes
+every thread of the app-server for that Codex's: Rex cannot prove it, so a
+desktop or IDE client of the same app-server may have its lanes recorded for the
+terminal Codex, or take its wakes (the thread that loses them is told)
 ([which pane](orchestration.md#which-pane-a-shared-codex-is-in)).
 
 That one-shot wait runs across turns with

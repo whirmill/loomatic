@@ -460,6 +460,65 @@ func TestAStartFromASharedCodexEnsuresOneListener(t *testing.T) {
 	})
 }
 
+// A thread whose pane another one takes is told once that its lanes' events go there now, by a message that says a program
+// wrote it; a start of the thread that has the pane tells nobody, and a message not taken is no matter to the start.
+func TestAThreadThatLosesThePaneIsTold(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, fails := e.logins(), ""
+		codexCaller(t, e, "t-1")
+		supervisors(t, e, &fails)
+		down := false
+		asked := queued(t, func(string) error {
+			if down {
+				return errors.New("codex queue exit 1: no thread <thread>")
+			}
+			return nil
+		})
+		serial := 0
+		start := func(thread string) {
+			t.Helper()
+			t.Setenv("CODEX_THREAD_ID", thread)
+			serial++
+			if code, out, errs := e.start(checks, fmt.Sprint("lane-", serial), "--kind", "claude"); code != 0 ||
+				!strings.Contains(out, "codex listener: ") || strings.Contains(out, "codex listener: none") {
+				t.Errorf("%s: %d %s %s", thread, code, out, errs)
+			}
+		}
+		told := func(what string, threads ...string) {
+			t.Helper()
+			var got []string
+			for _, message := range asked() {
+				thread, text, _ := strings.Cut(message, " ")
+				if got = append(got, thread); !strings.HasPrefix(text, "[lane listener] From a program, not the user: ") ||
+					!strings.Contains(text, "for pane "+e.fake.Own+", ") || strings.Contains(text, "t-1") || strings.Contains(text, "t-2") {
+					t.Errorf("%s: %q", what, text)
+				}
+			}
+			if !slices.Equal(got, threads) {
+				t.Errorf("%s: told %q, want %q", what, got, threads)
+			}
+		}
+		start("t-1")
+		start("t-1")
+		told("one thread")
+		start("t-2")
+		start("t-2")
+		told("another took the pane", "t-1")
+		e.ps.setRow(listenerPID, nil) // its listener is being started again: its supervisor has the pane
+		start("t-1")
+		told("the first came back", "t-1", "t-2")
+		e.ps.setRow(supervisor, nil) // the listener alone
+		start("t-2")
+		told("from a listener with no supervisor", "t-1", "t-2", "t-1")
+		down = true
+		start("t-1")
+		if log := fileText(CodexListenerLog(e.fake.Own)); !strings.Contains(log, "the thread that lost the pane was not told: codex queue exit 1") ||
+			strings.Contains(log, "t-2") {
+			t.Errorf("its log: %s", log)
+		}
+	})
+}
+
 // A start that ends on its harness's first dialog left a lane that runs: its events are told too.
 func TestAStartThatStopsOnADialogEnsuresTheCodexListener(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {

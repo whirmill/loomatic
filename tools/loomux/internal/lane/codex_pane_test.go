@@ -350,6 +350,40 @@ echo '{"result": {"panes": [{"pane_id": "w1:p1"}, {"pane_id": "w1:p7", "agent_se
 	}
 }
 
+// A client with no terminal of its own (a desktop app, an IDE) runs a thread of the shared app-server too. Where the
+// multiplexer says which thread is in a pane, that one's pane is never another thread's; where it says nothing (Rex), the
+// only terminal Codex's pane is taken: the declared limit.
+func TestAPaneWhereAnotherThreadIsKnownToBeIsNeverChosen(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks, own := e.logins(), e.fake.Own
+		session := func(agent, value string) *jsonvalue.Object {
+			return jsonvalue.NewObject("agent", agent, "value", value)
+		}
+		for index, item := range []struct {
+			name    string
+			session *jsonvalue.Object
+			chosen  bool
+		}{{"another thread's", session("codex", "t-9"), false}, {"another's, by no name", jsonvalue.NewObject("value", "t-9"), false},
+			{"this thread's", session("codex", "t-1"), true}, {"not known", nil, true},
+			{"an earlier harness's", session("claude", "claude-7"), true}} {
+			for _, inherited := range []string{own, "w8:p8"} {
+				e.fake.sessions = map[string]*jsonvalue.Object{own: item.session}
+				inheritedPane(t, e, inherited)
+				name := fmt.Sprintf("lane-%d-%d", index, len(inherited))
+				code, _, errs := e.start(checks, name, "--kind", "claude")
+				if item.chosen {
+					if code != 0 || e.startRecord(name).Value("coordinator") != own {
+						t.Errorf("%s, %s inherited: %d %s", item.name, inherited, code, errs)
+					}
+				} else if code != 1 || !strings.Contains(errs, " says that the Codex in pane "+own+" is in another thread") ||
+					!strings.Contains(errs, "Fix: run this thread's Codex in a ") || e.startRecord(name) != nil {
+					t.Errorf("%s, %s inherited: not refused: %d %s", item.name, inherited, code, errs)
+				}
+			}
+		}
+	})
+}
+
 // The turn-end guard has a hook's timeout: what it asks of a multiplexer that is slow or hangs ends with its budget, and
 // the stop goes through, unsaid.
 func TestTheTurnEndGuardOfASharedCodexEndsWithinItsBudget(t *testing.T) {

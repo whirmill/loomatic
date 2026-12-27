@@ -544,7 +544,9 @@ N)`, or `none started (<why>)`, in which case the one-shot waits above still wak
   every thread and outlives them. When that Codex exits, so do the listener and its supervisor.
 - **Ensured, not restarted:** a live listener that already pushes to the thread is left alone. Any other of the pane is
   replaced by the next `lane start`: one that pushes to another thread of the same Codex (`/new`, `/resume`), or one that
-  writes its lines.
+  writes its lines. The thread that loses the pane gets one message, queued as an event is and saying that a program wrote
+  it: the events go to another thread now, and `lane wait <lane>` still follows one lane from there. It is best effort (a
+  failure is logged) and sent after `/new` and `/resume` too.
 - **One per pane:** `<state dir>/.watch-mine/codex-<pane>.json` records the current supervisor, with a digest of its thread
   and Codex and the generation its start gave it (`--generation`). A supervisor checks it before every run of the listener,
   and the listener before it takes the pane: a thread left behind never takes the pane back, also when its supervisor was
@@ -570,7 +572,13 @@ its own environment, so that `start` (here or on another machine), `send`, `wait
 and the turn-end guard all act for that one:
 
 1. on Herdr, the pane whose agent session is the thread, if a Codex on the shared app-server runs in it;
-2. else the pane with the only such Codex on this machine's terminals.
+2. else the pane with the only such Codex on this machine's terminals, unless Herdr says that another thread is there.
+
+**Declared limit:** the second is not a proof. Where the multiplexer does not say which thread a pane runs (Rex always, Herdr
+while Codex's hooks are not trusted), a thread of another client of the same app-server, such as a desktop app or an IDE, is
+taken for the terminal Codex: its lanes are recorded as that pane's, and the pane's listener moves to it. The harm stays
+between the same user's clients (a lane attributed to the wrong one, a wake lost), and it is not silent: the thread that
+loses the listener [is told](#the-codex-listener).
 
 An embedded Codex does not count, nor is it asked about: its commands run below it and carry their own pane, as those of
 every other harness do. The same goes for an app-server that a program in the pane runs for itself, on its stdin.
@@ -583,6 +591,7 @@ When the pane cannot be told, no variable is used in its place. `start`, `send`,
 |---|---|
 | another Codex that is not embedded runs on a terminal of this machine (Rex; Herdr while Codex's hooks are not trusted) | end the others or run them with `codex --no-daemon`; on Herdr, trust its hook in Codex (`/hooks`) |
 | no such Codex runs in a pane of this multiplexer | run it in one |
+| Herdr says that the Codex in the only such pane is in another thread | run this thread's Codex in a Herdr pane, its hook trusted |
 | `ps` or the multiplexer does not answer | run the command again |
 
 The multiplexer itself is still chosen by the inherited variables (`HERDR_ENV=1`, else `REX_BLOCK`), before any of this. So
