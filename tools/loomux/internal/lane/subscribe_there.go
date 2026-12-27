@@ -97,12 +97,12 @@ func (s *streamThere) read(in io.Reader) {
 	defer silence.Stop()
 	reader := bufio.NewReader(in)
 	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
+		line, long, err := readStreamLine(reader, EnvelopeMax)
+		if err != nil || long { // too long to be the caller's: nothing it says can be told from here on
 			return
 		}
 		silence.Reset(seconds(StreamSilenceS))
-		message := jsonvalue.DecodeObject(line)
+		message := jsonvalue.DecodeObject(string(line))
 		if message.Has("ping") {
 			s.frame("pong", true)
 		}
@@ -241,7 +241,8 @@ func (s *streamThere) unmark() { s.mark(nil) }
 // tell sends event and waits until the caller wrote its line; false when it did not.
 func (s *streamThere) tell(e event) bool {
 	s.number++
-	if !s.about(e.Lane, "event", s.number, "id", e.ID, "kind", e.Kind, "seen", e.Seen, "text", e.Text, "next", e.Next) {
+	if !s.about(e.Lane, "event", s.number, "id", e.ID, "kind", e.Kind, "seen", e.Seen, "text", cut(oneLine(e.Text), streamTextMax),
+		"next", e.Next) {
 		return false
 	}
 	for {
@@ -294,6 +295,9 @@ func (s *streamThere) delivered(lane string) {
 		row, ok := item.(*jsonvalue.Object)
 		if !ok {
 			continue
+		}
+		if fields := row.Object("fields"); fields.Has("line") {
+			fields.Set("line", cut(fields.Str("line"), streamTextMax)) // the caller keeps it, and sends it with every stream
 		}
 		cursor := Forwarded.Cursors.Object(lane)
 		if cursor == nil || row.Str("target") != lane {

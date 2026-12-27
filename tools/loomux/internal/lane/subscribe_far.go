@@ -185,7 +185,7 @@ func (p *farPeer) request() *jsonvalue.Object {
 	lanes := jsonvalue.NewObject()
 	for _, lane := range sortedLanes(p.lanes) {
 		item := jsonvalue.NewObject("expect", Expected(p.lanes[lane]), "cursor", cursorOf(lane, Caller))
-		if place := readJSON(heardPath(lane, Caller)); place != nil {
+		if place := placeOf(readJSON(heardPath(lane, Caller))); place != nil {
 			item.Set("place", place)
 		}
 		lanes.Set(lane, item)
@@ -224,36 +224,48 @@ func (l *listener) dialFar(peer *farPeer) {
 	close(opened)
 }
 
-// drainFar handles what the streams handed over since the last time, in order.
+// drainFar handles what the streams handed over since the last time, in order. What comes meanwhile wakes the listener
+// again: a machine that never stops writing holds up no other lane.
 func (l *listener) drainFar() {
-	for items := l.far.take(); len(items) > 0; items = l.far.take() {
-		for _, item := range items {
-			peer := item.peer
-			if l.far.peers[peer.machine] != peer || item.link != nil && item.link != peer.link {
-				continue // a machine dropped meanwhile, or a stream this one replaced
-			}
-			switch {
-			case item.gone != "":
-				l.tellGone(peer, item.gone)
-			case item.end != nil:
-				l.farEnded(peer, item.end)
-			case item.frame != nil:
-				l.farFrame(peer, item.frame)
-			case peer.link == nil: // its retry is due
-				peer.retry = nil
-				l.dialFar(peer)
-			}
+	for _, item := range l.far.take() {
+		if item.frame != nil {
+			item.link.handled()
+		}
+		peer := item.peer
+		if l.far.peers[peer.machine] != peer || item.link != nil && item.link != peer.link {
+			continue // a machine dropped meanwhile, or a stream this one replaced
+		}
+		switch {
+		case item.gone != "":
+			l.tellGone(peer, item.gone)
+		case item.end != nil:
+			l.farEnded(peer, item.end)
+		case item.frame != nil:
+			l.farFrame(peer, item.frame)
+		case peer.link == nil: // its retry is due
+			peer.retry = nil
+			l.dialFar(peer)
 		}
 	}
 }
 
+// followed is lane's pointer as it is on disk now, when it still binds the lane peer's stream was asked for and frame is
+// about; nil for a lane closed or started again since, which the listener may not have seen yet.
+func (p *farPeer) followed(lane string, frame *jsonvalue.Object) *jsonvalue.Object {
+	asked, now := p.lanes[lane], Pointer(lane)
+	if asked == nil || now == nil || identityOf(now) != identityOf(asked) || !jsonvalue.Eq(frame.Value("expect"),
+		Expected(now)) {
+		return nil
+	}
+	return now
+}
+
 // farFrame handles one line of peer's stream.
 func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
-	lane := frame.Str("lane")
-	record := peer.lanes[lane]
-	if record != nil && !jsonvalue.Eq(frame.Value("expect"), Expected(record)) {
-		record = nil // of a lane closed since, whose name another one has now
+	if peer.link.halted() { // the listener ended it: what it says after that is told again by the next one
+		return
 	}
+	lane := frame.Str("lane")
 	switch {
 	case frame.Has("serving"):
 		l.farServing(peer, frame.Object("serving"), frame.Object("missing"))
@@ -262,10 +274,12 @@ func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 			return
 		}
 		answer := "skip"
-		if record != nil {
+		if peer.followed(lane, frame) == nil {
+			peer.sent = "" // the peer lets the lane go: it is told the lanes again at the next look
+		} else {
 			e, ok := farEvent(frame, lane, peer.machine)
 			if !ok {
-				peer.link.stop()
+				peer.link.fail("it sent an event no listener writes")
 				return
 			}
 			if !l.emit(e) {
@@ -274,11 +288,22 @@ func (l *listener) farFrame(peer *farPeer, frame *jsonvalue.Object) {
 			answer = "ack"
 		}
 		peer.link.send(jsonvalue.NewObject(answer, frame.Value("event")))
-	case record != nil && frame.Has("place"):
-		keepPlace(lane, record, frame.Object("place"))
-	case record != nil && frame.Has("rows"):
-		KeepCursors(frame.Value("rows"), Caller, []string{lane})
-		applyQuota(frame)
+	case frame.Has("place"), frame.Has("rows"):
+		timeout := lockTimeout()
+		// Under the lock its cursors are dropped with (DropKeptCursors, once its pointer is gone): nothing is written for
+		// a lane closed in between. Not kept: told again.
+		RecordsLocked(&timeout, true, func() error {
+			if peer.followed(lane, frame) == nil {
+				return nil
+			}
+			if frame.Has("rows") {
+				KeepCursors(frame.Value("rows"), Caller, []string{lane})
+				applyQuota(frame)
+			} else if place := placeOf(frame.Object("place")); place != nil {
+				_ = shared.WritePrivate(heardPath(lane, Caller), []byte(jsonvalue.Dump(place)), true)
+			}
+			return nil
+		})
 	}
 }
 
@@ -404,13 +429,34 @@ func heardPath(lane, who string) string {
 	return filepath.Join(meta, HeardPrefix+who)
 }
 
-// keepPlace keeps the caller's place in a lane of another machine, while its pointer here still binds that lane.
-func keepPlace(lane string, record, place *jsonvalue.Object) {
-	path := heardPath(lane, Caller)
-	if current := Pointer(lane); path == "" || place == nil || current == nil || identityOf(current) != identityOf(record) {
-		return
+var (
+	placeGeneration = regexp.MustCompile(`^[A-Za-z0-9]{1,64}$`)
+	placeState      = regexp.MustCompile(`^[a-z0-9:-]{0,128}$`)
+)
+
+// placeOf is a place as a listener keeps it (heard.save): its own fields, each of its type and size, and nothing else;
+// nil for anything else. It is written here and goes back with every stream.
+func placeOf(place *jsonvalue.Object) *jsonvalue.Object {
+	kept := jsonvalue.NewObject()
+	for _, field := range []struct {
+		name string
+		text *regexp.Regexp // nil for a count
+	}{{"generation", placeGeneration}, {"log", nil}, {"standing", placeState}, {"states", nil}, {"telling", placeState}} {
+		value := place.Value(field.name)
+		if field.text != nil {
+			if text, ok := value.(string); !ok || !field.text.MatchString(text) {
+				return nil
+			}
+		} else {
+			number, ok := jsonvalue.Int(value)
+			if _, isBool := value.(bool); !ok || isBool || number < 0 {
+				return nil
+			}
+			value = number
+		}
+		kept.Set(field.name, value)
 	}
-	_ = shared.WritePrivate(path, []byte(jsonvalue.Dump(place)), true) // not kept: told again
+	return kept
 }
 
 // StreamMarker is where who's listener says its stream to machine serves: stream-<who>-<machine's digest>.pid, beside

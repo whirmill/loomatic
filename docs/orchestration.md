@@ -472,6 +472,11 @@ name in `machine=`, and ids that do not change with the stream, the machine or t
   machine. A lane that machine no longer records (closed there, or its name reused) while its pointer stays here is told
   once, 30 s later, as a `notice` whose `next:` closes it.
 - A line's `next:` is always one of the listener's own commands about that lane, never text the other machine chose.
+- No machine holds up the others: what goes to one is queued, and a machine that reads no more (a line stuck for 15 s, or
+  64 waiting) has its stream ended and started again. So does one that sends a line above 256 KiB or an event no
+  listener writes; nothing it said after that counts.
+- What a stream says of a lane is checked against the lane's pointer as it is on disk then: a late result of a lane
+  closed or started again since is neither told nor kept.
 
 **When a listener counts as armed (#551).** A running listener keeps a marker beside its lock, `subscribe-<pane>.pid`,
 naming four processes, each by pid and start time: itself; its *consumer*, the process that reads its lines or gets its

@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,10 +28,12 @@ type farBox struct {
 	down  bool
 	calls []*farCall
 	dials []time.Time
+	stuck bool // the next stream's peer reads nothing after the envelope
 }
 
 // farCall is one stream as its peer has it: the envelope it was sent and the caller's lines after it.
 type farCall struct {
+	machine  string
 	envelope *jsonvalue.Object
 	out      *io.PipeWriter
 	in       *io.PipeReader
@@ -41,6 +44,7 @@ type farCall struct {
 	lines    []*jsonvalue.Object
 	ended    bool // its input ended
 	deaf     bool // it answers no ping
+	stuck    bool // it reads nothing after the envelope
 }
 
 func newFarBox(t *testing.T, e *engine) *farBox {
@@ -66,8 +70,9 @@ func (b *farBox) dial(e *engine, target Target) (*streamCall, error) {
 	}
 	inRead, inWrite := io.Pipe()
 	outRead, outWrite := io.Pipe()
-	call := &farCall{out: outWrite, in: inRead, pid: int64(7000 + len(b.calls)), exit: make(chan struct{})}
+	call := &farCall{machine: target.Label, stuck: b.stuck, out: outWrite, in: inRead, pid: int64(7000 + len(b.calls)), exit: make(chan struct{})}
 	e.ps.setRow(call.pid, &processRow{1, 0, 0, 1000, "ssh box2"})
+	b.stuck = false
 	b.calls = append(b.calls, call)
 	ready := make(chan struct{})
 	go call.read(ready)
@@ -100,6 +105,10 @@ func (c *farCall) read(ready chan struct{}) {
 		c.mu.Unlock()
 		if answers {
 			go c.say("pong", true)
+		}
+		if c.stuck {
+			<-c.exit
+			return
 		}
 	}
 }
@@ -502,7 +511,7 @@ func TestAnOlderMachineThatStreamsNoEventsIsSaidOnce(t *testing.T) {
 		r := subscribed(t, e, nil)
 		for n := range 3 {
 			call := box.call(t, n)
-			io.WriteString(call.out, Trailer+`{"interface":4,"error":"envelope","message":"invalid envelope: not a forwarded command"}`+"\n")
+			io.WriteString(call.out, Trailer+`{"interface":4,"error":"envelope","message":"invalid envelope: \"subscribe\" is not a forwarded command; nothing was done here"}`+"\n")
 			call.drop()
 		}
 		box.call(t, 3)
@@ -625,4 +634,477 @@ func TestADroppedPointerTakesTheListenersPlaceWithIt(t *testing.T) {
 	if !DropPointer("far-b", nil) || exists(LaneDir("far-b")) {
 		t.Error("a new lane of its name would find the old one's place")
 	}
+}
+
+// farOn stands lane's pointer to machine.
+func farOn(t *testing.T, e *engine, lane, machine string) {
+	t.Helper()
+	pointer := farLane(t, e, lane)
+	writeJSONFile(t, pointer, readJSON(pointer).Set("machine", machine))
+}
+
+func TestAPeerThatReadsNoMoreHoldsUpNoOtherLane(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, _ := sentWorking(t, e, "lane-a")
+		log := e.statePath("lane-a", ".checkpoints")
+		farOn(t, e, "far-b", "box2")
+		box := newFarBox(t, e)
+		box.stuck = true
+		r := subscribed(t, e, nil)
+		stuck := box.call(t, 0)
+		farThere := PointerPath("far-c") // on another machine, joined once the first one hangs
+		stuck.serve("far-b")
+		stuck.result(1, "far-b") // its acknowledgement is never read
+		r.await(t, 1, "result")
+		flooding := make(chan struct{})
+		go func() { // yet it goes on writing: it is never silent
+			defer close(flooding)
+			for !stuck.gone() {
+				stuck.say("pong", true)
+				stuck.say("serving", jsonvalue.NewObject("far-b", stuck.expect("far-b")), "missing", jsonvalue.NewObject())
+				time.Sleep(100 * time.Millisecond) // sleep virtual: a peer that keeps writing
+			}
+		}()
+		os.MkdirAll(LaneDir("far-c")+"/.meta", 0o755)
+		writeJSONFile(t, farThere, readJSON(PointerPath("far-b")).Set("machine", "box3"))
+		at := time.Now()
+		other := box.call(t, 1)
+		if other.machine != "box3" {
+			t.Fatalf("the second stream is to %s", other.machine)
+		}
+		other.serve("far-c")
+		other.say("event", 1, "id", "far-c.g.question.1", "kind", "question", "lane", "far-c", "expect", other.expect("far-c"),
+			"text", "there?", "next", "lane checkpoints far-c")
+		checkpoint(t, log, pane, "here")
+		r.await(t, 1, "question")
+		r.await(t, 1, "checkpoint")
+		if took := time.Since(at); took > 10*time.Second || stuck.gone() {
+			t.Errorf("the other lanes waited %v for it (its stream ended: %v)", took, stuck.gone())
+		}
+		again := box.call(t, 2)
+		if took := time.Since(at); again.machine != "box2" || took > seconds(StreamWriteS+3*streamStopS+ReaderJoinS) {
+			t.Errorf("started again to %s after %v", again.machine, took)
+		}
+		<-flooding
+		if other.over() {
+			t.Error("the other machine's stream ended with it")
+		}
+		r.stop(t)
+	})
+}
+
+// gone is whether its process was ended.
+func (c *farCall) gone() bool {
+	select {
+	case <-c.exit:
+		return true
+	default:
+		return false
+	}
+}
+
+// slowInput is a peer's input that takes each write in pieces, slowly, and refuses one inside another.
+type slowInput struct {
+	mu   sync.Mutex
+	busy bool
+	torn bool
+	got  strings.Builder
+	hold chan struct{} // nothing more goes through until it is closed (nil: all does)
+}
+
+func (w *slowInput) Write(data []byte) (int, error) {
+	size := len(data)
+	w.mu.Lock()
+	w.torn = w.torn || w.busy
+	w.busy = true
+	held := w.hold != nil && w.got.Len() > 0
+	w.mu.Unlock()
+	if held {
+		<-w.hold
+		return 0, io.ErrClosedPipe
+	}
+	for len(data) > 0 {
+		piece := data[:min(len(data), 512)]
+		w.mu.Lock()
+		w.got.Write(piece)
+		w.mu.Unlock()
+		data = data[len(piece):]
+		time.Sleep(time.Millisecond) // sleep virtual: a pipe that empties slowly
+	}
+	w.mu.Lock()
+	w.busy = false
+	w.mu.Unlock()
+	return size, nil
+}
+
+func (w *slowInput) Close() error { return nil }
+
+// linkOn is a stream whose peer writes on out and whose input is in; its end goes to the channel.
+func linkOn(t *testing.T, e *engine, in io.WriteCloser, frames func(*jsonvalue.Object)) (*streamLink, *io.PipeWriter,
+	chan *streamEnd) {
+	t.Helper()
+	outRead, outWrite := io.Pipe()
+	exit := make(chan struct{})
+	kill := sync.OnceFunc(func() { close(exit); outWrite.Close() })
+	dialStream = func(Target, int) (*streamCall, error) {
+		return &streamCall{PID: 7, In: in, Out: outRead, Kill: kill, Wait: func() (int, string) { <-exit; return 255, "gone" }}, nil
+	}
+	ends := make(chan *streamEnd, 1)
+	command := NewCommand(SubscribeCommand, "--mine")
+	link := openStream(Target{Label: "box2"}, command, func(frame *jsonvalue.Object, end *streamEnd) {
+		if end != nil {
+			ends <- end
+		} else if frames != nil {
+			frames(frame)
+		}
+	})
+	t.Cleanup(func() { kill(); <-link.done })
+	return link, outWrite, ends
+}
+
+// hears makes the peer's first line read: from then on it is written to.
+func hears(t *testing.T, s *streamLink, out io.Writer) {
+	t.Helper()
+	io.WriteString(out, StreamMark+`{"hello":true,"nonce":"`+s.nonce+`"}`+"\n")
+	if !waitUntil(time.Minute, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.heard }) {
+		t.Fatal("its first line was not read")
+	}
+}
+
+func TestAStreamsLinesNeverInterleaveAndNoneWaitsForThePeer(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		in := &slowInput{}
+		link, out, _ := linkOn(t, e, in, nil)
+		hears(t, link, out)
+		lanes := jsonvalue.NewObject("lanes", jsonvalue.NewObject("far-b", strings.Repeat("x", 20000)))
+		var senders sync.WaitGroup
+		for index := range 30 {
+			senders.Add(1)
+			go func() {
+				defer senders.Done()
+				message := lanes
+				if index%3 != 0 {
+					message = jsonvalue.NewObject("ping", index)
+				}
+				if at := time.Now(); !link.send(message) || time.Since(at) != 0 {
+					t.Errorf("line %d: not queued at once", index)
+				}
+			}()
+		}
+		senders.Wait()
+		whole := func() int {
+			in.mu.Lock()
+			defer in.mu.Unlock()
+			return strings.Count(in.got.String(), "\n")
+		}
+		if !waitUntil(10*time.Second, func() bool { return whole() >= 31 }) || in.torn {
+			t.Errorf("%d lines, one inside another %v", whole(), in.torn)
+		}
+		for index, line := range strings.Split(strings.TrimSuffix(in.got.String(), "\n"), "\n") {
+			if jsonvalue.DecodeObject(line) == nil {
+				t.Errorf("line %d is torn: %.80q", index, line)
+			}
+		}
+	})
+}
+
+func TestAStreamWhosePeerFallsBehindEnds(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		in := &slowInput{hold: make(chan struct{})}
+		link, out, ends := linkOn(t, e, in, nil)
+		hears(t, link, out)
+		at, queued := time.Now(), 0
+		for link.send(jsonvalue.NewObject("ack", 1)) {
+			queued++
+		}
+		if time.Since(at) != 0 || queued < streamQueue || queued > streamQueue+1 || !link.ended() {
+			t.Errorf("%d queued in %v", queued, time.Since(at))
+		}
+		if end := <-ends; end.why != "it reads this machine's answers no more" || end.refused {
+			t.Errorf("%+v", end)
+		}
+		close(in.hold)
+	})
+}
+
+func TestALateFrameOfAClosedOrRestartedLaneIsNotTheNewOnes(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, silent) // the listener does not see the pointers change
+		away(t, e, "far-b", "far-c")
+		own := e.fake.Own
+		box := newFarBox(t, e)
+		r := subscribed(t, e, nil)
+		first := box.call(t, 0)
+		first.serve("far-b", "far-c")
+		if !waitUntil(time.Minute, func() bool { return MineCoverage("far-c", own) != nil }) {
+			t.Fatal("never served")
+		}
+		closed := LaneDir("far-b")
+		if !DropPointer("far-b", nil) { // closed here
+			t.Fatal("not dropped")
+		}
+		os.RemoveAll(closed)
+		writeJSON(PointerPath("far-c"), readJSON(PointerPath("far-c")).Set("pane_id", "w4:p4")) // started again
+		toldC := toldPath("far-c", own)
+		for index, lane := range []string{"far-b", "far-c"} {
+			first.say("lane", lane, "expect", first.expect(lane), "rows", []any{jsonvalue.NewObject("target", lane, "who", own,
+				"send_id", "s1", "sent", 10.0, "told", 5, "kind", "result", "fields", jsonvalue.NewObject("sha256",
+					strings.Repeat("a", 64), "line", "RESULT: done"))}, "quota", []any{})
+			first.say("lane", lane, "expect", first.expect(lane), "place", aPlace(3))
+			first.result(index+1, lane)
+		}
+		if !waitUntil(5*time.Second, func() bool { return contains(first.told(), `{"skip":2}`) }) || !contains(first.told(), `{"skip":1}`) {
+			t.Errorf("not refused: %v", first.told())
+		}
+		if len(r.events("result")) != 0 {
+			t.Errorf("the old lanes' events were told: %+v", r.events())
+		}
+		if exists(closed) || exists(cursorFile(e, "far-c")) || exists(toldC) || exists(heardPath("far-c", own)) ||
+			deliveredHere("far-c", own) || AdviseTold("far-c", own) != 0 {
+			t.Errorf("kept for a closed lane (%v) or for the new one: cursor %v, told %v", exists(closed),
+				readJSON(cursorFile(e, "far-c")), readJSON(toldC))
+		}
+		r.stop(t)
+	})
+}
+
+// aPlace is a caller's place in a lane, at log checkpoints told.
+func aPlace(log int) *jsonvalue.Object {
+	return jsonvalue.NewObject("generation", "0a1b2c3d", "log", log, "standing", "", "states", 0, "telling", "")
+}
+
+func TestAPlaceIsKeptOnlyAsAListenerWritesIt(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		_, path := away(t, e, "far-b")
+		box := newFarBox(t, e)
+		r := subscribed(t, e, nil)
+		first := box.call(t, 0)
+		first.serve("far-b")
+		say := func(place *jsonvalue.Object) {
+			first.say("lane", "far-b", "expect", first.expect("far-b"), "place", place)
+			// sleep virtual: the listener takes it
+			time.Sleep(time.Second)
+		}
+		say(aPlace(2).Set("standing", "blocked:0123456789ab").Set("extra", strings.Repeat("x", 100000)))
+		kept := aPlace(2).Set("standing", "blocked:0123456789ab")
+		if got := readJSON(path); jsonvalue.Dump(got) != jsonvalue.Dump(kept) {
+			t.Errorf("kept %.300s", jsonvalue.Dump(got))
+		}
+		for name, place := range map[string]*jsonvalue.Object{
+			"an oversized text": aPlace(9).Set("telling", strings.Repeat("a", 129)),
+			"no text":           aPlace(9).Set("standing", jsonvalue.NewObject("a", 1)),
+			"a long generation": aPlace(9).Set("generation", strings.Repeat("a", 65)),
+			"no count":          aPlace(9).Set("log", "9"),
+			"a negative count":  aPlace(9).Set("states", -1),
+			"a boolean count":   aPlace(9).Set("log", true),
+			"a field missing":   jsonvalue.NewObject("generation", "g", "log", 9),
+		} {
+			if say(place); readJSON(path).Str("log") != "2" {
+				t.Errorf("%s was kept: %.300s", name, jsonvalue.Dump(readJSON(path)))
+			}
+		}
+		// one already on disk is not sent on either
+		writeJSONFile(t, path, aPlace(2).Set("extra", strings.Repeat("x", 100000)))
+		first.drop()
+		if item := box.call(t, 1).lanes().Object("far-b"); len(jsonLine(item)) > 1000 || item.Object("place").Str("log") != "2" {
+			t.Errorf("sent on: %d bytes", len(jsonLine(item)))
+		}
+		r.stop(t)
+	})
+}
+
+func TestAnOversizedLineEndsTheStreamAndNoneIsKept(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		frames := make(chan *jsonvalue.Object, 4)
+		link, out, ends := linkOn(t, e, &slowInput{}, func(frame *jsonvalue.Object) { frames <- frame })
+		hears(t, link, out)
+		big := strings.Repeat("x", 3*StreamLineMax)
+		io.WriteString(out, big+StreamMark+"\n") // a login shell's noise: passed over
+		io.WriteString(out, StreamMark+`{"serving":{},"nonce":"`+link.nonce+`"}`+"\n")
+		if frame := <-frames; !frame.Has("serving") {
+			t.Errorf("%v", frame)
+		}
+		written := make(chan int, 1)
+		go func() { // no end of line comes
+			count, err := io.WriteString(out, StreamMark)
+			for err == nil && count < 3*StreamLineMax {
+				n := 0
+				n, err = io.WriteString(out, big[:4096])
+				count += n
+			}
+			written <- count
+		}()
+		if count := <-written; count > StreamLineMax+16384 {
+			t.Errorf("%d bytes of one line were read", count)
+		}
+		select {
+		case end := <-ends:
+			if !strings.HasPrefix(end.why, "it sent a line above ") || end.refused {
+				t.Errorf("%+v", end)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the stream goes on")
+		}
+	})
+}
+
+func TestAnEnvelopeRefusedForItselfIsNoOldVersion(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		for message, refused := range map[string]bool{
+			`invalid envelope: "subscribe" is not a forwarded command; nothing was done here`:                      true,
+			"invalid envelope: no complete envelope line on stdin (or one above the bound); nothing was done here": false} {
+			_, out, ends := linkOn(t, e, &slowInput{}, nil)
+			io.WriteString(out, Trailer+jsonLine(jsonvalue.NewObject("error", "envelope", "message", message))+"\n")
+			out.Close()
+			end := <-ends
+			if end.refused != refused || !refused && end.why != message {
+				t.Errorf("%s: %+v", message, end)
+			}
+		}
+		// one this machine would send too large is not sent, and says so
+		dialStream = func(Target, int) (*streamCall, error) { t.Error("sent"); return nil, Fail("sent") }
+		command := NewCommand(SubscribeCommand, "--mine")
+		command.Payload = jsonvalue.NewObject("lanes", strings.Repeat("x", EnvelopeMax))
+		ends := make(chan *streamEnd, 1)
+		openStream(Target{Label: "box2"}, command, func(_ *jsonvalue.Object, end *streamEnd) { ends <- end })
+		if end := <-ends; end.refused || !strings.Contains(end.why, "too large to send") {
+			t.Errorf("%+v", end)
+		}
+	})
+}
+
+func TestNothingAfterARejectedEventCounts(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		cursor, place := away(t, e, "far-b")
+		box := newFarBox(t, e)
+		var lines strings.Builder
+		wrote := make(chan struct{})
+		r := subscribed(t, e, func(got toldEvent) error {
+			if got.Kind == "question" { // the rest is queued behind it before the listener goes on
+				<-wrote
+			}
+			return nil
+		})
+		first := box.call(t, 0)
+		first.serve("far-b")
+		nonce, expect := first.envelope.Value("nonce"), first.expect("far-b")
+		line := func(fields ...any) {
+			lines.WriteString(StreamMark + jsonLine(jsonvalue.NewObject(fields...).Set("lane", "far-b").Set("expect", expect).
+				Set("nonce", nonce)) + "\n")
+		}
+		line("event", 1, "id", "far-b.g.question.1", "kind", "question", "text", "ok?", "next", "lane status")
+		line("event", 2, "id", "elsewhere", "kind", "end", "text", "x")
+		line("event", 3, "id", "far-b.g.alert.1", "kind", "alert", "text", "valid", "next", "lane status")
+		line("rows", []any{jsonvalue.NewObject("target", "far-b", "who", e.fake.Own, "send_id", "s1", "sent", 10.0, "kind",
+			"result", "fields", jsonvalue.NewObject("sha256", "aa", "line", "RESULT: done"))}, "quota", []any{})
+		line("place", aPlace(3))
+		io.WriteString(first.out, lines.String())
+		// sleep virtual: every line is read and queued
+		time.Sleep(time.Second)
+		close(wrote)
+		box.call(t, 1)
+		if told := r.events(); len(told) != 1 || told[0].Kind != "question" || exists(cursor) || exists(place) {
+			t.Errorf("after a rejected event: %+v; cursor kept %v, place kept %v", told, exists(cursor), exists(place))
+		}
+		if first.acked("3") || first.acked("2") {
+			t.Errorf("acknowledged: %v", first.told())
+		}
+		r.stop(t)
+	})
+}
+
+func TestAPeerCannotFillTheListenersInbox(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		var posted atomic.Int32
+		link, out, _ := linkOn(t, e, &slowInput{}, func(*jsonvalue.Object) { posted.Add(1) })
+		hears(t, link, out)
+		frame := StreamMark + `{"serving":{},"nonce":"` + link.nonce + `"}` + "\n"
+		go func() {
+			for range streamAhead + 50 {
+				if _, err := io.WriteString(out, frame); err != nil {
+					return
+				}
+			}
+		}()
+		// sleep virtual: it writes all it can
+		time.Sleep(time.Second)
+		if got := posted.Load(); got != streamAhead {
+			t.Errorf("%d frames posted with none handled", got)
+		}
+		link.handled()
+		time.Sleep(time.Second) // sleep virtual: room for one more
+		if got := posted.Load(); got != streamAhead+1 {
+			t.Errorf("%d frames posted with one handled", got)
+		}
+	})
+}
+
+func TestNothingIsTakenFromAStreamThisSideEnded(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		var posted atomic.Int32
+		link, out, _ := linkOn(t, e, &slowInput{}, func(*jsonvalue.Object) { posted.Add(1) })
+		hears(t, link, out)
+		link.stop()
+		for range 20 { // it has streamStopS to end by itself
+			io.WriteString(out, StreamMark+`{"serving":{},"nonce":"`+link.nonce+`"}`+"\n")
+		}
+		if posted.Load() != 0 || !link.ended() || link.send(jsonvalue.NewObject("ping", 1)) {
+			t.Errorf("%d frames posted; ended %v", posted.Load(), link.ended())
+		}
+	})
+}
+
+func TestOneLookTakesOnlyWhatWasThere(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		away(t, e, "far-b")
+		Caller = e.fake.Own
+		peer := &farPeer{machine: "box2", missing: map[string]string{}, retry: time.NewTimer(time.Hour),
+			lanes: map[string]*jsonvalue.Object{"far-b": Pointer("far-b")}}
+		peer.missing["far-b"] = identityOf(peer.lanes["far-b"])
+		again := farItem{peer: peer, gone: "far-b"}
+		var l *listener
+		written := 0
+		l = newListener([]string{"far-b"}, &mineFollow{}, true, writerFunc(func(data []byte) (int, error) {
+			if written++; written > 5 {
+				t.Fatal("a machine that never stops holds the listener")
+			}
+			l.far.post(again) // it says more while this is handled
+			return len(data), nil
+		}), nil)
+		l.far.peers["box2"] = peer
+		l.far.post(again)
+		if l.drainFar(); written != 1 || len(l.far.take()) != 1 {
+			t.Errorf("%d handled in one look", written)
+		}
+	})
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(data []byte) (int, error) { return f(data) }
+
+func TestALaneLetGoIsAskedForAgain(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, silent)
+		away(t, e, "far-b", "far-c")
+		box := newFarBox(t, e)
+		r := subscribed(t, e, nil)
+		first := box.call(t, 0)
+		first.serve("far-b", "far-c")
+		aside := e.base + "/aside"
+		os.Rename(LaneDir("far-b"), aside) // for a moment, unseen by the listener
+		first.result(1, "far-b")
+		if !waitUntil(5*time.Second, func() bool { return contains(first.told(), `{"skip":1}`) }) {
+			t.Fatalf("%v", first.told())
+		}
+		os.Rename(aside, LaneDir("far-b"))
+		first.serve("far-c") // the peer let it go
+		if !waitUntil(5*time.Second, func() bool { return strings.Contains(strings.Join(first.told(), "\n"), `{"lanes":{"far-b":`) }) {
+			t.Errorf("never asked for again: %v", first.told())
+		}
+		r.stop(t)
+	})
 }

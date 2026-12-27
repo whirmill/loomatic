@@ -347,3 +347,31 @@ func TestAStreamSendsAQuotaMarkerBackOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestAStreamEndsOnAnOversizedLineAndSendsNoneItself(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, result := sentWorking(t, e, "lane-a")
+		log := e.statePath("lane-a", ".checkpoints")
+		r := streamedHere(t, e, jsonvalue.NewObject("lane-a", asNamed("lane-a", nil, nil)), false)
+		r.await(t, 1, "event", "resync")
+		checkpoint(t, log, pane, strings.Repeat("long ", StreamLineMax/2))
+		os.WriteFile(result, []byte("done\nRESULT: done "+strings.Repeat("y", 2*StreamLineMax)+"\n"), 0o644)
+		r.await(t, 1, "event", "result")
+		r.await(t, 2, "rows")
+		for _, frame := range r.having("nonce") {
+			if size := len(jsonLine(frame)); size > StreamLineMax/4 {
+				t.Errorf("a line of %d bytes: %.120s", size, jsonLine(frame))
+			}
+		}
+		go func() { // no end of line ever comes; what is written once it read no more is let go at the test's end
+			chunk := strings.Repeat("x", 1<<20)
+			for range EnvelopeMax>>20 + 1 {
+				if _, err := io.WriteString(r.in, chunk); err != nil {
+					return
+				}
+			}
+		}()
+		r.ends(t, 5*time.Second)
+	})
+}
