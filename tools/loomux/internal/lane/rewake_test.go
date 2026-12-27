@@ -523,6 +523,61 @@ func TestAnUnarmedRewakeIsToldByItsReasonAndOnlyWhenItIsKept(t *testing.T) {
 	})
 }
 
+// The fallback a report names covers its lanes while it runs: a hook beside it would tell the same events.
+func TestARewakeLeavesTheLanesToItsSessionsMineWatch(t *testing.T) {
+	saved := psCommand
+	t.Cleanup(func() { psCommand = saved })
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		claude := inClaude(t, e)
+		pane, _ := sentWorking(t, e, "lane-a")
+		log := e.statePath("lane-a", ".checkpoints")
+		listener, _ := ListenerMarker(e.fake.Own)
+		marker, _ := MineMarker(e.fake.Own)
+		watch := ""
+		psCommand = func(pid int64) (string, bool) { return map[int64]string{5300: watch}[pid], true }
+		tasks := func(command, status string) string {
+			return `{"stop_hook_active":false,"background_tasks":[{"command":"` + command + `","status":"` + status + `"}]}`
+		}
+		leaves := func(when string) {
+			t.Helper()
+			calls := len(e.fake.callList())
+			leftSilent(t, when, e.background(RewakeCommand, "--claude"))
+			if exists(listener) || len(e.fake.callList()) != calls {
+				t.Errorf("%s: it armed", when)
+			}
+		}
+		rewakeIn = strings.NewReader(tasks(stopWatch, "running"))
+		leaves("a background watch with no marker yet")
+		os.MkdirAll(filepath.Dir(marker), 0o755)
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 5300, "lane", "", "mine", true, "panes", []any{e.fake.Own}))
+		watch = stopWatch
+		e.ps.setRow(5301, &processRow{claude.pid, 0, 0, 950, "/bin/zsh -c " + stopWatch})
+		e.ps.setRow(5300, &processRow{5301, 0, 0, 950, stopWatch})
+		rewakeIn = strings.NewReader(stopNow)
+		leaves("its watch")
+		waits := func(when string, change func()) {
+			t.Helper()
+			change()
+			r := rewakes(t, e)
+			if !r.stillRunning(time.Minute) {
+				t.Fatalf("%s: %d %q", when, r.code, r.errs)
+			}
+			kindCheckpoint(t, log, pane, "question", when)
+			if lines := woken(t, r, time.Minute); len(lines) != 1 || !strings.Contains(lines[0], when) {
+				t.Errorf("%s: %q", when, lines)
+			}
+		}
+		waits("a watch left by an earlier session", func() { e.ps.setRow(5300, &processRow{1, 0, 0, 100, stopWatch}) })
+		waits("its watch ended", func() {
+			e.ps.setRow(5300, nil)
+			watch = ""
+			rewakeIn = strings.NewReader(tasks(stopWatch, "completed"))
+		})
+		waits("a wait on one lane in the background", func() { rewakeIn = strings.NewReader(tasks("lane wait lane-z", "running")) })
+	})
+}
+
 // Without the multiplexer's event stream it still waits, by polling: nothing to report.
 func TestARewakeWithoutTheEventStreamWaitsByPolling(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {

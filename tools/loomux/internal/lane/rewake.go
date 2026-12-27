@@ -93,9 +93,9 @@ func RewakeMain(argv []string) (code int) {
 		return 0
 	}
 	data, _ := io.ReadAll(io.LimitReader(rewakeIn, stopGuardMax))
-	payload := readClaudeStop(data)
+	payload := readClaudeStop(data) // its background tasks are all that is read of it
 	if payload == nil {
-		payload = &stopPayload{} // only its background tasks are read
+		payload = &stopPayload{}
 	}
 	until := time.Now().Add(rewakeBoundMin * time.Minute)
 	if callerPane(RewakeCommand, false, seconds(codexPaneS)); codexOwn.why != "" {
@@ -116,7 +116,7 @@ func RewakeMain(argv []string) (code int) {
 	if claude.pid == 0 {
 		return unarmed(who, payload, "no Claude Code runs right above this command, so it has none to wake")
 	}
-	if m := LiveListener(who); m != nil && m.consumer.same(claude) {
+	if m := LiveListener(who); m != nil && m.consumer.same(claude) || mineWatched(rows, who, claude, payload) {
 		return 0
 	}
 	r.out, r.until, r.end = rewakeOut(), until, make(chan struct{})
@@ -163,6 +163,27 @@ func unarmed(who string, payload *stopPayload, reason string) int {
 // unarmedStamp is where the reasons told of who's pane are kept (a dot name, never a lane's).
 func unarmedStamp(who string) string {
 	return filepath.Join(StateDir(), ".rewake-unarmed-"+guardSafe(who))
+}
+
+// mineWatched is whether claude runs a `lane watch --mine` for who (what unarmed tells it to): its end wakes the session, and
+// the next hook waits again; beside it both would tell the same event. One of its background tasks counts before the watch
+// wrote its marker; a watch that claude does not run, left by an earlier session, wakes nobody here.
+func mineWatched(rows map[int64]processRow, who string, claude liveProcess, payload *stopPayload) bool {
+	for _, task := range payload.Tasks {
+		if (task.Status == "running" || task.Status == "") && watchesMine.MatchString(task.Command) {
+			return true
+		}
+	}
+	marker, err := MineMarker(who)
+	if err != nil {
+		return false
+	}
+	watch := RunningWatch(marker, "")
+	if watch == nil {
+		return false
+	}
+	_, below := startedBelow(rows, int64(watch.PID), claude.pid)
+	return below
 }
 
 // rewakeDue is whether an open lane of who's has an outcome still to come, as the turn-end guard judges it.
