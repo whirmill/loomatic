@@ -227,14 +227,22 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	}
 	guardGroup := py.NewObject("matcher", "^Bash$", "hooks", []any{py.NewObject("type", "command", "command", guard,
 		"timeout", int64(10))})
-	stop, err := hconfig.StopGuardCommand(home)
+	rewake, err := hconfig.RewakeCommand(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopGroup := py.NewObject("hooks", []any{py.NewObject("type", "command", "command", stop, "timeout", int64(10))})
+	after, err := hconfig.RewakeAfterLaneCommand(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := func(command string) []any { // the exact entry: above `lane rewake`'s own 240 min
+		return []any{py.NewObject("type", "command", "command", command, "asyncRewake", true, "timeout", int64(14700))}
+	}
+	rewakeGroup := py.NewObject("hooks", waits(rewake))
 	baseline := claudeBaseline(t, repo)
 	want := merged(t, custom, baseline).Set("hooks", py.NewObject("Stop",
-		append(slices.Clone(py.Iter(py.Dict(custom.Value("hooks")).Value("Stop"))), stopGroup),
+		append(slices.Clone(py.Iter(py.Dict(custom.Value("hooks")).Value("Stop"))), rewakeGroup),
+		"SessionStart", []any{rewakeGroup}, "PostToolUse", []any{py.NewObject("matcher", "^Bash$", "hooks", waits(after))},
 		"PreToolUse", []any{notify.Value("PreToolUse"), guardGroup}, "Notification", []any{notify.Value("Notification")}))
 	if !py.Equal(first, want) {
 		t.Fatalf("settings %s", py.Repr(first))

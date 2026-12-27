@@ -427,7 +427,7 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 		return code, nil
 	}
 	sent := send.sendOrWait("send")
-	if sent == 0 && !args.OwnerFacing {
+	if sent == 0 && !args.OwnerFacing && !rewoken(name) { // the send said what tells such a caller its events
 		fmt.Fprintf(stdout, "next: arm a wait on it: %s wait %s (Claude Code: its own run_in_background command)\n", Tool,
 			name)
 	}

@@ -1,18 +1,27 @@
 // Package claudecfg is the exact Claude Code source whitelist and the non-destructive native settings plan (the
 // Python's claude_config.py). The settings merge also owns the root notifier's hook groups, the background-launch
-// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the turn-end guard's Stop group (`lane stop-guard`). A
+// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the asyncRewake groups of `lane rewake` (Stop,
+// SessionStart, PostToolUse), or below RewakeFloor the turn-end guard's Stop group (`lane stop-guard`). A
 // key, rule or hook group the baseline no longer manages stays until the user removes it (docs/cleanup.md).
 package claudecfg
 
 import (
+	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/billing"
 	"github.com/whirmill/loomatic/tools/installer/internal/harness"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/paths"
+	"github.com/whirmill/loomatic/tools/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
 	"github.com/whirmill/loomatic/tools/installer/internal/skills"
 )
@@ -151,7 +160,11 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 	if err != nil {
 		return nil, err
 	}
-	loomux, err := hconfig.LoomuxHooks(home)
+	rewake, err := Rewakes(repo, home)
+	if err != nil {
+		return nil, err
+	}
+	loomux, err := hconfig.LoomuxHooks(home, rewake && loomuxRewakes(home))
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +184,71 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 		return nil, err
 	}
 	return hconfig.Pending(append(desired, write)), nil
+}
+
+// RewakeFloor is the oldest Claude Code that gets the asyncRewake hooks: the one their waits were tried on (#588).
+const RewakeFloor = "2.1.358"
+
+// miseKey is Claude Code's key in installer/mise.toml.
+const miseKey = "aqua:anthropics/claude-code"
+
+// versionPart is a version that is a directory or file name of an install's path (mise's, the native installer's).
+var versionPart = regexp.MustCompile(`/([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)`)
+
+// Rewakes is whether home's Claude Code is RewakeFloor or newer: the version ~/.local/bin/claude leads to (a
+// configuration-only sync leaves an older one in place), false when its path names none; without that link, the pinned one.
+func Rewakes(repo, home string) (bool, error) {
+	link := filepath.Join(home, ".local/bin/claude")
+	if _, err := os.Lstat(link); err == nil {
+		target, err := filepath.EvalSymlinks(link)
+		if err != nil {
+			return false, nil // it runs nothing
+		}
+		found := versionPart.FindAllStringSubmatch(target, -1)
+		return len(found) > 0 && atLeast(found[len(found)-1][1], RewakeFloor), nil
+	}
+	data, err := os.ReadFile(filepath.Join(repo, pkglists.MiseConfig))
+	if err != nil {
+		return false, err
+	}
+	table, err := py.LoadsTOML(string(data))
+	if err != nil {
+		return false, err
+	}
+	pinned, _ := py.Dict(table.Value("tools")).Value(miseKey).(string)
+	return atLeast(pinned, RewakeFloor), nil
+}
+
+// loomuxRewakes is whether home's loomux runs the hooks' command: outside Rex and Herdr it says nothing and exits 0. An
+// older one (its build skipped or not selected) ends it with a usage error, the exit 2 that wakes a session, at every turn
+// end. Without a loomux the hooks do nothing, until a sync builds this checkout's.
+func loomuxRewakes(home string) bool {
+	loomux := filepath.Join(home, hconfig.Loomux)
+	if _, err := os.Stat(loomux); err != nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, loomux, strings.Fields(hconfig.RewakeArgs)...)
+	command.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	return command.Run() == nil
+}
+
+// atLeast is whether version, three numbers, is floor or newer; false for any other text.
+func atLeast(version, floor string) bool {
+	numbers := func(text string) []int {
+		var out []int
+		for _, part := range strings.Split(text, ".") {
+			number, err := strconv.Atoi(part)
+			if err != nil {
+				return nil
+			}
+			out = append(out, number)
+		}
+		return out
+	}
+	found := numbers(version)
+	return len(found) == 3 && slices.Compare(found, numbers(floor)) >= 0
 }
 
 func lookup(environ paths.Environ, key string) (string, bool) {

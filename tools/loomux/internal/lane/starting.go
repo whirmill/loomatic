@@ -917,12 +917,18 @@ func startReserved(args *StartArgs, record string, reservation int, cwd, login s
 		fmt.Fprintln(stdout, "next: check the model line above; it answers to the owner in its pane: arm no wait on it")
 	} else if resumed != "" && listening {
 		fmt.Fprintln(stdout, "next: check the model line above; your listener tells you its events")
+	} else if resumed != "" && rewoken(args.Name) {
+		fmt.Fprintln(stdout, "next: check the model line above; its events reach you by themselves: arm no wait")
 	} else if resumed != "" {
 		fmt.Fprintf(stdout, "next: check the model line above, then arm a wait or watch on it (%s watch %s)\n", Tool,
 			args.Name)
 	} else {
+		wait := noWaitFor(args.OwnerFacing, listening)
+		if wait == "" && rewoken(args.Name) {
+			wait = rewokenSend
+		}
 		fmt.Fprintf(stdout, "next: check the model line above, then %s brief %s (writes the assignment) and %s send %s "+
-			"--brief%s\n", Tool, args.Name, Tool, args.Name, noWaitFor(args.OwnerFacing, listening))
+			"--brief%s\n", Tool, args.Name, Tool, args.Name, wait)
 	}
 	if line := startGap(args.Name, args.OwnerFacing, args.ResendsBrief); line != "" && !listening {
 		fmt.Fprintln(stdout, line)

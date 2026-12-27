@@ -23,9 +23,12 @@ var LeftWorking bool
 // caller's machine, whose backend notifies or not, prints the line.
 const leftWorkingField = "left_working"
 
-// NoNetLine is the line that names the gap for lanes ("" names the caller's lanes), "" when the caller's backend has
+// NoNetLine is the line that names the gap for lanes (none: the caller's lanes), "" when the caller's backend has
 // pane-state-hook or in a command another machine forwarded here (the caller's machine says it).
-func NoNetLine(lanes ...string) string {
+func NoNetLine(lanes ...string) string { return gapLine(rewoken(lanes...), lanes...) }
+
+// gapLine is NoNetLine; woken: a Claude Code whose hook tells it the lanes' events (rewoken) is told to arm nothing.
+func gapLine(woken bool, lanes ...string) string {
 	if Forwarded != nil {
 		return ""
 	}
@@ -38,6 +41,9 @@ func NoNetLine(lanes ...string) string {
 		subject = lanes[0] + " blocks or ends"
 	} else if len(lanes) > 1 {
 		subject = strings.Join(lanes, ", ") + " block or end"
+	}
+	if woken {
+		return fmt.Sprintf("When %s, this session's rewake hook tells you by itself: %s.", subject, rewokenNoWait())
 	}
 	return fmt.Sprintf("%s runs no hook on a lane's state (capability %s): only an armed wait or watch tells you when "+
 		"%s; arm %s watch --mine as its own background command and keep it armed.", shared.BackendLabels[backend],
@@ -134,11 +140,11 @@ func watchGap(message string, lanes []string) string {
 		return ""
 	}
 	if LeftWorking {
-		return NoNetLine()
+		return gapLine(rewoken(lanes...))
 	}
 	for _, line := range splitLines(message) {
 		if strings.HasPrefix(line, "Re-arm: "+Tool+" watch ") {
-			return NoNetLine()
+			return gapLine(rewoken(lanes...))
 		}
 	}
 	return ""
