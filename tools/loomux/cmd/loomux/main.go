@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/autoname"
@@ -56,6 +57,9 @@ func run(args []string) int {
 	}
 	switch name {
 	case "lane", "lane-heavy", "loomux", "loomux-job", "loomux-service":
+		if name == "lane" && len(argv) > 0 && argv[0] == lane.RewakeCommand {
+			return rewake(argv, deps)
+		}
 		return dispatch.Main(name, argv, deps)
 	case "git-ff-default":
 		return gitff.Main(argv, gitff.Deps{})
@@ -83,6 +87,19 @@ func run(args []string) int {
 		return smoke.Main(argv, smoke.Deps{Stdout: os.Stdout, Stderr: os.Stderr})
 	}
 	return unknown(name)
+}
+
+// rewake runs `lane rewake` (#587), a hook whose exit 2 wakes the session that runs it: 2 only as lane says it, never for
+// a backend that could not be chosen, nor as Go's own exit after a panic on any goroutine (SIGABRT instead).
+func rewake(argv []string, deps dispatch.Deps) int {
+	debug.SetTraceback("crash")
+	code := 0
+	deps.Lane = func(argv []string, backend string) int {
+		code = lane.Main(argv, backend)
+		return code
+	}
+	dispatch.Main("lane", argv, deps)
+	return code
 }
 
 // unknown refuses a command name this binary does not run: exit 2.

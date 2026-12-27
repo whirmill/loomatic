@@ -101,7 +101,12 @@ type liveProcess struct{ pid, since int64 }
 // in is whether rows hold that process, not another one that has its pid by now.
 func (p liveProcess) in(rows map[int64]processRow) bool {
 	row, ok := rows[p.pid]
-	return ok && row.since-p.since <= startToleranceS && p.since-row.since <= startToleranceS
+	return ok && p.same(liveProcess{p.pid, row.since})
+}
+
+// same is whether other is that process, read at another time.
+func (p liveProcess) same(other liveProcess) bool {
+	return p.pid == other.pid && other.since-p.since <= startToleranceS && p.since-other.since <= startToleranceS
 }
 
 func (p liveProcess) record() *jsonvalue.Object {
@@ -144,7 +149,7 @@ func readListener(path, who string) *listenerMark {
 	return m
 }
 
-var listens = regexp.MustCompile(`\blane\b.*\ssubscribe(?:\s|$)`)
+var listens = regexp.MustCompile(`\blane\b.*\s(?:subscribe|rewake)(?:\s|$)`)
 
 // runs is whether the marker's listener itself still runs.
 func (m *listenerMark) runs(rows map[int64]processRow) bool {
@@ -319,8 +324,9 @@ func hostsHarness(command string) bool {
 // replaceListener takes who's listener lock at lock: an earlier listener of who's, named by marker, is told to stop
 // and its end waited for. What it had not told yet is in the lanes' records, past the caller's cursor: this one tells
 // it. Only a process that is that listener is signalled, and never its group (it may be the harness's). It returns the
-// lock's release and the Codex thread the earlier one pushed to ("" for none, or no earlier one).
-func replaceListener(lock, marker, who string) (func(), string, error) {
+// lock's release and the Codex thread the earlier one pushed to ("" for none, or no earlier one). yields (nil for never) is
+// whether an earlier one that runs keeps its place: errNotOurs then.
+func replaceListener(lock, marker, who string, yields func(*listenerMark) bool) (func(), string, error) {
 	deadline := time.Now().Add(seconds(subscribeReplaceS))
 	earlier, looked := liveProcess{}, listenerMark{} // the one told to stop; the marker looked at, once each
 	lost := ""                                       // the Codex thread the one told to stop pushed to
@@ -350,6 +356,9 @@ func replaceListener(lock, marker, who string) (func(), string, error) {
 				again = time.Now().Add(time.Second)
 			}
 			if ok && m.runs(rows) {
+				if yields != nil && yields(m) {
+					return nil, "", errNotOurs
+				}
 				earlier, lost = m.listener, listeningThread(rows[m.listener.pid].command)
 				writeJSON(ReplacedMarker(marker), jsonvalue.NewObject("pid", earlier.pid, "by", os.Getpid()))
 				sysKill(int(earlier.pid), syscall.SIGTERM)

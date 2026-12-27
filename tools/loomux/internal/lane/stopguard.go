@@ -161,16 +161,8 @@ func stopGuardProcesses(until time.Time) func() {
 
 // stopReason is why this stop is blocked, "" to let it through.
 func stopReason(payload *stopPayload, command func(who string) string) string {
-	if os.Getenv("REX_BLOCK") == "" && (os.Getenv("HERDR_ENV") != "1" || os.Getenv("HERDR_PANE_ID") == "") {
-		return ""
-	}
-	if lane, inside := shared.LaneCaller(nil); inside {
-		if sub, _ := CoordinatorLane(lane); sub == nil { // a worker or an advisor lane
-			return ""
-		}
-	}
-	who, err := CallerName(nil, nil)
-	if err != nil {
+	who := hookCaller()
+	if who == "" {
 		return ""
 	}
 	lanes := uncoveredLanes(who, payload)
@@ -189,6 +181,24 @@ func stopReason(payload *stopPayload, command func(who string) string) string {
 		return ""
 	}
 	return reason
+}
+
+// hookCaller is the pane a harness's hook runs for, by its variables; "" outside Rex and Herdr and in a lane that has no
+// lanes of its own (a worker's or an advisor's).
+func hookCaller() string {
+	if os.Getenv("REX_BLOCK") == "" && (os.Getenv("HERDR_ENV") != "1" || os.Getenv("HERDR_PANE_ID") == "") {
+		return ""
+	}
+	if lane, inside := shared.LaneCaller(nil); inside {
+		if sub, _ := CoordinatorLane(lane); sub == nil {
+			return ""
+		}
+	}
+	who, err := CallerName(nil, nil)
+	if err != nil {
+		return ""
+	}
+	return who
 }
 
 // uncoveredLanes are who's open lanes (MineLanes) with an outcome still to come that nothing armed here follows.
