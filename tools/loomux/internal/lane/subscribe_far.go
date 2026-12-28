@@ -222,7 +222,12 @@ func (l *listener) dialFar(peer *farPeer) {
 	})
 	peer.link = link
 	close(opened)
+	farDialed()
 }
+
+// farDialed is a seam: the tests' pause once a stream is started, before the listener handles what it handed over
+// (#625: one that ends at once is handed over by then).
+var farDialed = func() {}
 
 // drainFar handles what the streams handed over since the last time, in order. What comes meanwhile wakes the listener
 // again: a machine that never stops writing holds up no other lane.

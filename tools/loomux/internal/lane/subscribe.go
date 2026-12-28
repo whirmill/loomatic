@@ -355,7 +355,9 @@ func (l *listener) run() (int, error) {
 			l.there.follows(local)
 		} else {
 			l.followFar()
-			l.drainFar()
+			if !first { // the first round's after its first line: a stream that ended at once is told after it (#625)
+				l.drainFar()
+			}
 		}
 		if len(w.Lanes) == 0 {
 			if l.there == nil {
@@ -386,6 +388,9 @@ func (l *listener) run() (int, error) {
 			}
 			if len(trackers) == 0 { // no lane to say it runs with, until a stream or a new lane does
 				l.emit(l.readyEvent())
+			}
+			if l.there == nil {
+				l.drainFar()
 			}
 			first = false
 		}
