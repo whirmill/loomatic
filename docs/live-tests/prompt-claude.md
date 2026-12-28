@@ -42,7 +42,7 @@ The user stops the hook's process while you are idle, not you. This part shows w
 **Resume**
 
 13. `lane brief live-claude-w --task docs/live-tests/worker-resume.md --read-only`, then `lane send live-claude-w --brief --no-wait`.
-14. In the same turn, ask the user (as plain text, not with your question tool) to do this now: leave this session with `/exit`, wait five minutes, start it again in the same pane with `claude --resume` and this session, and type nothing. Then end your turn. The worker writes its result after four minutes: if it wakes you before the user has left, note it and repeat step 13 and this one.
+14. In the same turn, ask the user (as plain text, not with your question tool) to do this now: leave this session with `/exit`, wait five minutes, start it again in the same pane with `claude --resume` and this session, and type nothing. That needs the pane's shell: if the pane ran `claude` as its own command (no shell left after `/exit`), say so, and the user resumes it in a new pane of a shell instead. Then end your turn. The worker writes its result after four minutes: if it wakes you before the user has left, note it and repeat step 13 and this one.
 15. The result was written while you were closed. After the resume it must wake you with no prompt from the user. Note how long after the resume it came, then run `lane result live-claude-w`.
 
 **End**
