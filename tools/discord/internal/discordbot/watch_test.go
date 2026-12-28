@@ -291,6 +291,25 @@ func TestWatchMatchesMentionsRoleMentionsAndRepliesToTheBotOnly(t *testing.T) {
 	contains(t, stderr, "no managed role")
 }
 
+// Only a reply (type 19) counts as one: a pin notice (6), a thread starter (21) or a crosspost (0) carrying a reference
+// to the bot's message never matches --replies-to-bot, nor says "deleted".
+func TestWatchCountsOnlyReplyTypeMessagesAsReplies(t *testing.T) {
+	s := newSuite(t)
+	botMessage := msg(msgID(1), bot, nil)
+	reference := m{"message_id": msgID(1), "channel_id": ops}
+	h := s.history(
+		msg(msgID(2), user, m{"type": 6, "message_reference": reference}),                                    // a pin notice
+		msg(msgID(3), user, m{"type": 21, "message_reference": reference, "referenced_message": botMessage}), // a thread starter
+		msg(msgID(4), user, m{"type": 0, "message_reference": reference, "referenced_message": botMessage}),  // a crosspost
+		msg(msgID(5), user, m{"type": 19, "message_reference": reference, "referenced_message": botMessage}), // a reply
+	)
+	h.stopAfter = 1
+	status, stdout, stderr := s.run("watch", ops, "--replies-to-bot", "--after", watchStart)
+	code(t, status, 5, stdout, stderr)
+	equal(t, ids(lines(t, stdout)), []string{msgID(5)})
+	lacks(t, stderr, "Discord did not return (deleted)", "a pin notice is not a reply to a deleted message")
+}
+
 // Without a mention filter every message matches but the bot's own; --from keeps only the listed authors (by id).
 func TestWatchIgnoresTheBotsOwnMessagesAndFiltersAuthorsByID(t *testing.T) {
 	s := newSuite(t)
@@ -391,6 +410,7 @@ func TestWatchRefusesMalformedPayloadsLoudly(t *testing.T) {
 		{"a number id", []any{m{"id": 400000000000000001, "author": m{"id": user}}}, "is a number, not a string id"},
 		{"mentions not an array", []any{msg(msgID(1), user, m{"mentions": m{"id": bot}})}, "mentions is an object"},
 		{"no author", []any{m{"id": msgID(1), "content": "x"}}, "has no author"},
+		{"a string type", []any{msg(msgID(1), user, m{"type": "19"})}, "type is a string, not a number"},
 		{"not JSON", []byte("<html>busy</html>"), "response is not JSON"},
 	}
 	for _, c := range cases {

@@ -61,7 +61,7 @@ type watchMessage struct {
 	authorBot                         bool
 	users, roles                      []string
 	everyone                          bool
-	reply                             bool   // a reply (message_reference of the default type)
+	reply                             bool   // a reply (type 19, or no type; a reference of the default type)
 	referencedID                      string // "": none
 	referencedAuthor                  string // "": the referenced message is absent or deleted
 	attachments                       []string
@@ -262,7 +262,17 @@ func checkMessage(value any, index int, channelID string) (*watchMessage, error)
 	if err != nil {
 		return nil, err
 	}
-	if reference != nil {
+	// Only a reply (message type 19) replies: a pin notice (6), a thread starter (21) or a crosspost (0) also
+	// carries a message_reference. Without a type (a minimal payload) the reference decides.
+	replyType := true
+	if kind, hasKind := field(o, "type"); hasKind {
+		number, isNumber := kind.(jsonvalue.Number)
+		if !isNumber {
+			return nil, malformed("%s.type is %s, not a number", where, kindOf(kind))
+		}
+		replyType = string(number) == "19"
+	}
+	if reference != nil && replyType {
 		kind, hasKind := field(reference, "type")
 		if hasKind {
 			number, isNumber := kind.(jsonvalue.Number)
