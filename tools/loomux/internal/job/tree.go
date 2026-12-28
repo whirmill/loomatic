@@ -92,8 +92,9 @@ func newTree(pgid, runner int) *tree {
 // caller's group) and not this process's own group.
 func signallable(pgid int) bool { return pgid > 1 && pgid != syscall.Getpgrp() }
 
-// group is whether the job's group may still be signalled as a whole: not seen gone, still alive.
-func (t *tree) group() bool { return !t.groupGone && groupAlive(t.pgid) }
+// group is whether the job's group may still be signalled as a whole: not seen gone, never a group the tree excludes
+// (the caller's, the runner's: a record naming one of them), still alive.
+func (t *tree) group() bool { return !t.groupGone && !t.never[t.pgid] && groupAlive(t.pgid) }
 
 // excluded is whether a process is never the tree's.
 func (t *tree) excluded(pid int, process row) bool {

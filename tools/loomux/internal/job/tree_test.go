@@ -146,6 +146,18 @@ func TestATreeNeverTakesInTheCallerTheRunnerTheirGroupsPIDOneOrAZombie(t *testin
 	}
 }
 
+// A record whose job_pgid names the runner's group (review of #608): neither taken in nor signalled as a group.
+func TestARecordNamingTheRunnersGroupNeverSignalsIt(t *testing.T) {
+	f := &fakeTable{reads: []map[int]row{base()}}
+	left, confirmed := stopTreeOf(t, f, runner)
+	if len(left) != 0 || !confirmed {
+		t.Fatalf("left %v, confirmed %v", left, confirmed)
+	}
+	if len(f.signals) != 0 {
+		t.Fatalf("the runner's group was signalled: %v", f.signals)
+	}
+}
+
 func TestAGroupSeenEmptyIsNeverTakenInNorSignalledAgainWhoeverReusesItsNumber(t *testing.T) {
 	fixture := job + 1
 	running := with(base(), map[int]row{fixture: {parent: job, group: fixture, started: born}})
@@ -167,6 +179,12 @@ func TestAGroupSeenEmptyIsNeverTakenInNorSignalledAgainWhoeverReusesItsNumber(t 
 // stopTree runs EndGroup over f with short waits, its record finished (so only the tree holds the stop).
 func stopTree(t *testing.T, f *fakeTable) ([]int, bool) {
 	t.Helper()
+	return stopTreeOf(t, f, job)
+}
+
+// stopTreeOf is stopTree of the group pgid.
+func stopTreeOf(t *testing.T, f *fakeTable, pgid int) ([]int, bool) {
+	t.Helper()
 	home(t)
 	t.Setenv("LOOMUX_JOB_STOP_S", "0.3")
 	t.Setenv("LOOMUX_JOB_KILL_S", "0.3")
@@ -177,7 +195,7 @@ func stopTree(t *testing.T, f *fakeTable) ([]int, bool) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return core.EndGroup("tree", job, runner)
+	return core.EndGroup("tree", pgid, runner)
 }
 
 func TestEndGroupSignalsTheSnapshotBeforeTheTERMAndNamesWhatOutlivesTheKILL(t *testing.T) {
