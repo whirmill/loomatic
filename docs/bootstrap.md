@@ -560,8 +560,9 @@ overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of
   copy to the backup; an edited copy stays and is reported); selecting the component alone also syncs the installed
   harnesses, so the skill arrives at once. No contract or always-installed skill says "if installed".
 - **Dependencies-kind components** (`agent-shell`, `browser-debug`, `semgrep`, `lazydocker`, `toolkit`,
-  `kubernetes-azure`) are only their packages: with `--skip-dependency-install`, one the home lacks is neither marked,
-  recorded nor enabled (one it has stays, with its skill).
+  `kubernetes-azure`) are only their packages (`kubernetes-azure` also seeds kdash's theme where kdash has no config,
+  [below](#kubernetes-on-azure-opt-in)): with `--skip-dependency-install`, one the home lacks is neither marked,
+  recorded, seeded nor enabled (one it has stays, with its skill).
 - **Evaluated, not adopted:** fff (an MCP search index) and RTK (an output-rewriting hook); the contracts send agents
   shell-first with bounded output.
 
@@ -631,7 +632,7 @@ installs no package). Sources and pins: the [inventory](package-sources.md#inven
 | `1password-cli` | 1Password CLI `op` ([1password-cli](package-sources.md#1password-cli)); Loomatic never runs it: no probe, sign-in or secret read |
 | `dive` | Docker image layer explorer, beside `lazydocker` |
 
-`k9s`, `sofka`, `kdash`, `stern` and `argocd` come with `kubernetes-azure`, the stack-specific language servers with `lsp-extra`. All of
+`sofka`, `kdash`, `stern` and `argocd` come with `kubernetes-azure`, the stack-specific language servers with `lsp-extra`. All of
 them at once, as an overlay selection (or the same list in `--components`):
 
 ```toml
@@ -656,13 +657,23 @@ selects; `doctor` checks nothing for it and names the install command. `none` am
 
 ### Kubernetes on Azure (opt-in)
 
-`kubernetes-azure` syncs no files: on an explicit install it brings the AKS toolchain at exact pins, the same on macOS
-and Linux (x64/ARM64): kubectl, helm, kubelogin, three cluster TUIs (k9s, sofka and kdash), stern and the Argo CD CLI from mise, and azure-cli from
+`kubernetes-azure` brings, on an explicit install, the AKS toolchain at exact pins, the same on macOS
+and Linux (x64/ARM64): kubectl, helm, kubelogin, two cluster TUIs (sofka and kdash; k9s left the bundle, #610:
+[Retired: k9s](cleanup.md#retired-k9s)), stern and the Argo CD CLI from mise, and azure-cli from
 `installer/uv-tools.toml` with pip (`az extension add` runs it; `az upgrade` is not used) (the [inventory](package-sources.md#inventory),
-rows 10-17, 85 and 86). kubelogin is `aqua:Azure/kubelogin`, the AKS credential plugin (its `--login azurecli` uses az), never
+rows 10-12, 14-17, 85 and 86). kubelogin is `aqua:Azure/kubelogin`, the AKS credential plugin (its `--login azurecli` uses az), never
 int128's OIDC plugin a bare `kubelogin` names. The log-analytics extension is a manual step
-([az-log-analytics](package-sources.md#az-log-analytics)). Nothing logs in, writes a k9s, sofka, kdash or argocd config or touches a kubeconfig: `az
-login`, `argocd login`, `~/.azure` and `~/.kube` stay yours.
+([az-log-analytics](package-sources.md#az-log-analytics)).
+
+Its one file is kdash's theme, `dotfiles/kdash/.config/kdash/config.yaml` (#610): sofka's default palette
+(Catppuccin Mocha) on kdash 2.1.2's `custom_theme` slots, started with `default_theme: custom`, colours only. Every sync
+of a home that has the component, the configuration-only one included, seeds it where kdash reads its config,
+`~/Library/Application Support/kdash/config.yaml` on macOS and `~/.config/kdash/config.yaml` on Linux, only when
+nothing is there: a file, link or directory already there is yours, left untouched with one `Leaving ... untouched`
+line, and a seeded copy is yours too, never rewritten (move it away to have the current one seeded). kdash's
+`KDASH_CONFIG` and a Linux `XDG_CONFIG_HOME` point it elsewhere, where nothing is seeded. Nothing logs in, writes a
+sofka or argocd config or any other kdash setting, or touches a kubeconfig: `az login`, `argocd login`, `~/.azure` and
+`~/.kube` stay yours.
 
 ```sh
 installer/sync install --yes --components kubernetes-azure

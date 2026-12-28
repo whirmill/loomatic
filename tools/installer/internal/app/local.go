@@ -322,6 +322,47 @@ func (a *App) EnsureLocalTemplates(selected []string) error {
 	return nil
 }
 
+// KdashTheme is the kdash theme the kubernetes-azure component seeds (#610): sofka's palette on kdash's custom_theme.
+const KdashTheme = "dotfiles/kdash/.config/kdash/config.yaml"
+
+// KdashConfig is kdash's config.yaml under the home per platform: dirs::config_dir()/kdash/config.yaml (kdash 2.1.2,
+// src/config.rs); KDASH_CONFIG and XDG_CONFIG_HOME, read by kdash at run time, are not followed.
+var KdashConfig = map[string]string{
+	"darwin": "Library/Application Support/kdash/config.yaml",
+	"linux":  ".config/kdash/config.yaml",
+}
+
+// SeedKdashTheme writes the managed kdash theme where kdash has no config.yaml (#610). Anything already there (a file
+// of the user's or an earlier seed they edited, a link, a directory) is theirs: left untouched, with one line; a copy
+// equal to the managed one says nothing. The installer never rewrites a seeded copy.
+func (a *App) SeedKdashTheme() error {
+	relative, ok := KdashConfig[a.Platform.Key]
+	if !ok {
+		return nil
+	}
+	source := filepath.Join(a.RepoRoot, KdashTheme)
+	target := filepath.Join(a.Home, relative)
+	if a.FilesMatch(source, target) {
+		return nil
+	}
+	if lexists(target) {
+		a.Runner.Logf("Leaving %s untouched: kdash's config there is yours; the managed theme (sofka's palette) is "+
+			"%s, seeded only where kdash has none (move yours away to have it seeded)", target, KdashTheme)
+		return nil
+	}
+	a.Runner.Logf("Seeding %s: kdash's theme, sofka's palette (yours from now on)", target)
+	if a.Runner.DryRun {
+		return nil
+	}
+	if err := a.EnsureDirectory(filepath.Dir(target)); err != nil {
+		return err
+	}
+	if err := bsync.Copy2(source, target); err != nil {
+		return err
+	}
+	return os.Chmod(target, 0o644)
+}
+
 // RefreshAntidoteStatic moves antidote's static bundle into this run's backup when the sync changed
 // ~/.zsh_plugins.txt.
 func (a *App) RefreshAntidoteStatic(pluginsChanged bool) error {

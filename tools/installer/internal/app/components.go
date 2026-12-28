@@ -280,6 +280,15 @@ func (a *App) SetupRexAgents() error {
 	return nil
 }
 
+// dependencySeeds is the file a dependencies-kind component seeds where the user has none, on every sync of a home that
+// has the component (kubernetes-azure: kdash's theme, #610).
+var dependencySeeds = map[string]struct {
+	write func(*App) error
+	what  string
+}{
+	"kubernetes-azure": {(*App).SeedKdashTheme, "kdash's theme where kdash has no config"},
+}
+
 // SyncComponent syncs one component and writes its installed marker.
 func (a *App) SyncComponent(name string) error {
 	if err := a.SyncComponentFiles(name); err != nil {
@@ -383,10 +392,18 @@ func (a *App) SyncComponentFiles(name string) error {
 		if err := a.SyncGoRoots(name, config); err != nil {
 			return err
 		}
+		seed, seeds := dependencySeeds[name]
+		if seeds {
+			if err := seed.write(a); err != nil {
+				return err
+			}
+		}
 		if a.SkipDependencyInstall {
 			files := "syncs no files"
 			if len(a.GoSyncRoots(config)) > 0 {
 				files = "builds only its Go commands"
+			} else if seeds {
+				files = "syncs only " + seed.what
 			}
 			a.Runner.Logf("%s %s; its packages are skipped on a configuration-only run", name, files)
 			return nil

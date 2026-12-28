@@ -398,8 +398,16 @@ func TestThePostMergeCommandSyncsTheRecordedSelectionWithNoPackageEffect(t *test
 	if retired != 23 {
 		t.Fatalf("deprecations %d: %s", retired, done.stderr)
 	}
-	if !strings.Contains(done.stdout, "[bootstrap] kubernetes-azure syncs no files") {
-		t.Fatal("kubernetes-azure")
+	// The home has kubernetes-azure: the post-merge sync seeds kdash's theme (#610), and installs nothing.
+	kdash := ".config/kdash/config.yaml"
+	if runtime.GOOS == "darwin" {
+		kdash = "Library/Application Support/kdash/config.yaml"
+	}
+	theme, _ := os.ReadFile(filepath.Join(f.repo, "dotfiles/kdash/.config/kdash/config.yaml"))
+	if got, err := os.ReadFile(filepath.Join(home, kdash)); err != nil || len(theme) == 0 || !bytes.Equal(got, theme) ||
+		!strings.Contains(done.stdout, "[bootstrap] kubernetes-azure syncs only kdash's theme where kdash has no config; "+
+			"its packages are skipped on a configuration-only run") {
+		t.Fatalf("kubernetes-azure: ~/%s %v", kdash, err)
 	}
 	for _, name := range []string{"herdr", "herdr-core", "hc"} {
 		if lexists(".local/bin/" + name) {

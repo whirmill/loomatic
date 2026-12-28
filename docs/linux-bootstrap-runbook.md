@@ -122,8 +122,8 @@ opt-in language servers) install only on request: the list, how each installs an
 ## Kubernetes on Azure (opt-in)
 
 The `kubernetes-azure` component installs the AKS toolchain at the same pins as macOS, from the package lists
-(kubectl, helm, kubelogin, k9s, sofka, kdash, stern and argocd with `mise install --locked`; azure-cli from
-`installer/uv-tools.toml`); the installer runs no sudo: a missing distro `mise` is reported with its `sudo pacman -S`
+(kubectl, helm, kubelogin, sofka, kdash, stern and argocd with `mise install --locked`; azure-cli from
+`installer/uv-tools.toml`) and seeds kdash's theme where `~/.config/kdash/config.yaml` is absent; the installer runs no sudo: a missing distro `mise` is reported with its `sudo pacman -S`
 command (exit 75). Distro packages stay installed and shadowed; the log-analytics az extension is a manual step.
 Pins and commands: [Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in).
 
