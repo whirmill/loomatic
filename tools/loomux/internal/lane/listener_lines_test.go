@@ -20,7 +20,7 @@ func TestAStartSaysTheListenerOfEveryHarnessAndTheWaitWithoutOne(t *testing.T) {
 		checks, own := e.logins(), int64(os.Getpid())
 		e.ps.setRow(own, &processRow{7001, 0, 0, 1000, "lane start"})
 		e.ps.setRow(7001, &processRow{7002, 0, 0, 990, "/bin/bash -c lane start"})
-		e.ps.setRow(7002, &processRow{4242, 0, 0, 900, "pi"})
+		piRow, codexRow := &processRow{4242, 0, 0, 900, "pi"}, &processRow{4242, 0, 0, 900, "codex --no-daemon"}
 		for index, item := range []struct {
 			name   string
 			caller func()
@@ -33,17 +33,19 @@ func TestAStartSaysTheListenerOfEveryHarnessAndTheWaitWithoutOne(t *testing.T) {
 			{"a variable of a Pi that ended", func() { t.Setenv(piListener, "7009:900") }, ""},
 			{"a Claude Code with the hook", func() { claudeCaller(t, e, stopEntries(localEntry, rewakeEntry)) },
 				"claude listener: hook (the managed lane rewake --claude wakes you with your lanes' events from each turn's " +
-					"end): arm nothing; one lane watch --mine as a run_in_background command only if it asks"},
+					"end): arm nothing; the hook says so if it cannot wait"},
 			{"a Claude Code without it", func() { claudeCaller(t, e, stopEntries(guardEntry)) },
 				"claude listener: none (no managed rewake hook at turn end in your Claude Code settings): arm one lane watch " +
 					"--mine as its own run_in_background command, again after each event"},
-			{"an embedded Codex", func() { t.Setenv("CODEX_THREAD_ID", "t-1") },
+			{"a thread's variable, with no Codex above", func() { t.Setenv("CODEX_THREAD_ID", "t-1") }, ""},
+			{"an embedded Codex", func() { t.Setenv("CODEX_THREAD_ID", "t-1"); e.ps.setRow(7002, codexRow) },
 				"codex listener: none (an embedded Codex, which codex queue never reaches): a lane wait per event; it " +
 					"detaches and notifies instead of waking you, and your next wait returns that outcome"},
 		} {
 			for _, name := range []string{"CLAUDECODE", piListener, "CODEX_THREAD_ID", agyConversation} {
 				unsetenv(t, name)
 			}
+			e.ps.setRow(7002, piRow)
 			item.caller()
 			code, out, errs := e.start(checks, fmt.Sprint("lane-", index), "--kind", "claude")
 			said, want := listenerLine.FindAllString(out, -1), []string{}
