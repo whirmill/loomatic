@@ -32,9 +32,9 @@ func (e *engine) hungCodexOn(body string) (calls string, ran func() time.Time) {
 	return e.fakeCodexOn(body), e.boundOnceRun()
 }
 
-// boundOnceRun makes each codex call still time out at CODEX_QUEUE_TIMEOUT_S, never before the fake logged it (#600: a
-// new script's first exec on a loaded macOS can outlast that bound, which then killed the fake before it logged its
-// arguments): ran is when the last call was seen logged.
+// boundOnceRun makes each codex call time out CODEX_QUEUE_TIMEOUT_S after the fake logged it, never before (#600: a new
+// script's first exec on a loaded macOS can outlast that bound, which then killed the fake before it logged its
+// arguments): ran is when the last call was seen logged, zero when it never was.
 func (e *engine) boundOnceRun() (ran func() time.Time) {
 	calls := e.codexCalls()
 	var mu sync.Mutex
@@ -47,15 +47,19 @@ func (e *engine) boundOnceRun() (ran func() time.Time) {
 			return saved(argv, timeout)
 		}
 		started++
-		logged, fired, bound := started, make(chan time.Time, 1), saved(argv, timeout)
+		logged, fired := started, make(chan time.Time, 1)
 		go func() {
 			for backstop := time.Now().Add(time.Minute); len(queueCalls(calls)) < logged && time.Now().Before(backstop); {
 				time.Sleep(10 * time.Millisecond) // sleep poll: until the fake logged this call (a minute: it never ran)
 			}
+			if len(queueCalls(calls)) < logged { // it never ran: timed out now, ran stays zero
+				fired <- time.Now()
+				return
+			}
 			mu.Lock()
 			seen = time.Now()
 			mu.Unlock()
-			fired <- <-bound
+			fired <- <-saved(argv, timeout) // the whole bound from its run: a fake that exits is never cut short
 		}()
 		return fired
 	}
@@ -135,8 +139,8 @@ func TestACodexQueueTimeoutNotifiesAndLeavesTheResultUnread(t *testing.T) {
 			ok   bool
 		}{
 			{"the wait exits 0", code == 0},
-			{"the wait ends before the hung codex would have (killed at its timeout, not waited out)",
-				!ran().IsZero() && hung < 10*time.Second},
+			{"the wait ends within 5 s of the fake's run (killed at its 2 s timeout, not waited out)",
+				!ran().IsZero() && hung < 5*time.Second},
 			{"codex queue was called on thread t-1", strings.HasPrefix(fileText(calls), "queue --thread t-1 --message ")},
 			{"its message carries the result", strings.Contains(fileText(calls), "RESULT: done")},
 			{"the notice falls back", e.noticeTitles() == "Lane "+pane+" needs its coordinator"},
