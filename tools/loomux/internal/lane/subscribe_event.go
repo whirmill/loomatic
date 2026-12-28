@@ -158,6 +158,12 @@ func stateText(tracker *Tracker, verdict Verdict, reported string) (string, stri
 		return "notice", fmt.Sprintf("job notice: %s for %.0f min on its own background job %s", state, idle/60,
 			verdict.Job), read
 	case OutcomeSettled:
+		if line, sha := freshOf(tracker); line != "" && CallerDelivered(tracker.Marker, sha) {
+			// #604: you have its result, so you may close it before you read this (a harness queues what it is pushed
+			// until its turn ends): its next command is one that a closed lane does not fail
+			return "notice", fmt.Sprintf("settled: %s, with no background job of its own, after the result you were told: "+
+				"close it once you accept that result (nothing to do if you closed it already)", state), Tool + " status"
+		}
 		return "notice", fmt.Sprintf("settled: %s, with no background job of its own", state), read
 	}
 	return "notice", fmt.Sprintf("%s: %s for %s min without a RESULT: line; its screen ends with %s", verdict.Kind, state,

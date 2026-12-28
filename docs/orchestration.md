@@ -467,6 +467,12 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   in the archive. A close that fails takes it back and one that was killed no longer counts, so the ended agent is then
   told; so is the end of a lane that another caller closes, if it is seen before that close is over. A listener that
   starts meanwhile says `being closed by you` in that lane's `resync`, marked `seen`.
+- The same holds for every state the listener tells, not only `gone` (#604): a dialog, a failure, a quiet lane, a job
+  notice or `settled`, judged while its caller's close runs or told after the lane was closed (or started again), is
+  dropped, and told after all if that close fails; its files' events (a checkpoint, the result) are not. What a harness already holds stays: Codex queues what it
+  is pushed until its turn ends, so a notice pushed just before a close in that turn comes after it. So the `settled`
+  notice of a lane whose result the caller was told names `lane status`, which never fails on a closed lane, not `lane
+  read`: that lane is the caller's to close once it accepts the result.
 - Known limit, a listener used together with waits: a checkpoint recorded with no listener running, then a send whose
   own wait or watch tells an outcome (its cursor counts from that send), then a listener's start: that checkpoint is
   not told as an event (`lane checkpoints <lane>` has it).
@@ -581,6 +587,17 @@ it wrote on stderr. The command is the listener above ending at its first batch:
   hook stays silent while the watch runs, the watch ends at its event, and the next turn's end arms the hook. The same
   reason is not told again for 10 minutes. That time ends early when the watch starts, the hook arms, another wait covers
   the lanes or none is due, so a hook that still cannot wait after the watch says so again.
+- **A resume in another pane** (#601): lanes stay bound to the pane they were started from, so a session resumed elsewhere
+  (`claude --resume` after its terminal closed) would follow none of them. Its `SessionStart` hook, in a pane that owns no
+  lane, tells it once (exit 2, at most 16 lines of at most 480 bytes) of the lanes this session started from a pane that is
+  now gone: their names and the commands that work by name (`lane result`, `lane read`, `lane close`). It adopts none.
+  The same session is the same Claude Code session id: `lane start` records a digest of `CLAUDE_CODE_SESSION_ID` (never
+  the id) as the start record's `coordinator_session`, and the hook compares the `session_id` of its `SessionStart`
+  payload with source `resume` (`--fork-session` makes another session). Only this machine's lanes whose coordinator pane
+  the multiplexer no longer lists count: a pane that lives, or one it cannot tell, is left alone, as is a start still
+  under way or an owner-facing lane; a lane started before this (no `coordinator_session`), or by another harness's
+  session below a Claude Code (`CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID` set), is never reported. Once per lane: what was told is kept in `.rewake-resumed-<session>` in
+  the state directory.
 - **Known limits:** like Pi's listener, it has no event for a lane stuck `working`. Interrupting a turn runs no `Stop` hook;
   a wait already armed goes on. A waiter that is killed wakes nobody, and its 240-minute bound ends with it: until the
   next turn's end, `lane start` or `lane send`, or session start arms another, an idle session is not told of its lanes

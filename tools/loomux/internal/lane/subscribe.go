@@ -471,13 +471,21 @@ func (l *listener) track(lane string) (*Tracker, error) {
 	}
 	h.count(tracker)
 	tracker.Told = func(verdict Verdict) bool {
-		if verdict.Kind == OutcomeGone && closedBy(lane, w.Who) {
+		if stateOutcome(verdict.Kind) && closedBy(lane, w.Who) {
 			return true // its caller is closing it: nothing to tell, unless that close fails (judged again at the backstop)
 		}
 		return h.told(tracker, verdict)
 	}
 	return tracker, nil
 }
+
+// beforeTell runs as tell is about to tell a state of lane (a seam: a close that starts between the judgement and its
+// telling).
+var beforeTell = func(string, Verdict) {}
+
+// stateOutcome is whether an outcome is told of the lane's state, not of its files (a result, a checkpoint): what a close
+// of the lane makes moot.
+func stateOutcome(kind Outcome) bool { return kind != OutcomeResult && kind != OutcomeCheckpoint }
 
 // tell writes what ended a follow for one lane, then moves its cursor and its tracker on: every checkpoint and result
 // its files hold, or its state. A state judged by a send that is no longer the lane's is dropped, as a watch does.
@@ -493,8 +501,15 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		return
 	}
 	h := l.heard[lane]
-	if verdict.Kind == OutcomeGone && generationOf(StartRecord(lane)) != h.generation {
-		return // closed since it was judged
+	if record := StartRecord(lane); record == nil || generationOf(record) != h.generation {
+		return // closed, or started again, since it was judged (#604): its tracker goes with it
+	}
+	beforeTell(lane, verdict)
+	if closedBy(lane, w.Who) {
+		// being closed by its caller (#604): its next command would fail. Judge marked a once-per-send outcome reported as
+		// it returned it, so that mark is taken back: told if that close fails, as Told holds it back meanwhile.
+		delete(tracker.Reported, string(verdict.Kind))
+		return
 	}
 	// the watch's own report of it: its words, its record and cursor staged, a quota error's marker set
 	reported := w.localEvents([]Found{{tracker, verdict}})[0].message
