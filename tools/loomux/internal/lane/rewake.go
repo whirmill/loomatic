@@ -106,8 +106,8 @@ func RewakeMain(argv []string) (code int) {
 		return 0
 	}
 	if !rewakeDue(who) {
-		os.Remove(unarmedStamp(who)) // nothing is left unfollowed: the next lanes' failure is news
-		return 0
+		os.Remove(unarmedStamp(who))  // nothing is left unfollowed: the next lanes' failure is news
+		return resumedAway(who, data) // a resume in another pane than its lanes' (#601)
 	}
 	rows, ok := processRows()
 	claude := claudeAbove(rows, int64(os.Getpid()))

@@ -1220,6 +1220,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 		"cwd", cwd, "coordinator", coordinator, "coordinator_workspace", coordinatorWorkspace, "started", now(),
 		"generation", generation)
 	data.Update(PaneIdentity(mux, pane))
+	if session := callerSession(); session != "" && envelope == nil { // a start run here, by its caller (#601)
+		data.Set(sessionField, session)
+	}
 	if args.WtBranch != "" {
 		// Its repository's network origin (null for none): its coordinator's holder of the branch across machines.
 		data.Set("branch", args.WtBranch).Set("origin", strOrNone(shared.NormalizeRemote(GitOrigin(cwd))))
