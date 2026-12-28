@@ -81,7 +81,7 @@ func TestTheInstalledCommandNamesItself(t *testing.T) {
 	bin, environ := installed(t)
 	for _, name := range []string{"loomcord"} {
 		tool := filepath.Join(bin, name)
-		if got := runTool(t, environ, tool, "--version"); got.code != 0 || got.stdout != name+" 1.4.0\n" {
+		if got := runTool(t, environ, tool, "--version"); got.code != 0 || got.stdout != name+" 1.5.0\n" {
 			t.Errorf("%s --version: %+v", name, got)
 		}
 		help := runTool(t, environ, tool, "--help")
@@ -126,7 +126,7 @@ func TestAnotherNameIsRefused(t *testing.T) {
 			t.Errorf("--as=%s: %+v", name, got)
 		}
 	}
-	if got := runTool(t, environ, other, "--as=loomcord", "--version"); got.code != 0 || got.stdout != "loomcord 1.4.0\n" {
+	if got := runTool(t, environ, other, "--as=loomcord", "--version"); got.code != 0 || got.stdout != "loomcord 1.5.0\n" {
 		t.Errorf("discord --as=loomcord --version: %+v", got)
 	}
 }

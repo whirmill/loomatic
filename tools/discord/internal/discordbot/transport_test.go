@@ -54,7 +54,7 @@ func TestAPIRequestDoesNotFollowARedirect(t *testing.T) {
 	transport := HTTPTransport(direct())
 	headers := map[string]string{"Authorization": "Bot " + token}
 	_, _, _, err := transport(context.Background(), "GET", l.server.URL+"/redirect", headers, nil)
-	equal(t, err, error(&DiscordError{"Discord API redirected to 127.0.0.1; not followed"}))
+	equal(t, err, error(&DiscordError{Message: "Discord API redirected to 127.0.0.1; not followed"}))
 	equal(t, l.requests, [][2]string{{"/redirect", "Bot " + token}}, "no second request, so no token")
 	status, responseHeaders, body, err := transport(context.Background(), "GET", l.server.URL+"/plain", headers, nil)
 	if err != nil {
@@ -172,7 +172,7 @@ func TestAPIRequestsTimeOutOnlyWhenTheyStopProgressing(t *testing.T) {
 		data, _ := io.ReadAll(r.Body)
 		fmt.Fprintf(w, `{"received": %d}`, len(data))
 	}
-	timedOut := &DiscordError{"network error: timed out"}
+	timedOut := &DiscordError{Message: "network error: timed out"}
 	cases := []struct {
 		name       string
 		delay      time.Duration // the uplink's, per 16 KiB

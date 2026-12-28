@@ -6,7 +6,7 @@ import "regexp"
 const (
 	// Name is the command (#334; discord-bot until v0.3.0, a name loomcord refuses since v0.4.0: docs/cleanup.md).
 	Name      = "loomcord"
-	Version   = "1.4.0"
+	Version   = "1.5.0"
 	API       = "https://discord.com/api/v10"
 	UserAgent = "DiscordBot (https://discord.com/developers/docs, " + Version + ")" // Discord's bot form, nothing personal
 	TokenEnv  = "DISCORD_BOT_TOKEN"
@@ -20,6 +20,13 @@ const (
 	ExitUsage   = 2
 	ExitTimeout = 3
 	ExitConfirm = 4
+	// watch's own exit codes (#615): a recipe re-arms on none of 5, 6, 7 and 10.
+	ExitAuth       = 5  // HTTP 401: the token is invalid or revoked
+	ExitPermission = 6  // HTTP 403: a missing permission or intent
+	ExitMalformed  = 7  // a payload that is not what Discord documents (shape, element or id type, not JSON)
+	ExitTransient  = 8  // network errors, 5xx or rate limits on watchMaxFailures polls in a row
+	ExitAck        = 9  // --ack failed after the match was printed and the cursor written
+	ExitCursor     = 10 // the cursor file is locked by another watcher, of another channel, unreadable or unwritable
 
 	categoryLimit = 50 // channels per category (Discord)
 	// DefaultMaxBytes is attachments' default --max-bytes.
