@@ -170,11 +170,12 @@ func (c *Client) request(method, requestPath string, query Query, body any, reas
 			limited++
 			retry := retryAfter(responseHeaders, raw)
 			if limited > maxRateLimitRetries {
-				return nil, discordError(fmt.Sprintf("rate limited on %s after %d retries", route, maxRateLimitRetries))
+				return nil, &DiscordError{Message: fmt.Sprintf("rate limited on %s after %d retries", route,
+					maxRateLimitRetries), Status: 429}
 			}
 			if retry > maxRateLimitWait {
-				return nil, discordError(fmt.Sprintf("rate limited on %s for %s s (over %.0f s); try later", route,
-					formatFixed0(retry), maxRateLimitWait))
+				return nil, &DiscordError{Message: fmt.Sprintf("rate limited on %s for %s s (over %.0f s); try later",
+					route, formatFixed0(retry), maxRateLimitWait), Status: 429}
 			}
 			if err := c.sleep(retry); err != nil {
 				return nil, err
@@ -189,14 +190,14 @@ func (c *Client) request(method, requestPath string, query Query, body any, reas
 			continue
 		}
 		if status >= 400 {
-			return nil, discordError(errorText(status, raw))
+			return nil, &DiscordError{Message: errorText(status, raw), Status: status}
 		}
 		if len(raw) == 0 {
 			return nil, nil
 		}
 		value, err := jsonvalue.Decode(raw)
 		if err != nil {
-			return nil, discordError(fmt.Sprintf("HTTP %d: response is not JSON", status))
+			return nil, &DiscordError{Message: fmt.Sprintf("HTTP %d: response is not JSON", status), Malformed: true}
 		}
 		return value, nil
 	}
