@@ -105,12 +105,12 @@ func TestStatusWarnsOfAnAdvisorLaneWithUntoldCheckpointsThatNothingFollows(t *te
 		saved := psCommand
 		t.Cleanup(func() { psCommand = saved })
 		psCommand = func(pid int64) (string, bool) {
-			if pid == 4242 {
+			if pid == 9004242 {
 				return "lane wait lane-w --foreground --timeout-min 60", true
 			}
 			return "", false
 		}
-		writeJSONFile(t, e.statePath("lane-w", ".watch"), jsonvalue.NewObject("pid", 4242, "lane", "lane-w"))
+		writeJSONFile(t, e.statePath("lane-w", ".watch"), jsonvalue.NewObject("pid", 9004242, "lane", "lane-w"))
 		code, out, errs := e.run("status")
 		if code != 0 || strings.Contains(out, "adv-a has") || strings.Contains(out, "ADVICE NOT TOLD") {
 			t.Fatalf("nothing untold: %d %s %s", code, out, errs)
@@ -125,8 +125,10 @@ func TestStatusWarnsOfAnAdvisorLaneWithUntoldCheckpointsThatNothingFollows(t *te
 			t.Fatalf("untold: %d %s %s", code, out, errs)
 		}
 		// a watch armed on it: no warning
-		psCommand = func(pid int64) (string, bool) { return "lane watch --mine --foreground --timeout-min 60", pid == 4243 }
-		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 4243, "lane", "adv-a"))
+		psCommand = func(pid int64) (string, bool) {
+			return "lane watch --mine --foreground --timeout-min 60", pid == 9004243
+		}
+		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 9004243, "lane", "adv-a"))
 		if code, out, errs := e.run("status"); code != 0 || strings.Contains(out, "ADVICE NOT TOLD") || strings.Contains(out, "adv-a has") {
 			t.Errorf("followed: %d %s %s", code, out, errs)
 		}

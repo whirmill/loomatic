@@ -29,7 +29,7 @@ func inClaude(t *testing.T, e *engine) liveProcess {
 		t.Setenv("HERDR_ENV", "1")
 	}
 	claude := int64(os.Getppid())
-	e.ps.setRow(claude, &processRow{4242, 0, 0, 900, "/home/u/.local/bin/claude --model opus"})
+	e.ps.setRow(claude, &processRow{9004242, 0, 0, 900, "/home/u/.local/bin/claude --model opus"})
 	e.ps.setRow(int64(os.Getpid()), &processRow{claude, 0, 0, 1000, "/x/bin/loomux --as=lane rewake --claude"})
 	gone := make(chan struct{})
 	anyExited = func(...liveProcess) <-chan struct{} { return gone } // restored with the engine's
@@ -169,14 +169,14 @@ func TestARewakeWithNothingToWaitForLeavesAtOnceAndSilent(t *testing.T) {
 		back()
 		for _, host := range []string{"/x/claude/versions/2.1.358 --model opus", "codex", "pi", piCommand,
 			"node --max-old-space-size=8192 " + strings.TrimPrefix(piCommand, "/m/bin/node ")} {
-			e.ps.setRow(5100, &processRow{4242, 0, 0, 850, host})
-			e.ps.setRow(claude.pid, &processRow{5100, 0, 0, 900, "claude -p x"})
+			e.ps.setRow(9005100, &processRow{9004242, 0, 0, 850, host})
+			e.ps.setRow(claude.pid, &processRow{9005100, 0, 0, 900, "claude -p x"})
 			leftSilent(t, "a Claude Code run by "+host, e.background(RewakeCommand, "--claude"))
 			if exists(marker) {
 				t.Errorf("run by %s, it listened", host)
 			}
 		}
-		e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "claude"})
+		e.ps.setRow(claude.pid, &processRow{9004242, 0, 0, 900, "claude"})
 		// the same Claude Code's waits already: before this one looked, or taking the lock as it did
 		marked(t, e)
 		mark := readListener(marker, e.fake.Own)
@@ -450,8 +450,8 @@ func TestARewakeThatCannotStartSaysSoOnce(t *testing.T) {
 				t.Errorf("want %q: %d %q %q", why, r.code, r.out, r.errs)
 			}
 		}
-		running := processRow{4242, 0, 0, 900, "claude"}
-		other := processRow{4242, 0, 0, 900, "make"}
+		running := processRow{9004242, 0, 0, 900, "claude"}
+		other := processRow{9004242, 0, 0, 900, "make"}
 		lock, _ := SubscribeLock(e.fake.Own)
 		var release func()
 		breaks := []struct {
@@ -460,8 +460,8 @@ func TestARewakeThatCannotStartSaysSoOnce(t *testing.T) {
 		}{
 			{"ps does not answer", func() { e.ps.deaf = true }, func() { e.ps.deaf = false }},
 			{"no Claude Code runs right above", func() { e.ps.setRow(claude.pid, &other) }, func() { e.ps.setRow(claude.pid, &running) }},
-			{"no process 4242 (the program of your pane", func() { e.ps.setRow(4242, nil) },
-				func() { e.ps.setRow(4242, &processRow{1, 0, 4242, 800, "zsh"}) }},
+			{"no process 9004242 (the program of your pane", func() { e.ps.setRow(9004242, nil) },
+				func() { e.ps.setRow(9004242, &processRow{1, 0, 9004242, 800, "zsh"}) }},
 			{"the earlier listener of your pane", func() {
 				os.MkdirAll(filepath.Dir(lock), 0o755)
 				_, release, _ = claim(lock)
@@ -503,7 +503,7 @@ func TestAnUnarmedRewakeIsToldAgainOnceTheFallbackEnded(t *testing.T) {
 		fileWakes(t, e, 60, 60, nil)
 		claude := inClaude(t, e)
 		sentWorking(t, e, "lane-a")
-		e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "make"})
+		e.ps.setRow(claude.pid, &processRow{9004242, 0, 0, 900, "make"})
 		hook := func(when string, code int, payload string) {
 			t.Helper()
 			rewakeIn = strings.NewReader(payload)
@@ -536,13 +536,13 @@ func TestAnUnarmedRewakeIsToldAgainOnceTheLanesWereFollowed(t *testing.T) {
 		listener, _ := ListenerMarker(e.fake.Own)
 		fails := func(when string, code int) {
 			t.Helper()
-			e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "make"})
+			e.ps.setRow(claude.pid, &processRow{9004242, 0, 0, 900, "make"})
 			r := e.background(RewakeCommand, "--claude")
 			r.wait(t, time.Minute)
 			if r.code != code || strings.Contains(r.errs, "could not start") != (code == 2) {
 				t.Errorf("%s: %d %q", when, r.code, r.errs)
 			}
-			e.ps.setRow(claude.pid, &processRow{4242, 0, 0, 900, "claude"})
+			e.ps.setRow(claude.pid, &processRow{9004242, 0, 0, 900, "claude"})
 		}
 		fails("first", 2)
 		fails("again", 0)
@@ -586,10 +586,10 @@ func TestAnUnarmedRewakeDoesNotCountAnotherSessionsWaits(t *testing.T) {
 		defer release()
 		for _, item := range []struct{ marker, command string }{{mine, stopWatch}, {meta + "/" + WaitPrefix + e.fake.Own + ".pid", "lane wait lane-a"},
 			{meta + "/" + WatchPrefix + e.fake.Own + ".pid", "lane watch lane-a"}, {meta + "/watch", "lane watch lane-a"}, {meta + "/pid", "lane wait lane-a"}} {
-			psCommand = func(pid int64) (string, bool) { return map[int64]string{5300: item.command}[pid], true }
-			writeJSONFile(t, item.marker, jsonvalue.NewObject("pid", 5300, "lane", "", "panes", []any{e.fake.Own}))
+			psCommand = func(pid int64) (string, bool) { return map[int64]string{9005300: item.command}[pid], true }
+			writeJSONFile(t, item.marker, jsonvalue.NewObject("pid", 9005300, "lane", "", "panes", []any{e.fake.Own}))
 			for _, below := range []bool{false, true} {
-				e.ps.setRow(5300, &processRow{map[bool]int64{false: 1, true: claude.pid}[below], 0, 0, 950, item.command})
+				e.ps.setRow(9005300, &processRow{map[bool]int64{false: 1, true: claude.pid}[below], 0, 0, 950, item.command})
 				os.Remove(unarmedStamp(e.fake.Own))
 				rewakeIn = strings.NewReader(stopNow)
 				r := e.background(RewakeCommand, "--claude")
@@ -642,7 +642,7 @@ func TestARewakeLeavesTheLanesToItsSessionsMineWatch(t *testing.T) {
 		listener, _ := ListenerMarker(e.fake.Own)
 		marker, _ := MineMarker(e.fake.Own)
 		watch := ""
-		psCommand = func(pid int64) (string, bool) { return map[int64]string{5300: watch}[pid], true }
+		psCommand = func(pid int64) (string, bool) { return map[int64]string{9005300: watch}[pid], true }
 		tasks := func(command, status string) string {
 			return `{"stop_hook_active":false,"background_tasks":[{"command":"` + command + `","status":"` + status + `"}]}`
 		}
@@ -657,10 +657,10 @@ func TestARewakeLeavesTheLanesToItsSessionsMineWatch(t *testing.T) {
 		rewakeIn = strings.NewReader(tasks(stopWatch, "running"))
 		leaves("a background watch with no marker yet")
 		os.MkdirAll(filepath.Dir(marker), 0o755)
-		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 5300, "lane", "", "mine", true, "panes", []any{e.fake.Own}))
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 9005300, "lane", "", "mine", true, "panes", []any{e.fake.Own}))
 		watch = stopWatch
-		e.ps.setRow(5301, &processRow{claude.pid, 0, 0, 950, "/bin/zsh -c " + stopWatch})
-		e.ps.setRow(5300, &processRow{5301, 0, 0, 950, stopWatch})
+		e.ps.setRow(9005301, &processRow{claude.pid, 0, 0, 950, "/bin/zsh -c " + stopWatch})
+		e.ps.setRow(9005300, &processRow{9005301, 0, 0, 950, stopWatch})
 		rewakeIn = strings.NewReader(stopNow)
 		leaves("its watch")
 		waits := func(when string, change func()) {
@@ -675,9 +675,9 @@ func TestARewakeLeavesTheLanesToItsSessionsMineWatch(t *testing.T) {
 				t.Errorf("%s: %q", when, lines)
 			}
 		}
-		waits("a watch left by an earlier session", func() { e.ps.setRow(5300, &processRow{1, 0, 0, 100, stopWatch}) })
+		waits("a watch left by an earlier session", func() { e.ps.setRow(9005300, &processRow{1, 0, 0, 100, stopWatch}) })
 		waits("its watch ended", func() {
-			e.ps.setRow(5300, nil)
+			e.ps.setRow(9005300, nil)
 			watch = ""
 			rewakeIn = strings.NewReader(tasks(stopWatch, "completed"))
 		})

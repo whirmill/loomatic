@@ -19,12 +19,12 @@ func TestACheckpointTheArmedWatchDeliveredIsToldAsHeard(t *testing.T) {
 		saved := psCommand
 		t.Cleanup(func() { psCommand = saved })
 		psCommand = func(pid int64) (string, bool) {
-			if pid == 4242 && !exists(log) {
+			if pid == 9004242 && !exists(log) {
 				return "lane watch --mine --foreground --timeout-min 60", true
 			}
 			return "", false
 		}
-		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 9004242, "lane", "adv-a"))
 		back := inLanePane(t, e, "adv-a", pane)
 		code, out, errs := e.run("checkpoint", "the owner: \"merge it\". It ends the wave.", "--kind", "decision")
 		back()

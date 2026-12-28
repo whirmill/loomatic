@@ -918,7 +918,7 @@ func TestASubscriberTellsNoGoneOfALaneItsCallerIsClosing(t *testing.T) {
 		}
 		mine := closingMark(t, "lane-a", e.fake.Own, "", own)
 		closingMark(t, "lane-b", "w7:p7", "", own)             // another caller's close
-		closingMark(t, "lane-c", e.fake.Own, "", 7777)         // a close that was killed
+		closingMark(t, "lane-c", e.fake.Own, "", 9007777)      // a close that was killed
 		closingMark(t, "lane-d", e.fake.Own, "elsewhere", own) // the same pane id on another machine
 		r := subscribed(t, e, nil)
 		r.await(t, 4, "resync")

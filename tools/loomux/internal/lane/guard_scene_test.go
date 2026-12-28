@@ -162,7 +162,7 @@ func (s *guardScene) checkServiceTool() {
 // pane puts a pane in the fake's table (agent, name: "" for none).
 func (s *guardScene) pane(id, label, agent, name string) *fakes.Pane {
 	s.serial++
-	pane := &fakes.Pane{PaneID: id, Label: label, Workspace: "ws1", Instance: 100 + s.serial, PID: 4242, Env: map[string]string{}}
+	pane := &fakes.Pane{PaneID: id, Label: label, Workspace: "ws1", Instance: 100 + s.serial, PID: 9004242, Env: map[string]string{}}
 	if agent != "" {
 		pane.Agent = &agent
 	}

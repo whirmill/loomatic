@@ -110,10 +110,10 @@ func TestASettlingWaitOrAnotherCallersIsNoWaitArmedForAnAdvisor(t *testing.T) {
 			}
 			return out
 		}
-		liveMarkers(t, 4242, 4343)
+		liveMarkers(t, 9004242, 9004343)
 		// another caller's watch on the lane: it tells that caller, not the coordinator
 		other := filepath.Join(meta, WatchPrefix+"other.pid")
-		writeJSONFile(t, other, jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		writeJSONFile(t, other, jsonvalue.NewObject("pid", 9004242, "lane", "adv-a"))
 		if out := record("the owner: \"A\""); !strings.Contains(out, "; no wait is armed on the lane") ||
 			!strings.Contains(out, "Its coordinator was not told 1 checkpoint(s) of this lane yet.") {
 			t.Errorf("another caller's: %s", out)
@@ -123,8 +123,8 @@ func TestASettlingWaitOrAnotherCallersIsNoWaitArmedForAnAdvisor(t *testing.T) {
 		}
 		// the coordinator's own watch, settling on an outcome it already judged
 		own := filepath.Join(meta, WatchPrefix+coordinator+".pid")
-		writeJSONFile(t, own, jsonvalue.NewObject("pid", 4343, "lane", "adv-a"))
-		writeJSONFile(t, SettlingMarker(own), jsonvalue.NewObject("pid", 4343))
+		writeJSONFile(t, own, jsonvalue.NewObject("pid", 9004343, "lane", "adv-a"))
+		writeJSONFile(t, SettlingMarker(own), jsonvalue.NewObject("pid", 9004343))
 		if out := record("the owner: \"B\""); !strings.Contains(out, "; no wait is armed on the lane") ||
 			!strings.Contains(out, "Its coordinator was not told 2 checkpoint(s) of this lane yet.") {
 			t.Errorf("settling: %s", out)
@@ -164,8 +164,8 @@ func TestTheUntoldNoteNeverCountsNoneAndNamesARemoteCoordinator(t *testing.T) {
 			t.Errorf("told: %q", out)
 		}
 		// armed with none untold before this one: nothing either
-		liveMarkers(t, 4242)
-		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		liveMarkers(t, 9004242)
+		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 9004242, "lane", "adv-a"))
 		if out := record("the owner: \"B\""); strings.Contains(out, "not told") {
 			t.Errorf("armed, none before: %q", out)
 		}
@@ -228,16 +228,16 @@ func TestAPointerRowKeepsTheAdviceMarkForASettlingOrAnotherCallersWaitHere(t *te
 			return jsonvalue.NewObject("lane", "adv-r", "wait_armed", false, "marks", []any{AdviceNotTold},
 				"warnings", []any{"adv-r has 1 checkpoint(s) you were not told" + adviceUnfollowed})
 		}
-		liveMarkers(t, 4242, 4343)
+		liveMarkers(t, 9004242, 9004343)
 		other := filepath.Join(meta, WaitPrefix+"other.pid")
-		writeJSONFile(t, other, jsonvalue.NewObject("pid", 4242, "lane", "adv-r"))
+		writeJSONFile(t, other, jsonvalue.NewObject("pid", 9004242, "lane", "adv-r"))
 		if got := pointerArmed("adv-r", who, row()); !got.Truthy("wait_armed") || !strings.Contains(jsonvalue.Dump(got), AdviceNotTold) {
 			t.Errorf("another caller's: %s", jsonvalue.Dump(got))
 		}
 		os.Remove(other)
 		own := filepath.Join(meta, WaitPrefix+who+".pid")
-		writeJSONFile(t, own, jsonvalue.NewObject("pid", 4343, "lane", "adv-r"))
-		writeJSONFile(t, SettlingMarker(own), jsonvalue.NewObject("pid", 4343))
+		writeJSONFile(t, own, jsonvalue.NewObject("pid", 9004343, "lane", "adv-r"))
+		writeJSONFile(t, SettlingMarker(own), jsonvalue.NewObject("pid", 9004343))
 		if got := pointerArmed("adv-r", who, row()); !got.Truthy("wait_armed") || !strings.Contains(jsonvalue.Dump(got), AdviceNotTold) {
 			t.Errorf("settling: %s", jsonvalue.Dump(got))
 		}
@@ -257,8 +257,8 @@ func TestARemoteCoordinatorIsArmedOnlyByAForwardedWait(t *testing.T) {
 		coordinator := jsonvalue.Str(StartRecord("adv-a").Value("coordinator"))
 		e.updateStart("adv-a", func(data *jsonvalue.Object) { data.Set("coordinator_machine", "mac") })
 		meta := filepath.Dir(e.statePath("adv-a", ".checkpoints"))
-		liveMarkers(t, 4242, 4343)
-		writeJSONFile(t, filepath.Join(meta, WatchPrefix+coordinator+".pid"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		liveMarkers(t, 9004242, 9004343)
+		writeJSONFile(t, filepath.Join(meta, WatchPrefix+coordinator+".pid"), jsonvalue.NewObject("pid", 9004242, "lane", "adv-a"))
 		record := func(text string) string {
 			back := inLanePane(t, e, "adv-a", pane)
 			defer back()
@@ -271,7 +271,7 @@ func TestARemoteCoordinatorIsArmedOnlyByAForwardedWait(t *testing.T) {
 		if out := record("the owner: \"A\""); !strings.Contains(out, "; no wait is armed on the lane") {
 			t.Errorf("a local pane's watch: %s", out)
 		}
-		writeJSONFile(t, e.statePath("adv-a", ".remote-pid"), jsonvalue.NewObject("pid", 4343, "lane", "adv-a"))
+		writeJSONFile(t, e.statePath("adv-a", ".remote-pid"), jsonvalue.NewObject("pid", 9004343, "lane", "adv-a"))
 		if out := record("the owner: \"B\""); !strings.Contains(out, "; a wait is armed on the lane: it wakes its coordinator now.") {
 			t.Errorf("a forwarded wait: %s", out)
 		}
@@ -284,9 +284,9 @@ func TestLocalStatusSaysAnotherCallersWaitLeavesTheAdviceMark(t *testing.T) {
 		fileWakes(t, e, 60, 60, nil)
 		pane, log := toldAdvisor(t, e, "adv-a")
 		kindCheckpoint(t, log, pane, "decision", "the owner: \"A\"")
-		liveMarkers(t, 4242)
+		liveMarkers(t, 9004242)
 		meta := filepath.Dir(log)
-		writeJSONFile(t, filepath.Join(meta, WaitPrefix+"other.pid"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		writeJSONFile(t, filepath.Join(meta, WaitPrefix+"other.pid"), jsonvalue.NewObject("pid", 9004242, "lane", "adv-a"))
 		code, out, errs := e.run("status")
 		if code != 0 || !strings.Contains(out, "[ADVICE NOT TOLD]") || !strings.Contains(out, "no wait or watch of yours "+
 			"follows it (a wait on another lane, another caller's or one settling on an earlier outcome does not)") ||

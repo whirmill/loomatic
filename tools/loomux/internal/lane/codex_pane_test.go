@@ -36,11 +36,11 @@ func inheritedPane(t *testing.T, e *engine, pane string) {
 	}
 }
 
-// foreignPane is a live pane that runs no Codex: its shell is pid 4300.
+// foreignPane is a live pane that runs no Codex: its shell is pid 9004300.
 func foreignPane(e *engine) string {
 	pane := e.fake.AddPane("elsewhere", "")
-	e.fake.setPane(pane, func(p *fakes.Pane) { p.PID = 4300 })
-	e.ps.setRow(4300, &processRow{1, 4300, 4300, 700, "-zsh"})
+	e.fake.setPane(pane, func(p *fakes.Pane) { p.PID = 9004300 })
+	e.ps.setRow(9004300, &processRow{1, 9004300, 9004300, 700, "-zsh"})
 	return pane
 }
 
@@ -141,7 +141,7 @@ func TestASharedCodexWhosePaneCannotBeToldIsRefused(t *testing.T) {
 		checks, own := e.logins(), e.fake.Own
 		e.idle(e.startedLane("lane-a"))
 		foreign := foreignPane(e)
-		second := func() { e.ps.setRow(6400, &processRow{6399, 6400, 6400, 840, "codex resume"}) }
+		second := func() { e.ps.setRow(9006400, &processRow{9006399, 9006400, 9006400, 840, "codex resume"}) }
 		lanes := func() int { return len(LaneRecords(".lane")) }
 		ended := make(chan struct{}) // a listener that is not refused ends at once: the test fails, it does not hang
 		close(ended)
@@ -199,7 +199,7 @@ func TestASharedCodexWhosePaneCannotBeToldIsRefused(t *testing.T) {
 			if got := ownCursors(e, "lane-a"); slices.Contains(got, own) || slices.Contains(got, foreign) {
 				t.Errorf("%s: a cursor of a pane it was not told: %q", item.name, got)
 			}
-			e.ps.setRow(6400, nil)
+			e.ps.setRow(9006400, nil)
 			e.ps.deaf = false
 		}
 	})
@@ -213,32 +213,32 @@ func TestOnlyASharedAppServersCommandLosesItsPaneVariable(t *testing.T) {
 		for _, item := range []struct {
 			name    string
 			shared  bool
-			rows    map[int64]processRow // above the command (its parent is 6101); its pane's program is 4242
+			rows    map[int64]processRow // above the command (its parent is 9006101); its pane's program is 9004242
 			unasked bool                 // the processes alone tell
 		}{
-			{"an embedded Codex", false, map[int64]processRow{6101: {codexPID, 6101, codexPID, 990, "zsh -c lane"},
-				codexPID: {4242, codexPID, codexPID, 850, "codex --no-daemon"}}, true},
-			{"an embedded Codex by its default", false, map[int64]processRow{6101: {codexPID, 6101, codexPID, 990, "zsh -c lane"},
-				codexPID: {4242, codexPID, codexPID, 850, "codex"}}, true},
-			{"another harness", false, map[int64]processRow{6101: {4242, 6101, 6101, 990, "claude"}}, true},
-			{"a harness that is no Codex below one that serves it", false, map[int64]processRow{6101: {6102, 6101, 6101, 990, "claude"},
-				6102: {4242, 6102, 6102, 980, "codex mcp-server"}}, true},
-			{"a program's own app-server in the pane", false, map[int64]processRow{6101: {6102, 6101, 6101, 990, "zsh -c lane"},
-				6102: {6103, 6102, 6102, 980, "codex app-server"}, 6103: {4242, 6103, 6103, 970, "nvim"}}, false},
-			{"a pane whose multiplexer a Codex started", false, map[int64]processRow{6101: {4242, 6101, 6101, 990, "claude"},
-				4242: {6102, 4242, 6101, 800, "zsh"}, 6102: {appServerPID, 6102, -1, 780, "rex server"},
+			{"an embedded Codex", false, map[int64]processRow{9006101: {codexPID, 9006101, codexPID, 990, "zsh -c lane"},
+				codexPID: {9004242, codexPID, codexPID, 850, "codex --no-daemon"}}, true},
+			{"an embedded Codex by its default", false, map[int64]processRow{9006101: {codexPID, 9006101, codexPID, 990, "zsh -c lane"},
+				codexPID: {9004242, codexPID, codexPID, 850, "codex"}}, true},
+			{"another harness", false, map[int64]processRow{9006101: {9004242, 9006101, 9006101, 990, "claude"}}, true},
+			{"a harness that is no Codex below one that serves it", false, map[int64]processRow{9006101: {9006102, 9006101, 9006101, 990, "claude"},
+				9006102: {9004242, 9006102, 9006102, 980, "codex mcp-server"}}, true},
+			{"a program's own app-server in the pane", false, map[int64]processRow{9006101: {9006102, 9006101, 9006101, 990, "zsh -c lane"},
+				9006102: {9006103, 9006102, 9006102, 980, "codex app-server"}, 9006103: {9004242, 9006103, 9006103, 970, "nvim"}}, false},
+			{"a pane whose multiplexer a Codex started", false, map[int64]processRow{9006101: {9004242, 9006101, 9006101, 990, "claude"},
+				9004242: {9006102, 9004242, 9006101, 800, "zsh"}, 9006102: {appServerPID, 9006102, -1, 780, "rex server"},
 				appServerPID: {1, appServerPID, -1, 700, server}}, false},
-			{"the shared app-server", true, map[int64]processRow{6101: {appServerPID, 6101, -1, 990, "zsh -c lane"},
-				appServerPID: {1, appServerPID, -1, 700, server}, codexPID: {4242, codexPID, codexPID, 850, "codex"}}, false},
-			{"the shared app-server below a pane's program", true, map[int64]processRow{6101: {appServerPID, 6101, -1, 990, "zsh -c lane"},
+			{"the shared app-server", true, map[int64]processRow{9006101: {appServerPID, 9006101, -1, 990, "zsh -c lane"},
+				appServerPID: {1, appServerPID, -1, 700, server}, codexPID: {9004242, codexPID, codexPID, 850, "codex"}}, false},
+			{"the shared app-server below a pane's program", true, map[int64]processRow{9006101: {appServerPID, 9006101, -1, 990, "zsh -c lane"},
 				appServerPID: {codexPID, appServerPID, -1, 860, "codex -c a=b app-server --listen=unix://"},
-				codexPID:     {4242, codexPID, codexPID, 850, "codex"}}, false},
+				codexPID:     {9004242, codexPID, codexPID, 850, "codex"}}, false},
 		} {
 			for pid := range e.ps.rows {
 				e.ps.setRow(pid, nil)
 			}
-			e.ps.setRow(4242, &processRow{1, 4242, codexPID, 800, "-zsh"})
-			e.ps.setRow(self, &processRow{6101, 6101, -1, 1000, "lane status"})
+			e.ps.setRow(9004242, &processRow{1, 9004242, codexPID, 800, "-zsh"})
+			e.ps.setRow(self, &processRow{9006101, 9006101, -1, 1000, "lane status"})
 			for pid, row := range item.rows {
 				e.ps.setRow(pid, &row)
 			}
@@ -272,7 +272,7 @@ func TestOnlyASharedAppServersCommandLosesItsPaneVariable(t *testing.T) {
 func TestACommandToldItsCallerIsNotAskedForItsPane(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		codexCaller(t, e, "t-1")
-		e.ps.setRow(6400, &processRow{6399, 6400, 6400, 840, "codex resume"})
+		e.ps.setRow(9006400, &processRow{9006399, 9006400, 9006400, 840, "codex resume"})
 		for _, item := range []struct {
 			name, command string
 			listener      bool

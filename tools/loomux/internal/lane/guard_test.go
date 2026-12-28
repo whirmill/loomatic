@@ -37,7 +37,7 @@ func TestAnArmedWaitOtherStatesAndOtherPanesStaySilent(t *testing.T) {
 	if told := s.fire("w1:p4", "blocked", ""); len(told) != 0 {
 		t.Fatal(told)
 	}
-	s.record("fix-auth", ".pid", map[string]any{"pid": 999999, "until_file": nil})
+	s.record("fix-auth", ".pid", map[string]any{"pid": 9999999, "until_file": nil})
 	if told := s.fire("w1:p4", "blocked", ""); len(told) != 1 {
 		t.Fatal("a dead wait counted", told)
 	}

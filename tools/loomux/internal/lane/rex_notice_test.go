@@ -258,7 +258,7 @@ func TestTheRexBlocksTerminalIsItsProgramsOrTheOutermostUpTheChain(t *testing.T)
 		{anchorOf(7374, nested, 0), [2]any{"/dev/ttys003", 77471}},
 		{anchorOf(7374, nested, 77471), [2]any{"/dev/ttys003", 77471}},
 		{anchorOf(7374, nested, 80795), nil},
-		{anchorOf(7374, nested, 4242), nil},
+		{anchorOf(7374, nested, 9004242), nil},
 		{anchorOf(40, table, 30), nil},
 		{anchorOf(20, map[int]shared.Process{20: process(10, "pts/3", start)}, 0), [2]any{"/dev/pts/3", 20}},
 		{ancestorTerminal(40, map[int]shared.Process{40: process(30, "??", ""), 30: process(1, "-", ""), 1: process(0, "?", "")}), nil},
@@ -365,7 +365,7 @@ func TestOnlyARexTerminalCallerGetsATerminalNotice(t *testing.T) {
 	}{
 		{with(map[string]string{"TERM_PROGRAM": "rex"}), `{"child": {"pid": 7}}`, "/dev/ttys042"},
 		{rex, "", "/dev/ttys042"}, {with(ssh), "", ""}, {with(ssh), `{"child": {"pid": 7}}`, "/dev/ttys042"},
-		{rex, `{"child": {"pid": 4242}}`, ""},
+		{rex, `{"child": {"pid": 9004242}}`, ""},
 	} {
 		noticeEnv(t, test.extra)
 		os.Remove(tmp + "/rex.args")
@@ -407,7 +407,7 @@ func TestARememberedTerminalWhoseAnchorStartedAtAnotherTimeGetsNothing(t *testin
 	fake := t.TempDir()
 	writeScript(t, fake+"/ps", "#!/bin/sh\necho '"+strings.TrimPrefix(terminal.path, "/dev/")+" "+started+"'\n")
 	t.Setenv("PATH", fake+":"+os.Getenv("PATH"))
-	for _, anchor := range []string{"4242 Mon Jan  1 00:00:00 2001", "4242 Mon Dec  7 09:00:01 2026"} {
+	for _, anchor := range []string{"9004242 Mon Jan  1 00:00:00 2001", "9004242 Mon Dec  7 09:00:01 2026"} {
 		t.Setenv("LOOMUX_NOTICE_TTY", terminal.path)
 		t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", anchor)
 		if shared.TerminalNotice("to a reused pid") {
@@ -417,7 +417,7 @@ func TestARememberedTerminalWhoseAnchorStartedAtAnotherTimeGetsNothing(t *testin
 	if shown := terminal.shown(500 * time.Millisecond); len(shown) != 0 {
 		t.Errorf("%q", shown)
 	}
-	t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", "4242 "+started)
+	t.Setenv("LOOMUX_NOTICE_TTY_ANCHOR", "9004242 "+started)
 	if !shared.TerminalNotice("to the anchor's block") ||
 		!bytes.Contains(terminal.shown(5*time.Second), []byte("\x1b]9;to the anchor's block\x07")) {
 		t.Error("not shown to the anchor's block")
@@ -494,7 +494,7 @@ func runPtyProbe(t *testing.T, text string, remember bool, tool, rex string) ([]
 		"cat \"$PROBE_REX_ANSWER\"\n")
 	answer := probe + "/answer.json"
 	if rex == "other" {
-		writeScript(t, answer, `{"child": {"pid": 999999}}`)
+		writeScript(t, answer, `{"child": {"pid": 9999999}}`)
 	}
 	var environ []string
 	dropped := map[string]bool{"LOOMUX_NOTICE_TTY": true, "LOOMUX_NOTICE_TTY_ANCHOR": true, "HERDR_ENV": true,

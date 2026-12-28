@@ -58,7 +58,7 @@ func inAgy(t *testing.T, e *engine) *agySent {
 	for name, value := range agyValues {
 		t.Setenv(name, value)
 	}
-	e.ps.setRow(int64(os.Getppid()), &processRow{4242, 0, 0, 900, "/home/u/.local/bin/agy --dangerously-skip-permissions"})
+	e.ps.setRow(int64(os.Getppid()), &processRow{9004242, 0, 0, 900, "/home/u/.local/bin/agy --dangerously-skip-permissions"})
 	gone := make(chan struct{})
 	anyExited = func(...liveProcess) <-chan struct{} { return gone } // restored with the engine's
 	e.unblock(func() { close(gone) })
@@ -258,17 +258,17 @@ func TestAnAgyListenerIsOnlyForAnAgyInItsOwnPane(t *testing.T) {
 		}{
 			{"no variable of agy's", func() { os.Unsetenv(agyConversation) }, ""},
 			{"no conversation's name", func() { t.Setenv(agyConversation, "--as-user") }, "ANTIGRAVITY_CONVERSATION_ID names no conversation"},
-			{"a Claude that agy started", row("/home/u/.local/bin/claude", 6400), ""},
-			{"a Codex that agy started", row("node /opt/bin/codex --no-daemon", 6400), ""},
-			{"a managed Pi that agy started", row(managedPi, 6400), ""},
-			{"a managed Pi that inherited them", row(managedPi, 4242), ""},
-			{"a Pi under node with a flag", row("node --no-warnings /opt/bin/pi", 6400), ""},
-			{"a shell that inherited them", row("-zsh", 4242), "no agy runs above this command"},
+			{"a Claude that agy started", row("/home/u/.local/bin/claude", 9006400), ""},
+			{"a Codex that agy started", row("node /opt/bin/codex --no-daemon", 9006400), ""},
+			{"a managed Pi that agy started", row(managedPi, 9006400), ""},
+			{"a managed Pi that inherited them", row(managedPi, 9004242), ""},
+			{"a Pi under node with a flag", row("node --no-warnings /opt/bin/pi", 9006400), ""},
+			{"a shell that inherited them", row("-zsh", 9004242), "no agy runs above this command"},
 			{"an agy elsewhere", row("agy", 1), fmt.Sprintf("your agy (pid %d) does not run in the pane named as yours (%s)", agy, e.fake.Own)},
 		} {
 			t.Setenv(agyConversation, agyValues[agyConversation])
-			row("agy", 4242)()
-			e.ps.setRow(6400, &processRow{4242, 0, 0, 850, "agy"})
+			row("agy", 9004242)()
+			e.ps.setRow(9006400, &processRow{9004242, 0, 0, 850, "agy"})
 			item.change()
 			code, out, errs := e.start(checks, fmt.Sprint("lane-", index), "--kind", "claude")
 			if code != 0 || strings.Contains(out, "agy listener: ") != (item.says != "") || !strings.Contains(out, item.says) ||
@@ -282,7 +282,7 @@ func TestAnAgyListenerIsOnlyForAnAgyInItsOwnPane(t *testing.T) {
 				t.Errorf("%s, asked for: %d %q %q: started %q", item.name, code, out, errs, *argvs)
 			}
 		}
-		row("agy", 4242)()
+		row("agy", 9004242)()
 		if code, out, errs := e.run("subscribe", "--mine", "--agy", "--as", "w9:p9"); code != 1 || out != "" || len(*argvs) != 0 ||
 			!strings.Contains(errs, "refused: a listener for another caller's pane (w9:p9; yours: "+e.fake.Own+")") ||
 			exists(agyKept.recordPath(e.fake.Own)) {
@@ -326,8 +326,8 @@ func TestAnAgyListenerThatCannotServeIsRefused(t *testing.T) {
 		e.ps.deaf = true
 		check("ps does not answer")
 		e.ps.deaf = false
-		e.ps.setRow(4242, nil)
-		check("no process 4242 (the program of your pane")
+		e.ps.setRow(9004242, nil)
+		check("no process 9004242 (the program of your pane")
 		for _, item := range []struct{ argv, says string }{
 			{"--json", "--json is of what a listener writes"}, {"--codex-thread t-1", "--codex-thread is a Codex listener's"},
 			{"--generation g-1", "need --consumer-pid"}, {"--supervise", "need --consumer-pid"}, {"--consumer-pid 1", "must be the pid"},
@@ -451,15 +451,15 @@ func TestAnAgyOutsideItsCallersPaneNeverTakesThatPanesListener(t *testing.T) {
 				t.Errorf("%s: marker %q, want %q; pushed %q", when, fileText(marker), kept, sent.all())
 			}
 		}
-		e.ps.setRow(6002, &processRow{4242, 6002, 6002, 860, "claude"})
-		e.ps.setRow(4242, &processRow{1, 4242, 6002, 800, "zsh"})
+		e.ps.setRow(9006002, &processRow{9004242, 9006002, 9006002, 860, "claude"})
+		e.ps.setRow(9004242, &processRow{1, 9004242, 9006002, 800, "zsh"})
 		check("another harness there", "")
-		e.ps.setRow(4242, &processRow{1, 4242, 4242, 800, "zsh"})
+		e.ps.setRow(9004242, &processRow{1, 9004242, 9004242, 800, "zsh"})
 		check("only a shell there", "")
 		if exists(lock) {
 			t.Error("refused, yet it took the pane's lock")
 		}
-		e.ps.setRow(4242, &processRow{1, 4242, 6002, 800, "zsh"})
+		e.ps.setRow(9004242, &processRow{1, 9004242, 9006002, 800, "zsh"})
 		marked(t, e) // that harness's own listener, which holds the pane's lock
 		_, release, err := claim(lock)
 		if err != nil {
