@@ -506,11 +506,22 @@ func Render(repoRoot, home string, preserveUnmanaged, dryRun bool) (string, erro
 	PreserveRuntimeState(rendered, existing)
 	// Root-only orchestration is managed policy: no overlay reactivates native children, nor native memories.
 	for _, entry := range billing.CodexRootOnly {
-		table := rendered
+		table, name := rendered, entry.Path[len(entry.Path)-1]
 		for _, part := range entry.Path[:len(entry.Path)-1] {
-			table = py.Dict(table.SetDefault(part, py.NewObject()))
+			if !entry.Drop {
+				table = py.Dict(table.SetDefault(part, py.NewObject()))
+			} else if table, _ = py.AsDict(table.Value(part)); table == nil {
+				break // a dropped setting's table is absent: nothing to remove, and no empty table is written
+			}
 		}
-		table.Set(entry.Path[len(entry.Path)-1], entry.Value)
+		if table == nil {
+			continue
+		}
+		if entry.Drop {
+			table.Delete(name)
+		} else {
+			table.Set(name, entry.Value)
+		}
 	}
 	// User-approved persistent policy wins over stale local plugin overrides.
 	for _, plugin := range []string{"template-creator@openai-primary-runtime"} {

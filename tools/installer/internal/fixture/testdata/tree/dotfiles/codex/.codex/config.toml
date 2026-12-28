@@ -45,7 +45,9 @@ goals = true
 plugins = false
 unified_exec = true
 shell_snapshot = true
-multi_agent = false
+# Native multi-agent stays off through [agents].enabled below; multi_agent_v2 would override it, so it is off too.
+# No features.multi_agent: deprecated since Codex 0.180.0, it only controls the V1 fallback that agents.enabled = false
+# already turns off, and Codex warns at every start while it is set (#626).
 multi_agent_v2 = false
 apps = false
 # Native memories are off: Engram (loomem) is the memory shared with Pi and Claude.
@@ -61,7 +63,10 @@ statsig_gates = false
 generate_memories = false
 use_memories = false
 
+# Native subagents off (root-only orchestration): enabled = false disables every subagent tool, V1's fallback and a
+# model's selected version included, unless features.multi_agent_v2 is on. The budget values below stay inert.
 [agents]
+enabled = false
 max_concurrent_threads_per_session = 9
 max_depth = 1
 

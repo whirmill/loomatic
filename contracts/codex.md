@@ -7,7 +7,7 @@ explicit user decision.
 ## Root-only orchestration
 
 {{common/orchestration.md}}
-multi_agent and multi_agent_v2 are off: no spawn_agent, followup_task or fork.
+agents.enabled and multi_agent_v2 are off: no spawn_agent, followup_task or fork.
 
 {{common/worktrees.md}}
 Use `wt`, never Codex Desktop worktrees.

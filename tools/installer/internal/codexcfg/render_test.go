@@ -271,6 +271,7 @@ memories = true
 statsig_gates = true
 
 [agents]
+enabled = true
 max_depth = 9
 max_threads = 99
 max_concurrent_threads_per_session = 99
@@ -289,7 +290,7 @@ trust_level = "trusted"
 		{[]string{"model"}, "gpt-6.1-terra", "model"}, {[]string{"model_reasoning_effort"}, "high", "effort"},
 		{[]string{"plan_mode_reasoning_effort"}, "high", "plan effort"}, {[]string{"review_model"}, "gpt-6.1-terra", "review model"},
 		{[]string{"personality"}, "none", "personality"}, {[]string{"features", "plugins"}, false, "plugins"},
-		{[]string{"features", "apps"}, false, "apps"}, {[]string{"features", "multi_agent"}, false, "multi_agent"},
+		{[]string{"features", "apps"}, false, "apps"}, {[]string{"agents", "enabled"}, false, "agents.enabled"},
 		{[]string{"features", "goals"}, true, "goals"}, {[]string{"features", "multi_agent_v2"}, false, "multi_agent_v2"},
 		{[]string{"features", "memories"}, false, "memories"}, {[]string{"features", "external_agent_memory_import"}, false, "external_agent_memory_import"},
 		{[]string{"features", "statsig_gates"}, false, "statsig_gates"},
@@ -303,8 +304,9 @@ trust_level = "trusted"
 	for _, key := range []string{"network_access", "shell_environment_policy", "profiles"} {
 		ensure(t, !c.Has(key), "Renderer kept "+key)
 	}
+	// features.multi_agent too (#626): deprecated, agents.enabled = false covers it and Codex warns while it is set.
 	for _, key := range []string{"enable_fanout", "use_agent_identity", "child_agents_md", "plugin_hooks", "rmcp_client",
-		"tool_search_always_defer_mcp_tools"} {
+		"tool_search_always_defer_mcp_tools", "multi_agent"} {
 		ensure(t, !features.Has(key), "Renderer kept features."+key)
 	}
 	for _, key := range []string{"default_subagent_model", "default_subagent_reasoning_effort", "max_threads"} {
@@ -398,7 +400,8 @@ func TestOverlayCanTurnPluginsAppsAndASystemSkillBackOn(t *testing.T) {
 		want[name] = true
 	}
 	ensure(t, reflect.DeepEqual(disabledSkillNames(c), want), "The local overlay could not turn a .system skill back on")
-	ensure(t, get(c, "features", "multi_agent") == false, "Overlay feature merge re-enabled native multi_agent")
+	ensure(t, !py.Dict(c.Value("features")).Has("multi_agent") && get(c, "agents", "enabled") == false &&
+		get(c, "features", "multi_agent_v2") == false, "Overlay feature merge re-enabled native agents")
 }
 
 func TestRailwayCopiesAreDisabledWithoutVendorDeletion(t *testing.T) {
