@@ -463,7 +463,7 @@ lane-event result id=<lane>.<generation>.result.<digest> lane=<lane> machine=loc
   starts meanwhile says `being closed by you` in that lane's `resync`, marked `seen`.
 - The same holds for every state the listener tells, not only `gone` (#604): a dialog, a failure, a quiet lane, a job
   notice or `settled`, judged while its caller's close runs or told after the lane was closed (or started again), is
-  dropped; its files' events (a checkpoint, the result) are not. What a harness already holds stays: Codex queues what it
+  dropped, and told after all if that close fails; its files' events (a checkpoint, the result) are not. What a harness already holds stays: Codex queues what it
   is pushed until its turn ends, so a notice pushed just before a close in that turn comes after it. So the `settled`
   notice of a lane whose result the caller was told names `lane status`, which never fails on a closed lane, not `lane
   read`: that lane is the caller's to close once it accepts the result.
@@ -588,8 +588,9 @@ it wrote on stderr. The command is the listener above ending at its first batch:
   The same session is the same Claude Code session id: `lane start` records a digest of `CLAUDE_CODE_SESSION_ID` (never
   the id) as the start record's `coordinator_session`, and the hook compares the `session_id` of its `SessionStart`
   payload with source `resume` (`--fork-session` makes another session). Only this machine's lanes whose coordinator pane
-  the multiplexer no longer lists count: a pane that lives, or one it cannot tell, is left alone; a lane started before
-  this (no `coordinator_session`) is never reported. Once per lane: what was told is kept in `.rewake-resumed-<session>` in
+  the multiplexer no longer lists count: a pane that lives, or one it cannot tell, is left alone, as is a start still
+  under way or an owner-facing lane; a lane started before this (no `coordinator_session`), or by another harness's
+  session below a Claude Code (`CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID` set), is never reported. Once per lane: what was told is kept in `.rewake-resumed-<session>` in
   the state directory.
 - **Known limits:** like Pi's listener, it has no event for a lane stuck `working`. Interrupting a turn runs no `Stop` hook;
   a wait already armed goes on. A waiter that is killed wakes nobody, and its 240-minute bound ends with it: until the
