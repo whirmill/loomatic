@@ -252,6 +252,11 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 		append(slices.Clone(py.Iter(py.Dict(custom.Value("hooks")).Value("Stop"))), rewakeGroup),
 		"SessionStart", []any{rewakeGroup}, "PostToolUse", []any{py.NewObject("matcher", "^Bash$", "hooks", waits(after))},
 		"PreToolUse", []any{notify.Value("PreToolUse"), guardGroup}, "Notification", []any{notify.Value("Notification")}))
+	statusLine, err := hconfig.StatusLineCommand(home) // the managed status line helper (#542): no status line of the user's
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.Set("statusLine", py.NewObject("type", "command", "command", statusLine))
 	if !py.Equal(first, want) {
 		t.Fatalf("settings %s", py.Repr(first))
 	}

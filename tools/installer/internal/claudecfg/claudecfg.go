@@ -1,13 +1,15 @@
 // Package claudecfg is the exact Claude Code source whitelist and the non-destructive native settings plan (the
 // Python's claude_config.py). The settings merge also owns the root notifier's hook groups, the background-launch
 // guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the asyncRewake groups of `lane rewake` (Stop,
-// SessionStart, PostToolUse), or below RewakeFloor the turn-end guard's Stop group (`lane stop-guard`). A
-// key, rule or hook group the baseline no longer manages stays until the user removes it (docs/cleanup.md).
+// SessionStart, PostToolUse), or below RewakeFloor the turn-end guard's Stop group (`lane stop-guard`), and the status
+// line helper's statusLine (WithStatusLine, #542). A key, rule or hook group the baseline no longer manages stays until
+// the user removes it (docs/cleanup.md).
 package claudecfg
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -179,6 +181,9 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p
 	if err != nil {
 		return nil, err
 	}
+	if merged, err = WithStatusLine(merged, home, nil); err != nil {
+		return nil, err
+	}
 	desired, err := hconfig.HarnessFileWrites(repo, home, harness.Claude, pairs)
 	if err != nil {
 		return nil, err
@@ -319,3 +324,50 @@ func lookup(environ paths.Environ, key string) (string, bool) {
 
 // expandUser is Path.expanduser for ~ and ~/...
 func expandUser(path string) string { return paths.ExpandUser(path) }
+
+// WithStatusLine is settings with the managed status line helper (#542, hconfig.StatusLineCommand), which records a lane's
+// rate-limit windows for its quota markers; report (nil: hconfig.ReportEditedHook) says what it did to the user's own
+// status line, or why it left it alone. Without a statusLine it writes the managed one, which prints nothing. A user's
+// own command status line is chained after the helper (hconfig.ChainedStatusLine): its command kept as written, its
+// other keys (padding, refreshInterval) untouched, its input, output and exit status unchanged; a chain an earlier sync
+// wrote is taken back from its command and written again. A statusLine of another shape, or a command that names the
+// helper in a form no sync wrote, is left exactly as it is and reported: the quota markers then read Claude's message
+// only.
+func WithStatusLine(settings *py.Object, home string, report func(string)) (*py.Object, error) {
+	if report == nil {
+		report = hconfig.ReportEditedHook
+	}
+	alone, err := hconfig.StatusLineCommand(home)
+	if err != nil {
+		return nil, err
+	}
+	prefix, suffix, err := hconfig.ChainedStatusLine(home)
+	if err != nil {
+		return nil, err
+	}
+	result := py.DeepCopy(settings).(*py.Object)
+	if !result.Has("statusLine") {
+		return result.Set("statusLine", py.NewObject("type", "command", "command", alone)), nil
+	}
+	current, ok := py.AsDict(result.Value("statusLine"))
+	command, isText := py.Get(current, "command").(string)
+	leftAlone := "Claude statusLine: %s; left as it is, so lane quota markers read Claude's limits from its messages " +
+		"only (docs/claude-code.md, status line)"
+	switch {
+	case !ok || !py.Equal(current.Value("type"), "command") || !isText || strings.TrimSpace(command) == "":
+		report(fmt.Sprintf(leftAlone, "not a command status line"))
+		return result, nil
+	case command == alone:
+		return result, nil
+	case strings.HasPrefix(command, prefix) && strings.HasSuffix(command, suffix) &&
+		len(command) >= len(prefix)+len(suffix):
+		return result, nil // the chain this sync writes, the user's command inside it as they left it
+	case strings.Contains(command, hconfig.StatusLineArgs):
+		report(fmt.Sprintf(leftAlone, "its command runs the status line helper in a form no sync wrote"))
+		return result, nil
+	}
+	report("Claude statusLine: your status line command now runs after the lane status line helper, which passes it " +
+		"Claude Code's input unchanged (its output stays yours; docs/claude-code.md, status line)")
+	result.Set("statusLine", current.Copy().Set("command", prefix+command+suffix))
+	return result, nil
+}

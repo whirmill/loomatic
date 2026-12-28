@@ -432,6 +432,41 @@ func stopGuardGate(loomux string) string {
 		`"${XDG_STATE_HOME:-$HOME/.local/state}/lane/$LOOMATIC_LANE/.meta/lane.json" 2>/dev/null; }`
 }
 
+// StatusLineArgs is how Claude Code's status line runs the managed status line helper (#542, loomux's claudestatus): it
+// records a lane's rate-limit windows and prints nothing.
+const StatusLineArgs = "--as=claude-status-line"
+
+// statusLineGate is the shell test the status line passes before it runs loomux: inside a lane (the helper records only
+// for a lane's own Claude Code) and the binary installed.
+func statusLineGate(loomux string) string {
+	return `[ -n "` + LaneSet + `" ] && ` + executable(loomux)
+}
+
+// StatusLineCommand is Claude Code's managed status line (#542) when the user has none of their own: in a lane, the
+// helper records the lane's rate-limit windows from its input and prints nothing, so the status line stays blank; outside
+// a lane, or without loomux, nothing runs. It always exits 0.
+func StatusLineCommand(home string) (string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", err
+	}
+	return statusLineGate(paths[0]) + ` && '` + paths[0] + `' ` + StatusLineArgs + ` 2>/dev/null; exit 0`, nil
+}
+
+// ChainedStatusLine is (the prefix, the suffix) that chain the user's own status line command after the managed helper
+// (#542): prefix + user + suffix. In a lane the helper (--tee) copies its input to the user's command byte for byte and
+// then records; elsewhere, without loomux, or when it fails (an older loomux without the helper), cat does: either way
+// the user's command reads Claude Code's input unchanged, and its output and exit status are the status line's. The
+// user's command stays as written, between the prefix's line and the closing brace: a sync takes it back from there.
+func ChainedStatusLine(home string) (string, string, error) {
+	paths, err := quotedPaths(home, Loomux)
+	if err != nil {
+		return "", "", err
+	}
+	return `{ ` + statusLineGate(paths[0]) + ` && '` + paths[0] + `' ` + StatusLineArgs + ` --tee 2>/dev/null || cat; } | {` +
+		"\n", "\n}", nil
+}
+
 // AgyStopPass is Antigravity's Stop answer that lets the turn end: any decision but `continue` does.
 const AgyStopPass = `{"decision":"allow"}`
 

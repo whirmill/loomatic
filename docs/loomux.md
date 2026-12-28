@@ -679,13 +679,14 @@ runner, harness state reports, notices, no lane guard, Rex hosts) is in
 The binary's name picks the command (a link keeps it), and an internal entry comes as a first argument
 `--as=<entry>`: the job and service runners (`rex-job`, `herdr-job`, `rex-service`, `herdr-service`), the hooks
 (`loomux-notify`: the [root notifier](notify.md)'s harness hooks and its sender; `lane-session`: a lane's own Codex or
-agy session; `bg-guard`: Claude Code's background-launch guard and, for every harness, the lane guard; `lane-runner`: the Rex lane runner; the Herdr
+agy session; `claude-status-line`: the managed Claude Code status line helper, which records a Claude lane's rate-limit windows
+([claude-code.md](claude-code.md#managed-surface), #542); `bg-guard`: Claude Code's background-launch guard and, for every harness, the lane guard; `lane-runner`: the Rex lane runner; the Herdr
 plugins' entries) and `provider-smoke` (the runtime probe's
 read-only provider calls). Its packages: `dispatch` (the backend choice and `loomux hosts`, the
 [machine registry](#machine-registry)), `provider` (the Rex and Herdr providers, the one Rex CLI client: which `rex` to
 run, `--autostart=false`, REX_BLOCK/REX_SESSION stripped on explicit block targets, bounded tracked calls and the event
 stream; the Herdr library), `job` and `service` (the backend-neutral cores), `entries` (their Rex and Herdr runners),
-`lane` (the lane engine, with its Herdr and Rex backends), `lanesession`, `bgguard` (Claude Code's
+`lane` (the lane engine, with its Herdr and Rex backends), `lanesession`, `claudestatus`, `bgguard` (Claude Code's
 [background-launch guard](#background-launches)), `heavy` (the `lane-heavy` slot limiter), `notify`, `gitff`
 (`git-ff-default`), `autoname`, `shared` (atomic state files, SSH to a saved machine and its ControlMaster policy, a
 remote's `host/owner/repo` key, the exit-69 refusal, Rex notices on the caller's terminal, the backends' capabilities

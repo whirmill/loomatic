@@ -1099,7 +1099,14 @@ effort = "high"
   snapshot, each window at `used_percent` 100 a limit (`window_minutes`: a day at most a window, a week weekly, else
   monthly) until its `resets_at`. agy: `agy usage --json` (per model group a `5h` and a `weekly` bucket, spent at
   `remaining_fraction` 0, until its `reset_time`), the lane's `--model` placed in the one group whose description lists
-  its `agy models` name (with or without its effort). Each spent limit is recorded with the reset the source states,
+  its `agy models` name (with or without its effort). Claude (#542): the rate-limit record the managed status line helper
+  writes for the lane's own Claude Code (`<state dir>/<lane>/.meta/rate-limits.json`, [its status line](claude-code.md#managed-surface)),
+  each window at `used_percentage` 100 or more a limit (`five_hour` a window, `seven_day` weekly) until its `resets_at`.
+  Claude Code writes its status line at each answer, so its record may be older than the failure: the message's own
+  limit stays beside the record's, with the reset its template states (the later of the two holds: never earlier than
+  the message says) or held until cleared when the record shows no spent limit of the message's class (a weekly message
+  beside a spent `five_hour` only), and a record of another start of the lane (its `generation`), dated after now, or
+  showing no spent window (stale) leaves the message to the templates alone. Each spent limit is recorded with the reset the source states,
   held exactly until then (no minimum, never a duration from the exhaustion), the later of two winning; a reset already
   past is no spent limit, one beyond its own window (plus 2 min) is inconsistent. A snapshot counts only whole: one
   window or bucket that cannot be read or is inconsistent voids the others' resets (never held only until a shorter
@@ -1107,19 +1114,22 @@ effort = "high"
   the same group lists (`shared_from` names the failed route): agy's own description says a group's models share its
   buckets. A source **missing or unreadable** (no session recorded, no
   `rate_limits` in it, a session file of another session, agy not on PATH, a failed or unexpected `agy usage --json` or
-  `agy models`, a model no group lists, a lane without `--model`) leaves the message to the templates above; a source
+  `agy models`, a model no group lists, a lane without `--model`; Claude's record missing, of another start, without
+  a spent window, or a window without `resets_at`) leaves the message to the templates above; a source
   **read but contradicting the message** (no spent limit: stale, or a reset beyond its window: inconsistent) holds the
   route until cleared, loudly, its message kept, the `how` saying why, as its own limit class `source-hold`: no
   message's reset or short window lifts it, only `lane quota clear` or a newer read of the same source that states a
   reset, newer by when what it says was true (`observed`: Codex's snapshot timestamp, agy's read time; a Codex
   snapshot without a readable timestamp lifts none), so an older snapshot read later never lifts it. The marker's `structured` field says which (`read`, `missing`, `closed`, with why). Each command agy runs
   here is bounded to 30 s, its process group killed at the timeout.
-- **Known limits (fail closed)** (#480, #514): what no structured source covers holds as the templates above say,
+- **Known limits (fail closed)** (#480, #514, #542): what no structured source covers holds as the templates above say,
   otherwise until cleared:
-  - **Claude**: its status line input carries `rate_limits.five_hour` and `seven_day` (absolute `resets_at`), but
-    reading it needs a managed status-line helper, a new hook ([principle 2](principles.md), the owner's decision);
-    until then Claude's resets come from its message only, and its separate weekly Fable bucket appears in no
-    structured source.
+  - **Claude**: its record is only as recent as the status line's last run (each answer), and only a claude.ai
+    subscription's status line carries `rate_limits`; a lane whose status line is not the managed one (a `statusLine`
+    sync leaves alone, [claude-code.md](claude-code.md#managed-surface)) or whose Claude Code has not answered yet has
+    no record, and its resets come from its message only. That a spent window reads `used_percentage` 100 is Claude
+    Code's documented range (0 to 100), not yet seen in a recorded quota failure: a record that shows less leaves the
+    message to the templates. Its separate weekly Fable bucket appears in no structured source.
   - **Pi**: no provider of Pi's records a structured usage source lane can read without a new tool; its quota errors
     state no reset in a listed form and hold until cleared.
   - **Codex**: a seat whose session records no `rate_limits` (the owner: not every plan's), and a failure before
