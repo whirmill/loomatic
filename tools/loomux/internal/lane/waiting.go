@@ -197,6 +197,19 @@ func tell(view *View, kind string, fields *jsonvalue.Object) {
 // Finished is the result line there: let the lane finish its turn, then report (and close).
 func Finished(view *View, lane, path string, marker *jsonvalue.Object, note string, closeOnDone bool,
 	reported map[string]bool, snapshot *jsonvalue.Object, seen *jsonvalue.Object) (string, error) {
+	return finish(view, lane, path, marker, note, closeOnDone, false, reported, snapshot, seen)
+}
+
+// finishTold is a wait --close-on-done on a lane whose result of this send its caller was told already (a listener or
+// a wait before, often while the lane was still working: a harness writes its RESULT: line before its turn ends): let
+// it settle, then close it at RESULT: done, without telling the result again.
+func finishTold(view *View, lane, path string, marker *jsonvalue.Object, note string, snapshot *jsonvalue.Object,
+	seen *jsonvalue.Object) (string, error) {
+	return finish(view, lane, path, marker, note, true, true, nil, snapshot, seen)
+}
+
+func finish(view *View, lane, path string, marker *jsonvalue.Object, note string, closeOnDone, told bool,
+	reported map[string]bool, snapshot *jsonvalue.Object, seen *jsonvalue.Object) (string, error) {
 	if seen == nil {
 		line, sha := ReadResult(path)
 		seen = jsonvalue.NewObject("line", strOrNone(line), "sha256", strOrNone(sha))
@@ -217,6 +230,9 @@ func Finished(view *View, lane, path string, marker *jsonvalue.Object, note stri
 		line, sha = textOf(seen.Value("line")), textOf(seen.Value("sha256"))
 	}
 	line = orDefault(line, "RESULT:")
+	if told && sha != textOf(seen.Value("sha256")) {
+		told = false // the lane rewrote its result while it settled: a new one, told as any
+	}
 	var after string
 	switch {
 	case state != "":
@@ -228,7 +244,9 @@ func Finished(view *View, lane, path string, marker *jsonvalue.Object, note stri
 		after = fmt.Sprintf(" The lane state is unknown (%s).", orDefault(failure, "None"))
 	}
 	again := ""
-	if view.DeliveredElsewhere(sha) {
+	if told {
+		again = " (told to you before: not given again)"
+	} else if view.DeliveredElsewhere(sha) {
 		again = " (already delivered before: given again)"
 	}
 	message := fmt.Sprintf("%s lane %s: %s ends with %s%s.%s%s %s", MuxLabel(), lane, path, jsonvalue.Quote(cut(line,
@@ -249,9 +267,27 @@ func Finished(view *View, lane, path string, marker *jsonvalue.Object, note stri
 	} else if failure == "timeout" {
 		settled = "working"
 	}
-	fields := jsonvalue.NewObject("line", line, "sha256", strOrNone(sha), "file", path, "state", settled,
-		"checkpoints", nilObject(counts), "reported", nilSet(reported))
-	tell(view, "result", fields)
+	if told {
+		// the result is the caller's already: its settle (once per send, as a listener's), or the checkpoints printed
+		// here; a lane that did not settle is left working with no wait (no settle told)
+		known := ReportedOf(marker)
+		switch {
+		case state == "idle" || state == "done":
+			known["settled"] = true
+			tell(view, "settled", jsonvalue.NewObject("state", state, "checkpoints", nilObject(counts),
+				"reported", nilSet(known)))
+		case counts != nil:
+			tell(view, "checkpoint", jsonvalue.NewObject("texts", texts, "state", orDefault(textOf(settled), "unknown"),
+				"checkpoints", counts, "reported", nilSet(known)))
+		}
+		if state != "idle" && state != "done" && state != "blocked" {
+			LeftWorking = true
+		}
+	} else {
+		fields := jsonvalue.NewObject("line", line, "sha256", strOrNone(sha), "file", path, "state", settled,
+			"checkpoints", nilObject(counts), "reported", nilSet(reported))
+		tell(view, "result", fields)
+	}
 	if closeOnDone {
 		switch {
 		case state == "unknown":
@@ -264,6 +300,11 @@ func Finished(view *View, lane, path string, marker *jsonvalue.Object, note stri
 				closeMessage = fmt.Sprintf("%s: close failed (%s)", lane, errText(err))
 			}
 			message += " --close-on-done: " + closeMessage
+		case !DoneLine.MatchString(line):
+			message += " --close-on-done: left open (its result is not RESULT: done)."
+		case state == "" && failure == "timeout":
+			message += fmt.Sprintf(" --close-on-done: left open: still working %d min after its RESULT: done; stop "+
+				"it, or close it with %s close %s --force once you accept it.", SettleMS/60_000, Tool, lane)
 		default:
 			message += " --close-on-done: left open (not RESULT: done on an idle lane)."
 		}
@@ -404,6 +445,19 @@ func waitRound(lane string, minutes float64, timeout int, note string, closeOnDo
 			return "", true, nil
 		}
 		return done(Finished(view, lane, resultFile, marker, note, closeOnDone, nil, snapshot, seen))
+	}
+	// --close-on-done on a result of this send the caller was told already (`RESULT: done (lane working)`, then a
+	// refused close): no outcome of the tracker would end on it (a told result, a settle once per send), so it waits
+	// here for the lane to settle and closes it
+	if closeOnDone && resultFile != "" {
+		if line, sha := ReadResult(resultFile); line != "" && !BeforeSend(marker, sha) &&
+			jsonvalue.Eq(sha, prior.Value("sha256")) {
+			if !settled() {
+				return "", true, nil
+			}
+			return done(finishTold(view, lane, resultFile, marker, note, snapshot,
+				jsonvalue.NewObject("line", line, "sha256", sha)))
+		}
 	}
 	// A reloaded round's resume guard is the followed tracker's (Herdr keeps no LookTime), never the resume phase
 	// below: that one sees the lane's state only, not its record, results or checkpoints, and before the submission

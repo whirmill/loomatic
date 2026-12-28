@@ -44,14 +44,15 @@ func TestStatusFlagsOnlyWhatTheCoordinatorWasNotTold(t *testing.T) {
 	}
 	row := l.onlyRow()
 	text := l.lane([]string{"status"}).stdout
-	if _, has := row["told"]; joinedOf(row["marks"]) != "" || joinedOf(row["owed"]) != "" || has || strings.Contains(text, "UNACKED") ||
-		strings.Contains(text, "not told yet") {
+	// told: nothing owed, only DONE, NOT CLOSED (an idle lane whose told RESULT: done still waits for its close)
+	if _, has := row["told"]; joinedOf(row["marks"]) != DoneNotClosed || joinedOf(row["owed"]) != "" || has ||
+		strings.Contains(text, "UNACKED") || strings.Contains(text, "not told yet") {
 		t.Fatal(row)
 	}
 	if read := l.lane([]string{"result", "lane-t"}); read.code != 0 {
 		t.Fatal(read)
 	}
-	if row = l.onlyRow(); joinedOf(row["marks"]) != "" || joinedOf(row["owed"]) != "" {
+	if row = l.onlyRow(); joinedOf(row["marks"]) != DoneNotClosed || joinedOf(row["owed"]) != "" {
 		t.Fatal(row)
 	}
 	os.WriteFile(result, []byte("more\nRESULT: done\n"), 0o644)

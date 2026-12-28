@@ -145,8 +145,10 @@ func closePane(name, recorded string, check func() error, force bool) (string, e
 		return "", err
 	}
 	if status == "working" && !force {
-		return "", Fail("still working; stop it, or close it with %s close %s --wait (Claude Code: "+
-			"run_in_background), or with --force to stop it now", Tool, name)
+		return "", Fail("still working; stop it, or close it with %s close %s --wait, or with --force to stop it "+
+			"now; a harness writes its result before its turn ends: once you accept its RESULT: done, %s wait %s "+
+			"--close-on-done closes it when it settles (as its own background command; Claude Code: run_in_background)",
+			Tool, name, Tool, name)
 	}
 	if unsettled(status) && !force {
 		return "", Fail("its state is %s (not idle, done or blocked: it may still work): inspect it (%s read %s), "+
