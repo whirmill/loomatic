@@ -6,7 +6,8 @@
 // loomux-service run either backend's entry in this process. An internal entry comes as a first argument
 // --as=<entry>: the runners (rex-job, herdr-job, rex-service, herdr-service), which is how a runner re-runs this
 // binary, and the hooks (loomux-notify: the notifier's harness hooks and its detached
-// sender; lane-session: the lane session hook; bg-guard: Claude Code's background-launch guard; herdr-autoname: the
+// sender; lane-session: the lane session hook; claude-status-line: the managed Claude Code status line helper (#542);
+// bg-guard: Claude Code's background-launch guard; herdr-autoname: the
 // autoname Herdr plugin; lane-runner: the Rex lane runner; herdr_laneguard: the laneguard Herdr plugin;
 // provider-smoke: the runtime probe's read-only provider calls).
 // One binary keeps the launchers, runners and hooks one install, one version.
@@ -23,6 +24,7 @@ import (
 
 	"github.com/whirmill/loomatic/tools/loomux/internal/autoname"
 	"github.com/whirmill/loomatic/tools/loomux/internal/bgguard"
+	"github.com/whirmill/loomatic/tools/loomux/internal/claudestatus"
 	"github.com/whirmill/loomatic/tools/loomux/internal/dispatch"
 	"github.com/whirmill/loomatic/tools/loomux/internal/entries"
 	"github.com/whirmill/loomatic/tools/loomux/internal/gitff"
@@ -75,6 +77,8 @@ func run(args []string) int {
 		return notify.Main(argv, notify.Deps{})
 	case lanesession.Entry: // the lane session hook (lane_session.py)
 		return lanesession.Main(argv, lanesession.Deps{})
+	case claudestatus.Entry: // the managed Claude Code status line helper (#542)
+		return claudestatus.Main(argv, claudestatus.Deps{})
 	case bgguard.Entry: // Claude Code's background-launch guard (PreToolUse on Bash)
 		return bgguard.Main(argv, bgguard.Deps{})
 	case autoname.Entry: // the autoname Herdr plugin's hook

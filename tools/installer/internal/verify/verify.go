@@ -58,13 +58,14 @@ type Deps struct {
 var (
 	harnessConfig = []string{engine + "hconfig/", engine + "harness/"}
 	// laneEngine is the lane engine `lane` runs and the packages it imports, with the one binary's entry (#310).
-	laneEngine = append(loomuxPackages("lane", "lanesession", "heavy", "job", "provider", "pty", "shared"), jsonValues)
+	laneEngine = append(loomuxPackages("lane", "lanesession", "claudestatus", "heavy", "job", "provider", "pty", "shared"),
+		jsonValues)
 	// muxJob is loomux-job, which Pi's job_wait runs: the dispatcher, the job and service cores, the runners and the
 	// providers they use.
 	muxJob = append(loomuxPackages("dispatch", "job", "service", "entries", "provider", "pty", "shared"), jsonValues)
 	// mux is the mux component's sources both backends' checks cover: not gitff, the fakes or the documentation.
-	mux = append(loomuxPackages("autoname", "dispatch", "entries", "heavy", "job", "lane", "lanesession", "notify",
-		"provider", "pty", "service", "shared", "smoke"), jsonValues, "skills/orchestration/")
+	mux = append(loomuxPackages("autoname", "claudestatus", "dispatch", "entries", "heavy", "job", "lane", "lanesession",
+		"notify", "provider", "pty", "service", "shared", "smoke"), jsonValues, "skills/orchestration/")
 )
 
 // loomuxPackages is the loomux binary's entry (tools/loomux/cmd/loomux/), then the unit's packages named

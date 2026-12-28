@@ -216,16 +216,23 @@ func quotaLimits(lane string, record *jsonvalue.Object, kind, model string, foun
 		return []*jsonvalue.Object{observed(quotaLimit(SourceHold, nil, "held until cleared: "+source.Name+": "+
 			source.Closed, message, at).Set("source", source.Name), source)}, source
 	}
+	until, how := Expiry(kind, found.Source, text, at, found.Class)
 	if source.Missing == "" && len(source.Limits) > 0 {
 		var limits []*jsonvalue.Object
+		covered := false
 		for _, spent := range source.Limits {
-			until := spent.Until
-			limits = append(limits, observed(quotaLimit(spent.Class, &until, "the reset "+source.Name+" states: "+spent.What,
-				"", at).Set("source", source.Name), source))
+			spentUntil := spent.Until
+			limits = append(limits, observed(quotaLimit(spent.Class, &spentUntil, "the reset "+source.Name+" states: "+
+				spent.What, "", at).Set("source", source.Name), source))
+			covered = covered || spent.Class == found.Class
+		}
+		// A source that may predate the failure (Claude's record) never cuts short the reset its message states, nor
+		// drops the message's own limit when it shows none of its class (#542): the later of the two holds.
+		if source.KeepMessage && (until != nil || !covered) {
+			limits = append(limits, quotaLimit(found.Class, until, how, message, at))
 		}
 		return limits, source
 	}
-	until, how := Expiry(kind, found.Source, text, at, found.Class)
 	return []*jsonvalue.Object{quotaLimit(found.Class, until, how, message, at)}, source
 }
 
