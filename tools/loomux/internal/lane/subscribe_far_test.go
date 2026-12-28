@@ -863,13 +863,20 @@ func TestAStreamsLinesNeverInterleaveAndNoneWaitsForThePeer(t *testing.T) {
 			}()
 		}
 		senders.Wait()
-		whole := func() int {
+		whole := func() (lines int, busy, torn bool) {
 			in.mu.Lock()
 			defer in.mu.Unlock()
-			return strings.Count(in.got.String(), "\n")
+			return strings.Count(in.got.String(), "\n"), in.busy, in.torn
 		}
-		if !waitUntil(10*time.Second, func() bool { return whole() >= 31 }) || in.torn {
-			t.Errorf("%d lines, one inside another %v", whole(), in.torn)
+		// every line in, and the last write returned: a line's newline comes before its last piece's time, and the link
+		// never joins its writer (it waits for no peer), so a test that ended on the newline alone would leave the writer
+		// asleep in Write, which ends the bubble in a deadlock (#612)
+		if !waitUntil(10*time.Second, func() bool { lines, busy, _ := whole(); return lines >= 31 && !busy }) {
+			lines, busy, _ := whole()
+			t.Errorf("%d lines, a write still going on %v", lines, busy)
+		}
+		if _, _, torn := whole(); torn {
+			t.Error("one line inside another")
 		}
 		for index, line := range strings.Split(strings.TrimSuffix(in.got.String(), "\n"), "\n") {
 			if jsonvalue.DecodeObject(line) == nil {
