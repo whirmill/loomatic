@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -319,6 +320,85 @@ func (a *App) EnsureLocalTemplates(selected []string) error {
 			return err
 		}
 	}
+	return nil
+}
+
+// KdashTheme is the kdash theme the kubernetes-azure component seeds (#610): sofka's palette on kdash's custom_theme.
+const KdashTheme = "dotfiles/kdash/.config/kdash/config.yaml"
+
+// KdashConfig is kdash's config.yaml under the home per platform: dirs::config_dir()/kdash/config.yaml (kdash 2.1.2,
+// src/config.rs); KDASH_CONFIG and XDG_CONFIG_HOME, read by kdash at run time, are not followed.
+var KdashConfig = map[string]string{
+	"darwin": "Library/Application Support/kdash/config.yaml",
+	"linux":  ".config/kdash/config.yaml",
+}
+
+// publishKdashTheme puts the prepared copy in place without replacing anything: link(2) fails with EEXIST on whatever
+// is at the target (a file, a link, live or dangling, a directory) and never follows it. A variable for the race test.
+var publishKdashTheme = os.Link
+
+// SeedKdashTheme writes the managed kdash theme where kdash has no config.yaml (#610). Anything already there (a file
+// of the user's or an earlier seed they edited, a link, even to a copy of the theme, a directory, a FIFO) is theirs:
+// left untouched, with one line; a regular file equal to the managed one says nothing. The copy is written whole to a
+// temporary file beside the target, then linked into place, so the target is the complete theme or nothing: what
+// appeared there meanwhile is left untouched too. The installer never rewrites a seeded copy.
+func (a *App) SeedKdashTheme() error {
+	relative, ok := KdashConfig[a.Platform.Key]
+	if !ok {
+		return nil
+	}
+	source := filepath.Join(a.RepoRoot, KdashTheme)
+	target := filepath.Join(a.Home, relative)
+	leave := func() {
+		a.Runner.Logf("Leaving %s untouched: kdash's config there is yours; the managed theme (sofka's palette) is "+
+			"%s, seeded only where kdash has none (move yours away to have it seeded)", target, KdashTheme)
+	}
+	info, err := os.Lstat(target)
+	if err == nil {
+		if !info.Mode().IsRegular() || !a.FilesMatch(source, target) {
+			leave()
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	seeded := func() { a.Runner.Logf("Seeding %s: kdash's theme, sofka's palette (yours from now on)", target) }
+	if a.Runner.DryRun {
+		seeded()
+		return nil
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	if err := a.EnsureDirectory(filepath.Dir(target)); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(target), ".config.yaml.loomatic-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(data)
+	if err == nil {
+		err = temp.Sync()
+	}
+	if closed := temp.Close(); err == nil {
+		err = closed
+	}
+	if err == nil {
+		err = os.Chmod(temp.Name(), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	if err := publishKdashTheme(temp.Name(), target); errors.Is(err, fs.ErrExist) {
+		leave()
+		return nil
+	} else if err != nil {
+		return err
+	}
+	seeded()
 	return nil
 }
 

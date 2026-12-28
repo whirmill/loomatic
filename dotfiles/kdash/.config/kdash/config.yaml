@@ -1,0 +1,20 @@
+# Seeded by loomatic bootstrap (kubernetes-azure component, docs/bootstrap.md "Kubernetes on Azure"): kdash's theme
+# only, sofka's default dark palette (Catppuccin Mocha, sofka 0.44.1 src/theme.rs) on kdash 2.1.2's custom_theme
+# slots (src/ui/theme.rs). Written only where kdash had no config.yaml: from then on this file is yours, the installer
+# never rewrites it. Remove it to have the next sync of the component seed the current copy.
+# On a light terminal sofka picks Catppuccin Latte, which kdash ships as its built-in latte (t / Alt+t cycle themes).
+default_theme: custom
+custom_theme:
+  base: macchiato
+  is_dark: true
+  bg: reset # sofka paints no background by default ([skin] background = false): the terminal's own
+  fg: "#cdd6f4" # text: body text
+  accent: "#cba6f7" # mauve: panel borders (sofka's border)
+  highlight: "#b4befe" # lavender: the focused panel's border (sofka's border_focused)
+  secondary: "#94e2d5" # teal: panel titles (sofka's title)
+  label: "#f9e2af" # yellow: table column headers (sofka's header_row)
+  muted: "#7f849c" # overlay1: hints, help and finished rows (sofka's dim)
+  success: "#a6e3a1" # green: healthy statuses (sofka's status colour for Running, Ready, Bound)
+  warning: "#fab387" # peach: in-progress rows (sofka's transitional row colour)
+  error: "#f38ba8" # red: failures
+  on_accent: "#1e1e2e" # base: text over the accent title bar (sofka's text over its selection bar)
