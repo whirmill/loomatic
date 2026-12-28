@@ -482,9 +482,13 @@ loomux-job prune [--dry-run]
   process descended from one of its processes, those that moved to a group or session of their own included (`go
   test`'s test binaries under `lane-heavy`, a test's foreground wait that took a group of its own, a fixture in a session
   of its own), and the members of their groups: one `ps -A` before the first signal, then at each poll, so a process the
-  TERM orphans stays known. Each is known by its start time, so a reused PID is never signalled; the caller, its group, the
-  runner and the runner's group are never part of it. A process still running after the SIGKILL's wait is named, and the
-  stop exits 1. Out of reach, on macOS and Linux alike, on Rex and Herdr alike (the stop is the shared core's): a process
+  TERM orphans stays known. Each is known by its start time (within the 2 s a runner's identity allows), so a reused PID
+  is never signalled; PIDs 1 and below, the caller, its group, the runner and every group the runner was seen in are never
+  part of it, and a recorded `job_pgid` that is not a number above 1 or is the caller's own group is never signalled.
+  Once a table shows the job's group empty, that group number is neither taken in nor signalled again, whoever reuses
+  it. It fails closed: a `ps` that fails, or whose table lacks the caller, counts as no answer, never as an empty tree,
+  and the next poll tries again; a process still running after the SIGKILL's wait, or one it could not confirm gone, is
+  named, and the stop exits 1. Out of reach, on macOS and Linux alike, on Rex and Herdr alike (the stop is the shared core's): a process
   the job left behind before the stop, outside its group, whose parent had ended, init or launchd adopting it (a
   daemon: `ssh -f`, a double fork; run servers as services); and the remote side of a command run through `ssh`. The stop
   ends the local `ssh` only: the remote command gets no signal and goes on until it writes to the closed connection (a

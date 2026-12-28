@@ -23,7 +23,7 @@ func FloatValue(value string) (float64, error) {
 const StopEpilog = `It sends SIGTERM to the job's process group and to every process descended from it, those
 in a group or session of their own included (a test binary of lane-heavy go test, a fixture it
 started), then SIGKILL after LOOMUX_JOB_STOP_S (10) to what is left, waits up to LOOMUX_JOB_KILL_S
-(5), and exits 1 naming any still running. Out of its reach: a process the job left behind
+(5), and exits 1 naming any still running or any ps could not confirm gone. Out of its reach: a process the job left behind
 before the stop, outside its group, whose parent had ended (a daemon such as ssh -f), and the
 remote side of a command run through ssh: the stop ends the local ssh only, and the remote
 command goes on until it writes to the closed connection (with ssh -t the remote terminal's
