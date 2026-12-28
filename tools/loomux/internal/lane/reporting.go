@@ -729,7 +729,10 @@ const doneNotClosedWarning = "and you were told its RESULT: done"
 // LaneWaitArmed is a live `lane wait` armed on this lane here (one that may carry --close-on-done), never a watch or a
 // listener: those follow every open lane and close none, so they leave DoneNotClosed shown.
 func LaneWaitArmed(lane string) bool {
-	paths := []string{StatePath(lane, ".pid"), StatePath(lane, ".remote-pid")}
+	paths := []string{StatePath(lane, ".pid")}
+	if remoteMarkerWaits(StatePath(lane, ".remote-pid")) {
+		paths = append(paths, StatePath(lane, ".remote-pid"))
+	}
 	if LaneName.MatchString(lane) {
 		meta, _ := LaneMeta(lane)
 		paths = append(paths, WaitMarkers(meta, WaitPrefix)...)
@@ -740,6 +743,17 @@ func LaneWaitArmed(lane string) bool {
 		}
 	}
 	return false
+}
+
+// remoteMarkerWaits is whether the .remote-pid marker at path names a forwarded command that may be a wait: not a
+// watch (watch --mine included); a marker that names none (an older version's) counts as one.
+func remoteMarkerWaits(path string) bool {
+	record := readJSON(path)
+	if record == nil {
+		return false
+	}
+	command, ok := record.Value("command").(string)
+	return !ok || command == "wait"
 }
 
 // DoneNotClosedFlags are DoneNotClosed's mark and warning for a lane in state (none unless idle or done).

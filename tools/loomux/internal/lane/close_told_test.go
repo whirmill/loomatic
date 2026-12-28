@@ -208,3 +208,26 @@ func TestAToldDoneLaneIsMarkedThenClosedOnEachBackend(t *testing.T) {
 		}
 	})
 }
+
+// A forwarded watch's .remote-pid marker hides no [DONE, NOT CLOSED]; a forwarded wait's, or an older one naming no
+// command, does.
+func TestARemoteWatchMarkerIsNoLaneWait(t *testing.T) {
+	dir := t.TempDir()
+	for _, test := range []struct {
+		body  string
+		waits bool
+	}{
+		{`{"pid": 1, "lane": "far-a", "command": "watch"}`, false},
+		{`{"pid": 1, "lane": "far-a", "command": "wait"}`, true},
+		{`{"pid": 1, "lane": "far-a"}`, true},
+	} {
+		path := filepath.Join(dir, "far-a.remote-pid")
+		os.WriteFile(path, []byte(test.body), 0o644)
+		if got := remoteMarkerWaits(path); got != test.waits {
+			t.Errorf("%s: %v", test.body, got)
+		}
+	}
+	if remoteMarkerWaits(filepath.Join(dir, "absent")) {
+		t.Error("absent")
+	}
+}
