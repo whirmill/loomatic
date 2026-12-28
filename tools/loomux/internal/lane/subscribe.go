@@ -479,6 +479,10 @@ func (l *listener) track(lane string) (*Tracker, error) {
 	return tracker, nil
 }
 
+// beforeTell runs as tell is about to tell a state of lane (a seam: a close that starts between the judgement and its
+// telling).
+var beforeTell = func(string, Verdict) {}
+
 // stateOutcome is whether an outcome is told of the lane's state, not of its files (a result, a checkpoint): what a close
 // of the lane makes moot.
 func stateOutcome(kind Outcome) bool { return kind != OutcomeResult && kind != OutcomeCheckpoint }
@@ -497,8 +501,15 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		return
 	}
 	h := l.heard[lane]
-	if generationOf(StartRecord(lane)) != h.generation || closedBy(lane, w.Who) {
-		return // closed since it was judged, or being closed by its caller (#604): its next command would fail
+	if record := StartRecord(lane); record == nil || generationOf(record) != h.generation {
+		return // closed, or started again, since it was judged (#604): its tracker goes with it
+	}
+	beforeTell(lane, verdict)
+	if closedBy(lane, w.Who) {
+		// being closed by its caller (#604): its next command would fail. Judge marked a once-per-send outcome reported as
+		// it returned it, so that mark is taken back: told if that close fails, as Told holds it back meanwhile.
+		delete(tracker.Reported, string(verdict.Kind))
+		return
 	}
 	// the watch's own report of it: its words, its record and cursor staged, a quota error's marker set
 	reported := w.localEvents([]Found{{tracker, verdict}})[0].message

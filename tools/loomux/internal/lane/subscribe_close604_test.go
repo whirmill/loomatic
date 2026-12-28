@@ -99,3 +99,41 @@ func TestASubscriberTellsNoSettledNoticeOfALaneItsCallerIsClosing(t *testing.T) 
 		r.stop(t)
 	})
 }
+
+// A close that starts after Judge returned a once-per-send outcome and before the listener tells it drops that notice; when
+// that close fails, the notice is told all the same (Judge had marked it reported as it returned it).
+func TestASettledNoticeDroppedByACloseBetweenItsJudgementAndItsTellingIsToldIfThatCloseFails(t *testing.T) {
+	own := int64(os.Getpid())
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		pane, result := sentWorking(t, e, "lane-a")
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "resync")
+		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
+		r.await(t, 1, "result")
+		var mu sync.Mutex
+		var mark string
+		saved := beforeTell
+		t.Cleanup(func() { beforeTell = saved })
+		beforeTell = func(lane string, verdict Verdict) {
+			mu.Lock()
+			defer mu.Unlock()
+			if mark == "" && verdict.Kind == OutcomeSettled && !closedBy(lane, e.fake.Own) {
+				mark = closingMark(t, lane, e.fake.Own, "", own) // the close begins now: judged, not told yet
+			}
+		}
+		e.idle(pane)
+		time.Sleep(10 * time.Minute) // sleep virtual: past every backstop
+		mu.Lock()
+		dropped := mark
+		mu.Unlock()
+		if dropped == "" || len(r.events("notice")) != 0 {
+			t.Fatalf("no settled notice judged, or told while its close runs: %q %+v", dropped, r.events("notice"))
+		}
+		os.Remove(dropped) // that close failed: the lane is still open, on the same send
+		if notices := r.await(t, 1, "notice"); notices[0].Lane != "lane-a" || !strings.HasPrefix(notices[0].Text, "settled: ") {
+			t.Errorf("after the failed close: %+v", notices)
+		}
+		r.stop(t)
+	})
+}
