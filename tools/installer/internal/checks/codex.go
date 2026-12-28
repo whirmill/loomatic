@@ -298,7 +298,7 @@ var selectedSkillDirs = func(root string) ([]string, error) {
 // --- check_codex_agents.py ---
 
 // AgentsMarkers is the Codex-only invariants of the rendered AGENTS.md (the shared ones are the contracts' tests).
-var AgentsMarkers = []string{"Root-only orchestration", "orchestration skill", "multi_agent and multi_agent_v2 are off",
+var AgentsMarkers = []string{"Root-only orchestration", "orchestration skill", "agents.enabled and multi_agent_v2 are off",
 	"One writer per worktree"}
 
 // AgentsMaxBytes is the rendered AGENTS.md's budget.
@@ -341,6 +341,26 @@ func CodexAgentsSourceProblems(root string) []string {
 	// The built-in personality section is dropped from the developer prompt; the root contract sets the tone.
 	if personality := config.Value("personality"); personality != "none" {
 		found = append(found, "Portable baseline must set personality = \"none\", got "+py.Repr(personality))
+	}
+	return append(found, nativeAgentProblems(config)...)
+}
+
+// nativeAgentProblems is the baseline's native multi-agent settings that are not off (#626, Codex 0.180.0):
+// agents.enabled = false turns every version off unless features.multi_agent_v2 is on, and the deprecated
+// features.multi_agent must stay unset (Codex warns at every start while it is set, false included).
+func nativeAgentProblems(config *py.Object) []string {
+	var found []string
+	agents, _ := py.AsDict(py.GetOr(config, "agents", py.NewObject()))
+	if agents == nil || agents.Value("enabled") != false {
+		found = append(found, "Portable baseline must set [agents] enabled = false (no native subagents)")
+	}
+	features, _ := py.AsDict(py.GetOr(config, "features", py.NewObject()))
+	if features == nil || features.Value("multi_agent_v2") != false {
+		found = append(found, "Portable baseline must set [features] multi_agent_v2 = false (it overrides agents.enabled)")
+	}
+	if features != nil && features.Has("multi_agent") {
+		found = append(found, "Portable baseline must not set the deprecated [features] multi_agent (agents.enabled = "+
+			"false covers it; Codex warns while it is set)")
 	}
 	return found
 }

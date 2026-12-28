@@ -250,18 +250,21 @@ func TestCodexOverridesWinRootOnlyDoesNotAndBothAreReported(t *testing.T) {
 		t.Fatal("billing notes without an override")
 	}
 	writeFile(t, filepath.Join(f.home, ".codex/config.local.toml"),
-		[]byte("forced_login_method = \"api\"\n[features]\nmulti_agent = true\nmulti_agent_v2 = true\n"), 0o644)
+		[]byte("forced_login_method = \"api\"\n[features]\nmulti_agent = true\nmulti_agent_v2 = true\n"+
+			"[agents]\nenabled = true\n"), 0o644)
 	renderMain(t, f.repo, f.home, false)
 	rendered := loadCodexConfig(t, f.home)
-	features := py.Dict(rendered.Value("features"))
-	if !py.Equal(rendered.Value("forced_login_method"), "api") || features.Value("multi_agent") != false ||
-		features.Value("multi_agent_v2") != false {
+	features, agents := py.Dict(rendered.Value("features")), py.Dict(rendered.Value("agents"))
+	if !py.Equal(rendered.Value("forced_login_method"), "api") || features.Has("multi_agent") ||
+		features.Value("multi_agent_v2") != false || agents.Value("enabled") != false {
 		t.Fatal(py.Repr(rendered))
 	}
 	shown := renderMain(t, f.repo, f.home, true)
 	for _, line := range []string{"billing: Codex forced_login_method = 'api' overrides the default 'chatgpt' " +
 		"(~/.codex/config.local.toml)", "billing: Codex features.multi_agent = True in ~/.codex/config.local.toml is " +
-		"not applied", "billing: Codex features.multi_agent_v2 = True"} {
+		"not applied: root-only orchestration and Engram keep it unset", "billing: Codex features.multi_agent_v2 = True",
+		"billing: Codex agents.enabled = True in ~/.codex/config.local.toml is not applied: root-only orchestration and " +
+			"Engram keep it False"} {
 		if !strings.Contains(shown, line) {
 			t.Fatalf("missing %q in %s", line, shown)
 		}
@@ -271,22 +274,32 @@ func TestCodexOverridesWinRootOnlyDoesNotAndBothAreReported(t *testing.T) {
 func TestCodexRootOnlyTableIsWhatTheRenderApplies(t *testing.T) {
 	f := newBillingFixture(t)
 	writeFile(t, filepath.Join(f.home, ".codex/config.local.toml"), []byte("[features]\nmulti_agent = true\n"+
-		"multi_agent_v2 = true\nmemories = true\n[memories]\ngenerate_memories = true\nuse_memories = true\n"), 0o644)
+		"multi_agent_v2 = true\ncollab = true\nmemories = true\nloomatic_test_drop = true\n[memories]\ngenerate_memories = true\n"+
+		"use_memories = true\n[agents]\nenabled = true\n"), 0o644)
 	renderMain(t, f.repo, f.home, false)
 	rendered := loadCodexConfig(t, f.home)
 	for _, row := range billing.CodexRootOnly {
-		if got := py.Dict(rendered.Value(row.Path[0])).Value(row.Path[1]); !py.Equal(got, row.Value) {
-			t.Fatalf("%v: %s", row.Path, py.Repr(got))
+		table := py.Dict(rendered.Value(row.Path[0]))
+		if row.Drop && table.Has(row.Path[1]) || !row.Drop && !py.Equal(table.Value(row.Path[1]), row.Value) {
+			t.Fatalf("%v: %s", row.Path, py.Repr(table.Value(row.Path[1])))
+		}
+	}
+	for _, path := range [][]string{{"agents", "enabled"}, {"features", "multi_agent"}, {"features", "collab"},
+		{"features", "multi_agent_v2"}} {
+		if !slices.ContainsFunc(billing.CodexRootOnly, func(row billing.RootOnly) bool { return slices.Equal(row.Path, path) }) {
+			t.Fatalf("%v is not root-only", path)
 		}
 	}
 	saved := billing.CodexRootOnly
 	billing.CodexRootOnly = append(slices.Clone(saved), billing.RootOnly{Path: []string{"features", "loomatic_test_leaf"},
-		Value: false}, billing.RootOnly{Path: []string{"loomatic_test_table", "leaf"}, Value: false})
+		Value: false}, billing.RootOnly{Path: []string{"loomatic_test_table", "leaf"}, Value: false},
+		billing.RootOnly{Path: []string{"features", "loomatic_test_drop"}, Value: false, Drop: true})
 	t.Cleanup(func() { billing.CodexRootOnly = saved })
 	renderMain(t, f.repo, f.home, false)
 	rendered = loadCodexConfig(t, f.home)
 	if py.Dict(rendered.Value("features")).Value("loomatic_test_leaf") != false ||
-		!py.Equal(rendered.Value("loomatic_test_table"), py.NewObject("leaf", false)) {
+		!py.Equal(rendered.Value("loomatic_test_table"), py.NewObject("leaf", false)) ||
+		py.Dict(rendered.Value("features")).Has("loomatic_test_drop") {
 		t.Fatal(py.Repr(rendered))
 	}
 }

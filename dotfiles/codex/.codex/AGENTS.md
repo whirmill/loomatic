@@ -27,7 +27,7 @@ Declined or deferred is not approval. Delegated roots end result files with `RES
 Answer the user in English in sessions they talk to directly.
 Coordinator-lane traffic is English only (every message and file,
 a lane's pane).
-multi_agent and multi_agent_v2 are off: no spawn_agent, followup_task or fork.
+agents.enabled and multi_agent_v2 are off: no spawn_agent, followup_task or fork.
 
 Implementation starts on a Worktrunk task branch/worktree (named per orchestration), never raw
 git branch/switch/worktree; read `wt` help first, use only flags it lists (`--no-hooks`, not

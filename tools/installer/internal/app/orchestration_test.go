@@ -161,7 +161,7 @@ func TestStaleCodexOverlayCannotReenableNativeAgents(t *testing.T) {
 	config := filepath.Join(home, ".codex/config.toml")
 	writeFile(t, config, []byte(codexcfg.ManagedMarker+"\n[features]\nmulti_agent=true\nmulti_agent_v2=true\n"), 0o644)
 	overlay := filepath.Join(home, ".codex/config.local.toml")
-	original := "[features]\nmulti_agent=true\nmulti_agent_v2=true\n[env]\nLOCAL_VALUE=\"keep\"\n"
+	original := "[features]\nmulti_agent=true\ncollab=true\nmulti_agent_v2=true\n[agents]\nenabled=true\n[env]\nLOCAL_VALUE=\"keep\"\n"
 	writeFile(t, overlay, []byte(original), 0o644)
 	if _, err := codexcfg.Render(fixtureRepo(t), home, true, false); err != nil {
 		t.Fatal(err)
@@ -170,9 +170,11 @@ func TestStaleCodexOverlayCannotReenableNativeAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	features := py.Dict(rendered.Value("features"))
-	if features.Value("multi_agent") != false || features.Value("multi_agent_v2") != false {
-		t.Fatalf("features %s", py.Repr(features))
+	// #626: agents.enabled and multi_agent_v2 written false, the deprecated multi_agent dropped (never true).
+	features, agents := py.Dict(rendered.Value("features")), py.Dict(rendered.Value("agents"))
+	if features.Has("multi_agent") || features.Has("collab") || features.Value("multi_agent_v2") != false ||
+		agents.Value("enabled") != false {
+		t.Fatalf("features %s, agents %s", py.Repr(features), py.Repr(agents))
 	}
 	if !py.Equal(py.Dict(rendered.Value("env")).Value("LOCAL_VALUE"), "keep") {
 		t.Fatal("the overlay's env was lost")
@@ -199,8 +201,11 @@ func TestHarnessBaselinesAreRootOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	features := py.Dict(codex.Value("features"))
-	if features.Value("multi_agent") != false || features.Value("multi_agent_v2") != false {
+	features, agents := py.Dict(codex.Value("features")), py.Dict(codex.Value("agents"))
+	if agents.Value("enabled") != false || features.Value("multi_agent_v2") != false {
 		t.Fatal("Codex's native agents are not off")
+	}
+	if features.Has("multi_agent") {
+		t.Fatal("Codex's baseline sets the deprecated features.multi_agent (#626: Codex warns at every start)")
 	}
 }

@@ -49,21 +49,17 @@
 # current locations (or their removal) and removes old overlay copies. Install
 # app plugins through the app so it can register their current local catalogs.
 
-# The portable baseline keeps native multi-agent off (multi_agent and
-# multi_agent_v2 = false, agents.max_depth = 1): delegation runs through root
-# sessions in Rex or Herdr.
+# The portable baseline keeps native multi-agent off (agents.enabled = false,
+# features.multi_agent_v2 = false, agents.max_depth = 1): delegation runs through
+# root sessions in Rex or Herdr. The render refuses an overlay that turns any of
+# them back on, and drops features.multi_agent (deprecated since Codex 0.180.0:
+# setting it, even false, makes Codex warn at every start).
 #
 # shell_environment_policy hardening is also intentionally absent from the
 # portable baseline for now. The bootstrap/runtime path depends on inherited
 # PATH, shell startup, auth, package-manager, and MCP subprocess environment, so
 # any narrowing should be tested locally first with `codex -c` or this local
 # override file before becoming a repo default.
-
-# Optional local opt-out only for V2 troubleshooting on this workstation.
-# Keep it temporary.
-#
-#[features]
-#multi_agent_v2 = false
 
 # Optional startup-light snippet. Keep this commented unless you deliberately
 # want to disable shell snapshots on this machine; copying the example file as-is

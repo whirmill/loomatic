@@ -159,6 +159,30 @@ func TestPersonalityNone(t *testing.T) {
 	}
 }
 
+// TestNativeAgentsOffInTheBaseline: agents.enabled and multi_agent_v2 false, the deprecated multi_agent unset (#626).
+func TestNativeAgentsOffInTheBaseline(t *testing.T) {
+	for _, item := range []struct{ name, old, new, problem string }{
+		{"agents.enabled true", "[agents]\nenabled = false\n", "[agents]\nenabled = true\n", "[agents] enabled = false"},
+		{"agents.enabled unset", "[agents]\nenabled = false\n", "[agents]\n", "[agents] enabled = false"},
+		{"multi_agent_v2 true", "multi_agent_v2 = false\n", "multi_agent_v2 = true\n", "multi_agent_v2 = false"},
+		{"multi_agent set", "multi_agent_v2 = false\n", "multi_agent_v2 = false\nmulti_agent = false\n",
+			"deprecated [features] multi_agent"},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			root := codexRoot(t)
+			config := filepath.Join(root, codexConfigPath)
+			text := readText(t, config)
+			if strings.Count(text, item.old) != 1 {
+				t.Fatalf("the baseline lacks %q", item.old)
+			}
+			writeText(t, config, strings.Replace(text, item.old, item.new, 1))
+			if problems := CodexAgentsSourceProblems(root); !anyContains(problems, item.problem) {
+				t.Fatalf("%q", problems)
+			}
+		})
+	}
+}
+
 // --- test_codex_skills.py ---
 
 func TestRetiredPathsMustNotReturn(t *testing.T) {
