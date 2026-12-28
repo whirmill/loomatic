@@ -697,6 +697,7 @@ The binary's name picks the command (a link keeps it), and an internal entry com
 `--as=<entry>`: the job and service runners (`rex-job`, `herdr-job`, `rex-service`, `herdr-service`), the hooks
 (`loomux-notify`: the [root notifier](notify.md)'s harness hooks and its sender; `lane-session`: a lane's own Codex or
 agy session; `claude-status-line`: the managed Claude Code status line helper, which records a Claude lane's rate-limit windows
+and, without a status line of the user's, prints the rate-limit usage (`5h 42% · 7d 18%`)
 ([claude-code.md](claude-code.md#managed-surface), #542); `bg-guard`: Claude Code's background-launch guard and, for every harness, the lane guard; `lane-runner`: the Rex lane runner; the Herdr
 plugins' entries) and `provider-smoke` (the runtime probe's
 read-only provider calls). Its packages: `dispatch` (the backend choice and `loomux hosts`, the

@@ -219,8 +219,9 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   (`tools/loomux/internal/lane/gitgrant_test.go`).
 - The Claude status line helper (#542): `tools/loomux/internal/claudestatus` (`claudestatus_test.go`: only the
   rate-limit fields recorded, the usage line, a byte-identical `--tee`, nothing failed), the marker reading its record
-  (`tools/loomux/internal/lane/quota6_test.go`) and the installer's `statusLine` (`tools/installer/internal/hconfig/
-  status_line_test.go`: no status line, a user's chained with its output unchanged, any other left alone).
+  (`tools/loomux/internal/lane/quota6_test.go`) and the installer's `statusLine`
+  (`tools/installer/internal/hconfig/status_line_test.go`: no status line, a user's chained with its output unchanged,
+  any other left alone).
 - The contract has no sentence that ranks CLIs over MCP servers: the preference follows from "Plain CLIs with
   JSON/noninteractive flags", "No extra or updated tools, skills, MCPs, plugins or hooks without an identified
   gap" and "connectors grant no external write" (`contracts/common/tools.md`). Pi and Antigravity have no

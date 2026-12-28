@@ -436,8 +436,9 @@ func stopGuardGate(loomux string) string {
 // records a lane's rate-limit windows and, run alone, prints the rate-limit usage.
 const StatusLineArgs = "--as=claude-status-line"
 
-// statusLineGate is the shell test the status line passes before it runs loomux: inside a lane (the helper records only
-// for a lane's own Claude Code) and the binary installed.
+// statusLineGate is the shell test the chained form (a user's own status line, ChainedStatusLine) passes before it runs
+// the helper with --tee: inside a lane (the helper records only for a lane's own Claude Code; elsewhere cat passes the
+// input on) and the binary installed. The standalone form tests the binary only: its usage line shows in every session.
 func statusLineGate(loomux string) string {
 	return `[ -n "` + LaneSet + `" ] && ` + executable(loomux)
 }

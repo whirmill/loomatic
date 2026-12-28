@@ -200,7 +200,7 @@ type failingReader struct{}
 func (failingReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
 
 // With --tee its output is its input byte for byte (whatever it is: a chained user status line reads it), and it
-// still records; without --tee it prints nothing.
+// still records; without --tee it prints only its usage line (TestAloneItPrintsTheRateLimitUsage).
 func TestTeePassesItsInputThroughUnchanged(t *testing.T) {
 	h := newHome(t, "claude")
 	for _, payload := range [][]byte{docsSample(t), []byte("not json\x00\xff\n\n"), {}, bytes.Repeat([]byte("x"), 3<<20)} {

@@ -1,7 +1,8 @@
 package hconfig_test
 
 // Claude Code's managed status line (#542): a sync writes the status line helper (`loomux --as=claude-status-line`),
-// which records a lane's rate-limit windows and prints nothing, when the user has no status line; a user's own command
+// which records a lane's rate-limit windows and prints the rate-limit usage (`5h 42% · 7d 18%`, the owner's decision),
+// when the user has no status line; a user's own command
 // status line is chained after it, its command kept as written, its other keys untouched, and the chain gives the user's
 // command Claude Code's input unchanged, its output and exit status the status line's, in a lane or outside one, with
 // loomux, without it or with an older one; any other status line is left exactly as it is, and reported.
