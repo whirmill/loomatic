@@ -432,6 +432,35 @@ func TestAListenerWithNoLaneHereSaysItIsReady(t *testing.T) {
 	})
 }
 
+// A far stream that ends at once is told after the listener's first line, its ready or the resync of a lane here (#625):
+// its end is handed over before the listener first looks at what its streams handed it.
+func TestAFarStreamThatEndsAtOnceIsToldAfterTheFirstLine(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		away(t, e, "far-b")
+		box := newFarBox(t, e)
+		box.setDown(true)
+		before := farDialed
+		farDialed = func() { time.Sleep(time.Millisecond) } // sleep virtual: the stream ends meanwhile
+		t.Cleanup(func() { farDialed = before })
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "notice")
+		if all := r.events(); len(all) < 2 || all[0].Kind != "ready" || all[1].Kind != "notice" ||
+			all[1].Machine != "box2" {
+			t.Errorf("no lane here: %+v", all)
+		}
+		r.stop(t)
+		sentWorking(t, e, "lane-a")
+		again := subscribed(t, e, nil)
+		again.await(t, 1, "notice")
+		if all := again.events(); len(all) < 2 || all[0].Kind != "resync" || all[0].Lane != "lane-a" ||
+			all[1].Kind != "notice" || all[1].Machine != "box2" {
+			t.Errorf("with a lane here: %+v", all)
+		}
+		again.stop(t)
+	})
+}
+
 func TestAFarEventNotWrittenIsNeverAcknowledged(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
