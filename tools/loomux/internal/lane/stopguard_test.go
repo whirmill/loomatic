@@ -123,7 +123,7 @@ func TestTheStopGuardLetsACoveredLaneThrough(t *testing.T) {
 		s.lane("lane-a", "working")
 		s.assign("lane-a", "")
 		farLane(t, s.engine, "far-b")
-		own, pid := s.fake.Own, int64(4242)
+		own, pid := s.fake.Own, int64(9004242)
 		metaA, _ := LaneMeta("lane-a")
 		metaB, _ := LaneMeta("far-b")
 		mine := filepath.Join(StateDir(), ".watch-mine", WatchPrefix+own+".pid")
@@ -191,8 +191,8 @@ func TestTheStopGuardTellsTheSameLaneAgainAfterItWasCovered(t *testing.T) {
 			t.Fatal("not blocked")
 		}
 		marker := meta + "/" + WaitPrefix + s.fake.Own + ".pid"
-		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 4242, "lane", "lane-a"))
-		s.processes[4242] = "lane wait lane-a"
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 9004242, "lane", "lane-a"))
+		s.processes[9004242] = "lane wait lane-a"
 		if reason := s.stop(stopAgain); reason != "" { // the stop the block continued, the wait armed
 			t.Fatal("covered:", reason)
 		}
@@ -313,7 +313,7 @@ func TestTheStopGuardLetsTheStopThroughOnAnyError(t *testing.T) {
 		saved := psCommand
 		meta, _ := LaneMeta("lane-a")
 		marker := meta + "/" + WaitPrefix + s.fake.Own + ".pid"
-		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 4242, "lane", "lane-a"))
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 9004242, "lane", "lane-a"))
 		psCommand = func(int64) (string, bool) { panic("ps") }
 		if reason := s.stop(stopNow); reason != "" {
 			t.Error("a panic:", reason)
@@ -377,7 +377,7 @@ func TestTheStopGuardLetsTheStopThroughWhenPsCannotAnswer(t *testing.T) {
 		s.assign("lane-a", "")
 		meta, _ := LaneMeta("lane-a")
 		marker := meta + "/" + WaitPrefix + s.fake.Own + ".pid"
-		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 4242, "lane", "lane-a"))
+		writeJSONFile(t, marker, jsonvalue.NewObject("pid", 9004242, "lane", "lane-a"))
 		command, bound, before := psCommand, time.Duration(0), psTimeout
 		psCommand = func(int64) (string, bool) { bound = psTimeout; return "", false }
 		if reason := s.stop(stopNow); reason != "" {
@@ -483,13 +483,13 @@ func TestTheAgyStopGuardJudgesItsListenerByTheArmedRule(t *testing.T) {
 		s.lane("lane-a", "working")
 		s.assign("lane-a", "")
 		marked(t, s.engine)
-		s.ps.setRow(5001, &processRow{5002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --agy --consumer-pid 5002 --generation g-1"})
+		s.ps.setRow(9005001, &processRow{9005002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --agy --consumer-pid 9005002 --generation g-1"})
 		if reason := s.stop(now); reason != "" {
 			t.Error("its listener runs:", reason)
 		}
 		farLane(t, s.engine, "far-b")
 		reason := s.stop(now)
-		for _, want := range []string{"lane(s) far-b (on box2):", "listener (pid 5001) runs, but its stream",
+		for _, want := range []string{"lane(s) far-b (on box2):", "listener (pid 9005001) runs, but its stream",
 			"lane watch --mine --foreground"} {
 			if !strings.Contains(reason, want) {
 				t.Errorf("no %q: %q", want, reason)
@@ -499,9 +499,9 @@ func TestTheAgyStopGuardJudgesItsListenerByTheArmedRule(t *testing.T) {
 			t.Error("a second listener:", reason)
 		}
 		path, _ := StreamMarker(s.fake.Own, "box2")
-		writeJSONFile(t, path, jsonvalue.NewObject("pid", 5009, "started", 1100, "machine", "box2", "listener",
+		writeJSONFile(t, path, jsonvalue.NewObject("pid", 9005009, "started", 1100, "machine", "box2", "listener",
 			testMark.listener.record(), "lanes", jsonvalue.NewObject("far-b", identityOf(Pointer("far-b")))))
-		s.ps.setRow(5009, &processRow{5001, 0, 0, 1100, "ssh box2"})
+		s.ps.setRow(9005009, &processRow{9005001, 0, 0, 1100, "ssh box2"})
 		s.fresh()
 		if reason := s.stop(now); reason != "" {
 			t.Error("its stream serves the lane there:", reason)
@@ -512,7 +512,7 @@ func TestTheAgyStopGuardJudgesItsListenerByTheArmedRule(t *testing.T) {
 			t.Error("ps failed:", reason)
 		}
 		processRows = rows
-		s.ps.setRow(5002, nil) // its agy ended
+		s.ps.setRow(9005002, nil) // its agy ended
 		if reason := s.stop(now); !strings.Contains(reason, "far-b (on box2), lane-a:") || !strings.Contains(reason, "listener does not run") {
 			t.Error("a dead listener:", reason)
 		}

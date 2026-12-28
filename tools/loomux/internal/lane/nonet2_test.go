@@ -311,46 +311,46 @@ func TestAStartBelowAPiThatListensNextNamesNoGap(t *testing.T) {
 		farLane(t, e, "far-b")
 		others := farLane(t, e, "far-o")
 		writeJSONFile(t, others, readJSON(others).Set("coordinator", "w7:p7"))
-		pi := &processRow{4242, 0, 0, 900, "pi"}
+		pi := &processRow{9004242, 0, 0, 900, "pi"}
 		look := func(name, lane, value string, covered bool) {
 			t.Helper()
 			t.Setenv(piListener, value)
-			e.ps.setRow(own, &processRow{7001, 0, 0, 1000, "lane start " + lane})
-			e.ps.setRow(7001, &processRow{7002, 0, 0, 990, "/bin/bash -c lane start " + lane})
-			e.ps.setRow(7002, pi)
-			e.ps.setRow(7003, &processRow{4242, 0, 0, 900, "pi"})
+			e.ps.setRow(own, &processRow{9007001, 0, 0, 1000, "lane start " + lane})
+			e.ps.setRow(9007001, &processRow{9007002, 0, 0, 990, "/bin/bash -c lane start " + lane})
+			e.ps.setRow(9007002, pi)
+			e.ps.setRow(9007003, &processRow{9004242, 0, 0, 900, "pi"})
 			e.statePath(lane, ".lane")
 			LauncherBackend = e.name
 			if line := startGap(lane, false, false); (line != "") != (!covered && e.name == "rex") {
 				t.Errorf("%s: %q", name, line)
 			}
 		}
-		look("its Pi listens next", "lane-a", "7002:900", true)
-		look("its start time read a little off", "lane-a", "7002:898", true)
-		look("on another machine", "far-b", "7002:900", true)
-		look("another coordinator's, on another machine", "far-o", "7002:900", false)
-		look("another coordinator's", "lane-o", "7002:900", false)
+		look("its Pi listens next", "lane-a", "9007002:900", true)
+		look("its start time read a little off", "lane-a", "9007002:898", true)
+		look("on another machine", "far-b", "9007002:900", true)
+		look("another coordinator's, on another machine", "far-o", "9007002:900", false)
+		look("another coordinator's", "lane-o", "9007002:900", false)
 		look("no word of one (a script, another tool, the user's own start)", "lane-a", "", false)
-		look("a bare pid", "lane-a", "7002", false)
+		look("a bare pid", "lane-a", "9007002", false)
 		look("no pid", "lane-a", "pi:900", false)
-		look("another live Pi's", "lane-a", "7003:900", false)
-		look("a Pi that ended", "lane-a", "7009:900", false)
-		pi = &processRow{4242, 0, 0, 900 + startToleranceS + 1, "zsh"} // the pid a dead Pi left, reused above this start
-		look("a reused pid", "lane-a", "7002:900", false)
-		pi = &processRow{4242, 0, 0, 900, "pi"}
+		look("another live Pi's", "lane-a", "9007003:900", false)
+		look("a Pi that ended", "lane-a", "9007009:900", false)
+		pi = &processRow{9004242, 0, 0, 900 + startToleranceS + 1, "zsh"} // the pid a dead Pi left, reused above this start
+		look("a reused pid", "lane-a", "9007002:900", false)
+		pi = &processRow{9004242, 0, 0, 900, "pi"}
 		e.ps.deaf = true
-		look("ps does not answer", "lane-a", "7002:900", false)
+		look("ps does not answer", "lane-a", "9007002:900", false)
 	})
 }
 
 // What Pi told one command goes no further: not to a local forwarded child, nor to a lane's harness.
 func TestWhatPiToldAStartGoesNoFurther(t *testing.T) {
 	f := newRexFixture(t)
-	record := f.start("lane-a", "claude", "idle", piListener+"=7002:900")
+	record := f.start("lane-a", "claude", "idle", piListener+"=9007002:900")
 	if seen := f.agentEnv(record["pane_id"].(string))[piListener]; seen != nil {
 		t.Errorf("the lane's harness got %v", seen)
 	}
-	t.Setenv(piListener, "7002:900")
+	t.Setenv(piListener, "9007002:900")
 	for _, entry := range childEnv() {
 		if strings.HasPrefix(entry, piListener+"=") {
 			t.Error("a local child got", entry)

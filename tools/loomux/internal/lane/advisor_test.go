@@ -358,7 +358,7 @@ func TestACheckpointWithNoWaitArmedSaysSoAndStatusListsTheDecisionUntilTold(t *t
 		saved := psCommand
 		t.Cleanup(func() { psCommand = saved })
 		psCommand = func(pid int64) (string, bool) { return "lane watch adv-a --foreground --timeout-min 60", true }
-		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 4242, "lane", "adv-a"))
+		writeJSONFile(t, e.statePath("adv-a", ".watch"), jsonvalue.NewObject("pid", 9004242, "lane", "adv-a"))
 		back = inLanePane(t, e, "adv-a", pane)
 		code, out, errs = e.run("checkpoint", "the build host is down", "--kind", "alert")
 		back()

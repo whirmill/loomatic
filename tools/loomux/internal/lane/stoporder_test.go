@@ -38,24 +38,24 @@ func recordSignals(t *testing.T, group int) *[]string {
 }
 
 func TestAReplacementSignalsTheWaitBeforeItsGroup(t *testing.T) {
-	sent := recordSignals(t, 4242)
+	sent := recordSignals(t, 9004242)
 	pidPath := StatePath("lane-o", ".pid")
 	os.MkdirAll(filepath.Dir(pidPath), 0o755)
-	replaced, err := ReplaceRunning(pidPath, &Running{PID: 4243}, "lane wait")
-	if err != nil || replaced == nil || *replaced != 4243 {
+	replaced, err := ReplaceRunning(pidPath, &Running{PID: 9004243}, "lane wait")
+	if err != nil || replaced == nil || *replaced != 9004243 {
 		t.Fatal(replaced, err)
 	}
-	if fmt.Sprint(*sent) != "[kill 4243 15 killpg 4242 15]" || fileText(ReplacedMarker(pidPath)) == "" ||
-		!sameRecord(jsonvalue.ReadObject(ReplacedMarker(pidPath)), jsonvalue.NewObject("pid", 4243, "by", "lane wait")) {
+	if fmt.Sprint(*sent) != "[kill 9004243 15 killpg 9004242 15]" || fileText(ReplacedMarker(pidPath)) == "" ||
+		!sameRecord(jsonvalue.ReadObject(ReplacedMarker(pidPath)), jsonvalue.NewObject("pid", 9004243, "by", "lane wait")) {
 		t.Error(*sent, fileText(ReplacedMarker(pidPath)))
 	}
 }
 
 func TestAWatchReplacementSignalsTheWatchBeforeItsGroup(t *testing.T) {
-	sent := recordSignals(t, 4242)
-	replaced := ReplaceWatch(4243, []string{"lane-o"}, "lane watch lane-o", 0, nil)
-	if replaced == nil || *replaced != 4243 || fmt.Sprint(*sent) != "[kill 4243 15 killpg 4242 15]" ||
-		!sameRecord(jsonvalue.ReadObject(StatePath("lane-o", ".watch.replaced")), jsonvalue.NewObject("pid", 4243, "by", "lane watch lane-o")) {
+	sent := recordSignals(t, 9004242)
+	replaced := ReplaceWatch(9004243, []string{"lane-o"}, "lane watch lane-o", 0, nil)
+	if replaced == nil || *replaced != 9004243 || fmt.Sprint(*sent) != "[kill 9004243 15 killpg 9004242 15]" ||
+		!sameRecord(jsonvalue.ReadObject(StatePath("lane-o", ".watch.replaced")), jsonvalue.NewObject("pid", 9004243, "by", "lane watch lane-o")) {
 		t.Error(replaced, *sent, fileText(StatePath("lane-o", ".watch.replaced")))
 	}
 }

@@ -173,7 +173,7 @@ func (f *Provider) AddPane(label, workspace string, fields ...func(*Pane)) strin
 		}
 		serial := f.next()
 		id = f.format(workspace, serial)
-		pane := &Pane{PaneID: id, Label: label, Workspace: workspace, Instance: serial, PID: 4242, Env: map[string]string{}}
+		pane := &Pane{PaneID: id, Label: label, Workspace: workspace, Instance: serial, PID: 9004242, Env: map[string]string{}}
 		for _, field := range fields {
 			field(pane)
 		}
@@ -191,7 +191,7 @@ func (f *Provider) Reuse(id, label, workspace string) string {
 	if _, ok := f.Panes[id]; !ok {
 		f.Order = append(f.Order, id)
 	}
-	f.Panes[id] = &Pane{PaneID: id, Label: label, Workspace: workspace, Instance: f.next(), PID: 4242,
+	f.Panes[id] = &Pane{PaneID: id, Label: label, Workspace: workspace, Instance: f.next(), PID: 9004242,
 		Env: map[string]string{}}
 	return id
 }

@@ -106,8 +106,8 @@ func TestARunningWaitOrWatchReleasedWhilePsRunsIsNoneAndAReplacedOneIsTheNewer(t
 			return 0, false, false
 		}
 		command := "lane " + kind + " lane-a --foreground"
-		writeJSONFile(t, path, record(4242))
-		writeJSONFile(t, SettlingMarker(path), jsonvalue.NewObject("pid", 4242))
+		writeJSONFile(t, path, record(9004242))
+		writeJSONFile(t, SettlingMarker(path), jsonvalue.NewObject("pid", 9004242))
 		psCommand = func(int64) (string, bool) { // the wait delivers its outcome and releases its markers meanwhile
 			os.Remove(path)
 			os.Remove(SettlingMarker(path))
@@ -116,19 +116,19 @@ func TestARunningWaitOrWatchReleasedWhilePsRunsIsNoneAndAReplacedOneIsTheNewer(t
 		if pid, settling, ok := running(); ok {
 			t.Errorf("%s released under the check: pid %d settling %v", kind, pid, settling)
 		}
-		writeJSONFile(t, path, record(4242))
+		writeJSONFile(t, path, record(9004242))
 		psCommand = func(pid int64) (string, bool) { // a newer one replaces it meanwhile
-			if pid == 4242 {
-				writeJSONFile(t, path, record(4343))
+			if pid == 9004242 {
+				writeJSONFile(t, path, record(9004343))
 			}
 			return command, true
 		}
-		if pid, settling, ok := running(); !ok || pid != 4343 || settling {
+		if pid, settling, ok := running(); !ok || pid != 9004343 || settling {
 			t.Errorf("%s replaced under the check: pid %d settling %v found %v", kind, pid, settling, ok)
 		}
-		writeJSONFile(t, SettlingMarker(path), jsonvalue.NewObject("pid", 4343))
+		writeJSONFile(t, SettlingMarker(path), jsonvalue.NewObject("pid", 9004343))
 		psCommand = func(int64) (string, bool) { return command, true }
-		if pid, settling, ok := running(); !ok || pid != 4343 || !settling {
+		if pid, settling, ok := running(); !ok || pid != 9004343 || !settling {
 			t.Errorf("%s settling: pid %d settling %v found %v", kind, pid, settling, ok)
 		}
 		os.Remove(SettlingMarker(path))

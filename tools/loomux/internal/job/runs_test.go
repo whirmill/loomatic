@@ -655,7 +655,7 @@ func TestStopReadsTheRecordFirstWithNoProviderCallWhenAlreadyFinished(t *testing
 		{"already-stopped", []any{"state", "stopped", "exit_code", int64(143), "stopped_at", Now() - 5,
 			"pane_id", "ws1:p92"}},
 		{"stopped-at-mark", []any{"state", "running", "stopped_at", Now() - 5, "pane_id", "ws1:p93"}},
-		{"dead-runner", []any{"state", "running", "runner_pid", int64(999999), "pane_id", "ws1:p94"}},
+		{"dead-runner", []any{"state", "running", "runner_pid", int64(9999999), "pane_id", "ws1:p94"}},
 	} {
 		record := jsonvalue.NewObject("backend", "fake", "name", test.name, "token", "deadbeef", "workspace_id", "ws1",
 			"cwd", r.cwd, "command", []any{"true"}, "summary", "true", "keep_open", false, "created_at", Now()-10)
