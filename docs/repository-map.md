@@ -101,3 +101,6 @@ The commands are in [AGENTS.md](../AGENTS.md#commands), the details in [validati
 checks per area are in the harness runbooks. `pi-packages/pi-gpu` has no `node --test`: its job runner on loomux-job's is
 tested with loomux (`go test ./tools/loomux/internal/job`, `gpujobpipe_test.go` and `gpujobshell_test.go`), its
 one-kit-home checks with the kits (`go test ./tools/gpu/internal/kits`).
+
+What no test here covers, a lane's event waking a real harness session, is checked by hand at every harness pin bump: the
+[live tests](live-tests/README.md).

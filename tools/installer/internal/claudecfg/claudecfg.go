@@ -1,18 +1,27 @@
 // Package claudecfg is the exact Claude Code source whitelist and the non-destructive native settings plan (the
 // Python's claude_config.py). The settings merge also owns the root notifier's hook groups, the background-launch
-// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the turn-end guard's Stop group (`lane stop-guard`). A
+// guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the asyncRewake groups of `lane rewake` (Stop,
+// SessionStart, PostToolUse), or below RewakeFloor the turn-end guard's Stop group (`lane stop-guard`). A
 // key, rule or hook group the baseline no longer manages stays until the user removes it (docs/cleanup.md).
 package claudecfg
 
 import (
+	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/whirmill/loomatic/tools/installer/internal/billing"
 	"github.com/whirmill/loomatic/tools/installer/internal/harness"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/paths"
+	"github.com/whirmill/loomatic/tools/installer/internal/pkglists"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
 	"github.com/whirmill/loomatic/tools/installer/internal/skills"
 )
@@ -114,8 +123,8 @@ func BillingNotes(repo, home string) ([]string, error) {
 	return billing.HarnessNotes(home, "claude", baseline)
 }
 
-// Plan is the pending writes of the Claude component.
-func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) ([]hconfig.Write, error) {
+// Plan is the pending writes of the Claude component; p: whether it may run the installed programs it asks (Rewakes).
+func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p Probe) ([]hconfig.Write, error) {
 	if configured, ok := lookup(environ, "CLAUDE_CONFIG_DIR"); ok && configured != "" &&
 		skills.Resolve(expandUser(configured)) != skills.Resolve(filepath.Join(home, ".claude")) {
 		return nil, errors.New("CLAUDE_CONFIG_DIR differs from --home/.claude; select the intended home or unset it " +
@@ -151,7 +160,15 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 	if err != nil {
 		return nil, err
 	}
-	loomux, err := hconfig.LoomuxHooks(home)
+	held, err := hconfig.HoldsRewake(current, home)
+	if err != nil {
+		return nil, err
+	}
+	rewake, err := Rewakes(repo, home, environ, p, held)
+	if err != nil {
+		return nil, err
+	}
+	loomux, err := hconfig.LoomuxHooks(home, rewake)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +188,126 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ) (
 		return nil, err
 	}
 	return hconfig.Pending(append(desired, write)), nil
+}
+
+// RewakeFloor is the oldest Claude Code that gets the asyncRewake hooks: the one their waits were tried on (#588).
+const RewakeFloor = "2.1.358"
+
+// miseKey is Claude Code's key in installer/mise.toml.
+const miseKey = "aqua:anthropics/claude-code"
+
+// versionPart is a version that is a directory or file name of an install's path (mise's, the native installer's);
+// versionSaid what `claude --version` begins with.
+var (
+	versionPart = regexp.MustCompile(`/([0-9]+\.[0-9]+\.[0-9]+)(?:/|$)`)
+	versionSaid = regexp.MustCompile(`^\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`)
+)
+
+// probeTimeout bounds each program that the plan asks something of.
+const probeTimeout = 5 * time.Second
+
+// Probe is how a plan settles what only an installed program can answer: whether the claude on PATH and home's loomux are
+// new enough for the rewake hooks.
+type Probe int
+
+const (
+	// ProbeNever: a home that is not the account's own, whose programs are not run, and which the caller's PATH says
+	// nothing of. The answer is no.
+	ProbeNever Probe = iota
+	// ProbeHeld: nothing is written (a check, a dry run), so nothing is run: the answer is what the settings hold now.
+	ProbeHeld
+	// ProbeRun: a sync of the account's own home runs them.
+	ProbeRun
+)
+
+func (p Probe) settle(held bool, ask func() bool) bool {
+	switch p {
+	case ProbeHeld:
+		return held
+	case ProbeRun:
+		return ask()
+	}
+	return false
+}
+
+// Rewakes is whether home gets the rewake hooks in place of the turn-end guard: both its Claude Code and its loomux have
+// what they need. held: its settings hold them now.
+func Rewakes(repo, home string, environ paths.Environ, p Probe, held bool) (bool, error) {
+	claude, err := claudeRewakes(repo, home, environ, p, held)
+	return claude && loomuxRewakes(home, p, held), err
+}
+
+// claudeRewakes is whether home's Claude Code is RewakeFloor or newer: the version ~/.local/bin/claude leads to (a
+// configuration-only sync leaves an older one in place), false when its path names none. Without that link the checkout's
+// pin is what an explicit install would bring, not what runs: the claude on environ's PATH must say that version too, and
+// where there is none, or it does not say, the answer is false.
+func claudeRewakes(repo, home string, environ paths.Environ, p Probe, held bool) (bool, error) {
+	link := filepath.Join(home, ".local/bin/claude")
+	if _, err := os.Lstat(link); err == nil {
+		target, err := filepath.EvalSymlinks(link)
+		if err != nil {
+			return false, nil // it runs nothing
+		}
+		found := versionPart.FindAllStringSubmatch(target, -1)
+		return len(found) > 0 && atLeast(found[len(found)-1][1], RewakeFloor), nil
+	}
+	pinned, err := pkglists.MisePin(repo, miseKey)
+	if err != nil || !atLeast(pinned, RewakeFloor) {
+		return false, err
+	}
+	path, _ := lookup(environ, "PATH")
+	claude := hconfig.LookPath("claude", path)
+	return claude != "" && p.settle(held, func() bool {
+		said, err := probe(home, path, claude, "--version")
+		found := versionSaid.FindStringSubmatch(said)
+		return err == nil && found != nil && atLeast(found[1], RewakeFloor)
+	}), nil
+}
+
+// loomuxRewakes is whether home's loomux runs the hooks' command: outside Rex and Herdr it says nothing and exits 0. An
+// older one (its build skipped or not selected) ends it with a usage error, the exit 2 that wakes a session, at every turn
+// end. Without a loomux the hooks do nothing, until a sync builds this checkout's.
+func loomuxRewakes(home string, p Probe, held bool) bool {
+	loomux := filepath.Join(home, hconfig.Loomux)
+	if _, err := os.Stat(loomux); err != nil {
+		return true
+	}
+	return p.settle(held, func() bool {
+		_, err := probe(home, "/usr/bin:/bin", loomux, strings.Fields(hconfig.RewakeArgs)...)
+		return err == nil
+	})
+}
+
+// quiet is what keeps a claude that is only asked its version from updating itself or calling anyone.
+var quiet = []string{"DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_TELEMETRY=1",
+	"DISABLE_ERROR_REPORTING=1"}
+
+// probe is program's stdout, run for at most probeTimeout with no input and only home, path and quiet in its environment.
+func probe(home, path, program string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	command := exec.CommandContext(ctx, program, args...)
+	command.Env = append([]string{"HOME=" + home, "PATH=" + path}, quiet...)
+	command.WaitDelay = time.Second // a child that holds its output
+	out, err := command.Output()
+	return string(out), err
+}
+
+// atLeast is whether version, three numbers, is floor or newer; false for any other text.
+func atLeast(version, floor string) bool {
+	numbers := func(text string) []int {
+		var out []int
+		for _, part := range strings.Split(text, ".") {
+			number, err := strconv.Atoi(part)
+			if err != nil {
+				return nil
+			}
+			out = append(out, number)
+		}
+		return out
+	}
+	found := numbers(version)
+	return len(found) == 3 && slices.Compare(found, numbers(floor)) >= 0
 }
 
 func lookup(environ paths.Environ, key string) (string, bool) {

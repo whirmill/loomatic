@@ -134,6 +134,9 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   cache) and `_node-unit.yml` names the same version (`tests/repo/go_module_test.go`), and `go.mod`'s `go` directive is
   its language version. To move it, change the key, run `mise lock go` (format 4, never `--upgrade`) and update those
   six workflows and, for a new minor, `go.mod`.
+- **A harness pin** (claude-code, codex, pi-coding-agent, antigravity-cli): once the new version is installed, run the four
+  [live tests](live-tests/README.md) and put their outcome in the bump's pull request before it merges. The tests of this
+  repository run on fakes: they cannot see a harness that stopped waking its session.
 - Tests isolate every `MISE_*` directory, even for `mise --version`.
 
 ## Copies from Homebrew or the distribution

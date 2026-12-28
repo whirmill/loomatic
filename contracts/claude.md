@@ -10,8 +10,7 @@ effort or automatic model/provider fallback without an explicit user decision.
 The baseline denies Agent; no subagent profiles or forks. Ask with AskUserQuestion.
 
 {{common/worktrees.md}}
-Use `wt`, or `--worktree`/`EnterWorktree` (hooked to `wt`), never
-`.claude/worktrees`.
+`--worktree`/`EnterWorktree` run `wt`; never `.claude/worktrees`.
 
 {{common/work.md}}
 
@@ -19,8 +18,9 @@ Use `wt`, or `--worktree`/`EnterWorktree` (hooked to `wt`), never
 Do not change your own permission mode.
 
 {{common/processes.md}}
-as its own `run_in_background` command (implies `--foreground`); a hook denies
-any other background launch.
+as its own `run_in_background` command; a hook denies
+any other background launch. A hook brings lane events:
+await lanes only if it asks.
 
 {{common/forge.md}}
 

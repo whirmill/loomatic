@@ -55,13 +55,16 @@ func Wake(lane, thread, message, path, title string) string {
 	return Missed
 }
 
+// watchesMine is a `lane watch --mine` command line.
+var watchesMine = regexp.MustCompile(`\blane\b.*\swatch\s(?:.*\s)?--mine(?:\s|$)`)
+
 // WaitsOn is whether a process command line is a `lane` wait on this lane: a `lane watch --mine` names none, it
 // follows every lane of its caller's (#444).
 func WaitsOn(command, lane string) bool {
 	quoted := regexp.QuoteMeta(lane)
 	return regexp.MustCompile(`\blane\b.*\s(?:send|wait)\s+`+quoted+`(?:\s|$)`).MatchString(command) ||
 		regexp.MustCompile(`\blane\b.*\swatch\s(?:.*\s)?`+quoted+`(?:\s|$)`).MatchString(command) ||
-		regexp.MustCompile(`\blane\b.*\swatch\s(?:.*\s)?--mine(?:\s|$)`).MatchString(command) ||
+		watchesMine.MatchString(command) ||
 		regexp.MustCompile(`\blane\b.*\sforwarded\s+--interface\b`).MatchString(command)
 }
 

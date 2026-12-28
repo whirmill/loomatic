@@ -1,6 +1,7 @@
 package hconfig_test
 
-// Claude Code's turn-end Stop guard (#556): the managed settings carry its Stop group beside the user's, and its sh
+// The turn-end Stop guard (#556) of a Claude Code below the rewake hooks' floor (rewake_hooks_test.go): the managed
+// settings carry its Stop group beside the user's, and its sh
 // gate runs loomux only for a root or a coordinator lane inside Rex or Herdr, always exiting 0. agy's
 // (#557) passes the same gate and always answers in JSON.
 
@@ -19,6 +20,7 @@ func TestAClaudeSyncAddsTheStopGuardAndKeepsTheUsersStopHooks(t *testing.T) {
 	h := newHygiene(t)
 	guard := must(hconfig.StopGuardCommand(h.home))
 	settings := filepath.Join(h.home, ".claude/settings.json")
+	installedClaude(t, h.home, "2.1.357")
 	syncTwice(t, h.home, "claude")
 	if got := matcherGroups(t, settings, "Stop"); !reflect.DeepEqual(got, [][]string{{"", guard}}) {
 		t.Fatalf("fresh Stop %q", got)

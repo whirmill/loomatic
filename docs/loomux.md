@@ -509,7 +509,7 @@ Herdr's own forms in the provider contract suite.
 ### Background launches
 
 Inside Rex or Herdr the launch is `loomux-job run` (one-shot work) or `loomux-service start` (servers and watchers);
-a harness's own background mode only hosts the waits above, lane waits (`lane wait|watch|send`; [who waits, per harness](orchestration.md#4-sending-waiting-and-watching)) and agy's lane listener. A harness
+a harness's own background mode only hosts the waits above and lane waits (`lane wait|watch|send`; [who waits, per harness](orchestration.md#4-sending-waiting-and-watching)). A harness
 background launch has no pane, no notification and no `loomux-job status`/`logs`, and dies with the session. Only
 explicit background intent is judged, never a command's likely duration: the classifier of long commands was retired
 in [#159](https://github.com/whirmill/loomatic/issues/159).

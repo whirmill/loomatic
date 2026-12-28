@@ -185,7 +185,7 @@ func TestANonBillingKeyOrValueIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 		{"[claude\n", "unreadable billing overrides"},
 	} {
 		f.billing(t, item.text)
-		_, err := claudecfg.Plan(f.repo, f.home, nil, nil)
+		_, err := claudecfg.Plan(f.repo, f.home, nil, nil, claudecfg.ProbeNever)
 		if err == nil || !strings.Contains(err.Error(), item.words) || strings.Contains(err.Error(), "opaque-fixture") {
 			t.Fatalf("%q: claude got %v", item.text, err)
 		}
@@ -201,7 +201,7 @@ func TestANonBillingKeyOrValueIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 func TestABillingOverrideCannotEnableClaudeAgents(t *testing.T) {
 	f := newBillingFixture(t)
 	f.billing(t, "[claude]\npermissions = { deny = [] }\n")
-	if _, err := claudecfg.Plan(f.repo, f.home, nil, nil); err == nil || !strings.Contains(err.Error(), "is no billing setting") {
+	if _, err := claudecfg.Plan(f.repo, f.home, nil, nil, claudecfg.ProbeNever); err == nil || !strings.Contains(err.Error(), "is no billing setting") {
 		t.Fatalf("got %v", err)
 	}
 	baseline := py.Dict(readJSON(t, filepath.Join(f.repo, "dotfiles/claude/.claude/settings.json")))

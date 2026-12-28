@@ -294,15 +294,15 @@ func buildParser() *parsed {
 	listener.Flag(&p.subscribe.Mine, "every open lane whose coordinator is your pane (required: it takes no lane names)",
 		"--mine")
 	listener.Flag(&p.subscribe.JSON, "one JSON object per line instead of a text line", "--json")
-	listener.Flag(&p.subscribe.Agy, "push each event to the agy conversation this runs in (agy agentapi send-message) "+
-		"instead of writing it", "--agy")
+	listener.Flag(&p.subscribe.Agy, "push each event to the agy conversation the environment names (agy agentapi "+
+		"send-message) instead of writing it; alone, ensure the one lane start keeps for it", "--agy")
 	listener.Int(&p.subscribe.ConsumerPID, "the process that gets its events, when that is not its parent (an adapter "+
 		"that starts it detached): it ends with that process", "--consumer-pid").Metavar("PID")
 	listener.String(&p.subscribe.CodexThread, "push each event to this Codex thread (codex queue) instead of writing it",
 		"--codex-thread").Metavar("THREAD")
-	listener.String(&p.subscribe.Generation, "the start that recorded this Codex listener's supervisor: it runs only while "+
+	listener.String(&p.subscribe.Generation, "the start that recorded this listener's supervisor: it runs only while "+
 		"that is the pane's current one", "--generation").Metavar("ID")
-	listener.Flag(&p.subscribe.Supervise, "keep that Codex listener running (what lane start runs, detached)",
+	listener.Flag(&p.subscribe.Supervise, "keep that Codex or agy listener running (what lane start runs, detached)",
 		"--supervise")
 	p.subscribeAsOpt = listener.String(&p.asName, "your own pane, checked: a listener for another caller's is refused",
 		"--as").Metavar("PANE")
@@ -470,6 +470,9 @@ func Main(argv []string, backend string) int {
 		// asks the multiplexer (AdvisorRefusal)
 		return StopGuardMain(argv[1:])
 	}
+	if len(argv) > 0 && argv[0] == RewakeCommand { // Claude Code's asyncRewake hook (#587): as above, and no usage error's exit 2
+		return RewakeMain(argv[1:])
+	}
 	if err := loadConfig(); err != nil { // Python's import-time ValueError: its traceback ends with this line
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -486,7 +489,7 @@ func Main(argv []string, backend string) int {
 	if command == "help" {
 		return ShowHelp(p.topic)
 	}
-	callerPane(command, command == SubscribeCommand && p.subscribe.CodexThread != "", seconds(codexPaneS))
+	callerPane(command, command == SubscribeCommand && (p.subscribe.CodexThread != "" || p.subscribe.Agy && p.subscribe.ConsumerPID != 0), seconds(codexPaneS))
 	if refusal := AdvisorRefusal(command); refusal != "" {
 		fmt.Fprintf(stderr, "%s %s: %s\n", Tool, command, refusal)
 		return 1

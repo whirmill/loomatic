@@ -101,7 +101,12 @@ type liveProcess struct{ pid, since int64 }
 // in is whether rows hold that process, not another one that has its pid by now.
 func (p liveProcess) in(rows map[int64]processRow) bool {
 	row, ok := rows[p.pid]
-	return ok && row.since-p.since <= startToleranceS && p.since-row.since <= startToleranceS
+	return ok && p.same(liveProcess{p.pid, row.since})
+}
+
+// same is whether other is that process, read at another time.
+func (p liveProcess) same(other liveProcess) bool {
+	return p.pid == other.pid && other.since-p.since <= startToleranceS && p.since-other.since <= startToleranceS
 }
 
 func (p liveProcess) record() *jsonvalue.Object {
@@ -144,7 +149,7 @@ func readListener(path, who string) *listenerMark {
 	return m
 }
 
-var listens = regexp.MustCompile(`\blane\b.*\ssubscribe(?:\s|$)`)
+var listens = regexp.MustCompile(`\blane\b.*\s(?:subscribe|rewake)(?:\s|$)`)
 
 // runs is whether the marker's listener itself still runs.
 func (m *listenerMark) runs(rows map[int64]processRow) bool {
@@ -319,8 +324,9 @@ func hostsHarness(command string) bool {
 // replaceListener takes who's listener lock at lock: an earlier listener of who's, named by marker, is told to stop
 // and its end waited for. What it had not told yet is in the lanes' records, past the caller's cursor: this one tells
 // it. Only a process that is that listener is signalled, and never its group (it may be the harness's). It returns the
-// lock's release and the Codex thread the earlier one pushed to ("" for none, or no earlier one).
-func replaceListener(lock, marker, who string) (func(), string, error) {
+// lock's release and the Codex thread the earlier one pushed to ("" for none, or no earlier one). yields (nil for never) is
+// whether an earlier one that runs keeps its place: errNotOurs then.
+func replaceListener(lock, marker, who string, yields func(*listenerMark) bool) (func(), string, error) {
 	deadline := time.Now().Add(seconds(subscribeReplaceS))
 	earlier, looked := liveProcess{}, listenerMark{} // the one told to stop; the marker looked at, once each
 	lost := ""                                       // the Codex thread the one told to stop pushed to
@@ -350,6 +356,9 @@ func replaceListener(lock, marker, who string) (func(), string, error) {
 				again = time.Now().Add(time.Second)
 			}
 			if ok && m.runs(rows) {
+				if yields != nil && yields(m) {
+					return nil, "", errNotOurs
+				}
 				earlier, lost = m.listener, listeningThread(rows[m.listener.pid].command)
 				writeJSON(ReplacedMarker(marker), jsonvalue.NewObject("pid", earlier.pid, "by", os.Getpid()))
 				sysKill(int(earlier.pid), syscall.SIGTERM)
@@ -408,7 +417,7 @@ func pollExit(p liveProcess) {
 type statusListeners struct {
 	order []string
 	found map[string]*listenerMark
-	kept  map[string]int64 // the supervisors of those that push to a Codex thread (#554)
+	kept  map[string]keeper // the supervisors of those that push into their caller's session (#554, #592)
 }
 
 // of is pane's live listener as a status row holds it: its pid and its consumer's; nil for none, or no pane here.
@@ -423,38 +432,45 @@ func (s *statusListeners) of(pane string) any {
 		}
 		m = LiveListener(pane)
 		s.found[pane], s.order = m, append(s.order, pane)
-		if pid := supervisorOf(m); pid != 0 {
+		if kept := supervisorOf(m); kept.pid != 0 {
 			if s.kept == nil {
-				s.kept = map[string]int64{}
+				s.kept = map[string]keeper{}
 			}
-			s.kept[pane] = pid
+			s.kept[pane] = kept
 		}
 	}
 	if m == nil {
 		return nil
 	}
 	row := jsonvalue.NewObject("pid", m.listener.pid, "consumer_pid", m.consumer.pid)
-	if pid := s.kept[pane]; pid != 0 {
-		row.Set("supervisor_pid", pid)
+	if kept := s.kept[pane]; kept.pid != 0 {
+		row.Set("supervisor_pid", kept.pid)
 	}
 	return row
 }
 
-// supervisorOf is the process that keeps m's listener running (codex_listener.go); 0 for none.
-func supervisorOf(m *listenerMark) int64 {
+// keeper is a listener's supervisor (listener_keeper.go), and the harness it is of.
+type keeper struct {
+	pid int64
+	of  *keptHarness
+}
+
+// supervisorOf is the process that keeps m's listener running; the zero one for none.
+func supervisorOf(m *listenerMark) keeper {
 	if m == nil {
-		return 0
+		return keeper{}
 	}
 	rows, _ := processRows(m.listener.pid)
 	parent := rows[m.listener.pid].parent
-	if parent <= 1 || listeningThread(rows[m.listener.pid].command) == "" {
-		return 0
+	of := keptBy(rows[m.listener.pid].command)
+	if parent <= 1 || of == nil {
+		return keeper{}
 	}
 	rows, _ = processRows(parent)
 	if !listens.MatchString(rows[parent].command) || !contains(strings.Fields(rows[parent].command), "--supervise") {
-		return 0
+		return keeper{}
 	}
-	return parent
+	return keeper{parent, of}
 }
 
 // follow is whether pane's live listener follows lane now (listenerOn): the row's `listener` only says that pane has one.
@@ -484,9 +500,8 @@ func (s *statusListeners) lines() []string {
 			if away := streamedLanes(pane); len(away) > 0 {
 				line += " and, on other machines, " + strings.Join(away, ", ")
 			}
-			if pid := s.kept[pane]; pid != 0 {
-				line += fmt.Sprintf("; it queues their events in that pane's Codex thread (`kill %d`, its supervisor, stops it)",
-					pid)
+			if kept := s.kept[pane]; kept.pid != 0 {
+				line += fmt.Sprintf("; it %s (`kill %d`, its supervisor, stops it)", kept.of.there, kept.pid)
 			}
 			lines = append(lines, line)
 		}

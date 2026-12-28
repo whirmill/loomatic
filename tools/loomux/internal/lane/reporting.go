@@ -250,12 +250,13 @@ func Status(all, asJSON bool) int {
 		}
 		// an advisor lane owing no consultation's result waits for the owner, not stuck (#533)
 		awaited := !(AdviseRecord(record) && LaneName.MatchString(name)) || PendingConsultation(name, resultFile)
-		flags, warnings := LaneFlags(name, state, armed, fresh, awaited, assigned.Sent())
+		woken := rewoken(name)
+		flags, warnings := LaneFlags(name, state, armed, fresh, awaited, woken, assigned.Sent())
 		if OwnerFacing(record) {
 			flags, warnings = ownerFacingFlags(state), []string{}
 		}
 		marks = append(marks, flags...)
-		if adviceMarks, adviceWarnings := adviceFlags(name, untold, untold > 0 && CallerWait(name, who) != nil); !OwnerFacing(record) {
+		if adviceMarks, adviceWarnings := adviceFlags(name, untold, untold > 0 && CallerWait(name, who) != nil, woken); !OwnerFacing(record) {
 			marks, warnings = append(marks, adviceMarks...), append(warnings, adviceWarnings...)
 		}
 		if mine != "" && (sub == nil || name == mine) || reader || ownerLanes[name] {
@@ -648,10 +649,16 @@ func adviceOwed(owed []string, lane, who string) ([]string, int) {
 // follows (#507): a wait on another lane, another caller's or a settling one does not, and reading them tells nothing.
 const AdviceNotTold = "ADVICE NOT TOLD"
 
-// adviceFlags are the status mark and warning of an advisor lane with untold checkpoints and nothing armed on it.
-func adviceFlags(lane string, untold int, armed bool) ([]string, []string) {
+// adviceFlags are the status mark and warning of an advisor lane with untold checkpoints and nothing armed on it; woken:
+// the caller's rewake hook hands them over (rewoken).
+func adviceFlags(lane string, untold int, armed, woken bool) ([]string, []string) {
 	if untold == 0 || armed {
 		return nil, nil
+	}
+	if woken {
+		return []string{AdviceNotTold}, []string{fmt.Sprintf("%s has %d checkpoint(s) you were not told%s now: your rewake "+
+			"hook hands them over when this turn ends: %s; %s checkpoints %s only shows them", lane, untold,
+			adviceUnfollowed, rewokenNoWait(), Tool, lane)}
 	}
 	return []string{AdviceNotTold}, []string{fmt.Sprintf("%s has %d checkpoint(s) you were not told%s (a wait on "+
 		"another lane, another caller's or one settling on an earlier outcome does not): arm %s watch --mine or %s wait %s as its own background command; %s checkpoints %s "+
@@ -699,24 +706,30 @@ func withoutAdviceNotTold(row *jsonvalue.Object) *jsonvalue.Object {
 }
 
 // LaneFlags are the status marks and warnings of a lane that waits for its coordinator or has nothing armed; awaited:
-// a result is awaited of it when idle (false for an advisor lane owing no consultation's result, #533).
-func LaneFlags(lane, state string, armed, fresh, awaited bool, sent float64) ([]string, []string) {
+// a result is awaited of it when idle (false for an advisor lane owing no consultation's result, #533); woken: its events
+// reach the caller by themselves (rewoken), so the marks stay and no warning asks for a wait.
+func LaneFlags(lane, state string, armed, fresh, awaited, woken bool, sent float64) ([]string, []string) {
 	rearm := Tool + " wait " + lane
+	answered, unarmed := ", then re-arm with "+rearm, "so nothing wakes you when it ends or asks: arm "+rearm+
+		" as its own background command (never `... &` in a compound command)"
+	waits := ", or re-arm with " + rearm + " if it waits on its own job"
+	if woken {
+		answered, waits = "", "; its events reach you by themselves"
+		unarmed = "but your rewake hook arms one when this turn ends: " + rewokenNoWait()
+	}
 	marks, warnings := []string{}, []string{}
 	if state == "blocked" {
 		marks = append(marks, "WAITING FOR INPUT")
 		warnings = append(warnings, fmt.Sprintf("%s waits for input: read it in full (%s read %s), answer within "+
-			"scope or ask the user, then re-arm with %s", lane, Tool, lane, rearm))
+			"scope or ask the user%s", lane, Tool, lane, answered))
 	}
 	if (state == "working" || state == "blocked") && !armed {
 		marks = append(marks, "NO WAIT ARMED")
-		warnings = append(warnings, fmt.Sprintf("%s is %s and no wait is armed, so nothing wakes you when it ends or "+
-			"asks: arm %s as its own background command (never `... &` in a compound command)", lane, state, rearm))
+		warnings = append(warnings, fmt.Sprintf("%s is %s and no wait is armed, %s", lane, state, unarmed))
 	} else if (state == "idle" || state == "done") && !armed && !fresh && awaited && sent != 0 {
 		marks = append(marks, "IDLE, NO RESULT")
 		warnings = append(warnings, fmt.Sprintf("%s is %s since its last send with no fresh RESULT: line and no wait "+
-			"armed: read it (%s read %s); answer a question, or re-arm with %s if it waits on its own job", lane, state,
-			Tool, lane, rearm))
+			"armed: read it (%s read %s); answer a question%s", lane, state, Tool, lane, waits))
 	}
 	return marks, warnings
 }

@@ -72,7 +72,7 @@ func engineWaits(call *ast.CallExpr) bool {
 		return false
 	}
 	switch words[0] {
-	case "wait", "watch", "subscribe":
+	case "wait", "watch", "subscribe", "rewake":
 		return true
 	case "send":
 		return slices.Contains(words, "--foreground")

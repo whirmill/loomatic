@@ -1201,6 +1201,7 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 		}
 		mine = marker
 		set.pidFiles, set.replaced = []string{mine}, []string{ReplacedMarker(mine)}
+		os.Remove(unarmedStamp(Caller)) // what `lane rewake` said led to this watch: news again once it ended
 	}
 	for _, lane := range lanes {
 		marker, err := WatchMarkerOf(lane)
@@ -1263,16 +1264,16 @@ func watchArmed(args *WatchArgs, lanes []string, foreign map[string]bool, owner,
 	}
 	watchRelease = release
 	defer func() { watchSettling, watchRelease = nil, nil }()
-	write := func(pidFile, lane string, all []string, fields ...any) bool {
-		if os.MkdirAll(filepath.Dir(pidFile), 0o777) != nil {
-			return false
-		}
+	write := func(pidFile, lane string, all []string, fields ...any) (written bool) {
 		record := jsonvalue.NewObject(append([]any{"pid", os.Getpid(), "lane", lane, "lanes", stringsAny(all)},
 			fields...)...)
 		if owner != "" {
 			record.Set("by", owner)
 		}
-		return writeJSON(pidFile, record) == nil
+		unlessStopping(func() {
+			written = os.MkdirAll(filepath.Dir(pidFile), 0o777) == nil && writeJSON(pidFile, record) == nil
+		})
+		return written
 	}
 	arm := func(lane string, all []string) { // its marker (unless another watch holds it), and its log line
 		set.mu.Lock()

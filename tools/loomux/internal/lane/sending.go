@@ -411,7 +411,15 @@ func Coverage(lane, who, pidPath string) string {
 	if LaneName.MatchString(lane) && OwnerFacing(StartRecord(lane)) {
 		return " It answers to the owner in its pane: arm no wait on it."
 	}
+	if Forwarded == nil && rewoken(lane) { // the caller's machine rewrites the line below (remoteCoverage)
+		return rewokenCoverage()
+	}
 	return fmt.Sprintf(" No wait is armed: %s wait %s, or %s watch.", Tool, lane, Tool)
+}
+
+// rewokenCoverage is Coverage's answer for a lane whose events the caller's rewake hook tells it.
+func rewokenCoverage() string {
+	return " Its events reach you by themselves: " + rewokenNoWait() + "."
 }
 
 // laneWatchSettling is whether the lane's watch marker of who here names pid settling: a --mine watch whose lane
@@ -449,6 +457,9 @@ func remoteCoverage(lane, who, pidPath, text string) string {
 	} else if running != nil {
 		covered = fmt.Sprintf(" Your watch (pid %d) is delivering the outcome of the send before and will wake you: "+
 			"when it does, re-arm with its Re-arm line (%s watch --mine follows %s).", running.PID, Tool, lane)
+	}
+	if covered == "" && rewoken(lane) {
+		covered = rewokenCoverage()
 	}
 	if covered == "" {
 		return text
@@ -534,8 +545,10 @@ func waitArmed(args *SendArgs, who string, remote *jsonvalue.Object, view *View,
 	}
 	ReplacedMarkers = []string{ReplacedMarker(pidPath)}
 	restore := installStop(stopped)
-	os.MkdirAll(filepath.Dir(pidPath), 0o777)
-	writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
+	unlessStopping(func() {
+		os.MkdirAll(filepath.Dir(pidPath), 0o777)
+		writeJSON(pidPath, jsonvalue.NewObject("pid", os.Getpid(), "lane", args.Lane))
+	})
 	var settled *View // the settling round's view: the send it delivers an outcome of (#444)
 	waitSettling = func(on bool, view *View) {
 		markSettling(Moved(pidPath), on)
@@ -665,7 +678,7 @@ func SettlingMarker(path string) string { return path + ".settling" }
 func markSettling(path string, on bool) {
 	marker := SettlingMarker(path)
 	if on {
-		writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid()))
+		unlessStopping(func() { writeJSON(marker, jsonvalue.NewObject("pid", os.Getpid())) })
 		return
 	}
 	if record := readJSON(marker); record != nil {
@@ -697,7 +710,7 @@ func markSettlingFor(path string, pid int64, on bool) {
 	marker := SettlingMarker(path)
 	if on {
 		if !settlingPid(path, pid) {
-			writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid()))
+			unlessStopping(func() { writeJSON(marker, jsonvalue.NewObject("pid", pid, "by", os.Getpid())) })
 		}
 		return
 	}
