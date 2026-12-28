@@ -88,7 +88,7 @@ command says so (no route, brief or result file there).
 
 ## Cleanup
 
-- On each accepted result, check every open lane (`lane status`; `[DONE, NOT CLOSED]`: idle, its `RESULT: done` told).
+- On each accepted result, check every open lane (`lane status`; `[DONE, NOT CLOSED]`: idle, its done result told).
   Close an accepted lane at once: `lane close <name>`; refused as still working (a harness writes its result before
   its turn ends), run `lane wait <name> --close-on-done` as its own background command, never a retry later. Keep one
   only for a follow-up needing its context, sent that turn; tell the user which stay open and why. Deferred work
