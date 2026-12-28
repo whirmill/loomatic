@@ -66,8 +66,7 @@ func listeningPi() (liveProcess, bool) {
 // variable names a live process this one runs below (a helper may have inherited it, and outlived that Pi), and lane is
 // who's.
 func piWillListen(lane, who string) bool {
-	pi, ok := listeningPi()
-	if !ok || !LaneName.MatchString(lane) {
+	if _, ok := listeningPi(); !ok || !LaneName.MatchString(lane) {
 		return false
 	}
 	if pointer := Pointer(lane); pointer != nil {
@@ -75,6 +74,15 @@ func piWillListen(lane, who string) bool {
 			return false
 		}
 	} else if record := StartRecord(lane); record == nil || !mineHere(record, []string{who}) {
+		return false
+	}
+	return piCalls()
+}
+
+// piCalls is whether the variable names a live Pi that this command runs below: the caller is that Pi.
+func piCalls() bool {
+	pi, ok := listeningPi()
+	if !ok {
 		return false
 	}
 	rows, ok := processRows()

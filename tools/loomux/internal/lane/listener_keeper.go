@@ -212,7 +212,8 @@ var startSupervisor = func(args, env []string, dir string) (int, <-chan struct{}
 }
 
 // sayListener ensures the caller's own listener once a start's lane runs, where its harness has one that is kept, and says
-// what came of it: whether one tells the caller the lane's events.
+// what came of it: whether one tells the caller the lane's events. A caller of another harness gets its own line
+// (unkeptListener).
 func sayListener(args *StartArgs) bool {
 	if args.OwnerFacing {
 		return false
@@ -220,6 +221,9 @@ func sayListener(args *StartArgs) bool {
 	line, up := ensureCodexListener()
 	if line == "" {
 		line, up = ensureAgyListener()
+	}
+	if line == "" {
+		line = unkeptListener(args.Name)
 	}
 	if line != "" {
 		fmt.Fprintln(stdout, line)
