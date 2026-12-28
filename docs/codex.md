@@ -120,8 +120,13 @@ Baseline highlights (`dotfiles/codex/.codex/config.toml` is authoritative):
 - `forced_login_method = "chatgpt"`: subscription only, as Claude Code's
   `forceLoginMethod`; Codex refuses an API-key login (pay per use). A machine
   that deliberately bills an API key overrides it in `config.local.toml`.
-- `multi_agent` and `multi_agent_v2` are off. The `[agents]` values are inert
-  metadata, not routing.
+- Native multi-agent is off: `[agents] enabled = false` and `[features] multi_agent_v2 = false` (Codex 0.180.0:
+  `agents.enabled = false` disables every subagent tool, the V1 fallback and a model's selected version included,
+  unless `multi_agent_v2` is on). `features.multi_agent` is not set: deprecated since 0.180.0, it only controls the
+  V1 fallback, and Codex warns at every start while it is set, even to false (#626). The render refuses an overlay
+  that turns any of them on (`CodexRootOnly` in `tools/installer/internal/billing`: `agents.enabled` and
+  `multi_agent_v2` are written false, `multi_agent` and its legacy alias `collab` dropped) and the install log
+  reports it. The other `[agents]` values are inert metadata, not routing.
 - Native memories are off, and so is `features.external_agent_memory_import` (on by default
   since 0.179.0: the app-server would import Claude's memories without checking `memories`);
   Engram is the shared memory
