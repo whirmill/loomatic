@@ -187,7 +187,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 10 | kubectl | opt-in (kubernetes-azure) | mise `aqua:kubernetes/kubernetes/kubectl` 1.37.4 | same | — | aqua checksum |
 | 11 | helm | opt-in (kubernetes-azure) | mise `aqua:helm/helm` 4.3.3 | same | — | aqua checksum |
 | 12 | kubelogin | opt-in (kubernetes-azure) | mise `aqua:Azure/kubelogin` 0.2.22 | same | — | F11; `kubelogin --version` shows `git hash: v0.2.22/…` |
-| 13 | k9s | opt-in (kubernetes-azure) | mise `aqua:derailed/k9s` 0.60.0 | same | — | Lock sha256 |
+| 13 | k9s | retired (#610) | — | — | — | Left kubernetes-azure: sofka and kdash are its cluster TUIs ([Retired: k9s](cleanup.md#retired-k9s)) |
 | 14 | stern | opt-in (kubernetes-azure) | mise `aqua:stern/stern` 1.35.0 | same | — | Lock sha256 |
 | 15 | argocd | opt-in (kubernetes-azure) | mise `aqua:argoproj/argo-cd` 3.6.6 | same | — | Lock sha256 |
 | 16 | azure-cli | opt-in (kubernetes-azure) | uv `azure-cli==2.94.1` | same | — | PyPI |
@@ -259,13 +259,13 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
 | 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
 | 84 | python | default (agent-shell) | mise `python` 3.15.3 | same | — | Lock sha256 and GitHub attestations (python-build-standalone); the user's Python, unused by Loomatic (#311): every executable linked into `~/.local/bin`, so `python3` and `pip` there shadow Homebrew's and the system's |
-| 85 | sofka | opt-in (kubernetes-azure) | mise `aqua:nklmilojevic/sofka` 0.44.1 | same | — | GitHub attestations at lock; a k9s-style TUI (Argo CD, Flux and Helm views, `--readonly`) |
+| 85 | sofka | opt-in (kubernetes-azure) | mise `aqua:nklmilojevic/sofka` 0.44.1 | same | — | GitHub attestations at lock; a cluster TUI (Argo CD, Flux and Helm views, `--readonly`); its default palette is kdash's seeded theme ([Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in)) |
 | 86 | kdash | opt-in (kubernetes-azure) | mise `http:kdash` 2.1.2 | same | — | F4-style url and sha256 per platform from its GitHub release (the release's `.sha256` files): aqua's registry gives macOS arm64 the x86_64 asset, the github backend Linux arm64; a pane-style TUI with no read-only mode |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
 checked against the lock's sha256 at install. "same" repeats the macOS source. The Brewfile also lists `mise` itself,
-which is not a manifest row. `installer/mise.toml` has 60 keys: 59 on every platform (`node`, `go` and `python`, mise core tools, the
+which is not a manifest row. `installer/mise.toml` has 59 keys: 58 on every platform (`node`, `go` and `python`, mise core tools, the
 keys without a backend prefix), plus one Linux-only key (`os = ["linux"]`: rex).
 
 Rows by source (counted from the table):
@@ -274,12 +274,13 @@ Rows by source (counted from the table):
 |---|---|---|---|
 | Brewfile (`BF`) | 4 | — | — |
 | `Brewfile.optional` (`BFO`) | 11 | — | — |
-| mise | 57 | 58 | — |
+| mise | 56 | 57 | — |
 | `uv-tools.toml` | 8 | 8 | — |
 | distro (`linux-packages.txt`) | — | 13 | — |
-| manual | 4 | 4 | 4 |
+| manual | 3 | 3 | 4 |
 | n/a | 2 | 3 | 3 |
-| outside the profile (`—`) | — | — | 79 |
+| retired (`—`: tfswitch, k9s) | 2 | 2 | 2 |
+| outside the profile (`—`) | — | — | 77 |
 | **Total** | **86** | **86** | **86** |
 
 ## Decisions

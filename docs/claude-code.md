@@ -135,6 +135,41 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   blocks a stop a hook already continued (`stop_hook_active`), nor the same lanes again within 10 minutes unless they
   were covered in between, and it lets the stop through on any error, at its 10 s timeout or without loomux. Claude
   Code runs no `Stop` hook when you interrupt the turn (its hooks reference, read for 2.1.358; not tried live).
+- Status line (`statusLine`, `loomux --as=claude-status-line`, `tools/loomux/internal/claudestatus`,
+  #542; the owner's decision under [principle 2](principles.md), 2026-12-28): Claude Code runs it with its status line
+  JSON on stdin at each answer. In a Claude lane (`LOOMATIC_LANE` naming a lane whose start record here has this
+  `LOOMATIC_LANE_GENERATION` and kind `claude`, the lane's own Claude Code: `CLAUDE_CODE_SESSION_ID`, when set, is the
+  JSON's `session_id`) the helper writes `<state dir>/<lane>/.meta/rate-limits.json` (0600): `v`, the lane's
+  `generation`, `at` and only `rate_limits.five_hour` and `seven_day`, each only its `used_percentage` and `resets_at`
+  (Claude Code's own names, from [its status line docs](https://code.claude.com/docs/en/statusline), read for 2.1.358;
+  the JSON has them only for a claude.ai subscription, after the session's first answer). Nothing else of the JSON is
+  written: no transcript path, prompt, cwd, model, cost, session or workspace, nor the gateway's `spend_limit`. A
+  lane's quota marker reads it ([quota markers](orchestration.md#route-chain-and-quota-markers)). Outside a lane it
+  records nothing; it never fails the status line (exit 0, every error silent, its line written whole or not at all).
+  - **No status line of yours:** sync writes `{"type": "command", "command": <the helper>}`, which prints one line, the
+    rate-limit usage of your subscription: `5h 42% · 7d 18%` (each window's `used_percentage` rounded to an integer,
+    the windows Claude Code gives, in that order; the owner's decision, #542), in every session, a lane or not. It
+    prints nothing when Claude Code gives no `rate_limits` (an API-key login, before the session's first answer), and
+    no colour, nor anything else of its input. It runs in a few milliseconds; without loomux (or with an older one)
+    the row stays blank. While any status line is set, this one or yours, Claude Code hides a few footer hints (`?
+    for shortcuts`, the voice dictation hint; its docs). Sync never removes a key it no longer manages: to get those hints
+    back after you drop the claude component (or to opt out), delete `statusLine` from `~/.claude/settings.json` by
+    hand; a later sync of the component writes it again.
+  - **A command status line of yours:** sync chains it, once, and says so once on the install's stderr (a `note:`,
+    never from `--dry-run` or a check): its `command` becomes `{ <in a lane, the helper --tee> || cat; } | {`, a
+    newline, your command as written, a newline and `}`, its other keys (`padding`, `refreshInterval`) untouched. The helper
+    copies Claude Code's input to your command byte for byte before it records (and `cat` does where it does not run:
+    outside a lane, without loomux, an older loomux), so your command reads the same input and its output, stderr and
+    exit status are the status line's (tested with quotes, several lines, a brace group, heredocs, a subshell's exit
+    and a command that reads nothing). A later sync takes your command back from between the first line and the
+    closing `}`, from any form and home a sync wrote, and writes the current one (edit your command there;
+    `/statusline` writing a new one is chained again). To undo the chain, keep only that middle part.
+  - **What the chain would break is not chained:** a command that holds only blank lines and comments, or ends in an
+    unescaped backslash (the brace group needs a command, and a final backslash would join it to the closing `}`), is
+    left as you wrote it, taken back out of a chain it is in, with a warning; a chain you emptied becomes the helper
+    alone. A heredoc left without its closing word at the very end is not detected: close it.
+  - **Any other `statusLine`** (not a `command` one, or a command that runs the helper in a form no sync wrote): left
+    exactly as it is, with a warning on each sync; lane quota markers then read Claude's limits from its messages only.
 - No custom subagent profiles. The native Agent tool is denied by default,
   preserving existing permission rules. All delegation is root-only through
   [Rex or Herdr](orchestration.md), including same-harness work.

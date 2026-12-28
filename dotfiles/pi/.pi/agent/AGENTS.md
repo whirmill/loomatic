@@ -73,9 +73,9 @@ user's included. Persistent services use `loomux-service`; report any left runni
 command. In Rex/Herdr launch long checks (CI watches, `forge-task finish`, full suites, heavy
 builds) with `loomux-job run`, servers and watchers with `loomux-service start`; harness
 background mode only waits. Databases: only Docker on 127.0.0.1 via `docker exec`, removed
-unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Wait
-on a `loomux-job` or a lane (`lane send`/`wait`/`watch`)
-with job_wait or lane_wait (re-arm unless told); launch jobs with job_run.
+unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Lane
+events reach you as `lane start` says. Wait on a `loomux-job`
+with job_wait (re-arm unless told); launch jobs with job_run.
 
 ## Forge
 

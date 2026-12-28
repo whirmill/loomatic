@@ -56,7 +56,10 @@ func TestAClaudeSyncReplacesTheStopGuardWithTheRewakeHooks(t *testing.T) {
 				t.Errorf("%s: %s %q", step, event, got)
 			}
 		}
-		if got := must(hconfig.ReadSettings(settings)).Value("statusLine"); !py.Equal(got, statusLine) {
+		// the user's status line stays, chained after the status line helper (#542, status_line_test.go)
+		prefix, suffix := must2(hconfig.ChainedStatusLine(h.home))
+		chained := py.NewObject("type", "command", "command", prefix+"local-status"+suffix)
+		if got := must(hconfig.ReadSettings(settings)).Value("statusLine"); !py.Equal(got, chained) {
 			t.Errorf("%s: statusLine %s", step, py.Repr(got))
 		}
 	}

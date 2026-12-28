@@ -23,6 +23,7 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/fakes"
 	"github.com/whirmill/loomatic/tools/loomux/internal/provider"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -757,6 +758,54 @@ func TestStopKillsAGrandchildThatIgnoresSIGTERM(t *testing.T) {
 		t.Fatal("SIGKILL did not reach the grandchild")
 	}
 	want(t, r.record("stubborn").Value("state"), "stopped")
+}
+
+// #599: a stop ends the job's whole tree, as `lane-heavy go test` grows one: `go test` in the job's group, its test
+// binary in a group of its own (a foreground wait's ownGroup), that test's fixture in a session of its own ignoring
+// SIGTERM. A signal to the job's group alone left the last two running after "stopped".
+func TestStopEndsTheJobsWholeTreeAGroupOrSessionOfItsOwnIncluded(t *testing.T) {
+	r := newRuns(t)
+	dir := filepath.Join(r.home, "tree")
+	os.Mkdir(dir, 0o755)
+	r.runJob("tests", []string{"env", childMode + "=tree", r.self, dir}, nil)
+	modes := []string{"tree", "regrouped", "detached"}
+	pids := map[string]int{}
+	r.waitFor("the job's tree", func() bool {
+		for _, mode := range modes {
+			data, _ := os.ReadFile(filepath.Join(dir, mode+".pid"))
+			pid, err := strconv.Atoi(string(data))
+			if err != nil {
+				return false
+			}
+			pids[mode] = pid
+		}
+		return true
+	})
+	for _, mode := range modes { // ends what this test started and the stop left, never a reused PID
+		started := shared.PidStarted(pids[mode])
+		t.Cleanup(func() {
+			if started != "" && shared.PidStarted(pids[mode]) == started {
+				syscall.Kill(pids[mode], syscall.SIGKILL)
+			}
+		})
+	}
+	pgid := r.started("tests")
+	want(t, pids["tree"], pgid)
+	if group, _ := syscall.Getpgid(pids["regrouped"]); group != pids["regrouped"] {
+		t.Fatalf("the test binary's group is %d, not its own (%d)", group, pids["regrouped"])
+	}
+	if session, _ := unix.Getsid(pids["detached"]); session != pids["detached"] {
+		t.Fatalf("the fixture's session is %d, not its own (%d)", session, pids["detached"])
+	}
+	stopped := r.cli([]string{"stop", "tests"})
+	want(t, stopped.code, 0)
+	match(t, `^tests: stopped \(exit 143\); pane closed; log `, stopped.stdout)
+	for _, mode := range modes {
+		if !fakes.WaitFor(5*time.Second, func() bool { return !alive(pids[mode]) }) {
+			t.Errorf("%s (pid %d) still runs after the stop said %q", mode, pids[mode], stopped.stdout)
+		}
+	}
+	want(t, r.record("tests").Value("state"), "stopped")
 }
 
 // test_a_caught_stop_or_hangup_is_never_result_done

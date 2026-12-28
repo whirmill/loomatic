@@ -42,10 +42,19 @@ The user stops the hook's process while you are idle, not you. This part shows w
 **Resume**
 
 13. `lane brief live-claude-w --task docs/live-tests/worker-resume.md --read-only`, then `lane send live-claude-w --brief --no-wait`.
-14. In the same turn, ask the user (as plain text, not with your question tool) to do this now: leave this session with `/exit`, wait five minutes, start it again in the same pane with `claude --resume` and this session, and type nothing. Then end your turn. The worker writes its result after four minutes: if it wakes you before the user has left, note it and repeat step 13 and this one.
+14. In the same turn, ask the user (as plain text, not with your question tool) to do this now: leave this session with `/exit`, wait five minutes, start it again in the same pane with `claude --resume` and this session, and type nothing. That needs the pane's shell: if the pane ran `claude` as its own command (no shell left after `/exit`), say so, and the user resumes it in a new pane of a shell instead. Then end your turn. The worker writes its result after four minutes: if it wakes you before the user has left, note it and repeat step 13 and this one.
 15. The result was written while you were closed. After the resume it must wake you with no prompt from the user. Note how long after the resume it came, then run `lane result live-claude-w`.
+
+**A resume in another pane**
+
+A session resumed in a new pane, its old pane gone, is told once of the lanes it started there and adopts none (#601).
+
+16. Run `echo "$CLAUDE_CODE_SESSION_ID"` and `lane status`, and note the session id and your pane's id. `live-claude-w` is idle and its result read: nothing of it is due.
+17. In the same turn, ask the user (as plain text, not with your question tool) to do this now, with the session id filled in, and then end your turn: open a new pane on this machine with an interactive shell in this checkout (as the first one was opened); close this pane itself, not only this session (`/exit` leaves the pane, and a pane that still lives is not gone); in the new pane run `claude --resume <session id>` (never `--fork-session`, which makes another session) and type nothing.
+18. After the resume, with no prompt from the user, one message must wake you: it names `live-claude-w` and the commands that work by name (`lane result`, `lane read`, `lane close`). Copy its lines into the report, with how long after the resume it came. Then run `lane status --all`: `live-claude-w` must still be bound to the old pane noted in step 16, shown `orphaned (coordinator pane <that id> gone)`; it was not adopted.
+19. In the same turn, ask the user (as plain text, not with your question tool) to leave this session with `/exit`, run `claude --resume <session id>` again in the same new pane, wait two minutes, then type `Resumed again`. Then end your turn. At that message, write into the report whether anything about `live-claude-w` came between the second resume and it: expected nothing.
 
 **End**
 
-16. `lane close live-claude-w --wait`.
-17. Finish the report: each event as above, every line that told you to arm a wait, any event that was missing or told twice, anything unexpected or any error. End the file with `RESULT: done` or `RESULT: BLOCKED <reason>`. Then tell the user that the report is written.
+20. `lane close live-claude-w --wait` (by name, from the new pane).
+21. Finish the report: each event as above, every line that told you to arm a wait, any event that was missing or told twice, anything unexpected or any error. End the file with `RESULT: done` or `RESULT: BLOCKED <reason>`. Then tell the user that the report is written.

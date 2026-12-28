@@ -1,13 +1,15 @@
 // Package claudecfg is the exact Claude Code source whitelist and the non-destructive native settings plan (the
 // Python's claude_config.py). The settings merge also owns the root notifier's hook groups, the background-launch
 // guard's `^Bash$` PreToolUse group (`loomux --as=bg-guard`) and the asyncRewake groups of `lane rewake` (Stop,
-// SessionStart, PostToolUse), or below RewakeFloor the turn-end guard's Stop group (`lane stop-guard`). A
-// key, rule or hook group the baseline no longer manages stays until the user removes it (docs/cleanup.md).
+// SessionStart, PostToolUse), or below RewakeFloor the turn-end guard's Stop group (`lane stop-guard`), and the status
+// line helper's statusLine (WithStatusLine, #542). A key, rule or hook group the baseline no longer manages stays until
+// the user removes it (docs/cleanup.md).
 package claudecfg
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,8 +125,11 @@ func BillingNotes(repo, home string) ([]string, error) {
 	return billing.HarnessNotes(home, "claude", baseline)
 }
 
-// Plan is the pending writes of the Claude component; p: whether it may run the installed programs it asks (Rewakes).
-func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p Probe) ([]hconfig.Write, error) {
+// Plan is the pending writes of the Claude component; p: whether it may run the installed programs it asks (Rewakes);
+// announce: whether it writes them (an install's apply step, not its preflight, a check or a dry run), so that it says
+// what it did to the user's own status line (WithStatusLine).
+func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p Probe, announce bool) ([]hconfig.Write,
+	error) {
 	if configured, ok := lookup(environ, "CLAUDE_CONFIG_DIR"); ok && configured != "" &&
 		skills.Resolve(expandUser(configured)) != skills.Resolve(filepath.Join(home, ".claude")) {
 		return nil, errors.New("CLAUDE_CONFIG_DIR differs from --home/.claude; select the intended home or unset it " +
@@ -177,6 +182,13 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p
 	merged, err = hconfig.WithHooks(merged, loomux, "Claude", home, []string{filepath.Join(home, hconfig.Notifier), filepath.Join(home, hconfig.Loomux)},
 		"~/"+harness.Claude.Hooks+" hooks")
 	if err != nil {
+		return nil, err
+	}
+	var note func(string) // a check or a dry run writes nothing: it says nothing it did
+	if announce {
+		note = hconfig.ReportNote
+	}
+	if merged, err = WithStatusLine(merged, home, nil, note); err != nil {
 		return nil, err
 	}
 	desired, err := hconfig.HarnessFileWrites(repo, home, harness.Claude, pairs)
@@ -319,3 +331,77 @@ func lookup(environ paths.Environ, key string) (string, bool) {
 
 // expandUser is Path.expanduser for ~ and ~/...
 func expandUser(path string) string { return paths.ExpandUser(path) }
+
+// WithStatusLine is settings with the managed status line helper (#542, hconfig.StatusLineCommand), which records a lane's
+// rate-limit windows for its quota markers. warn (nil: hconfig.ReportEditedHook) says why it left a status line alone;
+// note (nil: nothing, as for a check or a dry run, which write nothing) says what it did to the user's own.
+//   - No statusLine: the managed one, which prints the rate-limit usage (`5h 42% · 7d 18%`).
+//   - The standalone helper or a chain a sync wrote, in any listed form or home (hconfig.ManagedStatusLine,
+//     SplitChainedStatusLine): written again in the current form, the user's command taken back from the chain as they
+//     left it; an emptied chain becomes the standalone helper (an empty brace group is a syntax error).
+//   - A user's own command status line: chained after the helper (hconfig.ChainedStatusLine), its command kept as
+//     written, its other keys (padding, refreshInterval) untouched, its input, output and exit status unchanged; a
+//     command the chain would break (hconfig.ChainableStatusLine) is left as it is (taken back out of a chain it was
+//     in), and reported.
+//   - Any other statusLine (not a command one, or one naming the helper in a form no sync wrote): left exactly as it is,
+//     and reported.
+func WithStatusLine(settings *py.Object, home string, warn, note func(string)) (*py.Object, error) {
+	if warn == nil {
+		warn = hconfig.ReportEditedHook
+	}
+	if note == nil {
+		note = func(string) {}
+	}
+	alone, err := hconfig.StatusLineCommand(home)
+	if err != nil {
+		return nil, err
+	}
+	prefix, suffix, err := hconfig.ChainedStatusLine(home)
+	if err != nil {
+		return nil, err
+	}
+	result := py.DeepCopy(settings).(*py.Object)
+	if !result.Has("statusLine") {
+		return result.Set("statusLine", py.NewObject("type", "command", "command", alone)), nil
+	}
+	current, ok := py.AsDict(result.Value("statusLine"))
+	command, isText := py.Get(current, "command").(string)
+	leftAlone := "Claude statusLine: %s; left as it is, so lane quota markers read Claude's limits from its messages " +
+		"only (docs/claude-code.md, status line)"
+	set := func(command string) (*py.Object, error) {
+		return result.Set("statusLine", current.Copy().Set("command", command)), nil
+	}
+	if !ok || !py.Equal(current.Value("type"), "command") || !isText || strings.TrimSpace(command) == "" {
+		warn(fmt.Sprintf(leftAlone, "not a command status line"))
+		return result, nil
+	}
+	if hconfig.ManagedStatusLine(command) {
+		return set(alone)
+	}
+	user, chained := hconfig.SplitChainedStatusLine(command)
+	switch {
+	case chained && strings.TrimSpace(user) == "":
+		note("Claude statusLine: the command inside its chain is empty; the status line helper alone now runs " +
+			"(it prints the rate-limit usage)")
+		return set(alone)
+	case !chained && strings.Contains(command, hconfig.StatusLineArgs):
+		warn(fmt.Sprintf(leftAlone, "its command runs the status line helper in a form no sync wrote"))
+		return result, nil
+	case !chained:
+		user = command
+	}
+	if why := hconfig.ChainableStatusLine(user); why != "" {
+		if chained {
+			warn(fmt.Sprintf("Claude statusLine: your command cannot run in the chain: %s; restored as you wrote it, "+
+				"so lane quota markers read Claude's limits from its messages only (docs/claude-code.md, status line)", why))
+			return set(user)
+		}
+		warn(fmt.Sprintf(leftAlone, "your command cannot run in the chain: "+why))
+		return result, nil
+	}
+	if !chained {
+		note("Claude statusLine: your status line command now runs after the lane status line helper, which passes it " +
+			"Claude Code's input unchanged (its output stays yours; docs/claude-code.md, status line)")
+	}
+	return set(prefix + user + suffix)
+}

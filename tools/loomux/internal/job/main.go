@@ -19,6 +19,17 @@ func FloatValue(value string) (float64, error) {
 	return number, nil
 }
 
+// StopEpilog is what `stop --help` says of its reach.
+const StopEpilog = `It sends SIGTERM to the job's process group and to every process descended from it, those
+in a group or session of their own included (a test binary of lane-heavy go test, a fixture it
+started), then SIGKILL after LOOMUX_JOB_STOP_S (10) to what is left, waits up to LOOMUX_JOB_KILL_S
+(5), and exits 1 naming any still running or any ps could not confirm gone. Out of its reach: a process the job left behind
+before the stop, outside its group, whose parent had ended (a daemon such as ssh -f), and the
+remote side of a command run through ssh: the stop ends the local ssh only, and the remote
+command goes on until it writes to the closed connection (with ssh -t the remote terminal's
+hangup reaches only the remote shell and its foreground group). Run a long remote command as
+that machine's own job (loomux-job run there) and stop it there: ssh HOST loomux-job stop NAME.`
+
 type parsed struct {
 	top, run, wait, status, log, stop, clean, prune, runner *cli.Parser
 	name, cwd, workspace, thread, token                     string
@@ -59,8 +70,9 @@ func (c *Core) Parser() *parsed {
 	p.log = top.Command("log", "print the end of a job's log")
 	p.log.Arg(&p.name, "name", cli.One, "")
 	p.log.Int(&p.lines, "how many last lines (0: all)", "--lines")
-	p.stop = top.Command("stop", fmt.Sprintf("kill the jobs' process groups and close their %ss", place))
+	p.stop = top.Command("stop", fmt.Sprintf("kill the jobs' processes and close their %ss", place))
 	p.stop.Args(&p.names, "names", cli.Some, "")
+	p.stop.Epilog, p.stop.RawDescription = StopEpilog, true
 	p.clean = top.Command("clean", fmt.Sprintf("close finished jobs' %ss and remove their files", place))
 	p.clean.Args(&p.names, "names", cli.Any, "")
 	p.clean.Flag(&p.keepFiles, "only close the "+place+"s", "--keep-files")

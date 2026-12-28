@@ -10,7 +10,7 @@ tests' lanes may run in it. Also after a change to an adapter (`lane rewake`, a 
 
 | Harness | Prompt | Lane it starts | What it checks |
 |---|---|---|---|
-| Claude Code | [prompt-claude.md](prompt-claude.md) | `live-claude-w` | the managed hook: idle, busy, a long idle, a killed waiter, `--resume` |
+| Claude Code | [prompt-claude.md](prompt-claude.md) | `live-claude-w` | the managed hook: idle, busy, a long idle, a killed waiter, `--resume`, a resume in another pane |
 | Codex (shared app-server) | [prompt-codex.md](prompt-codex.md) | `live-codex-w` | the listener `lane start` ensures: idle, busy |
 | Pi | [prompt-pi.md](prompt-pi.md) | `live-pi-w` | the extension's listener: idle, busy |
 | Antigravity | [prompt-agy.md](prompt-agy.md) | `live-agy-w` | the listener `lane start` ensures: idle, busy |
@@ -22,7 +22,10 @@ You open the sessions: a harness's own session is what is tested, so no lane and
 1. On the bump's branch, install it (`installer/sync install --yes`) and check the version (`claude --version`, `codex
    --version`, `pi --version`, `agy --version`). A session opened before the install still runs the old one.
 2. For each harness, open a new root session in its own Rex or Herdr pane, in a checkout of this repository that holds these
-   files: interactive, in no lane, with no other open lane of that pane. They can run side by side.
+   files: interactive, in no lane, with no other open lane of that pane. They can run side by side. Open the pane with an
+   interactive shell and start the harness inside it (`rex run ... -- zsh -il`, then `claude`; on Herdr a new pane's
+   shell), never as the pane's own command (`rex run ... -- claude`): a step that leaves the harness (Claude Code's `/exit`,
+   then `claude --resume` in the same pane) needs the shell still there.
 3. Paste one line, with the harness's file name:
 
    ```text
@@ -30,8 +33,9 @@ You open the sessions: a harness's own session is what is tested, so no lane and
    ```
 
 4. Leave the session alone until it tells you that its report is written: a prompt of yours starts a turn, which hides
-   whether the event woke it. Claude Code's asks you for two things: to stop its waiting process from another
-   pane (step 9 of its prompt), and to leave and resume it (step 14).
+   whether the event woke it. Claude Code's asks you for three things: to stop its waiting process from another
+   pane (step 9 of its prompt), to leave and resume it (step 14), and to close its pane and resume it in a new one, twice
+   (steps 17 and 19).
 5. Read the reports, `~/.local/state/loomatic/live-tests/report-<harness>.md`. They stay on that machine, never in the
    repository, and the next run replaces them.
 6. In the bump's pull request, write one line per harness: its version, the date, passed or failed, and what failed.
@@ -54,7 +58,9 @@ A harness passes when its report shows all of these, and ends with `RESULT: done
 - the events of an idle session started a turn with no prompt of yours (but for the killed waiter's);
 - the event of a busy session did not interrupt the running command, and came at the latest right after that turn;
 - Claude Code also: the wake after the long idle; after its waiter was killed, the event at the end of the next turn, none
-  lost; and the wake after `--resume` for a result written while it was closed.
+  lost; the wake after `--resume` for a result written while it was closed; and, resumed in another pane after its own
+  was closed, one message naming `live-claude-w` with `lane result`, `lane read` and `lane close`, the lane left
+  orphaned to the old pane (not adopted), and nothing about it on the second resume.
 
 `RESULT: done` says that the steps ran, not that they passed: compare the report with this list. After a failure the pin
 does not merge: open an issue with the harness's version and the report's lines about that event (no other transcript), and

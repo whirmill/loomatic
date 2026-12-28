@@ -49,11 +49,9 @@ func (e *engine) routing(text string) {
 	}
 }
 
-// start is one `start <name> <flags> --cwd <work> --share-cwd`, with a lane budget that never stops it (the process
-// fixtures' lane-heavy report), its backend calls and login checks alone in their logs.
+// start is one `start <name> <flags> --cwd <work> --share-cwd`, its backend calls and login checks alone in their logs.
 func (e *engine) start(checks *loginChecks, name string, flags ...string) (int, string, string) {
 	e.t.Helper()
-	e.t.Setenv("LANE_HEAVY_LANE_BUDGET", "50")
 	e.fake.resetCalls()
 	checks.asked = nil
 	return e.run(append(append([]string{"start", name}, flags...), "--cwd", e.work(), "--share-cwd")...)
