@@ -100,8 +100,8 @@ A 403 names the missing permission or intent.
   --message <id>` starts a thread on a message; without `--message` it creates a
   public thread (`--private` for a private one); `--auto-archive` takes 60,
   1440, 4320 or 10080 minutes. A thread started on a message gets that
-  message's id as its own id. A thread is a channel: `send`, `read`, `wait`,
-  `edit`, `react`, `unreact`, `typing`, `pin`, `unpin`, `attachments` and `message-delete` take its id, or the `#name` of an active
+  message's id as its own id. A thread is a channel: `send`, `read`, `wait`, `watch`,
+  `edit`, `react`, `unreact`, `ack`, `typing`, `pin`, `unpin`, `attachments` and `message-delete` take its id, or the `#name` of an active
   thread when no channel has that name. A 403 on a thread names the permission
   it most likely lacks.
 - `channel-perms <channel> --show` reads a channel's, category's or forum's
@@ -230,7 +230,8 @@ machine interface; `--json` changes nothing).
   from `GET /guilds/{id}/roles`, which needs no permission); `@everyone` and
   `@here` never count; or reply to one of the bot's messages (a reply whose
   original was deleted does not count, and stderr says so; a forward is not a
-  reply). A reply that pings the bot lists it in `mentions`, so
+  reply; only a reply-type message counts, so a pin notice, a thread starter or a
+  crosspost carrying a reference never does). A reply that pings the bot lists it in `mentions`, so
   `--mentions-bot` matches it too. Without either flag every other message
   matches.
 - `executive` is true when the author's id (never the username or display
@@ -255,7 +256,8 @@ machine interface; `--json` changes nothing).
   wins over the file's cursor and is written to it. `F.lock` is held while the
   watcher runs (with its pid): a second watcher on the same file is refused,
   and so is a file written for another channel or one that is not a cursor
-  file (exit 10). The lock file stays in place.
+  file (exit 10). The lock file stays in place. The file's directory must
+  exist: watch never creates it, so a mistyped path exits 10 at once.
 - Order on a match: print, write the cursor, then `--ack`. `--ack 👀` is off
   by default: a write the user asked for when they started the watcher with
   it. A failed ack exits 9 with the match already on stdout and the cursor
@@ -293,12 +295,13 @@ Recipe for a Rex or Herdr coordinator (the skill's Watch section has the
 etiquette and safety rules):
 
 ```sh
-# ids only; the cursor file outside the repository, one per channel
+# ids only; the cursor file outside the repository, one per channel, in a directory created first
+mkdir -p ~/.local/state/discord-watch     # watch never creates it: a mistyped path fails loudly (exit 10)
 loomux-job run discord-watch -- loomcord watch 1575000000000000000 --once \
   --cursor-file ~/.local/state/discord-watch/thread.cursor --mentions-bot --owner 1234567890123456789 --ack 👀
 loomux-job wait discord-watch        # as its own background command
 loomux-job log discord-watch --lines 0 | grep '^{'   # on exit 0: the match (stderr lines start with "loomcord:")
-# handle it: typing --for as a job, send --reply-to <id>, then:
+# only when the user asked the bot to reply: typing --for as a job, send --reply-to <id>, then:
 loomcord ack 1575000000000000000 <id> --done   # ✅ for 👀
 # re-arm the same run command; never on 5, 6, 7 or 10 (report instead); 8: once after a pause at most
 ```
