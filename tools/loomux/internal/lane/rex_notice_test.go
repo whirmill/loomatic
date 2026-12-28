@@ -355,16 +355,16 @@ func TestOnlyARexTerminalCallerGetsATerminalNotice(t *testing.T) {
 		}
 	}
 	me := os.Getpid()
-	table := map[int]shared.Process{me: process(7, "ttys042", "Mon Dec  7 10:00:00 2026"),
-		7: process(1, "ttys042", "Mon Dec  7 09:00:00 2026"), 1: process(0, "??", "Mon Dec  7 08:00:00 2026")}
+	table := map[int]shared.Process{me: process(9000007, "ttys042", "Mon Dec  7 10:00:00 2026"),
+		9000007: process(1, "ttys042", "Mon Dec  7 09:00:00 2026"), 1: process(0, "??", "Mon Dec  7 08:00:00 2026")}
 	ssh := map[string]string{"SSH_TTY": "/dev/ttys042", "SSH_CONNECTION": "10.0.0.1 5 10.0.0.2 22"}
 	for _, test := range []struct {
 		extra   map[string]string
 		program string
 		want    string
 	}{
-		{with(map[string]string{"TERM_PROGRAM": "rex"}), `{"child": {"pid": 7}}`, "/dev/ttys042"},
-		{rex, "", "/dev/ttys042"}, {with(ssh), "", ""}, {with(ssh), `{"child": {"pid": 7}}`, "/dev/ttys042"},
+		{with(map[string]string{"TERM_PROGRAM": "rex"}), `{"child": {"pid": 9000007}}`, "/dev/ttys042"},
+		{rex, "", "/dev/ttys042"}, {with(ssh), "", ""}, {with(ssh), `{"child": {"pid": 9000007}}`, "/dev/ttys042"},
 		{rex, `{"child": {"pid": 9004242}}`, ""},
 	} {
 		noticeEnv(t, test.extra)
@@ -374,7 +374,7 @@ func TestOnlyARexTerminalCallerGetsATerminalNotice(t *testing.T) {
 		if path != test.want || !strings.Contains(fileText(tmp+"/rex.args"), "block call -b block:01-x process") {
 			t.Errorf("%v %s: %q", test.extra, test.program, path)
 		}
-		if test.want != "" && anchor != 7 {
+		if test.want != "" && anchor != 9000007 {
 			t.Errorf("%v: anchor %d", test.extra, anchor)
 		}
 	}
