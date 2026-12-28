@@ -30,8 +30,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
 2. Lean tools: shell first with bounded output; no extra tool, skill, MCP server, plugin or hook without an
    identified gap and the owner's decision; plain CLIs with JSON or noninteractive flags over MCP servers and plugins.
    Loomatic's code is Go, standard library first; its modules only the owner's approved ones (BurntSushi/toml,
-   modernc.org/sqlite, golang.org/x/sys, x/term), pinned in `go.sum` and downloaded once into the module cache (goal,
-   #303: Loomatic's units and tests are Go since #312; tools/gpu's remote scripts stay Python).
+   modernc.org/sqlite, golang.org/x/sys, x/term), pinned in `go.sum` and downloaded once into the module cache (#303:
+   Loomatic's units and tests are Go since #312; tools/gpu's remote scripts stay Python).
 3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges;
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
    one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance;
@@ -61,16 +61,6 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Implementers may write their own tests, never weaken, skip or delete one to make a change pass; disputes go
    to the coordinator. Narrow exception (#415, owner): a review route flagged `same_vendor_fallback` may be of the
    authors' vendor only when no cross-vendor subscription route is left, before any metered one (docs/principles.md).
-   Go port derogation (#303, owner): its one-to-one rewritten tests need recorded mutations
-   only on a sample, at least one per ported test file plus one per security, billing, fail-closed or
-   irreversible-action guard, with an old -> new test mapping in each PR.
-   Lane test layering derogation (#458, owner; ended 2026-12-24 with #469, applies only to PRs #464-#486): the lane tests its plan moved (to virtual time or from a process
-   fixture to the in-process engine), and only those, need recorded mutations only on a sample, at least one per
-   converted test file plus one per security, billing, fail-closed or irreversible-action guard, with an old -> new
-   test mapping in each PR; a lane test put on virtual time counts as converted, each converted file's mutations
-   include one its converted tests kill on virtual time plus one per timing pattern they prove (hold or guard window,
-   send ordering, timeout expiry, latency bound, backstop), and for every recorded mutation no converted test that
-   fails in real time may pass on virtual time.
 
 ## Commands
 
