@@ -266,6 +266,26 @@ func TestClaudesSpentWindowBesideAnUntrustedOneNeverHoldsOnlyUntilItsReset(t *te
 			t.Errorf("%s: %q %v", test.name, text, marker)
 		}
 	}
+	// An unreadable five_hour (read first) beside a seven_day that holds: the hold (Closed, source-hold) wins over the
+	// void (Missing), whichever window comes first.
+	for _, test := range []struct {
+		name, why string
+		weekly    any
+	}{
+		{"spent without reset", "seven_day is spent but states no reset", map[string]any{"used_percentage": 100}},
+		{"inconsistent", "seven_day states a reset beyond its own window",
+			map[string]any{"used_percentage": 100, "resets_at": nowEpoch() + 30*86_400}},
+	} {
+		q := newQuotaFixture(t)
+		q.claudeLaneRaw("cl-both-bad", claudeGeneration, 0, map[string]any{"five_hour": map[string]any{},
+			"seven_day": test.weekly})
+		text, marker := q.claudeFailed("cl-both-bad", claudeShort)
+		why := jsonvalue.Str(jsonvalue.Get(marker.Value("structured"), "why"))
+		if marker == nil || marker.Value("until") != nil || structuredState(marker) != "closed" ||
+			!hasClass(marker, SourceHold) || !strings.Contains(why, test.why) {
+			t.Errorf("unreadable five_hour, %s: %q %v", test.name, text, marker)
+		}
+	}
 	q := newQuotaFixture(t) // a null window is no window: the spent five_hour alone holds, until its reset
 	q.claudeLaneRaw("cl-null", claudeGeneration, 0, map[string]any{
 		"five_hour": map[string]any{"used_percentage": 100, "resets_at": soon}, "seven_day": nil})
