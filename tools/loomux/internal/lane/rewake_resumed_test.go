@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -136,6 +137,62 @@ func TestAStartRecordsTheDigestOfItsClaudeCodeSession(t *testing.T) {
 			if got, _ := record.Get(sessionField); got != want || strings.Contains(jsonvalue.Dump(record), env[1]) {
 				t.Errorf("%s: %v", lane, record)
 			}
+		}
+	})
+}
+
+// Another harness's session below a Claude Code inherits CLAUDECODE and the session id: its lanes are not that session's.
+func TestNoSessionIsRecordedForAnotherHarnessBelowAClaudeCode(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv(claudeSessionEnv, "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0")
+	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv(agyConversation, "")
+	if callerSession() == "" {
+		t.Fatal("a Claude Code's own command records none")
+	}
+	for _, name := range []string{"CODEX_THREAD_ID", agyConversation} {
+		t.Setenv(name, "thread-1")
+		if got := callerSession(); got != "" {
+			t.Errorf("%s set: %q", name, got)
+		}
+		t.Setenv(name, "")
+	}
+}
+
+// Fail closed: a multiplexer that does not say which panes live, a lane still starting or owner-facing, and a report that
+// could not be remembered tell nothing.
+func TestAResumeTellsNothingItCannotBeSureOf(t *testing.T) {
+	eachBackend(t, func(t *testing.T, e *engine) {
+		inClaude(t, e)
+		gone := e.fake.AddPane("before", "")
+		e.fake.Vanish(gone)
+		leftIn(e, "lane-s", gone, "s-1")
+		e.updateStart("lane-s", func(data *jsonvalue.Object) { data.Set("starting", true) })
+		leftIn(e, "lane-u", gone, "s-1")
+		e.updateStart("lane-u", func(data *jsonvalue.Object) { data.Set("reports_to", ReportsToUser) })
+		if code, out, errs := rewokenBy(t, e, resumeOf("s-1", "resume")); code != 0 || out != "" || errs != "" {
+			t.Errorf("starting or owner-facing: %d %q %q", code, out, errs)
+		}
+		leftIn(e, "lane-a", gone, "s-1")
+		saved := resumedPanes
+		t.Cleanup(func() { resumedPanes = saved })
+		resumedPanes = func() *LocalPanes { return NewLocalPanes(map[string]map[string]bool{"rex": nil, "herdr": nil}) }
+		if code, out, errs := rewokenBy(t, e, resumeOf("s-1", "resume")); code != 0 || out != "" || errs != "" {
+			t.Errorf("no answer from the multiplexer: %d %q %q", code, out, errs)
+		}
+		resumedPanes = saved
+		path := rewakeResumedPath(claudeSessionMark("s-1"))
+		if exists(path) {
+			t.Fatalf("remembered what it did not tell: %s", fileText(path))
+		}
+		os.MkdirAll(filepath.Join(path, "taken"), 0o755) // it cannot be written
+		if code, out, errs := rewokenBy(t, e, resumeOf("s-1", "resume")); code != 0 || out != "" || errs != "" {
+			t.Errorf("not remembered: %d %q %q", code, out, errs)
+		}
+		os.RemoveAll(path)
+		if code, _, errs := rewokenBy(t, e, resumeOf("s-1", "resume")); code != rewakeExit ||
+			!strings.Contains(errs, "\n- lane-a (from pane ") || strings.Contains(errs, "lane-s") || strings.Contains(errs, "lane-u") {
+			t.Errorf("once it can: %d %q", code, errs)
 		}
 	})
 }

@@ -46,8 +46,10 @@ func claudeSessionMark(id string) string {
 }
 
 // callerSession is the mark of the Claude Code session that runs this command ("" for none): what `lane start` records.
+// Another harness's session started below a Claude Code inherits its variables, so one that names itself is none
+// (rewakeHooked's rule).
 func callerSession() string {
-	if os.Getenv("CLAUDECODE") != "1" {
+	if os.Getenv("CLAUDECODE") != "1" || os.Getenv("CODEX_THREAD_ID") != "" || os.Getenv(agyConversation) != "" {
 		return ""
 	}
 	return claudeSessionMark(os.Getenv(claudeSessionEnv))
@@ -65,12 +67,15 @@ func rewakeResumedPath(session string) string {
 	return filepath.Join(StateDir(), ".rewake-resumed-"+guardSafe(session))
 }
 
+// resumedPanes is what tells which panes of this machine live (a seam).
+var resumedPanes = func() *LocalPanes { return NewLocalPanes(nil) }
+
 // leftLane is a lane that a session left bound to a pane that is gone.
 type leftLane struct{ lane, pane, key string }
 
 // leftBehind are the lanes of this machine that session started from a pane other than who's, now gone.
 func leftBehind(session, who string) []leftLane {
-	here := NewLocalPanes(nil)
+	here := resumedPanes()
 	var found []leftLane
 	for _, pair := range LaneRecords(".lane") {
 		record := pair.Record
@@ -122,8 +127,8 @@ func resumedAway(who string, data []byte) int {
 
 // writeResumed writes the lines of news, at most rewakeEvents of at most EventLineMax bytes: rewakeExit once written.
 func writeResumed(out io.Writer, who string, news []leftLane) int {
-	lines := []string{fmt.Sprintf("[lane listener] This session was resumed in pane %s, but it started lanes from another pane "+
-		"of it, now gone (written by a program, not by the user). They stay bound to that pane: nothing follows them here, and "+
+	lines := []string{fmt.Sprintf("[lane listener] This session was resumed in pane %s, but it started lanes from another pane, "+
+		"now gone (written by a program, not by the user). They stay bound to that pane: nothing follows them here, and "+
 		"none was adopted. Each works by its name:", who)}
 	shown := news
 	if len(news) > rewakeEvents-1 {
