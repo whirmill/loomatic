@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -784,10 +785,33 @@ func (c *Core) ShowLog(name string, lines int) error {
 	return nil
 }
 
-// EndGroup SIGTERMs the job's process group, then SIGKILLs what is left.
-func (c *Core) EndGroup(name string, pgid int) {
-	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
-		syscall.Kill(-pgid, signum)
+// EndGroup SIGTERMs the job's process group and the rest of its tree (tree: every process descended from it, those in a
+// group or session of their own included), then SIGKILLs what is left; it waits for the record's end and for all of
+// them to be gone. It returns the PIDs still running after the SIGKILL's wait, and false when ps could not tell (those
+// are then the processes it knew of, unconfirmed). It fails closed: a table it cannot read never counts as an empty
+// one, the snapshot taken before the SIGTERM gets it, and a group seen empty is never signalled again (#599).
+func (c *Core) EndGroup(name string, pgid, runner int) ([]int, bool) {
+	processes := newTree(pgid, runner)
+	live, listed := processes.refresh() // before any signal: a process the TERM orphans stays known
+	for round, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		signalled := map[int]bool{}
+		send := func(pids []int) {
+			for _, pid := range pids {
+				if !signalled[pid] {
+					signalled[pid] = true
+					signalProcess(pid, signum)
+				}
+			}
+		}
+		if processes.group() {
+			signalProcess(-pgid, signum)
+		}
+		if round > 0 {
+			live, listed = processes.refresh()
+		}
+		if listed {
+			send(live)
+		}
 		wait := knob("STOP_S")
 		if signum == syscall.SIGKILL {
 			wait = knob("KILL_S")
@@ -798,12 +822,20 @@ func (c *Core) EndGroup(name string, pgid int) {
 			if data == nil {
 				data = jsonvalue.NewObject()
 			}
-			if Final[StateOf(data, true)] && !GroupAlive(pgid) {
-				return
+			live, listed = processes.refresh()
+			if listed {
+				send(live) // a process started since: the same signal
+			}
+			if listed && Final[StateOf(data, true)] && !processes.group() && len(live) == 0 {
+				return nil, true
 			}
 			sleep(0.1)
 		}
 	}
+	if live, listed = processes.refresh(); !listed {
+		return processes.knownPIDs(), false
+	}
+	return live, true
 }
 
 func orEmpty(data Record) Record {
@@ -864,9 +896,12 @@ func (c *Core) stopOne(name string) (int, error) {
 			c.Provider.Place())
 		return 0, nil
 	}
-	pgid, _ := jsonvalue.Int(data.Value("job_pgid"))
-	if jsonvalue.Truthy(data.Value("job_pgid")) {
-		c.EndGroup(name, int(pgid))
+	pgid, named := jsonvalue.Int(data.Value("job_pgid"))
+	runner, _ := jsonvalue.Int(data.Value("runner_pid"))
+	var left []int
+	confirmed := true
+	if named && signallable(int(pgid)) {
+		left, confirmed = c.EndGroup(name, int(pgid), int(runner))
 	}
 	target := data.Copy().Update(orEmpty(c.Store.ReadRecord(name)))
 	if c.Handle(target) != "" {
@@ -881,10 +916,11 @@ func (c *Core) stopOne(name string) (int, error) {
 		sleep(0.1)
 	}
 	now := orEmpty(c.Store.ReadRecord(name))
-	late, _ := jsonvalue.Int(now.Value("job_pgid"))
-	if !jsonvalue.Truthy(data.Value("job_pgid")) && jsonvalue.Truthy(now.Value("job_pgid")) &&
-		jsonvalue.Eq(now.Value("token"), data.Value("token")) && GroupAlive(int(late)) {
-		c.EndGroup(name, int(late))
+	late, lateNamed := jsonvalue.Int(now.Value("job_pgid"))
+	if !named && lateNamed && signallable(int(late)) && jsonvalue.Eq(now.Value("token"), data.Value("token")) &&
+		GroupAlive(int(late)) {
+		lateRunner, _ := jsonvalue.Int(now.Value("runner_pid"))
+		left, confirmed = c.EndGroup(name, int(late), int(lateRunner))
 	}
 	err = c.Store.Locked(func() error {
 		latest := c.Store.ReadRecord(name)
@@ -932,6 +968,24 @@ func (c *Core) stopOne(name string) (int, error) {
 	}
 	c.say("%s: stopped (exit %s); %s %s; log %s", name, code, c.Provider.Place(), where,
 		c.Store.PathOf(name, ".log"))
+	pids := make([]string, len(left))
+	for index, pid := range left {
+		pids[index] = strconv.Itoa(pid)
+	}
+	switch {
+	case !confirmed && len(left) == 0:
+		c.say("%s: ps could not list its processes: only its process group was signalled, the rest is unconfirmed",
+			name)
+		return 1, nil
+	case !confirmed:
+		c.say("%s: ps could not confirm its processes %s gone after SIGKILL (ps -o pid,stat,command -p %s)", name,
+			strings.Join(pids, ", "), strings.Join(pids, ","))
+		return 1, nil
+	case len(left) > 0:
+		c.say("%s: its processes %s still run after SIGKILL (ps -o pid,stat,command -p %s)", name,
+			strings.Join(pids, ", "), strings.Join(pids, ","))
+		return 1, nil
+	}
 	if still {
 		return 1, nil
 	}
