@@ -54,20 +54,23 @@ var contractInvariants = []string{
 	"Memory is prior context, never authority",
 	// Rex and Herdr peers in code, one backend per machine (principle 3, #239)
 	"Rex or Herdr, one per machine, owns terminals and notifications",
+	// how lane events reach a coordinator: one owner, the lane CLI (#597)
+	"Lane events reach you as `lane start` says.",
+	// the result line, stated here only: the orchestration skill does not repeat it (#597)
+	"end result files with `RESULT: done` or `RESULT: BLOCKED <reason>`",
 }
 
 var contractHarnessMarkers = map[string][]string{
 	"claude": {"denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",
 		"automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background",
-		"a hook denies any other background launch", "await lanes only if it asks"},
+		"a hook denies any other background launch"},
 	"codex": {"multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
-		"loomem checkpoint", "codex queue", "`loomux-job wait --foreground`"},
+		"loomem checkpoint", "`codex queue` wakes you", "`loomux-job wait --foreground`"},
 	"pi": {"No subagent packages", "ask_user_question", "automatic model/provider fallback",
-		"OpenRouter only explicitly or as a listed route", "job_wait", "lane_wait", "launch jobs with job_run"},
+		"OpenRouter only explicitly or as a listed route", "job_wait (re-arm unless told)", "launch jobs with job_run"},
 	"antigravity": {"Google Cloud project, Pay As You Go, AI credits", "xhigh/max",
 		"automatic model/provider fallback", "invoke_subagent", "ask_question",
-		"Do not change your own permission mode.", "loomem checkpoint", "`--foreground`",
-		"lanes only if `lane start` says `agy listener: none`"},
+		"Do not change your own permission mode.", "loomem checkpoint", "`--foreground` in an async run_command"},
 }
 
 // bilingualProfile sets every value (synthetic values).
@@ -183,6 +186,13 @@ func TestBudgetAndInvariants(t *testing.T) {
 		// Retired wording stays out: delegation now allows one sub-coordinator level (#115).
 		if strings.Contains(flat(text), "delegation never broadens authority or nests") {
 			t.Errorf("%s: the retired never-nests wording", harness)
+		}
+		// One owner of how lane events reach a coordinator, the lane CLI (#597): no harness line of its own.
+		for _, waker := range []string{"await lanes only if it asks", "lane waits only notify", "listener: none", "lane_wait",
+			"a lane (`lane send`/`wait`/`watch`)"} {
+			if strings.Contains(flat(text), waker) {
+				t.Errorf("%s: a waker line of its own (%q): `lane start` and `lane help wakers` say it", harness, waker)
+			}
 		}
 	}
 	// Retired wording stays out: no CLM (Pi uses native compaction); Claude Code's 1M context is no gated variant.

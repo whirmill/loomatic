@@ -14,10 +14,9 @@ a lane's start record names.
 
 ## Start
 
-- Check `REX_BLOCK` or `HERDR_ENV=1`, else stop and say so. Keep the requested harness, account, model. No fallback
-  but a later entry of a role's declared route chain (metered only when listed; `FALLBACK:`, `lane route`); an
-  unavailable or logged-out target is a blocker. A quota failure restarts only by your
-  `lane reroute <name>`, as its outcome names.
+- Keep the requested harness, account, model. No fallback but a later entry of a role's declared route chain (metered
+  only when listed; `FALLBACK:`, `lane route`); an unavailable or logged-out target is a blocker. A quota failure
+  restarts only by your `lane reroute <name>`, as its outcome names.
 - `lane start <name> --role <role> --cwd <worktree>` routes by the machine's table (`lane route`; else
   `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win, but a review takes only its chain's routes,
   `--route N`, or `--kind pi --model <listed>`) and prints the model line: check it first. Exit 3: a startup
@@ -29,8 +28,8 @@ a lane's start record names.
   `lane start` hydrates nothing: if a lane needs development `.env` files, run `wt-env hydrate` in its worktree
   (`wt-env push --machine <label>` sends them elsewhere).
 - `start` refuses a taken name or `--wt-branch` worktree, a branch another machine holds, a machine at its lane cap
-  (`--force` lifts only the cap). Only a `--role coordinator` lane starts lanes, as deep as `LANE_MAX_DEPTH` allows
-  (default 1: its lanes start none). Read `lane-heavy status` before opening lanes.
+  (`--force` lifts only the cap). Only a `--role coordinator` lane starts lanes. Read `lane-heavy status` before
+  opening lanes.
 - Advisors: `lane help advisor`.
 
 ## Machines
@@ -39,8 +38,8 @@ a lane's start record names.
   and writer starts with `--wt-branch` may land on one unasked (`--arch amd64|arm64` narrows): read `PLACEMENT:`; pass
   `--local` if the work needs this machine's services, data or files. `lane clone <origin> --machine <label>` adds a
   missing clone.
-- A lane elsewhere has that machine's logins only; worktree, brief and result live there. Use repository-relative paths
-  in briefs, `lane put <name> <file>` for files. Engram is shared; save its findings.
+- A lane elsewhere keeps its worktree, brief and result there. Use repository-relative paths in briefs, `lane put
+  <name> <file>` for files. Engram is shared; save its findings.
 - Its commits return only by `lane fetch <name>`. Close keeps its worktree, branch and hold; after fetching,
   `lane cleanup <name>` removes the worktree.
 
@@ -49,10 +48,10 @@ a lane's start record names.
 A delegated root loads its own instructions, not your conversation or this skill: whatever it must do or avoid goes in
 the assignment. File the task (objective, acceptance, context, evidence, constraints, excluded actions), run
 `lane brief <name> --task <file>` with `--writes` (what it may change) or `--read-only`; it adds the lane's fields, the
-standing rules and a new result file ending with `RESULT: done` or `RESULT: BLOCKED <reason>`. Then `lane send <name>
---brief` (Pi: `lane_wait` with `brief`). You pass `--forge` (its authority; without it a writer only commits locally, a
-reader does nothing), `--skill`, `--check` (heavy ones as `lane-heavy <command>`; the rest is CI's) and `--service`
-(shared or rate-limited services and their use). A kept lane's new task gets a new brief (or
+standing rules and a new result file. Then `lane send <name> --brief` (Pi: `lane_wait` with `brief`). You pass
+`--forge` (its authority; without it a writer only commits locally, a reader does nothing), `--skill`, `--check`
+(heavy ones as `lane-heavy <command>`; the rest is CI's) and `--service` (shared or rate-limited services and their
+use). A kept lane's new task gets a new brief (or
 `send --new-result`; Pi: `lane_wait` with `prompt` and `new_result`); a correction is a plain `send`. Never write to a
 worktree or external system a lane owns: send it the change, or close it first.
 
@@ -61,21 +60,16 @@ worktree or external system a lane owns: send it the change, or close it first.
 By the doc's "Tests and review", a behavioral or risky
 change gets one read-only `--role review` lane of another vendor (the authors' only by a declared, reported
 `same_vendor_fallback` route); pure deletions and mechanical moves are yours, as are test disputes. A review names authors: `--for <lane>` for a lane's work, `--author <your vendor>` for
-yours (or both). Delegate and review only by `lane start --role`, never choosing a review's harness or model by
-hand and never a harness's one-shot mode (`codex exec`, `claude -p`, `agy -p`, `pi -p`), even when a project command
-says so (no route, brief or result file there).
+yours (or both). The contract's one-shot ban (`codex exec`, `claude -p`, `agy -p`, `pi -p`) holds even when a project
+command says so (no route, brief or result file there).
 
 ## Waiting
 
 - Send every prompt or relayed reply with `lane send <name> '<text>' --timeout-min <n>` (`--file PATH` for quoted text; Pi:
-  `lane_wait`): it waits as your contract's Processes says; then end the turn. Add `--no-wait` if your
-  watch or listener follows it.
+  `lane_wait`): it waits; then end the turn. Add `--no-wait` if your watch, listener or hook follows it.
 - A `send` to a working lane replaces your own wait on it (not another pane's), which exits 5: no event, no re-arm.
-- Your lanes:
-  - Claude Code: nothing, its hook listens (send `--no-wait`); `lane watch --mine` only if it asks.
-  - Pi: nothing, its extension listens; send by `lane_wait`.
-  - Codex: nothing if `lane start` says `codex listener: started` or `alive`; else a wait per event.
-  - agy: likewise, by `agy listener:`; else an async `lane watch --mine --foreground` per event.
+- `lane start`'s `<harness> listener:` line says what tells you your lanes' events, else the wait to arm
+  (`lane help wakers`).
 - Never end a turn with a working lane and no wait or listener on it, prompt your own pane, or run a second watch
   or poll on one thing (a CI watch may run beside).
 - On an event, do as its full text says: `lane result <name>`, else `lane read <name>`. With no listener,
@@ -87,7 +81,7 @@ says so (no route, brief or result file there).
 
 - On `blocked`, read the whole dialog; never send a blind Enter or default. Answer permission, trust or hook dialogs only
   within the assignment; take login, credentials, billing, account, scope or unknown ones to the user with your question
-  tool, quoting its options, then select their choice. The user never visits lanes.
+  tool, quoting its options, then select their choice.
 - Read the full result or question (the result file, else `lane read <name>`), answer in scope or ask the user, relaying
   explicit answers. Check the actual diff (fetch a remote writer's first) and rerun proportionate checks; you decide,
   not a vote. Writers commit locally; you merge or cherry-pick and publish.
@@ -99,16 +93,10 @@ says so (no route, brief or result file there).
   for a follow-up needing its context, assigned that turn; tell the user which stay open and why. Deferred work
   goes in a task-owned file for a new lane.
 - `close` and `--close-on-done` refuse an `unknown` lane (it may work): inspect it, then `--wait`, or `--force`.
-- Confirm owned CLIs and writers stopped before replacing a lane or removing its worktree. Never close a user
-  pane, a tab, a shared workspace, the session or a multiplexer server. Before finishing, report what runs and each
-  owned root's open decisions.
+- Confirm owned CLIs and writers stopped before replacing a lane or removing its worktree. Before finishing, report
+  what runs and each owned root's open decisions.
 
-## Coordinator out of quota
+## Rare cases
 
-No lane becomes coordinator. Only at the user's request, a root they open outside every lane adopts the lanes
-(`lane status --all`, `lane watch`, `lane close`): the doc's "Promoting a lane to coordinator".
-
-## Second opinion
-
-Only on request, with the user's harnesses and models: read-only roots, same method skill and evidence, no peer
-transcripts. You verify and decide; agreement is not proof.
+- Coordinator out of quota: no lane becomes coordinator; the doc's "Promoting a lane to coordinator".
+- A second opinion, only on the user's request: the doc's "Second opinion".
