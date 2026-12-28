@@ -263,7 +263,8 @@ func checkMessage(value any, index int, channelID string) (*watchMessage, error)
 		return nil, err
 	}
 	// Only a reply (message type 19) replies: a pin notice (6), a thread starter (21) or a crosspost (0) also
-	// carries a message_reference. Without a type (a minimal payload) the reference decides.
+	// carries a message_reference. Without a type (a minimal payload) the reference decides. The reference is
+	// checked, and its message id printed, whatever the type.
 	replyType := true
 	if kind, hasKind := field(o, "type"); hasKind {
 		number, isNumber := kind.(jsonvalue.Number)
@@ -272,16 +273,16 @@ func checkMessage(value any, index int, channelID string) (*watchMessage, error)
 		}
 		replyType = string(number) == "19"
 	}
-	if reference != nil && replyType {
+	if reference != nil {
 		kind, hasKind := field(reference, "type")
 		if hasKind {
 			number, isNumber := kind.(jsonvalue.Number)
 			if !isNumber {
 				return nil, malformed("%s.message_reference.type is %s, not a number", where, kindOf(kind))
 			}
-			m.reply = string(number) == "0" // 1 is a forward
+			m.reply = replyType && string(number) == "0" // 1 is a forward
 		} else {
-			m.reply = true
+			m.reply = replyType
 		}
 		if m.referencedID, err = idField(reference, "message_id", where+".message_reference", false); err != nil {
 			return nil, err

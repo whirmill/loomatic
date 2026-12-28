@@ -308,6 +308,24 @@ func TestWatchCountsOnlyReplyTypeMessagesAsReplies(t *testing.T) {
 	code(t, status, 5, stdout, stderr)
 	equal(t, ids(lines(t, stdout)), []string{msgID(5)})
 	lacks(t, stderr, "Discord did not return (deleted)", "a pin notice is not a reply to a deleted message")
+
+	// Whatever the type, the reference is checked and its message id printed: a forward (a type-0 message with a
+	// type-1 reference) keeps its referenced_message_id; a malformed reference on a pin notice exits 7.
+	s = newSuite(t)
+	h = s.history(msg(msgID(2), user, m{"type": 0, "message_reference": m{"type": 1, "message_id": msgID(1)}}))
+	h.stopAfter = 1
+	status, stdout, stderr = s.run("watch", ops, "--after", watchStart)
+	code(t, status, 5, stdout, stderr)
+	records := lines(t, stdout)
+	if equal(t, ids(records), []string{msgID(2)}); len(records) == 1 {
+		equal(t, records[0]["referenced_message_id"], msgID(1), "a forward keeps its referenced_message_id")
+	}
+	s = newSuite(t)
+	s.fake.route("GET", opsMessages, ok([]any{msg(msgID(2), user, m{"type": 6,
+		"message_reference": m{"message_id": "not-an-id"}})}), response{status: 401, body: []byte(unauthorized)})
+	status, stdout, stderr = s.run("watch", ops, "--after", watchStart)
+	code(t, status, 7, stdout, stderr)
+	contains(t, stderr, "message_reference.message_id is not a numeric id")
 }
 
 // Without a mention filter every message matches but the bot's own; --from keeps only the listed authors (by id).
