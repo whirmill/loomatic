@@ -953,6 +953,7 @@ func TestACodexQueueIsAPushOnlyWhenItExitsZero(t *testing.T) {
 	eachBackend(t, func(t *testing.T, e *engine) {
 		e.constants(map[string]any{"mux_lane.config.CODEX_QUEUE_TIMEOUT_S": 2.0})
 		e.statePath("lane-a", ".lane") // the engine's settings
+		e.boundOnceRun()               // the hung one too: timed out once it ran (#600)
 		for body, want := range map[string]string{"exit 0": "", "echo \"no thread $3\" >&2; exit 1": "codex queue exit 1: no thread <thread>",
 			"exec sleep 10": "codex queue timed out after 2 s"} {
 			calls, got := e.fakeCodexOn(body), ""

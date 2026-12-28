@@ -59,6 +59,10 @@ func boundedRun(argv, env []string, timeout float64, tracked bool) (callResult, 
 	return boundedRunUntil(argv, env, timeout, tracked, nil)
 }
 
+// callTimer is the bound of a call of argv just started: it fires timeout later (a seam: a test's hung fake times out
+// only once it ran, however late a loaded machine first runs a new script, #600).
+var callTimer = func(argv []string, timeout time.Duration) <-chan time.Time { return time.After(timeout) }
+
 // errCallEnded is a call killed as its caller wanted no more of it.
 var errCallEnded = errors.New("stopped")
 
@@ -100,7 +104,7 @@ func boundedRunUntil(argv, env []string, timeout float64, tracked bool, end <-ch
 	}()
 	var timer <-chan time.Time
 	if timeout > 0 {
-		timer = time.After(seconds(timeout))
+		timer = callTimer(argv, seconds(timeout))
 	}
 	var state *os.ProcessState
 	finished := 0

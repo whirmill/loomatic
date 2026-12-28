@@ -110,6 +110,26 @@ selection or an overlay `[selection]` `components` still naming `tfswitch` stops
 written, saying it was removed; the former dependency name `tfswitch` in an overlay's `dependencies` (or
 `--dependencies`) still loads, selects nothing and prints one deprecation line: drop it.
 
+### Retired: k9s
+
+k9s left the `kubernetes-azure` component (#610): sofka and kdash are its cluster TUIs, kdash themed with sofka's
+palette ([Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in)). No sync uninstalls a tool the package lists
+dropped: mise keeps the pinned k9s 0.60.0 and `~/.local/bin/k9s` keeps pointing into it until you remove them. The
+link, removed only while it points into mise's k9s install (a `k9s` of the same name elsewhere, Homebrew's or yours,
+stays), then mise's copy:
+
+```sh
+link="$HOME/.local/bin/k9s"
+case $(readlink -- "$link") in */mise/installs/aqua-derailed-k9s/*) rm -- "$link";; esac
+mise uninstall aqua:derailed/k9s@0.60.0
+```
+
+Removing mise's copy first works too: the next explicit install that runs mise removes the `~/.local/bin` link it left
+dangling. k9s's own configuration, skins and state (`~/.config/k9s`, `~/Library/Application Support/k9s`,
+`~/.local/share/k9s`, `~/.local/state/k9s`) were never Loomatic's: remove them yourself if nothing else needs them. The
+former dependency name `k9s` in an overlay's `dependencies` (or `--dependencies`) still loads, selects nothing and
+prints one deprecation line: drop it.
+
 The settings commands use this helper, which rewrites a JSON file in place through `jq` and keeps its mode; when `jq`
 fails it leaves the file as it was and returns `jq`'s status:
 

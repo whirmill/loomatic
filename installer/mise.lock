@@ -234,35 +234,6 @@ url = "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_macOS_am
 url_api = "https://api.github.com/repos/cli/cli/releases/assets/862567002"
 provenance = "github-attestations"
 
-[[tools."aqua:derailed/k9s"]]
-version = "0.60.0"
-backend = "aqua:derailed/k9s"
-specifiers = ["0.60.0"]
-
-[tools."aqua:derailed/k9s"."platforms.linux-arm64"]
-checksum = "sha256:02f77292730706f30448a7ed30024558505b889a8d04d0a33fbb89ee9a1d3acc"
-checksum_source = "mise-versions"
-url = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/derailed/k9s/releases/assets/841831074"
-
-[tools."aqua:derailed/k9s"."platforms.linux-x64"]
-checksum = "sha256:5a85507b091a02d5891c90c2265d94f3ceb87b37bd9104f463fb919e7d71c53d"
-checksum_source = "mise-versions"
-url = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/derailed/k9s/releases/assets/841831085"
-
-[tools."aqua:derailed/k9s"."platforms.macos-arm64"]
-checksum = "sha256:5a4c07e8c3192791ff0a84b1a61741ae3991830bf01b5d4753d0427af147a3ed"
-checksum_source = "mise-versions"
-url = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/derailed/k9s/releases/assets/841831091"
-
-[tools."aqua:derailed/k9s"."platforms.macos-x64"]
-checksum = "sha256:2bce2cb1104d65a6d20ad96c336183b2d4f5f94664c751f5f95d946f650f4140"
-checksum_source = "mise-versions"
-url = "https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/derailed/k9s/releases/assets/841831080"
-
 [[tools."aqua:direnv/direnv"]]
 version = "2.38.2"
 backend = "aqua:direnv/direnv"
