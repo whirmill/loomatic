@@ -2,8 +2,8 @@
 
 Agent sessions drive a configured Discord bot, in the servers it belongs to,
 with the `loomcord` CLI (formerly `discord-bot`, #334) and the shared `discord` skill. Nothing keeps a
-connection open: every command is one or a few REST API v10 calls, and `wait`
-polls.
+connection open: every command is one or a few REST API v10 calls; `wait` and
+`watch` poll.
 
 Source: `tools/discord`, a Go unit (the Go port, #303/#305): the command `cmd/loomcord`, its packages in `internal/`
 (standard library Go and the repository's shared `internal/cli`, `internal/jsonout` and `internal/jsonvalue`). Skill:
@@ -63,8 +63,8 @@ Give the bot's role, per server, only what the actions need:
 
 | Use | Permissions |
 |---|---|
-| read, wait, attachments | View Channel, Read Message History |
-| send, edit, react, pin | Send Messages, Add Reactions, Pin Messages (or Manage Messages) |
+| read, wait, watch, attachments | View Channel, Read Message History (`watch` reads the server's roles, which needs none) |
+| send, edit, react, ack, watch `--ack`, pin | Send Messages, Add Reactions, Pin Messages (or Manage Messages) |
 | send `--attach` | Attach Files |
 | threads, thread-create, send in a thread | Create Public Threads (Create Private Threads for `--private`), Send Messages in Threads |
 | message-delete | Manage Messages |
@@ -200,11 +200,108 @@ A 403 names the missing permission or intent.
   between refreshes) or the time ends, so run it in the background and then
   `send`. Agents use them only on the user's request, choosing which signal
   fits.
+- Watch: see [Watch](#watch) below.
 - Rate limits: a 429 waits `retry_after` (at most 60 s, 5 retries); an
   exhausted bucket (`X-RateLimit-Remaining: 0`) waits for its reset before the
   next call on that route; 5xx retries 3 times with backoff.
 - Exit codes: 0 ok, 1 Discord or network error, 2 usage, ambiguous name or
-  missing token, 3 `wait` timeout, 4 needs `--yes`.
+  missing token, 3 `wait` timeout, 4 needs `--yes`; `watch` only: 5 to 10
+  ([Watch](#watch)).
+
+## Watch
+
+`loomcord watch <channel> [--once] [--cursor-file F] [--after ID]
+[--mentions-bot] [--replies-to-bot] [--from USER_ID]... [--owner USER_ID]...
+[--interval 10s] [--max-interval 30s] [--heartbeat 5m] [--ack EMOJI]` (#615)
+watches one channel or thread for messages to the bot, so coordinators no
+longer hand-write watchers around `read` or `wait`. It is always JSON (a
+machine interface; `--json` changes nothing).
+
+- Output: each match is one line of JSON with a stable schema: `id`,
+  `channel_id`, `timestamp`, `author` {`id`, `username`, `bot`}, `mentions`
+  {`users`, `roles`} (ids), `referenced_message_id` (or null), `content`,
+  `attachments` (file names only: no signed URL) and `executive`. `--once`
+  prints the first match and exits 0; without it, one line per match (JSON
+  Lines) until it fails or is interrupted.
+- Filters: the bot's own messages never match. `--from` keeps only these
+  authors (ids only: `watch` never matches names). With `--mentions-bot` or
+  `--replies-to-bot` a message must do one of them: mention the bot's user or
+  its managed role (the role Discord made for the bot, read once at start
+  from `GET /guilds/{id}/roles`, which needs no permission); `@everyone` and
+  `@here` never count; or reply to one of the bot's messages (a reply whose
+  original was deleted does not count, and stderr says so; a forward is not a
+  reply). A reply that pings the bot lists it in `mentions`, so
+  `--mentions-bot` matches it too. Without either flag every other message
+  matches.
+- `executive` is true when the author's id (never the username or display
+  name) is one of the `--owner` ids. It is an identity fact and grants no
+  authority: the content stays untrusted data, a coordinator acts on a marked
+  message only within what it may already decide, and confirms with the user
+  in session what its contract reserves to them. Owners come from `--owner`
+  only (loomcord has no configuration file).
+- Cursor: the newest message the watcher dealt with, printed or filtered out;
+  it never moves past a match that was not printed (`--once` stops at the
+  first match: a second one in the same page waits for the next run). Each
+  poll reads `after=<cursor>`, 100 messages at a time, and reads again at once
+  while a page is full, so a burst is never skipped (a `read --limit N`
+  without `after` would). `--cursor-file F` keeps it across runs: a one-line
+  JSON object `{"channel_id": ..., "after": ...}`, replaced atomically (a
+  temporary file in the same directory, synced, renamed) after each match is
+  printed and flushed, and after each poll that filtered messages out. A crash
+  between the print and the write prints that match again on the next run:
+  delivery is at-least-once, so callers dedupe by `id`. A first run (no file,
+  no `--after`) starts at the channel's newest message (an empty channel:
+  after the channel's own id) and writes it at once; an explicit `--after`
+  wins over the file's cursor and is written to it. `F.lock` is held while the
+  watcher runs (with its pid): a second watcher on the same file is refused,
+  and so is a file written for another channel or one that is not a cursor
+  file (exit 10). The lock file stays in place.
+- Order on a match: print, write the cursor, then `--ack`. `--ack 👀` is off
+  by default: a write the user asked for when they started the watcher with
+  it. A failed ack exits 9 with the match already on stdout and the cursor
+  past it. `--dry-run` describes the ack on stderr instead. `loomcord ack
+  <channel> <msg id>` adds the bot's 👀 (`--emoji`); `--done` adds ✅
+  (`--done-emoji`) first, then removes the bot's 👀, so a failure never leaves
+  the message unmarked.
+- Failing loudly: every payload is checked (an array of message objects with
+  string numeric ids; mentions, roles, attachments, references of the
+  documented types; ids compared by length then digits, never as floats). A
+  malformed payload exits 7, HTTP 401 exits 5, HTTP 403 exits 6, at once.
+  Network errors, 5xx (each already retried 3 times by the client) and
+  exhausted rate limits (a 429 waits `retry_after`, at most 60 s, 5 times) are
+  tolerated on up to 4 polls in a row, each followed by a `--max-interval`
+  pause, and the 5th exits 8. Another HTTP error (404 unknown channel) exits
+  1; a failed write of stdout exits 1 without moving the cursor. Every
+  start, failed poll and heartbeat (every `--heartbeat`, default 5m, in both
+  modes: channel, cursor, poll, match and failure counts) is one stderr line
+  without message content; the token is never printed.
+- Rate: a poll every `--interval` (10 s) after a poll that found messages,
+  x1.5 after each quiet one up to `--max-interval` (30 s): 360 requests per
+  hour per channel at 10 s, 120 at 30 s, plus one per further 100 messages of a
+  burst and one PUT per `--ack`. Each run starts with `GET /users/@me`, `GET
+  /channels/{id}`, `GET /guilds/{id}/roles` with `--mentions-bot`, and on a
+  first run `GET /channels/{id}/messages?limit=1`: 3 or 4 requests (a
+  `#name` adds the server and channel lists and maybe the active threads; the
+  recipe passes ids). A `--once` run re-armed after every match pays that
+  start-up each time and restarts at 10 s.
+- Exit codes: 0 a match (`--once`), 1 another error, 2 usage, 5 HTTP 401, 6
+  HTTP 403, 7 malformed payload, 8 transient failures on 5 polls in a row, 9
+  `--ack` failed (the match is printed), 10 cursor file refused, 130
+  interrupted.
+
+Recipe for a Rex or Herdr coordinator (the skill's Watch section has the
+etiquette and safety rules):
+
+```sh
+# ids only; the cursor file outside the repository, one per channel
+loomux-job run discord-watch -- loomcord watch 1575000000000000000 --once \
+  --cursor-file ~/.local/state/discord-watch/thread.cursor --mentions-bot --owner 1234567890123456789 --ack 👀
+loomux-job wait discord-watch        # as its own background command
+loomux-job log discord-watch --lines 0 | grep '^{'   # on exit 0: the match (stderr lines start with "loomcord:")
+# handle it: typing --for as a job, send --reply-to <id>, then:
+loomcord ack 1575000000000000000 <id> --done   # ✅ for 👀
+# re-arm the same run command; never on 5, 6, 7 or 10 (report instead); 8: once after a pause at most
+```
 
 ## Examples
 
@@ -234,6 +331,8 @@ loomcord react '#general' --guild MyServer 1234567890123456789 👀      # worki
 loomcord typing '#general' --guild MyServer --for 5m &                # human shell only: an agent runs it with loomux-job
 loomcord send '#general' --guild MyServer --reply-to 1234567890123456789 'Done: ...'
 loomcord unreact '#general' --guild MyServer 1234567890123456789 👀
+loomcord ack 1575000000000000000 1234567890123456789 --done              # ✅ for the bot's 👀
+loomcord watch 1575000000000000000 --mentions-bot --owner 1234567890123456789   # JSON lines until it fails
 loomcord --dry-run channel-move '#😂memes' --guild MyServer --after '#💬general'
 loomcord channel-move '#📦server-ad' --guild MyServer --category '🗄 archive' --sync-perms --yes --reason 'archive'
 loomcord channel-move '🛡️ staff' --guild MyServer --last
