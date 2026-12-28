@@ -471,13 +471,17 @@ func (l *listener) track(lane string) (*Tracker, error) {
 	}
 	h.count(tracker)
 	tracker.Told = func(verdict Verdict) bool {
-		if verdict.Kind == OutcomeGone && closedBy(lane, w.Who) {
+		if stateOutcome(verdict.Kind) && closedBy(lane, w.Who) {
 			return true // its caller is closing it: nothing to tell, unless that close fails (judged again at the backstop)
 		}
 		return h.told(tracker, verdict)
 	}
 	return tracker, nil
 }
+
+// stateOutcome is whether an outcome is told of the lane's state, not of its files (a result, a checkpoint): what a close
+// of the lane makes moot.
+func stateOutcome(kind Outcome) bool { return kind != OutcomeResult && kind != OutcomeCheckpoint }
 
 // tell writes what ended a follow for one lane, then moves its cursor and its tracker on: every checkpoint and result
 // its files hold, or its state. A state judged by a send that is no longer the lane's is dropped, as a watch does.
@@ -493,8 +497,8 @@ func (l *listener) tell(tracker *Tracker, verdict Verdict) {
 		return
 	}
 	h := l.heard[lane]
-	if verdict.Kind == OutcomeGone && generationOf(StartRecord(lane)) != h.generation {
-		return // closed since it was judged
+	if generationOf(StartRecord(lane)) != h.generation || closedBy(lane, w.Who) {
+		return // closed since it was judged, or being closed by its caller (#604): its next command would fail
 	}
 	// the watch's own report of it: its words, its record and cursor staged, a quota error's marker set
 	reported := w.localEvents([]Found{{tracker, verdict}})[0].message
