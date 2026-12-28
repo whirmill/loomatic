@@ -172,9 +172,10 @@ func TestAnAgyListenerPushesEachEventAndMovesItsCursorOnlyThen(t *testing.T) {
 		if log := fileText(agyKept.logPath(e.fake.Own)); !strings.Contains(log, "pushed lane-a.") || strings.Contains(log, `"one"`) {
 			t.Errorf("its log: %q", log)
 		}
+		noAgyValue(t, StateDir(), "")      // the live state: the lane's files and the listener's marker
 		os.Rename(dir, e.base+"/closed-a") // its last lane closes
 		r.wait(t, time.Minute)
-		noAgyValue(t, StateDir(), r.out+r.errs)
+		noAgyValue(t, StateDir(), r.out+r.errs) // and what it printed, read once it ended
 		if r.code != 0 || r.errs != "" || r.out != "" || len(sent.all()) != 4 {
 			t.Errorf("its lanes over: %d %q %q, pushed %q", r.code, r.out, r.errs, sent.all())
 		}
