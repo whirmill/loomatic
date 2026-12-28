@@ -4,6 +4,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -332,9 +333,15 @@ var KdashConfig = map[string]string{
 	"linux":  ".config/kdash/config.yaml",
 }
 
+// publishKdashTheme puts the prepared copy in place without replacing anything: link(2) fails with EEXIST on whatever
+// is at the target (a file, a link, live or dangling, a directory) and never follows it. A variable for the race test.
+var publishKdashTheme = os.Link
+
 // SeedKdashTheme writes the managed kdash theme where kdash has no config.yaml (#610). Anything already there (a file
-// of the user's or an earlier seed they edited, a link, a directory) is theirs: left untouched, with one line; a copy
-// equal to the managed one says nothing. The installer never rewrites a seeded copy.
+// of the user's or an earlier seed they edited, a link, even to a copy of the theme, a directory, a FIFO) is theirs:
+// left untouched, with one line; a regular file equal to the managed one says nothing. The copy is written whole to a
+// temporary file beside the target, then linked into place, so the target is the complete theme or nothing: what
+// appeared there meanwhile is left untouched too. The installer never rewrites a seeded copy.
 func (a *App) SeedKdashTheme() error {
 	relative, ok := KdashConfig[a.Platform.Key]
 	if !ok {
@@ -342,25 +349,57 @@ func (a *App) SeedKdashTheme() error {
 	}
 	source := filepath.Join(a.RepoRoot, KdashTheme)
 	target := filepath.Join(a.Home, relative)
-	if a.FilesMatch(source, target) {
-		return nil
-	}
-	if lexists(target) {
+	leave := func() {
 		a.Runner.Logf("Leaving %s untouched: kdash's config there is yours; the managed theme (sofka's palette) is "+
 			"%s, seeded only where kdash has none (move yours away to have it seeded)", target, KdashTheme)
+	}
+	info, err := os.Lstat(target)
+	if err == nil {
+		if !info.Mode().IsRegular() || !a.FilesMatch(source, target) {
+			leave()
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	seeded := func() { a.Runner.Logf("Seeding %s: kdash's theme, sofka's palette (yours from now on)", target) }
+	if a.Runner.DryRun {
+		seeded()
 		return nil
 	}
-	a.Runner.Logf("Seeding %s: kdash's theme, sofka's palette (yours from now on)", target)
-	if a.Runner.DryRun {
-		return nil
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return err
 	}
 	if err := a.EnsureDirectory(filepath.Dir(target)); err != nil {
 		return err
 	}
-	if err := bsync.Copy2(source, target); err != nil {
+	temp, err := os.CreateTemp(filepath.Dir(target), ".config.yaml.loomatic-*")
+	if err != nil {
 		return err
 	}
-	return os.Chmod(target, 0o644)
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(data)
+	if err == nil {
+		err = temp.Sync()
+	}
+	if closed := temp.Close(); err == nil {
+		err = closed
+	}
+	if err == nil {
+		err = os.Chmod(temp.Name(), 0o644)
+	}
+	if err != nil {
+		return err
+	}
+	if err := publishKdashTheme(temp.Name(), target); errors.Is(err, fs.ErrExist) {
+		leave()
+		return nil
+	} else if err != nil {
+		return err
+	}
+	seeded()
+	return nil
 }
 
 // RefreshAntidoteStatic moves antidote's static bundle into this run's backup when the sync changed

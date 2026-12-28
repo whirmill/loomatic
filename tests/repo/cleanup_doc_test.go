@@ -496,6 +496,36 @@ func TestTheTfswitchLinkGoesOnlyWhileItPointsIntoItsMiseInstall(t *testing.T) {
 	}
 }
 
+func TestTheK9sLinkGoesOnlyWhileItPointsIntoItsMiseInstall(t *testing.T) {
+	// k9s left kubernetes-azure (#610): its mise install goes (mise stubbed: the command it runs is recorded), and its
+	// ~/.local/bin link only while it points into that install; a Homebrew k9s, the user's link and a regular file stay.
+	h := newCleanupHome(t)
+	command := "mise() { echo \"mise $*\" >> \"$HOME/mise-calls\"; }\n" + cleanupBlockOf(t, "aqua-derailed-k9s")
+	installs := h.path(".local/share/mise/installs")
+	for _, check := range []struct {
+		target string
+		kept   bool
+	}{{installs + "/aqua-derailed-k9s/0.60.0/k9s", false}, {"/opt/homebrew/bin/k9s", true}, {"k9s-mine", true},
+		{installs + "/aqua-derailed-k9s-fork/0.60.0/k9s", true}, {"", true}} {
+		link := h.path(".local/bin/k9s")
+		_ = os.Remove(link)
+		_ = os.Remove(h.path("mise-calls"))
+		if check.target == "" {
+			h.file(".local/bin/k9s", "#!/bin/sh\n", 0o755)
+		} else {
+			h.link(".local/bin/k9s", check.target)
+		}
+		h.ok(command)
+		if info, err := os.Lstat(link); (err == nil) != check.kept || (check.target != "" && err == nil &&
+			info.Mode()&os.ModeSymlink == 0) {
+			t.Errorf("%q: kept %v", check.target, !check.kept)
+		}
+		if calls := readFile(t, h.path("mise-calls")); calls != "mise uninstall aqua:derailed/k9s@0.60.0\n" {
+			t.Errorf("%q: mise calls %q", check.target, calls)
+		}
+	}
+}
+
 // The Codex skill catalog.
 
 func TestTheSkillCatalogGoesWithWhatItsReceiptListsOnly(t *testing.T) {

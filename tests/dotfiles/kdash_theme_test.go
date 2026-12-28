@@ -31,7 +31,19 @@ func TestTheKdashThemeIsSofkasPaletteOnKdashsSlots(t *testing.T) {
 		if match == nil {
 			t.Fatalf("not a key: value line: %q", line)
 		}
-		value := strings.Trim(match[3], `"`)
+		// A value is bare or one double-quoted string: an unbalanced or inner quote is a YAML error kdash would answer
+		// by dropping the whole config.
+		value := match[3]
+		if strings.HasPrefix(value, `"`) || strings.HasSuffix(value, `"`) {
+			inner, quoted := strings.CutPrefix(value, `"`)
+			inner, closed := strings.CutSuffix(inner, `"`)
+			if !quoted || !closed || len(value) < 2 || strings.Contains(inner, `"`) {
+				t.Fatalf("unbalanced quotes: %q", line)
+			}
+			value = inner
+		} else if strings.Contains(value, `"`) {
+			t.Fatalf("a quote inside a bare value: %q", line)
+		}
 		switch {
 		case match[1] == "":
 			top[match[2]], section = value, match[2]

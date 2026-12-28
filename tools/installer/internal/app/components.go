@@ -283,10 +283,10 @@ func (a *App) SetupRexAgents() error {
 // dependencySeeds is the file a dependencies-kind component seeds where the user has none, on every sync of a home that
 // has the component (kubernetes-azure: kdash's theme, #610).
 var dependencySeeds = map[string]struct {
-	write func(*App) error
-	what  string
+	write      func(*App) error
+	file, what string // the file; what the configuration-only line says it syncs
 }{
-	"kubernetes-azure": {(*App).SeedKdashTheme, "kdash's theme where kdash has no config"},
+	"kubernetes-azure": {(*App).SeedKdashTheme, "kdash's theme", "kdash's theme where kdash has no config"},
 }
 
 // SyncComponent syncs one component and writes its installed marker.
@@ -393,7 +393,11 @@ func (a *App) SyncComponentFiles(name string) error {
 			return err
 		}
 		seed, seeds := dependencySeeds[name]
-		if seeds {
+		if seeds && slices.Contains(a.WithheldComponents, name) {
+			// Its package step is pending on a home that does not have it: neither marked nor seeded (the next
+			// install that runs its packages seeds it).
+			a.Runner.Logf("%s: %s not seeded, its package step is pending (see the PENDING line)", name, seed.file)
+		} else if seeds {
 			if err := seed.write(a); err != nil {
 				return err
 			}

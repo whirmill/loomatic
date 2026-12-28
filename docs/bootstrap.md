@@ -670,7 +670,9 @@ Its one file is kdash's theme, `dotfiles/kdash/.config/kdash/config.yaml` (#610)
 of a home that has the component, the configuration-only one included, seeds it where kdash reads its config,
 `~/Library/Application Support/kdash/config.yaml` on macOS and `~/.config/kdash/config.yaml` on Linux, only when
 nothing is there: a file, link or directory already there is yours, left untouched with one `Leaving ... untouched`
-line, and a seeded copy is yours too, never rewritten (move it away to have the current one seeded). kdash's
+line, and a seeded copy is yours too, never rewritten (move it away to have the current one seeded). The copy is
+written whole beside the target and linked into place, so kdash finds the whole theme or nothing, and what appears there
+meanwhile stays yours; an install whose package step is pending (the `PENDING` line) seeds nothing yet. kdash's
 `KDASH_CONFIG` and a Linux `XDG_CONFIG_HOME` point it elsewhere, where nothing is seeded. Nothing logs in, writes a
 sofka or argocd config or any other kdash setting, or touches a kubeconfig: `az login`, `argocd login`, `~/.azure` and
 `~/.kube` stay yours.
