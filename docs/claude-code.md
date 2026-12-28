@@ -144,12 +144,15 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   (Claude Code's own names, from [its status line docs](https://code.claude.com/docs/en/statusline), read for 2.1.358;
   the JSON has them only for a claude.ai subscription, after the session's first answer). Nothing else of the JSON is
   written: no transcript path, prompt, cwd, model, cost, session or workspace, nor the gateway's `spend_limit`. A
-  lane's quota marker reads it ([quota markers](orchestration.md#route-chain-and-quota-markers)). Outside a lane, or
-  without loomux, nothing runs; the helper never fails the status line (every error silent, exit 0).
-  - **No status line of yours:** sync writes `{"type": "command", "command": <the helper>}`, which prints nothing: the
-    status line row stays blank (chosen over a line of its own: lane quota needs no display, and a line would add
-    something you did not ask for). With a custom status line set, Claude Code drops a few footer hints (`? for
-    shortcuts`, the voice dictation hint; its docs). Sync never removes a key it no longer manages: to get those hints
+  lane's quota marker reads it ([quota markers](orchestration.md#route-chain-and-quota-markers)). Outside a lane it
+  records nothing; it never fails the status line (exit 0, every error silent, its line written whole or not at all).
+  - **No status line of yours:** sync writes `{"type": "command", "command": <the helper>}`, which prints one line, the
+    rate-limit usage of your subscription: `5h 42% · 7d 18%` (each window's `used_percentage` rounded to an integer,
+    the windows Claude Code gives, in that order; the owner's decision, #542), in every session, a lane or not. It
+    prints nothing when Claude Code gives no `rate_limits` (an API-key login, before the session's first answer), and
+    no colour, nor anything else of its input. It runs in a few milliseconds; without loomux (or with an older one)
+    the row stays blank. While any status line is set, this one or yours, Claude Code hides a few footer hints (`?
+    for shortcuts`, the voice dictation hint; its docs). Sync never removes a key it no longer manages: to get those hints
     back after you drop the claude component (or to opt out), delete `statusLine` from `~/.claude/settings.json` by
     hand; a later sync of the component writes it again.
   - **A command status line of yours:** sync chains it, once, and says so once on the install's stderr (a `note:`,

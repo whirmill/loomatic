@@ -110,6 +110,16 @@ session keeps its behavior exactly. It reads shell text, so it is friction again
 (an alias, a script or a git the shell assembles passes it), as the retired lane authority guard was
 ([principle 6](#6-fail-closed-where-a-mistake-is-expensive)).
 
+A second was added the same way (owner decision 2026-12-28, #542): the *Claude status line helper*, Claude Code's
+`statusLine` (`loomux --as=claude-status-line`). The gap: a Claude lane's quota reset was read only from the text of
+its error message (#480's templates), while Codex and agy had structured sources (#514); Claude Code hands its usage
+data (`rate_limits.five_hour`, `seven_day`) only to a status line command. The owner's constraints: it never replaces
+or hides a user's own status line (a command one is chained after the helper, its input, output and exit status
+unchanged; any other is left as it is and reported), and it records only the rate-limit fields (the two windows'
+`used_percentage` and `resets_at`: no transcript, prompt, cwd, session or credential). With no status line of the
+user's, the helper prints a minimal line, the rate-limit usage (`5h 42% · 7d 18%`; nothing without `rate_limits`), and
+never fails the status line ([claude-code.md](claude-code.md#managed-surface)).
+
 *One implementation language, standard library first.* Loomatic's own code is Go (owner decision 2026-12-18,
 epic #303): one module at the repository root (`go.mod`), each unit's commands under `tools/<unit>/cmd/` and its
 packages under `tools/<unit>/internal/`, built locally by the installer with the Go pinned in `installer/mise.toml`
@@ -207,6 +217,10 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   `tools/installer/internal/hconfig` (`lane_guard_hooks_test.go`), the Pi bridge
   (`pi-packages/pi-loomatic-core/test/test_pi_lane_guard.mjs`) and the grant `lane brief --git-grant` records
   (`tools/loomux/internal/lane/gitgrant_test.go`).
+- The Claude status line helper (#542): `tools/loomux/internal/claudestatus` (`claudestatus_test.go`: only the
+  rate-limit fields recorded, the usage line, a byte-identical `--tee`, nothing failed), the marker reading its record
+  (`tools/loomux/internal/lane/quota6_test.go`) and the installer's `statusLine` (`tools/installer/internal/hconfig/
+  status_line_test.go`: no status line, a user's chained with its output unchanged, any other left alone).
 - The contract has no sentence that ranks CLIs over MCP servers: the preference follows from "Plain CLIs with
   JSON/noninteractive flags", "No extra or updated tools, skills, MCPs, plugins or hooks without an identified
   gap" and "connectors grant no external write" (`contracts/common/tools.md`). Pi and Antigravity have no

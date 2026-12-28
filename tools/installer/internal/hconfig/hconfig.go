@@ -433,7 +433,7 @@ func stopGuardGate(loomux string) string {
 }
 
 // StatusLineArgs is how Claude Code's status line runs the managed status line helper (#542, loomux's claudestatus): it
-// records a lane's rate-limit windows and prints nothing.
+// records a lane's rate-limit windows and, run alone, prints the rate-limit usage.
 const StatusLineArgs = "--as=claude-status-line"
 
 // statusLineGate is the shell test the status line passes before it runs loomux: inside a lane (the helper records only
@@ -442,9 +442,10 @@ func statusLineGate(loomux string) string {
 	return `[ -n "` + LaneSet + `" ] && ` + executable(loomux)
 }
 
-// StatusLineCommand is Claude Code's managed status line (#542) when the user has none of their own: in a lane, the
-// helper records the lane's rate-limit windows from its input and prints nothing, so the status line stays blank; outside
-// a lane, or without loomux, nothing runs. It always exits 0.
+// StatusLineCommand is Claude Code's managed status line (#542) when the user has none of their own: the helper prints
+// the rate-limit usage (`5h 42% · 7d 18%`, the owner's decision; nothing without rate_limits) and, in a lane, records
+// the lane's rate-limit windows from its input; without loomux, or with an older one, nothing is printed. It always
+// exits 0.
 func StatusLineCommand(home string) (string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
@@ -474,8 +475,13 @@ var managedLoomux = regexp.MustCompile(`'/[^'\r\n]*/\.local/bin/loomux'`)
 // for a loomux path already quoted: when a form changes, the earlier one stays listed here, so that a later sync takes
 // it back (#609 review).
 func statusLineForms(loomux string) [][2]string {
-	return [][2]string{{statusLineGate(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` 2>/dev/null; exit 0`,
-		`{ ` + statusLineGate(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` --tee 2>/dev/null || cat; } | {` + "\n"}}
+	chain := `{ ` + statusLineGate(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` --tee 2>/dev/null || cat; } | {` +
+		"\n"
+	return [][2]string{
+		{executable(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` 2>/dev/null; exit 0`, chain},
+		// before the usage line (#542, the owner's decision): the helper alone ran only in a lane
+		{statusLineGate(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` 2>/dev/null; exit 0`, chain},
+	}
 }
 
 // anyHome is text with every loomux path in it made one: a form a sync wrote in another home reads as this home's.

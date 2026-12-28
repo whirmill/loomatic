@@ -67,7 +67,7 @@ func fakeHelper(t *testing.T, home string) string {
 	mark := filepath.Join(home, "helper-ran")
 	executable(t, filepath.Join(home, hconfig.Loomux), "#!/bin/sh\n[ \"$*\" = '"+hconfig.StatusLineArgs+
 		" --tee' ] || [ \"$*\" = '"+hconfig.StatusLineArgs+"' ] || exit 2\n: > '"+mark+"'\n"+
-		"[ \"$2\" = --tee ] && exec cat\ncat >/dev/null\n")
+		"[ \"$2\" = --tee ] && exec cat\ncat >/dev/null\necho '5h 1% · 7d 2%'\n")
 	return mark
 }
 
@@ -78,15 +78,21 @@ func TestAClaudeSyncWritesTheStatusLineHelperWhenTheUserHasNone(t *testing.T) {
 	if !py.Equal(statusLine, py.NewObject("type", "command", "command", alone)) || reported != "" {
 		t.Fatalf("%s %q", py.Repr(statusLine), reported)
 	}
+	// the helper runs in a lane and outside one, and its usage line is the status line (#542, the owner's decision)
 	mark := fakeHelper(t, h.home)
 	for _, env := range [][]string{{"LOOMATIC_LANE=demo"}, nil} {
 		os.Remove(mark)
-		if out, errText, code := runStatusLine(t, h.home, alone, env...); out != "" || errText != "" || code != 0 {
+		if out, errText, code := runStatusLine(t, h.home, alone, env...); out != "5h 1% · 7d 2%\n" || errText != "" ||
+			code != 0 {
 			t.Errorf("%v: %q %q %d", env, out, errText, code)
 		}
-		if _, err := os.Stat(mark); (err == nil) != (env != nil) {
-			t.Errorf("%v: helper ran: %v", env, err == nil)
+		if _, err := os.Stat(mark); err != nil {
+			t.Errorf("%v: the helper did not run", env)
 		}
+	}
+	os.Remove(filepath.Join(h.home, hconfig.Loomux))
+	if out, errText, code := runStatusLine(t, h.home, alone); out != "" || errText != "" || code != 0 {
+		t.Errorf("without loomux: %q %q %d", out, errText, code)
 	}
 	executable(t, filepath.Join(h.home, hconfig.Loomux), "#!/bin/sh\necho older >&2\nexit 2\n")
 	if out, errText, code := runStatusLine(t, h.home, alone, "LOOMATIC_LANE=demo"); out != "" || errText != "" ||
@@ -249,6 +255,7 @@ func TestAClaudeSyncTakesBackEveryFormItWroteAndNeverChainsABrokenOne(t *testing
 		name, command, want, reported string // want "" : this home's standalone helper; "=": the command unchanged
 	}{
 		{"another home's standalone helper", otherAlone, "", ""},
+		{"the lane-only standalone helper before the usage line", `[ -n "${LOOMATIC_LANE:-}" ] && ` + otherAlone, "", ""},
 		{"another home's chain", otherPrefix + "echo mine" + otherSuffix, "chain:echo mine", ""},
 		{"an emptied chain", otherPrefix + otherSuffix, "", "note: Claude statusLine: the command inside its chain is empty"},
 		{"a chain emptied to its braces", otherPrefix + "}", "", "the command inside its chain is empty"},

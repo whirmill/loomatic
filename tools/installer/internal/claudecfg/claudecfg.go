@@ -335,7 +335,7 @@ func expandUser(path string) string { return paths.ExpandUser(path) }
 // WithStatusLine is settings with the managed status line helper (#542, hconfig.StatusLineCommand), which records a lane's
 // rate-limit windows for its quota markers. warn (nil: hconfig.ReportEditedHook) says why it left a status line alone;
 // note (nil: nothing, as for a check or a dry run, which write nothing) says what it did to the user's own.
-//   - No statusLine: the managed one, which prints nothing.
+//   - No statusLine: the managed one, which prints the rate-limit usage (`5h 42% · 7d 18%`).
 //   - The standalone helper or a chain a sync wrote, in any listed form or home (hconfig.ManagedStatusLine,
 //     SplitChainedStatusLine): written again in the current form, the user's command taken back from the chain as they
 //     left it; an emptied chain becomes the standalone helper (an empty brace group is a syntax error).
@@ -382,7 +382,7 @@ func WithStatusLine(settings *py.Object, home string, warn, note func(string)) (
 	switch {
 	case chained && strings.TrimSpace(user) == "":
 		note("Claude statusLine: the command inside its chain is empty; the status line helper alone now runs " +
-			"(it prints nothing)")
+			"(it prints the rate-limit usage)")
 		return set(alone)
 	case !chained && strings.Contains(command, hconfig.StatusLineArgs):
 		warn(fmt.Sprintf(leftAlone, "its command runs the status line helper in a form no sync wrote"))

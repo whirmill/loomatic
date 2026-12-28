@@ -115,7 +115,7 @@ func keys(object map[string]any) []string {
 // the status line input: no session, transcript path, cwd, prompt, cost, model, workspace, nor the spend limit.
 func TestTheRecordHoldsOnlyTheRateLimitWindows(t *testing.T) {
 	h := newHome(t, "claude")
-	if out := h.run(nil, docsSample(t), h.env()); len(out) != 0 {
+	if out := h.run(nil, docsSample(t), h.env()); string(out) != docsLine {
 		t.Fatalf("printed %q", out)
 	}
 	record := h.record()
@@ -236,7 +236,11 @@ func TestTeeRecordsWhenTheChainedCommandReadsNothing(t *testing.T) {
 	}
 }
 
-// Every case where it records nothing is silent, exit 0, and prints nothing (with --tee: its input only).
+// docsLine is the line the helper alone prints for the documented sample (five_hour 23.5%, seven_day 41.2%).
+const docsLine = "5h 24% · 7d 41%\n"
+
+// Every case where it records nothing exits 0 and prints only its usage line, the same as in a lane (with --tee: its
+// input only; with an unknown argument or input it cannot read, nothing).
 func TestNothingIsRecordedOutsideTheLanesOwnClaudeAndNothingFails(t *testing.T) {
 	sample := docsSample(t)
 	for _, test := range []struct {
@@ -268,8 +272,11 @@ func TestNothingIsRecordedOutsideTheLanesOwnClaudeAndNothingFails(t *testing.T) 
 		}
 		out := h.run(test.argv, test.payload, h.env(test.env...))
 		want := []byte{}
-		if slices.Contains(test.argv, Tee) {
+		switch {
+		case slices.Contains(test.argv, Tee):
 			want = test.payload
+		case test.argv == nil && bytes.Equal(test.payload, sample):
+			want = []byte(docsLine)
 		}
 		if !bytes.Equal(out, want) {
 			t.Errorf("%s: printed %q", test.name, out)
@@ -311,5 +318,38 @@ func TestTeeOnItsOwnStdoutSurvivesAChainedCommandThatReadsNothing(t *testing.T) 
 	}
 	if record := h.record(); record["five_hour"] == nil {
 		t.Errorf("record %v", record)
+	}
+}
+
+// Alone, the helper prints one line of the rate-limit usage (the owner's decision, #542): each window's used share
+// rounded to an integer, in its order, only the numbers of the input; nothing without rate_limits or a usable window,
+// for input that is no JSON or too much of it; never colour or any other text of the input. Outside a lane too.
+func TestAloneItPrintsTheRateLimitUsage(t *testing.T) {
+	// valid JSON however much of it is read: the object, then blanks past the bound
+	big := append([]byte(`{"rate_limits": {"five_hour": {"used_percentage": 1}}}`), bytes.Repeat([]byte(" "), maxInput)...)
+	for _, test := range []struct {
+		name, payload, want string
+	}{
+		{"both", `{"rate_limits": {"five_hour": {"used_percentage": 42.4, "resets_at": 1}, "seven_day": {"used_percentage": 17.5}}}`,
+			"5h 42% · 7d 18%\n"},
+		{"seven_day first in the input", `{"rate_limits": {"seven_day": {"used_percentage": 0}, "five_hour": {"used_percentage": 100}}}`,
+			"5h 100% · 7d 0%\n"},
+		{"only five_hour", `{"rate_limits": {"five_hour": {"used_percentage": 99.6}}}`, "5h 100%\n"},
+		{"only seven_day", `{"rate_limits": {"seven_day": {"used_percentage": 3}, "spend_limit": {"used_percentage": 9}}}`,
+			"7d 3%\n"},
+		{"above 100", `{"rate_limits": {"five_hour": {"used_percentage": 104}}}`, "5h 104%\n"},
+		{"textual and negative", `{"rate_limits": {"five_hour": {"used_percentage": "42"}, "seven_day": {"used_percentage": -1}}}`, ""},
+		{"null windows", `{"rate_limits": {"five_hour": null, "seven_day": {}}}`, ""},
+		{"no rate_limits", `{"session_id": "abc", "cwd": "/secret"}`, ""},
+		{"no JSON", `5h 99%`, ""},
+		{"a JSON string", `"5h 99%"`, ""},
+		{"too much input", string(big), ""},
+	} {
+		h := newHome(t, "claude")
+		for _, env := range []shared.Env{h.env(), h.env("LOOMATIC_LANE=")} {
+			if out := h.run(nil, []byte(test.payload), env); string(out) != test.want {
+				t.Errorf("%s (%s): printed %q, want %q", test.name, env.Get("LOOMATIC_LANE"), out, test.want)
+			}
+		}
 	}
 }

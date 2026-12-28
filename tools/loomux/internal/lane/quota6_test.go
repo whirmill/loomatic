@@ -71,7 +71,8 @@ func (q *quotaFixture) claudeLaneRaw(lane, generation string, recorded float64, 
 	code := claudestatus.Main(nil, claudestatus.Deps{Stdin: bytes.NewReader(input), Stdout: &out,
 		Env: shared.Env{"XDG_STATE_HOME": q.base, "LOOMATIC_LANE": lane, "LOOMATIC_LANE_GENERATION": generation},
 		Now: func() time.Time { return time.Unix(0, int64(recorded*1e9)) }})
-	if code != 0 || out.Len() != 0 {
+	if line := claudestatus.Usage(input); code != 0 || (line != "" && out.String() != line+"\n") ||
+		(line == "" && out.Len() != 0) {
 		t.Fatalf("helper: exit %d, printed %q", code, out.String())
 	}
 	if generation == claudeGeneration {

@@ -11,19 +11,23 @@
 // the Claude Code is the lane's own (not one nested in it: CLAUDE_CODE_SESSION_ID, when set, is the JSON's session_id)
 // and the JSON carries a rate_limits object (it has none before the session's first answer, nor for an API-key login).
 //
-// It never fails Claude's status line: every error is silent and it exits 0. Without --tee it prints nothing (the
-// installer's form when the user has no status line of their own: a status line that prints nothing is blank). With
+// It never fails Claude's status line: every error is silent and it exits 0. Without --tee (the installer's form when
+// the user has no status line of their own) it prints the rate-limit usage, `5h 42% · 7d 18%` (Usage: the owner's
+// decision, #542), or nothing when Claude Code gives no rate_limits, and records in a lane only. With
 // --tee (the installer chains the user's own status line command after it in a pipe) it first copies its stdin to its
 // stdout byte for byte and closes it, so the user's command gets the same stdin and its output and exit status are
 // the status line's, unchanged; then it records.
 package claudestatus
 
 import (
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -162,9 +166,39 @@ func Main(argv []string, d Deps) (code int) {
 	}
 	raw, err := io.ReadAll(io.LimitReader(stdin, maxInput+1))
 	if err == nil && len(raw) <= maxInput {
+		if line := Usage(raw); line != "" {
+			io.WriteString(stdout, line+"\n") // the whole line in one write, built before it: never a part of one
+		}
 		record(raw, d.Env, now())
 	}
 	return 0
+}
+
+// usageLabels are the windows' labels on the status line, in its order.
+var usageLabels = [][2]string{{"five_hour", "5h"}, {"seven_day", "7d"}}
+
+// Usage is the status line the helper prints when it runs alone (the owner's decision, #542): each window's used share,
+// rounded to an integer, `5h 42% · 7d 18%`; a window without a numeric, non-negative used_percentage is left out, and
+// with none (no rate_limits: an API-key login, before the session's first answer, a payload that is no JSON) it is "".
+// Nothing of the input but those numbers is printed, and no colour: the line reads the same on any terminal and theme.
+func Usage(raw []byte) string {
+	payload, err := jsonvalue.Decode(raw)
+	if err != nil {
+		return ""
+	}
+	rates, ok := jsonvalue.Get(payload, "rate_limits").(*jsonvalue.Object)
+	if !ok {
+		return ""
+	}
+	var parts []string
+	for _, window := range usageLabels {
+		used, ok := jsonvalue.Float(jsonvalue.Get(rates.Value(window[0]), "used_percentage"))
+		if !ok || used < 0 || math.IsInf(used, 0) || math.IsNaN(used) || used > 1e6 {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %d%%", window[1], int64(math.Round(used))))
+	}
+	return strings.Join(parts, " · ")
 }
 
 // limitedBuffer keeps at most maxInput bytes of what is written to it (over: more came, and nothing is recorded); it
