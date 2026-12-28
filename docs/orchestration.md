@@ -287,7 +287,13 @@ acceptance.
   harness that ignores both signals on every command sets `LANE_ASYNC_OK=1`.
 - Never send to the coordinator's own pane: the text merges with the user's draft.
 
-Per harness, who waits for a coordinator's lanes and who arms the wait again:
+Per harness, who waits for a coordinator's lanes and who arms the wait again. The lane CLI owns this table (#597): a
+`lane start` prints its caller's own line, `<harness> listener: <state>` (Claude Code `hook` or `none`, Pi `extension`
+or `none follows <lane>`, Codex `started`, `alive` or `none`, an embedded Codex's included, agy `started`, `alive` or
+`none`) with the wait to arm when nothing tells it the events (outside Rex and Herdr, where `--mine` has no pane and
+exits 2, that wait names the lanes), and `lane help wakers` is the table in short; the root contracts say only that
+lane events reach you as `lane start` says. Pi is told by its process too: its extension exports no variable where it
+does not listen.
 
 | Harness | Waits with | Wakes by | Re-arms |
 |---|---|---|---|
@@ -827,6 +833,11 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   coordinator's walk took it as the fallback (`same_vendor_fallback: true`, routed, no explicit flag, no pin), and
   never on `--resume` or a metered route whatever the envelope says; it refuses it otherwise. `lane route` shows the
   flag on the entry.
+
+### Second opinion
+
+Only on the user's request, with the harnesses and models they choose: read-only roots, each given the same method
+skill and evidence, never the other's transcript. The coordinator verifies and decides; agreement is not proof.
 
 ### Gating pull requests: the develop flow
 

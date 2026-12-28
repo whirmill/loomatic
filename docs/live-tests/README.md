@@ -22,7 +22,10 @@ You open the sessions: a harness's own session is what is tested, so no lane and
 1. On the bump's branch, install it (`installer/sync install --yes`) and check the version (`claude --version`, `codex
    --version`, `pi --version`, `agy --version`). A session opened before the install still runs the old one.
 2. For each harness, open a new root session in its own Rex or Herdr pane, in a checkout of this repository that holds these
-   files: interactive, in no lane, with no other open lane of that pane. They can run side by side.
+   files: interactive, in no lane, with no other open lane of that pane. They can run side by side. Open the pane with an
+   interactive shell and start the harness inside it (`rex run ... -- zsh -il`, then `claude`; on Herdr a new pane's
+   shell), never as the pane's own command (`rex run ... -- claude`): a step that leaves the harness (Claude Code's `/exit`,
+   then `claude --resume` in the same pane) needs the shell still there.
 3. Paste one line, with the harness's file name:
 
    ```text

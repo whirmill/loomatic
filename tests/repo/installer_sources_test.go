@@ -464,14 +464,24 @@ func TestTheShimExits127WithoutARexCLI(t *testing.T) {
 // OrchestrationSkillSourcesTests: the orchestration skill names its CLI and token anchors once.
 
 // #370: delegation and review go only through `lane start --role`, never a harness's one-shot mode or a review model
-// chosen by hand.
+// chosen by hand. The rule is the root contract's (#597: the skill does not repeat it); the skill adds every harness's
+// one-shot mode, a project command's, and a review's routes.
 func TestTheSkillDelegatesAndReviewsOnlyThroughLaneStartRole(t *testing.T) {
 	text := flat(readRepo(t, "skills/orchestration/SKILL.md"))
-	for _, marker := range []string{"Delegate and review only by `lane start --role`",
-		"never choosing a review's harness or model by hand", "never a harness's one-shot mode",
-		"`codex exec`, `claude -p`, `agy -p`, `pi -p`", "a review takes only its chain's routes"} {
+	for _, marker := range []string{"one-shot ban (`codex exec`, `claude -p`, `agy -p`, `pi -p`) holds even when a project command says so",
+		"a review takes only its chain's routes"} {
 		if !strings.Contains(text, marker) {
 			t.Errorf("the orchestration skill lacks %q", marker)
+		}
+	}
+	committed, _ := contractTargets(t)
+	for harness, target := range committed {
+		contract := flat(readRepo(t, target))
+		for _, rule := range []string{"by `lane start --role`, never a harness's one-shot mode",
+			"review through `lane start --role review`, never choosing the harness or model by hand"} {
+			if !strings.Contains(contract, rule) {
+				t.Errorf("%s: the root contract lacks %q", harness, rule)
+			}
 		}
 	}
 }
@@ -479,13 +489,16 @@ func TestTheSkillDelegatesAndReviewsOnlyThroughLaneStartRole(t *testing.T) {
 func TestScopeQuestionsResultsAndCleanupAreExplicit(t *testing.T) {
 	text := flat(readRepo(t, "skills/orchestration/SKILL.md"))
 	for _, marker := range []string{"HERDR_ENV", "REX_BLOCK", "`lane start", "`lane brief", "`lane send", "`lane wait`",
-		"`lane close", "`RESULT: done` or `RESULT: BLOCKED <reason>`"} {
+		"`lane close", "a new result file", "`lane help wakers`"} {
 		if !strings.Contains(text, marker) {
 			t.Errorf("the orchestration skill lacks %q", marker)
 		}
 	}
-	// Stated once, in the root contract.
-	for _, rule := range []string{"is in English", "Answer the user in", "Declined or deferred"} {
+	// Stated once, in the root contract (#597: the check of Rex or Herdr, the result line, the depth, remote logins, the
+	// user's panes, the terminals not to close, how lane events reach you).
+	for _, rule := range []string{"is in English", "Answer the user in", "Declined or deferred", "Check `REX_BLOCK`",
+		"`RESULT: done`", "LANE_MAX_DEPTH", "machine's logins", "never visits lanes", "Never close a user pane",
+		"listener: started", "Delegate and review only by"} {
 		if strings.Contains(text, rule) {
 			t.Errorf("the orchestration skill repeats %q", rule)
 		}

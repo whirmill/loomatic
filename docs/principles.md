@@ -119,8 +119,8 @@ holds), `golang.org/x/sys` and `golang.org/x/term`, with their transitive module
 `go.sum`, verified by the Go checksum database, and downloaded once into the module cache, never vendored (sqlite and
 its libc alone would add about 141 MB to the repository): an explicit install and CI download them, the
 configuration-only sync builds offline from the cache, and no toolchain is ever downloaded (`GOTOOLCHAIN=local`,
-`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Goal** (epic #303): every `tools/` unit is
-Go now (the last, loomux, #310), and so is the installer (#311: no Python entry point or fallback is left); the
+`GOFLAGS=-mod=readonly`). Another dependency is a new owner decision. **Status** (epic #303, closed 2026-12-19): every
+`tools/` unit is Go now (the last, loomux, #310), and so is the installer (#311: no Python entry point or fallback is left); the
 repository's tests are Go since #312, which retired the Python test kit, the uv workspace (`pyproject.toml`,
 `uv.lock`), Loomatic's ruff configuration and every Python CI step (`tests/repo/python_hygiene_test.go` and
 `ci_paths_test.go` keep it so). One exception stays Python by the owner's decision: the remote scripts of `tools/gpu`
@@ -714,7 +714,9 @@ Behavioral or risky changes get one read-only reviewer of another vendor
 mechanical moves are reviewed by the coordinator. A metered or paid route is never used for a review without the
 user's decision ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)).
 
-*Derogation for the Go port (owner, 2026-12-18; epic #303, until it completes).* Each unit's Python tests are
+*Derogation for the Go port (owner, 2026-12-18; epic #303; ended 2026-12-19, when the epic closed: it covered only the
+port's one-to-one rewrite of each unit's Python tests, and every later change follows the general rule above; AGENTS.md
+no longer states it, #598).* Each unit's Python tests were
 rewritten one-to-one as Go tests, with an old -> new test mapping in its pull request. Those replaced tests need a
 recorded mutation only on a sample instead of one per behavior: at least one per ported test file, plus one per
 security, billing, fail-closed or irreversible-action guard (the Discord `--yes`, the forge merge, lease, worktree and
@@ -722,8 +724,8 @@ expected-jobs guards, the GPU billing, deadline and stop guards, the lane billin
 installer's backups and refusals). Everything else above stands: a test for each behavioral change, the cross-vendor
 review, and no test weakened, skipped or deleted to make a change pass.
 
-*Derogation for the lane test layering (owner, 2026-12-23; issue #458; ended 2026-12-24, owner, when the plan closed with #469: it covered only the plan's PRs #464-#486, and every later change to these tests follows the general rule above).* It
-covers only the lane tests (`tools/loomux/internal/lane`) that this plan moves, to virtual time or from a process
+*Derogation for the lane test layering (owner, 2026-12-23; issue #458; ended 2026-12-24, owner, when the plan closed with #469: it covered only the plan's PRs #464-#486, and every later change to these tests follows the general rule above; AGENTS.md no longer states it, #598).* It
+covered only the lane tests (`tools/loomux/internal/lane`) that this plan moves, to virtual time or from a process
 fixture to the in-process engine, with an old -> new test mapping in each pull request. Those moved tests need a
 recorded mutation only on a sample instead of one per behavior: at least one per converted test file, plus one per
 security, billing, fail-closed or irreversible-action guard. A lane test put on virtual time counts as converted. Each

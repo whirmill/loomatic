@@ -20,8 +20,7 @@ quality/retry evidence.
 {{common/tools.md}}
 
 {{common/processes.md}}
-as is (a lane: if no listener): `codex queue` wakes you (embedded: `loomux-job
-wait --foreground`; lane waits only notify).
+as is: `codex queue` wakes you (embedded: `loomux-job wait --foreground`).
 
 {{common/forge.md}}
 

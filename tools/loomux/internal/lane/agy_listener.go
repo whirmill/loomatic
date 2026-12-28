@@ -60,8 +60,13 @@ var agyKept = &keptHarness{name: "agy", app: "agy", session: "conversation", hea
 	wait: agyWait,
 }
 
-// agyWait is what a caller without a listener waits with.
+// agyWait is what a caller without a listener waits with: with no pane variable (outside Rex and Herdr) --mine follows
+// nothing (exit 2), so it names the lanes. It asks the multiplexer nothing (the stop guard says it too).
 func agyWait() string {
+	if CoordinatorPane() == "" {
+		return fmt.Sprintf("wait for your lanes with %s watch <lane>... --foreground in an async run_command, again after "+
+			"each event (with no pane of yours, --mine follows none)", Tool)
+	}
 	return fmt.Sprintf("wait for your lanes with %s watch --mine --foreground in an async run_command, again after each event",
 		Tool)
 }

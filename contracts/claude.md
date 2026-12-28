@@ -19,8 +19,7 @@ Do not change your own permission mode.
 
 {{common/processes.md}}
 as its own `run_in_background` command; a hook denies
-any other background launch. A hook brings lane events:
-await lanes only if it asks.
+any other background launch.
 
 {{common/forge.md}}
 

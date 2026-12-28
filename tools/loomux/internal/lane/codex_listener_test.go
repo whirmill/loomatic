@@ -807,7 +807,8 @@ func TestACodexListenerIsOnlyForAThreadItsPaneIsKnownToRun(t *testing.T) {
 			{"another Codex, the pane known by its thread", all(other, func() { e.fake.ownSession = "t-1" }), codexPID, "started"},
 			{"embedded in its pane", all(row(self, 6101, 6101, codexPID, 1000, "lane start"),
 				row(6101, codexPID, 6101, codexPID, 990, "zsh -c lane start"),
-				row(codexPID, 4242, codexPID, codexPID, 850, "codex --no-daemon")), 0, ""},
+				row(codexPID, 4242, codexPID, codexPID, 850, "codex --no-daemon")), 0,
+				"codex listener: none (an embedded Codex, which codex queue never reaches)"}, // #597: its own line, no listener
 			{"an embedded one in the pane named", row(codexPID, 4242, codexPID, codexPID, 850, "codex --no-daemon"), 0,
 				"cannot tell: no Codex on the shared app-server runs in any of its panes"},
 			{"an embedded one in front of it", all(row(codexPID, 4242, codexPID, 6202, 850, "codex"),
@@ -847,7 +848,11 @@ func TestACodexListenerIsOnlyForAThreadItsPaneIsKnownToRun(t *testing.T) {
 				!strings.Contains(out, item.says) {
 				t.Errorf("%s: %d %s %s\nstarted %q, want %q", item.name, code, out, errs, *argvs, want)
 			}
-			if item.consumer == 0 && item.says != "" && !strings.Contains(out, "lane send and lane wait wake this thread") {
+			wake := "lane send and lane wait wake this thread"
+			if strings.Contains(item.says, "an embedded Codex") {
+				wake = "a lane wait per event; it detaches and notifies instead of waking you"
+			}
+			if item.consumer == 0 && item.says != "" && !strings.Contains(out, wake) {
 				t.Errorf("%s: it names no other wake: %s", item.name, out)
 			}
 		}
