@@ -56,8 +56,10 @@ var contractInvariants = []string{
 	"Rex or Herdr, one per machine, owns terminals and notifications",
 	// how lane events reach a coordinator: one owner, the lane CLI (#597)
 	"Lane events reach you as `lane start` says.",
-	// the result line, stated here only: the orchestration skill does not repeat it (#597)
-	"end result files with `RESULT: done` or `RESULT: BLOCKED <reason>`",
+	// stated here only: the orchestration skill does not repeat them (#597): the result line, remote logins, the user's
+	// panes, the multiplexer servers
+	"end result files with `RESULT: done` or `RESULT: BLOCKED <reason>`", "Remote lanes have only their machine's logins.",
+	"never expect the user to watch another pane", "stop/restart Herdr or Rex",
 }
 
 var contractHarnessMarkers = map[string][]string{

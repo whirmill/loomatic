@@ -290,8 +290,10 @@ acceptance.
 Per harness, who waits for a coordinator's lanes and who arms the wait again. The lane CLI owns this table (#597): a
 `lane start` prints its caller's own line, `<harness> listener: <state>` (Claude Code `hook` or `none`, Pi `extension`
 or `none follows <lane>`, Codex `started`, `alive` or `none`, an embedded Codex's included, agy `started`, `alive` or
-`none`) with the wait to arm when nothing tells it the events, and `lane help wakers` is the table in short; the root
-contracts say only that lane events reach you as `lane start` says.
+`none`) with the wait to arm when nothing tells it the events (outside Rex and Herdr, where `--mine` has no pane and
+exits 2, that wait names the lanes), and `lane help wakers` is the table in short; the root contracts say only that
+lane events reach you as `lane start` says. Pi is told by its process too: its extension exports no variable where it
+does not listen.
 
 | Harness | Waits with | Wakes by | Re-arms |
 |---|---|---|---|
