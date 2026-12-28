@@ -4,8 +4,9 @@ package lane
 // spent and when it resets, absolutely, so a marker holds its route exactly until the reset the source states, without
 // depending on the text of the message. Codex: the rate_limits its session records (per window: used_percent,
 // window_minutes, resets_at); agy: `agy usage --json` (per model group, a weekly and a 5-hour bucket: remaining_fraction,
-// reset_time), whose group lists its models (`agy models` names each model ID's). Claude's status line (a new hook:
-// the owner's decision) and Pi's providers have none lane reads: docs/orchestration.md's known limits.
+// reset_time), whose group lists its models (`agy models` names each model ID's); Claude: the rate-limit record the
+// managed status line helper writes for the lane (claudestatus, #542: five_hour and seven_day, used_percentage and
+// resets_at). Pi's providers have none lane reads: docs/orchestration.md's known limits.
 //
 // A source that is not here (no session recorded, no rate_limits in it, agy not installed) or cannot be read (a bad
 // file, a failed command, an unexpected shape, a model its groups do not list) leaves the message to step 1's
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/claudestatus"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
@@ -53,6 +55,9 @@ type quotaSource struct {
 	Group           string
 	Shared          []string
 	Observed        float64
+	// KeepMessage: the message's own limit stays beside the source's (Claude's record may predate the failure, #542):
+	// the reset its template states, or its hold until cleared when no limit of its class is in the source.
+	KeepMessage bool
 }
 
 // sourceSlackS is how far past its own window a stated reset may lie (the source's clock against this one's).
@@ -120,6 +125,13 @@ func readQuotaSource(lane string, record *jsonvalue.Object, kind, model string, 
 			return source
 		}
 		return agySource(source, model, at)
+	case "claude":
+		source := quotaSource{Name: "Claude's status line record", KeepMessage: true}
+		if record == nil || record.Len() == 0 || record.Truthy("machine") {
+			source.Missing = "no start record of this lane here"
+			return source
+		}
+		return claudeSource(source, lane, record, at)
 	}
 	return quotaSource{Missing: "no structured source of " + kind + " (docs/orchestration.md, known limits)"}
 }
@@ -474,4 +486,106 @@ func agySharedRoutes(groups []agyGroup, group agyGroup, names map[string]string,
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// claudeWindows are the rate-limit windows of Claude Code's status line (rate_limits.<name>): their class and length.
+var claudeWindows = map[string]struct {
+	Class   string
+	Seconds float64
+}{"five_hour": {Window, 5 * 3_600}, "seven_day": {Weekly, 7 * 86_400}}
+
+// claudeSource reads the rate-limit record the managed status line helper wrote for the lane's own Claude Code
+// (claudestatus, #542): each window at used_percentage 100 or more is a spent limit until its resets_at. Claude Code
+// runs its status line at each answer, so the record may be of a moment before the failure: a record of another start
+// of the lane (its generation), dated after now, or showing no spent window leaves the message to the templates
+// (Missing: stale), and the message's own limit stays beside it (KeepMessage). A window without a numeric
+// used_percentage and resets_at voids the whole record (Missing); a spent window without a reset, or whose reset lies
+// beyond its own length from when it was recorded, contradicts it (Closed: held until cleared).
+func claudeSource(source quotaSource, lane string, record *jsonvalue.Object, at float64) quotaSource {
+	data := readJSON(StatePath(lane, claudestatus.Suffix))
+	switch {
+	case data == nil:
+		source.Missing = "no status line record of this lane's Claude Code (the managed status line helper)"
+		return source
+	case !jsonvalue.Eq(data.Value("v"), 1):
+		source.Missing = "its status line record is of an unknown version"
+		return source
+	case !jsonvalue.Eq(data.Value("generation"), record.Value("generation")):
+		source.Missing = "its status line record is of another start of this lane (stale)"
+		return source
+	}
+	observed, ok := jsonvalue.Float(data.Value("at"))
+	if !ok || observed <= 0 {
+		source.Missing = "its status line record has no time"
+		return source
+	}
+	if observed > at+sourceSlackS {
+		source.Missing = "its status line record is dated after now (stale)"
+		return source
+	}
+	source.Observed = observed
+	var seen []string
+	var limits []sourceLimit // the record's limits only once all of it is consistent (as Codex's, #529 review, B1)
+	// The record counts only whole (#529 review B1, #609 review): one window that cannot be read voids the others'
+	// resets (Missing), and a spent one without a reset, or with one beyond its own length, holds (Closed); the first
+	// such Closed wins over any Missing, never only the other window's shorter reset.
+	missing, closed := "", ""
+	for _, name := range claudestatus.Windows {
+		value, present := data.Get(name)
+		if !present {
+			continue
+		}
+		_, ok := value.(*jsonvalue.Object)
+		reset, resetOK := jsonvalue.Float(jsonvalue.Get(value, "resets_at"))
+		used, usedOK := jsonvalue.Float(jsonvalue.Get(value, "used_percentage"))
+		resetOK = resetOK && reset > 0
+		length := claudeWindows[name]
+		switch {
+		case ok && usedOK && used >= 100 && !resetOK:
+			if closed == "" {
+				closed = "its status line record's " + name + " is spent but states no reset"
+			}
+			continue
+		case !ok || !usedOK || !resetOK:
+			if missing == "" {
+				missing = "its status line record's " + name + " has no numeric used_percentage and resets_at"
+			}
+			continue
+		}
+		seen = append(seen, fmt.Sprintf("%s %s%%", name, jsonvalue.FormatG(used)))
+		if used < 100 {
+			continue
+		}
+		if reset <= at {
+			seen[len(seen)-1] += " (already reset)"
+			continue
+		}
+		if reset-observed > length.Seconds+sourceSlackS {
+			if closed == "" {
+				closed = fmt.Sprintf("its status line record's %s states a reset beyond its own window (inconsistent)",
+					name)
+			}
+			continue
+		}
+		limits = append(limits, sourceLimit{length.Class, reset, fmt.Sprintf("%s at %s%%", name, jsonvalue.FormatG(used))})
+	}
+	switch {
+	case closed != "":
+		source.Closed = closed
+		return source
+	case missing != "":
+		source.Missing = missing
+		return source
+	}
+	if len(seen) == 0 {
+		source.Missing = "its status line record names no rate-limit window"
+		return source
+	}
+	if len(limits) == 0 {
+		source.Missing = fmt.Sprintf("its status line record shows no spent window: %s (stale: recorded before the "+
+			"failure)", strings.Join(seen, ", "))
+		return source
+	}
+	source.Limits = limits
+	return source
 }

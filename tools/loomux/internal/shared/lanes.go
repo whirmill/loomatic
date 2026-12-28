@@ -249,6 +249,7 @@ var LaneFiles = map[string]string{
 	".forward":         "forward.json",
 	".forward-pending": "forward-pending.json",
 	".session":         "session",
+	".rate-limits":     "rate-limits.json",
 	".log":             "log",
 	".checkpoints":     "checkpoints",
 	".pid":             "pid",

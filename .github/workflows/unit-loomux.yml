@@ -61,6 +61,7 @@ jobs:
         ./tools/loomux/cmd/loomux
         ./tools/loomux/internal/autoname
         ./tools/loomux/internal/bgguard
+        ./tools/loomux/internal/claudestatus
         ./tools/loomux/internal/dispatch
         ./tools/loomux/internal/entries
         ./tools/loomux/internal/fakecli
