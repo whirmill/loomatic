@@ -57,7 +57,8 @@ var CustomKinds = map[string]*CustomKind{
 			if err != nil {
 				return nil, err
 			}
-			return claudecfg.Plan(a.RepoRoot, a.Home, optional, a.Lookup, a.claudeProbe(preflight))
+			return claudecfg.Plan(a.RepoRoot, a.Home, optional, a.Lookup, a.claudeProbe(preflight),
+				!preflight && !a.Runner.DryRun)
 		}, notes: claudecfg.BillingNotes},
 	"sync_antigravity": {Installer: "tools/installer/internal/antigravitycfg", Style: "managed", Label: "Antigravity", Preflight: true,
 		Skills: true, Contract: true, plan: func(a *App, preflight bool) ([]hconfig.Write, error) {

@@ -292,7 +292,7 @@ func TestClaudeFreshRepeatAndLocalPreservation(t *testing.T) {
 	if !reflect.DeepEqual(before, snapshotPaths(t, targets)) {
 		t.Fatal("a repeat rewrote a file")
 	}
-	if writes, err := claudecfg.Plan(repo, home, nil, nil, claudecfg.ProbeNever); err != nil || len(writes) > 0 {
+	if writes, err := claudecfg.Plan(repo, home, nil, nil, claudecfg.ProbeNever, false); err != nil || len(writes) > 0 {
 		t.Fatalf("plans %v %v", writes, err)
 	}
 	for name, body := range protected {

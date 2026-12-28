@@ -8,7 +8,10 @@ package claudestatus
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,7 +22,15 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-func TestMain(m *testing.M) { os.Exit(gokit.Main(m)) }
+// helperProcess marks the test binary run as the helper itself, its stdout the process's own fd 1.
+const helperProcess = "CLAUDESTATUS_TEST_HELPER"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(helperProcess) == "1" {
+		os.Exit(Main([]string{Tee}, Deps{}))
+	}
+	os.Exit(gokit.Main(m))
+}
 
 type home struct {
 	t           *testing.T
@@ -136,19 +147,57 @@ func TestTheRecordHoldsOnlyTheRateLimitWindows(t *testing.T) {
 	}
 }
 
-// A window without a numeric resets_at is left out, a used_percentage that is not a number too.
-func TestAWindowIsRecordedOnlyWithANumericReset(t *testing.T) {
-	h := newHome(t, "claude")
-	h.run(nil, []byte(`{"rate_limits": {"five_hour": {"used_percentage": "100", "resets_at": 1738425600},
-		"seven_day": {"used_percentage": 100, "resets_at": "soon"}}}`), h.env())
-	record := h.record()
-	if _, ok := record["seven_day"]; ok {
-		t.Errorf("seven_day kept: %v", record)
-	}
-	if window := record["five_hour"].(map[string]any); !slices.Equal(keys(window), []string{"resets_at"}) {
-		t.Errorf("five_hour %v", window)
+// Every window present and not null is recorded, with only its numeric fields: a textual or null field is left out, a
+// window that is no object is {} (the reader then voids the record whole: #609 review), a null window is no window, and
+// no text of the input reaches the record.
+func TestEveryPresentWindowIsRecordedWithItsNumericFieldsOnly(t *testing.T) {
+	for _, test := range []struct {
+		name, payload string
+		want          map[string][]string // window -> its recorded fields; a window not named must be absent
+	}{
+		{"textual fields", `{"five_hour": {"used_percentage": "100", "resets_at": 1738425600},
+			"seven_day": {"used_percentage": 100, "resets_at": "secret-text"}}`,
+			map[string][]string{"five_hour": {"resets_at"}, "seven_day": {"used_percentage"}}},
+		{"null fields", `{"five_hour": {"used_percentage": null, "resets_at": null}, "seven_day": {}}`,
+			map[string][]string{"five_hour": nil, "seven_day": nil}},
+		{"no object", `{"five_hour": "secret-text", "seven_day": [100, 1738425600]}`,
+			map[string][]string{"five_hour": nil, "seven_day": nil}},
+		{"a null window", `{"five_hour": {"used_percentage": 1, "resets_at": 2}, "seven_day": null}`,
+			map[string][]string{"five_hour": {"resets_at", "used_percentage"}}},
+	} {
+		h := newHome(t, "claude")
+		h.run(nil, []byte(`{"rate_limits": `+test.payload+`}`), h.env())
+		record := h.record()
+		for _, name := range Windows {
+			fields, want := test.want[name]
+			window, got := record[name].(map[string]any)
+			if got != want || (got && !slices.Equal(keys(window), fields)) {
+				t.Errorf("%s: %s %v", test.name, name, record[name])
+			}
+		}
+		if raw, _ := os.ReadFile(h.recordPath()); strings.Contains(string(raw), "secret") {
+			t.Errorf("%s: text copied: %s", test.name, raw)
+		}
 	}
 }
+
+// A read error on stdin in --tee records nothing (what was read is passed through all the same).
+func TestTeeRecordsNothingAfterAReadError(t *testing.T) {
+	h := newHome(t, "claude")
+	var out bytes.Buffer
+	code := Main([]string{Tee}, Deps{Stdin: io.MultiReader(bytes.NewReader(docsSample(t)), failingReader{}),
+		Stdout: &out, Env: h.env(), Now: time.Now})
+	if code != 0 || !bytes.Equal(out.Bytes(), docsSample(t)) {
+		t.Fatalf("exit %d, %d bytes", code, out.Len())
+	}
+	if _, err := os.Stat(h.recordPath()); err == nil {
+		t.Error("recorded after a read error")
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
 
 // With --tee its output is its input byte for byte (whatever it is: a chained user status line reads it), and it
 // still records; without --tee it prints nothing.
@@ -235,6 +284,31 @@ func TestNothingIsRecordedOutsideTheLanesOwnClaudeAndNothingFails(t *testing.T) 
 func TestTheLanesOwnSessionRecords(t *testing.T) {
 	h := newHome(t, "claude")
 	h.run(nil, docsSample(t), h.env("CLAUDE_CODE_SESSION_ID=abc123..."))
+	if record := h.record(); record["five_hour"] == nil {
+		t.Errorf("record %v", record)
+	}
+}
+
+// The real path: the helper's stdout is its fd 1, a pipe whose reader (a chained `echo hi`) closed before reading, and
+// more input than a pipe holds (64 KiB). The process ignores SIGPIPE there, so it is not killed: it exits 0 and records.
+func TestTeeOnItsOwnStdoutSurvivesAChainedCommandThatReadsNothing(t *testing.T) {
+	h := newHome(t, "claude")
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.Close()
+	defer writer.Close()
+	payload := append(docsSample(t), bytes.Repeat([]byte(" "), 200<<10)...)
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = []string{helperProcess + "=1", "HOME=" + h.root, "XDG_STATE_HOME=" + h.state, "LOOMATIC_LANE=demo",
+		"LOOMATIC_LANE_GENERATION=g1", "PATH=" + gokit.SystemPath()}
+	cmd.Stdin, cmd.Stdout = bytes.NewReader(payload), writer
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr.String())
+	}
 	if record := h.record(); record["five_hour"] == nil {
 		t.Errorf("record %v", record)
 	}

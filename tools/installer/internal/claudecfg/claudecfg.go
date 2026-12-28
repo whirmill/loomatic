@@ -125,8 +125,11 @@ func BillingNotes(repo, home string) ([]string, error) {
 	return billing.HarnessNotes(home, "claude", baseline)
 }
 
-// Plan is the pending writes of the Claude component; p: whether it may run the installed programs it asks (Rewakes).
-func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p Probe) ([]hconfig.Write, error) {
+// Plan is the pending writes of the Claude component; p: whether it may run the installed programs it asks (Rewakes);
+// announce: whether it writes them (an install's apply step, not its preflight, a check or a dry run), so that it says
+// what it did to the user's own status line (WithStatusLine).
+func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p Probe, announce bool) ([]hconfig.Write,
+	error) {
 	if configured, ok := lookup(environ, "CLAUDE_CONFIG_DIR"); ok && configured != "" &&
 		skills.Resolve(expandUser(configured)) != skills.Resolve(filepath.Join(home, ".claude")) {
 		return nil, errors.New("CLAUDE_CONFIG_DIR differs from --home/.claude; select the intended home or unset it " +
@@ -181,7 +184,11 @@ func Plan(repo, home string, optional *skills.Optional, environ paths.Environ, p
 	if err != nil {
 		return nil, err
 	}
-	if merged, err = WithStatusLine(merged, home, nil); err != nil {
+	var note func(string) // a check or a dry run writes nothing: it says nothing it did
+	if announce {
+		note = hconfig.ReportNote
+	}
+	if merged, err = WithStatusLine(merged, home, nil, note); err != nil {
 		return nil, err
 	}
 	desired, err := hconfig.HarnessFileWrites(repo, home, harness.Claude, pairs)
@@ -326,16 +333,24 @@ func lookup(environ paths.Environ, key string) (string, bool) {
 func expandUser(path string) string { return paths.ExpandUser(path) }
 
 // WithStatusLine is settings with the managed status line helper (#542, hconfig.StatusLineCommand), which records a lane's
-// rate-limit windows for its quota markers; report (nil: hconfig.ReportEditedHook) says what it did to the user's own
-// status line, or why it left it alone. Without a statusLine it writes the managed one, which prints nothing. A user's
-// own command status line is chained after the helper (hconfig.ChainedStatusLine): its command kept as written, its
-// other keys (padding, refreshInterval) untouched, its input, output and exit status unchanged; a chain an earlier sync
-// wrote is taken back from its command and written again. A statusLine of another shape, or a command that names the
-// helper in a form no sync wrote, is left exactly as it is and reported: the quota markers then read Claude's message
-// only.
-func WithStatusLine(settings *py.Object, home string, report func(string)) (*py.Object, error) {
-	if report == nil {
-		report = hconfig.ReportEditedHook
+// rate-limit windows for its quota markers. warn (nil: hconfig.ReportEditedHook) says why it left a status line alone;
+// note (nil: nothing, as for a check or a dry run, which write nothing) says what it did to the user's own.
+//   - No statusLine: the managed one, which prints nothing.
+//   - The standalone helper or a chain a sync wrote, in any listed form or home (hconfig.ManagedStatusLine,
+//     SplitChainedStatusLine): written again in the current form, the user's command taken back from the chain as they
+//     left it; an emptied chain becomes the standalone helper (an empty brace group is a syntax error).
+//   - A user's own command status line: chained after the helper (hconfig.ChainedStatusLine), its command kept as
+//     written, its other keys (padding, refreshInterval) untouched, its input, output and exit status unchanged; a
+//     command the chain would break (hconfig.ChainableStatusLine) is left as it is (taken back out of a chain it was
+//     in), and reported.
+//   - Any other statusLine (not a command one, or one naming the helper in a form no sync wrote): left exactly as it is,
+//     and reported.
+func WithStatusLine(settings *py.Object, home string, warn, note func(string)) (*py.Object, error) {
+	if warn == nil {
+		warn = hconfig.ReportEditedHook
+	}
+	if note == nil {
+		note = func(string) {}
 	}
 	alone, err := hconfig.StatusLineCommand(home)
 	if err != nil {
@@ -353,21 +368,40 @@ func WithStatusLine(settings *py.Object, home string, report func(string)) (*py.
 	command, isText := py.Get(current, "command").(string)
 	leftAlone := "Claude statusLine: %s; left as it is, so lane quota markers read Claude's limits from its messages " +
 		"only (docs/claude-code.md, status line)"
-	switch {
-	case !ok || !py.Equal(current.Value("type"), "command") || !isText || strings.TrimSpace(command) == "":
-		report(fmt.Sprintf(leftAlone, "not a command status line"))
-		return result, nil
-	case command == alone:
-		return result, nil
-	case strings.HasPrefix(command, prefix) && strings.HasSuffix(command, suffix) &&
-		len(command) >= len(prefix)+len(suffix):
-		return result, nil // the chain this sync writes, the user's command inside it as they left it
-	case strings.Contains(command, hconfig.StatusLineArgs):
-		report(fmt.Sprintf(leftAlone, "its command runs the status line helper in a form no sync wrote"))
+	set := func(command string) (*py.Object, error) {
+		return result.Set("statusLine", current.Copy().Set("command", command)), nil
+	}
+	if !ok || !py.Equal(current.Value("type"), "command") || !isText || strings.TrimSpace(command) == "" {
+		warn(fmt.Sprintf(leftAlone, "not a command status line"))
 		return result, nil
 	}
-	report("Claude statusLine: your status line command now runs after the lane status line helper, which passes it " +
-		"Claude Code's input unchanged (its output stays yours; docs/claude-code.md, status line)")
-	result.Set("statusLine", current.Copy().Set("command", prefix+command+suffix))
-	return result, nil
+	if hconfig.ManagedStatusLine(command) {
+		return set(alone)
+	}
+	user, chained := hconfig.SplitChainedStatusLine(command)
+	switch {
+	case chained && strings.TrimSpace(user) == "":
+		note("Claude statusLine: the command inside its chain is empty; the status line helper alone now runs " +
+			"(it prints nothing)")
+		return set(alone)
+	case !chained && strings.Contains(command, hconfig.StatusLineArgs):
+		warn(fmt.Sprintf(leftAlone, "its command runs the status line helper in a form no sync wrote"))
+		return result, nil
+	case !chained:
+		user = command
+	}
+	if why := hconfig.ChainableStatusLine(user); why != "" {
+		if chained {
+			warn(fmt.Sprintf("Claude statusLine: your command cannot run in the chain: %s; restored as you wrote it, "+
+				"so lane quota markers read Claude's limits from its messages only (docs/claude-code.md, status line)", why))
+			return set(user)
+		}
+		warn(fmt.Sprintf(leftAlone, "your command cannot run in the chain: "+why))
+		return result, nil
+	}
+	if !chained {
+		note("Claude statusLine: your status line command now runs after the lane status line helper, which passes it " +
+			"Claude Code's input unchanged (its output stays yours; docs/claude-code.md, status line)")
+	}
+	return set(prefix + user + suffix)
 }

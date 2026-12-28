@@ -498,8 +498,9 @@ var claudeWindows = map[string]struct {
 // (claudestatus, #542): each window at used_percentage 100 or more is a spent limit until its resets_at. Claude Code
 // runs its status line at each answer, so the record may be of a moment before the failure: a record of another start
 // of the lane (its generation), dated after now, or showing no spent window leaves the message to the templates
-// (Missing: stale), and the message's own limit stays beside it (KeepMessage). A window whose reset lies beyond its own
-// length from when it was recorded contradicts the record (Closed: inconsistent).
+// (Missing: stale), and the message's own limit stays beside it (KeepMessage). A window without a numeric
+// used_percentage and resets_at voids the whole record (Missing); a spent window without a reset, or whose reset lies
+// beyond its own length from when it was recorded, contradicts it (Closed: held until cleared).
 func claudeSource(source quotaSource, lane string, record *jsonvalue.Object, at float64) quotaSource {
 	data := readJSON(StatePath(lane, claudestatus.Suffix))
 	switch {
@@ -525,6 +526,10 @@ func claudeSource(source quotaSource, lane string, record *jsonvalue.Object, at 
 	source.Observed = observed
 	var seen []string
 	var limits []sourceLimit // the record's limits only once all of it is consistent (as Codex's, #529 review, B1)
+	// The record counts only whole (#529 review B1, #609 review): one window that cannot be read voids the others'
+	// resets (Missing), and a spent one without a reset, or with one beyond its own length, holds (Closed); the first
+	// such Closed wins over any Missing, never only the other window's shorter reset.
+	missing, closed := "", ""
 	for _, name := range claudestatus.Windows {
 		value, present := data.Get(name)
 		if !present {
@@ -533,13 +538,18 @@ func claudeSource(source quotaSource, lane string, record *jsonvalue.Object, at 
 		_, ok := value.(*jsonvalue.Object)
 		reset, resetOK := jsonvalue.Float(jsonvalue.Get(value, "resets_at"))
 		used, usedOK := jsonvalue.Float(jsonvalue.Get(value, "used_percentage"))
-		if !ok || !resetOK {
-			source.Missing = "its status line record's " + name + " has no resets_at"
-			return source
-		}
+		resetOK = resetOK && reset > 0
 		length := claudeWindows[name]
-		if !usedOK {
-			seen = append(seen, name+" without used_percentage")
+		switch {
+		case ok && usedOK && used >= 100 && !resetOK:
+			if closed == "" {
+				closed = "its status line record's " + name + " is spent but states no reset"
+			}
+			continue
+		case !ok || !usedOK || !resetOK:
+			if missing == "" {
+				missing = "its status line record's " + name + " has no numeric used_percentage and resets_at"
+			}
 			continue
 		}
 		seen = append(seen, fmt.Sprintf("%s %s%%", name, jsonvalue.FormatG(used)))
@@ -551,11 +561,21 @@ func claudeSource(source quotaSource, lane string, record *jsonvalue.Object, at 
 			continue
 		}
 		if reset-observed > length.Seconds+sourceSlackS {
-			source.Closed = fmt.Sprintf("its status line record's %s states a reset beyond its own window (inconsistent)",
-				name)
-			return source
+			if closed == "" {
+				closed = fmt.Sprintf("its status line record's %s states a reset beyond its own window (inconsistent)",
+					name)
+			}
+			continue
 		}
 		limits = append(limits, sourceLimit{length.Class, reset, fmt.Sprintf("%s at %s%%", name, jsonvalue.FormatG(used))})
+	}
+	switch {
+	case closed != "":
+		source.Closed = closed
+		return source
+	case missing != "":
+		source.Missing = missing
+		return source
 	}
 	if len(seen) == 0 {
 		source.Missing = "its status line record names no rate-limit window"

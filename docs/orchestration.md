@@ -1106,7 +1106,9 @@ effort = "high"
   limit stays beside the record's, with the reset its template states (the later of the two holds: never earlier than
   the message says) or held until cleared when the record shows no spent limit of the message's class (a weekly message
   beside a spent `five_hour` only), and a record of another start of the lane (its `generation`), dated after now, or
-  showing no spent window (stale) leaves the message to the templates alone. Each spent limit is recorded with the reset the source states,
+  showing no spent window (stale) leaves the message to the templates alone; the helper records every window Claude
+  Code sends, its numeric fields only, so that one it cannot read voids the record and a spent one without a reset holds
+  it (below: a snapshot counts only whole). Each spent limit is recorded with the reset the source states,
   held exactly until then (no minimum, never a duration from the exhaustion), the later of two winning; a reset already
   past is no spent limit, one beyond its own window (plus 2 min) is inconsistent. A snapshot counts only whole: one
   window or bucket that cannot be read or is inconsistent voids the others' resets (never held only until a shorter
@@ -1115,7 +1117,7 @@ effort = "high"
   buckets. A source **missing or unreadable** (no session recorded, no
   `rate_limits` in it, a session file of another session, agy not on PATH, a failed or unexpected `agy usage --json` or
   `agy models`, a model no group lists, a lane without `--model`; Claude's record missing, of another start, without
-  a spent window, or a window without `resets_at`) leaves the message to the templates above; a source
+  a spent window, or a window without a numeric `used_percentage` and `resets_at`) leaves the message to the templates above; a source
   **read but contradicting the message** (no spent limit: stale, or a reset beyond its window: inconsistent) holds the
   route until cleared, loudly, its message kept, the `how` saying why, as its own limit class `source-hold`: no
   message's reset or short window lifts it, only `lane quota clear` or a newer read of the same source that states a

@@ -450,21 +450,86 @@ func StatusLineCommand(home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return statusLineGate(paths[0]) + ` && '` + paths[0] + `' ` + StatusLineArgs + ` 2>/dev/null; exit 0`, nil
+	return statusLineForms(paths[0])[0][0], nil
 }
 
 // ChainedStatusLine is (the prefix, the suffix) that chain the user's own status line command after the managed helper
 // (#542): prefix + user + suffix. In a lane the helper (--tee) copies its input to the user's command byte for byte and
 // then records; elsewhere, without loomux, or when it fails (an older loomux without the helper), cat does: either way
 // the user's command reads Claude Code's input unchanged, and its output and exit status are the status line's. The
-// user's command stays as written, between the prefix's line and the closing brace: a sync takes it back from there.
+// user's command stays as written, between the prefix's line and the closing brace: a sync takes it back from there
+// (SplitChainedStatusLine).
 func ChainedStatusLine(home string) (string, string, error) {
 	paths, err := quotedPaths(home, Loomux)
 	if err != nil {
 		return "", "", err
 	}
-	return `{ ` + statusLineGate(paths[0]) + ` && '` + paths[0] + `' ` + StatusLineArgs + ` --tee 2>/dev/null || cat; } | {` +
-		"\n", "\n}", nil
+	return statusLineForms(paths[0])[0][1], "\n}", nil
+}
+
+// managedLoomux is a single-quoted loomux path in a status line command: any home's (an earlier sync's in another home).
+var managedLoomux = regexp.MustCompile(`'/[^'\r\n]*/\.local/bin/loomux'`)
+
+// statusLineForms are (the standalone command, the chain's prefix) of every form a sync wrote, the current one first,
+// for a loomux path already quoted: when a form changes, the earlier one stays listed here, so that a later sync takes
+// it back (#609 review).
+func statusLineForms(loomux string) [][2]string {
+	return [][2]string{{statusLineGate(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` 2>/dev/null; exit 0`,
+		`{ ` + statusLineGate(loomux) + ` && '` + loomux + `' ` + StatusLineArgs + ` --tee 2>/dev/null || cat; } | {` + "\n"}}
+}
+
+// anyHome is text with every loomux path in it made one: a form a sync wrote in another home reads as this home's.
+func anyHome(text string) string {
+	return managedLoomux.ReplaceAllString(text, "'/L/.local/bin/loomux'")
+}
+
+// ManagedStatusLine is whether command is the standalone status line helper a sync wrote, in any listed form and home.
+func ManagedStatusLine(command string) bool {
+	for _, form := range statusLineForms("/L/.local/bin/loomux") {
+		if anyHome(command) == form[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// SplitChainedStatusLine is the user's command inside a chain a sync wrote (ChainedStatusLine), in any listed form and
+// home: that form's first line, the user's command, and the closing brace on its own line; ok false for any other
+// command. An emptied chain (the first line, then `}`) gives "".
+func SplitChainedStatusLine(command string) (string, bool) {
+	first, rest, found := strings.Cut(command, "\n")
+	if !found {
+		return "", false
+	}
+	for _, form := range statusLineForms("/L/.local/bin/loomux") {
+		if anyHome(first)+"\n" != form[1] {
+			continue
+		}
+		if rest == "}" {
+			return "", true
+		}
+		return strings.CutSuffix(rest, "\n}")
+	}
+	return "", false
+}
+
+// ChainableStatusLine is why the user's command cannot be chained ("" when it can): the brace group it goes in needs a
+// command in it, so one that is only blank lines and comments would make the status line a syntax error, and one ending
+// in an unescaped backslash would join the closing brace to its last line.
+func ChainableStatusLine(command string) string {
+	only := true
+	for _, line := range strings.Split(command, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			only = false
+		}
+	}
+	if only {
+		return "it holds no command, only blank lines or comments"
+	}
+	if trailing := len(command) - len(strings.TrimRight(command, "\\")); trailing%2 == 1 {
+		return "it ends in a backslash, which would join the chain's closing brace to it"
+	}
+	return ""
 }
 
 // AgyStopPass is Antigravity's Stop answer that lets the turn end: any decision but `continue` does.
@@ -664,6 +729,15 @@ func ManagedCommands(managed ...Hooks) map[string]bool {
 
 // Warnings receives DropHookMatching's default reports ("warning: <text>"; nil: stderr).
 var Warnings io.Writer
+
+// ReportNote is a report of what a sync did that is no problem: one "note: " line on stderr (Warnings).
+func ReportNote(text string) {
+	out := Warnings
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintf(out, "note: %s\n", text)
+}
 
 // ReportEditedHook is DropHookMatching's default report: one line on stderr.
 func ReportEditedHook(text string) {

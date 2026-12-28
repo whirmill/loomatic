@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/whirmill/loomatic/tests/gokit"
+	"github.com/whirmill/loomatic/tools/installer/internal/app"
 	"github.com/whirmill/loomatic/tools/installer/internal/claudecfg"
 	"github.com/whirmill/loomatic/tools/installer/internal/hconfig"
 	"github.com/whirmill/loomatic/tools/installer/internal/py"
@@ -102,7 +103,8 @@ func TestAClaudeSyncChainsTheUsersStatusLineWithItsOutputUnchanged(t *testing.T)
 	statusLine, reported := syncedStatusLine(t, h.home)
 	prefix, suffix := must2(hconfig.ChainedStatusLine(h.home))
 	if !py.Equal(statusLine, py.NewObject("type", "command", "command", prefix+user+suffix, "padding", int64(2),
-		"refreshInterval", int64(5))) || !strings.Contains(reported, "your status line command now runs after") {
+		"refreshInterval", int64(5))) || strings.Count(reported, "note: Claude statusLine: your status line command now "+
+		"runs after") != 1 || strings.Contains(reported, "warning:") {
 		t.Fatalf("%s %q", py.Repr(statusLine), reported)
 	}
 	chained := py.Str(py.Get(statusLine, "command"))
@@ -171,7 +173,7 @@ func TestAClaudeSyncLeavesAnyOtherStatusLineAsItIsAndSaysSo(t *testing.T) {
 			t.Errorf("%s: %s %q", test.name, py.Repr(statusLine), reported)
 		}
 	}
-	if _, err := claudecfg.WithStatusLine(py.NewObject(), "/home/it's", nil); err == nil {
+	if _, err := claudecfg.WithStatusLine(py.NewObject(), "/home/it's", nil, nil); err == nil {
 		t.Error("a home the command cannot quote")
 	}
 }
@@ -181,4 +183,135 @@ func must2[A, B any](a A, b B, err error) (A, B) {
 		panic(err)
 	}
 	return a, b
+}
+
+// The chain gives the user's command Claude Code's input unchanged and keeps its output and exit status, whatever shell
+// it is written in: quotes, several lines, its own brace group, a heredoc, a subshell's exit, a command that reads
+// nothing (with more input than a pipe holds), each compared with the command run alone, in a lane with the helper.
+func TestAChainedStatusLineRunsAnyCommandAsItRunsAlone(t *testing.T) {
+	h := newHygiene(t)
+	prefix, suffix := must2(hconfig.ChainedStatusLine(h.home))
+	fakeHelper(t, h.home)
+	for _, user := range []string{
+		`printf '%s|' "it's \"quoted\"" 'single $HOME'; wc -c`,
+		"if read -r line; then\n  printf 'first: %.12s\\n' \"$line\"\nfi\nexit 5",
+		"{ read -r a; echo \"group ${#a}\"; } 2>&1",
+		"cat <<'EOF'\nliteral $HOME }\nEOF\nwc -c",
+		"cat <<EOF\nexpanded ${HOME:+yes}\nEOF",
+		"(exit 7)",
+		"echo reads-nothing",
+		"echo spaced   \\\n  continued",
+		"tr -d '\\000' | od -An -c | tail -n 2 # trailing comment",
+	} {
+		chained := prefix + user + suffix
+		for _, input := range []string{statusInput, statusInput + strings.Repeat(" ", 200<<10)} {
+			want := runWith(t, h.home, user, input)
+			for _, env := range [][]string{{"LOOMATIC_LANE=demo"}, nil} { // the helper's copy, and cat's outside a lane
+				if got := runWith(t, h.home, chained, input, env...); got != want {
+					t.Errorf("%q (%d bytes, %v): chained %+v, alone %+v", user, len(input), env, got, want)
+				}
+			}
+		}
+	}
+}
+
+type ran struct {
+	out, err string
+	code     int
+}
+
+// runWith is runStatusLine with this input.
+func runWith(t *testing.T, home, command, input string, env ...string) ran {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", command)
+	cmd.Env = append([]string{"HOME=" + home, "PATH=" + gokit.SystemPath()}, env...)
+	cmd.Stdin = strings.NewReader(input)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return ran{stdout.String(), stderr.String(), code}
+}
+
+// A form a sync wrote in another home is taken back and written in this home's, the chain's command kept; an emptied
+// chain becomes the standalone helper (an empty brace group is a syntax error); a command the chain would break
+// (only comments, a trailing backslash) is never chained, and is taken back out of a chain it is in.
+func TestAClaudeSyncTakesBackEveryFormItWroteAndNeverChainsABrokenOne(t *testing.T) {
+	other := "/elsewhere/user"
+	otherAlone := must(hconfig.StatusLineCommand(other))
+	otherPrefix, otherSuffix := must2(hconfig.ChainedStatusLine(other))
+	for _, test := range []struct {
+		name, command, want, reported string // want "" : this home's standalone helper; "=": the command unchanged
+	}{
+		{"another home's standalone helper", otherAlone, "", ""},
+		{"another home's chain", otherPrefix + "echo mine" + otherSuffix, "chain:echo mine", ""},
+		{"an emptied chain", otherPrefix + otherSuffix, "", "note: Claude statusLine: the command inside its chain is empty"},
+		{"a chain emptied to its braces", otherPrefix + "}", "", "the command inside its chain is empty"},
+		{"a blank chain", otherPrefix + "  \n\t" + otherSuffix, "", "the command inside its chain is empty"},
+		{"comments only", "# disabled\n  # for now", "=", "warning: Claude statusLine: your command cannot run in the " +
+			"chain: it holds no command"},
+		{"a trailing backslash", "echo hi \\", "=", "it ends in a backslash"},
+		{"a chained comment", otherPrefix + "# disabled" + otherSuffix, "# disabled", "restored as you wrote it"},
+		{"a chained trailing backslash", otherPrefix + "echo hi \\" + otherSuffix, "echo hi \\", "restored as you wrote it"},
+		{"an escaped backslash", "echo hi \\\\", "chain:echo hi \\\\", "now runs after"},
+	} {
+		h := newHygiene(t)
+		writeJSON(t, filepath.Join(h.home, ".claude/settings.json"), py.NewObject("statusLine",
+			py.NewObject("type", "command", "command", test.command)))
+		statusLine, reported := syncedStatusLine(t, h.home)
+		prefix, suffix := must2(hconfig.ChainedStatusLine(h.home))
+		want := test.want
+		switch {
+		case want == "":
+			want = must(hconfig.StatusLineCommand(h.home))
+		case want == "=":
+			want = test.command
+		case strings.HasPrefix(want, "chain:"):
+			want = prefix + strings.TrimPrefix(want, "chain:") + suffix
+		}
+		got := py.Str(py.Get(statusLine, "command"))
+		if got != want || (test.reported == "") != (reported == "") || !strings.Contains(reported, test.reported) {
+			t.Errorf("%s: %q, reported %q", test.name, got, reported)
+			continue
+		}
+		if _, errText, code := runStatusLine(t, h.home, got, "LOOMATIC_LANE=demo"); code == 2 ||
+			strings.Contains(errText, "syntax") {
+			t.Errorf("%s: the status line does not run: %q %d", test.name, errText, code)
+		}
+	}
+}
+
+// A dry run writes nothing and says nothing of the chain it would write; the install that writes it says it once.
+func TestTheChainNoticeComesOnlyFromTheInstallThatWritesIt(t *testing.T) {
+	h := newHygiene(t)
+	settings := filepath.Join(h.home, ".claude/settings.json")
+	writeJSON(t, settings, py.NewObject("statusLine", py.NewObject("type", "command", "command", "echo mine")))
+	var reported bytes.Buffer
+	saved := hconfig.Warnings
+	hconfig.Warnings = &reported
+	defer func() { hconfig.Warnings = saved }()
+	repo := fixtureRepo(t)
+	manifest := must(app.LoadManifest(filepath.Join(repo, "installer/manifest.toml")))
+	var out bytes.Buffer
+	dry := must(app.New(repo, h.home, manifest, true, app.Deps{Stdout: &out, Stderr: &out}))
+	if err := dry.ApplyInstall([]string{"claude"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if reported.Len() != 0 {
+		t.Errorf("a dry run reported %q", reported.String())
+	}
+	if got := py.Str(py.Get(must(hconfig.ReadSettings(settings)).Value("statusLine"), "command")); got != "echo mine" {
+		t.Errorf("a dry run wrote %q", got)
+	}
+	if err := newApp(t, h.home, nil).ApplyInstall([]string{"claude"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(reported.String(), "now runs after"); got != 1 {
+		t.Errorf("the install reported it %d times: %q", got, reported.String())
+	}
 }

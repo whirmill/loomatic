@@ -32,6 +32,16 @@ const (
 // each window's used_percentage and resets_at (epoch seconds) set from windows (a window not named is dropped), at
 // recorded (epoch seconds; 0: now).
 func (q *quotaFixture) claudeLane(lane, generation string, recorded float64, windows map[string][2]float64) {
+	q.t.Helper()
+	raw := map[string]any{}
+	for name, value := range windows {
+		raw[name] = map[string]any{"used_percentage": value[0], "resets_at": value[1]}
+	}
+	q.claudeLaneRaw(lane, generation, recorded, raw)
+}
+
+// claudeLaneRaw is claudeLane with each window's JSON value as given (a window not named is dropped).
+func (q *quotaFixture) claudeLaneRaw(lane, generation string, recorded float64, windows map[string]any) {
 	t := q.t
 	t.Helper()
 	q.record(lane, map[string]any{"kind": "claude", "backend": "herdr", "model": claudeModel,
@@ -51,7 +61,7 @@ func (q *quotaFixture) claudeLane(lane, generation string, recorded float64, win
 			delete(rates, name)
 			continue
 		}
-		rates[name] = map[string]any{"used_percentage": value[0], "resets_at": value[1]}
+		rates[name] = value
 	}
 	input, _ := json.Marshal(payload)
 	if recorded == 0 {
@@ -216,5 +226,50 @@ func TestARemoteClaudeLanesRecordIsNotReadHere(t *testing.T) {
 	_, marker := q.claudeFailed("cl-away", claudeShort)
 	if marker == nil || marker.Value("until") != nil || structuredState(marker) != "missing" {
 		t.Fatalf("%v", marker)
+	}
+}
+
+// The five_hour window spent with a valid reset beside a seven_day window that cannot be read (no, a null or a textual
+// resets_at or used_percentage; no object) voids the record, or one spent without a reset holds it: never only until
+// the five_hour's reset (#529 review B1, as Codex's and agy's; #609 review). The helper records every present window,
+// with its numeric fields only, so the reader sees it.
+func TestClaudesSpentWindowBesideAnUntrustedOneNeverHoldsOnlyUntilItsReset(t *testing.T) {
+	soon, later := math.Round(nowEpoch()+2*3_600), math.Round(nowEpoch()+5*86_400)
+	for _, test := range []struct {
+		name, state, why string
+		weekly           any
+	}{
+		{"spent, no resets_at", "closed", "seven_day is spent but states no reset", map[string]any{"used_percentage": 100}},
+		{"spent, null resets_at", "closed", "seven_day is spent but states no reset",
+			map[string]any{"used_percentage": 100, "resets_at": nil}},
+		{"spent, textual resets_at", "closed", "seven_day is spent but states no reset",
+			map[string]any{"used_percentage": 100, "resets_at": "Friday"}},
+		{"spent, zero resets_at", "closed", "seven_day is spent but states no reset",
+			map[string]any{"used_percentage": 100, "resets_at": 0}},
+		{"textual used_percentage", "missing", "seven_day has no numeric used_percentage and resets_at",
+			map[string]any{"used_percentage": "100", "resets_at": later}},
+		{"null used_percentage", "missing", "seven_day has no numeric used_percentage and resets_at",
+			map[string]any{"used_percentage": nil, "resets_at": later}},
+		{"no used_percentage", "missing", "seven_day has no numeric used_percentage and resets_at",
+			map[string]any{"resets_at": later}},
+		{"no object", "missing", "seven_day has no numeric used_percentage and resets_at", []any{100, later}},
+		{"inconsistent", "closed", "seven_day states a reset beyond its own window",
+			map[string]any{"used_percentage": 100, "resets_at": nowEpoch() + 30*86_400}},
+	} {
+		q := newQuotaFixture(t)
+		q.claudeLaneRaw("cl-mixed", claudeGeneration, 0, map[string]any{
+			"five_hour": map[string]any{"used_percentage": 100, "resets_at": soon}, "seven_day": test.weekly})
+		text, marker := q.claudeFailed("cl-mixed", claudeShort)
+		why := jsonvalue.Str(jsonvalue.Get(marker.Value("structured"), "why"))
+		if marker == nil || marker.Value("until") != nil || structuredState(marker) != test.state ||
+			!strings.Contains(why, test.why) || !strings.Contains(text, "marker set until cleared") {
+			t.Errorf("%s: %q %v", test.name, text, marker)
+		}
+	}
+	q := newQuotaFixture(t) // a null window is no window: the spent five_hour alone holds, until its reset
+	q.claudeLaneRaw("cl-null", claudeGeneration, 0, map[string]any{
+		"five_hour": map[string]any{"used_percentage": 100, "resets_at": soon}, "seven_day": nil})
+	if _, marker := q.claudeFailed("cl-null", claudeShort); marker == nil || !near(marker.Value("until"), soon) {
+		t.Errorf("a null seven_day: %v", marker)
 	}
 }

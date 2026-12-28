@@ -149,14 +149,22 @@ unlimited or zero additional charges. No credentials are copied into Loomatic.
   - **No status line of yours:** sync writes `{"type": "command", "command": <the helper>}`, which prints nothing: the
     status line row stays blank (chosen over a line of its own: lane quota needs no display, and a line would add
     something you did not ask for). With a custom status line set, Claude Code drops a few footer hints (`? for
-    shortcuts`, the voice dictation hint; its docs).
-  - **A command status line of yours:** sync chains it, once, and says so on the install's stderr: its `command` becomes
-    `{ <in a lane, the helper --tee> || cat; } | {` + newline + your command as written + newline + `}`, its other keys
-    (`padding`, `refreshInterval`) untouched. The helper copies Claude Code's input to your command byte for byte before
-    it records (and `cat` does where it does not run: outside a lane, without loomux, an older loomux), so your command
-    reads the same input and its output, stderr and exit status are the status line's. A later sync takes your command
-    back from between the first line and the closing `}` (edit it there; `/statusline` writing a new one is chained
-    again). To undo the chain, keep only that middle part.
+    shortcuts`, the voice dictation hint; its docs). Sync never removes a key it no longer manages: to get those hints
+    back after you drop the claude component (or to opt out), delete `statusLine` from `~/.claude/settings.json` by
+    hand; a later sync of the component writes it again.
+  - **A command status line of yours:** sync chains it, once, and says so once on the install's stderr (a `note:`,
+    never from `--dry-run` or a check): its `command` becomes `{ <in a lane, the helper --tee> || cat; } | {`, a
+    newline, your command as written, a newline and `}`, its other keys (`padding`, `refreshInterval`) untouched. The helper
+    copies Claude Code's input to your command byte for byte before it records (and `cat` does where it does not run:
+    outside a lane, without loomux, an older loomux), so your command reads the same input and its output, stderr and
+    exit status are the status line's (tested with quotes, several lines, a brace group, heredocs, a subshell's exit
+    and a command that reads nothing). A later sync takes your command back from between the first line and the
+    closing `}`, from any form and home a sync wrote, and writes the current one (edit your command there;
+    `/statusline` writing a new one is chained again). To undo the chain, keep only that middle part.
+  - **What the chain would break is not chained:** a command that holds only blank lines and comments, or ends in an
+    unescaped backslash (the brace group needs a command, and a final backslash would join it to the closing `}`), is
+    left as you wrote it, taken back out of a chain it is in, with a warning; a chain you emptied becomes the helper
+    alone. A heredoc left without its closing word at the very end is not detected: close it.
   - **Any other `statusLine`** (not a `command` one, or a command that runs the helper in a form no sync wrote): left
     exactly as it is, with a warning on each sync; lane quota markers then read Claude's limits from its messages only.
 - No custom subagent profiles. The native Agent tool is denied by default,

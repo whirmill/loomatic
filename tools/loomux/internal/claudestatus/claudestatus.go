@@ -5,7 +5,7 @@
 //
 // It writes ${XDG_STATE_HOME:-~/.local/state}/lane/<lane>/.meta/rate-limits.json, 0600 (atomic replace):
 // {"v": 1, "generation", "at", "five_hour", "seven_day"}, each window only {"used_percentage", "resets_at"} as numbers
-// (a window without a numeric resets_at is left out, and so is a used_percentage that is not a number). Nothing else of
+// (a window present and not null is kept, with only its numeric fields: {} when it has none). Nothing else of
 // the JSON is written: no transcript path, prompt, cwd, model, cost, session or workspace. It writes only when
 // LOOMATIC_LANE names a lane whose start record here has this generation (LOOMATIC_LANE_GENERATION) and kind claude,
 // the Claude Code is the lane's own (not one nested in it: CLAUDE_CODE_SESSION_ID, when set, is the JSON's session_id)
@@ -58,7 +58,10 @@ type Deps struct {
 	Now    func() time.Time
 }
 
-// limits is the record of the payload's rate-limit windows; nil when it has none to record.
+// limits is the record of the payload's rate-limit windows; nil when it has none to record. Every window present and
+// not null is recorded, with only its numeric fields ({} when it has none, or is no object): a window the reader cannot
+// trust must reach it, so that it voids the record whole instead of leaving the other window's shorter reset alone
+// (#529 review B1, #609 review). Nothing of stdin is copied but those numbers.
 func limits(payload any) *jsonvalue.Object {
 	object, ok := payload.(*jsonvalue.Object)
 	if !ok {
@@ -70,19 +73,17 @@ func limits(payload any) *jsonvalue.Object {
 	}
 	out := jsonvalue.NewObject()
 	for _, name := range Windows {
-		window, ok := rates.Value(name).(*jsonvalue.Object)
-		if !ok {
-			continue
-		}
-		reset, ok := jsonvalue.Float(window.Value("resets_at"))
-		if !ok {
+		value, present := rates.Get(name)
+		if !present || value == nil {
 			continue
 		}
 		entry := jsonvalue.NewObject()
-		if used, ok := jsonvalue.Float(window.Value("used_percentage")); ok {
-			entry.Set("used_percentage", used)
+		for _, field := range []string{"used_percentage", "resets_at"} {
+			if number, ok := jsonvalue.Float(jsonvalue.Get(value, field)); ok {
+				entry.Set(field, number)
+			}
 		}
-		out.Set(name, entry.Set("resets_at", reset))
+		out.Set(name, entry)
 	}
 	return out
 }
@@ -147,11 +148,11 @@ func Main(argv []string, d Deps) (code int) {
 			signal.Ignore(syscall.SIGPIPE) // a chained command that reads nothing: EPIPE, not the end of the record
 		}
 		var kept limitedBuffer
-		io.Copy(&passThrough{out: stdout}, io.TeeReader(stdin, &kept))
+		_, err := io.Copy(&passThrough{out: stdout}, io.TeeReader(stdin, &kept)) // its writers never fail: a read error
 		if closer, ok := stdout.(io.Closer); ok {
 			closer.Close() // the chained command sees its end of input now, not after the record
 		}
-		if !kept.over {
+		if err == nil && !kept.over {
 			record(kept.data, d.Env, now())
 		}
 		return 0
