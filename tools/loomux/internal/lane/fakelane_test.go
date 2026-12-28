@@ -861,6 +861,8 @@ func newEngine(t *testing.T, name string) *engine {
 	os.MkdirAll(base+"/home", 0o755)
 	os.MkdirAll(base+"/bin", 0o755)
 	t.Setenv("LANE_HEAVY_DIR", base+"/home/lane-heavy")
+	// A lane cap no engine test reaches: the default is the machine's cores / 1.5 (2 on CI's runner, #614).
+	t.Setenv("LANE_HEAVY_LANE_BUDGET", "50")
 	t.Setenv(paneEnvOf[name], fake.Own)
 	t.Setenv("XDG_STATE_HOME", base+"/state")
 	t.Setenv("XDG_CONFIG_HOME", base+"/config")
