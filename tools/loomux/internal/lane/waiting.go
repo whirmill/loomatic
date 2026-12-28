@@ -230,6 +230,9 @@ func finish(view *View, lane, path string, marker *jsonvalue.Object, note string
 		line, sha = textOf(seen.Value("line")), textOf(seen.Value("sha256"))
 	}
 	line = orDefault(line, "RESULT:")
+	if told && sha != textOf(seen.Value("sha256")) {
+		told = false // the lane rewrote its result while it settled: a new one, told as any
+	}
 	var after string
 	switch {
 	case state != "":
@@ -265,8 +268,20 @@ func finish(view *View, lane, path string, marker *jsonvalue.Object, note string
 		settled = "working"
 	}
 	if told {
-		if settled != nil {
-			tell(view, "settled", jsonvalue.NewObject("state", settled, "reported", nilSet(reported)))
+		// the result is the caller's already: its settle (once per send, as a listener's), or the checkpoints printed
+		// here; a lane that did not settle is left working with no wait (no settle told)
+		known := ReportedOf(marker)
+		switch {
+		case state == "idle" || state == "done":
+			known["settled"] = true
+			tell(view, "settled", jsonvalue.NewObject("state", state, "checkpoints", nilObject(counts),
+				"reported", nilSet(known)))
+		case counts != nil:
+			tell(view, "checkpoint", jsonvalue.NewObject("texts", texts, "state", orDefault(textOf(settled), "unknown"),
+				"checkpoints", counts, "reported", nilSet(known)))
+		}
+		if state != "idle" && state != "done" && state != "blocked" {
+			LeftWorking = true
 		}
 	} else {
 		fields := jsonvalue.NewObject("line", line, "sha256", strOrNone(sha), "file", path, "state", settled,

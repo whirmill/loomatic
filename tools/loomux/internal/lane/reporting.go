@@ -253,7 +253,7 @@ func Status(all, asJSON bool) int {
 		woken := rewoken(name)
 		flags, warnings := LaneFlags(name, state, armed, fresh, awaited, woken, assigned.Sent())
 		if line, _ := result.(string); fresh && CallerDelivered(marker, sha) && DoneLine.MatchString(line) &&
-			job == nil && !armed && !AdviseRecord(record) && !contains(owed, "checkpoint") {
+			job == nil && !LaneWaitArmed(name) && !AdviseRecord(record) && !contains(owed, "checkpoint") {
 			doneFlags, doneWarnings := DoneNotClosedFlags(name, state)
 			flags, warnings = append(flags, doneFlags...), append(warnings, doneWarnings...)
 		}
@@ -676,6 +676,9 @@ const adviceUnfollowed = " and no wait or watch of yours follows it"
 // pointerArmed is the forwarded status row of lane on another machine as the caller who sees it here (#509 review):
 // wait_armed with any wait armed here on it, the advice mark and warning dropped when one here follows it for who.
 func pointerArmed(lane, who string, row *jsonvalue.Object) *jsonvalue.Object {
+	if LaneWaitArmed(lane) { // a wait here (a --close-on-done one may close it) follows the lane its machine saw with none
+		row = withoutMark(row, DoneNotClosed, doneNotClosedWarning)
+	}
 	return forwardedArmed(row, AnyWait(lane) != nil, CallerWait(lane, who) != nil)
 }
 
@@ -685,9 +688,6 @@ func pointerArmed(lane, who string, row *jsonvalue.Object) *jsonvalue.Object {
 func forwardedArmed(row *jsonvalue.Object, local, follows bool) *jsonvalue.Object {
 	if follows {
 		row = withoutAdviceNotTold(row)
-	}
-	if local { // a wait armed here (a --close-on-done one may close it) follows the lane its machine saw with none
-		row = withoutMark(row, DoneNotClosed, doneNotClosedWarning)
 	}
 	return row.Set("wait_armed", local || row.Truthy("wait_armed"))
 }
@@ -725,6 +725,22 @@ const DoneNotClosed = "DONE, NOT CLOSED"
 
 // doneNotClosedWarning is the phrase of DoneNotClosed's warning (a forwarded row drops it with the mark).
 const doneNotClosedWarning = "and you were told its RESULT: done"
+
+// LaneWaitArmed is a live `lane wait` armed on this lane here (one that may carry --close-on-done), never a watch or a
+// listener: those follow every open lane and close none, so they leave DoneNotClosed shown.
+func LaneWaitArmed(lane string) bool {
+	paths := []string{StatePath(lane, ".pid"), StatePath(lane, ".remote-pid")}
+	if LaneName.MatchString(lane) {
+		meta, _ := LaneMeta(lane)
+		paths = append(paths, WaitMarkers(meta, WaitPrefix)...)
+	}
+	for _, path := range paths {
+		if RunningWait(path, lane) != nil {
+			return true
+		}
+	}
+	return false
+}
 
 // DoneNotClosedFlags are DoneNotClosed's mark and warning for a lane in state (none unless idle or done).
 func DoneNotClosedFlags(lane, state string) ([]string, []string) {

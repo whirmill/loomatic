@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -77,7 +78,7 @@ func TestWaitCloseOnDoneSaysWhyItLeavesOpenALaneWhoseToldResultIsNotDone(t *test
 	l.nameResult("lane-k", l.resultFile("RESULT: BLOCKED which database?\n"))
 	l.tellResult("lane-k")
 	kept := l.lane([]string{"wait", "lane-k", "--close-on-done", "--timeout-min", "0.05"})
-	if kept.code != 0 || !strings.Contains(kept.stdout, "--close-on-done: left open") ||
+	if kept.code != 0 || !strings.Contains(kept.stdout, "--close-on-done: left open (its result is not RESULT: done)") ||
 		!strings.Contains(kept.stdout, "Relay the answer") || !contains(l.labels(), "lane-k") ||
 		len(l.callsOf("pane close")) != 0 {
 		t.Fatal(kept)
@@ -100,11 +101,13 @@ func TestStatusMarksAnIdleLaneWhoseDoneResultWasToldAndNotClosed(t *testing.T) {
 	if row := l.statusRows()["lane-s"]; !contains(stringList(row["marks"]), "DONE, NOT CLOSED") {
 		t.Fatal(row)
 	}
-	l.nameResult("lane-s", l.resultFile("findings\nRESULT: done\nfollow-up asked\n"))
-	if followUp := l.lane([]string{"status"}); strings.Contains(followUp.stdout, "DONE, NOT CLOSED") {
+	if sent := l.lane([]string{"send", "lane-s", "one more check", "--no-wait"}); sent.code != 0 {
+		t.Fatal(sent)
+	}
+	l.setStatus("lane-s", "idle")
+	if followUp := l.lane([]string{"status"}); followUp.code != 0 || strings.Contains(followUp.stdout, "DONE, NOT CLOSED") {
 		t.Fatal(followUp)
 	}
-	os.Remove(l.cwd + "/result.md")
 }
 
 func TestStatusNeverMarksAToldBlockedResultAsDoneNotClosed(t *testing.T) {
@@ -128,20 +131,80 @@ func TestACloseRefusedOnAWorkingLaneNamesTheWaitThatClosesItOnceSettled(t *testi
 	}
 }
 
-func TestAForwardedRowDropsDoneNotClosedWhenAWaitHereFollowsTheLane(t *testing.T) {
+func TestAForwardedRowKeepsDoneNotClosedUnderAWatchAndDropsItForAWait(t *testing.T) {
 	_, warnings := DoneNotClosedFlags("lane-f", "idle")
 	row := func() *jsonvalue.Object {
 		return jsonvalue.NewObject("lane", "lane-f", "wait_armed", false, "marks", []any{DoneNotClosed},
 			"warnings", []any{warnings[0], "other"})
 	}
-	if here := jsonvalue.Dump(forwardedArmed(row(), true, false)); strings.Contains(here, DoneNotClosed) ||
-		strings.Contains(here, doneNotClosedWarning) || !strings.Contains(here, "\"other\"") {
-		t.Errorf("armed here: %s", here)
+	// a watch or listener here (AnyWait, not LaneWaitArmed) closes nothing: the mark stays
+	if watched := jsonvalue.Dump(forwardedArmed(row(), true, true)); !strings.Contains(watched, DoneNotClosed) {
+		t.Errorf("watched here: %s", watched)
 	}
-	if none := jsonvalue.Dump(forwardedArmed(row(), false, false)); !strings.Contains(none, DoneNotClosed) {
-		t.Errorf("armed nowhere: %s", none)
+	if waited := jsonvalue.Dump(withoutMark(row(), DoneNotClosed, doneNotClosedWarning)); strings.Contains(waited, DoneNotClosed) ||
+		strings.Contains(waited, doneNotClosedWarning) || !strings.Contains(waited, "\"other\"") {
+		t.Errorf("waited here: %s", waited)
 	}
 	if marks, _ := DoneNotClosedFlags("lane-f", "unknown"); len(marks) != 0 {
 		t.Error(marks)
 	}
+}
+
+// A watch follows every open lane and closes none: it leaves [DONE, NOT CLOSED] shown (a live listener the same).
+func TestARunningWatchLeavesDoneNotClosedShown(t *testing.T) {
+	l := newLifecycle(t)
+	l.start("lane-v", l.cwdArgs("claude"))
+	l.nameResult("lane-v", l.resultFile("findings\nRESULT: done\n"))
+	l.tellResult("lane-v")
+	l.constants["mux_lane.config.WATCH_POLL_S"] = 0.2
+	watcher := l.spawn([]string{"watch", "lane-v", "--timeout-min", "0.3"}, "LANE_IDLE_GRACE_S=600")
+	defer watcher.stop(t)
+	waitUntil(10*time.Second, func() bool { return exists(watchMarkerPath(l.lanes(), "lane-v")) })
+	if row := l.statusRows()["lane-v"]; row["wait_armed"] != true || !contains(stringList(row["marks"]), DoneNotClosed) {
+		t.Fatal(row)
+	}
+}
+
+// A lane left open by a --close-on-done wait on its told result (not RESULT: done): its settle is recorded as told.
+func TestALaneLeftOpenOnAToldResultIsNotToldSettledAgain(t *testing.T) {
+	l := newLifecycle(t)
+	l.start("lane-o", l.cwdArgs("claude"))
+	l.nameResult("lane-o", l.resultFile("RESULT: BLOCKED which database?\n"))
+	l.tellResult("lane-o")
+	l.toldWhile("lane-o", "working")
+	l.setStatus("lane-o", "working")
+	if kept := l.lane([]string{"wait", "lane-o", "--close-on-done", "--timeout-min", "0.05"}); kept.code != 0 ||
+		!strings.Contains(kept.stdout, "The lane is idle.") || !contains(l.labels(), "lane-o") {
+		t.Fatal(kept)
+	}
+	// its settle is the caller's now (once per send): a later wait, watch or listener does not tell it again
+	cursors, _ := filepath.Glob(filepath.Join(l.lanes(), "lane-o", ".meta", "cursor-*"))
+	for _, path := range cursors {
+		cursor := map[string]any{}
+		json.Unmarshal([]byte(fileText(path)), &cursor)
+		if !contains(stringList(cursor["reported"]), "settled") {
+			t.Fatal(cursor)
+		}
+	}
+}
+
+// Both backends: a result told by `lane result` is marked, then closed by wait --close-on-done.
+func TestAToldDoneLaneIsMarkedThenClosedOnEachBackend(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fromClaudeCode(t)
+		e.startedLane("lane-e")
+		file := e.newTask("lane-e", "go")
+		os.WriteFile(file, []byte("RESULT: done\n"), 0o644)
+		if _, out, _ := e.run("result", "lane-e"); !strings.Contains(out, "complete") {
+			t.Fatal(out)
+		}
+		if _, out, _ := e.run("status"); !strings.Contains(out, "[DONE, NOT CLOSED]") {
+			t.Fatal(out)
+		}
+		code, out, errs := e.run("wait", "lane-e", "--close-on-done", "--timeout-min", "0.05")
+		if code != 0 || !strings.Contains(out, "told to you before: not given again") ||
+			!strings.Contains(out, "--close-on-done: lane-e: pane") || !strings.Contains(out, "closed and released") {
+			t.Fatal(code, out, errs)
+		}
+	})
 }
