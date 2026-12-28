@@ -47,7 +47,7 @@ func TestAStoppedCommandsMainFlowMakesNothingItsCleanupRemoved(t *testing.T) {
 		{"a settling marker", false, func() string { return SettlingMarker(StateDir() + "/w.pid") },
 			func() { markSettling(StateDir()+"/w.pid", true) }},
 		{"a parent's settling marker", false, func() string { return SettlingMarker(StateDir() + "/p.pid") },
-			func() { markSettlingFor(StateDir()+"/p.pid", 4243, true) }},
+			func() { markSettlingFor(StateDir()+"/p.pid", 9004243, true) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			lanes := stateDirFixture(t)

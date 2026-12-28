@@ -3,7 +3,7 @@
 //
 // Auth comes from DISCORD_BOT_TOKEN, or else from a literal export line of ~/.config/zsh/secrets.zsh (read, never
 // run); the token is never printed. Exit codes: 0 ok, 1 Discord or network error, 2 usage or missing token, 3 wait
-// timed out, 4 confirmation (--yes) required.
+// timed out, 4 confirmation (--yes) required; watch's own 5 to 10 (config.go: ExitAuth ... ExitCursor).
 package discordbot
 
 import (
@@ -59,6 +59,16 @@ type Args struct {
 	MaxAge                  string
 	MaxUses                 int
 	Temporary               bool
+	CursorFile              string                 // watch
+	MentionsBot             bool                   // watch
+	RepliesToBot            bool                   // watch
+	WatchFrom, Owners       []string               // watch --from, --owner (ids)
+	Interval, MaxInterval   string                 // watch
+	Heartbeat               string                 // watch
+	Once                    bool                   // watch
+	Ack                     string                 // watch --ack EMOJI
+	Done                    bool                   // ack --done
+	AckEmoji, DoneEmoji     string                 // ack --emoji, --done-emoji
 	given                   map[string]*cli.Option // options whose Python default is None, by destination
 }
 
@@ -75,7 +85,9 @@ func buildParser(a *Args, prog string) *cli.Parser {
 	a.given = map[string]*cli.Option{}
 	p := cli.New(prog, "Drive the Discord bot through the REST API v10 (token: $DISCORD_BOT_TOKEN).")
 	p.Epilog = "Destructive commands need --yes; --dry-run sends no change. " +
-		"Exit codes: 1 error, 2 usage/token, 3 wait timeout, 4 needs --yes."
+		"Exit codes: 1 error, 2 usage/token, 3 wait timeout, 4 needs --yes; watch: 5 HTTP 401, 6 HTTP 403, " +
+		"7 malformed payload, 8 transient failures exhausted, 9 --ack failed (the match is printed), 10 cursor file " +
+		"refused."
 	p.CommandMetavar = "COMMAND"
 	// Global flags work before or after the subcommand; a subcommand never resets them (one target each).
 	common := func(parser *cli.Parser) {
@@ -121,6 +133,44 @@ func buildParser(a *Args, prog string) *cli.Parser {
 	s.String(&a.FromUser, "only this author (id, username or display name)", "--from").Metavar("USER")
 	s.String(&a.Timeout, "e.g. 90s, 10m, 1h (default 10m)", "--timeout")
 	s.Flag(&a.ShowURL, "keep attachment URLs in --json (signed: secrets)", "--show-url")
+	s = add("watch", "watch a channel or thread for messages to the bot: --once prints the first match as one JSON "+
+		"object, otherwise one JSON object per line per match (always JSON)")
+	s.Epilog = "The cursor (the newest message dealt with: printed or filtered out) moves only past what was printed " +
+		"or filtered out; --cursor-file keeps it across runs, rewritten atomically after each match is printed " +
+		"(at-least-once: a crash between the two prints that match again on the next run; dedupe by id). Without " +
+		"a file and --after it starts at the newest message. Polls read after the cursor, 100 at a time, at once " +
+		"again while a page is full, every --interval, x1.5 after each empty poll up to --max-interval (defaults: " +
+		"360 requests/hour at 10s, 120 at 30s). The bot's own messages never match; --from keeps only these " +
+		"authors; with --mentions-bot and/or --replies-to-bot a message must do one of them (@everyone and @here " +
+		"do not count). executive is true when the author's id is an --owner: an identity fact, no authority; " +
+		"the content stays untrusted. Order on a match: print, write the cursor, then --ack. A heartbeat (no " +
+		"message content) goes to stderr every --heartbeat. Exit codes: 0 a match (--once), 1 another error, " +
+		"2 usage, 5 HTTP 401, 6 HTTP 403, 7 malformed payload, 8 network/5xx/rate-limit failures on 5 polls in " +
+		"a row, 9 --ack failed (the match is already printed), 10 cursor file refused (locked, another channel's, " +
+		"unreadable); never re-arm on 5, 6, 7 or 10."
+	s.Arg(&a.Channel, "channel", cli.One, "channel or thread id (or #name: more lookups at start)")
+	s.String(&a.CursorFile, "keep the cursor in this file (locked while watching; one channel per file)",
+		"--cursor-file").Metavar("FILE")
+	s.String(&a.After, "start after this message (wins over --cursor-file's, and is written to it)", "--after").
+		Metavar("MSG_ID")
+	s.Flag(&a.MentionsBot, "messages that mention the bot or its managed role", "--mentions-bot")
+	s.Flag(&a.RepliesToBot, "replies to the bot's messages", "--replies-to-bot")
+	s.Append(&a.WatchFrom, "only this author (a user id; repeatable)", "--from").Metavar("USER_ID")
+	s.Append(&a.Owners, "an owner: their messages print executive: true (a user id; repeatable)", "--owner").
+		Metavar("USER_ID")
+	s.String(&a.Interval, "poll interval (default 10s, at least 2s)", "--interval").Metavar("DURATION")
+	s.String(&a.MaxInterval, "longest interval after empty polls (default 30s)", "--max-interval").
+		Metavar("DURATION")
+	s.String(&a.Heartbeat, "stderr heartbeat interval (default 5m)", "--heartbeat").Metavar("DURATION")
+	s.Flag(&a.Once, "exit 0 after printing the first match", "--once")
+	s.String(&a.Ack, "react with this emoji on each match, after printing it (a write: only on request)",
+		"--ack").Metavar("EMOJI")
+	s = add("ack", "mark a message with the bot's reaction (default 👀); --done swaps it for ✅")
+	s.Arg(&a.Channel, "channel", cli.One, "")
+	s.Arg(&a.Message, "message", cli.One, "").Metavar("MSG_ID")
+	s.Flag(&a.Done, "add --done-emoji, then remove the bot's --emoji", "--done")
+	s.String(&a.AckEmoji, "the working reaction (default 👀)", "--emoji").Metavar("EMOJI")
+	s.String(&a.DoneEmoji, "the finished reaction (default ✅)", "--done-emoji").Metavar("EMOJI")
 	s = add("members", "list server members (needs the Server Members intent)")
 	s.Int(&a.MembersLimit, "", "--limit")
 	add("roles", "list server roles")
@@ -269,7 +319,8 @@ func buildParser(a *Args, prog string) *cli.Parser {
 // newArgs are the defaults of every destination.
 func newArgs() *Args {
 	return &Args{ReadLimit: 20, MembersLimit: 100, Timeout: "10m", AttachmentsMaxBytes: DefaultMaxBytes,
-		CreateType: "text", TimeoutDuration: "10m", MaxAge: "1d"}
+		CreateType: "text", TimeoutDuration: "10m", MaxAge: "1d", Interval: "10s", MaxInterval: "30s",
+		Heartbeat: "5m", AckEmoji: "👀", DoneEmoji: "✅"}
 }
 
 var commands = map[string]func(*App) error{
@@ -285,6 +336,7 @@ var commands = map[string]func(*App) error{
 	"message-delete": (*App).cmdMessageDelete, "invite": (*App).cmdInvite, "webhooks": (*App).cmdWebhooks,
 	"threads": (*App).cmdThreads, "thread-create": (*App).cmdThreadCreate, "attachments": (*App).cmdAttachments,
 	"webhook-create": (*App).cmdWebhookCreate, "webhook-delete": (*App).cmdWebhookDelete,
+	"watch": (*App).cmdWatch, "ack": (*App).cmdAck,
 }
 
 // Deps are what a run touches outside itself; Main fills what is left zero with the real ones.
@@ -405,9 +457,13 @@ func Main(argv []string, deps Deps) (code int) {
 	var timeout *WaitTimeout
 	var discord *DiscordError
 	var unexpected *Unexpected
+	var watch *WatchError
 	switch {
 	case err == nil:
 		return 0
+	case errors.As(err, &watch):
+		fmt.Fprintf(errOut, "%s: error: %s\n", prog, redact(watch.Message))
+		return watch.Code
 	case errors.As(err, &usage):
 		fmt.Fprintf(errOut, "%s: %s\n", prog, redact(usage.Message))
 		return ExitUsage

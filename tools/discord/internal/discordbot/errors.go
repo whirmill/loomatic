@@ -3,7 +3,13 @@ package discordbot
 import "errors"
 
 // DiscordError is a Discord or network failure (exit 1); its text never holds the token (Main redacts it anyway).
-type DiscordError struct{ Message string }
+// Status is the HTTP status of an HTTP error (429 for an exhausted rate limit; 0 below HTTP), Malformed a 2xx answer
+// that is not JSON: watch tells them apart (its own exit codes), every other command exits 1.
+type DiscordError struct {
+	Message   string
+	Status    int
+	Malformed bool
+}
 
 func (e *DiscordError) Error() string { return e.Message }
 
@@ -26,6 +32,6 @@ type Unexpected struct{ Kind, Message string }
 
 func (e *Unexpected) Error() string { return e.Kind + ": " + e.Message }
 
-func discordError(message string) error { return &DiscordError{message} }
+func discordError(message string) error { return &DiscordError{Message: message} }
 
 func usageError(message string) error { return &UsageError{message} }

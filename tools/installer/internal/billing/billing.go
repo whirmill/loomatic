@@ -100,16 +100,29 @@ func leaves(key string) []Leaf {
 var CodexLeaves = []string{"forced_login_method", "model_provider", "service_tier", "model_reasoning_effort",
 	"plan_mode_reasoning_effort"}
 
-// RootOnly is a root-only or Engram setting Codex's render reapplies last: (path, the value that wins).
+// RootOnly is a root-only or Engram setting Codex's render reapplies last: (path, the value that wins). Drop removes
+// the setting instead of writing Value (a deprecated key whose mere presence Codex warns about, and another row covers):
+// an overlay still cannot apply any other value, and the notes report it with Reason, the row that covers it.
 type RootOnly struct {
-	Path  []string
-	Value any
+	Path   []string
+	Value  any
+	Drop   bool
+	Reason string
 }
 
-// CodexRootOnly is the one table of root-only and Engram settings.
-var CodexRootOnly = []RootOnly{{[]string{"features", "multi_agent"}, false},
-	{[]string{"features", "multi_agent_v2"}, false}, {[]string{"features", "memories"}, false},
-	{[]string{"memories", "generate_memories"}, false}, {[]string{"memories", "use_memories"}, false}}
+// agentsOff is the Drop rows' reason for the deprecated multi-agent keys.
+const agentsOff = "agents.enabled = False turns native agents off"
+
+// CodexRootOnly is the one table of root-only and Engram settings. Codex 0.180.0 (#626): [agents].enabled = false turns
+// every multi-agent version off, V1's fallback and a model's selected version included, unless
+// [features].multi_agent_v2 is on (kept off here); [features].multi_agent, deprecated, only controls the V1 fallback
+// and warns at every start when set, so the render drops it, and its legacy alias collab (codex-rs/features legacy.rs).
+var CodexRootOnly = []RootOnly{{Path: []string{"agents", "enabled"}, Value: false},
+	{Path: []string{"features", "multi_agent"}, Value: false, Drop: true, Reason: agentsOff},
+	{Path: []string{"features", "collab"}, Value: false, Drop: true, Reason: agentsOff},
+	{Path: []string{"features", "multi_agent_v2"}, Value: false}, {Path: []string{"features", "memories"}, Value: false},
+	{Path: []string{"memories", "generate_memories"}, Value: false},
+	{Path: []string{"memories", "use_memories"}, Value: false}}
 
 // Overrides are the checked overrides per harness, in the file's harness order.
 type Overrides map[string]*py.Object
@@ -281,9 +294,15 @@ func CodexNotes(baseline, overlay *py.Object) []string {
 	for _, entry := range CodexRootOnly {
 		present, wanted := leaf(overlay, entry.Path)
 		if present && !py.Equal(wanted, entry.Value) {
+			kept := "keep it " + py.Repr(entry.Value)
+			if entry.Drop {
+				kept = "keep it unset"
+				if entry.Reason != "" {
+					kept += " (" + entry.Reason + ")"
+				}
+			}
 			notes = append(notes, fmt.Sprintf("billing: Codex %s = %s in ~/.codex/config.local.toml is not applied: "+
-				"root-only orchestration and Engram keep it %s", strings.Join(entry.Path, "."), py.Repr(wanted),
-				py.Repr(entry.Value)))
+				"root-only orchestration and Engram %s", strings.Join(entry.Path, "."), py.Repr(wanted), kept))
 		}
 	}
 	return notes

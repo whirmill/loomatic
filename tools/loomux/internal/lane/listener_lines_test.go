@@ -18,24 +18,24 @@ var listenerLine = regexp.MustCompile(`(?m)^\w+ listener: .*$`)
 func TestAStartSaysTheListenerOfEveryHarnessAndTheWaitWithoutOne(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks, own := e.logins(), int64(os.Getpid())
-		e.ps.setRow(own, &processRow{7001, 0, 0, 1000, "lane start"})
-		e.ps.setRow(7001, &processRow{7002, 0, 0, 990, "/bin/bash -c lane start"})
-		shell, piRow := &processRow{4242, 0, 0, 900, "-zsh"}, &processRow{4242, 0, 0, 900, "pi"}
-		claudeRow, codexRow := &processRow{4242, 0, 0, 900, "claude"}, &processRow{4242, 0, 0, 900, "codex --no-daemon"}
-		in := func(row *processRow) { e.ps.setRow(7002, row) }
+		e.ps.setRow(own, &processRow{9007001, 0, 0, 1000, "lane start"})
+		e.ps.setRow(9007001, &processRow{9007002, 0, 0, 990, "/bin/bash -c lane start"})
+		shell, piRow := &processRow{9004242, 0, 0, 900, "-zsh"}, &processRow{9004242, 0, 0, 900, "pi"}
+		claudeRow, codexRow := &processRow{9004242, 0, 0, 900, "claude"}, &processRow{9004242, 0, 0, 900, "codex --no-daemon"}
+		in := func(row *processRow) { e.ps.setRow(9007002, row) }
 		for index, item := range []struct {
 			name   string
 			caller func()
 			says   string // "" for no line
 		}{
 			{"a caller of no harness", func() {}, ""},
-			{"a Pi whose extension listens next", func() { in(piRow); t.Setenv(piListener, "7002:900") },
+			{"a Pi whose extension listens next", func() { in(piRow); t.Setenv(piListener, "9007002:900") },
 				"pi listener: extension (it follows lane-%d): a message per event, arm nothing; send with the lane_wait tool"},
 			// #605 review: its extension exports no variable where it does not listen (listener.ts: off, replaced, failed)
 			{"a Pi whose extension does not listen", func() { in(piRow) },
 				"pi listener: none follows lane-%d: the lane_wait tool sends to it and waits; re-arm only a lane_wait that " +
 					"says so"},
-			{"a variable of a Pi that ended", func() { t.Setenv(piListener, "7009:900") }, ""},
+			{"a variable of a Pi that ended", func() { t.Setenv(piListener, "9007009:900") }, ""},
 			{"a Claude Code with the hook", func() { in(claudeRow); claudeCaller(t, e, stopEntries(localEntry, rewakeEntry)) },
 				"claude listener: hook (the managed lane rewake --claude wakes you with your lanes' events from each turn's " +
 					"end): arm nothing; the hook says so if it cannot wait"},
@@ -75,11 +75,11 @@ func TestTheUnkeptListenerLineOfEachCaller(t *testing.T) {
 		e.lane("lane-a", "idle")
 		e.lane("lane-o", "idle")
 		e.updateStart("lane-o", func(data *jsonvalue.Object) { data.Set("coordinator", "w7:p7") })
-		e.ps.setRow(own, &processRow{7001, 0, 0, 1000, "lane start lane-o"})
-		e.ps.setRow(7001, &processRow{7002, 0, 0, 990, "/bin/bash -c lane start lane-o"})
-		e.ps.setRow(7002, &processRow{4242, 0, 0, 900, "pi"})
+		e.ps.setRow(own, &processRow{9007001, 0, 0, 1000, "lane start lane-o"})
+		e.ps.setRow(9007001, &processRow{9007002, 0, 0, 990, "/bin/bash -c lane start lane-o"})
+		e.ps.setRow(9007002, &processRow{9004242, 0, 0, 900, "pi"})
 		LauncherBackend = e.name
-		t.Setenv(piListener, "7002:900")
+		t.Setenv(piListener, "9007002:900")
 		if line := unkeptListener("lane-o"); line != "pi listener: none follows lane-o: the lane_wait tool sends to it and "+
 			"waits; re-arm only a lane_wait that says so" {
 			t.Errorf("another coordinator's lane: %q", line)
@@ -91,7 +91,7 @@ func TestTheUnkeptListenerLineOfEachCaller(t *testing.T) {
 		if line := unkeptListener("lane-o"); !strings.HasPrefix(line, "pi listener: none follows lane-o: ") {
 			t.Errorf("a Pi with no variable: %q", line)
 		}
-		e.ps.setRow(7002, &processRow{4242, 0, 0, 900, "claude"})
+		e.ps.setRow(9007002, &processRow{9004242, 0, 0, 900, "claude"})
 		claudeCaller(t, e, stopEntries(rewakeEntry))
 		if line := unkeptListener("lane-a"); !strings.HasPrefix(line, "claude listener: hook (") {
 			t.Errorf("a Claude Code with the hook: %q", line)

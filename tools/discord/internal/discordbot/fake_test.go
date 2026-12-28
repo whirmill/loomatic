@@ -274,6 +274,13 @@ func (f *fake) route(method, path string, answers ...response) {
 	f.routes[key(method, path)] = answers
 }
 
+// handle answers (METHOD, /path) with a function of the request (instead of its routes).
+func (f *fake) handle(method, path string, handler func(call) response) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.handlers[key(method, path)] = handler
+}
+
 func (f *fake) cdn(rawURL string, answers ...response) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -340,9 +347,11 @@ func newSuite(t *testing.T) *suite {
 }
 
 type runOptions struct {
-	noToken  bool
-	tokenSet string
-	stdin    string
+	noToken   bool
+	tokenSet  string
+	stdin     string
+	stdout    io.Writer                 // instead of the returned buffer (whose text is then empty)
+	transport func(Transport) Transport // wraps the fake's transport
 }
 
 // run calls Main as the CLI would run; it returns the exit code, stdout and stderr.
@@ -358,15 +367,23 @@ func (s *suite) runWith(options runOptions, args ...string) (int, string, string
 		environ[TokenEnv] = token
 	}
 	var stdout, stderr bytes.Buffer
+	var out io.Writer = &stdout
+	if options.stdout != nil {
+		out = options.stdout
+	}
+	transport := HTTPTransport(s.fake.client)
+	if options.transport != nil {
+		transport = options.transport(transport)
+	}
 	code := Main(args, Deps{
 		Context:   context.Background(),
 		Environ:   func(name string) (string, bool) { value, found := environ[name]; return value, found },
-		Transport: HTTPTransport(s.fake.client),
+		Transport: transport,
 		Fetch:     HTTPFetch(s.fake.client),
 		Sleep:     s.clock.sleep,
 		Clock:     s.clock.time,
 		Stdin:     strings.NewReader(options.stdin),
-		Stdout:    &stdout,
+		Stdout:    out,
 		Stderr:    &stderr,
 	})
 	return code, stdout.String(), stderr.String()

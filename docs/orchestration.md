@@ -39,7 +39,8 @@ syntax; [loomux.md](loomux.md) is the reference of the multiplexer tools (backen
   added. Bootstrap never launches a root or incurs inference. A running session adopts a new configuration after a
   reload or restart (`/reload` a Pi root once its owned children stopped).
 - **Root-only per harness** (user configuration, not an admin boundary): Claude Code denies `Agent`; Codex keeps
-  `multi_agent` and `multi_agent_v2` false, whatever a stale `config.local.toml` says; agy's managed
+  `agents.enabled` and `features.multi_agent_v2` false and drops the deprecated `features.multi_agent`, whatever a
+  stale `config.local.toml` says; agy's managed
   `loomatic-root-only` hook denies its subagent and swarm tools ([Antigravity](antigravity.md#root-only)); Pi has no
   subagent package.
 

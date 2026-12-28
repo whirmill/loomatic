@@ -66,7 +66,7 @@ var contractHarnessMarkers = map[string][]string{
 	"claude": {"denies Agent", "AskUserQuestion", "API billing", "fast mode", "extra usage", "xhigh/max",
 		"automatic model/provider fallback", "Do not change your own permission mode.", "run_in_background",
 		"a hook denies any other background launch"},
-	"codex": {"multi_agent and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
+	"codex": {"agents.enabled and multi_agent_v2 are off", "API-billing fallback", "xhigh/max",
 		"loomem checkpoint", "`codex queue` wakes you", "`loomux-job wait --foreground`"},
 	"pi": {"No subagent packages", "ask_user_question", "automatic model/provider fallback",
 		"OpenRouter only explicitly or as a listed route", "job_wait (re-arm unless told)", "launch jobs with job_run"},

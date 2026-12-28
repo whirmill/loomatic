@@ -898,19 +898,33 @@ func newEngine(t *testing.T, name string) *engine {
 }
 
 // fakeProcesses are the processes a listener's liveness is judged by (processRows), as a test sets them: this one, a
-// listener whose parent is its consumer, and the fake panes' program (pid 4242), the consumer below it.
+// listener whose parent is its consumer, and the fake panes' program (pid 9004242), the consumer below it.
+//
+// Its rows stand beside this process's own and its parent's, whose pids are the OS's: every other pid is above any real
+// one (realPIDMax), or a run that got a fixture's pid would overwrite that row with its own (#621). setRow refuses one.
 type fakeProcesses struct {
-	mu   sync.Mutex
-	rows map[int64]processRow
-	deaf bool  // ps does not answer
-	fail int64 // nor when asked only of this pid
+	refuse func(why string)
+	mu     sync.Mutex
+	rows   map[int64]processRow
+	deaf   bool  // ps does not answer
+	fail   int64 // nor when asked only of this pid
+}
+
+// realPIDMax is the highest pid an OS gives a process: Linux's PID_MAX_LIMIT (2^22; macOS stops at 99999).
+const realPIDMax = 1 << 22
+
+// couldBeReal is whether pid, one a fixture chose, could be that of a process of this machine: neither this process nor
+// its parent, which are real on purpose, nor init, none or a pid above realPIDMax.
+func couldBeReal(pid int64) bool {
+	return pid > 1 && pid <= realPIDMax && pid != int64(os.Getpid()) && pid != int64(os.Getppid())
 }
 
 // liveProcesses stands the fake processes in for ps and for the OS's process events (none ends by itself).
 func liveProcesses(t *testing.T) *fakeProcesses {
 	own, parent := int64(os.Getpid()), int64(os.Getppid())
-	f := &fakeProcesses{rows: map[int64]processRow{own: {parent, 0, 0, 1000, "/x/bin/lane subscribe --mine --json"},
-		parent: {4242, 0, 0, 900, "harness"}, 4242: {1, 0, 4242, 800, "zsh"}}}
+	f := &fakeProcesses{refuse: func(why string) { t.Error(why) }}
+	f.rows = map[int64]processRow{own: {parent, 0, 0, 1000, "/x/bin/lane subscribe --mine --json"},
+		parent: {9004242, 0, 0, 900, "harness"}, 9004242: {1, 0, 9004242, 800, "zsh"}}
 	rows, exited := processRows, anyExited
 	t.Cleanup(func() { processRows, anyExited = rows, exited })
 	processRows, anyExited = f.rowsOf, func(...liveProcess) <-chan struct{} { return make(chan struct{}) }
@@ -938,6 +952,14 @@ func (f *fakeProcesses) failing(pid int64) {
 
 // setRow makes pid the process row (nil: it ended).
 func (f *fakeProcesses) setRow(pid int64, row *processRow) {
+	named := []int64{pid}
+	if row != nil {
+		named = append(named, row.parent, row.group, row.front)
+	}
+	if at := slices.IndexFunc(named, couldBeReal); at >= 0 {
+		f.refuse(fmt.Sprintf("the fake process %d names the pid %d, which a real process can have, this one too: take one above %d",
+			pid, named[at], realPIDMax))
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if row == nil {
@@ -945,6 +967,38 @@ func (f *fakeProcesses) setRow(pid int64, row *processRow) {
 		return
 	}
 	f.rows[pid] = *row
+}
+
+// #621: a fixture whose pid a real process can have fails on every run, not only on the one that gets that pid.
+func TestAFakeProcessTakesNoPidARealProcessCanHave(t *testing.T) {
+	f, own, parent := liveProcesses(t), int64(os.Getpid()), int64(os.Getppid())
+	var why string
+	f.refuse = func(told string) { why = told }
+	free := int64(4242) // neither this process's nor its parent's
+	for free == own || free == parent {
+		free++
+	}
+	for _, item := range []struct {
+		name    string
+		pid     int64
+		row     *processRow
+		refused bool
+	}{
+		{"its pid", free, &processRow{1, 0, 0, 900, "zsh"}, true},
+		{"the pid of one that ended", free, nil, true},
+		{"its parent", own, &processRow{free, 0, 0, 900, "zsh"}, true},
+		{"its group", own, &processRow{parent, free, 0, 900, "zsh"}, true},
+		{"its terminal's foreground group", own, &processRow{parent, 0, free, 900, "zsh"}, true},
+		{"the highest real pid", realPIDMax, nil, true},
+		{"the first above it", realPIDMax + 1, &processRow{9004242, realPIDMax + 1, -1, 900, "zsh"}, false},
+		{"this process below its parent", own, &processRow{parent, own, parent, 900, "zsh"}, false},
+		{"init's child", parent, &processRow{1, 0, 0, 900, "zsh"}, false},
+	} {
+		why = ""
+		if f.setRow(item.pid, item.row); (why != "") != item.refused {
+			t.Errorf("%s: refused %q, want %v", item.name, why, item.refused)
+		}
+	}
 }
 
 // unsetenv drops a variable for the test, restored after it.

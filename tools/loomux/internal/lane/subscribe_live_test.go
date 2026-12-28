@@ -25,8 +25,8 @@ import (
 )
 
 // The processes of a marked listener: itself, its consumer, the pane's program and the harness in the pane.
-var testMark = listenerMark{listener: liveProcess{5001, 1000}, consumer: liveProcess{5002, 900},
-	pane: liveProcess{4242, 800}, harness: liveProcess{5003, 850}}
+var testMark = listenerMark{listener: liveProcess{9005001, 1000}, consumer: liveProcess{9005002, 900},
+	pane: liveProcess{9004242, 800}, harness: liveProcess{9005003, 850}}
 
 // marked leaves the marker of a listener of the caller's whose processes all run: its path.
 func marked(t *testing.T, e *engine) string {
@@ -42,9 +42,9 @@ func marked(t *testing.T, e *engine) string {
 	if err := mark.write(path); err != nil {
 		t.Fatal(err)
 	}
-	e.ps.setRow(5001, &processRow{5002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --json"})
-	e.ps.setRow(5002, &processRow{4242, 0, 0, 900, "pi"})
-	e.ps.setRow(5003, &processRow{4242, 0, 0, 850, "codex"})
+	e.ps.setRow(9005001, &processRow{9005002, 0, 0, 1000, "/home/u/.local/bin/lane subscribe --mine --json"})
+	e.ps.setRow(9005002, &processRow{9004242, 0, 0, 900, "pi"})
+	e.ps.setRow(9005003, &processRow{9004242, 0, 0, 850, "codex"})
 	return path
 }
 
@@ -92,7 +92,7 @@ func TestAListenerIsAnArmedWaitOnlyWhileItAndWhatItLivesByRun(t *testing.T) {
 			code, out, errs = s.run("status")
 			os.Rename(s.base+"/aside", LaneDir("far-b"))
 			if code != 0 || strings.Contains(out, "  working  wait armed") != armed ||
-				strings.Contains(out, "listener of "+own+": alive (pid 5001, read by pid 5002)") != armed ||
+				strings.Contains(out, "listener of "+own+": alive (pid 9005001, read by pid 9005002)") != armed ||
 				strings.Contains(out, "listener of ") != armed || strings.Contains(out, "listener of w7:p7") {
 				t.Errorf("%s: lane status: %d %s %s", name, code, out, errs)
 			}
@@ -102,8 +102,8 @@ func TestAListenerIsAnArmedWaitOnlyWhileItAndWhatItLivesByRun(t *testing.T) {
 		content := string(readBytes(t, path))
 		check("alive", true)
 		row := func(pid int64) processRow { rows, _ := s.ps.rowsOf(pid); return rows[pid] }
-		for name, pid := range map[string]int64{"the listener": 5001, "its consumer": 5002, "the pane's program": 4242,
-			"the harness": 5003} {
+		for name, pid := range map[string]int64{"the listener": 9005001, "its consumer": 9005002, "the pane's program": 9004242,
+			"the harness": 9005003} {
 			before := row(pid)
 			s.ps.setRow(pid, nil)
 			check(name+" ended", false)
@@ -117,10 +117,10 @@ func TestAListenerIsAnArmedWaitOnlyWhileItAndWhatItLivesByRun(t *testing.T) {
 			check(name+"'s start time read a little off", true)
 			s.ps.setRow(pid, &before)
 		}
-		listener := row(5001)
-		s.ps.setRow(5001, &processRow{5002, 0, 0, 1000, "lane watch lane-z --foreground"})
+		listener := row(9005001)
+		s.ps.setRow(9005001, &processRow{9005002, 0, 0, 1000, "lane watch lane-z --foreground"})
 		check("its pid another command's", false)
-		s.ps.setRow(5001, &listener)
+		s.ps.setRow(9005001, &listener)
 		for _, field := range []string{"started", "consumer", "pane", "harness"} {
 			record := jsonvalue.DecodeObject(content)
 			record.Delete(field)
@@ -138,7 +138,7 @@ func TestAListenerIsAnArmedWaitOnlyWhileItAndWhatItLivesByRun(t *testing.T) {
 		if reason := s.stop(stopNow); reason != "" {
 			t.Error("ps deaf: the Stop guard blocked:", reason)
 		}
-		if _, ok := processRows(5001); ok { // the guard's own process check, which panics here, is gone with it
+		if _, ok := processRows(9005001); ok { // the guard's own process check, which panics here, is gone with it
 			t.Error("ps deaf: it answered")
 		}
 	})
@@ -153,7 +153,7 @@ func TestAListenerCoversASendAStartAndAnEndedWatch(t *testing.T) {
 			t.Helper()
 			gapped := !armed && e.name == "rex"
 			code, out, errs := e.run("send", "lane-a", "more", "--no-wait")
-			if code != 0 || strings.Contains(out, " Your listener (pid 5001) carries on.") != armed ||
+			if code != 0 || strings.Contains(out, " Your listener (pid 9005001) carries on.") != armed ||
 				strings.Contains(out, " No wait is armed: ") == armed || strings.Contains(out, gap) != gapped {
 				t.Errorf("armed %v: send: %d %s %s", armed, code, out, errs)
 			}
@@ -194,8 +194,8 @@ func TestAStatusRowSaysWhetherTheListenerFollowsItsLane(t *testing.T) {
 		farLane(t, e, "far-b")
 		saved := psCommand
 		t.Cleanup(func() { psCommand = saved })
-		psCommand = func(pid int64) (string, bool) { return "lane wait far-b --foreground", pid == 4711 }
-		writeJSONFile(t, e.statePath("far-b", ".pid"), jsonvalue.NewObject("pid", 4711, "lane", "far-b"))
+		psCommand = func(pid int64) (string, bool) { return "lane wait far-b --foreground", pid == 9004711 }
+		writeJSONFile(t, e.statePath("far-b", ".pid"), jsonvalue.NewObject("pid", 9004711, "lane", "far-b"))
 		look := func(alive bool) {
 			t.Helper()
 			code, out, errs := e.run("status", "--json")
@@ -223,12 +223,12 @@ func TestAListenerCarriesOnBesideASettlingWatch(t *testing.T) {
 		marked(t, e)
 		saved := psCommand
 		t.Cleanup(func() { psCommand = saved })
-		psCommand = func(pid int64) (string, bool) { return "lane watch --mine --foreground", pid == 4711 }
+		psCommand = func(pid int64) (string, bool) { return "lane watch --mine --foreground", pid == 9004711 }
 		mine, _ := MineMarker(e.fake.Own)
-		writeJSONFile(t, mine, jsonvalue.NewObject("pid", 4711, "lane", "", "mine", true, "panes", []any{e.fake.Own}))
+		writeJSONFile(t, mine, jsonvalue.NewObject("pid", 9004711, "lane", "", "mine", true, "panes", []any{e.fake.Own}))
 		for _, settling := range []bool{false, true} {
 			if settling {
-				markSettlingFor(mine, 4711, true)
+				markSettlingFor(mine, 9004711, true)
 			}
 			running := MineCoverage("lane-a", e.fake.Own)
 			if running == nil || running.Listener != settling || running.Settling {
@@ -252,7 +252,7 @@ func TestARunningListenersMarkerNamesWhatItLivesByAndGoesWithIt(t *testing.T) {
 				anyExited = func(processes ...liveProcess) <-chan struct{} { lived = processes; return gone }
 				r := subscribed(t, e, nil)
 				r.await(t, 1, "resync")
-				want := &listenerMark{who, liveProcess{own, 1000}, liveProcess{parent, 900}, liveProcess{4242, 800},
+				want := &listenerMark{who, liveProcess{own, 1000}, liveProcess{parent, 900}, liveProcess{9004242, 800},
 					liveProcess{parent, 900}}
 				if got := readListener(marker, who); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(lived,
 					[]liveProcess{want.consumer, want.pane, want.harness}) {
@@ -294,73 +294,73 @@ func TestAListenerNamesTheConsumerItIsGivenAndTheHarnessOfItsPane(t *testing.T) 
 			return code, errs, found
 		}
 		// a shell of the harness's own reads it: the harness is the one the pane's shell started
-		e.ps.setRow(6010, &processRow{4242, 0, 0, 850, "agy"})
-		e.ps.setRow(6011, &processRow{6010, 0, 0, 950, "sh -c lane subscribe --mine | cat"})
-		if code, errs, mark := read("--consumer-pid", "6011"); code != 0 || mark == nil ||
-			mark.consumer != (liveProcess{6011, 950}) || mark.harness != (liveProcess{6010, 850}) {
+		e.ps.setRow(9006010, &processRow{9004242, 0, 0, 850, "agy"})
+		e.ps.setRow(9006011, &processRow{9006010, 0, 0, 950, "sh -c lane subscribe --mine | cat"})
+		if code, errs, mark := read("--consumer-pid", "9006011"); code != 0 || mark == nil ||
+			mark.consumer != (liveProcess{9006011, 950}) || mark.harness != (liveProcess{9006010, 850}) {
 			t.Errorf("a shell between: %d %s %+v", code, errs, mark)
 		}
 		// the pane's program is the harness itself
-		if code, errs, mark := read("--consumer-pid", "4242"); code != 0 || mark == nil || mark.harness != mark.pane {
+		if code, errs, mark := read("--consumer-pid", "9004242"); code != 0 || mark == nil || mark.harness != mark.pane {
 			t.Errorf("the pane's program: %d %s %+v", code, errs, mark)
 		}
-		e.ps.setRow(4242, &processRow{1, 0, 0, 800, "pi"}) // a harness the multiplexer started itself
-		e.ps.setRow(6012, &processRow{6013, 0, 0, 950, "a loop of parents"})
-		e.ps.setRow(6013, &processRow{6012, 0, 0, 950, "a loop of parents"})
-		if code, errs, mark := read("--consumer-pid", "6012"); code != 0 || mark == nil || mark.harness != mark.pane {
+		e.ps.setRow(9004242, &processRow{1, 0, 0, 800, "pi"}) // a harness the multiplexer started itself
+		e.ps.setRow(9006012, &processRow{9006013, 0, 0, 950, "a loop of parents"})
+		e.ps.setRow(9006013, &processRow{9006012, 0, 0, 950, "a loop of parents"})
+		if code, errs, mark := read("--consumer-pid", "9006012"); code != 0 || mark == nil || mark.harness != mark.pane {
 			t.Errorf("a loop: %d %s %+v", code, errs, mark)
 		}
 		// a shared app-server outside the pane: the pane's foreground program is the harness
-		e.ps.setRow(6001, &processRow{1, 0, 0, 700, "codex app-server"})
-		e.ps.setRow(6002, &processRow{4242, 0, 0, 860, "codex"})
-		e.ps.setRow(4242, &processRow{1, 0, 6002, 800, "zsh"})
-		if code, errs, mark := read("--consumer-pid", "6001"); code != 0 || mark == nil ||
-			mark.consumer != (liveProcess{6001, 700}) || mark.harness != (liveProcess{6002, 860}) {
+		e.ps.setRow(9006001, &processRow{1, 0, 0, 700, "codex app-server"})
+		e.ps.setRow(9006002, &processRow{9004242, 0, 0, 860, "codex"})
+		e.ps.setRow(9004242, &processRow{1, 0, 9006002, 800, "zsh"})
+		if code, errs, mark := read("--consumer-pid", "9006001"); code != 0 || mark == nil ||
+			mark.consumer != (liveProcess{9006001, 700}) || mark.harness != (liveProcess{9006002, 860}) {
 			t.Errorf("a consumer outside the pane: %d %s %+v", code, errs, mark)
 		}
 		// that group's leader ended: its oldest live process, never the pane's shell nor a shell
-		e.ps.setRow(6002, nil)
-		e.ps.setRow(6020, &processRow{4242, 6002, 6002, 880, "node codex.js"})
-		e.ps.setRow(6021, &processRow{4242, 6002, 6002, 870, "/usr/bin/codex"})
-		e.ps.setRow(6022, &processRow{4242, 6002, 6002, 860, "-zsh"})
-		if code, errs, mark := read("--consumer-pid", "6001"); code != 0 || mark == nil || mark.harness != (liveProcess{6021, 870}) {
+		e.ps.setRow(9006002, nil)
+		e.ps.setRow(9006020, &processRow{9004242, 9006002, 9006002, 880, "node codex.js"})
+		e.ps.setRow(9006021, &processRow{9004242, 9006002, 9006002, 870, "/usr/bin/codex"})
+		e.ps.setRow(9006022, &processRow{9004242, 9006002, 9006002, 860, "-zsh"})
+		if code, errs, mark := read("--consumer-pid", "9006001"); code != 0 || mark == nil || mark.harness != (liveProcess{9006021, 870}) {
 			t.Errorf("a dead group leader: %d %s %+v", code, errs, mark)
 		}
-		e.ps.setRow(6020, nil)
-		e.ps.setRow(6021, nil)
+		e.ps.setRow(9006020, nil)
+		e.ps.setRow(9006021, nil)
 		// the pane's program is the harness itself, whatever its foreground group says
-		for _, front := range []int64{4242, -1, 0, 6999} {
-			e.ps.setRow(4242, &processRow{1, 4242, front, 800, "codex"})
-			if code, errs, mark := read("--consumer-pid", "6001"); code != 0 || mark == nil || mark.harness != mark.pane {
+		for _, front := range []int64{9004242, -1, 0, 9006999} {
+			e.ps.setRow(9004242, &processRow{1, 9004242, front, 800, "codex"})
+			if code, errs, mark := read("--consumer-pid", "9006001"); code != 0 || mark == nil || mark.harness != mark.pane {
 				t.Errorf("the harness is the pane's program, front %d: %d %s %+v", front, code, errs, mark)
 			}
 		}
 		// only a program that outlives its harness is there: the next harness of that pane would look served
 		os.Remove(lock)
-		e.ps.setRow(6030, &processRow{4242, 6030, 6030, 860, "bash"})
+		e.ps.setRow(9006030, &processRow{9004242, 9006030, 9006030, 860, "bash"})
 		for _, item := range []struct {
 			front   int64
 			command string
-		}{{4242, "zsh"}, {-1, "zsh"}, {0, "-bash"}, {6002, "/bin/zsh -l"}, {6030, "zsh"}, {6030, "codex"},
-			{int64(os.Getpid()), "zsh"}, {4242, "/usr/bin/login -fp u"}, {4242, "/x/loomux --as=lane-runner lane-a -- codex"},
+		}{{9004242, "zsh"}, {-1, "zsh"}, {0, "-bash"}, {9006002, "/bin/zsh -l"}, {9006030, "zsh"}, {9006030, "codex"},
+			{int64(os.Getpid()), "zsh"}, {9004242, "/usr/bin/login -fp u"}, {9004242, "/x/loomux --as=lane-runner lane-a -- codex"},
 			{-1, ""}} {
-			e.ps.setRow(4242, &processRow{1, 4242, item.front, 800, item.command})
-			if code, errs, mark := read("--consumer-pid", "6001"); code != 1 || mark != nil || exists(lock) ||
-				!strings.Contains(errs, "refused: its consumer (pid 6001) runs outside your pane ("+who+") and no harness is in that pane's foreground") {
+			e.ps.setRow(9004242, &processRow{1, 9004242, item.front, 800, item.command})
+			if code, errs, mark := read("--consumer-pid", "9006001"); code != 1 || mark != nil || exists(lock) ||
+				!strings.Contains(errs, "refused: its consumer (pid 9006001) runs outside your pane ("+who+") and no harness is in that pane's foreground") {
 				t.Errorf("no harness, front %d of %q: %d %s %+v", item.front, item.command, code, errs, mark)
 			}
 		}
-		e.ps.setRow(4242, &processRow{1, 0, 0, 800, "codex"})
+		e.ps.setRow(9004242, &processRow{1, 0, 0, 800, "codex"})
 		for _, item := range []struct {
 			words  string
 			code   int
 			breaks func()
 			argv   []string
 		}{
-			{"no process 6666 (its consumer) runs", 1, nil, []string{"--consumer-pid", "6666"}},
+			{"no process 9006666 (its consumer) runs", 1, nil, []string{"--consumer-pid", "9006666"}},
 			{"--consumer-pid must be the pid", 2, nil, []string{"--consumer-pid", "1"}},
 			{"--consumer-pid must be the pid", 2, nil, []string{"--consumer-pid=-4"}},
-			{"no process 4242 (the program of your pane " + who + ") runs", 1, func() { e.ps.setRow(4242, nil) }, nil},
+			{"no process 9004242 (the program of your pane " + who + ") runs", 1, func() { e.ps.setRow(9004242, nil) }, nil},
 			{"ps does not answer", 1, func() { e.ps.deaf = true }, nil},
 		} {
 			if item.breaks != nil {
@@ -405,22 +405,22 @@ func TestAListenerWaitsForTheOneItReplacesAndStopsNoOtherProcess(t *testing.T) {
 		}
 		looks := 0 // how often ps was asked of the marker's listener
 		processRows = func(pids ...int64) (map[int64]processRow, bool) {
-			if slices.Equal(pids, []int64{5001}) {
+			if slices.Equal(pids, []int64{9005001}) {
 				looks++
 			}
 			return e.ps.rowsOf(pids...)
 		}
-		live, _ := e.ps.rowsOf(5001)
-		reused := live[5001]
+		live, _ := e.ps.rowsOf(9005001)
+		reused := live[9005001]
 		reused.since += startToleranceS + 1
-		e.ps.setRow(5001, &reused)
+		e.ps.setRow(9005001, &reused)
 		subscribeReplaceS = 0.3
 		if code, _, errs := e.run("subscribe", "--mine"); code != 1 || len(told) != 0 || !strings.Contains(errs, "did not end within") ||
 			looks != 1 {
 			t.Errorf("its pid another process's: %d %s, told %v, looked at %d times", code, errs, told, looks)
 		}
 		looks = 0
-		e.ps.failing(5001)
+		e.ps.failing(9005001)
 		if code, _, errs := e.run("subscribe", "--mine"); code != 1 || len(told) != 0 || looks != 1 {
 			t.Errorf("ps silent: %d %s, told %v, looked at %d times", code, errs, told, looks)
 		}
@@ -429,7 +429,7 @@ func TestAListenerWaitsForTheOneItReplacesAndStopsNoOtherProcess(t *testing.T) {
 		looks, subscribeReplaceS = 0, 10
 		time.AfterFunc(100*time.Millisecond, func() {
 			mark := testMark
-			mark.who, mark.listener = e.fake.Own, liveProcess{5001, reused.since}
+			mark.who, mark.listener = e.fake.Own, liveProcess{9005001, reused.since}
 			mark.write(marker)
 		})
 		early := false
@@ -440,7 +440,7 @@ func TestAListenerWaitsForTheOneItReplacesAndStopsNoOtherProcess(t *testing.T) {
 		code, _, errs := e.run("subscribe", "--mine", "--json")
 		mu.Lock()
 		defer mu.Unlock()
-		if code != 0 || early || looks != 2 || len(reader.events("end")) != 1 || !reflect.DeepEqual(told, []string{fmt.Sprint(5001, " ", syscall.SIGTERM)}) {
+		if code != 0 || early || looks != 2 || len(reader.events("end")) != 1 || !reflect.DeepEqual(told, []string{fmt.Sprint(9005001, " ", syscall.SIGTERM)}) {
 			t.Errorf("%d %s: before the lock was let go %v, told %v, looked at %d times", code, errs, early, told, looks)
 		}
 	})
@@ -461,7 +461,7 @@ func TestAListenerIsRefusedWhenItsConsumerEndedAsItStarted(t *testing.T) {
 			"ps silent": func(int64) { e.ps.deaf = true },
 			"ended":     func(consumer int64) { e.ps.setRow(consumer, &processRow{1, 0, 0, 2000, "another"}) }} {
 			e.ps.deaf = false
-			e.ps.setRow(int64(os.Getppid()), &processRow{4242, 0, 0, 900, "harness"})
+			e.ps.setRow(int64(os.Getppid()), &processRow{9004242, 0, 0, 900, "harness"})
 			anyExited = func(processes ...liveProcess) <-chan struct{} {
 				breaks(processes[0].pid)
 				return make(chan struct{})

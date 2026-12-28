@@ -70,7 +70,7 @@ func (b *farBox) dial(e *engine, target Target) (*streamCall, error) {
 	}
 	inRead, inWrite := io.Pipe()
 	outRead, outWrite := io.Pipe()
-	call := &farCall{machine: target.Label, stuck: b.stuck, out: outWrite, in: inRead, pid: int64(7000 + len(b.calls)), exit: make(chan struct{})}
+	call := &farCall{machine: target.Label, stuck: b.stuck, out: outWrite, in: inRead, pid: int64(9007000 + len(b.calls)), exit: make(chan struct{})}
 	e.ps.setRow(call.pid, &processRow{1, 0, 0, 1000, "ssh box2"})
 	b.stuck = false
 	b.calls = append(b.calls, call)
@@ -432,6 +432,35 @@ func TestAListenerWithNoLaneHereSaysItIsReady(t *testing.T) {
 	})
 }
 
+// A far stream that ends at once is told after the listener's first line, its ready or the resync of a lane here (#625):
+// its end is handed over before the listener first looks at what its streams handed it.
+func TestAFarStreamThatEndsAtOnceIsToldAfterTheFirstLine(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		fileWakes(t, e, 60, 60, nil)
+		away(t, e, "far-b")
+		box := newFarBox(t, e)
+		box.setDown(true)
+		before := farDialed
+		farDialed = func() { time.Sleep(time.Millisecond) } // sleep virtual: the stream ends meanwhile
+		t.Cleanup(func() { farDialed = before })
+		r := subscribed(t, e, nil)
+		r.await(t, 1, "notice")
+		if all := r.events(); len(all) < 2 || all[0].Kind != "ready" || all[1].Kind != "notice" ||
+			all[1].Machine != "box2" {
+			t.Errorf("no lane here: %+v", all)
+		}
+		r.stop(t)
+		sentWorking(t, e, "lane-a")
+		again := subscribed(t, e, nil)
+		again.await(t, 1, "notice")
+		if all := again.events(); len(all) < 2 || all[0].Kind != "resync" || all[0].Lane != "lane-a" ||
+			all[1].Kind != "notice" || all[1].Machine != "box2" {
+			t.Errorf("with a lane here: %+v", all)
+		}
+		again.stop(t)
+	})
+}
+
 func TestAFarEventNotWrittenIsNeverAcknowledged(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		fileWakes(t, e, 60, 60, nil)
@@ -651,7 +680,7 @@ func TestAFarLaneIsArmedOnlyWhileItsStreamServesIt(t *testing.T) {
 		}
 		// a marker a killed listener left: another listener's stream, and no listener's at all
 		os.WriteFile(marker, content, 0o600)
-		e.ps.setRow(7000, &processRow{1, 0, 0, 1000, "ssh box2"})
+		e.ps.setRow(9007000, &processRow{1, 0, 0, 1000, "ssh box2"})
 		if armed("far-b") {
 			t.Error("armed with no listener")
 		}
@@ -669,17 +698,17 @@ func TestTheStopGuardCountsAStreamThatServes(t *testing.T) {
 		own := s.fake.Own
 		listener := marked(t, s.engine)
 		path, _ := StreamMarker(own, "box2")
-		writeJSONFile(t, path, jsonvalue.NewObject("pid", 5009, "started", 1100, "machine", "box2", "listener",
+		writeJSONFile(t, path, jsonvalue.NewObject("pid", 9005009, "started", 1100, "machine", "box2", "listener",
 			testMark.listener.record(), "lanes", jsonvalue.NewObject("far-b", identityOf(Pointer("far-b")))))
 		for _, serves := range []bool{true, false, true} {
-			s.ps.setRow(5009, map[bool]*processRow{true: {5001, 0, 0, 1100, "ssh box2"}}[serves])
+			s.ps.setRow(9005009, map[bool]*processRow{true: {9005001, 0, 0, 1100, "ssh box2"}}[serves])
 			s.fresh()
 			reason, guarded := s.stop(stopNow), (&Guard{s.fake}).unwaitedLanes(own)
 			if (reason == "") != serves || (len(guarded) == 0) != serves || !serves && !strings.Contains(reason, "far-b (on box2)") {
 				t.Errorf("serves %v: %q, laneguard %v", serves, reason, guarded)
 			}
 			line := remoteCoverage("far-b", own, s.base+"/none", "sent. No wait is armed: arm one")
-			if strings.Contains(line, "Your listener (pid 5001) carries on.") != serves {
+			if strings.Contains(line, "Your listener (pid 9005001) carries on.") != serves {
 				t.Errorf("serves %v: %q", serves, line)
 			}
 		}

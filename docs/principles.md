@@ -120,6 +120,21 @@ unchanged; any other is left as it is and reported), and it records only the rat
 user's, the helper prints a minimal line, the rate-limit usage (`5h 42% · 7d 18%`; nothing without `rate_limits`), and
 never fails the status line ([claude-code.md](claude-code.md#managed-surface)).
 
+A third was added the same way (owner decision 2026-12-27, the event epic #587-#592): Claude Code's *rewake hooks*
+(#587, #588, #589; PRs #593, #596; shipped in v0.25.0), the managed `Stop`, `SessionStart` and `PostToolUse` (`^Bash$`)
+entries that run `loomux --as=lane rewake --claude` with `asyncRewake` and a 14700 s timeout. The gap: a Claude Code
+coordinator had to arm a wait for its lanes' events itself, which the turn-end guard (`lane stop-guard`, #556) blocked a
+stop to ask for; with the hooks it arms none (`lane watch --mine` is only the fallback the hook names when it cannot
+wait), and their exit 2 wakes the session with the events. The owner approved the managed hook entries and the
+retirement of the guard's block on Claude Code (#588), and the entries as built (#596, 2026-12-27); on 2026-12-28 the
+owner decided to record them here (#623). Their constraints: a sync installs them, in place of the guard, only for
+Claude Code 2.1.358 or later (the version their waits were tried on) and a loomux that runs `lane rewake`, and otherwise
+keeps the guard; the user's own hooks and status line stay; they act only inside Rex or Herdr, with loomux installed, in
+a root or a coordinator lane; the shell drops a `PostToolUse` call whose payload names neither `lane start` nor
+`lane send`; the hook's shell `exec`s loomux, so the kill at the timeout leaves no orphan, and the timeout is above the
+command's own 240 min bound; the events are bounded and headed as lane data, not the user's words
+([orchestration.md](orchestration.md#the-claude-code-hook)).
+
 *One implementation language, standard library first.* Loomatic's own code is Go (owner decision 2026-12-18,
 epic #303): one module at the repository root (`go.mod`), each unit's commands under `tools/<unit>/cmd/` and its
 packages under `tools/<unit>/internal/`, built locally by the installer with the Go pinned in `installer/mise.toml`
@@ -222,6 +237,13 @@ of a session's start ([lean context](claude-code.md#lean-context)), and slow MCP
   (`tools/loomux/internal/lane/quota6_test.go`) and the installer's `statusLine`
   (`tools/installer/internal/hconfig/status_line_test.go`: no status line, a user's chained with its output unchanged,
   any other left alone).
+- The Claude Code rewake hooks (#587, #588, #589): the installer's entries
+  (`tools/installer/internal/hconfig/rewake_hooks_test.go`: the hooks in place of the guard, the version floor and a
+  loomux that runs the command, the gate and `exec`, the `lane start`/`lane send` filter;
+  `tools/installer/internal/app/claude_test.go`: the exact entries with the user's own settings kept, and which syncs
+  run the programs they ask) and the command they run (`tools/loomux/internal/lane/rewake_test.go`,
+  `rewake_process_test.go` on the Rex and Herdr fakes, and `tools/loomux/cmd/loomux/rewake_test.go`: a failure or a
+  panic never wakes the session).
 - The contract has no sentence that ranks CLIs over MCP servers: the preference follows from "Plain CLIs with
   JSON/noninteractive flags", "No extra or updated tools, skills, MCPs, plugins or hooks without an identified
   gap" and "connectors grant no external write" (`contracts/common/tools.md`). Pi and Antigravity have no
@@ -346,8 +368,10 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 - Claude Code: `dotfiles/claude/.claude/settings.json` denies the `Agent` tool and turns off workflows
   (`enableWorkflows: false`) and the built-in Explore and Plan agents (`CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`);
   `tools/installer/internal/app/claude_test.go` checks all three.
-- Codex: `multi_agent` and `multi_agent_v2` are off in `dotfiles/codex/.codex/config.toml`, checked by
-  `tools/installer/internal/codexcfg/render_test.go`; `tests/repo/codex_sources_test.go` (the Go `check_codex_agents.py`) checks that the contract says so.
+- Codex: `[agents] enabled = false` and `[features] multi_agent_v2 = false` in `dotfiles/codex/.codex/config.toml`,
+  the deprecated `features.multi_agent` unset (#626), enforced over any overlay by `CodexRootOnly`
+  (`tools/installer/internal/billing`), checked by `tools/installer/internal/codexcfg/render_test.go`,
+  `tools/installer/internal/app/billing_test.go` and the Go `check_codex_agents.py`; `tests/repo/codex_sources_test.go` (the Go `check_codex_agents.py`) checks that the contract says so.
 - Pi: no subagent package (`tools/installer/internal/app/pi_test.go`).
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
