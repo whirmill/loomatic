@@ -358,9 +358,11 @@ func nativeAgentProblems(config *py.Object) []string {
 	if features == nil || features.Value("multi_agent_v2") != false {
 		found = append(found, "Portable baseline must set [features] multi_agent_v2 = false (it overrides agents.enabled)")
 	}
-	if features != nil && features.Has("multi_agent") {
-		found = append(found, "Portable baseline must not set the deprecated [features] multi_agent (agents.enabled = "+
-			"false covers it; Codex warns while it is set)")
+	for _, key := range []string{"multi_agent", "collab"} { // collab: multi_agent's legacy alias
+		if features != nil && features.Has(key) {
+			found = append(found, "Portable baseline must not set the deprecated [features] "+key+" (agents.enabled = "+
+				"false covers it; Codex warns while multi_agent is set)")
+		}
 	}
 	return found
 }

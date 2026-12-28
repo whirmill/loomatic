@@ -293,14 +293,24 @@ func TestCodexRootOnlyTableIsWhatTheRenderApplies(t *testing.T) {
 	saved := billing.CodexRootOnly
 	billing.CodexRootOnly = append(slices.Clone(saved), billing.RootOnly{Path: []string{"features", "loomatic_test_leaf"},
 		Value: false}, billing.RootOnly{Path: []string{"loomatic_test_table", "leaf"}, Value: false},
-		billing.RootOnly{Path: []string{"features", "loomatic_test_drop"}, Value: false, Drop: true})
+		billing.RootOnly{Path: []string{"features", "loomatic_test_drop"}, Value: false, Drop: true,
+			Reason: "loomatic test reason"},
+		billing.RootOnly{Path: []string{"loomatic_test_absent", "leaf"}, Value: false, Drop: true})
 	t.Cleanup(func() { billing.CodexRootOnly = saved })
-	renderMain(t, f.repo, f.home, false)
+	shown := renderMain(t, f.repo, f.home, false)
 	rendered = loadCodexConfig(t, f.home)
+	// A Drop row removes its key and writes no table that was absent.
 	if py.Dict(rendered.Value("features")).Value("loomatic_test_leaf") != false ||
 		!py.Equal(rendered.Value("loomatic_test_table"), py.NewObject("leaf", false)) ||
-		py.Dict(rendered.Value("features")).Has("loomatic_test_drop") {
+		py.Dict(rendered.Value("features")).Has("loomatic_test_drop") || rendered.Has("loomatic_test_absent") {
 		t.Fatal(py.Repr(rendered))
+	}
+	// Each Drop row's note carries its own reason.
+	if !strings.Contains(shown, "billing: Codex features.loomatic_test_drop = True in ~/.codex/config.local.toml is "+
+		"not applied: root-only orchestration and Engram keep it unset (loomatic test reason)") ||
+		!strings.Contains(shown, "features.multi_agent = True in ~/.codex/config.local.toml is not applied: root-only "+
+			"orchestration and Engram keep it unset (agents.enabled = False turns native agents off)") {
+		t.Fatal(shown)
 	}
 }
 

@@ -166,7 +166,8 @@ func TestNativeAgentsOffInTheBaseline(t *testing.T) {
 		{"agents.enabled unset", "[agents]\nenabled = false\n", "[agents]\n", "[agents] enabled = false"},
 		{"multi_agent_v2 true", "multi_agent_v2 = false\n", "multi_agent_v2 = true\n", "multi_agent_v2 = false"},
 		{"multi_agent set", "multi_agent_v2 = false\n", "multi_agent_v2 = false\nmulti_agent = false\n",
-			"deprecated [features] multi_agent"},
+			"deprecated [features] multi_agent "},
+		{"collab set", "multi_agent_v2 = false\n", "multi_agent_v2 = false\ncollab = false\n", "deprecated [features] collab"},
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			root := codexRoot(t)

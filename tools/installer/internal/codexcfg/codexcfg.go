@@ -508,7 +508,14 @@ func Render(repoRoot, home string, preserveUnmanaged, dryRun bool) (string, erro
 	for _, entry := range billing.CodexRootOnly {
 		table, name := rendered, entry.Path[len(entry.Path)-1]
 		for _, part := range entry.Path[:len(entry.Path)-1] {
-			table = py.Dict(table.SetDefault(part, py.NewObject()))
+			if !entry.Drop {
+				table = py.Dict(table.SetDefault(part, py.NewObject()))
+			} else if table, _ = py.AsDict(table.Value(part)); table == nil {
+				break // a dropped setting's table is absent: nothing to remove, and no empty table is written
+			}
+		}
+		if table == nil {
+			continue
 		}
 		if entry.Drop {
 			table.Delete(name)
