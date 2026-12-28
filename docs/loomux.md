@@ -476,10 +476,23 @@ loomux-job prune [--dry-run]
 - **`status`** lists every job (or the named ones): running, done, failed, stopped or gone, exit code, duration, window,
   and owner (the lane, else the pane, tagged `(closed)` or `(pane gone)`); `--json` adds paths, block, window, session
   and the owner fields. `log` prints the last `--lines` (default 80; 0 all, rotated part first).
-- **`stop`** checks the record first, marks the job stopping, sends SIGTERM to its group, SIGKILL after `LOOMUX_JOB_STOP_S`
-  (10) to any member left, waits up to `LOOMUX_JOB_KILL_S` (5) for the group, closes the window and waits up to
-  `LOOMUX_JOB_STOP_RECORD_S` (3) for the runner's record. A job that daemonizes out of its group (`setsid`) escapes it: run
-  servers as services. **`clean`** closes finished jobs' windows and removes their files (`--keep-files`: windows
+- **`stop`** checks the record first, marks the job stopping, sends SIGTERM to its process tree, SIGKILL after
+  `LOOMUX_JOB_STOP_S` (10) to any process left, waits up to `LOOMUX_JOB_KILL_S` (5) for them, closes the window and waits
+  up to `LOOMUX_JOB_STOP_RECORD_S` (3) for the runner's record (#599). The tree is the job's process group and every
+  process descended from one of its processes, those that moved to a group or session of their own included (`go
+  test`'s test binaries under `lane-heavy`, a test's foreground wait that took a group of its own, a fixture in a session
+  of its own), and the members of their groups: one `ps -A` before the first signal, then at each poll, so a process the
+  TERM orphans stays known. Each is known by its start time, so a reused PID is never signalled; the caller, its group, the
+  runner and the runner's group are never part of it. A process still running after the SIGKILL's wait is named, and the
+  stop exits 1. Out of reach, on macOS and Linux alike, on Rex and Herdr alike (the stop is the shared core's): a process
+  the job left behind before the stop, outside its group, whose parent had ended, init or launchd adopting it (a
+  daemon: `ssh -f`, a double fork; run servers as services); and the remote side of a command run through `ssh`. The stop
+  ends the local `ssh` only: the remote command gets no signal and goes on until it writes to the closed connection (a
+  `go test` that prints at its end runs to its end; with `ssh -t` the remote terminal's hangup reaches only the remote
+  shell and its foreground group, not a test binary in a group or session of its own). `loomux-job` cannot see another
+  machine's processes nor tell what a remote command started, and rewriting your `ssh` command would change how it
+  runs, so this stays a documented limit: run a long remote command as that machine's own job (`loomux-job run` there,
+  `--workspace` outside its multiplexer's terminals) and stop it there, `ssh HOST loomux-job stop NAME`. **`clean`** closes finished jobs' windows and removes their files (`--keep-files`: windows
   only); inside a lane a bare `clean` touches only that lane's jobs.
 - **Expiry:** `prune [--dry-run]` removes done jobs ended over 24 h ago (`LOOMUX_JOB_PRUNE_DONE_H`) and the others over 7
   days (`LOOMUX_JOB_PRUNE_FAILED_D`), then the oldest finished ones while the records exceed 100

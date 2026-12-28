@@ -227,7 +227,7 @@ clipboard as before.
   every 5 s) reports it done, failed, stopped or gone (window closed by hand). A reopened Pi follows the recorded
   job but never switches the model on its own. Inspect from a terminal with `loomux-job status <name>`,
   `loomux-job log <name>` and the kit log; `/gpu vast down`, `/gpu azure down` and `/gpu colab stop` (or `colab-llm stop`) run
-  `loomux-job stop <name>`, which ends the job's process group and closes its window.
+  `loomux-job stop <name>`, which ends the job's process tree and closes its window.
 - **Environment:** the job starts from `env -i` and sources an allowlisted snapshot of Pi's environment, so it
   never sees a stale terminal environment nor an unrelated exported secret. Pi writes the snapshot 0600 into
   `<kit state>/env/` (0700), named by the run ID; the job's shell sources it and removes it before the
@@ -241,8 +241,9 @@ clipboard as before.
   `~/.config/vastai/vast_api_key` and Azure's login in az's own store: neither is in the environment. SSH agent,
   proxy and API-key variables are not passed; a kit that needs another one names it in its `index.ts`.
 - **Leftovers:** the launcher's output goes to the kit log, not to loomux-job's pipe, so what it leaves behind (the
-  SSH tunnel and its proxy, Colab's idle watch) outlives the job and its window; `loomux-job stop` ends the whole
-  process group, which the stop commands follow with the launcher's own `stop`/`down`.
+  SSH tunnel and its proxy, Colab's idle watch) outlives the job and its window; `loomux-job stop` ends the job's
+  whole process tree, but not what the launcher left detached (adopted by init or launchd), which the stop commands
+  follow with the launcher's own `stop`/`down`.
 
 Local packages load from ~/.pi/agent/packages; no private registry is needed. A local package
 with a `package-lock.json` gets its dependencies from npm through that lockfile (pi-render).

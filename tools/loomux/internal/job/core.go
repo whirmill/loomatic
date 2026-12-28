@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -784,10 +785,25 @@ func (c *Core) ShowLog(name string, lines int) error {
 	return nil
 }
 
-// EndGroup SIGTERMs the job's process group, then SIGKILLs what is left.
-func (c *Core) EndGroup(name string, pgid int) {
+// EndGroup SIGTERMs the job's process group and the rest of its tree (tree: every process descended from it, those in a
+// group or session of their own included), then SIGKILLs what is left; it waits for the record's end and for all of
+// them to be gone, and returns the PIDs still running after the SIGKILL's wait (none when ps cannot list them).
+func (c *Core) EndGroup(name string, pgid, runner int) []int {
+	processes := newTree(pgid, runner)
+	processes.refresh() // before any signal: a process the TERM orphans stays known
+	var left []int
 	for _, signum := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		signalled := map[int]bool{}
+		send := func(pids []int) {
+			for _, pid := range pids {
+				if !signalled[pid] {
+					signalled[pid] = true
+					syscall.Kill(pid, signum)
+				}
+			}
+		}
 		syscall.Kill(-pgid, signum)
+		send(processes.refresh())
 		wait := knob("STOP_S")
 		if signum == syscall.SIGKILL {
 			wait = knob("KILL_S")
@@ -798,12 +814,15 @@ func (c *Core) EndGroup(name string, pgid int) {
 			if data == nil {
 				data = jsonvalue.NewObject()
 			}
-			if Final[StateOf(data, true)] && !GroupAlive(pgid) {
-				return
+			left = processes.refresh()
+			send(left) // a process started since: the same signal
+			if Final[StateOf(data, true)] && !GroupAlive(pgid) && len(left) == 0 {
+				return nil
 			}
 			sleep(0.1)
 		}
 	}
+	return processes.refresh()
 }
 
 func orEmpty(data Record) Record {
@@ -865,8 +884,10 @@ func (c *Core) stopOne(name string) (int, error) {
 		return 0, nil
 	}
 	pgid, _ := jsonvalue.Int(data.Value("job_pgid"))
+	runner, _ := jsonvalue.Int(data.Value("runner_pid"))
+	var left []int
 	if jsonvalue.Truthy(data.Value("job_pgid")) {
-		c.EndGroup(name, int(pgid))
+		left = c.EndGroup(name, int(pgid), int(runner))
 	}
 	target := data.Copy().Update(orEmpty(c.Store.ReadRecord(name)))
 	if c.Handle(target) != "" {
@@ -884,7 +905,8 @@ func (c *Core) stopOne(name string) (int, error) {
 	late, _ := jsonvalue.Int(now.Value("job_pgid"))
 	if !jsonvalue.Truthy(data.Value("job_pgid")) && jsonvalue.Truthy(now.Value("job_pgid")) &&
 		jsonvalue.Eq(now.Value("token"), data.Value("token")) && GroupAlive(int(late)) {
-		c.EndGroup(name, int(late))
+		lateRunner, _ := jsonvalue.Int(now.Value("runner_pid"))
+		left = c.EndGroup(name, int(late), int(lateRunner))
 	}
 	err = c.Store.Locked(func() error {
 		latest := c.Store.ReadRecord(name)
@@ -932,6 +954,15 @@ func (c *Core) stopOne(name string) (int, error) {
 	}
 	c.say("%s: stopped (exit %s); %s %s; log %s", name, code, c.Provider.Place(), where,
 		c.Store.PathOf(name, ".log"))
+	if len(left) > 0 {
+		pids := make([]string, len(left))
+		for index, pid := range left {
+			pids[index] = strconv.Itoa(pid)
+		}
+		c.say("%s: its processes %s still run after SIGKILL (ps -o pid,stat,command -p %s)", name,
+			strings.Join(pids, ", "), strings.Join(pids, ","))
+		return 1, nil
+	}
 	if still {
 		return 1, nil
 	}

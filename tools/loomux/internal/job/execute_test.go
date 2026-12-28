@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -29,9 +30,12 @@ const childMode = "LOOMUX_JOB_TEST_CHILD"
 var isBSD = runtime.GOOS == "darwin" || strings.HasSuffix(runtime.GOOS, "bsd")
 
 // child runs this test binary as a helper: "execute LOG PGIDFILE COMMAND..." (the runner's execute over records that
-// go nowhere), "quick DIR N" (N quick jobs on a loaded machine), "runner ARGS..." (loomux-job over the running fake).
+// go nowhere), "quick DIR N" (N quick jobs on a loaded machine), "runner ARGS..." (loomux-job over the running fake),
+// "tree DIR" (a job's tree as `lane-heavy go test` grows one, its processes' PIDs written in DIR: treeChild).
 func child(mode string, args []string) int {
 	switch mode {
+	case "tree", "regrouped", "detached":
+		return treeChild(mode, args[0])
 	case "execute":
 		pgidFile := args[1]
 		runner := &Runner{core: &Core{Stdout: os.Stdout}, name: "job", token: "token", command: args[2:]}
@@ -76,6 +80,37 @@ func child(mode string, args []string) int {
 		return jobs.Main(args)
 	}
 	return 98
+}
+
+// treeChild is one process of a job's tree that sleeps once it wrote its PID to DIR/<mode>.pid: "tree" (`go test`, in
+// the job's group) starts "regrouped" (its test binary, which takes a process group of its own as a foreground wait's
+// ownGroup does), which starts "detached" (that test's fixture in a session of its own, ignoring SIGTERM).
+func treeChild(mode, dir string) int {
+	next, attributes := map[string]string{"tree": "regrouped", "regrouped": "detached"}[mode], (*syscall.SysProcAttr)(nil)
+	switch mode {
+	case "regrouped":
+		if syscall.Setpgid(0, 0) != nil {
+			return 1
+		}
+		attributes = &syscall.SysProcAttr{Setsid: true}
+	case "detached":
+		signal.Ignore(syscall.SIGTERM)
+	}
+	if next != "" {
+		self, _ := os.Executable()
+		command := exec.Command(self, dir)
+		command.Env = gokit.With(os.Environ(), childMode+"="+next)
+		command.SysProcAttr = attributes
+		if command.Start() != nil {
+			return 1
+		}
+	}
+	path := filepath.Join(dir, mode+".pid")
+	if os.WriteFile(path+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o644) != nil || os.Rename(path+".tmp", path) != nil {
+		return 1
+	}
+	time.Sleep(10 * time.Minute) // sleep fake: a process of the job's tree until the stop ends it
+	return 0
 }
 
 func helper(t *testing.T, mode string, args ...string) *exec.Cmd {
