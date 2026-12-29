@@ -22,7 +22,7 @@ func TestAnAgyOrchestratorModelRefusesTheTable(t *testing.T) {
 	for _, model := range orchestrators {
 		for where, text := range map[string]string{
 			"[roles.ops]": "[roles.ops]\nkind = \"agy\"\nmodel = \"" + model + "\"\n",
-			"[roles.review.routes] entry 2": chainOf("codex gpt-6.1-sol", "agy "+model) +
+			"[roles.review.routes] entry 2": chainOf("codex gpt-6.2-sol", "agy "+model) +
 				"[roles.ops]\nkind = \"codex\"\n",
 			"[roles.review.fallback]": "[roles.review]\nkind = \"codex\"\n[roles.review.fallback]\nkind = \"agy\"\nmodel = \"" + model + "\"\n",
 		} {
@@ -112,8 +112,8 @@ func TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable(t *testing.T) {
 	}{
 		{[]string{meteredA, "agy gemini-4-neon-high"}, "metered entry 1 (pi / openrouter-alt/openai/model-a) before the " +
 			"subscription entry 2 (agy / gemini-4-neon-high)"},
-		{[]string{"codex gpt-6.1-sol", meteredA, meteredB, "pi openai-codex/gpt-6.1-sol"}, "metered entry 2 (pi / " +
-			"openrouter-alt/openai/model-a) before the subscription entry 4 (pi / openai-codex/gpt-6.1-sol)"},
+		{[]string{"codex gpt-6.2-sol", meteredA, meteredB, "pi openai-codex/gpt-6.2-sol"}, "metered entry 2 (pi / " +
+			"openrouter-alt/openai/model-a) before the subscription entry 4 (pi / openai-codex/gpt-6.2-sol)"},
 	} {
 		for _, mode := range MeteredModes {
 			_, err := LoadTable(r.table(billingChain(mode, listed, test.entries...)))

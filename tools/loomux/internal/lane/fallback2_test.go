@@ -198,13 +198,13 @@ func TestTheRecoveryNamesOnlyARouteThatExists(t *testing.T) {
 	lastEntry := map[string]map[string]any{"rev-f": {"route": map[string]any{"index": 2, "of": 2, "skipped": []any{}}},
 		"rev-l": {"fallback": map[string]any{"primary": map[string]any{"kind": "pi", "model": "google-ai-ultra/gemini-4-neon"}, "reason": "x"}}}
 	for _, lane := range []string{"rev-f", "rev-l"} {
-		fields := map[string]any{"role": "review", "cwd": "/w/tree", "model": "openai-codex/gpt-6.1-sol"}
+		fields := map[string]any{"role": "review", "cwd": "/w/tree", "model": "openai-codex/gpt-6.2-sol"}
 		for key, value := range lastEntry[lane] {
 			fields[key] = value
 		}
 		q.record(lane, fields)
 		text, got := QuotaOnFailure(lane, chatgptLimit, "wait")
-		if got.Value("quota").(*jsonvalue.Object).Value("key") != "pi/openai-codex/gpt-6.1-sol" ||
+		if got.Value("quota").(*jsonvalue.Object).Value("key") != "pi/openai-codex/gpt-6.2-sol" ||
 			!strings.Contains(text, lane+" ran on route 2/2, the last of role review's chain: there is no further one.") || strings.Contains(text, "lane start "+lane) {
 			t.Fatal(lane, text)
 		}

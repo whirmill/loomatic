@@ -35,7 +35,7 @@ model = "gemini-4-neon-high"
 
 [roles.ops]
 kind = "pi"
-model = "openai-codex/gpt-6.1-sol"
+model = "openai-codex/gpt-6.2-sol"
 effort = "high"
 `
 

@@ -20,7 +20,7 @@ const (
 		"same_vendor_fallback = true\n\n"
 	opusReview    = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n"
 	geminiReview  = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n\n"
-	codexReview   = "[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n\n"
+	codexReview   = "[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n"
 	meteredReview = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n\n"
 	fallbackTable = "[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = " +
 		"\"openrouter-alt\"\nmodel = \"openai/model-a\"\n\n[roles.writer]\nkind = \"claude\"\nmodel = " +
@@ -155,7 +155,7 @@ func TestTheWalkTakesAnyEligibleCrossVendorSubscriptionRouteBeforeTheFlaggedOneO
 
 func TestTheFlaggedRouteIsTakenOnceNoCrossVendorSubscriptionRouteIsEligibleOnHerdr(t *testing.T) {
 	l, table := sameVendorStart(t, opusReview+geminiReview+fableFallback+codexReview+meteredReview)
-	l.markQuota(table, "codex/gpt-6.1-sol")
+	l.markQuota(table, "codex/gpt-6.2-sol")
 	done := l.start("rev-a", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table,
 		"FAKE_PI_LOGIN=not_ready")
 	line := fallbackLine(done.stdout)
@@ -181,7 +181,7 @@ func TestTheFlaggedRouteIsTakenOnceNoCrossVendorSubscriptionRouteIsEligibleOnHer
 // The flagged entry first in the chain, no other skip before it: the FALLBACK: line and the record still say so.
 func TestTheFlaggedRouteFirstInTheChainIsStillAnnouncedAsTheFallback(t *testing.T) {
 	l, table := sameVendorStart(t, fableFallback+geminiReview+codexReview)
-	l.markQuota(table, "codex/gpt-6.1-sol", "pi/google-ai-ultra/gemini-4-neon")
+	l.markQuota(table, "codex/gpt-6.2-sol", "pi/google-ai-ultra/gemini-4-neon")
 	done := l.start("rev-a", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table)
 	if line := fallbackLine(done.stdout); done.code != 0 || !strings.HasPrefix(line, "FALLBACK: role review: claude / "+
 		"claude-fable-5-2 / high -> route 1/3 claude / claude-fable-5-2 / high: skipped pi / ") ||
@@ -195,7 +195,7 @@ func TestTheFlaggedRouteFirstInTheChainIsStillAnnouncedAsTheFallback(t *testing.
 
 func TestAMeteredRouteIsTakenOnlyAfterTheFlaggedOneOnHerdr(t *testing.T) {
 	l, table := sameVendorStart(t, fableFallback+opusReview+geminiReview+codexReview+meteredReview)
-	l.markQuota(table, "codex/gpt-6.1-sol", "pi/google-ai-ultra/gemini-4-neon")
+	l.markQuota(table, "codex/gpt-6.2-sol", "pi/google-ai-ultra/gemini-4-neon")
 	if done := l.start("rev-a", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table); done.code != 0 ||
 		l.record("rev-a")["model"] != "claude-fable-5-2" {
 		t.Fatal(done)
@@ -221,7 +221,7 @@ func TestAMeteredRouteIsTakenOnlyAfterTheFlaggedOneOnHerdr(t *testing.T) {
 
 func TestPinnedPathsRefuseTheFlaggedRouteOfTheAuthorsVendor(t *testing.T) {
 	l, table := sameVendorStart(t, fableFallback+geminiReview+codexReview)
-	l.markQuota(table, "codex/gpt-6.1-sol", "pi/google-ai-ultra/gemini-4-neon")
+	l.markQuota(table, "codex/gpt-6.2-sol", "pi/google-ai-ultra/gemini-4-neon")
 	for _, test := range []struct {
 		flags []string
 		words string
@@ -248,12 +248,12 @@ func TestRerouteWalksToTheFlaggedRouteBeforeAMeteredOneOnHerdr(t *testing.T) {
 		l.record("rev-p")["kind"] != "pi" {
 		t.Fatal(done)
 	}
-	l.markQuota(table, "codex/gpt-6.1-sol")
+	l.markQuota(table, "codex/gpt-6.2-sol")
 	done := l.lane([]string{"reroute", "rev-p", "--reason", "test"}, table)
 	line := fallbackLine(done.stdout)
 	if done.code != 0 || !strings.HasPrefix(line, "FALLBACK: role review: claude / claude-fable-5-2 / high -> route 1/4 "+
 		"claude / claude-fable-5-2 / high: skipped pi / google-ai-ultra/gemini-4-neon (lane reroute: rev-p failed on "+
-		"route 2: test); codex / gpt-6.1-sol (quota marker codex/gpt-6.1-sol until ") ||
+		"route 2: test); codex / gpt-6.2-sol (quota marker codex/gpt-6.2-sol until ") ||
 		!strings.HasSuffix(line, "); "+sameVendorNote) || strings.Contains(line, "openrouter-alt") {
 		t.Fatalf("%q %s", line, done)
 	}
@@ -282,7 +282,7 @@ func TestRerouteFromTheLastRouteWalksBackToTheFlaggedOneOnHerdr(t *testing.T) {
 	line := fallbackLine(done.stdout)
 	if done.code != 0 || !strings.HasPrefix(line, "FALLBACK: role review: claude / claude-fable-5-2 / high -> route 1/3 "+
 		"claude / claude-fable-5-2 / high: skipped pi / google-ai-ultra/gemini-4-neon (quota marker "+
-		"pi/google-ai-ultra/gemini-4-neon until ") || !strings.HasSuffix(line, "codex / gpt-6.1-sol (lane reroute: rev-p "+
+		"pi/google-ai-ultra/gemini-4-neon until ") || !strings.HasSuffix(line, "codex / gpt-6.2-sol (lane reroute: rev-p "+
 		"failed on route 3: test); "+sameVendorNote) {
 		t.Fatalf("%q %s", line, done)
 	}
@@ -293,7 +293,7 @@ func TestTheFlaggedRouteIsTakenAsTheFallbackOnRex(t *testing.T) {
 	config := f.tmp + "/config"
 	seed(t, config, map[string]string{"loomux/routing.toml": "[roles.writer]\nkind = \"claude\"\n\n" + fableFallback +
 		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" + codexReview})
-	for _, key := range []string{"agy/gemini-4-neon-high", "codex/gpt-6.1-sol"} {
+	for _, key := range []string{"agy/gemini-4-neon-high", "codex/gpt-6.2-sol"} {
 		if done := f.lane([]string{"quota", "mark", key, "--hours", "1"}, "XDG_CONFIG_HOME="+config); done.code != 0 {
 			t.Fatal(done)
 		}
@@ -419,7 +419,7 @@ func TestARouteTakenAfterADeferredFallbackNamesItOnHerdr(t *testing.T) {
 	// Taken after a skip too: the deferred entry comes last, after the walk's own skips.
 	l.markQuota(table, "pi/google-ai-ultra/gemini-4-neon")
 	done = l.start("rev-b", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table)
-	if line := fallbackLine(done.stdout); done.code != 0 || !strings.Contains(line, "-> route 3/3 codex / gpt-6.1-sol: "+
+	if line := fallbackLine(done.stdout); done.code != 0 || !strings.Contains(line, "-> route 3/3 codex / gpt-6.2-sol: "+
 		"skipped pi / google-ai-ultra/gemini-4-neon (quota marker ") || !strings.HasSuffix(line, "); claude / "+
 		"claude-fable-5-2 / high ("+deferredNote+")") {
 		t.Fatalf("%q %s", line, done)

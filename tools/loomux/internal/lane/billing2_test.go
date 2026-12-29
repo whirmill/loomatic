@@ -29,7 +29,7 @@ func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) 
 	listed := billingListed + strings.ReplaceAll(strings.ReplaceAll(billingListed, "openrouter-alt", "openrouter"), "model-a", "model-b")
 	var done laneRun
 	for _, text := range []string{billingChain("listed", listed, "agy gemini-4-neon-high", "pi openrouter/openai/model-b"),
-		"[billing]\nmetered = \"listed\"\n" + listed + "\n" + legacy + "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\n"} {
+		"[billing]\nmetered = \"listed\"\n" + listed + "\n" + legacy + "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\n"} {
 		if done = l.billingStart("lane-ok", text, true, "--role", "ops"); done.code != 0 {
 			t.Fatal(done)
 		}
@@ -100,7 +100,7 @@ func TestNoMarkerStateReachesAnUnlistedMeteredRoute(t *testing.T) {
 	}
 	resetCtx()
 	loadConfig()
-	routes := map[string][2]string{"sub-a": {"agy", "gemini-4-neon-high"}, "sub-b": {"pi", "openai-codex/gpt-6.1-sol"},
+	routes := map[string][2]string{"sub-a": {"agy", "gemini-4-neon-high"}, "sub-b": {"pi", "openai-codex/gpt-6.2-sol"},
 		"listed": {"pi", "openrouter-alt/openai/model-a"}, "unlisted": {"pi", "openrouter/openai/model-b"}}
 	table := l.base + "/property.toml"
 	outcomes := map[string]int{"table": 0, "billing": 0, "taken": 0, "skipped": 0}

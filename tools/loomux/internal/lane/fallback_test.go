@@ -17,7 +17,7 @@ import (
 const legacyReview = "[roles.review]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
 	"[roles.review.fallback]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 
-const codexEntry = "\n[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n"
+const codexEntry = "\n[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
 
 // routingTables writes numbered routing tables in a temporary directory.
 type routingTables struct {
@@ -46,13 +46,13 @@ func chainFields(chain []Route) string {
 func TestAChainIsReadInOrderAndOneRouteIsItsSugar(t *testing.T) {
 	r := newRoutingTables(t)
 	chains, err := LoadTable(r.table(reviewChain2 + codexEntry))
-	if err != nil || chainFields(chains.Get("review")) != "pi|google-ai-ultra/gemini-4-neon|high,agy|gemini-4-neon-high|,codex|gpt-6.1-sol|" {
+	if err != nil || chainFields(chains.Get("review")) != "pi|google-ai-ultra/gemini-4-neon|high,agy|gemini-4-neon-high|,codex|gpt-6.2-sol|" {
 		t.Fatal(chains, err)
 	}
 	if sugar, _ := LoadTable(r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")); chainFields(sugar.Get("review")) != "agy|gemini-4-neon-high|" {
 		t.Fatal(sugar)
 	}
-	if inline, _ := LoadTable(r.table("[roles.review]\nroutes = [{kind = \"agy\", model = \"gemini-4-neon-high\"}, {kind = \"codex\", model = \"gpt-6.1-sol\"}]\n")); chainFields(inline.Get("review")) != "agy|gemini-4-neon-high|,codex|gpt-6.1-sol|" {
+	if inline, _ := LoadTable(r.table("[roles.review]\nroutes = [{kind = \"agy\", model = \"gemini-4-neon-high\"}, {kind = \"codex\", model = \"gpt-6.2-sol\"}]\n")); chainFields(inline.Get("review")) != "agy|gemini-4-neon-high|,codex|gpt-6.2-sol|" {
 		t.Error(inline)
 	}
 }
@@ -143,8 +143,8 @@ func TestChainRefusals(t *testing.T) {
 	}
 	listed := "[billing]\nmetered = \"listed\"\n[[billing.listed]]\nrole = \"review\"\nprovider = \"zai\"\nmodel = \"gpt-m\"\n"
 	// Entry 1 is metered only before a metered entry (TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable).
-	for _, test := range [][3]string{{"openai-codex/gpt-6.1-sol", "", "google-ai-ultra"}, {"google-ai-ultra/gemini-4-carbon", "", "openai-codex"},
-		{"OpenAI-Codex/gpt-6.1-sol", "", "google-ai-ultra"}, {"zai/gpt-m", listed, "openrouter"}, {"zai/gpt-m:high", listed, "openrouter"}} {
+	for _, test := range [][3]string{{"openai-codex/gpt-6.2-sol", "", "google-ai-ultra"}, {"google-ai-ultra/gemini-4-carbon", "", "openai-codex"},
+		{"OpenAI-Codex/gpt-6.2-sol", "", "google-ai-ultra"}, {"zai/gpt-m", listed, "openrouter"}, {"zai/gpt-m:high", listed, "openrouter"}} {
 		allowed, err := LoadTable(r.table(test[1] + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[2] + "/gpt-some-model\"\n" +
 			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[0] + "\"\n"))
 		if err != nil || allowed.Get("review")[1].Model != test[0] {

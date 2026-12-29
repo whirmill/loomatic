@@ -193,7 +193,7 @@ func TestAThreeRouteChainSkipsEveryMarkedEntryOnOneFallbackLine(t *testing.T) {
 	if strings.Join(kinds, ",") != "pi,agy" {
 		t.Fatal(kinds)
 	}
-	if c.mark([]string{"mark", "codex/gpt-6.1-sol", "--hours", "1"}, table).code != 0 {
+	if c.mark([]string{"mark", "codex/gpt-6.2-sol", "--hours", "1"}, table).code != 0 {
 		t.Fatal("mark codex")
 	}
 	refused := c.roleStart("rev-d", nil, table)

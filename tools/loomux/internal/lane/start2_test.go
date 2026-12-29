@@ -57,8 +57,8 @@ func TestStartRefusesAMissingLoginBeforeCreatingAnything(t *testing.T) {
 
 func TestPiLoginCheckNeverRefreshes(t *testing.T) {
 	l := newLifecycle(t)
-	l.start("lane-p", l.cwdArgs("pi", "--model", "openai-codex/gpt-6.1-sol"))
-	if !strings.Contains(fileText(l.calls), "pi auth check --model openai-codex/gpt-6.1-sol --json --no-refresh") {
+	l.start("lane-p", l.cwdArgs("pi", "--model", "openai-codex/gpt-6.2-sol"))
+	if !strings.Contains(fileText(l.calls), "pi auth check --model openai-codex/gpt-6.2-sol --json --no-refresh") {
 		t.Error(fileText(l.calls))
 	}
 	if refused := l.start("lane-q", l.cwdArgs("pi")); refused.code != 1 || !strings.Contains(refused.stderr,

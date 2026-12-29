@@ -50,7 +50,7 @@ func TestCoordinatorWithoutRouteStartsWithExplicitFlagsWhileOtherRolesStayRefuse
 	l := newLifecycle(t)
 	env := l.routing(reviewOnlyRoutes, true)
 	for _, test := range [][5]string{{"writer", "writer-no-route", "claude", "claude-opus-5-5", "high"},
-		{"ops", "ops-no-route", "codex", "gpt-6.1-sol", "medium"}} {
+		{"ops", "ops-no-route", "codex", "gpt-6.2-sol", "medium"}} {
 		refused := l.start(test[1], []string{"--role", test[0], "--kind", test[2], "--model", test[3], "--effort", test[4], "--cwd",
 			l.cwd}, env)
 		if refused.code == 0 || !strings.Contains(refused.stderr, "has no [roles."+test[0]+"]") || len(l.callsOf("tab create")) != 0 ||
@@ -59,7 +59,7 @@ func TestCoordinatorWithoutRouteStartsWithExplicitFlagsWhileOtherRolesStayRefuse
 		}
 	}
 	for _, test := range [][5]string{{"sub-claude", "claude", "claude-opus-5-5", "high", "--model claude-opus-5-5 --effort high"},
-		{"sub-codex", "codex", "gpt-6.1-sol", "medium", "-m gpt-6.1-sol -c model_reasoning_effort=medium"}} {
+		{"sub-codex", "codex", "gpt-6.2-sol", "medium", "-m gpt-6.2-sol -c model_reasoning_effort=medium"}} {
 		started := l.start(test[0], []string{"--role", "coordinator", "--kind", test[1], "--model", test[2], "--effort", test[3],
 			"--cwd", l.cwd}, env)
 		record := l.record(test[0])
@@ -96,15 +96,15 @@ func TestCoordinatorWithRouteUnchangedAndMismatchedKindOnlyAllowedWithoutRoute(t
 		t.Fatal(pinned)
 	}
 	tabs := len(l.callsOf("tab create"))
-	args := []string{"--role", "coordinator", "--kind", "codex", "--model", "gpt-6.1-sol", "--effort", "high", "--cwd", l.cwd}
+	args := []string{"--role", "coordinator", "--kind", "codex", "--model", "gpt-6.2-sol", "--effort", "high", "--cwd", l.cwd}
 	mismatch := l.start("sub-codex", args, withRoute)
 	if mismatch.code == 0 || !strings.Contains(mismatch.stderr, "--kind codex differs from role coordinator's kind claude") ||
 		len(l.callsOf("tab create")) != tabs || exists(l.lanes()+"/sub-codex/.meta/lane.json") {
 		t.Fatal(mismatch)
 	}
 	explicit := l.start("sub-codex", args, l.routing(lifecycleRoutes, true))
-	if explicit.code != 0 || !sameAny(grant(l.record("sub-codex")), "coordinator", true, 1, "codex", "gpt-6.1-sol", "high") ||
-		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "-m gpt-6.1-sol -c model_reasoning_effort=high") {
+	if explicit.code != 0 || !sameAny(grant(l.record("sub-codex")), "coordinator", true, 1, "codex", "gpt-6.2-sol", "high") ||
+		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "-m gpt-6.2-sol -c model_reasoning_effort=high") {
 		t.Error(explicit)
 	}
 }

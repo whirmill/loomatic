@@ -177,7 +177,7 @@ func TestAPermissionDialogWakesTheWaitAtOnceWithItsText(t *testing.T) {
 
 func TestAHarnessErrorEndsTheWaitAsFailed(t *testing.T) {
 	f := newRexFixture(t)
-	if done := f.lane([]string{"start", "lane-p", "--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--cwd", f.cwd},
+	if done := f.lane([]string{"start", "lane-p", "--kind", "pi", "--model", "openai-codex/gpt-6.2-sol", "--cwd", f.cwd},
 		"FAKE_AGENT_MODE=idle"); done.code != 0 {
 		t.Fatal(done)
 	}

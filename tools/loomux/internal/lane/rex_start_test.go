@@ -79,7 +79,7 @@ func TestEveryHarnessKindRunsWithItsLaneMarker(t *testing.T) {
 	for _, kind := range []string{"claude", "codex", "pi", "agy"} {
 		args := []string{"start", "lane-" + kind, "--kind", kind}
 		if kind == "pi" {
-			args = append(args, "--model", "openai-codex/gpt-6.1-sol")
+			args = append(args, "--model", "openai-codex/gpt-6.2-sol")
 		}
 		done := f.lane(append(args, "--cwd", f.cwd, "--share-cwd"), "FAKE_AGENT_MODE=idle")
 		if done.code != 0 {

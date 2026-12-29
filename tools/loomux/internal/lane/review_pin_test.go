@@ -100,7 +100,7 @@ func TestAReviewModelOfALaterRouteOfRoute1sKindIsPointedToItsRoute(t *testing.T)
 	path := r.table("[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-sonnet-5-5\"\neffort = \"medium\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
-		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n")
+		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n")
 	for _, test := range []struct {
 		args  RoleArgs
 		words string
@@ -108,7 +108,7 @@ func TestAReviewModelOfALaterRouteOfRoute1sKindIsPointedToItsRoute(t *testing.T)
 		{RoleArgs{Model: "claude-sonnet-5-5", HasModel: true}, "--model claude-sonnet-5-5 is route 2"},
 		{RoleArgs{Kind: "claude", HasKind: true, Model: "claude-sonnet-5-5", HasModel: true}, "start it with --route 2"},
 		{RoleArgs{Kind: "pi", HasKind: true}, "--kind pi is route 3"},
-		{RoleArgs{Kind: "pi", HasKind: true, Model: "openai-codex/gpt-6.1-sol", HasModel: true}, "start it with --route 4"},
+		{RoleArgs{Kind: "pi", HasKind: true, Model: "openai-codex/gpt-6.2-sol", HasModel: true}, "start it with --route 4"},
 		{RoleArgs{Model: "claude-opus-5-5", HasModel: true}, ""},
 		{RoleArgs{Kind: "claude", HasKind: true}, ""},
 	} {

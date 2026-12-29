@@ -37,7 +37,7 @@ model = "gemini-4-neon-high"
 
 [[roles.audit.routes]]
 kind = "codex"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 
 [roles.research]
 class = "read"
@@ -99,7 +99,7 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 			"model = \"claude-opus-5-5\"\n", "vendor anthropic (role engineer's route 1, claude) is not covered: role " +
 			"audit's chain has no subscription route of another vendor"},
 		// Each review-class role is checked, not only review.
-		{"[roles.engineer]\nclass = \"write\"\nkind = \"claude\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n" +
+		{"[roles.engineer]\nclass = \"write\"\nkind = \"claude\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n" +
 			"\n[roles.audit]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
 			"vendor anthropic (role engineer's route 1, claude) is not covered: role audit's chain"},
 		{"[[billing.listed]]\nrole = \"ghost\"\nprovider = \"p\"\nmodel = \"m\"\n\n" + classesTable,
@@ -198,7 +198,7 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		t.Fatal(done)
 	}
 	// The coordinator anchor without a route: explicit flags, a coordinator lane.
-	if done := l.start("sub-a", []string{"--role", "coordinator", "--kind", "codex", "--model", "gpt-6.1-sol", "--effort",
+	if done := l.start("sub-a", []string{"--role", "coordinator", "--kind", "codex", "--model", "gpt-6.2-sol", "--effort",
 		"high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-a")["role_class"] != "coordinator" ||
 		l.record("sub-a")["orchestrate"] != true {
 		t.Fatal(done)
@@ -217,8 +217,8 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		{[]string{"--role", "audit"}, "lane start --role audit needs the authors of the work it reviews: --for <lane>"},
 		{[]string{"--role", "engineer", "--for", "eng-a"}, "--for and --author name the authors of the work a review " +
 			"reviews: they go with --role audit only"},
-		{[]string{"--role", "audit", "--author", "openai", "--kind", "codex", "--model", "gpt-6.1-sol"},
-			"--kind codex --model gpt-6.1-sol is route 3 of role audit's chain in " + l.base +
+		{[]string{"--role", "audit", "--author", "openai", "--kind", "codex", "--model", "gpt-6.2-sol"},
+			"--kind codex --model gpt-6.2-sol is route 3 of role audit's chain in " + l.base +
 				"/config/loomux/routing.toml: start it with --route 3 (`lane route audit` shows the chain)"},
 		{[]string{"--role", "audit", "--author", "anthropic", "--route", "1"}, "--route 1: route 1 of role audit's chain " +
 			"in " + l.base + "/config/loomux/routing.toml (claude / claude-opus-5-5 / high) is of the authors' vendor anthropic"},
@@ -242,7 +242,7 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 	}
 	// A reroute keeps the review-class role's authors and skips their vendor.
 	rerouted := l.lane([]string{"reroute", "aud-a", "--reason", "test"}, table)
-	if rerouted.code != 0 || !strings.Contains(rerouted.stdout, "-> route 3/3 codex / gpt-6.1-sol") ||
+	if rerouted.code != 0 || !strings.Contains(rerouted.stdout, "-> route 3/3 codex / gpt-6.2-sol") ||
 		l.record("aud-a")["role_class"] != "review" {
 		t.Fatal(rerouted)
 	}
@@ -266,7 +266,7 @@ func TestACustomReviewRoleNeedsItsAuthorsAndSkipsTheirVendorOnRex(t *testing.T) 
 	done := f.lane([]string{"start", "aud-a", "--role", "audit", "--author", "anthropic,google", "--cwd", f.cwd},
 		"FAKE_AGENT_MODE=idle", "XDG_CONFIG_HOME="+config)
 	if done.code != 0 || !strings.Contains(done.stdout, "FALLBACK: role audit: claude / claude-opus-5-5 / high -> route "+
-		"3/3 codex / gpt-6.1-sol") {
+		"3/3 codex / gpt-6.2-sol") {
 		t.Fatalf("%s%s", done, f.startEvidence("aud-a"))
 	}
 	if record := f.record("aud-a"); record["kind"] != "codex" || record["role_class"] != "review" {
