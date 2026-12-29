@@ -179,7 +179,7 @@ func TestAThreeRouteChainSkipsEveryMarkedEntryOnOneFallbackLine(t *testing.T) {
 			lines = append(lines, line)
 		}
 	}
-	pattern := regexp.MustCompile(`^FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 3/3 codex / gpt-6\.1-sol: skipped pi / ` +
+	pattern := regexp.MustCompile(`^FALLBACK: role review: pi / google-ai-ultra/gemini-4-neon / high -> route 3/3 codex / gpt-6\.2-sol: skipped pi / ` +
 		`google-ai-ultra/gemini-4-neon / high \(quota marker pi/google-ai-ultra/gemini-4-neon until .*\); agy / gemini-4-neon-high \(quota marker ` +
 		`agy/gemini-4-neon-high until .*\)$`)
 	if result.code != 0 || len(lines) != 1 || !pattern.MatchString(lines[0]) || strings.Contains(fileText(c.calls), "pi auth check") ||

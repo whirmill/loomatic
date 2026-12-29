@@ -161,8 +161,8 @@ func TestTheFlaggedRouteIsTakenOnceNoCrossVendorSubscriptionRouteIsEligibleOnHer
 	line := fallbackLine(done.stdout)
 	pattern := regexp.MustCompile(`^FALLBACK: role review: claude / claude-opus-5-5 -> route 3/5 claude / ` +
 		`claude-fable-5-2 / high: skipped claude / claude-opus-5-5 \(vendor anthropic is the authors' \(principle 8\)\); ` +
-		`pi / google-ai-ultra/gemini-4-neon \(login check failed: .*\); codex / gpt-6\.1-sol \(quota marker ` +
-		`codex/gpt-6\.1-sol until .*\); same-vendor fallback: no cross-vendor subscription route available$`)
+		`pi / google-ai-ultra/gemini-4-neon \(login check failed: .*\); codex / gpt-6\.2-sol \(quota marker ` +
+		`codex/gpt-6\.2-sol until .*\); same-vendor fallback: no cross-vendor subscription route available$`)
 	if done.code != 0 || !pattern.MatchString(line) || strings.Contains(fileText(l.calls), "openrouter-alt") {
 		t.Fatalf("%q %s", line, done)
 	}
