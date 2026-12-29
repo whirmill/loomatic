@@ -453,7 +453,7 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			os.Exit(128 + int(sig.(syscall.Signal)))
 		})
 		for _, lane := range lanes {
-			markRemote(lane)
+			markRemote(lane, envelope.Argv[0])
 		}
 		if envelope.Argv[0] != SubscribeCommand { // a stream reads its caller's lines there, and ends with them
 			watchStdin()
@@ -476,12 +476,13 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	return code
 }
 
-// markRemote names this process in lane's .remote-pid marker: a wait or watch another machine holds here.
-func markRemote(lane string) {
+// markRemote names this process in lane's .remote-pid marker: a wait or watch (command) another machine holds here.
+func markRemote(lane, command string) {
 	marker := StatePath(lane, ".remote-pid")
 	unlessStopping(func() {
 		if os.MkdirAll(filepath.Dir(marker), 0o777) == nil {
-			os.WriteFile(marker, []byte(jsonvalue.Dump(jsonvalue.NewObject("pid", os.Getpid(), "lane", lane))), 0o666)
+			os.WriteFile(marker, []byte(jsonvalue.Dump(jsonvalue.NewObject("pid", os.Getpid(), "lane", lane,
+				"command", command))), 0o666)
 		}
 	})
 }

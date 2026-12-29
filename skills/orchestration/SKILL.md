@@ -88,9 +88,10 @@ command says so (no route, brief or result file there).
 
 ## Cleanup
 
-- On each accepted result, check every open lane (`lane status`). Close an accepted lane at once
-  (`lane close <name> --wait` if still working; `--close-on-done` on a send or wait with a result file). Keep one only
-  for a follow-up needing its context, assigned that turn; tell the user which stay open and why. Deferred work
+- On each accepted result, check every open lane (`lane status`; `[DONE, NOT CLOSED]`: idle, its done result told).
+  Close an accepted lane at once: `lane close <name>`; refused as still working (a harness writes its result before
+  its turn ends), run `lane wait <name> --close-on-done` as its own background command, never a retry later. Keep one
+  only for a follow-up needing its context, sent that turn; tell the user which stay open and why. Deferred work
   goes in a task-owned file for a new lane.
 - `close` and `--close-on-done` refuse an `unknown` lane (it may work): inspect it, then `--wait`, or `--force`.
 - Confirm owned CLIs and writers stopped before replacing a lane or removing its worktree. Before finishing, report

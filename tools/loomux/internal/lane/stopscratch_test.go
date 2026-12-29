@@ -43,7 +43,7 @@ func TestAStoppedCommandsMainFlowMakesNothingItsCleanupRemoved(t *testing.T) {
 		{"a local watch's pid marker", true, func() string { marker, _ := WatchMarkerOf("lane-o"); return marker }, watch},
 		{"a quota marker", false, func() string { return Overlay }, func() { WriteMarker("codex", "", nil) }},
 		{"a held command's .remote-pid", false, func() string { return StatePath("lane-o", ".remote-pid") },
-			func() { markRemote("lane-o") }},
+			func() { markRemote("lane-o", "wait") }},
 		{"a settling marker", false, func() string { return SettlingMarker(StateDir() + "/w.pid") },
 			func() { markSettling(StateDir()+"/w.pid", true) }},
 		{"a parent's settling marker", false, func() string { return SettlingMarker(StateDir() + "/p.pid") },

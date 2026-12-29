@@ -129,10 +129,12 @@ func TestClaudesRecordNeverCutsShortTheResetItsMessageStates(t *testing.T) {
 	if stated == nil {
 		t.Fatal("the weekly template states no reset")
 	}
+	// earlier: before the stated reset (the next 12am Europe/Rome, maybe under 3 h away) and still ahead of now (#633)
+	earlier := -math.Min(3*3_600, (*stated-nowEpoch())/2)
 	for _, test := range []struct {
 		name  string
 		shift float64
-	}{{"record later", 3 * 3_600}, {"record earlier", -3 * 3_600}} {
+	}{{"record later", 3 * 3_600}, {"record earlier", earlier}} {
 		q := newQuotaFixture(t)
 		reset := math.Round(*stated + test.shift)
 		q.claudeLane("cl-weekly", claudeGeneration, 0, map[string][2]float64{"five_hour": {12, nowEpoch() + 3_600},

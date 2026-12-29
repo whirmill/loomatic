@@ -227,7 +227,10 @@ keeps it, so every wait, a re-armed `lane wait <lane>` included, waits on it.
   previous record; one maybe sent is kept `unconfirmed` and never resent. A send whose pane instance the multiplexer
   cannot tell is refused before typing (exit 1).
 - **Ending.** A wait ends at the line, at `blocked` or at its timeout; then it allows the lane 5 min to settle.
-  `--close-on-done` closes a lane at `RESULT: done` once idle or done, never after BLOCKED or on `unknown`.
+  `--close-on-done` closes a lane at `RESULT: done` once idle or done, never after BLOCKED or on `unknown`; on a
+  `RESULT: done` of this send already told to the caller (a listener tells a result written before the lane's turn
+  ends: `RESULT: done (lane working)`), `lane wait <lane> --close-on-done` waits for the lane to settle and closes it
+  without telling the result again. Each of its other ends says why it left the lane open.
 - **Reading.** `lane result <lane>` prints the file from the lane's machine with a complete / in progress / missing
   header (200 lines at most): read it, not a clipped screen.
 
@@ -736,7 +739,8 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
 - **Accept.** Read the full result, check the actual diff and rerun proportionate checks; the coordinator decides, not a
   vote. Writers commit locally; the coordinator merges and publishes, and saves durable findings.
 - **Close** once accepted: `lane close <name>` closes only panes `start` recorded, never a tab. It refuses a working lane
-  (`--wait` waits up to 10 min) and an `unknown` one (it may work; `--wait` waits for it to settle); a harness whose
+  (`--wait` waits up to 10 min; a background command allowed to a Claude Code coordinator is `lane wait <name>
+  --close-on-done` instead, which the refusal names) and an `unknown` one (it may work; `--wait` waits for it to settle); a harness whose
   screen ends on its own error line is FAILED and closes as idle. `--force` closes either (logged `forced`; with
   `--cascade`, also for the lanes closed first). A remote lane's close runs on its machine.
 - **Advisor lanes** stay open between consultations: `--close-on-done` is refused for one and `lane close` ends it.
@@ -751,7 +755,10 @@ auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends i
   caller's own cursors, which its forwarded status carries: a checkpoint after a result it was told is still owed.
   Marks, with a `warning:` line each and a count (inside a lane, marks only): `[WAITING FOR INPUT]` (blocked), `[NO WAIT
   ARMED]` (working or blocked, nothing waiting), `[IDLE, NO RESULT]` (settled, no fresh result, no wait; an advisor
-  lane only with a consultation pending, #533).
+  lane only with a consultation pending, #533), `[DONE, NOT CLOSED]` (idle or done, the caller told its `RESULT: done`
+  of the last send, no wait, no own job, no checkpoint owed; never an advisor or owner-facing lane: close it once
+  accepted; a follow-up send clears it; an `unknown` lane is not marked). A wait armed on this machine on a lane of
+  another machine drops that lane's mark.
   An advisor lane's `not told yet:` counts its decisions, messages and alerts; with any and no wait or watch armed on it, it is
   marked `[ADVICE NOT TOLD]` (a wait on another lane does not follow it, and reading its checkpoints tells nothing,
   #507). An owner-facing coordinator lane owes the root
