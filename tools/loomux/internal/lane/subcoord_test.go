@@ -140,7 +140,7 @@ func TestALaneWithoutTheCoordinatorRoleStartsNoneWithNothingCreated(t *testing.T
 func TestALaneOfEveryHarnessWithoutTheRoleStartsNone(t *testing.T) {
 	s := newHerdrSub(t)
 	starts := map[string][]string{"claude": nil, "codex": nil, "agy": {"--model", "gemini-3.8-flash-high"},
-		"pi": {"--model", "openai-codex/gpt-6.1-sol"}}
+		"pi": {"--model", "openai-codex/gpt-6.2-sol"}}
 	kinds := []string{"claude", "codex", "agy", "pi"}
 	for _, kind := range kinds {
 		if started := s.start("plain-"+kind, append([]string{"--kind", kind, "--cwd", s.cwd, "--force"}, starts[kind]...)); started.code != 0 ||

@@ -101,7 +101,7 @@ func TestStatusListsOwnWorkspaceLanesWithStateAndResult(t *testing.T) {
 	l := newLifecycle(t)
 	l.start("lane-s", l.cwdArgs("claude"))
 	l.start("lane-o", l.cwdArgs("codex", "--workspace", "w2"), "CLAUDE_CODE_SESSION_ID=other", "HERDR_PANE_ID=w9:p9")
-	l.start("lane-g", l.cwdArgs("pi", "--model", "openai-codex/gpt-6.1-sol"))
+	l.start("lane-g", l.cwdArgs("pi", "--model", "openai-codex/gpt-6.2-sol"))
 	l.nameResult("lane-s", l.resultFile("RESULT: done\n"))
 	l.lane([]string{"wait", "lane-s"})
 	state := map[string]any{}

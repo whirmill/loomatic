@@ -34,8 +34,8 @@ func TestStartPlacesNamesAndStartsWithFullAccess(t *testing.T) {
 	l := newLifecycle(t)
 	for _, test := range []struct{ kind, flags, model string }{
 		{"claude", "--permission-mode bypassPermissions --no-chrome --autocompact 600k --model opus", "opus"},
-		{"codex", "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust -m gpt-6.1-sol -c " +
-			"model_reasoning_effort=high", "gpt-6.1-sol"},
+		{"codex", "--dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust -m gpt-6.2-sol -c " +
+			"model_reasoning_effort=high", "gpt-6.2-sol"},
 	} {
 		args := l.cwdArgs(test.kind, "--model", test.model)
 		if test.kind == "codex" {
@@ -177,8 +177,8 @@ func TestARoleTakesItsRouteFromTheRoutingTable(t *testing.T) {
 		t.Fatal(done)
 	}
 	if done := l.start("lane-v", []string{"--role", "ops", "--cwd", l.cwd}, env); done.code != 0 ||
-		!strings.Contains(fileText(l.calls), "pi auth check --model openai-codex/gpt-6.1-sol --json --no-refresh") ||
-		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "-- --model openai-codex/gpt-6.1-sol --thinking high") {
+		!strings.Contains(fileText(l.calls), "pi auth check --model openai-codex/gpt-6.2-sol --json --no-refresh") ||
+		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "-- --model openai-codex/gpt-6.2-sol --thinking high") {
 		t.Error(done)
 	}
 }

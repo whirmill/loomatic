@@ -39,7 +39,7 @@ type rerouteScene struct {
 }
 
 const rerouteNoNetTable = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
-	"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n"
+	"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
 
 // rerouteNoNet: a briefed lane rerouted (it restarts, then resends its brief with --no-wait) says the gap once.
 func rerouteNoNet(t *testing.T, s rerouteScene, env ...string) {

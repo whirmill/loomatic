@@ -17,9 +17,9 @@ const (
 	agyBanner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 34h46m5s."
 	agyKey    = "agy/gemini-4-neon-high"
 	agyCodex  = "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
-		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n"
+		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
 	rerouteTask   = "## Objective\n\nDo the thing.\n\n## Acceptance\n\nIt is done.\n"
-	codexAgyCodex = "[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n\n" +
+	codexAgyCodex = "[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-terra\"\n"
 )
@@ -63,7 +63,7 @@ func TestAQuotaBannerAtStartupRollsBackMarksTheRouteAndWalksOn(t *testing.T) {
 	line := fallbackLine(done.stdout)
 	if done.code != 0 || !strings.Contains(done.stdout, "rev-q: "+agyKey+" came up on a quota or credit error before any prompt: rolled back "+
 		"(no pane, no record): startup quota error: "+agyKey+" reports Antigravity individual quota") ||
-		!strings.HasPrefix(line, "FALLBACK: role review: agy / gemini-4-neon-high -> route 2/2 codex / gpt-6.1-sol: skipped agy / "+
+		!strings.HasPrefix(line, "FALLBACK: role review: agy / gemini-4-neon-high -> route 2/2 codex / gpt-6.2-sol: skipped agy / "+
 			"gemini-4-neon-high (startup quota error: "+agyKey+" reports Antigravity individual quota (⚠ Individual quota reached.") {
 		t.Fatal(done)
 	}
@@ -119,13 +119,13 @@ func TestAPinnedOrRoleLessStartOnAStartupQuotaBannerStopsRolledBack(t *testing.T
 func TestARolledBackEntryPrintsNoFallbackBillingOrRouteLineOfItsOwn(t *testing.T) {
 	r := newRerouteHerdr(t)
 	r.table = r.routing(codexAgyCodex, true)
-	if marked := r.lane([]string{"quota", "mark", "codex/gpt-6.1-sol", "--hours", "1"}, r.table); marked.code != 0 {
+	if marked := r.lane([]string{"quota", "mark", "codex/gpt-6.2-sol", "--hours", "1"}, r.table); marked.code != 0 {
 		t.Fatal(marked)
 	}
 	done := r.startRole("rev-m", []string{"--share-cwd"}, bannerEnv...)
 	line := fallbackLine(done.stdout)
-	if done.code != 0 || !strings.HasPrefix(line, "FALLBACK: role review: codex / gpt-6.1-sol -> route 3/3 codex / gpt-6.1-terra: skipped "+
-		"codex / gpt-6.1-sol (quota marker codex/gpt-6.1-sol until") || !strings.Contains(line, "; agy / gemini-4-neon-high (startup quota error: ") ||
+	if done.code != 0 || !strings.HasPrefix(line, "FALLBACK: role review: codex / gpt-6.2-sol -> route 3/3 codex / gpt-6.1-terra: skipped "+
+		"codex / gpt-6.2-sol (quota marker codex/gpt-6.2-sol until") || !strings.Contains(line, "; agy / gemini-4-neon-high (startup quota error: ") ||
 		strings.Contains(done.stdout, "role review route 2/3") || !strings.Contains(done.stdout, "role review route 3/3: codex / gpt-6.1-terra") ||
 		strings.Index(done.stdout, "rolled back (no pane, no record)") > strings.Index(done.stdout, "FALLBACK:") ||
 		r.record("rev-m")["route"].(map[string]any)["index"] != 3.0 {
@@ -139,10 +139,10 @@ func TestARolledBackEntryPrintsNoFallbackBillingOrRouteLineOfItsOwn(t *testing.T
 
 func TestNoEntryLeftAfterAStartupQuotaErrorStopsNamingEach(t *testing.T) {
 	r := newRerouteHerdr(t)
-	r.lane([]string{"quota", "mark", "codex/gpt-6.1-sol", "--hours", "1"}, r.table)
+	r.lane([]string{"quota", "mark", "codex/gpt-6.2-sol", "--hours", "1"}, r.table)
 	done := r.startRole("rev-z", nil, bannerEnv...)
 	if done.code != 1 || !strings.Contains(done.stderr, "role review: every route of its chain is skipped: agy / gemini-4-neon-high (startup quota "+
-		"error: "+agyKey+" reports") || !strings.Contains(done.stderr, "; codex / gpt-6.1-sol (quota marker codex/gpt-6.1-sol until") ||
+		"error: "+agyKey+" reports") || !strings.Contains(done.stderr, "; codex / gpt-6.2-sol (quota marker codex/gpt-6.2-sol until") ||
 		exists(r.lanes()+"/rev-z/.meta/lane.json") || strings.Join(r.paneIDs(), ",") != "w1:p1" {
 		t.Error(done)
 	}
@@ -199,7 +199,7 @@ func TestRerouteClosesRestartsOnTheNextRouteAndResendsTheBrief(t *testing.T) {
 	r.failOnQuota("rev-r")
 	done := r.reroute([]string{"rev-r"})
 	if done.code != 0 || !strings.Contains(done.stdout, "rev-r: pane w1:p2 closed and released") || !strings.Contains(done.stdout,
-		"FALLBACK: role review: agy / gemini-4-neon-high -> route 2/2 codex / gpt-6.1-sol: skipped agy / gemini-4-neon-high (lane reroute: "+
+		"FALLBACK: role review: agy / gemini-4-neon-high -> route 2/2 codex / gpt-6.2-sol: skipped agy / gemini-4-neon-high (lane reroute: "+
 			"rev-r failed on route 1: "+agyKey+": ⚠ Individual quota reached.") {
 		t.Fatal(done)
 	}
@@ -269,10 +269,10 @@ func TestRerouteRefusesBeforeTheCloseWhenEveryRouteLeftIsMarked(t *testing.T) {
 	r := newRerouteHerdr(t)
 	before := r.briefed("rev-z", []string{"--read-only"})
 	r.failOnQuota("rev-z")
-	r.lane([]string{"quota", "mark", "codex/gpt-6.1-sol", "--hours", "1"}, r.table)
+	r.lane([]string{"quota", "mark", "codex/gpt-6.2-sol", "--hours", "1"}, r.table)
 	refused := r.reroute([]string{"rev-z"})
 	if refused.code != 1 || !strings.Contains(refused.stderr, "rev-z: every route of role review after route 1 has a quota marker: codex / "+
-		"gpt-6.1-sol (quota marker codex/gpt-6.1-sol until") || !strings.Contains(refused.stderr, "nothing was done") ||
+		"gpt-6.2-sol (quota marker codex/gpt-6.2-sol until") || !strings.Contains(refused.stderr, "nothing was done") ||
 		len(r.callsOf("pane close")) != 0 || r.record("rev-z")["generation"] != before["generation"] {
 		t.Error(refused)
 	}
@@ -284,7 +284,7 @@ func TestAReadOnlyLaneGetsNoGitStatusAndRouteNTakesThatEntry(t *testing.T) {
 	r.failOnQuota("rev-o")
 	done := r.reroute([]string{"rev-o", "--route", "2"})
 	prompt := lastOf(r.callsOf("agent prompt rev-o"))
-	if done.code != 0 || !strings.Contains(done.stdout, "-> route 2/2 codex / gpt-6.1-sol: --route 2") ||
+	if done.code != 0 || !strings.Contains(done.stdout, "-> route 2/2 codex / gpt-6.2-sol: --route 2") ||
 		!strings.Contains(prompt, "The previous lane rev-o stopped on its route's quota or credit limit") || strings.Contains(prompt, "git status") {
 		t.Error(done)
 	}

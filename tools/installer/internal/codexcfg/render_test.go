@@ -109,7 +109,7 @@ func TestRuntimeOwnedStateSurvivesManagedRender(t *testing.T) {
 	h := home(t)
 	hook := `"/home/fixture/.codex/hooks.json:session_start:0:0"`
 	writeManaged(t, h, strings.Join([]string{`model = "local-drift"`, "[tui]", `theme = "local-theme"`,
-		"screen_reader_detection_done = true", "[tui.model_availability_nux]", `"gpt-6.1-sol" = 2`, "[notice]",
+		"screen_reader_detection_done = true", "[tui.model_availability_nux]", `"gpt-6.2-sol" = 2`, "[notice]",
 		"hide_rate_limit_model_nudge = true", "[hooks.state." + hook + "]", `trusted_hash = "sha256:fixture"`}, "\n")+"\n")
 	render(t, h, false, false)
 	c := config(t, h)
@@ -117,7 +117,7 @@ func TestRuntimeOwnedStateSurvivesManagedRender(t *testing.T) {
 	ensure(t, py.Equal(c.Value("model"), baseline.Value("model")), "Managed drift survived render")
 	ensure(t, py.Equal(get(c, "tui", "theme"), get(baseline, "tui", "theme")), "Live value overrode a managed TUI setting")
 	ensure(t, get(c, "tui", "screen_reader_detection_done") == true, "Render dropped a runtime TUI flag")
-	ensure(t, py.Equal(get(c, "tui", "model_availability_nux", "gpt-6.1-sol"), int64(2)), "Render dropped a runtime notice counter")
+	ensure(t, py.Equal(get(c, "tui", "model_availability_nux", "gpt-6.2-sol"), int64(2)), "Render dropped a runtime notice counter")
 	ensure(t, get(c, "notice", "hide_rate_limit_model_nudge") == true, "Render dropped a runtime notice flag")
 	ensure(t, py.Equal(get(c, "hooks", "state", "/home/fixture/.codex/hooks.json:session_start:0:0", "trusted_hash"), "sha256:fixture"),
 		"Render revoked runtime hook trust")

@@ -294,7 +294,7 @@ func TestThisMachineAtItsCapIsSkippedForBox2(t *testing.T) {
 func TestATwoRouteChainFallsBackHereOnItsFirstRoute(t *testing.T) {
 	p := newPlaced(t, placementTable)
 	os.WriteFile(p.base+"/config/loomux/routing.toml", []byte("[roles.ops]\nclass = \"read\"\n\n[[roles.ops.routes]]\n"+
-		"kind = \"claude\"\n\n[[roles.ops.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n"), 0o644)
+		"kind = \"claude\"\n\n[[roles.ops.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"), 0o644)
 	if first := p.start("tr-a", "feat/tr-a"); first.code != 0 {
 		t.Fatal(first)
 	}

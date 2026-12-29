@@ -157,7 +157,7 @@ func TestAnAdvisorRouteIsNoReviewRouteAndAddsNoVendorToCover(t *testing.T) {
 	r := newRoutingTables(t)
 	// an advisor on anthropic beside a review on anthropic only: no write or coordinator route produces anthropic, so
 	// the table loads (an advisor's route is no work a review must cover)
-	table := "[roles.writer]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n\n[roles.review]\nkind = \"claude\"\nmodel = \"claude-r\"\n\n" +
+	table := "[roles.writer]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n[roles.review]\nkind = \"claude\"\nmodel = \"claude-r\"\n\n" +
 		"[roles.advisor]\nclass = \"advise\"\nkind = \"claude\"\nmodel = \"claude-a\"\neffort = \"high\"\n"
 	chains, err := LoadTable(r.table(table))
 	if err != nil {
@@ -167,7 +167,7 @@ func TestAnAdvisorRouteIsNoReviewRouteAndAddsNoVendorToCover(t *testing.T) {
 		t.Errorf("review routes: %v", reviewers)
 	}
 	// a writer on anthropic in the same table is refused: the check runs, and the advisor's route does not cover it
-	if _, err := LoadTable(r.table(strings.Replace(table, "kind = \"codex\"\nmodel = \"gpt-6.1-sol\"",
+	if _, err := LoadTable(r.table(strings.Replace(table, "kind = \"codex\"\nmodel = \"gpt-6.2-sol\"",
 		"kind = \"claude\"\nmodel = \"claude-w\"", 1))); err == nil || !strings.Contains(errText(err), "vendor anthropic") {
 		t.Errorf("uncovered writer: %v", err)
 	}

@@ -26,7 +26,7 @@ model = "gemini-4-neon-high"
 
 [[roles.review.routes]]
 kind = "codex"
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 
 [roles.writer]
 kind = "claude"
@@ -43,11 +43,11 @@ func TestModelVendorTellsTheFamilyWhateverTheHarness(t *testing.T) {
 		"claude":                                 VendorAnthropic,
 		"gemini-4-neon-high":                     VendorGoogle, // an agy Gemini model
 		"gemini":                                 VendorGoogle,
-		"gpt-6.1-sol":                            VendorOpenAI,
+		"gpt-6.2-sol":                            VendorOpenAI,
 		"anthropic/claude-opus-5-5":              VendorAnthropic,
 		"google-ai-ultra/gemini-4-neon":          VendorGoogle,
 		"google-ai-ultra/claude-opus-5-5:high":   VendorAnthropic, // a provider's name is no vendor: the family tells
-		"openai-codex/gpt-6.1-sol":               VendorOpenAI,
+		"openai-codex/gpt-6.2-sol":               VendorOpenAI,
 		"openrouter-alt/openai/gpt-6.2-sol":      VendorOpenAI,
 		"openrouter/google/gemini-4-carbon:high": VendorGoogle,
 		"openrouter/openai/o5":                   VendorOpenAI, // a vendor path segment alone
@@ -92,8 +92,8 @@ func TestForTellsTheVendorFromALiveAnArchivedOrARemoteLanesModel(t *testing.T) {
 	lanes := state + "/lane"
 	writeLaneJSON(t, lanes+"/wr-live/.meta/lane.json", map[string]any{"pane_id": "w1:p1", "model": "claude-opus-5-5"})
 	writeLaneJSON(t, lanes+"/wr-far/.meta/forward.json", map[string]any{"machine": "box2", "pane_id": "w1:p3",
-		"model": "gpt-6.1-sol"})
-	writeLaneJSON(t, lanes+"/.archive/wr-old-g1/.meta/lane.json", map[string]any{"pane_id": "w1:p5", "model": "gpt-6.1-sol"})
+		"model": "gpt-6.2-sol"})
+	writeLaneJSON(t, lanes+"/.archive/wr-old-g1/.meta/lane.json", map[string]any{"pane_id": "w1:p5", "model": "gpt-6.2-sol"})
 	writeLaneJSON(t, lanes+"/.archive/wr-old-g2/.meta/lane.json", map[string]any{"pane_id": "w1:p6",
 		"model": "gemini-4-neon-high"})
 	past := time.Now().Add(-time.Hour)
@@ -183,7 +183,7 @@ func TestTheWalkSkipsTheAuthorsVendorNamedByAuthorOnRex(t *testing.T) {
 	done := f.lane([]string{"start", "rev-a", "--role", "review", "--author", "anthropic,google", "--cwd", f.cwd},
 		"FAKE_AGENT_MODE=idle", "XDG_CONFIG_HOME="+config)
 	if done.code != 0 || !strings.Contains(done.stdout, "FALLBACK: role review: claude / claude-opus-5-5 / high -> route "+
-		"3/3 codex / gpt-6.1-sol: skipped claude / claude-opus-5-5 / high (vendor anthropic is the authors' (principle "+
+		"3/3 codex / gpt-6.2-sol: skipped claude / claude-opus-5-5 / high (vendor anthropic is the authors' (principle "+
 		"8)); agy / gemini-4-neon-high (vendor google is the authors' (principle 8))") {
 		t.Fatalf("%s%s", done, f.startEvidence("rev-a"))
 	}
@@ -280,16 +280,16 @@ func TestTheReviewChainMustCoverEveryWriterAndCoordinatorVendor(t *testing.T) {
 		{"[roles.writer]\nkind = \"agy\"\n\n[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n",
 			"vendor google (role writer's route 1, agy) is not covered"},
 		// a metered review route of another vendor covers nothing.
-		{listed + "[roles.coordinator]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n\n" +
+		{listed + "[roles.coordinator]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" +
 			chainOf("codex gpt-6.1-terra", "pi openrouter/openai/gpt-6.2-sol") +
 			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter/google/gemini-4-carbon\"\n\n" +
 			"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter\"\nmodel = \"google/gemini-4-carbon\"\n",
-			"vendor openai (role coordinator's route 1, codex / gpt-6.1-sol) is not covered"},
+			"vendor openai (role coordinator's route 1, codex / gpt-6.2-sol) is not covered"},
 		{listed + "[roles.writer]\nkind = \"codex\"\n\n" + chainOf("codex gpt-6.1-terra", "pi openrouter/openai/gpt-6.2-sol"),
 			"vendor openai (role writer's route 1, codex) is not covered"},
 		{"[[roles.writer.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n[[roles.writer.routes]]\nkind = " +
-			"\"codex\"\nmodel = \"gpt-6.1-sol\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.1-terra\"\n",
-			"vendor openai (role writer's route 2, codex / gpt-6.1-sol) is not covered"},
+			"\"codex\"\nmodel = \"gpt-6.2-sol\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.1-terra\"\n",
+			"vendor openai (role writer's route 2, codex / gpt-6.2-sol) is not covered"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
 			t.Errorf("%q: %v", test[0], err)
@@ -297,8 +297,8 @@ func TestTheReviewChainMustCoverEveryWriterAndCoordinatorVendor(t *testing.T) {
 	}
 	for _, text := range []string{
 		authorsChain,
-		"[roles.writer]\nkind = \"agy\"\n\n" + chainOf("agy gemini-4-neon-high", "codex gpt-6.1-sol"),
-		"[roles.writer]\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n",
+		"[roles.writer]\nkind = \"agy\"\n\n" + chainOf("agy gemini-4-neon-high", "codex gpt-6.2-sol"),
+		"[roles.writer]\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n",
 		"[roles.writer]\nkind = \"claude\"\n", // no review route: every review start is refused anyway
 	} {
 		if _, err := LoadTable(r.table(text)); err != nil {
@@ -311,13 +311,13 @@ func TestRerouteKeepsTheAuthorsAndSkipsTheirVendorOnHerdr(t *testing.T) {
 	l := newLifecycle(t)
 	table := l.routing("[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n"+
 		"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n"+
-		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-sol\"\n", true)
+		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n", true)
 	if done := l.start("rev-p", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table); done.code != 0 ||
 		l.record("rev-p")["kind"] != "agy" {
 		t.Fatal(done)
 	}
 	done := l.lane([]string{"reroute", "rev-p", "--reason", "test"}, table)
-	if done.code != 0 || !strings.Contains(done.stdout, "-> route 3/3 codex / gpt-6.1-sol: skipped agy / "+
+	if done.code != 0 || !strings.Contains(done.stdout, "-> route 3/3 codex / gpt-6.2-sol: skipped agy / "+
 		"gemini-4-neon-high (lane reroute: rev-p failed on route 1: test); claude / claude-opus-5-5 (vendor anthropic is "+
 		"the authors' (principle 8))") {
 		t.Fatal(done)
@@ -408,11 +408,11 @@ func TestTheCoverageTakesASingleVendorHarnessesVendorForAModelOfNoKnownFamily(t 
 	r := newRoutingTables(t)
 	for _, test := range [][2]string{
 		{"[roles.writer]\nkind = \"codex\"\nmodel = \"my-codex-model\"\n\n[roles.review]\nkind = \"codex\"\nmodel = " +
-			"\"gpt-6.1-sol\"\n", "vendor openai (role writer's route 1, codex / my-codex-model) is not covered"},
+			"\"gpt-6.2-sol\"\n", "vendor openai (role writer's route 1, codex / my-codex-model) is not covered"},
 		{"[roles.coordinator]\nkind = \"claude\"\nmodel = \"opus[1m]\"\n\n[roles.review]\nkind = \"claude\"\nmodel = " +
 			"\"claude-opus-5-5\"\n", "vendor anthropic (role coordinator's route 1, claude / opus[1m]) is not covered"},
 		{"[roles.writer]\nkind = \"codex\"\nmodel = \"o3\"\n\n[roles.review]\nkind = \"codex\"\nmodel = " +
-			"\"gpt-6.1-sol\"\n", "vendor openai (role writer's route 1, codex / o3) is not covered"},
+			"\"gpt-6.2-sol\"\n", "vendor openai (role writer's route 1, codex / o3) is not covered"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
 			t.Errorf("%q: %v", test[0], err)
@@ -420,7 +420,7 @@ func TestTheCoverageTakesASingleVendorHarnessesVendorForAModelOfNoKnownFamily(t 
 	}
 	// agy and pi keep today's rule: a model of no known family is "other", which any known review vendor covers.
 	if _, err := LoadTable(r.table("[roles.writer]\nkind = \"agy\"\nmodel = \"my-agy-model\"\n\n[roles.review]\nkind = " +
-		"\"codex\"\nmodel = \"gpt-6.1-sol\"\n")); err != nil {
+		"\"codex\"\nmodel = \"gpt-6.2-sol\"\n")); err != nil {
 		t.Error(err)
 	}
 }
@@ -534,7 +534,7 @@ func TestRerouteKeepsTheReviewForLanesOnHerdr(t *testing.T) {
 	}
 	os.RemoveAll(l.lanes() + "/.archive/wr-a-g1") // pruned: a reroute never resolves --for again
 	done := l.lane([]string{"reroute", "rev-f", "--reason", "test"}, table)
-	if done.code != 0 || !strings.Contains(done.stdout, "-> route 3/3 codex / gpt-6.1-sol") {
+	if done.code != 0 || !strings.Contains(done.stdout, "-> route 3/3 codex / gpt-6.2-sol") {
 		t.Fatal(done)
 	}
 	if record := l.record("rev-f"); record["kind"] != "codex" ||

@@ -18,11 +18,11 @@ import (
 const billingListed = "\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-a\"\n"
 
 const billingRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\neffort = \"high\"\n\n" +
-	"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n"
+	"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n"
 
 // billingOthers is billingRoutes without its review route, with a writer: a metered-only review chain covers no
 // writer or coordinator vendor, so a table holding both is refused (#415).
-const billingOthers = "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n\n" +
+const billingOthers = "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n\n" +
 	"[roles.writer]\nkind = \"claude\"\neffort = \"high\"\n"
 
 func billingTable(metered, extra, routes string) string {
@@ -117,8 +117,8 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 	}{
 		{[]string{"--kind", "claude", "--effort", "xhigh"}, "effort xhigh is above max_effort high"},
 		{[]string{"--kind", "codex", "--effort", "max"}, "effort max is above max_effort high"},
-		{[]string{"--kind", "pi", "--model", "openai-codex/gpt-6.1-sol:xhigh"}, "pi thinking suffix xhigh is above max_effort high"},
-		{[]string{"--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--effort", "xhigh"}, "effort xhigh is above max_effort high"},
+		{[]string{"--kind", "pi", "--model", "openai-codex/gpt-6.2-sol:xhigh"}, "pi thinking suffix xhigh is above max_effort high"},
+		{[]string{"--kind", "pi", "--model", "openai-codex/gpt-6.2-sol", "--effort", "xhigh"}, "effort xhigh is above max_effort high"},
 		{[]string{"--kind", "claude", "--effort", "ultra"}, "unknown effort ultra"},
 		{[]string{"--kind", "codex", "--effort", ""}, "unknown effort  (known: "}, // given empty: refused as Python (review B)
 	} {
@@ -134,7 +134,7 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 		name  string
 		flags []string
 	}{{"lane-x", []string{"--kind", "claude", "--effort", "xhigh"}},
-		{"lane-y", []string{"--kind", "pi", "--model", "openai-codex/gpt-6.1-sol:xhigh"}}, {"lane-c", []string{"--role", "coordinator"}}} {
+		{"lane-y", []string{"--kind", "pi", "--model", "openai-codex/gpt-6.2-sol:xhigh"}}, {"lane-c", []string{"--role", "coordinator"}}} {
 		if done := l.billingStart(test.name, raised, true, test.flags...); done.code != 0 {
 			t.Errorf("%v: %s", test.flags, done)
 		}
@@ -183,7 +183,7 @@ func billingChain(mode, listed string, entries ...string) string {
 		routes += "[[roles.review.routes]]\nkind = \"" + kind + "\"\nmodel = \"" + model + "\"\n\n"
 	}
 	return "[billing]\nmetered = \"" + mode + "\"\n" + listed + "\n" + routes +
-		"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.1-sol\"\neffort = \"medium\"\n"
+		"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n"
 }
 
 func TestAListedMeteredEntryIsTakenByTheWalkAndReportedWithItsBilling(t *testing.T) {

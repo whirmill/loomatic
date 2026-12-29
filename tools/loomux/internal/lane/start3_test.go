@@ -93,7 +93,7 @@ func TestEveryHarnessKindStartsWithItsLaneMarker(t *testing.T) {
 		args := l.cwdArgs(kind)
 		var extra []string
 		if kind == "pi" {
-			args, extra = append(args, "--model", "openai-codex/gpt-6.1-sol"), []string{"FAKE_SCREEN=pi"}
+			args, extra = append(args, "--model", "openai-codex/gpt-6.2-sol"), []string{"FAKE_SCREEN=pi"}
 		}
 		done := l.start("lane-"+kind, args, extra...)
 		typed := stringsOf(l.pane("lane-" + kind)["typed"])

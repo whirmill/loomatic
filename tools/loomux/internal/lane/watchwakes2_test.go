@@ -98,7 +98,7 @@ func TestRexEveryOutcomeWakesAWatchAtOnce(t *testing.T) {
 	}
 	settle("lane-blk", "block:Allow rm -rf build?", "Allow rm -rf build?", "claude")
 	settle("lane-res", "work:0.2:"+f.tmp+"/lane-res.md:RESULT: done", "ends with 'RESULT: done'", "claude")
-	if started := f.lane([]string{"start", "lane-fail", "--kind", "pi", "--model", "openai-codex/gpt-6.1-sol", "--cwd", f.cwd},
+	if started := f.lane([]string{"start", "lane-fail", "--kind", "pi", "--model", "openai-codex/gpt-6.2-sol", "--cwd", f.cwd},
 		"FAKE_AGENT_MODE=idle"); started.code != 0 {
 		t.Fatal(started, f.startEvidence("lane-fail"))
 	}
