@@ -71,7 +71,10 @@ if(process.env.PI_LANE_TOOLS_PROBE!==undefined){
  loader.packageManager.installParsedSource=async()=>{throw new Error('Offline validation: package installation blocked')};
  await loader.reload({projectTrusted:false});
  assert.deepEqual(loader.getExtensions().errors,[]);
- const runtime=await ModelRuntime.create({modelsPath:path.join(root,'models.json'),allowModelNetwork:false,refreshOnCreate:false});
+ // The probe reads the real agent dir: credentials read-only, the models cache never written, inference blocked (as below).
+ const probeCache=fs.existsSync(path.join(root,'models-store.json'))?read(path.join(root,'models-store.json')):{};
+ const runtime=await ModelRuntime.create({credentials:new ReadOnlyAuthStorage(path.join(root,'auth.json')),modelsPath:path.join(root,'models.json'),allowModelNetwork:false,refreshOnCreate:false,modelsStore:{read:async id=>probeCache[id]?structuredClone(probeCache[id]):undefined,write:async()=>{throw new Error('Cache write blocked')},delete:async()=>{throw new Error('Cache delete blocked')}}});
+ for(const key of ['stream','complete','streamSimple','completeSimple','streamDeferred','fetchDeferred','cancelDeferred','generateImages','classify'])runtime[key]=()=>{throw new Error('Inference blocked')};
  const {session}=await createAgentSession({cwd,agentDir:root,modelRuntime:runtime,settingsManager,sessionManager:SessionManager.inMemory(cwd),resourceLoader:loader,
   excludeTools:process.env.PI_LANE_TOOLS_PROBE.split(',').filter(Boolean)});
  let out;
