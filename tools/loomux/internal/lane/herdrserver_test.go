@@ -164,6 +164,30 @@ func herdrServerMain(args []string) int {
 		s.state["panes"] = append(anyList(s.state["panes"]), pane)
 		return s.out(map[string]any{"tab": map[string]any{"tab_id": pane["tab_id"]},
 			"root_pane": map[string]any{"pane_id": pane["pane_id"]}})
+	case group == "pane" && verb == "split":
+		anchor := s.pane(args[2])
+		if anchor == nil {
+			return s.fail("pane_not_found")
+		}
+		if os.Getenv("FAKE_SPLIT_FAILS") != "" {
+			return s.fail("injected_failure")
+		}
+		n := len(s.panes()) + 1
+		for s.pane(fmt.Sprintf("w1:p%d", n)) != nil {
+			n++
+		}
+		env := map[string]any{}
+		for index, word := range args[:len(args)-1] {
+			if word == "--env" {
+				key, value, _ := strings.Cut(args[index+1], "=")
+				env[key] = value
+			}
+		}
+		pane := map[string]any{"pane_id": fmt.Sprintf("w1:p%d", n), "tab_id": anchor["tab_id"],
+			"workspace_id": anchor["workspace_id"], "label": nil, "agent_session": map[string]any{}, "env": env,
+			"cwd": s.option("--cwd"), "anchor": args[2], "side": s.option("--direction"), "focused": !s.has("--no-focus")}
+		s.state["panes"] = append(anyList(s.state["panes"]), pane)
+		return s.out(map[string]any{"type": "pane_info", "pane": pane})
 	case group == "workspace" && verb == "list":
 		workspaces := anyList(s.state["workspaces"])
 		if len(workspaces) == 0 {

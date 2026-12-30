@@ -37,6 +37,7 @@ var (
 		{[]string{"ls"}, []string{"--json", "--short"}},
 		{[]string{"new"}, []string{"--window", "-c", "--env", "--interactive", "--keep-open", "--json"}},
 		{[]string{"window", "new"}, []string{"-s", "-c", "--env", "--focus", "--interactive", "--keep-open", "--json"}},
+		{[]string{"split"}, []string{"-b", "--split", "-s", "--label", "-c", "--env", "--focus", "--interactive", "--json"}},
 		{[]string{"window", "ls"}, []string{"-s", "--json", "--short"}},
 		{[]string{"block", "ls"}, []string{"-s", "--json", "--short"}},
 		{[]string{"block", "inspect"}, []string{"--json"}},

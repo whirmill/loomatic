@@ -52,7 +52,7 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
 `--effort`):
 
 - **Placement.** A task-owned tab (a window on Rex) in the coordinator's workspace, named after the branch slug, without
-  focus. Never type into a user's session; arrange panes only when the user asks.
+  focus; an [advisor](#advisors) opens beside the coordinator's pane instead. Never type into a user's session; arrange panes only when the user asks.
 - **Unique names.** A name with a start record, or a live agent of that name, is refused; the record is created
   exclusively and a failed start removes only what it created. A remote lane's name is unique on both machines.
 - **Lane marker.** `LOOMATIC_LANE` and `LOOMATIC_LANE_GENERATION` go into the lane's environment; hooks, `loomux-job`,
@@ -1221,6 +1221,14 @@ topologies:
 
 What holds:
 
+- **Where an advisor opens** (#640, owner). A coordinator's first advisor is a pane split right of the coordinator's own
+  (the one that ran `lane start`); each further one is split below that coordinator's newest advisor whose pane is
+  still there, so they stack in one column, and once none is left the next is the first again. The focus stays where it
+  was. It shares the coordinator's tab (a window on Rex): its record and `lane start` name that tab, whose label stays,
+  and `lane close` closes the advisor's pane alone. It opens in a tab of its own, as every other lane does, where there
+  is no pane to anchor on: a start on another machine, one outside Rex and Herdr, or one with `--workspace` naming
+  another workspace than the coordinator's (an advisor there is no part of the column either). A split that fails fails
+  the start, with no tab instead.
 - **In an advisor lane's pane** lane runs only `status`, `read`, `result`, `checkpoints`, `route`, `locate`, `help` and
   `checkpoint`; the rest is refused (a role check, not a boundary). Its `lane status` lists its coordinator's lanes,
   forwarded and nested ones included, as that coordinator was told them, with no warnings and nothing written (`--all`:
@@ -1746,7 +1754,7 @@ lane <lane>"). What differs is a declared capability ([loomux.md](loomux.md#capa
 ### lane on Rex
 
 A Rex session is the workspace, a window the tab, a block the pane. The lane's window gets its environment from `rex
-window new --env` and runs the lane runner (`loomux --as=lane-runner`), which waits for the start record, runs the harness in the
+window new --env` (an [advisor's](#advisors) block from `rex split --env`) and runs the lane runner (`loomux --as=lane-runner`), which waits for the start record, runs the harness in the
 foreground and then execs the login shell, so the block stays. Harnesses report their state (OSC 7501; Claude `blocked`
 with the dialog's kind and text, Pi `error` with the provider's message), followed on `rex events`; only root records
 decide, and without a report the screen and processes do (`gone`, `blocked` on a known startup dialog, else `unknown`).

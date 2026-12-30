@@ -43,6 +43,7 @@ type fakeLane struct {
 	onWaitState    func(target string, until []string, timeoutMS int) (string, string)
 	onPanes        func() []*jsonvalue.Object // Panes' rows, as a test writes them (malformed ones included)
 	onEvents       func(panes []string) (provider.EventStream, error)
+	splitFails     bool // SplitLane fails
 	virtual        bool // on a virtual engine: its streams' Next waits on the bubble's clock (waitingStream)
 
 	// mu is the fake's one lock (#517, #519): a background run reads and writes the fake's state (its panes, their
@@ -193,7 +194,8 @@ func (f *fakeLane) Panes(timeout *float64) ([]*jsonvalue.Object, error) {
 	defer f.mu.Unlock()
 	var out []*jsonvalue.Object
 	for _, id := range f.Order {
-		row := jsonvalue.NewObject("pane_id", id, "label", f.Provider.Panes[id].Label)
+		row := jsonvalue.NewObject("pane_id", id, "label", f.Provider.Panes[id].Label, "workspace_id",
+			f.Provider.Panes[id].Workspace)
 		if id == f.Own && f.ownSession != "" {
 			row.Set("agent_session", jsonvalue.NewObject("value", f.ownSession))
 		}
@@ -419,6 +421,40 @@ func (f *fakeLane) OpenLane(name, workspace, cwd string, created *jsonvalue.Obje
 		})
 	}
 	return jsonvalue.NewObject("tab", jsonvalue.NewObject("tab_id", "tab-"+pane), "root_pane", jsonvalue.NewObject("pane_id", pane)), nil
+}
+
+// SplitLane is the lane's pane on side of anchor, in anchor's tab.
+func (f *fakeLane) SplitLane(name, anchor, side, workspace, cwd string, env [][2]string, argv []string,
+	generation string) (*jsonvalue.Object, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("split_lane", name, side, anchor)
+	if f.splitFails {
+		return nil, provider.Coded("fake split failed (injected_failure)", "injected_failure")
+	}
+	beside, ok := f.Provider.Panes[anchor]
+	if !ok || beside.Workspace != workspace {
+		return nil, provider.Coded("no fake pane "+anchor+" in "+workspace, "pane_not_found")
+	}
+	pane := f.Provider.AddPane(name, workspace, func(found *fakes.Pane) {
+		if f.opened != nil {
+			f.opened(found)
+		}
+		found.Argv, found.Cwd, found.Anchor, found.Side = append([]string{}, argv...), cwd, anchor, side
+		for _, pair := range env {
+			found.Env[pair[0]] = pair[1]
+		}
+	})
+	return jsonvalue.NewObject("tab", jsonvalue.NewObject("tab_id", f.tabOf(pane)), "root_pane",
+		jsonvalue.NewObject("pane_id", pane)), nil
+}
+
+// tabOf is the tab holding pane: its own, or that of the pane it was split from; its callers hold mu.
+func (f *fakeLane) tabOf(pane string) string {
+	for found := f.Provider.Panes[pane]; found != nil && found.Anchor != ""; found = f.Provider.Panes[pane] {
+		pane = found.Anchor
+	}
+	return "tab-" + pane
 }
 
 func (f *fakeLane) StartAgent(name, kind, pane string, env [][2]string, argv []string) error {

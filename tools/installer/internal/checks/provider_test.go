@@ -101,7 +101,7 @@ func herdrHelp() string {
 	for _, flag := range flags {
 		help.WriteString(flag + " <X>\n  possible values: " + strings.Join(values, ", ") + "\n\n")
 	}
-	for _, usage := range []string{"pane send-text", "pane send-keys", "pane read"} {
+	for _, usage := range []string{"pane send-text", "pane send-keys", "pane read", "pane split"} {
 		help.WriteString(HerdrUsage[usage] + "\n\n")
 	}
 	return help.String()
@@ -352,8 +352,12 @@ func TestTheKindsLanesStartIncludeAntigravity(t *testing.T) {
 func TestTheHerdrProvidersInputCommandsArePinnedToTheirUsage(t *testing.T) {
 	if HerdrUsage["pane send-text"] != "Usage: herdr pane send-text <PANE_ID> <TEXT>" ||
 		HerdrUsage["pane send-keys"] != "Usage: herdr pane send-keys <PANE_ID> <KEY>..." ||
-		HerdrUsage["pane read"] != "Usage: herdr pane read [OPTIONS] <PANE_ID>" || len(HerdrUsage) != 3 {
+		HerdrUsage["pane read"] != "Usage: herdr pane read [OPTIONS] <PANE_ID>" ||
+		HerdrUsage["pane split"] != "Usage: herdr pane split [OPTIONS] [PANE_ID]" || len(HerdrUsage) != 4 {
 		t.Fatalf("%v", HerdrUsage)
+	}
+	if got := HerdrValues[4]; got.Verb != "split" || got.Flag != "--direction" || !slices.Equal(got.Values, []string{"right", "down"}) {
+		t.Fatalf("lane splits an advisor's pane right or down (#640): %v", got)
 	}
 	f := newHerdrFixture(t)
 	f.status(t, false, true)
@@ -375,7 +379,7 @@ func TestTheHerdrProvidersInputCommandsArePinnedToTheirUsage(t *testing.T) {
 func TestTheWorkspaceTabAgentAndSessionCommandsTheHelpersCallAreChecked(t *testing.T) {
 	expected := map[string][]string{"workspace create": {"--label", "--cwd", "--env", "--no-focus"}, "workspace list": nil,
 		"tab create": {"--workspace", "--label", "--cwd", "--env", "--no-focus"}, "tab focus": nil, "agent rename": nil,
-		"agent send-keys": nil, "session list": {"--json"}}
+		"pane split": {"--direction", "--cwd", "--env", "--no-focus"}, "agent send-keys": nil, "session list": {"--json"}}
 	for command, flags := range expected {
 		found := false
 		for _, entry := range HerdrCLI {
