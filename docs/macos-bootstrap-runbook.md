@@ -17,7 +17,7 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    `--components` adds them.
 2. Installs through Homebrew (`brew bundle` with `installer/Brewfile`): `git` and `zsh` (the default git
    and zsh components) and, on a machine that chose Rex, Rex.app's cask (the rex component; an existing app is
-   adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `coreutils` with `brew bundle`,
+   adopted), and what the harnesses bring (the `agent-shell` component's toolbelt: `coreutils`, `gawk`, `gnu-sed` (`gsed`) and `flock` with `brew bundle`,
    every other tool from `installer/mise.toml` (#249), and `yamllint`, an exact pin in `installer/uv-tools.toml`, never
    Homebrew). The Herdr TUI is no dependency: an explicit
    install puts it in from `installer/mise.toml` with the `herdr` component, on a machine that chose Herdr (one backend

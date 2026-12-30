@@ -11,7 +11,7 @@ change made there.
 1. Runs no package manager and no sudo: it checks the distro packages of the selection, the defaults' `git` and `zsh`
    (the git and zsh components) and what the harnesses bring: the `agent-shell` component's toolbelt from the package
    lists (uv, yq, ast-grep, glab, shellcheck, shfmt, actionlint, ripgrep, fd, fzf, jq and gh from
-   `installer/mise.toml`, #249; the distro package `coreutils`, checked, with its `sudo pacman -S` named when
+   `installer/mise.toml`, #249; the distro packages `coreutils`, `gawk`, `sed` and `util-linux` (flock), checked, with its `sudo pacman -S` named when
    missing; yamllint from `installer/uv-tools.toml`) and Worktrunk (`wt`, from `installer/mise.toml`).
    The Herdr TUI and the pinned `rex` server binary ([Rex server](#rex-server-linux-only)) come from
    `installer/mise.toml` too, with the `herdr` or `rex` component: the machine's one backend

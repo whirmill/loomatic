@@ -26,16 +26,16 @@ exclude-newer = "2026-12-09T00:00:00Z"
 with = ["pip==26.3"]
 
 [tools.ty]
-package = "ty==1.4.0"
+package = "ty==1.5.0"
 python = "3.13"
-# The day after 1.4.0 reached PyPI (2026-12-10T21:25Z); ty has no runtime dependencies.
-exclude-newer = "2026-12-11T00:00:00Z"
+# The day after 1.5.0 reached PyPI (2026-12-17T10:20Z); ty has no runtime dependencies.
+exclude-newer = "2026-12-18T00:00:00Z"
 
 [tools.ruff]
-package = "ruff==0.17.7"
+package = "ruff==0.17.8"
 python = "3.13"
-# The day after 0.17.7 reached PyPI (2026-12-10T16:21Z); ruff has no runtime dependencies.
-exclude-newer = "2026-12-11T00:00:00Z"
+# The day after 0.17.8 reached PyPI (2026-12-17T17:07Z); ruff has no runtime dependencies.
+exclude-newer = "2026-12-18T00:00:00Z"
 
 [tools.yamllint]
 package = "yamllint==1.38.0"
@@ -44,14 +44,14 @@ python = "3.13"
 exclude-newer = "2026-01-14T00:00:00Z"
 
 [tools.semgrep]
-package = "semgrep==1.186.0"
+package = "semgrep==1.190.0"
 python = "3.13"
-# The day after 1.186.0 reached PyPI (2026-11-18T00:22Z); the former manifest pin resolved its dependencies unbounded.
-exclude-newer = "2026-11-19T00:00:00Z"
+# The day after 1.190.0 reached PyPI (2026-12-17T19:23Z); the former manifest pin resolved its dependencies unbounded.
+exclude-newer = "2026-12-18T00:00:00Z"
 
-# A standalone system monitor (the toolkit's, #249: in place of btop); nothing in Loomatic runs it. The day after 5.0.0
-# reached PyPI (2026-12-05T10:09Z).
+# A standalone system monitor (the toolkit's, #249: in place of btop); nothing in Loomatic runs it. The day after 5.0.1
+# reached PyPI (2026-12-24T17:31Z).
 [tools.glances]
-package = "glances==5.0.0"
+package = "glances==5.0.1"
 python = "3.13"
-exclude-newer = "2026-12-06T00:00:00Z"
+exclude-newer = "2026-12-25T00:00:00Z"

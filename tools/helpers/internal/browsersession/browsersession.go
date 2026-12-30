@@ -29,7 +29,7 @@ import (
 const Description = "Run one explicitly named Playwright CLI session with finite idle expiry."
 
 // Pin is the playwright-cli version this isolated-config adapter is verified with (installer/mise.toml pins it).
-const Pin = "0.1.25"
+const Pin = "0.1.27"
 
 // DefaultIdleTimeoutMS is the session's idle expiry unless --idle-timeout-ms says otherwise.
 const DefaultIdleTimeoutMS = 600000

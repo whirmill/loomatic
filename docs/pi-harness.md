@@ -41,7 +41,7 @@ and Linux alike `~/.local/bin/pi` is a managed shim that runs Pi's `cli.js` on t
 startup, with `PI_SKIP_VERSION_CHECK=1` since Pi never updates itself here. A different `~/.local/bin/pi` (a hand-placed
 copy, a former npm link) moves to the run's backup; an earlier managed shim (nvm's Node) is rewritten in place. A
 Homebrew `pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed and shadowed. `pi install` of the pinned
-extensions and the local packages' `npm ci` run with that Node's npm first on `PATH`. Worktrunk 0.84.0, the agent toolbelt (the `agent-shell` component pi implies) and pinned npm packages. Transitive
+extensions and the local packages' `npm ci` run with that Node's npm first on `PATH`. Worktrunk 0.85.1, the agent toolbelt (the `agent-shell` component pi implies) and pinned npm packages. Transitive
 npm resolution is not byte-identical across dates; do not pi update blindly.
 Configuration-only sync installs no package. Runtime rules live in
 ~/.pi/agent/AGENTS.md, rendered from `contracts/`; it absorbed the former

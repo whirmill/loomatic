@@ -6,6 +6,11 @@
 # --adopt).
 brew "mise"
 brew "coreutils"
+# The tools macOS lacks beside coreutils (the agent toolbelt, #638), under their own names: GNU awk as gawk (strtonum,
+# gensub; its awk link is left out on macOS), GNU sed as gsed and flock(1), so none shadows the system awk or sed.
+brew "gawk"
+brew "gnu-sed"
+brew "flock"
 brew "git"
 brew "zsh"
 # Rex.app (the rex component; it updates itself). Skipped while Homebrew has rex-app@snapshot, which conflicts with it.

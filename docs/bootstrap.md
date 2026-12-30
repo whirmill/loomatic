@@ -521,8 +521,8 @@ and Linux, with the machine's backend, `rex` or `herdr` ([one backend per machin
 
 Every harness component implies `agent-shell` (the manifest's `implies`; an install says so in one `Implied
 components` line): the agent toolbelt every root contract names, packages only: the search tools (`ripgrep fd jq fzf
-gh`), the shell tools (`uv yq shellcheck shfmt actionlint ast-grep glab`) and the implementation skill's focused checks
-(`timeout yamllint`). Validation refuses an `implies` cycle and an implied component that is not of the `dependencies`
+gh`), the shell tools (`uv yq shellcheck shfmt actionlint ast-grep glab`) the implementation skill's focused checks
+(`timeout yamllint`) and `gawk`, GNU sed and `flock` (#638; on macOS `gawk`, `gsed` and `flock`). Validation refuses an `implies` cycle and an implied component that is not of the `dependencies`
 kind. A configuration-only sync keeps an implied component the home already has (`Implied components: also keeping`)
 and installs none it lacks (`Configuration only: implied components not installed`).
 
@@ -574,7 +574,7 @@ Install notes the [inventory](package-sources.md#inventory) does not show:
   through shell startup. An old `~/.nvm` and `npm install -g --prefix ~/.local` copies of Pi and the Playwright CLI stay:
   the explicit install that moves the shims off them (`install --yes --components pi,browser-debug`) names their `rm -rf`.
 - On macOS `timeout` is Homebrew `coreutils`, linked unprefixed (only the tools macOS has are g-prefixed; `gnubin` stays
-  off `PATH`).
+  off `PATH`); `gawk`, `gsed` and `flock` come from Homebrew under those names, so the system `awk` and `sed` stay first.
 - `check_agent_shell_tools.py` probes the toolbelt's pins as floors: a newer copy of your own first on `PATH` passes.
   ruff, Semgrep and the toolkit come as CLIs only: no hook, CI job or project configuration.
 - `installer/sync check check_stale_paths` lists the missing absolute paths your own configuration still names after
@@ -704,7 +704,7 @@ starts/restarts Rex or Herdr; logins stay user-owned.
 
 ### Pinned harnesses
 
-Claude Code 2.1.358, Codex 0.180.0, Pi 1.12.0, Antigravity CLI (agy) 1.6.1 and Worktrunk 0.84.0 are exact pins, the
+Claude Code 2.1.358, Codex 0.180.0, Pi 1.12.0, Antigravity CLI (agy) 1.6.1 and Worktrunk 0.85.1 are exact pins, the
 same on macOS and Linux, always from the pinned official artifacts with self-updates off, so every machine runs the same
 versions. Claude Code, Codex, agy and Worktrunk (`aqua:max-sixty/worktrunk`, with the `worktrunk` component and every
 harness) come from `installer/mise.toml`: an explicit install runs `mise install --locked`, each archive checked against

@@ -237,7 +237,7 @@ func TestMainRunsTheOwnedSession(t *testing.T) {
 	}
 	os.Remove(log)
 	code, stderr = run(append(environ, "FAKE_VERSION=0.1.24"), "--session", "task-abc", "open")
-	if code != 2 || !strings.Contains(stderr, "requires playwright-cli 0.1.25") {
+	if code != 2 || !strings.Contains(stderr, "requires playwright-cli 0.1.27") {
 		t.Errorf("pin mismatch: exit %d, %q", code, stderr)
 	}
 	code, stderr = run(environ, "--session", "task-abc", "attach", "chrome")
