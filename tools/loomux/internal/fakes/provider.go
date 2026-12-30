@@ -42,6 +42,8 @@ type Pane struct {
 	Busy      bool              `json:"busy"`
 	Instance  int               `json:"instance"`
 	Stamp     *float64          `json:"stamp"`
+	Anchor    string            `json:"anchor"` // the pane it was split from, in whose tab it is ("": a tab of its own)
+	Side      string            `json:"side"`   // the side of Anchor it opened on: "right" or "below"
 }
 
 // Notice is one notification: title, body, sound, here, whole.

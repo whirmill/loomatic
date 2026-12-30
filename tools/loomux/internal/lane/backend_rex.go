@@ -363,7 +363,8 @@ func (r *RexBackend) panes(timeout *float64, strict bool) ([]*jsonvalue.Object, 
 			return nil, rexError("rex block ls answered without a block list", 1, "")
 		}
 		for _, row := range objects(found.Value("blocks")) {
-			rows = append(rows, jsonvalue.NewObject("pane_id", row.Value("block_id"), "label", row.Value("label")))
+			rows = append(rows, jsonvalue.NewObject("pane_id", row.Value("block_id"), "label", row.Value("label"),
+				"workspace_id", session.Value("session_id")))
 		}
 	}
 	return rows, nil
@@ -832,9 +833,8 @@ func withPair(env [][2]string, key, value string) [][2]string {
 	return append(out, [2]string{key, value})
 }
 
-// OpenLane is the lane's window (labeled after the lane) running the lane runner.
-func (r *RexBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
-	argv []string, generation string) (*jsonvalue.Object, error) {
+// runnerCommand is the end of the rex call that opens a lane's block: its --env flags, then the lane runner's command.
+func runnerCommand(name, cwd string, env [][2]string, argv []string, generation string) ([]string, error) {
 	env = withPair(env, shared.LaneVar+"_GENERATION", generation) // {**env, ...}: once, in its place
 	var forward [][2]string
 	constants, marker := os.Getenv(shared.TestConstants), os.Getenv(shared.TestMarker)
@@ -862,12 +862,49 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Ob
 			flags = append(flags, "--env", pair[0]+"="+pair[1])
 		}
 	}
-	command := append(append([]string{"--"}, runnerArgv()...), name, "--generation", generation, "--cwd", cwd, "--")
-	command = append(command, argv...)
+	command := append(append(append(flags, "--"), runnerArgv()...), name, "--generation", generation, "--cwd", cwd, "--")
+	return append(command, argv...), nil
+}
+
+// SplitLane is the lane's block beside anchor, labeled after the lane, running the lane runner. rex split names no window:
+// the block's own is asked for.
+func (r *RexBackend) SplitLane(name, anchor, side, workspace, cwd string, env [][2]string, argv []string,
+	generation string) (*jsonvalue.Object, error) {
+	command, err := runnerCommand(name, cwd, env, argv, generation)
+	if err != nil {
+		return nil, err
+	}
+	made, err := RexJSON(0, false, append([]string{"split", "-b", anchor, "--split", side, "-s", workspace, "--label", name,
+		"-c", cwd, "--focus=false", "--interactive", "--json"}, command...)...)
+	if err != nil {
+		return nil, err
+	}
+	block := ""
+	if ids, _ := jsonvalue.List(made.Value("block_ids")); len(ids) > 0 {
+		block, _ = ids[0].(string)
+	}
+	if block == "" {
+		return nil, Fail("rex split returned no block")
+	}
+	info, err := RexJSON(0, false, "block", "inspect", block, "--json")
+	if err != nil {
+		RexRun([]string{"block", "close", block}, 0, false, "", nil)
+		return nil, err
+	}
+	return jsonvalue.NewObject("tab", jsonvalue.NewObject("tab_id", info.Object("block").Value("window_id")), "root_pane",
+		jsonvalue.NewObject("pane_id", block)), nil
+}
+
+// OpenLane is the lane's window (labeled after the lane) running the lane runner.
+func (r *RexBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
+	argv []string, generation string) (*jsonvalue.Object, error) {
+	command, err := runnerCommand(name, cwd, env, argv, generation)
+	if err != nil {
+		return nil, err
+	}
 	var opened *jsonvalue.Object
 	if session := jsonvalue.Str(created.Value("create_session")); created.Truthy("create_session") {
-		args := append(append([]string{"new", session, "--window", name, "-c", cwd, "--interactive", "--json"},
-			flags...), command...)
+		args := append([]string{"new", session, "--window", name, "-c", cwd, "--interactive", "--json"}, command...)
 		made, err := RexJSON(0, false, args...)
 		if err != nil {
 			return nil, err
@@ -880,9 +917,8 @@ func (r *RexBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Ob
 		opened = jsonvalue.NewObject("window_id", first.Value("window_id"), "block_ids", first.Value("block_ids"),
 			"session_id", made.Value("session_id"))
 	} else {
-		args := append(append([]string{"window", "new", name, "-s", workspace, "-c", cwd, "--focus=false",
-			"--interactive", "--json"}, flags...), command...)
-		var err error
+		args := append([]string{"window", "new", name, "-s", workspace, "-c", cwd, "--focus=false", "--interactive",
+			"--json"}, command...)
 		if opened, err = RexJSON(0, false, args...); err != nil {
 			return nil, err
 		}

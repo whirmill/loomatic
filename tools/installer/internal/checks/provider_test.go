@@ -375,7 +375,7 @@ func TestTheHerdrProvidersInputCommandsArePinnedToTheirUsage(t *testing.T) {
 func TestTheWorkspaceTabAgentAndSessionCommandsTheHelpersCallAreChecked(t *testing.T) {
 	expected := map[string][]string{"workspace create": {"--label", "--cwd", "--env", "--no-focus"}, "workspace list": nil,
 		"tab create": {"--workspace", "--label", "--cwd", "--env", "--no-focus"}, "tab focus": nil, "agent rename": nil,
-		"agent send-keys": nil, "session list": {"--json"}}
+		"pane split": {"--direction", "--cwd", "--env", "--no-focus"}, "agent send-keys": nil, "session list": {"--json"}}
 	for command, flags := range expected {
 		found := false
 		for _, entry := range HerdrCLI {

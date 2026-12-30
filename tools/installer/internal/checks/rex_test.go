@@ -275,6 +275,7 @@ func TestAnAccessOnlyHomeWithoutTheMuxComponentPasses(t *testing.T) {
 
 func TestAFlagTheHelpersPassLostFromItsHelpFails(t *testing.T) {
 	expectRex(t, runRexCheck(t, map[string]string{"FAKE_REX_LOST": "--unwrap"}), 1, "rex capture lost --unwrap")
+	expectRex(t, runRexCheck(t, map[string]string{"FAKE_REX_LOST": "--split"}), 1, "rex split lost --split") // #640
 }
 
 func TestTheEnvAndKeepOpenFlagsOfNewBlocksAreChecked(t *testing.T) {

@@ -41,7 +41,7 @@ func waitGate(doneVar, releaseVar string) {
 }
 
 // lockedHerdrMain is LOCKED_HERDR_WRAPPER: the fake Herdr behind an exclusive flock of its state, with
-// FAKE_TAB_DELAY_S and the tab-create and agent-get gates.
+// FAKE_TAB_DELAY_S (of a tab create and a pane split) and the tab-create and agent-get gates.
 func lockedHerdrMain(args []string) int {
 	switch {
 	case prefixed(args, "tab", "create"):
@@ -50,6 +50,9 @@ func lockedHerdrMain(args []string) int {
 			time.Sleep(time.Duration(delay * float64(time.Second)))
 		}
 		waitGate("FAKE_TAB_GATE_DONE", "FAKE_TAB_GATE_RELEASE")
+	case prefixed(args, "pane", "split"):
+		// sleep fake: the fake herdr's scripted slow pane split (FAKE_TAB_DELAY_S)
+		time.Sleep(time.Duration(envSeconds("FAKE_TAB_DELAY_S") * float64(time.Second)))
 	case prefixed(args, "agent", "get"):
 		if target := os.Getenv("FAKE_AGENT_GET_GATE_NAME"); target == "" || (len(args) > 2 && args[2] == target) {
 			waitGate("FAKE_AGENT_GET_GATE_DONE", "FAKE_AGENT_GET_GATE_RELEASE")

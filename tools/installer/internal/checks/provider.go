@@ -65,6 +65,7 @@ var HerdrCLI = []struct {
 	{[]string{"workspace", "create"}, []string{"--label", "--cwd", "--env", "--no-focus"}},
 	{[]string{"workspace", "list"}, nil},
 	{[]string{"tab", "create"}, []string{"--workspace", "--label", "--cwd", "--env", "--no-focus"}},
+	{[]string{"pane", "split"}, []string{"--direction", "--cwd", "--env", "--no-focus"}},
 	{[]string{"tab", "list"}, []string{"--workspace"}},
 	{[]string{"tab", "rename"}, nil},
 	{[]string{"tab", "focus"}, nil},

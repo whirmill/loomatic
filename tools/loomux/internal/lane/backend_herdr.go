@@ -652,6 +652,38 @@ func (h *HerdrBackend) ShellPID(pane string, timeout *float64) (int, error) {
 	return int(number), nil
 }
 
+// markFlags is the lane marker as a new pane's --env flag (StartAgent exports the rest in its shell).
+func markFlags(env [][2]string) []string {
+	var flags []string
+	for _, pair := range env {
+		if pair[0] == laneMarkKeys[0] {
+			flags = append(flags, "--env", pair[0]+"="+pair[1])
+		}
+	}
+	return flags
+}
+
+// SplitLane is the lane's pane beside anchor, labeled after the lane; the tab keeps its label.
+func (h *HerdrBackend) SplitLane(name, anchor, side, workspace, cwd string, env [][2]string, argv []string,
+	generation string) (*jsonvalue.Object, error) {
+	direction := map[string]string{SplitRight: "right", SplitBelow: "down"}[side]
+	args := append([]string{"pane", "split", anchor, "--direction", direction, "--cwd", cwd}, markFlags(env)...)
+	made, err := HerdrJSON(nil, append(args, "--no-focus")...)
+	if err != nil {
+		return nil, err
+	}
+	pane, _ := made.Object("pane").Value("pane_id").(string)
+	if pane == "" {
+		return nil, Fail("herdr pane split returned no pane")
+	}
+	if _, err := HerdrJSON(nil, "pane", "rename", pane, name); err != nil {
+		h.CloseLane(pane)
+		return nil, err
+	}
+	return jsonvalue.NewObject("tab", jsonvalue.NewObject("tab_id", made.Object("pane").Value("tab_id")), "root_pane",
+		jsonvalue.NewObject("pane_id", pane)), nil
+}
+
 // OpenLane is the lane's tab and pane, labeled after the lane.
 func (h *HerdrBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string,
 	argv []string, generation string) (*jsonvalue.Object, error) {
@@ -668,12 +700,7 @@ func (h *HerdrBackend) OpenLane(name, workspace, cwd string, created *jsonvalue.
 			}
 		}
 	} else {
-		args := []string{"tab", "create", "--workspace", workspace, "--label", name, "--cwd", cwd}
-		for _, pair := range env {
-			if pair[0] == laneMarkKeys[0] {
-				args = append(args, "--env", pair[0]+"="+pair[1])
-			}
-		}
+		args := append([]string{"tab", "create", "--workspace", workspace, "--label", name, "--cwd", cwd}, markFlags(env)...)
 		var err error
 		if created, err = HerdrJSON(nil, append(args, "--no-focus")...); err != nil {
 			return nil, err
