@@ -2,7 +2,7 @@
 
 The package lists (`installer/Brewfile`, `installer/Brewfile.optional`, `installer/linux-packages.txt`,
 `installer/mise.toml` with `installer/mise.lock` and its npm sidecars, `installer/uv-tools.toml`) and the steps that
-read them: one inventory row per managed package (86), its source per platform and profile, the rules behind each
+read them: one inventory row per managed package (89), its source per platform and profile, the rules behind each
 choice, and the manual prerequisites in bootstrap order. No component has an installer of its own any more, and the
 manifest refuses one; `tools/installer/internal/pkglists/table_test.go` holds the lists to this inventory. The pins, the default
 and opt-in split and the platforms checked (macOS, and Arch-family Linux for the distro packages) are the author's
@@ -350,8 +350,8 @@ The archive, `download-binary` and `gh-release` fallbacks that covered missing o
 (F9), and no apt or dnf package list is shipped untested. Since #249 the tools those fallbacks covered (Neovim, the
 tree-sitter CLI, gh, lazygit, marksman, lua-language-server) are `installer/mise.toml` keys, installed by `mise install
 --locked` on any Linux with mise; what such a host still maps by hand to its own package names is the rest of
-`installer/linux-packages.txt` (git, zsh, curl, make, unzip, tar, tree, pv, procps, a C compiler, the database
-clients), which the installer names when pacman is missing.
+`installer/linux-packages.txt` (git, zsh, curl, coreutils, gawk, sed, util-linux, make, unzip, tar, tree, pv, procps, a C
+compiler, the database clients), which the installer names when pacman is missing.
 
 ### access-only (a no-root Linux host)
 

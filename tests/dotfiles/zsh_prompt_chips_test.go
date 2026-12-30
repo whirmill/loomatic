@@ -225,8 +225,12 @@ func TestPromptSettings(t *testing.T) {
 		// p10k's ↵, which the font lacks.
 		"STATUS_ERROR": "true", "STATUS_VERBOSE_SIGNAME": "false", "CARRIAGE_RETURN_ICON": "\U000F1398",
 		"STATUS_ERROR_SIGNAL_CARRIAGE_RETURN_ICON": "\U000F0241",
-		"TIME_UPDATE_ON_COMMAND": "true", "BACKGROUND_JOBS_VERBOSE": "true", "KUBECONTEXT_SHORTEN": "gke eks",
-		"FLUTTER_ICON": "\uE7DD", "TODO_ICON": "\U000F0135",
+		"TIME_UPDATE_ON_COMMAND":                   "true", "BACKGROUND_JOBS_VERBOSE": "true",
+		// GKE and EKS by their cluster's name, the namespace kept (KUBECONTEXT_SHORTEN would drop it)
+		"KUBECONTEXT_CONTENT_EXPANSION": "${P9K_KUBECONTEXT_CLOUD_CLUSTER:-${P9K_KUBECONTEXT_NAME}}" +
+			"${${:-/$P9K_KUBECONTEXT_NAMESPACE}:#/(default|$P9K_KUBECONTEXT_NAME)}",
+		"FLUTTER_ICON": "\uE7DD", "TODO_ICON": "\U000F0135", "GRADLE_ICON": "\uE7F2", "KOTLIN_ICON": "\uE81B",
+		"PNPM_ICON": "\uE865", "YARN_ICON": "\uE8EC", "HELM_ICON": "\uE7FB", "KUBECTL_ICON": "\U000F10FE",
 	}
 	for name, value := range want {
 		if got, set := parameters[name]; !set || got != value {
@@ -236,7 +240,8 @@ func TestPromptSettings(t *testing.T) {
 	if right := parameters["RIGHT_PROMPT_ELEMENTS"]; !strings.HasPrefix(right, "status command_execution_time mise ") {
 		t.Errorf("mise does not follow command_execution_time: %s", right)
 	}
-	for _, name := range []string{"TIME_SUFFIX", "PROMPT_CHAR_OK_VIVIS_CONTENT_EXPANSION", "PROMPT_CHAR_OK_VIOWR_CONTENT_EXPANSION"} {
+	for _, name := range []string{"TIME_SUFFIX", "PROMPT_CHAR_OK_VIVIS_CONTENT_EXPANSION", "PROMPT_CHAR_OK_VIOWR_CONTENT_EXPANSION",
+		"KUBECONTEXT_SHORTEN"} {
 		if value, set := parameters[name]; set {
 			t.Errorf("%s is set, to %q", name, value)
 		}
@@ -335,6 +340,23 @@ func TestPromptMiseSegments(t *testing.T) {
 	}
 	if !slices.Equal(calls, []string{"offline=1 ls --current --no-global --no-truncate"}) {
 		t.Errorf("mise calls: %q", calls)
+	}
+}
+
+// The mise tools with an icon of their own: each is in _prompt_mise_icons (else the segment shows its name) and the ones
+// set in the file have their glyph (#638: maven, gradle, kotlin, pnpm, yarn, helm, kubectl).
+func TestPromptMiseIcons(t *testing.T) {
+	icons := strings.Fields(promptShell(t, tempRoot(t), `print -r -- $_prompt_mise_icons`))
+	for _, name := range []string{"NODE", "JAVA", "DENO", "BUN", "FLUTTER", "MAVEN", "GRADLE", "KOTLIN", "PNPM", "YARN", "HELM", "KUBECTL"} {
+		if !slices.Contains(icons, name) {
+			t.Errorf("%s is not in _prompt_mise_icons %v", name, icons)
+		}
+	}
+	parameters := promptParameters(t)
+	for _, name := range []string{"MAVEN", "GRADLE", "KOTLIN", "PNPM", "YARN", "HELM", "KUBECTL", "FLUTTER"} {
+		if parameters[name+"_ICON"] == "" {
+			t.Errorf("%s_ICON is not set", name)
+		}
 	}
 }
 

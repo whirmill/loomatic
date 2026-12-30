@@ -6,8 +6,8 @@
 # --adopt).
 brew "mise"
 brew "coreutils"
-# The GNU tools macOS lacks beside coreutils (the agent toolbelt, #638), under their own names: gawk (strtonum,
-# gensub; its awk link is left out on macOS), gsed and flock, so none shadows the system awk or sed.
+# The tools macOS lacks beside coreutils (the agent toolbelt, #638), under their own names: GNU awk as gawk (strtonum,
+# gensub; its awk link is left out on macOS), GNU sed as gsed and flock(1), so none shadows the system awk or sed.
 brew "gawk"
 brew "gnu-sed"
 brew "flock"

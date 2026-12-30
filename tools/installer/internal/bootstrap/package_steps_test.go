@@ -538,7 +538,7 @@ func TestASystemCopyStaysBehindMisesLinkAndTheLogNamesItsRemoval(t *testing.T) {
 	}
 }
 
-// On macOS the toolbelt is mise's too (#249): the Brewfile brings only mise, coreutils and the GNU gawk, sed and flock
+// On macOS the toolbelt is mise's too (#249): the Brewfile brings only mise, coreutils and the gawk, GNU sed and flock
 // macOS lacks (#638), and mise installs every toolbelt key with the harness CLI, at the same pins as on Linux.
 func TestMacosInstallsTheAgentToolbeltFromMise(t *testing.T) {
 	m := newStepMachine(t)

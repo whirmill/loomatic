@@ -283,8 +283,9 @@
 
   # cloud chips: only while typing a command that uses them (p10k's wizard lists, with argocd and kustomize)
   typeset -g POWERLEVEL9K_KUBECONTEXT_SHOW_ON_COMMAND='kubectl|helm|kubens|kubectx|oc|istioctl|kogito|k9s|helmfile|flux|fluxctl|stern|kubeseal|skaffold|kubent|kubecolor|cmctl|sparkctl|argocd|kustomize'
-  # GKE and EKS contexts by their cluster's name alone
-  typeset -g POWERLEVEL9K_KUBECONTEXT_SHORTEN=(gke eks)
+  # GKE and EKS contexts by their cluster's name, any other by its own; a namespace other than default (or the context's
+  # name) after a slash, as p10k shows it (KUBECONTEXT_SHORTEN would drop the namespace)
+  typeset -g POWERLEVEL9K_KUBECONTEXT_CONTENT_EXPANSION='${P9K_KUBECONTEXT_CLOUD_CLUSTER:-${P9K_KUBECONTEXT_NAME}}${${:-/$P9K_KUBECONTEXT_NAMESPACE}:#/(default|$P9K_KUBECONTEXT_NAME)}'
   typeset -g POWERLEVEL9K_AWS_SHOW_ON_COMMAND='aws|awless|cdk|terraform|tofu|pulumi|terragrunt'
   typeset -g POWERLEVEL9K_AZURE_SHOW_ON_COMMAND='az|terraform|tofu|pulumi|terragrunt'
   typeset -g POWERLEVEL9K_GCLOUD_SHOW_ON_COMMAND='gcloud|gcs|gsutil'
@@ -295,7 +296,7 @@
   # hook, which runs before the prompt, changes it when a configuration file is created, edited or removed and when a
   # tool is installed. In a shell without that hook mise runs at each prompt. Without mise, or with one older than
   # 2026.11 (no --no-global), the segment is absent.
-  # The tools with an icon <TOOL>_ICON, p10k's or set below; any other shows its own name (maven, uv), not its state.
+  # The tools with an icon <TOOL>_ICON, p10k's or set below; any other shows its own name (uv, my-tool), not its state.
   typeset -ga _prompt_mise_icons=(NODE PYTHON RUBY GO RUST JAVA DENO BUN PHP LUA PERL ELIXIR ERLANG SCALA SWIFT JULIA
     HASKELL TERRAFORM DOTNET FLUTTER MAVEN GRADLE KOTLIN PNPM YARN HELM KUBECTL)
   typeset -g POWERLEVEL9K_NODE_ICON='\uE718' POWERLEVEL9K_RUBY_ICON='\uE739' POWERLEVEL9K_TERRAFORM_ICON='\U000F1062'
@@ -328,7 +329,7 @@
       if (( ${_prompt_mise_icons[(Ie)$state]} )); then
         p10k segment -s $chip -r -i ${state}_ICON -t "${row[2]//\%/%%}"
       else
-        p10k segment -s ${chip/#(#b)([^A-Z])/X$match[1]} -t "${row[1]##*[:/]} ${row[2]//\%/%%}"
+        p10k segment -s ${chip/#(#b)([^A-Z])/X$match[1]} -t "${${row[1]##*[:/]}//\%/%%} ${row[2]//\%/%%}"
       fi
     done
   }
