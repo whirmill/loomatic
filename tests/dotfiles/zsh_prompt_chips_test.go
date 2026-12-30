@@ -59,6 +59,7 @@ var chipTones = map[string][]string{
 	"#a27de0": {"MISE_TERRAFORM"},
 	"#8b6cf0": {"MISE_DOTNET"},
 	"#42a5f5": {"MISE_FLUTTER"},
+	"#c71a36": {"MISE_MAVEN"},
 }
 
 func channels(t testing.TB, hex string) [3]int {
@@ -218,6 +219,7 @@ func TestPromptSettings(t *testing.T) {
 		"AWS_SHOW_ON_COMMAND": "aws|awless|cdk|" + infra, "AZURE_SHOW_ON_COMMAND": "az|" + infra,
 		"VCS_CONFLICTED_STATE":   "true", // else Powerlevel10k never uses the VCS_CONFLICTED chip
 		"GCLOUD_SHOW_ON_COMMAND": "gcloud|gcs|gsutil", "GOOGLE_APP_CRED_SHOW_ON_COMMAND": infra,
+		"DIRENV_ICON": "\U000F08AC", // a folder with a key (nf-md-folder_key), not Powerlevel10k's ▼
 	}
 	for name, value := range want {
 		if got, set := parameters[name]; !set || got != value {
@@ -310,11 +312,14 @@ func promptMiseShell(t *testing.T, tools, script string) (output string, calls [
 func TestPromptMiseSegments(t *testing.T) {
 	output, calls := promptMiseShell(t, "node                24.24.0            ~/p/mise.toml  24\n"+
 		"node                22.24.0            ~/p/mise.toml  22\ndeno                2.1.0 (missing)    ~/p/mise.toml  2\n"+
-		"aqua:astral-sh/uv   0.1.0              ~/p/mise.toml  0.1.0\n1password           2%F                ~/p/mise.toml  2\n",
-		`prompt_mise; print -r -- "$POWERLEVEL9K_DENO_ICON$POWERLEVEL9K_BUN_ICON"`)
+		"aqua:astral-sh/uv   0.1.0              ~/p/mise.toml  0.1.0\n1password           2%F                ~/p/mise.toml  2\n"+
+		"maven               3.9.6              ~/p/mise.toml  3.9.6\nnpm:@scope/my-tool  1.0.0              ~/p/mise.toml  1\n",
+		`prompt_mise; print -r -- "$POWERLEVEL9K_DENO_ICON$POWERLEVEL9K_BUN_ICON$POWERLEVEL9K_MAVEN_ICON"`)
+	// A tool without an icon shows its own name, not the upper-case state its parameters need.
 	want := "segment|-s|NODE|-r|-i|NODE_ICON|-t|24.24.0\nsegment|-s|NODE|-r|-i|NODE_ICON|-t|22.24.0\n" +
-		"segment|-s|DENO|-r|-i|DENO_ICON|-t|2.1.0\nsegment|-s|UV|-t|UV 0.1.0\nsegment|-s|X1PASSWORD|-t|1PASSWORD 2%%F\n" +
-		`\uE7C0\uE76F` + "\n"
+		"segment|-s|DENO|-r|-i|DENO_ICON|-t|2.1.0\nsegment|-s|UV|-t|uv 0.1.0\nsegment|-s|X1PASSWORD|-t|1password 2%%F\n" +
+		"segment|-s|MAVEN|-r|-i|MAVEN_ICON|-t|3.9.6\nsegment|-s|MY_TOOL|-t|my-tool 1.0.0\n" +
+		`\uE7C0\uE76F\uE82C` + "\n"
 	if output != want {
 		t.Errorf("segments:\n%s\nnot:\n%s", output, want)
 	}

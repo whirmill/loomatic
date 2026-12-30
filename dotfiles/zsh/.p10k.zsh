@@ -203,6 +203,7 @@
   _p10k_chip '#222033' '#a27de0' MISE_TERRAFORM  # a27de0
   _p10k_chip '#1f1e35' '#9479f0' MISE_DOTNET     # 8b6cf0
   _p10k_chip '#142636' '#42a5f5' MISE_FLUTTER    # 42a5f5
+  _p10k_chip '#27121b' '#d36e82' MISE_MAVEN      # c71a36
   unfunction _p10k_chip
 
   # ------------------------ SEGMENTS ------------------------
@@ -284,11 +285,11 @@
   # hook, which runs before the prompt, changes it when a configuration file is created, edited or removed and when a
   # tool is installed. In a shell without that hook mise runs at each prompt. Without mise, or with one older than
   # 2026.11 (no --no-global), the segment is absent.
-  # The tools with an icon <TOOL>_ICON, p10k's or set below; any other shows its name.
+  # The tools with an icon <TOOL>_ICON, p10k's or set below; any other shows its own name (maven, uv), not its state.
   typeset -ga _prompt_mise_icons=(NODE PYTHON RUBY GO RUST JAVA DENO BUN PHP LUA PERL ELIXIR ERLANG SCALA SWIFT JULIA
-    HASKELL TERRAFORM DOTNET FLUTTER)
+    HASKELL TERRAFORM DOTNET FLUTTER MAVEN)
   typeset -g POWERLEVEL9K_NODE_ICON='\uE718' POWERLEVEL9K_RUBY_ICON='\uE739' POWERLEVEL9K_TERRAFORM_ICON='\U000F1062'
-  typeset -g POWERLEVEL9K_DENO_ICON='\uE7C0' POWERLEVEL9K_BUN_ICON='\uE76F'
+  typeset -g POWERLEVEL9K_DENO_ICON='\uE7C0' POWERLEVEL9K_BUN_ICON='\uE76F' POWERLEVEL9K_MAVEN_ICON='\uE82C'
   typeset -g _prompt_mise_key= _prompt_mise_tools=
   function prompt_mise() {
     emulate -L zsh -o extended_glob
@@ -308,7 +309,7 @@
       if (( ${_prompt_mise_icons[(Ie)$state]} )); then
         p10k segment -s $state -r -i ${state}_ICON -t "${row[2]//\%/%%}"
       else
-        p10k segment -s ${state/#(#b)([^A-Z])/X$match[1]} -t "$state ${row[2]//\%/%%}"
+        p10k segment -s ${state/#(#b)([^A-Z])/X$match[1]} -t "${row[1]##*[:/]} ${row[2]//\%/%%}"
       fi
     done
   }
@@ -344,6 +345,9 @@
 
   # ------------------------ OTHER SEGMENTS ------------------------
   typeset -g POWERLEVEL9K_BACKGROUND_JOBS_VERBOSE=false
+
+  # direnv: a folder with a key (nf-md-folder_key), the directory's environment loaded, in place of p10k's ▼
+  typeset -g POWERLEVEL9K_DIRENV_ICON='\U000F08AC'
 
   typeset -g POWERLEVEL9K_NORDVPN_{DISCONNECTED,CONNECTING,DISCONNECTING}_CONTENT_EXPANSION=
   typeset -g POWERLEVEL9K_NORDVPN_{DISCONNECTED,CONNECTING,DISCONNECTING}_VISUAL_IDENTIFIER_EXPANSION=
