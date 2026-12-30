@@ -99,6 +99,7 @@ var HerdrUsage = map[string]string{
 	"pane send-text": "Usage: herdr pane send-text <PANE_ID> <TEXT>",
 	"pane send-keys": "Usage: herdr pane send-keys <PANE_ID> <KEY>...",
 	"pane read":      "Usage: herdr pane read [OPTIONS] <PANE_ID>",
+	"pane split":     "Usage: herdr pane split [OPTIONS] [PANE_ID]",
 }
 
 // HerdrValues is (group, verb, flag) -> the values the helpers pass.
@@ -110,6 +111,7 @@ var HerdrValues = []struct {
 	{"agent", "wait", "--until", []string{"idle", "working", "blocked", "done", "unknown"}},
 	{"agent", "read", "--source", []string{"recent-unwrapped"}},
 	{"agent", "start", "--kind", []string{"claude", "codex", "pi", "agy"}},
+	{"pane", "split", "--direction", []string{"right", "down"}},
 }
 
 // HerdrSubscriptions is the events.subscribe subscriptions herdr_events documents (pane-scoped ones take a pane).
