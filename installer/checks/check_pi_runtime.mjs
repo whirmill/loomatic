@@ -7,6 +7,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL,fileURLToPath} from 'node:url';
+import {withoutLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
 
 const sdk = resolvePiSdk();
@@ -59,6 +60,46 @@ function probeWebActivation(){
   return JSON.parse(execFileSync(process.execPath,[fileURLToPath(import.meta.url)],{encoding:'utf8',timeout:120000,
    env:{...process.env,PI_WEB_ACTIVATION_PROBE:'1',PI_CODING_AGENT_DIR:temp}}));
  }finally{fs.rmSync(temp,{recursive:true,force:true})}
+}
+// Child mode for probeLaneTools(): the tools of a session with the names in PI_LANE_TOOLS_PROBE excluded, at its first turn,
+// with every installed extension: the installed question tool puts itself back at every before_agent_start. bytes: the
+// tools' schemas and the system prompt, without context files and skills.
+if(process.env.PI_LANE_TOOLS_PROBE!==undefined){
+ const settingsManager=SettingsManager.inMemory(read(path.join(root,'settings.json')),{projectTrusted:false});
+ const cwd=os.tmpdir();
+ const loader=new DefaultResourceLoader({cwd,agentDir:root,settingsManager,noThemes:true,noSkills:true,noContextFiles:true,disabledBuiltinExtensions:['mcp']});
+ loader.packageManager.installParsedSource=async()=>{throw new Error('Offline validation: package installation blocked')};
+ await loader.reload({projectTrusted:false});
+ assert.deepEqual(loader.getExtensions().errors,[]);
+ const runtime=await ModelRuntime.create({modelsPath:path.join(root,'models.json'),allowModelNetwork:false,refreshOnCreate:false});
+ const {session}=await createAgentSession({cwd,agentDir:root,modelRuntime:runtime,settingsManager,sessionManager:SessionManager.inMemory(cwd),resourceLoader:loader,
+  excludeTools:process.env.PI_LANE_TOOLS_PROBE.split(',').filter(Boolean)});
+ let out;
+ try{
+  await session.bindExtensions({mode:'rpc',uiContext:new Proxy({},{get:()=>()=>()=>{}})});
+  await session.extensionRunner.emitBeforeAgentStart({messageType:'user',prompt:'probe',images:[]},session._currentBaseSystemPromptOptions());
+  const tools=session.agent.state.tools.map(({name,description,parameters})=>({name,description,parameters}));
+  out={tools:session.getActiveToolNames().sort(),bytes:Buffer.byteLength(JSON.stringify(tools))+Buffer.byteLength(session.systemPrompt)};
+  await session.extensionRunner.emit({type:'session_shutdown',reason:'quit'});
+ }finally{session.dispose()}
+ assert.equal(network,0);
+ fs.writeSync(1,JSON.stringify(out)+'\n');
+ process.exit(0);
+}
+// What `lane start` excludes from a Pi lane (PiExcludedTools in tools/loomux/internal/lane, #642) is matched by name, and Pi
+// ignores a name it does not know: a package bump that renames one would bring the tool back to every lane.
+function probeLaneTools(){
+ const lane=['ask_user_question','edit','lane_wait','worktrunk'];
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'pi-lane-tools-'));
+ try{
+  const {REX_BLOCK,HERDR_ENV,...env}=withoutLaneMarkers(process.env);
+  const probe=excluded=>JSON.parse(execFileSync(process.execPath,[fileURLToPath(import.meta.url)],{encoding:'utf8',timeout:120000,
+   env:{...env,PI_LANE_TOOLS_PROBE:excluded.join(','),XDG_STATE_HOME:state}}));
+  const all=probe([]),left=probe(lane);
+  for(const name of lane)assert(all.tools.includes(name),`Pi offers no tool named ${name}: update PiExcludedTools`);
+  assert.deepEqual(left.tools,all.tools.filter(name=>!lane.includes(name)),'The tools left once a lane excludes them');
+  return {root:all,excludingAll:left};
+ }finally{fs.rmSync(state,{recursive:true,force:true})}
 }
 const protectedNames=['auth.json','models.json','models-store.json','trust.json','notify.json'].filter(p=>fs.existsSync(path.join(root,p)));
 const digest=p=>createHash('sha256').update(fs.readFileSync(path.join(root,p))).digest('hex');
@@ -181,8 +222,9 @@ assert.deepEqual(webActivation.activeWebToolsBeforeEnable,['web_enable'],'A new 
 assert.equal(webActivation.enableIsError,false);
 assert.deepEqual(webActivation.activeWebToolsAfterEnable,webTools,'web_enable must activate the managed set without source_check');
 assert.equal(webActivation.networkCalls,0);assert.equal(webActivation.inferenceCalls,0);
+const laneTools=probeLaneTools();
 const installedWebToolActivation=fs.existsSync(path.join(root,'web-search.json'))?read(path.join(root,'web-search.json')).toolActivation??'unset':'absent';
 for(const name of protectedNames) assert.equal(digest(name),hashes[name],`Protected file changed: ${name}`);
 assert.equal(network,0);assert.equal(inference,0);assert.equal(cacheWrites,0);
-console.log(JSON.stringify({status:'PASS',sessions,resolvedModels,skills:skillNames,prompts:promptNames,finishPrExpansion:true,registeredExtensionTools:tools,networkCalls:network,inferenceCalls:inference,cacheWrites,protectedFilesUnchanged:true,
+console.log(JSON.stringify({status:'PASS',sessions,resolvedModels,skills:skillNames,prompts:promptNames,finishPrExpansion:true,registeredExtensionTools:tools,networkCalls:network,inferenceCalls:inference,cacheWrites,protectedFilesUnchanged:true,laneTools,
  webActivation:{managedTempRoot:webActivation,installedToolActivation:installedWebToolActivation,note:'installed runtime is reported, not asserted: it changes only on bootstrap sync'}},null,2));

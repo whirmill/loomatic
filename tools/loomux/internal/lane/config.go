@@ -318,8 +318,32 @@ var LaneEnvByKind = map[string][][2]string{
 	"claude": {{"ENABLE_CLAUDEAI_MCP_SERVERS", "false"}, {"CLAUDE_CODE_DISABLE_ARTIFACT", "1"}},
 }
 
-// LaneArgs is a lane harness's own arguments after its full access, by kind (none today).
-var LaneArgs = map[string][]string{}
+// LaneArgs is a lane harness's own arguments after its full access, by kind: a Pi lane connects to no MCP server and
+// carries no MCP tool (#642).
+var LaneArgs = map[string][]string{
+	"pi": {"--no-mcp"},
+}
+
+// PiExcludedTools are the tools a Pi lane has no use for, for Pi's --exclude-tools: schema and prompt lines leave its
+// requests (#642). Excluded there, no extension registers or reactivates one, whatever the load order.
+//   - ask_user_question: nobody watches a lane's pane, and its questions go to its coordinator; an owner-facing lane and
+//     an advisor ask the owner.
+//   - edit: a review or advise lane changes no file. Its class says so, not its brief's writer flag, which comes later.
+//   - lane_wait: only a coordinator lane has lanes.
+//   - worktrunk: a lane's worktree is given.
+func PiExcludedTools(class string, ownerFacing bool) []string {
+	var excluded []string
+	if !ownerFacing && class != ClassAdvise {
+		excluded = append(excluded, "ask_user_question")
+	}
+	if class == ClassReview || class == ClassAdvise {
+		excluded = append(excluded, "edit")
+	}
+	if class != ClassCoordinator {
+		excluded = append(excluded, "lane_wait")
+	}
+	return append(excluded, "worktrunk")
+}
 
 // ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 4 (a var only so a test's
 // engine of another version can speak another, in its own process, as the Python tests patch the module constant).

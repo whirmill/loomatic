@@ -128,14 +128,14 @@ clipboard as before.
 
 ## Active packages and skills
 
-- pi-worktrunk 0.13.2: worktrunk tool and /wt placement. Because `pi-worktrunk` appends a
-  display-only `custom_message` (`customType: "pi-worktrunk"`, `content: ""`) on session moves
+- pi-worktrunk 0.13.2: worktrunk tool (off in [lanes](#the-tools-of-a-lane)) and /wt placement. Because
+  `pi-worktrunk` appends a display-only `custom_message` (`customType: "pi-worktrunk"`, `content: ""`) on session moves
   that `google-ai-ultra` (`google-interactions`) rejects with HTTP 400 (`Missing text in content of
   type text.`), `loomatic-core`'s `sanitize-context.ts` strips empty `text` blocks from `custom`
   and `user` messages on Pi's `context` hook while keeping the TUI transition card intact
   (`pi-packages/pi-loomatic-core/test/test_pi_sanitize_context.mjs`).
-- rpiv-ask-user-question 2.16.0: native root question tool. Its prompt text is
-  managed: sync merges `dotfiles/pi/.config/rpiv-ask-user-question/config.json` into
+- rpiv-ask-user-question 2.16.0: native root question tool ([off in most lanes](#the-tools-of-a-lane)). Its
+  prompt text is managed: sync merges `dotfiles/pi/.config/rpiv-ask-user-question/config.json` into
   `~/.config/rpiv-ask-user-question/config.json`, whose `guidance` (`description`,
   `promptSnippet`, `promptGuidelines`) replaces the package's defaults: about 890
   characters (~220 tokens) instead of about 2,980 (~750), keeping when to ask, one
@@ -329,9 +329,9 @@ as Pi's child and hands each line on with Pi's in-process wake, a steer while Pi
 - **`lane_wait`** (a wrapper around `~/.local/bin/lane`, else `lane` on PATH) stays the way to send. While the listener
   follows the lane (the send's coverage line, or the lane's `listened` in `lane status --json`) it runs `lane send
   --no-wait`, returns that answer and does not end the turn; with the lane alone it says that no wait is needed. In a
-  session that never runs a listener (a worker lane, RPC) it is the wait it was: a follow-up message when the lane
-  settles. When no listener follows the lane now (another coordinator's, one on a machine not streamed yet, the listener
-  down) it sends, then arms a wait of its own; that wait is stopped once the listener tells of the lane, unless it ends
+  session that never runs a listener (an RPC Pi) it is the wait it was: a follow-up message when the lane settles. A
+  lane that does not coordinate has no `lane_wait` ([the tools of a lane](#the-tools-of-a-lane)). When no listener
+  follows the lane now (another coordinator's, one on a machine not streamed yet, the listener down) it sends, then arms a wait of its own; that wait is stopped once the listener tells of the lane, unless it ends
   with its outcome first: that is told, twice at worst.
 - **A silent lane:** the listener tells events, and some lanes have none to tell: one stuck `working`, or a Codex lane
   on Herdr whose state stays `unknown`. `timeout_minutes` (default 60) therefore bounds the silence of a followed lane:
@@ -381,7 +381,28 @@ Herdr tab), or stops a job
 The lane authority guard's `lane-authority.ts` is retired (#167;
 [lane authority](orchestration.md#1-the-model)): an installed copy is removed by hand ([cleanup.md](cleanup.md)).
 The root notifier (`root-notify.ts`) runs the loomux binary, and sends nothing without it (#311: never the former
-Python notifier); a lane registers `lane_wait` too.
+Python notifier).
+
+### The tools of a lane
+
+A delegated Pi lane carries only the tools it needs (#642): `lane start` runs Pi with `--no-mcp` (no server connects, no MCP
+tool) and `--exclude-tools`, and a root keeps them all.
+
+| Tool | Offered in |
+|---|---|
+| `ask_user_question` | an owner-facing lane and an advisor; any other lane's questions go to its coordinator (`lane checkpoint --kind question`, or `RESULT: BLOCKED`) |
+| `edit` | every lane but one of class `review` or `advise` (`write` and `bash` stay: this saves tokens, it is no write guard) |
+| `lane_wait` | a coordinator lane |
+| `worktrunk` | no lane: its worktree is given (`wt` stays a shell command, `/wt` a command of the user's) |
+
+- **Whatever the load order:** Pi never registers an excluded tool, so no extension brings it back, not even
+  `rpiv-ask-user-question`, which switches its own on before every run; `/reload` and `/new` keep the exclusion.
+- **By name:** Pi ignores a name it does not know. `installer/checks/check_pi_runtime.mjs` fails when an installed package
+  renames one of these tools.
+- **Only from `lane start`** (a resume and a reroute included): a `pi` typed by hand in a lane's pane has every tool.
+- **Saving** (Pi 1.12.0, the managed packages; tool schemas plus system prompt, without context files and skills, in
+  bytes): a root 15,781; a writer, reader or plain lane 7,752 (-51%), a review lane 6,241 (-60%), an advisor 9,261
+  (-41%), a coordinator lane 9,859 (-38%), an owner-facing one 12,879 (-18%).
 
 In a delegated lane, loomatic-core's `lane-guard.ts` (#478) hands each `bash` or `job_run` call that names git or holds an `&` to
 the [lane guard](loomux.md#the-lane-guard) (`loomux --as=bg-guard pi`) and blocks it with the guard's reason: a

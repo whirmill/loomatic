@@ -1,8 +1,9 @@
 /**
  * Wake Pi from outside: Pi has no background command that starts a turn.
  * - the session's lane event listener (listener.ts, a coordinator's): every event of its lanes arrives as a message.
- * - lane_wait (every session, delegated lanes included): send to a delegated lane (Herdr or Rex) and wake Pi when it
- *   settles. While the listener follows the lane it only sends: the listener tells the outcome.
+ * - lane_wait (every session but a lane that does not coordinate: `lane start` excludes it there, #642): send to a
+ *   delegated lane (Herdr or Rex) and wake Pi when it settles. While the listener follows the lane it only sends: the
+ *   listener tells the outcome.
  * - job_wait (everywhere, delegated lanes included): wait on loomux-job background jobs without ending
  *   the turn; each completion arrives as a steer while Pi works, or starts a turn when it is idle.
  * - job_run (in a Rex or Herdr pane): start a loomux-job job and, by default, arm job_wait's watcher on it.
