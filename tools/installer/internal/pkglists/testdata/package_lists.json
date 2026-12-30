@@ -355,11 +355,17 @@
   "agent-shell": {
    "brew": [
     "mise",
-    "coreutils"
+    "coreutils",
+    "gawk",
+    "gnu-sed",
+    "flock"
    ],
    "distro": [
     "mise",
-    "coreutils"
+    "coreutils",
+    "gawk",
+    "sed",
+    "util-linux"
    ],
    "mise": [
     "go",
@@ -396,7 +402,7 @@
    ]
   }
  },
- "TOOLBELT_PACMAN": "pacman -T coreutils",
+ "TOOLBELT_PACMAN": "pacman -T coreutils gawk sed util-linux",
  "YAMLLINT": "uv tool install --no-progress --python 3.13 --exclude-newer 2026-01-14T00:00:00Z yamllint==1.38.0",
  "IMPLIES": {
   "pi": [
@@ -416,6 +422,9 @@
   "installer/Brewfile": [
    "brew \"mise\"",
    "brew \"coreutils\"",
+   "brew \"gawk\"",
+   "brew \"gnu-sed\"",
+   "brew \"flock\"",
    "brew \"git\"",
    "brew \"zsh\"",
    "cask \"rex-app\""
@@ -439,14 +448,17 @@
   "base-devel",
   "coreutils",
   "curl",
+  "gawk",
   "git",
   "make",
   "postgresql-libs",
   "procps-ng",
   "pv",
+  "sed",
   "tar",
   "tree",
   "unzip",
+  "util-linux",
   "valkey",
   "zsh"
  ],

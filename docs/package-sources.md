@@ -22,7 +22,7 @@ Each row has exactly one source per platform:
    75.
 3. **Command-line tools from mise wherever a checksummed release exists** (#249): an aqua, github or `http:` key
    whose lock entry has a sha256 for every platform, even when the item has no minimum (ripgrep, jq, pandoc). What
-   stays a system package: mise itself; git, zsh, bash, curl, coreutils, tar, make, unzip, tree, procps-ng (watch),
+   stays a system package: mise itself; git, zsh, bash, curl, coreutils, gawk, GNU sed, flock, tar, make, unzip, tree, procps-ng (watch),
    pv and the C compiler (`base-devel`), the system's own tools other packages and the installer's prerequisites
    build on; the database clients `libpq`/`postgresql-libs` and `redis`/`valkey` (the owner keeps them as they are);
    and the casks (Rex.app, the Herdr app). The installer itself needs only Python, git (the checkout) and, for its
@@ -261,6 +261,9 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 84 | python | default (agent-shell) | mise `python` 3.15.3 | same | — | Lock sha256 and GitHub attestations (python-build-standalone); the user's Python, unused by Loomatic (#311): every executable linked into `~/.local/bin`, so `python3` and `pip` there shadow Homebrew's and the system's |
 | 85 | sofka | opt-in (kubernetes-azure) | mise `aqua:nklmilojevic/sofka` 0.44.1 | same | — | GitHub attestations at lock; a cluster TUI (Argo CD, Flux and Helm views, `--readonly`); its default palette is kdash's seeded theme ([Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in)) |
 | 86 | kdash | opt-in (kubernetes-azure) | mise `http:kdash` 2.1.2 | same | — | F4-style url and sha256 per platform from its GitHub release (the release's `.sha256` files): aqua's registry gives macOS arm64 the x86_64 asset, the github backend Linux arm64; a pane-style TUI with no read-only mode |
+| 87 | gawk | default (agent-shell) | BF `gawk` | distro `gawk` | — | GNU awk (strtonum, gensub) as `gawk`; Homebrew drops its `awk` link on macOS (#638) |
+| 88 | gsed | default (agent-shell) | BF `gnu-sed` | distro `sed` | — | GNU sed as `gsed` on macOS, the system `sed` on Linux (#638) |
+| 89 | flock | default (agent-shell) | BF `flock` | distro `util-linux` | — | flock(1); macOS has none (#638) |
 
 "aqua checksum" is a sha256 `mise lock` took from the aqua registry's or the upstream's checksum source, "Lock
 sha256" one it took from mise's versions host; "at lock" names a provenance the lock records. Every download is
@@ -272,16 +275,16 @@ Rows by source (counted from the table):
 
 | Source | macOS (full) | Linux (full) | access-only |
 |---|---|---|---|
-| Brewfile (`BF`) | 4 | — | — |
+| Brewfile (`BF`) | 7 | — | — |
 | `Brewfile.optional` (`BFO`) | 11 | — | — |
 | mise | 56 | 57 | — |
 | `uv-tools.toml` | 8 | 8 | — |
-| distro (`linux-packages.txt`) | — | 13 | — |
+| distro (`linux-packages.txt`) | — | 16 | — |
 | manual | 3 | 3 | 4 |
 | n/a | 2 | 3 | 3 |
 | retired (`—`: tfswitch, k9s) | 2 | 2 | 2 |
-| outside the profile (`—`) | — | — | 77 |
-| **Total** | **86** | **86** | **86** |
+| outside the profile (`—`) | — | — | 80 |
+| **Total** | **89** | **89** | **89** |
 
 ## Decisions
 
