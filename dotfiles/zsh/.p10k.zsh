@@ -164,14 +164,14 @@
   # neutral (text)
   _p10k_chip '#2b3036' '#e6edf3' OS_ICON DIR TODO TIMEWARRIOR
   # red
-  _p10k_chip '#2f2024' '#ff7b72' STATUS_{ERROR,ERROR_SIGNAL,ERROR_PIPE} VCS_CONFLICTED CONTEXT_ROOT AWS
+  _p10k_chip '#2f2024' '#ff7b72' STATUS_{ERROR,ERROR_SIGNAL,ERROR_PIPE} VCS_CONFLICTED CONTEXT_ROOT
   # green
   _p10k_chip '#14291f' '#3fb950' STATUS_{OK,OK_PIPE} VCS_CLEAN NODEENV AWS_EB_ENV VIM_SHELL
   # yellow
   _p10k_chip '#292419' '#d29922' VCS_{UNTRACKED,MODIFIED} COMMAND_EXECUTION_TIME DIRENV HASKELL_STACK TOOLBOX \
     MIDNIGHT_COMMANDER RANGER PER_DIRECTORY_HISTORY_GLOBAL
   # blue
-  _p10k_chip '#182637' '#58a6ff' AZURE GCLOUD GOOGLE_APP_CRED TERRAFORM VIRTUALENV ANACONDA NIX_SHELL CHEZMOI_SHELL \
+  _p10k_chip '#182637' '#58a6ff' AZURE GCLOUD GOOGLE_APP_CRED VIRTUALENV ANACONDA NIX_SHELL CHEZMOI_SHELL \
     NORDVPN
   # magenta
   _p10k_chip '#262237' '#bc8cff' KUBECONTEXT PER_DIRECTORY_HISTORY_LOCAL
@@ -179,8 +179,10 @@
   _p10k_chip '#132a31' '#39c5cf' BACKGROUND_JOBS NNN LF XPLR TASKWARRIOR MISE
   # tan #d7af87
   _p10k_chip '#292727' '#d7af87' CONTEXT
-  # dim
-  _p10k_chip '#1f2329' $dim VCS_LOADING
+  # dim; MISE_MISSING is a pinned mise tool that is not installed
+  _p10k_chip '#1f2329' $dim VCS_LOADING MISE_MISSING
+  # AWS's orange
+  _p10k_chip '#2f2414' '#ff9900' AWS
 
   # mise's tools, each in its technology's colour (the tone, before the rule, on the right)
   _p10k_chip '#18251f' '#5fa04e' MISE_NODE       # 5fa04e
@@ -200,7 +202,7 @@
   _p10k_chip '#2d1a1c' '#f05138' MISE_SWIFT      # f05138
   _p10k_chip '#201b2d' '#a576bf' MISE_JULIA      # 9558b2
   _p10k_chip '#1f2031' '#8f7fd0' MISE_HASKELL    # 8f7fd0
-  _p10k_chip '#222033' '#a27de0' MISE_TERRAFORM  # a27de0
+  _p10k_chip '#222033' '#a27de0' MISE_TERRAFORM TERRAFORM  # a27de0
   _p10k_chip '#1f1e35' '#9479f0' MISE_DOTNET     # 8b6cf0
   _p10k_chip '#142636' '#42a5f5' MISE_FLUTTER    # 42a5f5
   _p10k_chip '#27121b' '#d36e82' MISE_MAVEN      # c71a36
@@ -254,7 +256,12 @@
   # status / execution time / time — compact (no “took”, “at”)
   typeset -g POWERLEVEL9K_STATUS_EXTENDED_STATES=true
   typeset -g POWERLEVEL9K_STATUS_OK=false
-  typeset -g POWERLEVEL9K_STATUS_ERROR=false
+  typeset -g POWERLEVEL9K_STATUS_ERROR=true
+  # A signal by its short name (INT, TERM, KILL), not SIGINT(2)
+  typeset -g POWERLEVEL9K_STATUS_VERBOSE_SIGNAME=false
+  # nf-md-close_thick for an exit code and a pipe's (p10k's ↵ is not in the font), nf-md-flash for a signal
+  typeset -g POWERLEVEL9K_CARRIAGE_RETURN_ICON='\U000F1398'
+  typeset -g POWERLEVEL9K_STATUS_ERROR_SIGNAL_CARRIAGE_RETURN_ICON='\U000F0241'
 
   typeset -g POWERLEVEL9K_COMMAND_EXECUTION_TIME_THRESHOLD=3
   typeset -g POWERLEVEL9K_COMMAND_EXECUTION_TIME_PRECISION=0
@@ -264,7 +271,8 @@
   typeset -g POWERLEVEL9K_TIME_BACKGROUND=
   typeset -g POWERLEVEL9K_TIME_{FOREGROUND,VISUAL_IDENTIFIER_COLOR}=$dim
   typeset -g POWERLEVEL9K_TIME_FORMAT='%D{%H:%M:%S}'
-  typeset -g POWERLEVEL9K_TIME_UPDATE_ON_COMMAND=false
+  # a past prompt keeps the time its command was launched
+  typeset -g POWERLEVEL9K_TIME_UPDATE_ON_COMMAND=true
   typeset -g POWERLEVEL9K_TIME_PREFIX=''
 
   # compact context
@@ -275,6 +283,8 @@
 
   # cloud chips: only while typing a command that uses them (p10k's wizard lists, with argocd and kustomize)
   typeset -g POWERLEVEL9K_KUBECONTEXT_SHOW_ON_COMMAND='kubectl|helm|kubens|kubectx|oc|istioctl|kogito|k9s|helmfile|flux|fluxctl|stern|kubeseal|skaffold|kubent|kubecolor|cmctl|sparkctl|argocd|kustomize'
+  # GKE and EKS contexts by their cluster's name alone
+  typeset -g POWERLEVEL9K_KUBECONTEXT_SHORTEN=(gke eks)
   typeset -g POWERLEVEL9K_AWS_SHOW_ON_COMMAND='aws|awless|cdk|terraform|tofu|pulumi|terragrunt'
   typeset -g POWERLEVEL9K_AZURE_SHOW_ON_COMMAND='az|terraform|tofu|pulumi|terragrunt'
   typeset -g POWERLEVEL9K_GCLOUD_SHOW_ON_COMMAND='gcloud|gcs|gsutil'
@@ -287,9 +297,14 @@
   # 2026.11 (no --no-global), the segment is absent.
   # The tools with an icon <TOOL>_ICON, p10k's or set below; any other shows its own name (maven, uv), not its state.
   typeset -ga _prompt_mise_icons=(NODE PYTHON RUBY GO RUST JAVA DENO BUN PHP LUA PERL ELIXIR ERLANG SCALA SWIFT JULIA
-    HASKELL TERRAFORM DOTNET FLUTTER MAVEN)
+    HASKELL TERRAFORM DOTNET FLUTTER MAVEN GRADLE KOTLIN PNPM YARN HELM KUBECTL)
   typeset -g POWERLEVEL9K_NODE_ICON='\uE718' POWERLEVEL9K_RUBY_ICON='\uE739' POWERLEVEL9K_TERRAFORM_ICON='\U000F1062'
   typeset -g POWERLEVEL9K_DENO_ICON='\uE7C0' POWERLEVEL9K_BUN_ICON='\uE76F' POWERLEVEL9K_MAVEN_ICON='\uE82C'
+  typeset -g POWERLEVEL9K_GRADLE_ICON='\uE7F2' POWERLEVEL9K_KOTLIN_ICON='\uE81B' POWERLEVEL9K_PNPM_ICON='\uE865'
+  typeset -g POWERLEVEL9K_YARN_ICON='\uE8EC' POWERLEVEL9K_HELM_ICON='\uE7FB' POWERLEVEL9K_KUBECTL_ICON='\U000F10FE'
+  # nf-dev-flutter in place of p10k's letter F (the flutter segment and mise's), nf-md-checkbox_marked_outline for todo (☑
+  # is not in the font)
+  typeset -g POWERLEVEL9K_FLUTTER_ICON='\uE7DD' POWERLEVEL9K_TODO_ICON='\U000F0135'
   typeset -g _prompt_mise_key= _prompt_mise_tools=
   function prompt_mise() {
     emulate -L zsh -o extended_glob
@@ -301,15 +316,19 @@
       _prompt_mise_key=$key
     fi
     local -a row
+    local chip
     for line in ${(f)_prompt_mise_tools}; do
       row=(${=line})
       (( $#row >= 2 )) || continue
       # aqua:astral-sh/uv is UV: a state is part of a parameter's name, and p10k wants it to start with a letter
       state=${${(U)row[1]##*[:/]}//[^A-Z0-9]/_}
+      # A pinned version mise has not installed is dim (MISE_MISSING), with its icon or name as any other
+      chip=$state
+      [[ $row[3] == '(missing)' ]] && chip=MISSING
       if (( ${_prompt_mise_icons[(Ie)$state]} )); then
-        p10k segment -s $state -r -i ${state}_ICON -t "${row[2]//\%/%%}"
+        p10k segment -s $chip -r -i ${state}_ICON -t "${row[2]//\%/%%}"
       else
-        p10k segment -s ${state/#(#b)([^A-Z])/X$match[1]} -t "${row[1]##*[:/]} ${row[2]//\%/%%}"
+        p10k segment -s ${chip/#(#b)([^A-Z])/X$match[1]} -t "${row[1]##*[:/]} ${row[2]//\%/%%}"
       fi
     done
   }
@@ -344,7 +363,8 @@
   typeset -g POWERLEVEL9K_PACKAGE_FOREGROUND=117
 
   # ------------------------ OTHER SEGMENTS ------------------------
-  typeset -g POWERLEVEL9K_BACKGROUND_JOBS_VERBOSE=false
+  # the number of jobs, when more than one
+  typeset -g POWERLEVEL9K_BACKGROUND_JOBS_VERBOSE=true
 
   # direnv: a folder with a key (nf-md-folder_key), the directory's environment loaded, in place of p10k's ▼
   typeset -g POWERLEVEL9K_DIRENV_ICON='\U000F08AC'
