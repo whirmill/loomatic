@@ -90,8 +90,8 @@ func TestWorktrunkComponentIsDefaultAndPinSupportsTheClaudeHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !py.Equal(py.Dict(tools.Value("tools")).Value("aqua:max-sixty/worktrunk"), "0.84.0") {
-		t.Fatal("the Worktrunk pin is not 0.84.0")
+	if !py.Equal(py.Dict(tools.Value("tools")).Value("aqua:max-sixty/worktrunk"), "0.85.1") {
+		t.Fatal("the Worktrunk pin is not 0.85.1")
 	}
 	if !fileExists(filepath.Join(repo, worktrunkcfg.ConfigSource)) {
 		t.Fatal("no config source")

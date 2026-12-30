@@ -15,7 +15,7 @@ func TestTheRuntimeProbesCheckTheMiseTomlPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"github:herdrdev/herdr": "0.9.5", "http:rex": "1.0.1", "aqua:max-sixty/worktrunk": "0.84.0"} {
+	for key, want := range map[string]string{"github:herdrdev/herdr": "0.9.5", "http:rex": "1.0.1", "aqua:max-sixty/worktrunk": "0.85.1"} {
 		if got, err := misePin(repo, key); err != nil || got != want {
 			t.Errorf("%s: %q %v, want %s", key, got, err, want)
 		}

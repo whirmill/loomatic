@@ -11,7 +11,7 @@ description: Inspect and debug web UI behavior with live DOM, console, network a
    in-app browser; confirm the provider and the capabilities the task needs
    before a long interaction (exposed tools alone do not prove availability).
 2. Otherwise, and in every CLI harness, use the standalone `playwright-cli`
-   (pinned 0.1.25) through the helper below; it needs no MCP, extension,
+   (pinned 0.1.27) through the helper below; it needs no MCP, extension,
    computer use or Node REPL.
 3. For persistent E2E specifications use the project's own Playwright runner,
    configuration and test directory: a CLI snapshot is not an E2E test.

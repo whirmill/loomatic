@@ -1209,7 +1209,7 @@ func TestRootOnlySkillSelection(t *testing.T) {
 func TestWorktrunkPinAndProfileWhitelist(t *testing.T) {
 	f := newPiFixture(t)
 	mise := tomlObject(t, string(readFile(t, filepath.Join(f.repo, "installer/mise.toml"))))
-	if py.Get(mise.Value("tools"), "aqua:max-sixty/worktrunk") != "0.84.0" ||
+	if py.Get(mise.Value("tools"), "aqua:max-sixty/worktrunk") != "0.85.1" ||
 		!containsValue(py.Get(py.Get(py.Get(f.manifest.Value("components"), "pi"), "packages"), "mise"), "aqua:max-sixty/worktrunk") {
 		t.Error("the Worktrunk pin")
 	}
@@ -1231,8 +1231,8 @@ func TestWorktrunkPinAndProfileWhitelist(t *testing.T) {
 // sit exactly at them, on macOS and Linux alike (#249).
 func TestShellToolsCheckAcceptsTheFloorOrNewer(t *testing.T) {
 	f := newPiFixture(t)
-	floors := map[string]string{"uv": "0.13.9", "yq": "4.54.3", "shellcheck": "0.11.0", "shfmt": "3.14.1", "actionlint": "1.7.12",
-		"ast-grep": "0.51.3", "glab": "1.131.0", "semgrep": "1.186.0"}
+	floors := map[string]string{"uv": "0.13.9", "yq": "4.55.1", "shellcheck": "0.11.0", "shfmt": "3.14.1", "actionlint": "1.7.12",
+		"ast-grep": "0.51.4", "glab": "1.141.0", "semgrep": "1.190.0"}
 	tools := map[string]checks.ShellTool{}
 	got := map[string]string{}
 	for _, tool := range checks.ShellTools {
@@ -1290,8 +1290,8 @@ func TestShellToolsCheckAcceptsTheFloorOrNewer(t *testing.T) {
 		t.Errorf("semgrep command %v", tools["semgrep"].VersionCommand)
 	}
 	notice := "\nA new version of Semgrep is available. See https://semgrep.dev/docs/upgrading\n"
-	if checks.AcceptedVersion(tools["semgrep"], "1.186.0\n"+notice) != "1.186.0" || checks.AcceptedVersion(tools["semgrep"], "1.185.0\n"+notice) != "" ||
-		checks.AcceptedVersion(tools["semgrep"], "semgrep 1.186.0.1\n") != "" {
+	if checks.AcceptedVersion(tools["semgrep"], "1.190.0\n"+notice) != "1.190.0" || checks.AcceptedVersion(tools["semgrep"], "1.189.0\n"+notice) != "" ||
+		checks.AcceptedVersion(tools["semgrep"], "semgrep 1.190.0.1\n") != "" {
 		t.Error("semgrep's notice handling")
 	}
 }

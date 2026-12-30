@@ -108,7 +108,7 @@ pin, Python and cutoff; a `go:` key needs no download sha256: Go checks the modu
   whose tag archive is the same file on every platform, and since #376 kdash) carry a `url` and a `checksum = "sha256:…"` per platform, kept
   by hand at each pin bump (the manifest's sha256 today).
 - **Exact versions:** dotted numbers, or the full date of a project that names its releases by date (marksman's
-  `2026-02-08`); never a prefix, a range or `latest`.
+  `2026-12-18`); never a prefix, a range or `latest`.
 - **taplo 0.10.0** (F10) has four per-platform `checksum` values in `mise.toml`: its release assets publish no
   digest. **ast-grep** has `filter_bins = ["ast-grep"]` (every platform), so its `sg` alias never shadows Linux's
   `/usr/bin/sg`.
@@ -186,14 +186,14 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 9 | harlequin | opt-in | uv `harlequin==2.18.0`, with its extras | same | — | PyPI |
 | 10 | kubectl | opt-in (kubernetes-azure) | mise `aqua:kubernetes/kubernetes/kubectl` 1.37.4 | same | — | aqua checksum |
 | 11 | helm | opt-in (kubernetes-azure) | mise `aqua:helm/helm` 4.3.3 | same | — | aqua checksum |
-| 12 | kubelogin | opt-in (kubernetes-azure) | mise `aqua:Azure/kubelogin` 0.2.22 | same | — | F11; `kubelogin --version` shows `git hash: v0.2.22/…` |
+| 12 | kubelogin | opt-in (kubernetes-azure) | mise `aqua:Azure/kubelogin` 0.2.23 | same | — | F11; `kubelogin --version` shows `git hash: v0.2.23/…` |
 | 13 | k9s | retired (#610) | — | — | — | Left kubernetes-azure: sofka and kdash are its cluster TUIs ([Retired: k9s](cleanup.md#retired-k9s)) |
 | 14 | stern | opt-in (kubernetes-azure) | mise `aqua:stern/stern` 1.35.0 | same | — | Lock sha256 |
-| 15 | argocd | opt-in (kubernetes-azure) | mise `aqua:argoproj/argo-cd` 3.6.6 | same | — | Lock sha256 |
+| 15 | argocd | opt-in (kubernetes-azure) | mise `aqua:argoproj/argo-cd` 3.6.7 | same | — | Lock sha256 |
 | 16 | azure-cli | opt-in (kubernetes-azure) | uv `azure-cli==2.94.1` | same | — | PyPI |
 | 17 | az-log-analytics | opt-in (kubernetes-azure) | manual (F8) | manual (F8) | — | The wheel's sha256, then `az extension add --source` |
 | 18 | pi-coding-agent | default (pi) | mise `npm:@earendil-works/pi-coding-agent` 1.12.0 | same | — | F6 sidecar; cutoff 2026-12-26; runs on mise `node` |
-| 19 | playwright-cli | opt-in (browser-debug) | mise `npm:@playwright/cli` 0.1.25 | same | — | F6 sidecar; cutoff 2026-11-19 |
+| 19 | playwright-cli | opt-in (browser-debug) | mise `npm:@playwright/cli` 0.1.27 | same | — | F6 sidecar; cutoff 2026-12-18 |
 | 20 | git | default | BF `git` | distro `git` | manual | Needed for the checkout itself |
 | 21 | zsh | default | BF `zsh` | distro `zsh` | manual (F2) | mise has no zsh; see [access-only](#access-only-a-no-root-linux-host) |
 | 22 | curl | opt-in (nvim) | BFO `curl` | distro `curl` | — | macOS also ships `/usr/bin/curl` |
@@ -206,58 +206,58 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 29 | ripgrep | default (agent-shell) | mise `aqua:BurntSushi/ripgrep` 16.0.0 | same | — | Lock sha256 (#249) |
 | 30 | fd | default (agent-shell) | mise `aqua:sharkdp/fd` 10.5.2 | same | — | aqua checksum (#249) |
 | 31 | bat | opt-in (toolkit) | mise `aqua:sharkdp/bat` 0.27.0 | same | — | Lock sha256 (#249) |
-| 32 | fzf | default (agent-shell) | mise `aqua:junegunn/fzf` 0.76.0 | same | — | Lock sha256 (#249) |
+| 32 | fzf | default (agent-shell) | mise `aqua:junegunn/fzf` 0.77.0 | same | — | Lock sha256 (#249) |
 | 33 | jq | default (agent-shell) | mise `aqua:jqlang/jq` 1.8.2 | same | — | aqua checksum (#249) |
 | 34 | timeout | default (agent-shell) | BF `coreutils` | distro `coreutils` | — | |
 | 35 | watch | opt-in (toolkit) | BFO `watch` | distro `procps-ng` | — | |
 | 36 | direnv | opt-in (toolkit) | mise `aqua:direnv/direnv` 2.38.2 | same | — | Lock sha256 (#249) |
 | 37 | nvm | default (pi; nvim, lsp-extra, browser-debug) | mise `node` 24.24.0 (F7: nvm retired) | same | — | Lock sha256 (nodejs.org's SHASUMS256); consumers run it by its resolved path |
 | 38 | antidote (antigen until #256) | default (zsh) | mise `http:antidote` 2.4.0 | same | manual (F5) | F4: the v2.4.0 tag's source archive, one url and sha256 on every platform (#262); access-only: the pinned commit, verified by git |
-| 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.107.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
+| 39 | gh | default (agent-shell) | mise `aqua:cli/cli` 2.108.0 | same | — | aqua checksum (#249); F9: the `gh-release` fallback retired |
 | 40 | herdr | backend (herdr) | mise `github:herdrdev/herdr` 0.9.5 | same | — | GitHub attestations at lock; access-only is Rex only (#239) |
 | 41 | rex-app | backend (rex), macOS | BF cask `rex-app` (adopt) | n/a | n/a | Unpinned; updates itself |
 | 42 | rex | backend (rex), Linux | n/a | mise `http:rex` 1.0.1 | manual | F4: url and sha256 per platform |
-| 43 | lazygit | opt-in (toolkit, nvim) | mise `aqua:jesseduffield/lazygit` 0.68.0 | same | — | Lock sha256 (#249) |
-| 44 | btop → glances | opt-in (toolkit) | uv `glances==5.0.0` | same | — | PyPI, cutoff 2026-12-06; btop retired (#249), a standalone monitor nothing runs |
+| 43 | lazygit | opt-in (toolkit, nvim) | mise `aqua:jesseduffield/lazygit` 0.69.0 | same | — | Lock sha256 (#249) |
+| 44 | btop → glances | opt-in (toolkit) | uv `glances==5.0.1` | same | — | PyPI, cutoff 2026-12-25; btop retired (#249), a standalone monitor nothing runs |
 | 45 | tree | opt-in (toolkit) | BFO `tree` | distro `tree` | — | |
 | 46 | pv | opt-in (toolkit) | BFO `pv` | distro `pv` | — | |
-| 47 | lsp-markdown | opt-in (nvim) | mise `aqua:artempyanykh/marksman` 2026-02-08 | same | — | Lock sha256 (#249); releases named by date |
+| 47 | lsp-markdown | opt-in (nvim) | mise `aqua:artempyanykh/marksman` 2026-12-18 | same | — | Lock sha256 (#249); releases named by date |
 | 48 | lsp-web | opt-in (nvim) | mise `npm:vscode-langservers-extracted` 4.10.0 | same | — | F6 sidecar; cutoff 2024-05-09 |
 | 49 | lsp-js-ts | opt-in (nvim) | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | same | — | F6 sidecars; cutoff 2026-07-09 |
 | 50 | lsp-lua | opt-in (nvim) | mise `aqua:LuaLS/lua-language-server` 3.19.4 | same | — | Lock sha256 (#249) |
 | 51 | lsp-rust | opt-in (lsp-extra) | manual (F8) | manual (F8) | — | Follows the user's rustup toolchain |
-| 52 | lsp-python | opt-in (nvim) | mise `npm:basedpyright` 1.39.9 | same | — | F6 sidecar; cutoff 2026-06-28 |
+| 52 | lsp-python | opt-in (nvim) | mise `npm:basedpyright` 1.40.3 | same | — | F6 sidecar; cutoff 2026-12-24 |
 | 53 | lsp-bash | opt-in (nvim) | mise `npm:bash-language-server` 5.8.1 | same | — | F6 sidecar; cutoff 2026-09-20 |
 | 54 | lsp-docker | opt-in (nvim) | mise `npm:dockerfile-language-server-nodejs` 0.15.0 | same | — | F6 sidecar; cutoff 2025-10-16 |
 | 55 | lsp-compose | opt-in (nvim) | mise `npm:@microsoft/compose-language-service` 1.0.0 | same | — | F6 sidecar; cutoff 2026-07-30 |
 | 56 | lsp-yaml | opt-in (nvim) | mise `npm:yaml-language-server` 2.0.0 | same | — | F6 sidecar; cutoff 2026-10-17 |
 | 57 | lsp-toml | opt-in (nvim) | mise `github:tamasfe/taplo` 0.10.0 | same | — | F10: four sha256 pinned in `mise.toml` |
-| 58 | stylua | opt-in (nvim) | mise `github:JohnnyMorganz/StyLua` 2.6.0 | same | — | GitHub attestations at lock |
+| 58 | stylua | opt-in (nvim) | mise `github:JohnnyMorganz/StyLua` 2.7.0 | same | — | GitHub attestations at lock |
 | 59 | lsp-tailwind | opt-in (lsp-extra) | mise `npm:@tailwindcss/language-server` 0.16.0 | same | — | F6 sidecar; cutoff 2026-07-18 |
 | 60 | lsp-go | opt-in (lsp-extra) | mise `go:golang.org/x/tools/gopls` 0.25.0 | same | — | Go checksum database; the pinned go key |
 | 61 | lsp-terraform | opt-in (lsp-extra) | mise `aqua:hashicorp/terraform-ls` 0.39.1 | same | — | aqua checksum |
 | 62 | tfswitch | retired (#255) | — | — | — | Terraform from mise per project ([Runtime policy](bootstrap.md#runtime-policy)) |
 | 63 | lsp-sql | opt-in (lsp-extra) | mise `github:supabase-community/postgres-language-server` 0.28.2 | same | — | Lock sha256 |
-| 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.84.0 | same | — | aqua checksum; cosign or attestations at lock |
+| 64 | worktrunk | default (every harness) | mise `aqua:max-sixty/worktrunk` 0.85.1 | same | — | aqua checksum; cosign or attestations at lock |
 | 65 | uv | default (agent-shell) | mise `aqua:astral-sh/uv` 0.13.9 | same | — | GitHub attestations at lock; F12, macOS too since #249 |
-| 66 | yq | default (agent-shell) | mise `aqua:mikefarah/yq` 4.54.3 | same | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
+| 66 | yq | default (agent-shell) | mise `aqua:mikefarah/yq` 4.55.1 | same | — | cosign at lock (the raw release binaries); Arch's `yq` is another implementation |
 | 67 | shellcheck | default (agent-shell) | mise `aqua:koalaman/shellcheck` 0.11.0 | same | — | Lock sha256 (#249: aqua publishes none, mise's versions host does) |
 | 68 | shfmt | default (agent-shell) | mise `aqua:mvdan/sh` 3.14.1 | same | — | Lock sha256 (#249) |
 | 69 | actionlint | default (agent-shell) | mise `aqua:rhysd/actionlint` 1.7.12 | same | — | aqua checksum (#249) |
-| 70 | ast-grep | default (agent-shell) | mise `github:ast-grep/ast-grep` 0.51.3, `filter_bins = ["ast-grep"]` | same | — | F10; Lock sha256 |
-| 71 | ruff | opt-in (nvim) | uv `ruff==0.17.7` | same | — | PyPI |
+| 70 | ast-grep | default (agent-shell) | mise `github:ast-grep/ast-grep` 0.51.4, `filter_bins = ["ast-grep"]` | same | — | F10; Lock sha256 |
+| 71 | ruff | opt-in (nvim) | uv `ruff==0.17.8` | same | — | PyPI |
 | 72 | gitleaks | opt-in (toolkit) | mise `aqua:gitleaks/gitleaks` 8.30.1 | same | — | Lock sha256 |
 | 73 | yamllint | default (agent-shell) | uv `yamllint==1.38.0` | same | — | PyPI |
-| 74 | glab | default (agent-shell) | mise `aqua:gitlab.com/gitlab-org/cli` 1.131.0 | same | — | aqua checksum; bumped by hand |
-| 75 | pandoc | opt-in (pandoc) | mise `github:jgm/pandoc` 3.14 | same | — | GitHub's asset digest at lock (#249) |
+| 74 | glab | default (agent-shell) | mise `aqua:gitlab.com/gitlab-org/cli` 1.141.0 | same | — | aqua checksum; bumped by hand |
+| 75 | pandoc | opt-in (pandoc) | mise `github:jgm/pandoc` 3.15 | same | — | GitHub's asset digest at lock (#249) |
 | 76 | act | opt-in (act) | mise `aqua:nektos/act` 0.2.99 | same | — | Lock sha256 |
 | 77 | psql | opt-in (psql) | BFO `libpq` | distro `postgresql-libs` | — | |
 | 78 | redis-cli | opt-in (redis-cli) | BFO `redis` | distro `valkey` | — | |
-| 79 | hadolint | opt-in (hadolint) | mise `aqua:hadolint/hadolint` 2.16.1 | same | — | GitHub attestations at lock |
-| 80 | ty | opt-in (ty) | uv `ty==1.4.0` | same | — | PyPI |
+| 79 | hadolint | opt-in (hadolint) | mise `aqua:hadolint/hadolint` 2.18.0 | same | — | GitHub attestations at lock |
+| 80 | ty | opt-in (ty) | uv `ty==1.5.0` | same | — | PyPI |
 | 81 | bash | opt-in (bash), macOS | BFO `bash` | n/a | n/a | |
-| 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.43.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
-| 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.186.0` | same | — | PyPI; cutoff 2026-11-19 |
+| 82 | 1password-cli | opt-in (1password-cli) | mise `http:1password-cli` 2.44.0 | same | — | F4-style url and sha256 per platform from cache.agilebits.com; `op.sig` checked at the move (#249) |
+| 83 | semgrep | opt-in (semgrep) | uv `semgrep==1.190.0` | same | — | PyPI; cutoff 2026-12-18 |
 | 84 | python | default (agent-shell) | mise `python` 3.15.3 | same | — | Lock sha256 and GitHub attestations (python-build-standalone); the user's Python, unused by Loomatic (#311): every executable linked into `~/.local/bin`, so `python3` and `pip` there shadow Homebrew's and the system's |
 | 85 | sofka | opt-in (kubernetes-azure) | mise `aqua:nklmilojevic/sofka` 0.44.1 | same | — | GitHub attestations at lock; a cluster TUI (Argo CD, Flux and Helm views, `--readonly`); its default palette is kdash's seeded theme ([Kubernetes on Azure](bootstrap.md#kubernetes-on-azure-opt-in)) |
 | 86 | kdash | opt-in (kubernetes-azure) | mise `http:kdash` 2.1.2 | same | — | F4-style url and sha256 per platform from its GitHub release (the release's `.sha256` files): aqua's registry gives macOS arm64 the x86_64 asset, the github backend Linux arm64; a pane-style TUI with no read-only mode |

@@ -704,7 +704,7 @@ starts/restarts Rex or Herdr; logins stay user-owned.
 
 ### Pinned harnesses
 
-Claude Code 2.1.358, Codex 0.180.0, Pi 1.12.0, Antigravity CLI (agy) 1.6.1 and Worktrunk 0.84.0 are exact pins, the
+Claude Code 2.1.358, Codex 0.180.0, Pi 1.12.0, Antigravity CLI (agy) 1.6.1 and Worktrunk 0.85.1 are exact pins, the
 same on macOS and Linux, always from the pinned official artifacts with self-updates off, so every machine runs the same
 versions. Claude Code, Codex, agy and Worktrunk (`aqua:max-sixty/worktrunk`, with the `worktrunk` component and every
 harness) come from `installer/mise.toml`: an explicit install runs `mise install --locked`, each archive checked against
