@@ -44,8 +44,8 @@ type StartArgs struct {
 }
 
 // AgentArgs are the harness's arguments: full access, the kind's lane arguments, model and effort; agy's session
-// settings with trusted, Codex's session-only trust of trusted; Claude's `--autocompact window`.
-func AgentArgs(kind, model, effort string, trusted []string, window string) []string {
+// settings with trusted, Codex's session-only trust of trusted; Claude's `--autocompact window`; Pi's excluded tools.
+func AgentArgs(kind, model, effort string, trusted []string, window string, excluded []string) []string {
 	args := append(append([]string{}, Access[kind]...), LaneArgs[kind]...)
 	if kind == "agy" {
 		args = append(args, "--settings", AgySessionSettings(trusted))
@@ -72,6 +72,9 @@ func AgentArgs(kind, model, effort string, trusted []string, window string) []st
 			args = append(args, "--effort", effort)
 		}
 	default:
+		if len(excluded) > 0 {
+			args = append(args, "--exclude-tools", strings.Join(excluded, ","))
+		}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -1171,7 +1174,8 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		}
 		argv = append(argv, resumed...)
 	}
-	argv = append(argv, AgentArgs(args.Kind, args.Model, args.Effort, seeded, window)...)
+	argv = append(argv, AgentArgs(args.Kind, args.Model, args.Effort, seeded, window,
+		PiExcludedTools(args.Class, args.OwnerFacing))...)
 	open := func() error { // opens the lane's pane and records it
 		anchor, side, err := advisorAnchor(args, mux, workspace, coordinator)
 		if err != nil {

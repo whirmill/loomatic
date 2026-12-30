@@ -430,24 +430,62 @@ for (const [what, env, mode, runs] of [
 	["a lane without a record", { LOOMATIC_LANE: "ghost" }, "tui", false],
 	["a lane whose name is gone", { LOOMATIC_LANE_GENERATION: "g" }, "tui", false],
 	["a coordinator lane", { LOOMATIC_LANE: "sub" }, "tui", true],
+	["an owner-facing coordinator lane", { LOOMATIC_LANE: "sub", LOOMATIC_LANE_REPORTS_TO: "user" }, "tui", true],
+	["a coordinating lane whose class has another name", { LOOMATIC_LANE: "renamed" }, "tui", true],
+	["a coordinator lane on another machine", { LOOMATIC_LANE: "away" }, "tui", false],
+	["a lane that says orchestrate in words", { LOOMATIC_LANE: "words" }, "tui", false],
+	["a coordinator's class that does not orchestrate", { LOOMATIC_LANE: "classed" }, "tui", false],
+	["a lane with an unreadable record", { LOOMATIC_LANE: "torn" }, "tui", false],
+	["a lane whose record is no object", { LOOMATIC_LANE: "empty" }, "tui", false],
 ]) {
 	test(`${what} ${runs ? "runs" : "never runs"} a listener`, async () => {
 		for (const [lane, record] of Object.entries({
 			worker: { role: "builder", role_class: "write" }, advisor: { role: "advisor", role_class: "advise" },
 			sub: { role: "lead", role_class: "coordinator", orchestrate: true },
+			renamed: { role: "lead", role_class: "lead", orchestrate: true },
+			away: { role: "lead", role_class: "coordinator", orchestrate: true, machine: "box2" },
+			words: { role: "lead", role_class: "coordinator", orchestrate: "true" },
+			classed: { role: "coordinator", role_class: "coordinator" }, torn: "{", empty: null,
 		})) {
 			const meta = path.join(home, ".local/state/lane", lane, ".meta");
 			mkdirSync(meta, { recursive: true });
-			writeFileSync(path.join(meta, "lane.json"), JSON.stringify(record));
+			writeFileSync(path.join(meta, "lane.json"), typeof record === "string" ? record : JSON.stringify(record));
 		}
 		for (const [key, value] of Object.entries(env)) value === undefined ? delete process.env[key] : (process.env[key] = value);
 		const pi = makePi({ mode });
 		await pi.fire("session_start");
-		if (runs) return void (await call("subscribe"));
+		if (runs) {
+			await until(() => calls("subscribe"), "a listener").catch(() => {});
+			assert.equal(calls("subscribe"), 1, "a listener runs");
+			return void (await call("subscribe"));
+		}
 		await pi.bash("lane start lane-b");
 		await staysDown(0);
 	});
 }
+
+test("a coordinating lane is told its lane's events, whatever its class is called; a lane that does not is not", async () => {
+	for (const [lane, record] of [["renamed", { role: "lead", role_class: "lead", orchestrate: true }],
+		["worker", { role: "builder", role_class: "write" }]]) {
+		mkdirSync(path.join(home, ".local/state/lane", lane, ".meta"), { recursive: true });
+		writeFileSync(path.join(home, ".local/state/lane", lane, ".meta/lane.json"), JSON.stringify(record));
+	}
+	process.env.LOOMATIC_LANE = "worker";
+	const worker = makePi();
+	await worker.fire("session_start", { reason: "startup" });
+	await staysDown(0);
+	process.env.LOOMATIC_LANE = "renamed";
+	const coordinator = makePi();
+	for (const [reason, n] of [["startup", 1], ["reload", 2]]) {
+		await coordinator.fire("session_start", { reason });
+		await until(() => calls("subscribe") >= n, "a listener").catch(() => {});
+		assert.equal(calls("subscribe"), n, `a listener runs at the session's ${reason}`);
+		(await call("subscribe", n)).say(event("result", n, { text: "RESULT: done (lane idle)" }));
+		assert.match((await coordinator.got(n)).content, /- result lane-a: "RESULT: done \(lane idle\)"/);
+		if (reason === "startup") await coordinator.fire("session_shutdown");
+	}
+	assert.equal(worker.sent.length, 0);
+});
 
 test("a session's end stops its listener silently; the next session has its own", async () => {
 	const { pi, listener } = await listening();

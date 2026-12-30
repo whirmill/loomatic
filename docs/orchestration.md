@@ -63,8 +63,9 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
   `--autocompact 600k` unless its role is of class `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
   --dangerously-bypass-hook-trust`; agy `--dangerously-skip-permissions` ([Antigravity](antigravity.md#lanes)); Pi as
-  configured. Scope still comes from the assignment: no paid smoke prompts, login automation, fallback beyond a declared
-  chain or trust beyond [workspace trust](#workspace-trust).
+  configured, with `--no-mcp` and [a lane's tools](pi-harness.md#the-tools-of-a-lane) only. Scope still comes from the
+  assignment: no paid smoke prompts, login automation, fallback beyond a declared chain or trust beyond
+  [workspace trust](#workspace-trust).
 - **Startup.** `start` checks the target CLI's login, runs [fresh main](#fresh-main), and prints the model line from the
   lane's screen: check it before briefing. agy shows its model's display name ("Gemini Carbon (High)"), not the ID: the
   start looks for the name `agy models` gives the ID, for up to 10 s while agy draws its banner. Exit 3 is a startup
@@ -126,7 +127,7 @@ The `worktrunk` component (default) gives Pi, Claude Code and Codex one setup; a
 
 | | Create / switch | Native worktrees | Activity in `wt list` |
 |---|---|---|---|
-| Pi | `worktrunk` tool, `/wt` (moves the session) | none | pi-worktrunk |
+| Pi | `worktrunk` tool (off in [lanes](pi-harness.md#the-tools-of-a-lane)), `/wt` (moves the session) | none | pi-worktrunk |
 | Claude Code | `wt`, or `--worktree` / `EnterWorktree` (moves the session) | routed through `wt switch --create` / `wt remove` by managed hooks | managed hooks |
 | Codex | `wt` | Desktop worktrees not used for repository work | managed hooks |
 | Antigravity | `wt` | none | none |

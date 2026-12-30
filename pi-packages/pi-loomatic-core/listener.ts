@@ -93,7 +93,8 @@ export function ownProcess(): string | undefined {
 	}
 }
 
-/** Whether this session may own lanes: a root, or a lane whose start record says coordinator (lane's CoordinatorLane). */
+/** Whether this session may own lanes: a root, or a lane whose start record, of this machine, says that it orchestrates:
+ * `lane start` writes that for the coordinator class only (LaneDepth), so the class's name is not read here (#642). */
 export function coordinates(env: NodeJS.ProcessEnv): boolean {
 	if (!laneMarked(env)) return true;
 	const lane = env.LOOMATIC_LANE ?? "";
@@ -101,7 +102,7 @@ export function coordinates(env: NodeJS.ProcessEnv): boolean {
 	try {
 		const state = env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local/state");
 		const record = JSON.parse(readFileSync(join(state, "lane", lane, ".meta/lane.json"), "utf8"));
-		return (record.role_class ?? record.role) === "coordinator" && record.orchestrate === true && !record.machine;
+		return record.orchestrate === true && !record.machine;
 	} catch {
 		return false;
 	}

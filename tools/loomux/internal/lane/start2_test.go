@@ -173,7 +173,8 @@ func TestStartResumePerKindWithFlagsOnlyFromTheStart(t *testing.T) {
 		"claude": {"--resume", "s-claude", "--permission-mode", "bypassPermissions", "--no-chrome", "--model", "fable", "--effort", "high"},
 		"codex": {"resume", "s-codex", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "-m", "fable",
 			"-c", "model_reasoning_effort=high"},
-		"pi": {"--session", "s-pi", "--model", "openai-codex/fable", "--thinking", "high"},
+		"pi": {"--session", "s-pi", "--no-mcp", "--exclude-tools", "ask_user_question,lane_wait,worktrunk", "--model",
+			"openai-codex/fable", "--thinking", "high"},
 		"agy": {"--conversation", "s-agy", "--dangerously-skip-permissions", "--settings", `{"agentMode":""}`, "--model", "fable",
 			"--effort", "high"},
 	}
