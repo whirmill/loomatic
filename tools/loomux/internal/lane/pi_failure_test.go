@@ -309,3 +309,23 @@ func TestARecordWithoutAMessageStatesItsSynthesizedNote(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// PR #661 re-review I1: on Herdr a failure record of another route is no structured source for the lane's route
+// (neither a throttle nor an entitlement sets its marker); Herdr still reports it as the lane's failure.
+func TestOnHerdrAnotherRoutesRecordIsNoStructuredSource(t *testing.T) {
+	const lane, model = "pi-h2", "openai-codex-luna/gpt-6-luna"
+	for _, class := range []string{"throttle", "entitlement"} {
+		piFailureLane(t, lane, model, map[string]any{"route": "openai-codex-team/gpt-6-luna", "class": class,
+			"code": "usage_limit_reached", "message": piUsageText})
+		named := namedRecord(StartRecord(lane), lane)
+		if got := SourceOf(named, piUsageText); got != "" {
+			t.Errorf("%s: SourceOf %q", class, got)
+		}
+		if text, _ := QuotaOnFailure(lane, piUsageText, "wait"); text != "" || ActiveMarker("pi", model, nil) != nil {
+			t.Errorf("%s: %q", class, text)
+		}
+		if note, _ := piFailureNote(lane); note != collapseSpaces(piUsageText) {
+			t.Errorf("%s: Herdr's note %q", class, note)
+		}
+	}
+}

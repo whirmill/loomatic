@@ -82,14 +82,15 @@ func namedRecord(record *jsonvalue.Object, lane string) *jsonvalue.Object {
 	return record.Copy().Set("name", lane)
 }
 
-// piRecordStates is whether detail is what the Pi lane's own failure record (this generation's) states: a detail off
-// Rex is structured only then, never a screen's or another source's text (#644).
+// piRecordStates is whether detail is what the Pi lane's own failure record (this generation's, of the lane's own
+// route) states: a detail off Rex is structured only then, never a screen's, another source's or another route's
+// record's text (#644); piFailureNote still reports any such record as the lane's failure.
 func piRecordStates(record *jsonvalue.Object, detail string) bool {
 	lane, _ := record.Value("name").(string)
 	if lane == "" || !LaneName.MatchString(lane) {
 		return false
 	}
-	data := PiFailure(lane, textOf(record.Value("generation")))
+	data := routeFailure(lane, record) // the lane's own route's record only (PR #661 re-review I1)
 	if data == nil {
 		return false
 	}
