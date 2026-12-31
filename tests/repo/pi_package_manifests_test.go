@@ -125,6 +125,33 @@ func TestLocalPackagesAreNotPublishable(t *testing.T) {
 	}
 }
 
+func TestInstallerInstallsEveryLocalPackageFile(t *testing.T) {
+	// The installer copies exactly picfg.PackageFiles: a source file a package's entry points need but the table
+	// lacks never reaches ~/.pi/agent/packages (#644 shipped pi-aliases.ts and pi-failure.ts without it, so Pi
+	// registered no alias). Every local package is in the table, with each file but its hermetic tests/ (and
+	// node_modules, never committed), and nothing else.
+	installed := piPackageFiles(t)
+	local := localPiPackages(t)
+	if names := slices.Sorted(maps.Keys(installed)); !slices.Equal(names, local) {
+		t.Errorf("picfg.PackageFiles packages %v, pi-packages %v", names, local)
+	}
+	for _, name := range local {
+		pkg := filepath.Join(piPackages(t), name)
+		var files []string
+		for _, path := range walkFiles(t, pkg, nil) {
+			relative := filepath.ToSlash(rel(t, pkg, path))
+			if strings.HasPrefix(relative, "test/") || strings.HasPrefix(relative, "node_modules/") ||
+				filepath.Base(relative) == ".DS_Store" {
+				continue
+			}
+			files = append(files, relative)
+		}
+		if want := slices.Sorted(slices.Values(installed[name])); !slices.Equal(files, want) {
+			t.Errorf("%s: files %v, picfg.PackageFiles %v", name, files, want)
+		}
+	}
+}
+
 func TestNoRegistryReleaseReceiptsOrFormerScope(t *testing.T) {
 	// Local packages are never published: no release receipts in the tree, and the settings baseline installs none
 	// of them from a registry.
