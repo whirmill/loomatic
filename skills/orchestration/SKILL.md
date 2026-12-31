@@ -21,6 +21,9 @@ a lane's start record names.
   `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win, but a review takes only its chain's routes,
   `--route N`, or `--kind pi --model <listed>`) and prints the model line: check it first. Exit 3: a startup
   dialog (see Questions). Full access removes prompts, not limits.
+- Before the first delegation read `lane route --summary`. Unless the owner selects otherwise: a concrete high-risk
+  trigger -> the `ESCALATION ONLY` role; a mechanical or known-cause bounded edit -> `LIGHT`; else `DEFAULT`. Only when
+  each label has exactly one write role, otherwise local guidance; never an automatic model or billing choice.
 - The name is the branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`;
   `--base origin/develop` where PRs target develop); worktrees share refs, databases and ports. A read-only review
   gets its own pinned worktree (`--wt-branch <branch> --base <sha>`; a branch others wrote is read as data: the doc's

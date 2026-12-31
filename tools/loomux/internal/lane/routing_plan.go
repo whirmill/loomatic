@@ -84,6 +84,7 @@ type RoleArgs struct {
 	Role                string
 	HasRole             bool   // --role was given (an empty one too: refused as an unknown role, never dropped)
 	Class               string // the role's class, as Plan resolved it (a forwarded start: as its envelope names it)
+	About               string // the role's about, bounded (roleAbout), resolved as Class is: descriptive only (#643)
 	Route               *int
 	NoFallback          bool
 	Fallback            bool
@@ -266,7 +267,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		if args.Route != nil || args.NoFallback {
 			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
 		}
-		args.Class = ""
+		args.Class, args.About = "", ""
 		return nil, planAuthors(args, "", nil)
 	}
 	if args.Route != nil && args.NoFallback {
@@ -291,7 +292,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	args.Class = class
+	args.Class, args.About = class, roleAbout(chains.About[role])
 	if err := planAuthors(args, class, chains.OfClass(ClassReview)); err != nil {
 		return nil, err
 	}
@@ -302,10 +303,6 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if !isFile(path) {
 		_, _, err := ReadTable(path) // its refusal names the example to copy
 		return nil, err
-	}
-	if !routed {
-		return nil, Fail("%s has no [roles.%s]: add it or pass --kind/--model/--effort (never another role's route "+
-			"instead)", path, role)
 	}
 	var explicit []string
 	if args.HasModel {

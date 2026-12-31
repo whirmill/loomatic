@@ -99,6 +99,12 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return 0, QuotaMain(p.quota)
 	case "route":
+		if p.routeSummary {
+			if p.asJSON {
+				return 0, argError("--summary and --json exclude each other: --json already carries each role's class and about")
+			}
+			return 0, RouteSummary(p.role, p.routeRoleArg.Given())
+		}
 		return 0, RouteMain(p.role, p.routeRoleArg.Given(), p.asJSON)
 	case "read":
 		if p.linesOpt.Given() && p.lines <= 0 {

@@ -223,7 +223,8 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		{[]string{"--role", "audit", "--author", "anthropic", "--route", "1"}, "--route 1: route 1 of role audit's chain " +
 			"in " + l.base + "/config/loomux/routing.toml (claude / claude-opus-5-5 / high) is of the authors' vendor anthropic"},
 		{[]string{"--role", "reviewer"}, "unknown role 'reviewer': " + l.base + "/config/loomux/routing.toml declares no " +
-			"[roles.reviewer] (roles: engineer, audit, research, writer, review, ops, coordinator, advisor)"},
+			"[roles.reviewer] (declared roles: engineer (write): implementation in its own worktree; audit (review): " +
+			"security audits; research (read); with explicit --kind, --model and --effort: coordinator, advisor)"},
 	} {
 		done := l.start("aud-z", append(test.flags, "--cwd", l.cwd), table)
 		if done.code != 1 || !strings.Contains(done.stderr, test.words) || exists(l.lanes()+"/aud-z/.meta/lane.json") {
@@ -298,8 +299,9 @@ func TestRouteListsTheRolesWithTheirClassAndAbout(t *testing.T) {
 		t.Error(one)
 	}
 	if ghost := l.lane([]string{"route", "ghost"}, table); ghost.code != 1 || !strings.Contains(ghost.stderr,
-		"unknown role 'ghost': "+path+" declares no [roles.ghost] (roles: engineer, audit, research, writer, review, "+
-			"ops, coordinator, advisor)") {
+		"unknown role 'ghost': "+path+" declares no [roles.ghost] (declared roles: engineer (write): implementation "+
+			"in its own worktree; audit (review): security audits; research (read); with explicit --kind, --model and "+
+			"--effort: coordinator, advisor)") {
 		t.Error(ghost)
 	}
 }
