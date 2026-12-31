@@ -88,6 +88,22 @@ func TestTheSetupCommandsAndTheIsolatedTree(t *testing.T) {
 	if runtimeDir, _ := gokit.Lookup(env, "XDG_RUNTIME_DIR"); runtimeDir != filepath.Join(xdg, "runtime") {
 		t.Errorf("the isolated setup kept XDG_RUNTIME_DIR %s", runtimeDir)
 	}
+	// rustup's proxies keep finding the real toolchains: the real HOME's rustup and cargo homes, unless set.
+	for name, want := range map[string]string{"RUSTUP_HOME": "/the/real/home/.rustup", "CARGO_HOME": "/the/real/home/.cargo"} {
+		if got, _ := gokit.Lookup(env, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	set, err := IsolatedEnvironment(filepath.Join(root, "xdg-set"), source, []string{"HOME=/the/real/home", "RUSTUP_HOME=/opt/rustup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := gokit.Lookup(set, "RUSTUP_HOME"); got != "/opt/rustup" {
+		t.Errorf("a set RUSTUP_HOME became %q", got)
+	}
+	if got, _ := gokit.Lookup(set, "CARGO_HOME"); got != "/the/real/home/.cargo" {
+		t.Errorf("CARGO_HOME = %q beside a set RUSTUP_HOME", got)
+	}
 }
 
 // fixtureInit is a config whose stages log to $LOOMATIC_TEST_LOG and fail at $LOOMATIC_TEST_FAIL.
