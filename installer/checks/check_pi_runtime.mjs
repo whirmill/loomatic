@@ -148,11 +148,25 @@ loader.packageManager.installParsedSource = async()=>{throw new Error('Offline v
 await loader.reload({projectTrusted:false});
 assert.deepEqual(loader.getExtensions().errors,[]);
 assert.equal(settings.compaction,undefined,'No managed compaction override: Pi defaults apply');
-assert(!loader.getExtensions().extensions.some(e=>e.handlers.has('context_with_system')||e.handlers.has('session_before_compact')),'No extension may replace or cancel native context compaction');
+// Pi's native compaction stays for every model. The one exception is pi-agy-acp's: it cancels Pi's compaction only while
+// its own agy-acp model is active, since agy compacts its own conversation (docs/pi-agy-acp.md). The exception is the
+// managed entry point itself, with exactly one handler, called here with Pi's real event shapes to prove that scope.
+const agyAcpEntry=path.resolve(root,'packages/pi-agy-acp/index.ts');
+for(const e of loader.getExtensions().extensions.filter(e=>e.handlers.has('context_with_system')||e.handlers.has('session_before_compact'))){
+ assert(!e.handlers.has('context_with_system')&&path.resolve(e.resolvedPath??e.path)===agyAcpEntry,`No extension may replace or cancel native context compaction: ${e.path}`);
+ const handlers=e.handlers.get('session_before_compact');
+ assert.equal(handlers.length,1,'pi-agy-acp registers exactly one compaction handler');
+ for(const reason of ['manual','threshold','overflow']){
+  const event={type:'session_before_compact',preparation:{},branchEntries:[],reason,willRetry:false};
+  assert.deepEqual(await handlers[0](event,{model:{provider:'agy-acp'}}),{cancel:true},`pi-agy-acp cancels Pi compaction for its own model (${reason})`);
+  for(const ctx of [{model:{provider:settings.defaultProvider}},{model:{provider:'openai-codex'}},{model:{provider:'anthropic'}},{}])
+   assert.equal(await handlers[0](event,ctx),undefined,`pi-agy-acp never touches compaction for ${ctx.model?.provider??'no model'} (${reason})`);
+ }
+}
 const skillNames=loader.getSkills().skills.map(s=>s.name).sort();
 assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')),'Native subagent packages must be inactive');
-for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render']) assert.equal(settings.packages.filter(p=>(typeof p==='string'?p:p.source)===source).length,1);
-for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
+for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render','./packages/pi-agy-acp']) assert.equal(settings.packages.filter(p=>(typeof p==='string'?p:p.source)===source).length,1);
+for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render','pi-agy-acp']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
 assert(!loader.getExtensions().extensions.some(e=>e.path.includes('pi-subagent')),'No native subagent extension may load');
 assert(skillNames.includes('orchestration'),'Shared orchestration skill must be natively discovered');
 assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'skills/engram-memory/SKILL.md'));
