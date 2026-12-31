@@ -456,24 +456,27 @@ func TestTheConfigCallsNothingNeovimDeprecates(t *testing.T) {
 
 func TestRuntimeSmokeStopsPrettierdAfterSuccessOrFailure(t *testing.T) {
 	smoke := readFile(t, repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
-	capture := strings.Index(smoke, `local prettierd = vim.fn.exepath("prettierd")`)
 	run := strings.Index(smoke, "local ok, failure = pcall(function()")
-	guard := strings.Index(smoke, `if prettierd ~= "" and prettierd_cwd then`)
-	stop := strings.Index(smoke, `vim.system({ prettierd, "stop" }, { cwd = prettierd_cwd, text = true }):wait()`)
-	status := strings.Index(smoke, `vim.system({ prettierd, "status" }, { cwd = prettierd_cwd, text = true }):wait()`)
+	prepare := strings.Index(smoke, "prettierd.prepare()")
+	verify := strings.Index(smoke, "prettierd.verify()")
+	stop := strings.Index(smoke, "prettierd.stop()")
+	remove := strings.Index(smoke, `vim.fn.delete(root, "rf")`)
 	assertFailure := strings.Index(smoke, "assert(ok, failure)")
-	if capture < 0 || run <= capture || guard <= run || stop <= guard || status <= stop || assertFailure <= status {
-		t.Fatalf("runtime smoke must stop and verify prettierd in its smoke cwd after the protected smoke and before reporting failure")
+	if run < 0 || prepare <= run || verify <= prepare || stop <= verify || remove <= stop || assertFailure <= remove {
+		t.Fatal("runtime smoke must resolve lazy-loaded Prettierd at formatting time, verify its daemon, then clean up before deleting state or reporting fixture failure")
 	}
-	if !strings.Contains(smoke[status:assertFailure], `vim.fn.trim(status.stdout) == "Not running"`) ||
-		!strings.Contains(smoke[guard:status], "vim.uv.kill(pid, 15)") ||
-		!strings.Contains(smoke[guard:status], "vim.uv.kill(pid, 9)") {
-		t.Fatal("runtime smoke must verify prettierd status and stop any recorded smoke-scoped PID")
+
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim is not installed")
 	}
-	if !strings.Contains(smoke, `prettierd_pids = smoke_prettierd_pids()`) ||
-		!strings.Contains(smoke, `pgrep", "-x", "prettierd`) ||
-		!strings.Contains(smoke, `environ:find("XDG_RUNTIME_DIR=" .. runtime .. "\0", 1, true)`) {
-		t.Fatal("runtime smoke must record only daemon PIDs in its isolated runtime directory")
+	root := t.TempDir()
+	env := gokit.With(isolatedNvim(t, root, gokit.Env(t)),
+		"LOOMATIC_PRETTIERD_HELPER="+repoPath(t, "tests/dotfiles/nvim_smoke_prettierd.lua"))
+	done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE",
+		"-l", repoPath(t, "tests/dotfiles/nvim_smoke_prettierd_test.lua"))
+	if done.code != 0 || !strings.Contains(done.stdout+done.stderr, "14 scenarios passed") {
+		t.Fatalf("Prettierd lifecycle regression failed (%d): %s%s", done.code, done.stdout, done.stderr)
 	}
 }
 

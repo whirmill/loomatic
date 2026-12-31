@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -275,7 +276,13 @@ func execute(root, home string, xdgGiven bool, xdgRoot string, live, dryRun bool
 	if xdgGiven {
 		return runIsolated(resolve(xdgRoot))
 	}
-	directory, err := os.MkdirTemp("", "loomatic-nvim-xdg-")
+	tempParent := ""
+	if runtime.GOOS == "darwin" {
+		// postgres-language-server puts its Unix socket under HOME/Library/Caches. macOS's long per-user
+		// TMPDIR makes that exceed SUN_LEN (104). A short, private root keeps HOME isolated and the socket usable.
+		tempParent = "/tmp"
+	}
+	directory, err := os.MkdirTemp(tempParent, "lnvim-")
 	if err != nil {
 		return err
 	}

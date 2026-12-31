@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -103,6 +104,44 @@ func TestTheSetupCommandsAndTheIsolatedTree(t *testing.T) {
 	}
 	if got, _ := gokit.Lookup(set, "CARGO_HOME"); got != "/the/real/home/.cargo" {
 		t.Errorf("CARGO_HOME = %q beside a set RUSTUP_HOME", got)
+	}
+}
+
+func TestAutomaticIsolatedHomeFitsPostgresUnixSocket(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's HOME/Library/Caches socket and long default TMPDIR")
+	}
+	// The macOS default temp directory is already long before the smoke adds its isolated HOME.
+	t.Setenv("TMPDIR", t.TempDir())
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local/bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range Toolchain {
+		output := ""
+		switch tool.Name {
+		case "neovim":
+			output = "NVIM v0.13.0"
+		case "tree-sitter":
+			output = "tree-sitter 0.27.3"
+		}
+		if err := os.WriteFile(filepath.Join(bin, tool.Commands[0]), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if err := execute(gokit.RepoPath(t, "."), home, false, "", false, true,
+		[]string{"HOME=" + home, "PATH=" + bin}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`"([^"\n]+)/loomatic-health.txt"`).FindStringSubmatch(stdout.String())
+	if match == nil {
+		t.Fatalf("no isolated root in setup commands: %s", &stdout)
+	}
+	socket := filepath.Join(match[1], "home/Library/Caches/dev.supabase-community.pgls/pgls-socket-0.28.2")
+	if len(socket) >= 104 {
+		t.Fatalf("isolated postgres socket is %d bytes, must be shorter than macOS SUN_LEN (104): %s", len(socket), socket)
 	}
 }
 
