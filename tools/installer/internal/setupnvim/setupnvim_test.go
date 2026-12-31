@@ -86,8 +86,14 @@ func TestTheSetupCommandsAndTheIsolatedTree(t *testing.T) {
 	if home, _ := gokit.Lookup(env, "HOME"); !strings.HasPrefix(home, xdg+string(filepath.Separator)) {
 		t.Errorf("the isolated setup kept HOME %s", home)
 	}
-	if runtimeDir, _ := gokit.Lookup(env, "XDG_RUNTIME_DIR"); runtimeDir != filepath.Join(xdg, "runtime") {
+	runtimeDir, _ := gokit.Lookup(env, "XDG_RUNTIME_DIR")
+	if runtimeDir != filepath.Join(xdg, "runtime") {
 		t.Errorf("the isolated setup kept XDG_RUNTIME_DIR %s", runtimeDir)
+	}
+	if info, err := os.Stat(runtimeDir); err != nil {
+		t.Errorf("the isolated runtime directory was not created: %v", err)
+	} else if !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Errorf("the isolated runtime directory must be a directory with mode 0700, got %v", info.Mode())
 	}
 	// rustup's proxies keep finding the real toolchains: the real HOME's rustup and cargo homes, unless set.
 	for name, want := range map[string]string{"RUSTUP_HOME": "/the/real/home/.rustup", "CARGO_HOME": "/the/real/home/.cargo"} {

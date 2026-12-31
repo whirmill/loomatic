@@ -87,6 +87,9 @@ func IsolatedEnvironment(root, configSource string, environ []string) ([]string,
 			return nil, err
 		}
 	}
+	if err := os.MkdirAll(filepath.Join(root, "runtime"), 0o700); err != nil {
+		return nil, err
+	}
 	target := filepath.Join(configHome, "nvim")
 	if _, err := os.Lstat(target); err == nil {
 		return nil, &os.PathError{Op: "mkdir", Path: target, Err: os.ErrExist}

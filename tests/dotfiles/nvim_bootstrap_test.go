@@ -475,8 +475,23 @@ func TestRuntimeSmokeStopsPrettierdAfterSuccessOrFailure(t *testing.T) {
 		"LOOMATIC_PRETTIERD_HELPER="+repoPath(t, "tests/dotfiles/nvim_smoke_prettierd.lua"))
 	done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE",
 		"-l", repoPath(t, "tests/dotfiles/nvim_smoke_prettierd_test.lua"))
-	if done.code != 0 || !strings.Contains(done.stdout+done.stderr, "14 scenarios passed") {
+	if done.code != 0 || !strings.Contains(done.stdout+done.stderr, "prettierd lifecycle: all scenarios passed") {
 		t.Fatalf("Prettierd lifecycle regression failed (%d): %s%s", done.code, done.stdout, done.stderr)
+	}
+}
+
+func TestRuntimeSmokeAlwaysDeletesScratchRootAndReportsBothFailures(t *testing.T) {
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim is not installed")
+	}
+	root := t.TempDir()
+	env := gokit.With(isolatedNvim(t, root, gokit.Env(t)),
+		"LOOMATIC_RUNTIME_SMOKE="+repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
+	done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE",
+		"-l", repoPath(t, "tests/dotfiles/nvim_runtime_cleanup_test.lua"))
+	if done.code != 0 || !strings.Contains(done.stdout+done.stderr, "runtime cleanup: fixture and cleanup errors preserved") {
+		t.Fatalf("runtime cleanup regression failed (%d): %s%s", done.code, done.stdout, done.stderr)
 	}
 }
 

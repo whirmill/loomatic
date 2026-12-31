@@ -293,8 +293,14 @@ local ok, failure = pcall(function()
 end)
 
 -- Keep the portfiles until stop/status and the recorded PIDs agree, on success and on a fixture failure.
-prettierd.stop()
+local stopped, stop_failure = pcall(function()
+	prettierd.stop()
+end)
 vim.fn.delete(root, "rf")
+if not stopped then
+	failure = (ok and "" or tostring(failure) .. "\n") .. tostring(stop_failure)
+	ok = false
+end
 assert(ok, failure)
 print(vim.json.encode({
 	loaded_startup_plugins = stats.loaded,
