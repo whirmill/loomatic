@@ -5,7 +5,8 @@
 // turns, one per session/prompt in order, each a list of steps: {update}, {permission} (asks, logs the answer),
 // {sleep: ms}, {hang: true} (no answer until session/cancel), {ignoreCancel: true} (never answers), {error},
 // {stopReason, usage}. Also: withhold (a list of setup methods it never answers), initError and resumeError (an error
-// answer), descendant (it starts a command in its process group that ignores SIGTERM, and logs its pid).
+// answer), setModelError (session/set_model fails with it), a turn step {exit: code} (agy exits by itself), descendant
+// (it starts a command in its process group that ignores SIGTERM, and logs its pid).
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -43,6 +44,7 @@ async function prompt(id, params) {
 			const result = await ask("session/request_permission", { sessionId: params.sessionId, ...step.permission });
 			log({ permissionAnswer: result });
 		} else if (step.sleep) await sleep(step.sleep);
+		else if (step.exit !== undefined) process.exit(step.exit);
 		else if (step.hang) {
 			hanging = { id, ignore: false };
 			return;
@@ -90,6 +92,7 @@ process.stdin.on("data", (chunk) => {
 				break;
 			case "session/set_model":
 				if (plan.noSetModel) fail(id, -32601, "Method not found");
+				else if (plan.setModelError) fail(id, -32603, plan.setModelError);
 				else answer(id, {});
 				break;
 			case "session/set_config_option":

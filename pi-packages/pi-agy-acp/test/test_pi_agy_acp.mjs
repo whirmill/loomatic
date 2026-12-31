@@ -461,7 +461,8 @@ for (const method of ["initialize", "session/new", "session/resume", "session/se
 		assert.equal(message.stopReason, "aborted");
 		assert.ok(Date.now() - began < 5_000, "the turn did not end promptly");
 		assert.equal(alive(pids(box)[0]), false, "agy outlived the cancelled setup");
-		if (method === "session/resume") assert.equal(message.responseId, "agy-acp:s-old");
+		// The prompt never reached agy: the session to resume is named, but as no history boundary.
+		if (method === "session/resume") assert.equal(message.responseId, "agy-acp-pending:s-old");
 		await p.close();
 	});
 }
@@ -519,12 +520,87 @@ test("a resume agy fails for another reason fails the turn and keeps the session
 	const p = providerOf(box, { killGraceMs: 300 });
 	const earlier = { role: "assistant", provider: "agy-acp", api: "agy-acp", model: model.id, responseId: "agy-acp:s-old",
 		content: [{ type: "text", text: "a" }], usage: {}, stopReason: "stop", timestamp: 2 };
-	const { message } = await turn(p, [user("one"), earlier, user("two")]);
+	const other = { role: "assistant", provider: "openai-codex", api: "openai-codex-responses", model: "gpt-x",
+		content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls db" } }], usage: {}, stopReason: "toolUse",
+		timestamp: 4 };
+	const result = { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "schema.sql" }],
+		isError: false, timestamp: 5 };
+	const failedTurn = [user("one"), earlier, user("two"), other, result, user("Critical new constraint: preserve the database")];
+	const { message } = await turn(p, failedTurn);
 	assert.equal(message.stopReason, "error");
 	assert.equal(message.errorMessage, "internal error");
-	assert.equal(message.responseId, "agy-acp:s-old");
+	// The session is named for the next resume, but the prompt never reached agy: no history boundary.
+	assert.equal(message.responseId, "agy-acp-pending:s-old");
 	assert.equal(box.received("session/new").length, 0);
+
+	// The next turn resumes s-old and sends everything agy has not received, in order: the history before the failed
+	// turn, its user message, then the new one.
+	box.setPlan({});
+	const next = await turn(p, [...failedTurn, message, user("Continue using that constraint")]);
+	assert.equal(next.message.stopReason, "stop");
+	assert.equal(next.message.responseId, "agy-acp:s-old");
+	assert.equal(box.received("session/resume").at(-1).params.sessionId, "s-old");
+	assert.equal(box.received("session/new").length, 0);
+	const sent = box.received("session/prompt")[0].params.prompt.map((block) => block.text).join("\n");
+	const order = ["User: two", "(the assistant called tool bash", "(tool bash returned: schema.sql)",
+		"Critical new constraint: preserve the database", "Continue using that constraint"].map((part) => sent.indexOf(part));
+	assert.ok(order.every((at) => at >= 0), sent);
+	assert.deepEqual([...order].sort((a, b) => a - b), order, sent);
 	await p.close();
+});
+
+test("a session opened by a turn that failed before its prompt is resumed with the whole transcript", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ setModelError: "model unavailable" });
+	const p = providerOf(box, { killGraceMs: 300 });
+	const { message } = await turn(p, [system("C"), user("one")]);
+	assert.equal(message.stopReason, "error");
+	assert.equal(message.responseId, "agy-acp-pending:s-1");
+	box.setPlan({});
+	const next = await turn(p, [system("C"), user("one"), message, user("two")]);
+	assert.equal(next.message.stopReason, "stop");
+	assert.equal(box.received("session/resume").at(-1).params.sessionId, "s-1");
+	assert.equal(box.received("session/new").length, 1);
+	const prompt = box.received("session/prompt")[0].params.prompt;
+	assert.match(prompt[0].text, /User: one/);
+	assert.deepEqual(prompt.at(-1), { type: "text", text: "two" });
+	await p.close();
+});
+
+test("an agy that exits by itself mid-turn: the turn and shutdown end only once its group is gone", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ descendant: true, turns: [[{ sleep: 100 }, { exit: 7 }]] });
+	const p = providerOf(box, { killGraceMs: 1_500 });
+	const { message } = await turn(p, [user("x")]);
+	assert.equal(message.stopReason, "error");
+	assert.match(message.errorMessage, /agy acp exited \(code 7\)/);
+	const descendant = box.entries().find((e) => e.descendant).descendant;
+	assert.equal(alive(descendant), false, "the turn ended before agy's group was gone");
+	assert.equal(alive(pids(box)[0]), false);
+
+	// Shutdown while that cleanup is still running waits for it (repeated and concurrent calls alike).
+	const again = sandbox({ descendant: true, turns: [[{ sleep: 100 }, { exit: 7 }]] });
+	const q = providerOf(again, { killGraceMs: 1_500 });
+	const pending = turn(q, [user("x")]);
+	assert.ok(await until(() => pids(again).length === 1 && !alive(pids(again)[0])), "agy did not exit");
+	const late = again.entries().find((e) => e.descendant).descendant;
+	assert.ok(alive(late), "the SIGTERM-ignoring command must still be there while the cleanup runs");
+	await Promise.all([q.close(), q.close()]);
+	assert.equal(alive(late), false, "close returned before the exited agy's group was gone");
+	await q.close();
+	await pending;
+});
+
+test("the exit fallback ends a group whose cleanup is still running", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ descendant: true, turns: [[{ sleep: 100 }, { exit: 7 }]] });
+	const p = providerOf(box, { killGraceMs: 20_000 });
+	const pending = turn(p, [user("x")]);
+	assert.ok(await until(() => pids(box).length === 1 && !alive(pids(box)[0])), "agy did not exit");
+	const descendant = box.entries().find((e) => e.descendant).descendant;
+	assert.ok(alive(descendant));
+	const began = Date.now();
+	p.closeNow();
+	assert.ok(await until(() => !alive(descendant), 2_000), "closeNow left the exited agy's group");
+	assert.ok(Date.now() - began < 2_000);
+	await pending;
 });
 
 test("switching away from agy-acp and back sends the other model's answers and tool results, in order, unexecuted", { timeout: TEST_TIMEOUT_MS }, async () => {

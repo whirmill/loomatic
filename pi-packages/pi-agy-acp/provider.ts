@@ -15,6 +15,9 @@ export const PROVIDER = "agy-acp";
 export const API = "agy-acp";
 /** The responseId prefix that names an agy session. */
 export const RESPONSE_PREFIX = "agy-acp:";
+/** The responseId prefix of a turn that ended before its prompt reached agy: it names the session to resume, but agy
+ * saw nothing of the transcript up to it (no history boundary). */
+export const PENDING_PREFIX = "agy-acp-pending:";
 /** The ACP protocol version this client speaks. */
 export const PROTOCOL_VERSION = 1;
 /** How long a cancelled turn may take to end before agy's process group is ended. */
@@ -96,17 +99,34 @@ function textOf(content: unknown): string {
 	return content.filter((block) => block?.type === "text").map((block) => block.text).join("\n");
 }
 
-/** The agy session a transcript continues: the last agy-acp assistant message's, and where it is (-1: none). */
-export function priorSession(messages: readonly any[]): { sessionId?: string; index: number } {
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (message?.role === "assistant" && message.provider === PROVIDER &&
-			typeof message.responseId === "string" && message.responseId.startsWith(RESPONSE_PREFIX)) {
-			const sessionId = message.responseId.slice(RESPONSE_PREFIX.length);
-			if (sessionId) return { sessionId, index };
+/** The agy session an agy-acp assistant message names, and whether its turn's prompt reached agy (delivered). */
+function sessionOf(message: any): { sessionId: string; delivered: boolean } | undefined {
+	if (message?.role !== "assistant" || message.provider !== PROVIDER || typeof message.responseId !== "string") return;
+	for (const [prefix, delivered] of [[RESPONSE_PREFIX, true], [PENDING_PREFIX, false]] as const) {
+		if (message.responseId.startsWith(prefix)) {
+			const sessionId = message.responseId.slice(prefix.length);
+			return sessionId ? { sessionId, delivered } : undefined;
 		}
 	}
-	return { index: -1 };
+}
+
+/** Whether a message is an agy-acp turn that ended before its prompt reached agy (none of it is history). */
+export function undelivered(message: any): boolean {
+	return sessionOf(message)?.delivered === false;
+}
+
+/** The agy session a transcript continues (the last agy-acp assistant message's, its prompt delivered or not) and
+ * where agy's history of it ends: the last message of that session whose prompt reached agy (-1: agy saw none of
+ * this transcript, e.g. a session opened by a turn that failed before its prompt). */
+export function priorSession(messages: readonly any[]): { sessionId?: string; index: number } {
+	let sessionId: string | undefined;
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const found = sessionOf(messages[index]);
+		if (!found) continue;
+		sessionId ??= found.sessionId;
+		if (found.sessionId === sessionId && found.delivered) return { sessionId, index };
+	}
+	return { sessionId, index: -1 };
 }
 
 /** The ACP prompt of a Pi message: its text and images. */
@@ -125,6 +145,7 @@ function blocksOf(message: any): any[] {
 export function handoff(messages: readonly any[], resumed = false): string {
 	const lines: string[] = [];
 	for (const message of messages) {
+		if (undelivered(message)) continue;
 		if (message?.role === "user") lines.push(`User: ${textOf(message.content)}`);
 		else if (message?.role === "assistant") {
 			const text = textOf(message.content);
@@ -148,7 +169,7 @@ export function handoff(messages: readonly any[], resumed = false): string {
  * session that starts mid-conversation), everything up to the last of those goes first as text, in order, then the
  * user messages after it. */
 export function promptOf(messages: readonly any[], index: number, fresh: boolean): any[] {
-	const rest = messages.slice(index + 1).filter((message) => message?.role !== "system");
+	const rest = messages.slice(index + 1).filter((message) => message?.role !== "system" && !undelivered(message));
 	let last = rest.length - 1;
 	while (last >= 0 && rest[last]?.role === "user") last--;
 	if (!fresh && last < 0) return rest.flatMap(blocksOf);
@@ -208,6 +229,9 @@ export class AgyAcpProvider {
 	private client?: AcpClient;
 	/** Its initialization: the client once `initialize` answered. */
 	private initialized?: Promise<AcpClient>;
+	/** Every agy being ended (closed, cancelled or exited by itself) and its group's cleanup, until the group is gone:
+	 * owned apart from the active client, which a new start may replace meanwhile. */
+	private closing = new Map<AcpClient, Promise<void>>();
 	private dir = "";
 	/** Sessions this process has opened or resumed: their current model. */
 	private sessions = new Map<string, string>();
@@ -277,28 +301,37 @@ export class AgyAcpProvider {
 		return this.start();
 	}
 
-	/** Forgets client (when it is the current one) and ends its process group, awaited. */
+	/** Forgets client (when it is the current one) and ends its process group: the cleanup, kept in closing until the
+	 * group is gone (the same promise for every caller). */
 	private drop(client: AcpClient): Promise<void> {
 		if (this.client === client) {
 			this.client = undefined;
 			this.initialized = undefined;
 			this.sessions.clear();
 		}
-		return client.kill(this.deps.killGraceMs ?? KILL_GRACE_MS);
+		let cleanup = this.closing.get(client);
+		if (!cleanup) {
+			cleanup = client.kill(this.deps.killGraceMs ?? KILL_GRACE_MS).finally(() => this.closing.delete(client));
+			this.closing.set(client, cleanup);
+		}
+		return cleanup;
 	}
 
-	/** Ends agy's process group (session shutdown), an initializing agy included; resolved once the group is gone. */
-	close(): Promise<void> {
-		return this.client ? this.drop(this.client) : Promise.resolve();
+	/** Ends agy's process group (session shutdown), an initializing agy included, and waits for every group being
+	 * ended (one that exited by itself included); resolved once all are gone. Repeated and concurrent calls alike. */
+	async close(): Promise<void> {
+		if (this.client) void this.drop(this.client);
+		while (this.closing.size) await Promise.all([...this.closing.values()]);
 	}
 
-	/** Ends agy's process group at once (the process's exit, where nothing can be awaited). */
+	/** Ends every group at once, the active one and those being ended (the process's exit, where nothing can be
+	 * awaited). */
 	closeNow(): void {
-		const client = this.client;
+		const clients = [...(this.client ? [this.client] : []), ...this.closing.keys()];
 		this.client = undefined;
 		this.initialized = undefined;
 		this.sessions.clear();
-		client?.killNow();
+		for (const client of clients) client.killNow();
 	}
 
 	/** Runs a turn's setup (start, initialize, session/new or resume, model) under the turn's abort and stall limit: an
@@ -403,18 +436,19 @@ export class AgyAcpProvider {
 		if (signal?.aborted) throw new Error("aborted before agy acp was asked");
 		const messages: readonly any[] = context?.messages ?? [];
 		const prior = priorSession(messages);
-		// Until a session opens, the turn keeps the prior one: a failed setup is resumed by the next turn.
-		if (prior.sessionId) output.responseId = `${RESPONSE_PREFIX}${prior.sessionId}`;
+		// Until the prompt reaches agy the turn names its session as pending: the next turn resumes it, and still sends
+		// everything agy has not received (this turn's messages included).
+		if (prior.sessionId) output.responseId = `${PENDING_PREFIX}${prior.sessionId}`;
 		const limit = stallMs(this.deps.env);
 		const { client, opened } = await this.setup((async () => {
 			const client = await this.ready();
 			const opened = await this.open(client, messages, prior.sessionId);
-			output.responseId = `${RESPONSE_PREFIX}${opened.sessionId}`;
+			output.responseId = `${PENDING_PREFIX}${opened.sessionId}`;
 			await this.model(client, opened.sessionId, model.id);
 			return { client, opened };
 		})(), signal, limit);
 		const { sessionId } = opened;
-		const prompt = promptOf(messages, opened.fresh ? -1 : prior.index, opened.fresh);
+		const prompt = promptOf(messages, opened.fresh ? -1 : prior.index, opened.fresh || prior.index < 0);
 		if (prompt.length === 0) throw new Error("agy-acp: nothing to send (no user message after agy's last answer)");
 		if (signal?.aborted) throw new Error("aborted before the prompt was sent");
 
@@ -495,6 +529,8 @@ export class AgyAcpProvider {
 		signal?.addEventListener("abort", onAbort, { once: true });
 		let result: any;
 		try {
+			// From here agy holds this turn's prompt: its answer (an error or a cancel included) is a history boundary.
+			output.responseId = `${RESPONSE_PREFIX}${sessionId}`;
 			result = await client.request("session/prompt", { sessionId, prompt });
 		} catch (error) {
 			if (signal?.aborted || stalled) result = { stopReason: "cancelled", failed: error };
@@ -506,8 +542,10 @@ export class AgyAcpProvider {
 			signal?.removeEventListener("abort", onAbort);
 			this.updateHandlers.delete(sessionId);
 			this.activity.delete(sessionId);
-			// An ended agy's group is gone before the turn reports its end (no command of it outlives the turn).
+			// An ended agy's group is gone before the turn reports its end (no command of it outlives the turn): one this
+			// turn ended, or one whose agy exited by itself during the turn.
 			if (ending) await ending;
+			if (!client.alive) await this.drop(client);
 		}
 		const mapped = stopOf(result?.stopReason);
 		if (mapped.note && mapped.stop !== "error") line(mapped.note);

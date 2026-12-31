@@ -20,8 +20,11 @@ login and the pilot: [docs/pi-agy-acp.md](../../docs/pi-agy-acp.md).
   longer has starts a new one with the transcript, said in the turn; another resume error fails the turn. Cancelling
   sends `session/cancel`, and ends agy's process group when the turn has not ended 10 s later; a turn with no update
   for `PI_AGY_ACP_STALL_S` (default 1800) is cancelled as an error; the turn's setup (start, `initialize`, session,
-  model) is under the same cancel and limit. The package owns agy's process group from the spawn: ending it is
-  SIGTERM, then SIGKILL to the group after 3 s even when agy exited first; session shutdown waits for it. agy's own error (a quota message included) is the turn's error message. A replay without continuation
+  model) is under the same cancel and limit; a turn that fails before its prompt reaches agy names the session
+  `agy-acp-pending:<id>` (resumed next, with everything agy has not received). The package owns agy's process group
+  from the spawn: ending it is SIGTERM, then SIGKILL to the group after 3 s even when agy exited first; every group
+  being ended (an agy that exited by itself included) stays owned until it is gone: the turn and session shutdown
+  wait for it, and Pi's exit kills it at once. agy's own error (a quota message included) is the turn's error message. A replay without continuation
   (Pi's cache warming) is never sent.
 - Permission requests: in a delegated lane (`LOOMATIC_LANE` or `LOOMATIC_LANE_GENERATION`) the first allow option,
   as `--kind agy` lanes run with `--dangerously-skip-permissions` (the guards below have judged first); outside a
