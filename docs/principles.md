@@ -447,7 +447,9 @@ model, provider, harness or effort on its own: a lane reports `RESULT: BLOCKED` 
 The one exception is a fallback route you declared yourself (below).
 Claude Code, Codex and Antigravity run on the subscription you signed in to in that vendor's CLI. Pi uses only
 the subscription sign-ins Pi itself offers (today Google AI Ultra and ChatGPT's Codex service, see
-[Pi](pi-harness.md)) and otherwise pay-per-use providers you configure. A sign-in is never copied from one
+[Pi](pi-harness.md)), Antigravity's own sign-in through `pi-agy-acp` (`agy-acp`, agy's login with `useG1Credits:
+false`: [principle 3](#3-root-sessions-only-rex-and-herdr-are-peers), #648) and otherwise pay-per-use providers you
+configure. A sign-in is never copied from one
 harness into another: your Claude subscription stays in Claude Code, and Pi's sign-ins are independent of it.
 
 **Why.** Your accounts and money are yours. A silent fallback would also change the quality of the work

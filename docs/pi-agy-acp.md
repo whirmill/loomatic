@@ -16,9 +16,12 @@ stays banned.
 The Pi component installs the package into `${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-agy-acp` and lists it in
 the Pi baseline's `packages`, enabled: it registers the provider and starts nothing until an `agy-acp` model takes a
 turn. It needs the antigravity component's pinned `agy` and the mux component's `loomux` (the lane guard). It registers
-the models a start names (`--model agy-acp/<id>`) and those of `PI_AGY_ACP_MODELS` (comma-separated), so `/model`
-offers only those; the ID is one `agy models` lists, its effort included (`gemini-4-neon-high`), and these models take
-no Pi thinking level.
+the models a start names (`--model agy-acp/<id>`, or `--provider agy-acp --model <id>`) and those of
+`PI_AGY_ACP_MODELS` (comma-separated), so `/model` offers only those; the ID is one `agy models` lists, its effort
+included (`gemini-4-neon-high`), and these models take no Pi thinking level. A Pi session resumed by hand without
+`--model` (`pi --continue`, `--resume`, `--session`) registers none, so Pi cannot restore its `agy-acp` model and falls
+back to its default: pass `--model agy-acp/<id>` (or set `PI_AGY_ACP_MODELS`). `lane start --resume` always passes the
+route's `--model`.
 
 ## The login
 
@@ -41,20 +44,28 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
 
 - One `agy acp --stdio --gemini-dir <dir> --include-default-customizations=false` per Pi process, in its own process
   group, started on the first turn in Pi's working directory with Pi's environment (a lane's `LOOMATIC_LANE` included),
-  no MCP server, and client capabilities without file system or terminal (agy uses its own tools). Pi ending, or its
-  session ending, ends that process group.
+  no MCP server, and client capabilities without file system or terminal (agy uses its own tools). The package owns that
+  process group from the spawn on, an agy still initializing included: ending it sends SIGTERM to the whole group and
+  SIGKILL after 3 s to whatever is left, even when agy itself exited first and a command of its own ignored SIGTERM.
+  A session ending (`session_shutdown`) waits for that; Pi's own exit kills the group at once.
 - Each Pi turn is one `session/prompt`. agy's text and thinking stream into Pi; each agy step shows as a line
   `› <kind>: <title>` (and `› failed: ...`): display only, nothing runs twice and no tool call reaches Pi.
 - The agy session ID is the assistant message's `responseId` (`agy-acp:<id>`), saved in Pi's session file. A later
-  turn goes on in the same session; a restarted Pi, or a resumed Pi session (`lane resume` included), resumes it with
-  `session/resume` in a new `agy acp`. The first turn, or a conversation begun on another model, opens `session/new`
-  with Pi's system prompt appended to agy's (`_meta.antigravity.systemPrompt.append`: Pi's rendered contract and
-  context files) and the earlier transcript as text. If agy refuses the resume, a new session starts with the
-  transcript as text, and the turn says so.
+  turn goes on in the same session; a restarted Pi, or a resumed Pi session (`lane start --resume` included), resumes
+  it with `session/resume` in a new `agy acp`. The first turn, or a conversation begun on another model, opens
+  `session/new` with Pi's system prompt appended to agy's (`_meta.antigravity.systemPrompt.append`: Pi's rendered
+  contract and context files) and the earlier transcript as text. A switch to another model and back sends what agy
+  has not seen (the other model's answers, its tool calls and their results, in order, as text: already run, never run
+  again) before the new user message, into the resumed session. If agy no longer has the session (not found, or no
+  resume at all), a new session starts with the transcript as text, and the turn says so; any other resume error fails
+  the turn, and the next turn tries the resume again.
 - The model is set with `session/set_model` (or the `model` session config option when agy has no such method).
 - Cancelling (Esc in Pi, `lane` interrupting a turn) sends `session/cancel`; when the turn has not ended 10 s later,
-  the process group is ended and the next turn resumes the session in a new one. A turn with no update from agy for
-  `PI_AGY_ACP_STALL_S` seconds (default 1800) is cancelled the same way and fails.
+  the process group is ended (the turn ends once it is gone) and the next turn resumes the session in a new one. A turn
+  with no update from agy for `PI_AGY_ACP_STALL_S` seconds (default 1800) is cancelled the same way and fails. The
+  turn's setup (agy's start and `initialize`, `session/new` or `session/resume`, the model) is under the same cancel
+  and limit: a cancel, a setup agy does not answer within the limit, or a failed setup ends agy before the turn ends
+  (an `initialize` refused for the login names the sign-in below).
 - agy's own error is the turn's error message (its quota message too), so lane's quota detector reads it (below).
 - Pi's own compaction is cancelled while an `agy-acp` model is active (agy compacts its own conversation), and Pi's
   idle cache warming is never sent.

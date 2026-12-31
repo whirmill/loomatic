@@ -278,10 +278,10 @@ func TestPrinciple3NamesTheFirstPartyACPClientAndKeepsTheModelProxyBanned(t *tes
 		"docs/principles.md": {"**What: a first-party ACP client is no API bridge** (owner decision, 2026-12-31, #648).",
 			"so it is no API bridge. Still banned: a model proxy",
 			"`tests/repo/root_contracts_test.go` checks that this document and `AGENTS.md` name `pi-agy-acp`"},
-		"AGENTS.md": {"No native subagents, agent teams, custom schedulers or API bridges (a\n   first-party ACP client, " +
-			"`pi-agy-acp`, driving the unmodified harness on its own login is no API bridge; a model proxy\n   stays banned"},
+		"AGENTS.md": {"No native subagents, agent teams, custom schedulers or API bridges (a first-party ACP client, " +
+			"`pi-agy-acp`, driving the unmodified harness on its own login is no API bridge; a model proxy stays banned"},
 	} {
-		text := readFile(t, filepath.Join(root, path))
+		text := flat(readFile(t, filepath.Join(root, path)))
 		for _, sentence := range sentences {
 			if !strings.Contains(text, sentence) {
 				t.Errorf("%s lost %q", path, sentence)
