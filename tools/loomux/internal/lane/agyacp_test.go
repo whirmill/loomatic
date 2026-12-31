@@ -6,9 +6,11 @@ package lane
 // structured quota source is `agy usage --json`, its group's hold shared with the agy and pi-agy-acp routes it lists.
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,4 +161,101 @@ func TestAnAgyQuotaFailureIsSharedWithItsGroupsAgyACPRoutes(t *testing.T) {
 	if source := readQuotaSource("x", nil, "pi", "google-ai-ultra/gemini-4-neon", 0); source.Name != "" {
 		t.Errorf("a google-ai-ultra route has a source: %+v", source)
 	}
+}
+
+// installAgyACP is the pi-agy-acp package installed for the test (the login check's own seam).
+func installAgyACP(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "packages", "pi-agy-acp", "index.ts")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte("export default () => {};\n"), 0o600)
+	saved := agyACPPackage
+	t.Cleanup(func() { agyACPPackage = saved })
+	agyACPPackage = func() string { return path }
+}
+
+// The login check needs the route's model in `agy models`' table whatever its size: a table it cannot read (progress
+// only, an unknown format, no model) is an ordinary failure, never a pass and never a logged-out answer.
+func TestAnAgyACPLoginCheckNeedsItsModelInAReadableTable(t *testing.T) {
+	for name, out := range map[string]string{
+		"progress only": "Fetching available models...\n",
+		"unparseable":   "Models: gemini-4-neon-high (High)\n",
+		"zero models":   "Fetching available models...\nNo models available.\n",
+	} {
+		line, err, _ := agyACPPreflightOf(t, true, 0, out, "")
+		var lane *LaneError
+		if err == nil || (errors.As(err, &lane) && lane.Kind == loginFailedErr) ||
+			!strings.Contains(errText(err), "agy models listed no model this check can read") {
+			t.Errorf("%s: %q %v", name, line, err)
+		}
+	}
+}
+
+// agy's orchestrator models are refused on pi-agy-acp routes too (principle 4): the table, explicit starts on both
+// backends, a start before forwarding and a forwarded one on Herdr and Rex.
+func TestAnAgyACPOrchestratorRouteRefusesTheTable(t *testing.T) {
+	r := newRoutingTables(t)
+	for _, model := range orchestrators {
+		_, err := LoadTable(r.table("[roles.ops]\nkind = \"pi\"\nmodel = \"agy-acp/" + model + "\"\n"))
+		if err == nil || !strings.Contains(errText(err), "[roles.ops]: agy model agy-acp/"+model+orchestratorWords) {
+			t.Errorf("%s: %v", model, err)
+		}
+	}
+	if _, err := LoadTable(r.table("[roles.ops]\nkind = \"pi\"\nmodel = \"openrouter/acme/orchestrator-x\"\n" +
+		"[billing]\nmetered = \"allow\"\n")); err != nil {
+		t.Errorf("another Pi provider's model is no agy model: %v", err)
+	}
+}
+
+func TestAnExplicitAgyACPOrchestratorStartIsRefused(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		for _, model := range orchestrators {
+			code, out, errs := e.start(checks, "lane-z", "--kind", "pi", "--model", "agy-acp/"+model)
+			e.refusedBefore(t, checks, code, out, errs, "lane start lane-z: agy model agy-acp/"+model+orchestratorWords, "lane-z")
+		}
+	})
+}
+
+func TestAnAgyACPOrchestratorStartIsRefusedBeforeForwardingAndThere(t *testing.T) {
+	f := newForward(t)
+	model := "agy-acp/" + orchestrators[0]
+	refused := f.lane([]string{"start", "fix-x", "--kind", "pi", "--model", model, "--cwd", f.worktree, "--machine", "box2"},
+		f.peerConfig())
+	if refused.code == 0 || !strings.Contains(refused.stderr, "lane start fix-x: agy model "+model+orchestratorWords) ||
+		len(f.sshArgvs()) != 0 {
+		t.Error(refused, f.sshArgvs())
+	}
+	f.nothingStarted(f.forwardedThere([]string{"start", "fix-y", "--kind", "pi", "--model", model, "--cwd", f.worktree},
+		map[string]any{"role": "review", "routed": true, "explicit": []any{}}, nil),
+		"the forwarded start of fix-y: agy model "+model+orchestratorWords)
+}
+
+func TestAForwardedAgyACPOrchestratorStartIsRefusedThereOnRex(t *testing.T) {
+	f := newRexFixture(t)
+	f.constants["mux_lane.forwarding.MACHINE_LABEL"] = "box2"
+	model := "agy-acp/" + orchestrators[1]
+	envelope, _ := json.Marshal(map[string]any{"interface": 2, "nonce": strings.Repeat("ab", 16), "backend": "rex",
+		"argv":   []string{"start", "fix-x", "--kind", "pi", "--model", model, "--cwd", f.cwd},
+		"caller": map[string]any{"machine": "mac", "pane": "block:09-mac", "target": "box2"}, "files": []any{},
+		"cursors": map[string]any{}, "expect": map[string]any{}, "held": false,
+		"start": map[string]any{"role": "review", "routed": true, "explicit": []any{}}})
+	out := runInput(t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())},
+		withoutKeys(f.env(), "REX_BLOCK"), string(envelope)+"\n")
+	if out.code == 0 || !strings.Contains(out.stderr, "the forwarded start of fix-x: agy model "+model+orchestratorWords) ||
+		len(newWindowCalls(f)) != 0 || exists(f.lanes+"/fix-x/.meta/lane.json") {
+		t.Error(out)
+	}
+}
+
+// Pi shows the model ID (`(agy-acp) <id>`), never agy's display name: the start's model line finds it.
+func TestAnAgyACPStartPrintsPisModelLine(t *testing.T) {
+	installAgyACP(t)
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		out, _ := e.startShowing(t, "acp-line", " (agy-acp) gemini-4-neon-high • 0.0%/1M\n", "", 0,
+			"--kind", "pi", "--model", "agy-acp/gemini-4-neon-high")
+		if !strings.Contains(out, "; model: (agy-acp) gemini-4-neon-high • 0.0%/1M\n") {
+			t.Error(out)
+		}
+	})
 }

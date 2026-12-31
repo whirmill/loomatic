@@ -195,9 +195,10 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 }
 
 // orchestratorRefusal refuses an agy orchestrator model, which hands execution to other models inside the session: an
-// automatic model switch (principle 4). The one check of a table route, an explicit start and a forwarded one.
+// automatic model switch (principle 4), on agy itself or through pi-agy-acp (`pi` on `agy-acp/<model>`, #648). The one
+// check of a table route, an explicit start and a forwarded one.
 func orchestratorRefusal(where, kind, model string) error {
-	if kind != "agy" || !strings.Contains(strings.ToLower(model), "orchestrator") {
+	if !strings.Contains(strings.ToLower(agyModelOf(Route{Kind: kind, Model: model})), "orchestrator") {
 		return nil
 	}
 	return Fail("%s: agy model %s is refused: an orchestrator model switches models inside a session, and nothing "+

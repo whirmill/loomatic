@@ -177,7 +177,13 @@ func agyACPPreflight(model string, overSSH bool) (line, listing string, failure 
 	if failure != nil {
 		return "", "", failure
 	}
-	if names := agyModelNames([]byte(listing)); len(names) > 0 && names[model] == "" {
+	names := agyModelNames([]byte(listing))
+	if len(names) == 0 {
+		return "", "", Fail("pi route %s/%s: agy models listed no model this check can read (%s), so %s cannot be "+
+			"checked: run `agy models` on this machine", AgyACPProvider, model, orDefault(cut(pyStrip(listing), 160),
+			"no output"), jsonvalue.Quote(model))
+	}
+	if names[model] == "" {
 		return "", "", Fail("pi route %s/%s: agy models does not list %s on this machine: name a model it lists "+
 			"(agy's model ID, its effort included)", AgyACPProvider, model, jsonvalue.Quote(model))
 	}
@@ -232,11 +238,8 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 		return CheckAnswer{}, err
 	}
 	args.ModelShown = "" // the walk's earlier entry may have set it
-	if args.Kind == "agy" {
+	if args.Kind == "agy" { // a pi-agy-acp route's stays "": Pi shows the model ID, never agy's display name
 		args.ModelShown = agyModelNames([]byte(listing))[args.Model]
-	} else if route := PiRouteOf(args.Model); args.Kind == "pi" && route != nil &&
-		strings.ToLower(route.Provider) == AgyACPProvider {
-		args.ModelShown = agyModelNames([]byte(listing))[route.Model]
 	}
 	return CheckAnswer{login, realpath(absPath(cwd)), line}, nil
 }
