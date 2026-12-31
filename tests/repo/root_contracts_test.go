@@ -21,6 +21,7 @@ const contractBudget = 6500 // always-loaded context per harness
 var contractInvariants = []string{
 	// orchestration, questions and the declared-route exception (principles 3, 4)
 	"`REX_BLOCK`", "`HERDR_ENV=1`", "load the orchestration skill", "No native subagents", "custom schedulers",
+	"API bridges",
 	"nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1)", "never broadens authority", "falls back or adds a paid run automatically",
 	"except `lane start --role` to a fallback route the user declared, metered only when listed", "always reported",
 	"Questions go back to the coordinator", "Declined or deferred is not approval", "`RESULT: BLOCKED <reason>`",
@@ -265,5 +266,31 @@ func TestABadProfileIsRefused(t *testing.T) {
 		if result := render(t, "claude", check[0]); result.code == 0 || !strings.Contains(result.stderr, check[1]) {
 			t.Errorf("%q: exit %d, %s", check[0], result.code, result.stderr)
 		}
+	}
+}
+
+// Principle 3's first-party ACP client (#648, owner decision 2026-12-31): the contract keeps API bridges banned, word
+// for word (the invariant above: zero contract bytes), while docs/principles.md and AGENTS.md say that Loomatic's own
+// ACP client, pi-agy-acp, is none and that a model proxy stays banned.
+func TestPrinciple3NamesTheFirstPartyACPClientAndKeepsTheModelProxyBanned(t *testing.T) {
+	root := repoRoot(t)
+	for path, sentences := range map[string][]string{
+		"docs/principles.md": {"**What: a first-party ACP client is no API bridge** (owner decision, 2026-12-31, #648).",
+			"so it is no API bridge. Still banned: a model proxy",
+			"`tests/repo/root_contracts_test.go` checks that this document and `AGENTS.md` name `pi-agy-acp`"},
+		"AGENTS.md": {"No native subagents, agent teams, custom schedulers or API bridges (a first-party ACP client, " +
+			"`pi-agy-acp`, driving the unmodified harness on its own login is no API bridge; a model proxy stays banned"},
+	} {
+		text := flat(readFile(t, filepath.Join(root, path)))
+		for _, sentence := range sentences {
+			if !strings.Contains(text, sentence) {
+				t.Errorf("%s lost %q", path, sentence)
+			}
+		}
+	}
+	contract := readFile(t, filepath.Join(root, "contracts/common/orchestration.md"))
+	if !strings.Contains(contract, "No native subagents, agent teams, custom schedulers or API bridges.") ||
+		strings.Contains(contract, "ACP") {
+		t.Error("the contract's ban on API bridges changed: principle 3's ACP wording lives in docs/principles.md and AGENTS.md")
 	}
 }

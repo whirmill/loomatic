@@ -45,7 +45,8 @@ needs it. Each install writes the install record without the component and depen
 
   and on Linux `sudo apt-get remove elixir` (`sudo dnf remove elixir`, `sudo pacman -Rs elixir`, `yay -Rs elixir-ls
   elixir`). ElixirLS's Mix cache (`~/Library/Caches/mix/installs`, `~/.cache/mix/installs`) and the installed Elixir
-  tree-sitter parser are not Loomatic's either: remove them by hand (`:TSUninstall elixir` in Neovim).
+  tree-sitter parser are not Loomatic's either: remove them by hand (`:TSUninstall elixir` in Neovim; one the archived
+  fork installed goes with [its directory](nvim-treesitter-bootstrap-notes.md#homes-that-had-the-fork)).
 - `gh-dash` (opt-in, GitHub dashboard): use `gh pr list`, `gh pr status` and `gh issue list`. Its config,
   `gh-dash-diff-pager`, marker and pinned release are removed by hand; gh-dash's own state and cache, and a Homebrew
   `gh-dash` or `gh` extension, stay.
@@ -169,6 +170,13 @@ rm -- "$HOME/Library/Preferences/glow/glow.yml"                           # macO
 rm -- "$HOME/.config/delta/gitconfig" "$HOME/.config/delta/lazygit.yml"
 rm -- "$HOME/.config/gh-dash/config.yml" "$HOME/.local/bin/gh-dash-diff-pager"
 rm -- "$HOME/.config/yazi/yazi.toml"
+```
+
+The archived Tree-sitter fork's parsers and queries, only after `installer/sync setup-nvim --live` has installed
+upstream's ([homes that had the fork](nvim-treesitter-bootstrap-notes.md#homes-that-had-the-fork)):
+
+```sh
+rm -r -- "$HOME/.local/share/nvim/nvim-treesitter"
 ```
 
 The opt-in markers, under the current state directory and the one before the rename:

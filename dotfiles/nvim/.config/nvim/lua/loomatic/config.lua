@@ -27,7 +27,7 @@ M.parsers = {
   'yaml',
 }
 
--- Query-only packages required by parsers in the maintained registry.
+-- Query-only languages the HTML queries inherit; upstream has no parser for them.
 M.treesitter_queries = {
   'html_tags',
 }

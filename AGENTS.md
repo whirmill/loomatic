@@ -32,7 +32,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Loomatic's code is Go, standard library first; its modules only the owner's approved ones (BurntSushi/toml,
    modernc.org/sqlite, golang.org/x/sys, x/term), pinned in `go.sum` and downloaded once into the module cache (#303:
    Loomatic's units and tests are Go since #312; tools/gpu's remote scripts stay Python).
-3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges;
+3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges (a
+   first-party ACP client, `pi-agy-acp`, driving the unmodified harness on its own login is no API bridge; a model proxy
+   stays banned: #648, owner);
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
    one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance;
    an advisor root or lane (`--role advisor`) advises and relays the owner's decisions, and a message only on their

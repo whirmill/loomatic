@@ -61,7 +61,7 @@ try {
  assert(fs.statSync(built,{throwIfNoEntry:false})?.isFile(),`loomem was not built (a module go.sum pins missing from ${user.modCache}?): run ${EXPLICIT_INSTALL} from the checkout once`);
  for(const name of ['agent-memory','pi-memory','agent-memory-hook'])assert(!fs.lstatSync(path.join(home,'.local/bin',name),{throwIfNoEntry:false}),`the former name ${name} was installed`);
  const memory=path.join(agent,'packages/pi-engram-memory');
- for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render']){
+ for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render','pi-agy-acp']){
   const metadata=JSON.parse(fs.readFileSync(path.join(agent,'packages',name,'package.json')));
   assert.equal(metadata.private,true);assert(!metadata.publishConfig);
   assert(!fs.existsSync(path.join(agent,'packages',name,'node_modules')));
@@ -101,7 +101,7 @@ esac
  const {SettingsManager,DefaultResourceLoader,createEventBus}=await import(pathToFileURL(path.join(sdk,'dist/index.js')));
  const settings=JSON.parse(fs.readFileSync(path.join(agent,'settings.json')));
  const packages=settings.packages.filter(p=>typeof p==='string'&&p.startsWith('./packages/'));
- assert.deepEqual(packages,['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render']);
+ assert.deepEqual(packages,['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render','./packages/pi-agy-acp']);
  assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')));
  const bus=createEventBus();
  const loader=new DefaultResourceLoader({cwd,agentDir:agent,noThemes:true,eventBus:bus,settingsManager:SettingsManager.inMemory({packages},{projectTrusted:false})});
@@ -122,6 +122,13 @@ esac
  assert(!memoryExtension.handlers.has('session_before_compact'),'Memory must never cancel or replace compaction');
  // pi-render only draws: one tool renderer and the UI lifecycle handlers of its prompt and footer; no tools,
  // other handlers, commands, flags, keys or other renderers.
+ // pi-agy-acp (#648) only registers its provider at load: no tools, commands or flags, and only the handlers that
+ // keep the provider's state (its compaction gate is scoped to an agy-acp model); it starts no agy until a turn.
+ const agyAcp=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-agy-acp/index.ts'));
+ assert(agyAcp,'pi-agy-acp must load from local sources');
+ for(const kind of ['tools','commands','flags','shortcuts'])assert.equal(agyAcp[kind].size,0,`pi-agy-acp registered ${kind}`);
+ assert.deepEqual([...agyAcp.handlers.keys()].sort(),['session_before_compact','session_shutdown','session_start']);
+ assert(!fs.existsSync(path.join(home,'.local/state/pi-agy-acp')),'pi-agy-acp prepared its private dir at load');
  const render=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-render/index.ts'));
  assert(render,'pi-render must load from local sources');
  for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(render[kind].size,0,`pi-render registered ${kind}`);

@@ -40,6 +40,7 @@
     "./packages/pi-loomatic-core",
     "npm:pi-worktrunk@0.13.2",
     "./packages/pi-render",
+    "./packages/pi-agy-acp",
     "npm:pi-web-access@0.49.0",
     {
       "source": "./packages/pi-gpu",

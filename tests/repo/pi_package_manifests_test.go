@@ -68,8 +68,26 @@ func piBaseline(t *testing.T) map[string]any {
 	return readJSONFile(t, filepath.Join(repoRoot(t), "dotfiles/pi/.pi/agent/settings.json"))
 }
 
+// localPiPackages are pi-packages' directories with a package.json, discovered: a new package is checked as it lands.
+func localPiPackages(t *testing.T) []string {
+	entries, err := os.ReadDir(piPackages(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() && isFile(filepath.Join(piPackages(t), entry.Name(), "package.json")) {
+			names = append(names, entry.Name())
+		}
+	}
+	if !slices.Contains(names, "pi-agy-acp") || !slices.Contains(names, "pi-loomatic-core") {
+		t.Fatalf("pi-packages discovered: %v", names)
+	}
+	return names
+}
+
 func TestLocalPackagesAreNotPublishable(t *testing.T) {
-	for _, name := range []string{"pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"} {
+	for _, name := range localPiPackages(t) {
 		pkg := filepath.Join(piPackages(t), name)
 		info := readJSONFile(t, filepath.Join(pkg, "package.json"))
 		if info["name"] != piScope+name || info["private"] != true {
