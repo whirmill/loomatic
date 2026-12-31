@@ -177,32 +177,32 @@ url = "https://github.com/artempyanykh/marksman/releases/download/2026-12-18/mar
 url_api = "https://api.github.com/repos/artempyanykh/marksman/releases/assets/903624166"
 
 [[tools."aqua:astral-sh/uv"]]
-version = "0.13.9"
+version = "0.14.0"
 backend = "aqua:astral-sh/uv"
-specifiers = ["0.13.9"]
+specifiers = ["0.14.0"]
 
 [tools."aqua:astral-sh/uv"."platforms.linux-arm64"]
-checksum = "sha256:0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/758513657"
+checksum = "sha256:8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898257719"
 provenance = "github-attestations"
 
 [tools."aqua:astral-sh/uv"."platforms.linux-x64"]
-checksum = "sha256:a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/758513954"
+checksum = "sha256:5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258101"
 provenance = "github-attestations"
 
 [tools."aqua:astral-sh/uv"."platforms.macos-arm64"]
-checksum = "sha256:5aeca67f2283f75235de40d0bd9c0a5bbc5fce23b6d48b3bf9fa1b2db08382ca"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/758513631"
+checksum = "sha256:9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898257654"
 provenance = "github-attestations"
 
 [tools."aqua:astral-sh/uv"."platforms.macos-x64"]
-checksum = "sha256:617a3211261b0fc739562f0071aa34e9739797c510208ede8e2977c30903d041"
-url = "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/758513912"
+checksum = "sha256:07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/898258066"
 provenance = "github-attestations"
 
 [[tools."aqua:cli/cli"]]
@@ -314,32 +314,32 @@ url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8
 url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332053"
 
 [[tools."aqua:hadolint/hadolint"]]
-version = "2.18.0"
+version = "2.19.0"
 backend = "aqua:hadolint/hadolint"
-specifiers = ["2.18.0"]
+specifiers = ["2.19.0"]
 
 [tools."aqua:hadolint/hadolint"."platforms.linux-arm64"]
-checksum = "sha256:61f3c19cecbc4f68966210e2af62add08648b7d321ef60e92f3710b8834cce3f"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-linux-arm64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624820"
+checksum = "sha256:368ae353a7d9f473ec00c641b0d4940de3ee81f51396b8b6aec1e13201b7d89d"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.19.0/hadolint-linux-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/966461197"
 provenance = "github-attestations"
 
 [tools."aqua:hadolint/hadolint"."platforms.linux-x64"]
-checksum = "sha256:5b4c1223c8490760ac79cc6993233a265c6f939ebd76c6abe86b4780b4753c68"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-linux-x86_64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624819"
+checksum = "sha256:be87c92c3ffa61ebaaa241784b133250fdc024f3c15c3b86a02137d967af599c"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.19.0/hadolint-linux-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/966461193"
 provenance = "github-attestations"
 
 [tools."aqua:hadolint/hadolint"."platforms.macos-arm64"]
-checksum = "sha256:0b79ded0a6621e0b5d2b03c793dfc7e3112ec6ec56e63505aa9ad16a5eb38bb1"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-macos-arm64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624824"
+checksum = "sha256:ff2d6447076b5105bf1f322513c4a8ba6becc77d260b0ec401b5d5e9b9d04209"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.19.0/hadolint-macos-arm64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/966461185"
 provenance = "github-attestations"
 
 [tools."aqua:hadolint/hadolint"."platforms.macos-x64"]
-checksum = "sha256:0c7465c4b661bf40d195cd673b9746db4c4dddb74f259ff6856af86453d135e6"
-url = "https://github.com/hadolint/hadolint/releases/download/v2.18.0/hadolint-macos-x86_64"
-url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/955624826"
+checksum = "sha256:4a1a5e637075bb55fd237d8e8efe2c972df3c9a40b8ac2f9a67be35b9af7cb06"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.19.0/hadolint-macos-x86_64"
+url_api = "https://api.github.com/repos/hadolint/hadolint/releases/assets/966461200"
 provenance = "github-attestations"
 
 [[tools."aqua:hashicorp/terraform-ls"]]
@@ -501,54 +501,54 @@ url = "https://github.com/junegunn/fzf/releases/download/v0.77.0/fzf-0.77.0-darw
 url_api = "https://api.github.com/repos/junegunn/fzf/releases/assets/947283414"
 
 [[tools."aqua:koalaman/shellcheck"]]
-version = "0.11.0"
+version = "0.12.0"
 backend = "aqua:koalaman/shellcheck"
-specifiers = ["0.11.0"]
+specifiers = ["0.12.0"]
 
 [tools."aqua:koalaman/shellcheck"."platforms.linux-arm64"]
-checksum = "sha256:12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
+checksum = "sha256:ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491"
 checksum_source = "mise-versions"
-url = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.aarch64.tar.xz"
-url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/279056934"
+url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.aarch64.tar.xz"
+url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/825569078"
 
 [tools."aqua:koalaman/shellcheck"."platforms.linux-x64"]
-checksum = "sha256:8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+checksum = "sha256:28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
 checksum_source = "mise-versions"
-url = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz"
-url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/279056942"
+url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz"
+url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/825569156"
 
 [tools."aqua:koalaman/shellcheck"."platforms.macos-arm64"]
-checksum = "sha256:56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79"
+checksum = "sha256:4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a"
 checksum_source = "mise-versions"
-url = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.aarch64.tar.xz"
-url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/279056932"
+url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.aarch64.tar.xz"
+url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/825569010"
 
 [tools."aqua:koalaman/shellcheck"."platforms.macos-x64"]
-checksum = "sha256:3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6"
+checksum = "sha256:31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a"
 checksum_source = "mise-versions"
-url = "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.darwin.x86_64.tar.xz"
-url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/279056930"
+url = "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.x86_64.tar.xz"
+url_api = "https://api.github.com/repos/koalaman/shellcheck/releases/assets/825569011"
 
 [[tools."aqua:kubernetes/kubernetes/kubectl"]]
-version = "1.37.4"
+version = "1.38.0"
 backend = "aqua:kubernetes/kubernetes/kubectl"
-specifiers = ["1.37.4"]
+specifiers = ["1.38.0"]
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.linux-arm64"]
-checksum = "sha256:266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871"
-url = "https://dl.k8s.io/v1.37.4/bin/linux/arm64/kubectl"
+checksum = "sha256:221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0"
+url = "https://dl.k8s.io/v1.38.0/bin/linux/arm64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.linux-x64"]
-checksum = "sha256:dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8"
-url = "https://dl.k8s.io/v1.37.4/bin/linux/amd64/kubectl"
+checksum = "sha256:1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd"
+url = "https://dl.k8s.io/v1.38.0/bin/linux/amd64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.macos-arm64"]
-checksum = "sha256:8d1fa50cc2f7d4bce004a0fd91c3e4d25cb4f8af4ba72c0ca2f6087c594b4e70"
-url = "https://dl.k8s.io/v1.37.4/bin/darwin/arm64/kubectl"
+checksum = "sha256:6a684d35df8804a63611144380b918cbcc0874a316f0c41917fbb1c167b2b978"
+url = "https://dl.k8s.io/v1.38.0/bin/darwin/arm64/kubectl"
 
 [tools."aqua:kubernetes/kubernetes/kubectl"."platforms.macos-x64"]
-checksum = "sha256:c05ca5243893c412800aae8f5fbec76408775bc4df5bff20c0d174cc8a51f410"
-url = "https://dl.k8s.io/v1.37.4/bin/darwin/amd64/kubectl"
+checksum = "sha256:6794699814a5bb1f461b8ce06b6c4edde128273810d683032be8a2a752496f68"
+url = "https://dl.k8s.io/v1.38.0/bin/darwin/amd64/kubectl"
 
 [[tools."aqua:max-sixty/worktrunk"]]
 version = "0.85.1"
@@ -609,33 +609,33 @@ url_api = "https://api.github.com/repos/mikefarah/yq/releases/assets/872912780"
 provenance = "cosign"
 
 [[tools."aqua:mvdan/sh"]]
-version = "3.14.1"
+version = "3.15.0"
 backend = "aqua:mvdan/sh"
-specifiers = ["3.14.1"]
+specifiers = ["3.15.0"]
 
 [tools."aqua:mvdan/sh"."platforms.linux-arm64"]
-checksum = "sha256:5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489"
+checksum = "sha256:80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a"
 checksum_source = "mise-versions"
-url = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_arm64"
-url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/547320869"
+url = "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_arm64"
+url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/817761931"
 
 [tools."aqua:mvdan/sh"."platforms.linux-x64"]
-checksum = "sha256:76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf"
+checksum = "sha256:f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41"
 checksum_source = "mise-versions"
-url = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64"
-url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/547320883"
+url = "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64"
+url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/817762022"
 
 [tools."aqua:mvdan/sh"."platforms.macos-arm64"]
-checksum = "sha256:b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5"
+checksum = "sha256:f47c095e05b61181986ae2043ff5025b6b7232ac194a75f519ab3f8e364653a9"
 checksum_source = "mise-versions"
-url = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_darwin_arm64"
-url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/547320930"
+url = "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_darwin_arm64"
+url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/817762072"
 
 [tools."aqua:mvdan/sh"."platforms.macos-x64"]
-checksum = "sha256:d33eee0da0f92835b3562e9767a05cee7e4eaeef47daa03bfd09da17b4b590a6"
+checksum = "sha256:443074cbeda9421d3733e33f2600f918f92a0e3386dfd012379a7c933f06e89d"
 checksum_source = "mise-versions"
-url = "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_darwin_amd64"
-url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/547320946"
+url = "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_darwin_amd64"
+url_api = "https://api.github.com/repos/mvdan/sh/releases/assets/817762089"
 
 [[tools."aqua:nektos/act"]]
 version = "0.2.99"
@@ -1220,25 +1220,25 @@ checksum = "sha256:5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a1
 url = "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz"
 
 [[tools.node]]
-version = "24.24.0"
+version = "26.15.1"
 backend = "core:node"
-specifiers = ["24.24.0"]
+specifiers = ["26.15.1"]
 
 [tools.node."platforms.linux-arm64"]
-checksum = "sha256:b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-arm64.tar.gz"
+checksum = "sha256:445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.gz"
 
 [tools.node."platforms.linux-x64"]
-checksum = "sha256:dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz"
+checksum = "sha256:1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.gz"
 
 [tools.node."platforms.macos-arm64"]
-checksum = "sha256:a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-arm64.tar.gz"
+checksum = "sha256:61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz"
 
 [tools.node."platforms.macos-x64"]
-checksum = "sha256:584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272"
-url = "https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.gz"
+checksum = "sha256:e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32"
+url = "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz"
 
 [[tools."npm:@earendil-works/pi-coding-agent"]]
 version = "1.12.0"

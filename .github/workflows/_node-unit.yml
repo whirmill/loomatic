@@ -55,7 +55,7 @@ jobs:
       # TypeScript type stripping needs Node >= 23.6; the version Pi is pinned to.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+          node-version: "26.15.1" # installer/mise.toml node
 
       # The pinned Go, for tests that build or run Loomatic's Go commands (the Go port, #303).
       - if: ${{ inputs.go }}

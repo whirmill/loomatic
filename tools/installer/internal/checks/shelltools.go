@@ -26,12 +26,12 @@ type ShellTool struct {
 
 // ShellTools is the agent-shell tools with their floors, in order.
 var ShellTools = []ShellTool{
-	{"uv", []string{"uv", "--version"}, regexp.MustCompile(`^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`), "0.13.9"},
+	{"uv", []string{"uv", "--version"}, regexp.MustCompile(`^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`), "0.14.0"},
 	{"yq", []string{"yq", "-V"},
 		regexp.MustCompile(`yq \(https://github\.com/mikefarah/yq/\) version v([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "4.55.1"},
 	{"shellcheck", []string{"shellcheck", "--version"}, regexp.MustCompile(`version: ([0-9]+\.[0-9]+\.[0-9]+)\s`),
-		"0.11.0"},
-	{"shfmt", []string{"shfmt", "--version"}, regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "3.14.1"},
+		"0.12.0"},
+	{"shfmt", []string{"shfmt", "--version"}, regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "3.15.0"},
 	{"actionlint", []string{"actionlint", "-version"}, regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)\s`), "1.7.12"},
 	{"ast-grep", []string{"ast-grep", "--version"}, regexp.MustCompile(`^ast-grep ([0-9]+\.[0-9]+\.[0-9]+)\s*$`),
 		"0.51.4"},

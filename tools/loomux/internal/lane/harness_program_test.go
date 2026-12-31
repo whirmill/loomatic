@@ -3,7 +3,7 @@ package lane
 import "testing"
 
 // The managed Pi shim's own command line (tools/installer/internal/app/npm.go): its script is named cli.js.
-const managedPi = "/home/u/.local/share/mise/installs/node/24.24.0/bin/node /home/u/.local/share/mise/installs/" +
+const managedPi = "/home/u/.local/share/mise/installs/node/26.15.1/bin/node /home/u/.local/share/mise/installs/" +
 	"npm-earendil-works-pi-coding-agent/1.12.0/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --model x"
 
 func TestTheHarnessOfACommandLine(t *testing.T) {

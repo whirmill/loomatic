@@ -27,10 +27,10 @@ as Linux ([Pinned harnesses](#pinned-harnesses)).
    `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv tree pv gitleaks lazygit` from
    the package lists) and `full` (every former default) are opt-in. Claude Code, Codex, agy, herdr and Worktrunk come from their pinned
    official artifacts, not Homebrew; Pi and the Playwright CLI from `installer/mise.toml` (`npm:` keys on mise's
-   Node 24.24.0, run by managed `~/.local/bin` shims), so nothing is written into brew-owned paths such as a
+   Node 26.15.1, run by managed `~/.local/bin` shims), so nothing is written into brew-owned paths such as a
    `pi-coding-agent` formula's `/opt/homebrew/bin/pi`. Treesitter parser builds also need Apple Command
    Line Tools (`xcode-select --install`).
-3. Installs Node 24.24.0 from `installer/mise.toml` with the components that run on it (`pi`, `nvim`, `lsp-extra`,
+3. Installs Node 26.15.1 from `installer/mise.toml` with the components that run on it (`pi`, `nvim`, `lsp-extra`,
    `browser-debug`); nvm is no longer installed or used (F7), and an existing `~/.nvm` is left for you to remove.
 4. Syncs managed files as real files, backing up conflicts into
    `~/.local/state/loomatic/backups/<YYYYmmdd-HHMMSS>/` (the 10 most recent

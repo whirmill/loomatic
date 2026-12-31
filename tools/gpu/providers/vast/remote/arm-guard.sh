@@ -23,5 +23,5 @@ stderr_logfile=$W/logs/guard.log
 EOF
 sv reread >/dev/null
 sv update >/dev/null
-sv status vast_llm_guard | grep -q RUNNING || sv start vast_llm_guard
+grep -q RUNNING <<<"$(sv status vast_llm_guard)" || sv start vast_llm_guard
 sv status vast_llm_guard

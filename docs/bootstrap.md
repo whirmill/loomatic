@@ -527,7 +527,7 @@ kind. A configuration-only sync keeps an implied component the home already has 
 and installs none it lacks (`Configuration only: implied components not installed`).
 
 Former defaults, kept where a home has them: `nvim` (`~/.config/nvim` and, from the package lists, `ripgrep fd uv`,
-Node 24.24.0, the Neovim toolchain (Neovim, the tree-sitter CLI, the C compiler, `make unzip tar curl`), `lazygit`, the
+Node 26.15.1, the Neovim toolchain (Neovim, the tree-sitter CLI, the C compiler, `make unzip tar curl`), `lazygit`, the
 default [language servers](#language-servers), StyLua and `ruff`) and `ssh` (`~/.ssh/config`). `install --yes` without
 `--components` syncs a `former_default` component whose marker exists or which the install record names, and nothing is
 uninstalled; a fresh home gets them only from the overlay's `[selection]` or `--components`
@@ -568,7 +568,7 @@ overlay's [`[selection]`](#overlay-your-machine-local-files-from-a-repository-of
 
 Install notes the [inventory](package-sources.md#inventory) does not show:
 
-- Node 24.24.0 is mise's `node`, which replaced nvm, selected by every component with an `npm:` key (`pi`, `nvim`,
+- Node 26.15.1 is mise's `node`, which replaced nvm, selected by every component with an `npm:` key (`pi`, `nvim`,
   `lsp-extra`, `browser-debug`), installed first and linked from `~/.local/bin` with `npm` and `npx`. Its consumers (the
   `pi` and `playwright-cli` shims, `pi install`, the local Pi packages' `npm ci`) run it by its resolved path, never
   through shell startup. An old `~/.nvm` and `npm install -g --prefix ~/.local` copies of Pi and the Playwright CLI stay:
@@ -609,8 +609,8 @@ rustup component add rust-analyzer
 ```
 
 `postgres_lsp` is the Postgres language server (PostgreSQL is the database the skills and Harlequin target): `sqlls`
-(`sql-language-server` 1.7.1, its last release) does not install on Node 24, since its `sqlite3` dependency has no
-prebuilt binary there and its bundled node-gyp fails to build one.
+(`sql-language-server` 1.7.1, its last release) does not run on Node 26: npm installs it, but it exits at start with
+`ERR_PACKAGE_PATH_NOT_EXPORTED`, importing a path its `vscode-languageserver-protocol` dependency no longer exports.
 
 ### Opt-in tools
 
@@ -711,7 +711,7 @@ harness) come from `installer/mise.toml`: an explicit install runs `mise install
 `installer/mise.lock`'s sha256, and links their executables from `~/.local/bin`; `check_claude_runtime.py`,
 `check_antigravity_runtime.py` and `check_worktrunk_runtime.py` check the pinned version (agy's also that
 `~/.local/bin/agy` links into mise's install). Pi is the `npm:@earendil-works/pi-coding-agent` key (its npm graph locked
-through aube) on mise's Node 24.24.0: `~/.local/bin/pi` is a managed shim that runs its `cli.js` on that Node's resolved
+through aube) on mise's Node 26.15.1: `~/.local/bin/pi` is a managed shim that runs its `cli.js` on that Node's resolved
 path, never the `PATH`'s, a project's or nvm's Node, with `PI_SKIP_VERSION_CHECK=1`. herdr 0.9.5 is the `herdr`
 component's mise key.
 

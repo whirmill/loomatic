@@ -45,7 +45,7 @@ Documentation = "https://myproject.readthedocs.io"
 Repository = "https://github.com/org/myproject"
 
 [build-system]
-requires = ["uv_build>=0.13.0,<0.14"]  # Example checked 2026-10-10; verify for the chosen uv version
+requires = ["uv_build>=0.14.0,<0.15"]  # Example checked 2026-12-31; verify for the chosen uv version
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -146,7 +146,7 @@ Example for a new pure-Python package that uses `uv_build`:
 
 ```toml
 [build-system]
-requires = ["uv_build>=0.13.0,<0.14"]  # Example checked 2026-10-10; verify for the chosen uv version
+requires = ["uv_build>=0.14.0,<0.15"]  # Example checked 2026-12-31; verify for the chosen uv version
 build-backend = "uv_build"
 ```
 
