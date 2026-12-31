@@ -47,10 +47,13 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
   no MCP server, and client capabilities without file system or terminal (agy uses its own tools). The package owns that
   process group from the spawn on, an agy still initializing included: ending it sends SIGTERM to the whole group and
   SIGKILL after 3 s to whatever is left, even when agy itself exited first and a command of its own ignored SIGTERM.
-  A session ending (`session_shutdown`) waits for that; Pi's own exit kills the group at once.
+  Every group being ended stays owned until it is gone, an agy that exited by itself included: the turn it ended, and a
+  session ending (`session_shutdown`), wait for that; Pi's own exit kills every such group at once.
 - Each Pi turn is one `session/prompt`. agy's text and thinking stream into Pi; each agy step shows as a line
   `› <kind>: <title>` (and `› failed: ...`): display only, nothing runs twice and no tool call reaches Pi.
-- The agy session ID is the assistant message's `responseId` (`agy-acp:<id>`), saved in Pi's session file. A later
+- The agy session ID is the assistant message's `responseId` (`agy-acp:<id>`), saved in Pi's session file, once the
+  turn's prompt has reached agy; a turn that fails before that names it `agy-acp-pending:<id>`, so the next turn
+  resumes that session and still sends everything agy has not received (the failed turn's messages included). A later
   turn goes on in the same session; a restarted Pi, or a resumed Pi session (`lane start --resume` included), resumes
   it with `session/resume` in a new `agy acp`. The first turn, or a conversation begun on another model, opens
   `session/new` with Pi's system prompt appended to agy's (`_meta.antigravity.systemPrompt.append`: Pi's rendered
