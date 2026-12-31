@@ -21,6 +21,9 @@ func piFailureLane(t *testing.T, lane, model string, failure map[string]any) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	writePiLane(t, lane, model)
+	if pi := PiRouteOf(model); failure != nil && failure["route"] == nil && pi != nil {
+		failure["route"] = pi.Provider + "/" + pi.Model // the lane's own route, as pi-loomatic-core writes it
+	}
 	writePiFailure(t, lane, failure)
 }
 
