@@ -617,6 +617,7 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 			return "", err
 		}
 		billing = &loaded
+		args.Billing = billing // the start's one snapshot from here on (its login check reads it; PR #661 review N3)
 	}
 	route := Route{Kind: args.Kind, Model: args.Model, Effort: args.Effort}
 	shown := route.Shown()

@@ -483,3 +483,35 @@ func TestAPanelSeatCountsAliasAndOptedInOAuthRoutesOnly(t *testing.T) {
 		t.Errorf("not opted in: the openai route is metered, never a candidate: %v %v", plan, err)
 	}
 }
+
+// PR #661 review N4: an auth.json missing while Pi holds its lock (a rewrite in progress) is retried, never a login
+// failure at once; missing with no lock, login_failed as before.
+func TestAMissingAuthFileUnderItsLockIsRetried(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	auth := dir + "/auth.json"
+	os.WriteFile(auth+".lock", nil, 0o600)
+	kept := piAuthPause
+	defer func() { piAuthPause = kept }()
+	paused := 0
+	piAuthPause = func() { // Pi finishes its rewrite during the first pause
+		paused++
+		os.WriteFile(auth, []byte(`{"openai-codex-work": {"type": "oauth"}}`), 0o600)
+		os.Remove(auth + ".lock")
+	}
+	if line, err := piAliasLogin("openai-codex-work"); err != nil || paused != 1 || !strings.Contains(line, "an OAuth credential") {
+		t.Error(paused, line, err)
+	}
+}
+
+// PR #661 review N3: a billing check that loads the table itself keeps it as the start's snapshot.
+func TestABillingCheckThatLoadsTheTableKeepsItsSnapshot(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", config)
+	os.MkdirAll(config+"/loomux", 0o755)
+	os.WriteFile(config+"/loomux/routing.toml", []byte(aliasBilling+claudeWriter+aliasReview), 0o644)
+	args := &RoleArgs{Kind: "pi", Model: "openai-codex-work/gpt-6.2-sol"}
+	if _, err := CheckBilling(args, nil); err != nil || args.Billing == nil || args.Billing.Aliases["openai-codex-work"] == "" {
+		t.Fatal(args.Billing, err)
+	}
+}

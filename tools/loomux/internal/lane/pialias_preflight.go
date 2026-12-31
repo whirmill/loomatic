@@ -62,6 +62,9 @@ func piAliasLogin(provider string) (string, error) {
 		locked := lockErr == nil
 		last := attempt >= piAuthTries
 		switch {
+		case state == piAuthMissingFile && locked && !last: // Pi rewriting it under its lock (PR #661 review N4)
+			piAuthPause()
+			continue
 		case state == piAuthMissingFile:
 			return "", LoginFailed("pi is not logged in for subscription provider " + provider + ": " + path + " does not " +
 				"exist; " + remedy)

@@ -217,3 +217,92 @@ func TestTheOpenAIResponsesErrorsArePiDetectorsToo(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// The built-in openai-codex route (no alias, the owner's credit account; #661 review I3): pi-loomatic-core records its
+// typed evidence too, in the shape test_pi_aliases.mjs asserts. A rate limit or a bare 429, which Pi words as a usage
+// limit, sets no hold on either backend, at a wait or at startup; a usage-limit code holds that route.
+func TestABuiltInCodexRoutesTypedThrottleHoldsNothingOnEitherBackend(t *testing.T) {
+	const route = "openai-codex/gpt-6-luna"
+	for _, backend := range []string{"rex", "herdr"} {
+		for _, test := range []struct {
+			failure map[string]any
+			marker  bool
+		}{
+			{map[string]any{"class": "throttle", "code": "rate_limit_exceeded"}, false},
+			{map[string]any{"class": "throttle"}, false}, // a bare 429
+			{map[string]any{"class": "entitlement", "code": "usage_limit_reached"}, true},
+		} {
+			for _, via := range []string{"wait", "startup"} {
+				failure := map[string]any{"route": route, "message": piUsageText}
+				for key, value := range test.failure {
+					failure[key] = value
+				}
+				piFailureLane(t, "pi-b", route, failure)
+				start := shared.LaneFile("pi-b", ".lane", nil)
+				os.WriteFile(start, []byte(jsonvalue.Dump(jsonvalue.NewObject("name", "pi-b", "kind", "pi", "model", route,
+					"generation", "g1", "backend", backend))), 0o600)
+				var text string
+				if via == "wait" {
+					text, _ = QuotaOnFailure("pi-b", piUsageText, "wait")
+				} else {
+					text = QuotaOnStartup("pi-b", "pi", route, backend, piUsageText, "")
+				}
+				marked := ActiveMarker("pi", route, nil) != nil
+				if marked != test.marker || (test.marker && !strings.Contains(strings.ToLower(text), "quota")) {
+					t.Errorf("%s %s %v: marked %v: %q", backend, via, test.failure, marked, text)
+				}
+			}
+		}
+	}
+}
+
+// PR #661 review I2: a failure record decides a lane's quota only when its route is the lane's own provider/model,
+// the start record's thinking suffix stripped; another route's record is ignored (Pi's text decides, as without one),
+// and a configuration refusal stays the lane's whatever its route.
+func TestAFailureRecordDecidesOnlyForTheLanesOwnRoute(t *testing.T) {
+	const lane, model = "pi-r2", "openai-codex-luna/gpt-6-luna:high"
+	reset := now() + 3_600
+	for _, test := range []struct {
+		route, class string
+		marker       bool
+		until        float64 // the marker's expiry when the record's reset decides it, else 0
+	}{
+		{"openai-codex-luna/gpt-6-luna", "throttle", false, 0}, // the suffix stripped: the lane's route
+		{"openai-codex-team/gpt-6-luna", "throttle", true, 0},  // another route's throttle: Pi's text decides
+		{"openai-codex-luna/gpt-6-luna", "entitlement", true, reset},
+		{"openai-codex-luna/gpt-6.2-sol", "entitlement", true, 0}, // another model's reset is not this route's
+		{"pi", "configuration", false, 0},                         // exempt: never a quota
+	} {
+		piFailureLane(t, lane, model, map[string]any{"route": test.route, "class": test.class, "code": "usage_limit_reached",
+			"resets_at": reset, "message": piUsageText})
+		start := shared.LaneFile(lane, ".lane", nil)
+		os.WriteFile(start, []byte(jsonvalue.Dump(jsonvalue.NewObject("name", lane, "kind", "pi", "model", model,
+			"generation", "g1", "backend", "rex"))), 0o600)
+		QuotaOnFailure(lane, piUsageText, "wait")
+		marker := ActiveMarker("pi", model, nil) // the lane's route key: its model as started
+		if (marker != nil) != test.marker {
+			t.Errorf("%v: marker %v", test, marker)
+			continue
+		}
+		if marker != nil {
+			until, _ := jsonvalue.Float(marker.Value("until"))
+			if (test.until != 0) != (until > test.until-1 && until < test.until+1) { // stored to the millisecond
+				t.Errorf("%v: until %v", test, marker.Value("until"))
+			}
+		}
+	}
+}
+
+// PR #661 review N2: a record with no message states the failure Herdr reports for it ("pi failed (<class>)"), so
+// that note is still the record's structured failure.
+func TestARecordWithoutAMessageStatesItsSynthesizedNote(t *testing.T) {
+	piFailureLane(t, "pi-n2", "openai-codex-luna/gpt-6-luna", map[string]any{"class": "entitlement", "code": "usage_limit_reached", "message": ""})
+	note, _ := piFailureNote("pi-n2")
+	named := jsonvalue.NewObject("kind", "pi", "name", "pi-n2", "generation", "g1", "backend", "herdr")
+	if note != "pi failed (entitlement)" || SourceOf(named, note) != Structured {
+		t.Errorf("%q: %q", note, SourceOf(named, note))
+	}
+	if text, _ := QuotaOnFailure("pi-n2", note, "wait"); !strings.Contains(text, piFailureLabel) {
+		t.Error(text)
+	}
+}

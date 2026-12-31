@@ -29,6 +29,39 @@ func laneFailure(lane string, record *jsonvalue.Object) *jsonvalue.Object {
 	return PiFailure(lane, textOf(record.Value("generation")))
 }
 
+// routeFailure is laneFailure when its record is about the lane's own route: the record's route equals the start
+// record's provider/model (its thinking suffix stripped), else nil; a configuration refusal stays the lane's whatever
+// its route (pi-loomatic-core writes "pi" when the route itself is unreadable). PR #661 review I2.
+func routeFailure(lane string, record *jsonvalue.Object) *jsonvalue.Object {
+	if record == nil {
+		record = StartRecord(lane)
+	}
+	data := laneFailure(lane, record)
+	if data == nil || jsonvalue.Eq(data.Value("class"), "configuration") {
+		return data
+	}
+	model := jsonvalue.Str(record.Value("model"))
+	if model == "" { // a caller's partial record: the lane's own start record names its model
+		if start := StartRecord(lane); start != nil {
+			model = jsonvalue.Str(start.Value("model"))
+		}
+	}
+	pi := PiRouteOf(model)
+	if pi == nil || jsonvalue.Str(data.Value("route")) != pi.Provider+"/"+pi.Model {
+		return nil
+	}
+	return data
+}
+
+// failureMessage is what a record states as its failure: its message, else the class it names.
+func failureMessage(data *jsonvalue.Object) string {
+	message := collapseSpaces(jsonvalue.Str(data.Value("message")))
+	if message == "" {
+		message = "pi failed (" + jsonvalue.Str(data.Value("class")) + ")"
+	}
+	return message
+}
+
 // piFailureNote is the failure a settled Pi lane's record states ("" for none) and when it was written: what Herdr,
 // which keeps no Pi error text, reports as the lane's failure, as Rex's root record does.
 func piFailureNote(lane string) (string, *float64) {
@@ -36,12 +69,8 @@ func piFailureNote(lane string) (string, *float64) {
 	if data == nil {
 		return "", nil
 	}
-	message := collapseSpaces(jsonvalue.Str(data.Value("message")))
-	if message == "" {
-		message = "pi failed (" + jsonvalue.Str(data.Value("class")) + ")"
-	}
 	at, _ := jsonvalue.Float(data.Value("at"))
-	return message, &at
+	return failureMessage(data), &at
 }
 
 // namedRecord is a copy of a lane's start record with its name, what piRecordStates reads (a start record names no
@@ -64,8 +93,7 @@ func piRecordStates(record *jsonvalue.Object, detail string) bool {
 	if data == nil {
 		return false
 	}
-	message := collapseSpaces(jsonvalue.Str(data.Value("message")))
-	return message != "" && message == collapseSpaces(detail)
+	return failureMessage(data) == collapseSpaces(detail) // the note Herdr reported, synthesized one included
 }
 
 // herdrLookTimes is when the record each pane's last Herdr look answered from was written (Herdr's LookTime): a
@@ -101,7 +129,7 @@ func piTyped(lane, kind string, found *QuotaMatch) *QuotaMatch {
 	if kind != "pi" {
 		return found
 	}
-	data := laneFailure(lane, nil)
+	data := routeFailure(lane, nil)
 	if data == nil {
 		return found
 	}
@@ -125,9 +153,9 @@ func piTyped(lane, kind string, found *QuotaMatch) *QuotaMatch {
 // states (resets_at), for an entitlement; a plan that does not include the model holds the route until cleared
 // (Closed); without a record, an entitlement or a usable reset, Pi's message and its templates decide (Missing).
 func piSource(source quotaSource, lane string, record *jsonvalue.Object, at float64) quotaSource {
-	data := laneFailure(lane, record)
+	data := routeFailure(lane, record)
 	if data == nil {
-		source.Missing = "no failure record of this start of the lane's Pi (pi-loomatic-core)"
+		source.Missing = "no failure record of this start of the lane's Pi route (pi-loomatic-core)"
 		return source
 	}
 	observed, _ := jsonvalue.Float(data.Value("at"))

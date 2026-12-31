@@ -48,3 +48,20 @@ func TestAForwardedAliasRouteIsDecidedByEachHostsOwnAliases(t *testing.T) {
 		t.Error(record)
 	}
 }
+
+// PR #661 review N6: pi_oauth_subscriptions is each host's own too: an origin that opted openai in forwards its route,
+// and a target that did not (metered = "deny") refuses it as the metered route it is there, with nothing made.
+func TestAForwardedOpenAIOAuthRouteIsDecidedByEachHostsOwnOptIn(t *testing.T) {
+	f := newForward(t)
+	agent := f.base + "/pi-agent"
+	os.MkdirAll(agent, 0o700)
+	os.WriteFile(agent+"/auth.json", []byte(`{"openai": {"type": "oauth"}}`), 0o600)
+	routes := "[roles.review]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n"
+	f.tables("[billing]\nmetered = \"deny\"\npi_oauth_subscriptions = [\"openai\"]\n\n"+routes, "[billing]\nmetered = \"deny\"\n\n"+routes)
+	refused := f.roleStartThere("PI_CODING_AGENT_DIR=" + agent)
+	if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openai/gpt-6.2-sol") ||
+		!strings.Contains(refused.stderr, f.base+"/peer-config/loomux/routing.toml") || exists(f.base+"/pi.log") ||
+		!f.noTabThere() || exists(f.lanes+"/fix-x/.meta/forward.json") {
+		t.Fatal(refused)
+	}
+}
