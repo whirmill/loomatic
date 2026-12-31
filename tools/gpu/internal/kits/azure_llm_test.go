@@ -1609,9 +1609,10 @@ func TestArmingLeavesARunningGuardAlone(t *testing.T) {
 		for state, starts := range map[string]int{"RUNNING": 0, "STOPPED": 1} {
 			work := t.TempDir()
 			mkdir(t, filepath.Join(work, "supervisor"))
-			// More output than a pipe holds after the state, then supervisorctl's exit status (3: not running).
+			// More output than a pipe holds after the state (not newlines: $(...) drops trailing ones), then supervisorctl's
+			// exit status (3: not running).
 			gputest.Write(t, filepath.Join(work, "sv.sh"), "sv_up() { :; }\nsv() {\n  echo \"$*\" >> \"$VAST_LLM_WORKDIR/sv.log\"\n"+
-				"  [ \"$1\" = status ] || return 0\n  echo \"vast_llm_guard $STATE\"\n  head -c 300000 /dev/zero | tr '\\0' '\\n' || return\n"+
+				"  [ \"$1\" = status ] || return 0\n  echo \"vast_llm_guard $STATE\"\n  head -c 300000 /dev/zero | tr '\\0' 'x' || return\n  echo\n"+
 				"  [ \"$STATE\" = RUNNING ] || grep -q '^start' \"$VAST_LLM_WORKDIR/sv.log\" || return 3\n}\n")
 			// arm-guard.sh removes the image's own supervisor files: never the test machine's.
 			gputest.Executable(t, filepath.Join(work, "bin/rm"), "#!/bin/sh\nexit 0\n")
