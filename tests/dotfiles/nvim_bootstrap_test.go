@@ -454,6 +454,29 @@ func TestTheConfigCallsNothingNeovimDeprecates(t *testing.T) {
 	}
 }
 
+func TestRuntimeSmokeStopsPrettierdAfterSuccessOrFailure(t *testing.T) {
+	smoke := readFile(t, repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
+	capture := strings.Index(smoke, `local prettierd = vim.fn.exepath("prettierd")`)
+	run := strings.Index(smoke, "local ok, failure = pcall(function()")
+	guard := strings.Index(smoke, `if prettierd ~= "" and prettierd_cwd then`)
+	stop := strings.Index(smoke, `vim.system({ prettierd, "stop" }, { cwd = prettierd_cwd, text = true }):wait()`)
+	status := strings.Index(smoke, `vim.system({ prettierd, "status" }, { cwd = prettierd_cwd, text = true }):wait()`)
+	assertFailure := strings.Index(smoke, "assert(ok, failure)")
+	if capture < 0 || run <= capture || guard <= run || stop <= guard || status <= stop || assertFailure <= status {
+		t.Fatalf("runtime smoke must stop and verify prettierd in its smoke cwd after the protected smoke and before reporting failure")
+	}
+	if !strings.Contains(smoke[status:assertFailure], `vim.fn.trim(status.stdout) == "Not running"`) ||
+		!strings.Contains(smoke[guard:status], "vim.uv.kill(pid, 15)") ||
+		!strings.Contains(smoke[guard:status], "vim.uv.kill(pid, 9)") {
+		t.Fatal("runtime smoke must verify prettierd status and stop any recorded smoke-scoped PID")
+	}
+	if !strings.Contains(smoke, `prettierd_pids = smoke_prettierd_pids()`) ||
+		!strings.Contains(smoke, `pgrep", "-x", "prettierd`) ||
+		!strings.Contains(smoke, `environ:find("XDG_RUNTIME_DIR=" .. runtime .. "\0", 1, true)`) {
+		t.Fatal("runtime smoke must record only daemon PIDs in its isolated runtime directory")
+	}
+}
+
 func TestNeovimSourceAndLockContract(t *testing.T) {
 	config := repoPath(t, nvimConfig)
 	if cheatsheet := filepath.Join(config, "CHEATSHEET.md"); !exists(cheatsheet) || !strings.Contains(readFile(t, cheatsheet), "<leader>sc") {

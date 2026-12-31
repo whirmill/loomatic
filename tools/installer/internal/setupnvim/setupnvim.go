@@ -95,7 +95,7 @@ func IsolatedEnvironment(root, configSource string, environ []string) ([]string,
 	}
 	return append(append([]string{}, environ...), "HOME="+filepath.Join(root, "home"), "XDG_CONFIG_HOME="+configHome,
 		"XDG_DATA_HOME="+filepath.Join(root, "data"), "XDG_STATE_HOME="+filepath.Join(root, "state"),
-		"XDG_CACHE_HOME="+filepath.Join(root, "cache")), nil
+		"XDG_CACHE_HOME="+filepath.Join(root, "cache"), "XDG_RUNTIME_DIR="+filepath.Join(root, "runtime")), nil
 }
 
 // ToolProblem is what keeps a toolchain entry from being usable on PATH ("": it is).

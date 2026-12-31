@@ -85,6 +85,9 @@ func TestTheSetupCommandsAndTheIsolatedTree(t *testing.T) {
 	if home, _ := gokit.Lookup(env, "HOME"); !strings.HasPrefix(home, xdg+string(filepath.Separator)) {
 		t.Errorf("the isolated setup kept HOME %s", home)
 	}
+	if runtimeDir, _ := gokit.Lookup(env, "XDG_RUNTIME_DIR"); runtimeDir != filepath.Join(xdg, "runtime") {
+		t.Errorf("the isolated setup kept XDG_RUNTIME_DIR %s", runtimeDir)
+	}
 }
 
 // fixtureInit is a config whose stages log to $LOOMATIC_TEST_LOG and fail at $LOOMATIC_TEST_FAIL.

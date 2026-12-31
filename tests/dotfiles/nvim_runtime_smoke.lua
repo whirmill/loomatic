@@ -150,6 +150,32 @@ local function installed(fixture)
 	return true
 end
 
+local prettierd = vim.fn.exepath("prettierd")
+local prettierd_cwd
+local prettierd_pids = {}
+local function smoke_prettierd_pids()
+	if vim.fn.isdirectory("/proc") ~= 1 or vim.fn.executable("pgrep") ~= 1 then
+		return {}
+	end
+	local listed = vim.system({ "pgrep", "-x", "prettierd" }, { text = true }):wait()
+	if listed.code ~= 0 then
+		return {}
+	end
+	local runtime = vim.fs.joinpath(vim.env.XDG_RUNTIME_DIR, ".prettierd")
+	local pids = {}
+	for value in listed.stdout:gmatch("%d+") do
+		local pid = tonumber(value)
+		local file = io.open("/proc/" .. value .. "/environ", "rb")
+		local environ = file and file:read("*a") or ""
+		if file then
+			file:close()
+		end
+		if environ:find("XDG_RUNTIME_DIR=" .. runtime .. "\0", 1, true) then
+			pids[#pids + 1] = pid
+		end
+	end
+	return pids
+end
 local ok, failure = pcall(function()
 	for index, fixture in ipairs(fixtures) do
 		if fixture.optional and not installed(fixture) then
@@ -242,7 +268,12 @@ local ok, failure = pcall(function()
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find("local value =", 1, true), "Stylua did not format the Lua fixture")
 		elseif fixture.server == "jsonls" then
+			prettierd_cwd = vim.fn.getcwd()
 			require("conform").format({ bufnr = buf, async = false, lsp_format = "never" })
+			if prettierd ~= "" and vim.fn.isdirectory("/proc") == 1 and vim.fn.executable("pgrep") == 1 then
+				prettierd_pids = smoke_prettierd_pids()
+				assert(#prettierd_pids > 0, "Prettierd did not record its smoke-scoped daemon PID")
+			end
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find('"value": 1', 1, true), "Prettierd did not format the JSON fixture")
 		elseif fixture.server == "gopls" then
@@ -274,5 +305,35 @@ local ok, failure = pcall(function()
 end)
 
 vim.fn.delete(root, "rf")
+if prettierd ~= "" and prettierd_cwd then
+	for _, pid in ipairs(smoke_prettierd_pids()) do
+		if not vim.tbl_contains(prettierd_pids, pid) then
+			prettierd_pids[#prettierd_pids + 1] = pid
+		end
+	end
+	local stopped = vim.system({ prettierd, "stop" }, { cwd = prettierd_cwd, text = true }):wait()
+	assert(stopped.code == 0, "Prettierd could not stop its smoke-scoped daemon: " .. vim.fn.trim(stopped.stderr or ""))
+	for _, pid in ipairs(prettierd_pids) do
+		if vim.uv.kill(pid, 0) == 0 then
+			vim.uv.kill(pid, 15)
+			if not vim.wait(1000, function()
+				return vim.uv.kill(pid, 0) ~= 0
+			end, 50) then
+				vim.uv.kill(pid, 9)
+			end
+		end
+	end
+	local exited = vim.wait(5000, function()
+		for _, pid in ipairs(prettierd_pids) do
+			if vim.uv.kill(pid, 0) == 0 then
+				return false
+			end
+		end
+		return true
+	end, 50)
+	assert(exited, "Prettierd daemon PID survived smoke cleanup")
+	local status = vim.system({ prettierd, "status" }, { cwd = prettierd_cwd, text = true }):wait()
+	assert(status.code == 0 and vim.fn.trim(status.stdout) == "Not running", "Prettierd daemon survived smoke cleanup")
+end
 assert(ok, failure)
 print(vim.json.encode({ loaded_startup_plugins = stats.loaded, lsp_fixtures = checked, opt_in_not_installed = skipped, status = "ok" }))
