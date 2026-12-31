@@ -61,6 +61,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Implementers may write their own tests, never weaken, skip or delete one to make a change pass; disputes go
    to the coordinator. Narrow exception (#415, owner): a review route flagged `same_vendor_fallback` may be of the
    authors' vendor only when no cross-vendor subscription route is left, before any metered one (docs/principles.md).
+   Explicit panel seat (#645, owner): when the owner asks for a reviewer per vendor, `--panel-vendor V` starts one on V's
+   subscription routes, the authors' vendor included; a same-vendor seat never counts as the cross-vendor review.
 
 ## Commands
 
