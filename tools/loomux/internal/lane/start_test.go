@@ -253,7 +253,7 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 	}{
 		{lifecycleRoutes, true, []string{"--role", "reviewer"}, "unknown role 'reviewer': "},
 		{"", false, []string{"--role", "writer"}, "--role needs a routing table"},
-		{writer, true, []string{"--role", "ops"}, "has no [roles.ops]"},
+		{writer, true, []string{"--role", "ops"}, "declares no [roles.ops] (declared roles: writer (write);"},
 		{writer + "effort = \"xhigh\"\n", true, []string{"--role", "writer"}, "effort xhigh is refused"},
 		{writer + "effort = \"max\"\n", true, []string{"--role", "writer"}, "effort max is refused"},
 		{writer + "fallback = \"sonnet\"\n", true, []string{"--role", "writer"}, "[roles.writer.fallback] must be a table"},
@@ -310,7 +310,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 	}
 	roles := append([]string{}, chains.Order...)
 	sort.Strings(roles)
-	want := append([]string{}, Roles...)
+	want := append([]string{"patch", "dev", "deep"}, Roles...)
 	sort.Strings(want)
 	if !reflect.DeepEqual(roles, want) {
 		t.Errorf("roles %v", roles)
@@ -327,9 +327,26 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 			models[role] = append(models[role], route.Model)
 		}
 	}
-	if !reflect.DeepEqual(models, map[string][]string{"writer": {""}, "review": {"claude-<model>"}, "ops": {""},
+	if !reflect.DeepEqual(models, map[string][]string{"patch": {""}, "dev": {""}, "deep": {""},
+		"writer": {""}, "review": {"claude-<model>"}, "ops": {""},
 		"coordinator": {""}, "advisor": {""}}) {
 		t.Errorf("models %v", models)
+	}
+	// Each write tier's label is on one write role, and the former name is dev's route (#643).
+	for label, role := range map[string]string{"LIGHT — ": "patch", "DEFAULT — ": "dev", "ESCALATION ONLY — ": "deep",
+		"ALIAS of dev: prefer dev": "writer"} {
+		var labeled []string
+		for _, name := range chains.OfClass(ClassWrite) {
+			if strings.HasPrefix(chains.About[name], label) {
+				labeled = append(labeled, name)
+			}
+		}
+		if !reflect.DeepEqual(labeled, []string{role}) {
+			t.Errorf("%q is on %v, not on %s alone", label, labeled, role)
+		}
+	}
+	if writer, dev := chains.Get("writer"), chains.Get("dev"); len(writer) != len(dev) || !writer[0].Same(dev[0]) {
+		t.Errorf("writer %v is no alias of dev %v", writer, dev)
 	}
 	raw := fileText(example)
 	var settings []string

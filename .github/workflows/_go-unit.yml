@@ -93,7 +93,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ inputs.node }}
         with:
-          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+          node-version: "26.15.1" # installer/mise.toml node
 
       # zsh (Linux; the macOS image has it), for a unit whose tests run it.
       - name: Install zsh (Linux)

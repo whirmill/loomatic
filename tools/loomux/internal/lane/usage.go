@@ -27,9 +27,11 @@ var UsageMaxBytes int64 = 8 * 1024 * 1024
 var usageEvents = map[string]bool{"send": true, "arm": true, "outcome": true, "deliver": true, "announce": true,
 	"close": true, "start": true, "place": true}
 
+// A start row's role and generation (#643) are additive, so UsageV stays 1: a start row without a generation is one
+// written before them, and one with a generation and no role a start without --role.
 var usageFields = map[string]bool{"backend": true, "kind": true, "target": true, "send_id": true, "caller": true,
 	"outcome": true, "result_sha256": true, "checkpoint_kind": true, "armed": true, "latency_s": true, "forced": true,
-	"placement": true}
+	"placement": true, "role": true, "generation": true}
 
 // UsagePath is this machine's usage log.
 func UsagePath() string { return filepath.Join(StateDir(), UsageLog) }

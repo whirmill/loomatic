@@ -447,7 +447,7 @@ func TestAComponentNamingNpmKeysNamesNodeAndNodeIsMisesCoreTool(t *testing.T) {
 			t.Errorf("%s: %v", name, problems)
 		}
 	}
-	loaded.Mise.Set("kubectl", py.NewObject("version", "1.37.4"))
+	loaded.Mise.Set("kubectl", py.NewObject("version", "1.38.0"))
 	if !issuesContain(pkglists.Problems(loaded, data), "kubectl must name its backend") {
 		t.Error("a bare key was accepted")
 	}

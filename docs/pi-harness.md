@@ -35,9 +35,9 @@ node installer/checks/check_pi_background.mjs
 Runtime checks are offline, no paid inference. An explicit install puts in exactly Pi 1.12.0 from the package lists
 (#171, F6/F7): `installer/mise.toml`'s `npm:@earendil-works/pi-coding-agent` key, its whole npm graph locked in an aube
 sidecar beside `installer/mise.lock` (resolved with `minimum_release_age` 2026-12-26, the former `npm --before`), with
-mise's Node 24.24.0 (the `node` key, nodejs.org's archive checked against the lock's sha256) installed first. On macOS
+mise's Node 26.15.1 (the `node` key, nodejs.org's archive checked against the lock's sha256) installed first. On macOS
 and Linux alike `~/.local/bin/pi` is a managed shim that runs Pi's `cli.js` on that Node's resolved path
-(`<mise data>/installs/node/24.24.0/bin/node`), never the `PATH`'s, a project's or nvm's Node and never through shell
+(`<mise data>/installs/node/26.15.1/bin/node`), never the `PATH`'s, a project's or nvm's Node and never through shell
 startup, with `PI_SKIP_VERSION_CHECK=1` since Pi never updates itself here. A different `~/.local/bin/pi` (a hand-placed
 copy, a former npm link) moves to the run's backup; an earlier managed shim (nvm's Node) is rewritten in place. A
 Homebrew `pi-coding-agent` formula's `/opt/homebrew/bin/pi` stays installed and shadowed. `pi install` of the pinned
@@ -389,7 +389,8 @@ Python notifier).
 ### The tools of a lane
 
 A delegated Pi lane carries only the tools it needs (#642): `lane start` runs Pi with `--no-mcp` (no server connects, no MCP
-tool) and `--exclude-tools`, and a root keeps them all.
+tool: the MCP servers of your own Pi configuration are not loaded in a lane) and `--exclude-tools` (the tools below that
+its class lacks). Root sessions are unchanged: a root keeps its servers and every tool.
 
 | Tool | Offered in |
 |---|---|
