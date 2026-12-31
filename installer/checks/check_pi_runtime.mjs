@@ -148,7 +148,16 @@ loader.packageManager.installParsedSource = async()=>{throw new Error('Offline v
 await loader.reload({projectTrusted:false});
 assert.deepEqual(loader.getExtensions().errors,[]);
 assert.equal(settings.compaction,undefined,'No managed compaction override: Pi defaults apply');
-assert(!loader.getExtensions().extensions.some(e=>e.handlers.has('context_with_system')||e.handlers.has('session_before_compact')),'No extension may replace or cancel native context compaction');
+// Pi's native compaction stays for every model. The one exception is pi-agy-acp's: it cancels Pi's compaction only while
+// its own agy-acp model is active, since agy compacts its own conversation (docs/pi-agy-acp.md); its handlers are called
+// here to prove that scope.
+for(const e of loader.getExtensions().extensions.filter(e=>e.handlers.has('context_with_system')||e.handlers.has('session_before_compact'))){
+ assert(!e.handlers.has('context_with_system')&&e.path.split(path.sep).includes('pi-agy-acp'),`No extension may replace or cancel native context compaction: ${e.path}`);
+ for(const handler of e.handlers.get('session_before_compact')){
+  assert.deepEqual(await handler({},{model:{provider:'agy-acp'}}),{cancel:true},'pi-agy-acp cancels Pi compaction for its own model');
+  assert.equal(await handler({},{model:{provider:'openai-codex'}}),undefined,'pi-agy-acp never cancels compaction for another provider');
+ }
+}
 const skillNames=loader.getSkills().skills.map(s=>s.name).sort();
 assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')),'Native subagent packages must be inactive');
 for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render']) assert.equal(settings.packages.filter(p=>(typeof p==='string'?p:p.source)===source).length,1);
