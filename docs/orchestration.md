@@ -999,12 +999,13 @@ behavior on the class, never on a role's name:
   `reroute` resends the brief file it had. A start on another machine carries the caller's text, which is what its brief
   there shows, whatever that machine's table says or lacks; a machine whose `lane` is older ignores the field, and its
   briefs name the role and class alone.
-- **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
-  with `lane route` (the new binary lists the roles with their classes), then sync the overlay's table and check each
-  new role with `lane route <role>`. `installer/sync` validates an overlay `routing.toml` with the
-  machine's installed `lane` before anything is written (it runs `lane route --json` on the overlay's table), so a
-  table using roles that machine's `lane` does not know fails the sync instead of half-applying. Rollback: the
-  overlay first, then the binary.
+- **Rollout of new roles, classes or keys** (gated): on each machine one `installer/sync install` brings the binary, the
+  matching Pi packages and the overlay's table, in that order. Before anything is written the `lane` being installed
+  loads the table that would be in effect, the overlay's or the machine's own (`lane route --json` on a copy), so a
+  table it does not know stops the install instead of half-applying
+  ([the order and its refusals](bootstrap.md#loomux-pi-and-the-routing-table)). Then check each new role with `lane
+  route <role>`. The overlay is shared: change its table once the checkout every machine installs from has the binary
+  that knows it, since a machine still on an older checkout refuses it. Rollback: the overlay first, then the binary.
 
 ```sh
 lane start <slug> --role dev --cwd <repo> --wt-branch <type>/<slug>
@@ -1121,7 +1122,8 @@ openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)
   `usage_not_included` (the plan lacks the model) holds that route alone until cleared, never the account's other
   models. Every hold is per route (`pi/<provider>/<model>`).
 - Rollout, in this order: (1) the promoted binary and the matching Pi package on every host (required: an older
-  `lane` refuses the new `[billing]` keys, and the installer's routing check stops that host's sync); (2) the owner
+  `lane` refuses the new `[billing]` keys; the installer checks the table with the `lane` it installs and writes it
+  [last](bootstrap.md#loomux-pi-and-the-routing-table), so a host whose checkout is older stops its sync); (2) the owner
   signs in on each host inside an interactive Pi session with pi-loomatic-core loaded: `/login openai-codex-alt`, and
   `/login openai` choosing "Sign in with ChatGPT" (over SSH, the manual or device path); (3) a two-turn tool-call
   spike on the alias, over WebSocket and with `transport: "sse"`; (4) the overlay with the new keys, checked on a

@@ -26,11 +26,13 @@ import (
 
 const (
 	PackagesSource = "pi-packages"
-	GPUPackage     = "./packages/pi-gpu"
-	GPUExtension   = "index.ts"
-	SafeRunSource  = "tools/helpers/bin/safe-run"
-	AskUserSource  = "dotfiles/pi/.config/rpiv-ask-user-question/config.json"
-	AskUserConfig  = ".config/rpiv-ask-user-question/config.json"
+	// InstalledPackages is where Pi's local packages are installed, relative to the home.
+	InstalledPackages = ".pi/agent/packages"
+	GPUPackage        = "./packages/pi-gpu"
+	GPUExtension      = "index.ts"
+	SafeRunSource     = "tools/helpers/bin/safe-run"
+	AskUserSource     = "dotfiles/pi/.config/rpiv-ask-user-question/config.json"
+	AskUserConfig     = ".config/rpiv-ask-user-question/config.json"
 )
 
 // GPUKits are the GPU kit providers.
@@ -44,6 +46,10 @@ type Package struct {
 	Name  string
 	Files []string
 }
+
+// LoomuxPackages are the Pi packages that call loomux or one of its command names (lane, loomux-job): installed with
+// the loomux of their own checkout (#649). The first is lane's client.
+var LoomuxPackages = []string{"pi-loomatic-core", "pi-agy-acp", "pi-gpu"}
 
 // PackageFiles are the Pi packages' installed files, in order.
 var PackageFiles = []Package{
