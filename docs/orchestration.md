@@ -917,8 +917,10 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
 - **After a promotion** `verify --changed` runs on `main`; a failure stops the next promotion.
   `forge-task finish` has already fast-forwarded `develop` (the remote branch, then its worktree when clean) to the
   promotion merge: without it the next promotion's head lacks `main`'s tip and the `[[expected_jobs]]` check refuses it.
+  The push is leased to the tip it read, so a `develop` moved or deleted meanwhile is neither rewritten nor recreated.
   When its `Develop` line says it left something as it is (`develop` moved, the push was refused, the worktree is not
-  clean), do the manual step that line prints before the next promotion.
+  clean, no longer on `develop` or could not be looked for), do the manual step that line prints before the next
+  promotion.
 
 Pending, skipped or failed CI is never passing.
 

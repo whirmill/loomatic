@@ -183,11 +183,13 @@ var helpTexts = []struct{ name, text string }{
         branch survives it: --delete-branches and deleteBranchOnMerge stop
         before the merge, and step 8 keeps its worktree and branch. After
         step 6 it brings develop up to the promotion merge, so the next
-        promotion's head contains the default branch's tip: a plain push,
-        never forced, only when it fast-forwards <remote>/develop, then a
-        fast-forward of the local develop worktree when clean. A develop that
-        moved, a refused push or a worktree not clean is left as it is, with
-        the manual step in the Develop line, never fatal.`},
+        promotion's head contains the default branch's tip: a push
+        only when it fast-forwards <remote>/develop, leased to the tip it
+        read (never a rewrite; a develop moved or deleted since is refused),
+        then a fast-forward of the local develop worktree when clean. A
+        develop that moved, a refused push, or a worktree not clean or no
+        longer on develop is left as it is, with the manual step in the
+        Develop line, never fatal.`},
 	{`config`, `Repository policy, optional: .agents/forge.toml on the owning remote's default
 branch, read with ` + "`" + `git show` + "`" + ` after a fetch, whichever worktree runs the command
 (` + "`" + `Config <remote>/<branch>@<sha12>` + "`" + `, or ` + "`" + `Config defaults` + "`" + ` when the file is not

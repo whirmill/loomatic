@@ -71,8 +71,8 @@ with one promotion PR, opened by hand (`gh pr create --base <default> --head
 develop`) and finished as any PR into the default branch, keeping develop's
 worktree and branch (`--delete-branches` or `deleteBranchOnMerge` stops it).
 After that merge `finish` fast-forwards develop (remote, then its clean
-worktree) to the merge commit, never forced; when its `Develop` line says it
-left it, do the manual step it prints before the next promotion PR.
+worktree) to the merge commit, never rewriting or recreating it; when its
+`Develop` line prints a manual step, do it before the next promotion PR.
 `forge-task` drops gh's agent hint (`gh event listen`) from the gh output it passes through. In a delegated lane
 (`LOOMATIC_LANE`), `ready` and `finish` refuse unless the lane was granted
 `forge-ready`/`forge-finish`; ask the coordinator instead of working around it.
