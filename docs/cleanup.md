@@ -131,6 +131,20 @@ dangling. k9s's own configuration, skins and state (`~/.config/k9s`, `~/Library/
 former dependency name `k9s` in an overlay's `dependencies` (or `--dependencies`) still loads, selects nothing and
 prints one deprecation line: drop it.
 
+### Retired: typescript-language-server
+
+TypeScript 7 ships its own language server (`tsc --lsp`) and no `tsserver.js`, which `typescript-language-server` needs,
+so the `nvim` component dropped the wrapper (#663). As with k9s, no sync uninstalls it. The link, removed only while it
+points into mise's install, then mise's copy:
+
+```sh
+link="$HOME/.local/bin/typescript-language-server"
+case $(readlink -- "$link") in */mise/installs/npm-typescript-language-server/*) rm -- "$link";; esac
+mise uninstall npm:typescript-language-server@5.3.0
+```
+
+A copy Mason installed goes with `:MasonUninstall typescript-language-server`.
+
 The settings commands use this helper, which rewrites a JSON file in place through `jq` and keeps its mode; when `jq`
 fails it leaves the file as it was and returns `jq`'s status:
 

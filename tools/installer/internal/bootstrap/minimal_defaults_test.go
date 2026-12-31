@@ -49,7 +49,7 @@ var nvimPackages = py.NewObject(
 	"distro", []any{"base-devel", "make", "unzip", "tar", "curl", "mise"},
 	"mise", []any{"node", "aqua:neovim/neovim", "aqua:tree-sitter/tree-sitter", "aqua:jesseduffield/lazygit",
 		"aqua:LuaLS/lua-language-server", "aqua:artempyanykh/marksman", "aqua:BurntSushi/ripgrep", "aqua:sharkdp/fd",
-		"npm:vscode-langservers-extracted", "npm:typescript", "npm:typescript-language-server",
+		"npm:vscode-langservers-extracted", "npm:typescript",
 		"npm:basedpyright", "npm:bash-language-server", "npm:dockerfile-language-server-nodejs",
 		"npm:@microsoft/compose-language-service", "npm:yaml-language-server", "github:tamasfe/taplo",
 		"github:JohnnyMorganz/StyLua", "aqua:astral-sh/uv"},

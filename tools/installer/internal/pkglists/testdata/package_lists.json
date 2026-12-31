@@ -88,7 +88,6 @@
     "aqua:sharkdp/fd",
     "npm:vscode-langservers-extracted",
     "npm:typescript",
-    "npm:typescript-language-server",
     "npm:basedpyright",
     "npm:bash-language-server",
     "npm:dockerfile-language-server-nodejs",
@@ -521,12 +520,8 @@
    "minimum_release_age": "2024-05-09T00:00:00Z"
   },
   "npm:typescript": {
-   "version": "7.0.2",
-   "minimum_release_age": "2026-07-09T00:00:00Z"
-  },
-  "npm:typescript-language-server": {
-   "version": "5.3.0",
-   "minimum_release_age": "2026-07-09T00:00:00Z"
+   "version": "7.1.2",
+   "minimum_release_age": "2026-12-18T00:00:00Z"
   },
   "npm:basedpyright": {
    "version": "1.40.3",
@@ -855,8 +850,7 @@
   "npm:@earendil-works/pi-coding-agent": ".mise/locks/npm-earendil-works-pi-coding-agent/1.12.0",
   "npm:@playwright/cli": ".mise/locks/npm-playwright-cli/0.1.27",
   "npm:vscode-langservers-extracted": ".mise/locks/npm-vscode-langservers-extracted/4.10.0",
-  "npm:typescript": ".mise/locks/npm-typescript/7.0.2",
-  "npm:typescript-language-server": ".mise/locks/npm-typescript-language-server/5.3.0",
+  "npm:typescript": ".mise/locks/npm-typescript/7.1.2",
   "npm:basedpyright": ".mise/locks/npm-basedpyright/1.40.3",
   "npm:bash-language-server": ".mise/locks/npm-bash-language-server/5.8.1",
   "npm:dockerfile-language-server-nodejs": ".mise/locks/npm-dockerfile-language-server-nodejs/0.15.0",
@@ -1414,7 +1408,6 @@
  "NVIM_MISE": [
   "npm:vscode-langservers-extracted",
   "npm:typescript",
-  "npm:typescript-language-server",
   "npm:basedpyright",
   "npm:bash-language-server",
   "npm:dockerfile-language-server-nodejs",

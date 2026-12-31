@@ -223,7 +223,7 @@ The default or opt-in column is the full profile's selection; versions are the m
 | 46 | pv | opt-in (toolkit) | BFO `pv` | distro `pv` | — | |
 | 47 | lsp-markdown | opt-in (nvim) | mise `aqua:artempyanykh/marksman` 2026-12-18 | same | — | Lock sha256 (#249); releases named by date |
 | 48 | lsp-web | opt-in (nvim) | mise `npm:vscode-langservers-extracted` 4.10.0 | same | — | F6 sidecar; cutoff 2024-05-09 |
-| 49 | lsp-js-ts | opt-in (nvim) | mise `npm:typescript` 7.0.2 and `npm:typescript-language-server` 5.3.0 | same | — | F6 sidecars; cutoff 2026-07-09 |
+| 49 | lsp-js-ts | opt-in (nvim) | mise `npm:typescript` 7.1.2 | same | — | F6 sidecar; cutoff 2026-12-18; its own language server (`tsc --lsp`, #663) |
 | 50 | lsp-lua | opt-in (nvim) | mise `aqua:LuaLS/lua-language-server` 3.19.4 | same | — | Lock sha256 (#249) |
 | 51 | lsp-rust | opt-in (lsp-extra) | manual (F8) | manual (F8) | — | Follows the user's rustup toolchain |
 | 52 | lsp-python | opt-in (nvim) | mise `npm:basedpyright` 1.40.3 | same | — | F6 sidecar; cutoff 2026-12-24 |
