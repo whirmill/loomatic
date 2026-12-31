@@ -205,7 +205,7 @@ func remoteRowDefaults(lane string, record *jsonvalue.Object, state string) *jso
 	return jsonvalue.NewObject("lane", lane, "pane_id", record.Value("pane_id"), "kind", record.Value("kind"),
 		"state", state, "marks", []any{}, "warnings", []any{}, "result", nil, "result_file", nil, "owed", []any{},
 		"jobs", nil, "heavy", []any{}, "depth", depth, "parent", record.Value("parent"), "role", record.Value("role"),
-		"route", nil, "branch", record.Value("branch"), "coordinator", record.Value("coordinator"), "orphaned", false,
+		"route", nil, panelSeatKey, nil, "branch", record.Value("branch"), "coordinator", record.Value("coordinator"), "orphaned", false,
 		"own_job", nil, "situation", nil, "last_event", "")
 }
 
