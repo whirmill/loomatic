@@ -108,6 +108,17 @@ esac
  loader.packageManager.installParsedSource=async()=>{throw new Error('No resource-loader installs')};
  await loader.reload({projectTrusted:false});
  assert.deepEqual(loader.getExtensions().errors,[]);
+ // Every explicit entry point the installed manifests declare is an installed file and loaded: Pi's loader skips an
+ // absent one without an error (#673).
+ const loadedPaths=new Set(loader.getExtensions().extensions.map(e=>path.resolve(e.resolvedPath??e.path)));
+ for(const source of packages){
+  const pkg=path.resolve(agent,source);
+  for(const entry of JSON.parse(fs.readFileSync(path.join(pkg,'package.json'),'utf8')).pi?.extensions??[]){
+   const file=path.resolve(pkg,entry);
+   assert(fs.statSync(file,{throwIfNoEntry:false})?.isFile(),`${source}: its declared extension ${entry} is not an installed file`);
+   assert(loadedPaths.has(file),`${source}: its declared extension ${entry} did not load`);
+  }
+ }
  assert.deepEqual(loader.getSkills().diagnostics.filter(x=>x.type==='error'),[]);
  const memories=loader.getSkills().skills.filter(s=>s.name==='engram-memory');
  assert.equal(memories.length,1);

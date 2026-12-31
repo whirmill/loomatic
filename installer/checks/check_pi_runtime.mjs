@@ -169,12 +169,13 @@ for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core'
 for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render','pi-agy-acp']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
 // Pi's loader skips a package's declared extension whose file is absent without an error, so every entry point the
 // installed manifests declare must be on disk and loaded (#644 shipped pi-aliases.ts uninstalled: no alias registered).
+// The managed packages declare explicit files only (no directory, glob or override entry), which this holds them to.
 const loadedPaths=new Set(loader.getExtensions().extensions.map(e=>path.resolve(e.resolvedPath??e.path)));
 for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render','pi-agy-acp']){
  const pkg=path.join(root,'packages',name);
  for(const entry of read(path.join(pkg,'package.json')).pi?.extensions??[]){
   const file=path.resolve(pkg,entry);
-  assert(fs.existsSync(file),`${name}: its declared extension ${entry} is not installed`);
+  assert(fs.statSync(file,{throwIfNoEntry:false})?.isFile(),`${name}: its declared extension ${entry} is not an installed file`);
   assert(loadedPaths.has(file),`${name}: its declared extension ${entry} did not load`);
  }
 }
