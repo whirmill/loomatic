@@ -147,8 +147,10 @@ func TestTheSetupCommandsRunInTheirOwnProcessesAndStopAtTheFirstFailure(t *testi
 		"runtime"}; !slices.Equal(got, want) {
 		t.Errorf("processes and order: %q, want %q", got, want)
 	}
-	if _, err := os.Stat(report); err != nil {
+	if data, err := os.ReadFile(report); err != nil {
 		t.Errorf("the health report was not written to a path with spaces: %v", err)
+	} else if !strings.Contains(string(data), "ready") { // 0.13's :checkhealth is asynchronous
+		t.Errorf("the health report was written before the check finished: %q", data)
 	}
 	for stage, want := range map[string][]string{"lazy": {"init", "lazy"},
 		"treesitter": {"init", "lazy", "init", "tooling", "treesitter"}} {
