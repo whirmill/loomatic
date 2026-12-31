@@ -24,6 +24,10 @@ const (
 	DefaultMetered   = "deny"
 	DefaultMaxEffort = "high"
 	RoutingExample   = "tools/loomux/routing.example.toml"
+	// AgyACPProvider is pi-agy-acp's Pi provider (#648): Pi driving the unmodified agy through `agy acp`, on agy's own
+	// login, with useG1Credits false (a subscription route); `agy models` is its login check, `agy usage --json` its
+	// quota source.
+	AgyACPProvider = "agy-acp"
 )
 
 var (
@@ -32,7 +36,7 @@ var (
 	EffortRank      = map[string]int{"off": 0, "none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
 	MeteredModes    = []string{"deny", "listed", "allow"}
 	listedKeys      = []string{"role", "provider", "model"}
-	PISubscriptions = []string{"google-ai-ultra", "openai-codex"}
+	PISubscriptions = []string{"google-ai-ultra", "openai-codex", AgyACPProvider}
 	// roleKeys are a [roles.<role>] section's keys besides its route or chain: its class and its one-line about.
 	roleKeys = []string{"class", "about"}
 )

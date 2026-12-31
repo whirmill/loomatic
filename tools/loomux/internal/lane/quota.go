@@ -66,6 +66,8 @@ var Detectors = []Detector{
 	row("pi", Structured, Window, "Z.ai plan usage limit (1308)", `"code"\s*:\s*"?1308(?:[^0-9]|$)`, false),
 	row("pi", Structured, Credit, "out of credits (402)",
 		`requires more credits|insufficient credits|^(?:Error:?\s*)?402\b|\b402 Payment Required\b`, true),
+	// pi-agy-acp's turn error is agy's own message (#648): its quota error as agy words it.
+	row("pi", Structured, Window, "Antigravity individual quota (agy acp)", `\bIndividual quota reached\b`, true),
 	row("pi", Structured, Window, "insufficient_quota", `insufficient_quota`, true),
 	row("pi", Structured, Window, "quota exceeded", `quota exceeded`, true),
 	row("agy", Screen, Window, "Antigravity individual quota", `^⚠\x{fe0f}?\s*Individual quota reached\b`, true),
