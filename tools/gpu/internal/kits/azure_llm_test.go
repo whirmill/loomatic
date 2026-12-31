@@ -1598,6 +1598,33 @@ func TestAzureRemoteArmingWritesDeadlineIdleAndTheAzureGuardProgram(t *testing.T
 	}
 }
 
+// A guard that already runs is not started again, however much supervisorctl prints after its state: under pipefail a
+// `sv status | grep -q` lost to SIGPIPE read as "not running" (SC2337), and starting a running program fails the arming.
+func TestArmingLeavesARunningGuardAlone(t *testing.T) {
+	r := newAzureRemote(t)
+	for script, args := range map[string][]string{
+		filepath.Join(azureKit, "remote/arm-guard-azure.sh"): {r.group, "azure-llm", "1765000000"},
+		filepath.Join(vastKit, "remote/arm-guard.sh"):        {"777", "1765000000"},
+	} {
+		for state, starts := range map[string]int{"RUNNING": 0, "STOPPED": 1} {
+			work := t.TempDir()
+			mkdir(t, filepath.Join(work, "supervisor"))
+			// More output than a pipe holds after the state (not newlines: $(...) drops trailing ones), then supervisorctl's
+			// exit status (3: not running).
+			gputest.Write(t, filepath.Join(work, "sv.sh"), "sv_up() { :; }\nsv() {\n  echo \"$*\" >> \"$VAST_LLM_WORKDIR/sv.log\"\n"+
+				"  [ \"$1\" = status ] || return 0\n  echo \"vast_llm_guard $STATE\"\n  head -c 300000 /dev/zero | tr '\\0' 'x' || return\n  echo\n"+
+				"  [ \"$STATE\" = RUNNING ] || grep -q '^start' \"$VAST_LLM_WORKDIR/sv.log\" || return 3\n}\n")
+			// arm-guard.sh removes the image's own supervisor files: never the test machine's.
+			gputest.Executable(t, filepath.Join(work, "bin/rm"), "#!/bin/sh\nexit 0\n")
+			ok(t, gputest.Run(t, withEnv(r.env, "VAST_LLM_WORKDIR="+work, "STATE="+state,
+				"PATH="+filepath.Join(work, "bin")+":"+systemPath()), "", "", 30*time.Second, append([]string{"bash", script}, args...)...))
+			if got := strings.Count(gputest.Read(t, filepath.Join(work, "sv.log")), "start vast_llm_guard"); got != starts {
+				t.Errorf("%s, guard %s: %d starts, want %d", filepath.Base(script), state, got, starts)
+			}
+		}
+	}
+}
+
 // --- ComponentTests: the opt-in component: file-only install of launcher, kit, config template and the Pi package
 // (the Go planner, as in the vast suite).
 
