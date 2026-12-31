@@ -86,6 +86,16 @@ jobs:
           # ("insecure directories"): tighten what compaudit lists (tests/dotfiles' TestSingleCompinit).
           zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
 
+      # shfmt, for the repository test of the shell scripts' format (tests/repo/shell_format_test.go, #659), which also
+      # keeps the version and checksum equal to installer/mise.toml's and installer/mise.lock's.
+      - name: Install shfmt
+        run: |
+          mkdir -p "$RUNNER_TEMP/shfmt"
+          curl -fsSL -o "$RUNNER_TEMP/shfmt/shfmt" https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $RUNNER_TEMP/shfmt/shfmt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/shfmt/shfmt"
+          echo "$RUNNER_TEMP/shfmt" >> "$GITHUB_PATH"
+
       # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
       # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,
       # go vet, the shared packages', the Go test kit's, tests/stagedhomes' and the Go repository tests (tests/repo,

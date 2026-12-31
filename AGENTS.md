@@ -106,6 +106,9 @@ user state; a PATH with system directories comes from `gokit.SystemPath`. Python
 least), guarded by the Semgrep Python rules; Python and ruff are otherwise the user's tools (`installer/uv-tools.toml`,
 the nvim and agent-shell components).
 
+Shell scripts are `shfmt`-clean with `.editorconfig`'s options (`shfmt -d`, no formatting flag;
+`tests/repo/shell_format_test.go`); zsh files are not covered.
+
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
 pull requests target `develop` and run no CI: before their merge, the lane's focused tests, the tests of every unit the
 change reaches (its `unit-<name>.yml` paths) and `go test ./tests/repo/... ./tests/dotfiles/... ./tests/pi-testkit/...`
