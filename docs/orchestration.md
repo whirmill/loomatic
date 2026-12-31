@@ -1049,7 +1049,8 @@ model = "<model>"
 ```
 
 - A **metered** route is a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`, `agy-acp`:
-  [pi-agy-acp](pi-agy-acp.md), on agy's login); `claude`, `codex` and `agy` run on their CLI's subscription login.
+  [pi-agy-acp](pi-agy-acp.md), on agy's login), unless the table makes it a subscription one (an alias, an opted-in
+  OAuth provider: below); `claude`, `codex` and `agy` run on their CLI's subscription login.
 - `routing.check_billing` checks every attempted route before its login (chain entries, explicit flags, `--resume`; the
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
@@ -1058,6 +1059,70 @@ model = "<model>"
   route`), never an explicit `--kind` start.
 - A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
   entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
+
+#### More OpenAI subscriptions on Pi (#644)
+
+```toml
+[billing]
+pi_oauth_subscriptions = ["openai"]   # Pi's openai on its "Sign in with ChatGPT" (OAuth) is a subscription route
+
+[billing.pi_aliases]                  # another login of OpenAI's subscription provider, one per account
+openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)*$; the target is openai-codex only
+```
+
+- An alias route (`pi openai-codex-alt/<model>`) and, with the opt-in, a `pi openai/<model>` route are subscription
+  routes wherever billing is classified: one classifier (`MeteredRoute`), each chain entry classified once when its
+  table loads, a start's check on its one billing snapshot (Plan's, or a forwarded start's own, read once there). A
+  provider named like an alias that the deciding table does not declare is refused in every `metered` mode, never
+  billed as a metered route; without the opt-in `openai` stays metered (its API key, `OPENAI_API_KEY`, is billed per
+  use). Each host's own table decides: the origin's check before a placed start or reroute, the executing host's at
+  its login check; every host that runs such a route declares it (each holds its own login).
+- Login check, on the executing host: never `pi auth check` (it loads no extension, and for openai it would pass on an
+  API key). loomux reads only the `type` of that provider's credential in Pi's `auth.json`
+  (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`; a symlink followed to a regular file, a BOM stripped, a file Pi is
+  rewriting read again for about a second): `oauth` passes; no file or no entry is `login_failed` (the walk moves on);
+  another type or an unreadable file is a configuration refusal (the walk stops). No token is refreshed or checked: an
+  expired or revoked token shows when the lane starts.
+- Pi side (pi-loomatic-core's `pi-aliases.ts`): the aliases come from `lane route --pi-aliases` (the alias map alone,
+  `[billing]` alone checked, `{}` without a table) with a 2 s bound; on any failure none is registered. Each alias is a
+  clone of Pi's built-in `openai-codex` provider (its catalog, transport and OAuth sign-in, no API key). A lane on such a
+  route gets its admitted route (`LOOMATIC_LANE_PI_ROUTE`) and is held to it three times: the extension factory (alias
+  declared, no built-in or `models.json` provider of its name, the model exactly in the catalog, an effort the model
+  takes as is, no `--api-key`; for openai the stored credential an OAuth one, and `OPENAI_API_KEY` dropped from Pi's
+  environment) refuses before Pi is ready; `session_start` checks the session's model, thinking level (within
+  `max_effort` when the route names none) and that the provider is the extension's; the provider's stream wrapper
+  checks every request (provider, exact model, api, base URL, an effort never above the admitted one, no API key) and
+  sends nothing on a mismatch. In an openai lane the extension replaces Pi's openai with an OAuth-only clone. The
+  wrapper calls the built-in transport with the built-in provider's id, whose tool-call ids Pi keeps across a model
+  switch. A lane on such a route serves its admitted provider alone (no other alias); a root session registers every
+  alias (its `/login` and its use).
+- `OPENAI_API_KEY` on an opted-in openai route: `lane start` unsets it before Pi starts, on both backends (Herdr's pane
+  shell after the lane's exports, since its login shell sourced the user's secrets; Rex's runner before it starts the
+  harness), because Pi's model runtime reads it before any extension runs; the extension drops it again.
+- A refusal writes the lane's failure record with class `configuration`; `lane start` reports it as a configuration
+  refusal on both backends (rolled back, never a success, a login failure, a quota or a walk).
+- Failure record, every Pi lane: `.meta/pi-failure.json` (0600, atomic; generation, attempt, route, class, the
+  provider's `code` and `resets_at` when it gave them, Pi's message with credential shapes redacted and capped; error
+  codes and paths kept), written on a turn that ends in an error and cleared, its evidence included, at the next one.
+  The evidence is the turn's last HTTP answer's (a retry's replaces the earlier ones', a 2xx one clears them), read
+  from a bounded clone in the background (16 KiB, 2 s) so the response is never held back; a lane off a subscription
+  route has its built-in `openai-codex` instrumented for this evidence only (same provider, auth and billing; not when
+  `models.json` redefines it). The lane engine takes a record only for the lane's own route (provider/model, its
+  thinking suffix stripped; a configuration refusal whatever its route). Herdr reports it as the settled lane's failure (its state carries no Pi
+  error text), as Rex reports its root record; a tracker ignores one written before its send. Its typed class decides
+  first: a rate-limit code (or a bare 429) is a throttle, never quota, though Pi words it as a usage limit; a
+  usage-limit code is the route's quota, its `resets_at` the marker's expiry, else Pi's "Try again in ~N min.";
+  `usage_not_included` (the plan lacks the model) holds that route alone until cleared, never the account's other
+  models. Every hold is per route (`pi/<provider>/<model>`).
+- Rollout, in this order: (1) the promoted binary and the matching Pi package on every host (required: an older
+  `lane` refuses the new `[billing]` keys, and the installer's routing check stops that host's sync); (2) the owner
+  signs in on each host inside an interactive Pi session with pi-loomatic-core loaded: `/login openai-codex-alt`, and
+  `/login openai` choosing "Sign in with ChatGPT" (over SSH, the manual or device path); (3) a two-turn tool-call
+  spike on the alias, over WebSocket and with `transport: "sse"`; (4) the overlay with the new keys, checked on a
+  scratch copy by `lane route --json` on every host and by `installer/sync verify`; the OpenAI routes move to Pi,
+  their entries before the remaining Codex CLI ones (an overlay convention, no table rule). Rollback: revert the
+  overlay first, then the binary.
+- #646 (retiring the Codex CLI routes) waits on the owner's pass verdict of the trial on these routes.
 
 **Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
 "claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method

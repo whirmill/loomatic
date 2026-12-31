@@ -175,14 +175,11 @@ func checkedCovers(path string, chains Chains, reviewer string, producers []stri
 	return nil
 }
 
-// reviewCovers is whether the review chain has a subscription entry of another vendor than vendor.
+// reviewCovers is whether the review chain has a subscription entry of another vendor than vendor (an alias route is
+// a subscription one, #644).
 func reviewCovers(review []Route, vendor string) bool {
 	for _, route := range review {
-		var pi *PiRoute
-		if route.Kind == "pi" {
-			pi = PiRouteOf(route.Model)
-		}
-		if !MeteredRoute(route.Kind, pi) && ModelVendor(route.Model) != vendor {
+		if !meteredEntry(route) && ModelVendor(route.Model) != vendor {
 			return true
 		}
 	}

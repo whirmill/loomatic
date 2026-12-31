@@ -9,6 +9,7 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {withoutLaneMarkers} from '../../tests/pi-testkit/lane_markers.mjs';
 import {resolvePiSdk} from '../../tests/pi-testkit/pi_sdk.mjs';
+import {probePiAliases} from './pi_aliases_probe.mjs';
 
 const sdk = resolvePiSdk();
 const root = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(),'.pi/agent');
@@ -226,8 +227,10 @@ assert.equal(webActivation.enableIsError,false);
 assert.deepEqual(webActivation.activeWebToolsAfterEnable,webTools,'web_enable must activate the managed set without source_check');
 assert.equal(webActivation.networkCalls,0);assert.equal(webActivation.inferenceCalls,0);
 const laneTools=probeLaneTools();
+// The OpenAI aliases (#644): the extension through Pi's loader and the two-turn tool-call pairing, offline.
+const piAliases=await probePiAliases({sdk,repo});
 const installedWebToolActivation=fs.existsSync(path.join(root,'web-search.json'))?read(path.join(root,'web-search.json')).toolActivation??'unset':'absent';
 for(const name of protectedNames) assert.equal(digest(name),hashes[name],`Protected file changed: ${name}`);
 assert.equal(network,0);assert.equal(inference,0);assert.equal(cacheWrites,0);
-console.log(JSON.stringify({status:'PASS',sessions,resolvedModels,skills:skillNames,prompts:promptNames,finishPrExpansion:true,registeredExtensionTools:tools,networkCalls:network,inferenceCalls:inference,cacheWrites,protectedFilesUnchanged:true,laneTools,
+console.log(JSON.stringify({status:'PASS',sessions,resolvedModels,skills:skillNames,prompts:promptNames,finishPrExpansion:true,piAliases,registeredExtensionTools:tools,networkCalls:network,inferenceCalls:inference,cacheWrites,protectedFilesUnchanged:true,laneTools,
  webActivation:{managedTempRoot:webActivation,installedToolActivation:installedWebToolActivation,note:'installed runtime is reported, not asserted: it changes only on bootstrap sync'}},null,2));

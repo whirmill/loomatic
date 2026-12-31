@@ -212,13 +212,21 @@ func TestAResetIsReadOnlyInAListedTemplateInFull(t *testing.T) {
 			}
 		}
 	}
-	// no row of Pi's or Codex's: their resets, however plain, are none (no recorded sample, #480)
+	// no row of Codex's, and of Pi's only its own ChatGPT usage-limit wording (#644, read from Pi 1.12.0's source on the
+	// coordinator's decision): any other reset, however plain, is none (no recorded sample, #480)
+	piChatGPT := "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min."
 	for _, test := range [][3]string{{"pi", Structured, Window}, {"pi", Structured, Monthly}, {"codex", Screen, Window},
 		{"claude", Screen, Window}} {
-		for _, text := range []string{"You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min.",
-			"quota exceeded, resets in 45s", "■ You’ve hit your usage limit. Try again in 2 hours.", "⎿ You've hit your limit · resets 3pm",
-			rexAgyQuota, claudeWeekly} {
-			if got := StatedReset(test[0], test[1], test[2], text, at); got != nil {
+		for _, text := range []string{piChatGPT, "quota exceeded, resets in 45s", "■ You’ve hit your usage limit. Try again in 2 hours.",
+			"⎿ You've hit your limit · resets 3pm", rexAgyQuota, claudeWeekly} {
+			got := StatedReset(test[0], test[1], test[2], text, at)
+			if test == [3]string{"pi", Structured, Window} && text == piChatGPT {
+				if got == nil || *got != at+43*60 {
+					t.Errorf("%v %q: %v, want Pi's own template", test, text, got)
+				}
+				continue
+			}
+			if got != nil {
 				t.Errorf("%v %q: %v", test, text, *got)
 			}
 		}

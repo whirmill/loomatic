@@ -426,6 +426,11 @@ func (h *HerdrBackend) Look(lane string, restore bool, record *jsonvalue.Object)
 	}
 	agent := result.Object("agent")
 	pane, state := textOf(agent.Value("pane_id")), textOf(agent.Value("agent_status"))
+	setHerdrLookTime(pane, nil)
+	if note, at := piFailureNote(lane); note != "" && contains([]string{"idle", "done", "unknown"}, state) {
+		setHerdrLookTime(pane, at) // a tracker ignores a failure written before its send (#644)
+		return Look{Pane: pane, State: "idle", Note: note}
+	}
 	if state == "unknown" && pane != "" {
 		if failure := HarnessError(h.ScreenLines(pane)); failure != "" {
 			return Look{Pane: pane, State: "idle", Note: failure}
@@ -434,7 +439,8 @@ func (h *HerdrBackend) Look(lane string, restore bool, record *jsonvalue.Object)
 	return Look{Pane: pane, State: state}
 }
 
-func (h *HerdrBackend) LookTime(string) *float64 { return nil }
+// LookTime is when the Pi failure record the pane's last look reported was written; nil for any other look (#644).
+func (h *HerdrBackend) LookTime(pane string) *float64 { return herdrLookTime(pane) }
 
 // RestoreIdentity gives the lane's name back to the unnamed agent in its recorded pane; whether it is back.
 func (h *HerdrBackend) RestoreIdentity(lane string, record *jsonvalue.Object) bool {
@@ -526,6 +532,9 @@ func (h *HerdrBackend) WaitState(target string, until []string, timeoutMS int) (
 		return "", "pane_gone"
 	}
 	if settled && (state == "idle" || state == "done") {
+		if note, _ := piFailureNote(target); note != "" {
+			return "failed", note // Pi's failure record: Herdr's state has no Pi error text (#644)
+		}
 		if line := HarnessError(h.ScreenLines(target)); line != "" {
 			return "failed", line
 		}
@@ -737,6 +746,9 @@ func (h *HerdrBackend) StartAgent(name, kind, pane string, env [][2]string, argv
 			command += " " + pair[0] + "=" + word(pair[1])
 		}
 	}
+	if keys := piScrubbedKeys(envValue(env, PiRouteVar)); len(keys) > 0 {
+		command += "; unset " + strings.Join(keys, " ") // an OAuth route's API key: the login shell sourced it (#644)
+	}
 	if err := PaneRun(pane, command); err != nil {
 		return err
 	}
@@ -753,6 +765,9 @@ func (h *HerdrBackend) StartAgent(name, kind, pane string, env [][2]string, argv
 			continue
 		}
 		return err
+	}
+	if note, _ := piFailureNote(name); note != "" {
+		return StartupError(name, note) // Pi's failure record of its first turn (#644)
 	}
 	if failure := HarnessError(h.ScreenLines(name)); failure != "" {
 		return StartupError(name, failure)

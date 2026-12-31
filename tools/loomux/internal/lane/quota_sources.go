@@ -128,7 +128,7 @@ func readQuotaSource(lane string, record *jsonvalue.Object, kind, model string, 
 	case "pi":
 		route := PiRouteOf(model)
 		if route == nil || strings.ToLower(route.Provider) != AgyACPProvider {
-			break
+			return piSource(quotaSource{Name: "Pi's failure record"}, lane, record, at) // #644
 		}
 		// pi-agy-acp (#648): the same agy, the same login and its buckets.
 		source := quotaSource{Name: "agy usage --json"}

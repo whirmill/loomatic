@@ -257,6 +257,7 @@ var LaneFiles = map[string]string{
 	".watch":           "watch",
 	".watch.replaced":  "watch.replaced",
 	".remote-pid":      "remote-pid",
+	".pi-failure":      "pi-failure.json", // a Pi lane's failure record (pi-loomatic-core, #644)
 }
 
 // LaneDirName is a lane directory's name (mux_lane.config.LANE_NAME).
