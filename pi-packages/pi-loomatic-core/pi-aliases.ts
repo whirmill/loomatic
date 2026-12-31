@@ -33,7 +33,8 @@ const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const rank = (level: string | undefined) => (level === "none" ? 0 : LEVELS.indexOf(level ?? "off"));
 const ALIASES_TIMEOUT_MS = 2000;
 const BODY_MAX = 16 * 1024;
-const LOCAL_LANE = path.join(homedir(), ".local/bin/lane");
+// `lane` (mux component): ~/.local/bin/lane, else `lane` on PATH (read when called: HOME may differ in a probe).
+const laneCommand = () => [path.join(homedir(), ".local/bin/lane")].find((local) => existsSync(local)) ?? "lane";
 const ENTITLEMENT = /^(?:usage_limit_reached|usage_not_included|insufficient_quota)$/i;
 const THROTTLE = /^(?:rate_limit_exceeded|rate_limited|too_many_requests)$/i;
 const TAG = Symbol.for("loomatic.pi-alias");
@@ -59,7 +60,7 @@ export function laneRoute(env: NodeJS.ProcessEnv = process.env): LaneRoute | Err
 }
 
 /** The machine's aliases from `lane route --pi-aliases` (bounded): alias -> target; throws on any failure. */
-export function readAliases(command = existsSync(LOCAL_LANE) ? LOCAL_LANE : "lane", timeoutMs = ALIASES_TIMEOUT_MS,
+export function readAliases(command = laneCommand(), timeoutMs = ALIASES_TIMEOUT_MS,
 	env: NodeJS.ProcessEnv = process.env): Promise<Record<string, string>> {
 	return new Promise((resolve, reject) => {
 		execFile(command, ["route", "--pi-aliases"], { timeout: timeoutMs, env, maxBuffer: 64 * 1024 }, (error, stdout) => {
