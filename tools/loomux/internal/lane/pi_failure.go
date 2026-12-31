@@ -40,10 +40,10 @@ func routeFailure(lane string, record *jsonvalue.Object) *jsonvalue.Object {
 	if data == nil || jsonvalue.Eq(data.Value("class"), "configuration") {
 		return data
 	}
-	model := jsonvalue.Str(record.Value("model"))
+	model, _ := record.Value("model").(string)
 	if model == "" { // a caller's partial record: the lane's own start record names its model
 		if start := StartRecord(lane); start != nil {
-			model = jsonvalue.Str(start.Value("model"))
+			model, _ = start.Value("model").(string)
 		}
 	}
 	pi := PiRouteOf(model)
