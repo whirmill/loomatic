@@ -361,6 +361,80 @@ func TestLanguageServersEnableOnlyWithTheirExecutables(t *testing.T) {
 	}
 }
 
+// deprecationFixture records every vim.deprecate call while the config's own setup, its yank highlight and its buffer
+// mappings (LSP attach and detach, gitsigns) run, and what they leave behind, so a call that did nothing is seen too.
+const deprecationFixture = `
+local deprecated = {}
+vim.deprecate = function(name) deprecated[#deprecated + 1] = name end
+for _, name in ipairs { 'mason', 'mason-lspconfig', 'mason-tool-installer' } do
+  package.preload[name] = function() return { setup = function() end } end
+end
+package.preload['gitsigns'] = function()
+  return setmetatable({}, { __index = function() return function() end end })
+end
+local ok, result = pcall(function()
+  for _, name in ipairs { 'core.options', 'core.diagnostics', 'core.keymaps', 'core.autocmds', 'ide', 'tooling.lsp' } do
+    require('loomatic.' .. name).setup()
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'yanked' })
+  vim.cmd 'normal! yy'
+  local highlighted = #vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, {}) > 0
+  require('loomatic.plugins.git')[1].opts.on_attach(buf)
+  vim.lsp.get_client_by_id = function(id) return { id = id, supports_method = function() return true end } end
+  vim.api.nvim_exec_autocmds('LspAttach', { buffer = buf, data = { client_id = 1 } })
+  local function count() return #vim.api.nvim_get_autocmds { group = 'loomatic-lsp-highlight', buffer = buf } end
+  local attached = count()
+  vim.api.nvim_exec_autocmds('LspDetach', { buffer = buf, data = { client_id = 1 } })
+  local function is_local(lhs) return vim.fn.maparg(lhs, 'n', false, true).buffer == 1 end
+  return { highlighted = highlighted, attached = attached, detached = count(), lsp_map = is_local 'grn', git_map = is_local ']c' }
+end)
+local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'w'))
+file:write(vim.json.encode { err = ok and '' or tostring(result), deprecated = table.concat(deprecated, ', '), result = ok and result or nil })
+file:close()
+vim.cmd 'qall!'
+`
+
+func TestTheConfigCallsNothingNeovimDeprecates(t *testing.T) {
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim executable absent")
+	}
+	root := tempRoot(t)
+	script := writeFile(t, filepath.Join(root, "fixture.lua"), deprecationFixture, 0o644)
+	log := filepath.Join(root, "result.json")
+	env := gokit.With(isolatedNvim(t, filepath.Join(root, "xdg"), gokit.Env(t)), "LOOMATIC_TEST_LOG="+log)
+	done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE", "--cmd",
+		"set rtp^="+repoPath(t, nvimConfig), "-c", "luafile "+script)
+	if done.code != 0 {
+		t.Fatalf("nvim failed: %s", done.stderr)
+	}
+	type outcome struct {
+		Highlighted bool `json:"highlighted"`
+		Attached    int  `json:"attached"`
+		Detached    int  `json:"detached"`
+		LspMap      bool `json:"lsp_map"`
+		GitMap      bool `json:"git_map"`
+	}
+	var found struct {
+		Err        string  `json:"err"`
+		Deprecated string  `json:"deprecated"`
+		Result     outcome `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(readFile(t, log)), &found); err != nil {
+		t.Fatal(err)
+	}
+	if found.Err != "" {
+		t.Fatalf("the config failed: %s", found.Err)
+	}
+	if found.Deprecated != "" {
+		t.Errorf("the config calls what Neovim deprecates: %s", found.Deprecated)
+	}
+	if want := (outcome{Highlighted: true, Attached: 4, Detached: 0, LspMap: true, GitMap: true}); found.Result != want {
+		t.Errorf("the config's events left %+v, expected %+v", found.Result, want)
+	}
+}
+
 func TestNeovimSourceAndLockContract(t *testing.T) {
 	config := repoPath(t, nvimConfig)
 	if cheatsheet := filepath.Join(config, "CHEATSHEET.md"); !exists(cheatsheet) || !strings.Contains(readFile(t, cheatsheet), "<leader>sc") {

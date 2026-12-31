@@ -64,7 +64,10 @@ func BuildCommands(nvim, healthReport, runtimeSmoke string) [][]string {
 		{nvim, "--headless", "+lua " + guarded("vim.cmd('Lazy! sync')"), "+qall"},
 		{nvim, "--headless", "+lua " + guarded("require('loomatic.tooling').sync(); require('loomatic.treesitter').sync()"),
 			"+qall"},
+		// Neovim 0.13 runs :checkhealth asynchronously; the buffer's filetype is set once its report is complete.
 		{nvim, "--headless", "+lua " + guarded("vim.cmd('checkhealth loomatic'); "+
+			"assert(vim.wait(60000, function() return vim.bo.filetype == 'checkhealth' end, 50), "+
+			"'checkhealth did not finish'); "+
 			"vim.cmd('write! ' .. vim.fn.fnameescape("+health+")); "+smoke), "+qall"},
 	}
 	if runtimeSmoke != "" {

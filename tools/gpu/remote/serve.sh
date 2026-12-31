@@ -3,13 +3,15 @@
 # pushed in serve.env (RUNTIME_KIND SERVED SERVED_ALIASES ENTRY CTX CTX_PER_SLOT SLOTS SERVER_ARGS SERVER_ENV EXTRA_ARGS).
 # The server binds 127.0.0.1: the SSH tunnel is the only way in.
 set -euo pipefail
-W=${VAST_LLM_WORKDIR:-/workspace/vast-llm}   # override only for tests, like VAST_LLM_CPU_MAX
+W=${VAST_LLM_WORKDIR:-/workspace/vast-llm} # override only for tests, like VAST_LLM_CPU_MAX
 cd "$W"
 # shellcheck source-path=SCRIPTDIR source=sv.sh
 . ./sv.sh
 # shellcheck source=/dev/null
 . ./serve.env
-[ -f logs/build.done ] && [ -f logs/download.done ] || { echo 'serve: build or download not finished' >&2; exit 1; }
+[ -f logs/build.done ] && [ -f logs/download.done ] || {
+  echo 'serve: build or download not finished' >&2; exit 1
+}
 gpus=$(nvidia-smi --query-gpu=index --format=csv,noheader | paste -sd, -)
 count=$(nvidia-smi --query-gpu=index --format=csv,noheader | wc -l | tr -d ' ')
 qw=$(printf %q "$W")
@@ -23,8 +25,8 @@ else
   # Threads: llama.cpp counts the host's cores, but the container gets a CPU quota (32 of 128 cores on a PRO 6000
   # offer) and spinning threads beyond it are throttled.
   threads=''
-  if read -r quota period < "${VAST_LLM_CPU_MAX:-/sys/fs/cgroup/cpu.max}" 2>/dev/null && [ "$quota" != max ]; then
-    threads="-t $(( quota / period > 1 ? quota / period : 1 )) "
+  if read -r quota period <"${VAST_LLM_CPU_MAX:-/sys/fs/cgroup/cpu.max}" 2>/dev/null && [ "$quota" != max ]; then
+    threads="-t $((quota / period > 1 ? quota / period : 1)) "
   fi
   # Prompt cache: reuse shifted chunks and keep up to 32 GiB of earlier prompts in host RAM (default 8 GiB),
   # so a resumed long session is not prefilled again; profile and extra flags come later and win.
@@ -32,8 +34,8 @@ else
   -ngl 999 -c $CTX -np $SLOTS --slots --metrics --cache-reuse 256 --cache-ram 32768 $threads$SERVER_ARGS $EXTRA_ARGS"
 fi
 environment=""
-for pair in ${SERVER_ENV:-}; do environment+="export $(printf %q "$pair")"$'\n'; done   # validated NAME=value pairs
-cat > run-server.sh <<EOF
+for pair in ${SERVER_ENV:-}; do environment+="export $(printf %q "$pair")"$'\n'; done # validated NAME=value pairs
+cat >run-server.sh <<EOF
 #!/usr/bin/env bash
 cd $qw
 export CUDA_VISIBLE_DEVICES=$gpus
@@ -41,7 +43,7 @@ ${environment}exec $server
 EOF
 chmod +x run-server.sh
 sv_up
-cat > supervisor/vast-llm.conf <<EOF
+cat >supervisor/vast-llm.conf <<EOF
 [program:vast_llm]
 command=$W/run-server.sh
 directory=$W

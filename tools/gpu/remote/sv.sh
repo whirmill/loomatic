@@ -7,7 +7,7 @@ SV_CONF=$SV_W/supervisord.conf
 sv() { supervisorctl -c "$SV_CONF" "$@"; }
 sv_up() {
   mkdir -p "$SV_W/supervisor" "$SV_W/logs"
-  cat > "$SV_CONF" <<EOF
+  cat >"$SV_CONF" <<EOF
 [unix_http_server]
 file=$SV_W/supervisor.sock
 [supervisord]
@@ -22,6 +22,9 @@ files = $SV_W/supervisor/*.conf
 EOF
   sv pid >/dev/null 2>&1 || supervisord -c "$SV_CONF"
   local _
-  for _ in 1 2 3 4 5 6 7 8 9 10; do sv pid >/dev/null 2>&1 && return 0; sleep 1; done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sv pid >/dev/null 2>&1 && return 0
+    sleep 1
+  done
   echo 'supervisord did not start' >&2; return 1
 }

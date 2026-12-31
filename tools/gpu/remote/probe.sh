@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Runs on the Vast instance. One key=value line per fact, for the launcher's progress and status.
-W=${VAST_LLM_WORKDIR:-/workspace/vast-llm}   # override only for tests
-cd "$W" 2>/dev/null || { echo 'setup=absent'; exit 0; }
-step() {  # step NAME: done | failed | running | -   (setup.sh writes logs/NAME.pid)
-  if [ -f "logs/$1.done" ]; then echo "done"
-  elif [ -f "logs/$1.failed" ]; then echo failed
-  elif [ -f "logs/$1.pid" ] && kill -0 "$(cat "logs/$1.pid")" 2>/dev/null; then echo running
+W=${VAST_LLM_WORKDIR:-/workspace/vast-llm} # override only for tests
+cd "$W" 2>/dev/null || {
+  echo 'setup=absent'; exit 0
+}
+step() { # step NAME: done | failed | running | -   (setup.sh writes logs/NAME.pid)
+  if [ -f "logs/$1.done" ]; then
+    echo "done"
+  elif [ -f "logs/$1.failed" ]; then
+    echo failed
+  elif [ -f "logs/$1.pid" ] && kill -0 "$(cat "logs/$1.pid")" 2>/dev/null; then
+    echo running
   else echo -; fi
 }
 echo "build=$(step build)"
