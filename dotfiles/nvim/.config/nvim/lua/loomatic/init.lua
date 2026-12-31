@@ -31,6 +31,9 @@ function M.setup()
       },
     },
   })
+  -- The plugin's config callback already ran it when the plugin is there; without it (a first start offline) this is the
+  -- call that turns highlighting on.
+  require('loomatic.treesitter').setup()
 end
 
 return M

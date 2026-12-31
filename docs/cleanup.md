@@ -158,6 +158,13 @@ rm -- "$HOME/.config/gh-dash/config.yml" "$HOME/.local/bin/gh-dash-diff-pager"
 rm -- "$HOME/.config/yazi/yazi.toml"
 ```
 
+The archived Tree-sitter fork's parsers and queries, only after `installer/sync setup-nvim --live` has installed
+upstream's ([homes that had the fork](nvim-treesitter-bootstrap-notes.md#homes-that-had-the-fork)):
+
+```sh
+rm -r -- "$HOME/.local/share/nvim/nvim-treesitter"
+```
+
 The opt-in markers, under the current state directory and the one before the rename:
 
 ```sh

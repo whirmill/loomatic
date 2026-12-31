@@ -70,9 +70,11 @@ neither its clone nor its install directory (`stdpath('data')/nvim-treesitter`):
 - its queries do not fit the fork's older `diff`, `vim` and `vimdoc` parsers
 
 So upstream has a clone and an install directory of its own. After a
-configuration-only sync, the next start clones upstream at the locked commit
-(it needs the network), and the fork's parsers and queries serve, unchanged,
-until upstream installs its first parser. `installer/sync setup-nvim --live`
+configuration-only sync, the next start clones upstream at the locked commit,
+and the fork's parsers and queries serve, unchanged, until upstream installs its
+first parser. Without the network lazy.nvim reports the missing plugin and tries
+again at the next start: highlighting works meanwhile, Treesitter indentation
+does not. `installer/sync setup-nvim --live`
 installs them all; a single `:TSInstall` also ends the fallback, and the
 curated parsers still missing are then named by a warning and
 `:checkhealth loomatic`.
