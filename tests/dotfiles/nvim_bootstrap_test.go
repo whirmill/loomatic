@@ -361,21 +361,33 @@ func TestLanguageServersEnableOnlyWithTheirExecutables(t *testing.T) {
 	}
 }
 
-// deprecationFixture records every vim.deprecate call while the config's own setup, its yank highlight and its buffer
-// mappings (LSP attach and detach, gitsigns) run, and what they leave behind, so a call that did nothing is seen too.
+// deprecationFixture records every vim.deprecate call while the config's own setup (Treesitter's too, against a stand-in
+// for its plugin), its health check, its yank highlight and its buffer mappings (LSP attach and detach, gitsigns) run,
+// and what they leave behind, so a call that did nothing is seen too.
 const deprecationFixture = `
 local deprecated = {}
 vim.deprecate = function(name) deprecated[#deprecated + 1] = name end
 for _, name in ipairs { 'mason', 'mason-lspconfig', 'mason-tool-installer' } do
   package.preload[name] = function() return { setup = function() end } end
 end
+package.preload['nvim-treesitter'] = function() return { setup = function() end } end
 package.preload['gitsigns'] = function()
   return setmetatable({}, { __index = function() return function() end end })
 end
 local ok, result = pcall(function()
-  for _, name in ipairs { 'core.options', 'core.diagnostics', 'core.keymaps', 'core.autocmds', 'ide', 'tooling.lsp' } do
+  for _, name in ipairs { 'core.options', 'core.diagnostics', 'core.keymaps', 'core.autocmds', 'ide', 'tooling.lsp', 'treesitter' } do
     require('loomatic.' .. name).setup()
   end
+  local treesitter = #vim.api.nvim_get_autocmds { group = 'loomatic-treesitter' } > 0
+  local reports = 0
+  for _, level in ipairs { 'ok', 'warn', 'error', 'info' } do
+    local report = vim.health[level]
+    vim.health[level] = function(...)
+      reports = reports + 1
+      return report(...)
+    end
+  end
+  require('loomatic.health').check()
   local buf = vim.api.nvim_get_current_buf()
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'yanked' })
   vim.cmd 'normal! yy'
@@ -387,7 +399,7 @@ local ok, result = pcall(function()
   local attached = count()
   vim.api.nvim_exec_autocmds('LspDetach', { buffer = buf, data = { client_id = 1 } })
   local function is_local(lhs) return vim.fn.maparg(lhs, 'n', false, true).buffer == 1 end
-  return { highlighted = highlighted, attached = attached, detached = count(), lsp_map = is_local 'grn', git_map = is_local ']c' }
+  return { treesitter = treesitter, health = reports > 0, highlighted = highlighted, attached = attached, detached = count(), lsp_map = is_local 'grn', git_map = is_local ']c' }
 end)
 local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'w'))
 file:write(vim.json.encode { err = ok and '' or tostring(result), deprecated = table.concat(deprecated, ', '), result = ok and result or nil })
@@ -410,6 +422,8 @@ func TestTheConfigCallsNothingNeovimDeprecates(t *testing.T) {
 		t.Fatalf("nvim failed: %s", done.stderr)
 	}
 	type outcome struct {
+		Treesitter  bool `json:"treesitter"`
+		Health      bool `json:"health"`
 		Highlighted bool `json:"highlighted"`
 		Attached    int  `json:"attached"`
 		Detached    int  `json:"detached"`
@@ -430,7 +444,7 @@ func TestTheConfigCallsNothingNeovimDeprecates(t *testing.T) {
 	if found.Deprecated != "" {
 		t.Errorf("the config calls what Neovim deprecates: %s", found.Deprecated)
 	}
-	if want := (outcome{Highlighted: true, Attached: 4, Detached: 0, LspMap: true, GitMap: true}); found.Result != want {
+	if want := (outcome{Treesitter: true, Health: true, Highlighted: true, Attached: 4, Detached: 0, LspMap: true, GitMap: true}); found.Result != want {
 		t.Errorf("the config's events left %+v, expected %+v", found.Result, want)
 	}
 }
