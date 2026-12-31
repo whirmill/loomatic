@@ -99,6 +99,12 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return 0, QuotaMain(p.quota)
 	case "route":
+		if p.piAliases {
+			if p.routeRoleArg.Given() || p.routeSummary {
+				return 0, argError("--pi-aliases takes no role and no --summary: the aliases are the table's [billing]")
+			}
+			return 0, PiAliasesMain()
+		}
 		if p.routeSummary {
 			if p.asJSON {
 				return 0, argError("--summary and --json exclude each other: --json already carries each role's class and about")

@@ -153,7 +153,7 @@ var preflightRun = runText
 
 // Preflight is the target's own login status command; LoginFailed only when it answered "logged out".
 func Preflight(kind, model string, overSSH bool) (string, error) {
-	line, _, err := preflight(kind, model, overSSH)
+	line, _, err := preflight(kind, model, overSSH, PiRoutes{})
 	return line, err
 }
 
@@ -173,7 +173,7 @@ func agyACPPreflight(model string, overSSH bool) (line, listing string, failure 
 		return "", "", Fail("pi route %s/%s: the pi-agy-acp package is not installed here (%s): run `installer/sync "+
 			"install --yes --components pi` on this machine", AgyACPProvider, model, agyACPPackage())
 	}
-	line, listing, failure = preflight("agy", "", overSSH)
+	line, listing, failure = preflight("agy", "", overSSH, PiRoutes{})
 	if failure != nil {
 		return "", "", failure
 	}
@@ -190,8 +190,9 @@ func agyACPPreflight(model string, overSSH bool) (line, listing string, failure 
 	return "login ok (pi on agy acp: agy)", listing, nil
 }
 
-// preflight is Preflight with the command's stdout (agy's lists its models).
-func preflight(kind, model string, overSSH bool) (line, listing string, failure error) {
+// preflight is Preflight with the command's stdout (agy's lists its models); a Pi route on an alias or a declared OAuth
+// subscription provider (this machine's routes) is checked by its credential's type, never by `pi auth check` (#644).
+func preflight(kind, model string, overSSH bool, routes PiRoutes) (line, listing string, failure error) {
 	if route := PiRouteOf(model); kind == "pi" && route != nil && strings.ToLower(route.Provider) == AgyACPProvider {
 		return agyACPPreflight(route.Model, overSSH)
 	}
@@ -203,6 +204,10 @@ func preflight(kind, model string, overSSH bool) (line, listing string, failure 
 	}
 	if kind == "pi" && model == "" {
 		return "login not checked: Pi needs --model for `pi auth check`", "", nil
+	}
+	if pi := PiRouteOf(model); kind == "pi" && pi != nil && routes.subscription(pi.Provider) {
+		line, err := piAliasLogin(pi.Provider)
+		return line, "", err
 	}
 	code, out, errOut, err := preflightRun(command, 30*time.Second, nil)
 	if err != nil {
@@ -225,6 +230,19 @@ type CheckAnswer struct{ Login, Cwd, Billing string }
 
 // LoginCheck is the login check of the start's route, here where the lane runs; the route's billing first.
 func LoginCheck(args *StartArgs) (CheckAnswer, error) {
+	if args.Billing == nil { // a start without --role: its one snapshot, read here (#644)
+		path := TablePath()
+		if args.RoutePlan != nil {
+			path = args.RoutePlan.Path
+		} else if args.BillingPlan != nil {
+			path = args.BillingPlan.Path
+		}
+		billing, err := LoadBilling(path)
+		if err != nil {
+			return CheckAnswer{}, err
+		}
+		args.Billing = &billing
+	}
 	line, err := CheckBilling(&args.RoleArgs, nil)
 	if err != nil {
 		return CheckAnswer{}, err
@@ -233,7 +251,7 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 	if !isDir(cwd) {
 		return CheckAnswer{}, Fail("%s is not a directory on this machine", args.Cwd)
 	}
-	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil)
+	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil, args.Billing.Pi())
 	if err != nil {
 		return CheckAnswer{}, err
 	}
@@ -1202,6 +1220,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		env = append(env, [2]string{shared.LaneNotifyVar, shared.LaneNotifyOwner})
 	}
 	env = append(env, LaneEnvByKind[args.Kind]...)
+	env = append(env, piRouteEnv(args)...) // an alias lane's admitted route (#644)
 	var seeded []string
 	if contains(SessionTrust, args.Kind) {
 		var note string
@@ -1430,6 +1449,9 @@ func startedLine(args *StartArgs, tab, pane string, envelope *Envelope, resume s
 func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]string, argv []string, envelope *Envelope,
 	started *bool) (string, error) {
 	err := mux.StartAgent(args.Name, args.Kind, pane, env, argv)
+	if refusal := piConfigurationRefusal(args, env); refusal != nil {
+		return "", refusal // never started: rolled back, never a quota or a walk (#644)
+	}
 	if err == nil {
 		*started = true
 		return "", nil
@@ -1938,6 +1960,13 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	}
 	args.Role, _ = role.(string)
 	args.RoutePlan = nil
+	// This machine's billing, read once for the start (#644): its own [billing.pi_aliases] classify the forwarded
+	// route, never the coordinator's, and CheckBilling reads this snapshot.
+	billing, err := LoadBilling(TablePath())
+	if err != nil {
+		return err
+	}
+	args.Billing = &billing
 	parent, err := ForwardedParent(envelope)
 	if err != nil {
 		return err
@@ -1956,7 +1985,7 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
-	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route)); err != nil {
+	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route, billing.Pi())); err != nil {
 		return err
 	}
 	if args.Role != "" {
@@ -1974,9 +2003,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 // same-vendor fallback (#415): its taken entry says so, on a routed start with no explicit flag and no pin; anything
 // else (an envelope from a binary before it, a pinned or explicit start) is no fallback, so fails closed. Whatever the
 // envelope says, the fallback is a fresh subscription route: never on --resume (a pin of its own harness) and never
-// a metered route (checkedSameVendor refuses the flag there in a table).
-func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object) bool {
-	if args.Resume != nil || meteredEntry(Route{Kind: args.Kind, Model: args.Model}) {
+// a metered route (checkedSameVendor refuses the flag there in a table), aliases this machine's Pi subscription routes.
+func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object, aliases PiRoutes) bool {
+	if args.Resume != nil || routeMetered(Route{Kind: args.Kind, Model: args.Model}, aliases) {
 		return false
 	}
 	taken, ok := route.Value("taken").(*jsonvalue.Object)

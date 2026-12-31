@@ -19,10 +19,10 @@ import (
 )
 
 func TestAnAgyACPRouteIsASubscriptionRoute(t *testing.T) {
-	if MeteredRoute("pi", PiRouteOf("agy-acp/gemini-4-neon-high")) {
+	if MeteredRoute("pi", PiRouteOf("agy-acp/gemini-4-neon-high"), PiRoutes{}) {
 		t.Error("agy-acp is metered")
 	}
-	if !MeteredRoute("pi", PiRouteOf("openrouter/google/gemini-4-neon")) {
+	if !MeteredRoute("pi", PiRouteOf("openrouter/google/gemini-4-neon"), PiRoutes{}) {
 		t.Error("openrouter is no longer metered")
 	}
 	args := &RoleArgs{Kind: "pi", Model: "agy-acp/gemini-4-neon-high", HasKind: true, HasModel: true}
@@ -158,8 +158,9 @@ func TestAnAgyQuotaFailureIsSharedWithItsGroupsAgyACPRoutes(t *testing.T) {
 	if source.Name != "agy usage --json" || source.Missing != "the lane runs on another machine" {
 		t.Errorf("%+v", source)
 	}
-	if source := readQuotaSource("x", nil, "pi", "google-ai-ultra/gemini-4-neon", 0); source.Name != "" {
-		t.Errorf("a google-ai-ultra route has a source: %+v", source)
+	// Another Pi route is never read from agy: its source is the lane's own Pi failure record (#644).
+	if source := readQuotaSource("x", nil, "pi", "google-ai-ultra/gemini-4-neon", 0); source.Name != "Pi's failure record" {
+		t.Errorf("a google-ai-ultra route has another source: %+v", source)
 	}
 }
 
