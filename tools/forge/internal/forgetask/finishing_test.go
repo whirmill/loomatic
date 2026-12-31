@@ -1184,12 +1184,118 @@ func TestFinishPromotionPRKeepsTheDevelopWorktreeAndBranchAndRunsPostMerge(t *te
 	contains(t, result.stdout, "PostMerge here: post-merge ok")
 	truth(t, f.exists(filepath.Join(f.base, "post-merge-ran")))
 	truth(t, f.exists(dev), "the develop worktree is kept")
-	equal(t, f.git(dev, "rev-parse", "HEAD"), f.head)
-	equal(t, f.git(f.main, "rev-parse", "refs/heads/develop"), f.head)
-	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), f.head)
+	// The kept branch is brought up to the merge, so the next promotion's head contains main's tip (#672).
+	equal(t, f.git(dev, "rev-parse", "HEAD"), merged)
+	equal(t, f.git(dev, "symbolic-ref", "--short", "HEAD"), "develop")
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), merged)
+	contains(t, result.stdout, "Develop  develop == origin/develop == "+merged[:12]+" in "+dev+
+		" (fast-forwarded to the promotion merge)\n")
 	truth(t, !f.called("wt"))
 	contains(t, result.stdout, "Worktree "+dev+" kept: develop is the long-lived develop branch\n")
 	contains(t, result.stdout, "Branch   develop kept, local and remote")
+}
+
+// developByHand is the manual re-sync finish prints when it leaves develop alone.
+func developByHand(path string) string {
+	return "by hand, in " + path + ": `git fetch origin`, `git merge --ff-only origin/develop`, `git merge origin/main`, " +
+		"`git push origin develop`\n"
+}
+
+// originHook makes origin run script on each push it receives (the fake gh merges without one).
+func (f *fixture) originHook(name, script string) {
+	hook := filepath.Join(f.origin, "hooks", name)
+	f.write(hook, "#!/bin/sh\n"+script+"\n")
+	must(f.t, os.Chmod(hook, 0o755))
+}
+
+func TestFinishPromotionLeavesADevelopThatMoved(t *testing.T) {
+	// A feature PR reached develop after the promotion's head: the merge is no fast-forward of it, nothing is pushed.
+	f := newFixture(t)
+	f.config("develop = \"develop\"\n", false, "")
+	dev := f.promotionPR()
+	other := filepath.Join(f.base, "other")
+	f.git(f.base, "clone", "-q", "-b", "develop", f.origin, other)
+	f.write(filepath.Join(other, "late.txt"), "late\n")
+	f.git(other, "add", "late.txt")
+	f.git(other, "commit", "-qm", "late")
+	f.git(other, "push", "-q", "origin", "develop")
+	moved := f.git(other, "rev-parse", "HEAD")
+	pushed := filepath.Join(f.base, "pushed")
+	f.originHook("pre-receive", "touch "+shellQuote(pushed))
+	result := f.finish()
+	code(t, result, 0)
+	merged := f.mergedOID()
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/main"), merged)
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), moved)
+	equal(t, f.git(dev, "rev-parse", "HEAD"), f.head)
+	truth(t, !f.exists(pushed), "no push was tried")
+	contains(t, result.stdout, "Develop  left as it is: origin/develop at "+moved[:12]+" does not fast-forward to the "+
+		"promotion merge "+merged[:12]+"; "+developByHand(dev))
+	contains(t, result.stdout, "Branch   develop kept, local and remote")
+}
+
+func TestFinishPromotionReportsARefusedDevelopPush(t *testing.T) {
+	f := newFixture(t)
+	f.config("develop = \"develop\"\n", false, "")
+	f.postMerge(`touch "$HOME/post-merge-ran"`, 60)
+	dev := f.promotionPR()
+	f.originHook("pre-receive", "echo develop is protected >&2; exit 1")
+	result := f.finish()
+	code(t, result, 0)
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), f.head)
+	equal(t, f.git(dev, "rev-parse", "HEAD"), f.head)
+	contains(t, result.stdout, "Develop  left as it is: the push to origin/develop was refused (")
+	contains(t, result.stdout, "develop is protected")
+	contains(t, result.stdout, "); "+developByHand(dev))
+	truth(t, f.exists(filepath.Join(f.base, "post-merge-ran")), "finish goes on")
+}
+
+func TestFinishPromotionLeavesADirtyDevelopWorktree(t *testing.T) {
+	// Clean at finish's first check, then dirtied (here as origin receives the push): origin/develop is updated, the
+	// worktree is not touched.
+	f := newFixture(t)
+	f.config("develop = \"develop\"\n", false, "")
+	dev := f.promotionPR()
+	f.originHook("post-receive", "echo edited > "+shellQuote(filepath.Join(dev, "stage.txt")))
+	result := f.finish()
+	code(t, result, 0)
+	merged := f.mergedOID()
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), merged)
+	equal(t, f.git(dev, "rev-parse", "HEAD"), f.head)
+	equal(t, f.read(filepath.Join(dev, "stage.txt")), "edited\n")
+	contains(t, result.stdout, "Develop  origin/develop == "+merged[:12]+" (fast-forwarded to the promotion merge); the "+
+		"worktree "+dev+" was left as it is (not clean): then, by hand, `git -C "+dev+" merge --ff-only origin/develop`\n")
+}
+
+func TestFinishPromotionLeavesLocalDevelopCommits(t *testing.T) {
+	// A resume with a local commit on develop: the worktree is not a fast-forward of origin's, so it stays.
+	f := newFixture(t)
+	f.config("develop = \"develop\"\n", false, "")
+	dev := f.promotionPR()
+	code(t, f.finish(), 0)
+	f.write(filepath.Join(dev, "next.txt"), "next\n")
+	f.git(dev, "add", "next.txt")
+	f.git(dev, "commit", "-qm", "next")
+	local := f.git(dev, "rev-parse", "HEAD")
+	result := f.finish()
+	code(t, result, 0)
+	equal(t, f.git(dev, "rev-parse", "HEAD"), local)
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), f.mergedOID())
+	contains(t, result.stdout, "Develop  origin/develop == "+f.mergedOID()[:12]+" (it already contained the promotion "+
+		"merge); the worktree "+dev+" was left as it is (it has commits origin/develop lacks)")
+}
+
+func TestFinishPromotionWithoutADevelopWorktreeUpdatesTheRemote(t *testing.T) {
+	f := newFixture(t)
+	f.config("develop = \"develop\"\n", false, "")
+	dev := f.promotionPR()
+	f.git(f.main, "worktree", "remove", dev)
+	result := f.finish()
+	code(t, result, 0)
+	merged := f.mergedOID()
+	equal(t, f.git(f.origin, "rev-parse", "refs/heads/develop"), merged)
+	contains(t, result.stdout, "Develop  origin/develop == "+merged[:12]+" (fast-forwarded to the promotion merge); no "+
+		"worktree has develop checked out\n")
 }
 
 func TestFinishPromotionResumeReportsARemoteDevelopBranchDeletedElsewhere(t *testing.T) {
@@ -1202,6 +1308,7 @@ func TestFinishPromotionResumeReportsARemoteDevelopBranchDeletedElsewhere(t *tes
 	code(t, resumed, 0)
 	contains(t, resumed.stdout, "already merged")
 	notContains(t, resumed.stdout, "Branch   develop kept, local and remote")
+	contains(t, resumed.stdout, "Develop  left as it is: origin has no develop branch (see Branch); ")
 	contains(t, resumed.stdout, "Branch   develop MISSING on origin (kept locally): restore it with `git push origin "+
 		f.head+":refs/heads/develop`")
 }

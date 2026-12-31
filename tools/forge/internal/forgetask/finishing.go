@@ -300,6 +300,110 @@ func (a *app) afterDevelopMerge(repo *Repo, pr any, develop, defaultBranch, path
 			defaultBranch)), nil
 }
 
+// afterPromotion brings the develop branch up to the promotion merge, so the next promotion's head contains the default
+// branch's tip (expectedJobsVerdict refuses it otherwise, #672): a plain push of the merge commit, tried only when it is
+// a fast-forward of the remote develop and refused by the remote when it no longer is; then a fast-forward of the
+// worktree on develop, when clean. Anything else is left as it is with the manual step. The merge stands, so a failure
+// is reported in the line, never returned.
+func (a *app) afterPromotion(repo *Repo, develop, defaultBranch, defaultPath, mergedSHA string) string {
+	upstream := repo.Remote + "/" + develop
+	path := ""
+	trees, treesErr := a.worktrees(defaultPath) // read again: the merge and its checks took a while
+	if treesErr == nil {
+		path = trees[develop]
+	}
+	reason := func(err error) string { return cut(squash(err.Error()), 300) }
+	left := func(why string) string {
+		where := path
+		if where == "" {
+			where = "a worktree on " + develop
+		}
+		return fmt.Sprintf("Develop  left as it is: %s; by hand, in %s: `git fetch %s`, `git merge --ff-only %s`, "+
+			"`git merge %s/%s`, `git push %s %s`", why, where, repo.Remote, upstream, repo.Remote, defaultBranch,
+			repo.Remote, develop)
+	}
+	// Asked first: a push would create a develop branch that is missing on the remote.
+	tip, err := a.remoteSHA(repo.Remote, develop, defaultPath)
+	if err != nil {
+		return left(reason(err))
+	}
+	if tip == "" {
+		return left(fmt.Sprintf("%s has no %s branch (see Branch)", repo.Remote, develop))
+	}
+	tracking := "refs/remotes/" + upstream
+	if _, err := a.git(defaultPath, "fetch", repo.Remote, "+refs/heads/"+develop+":"+tracking); err != nil {
+		return left(reason(err))
+	}
+	if tip, err = a.git(defaultPath, "rev-parse", tracking); err != nil {
+		return left(reason(err))
+	}
+	contained, err := a.run(defaultPath, false, "git", "merge-base", "--is-ancestor", mergedSHA, tip)
+	if err != nil {
+		return left(reason(err))
+	}
+	how := "it already contained the promotion merge"
+	if contained.code != 0 {
+		forward, err := a.run(defaultPath, false, "git", "merge-base", "--is-ancestor", tip, mergedSHA)
+		if err != nil {
+			return left(reason(err))
+		}
+		if forward.code != 0 {
+			return left(fmt.Sprintf("%s at %s does not fast-forward to the promotion merge %s", upstream, cut(tip, 12),
+				cut(mergedSHA, 12)))
+		}
+		pushed, err := a.run(defaultPath, false, "git", "push", repo.Remote, mergedSHA+":refs/heads/"+develop)
+		if err != nil {
+			return left(reason(err))
+		}
+		if pushed.code != 0 {
+			return left(fmt.Sprintf("the push to %s was refused (%s)", upstream, cut(squash(pushed.stderr), 300)))
+		}
+		tip, how = mergedSHA, "fast-forwarded to the promotion merge"
+	}
+	remote := fmt.Sprintf("%s == %s", upstream, cut(tip, 12))
+	if treesErr != nil {
+		return fmt.Sprintf("Develop  %s (%s); its worktree was not looked for: %s", remote, how, reason(treesErr))
+	}
+	if path == "" {
+		return fmt.Sprintf("Develop  %s (%s); no worktree has %s checked out", remote, how, develop)
+	}
+	if why := a.forwardWorktree(path, upstream, tip); why != "" {
+		return fmt.Sprintf("Develop  %s (%s); the worktree %s was left as it is (%s): then, by hand, `git -C %s merge "+
+			"--ff-only %s`", remote, how, path, why, path, upstream)
+	}
+	return fmt.Sprintf("Develop  %s == %s in %s (%s)", develop, remote, path, how)
+}
+
+// forwardWorktree fast-forwards the clean worktree at path to tip, upstream's commit: why it did not, else "".
+func (a *app) forwardWorktree(path, upstream, tip string) string {
+	reason := func(err error) string { return cut(squash(err.Error()), 300) }
+	head, err := a.git(path, "rev-parse", "HEAD")
+	if err != nil {
+		return reason(err)
+	}
+	if head == tip {
+		return ""
+	}
+	dirty, err := a.git(path, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return reason(err)
+	}
+	if dirty != "" {
+		return "not clean"
+	}
+	behind, err := a.run(path, false, "git", "merge-base", "--is-ancestor", head, tip)
+	if err != nil {
+		return reason(err)
+	}
+	if behind.code != 0 {
+		return "it has commits " + upstream + " lacks"
+	}
+	if _, err := a.git(path, "merge", "--ff-only", tip); err != nil {
+		return reason(err)
+	}
+	return ""
+}
+
 // integratedIssues moves each open issue the PR closes or refers to into the `integrated` Status, one line each;
 // nothing without that step or a linked Project. The merge stands, so a failure is reported in its line, never
 // returned.
@@ -517,6 +621,10 @@ func (a *app) finish(repo *Repo, args *Args) ([]string, error) {
 	}
 	lines = append(lines, fmt.Sprintf("Default  %s == %s/%s == %s in %s", defaultBranch, repo.Remote, defaultBranch,
 		cut(localDefault, 12), defaultPath))
+	if promotion {
+		// Before the post-merge loop, which takes minutes a feature PR could land in develop in.
+		lines = append(lines, a.afterPromotion(repo, branch, defaultBranch, defaultPath, mergedSHA))
+	}
 	var here chan string
 	if repo.PostMerge != nil {
 		here = make(chan string, 1)

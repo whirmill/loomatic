@@ -915,6 +915,10 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
   macOS runs on the free `macos-latest` only, never a larger (paid) runner. `on-demand-rerun` reruns jobs no runner
   acquired, never a test failure ([validation](bootstrap.md#validation)).
 - **After a promotion** `verify --changed` runs on `main`; a failure stops the next promotion.
+  `forge-task finish` has already fast-forwarded `develop` (the remote branch, then its worktree when clean) to the
+  promotion merge: without it the next promotion's head lacks `main`'s tip and the `[[expected_jobs]]` check refuses it.
+  When its `Develop` line says it left something as it is (`develop` moved, the push was refused, the worktree is not
+  clean), do the manual step that line prints before the next promotion.
 
 Pending, skipped or failed CI is never passing.
 
