@@ -227,6 +227,7 @@ func (f *forward) peerBrief() string {
 }
 
 func TestAForwardedStartCarriesItsCallersAbout(t *testing.T) {
+	osTest(t, "each case forwards a start through real processes (newForward)")
 	role := func(about string) string {
 		return "[roles.dev]\nclass = \"write\"\n" + about + "kind = \"claude\"\nmodel = \"claude-a\"\n"
 	}
@@ -260,6 +261,7 @@ func TestAForwardedStartCarriesItsCallersAbout(t *testing.T) {
 
 // The target bounds the about again: no text of an envelope adds a line to a brief, and one that is no text is dropped.
 func TestAForwardedAboutIsBoundedOnItsTarget(t *testing.T) {
+	osTest(t, "each case forwards a start through real processes (newForward)")
 	for _, test := range []struct {
 		name  string
 		given any
