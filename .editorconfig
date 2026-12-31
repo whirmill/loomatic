@@ -1,0 +1,10 @@
+# shfmt's options for the shell scripts (#659; tests/repo/shell_format_test.go enforces them). Run `shfmt -d` or
+# `shfmt -w` with no formatting flag: any flag makes shfmt ignore this file. Elsewhere shfmt's defaults apply (tabs,
+# case arms not indented): the installer's scripts and the Semgrep fixture.
+root = true
+
+# The GPU kits and the helpers: two spaces, case arms indented.
+[{tools/gpu/**.sh,tools/gpu/providers/azure/azure-llm,tools/gpu/providers/colab/colab-llm,tools/gpu/providers/vast/vast-llm,tools/helpers/bin/*,tools/installer/internal/fixture/testdata/tree/tools/helpers/bin/*}]
+indent_style = space
+indent_size = 2
+switch_case_indent = true
