@@ -238,7 +238,8 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 		return CheckAnswer{}, err
 	}
 	args.ModelShown = "" // the walk's earlier entry may have set it
-	if args.Kind == "agy" { // a pi-agy-acp route's stays "": Pi shows the model ID, never agy's display name
+	// A pi-agy-acp route's stays "": Pi shows the model ID, never agy's display name.
+	if args.Kind == "agy" {
 		args.ModelShown = agyModelNames([]byte(listing))[args.Model]
 	}
 	return CheckAnswer{login, realpath(absPath(cwd)), line}, nil
