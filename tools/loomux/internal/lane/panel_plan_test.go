@@ -47,6 +47,12 @@ func TestASeatsTextNamesTheFullChainsIndexAndItsPin(t *testing.T) {
 	if text := RecordedRouteText("review", route.Set("by", "--route 4"), seat); text != "panel seat google: route 4/6 (--route 4)" {
 		t.Error(text)
 	}
+	// A field a record lacks reads "?".
+	bare := jsonvalue.NewObject("skipped", []any{jsonvalue.NewObject("reason", "marked")})
+	if text := RecordedRouteText("review", bare, jsonvalue.NewObject()); text != "panel seat ?: route ?/?, FALLBACK within ? from "+
+		"route ?: skipped ? (marked)" {
+		t.Error(text)
+	}
 	if text := RecordedRouteText("review", route, nil); !strings.HasPrefix(text, "FALLBACK of role review: route 4/6, ") {
 		t.Error(text)
 	}

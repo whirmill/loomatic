@@ -379,6 +379,9 @@ func pointerRows(coordinators, quiet map[string]bool, who string) ([]*jsonvalue.
 					row.Set(field, values[index])
 				}
 			}
+			if !row.Has(panelSeatKey) { // a machine older than the seat (#645); no lane there is one
+				row.Set(panelSeatKey, nil)
+			}
 			row = merge(pointerArmed(pair.Lane, who, row), jsonvalue.NewObject("machine", label))
 			if quiet[textOf(pair.Record.Value("coordinator"))] {
 				row.Set("warnings", []any{})

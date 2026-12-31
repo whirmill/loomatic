@@ -6,6 +6,7 @@ package lane
 // fixtures. panel_plan_test.go: the plan's own functions.
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -199,8 +200,14 @@ func TestAPinnedPanelSeatStartsItsOneRoute(t *testing.T) {
 				t.Errorf("%s: %d %s%s %s", test.name, code, out, errs, route)
 			}
 			// status and result say the pin, never a fallback.
-			if _, shown, _ := e.run("status"); !strings.Contains(shown, "("+strings.Join(test.by, " ")+")") || strings.Contains(shown, "FALLBACK") {
-				t.Errorf("%s: %s", test.name, shown)
+			result := e.result(test.name)
+			os.WriteFile(result, []byte("No findings.\nRESULT: done\n"), 0o644)
+			line := fmt.Sprintf("route: panel seat %s: route %s/6 (%s)\n", test.vendor,
+				jsonvalue.Str(e.startRecord(test.name).Object("route").Value("index")), strings.Join(test.by, " "))
+			for _, argv := range [][]string{{"status"}, {"result", test.name, "--file", result}} {
+				if code, shown, errs := e.run(argv...); code != 0 || !strings.Contains(shown, line) || strings.Contains(shown, "FALLBACK") {
+					t.Errorf("%s %v: %d %s%s, not %q", test.name, argv, code, shown, errs, line)
+				}
 			}
 		}
 		preflightRun = func([]string, time.Duration, []string) (int, string, string, error) {
@@ -409,6 +416,85 @@ func TestAnEnvelopeNamingAPanelSeatStartsNothingThereOnHerdr(t *testing.T) {
 	f.nothingStarted(f.forwardedThere(f.startArgv("--panel-vendor", "anthropic"), map[string]any{"role": "review", "routed": true,
 		"explicit": []any{}, "authors": []any{"google"}}, nil), "the start forwarded from mac names --panel-vendor: a panel seat "+
 		"runs only on its coordinator's machine; nothing was started here")
+}
+
+// The envelope's own seat fields are refused as the flag is, whatever its argv says: a seat never travels (#655 review).
+func TestAnEnvelopeCarryingASeatsRecordStartsNothingThereOnHerdr(t *testing.T) {
+	f := newForward(t)
+	review := func(key string, value any) map[string]any {
+		return map[string]any{"role": "review", "routed": true, "explicit": []any{}, "authors": []any{"google"}, key: value}
+	}
+	argv := []string{"start", "fix-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", f.worktree}
+	taken := map[string]any{"index": 1, "of": 3, "skipped": []any{}}
+	seat := map[string]any{"index": 1, "of": 3, "skipped": []any{}, "panel_primary": 1}
+	for _, start := range []map[string]any{review("panel_seat", map[string]any{"vendor": "anthropic", "same_vendor": false}),
+		review("taken", seat)} {
+		f.nothingStarted(f.forwardedThere(argv, start, nil), "the forwarded start of fix-x carries a panel seat: a panel seat runs "+
+			"only on its coordinator's machine; nothing was started here")
+	}
+	// The same start without them is an ordinary review.
+	if out := f.forwardedThere(argv, review("taken", taken), nil); out.code != 0 || !exists(f.peer+"/fix-x/.meta/lane.json") {
+		t.Fatal(out)
+	}
+}
+
+// A machine whose lane is older than the seat lists none: its live rows read panel_seat null here, never without the key.
+func TestAnOlderMachinesStatusRowHasNoPanelSeatOnHerdr(t *testing.T) {
+	f := newForward(t)
+	f.start("adv-x", []string{"--role", "advisor", "--model", "claude-a", "--effort", "high"})
+	if err := os.Rename(f.bin+"/ssh", f.bin+"/ssh-now"); err != nil {
+		t.Fatal(err)
+	}
+	writeScript(t, f.bin+"/ssh", "#!/bin/sh\n'"+f.bin+"/ssh-now' \"$@\" | sed '/\"panel_seat\":/d'\n")
+	shown := f.lane([]string{"status", "--json"})
+	row := statusRow(t, shown.stdout, "adv-x")
+	if seat, has := row["panel_seat"]; shown.code != 0 || row["state"] != "idle" || !has || seat != nil {
+		t.Fatalf("%v: %v", row, shown)
+	}
+}
+
+// --for a lane: the seat is compared with the vendor of that lane's model, and the record keeps the lane.
+func TestAPanelSeatForAWriterLaneTellsItsVendorFromTheLanesModel(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(panelChain)
+		if code, out, errs := e.start(checks, "wr-a", "--role", "writer"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		for name, vendor := range map[string]string{"rev-a": "anthropic", "rev-g": "google"} {
+			code, out, errs := e.start(checks, name, "--role", "review", "--for", "wr-a", "--panel-vendor", vendor)
+			record := e.startRecord(name)
+			same := vendor == "anthropic"
+			if code != 0 || strings.Contains(out, sameVendorSeat645) != same || record.Object("panel_seat").Value("same_vendor") != same ||
+				jsonvalue.Dump(record.Value("authors")) != `["anthropic"]` || jsonvalue.Dump(record.Value("review_for")) != `["wr-a"]` {
+				t.Errorf("%s: %d %s%s %s", name, code, out, errs, jsonvalue.Dump(record))
+			}
+		}
+	})
+}
+
+// Any review-class role has seats, taken from its own chain.
+func TestACustomReviewRoleHasPanelSeats(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		table := strings.NewReplacer("role = \"review\"", "role = \"audit\"", "roles.review.", "roles.audit.").Replace(panelChain)
+		e.routing(strings.Replace(table, "[[roles.audit.routes]]", "[roles.audit]\nclass = \"review\"\n\n[[roles.audit.routes]]", 1))
+		if code, out, errs := e.run("quota", "mark", "claude/claude-opus-5-5", "--hours", "1"); code != 0 {
+			t.Fatal(out, errs)
+		}
+		audit := func(name, vendor string, flags ...string) (int, string, string) {
+			return e.start(checks, name, append([]string{"--role", "audit", "--author", "google", "--panel-vendor", vendor}, flags...)...)
+		}
+		code, out, errs := audit("aud-z", "google", "--route", "3")
+		e.refusedBefore(t, checks, code, out, errs, "--route 3 is no subscription route of vendor google in role audit's chain", "aud-z")
+		code, out, errs = audit("aud-a", "anthropic")
+		record := e.startRecord("aud-a")
+		if seat, _ := e.panelRecord("aud-a"); code != 0 || !strings.Contains(out, "FALLBACK within anthropic: role audit: claude / "+
+			"claude-opus-5-5 / high -> route 4/6 claude / claude-fable-5-2 / high: skipped ") || record.Value("role") != "audit" ||
+			record.Value("role_class") != "review" || seat != `{"vendor": "anthropic", "same_vendor": false}` {
+			t.Fatal(code, out, errs, jsonvalue.Dump(record))
+		}
+	})
 }
 
 // With placement on, a seat stays here, where a review start of the same flags may be placed on another machine.

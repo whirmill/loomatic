@@ -1876,6 +1876,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		return err
 	}
 	route := envelope.Start
+	if err := forwardedSeat(args.Name, route); err != nil {
+		return err
+	}
 	if nonce, ok := route.Get("nonce"); ok && !noncePattern.MatchString(textOf(nonce)) {
 		return Fail("the forwarded start carries an invalid start nonce %s; nothing was started here",
 			jsonvalue.Repr(nonce))

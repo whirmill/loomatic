@@ -126,8 +126,11 @@ func SeatText(seat, route *jsonvalue.Object) string {
 		text += " (" + by + ")"
 	}
 	if skipped := skippedOf(route); len(skipped) > 0 {
-		text += fmt.Sprintf(", FALLBACK within %s from route %s: skipped %s", vendor,
-			jsonvalue.Str(route.Value("panel_primary")), strings.Join(skipped, "; "))
+		primary := "?"
+		if value, ok := route.Get("panel_primary"); ok {
+			primary = jsonvalue.Str(value)
+		}
+		text += fmt.Sprintf(", FALLBACK within %s from route %s: skipped %s", vendor, primary, strings.Join(skipped, "; "))
 	}
 	return text
 }
@@ -158,6 +161,17 @@ func announceSeat(plan *RoutePlan, index int, skipped []skip) {
 // panelRestart is what a failed or rerouted seat's coordinator does instead of `lane reroute`.
 func panelRestart(seat *jsonvalue.Object) string {
 	return "close it and start a new seat with --panel-vendor " + orDefault(seat.Str("vendor"), "?")
+}
+
+// forwardedSeat refuses a forwarded start whose envelope carries a seat or a seat's route: none ever travels, so its
+// sender is not one this machine knows.
+func forwardedSeat(name string, start *jsonvalue.Object) error {
+	taken, _ := start.Value("taken").(*jsonvalue.Object)
+	if start.Value(panelSeatKey) == nil && taken.Value("panel_primary") == nil {
+		return nil
+	}
+	return Fail("the forwarded start of %s carries a panel seat: a panel seat runs only on its coordinator's machine; "+
+		"nothing was started here", name)
 }
 
 // panelStart refuses a panel seat anywhere but on the machine its coordinator runs on, before any effect, and keeps
