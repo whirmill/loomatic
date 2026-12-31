@@ -304,7 +304,8 @@ local ok, failure = pcall(function()
 	assert(lazy_config.plugins["bufferline.nvim"]._.loaded, "Bufferline did not load for IDE mode")
 end)
 
-vim.fn.delete(root, "rf")
+-- Stop the daemon before deleting the scratch tree: its state lives under the isolated XDG_RUNTIME_DIR, and once that is
+-- gone `prettierd stop` finds nothing to stop and `status` reports "Not running" while the daemon lives on.
 if prettierd ~= "" and prettierd_cwd then
 	for _, pid in ipairs(smoke_prettierd_pids()) do
 		if not vim.tbl_contains(prettierd_pids, pid) then
@@ -335,5 +336,6 @@ if prettierd ~= "" and prettierd_cwd then
 	local status = vim.system({ prettierd, "status" }, { cwd = prettierd_cwd, text = true }):wait()
 	assert(status.code == 0 and vim.fn.trim(status.stdout) == "Not running", "Prettierd daemon survived smoke cleanup")
 end
+vim.fn.delete(root, "rf")
 assert(ok, failure)
 print(vim.json.encode({ loaded_startup_plugins = stats.loaded, lsp_fixtures = checked, opt_in_not_installed = skipped, status = "ok" }))
