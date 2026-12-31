@@ -6,9 +6,9 @@ package lane
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
-	"regexp"
 	"unicode"
 
 	"github.com/BurntSushi/toml"

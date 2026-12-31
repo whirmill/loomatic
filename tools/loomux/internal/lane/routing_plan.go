@@ -100,14 +100,15 @@ type RoleArgs struct {
 	WalkSkipped         []skip // a reroute's recorded skips (route and why), told apart by route on a reordered walk
 	RoutePlan           *RoutePlan
 	BillingPlan         *BillingPlan
-	// Billing is the start's one billing snapshot (#644): the table's as Plan read it, or a forwarded start's as the
-	// target read it once; CheckBilling and the walk read it, never the file again. nil: CheckBilling loads it.
-	Billing *Billing
 	For, Author         []string // a review's --for and --author, as given
 	Authors, ReviewFor  []string // what Plan resolved them to: the authors' vendors and the --for lanes
 	KeptFor             []string // a reroute's recorded review_for: the --for lanes when none is given
 	PanelVendor         string   // --panel-vendor (#645), normalized by Plan
 	HasPanelVendor      bool
+
+	// Billing is the start's one billing snapshot (#644): the table's as Plan read it, or a forwarded start's as the
+	// target read it once; CheckBilling and the walk read it, never the file again. nil: CheckBilling loads it.
+	Billing *Billing
 }
 
 // Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role. A review's plan skips every entry

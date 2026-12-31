@@ -294,10 +294,10 @@ func TestAnAliasLoginCheckReadsTheCredentialTypeOnly(t *testing.T) {
 	}
 	for text, words := range map[string]string{
 		"{\"openai-codex-work\": {\"type\": \"api_key\", \"key\": \"" + secret + "\"}}": "no OAuth sign-in",
-		"{\"openai-codex-work\": {\"key\": \"" + secret + "\"}}":                         "no OAuth sign-in",
-		"{\"openai-codex-work\": \"" + secret + "\"}":                                    "not a JSON object of credentials",
-		"{\"openai-codex-work\": {\"type\": \"oauth\", \"access\": \"" + secret:          "not a JSON object of credentials",
-		"[\"" + secret + "\"]":                                                           "not a JSON object of credentials",
+		"{\"openai-codex-work\": {\"key\": \"" + secret + "\"}}":                        "no OAuth sign-in",
+		"{\"openai-codex-work\": \"" + secret + "\"}":                                   "not a JSON object of credentials",
+		"{\"openai-codex-work\": {\"type\": \"oauth\", \"access\": \"" + secret:         "not a JSON object of credentials",
+		"[\"" + secret + "\"]": "not a JSON object of credentials",
 	} {
 		paused = 0
 		write(text)
