@@ -98,8 +98,8 @@ func SourceOf(record *jsonvalue.Object, detail string) string {
 	if kind, _ := record.Value("kind").(string); structuredOnRex[kind] && jsonvalue.Eq(record.Value("backend"), "rex") {
 		return Structured
 	}
-	if jsonvalue.Eq(record.Value("kind"), "pi") {
-		return Structured // Herdr's from the lane's failure record (#644): Pi's own error text, as on Rex
+	if jsonvalue.Eq(record.Value("kind"), "pi") && piRecordStates(record, detail) {
+		return Structured // off Rex, only the lane's own failure record (#644): Pi's own error text, as on Rex
 	}
 	return ""
 }

@@ -157,7 +157,7 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 	if !ok {
 		return "", jsonvalue.NewObject()
 	}
-	source := SourceOf(record, text)
+	source := SourceOf(namedRecord(record, lane), text)
 	if source == "" {
 		return "", jsonvalue.NewObject()
 	}
@@ -328,6 +328,9 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 	record := jsonvalue.NewObject("kind", kind)
 	if backend != "" {
 		record.Set("backend", backend)
+	}
+	if start := StartRecord(lane); start != nil {
+		record = namedRecord(record.Set("generation", start.Value("generation")), lane) // its failure record's (#644)
 	}
 	source := SourceOf(record, detail)
 	if source == "" {

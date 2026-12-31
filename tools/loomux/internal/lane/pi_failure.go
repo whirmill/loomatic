@@ -44,6 +44,30 @@ func piFailureNote(lane string) (string, *float64) {
 	return message, &at
 }
 
+// namedRecord is a copy of a lane's start record with its name, what piRecordStates reads (a start record names no
+// lane).
+func namedRecord(record *jsonvalue.Object, lane string) *jsonvalue.Object {
+	if record == nil {
+		record = jsonvalue.NewObject()
+	}
+	return record.Copy().Set("name", lane)
+}
+
+// piRecordStates is whether detail is what the Pi lane's own failure record (this generation's) states: a detail off
+// Rex is structured only then, never a screen's or another source's text (#644).
+func piRecordStates(record *jsonvalue.Object, detail string) bool {
+	lane, _ := record.Value("name").(string)
+	if lane == "" || !LaneName.MatchString(lane) {
+		return false
+	}
+	data := PiFailure(lane, textOf(record.Value("generation")))
+	if data == nil {
+		return false
+	}
+	message := collapseSpaces(jsonvalue.Str(data.Value("message")))
+	return message != "" && message == collapseSpaces(detail)
+}
+
 // herdrLookTimes is when the record each pane's last Herdr look answered from was written (Herdr's LookTime): a
 // tracker ignores a failure written before its send.
 var (

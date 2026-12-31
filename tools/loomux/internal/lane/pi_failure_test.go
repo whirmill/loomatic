@@ -47,14 +47,22 @@ func writePiFailure(t *testing.T, lane string, failure map[string]any) {
 const piUsageText = "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min."
 
 func TestAPiLanesFailureIsAStructuredSourceOnEitherBackend(t *testing.T) {
-	for _, backend := range []string{"herdr", "rex", ""} {
-		record := jsonvalue.NewObject("kind", "pi")
-		if backend != "" {
-			record.Set("backend", backend)
+	piFailureLane(t, "pi-a", "openai-codex-luna/gpt-6-luna", map[string]any{"class": "entitlement", "message": piUsageText})
+	named := jsonvalue.NewObject("kind", "pi", "name", "pi-a", "generation", "g1")
+	if got := SourceOf(named, piUsageText); got != Structured {
+		t.Errorf("off Rex, the lane's own record's failure: %q", got)
+	}
+	for _, record := range []*jsonvalue.Object{jsonvalue.NewObject("kind", "pi"), jsonvalue.NewObject("kind", "pi", "backend", "herdr"),
+		jsonvalue.NewObject("kind", "pi", "name", "pi-a", "generation", "g0")} {
+		if got := SourceOf(record, piUsageText); got != "" {
+			t.Errorf("%v: no record of this generation: %q", record, got)
 		}
-		if got := SourceOf(record, piUsageText); got != Structured {
-			t.Errorf("backend %q: %q", backend, got)
-		}
+	}
+	if got := SourceOf(named, "You have hit your ChatGPT usage limit (pro plan)."); got != "" {
+		t.Errorf("a text the record does not state is no structured one: %q", got)
+	}
+	if got := SourceOf(jsonvalue.NewObject("kind", "pi", "backend", "rex"), piUsageText); got != Structured {
+		t.Errorf("Rex as before: %q", got)
 	}
 	if got := SourceOf(jsonvalue.NewObject("kind", "agy", "backend", "herdr"), "Individual quota reached"); got != "" {
 		t.Errorf("agy on Herdr stays screen-only: %q", got)
@@ -86,7 +94,7 @@ func TestATypedThrottleIsNeverQuotaThoughPiWordsItAsAUsageLimit(t *testing.T) {
 		{map[string]any{"class": "throttle", "message": piUsageText}, false},
 		{map[string]any{"class": "configuration", "message": "alias route refused"}, false},
 		{map[string]any{"class": "unclassified", "message": piUsageText}, true}, // Pi's text decides, as today
-		{nil, true}, // no record: today's behavior
+		{nil, false}, // no record on Herdr: today's behavior (no structured source there)
 	} {
 		piFailureLane(t, "pi-q", "openai-codex-luna/gpt-6-luna", test.failure)
 		text, fields := QuotaOnFailure("pi-q", piUsageText, "wait")
@@ -126,10 +134,9 @@ func TestTheFailureRecordsResetAndThePlanHoldAreRouteScoped(t *testing.T) {
 			t.Errorf("the hold reached %s", other)
 		}
 	}
-	piFailureLane(t, "pi-s", "openai-codex-luna/gpt-6-luna", map[string]any{"class": "throttle", "generation": "g0", "message": piUsageText})
-	QuotaOnFailure("pi-s", piUsageText, "wait")
-	if ActiveMarker("pi", "openai-codex-luna/gpt-6-luna", nil) == nil {
-		t.Error("another generation's record must not decide: Pi's text does")
+	piFailureLane(t, "pi-s", "openai-codex-luna/gpt-6-luna", map[string]any{"class": "entitlement", "generation": "g0", "message": piUsageText})
+	if text, _ := QuotaOnFailure("pi-s", piUsageText, "wait"); text != "" || ActiveMarker("pi", "openai-codex-luna/gpt-6-luna", nil) != nil {
+		t.Error("another generation's record states nothing of this one:", text)
 	}
 }
 
@@ -149,7 +156,7 @@ func TestAStartupFailureReadsTheTypedClassToo(t *testing.T) {
 // Herdr reports the record as the settled lane's failure, and its time as the look's (a tracker ignores one older
 // than its send); a lane with no record, or another kind, is as before.
 func TestHerdrReportsAPiLanesFailureRecord(t *testing.T) {
-	inOSLayer(t)
+	osTest(t, "a fake herdr process answers the backend's calls")
 	base := t.TempDir()
 	bin, states := base+"/bin", base+"/fake-states"
 	os.MkdirAll(bin, 0o755)
