@@ -27,6 +27,10 @@ const (
 	DefaultMetered   = "deny"
 	DefaultMaxEffort = "high"
 	RoutingExample   = "tools/loomux/routing.example.toml"
+	// AgyACPProvider is pi-agy-acp's Pi provider (#648): Pi driving the unmodified agy through `agy acp`, on agy's own
+	// login, with useG1Credits false (a subscription route); `agy models` is its login check, `agy usage --json` its
+	// quota source.
+	AgyACPProvider = "agy-acp"
 )
 
 var (
@@ -35,7 +39,7 @@ var (
 	EffortRank      = map[string]int{"off": 0, "none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
 	MeteredModes    = []string{"deny", "listed", "allow"}
 	listedKeys      = []string{"role", "provider", "model"}
-	PISubscriptions = []string{"google-ai-ultra", "openai-codex"}
+	PISubscriptions = []string{"google-ai-ultra", "openai-codex", AgyACPProvider}
 	// PIAliasKey is a [billing.pi_aliases] key: another login of a subscription provider (#644).
 	PIAliasKey = regexp.MustCompile(`^openai-codex-[a-z0-9]+(-[a-z0-9]+)*$`)
 	// PIAliasTargets are the providers an alias may log into in this version: OpenAI's subscription only.
@@ -250,9 +254,10 @@ func checkedRoute(where, role string, entry *jsonvalue.Object, keys []string, ma
 }
 
 // orchestratorRefusal refuses an agy orchestrator model, which hands execution to other models inside the session: an
-// automatic model switch (principle 4). The one check of a table route, an explicit start and a forwarded one.
+// automatic model switch (principle 4), on agy itself or through pi-agy-acp (`pi` on `agy-acp/<model>`, #648). The one
+// check of a table route, an explicit start and a forwarded one.
 func orchestratorRefusal(where, kind, model string) error {
-	if kind != "agy" || !strings.Contains(strings.ToLower(model), "orchestrator") {
+	if !strings.Contains(strings.ToLower(agyModelOf(Route{Kind: kind, Model: model})), "orchestrator") {
 		return nil
 	}
 	return Fail("%s: agy model %s is refused: an orchestrator model switches models inside a session, and nothing "+

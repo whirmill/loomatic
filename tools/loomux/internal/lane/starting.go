@@ -157,9 +157,45 @@ func Preflight(kind, model string, overSSH bool) (string, error) {
 	return line, err
 }
 
+// agyACPPackage is pi-agy-acp's extension where Pi loads it here (a test's own: a temporary one).
+var agyACPPackage = func() string {
+	agent := os.Getenv("PI_CODING_AGENT_DIR")
+	if agent == "" {
+		agent = filepath.Join(shared.Home(), ".pi", "agent")
+	}
+	return filepath.Join(agent, "packages", "pi-agy-acp", "index.ts")
+}
+
+// agyACPPreflight is a pi-agy-acp route's login check (#648): the package installed, then agy's own, `agy models`,
+// which must list the route's agy model (Pi's auth check knows no login of agy's).
+func agyACPPreflight(model string, overSSH bool) (line, listing string, failure error) {
+	if _, err := os.Stat(agyACPPackage()); err != nil {
+		return "", "", Fail("pi route %s/%s: the pi-agy-acp package is not installed here (%s): run `installer/sync "+
+			"install --yes --components pi` on this machine", AgyACPProvider, model, agyACPPackage())
+	}
+	line, listing, failure = preflight("agy", "", overSSH, PiRoutes{})
+	if failure != nil {
+		return "", "", failure
+	}
+	names := agyModelNames([]byte(listing))
+	if len(names) == 0 {
+		return "", "", Fail("pi route %s/%s: agy models listed no model this check can read (%s), so %s cannot be "+
+			"checked: run `agy models` on this machine", AgyACPProvider, model, orDefault(cut(pyStrip(listing), 160),
+			"no output"), jsonvalue.Quote(model))
+	}
+	if names[model] == "" {
+		return "", "", Fail("pi route %s/%s: agy models does not list %s on this machine: name a model it lists "+
+			"(agy's model ID, its effort included)", AgyACPProvider, model, jsonvalue.Quote(model))
+	}
+	return "login ok (pi on agy acp: agy)", listing, nil
+}
+
 // preflight is Preflight with the command's stdout (agy's lists its models); a Pi route on an alias or a declared OAuth
 // subscription provider (this machine's routes) is checked by its credential's type, never by `pi auth check` (#644).
 func preflight(kind, model string, overSSH bool, routes PiRoutes) (line, listing string, failure error) {
+	if route := PiRouteOf(model); kind == "pi" && route != nil && strings.ToLower(route.Provider) == AgyACPProvider {
+		return agyACPPreflight(route.Model, overSSH)
+	}
 	commands := map[string][]string{"agy": {"agy", "models"}, "claude": {"claude", "auth", "status"},
 		"codex": {"codex", "login", "status"}, "pi": {"pi", "auth", "check", "--model", model, "--json", "--no-refresh"}}
 	command, ok := commands[kind]
@@ -220,6 +256,7 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 		return CheckAnswer{}, err
 	}
 	args.ModelShown = "" // the walk's earlier entry may have set it
+	// A pi-agy-acp route's stays "": Pi shows the model ID, never agy's display name.
 	if args.Kind == "agy" {
 		args.ModelShown = agyModelNames([]byte(listing))[args.Model]
 	}

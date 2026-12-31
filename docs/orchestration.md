@@ -1048,9 +1048,9 @@ provider = "<provider>"
 model = "<model>"
 ```
 
-- A **metered** route is a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`), unless the
-  table makes it a subscription one (an alias, an opted-in OAuth provider: below); `claude`, `codex` and `agy` run on
-  their CLI's subscription login.
+- A **metered** route is a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`, `agy-acp`:
+  [pi-agy-acp](pi-agy-acp.md), on agy's login), unless the table makes it a subscription one (an alias, an opted-in
+  OAuth provider: below); `claude`, `codex` and `agy` run on their CLI's subscription login.
 - `routing.check_billing` checks every attempted route before its login (chain entries, explicit flags, `--resume`; the
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
@@ -1241,8 +1241,9 @@ effort = "high"
   past is no spent limit, one beyond its own window (plus 2 min) is inconsistent. A snapshot counts only whole: one
   window or bucket that cannot be read or is inconsistent voids the others' resets (never held only until a shorter
   one). The same limits, or the same hold until cleared, are set on the routing table's other agy routes whose model
-  the same group lists (`shared_from` names the failed route): agy's own description says a group's models share its
-  buckets. A source **missing or unreadable** (no session recorded, no
+  the same group lists, `pi` routes on `agy-acp/<model>` included (`shared_from` names the failed route): agy's own
+  description says a group's models share its buckets. A `pi` lane on `agy-acp/<model>` ([pi-agy-acp](pi-agy-acp.md),
+  #648) has agy's source for its agy model. A source **missing or unreadable** (no session recorded, no
   `rate_limits` in it, a session file of another session, agy not on PATH, a failed or unexpected `agy usage --json` or
   `agy models`, a model no group lists, a lane without `--model`; Claude's record missing, of another start, without
   a spent window, or a window without a numeric `used_percentage` and `resets_at`) leaves the message to the templates above; a source
@@ -1260,8 +1261,8 @@ effort = "high"
     no record, and its resets come from its message only. That a spent window reads `used_percentage` 100 is Claude
     Code's documented range (0 to 100), not yet seen in a recorded quota failure: a record that shows less leaves the
     message to the templates. Its separate weekly Fable bucket appears in no structured source.
-  - **Pi**: no provider of Pi's records a structured usage source lane can read without a new tool; its quota errors
-    state no reset in a listed form and hold until cleared.
+  - **Pi**: no provider of Pi's records a structured usage source lane can read without a new tool (but `agy-acp`,
+    above: agy's); its quota errors state no reset in a listed form and hold until cleared.
   - **Codex**: a seat whose session records no `rate_limits` (the owner: not every plan's), and a failure before
     Codex recorded a snapshot showing the spent window (its latest snapshot then shows none spent: held until
     cleared). Codex's routes keep one marker each: nothing in `rate_limits` proves which models share its
