@@ -264,7 +264,17 @@ uses bounded read-only root sessions with explicit harness/model choices
 
 No xhigh/max or automatic model/provider fallback. GPT-6 Luna/high (`openai-codex`)
 remains available for explicit root selection or requested comparisons, not
-autonomous consultation. Optional OpenRouter entries are selectable, not a delegation roster;
+autonomous consultation. More OpenAI subscription accounts run on Pi through the routing table (#644): an alias of
+`openai-codex` per extra account (`[billing.pi_aliases]`, e.g. `openai-codex-alt`), and Pi's own `openai` on its
+"Sign in with ChatGPT" sign-in (`[billing] pi_oauth_subscriptions = ["openai"]`; its API key stays metered).
+pi-loomatic-core's `pi-aliases.ts` registers the aliases (read from `lane route --pi-aliases`) and holds a lane on such
+a route to its admitted provider, model and effort, OAuth only; the sign-ins are `/login openai-codex-alt` and
+`/login openai` ("Sign in with ChatGPT"), once per host, in an interactive Pi session (over SSH, the manual or device
+path). Rules, the rollout order and the rollback: [orchestration.md](orchestration.md#more-openai-subscriptions-on-pi-644).
+On every Pi pin bump `installer/checks/check_pi_runtime.mjs` runs the offline alias probe
+(`installer/checks/pi_aliases_probe.mjs`: the extension through Pi's loader, two-turn tool-call id pairing at the
+built-in transport); the live two-turn check on an alias, after the owner's sign-in, stays a manual step
+(`pi-packages/pi-loomatic-core/test/test_pi_aliases.mjs` tests the extension on a fake transport). Optional OpenRouter entries are selectable, not a delegation roster;
 matching labels prove neither billing nor behavior and missing pricing is not free.
 Pi auth remains independent of Claude Code's subscription.
 

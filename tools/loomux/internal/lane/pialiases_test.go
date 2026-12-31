@@ -459,3 +459,27 @@ func TestAnOptedInOpenAIRouteChecksItsOAuthCredentialOnly(t *testing.T) {
 		t.Error(asked, err)
 	}
 }
+
+// #645's panel seat over #644's routes: an alias route and an opted-in openai OAuth route are subscription candidates
+// of an openai seat; a non-opted-in openai route is metered, so never a candidate.
+func TestAPanelSeatCountsAliasAndOptedInOAuthRoutesOnly(t *testing.T) {
+	r := newRoutingTables(t)
+	listed := "[[billing.listed]]\nrole = \"review\"\nprovider = \"openai\"\nmodel = \"gpt-6.2-sol\"\n\n"
+	head := "[billing]\nmetered = \"listed\"\npi_oauth_subscriptions = [\"openai\"]\n\n[billing.pi_aliases]\n" +
+		"openai-codex-alt = \"openai-codex\"\nopenai-codex-team = \"openai-codex\"\n\n" + listed + claudeWriter
+	chain := "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n\n" + geminiReview +
+		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n\n"
+	seat := func(text string) (*RoutePlan, error) {
+		args := &RoleArgs{Role: "review", HasRole: true, Author: []string{"anthropic"}, PanelVendor: "openai", HasPanelVendor: true}
+		return Plan(args, r.table(text))
+	}
+	plan, err := seat(head + chain)
+	if err != nil || plan.Panel == nil || !slices.Equal(plan.Panel.Candidates, []int{0, 2}) {
+		t.Fatal(plan, err)
+	}
+	without := strings.Replace(head, "pi_oauth_subscriptions = [\"openai\"]\n", "", 1)
+	plan, err = seat(without + chain)
+	if err != nil || plan.Panel == nil || !slices.Equal(plan.Panel.Candidates, []int{0}) {
+		t.Errorf("not opted in: the openai route is metered, never a candidate: %v %v", plan, err)
+	}
+}

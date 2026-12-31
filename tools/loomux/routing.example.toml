@@ -68,11 +68,19 @@
 [billing]
 metered = "deny"
 max_effort = "high"
+# Pi's openai on its "Sign in with ChatGPT" sign-in (OAuth) as a subscription route (its API key stays metered; the
+# login check accepts only the OAuth credential; docs/orchestration.md, "More OpenAI subscriptions on Pi"):
+# pi_oauth_subscriptions = ["openai"]
 # A listed route, e.g. a review on another vendor through an aggregator (with metered = "listed"):
 # [[billing.listed]]
 # role = "review"
 # provider = "<provider>"
 # model = "<model>"
+# Another OpenAI subscription login on Pi: an alias of openai-codex, signed in once per host (/login <alias> in Pi),
+# its routes `pi <alias>/<model>`. Every host that runs them declares the same aliases. An older lane binary refuses
+# these keys: install the new binary on every host before the table names them.
+# [billing.pi_aliases]
+# openai-codex-alt = "openai-codex"
 
 [roles.writer]   # implementation lanes (class write, built in)
 about = "implementation in its own worktree"
