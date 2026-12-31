@@ -335,6 +335,10 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 		if err != nil {
 			return 0, err
 		}
+		if args.BoundClass != "" && class != args.BoundClass { // a reroute's class, checked again after its close
+			return 0, Fail("role %s is of class %s now, not the class %s its lane started as: a reroute never restarts "+
+				"a lane as another class; nothing was started", args.Role, orDefault(class, "none"), args.BoundClass)
+		}
 		args.Class = class
 	}
 	if reason := OwnerFacingRefusal(args); reason != "" {

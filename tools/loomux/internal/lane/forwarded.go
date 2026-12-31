@@ -470,6 +470,13 @@ func ForwardedMain(iface int, run func([]string) int) int {
 		collected, inFlight := statusCollect(lanes, ForwardResult.Value("send_ids"))
 		trailer := merge(jsonvalue.NewObject("interface", ForwardInterface(), "code", code), ForwardResult, collected)
 		trailer.Set("in_flight", stringsAny(inFlight))
+		// This machine's remote pause, always (null: not paused): a reroute of a lane here reads it before its close,
+		// as the restart forwarded here would be refused after it (#651).
+		var paused any
+		if marker := Paused(); marker != nil {
+			paused = marker
+		}
+		trailer.Set("paused", paused)
 		writeTrailer(trailer)
 	}()
 	code = run(argv)

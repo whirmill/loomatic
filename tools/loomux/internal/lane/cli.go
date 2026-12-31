@@ -240,6 +240,8 @@ func buildParser() *parsed {
 	discardEnv := cleaner.Flag(&p.cleanup.DiscardEnv, "drop its diverged .env files with the worktree (they are lost)",
 		"--discard-env")
 	cleaner.Exclusive(archiveEnv, discardEnv)
+	cleaner.String(&p.cleanup.DropIntent, "drop this machine's retained-checkout intent ID of the lane, after checking "+
+		"its worktree (#651; the worktree itself is left as it is)", "--drop-intent").Metavar("ID")
 
 	listing := p.command("status", "name your own pane, list your lanes and what needs you", true)
 	listing.Flag(&p.all, "every recorded lane, not only yours (and your workspace's orphans)", "--all")

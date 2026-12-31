@@ -67,8 +67,10 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 	manual := "Never restarted automatically: close it and start the work on another route yourself, or wait for " +
 		"the reset."
 	if seat := PanelSeatOf(record); seat != nil {
-		return fmt.Sprintf(" %s is a panel seat of vendor %s, never rerouted or restarted automatically: %s, or wait for "+
-			"the reset.", lane, orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
+		vendor := orDefault(seat.Str("vendor"), "?")
+		return fmt.Sprintf(" %s is a panel seat of vendor %s. Recovery, never automatic: %s reroute %s (it closes %s and "+
+			"starts it again as a seat of vendor %s on that vendor's next subscription route of role %s, #651), or %s, "+
+			"or wait for the reset.", lane, vendor, Tool, lane, lane, vendor, orDefault(role, "?"), panelRestart(seat))
 	}
 	if role == "" {
 		return fmt.Sprintf(" %s was started without --role: no route chain applies to it. %s", lane, manual)

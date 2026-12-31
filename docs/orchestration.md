@@ -875,8 +875,10 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
     `route` (`index`, `of`, `skipped`, `by` when pinned, `panel_primary`) and `panel_seat: {vendor, same_vendor}`, which
     `lane status --json` shows.
-  - *Restart:* `lane reroute` refuses a seat, and its quota outcome says so: close it and start a new seat with
-    `--panel-vendor V`.
+  - *Restart:* `lane reroute` restarts a seat as a seat of its vendor (#651): on V's subscription routes after the one
+    it failed on (`--route N` names any of them, pinned), its seat recorded again; none left after it, or a chain whose
+    failed entry is no longer the route the seat ran on, is refused before the close (close it and start a new seat with
+    `--panel-vendor V`). Its quota outcome names both.
   - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
     same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
     vendor asked for, with the seats that were unavailable or blocked.
@@ -1284,8 +1286,23 @@ effort = "high"
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
   N`) and resends the brief with a note (kept as `brief_note` until a new brief; a writer is told its worktree is kept).
   The brief's result file must not exist yet: move it aside first. It arms no wait: arm the printed one. A lane on its
-  last entry gets no reroute: the next route is the coordinator's choice. Nor does a panel seat (#645): close it and
-  start a new one.
+  last entry gets no reroute: the next route is the coordinator's choice. A panel seat restarts as a seat of its vendor
+  ([tests and review](#tests-and-review), the panel seat).
+- **A reroute is bound (#651)** to what it read, every check before the close:
+  - *Where:* a lane here restarts here (`--local`: placement never decides it); a lane on another machine restarts
+    only on its exact recorded target (its pointer's machine, backend and SSH target): a machine that now resolves to
+    another target is refused (close it and start it again yourself). That machine must answer its status, and say it
+    is not paused: a remote pause there, a status that fails, or a machine older than #651 that says nothing of its
+    pause (sync it) is refused, as its restart would be refused there after the close.
+  - *Class:* a role redeclared with another class since the lane started is refused (a lane is never restarted as
+    another class); the start checks it again after the close.
+  - *Close and resend:* the close takes only the instance the reroute read (its pane and generation, and its machine
+    for a lane there): a lane closed and started again under the name meanwhile is left alone and nothing is
+    restarted. The brief is resent only to the instance the restart made (bound to its new generation), under the
+    lane's start/close claim; a name that is another instance by then is refused, nothing sent. Ordinary `lane close`
+    and `lane send` keep acting on whatever the name records when they run; a close or send forwarded to another
+    machine acts only on the instance its pointer binds, checked there again at the point of the close or the
+    submission ([bound operations](loomux.md#bound-operations)).
 
 ## 8. Coordinators
 
@@ -1566,6 +1583,19 @@ nothing it made there is lost when it closes or reroutes (#407).
   that matches none and a lane still running here exit 1, and so does a record of the lane, or a left-behind record, that
   cannot be read: the refusal names the file.
   Refused inside a worker lane. A machine without `lane cleanup` refuses it (sync it).
+- **Retained-checkout intents (#651).** A start with `--wt-branch` writes, before it makes anything, an intent under
+  `<state dir>/.checkouts/<lane>/<start id>.json` (lane, start id, machine, repository, branch; the worktree's path
+  once made). The start id is one per `lane start` (its route walk's attempts share it), a forwarded start's nonce on
+  the target. The start prints `checkout intent <id>: written before its worktree is made` and resolves it: a lane
+  that runs (or whose record stays, its start not over) supersedes it and the file goes; a failure after the worktree
+  was made marks it `retained` (the worktree is kept, and the start says so); a failure before any checkout drops an
+  intent the same attempt wrote. A start cut short (killed, an unwritable update) leaves it `unknown`. The state only
+  moves forward: a later attempt that touches nothing never downgrades a `retained` or `unknown` intent. A forwarded
+  start's trailer carries it (`checkout_intent`). `lane cleanup <lane>` reconciles this machine's intents of the lane
+  first: one whose path is the live lane's checkout, or whose checkout is provably not there (its path gone, or no
+  worktree of its branch in its repository), is dropped; the others are reported, with the worktree found, and kept
+  until `lane cleanup <lane> --drop-intent <id>` after you checked it (the worktree itself is never touched). With no
+  left-behind record of the lane it stops there, exit 0.
 
 ### Cutover
 
@@ -1656,7 +1686,8 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   origin at that clone, an interface below 4, no answer) created nothing: the next machine of the order is tried.
 - **A placed writer** works in its worktree on that machine; its commits come back only with `lane fetch <lane>`
   (fast-forward only, [results back](#results-back-and-left-behind-records)); its close leaves a left-behind record
-  that holds the branch there. `lane reroute` restarts it on its own machine (`--machine`, no placement and no probe),
+  that holds the branch there. `lane reroute` restarts it on its own machine's exact recorded target (no placement and
+  no probe; a machine that now resolves to another target, or is paused there, is refused before the close, #651),
   in its kept worktree and branch, whose pointer replaces the close's record and keeps its `PLACEMENT:` record and
   origin. This machine's `[billing]` decides its routes as at its placed start: the route the restart takes first,
   refused here, is refused before the close, and each route forwarded is checked here first, whatever that machine's
