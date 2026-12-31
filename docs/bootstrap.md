@@ -600,6 +600,10 @@ installed and costs nothing where it is not. They come from the package lists on
 - `lsp-extra` (opt-in): `gopls` (built with your Go), `terraformls`, `postgres_lsp` and `tailwindcss`;
 - by hand: `rust_analyzer` (`rustup component add rust-analyzer`, the toolchain's version).
 
+`tsc` needs TypeScript 7 or newer. An older `tsc` of your own (a global npm install or Homebrew's, say) that comes before
+`~/.local/bin` on `PATH` hides the pinned one: except in projects with their own TypeScript 7, the server then does not
+start and Neovim warns that no binary supports `--lsp`. Upgrade or remove that copy (`type -a tsc` lists them all).
+
 Mason never downloads the opt-in servers: it only fills in a missing default server or tool (and `lemminx` and
 `prettierd`, which the bootstrap does not install). Install them where you have their stacks (Go first for gopls), or
 name `lsp-extra` in an overlay `[selection]`:

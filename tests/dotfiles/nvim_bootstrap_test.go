@@ -346,7 +346,7 @@ func TestLanguageServersEnableOnlyWithTheirExecutables(t *testing.T) {
 	if slices.Contains(found.MasonServers, "basedpyright") || slices.Contains(found.MasonPackages, "taplo") {
 		t.Error("Mason installs a server that is already on PATH")
 	}
-	// TypeScript 7 is its own language server (#663): `tsc --lsp`, which Mason's typescript package also brings.
+	// TypeScript 7 is its own language server (#663): `tsc --lsp`, which Mason's `tsc` package also brings.
 	if _, wrapper := found.Servers["ts_ls"]; wrapper || found.Servers["tsc"] != "tsc" ||
 		!slices.Contains(found.Enabled, "tsc") || !slices.Contains(found.MasonPackages, "tsc") {
 		t.Errorf("the TypeScript server is not TypeScript's own: servers %v, Mason packages %v", found.Servers, found.MasonPackages)

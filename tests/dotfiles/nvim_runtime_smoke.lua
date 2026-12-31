@@ -43,6 +43,7 @@ local fixtures = {
 		marker = "tsconfig.json",
 		marker_lines = { '{"compilerOptions":{"strict":true}}' },
 		lines = { 'export const value: number = "one"' },
+		root_marker = "package-lock.json", -- lsp/tsc.lua roots at a lock file or .git, else at the working directory.
 		diagnostic = 2322, -- Type 'string' is not assignable to type 'number'.
 	},
 	{ server = "jsonls", file = "main.json", lines = { '{"value":1}' } },
@@ -166,6 +167,9 @@ local ok, failure = pcall(function()
 			vim.fn.mkdir(vim.fs.dirname(marker), "p")
 			vim.fn.writefile(fixture.marker_lines, marker)
 		end
+		if fixture.root_marker then
+			vim.fn.writefile({ "{}" }, vim.fs.joinpath(directory, fixture.root_marker))
+		end
 		-- The ESLint server runs the project's own eslint. The project's TypeScript 5 has no language server: tsc must
 		-- skip it for the one on PATH. The TypeScript project has none of its own.
 		local local_packages = ({
@@ -196,6 +200,14 @@ local ok, failure = pcall(function()
 			("%s attached clients: %s"):format(fixture.file, table.concat(names, ", "))
 		)
 		assert(not vim.tbl_contains(names, "stylua"), "stylua started as an LSP")
+
+		if fixture.root_marker then
+			local client_root = vim.lsp.get_clients({ bufnr = buf, name = fixture.server })[1].root_dir
+			assert(
+				client_root and vim.uv.fs_realpath(client_root) == vim.uv.fs_realpath(directory),
+				("%s is rooted at %s, not at its project"):format(fixture.server, tostring(client_root))
+			)
+		end
 
 		if fixture.diagnostic then
 			local codes = {}
