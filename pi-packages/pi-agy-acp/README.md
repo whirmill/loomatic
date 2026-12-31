@@ -7,7 +7,7 @@ client ([principle 3](../../docs/principles.md#3-root-sessions-only-rex-and-herd
 runs its own agent loop, tools, login and permissions; no model is proxied and no credential is read. Details, the
 login and the pilot: [docs/pi-agy-acp.md](../../docs/pi-agy-acp.md).
 
-- `index.ts`: the extension. It registers the models a start names (`--model agy-acp/<id>`) and those of
+- `index.ts`: the extension. It registers the models a start names (`--model agy-acp/<id>`, `--provider agy-acp --model <id>`) and those of
   `PI_AGY_ACP_MODELS` (comma-separated), starts nothing at load, cancels Pi's own compaction while an `agy-acp` model
   is active (agy compacts its own conversation) and ends agy's process group when the session or Pi ends.
 - `provider.ts`: one `agy acp` process per Pi process, started on the first turn. Each Pi turn is one
@@ -15,10 +15,13 @@ login and the pilot: [docs/pi-agy-acp.md](../../docs/pi-agy-acp.md).
   no tool call reaches Pi, nothing runs twice). The agy session ID is the assistant message's `responseId`
   (`agy-acp:<id>`), so a later turn, a restarted Pi or a resumed Pi session goes on with `session/resume`; the first
   turn (or a conversation begun on another model) opens `session/new` with Pi's system prompt appended
-  (`_meta.antigravity.systemPrompt.append`) and the earlier transcript as text. A resume agy refuses starts a new
-  session with the transcript, said in the turn. Cancelling sends `session/cancel`, and ends agy's process group
-  when the turn has not ended 10 s later; a turn with no update for `PI_AGY_ACP_STALL_S` (default 1800) is cancelled
-  as an error. agy's own error (a quota message included) is the turn's error message. A replay without continuation
+  (`_meta.antigravity.systemPrompt.append`) and the earlier transcript as text; after a switch to another model and
+  back, that model's answers, tool calls and results go first, in order, as text (never run again). A session agy no
+  longer has starts a new one with the transcript, said in the turn; another resume error fails the turn. Cancelling
+  sends `session/cancel`, and ends agy's process group when the turn has not ended 10 s later; a turn with no update
+  for `PI_AGY_ACP_STALL_S` (default 1800) is cancelled as an error; the turn's setup (start, `initialize`, session,
+  model) is under the same cancel and limit. The package owns agy's process group from the spawn: ending it is
+  SIGTERM, then SIGKILL to the group after 3 s even when agy exited first; session shutdown waits for it. agy's own error (a quota message included) is the turn's error message. A replay without continuation
   (Pi's cache warming) is never sent.
 - Permission requests: in a delegated lane (`LOOMATIC_LANE` or `LOOMATIC_LANE_GENERATION`) the first allow option,
   as `--kind agy` lanes run with `--dangerously-skip-permissions` (the guards below have judged first); outside a

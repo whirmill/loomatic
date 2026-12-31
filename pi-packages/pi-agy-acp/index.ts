@@ -12,20 +12,31 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { prepareGeminiDir } from "./gemini-dir.ts";
 import { AgyAcpProvider, API, PROVIDER, type PermissionOutcome, type PermissionRequest, reject } from "./provider.ts";
 
-/** The agy model IDs to register: a `--model agy-acp/<id>[:thinking]` argument's, then PI_AGY_ACP_MODELS'. */
+/** The agy model IDs to register: a `--model agy-acp/<id>[:thinking]` argument's, a `--model <id>` given with
+ * `--provider agy-acp`, then PI_AGY_ACP_MODELS'. A Pi session resumed without either (`pi --continue`, `--resume`,
+ * `--session`) registers none, so Pi cannot restore its agy-acp model: pass `--model` or PI_AGY_ACP_MODELS. */
 export function modelIds(argv: readonly string[], env: NodeJS.ProcessEnv): string[] {
 	const ids: string[] = [];
+	const valueOf = (flag: string): string[] => {
+		const values: string[] = [];
+		argv.forEach((word, index) => {
+			if (word === flag && index + 1 < argv.length) values.push(argv[index + 1]);
+			else if (word.startsWith(`${flag}=`)) values.push(word.slice(flag.length + 1));
+		});
+		return values;
+	};
+	const provider = valueOf("--provider").at(-1);
 	const add = (value: string | undefined) => {
-		if (!value?.startsWith(`${PROVIDER}/`)) return;
-		let id = value.slice(PROVIDER.length + 1);
+		if (!value) return;
+		let id: string;
+		if (value.startsWith(`${PROVIDER}/`)) id = value.slice(PROVIDER.length + 1);
+		else if (provider === PROVIDER && !value.includes("/")) id = value;
+		else return;
 		const colon = id.lastIndexOf(":");
 		if (colon > 0) id = id.slice(0, colon);
 		if (id && !ids.includes(id)) ids.push(id);
 	};
-	argv.forEach((word, index) => {
-		if (word === "--model") add(argv[index + 1]);
-		else if (word.startsWith("--model=")) add(word.slice("--model=".length));
-	});
+	for (const value of valueOf("--model")) add(value);
 	for (const id of (env.PI_AGY_ACP_MODELS ?? "").split(",")) {
 		const trimmed = id.trim();
 		if (trimmed && !ids.includes(trimmed)) ids.push(trimmed);
@@ -82,7 +93,9 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_shutdown", async () => {
 		ui = undefined;
-		provider.close();
+		// agy's whole process group is gone (SIGKILL after the grace, even when agy itself exited first) before Pi goes on.
+		await provider.close();
 	});
-	process.once("exit", () => provider.close());
+	// The process's own exit awaits nothing: the group is ended at once.
+	process.once("exit", () => provider.closeNow());
 }

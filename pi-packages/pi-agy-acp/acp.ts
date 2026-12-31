@@ -2,7 +2,9 @@
  * A minimal Agent Client Protocol client over one `agy acp --stdio` process (#648): newline-delimited JSON-RPC 2.0 on
  * its stdin and stdout. Requests get ids and a promise; notifications (`session/update`) and the agent's own requests
  * (`session/request_permission`, anything else: method not found) go to handlers. The process runs in its own process
- * group, so `kill()` ends agy and every command it started; its exit fails every pending request.
+ * group, which the client owns apart from agy itself: `kill()` ends agy and every command it started (SIGTERM, then
+ * SIGKILL to the group after a grace) even when agy exits first and a command of its own lingers; its exit fails every
+ * pending request.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 
@@ -47,6 +49,9 @@ export class AcpClient {
 	readonly child: ChildProcessWithoutNullStreams;
 	/** Why the process is gone ("" while it runs). */
 	exited = "";
+	/** The process group the client owns (agy's pid; 0: none), kept after agy exits until the group is gone. */
+	readonly group: number;
+	private ending?: Promise<void>;
 	private nextId = 1;
 	private pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
 	private buffer = "";
@@ -64,6 +69,7 @@ export class AcpClient {
 			detached: true,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
+		this.group = this.child.pid ?? 0;
 		this.child.stdout.setEncoding("utf8");
 		this.child.stderr.setEncoding("utf8");
 		this.child.stdout.on("data", (chunk: string) => this.read(chunk));
@@ -164,23 +170,44 @@ export class AcpClient {
 		else waiting.resolve(message.result);
 	}
 
-	/** Ends the process group (agy and what it started): SIGTERM, then SIGKILL after graceMs. */
-	kill(graceMs = 3_000): void {
-		const pid = this.child.pid;
-		if (!pid || !this.alive) return;
-		const signal = (name: NodeJS.Signals) => {
-			try {
-				process.kill(-pid, name);
-			} catch {
-				try {
-					this.child.kill(name);
-				} catch {
-					// already gone
-				}
-			}
-		};
-		signal("SIGTERM");
-		const timer = setTimeout(() => this.alive && signal("SIGKILL"), graceMs);
-		timer.unref();
+	/** Whether any process of the group is left (agy or a command it started). */
+	groupAlive(): boolean {
+		if (!this.group) return false;
+		try {
+			process.kill(-this.group, 0);
+			return true;
+		} catch (error: any) {
+			return error?.code === "EPERM";
+		}
+	}
+
+	private signal(name: NodeJS.Signals): void {
+		if (!this.group) return;
+		try {
+			process.kill(-this.group, name);
+		} catch {
+			// the group is gone
+		}
+	}
+
+	/** Ends the process group (agy and what it started): SIGTERM, then SIGKILL to the group after graceMs whether or
+	 * not agy itself has exited, resolved once the group is gone (or a bounded wait after SIGKILL). Idempotent. */
+	kill(graceMs = 3_000): Promise<void> {
+		if (this.ending) return this.ending;
+		this.ending = (async () => {
+			if (!this.groupAlive()) return;
+			this.signal("SIGTERM");
+			const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+			for (const deadline = Date.now() + graceMs; Date.now() < deadline && this.groupAlive();) await sleep(25);
+			if (this.groupAlive()) this.signal("SIGKILL");
+			for (const deadline = Date.now() + 2_000; Date.now() < deadline && this.groupAlive();) await sleep(25);
+		})();
+		return this.ending;
+	}
+
+	/** Ends the group at once, synchronously (the process's own exit, where nothing can be awaited). */
+	killNow(): void {
+		this.signal("SIGTERM");
+		this.signal("SIGKILL");
 	}
 }

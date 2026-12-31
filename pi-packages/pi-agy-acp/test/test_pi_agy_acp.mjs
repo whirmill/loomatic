@@ -6,7 +6,7 @@
 // permission answers in and out of a lane, the set_config_option fallback, a missing login; and the extension's
 // registration and compaction gate. Never the real agy, never a login.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
@@ -52,6 +52,31 @@ const fresh = (name) => {
 };
 
 const fakeAgy = path.join(pkg, "test/fake-agy.mjs");
+/** Each test's bound: a turn or agy that never ends fails its test instead of stalling the run. */
+const TEST_TIMEOUT_MS = 30_000;
+/** Every sandbox and provider the tests made: after the last test, every provider is closed and any fake agy left
+ * (with its process group) killed, so a test that failed or timed out never keeps the run alive. */
+const boxes = [];
+const providers = [];
+test.after(async () => {
+	await Promise.all(providers.map((p) => p.close()));
+	for (const box of boxes) {
+		for (const entry of box.entries()) {
+			for (const pid of [entry.pid, entry.descendant].filter(Boolean)) {
+				try {
+					process.kill(-pid, "SIGKILL");
+				} catch {
+					try {
+						process.kill(pid, "SIGKILL");
+					} catch {
+						// gone
+					}
+				}
+			}
+		}
+	}
+});
+
 /** A sandbox: a home, a fake agy wrapper, its log and plan. */
 function sandbox(plan = {}, extraEnv = {}) {
 	const dir = fresh("sandbox");
@@ -70,11 +95,13 @@ function sandbox(plan = {}, extraEnv = {}) {
 	const entries = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 	const received = (method) => entries().filter((e) => e.received?.method === method).map((e) => e.received);
 	const setPlan = (next) => writeFileSync(planPath, JSON.stringify(next));
-	return { dir, home, env, entries, received, setPlan };
+	const box = { dir, home, env, entries, received, setPlan };
+	boxes.push(box);
+	return box;
 }
 
 function providerOf(box, overrides = {}) {
-	return new provider.AgyAcpProvider({
+	const made = new provider.AgyAcpProvider({
 		createStream: () => {
 			const events = [];
 			let resolve;
@@ -88,6 +115,8 @@ function providerOf(box, overrides = {}) {
 		prepare: () => gemini.prepareGeminiDir(box.env),
 		...overrides,
 	});
+	providers.push(made);
+	return made;
 }
 
 const model = { id: "gemini-test-medium", api: "agy-acp", provider: "agy-acp" };
@@ -99,6 +128,25 @@ async function turn(p, messages, options = {}) {
 	const last = events.at(-1);
 	return { events, message: last.type === "done" ? last.message : last.error, last };
 }
+/** Whether a process is still there. */
+function alive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error.code === "EPERM";
+	}
+}
+/** Waits until predicate holds (bounded): whether it did. */
+async function until(predicate, ms = 10_000) {
+	for (const deadline = Date.now() + ms; Date.now() < deadline;) {
+		if (predicate()) return true;
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	return predicate();
+}
+/** The pids of the fake agy processes started, in order. */
+const pids = (box) => box.entries().filter((e) => e.pid).map((e) => e.pid);
 /** Aborts controller once the fake agy has received its count-th session/prompt (the turn is then running). */
 async function abortWhenPrompted(box, controller, count) {
 	const deadline = Date.now() + 10_000;
@@ -109,7 +157,7 @@ async function abortWhenPrompted(box, controller, count) {
 }
 const textOf = (message) => message.content.filter((b) => b.type === "text").map((b) => b.text).join("");
 
-test("the private dir: settings and guards merged, 0700, an unreadable file stops the start", () => {
+test("the private dir: settings and guards merged, 0700, an unreadable file stops the start", { timeout: TEST_TIMEOUT_MS }, () => {
 	const box = sandbox();
 	const dir = gemini.geminiDir(box.env);
 	assert.equal(dir, path.join(box.home, ".local/state/pi-agy-acp/gemini"));
@@ -130,7 +178,7 @@ test("the private dir: settings and guards merged, 0700, an unreadable file stop
 	assert.equal(gemini.geminiDir({ ...box.env, PI_AGY_ACP_GEMINI_DIR: "/x/y" }), "/x/y");
 });
 
-test("the guards' matchers and root-only answer are the antigravity component's", () => {
+test("the guards' matchers and root-only answer are the antigravity component's", { timeout: TEST_TIMEOUT_MS }, () => {
 	const source = readFileSync(path.join(root, "tools/installer/internal/antigravitycfg/antigravitycfg.go"), "utf8");
 	const goString = (name) => {
 		const found = source.match(new RegExp(`\\b${name}\\s*=\\s*((?:\`[^\`]*\`|"[^"]*")(?:\\s*\\+\\s*(?:\`[^\`]*\`|"[^"]*"))*)`));
@@ -145,7 +193,7 @@ test("the guards' matchers and root-only answer are the antigravity component's"
 	assert.equal(execFileSync("sh", ["-c", rootOnly.command], { encoding: "utf8" }).trim(), gemini.DENY);
 });
 
-test("the lane guard hook: ask outside a lane, loomux's answer in one, fail closed without it", () => {
+test("the lane guard hook: ask outside a lane, loomux's answer in one, fail closed without it", { timeout: TEST_TIMEOUT_MS }, () => {
 	const box = sandbox();
 	const loomux = path.join(box.home, ".local/bin/loomux");
 	const command = gemini.managedHooks(box.env)["loomatic-lane-guard"].PreToolUse[0].hooks[0].command;
@@ -171,7 +219,7 @@ test("the lane guard hook: ask outside a lane, loomux's answer in one, fail clos
 	assert.match(silent.reason, /gave no answer/);
 });
 
-test("a first turn: a new session with Pi's system prompt, the model set, text, thinking and steps streamed", async () => {
+test("a first turn: a new session with Pi's system prompt, the model set, text, thinking and steps streamed", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({
 		turns: [[
 			{ update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "plan" } } },
@@ -218,7 +266,7 @@ test("a first turn: a new session with Pi's system prompt, the model set, text, 
 	}
 });
 
-test("a new process resumes the session its transcript names; a failed resume starts over with the transcript", async () => {
+test("a new process resumes the session its transcript names; a failed resume starts over with the transcript", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox();
 	const earlier = { role: "assistant", provider: "agy-acp", api: "agy-acp", model: model.id, responseId: "agy-acp:s-old",
 		content: [{ type: "text", text: "first answer" }], usage: {}, stopReason: "stop", timestamp: 2 };
@@ -251,7 +299,7 @@ test("a new process resumes the session its transcript names; a failed resume st
 	}
 });
 
-test("a quota error keeps agy's own message (lane's quota detector reads it)", async () => {
+test("a quota error keeps agy's own message (lane's quota detector reads it)", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const quota = "Individual quota reached. Please upgrade your plan or wait for the quota to reset.";
 	const box = sandbox({ turns: [[{ error: { code: -32603, message: quota } }]] });
 	const p = providerOf(box);
@@ -266,7 +314,7 @@ test("a quota error keeps agy's own message (lane's quota detector reads it)", a
 	}
 });
 
-test("cancelling: session/cancel ends the turn; an agy that ignores it is ended after the grace", async () => {
+test("cancelling: session/cancel ends the turn; an agy that ignores it is ended after the grace", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({ turns: [[{ hang: true }]] });
 	const p = providerOf(box, { cancelGraceMs: 300 });
 	try {
@@ -299,7 +347,7 @@ test("cancelling: session/cancel ends the turn; an agy that ignores it is ended 
 	}
 });
 
-test("a turn with no update for the stall limit is cancelled as an error", async () => {
+test("a turn with no update for the stall limit is cancelled as an error", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({ turns: [[{ hang: true }]] }, { PI_AGY_ACP_STALL_S: "0.3" });
 	const p = providerOf(box);
 	try {
@@ -312,7 +360,7 @@ test("a turn with no update for the stall limit is cancelled as an error", async
 	}
 });
 
-test("permission requests: allowed in a lane (the guards judged first), refused without anyone to ask", async () => {
+test("permission requests: allowed in a lane (the guards judged first), refused without anyone to ask", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const options = [{ optionId: "no", kind: "reject_once", name: "Reject" }, { optionId: "always", kind: "allow_always" },
 		{ optionId: "once", kind: "allow_once", name: "Allow" }];
 	const plan = { turns: [[{ permission: { toolCall: { title: "npm test" }, options } }, { stopReason: "end_turn" }]] };
@@ -337,7 +385,7 @@ test("permission requests: allowed in a lane (the guards judged first), refused 
 	assert.deepEqual(provider.reject([{ optionId: "a", kind: "allow_once" }]), { outcome: "cancelled" });
 });
 
-test("no session/set_model: the model config option instead", async () => {
+test("no session/set_model: the model config option instead", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({ noSetModel: true });
 	const p = providerOf(box);
 	try {
@@ -350,7 +398,7 @@ test("no session/set_model: the model config option instead", async () => {
 	}
 });
 
-test("a missing login names the private dir's sign-in, which belongs to the user", async () => {
+test("a missing login names the private dir's sign-in, which belongs to the user", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({ authRequired: true });
 	const p = providerOf(box);
 	try {
@@ -363,7 +411,7 @@ test("a missing login names the private dir's sign-in, which belongs to the user
 	}
 });
 
-test("a replay without continuation (cache warming) is never sent to agy", async () => {
+test("a replay without continuation (cache warming) is never sent to agy", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox();
 	const p = providerOf(box);
 	const { message } = await turn(p, [user("x")], { disableContinuation: true });
@@ -371,7 +419,7 @@ test("a replay without continuation (cache warming) is never sent to agy", async
 	assert.equal(box.entries().length, 0);
 });
 
-test("the extension registers the models a start names and cancels Pi's compaction on an agy-acp model", async () => {
+test("the extension registers the models a start names and cancels Pi's compaction on an agy-acp model", { timeout: TEST_TIMEOUT_MS }, async () => {
 	assert.deepEqual(extension.modelIds(["pi", "--model", "agy-acp/gemini-x-high:low", "--model=agy-acp/claude-y", "--model", "openai/z"],
 		{ PI_AGY_ACP_MODELS: " gemini-x-high, extra " }), ["gemini-x-high", "claude-y", "extra"]);
 	const registered = [];
@@ -394,4 +442,154 @@ test("the extension registers the models a start names and cancels Pi's compacti
 	assert.deepEqual(await handlers.session_before_compact({}, { model: { provider: "agy-acp" } }), { cancel: true });
 	assert.equal(await handlers.session_before_compact({}, { model: { provider: "openai-codex" } }), undefined);
 	await handlers.session_shutdown({}, {});
+});
+
+// Review fixes (#660): the setup of a turn is owned, bounded and cancellable; ending agy ends its whole group.
+for (const method of ["initialize", "session/new", "session/resume", "session/set_model"]) {
+	test(`a turn whose ${method} agy never answers is cancelled and agy ended`, { timeout: TEST_TIMEOUT_MS }, async () => {
+		const box = sandbox({ withhold: [method] });
+		const p = providerOf(box, { killGraceMs: 300 });
+		const earlier = { role: "assistant", provider: "agy-acp", api: "agy-acp", model: model.id, responseId: "agy-acp:s-old",
+			content: [{ type: "text", text: "a" }], usage: {}, stopReason: "stop", timestamp: 2 };
+		const messages = method === "session/resume" ? [user("one"), earlier, user("two")] : [user("one")];
+		const controller = new AbortController();
+		const pending = turn(p, messages, { signal: controller.signal });
+		assert.ok(await until(() => box.received(method).length === 1), `${method} was not asked`);
+		const began = Date.now();
+		controller.abort();
+		const { message } = await pending;
+		assert.equal(message.stopReason, "aborted");
+		assert.ok(Date.now() - began < 5_000, "the turn did not end promptly");
+		assert.equal(alive(pids(box)[0]), false, "agy outlived the cancelled setup");
+		if (method === "session/resume") assert.equal(message.responseId, "agy-acp:s-old");
+		await p.close();
+	});
+}
+
+test("a setup agy does not answer within the stall limit fails the turn and ends agy", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ withhold: ["initialize"] }, { PI_AGY_ACP_STALL_S: "0.3" });
+	const p = providerOf(box, { killGraceMs: 300 });
+	const { message } = await turn(p, [user("x")]);
+	assert.equal(message.stopReason, "error");
+	assert.match(message.errorMessage, /did not answer its setup .* for 0\.3 s/);
+	assert.equal(alive(pids(box)[0]), false);
+});
+
+test("closing owns an agy that is still initializing", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ withhold: ["initialize"] });
+	const p = providerOf(box, { killGraceMs: 300 });
+	const pending = turn(p, [user("x")]);
+	assert.ok(await until(() => box.received("initialize").length === 1));
+	await p.close();
+	assert.equal(alive(pids(box)[0]), false, "close left the initializing agy");
+	const { message } = await pending;
+	assert.equal(message.stopReason, "error");
+});
+
+test("an initialize agy refuses for its login ends agy and names the private dir's sign-in", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ initError: { code: -32000, message: "Authentication required" } });
+	const p = providerOf(box, { killGraceMs: 300 });
+	const { message } = await turn(p, [user("x")]);
+	assert.match(message.errorMessage, /^Authentication required: agy is not signed in for pi-agy-acp's private dir/);
+	assert.ok(await until(() => !alive(pids(box)[0])));
+});
+
+test("ending agy ends its group: a command that ignores SIGTERM is killed after the grace, close and cancel alike", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ descendant: true });
+	const p = providerOf(box, { killGraceMs: 300 });
+	await turn(p, [user("x")]);
+	const descendant = box.entries().find((e) => e.descendant).descendant;
+	assert.ok(alive(descendant));
+	await p.close();
+	assert.equal(alive(pids(box)[0]), false);
+	assert.equal(alive(descendant), false, "a command of agy's outlived close");
+
+	const again = sandbox({ descendant: true, turns: [[{ ignoreCancel: true }]] });
+	const q = providerOf(again, { killGraceMs: 300, cancelGraceMs: 200 });
+	const controller = new AbortController();
+	const pending = turn(q, [user("long")], { signal: controller.signal });
+	await abortWhenPrompted(again, controller, 1);
+	const { message } = await pending;
+	assert.equal(message.stopReason, "aborted");
+	assert.equal(alive(again.entries().find((e) => e.descendant).descendant), false, "a command of agy's outlived the turn");
+});
+
+test("a resume agy fails for another reason fails the turn and keeps the session (no new one)", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox({ resumeError: { code: -32603, message: "internal error" } });
+	const p = providerOf(box, { killGraceMs: 300 });
+	const earlier = { role: "assistant", provider: "agy-acp", api: "agy-acp", model: model.id, responseId: "agy-acp:s-old",
+		content: [{ type: "text", text: "a" }], usage: {}, stopReason: "stop", timestamp: 2 };
+	const { message } = await turn(p, [user("one"), earlier, user("two")]);
+	assert.equal(message.stopReason, "error");
+	assert.equal(message.errorMessage, "internal error");
+	assert.equal(message.responseId, "agy-acp:s-old");
+	assert.equal(box.received("session/new").length, 0);
+	await p.close();
+});
+
+test("switching away from agy-acp and back sends the other model's answers and tool results, in order, unexecuted", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox();
+	const p = providerOf(box);
+	try {
+		const agyAnswer = { role: "assistant", provider: "agy-acp", api: "agy-acp", model: model.id, responseId: "agy-acp:s-old",
+			content: [{ type: "text", text: "agy one" }], usage: {}, stopReason: "stop", timestamp: 2 };
+		const other = { role: "assistant", provider: "openai-codex", api: "openai-codex-responses", model: "gpt-x",
+			content: [{ type: "text", text: "Checking." }, { type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls db" } }],
+			usage: {}, stopReason: "toolUse", timestamp: 4 };
+		const result = { role: "toolResult", toolCallId: "c1", toolName: "bash", content: [{ type: "text", text: "schema.sql" }],
+			isError: false, timestamp: 5 };
+		const otherText = { role: "assistant", provider: "openai-codex", api: "openai-codex-responses", model: "gpt-x",
+			content: [{ type: "text", text: "Critical new constraint: preserve the database" }], usage: {}, stopReason: "stop", timestamp: 6 };
+		const messages = [user("one"), agyAnswer, user("two"), other, result, otherText, user("Continue using that constraint")];
+		const { message } = await turn(p, messages);
+		assert.equal(message.stopReason, "stop");
+		assert.equal(box.received("session/resume")[0].params.sessionId, "s-old");
+		const prompt = box.received("session/prompt")[0].params.prompt;
+		assert.equal(prompt.length, 2);
+		const text = prompt[0].text;
+		const order = ["User: two", "Assistant: Checking.", "(the assistant called tool bash: {\"command\":\"ls db\"})",
+			"(tool bash returned: schema.sql)", "Assistant: Critical new constraint: preserve the database"]
+			.map((part) => text.indexOf(part));
+		assert.ok(order.every((at) => at >= 0), text);
+		assert.deepEqual([...order].sort((a, b) => a - b), order, text);
+		assert.match(text, /^Meanwhile in this conversation \(another model answered; its tool calls already ran, do not run them again\)/);
+		assert.deepEqual(prompt[1], { type: "text", text: "Continue using that constraint" });
+	} finally {
+		await p.close();
+	}
+});
+
+test("the lane guard on agy's own payload: an escaped &, a failing or killed loomux denied, loomux's stderr kept", { timeout: TEST_TIMEOUT_MS }, () => {
+	const box = sandbox();
+	const loomux = path.join(box.home, ".local/bin/loomux");
+	mkdirSync(path.dirname(loomux), { recursive: true });
+	const command = gemini.managedHooks(box.env)["loomatic-lane-guard"].PreToolUse[0].hooks[0].command;
+	// agy's PreToolUse payload as its Go encoder writes it (tools/loomux/internal/bgguard): `&` as \u0026.
+	const payload = '{"toolCall":{"name":"run_command","args":{"CommandLine":"make test \\u0026"}}}';
+	const run = (script) => {
+		writeFileSync(loomux, `#!/bin/sh\n${script}\n`);
+		chmodSync(loomux, 0o755);
+		const done = spawnSync("sh", ["-c", command], { input: payload, encoding: "utf8", env: { PATH: process.env.PATH, LOOMATIC_LANE: "l" } });
+		return { answer: JSON.parse(done.stdout.trim()), stderr: done.stderr, status: done.status };
+	};
+	const seen = path.join(box.dir, "seen");
+	const ok = run(`cat > '${seen}'; echo 'guard diagnostics' >&2; printf '%s\\n' '{"decision":"deny","reason":"no &"}'`);
+	assert.deepEqual(ok.answer, { decision: "deny", reason: "no &" });
+	assert.equal(readFileSync(seen, "utf8").trim(), payload);
+	assert.match(ok.stderr, /guard diagnostics/);
+	for (const [name, script] of [["exits non-zero", `cat >/dev/null; printf '%s\\n' '{"decision":"ask"}'; exit 3`],
+		["is killed", "cat >/dev/null; kill -9 $$"]]) {
+		const failed = run(script);
+		assert.equal(failed.status, 0, name);
+		assert.equal(failed.answer.decision, "deny", name);
+		assert.match(failed.answer.reason, /gave no answer/, name);
+		assert.doesNotMatch(failed.stderr, /Killed/, name);
+	}
+});
+
+test("--provider agy-acp with a bare --model registers it too", { timeout: TEST_TIMEOUT_MS }, () => {
+	assert.deepEqual(extension.modelIds(["pi", "--provider", "agy-acp", "--model", "gemini-x-high"], {}), ["gemini-x-high"]);
+	assert.deepEqual(extension.modelIds(["pi", "--provider=agy-acp", "--model=claude-y:low"], {}), ["claude-y"]);
+	assert.deepEqual(extension.modelIds(["pi", "--provider", "openai", "--model", "gpt-x"], {}), []);
+	assert.deepEqual(extension.modelIds(["pi", "--continue"], {}), []);
 });

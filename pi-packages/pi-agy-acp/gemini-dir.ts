@@ -62,13 +62,15 @@ export function laneDeny(loomux: string, why: string): string {
 
 /** The lane guard's command (POSIX sh): outside a lane, or with LOOMUX_BG_GUARD=0, `ask`; in a lane, a payload that
  * names git or holds an `&` (raw or as the \u0026 escape) goes to `loomux --as=bg-guard agy`, whose answer is printed;
- * without the binary, or without an answer, a denial. Any other payload: `ask`. It always exits 0 with a decision. */
+ * without the binary, or without an answer (it failed, was killed or printed nothing), a denial. Any other payload:
+ * `ask`. It always exits 0 with a decision. As hconfig's laneGuardPart: loomux's own stderr reaches agy's (fd 3), and
+ * only the shell's own messages (a killed child's job notice) are dropped. */
 export function laneGuardCommand(loomux: string): string {
 	const pass = `printf '%s\\n' ${shellQuote(PASS)}`;
 	const bin = shellQuote(loomux);
 	return `[ "\${LOOMUX_BG_GUARD:-}" != 0 ] && [ -n "\${LOOMATIC_LANE:-}\${LOOMATIC_LANE_GENERATION:-}" ] || ` +
 		`{ ${pass}; exit 0; }; i=$(cat); case $i in *git*|*'&'*|*'\\u0026'*) ;; *) ${pass}; exit 0;; esac; ` +
-		`if [ -f ${bin} ] && [ -x ${bin} ]; then o=$(printf '%s\\n' "$i" | ${bin} --as=bg-guard agy 2>/dev/null) && ` +
+		`if [ -f ${bin} ] && [ -x ${bin} ]; then o=$({ printf '%s\\n' "$i" | ${bin} --as=bg-guard agy 2>&3 3>&-; } 3>&2 2>/dev/null) && ` +
 		`[ -n "$o" ] && { printf '%s\\n' "$o"; exit 0; }; printf '%s\\n' ${shellQuote(laneDeny(loomux, "gave no answer"))}; ` +
 		`exit 0; fi; printf '%s\\n' ${shellQuote(laneDeny(loomux, "is not installed"))}; exit 0`;
 }

@@ -4,13 +4,20 @@
 // file): authRequired (session/new and session/resume answer -32000), resumeFail (-32002), noSetModel (-32601), and
 // turns, one per session/prompt in order, each a list of steps: {update}, {permission} (asks, logs the answer),
 // {sleep: ms}, {hang: true} (no answer until session/cancel), {ignoreCancel: true} (never answers), {error},
-// {stopReason, usage}.
+// {stopReason, usage}. Also: withhold (a list of setup methods it never answers), initError and resumeError (an error
+// answer), descendant (it starts a command in its process group that ignores SIGTERM, and logs its pid).
+import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 
 const log = (entry) => appendFileSync(process.env.FAKE_AGY_LOG, `${JSON.stringify(entry)}\n`);
 const plan = process.env.FAKE_AGY_PLAN ? JSON.parse(readFileSync(process.env.FAKE_AGY_PLAN, "utf8")) : {};
 const turns = plan.turns ?? [];
-log({ argv: process.argv.slice(2), cwd: process.cwd(), lane: process.env.LOOMATIC_LANE ?? null });
+log({ argv: process.argv.slice(2), cwd: process.cwd(), lane: process.env.LOOMATIC_LANE ?? null, pid: process.pid });
+if (plan.descendant) {
+	const child = spawn("sh", ["-c", "trap '' TERM; while :; do sleep 1; done"], { stdio: "ignore" });
+	log({ descendant: child.pid });
+}
+const withheld = new Set(plan.withhold ?? []);
 
 let sessions = 0;
 let nextId = 1000;
@@ -65,9 +72,11 @@ process.stdin.on("data", (chunk) => {
 			continue;
 		}
 		const { id, method, params } = message;
+		if (withheld.has(method)) continue;
 		switch (method) {
 			case "initialize":
-				answer(id, { protocolVersion: 1, agentCapabilities: { loadSession: true } });
+				if (plan.initError) fail(id, plan.initError.code, plan.initError.message);
+				else answer(id, { protocolVersion: 1, agentCapabilities: { loadSession: true } });
 				break;
 			case "session/new":
 				if (plan.authRequired) fail(id, -32000, "Authentication required");
@@ -76,6 +85,7 @@ process.stdin.on("data", (chunk) => {
 			case "session/resume":
 				if (plan.authRequired) fail(id, -32000, "Authentication required");
 				else if (plan.resumeFail) fail(id, -32002, "trajectory not found");
+				else if (plan.resumeError) fail(id, plan.resumeError.code, plan.resumeError.message);
 				else answer(id, { models: { currentModelId: "default-model" } });
 				break;
 			case "session/set_model":
