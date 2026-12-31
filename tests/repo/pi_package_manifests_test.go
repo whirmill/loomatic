@@ -125,6 +125,34 @@ func TestLocalPackagesAreNotPublishable(t *testing.T) {
 	}
 }
 
+func TestInstallerInstallsEveryLocalPackageFile(t *testing.T) {
+	// The installer copies exactly picfg.PackageFiles: a source file a package's entry points need but the table
+	// lacks never reaches ~/.pi/agent/packages (#644 shipped pi-aliases.ts and pi-failure.ts without it, so Pi
+	// registered no alias). Every local package is in the table, with each of its files Git sees (tracked or new,
+	// not ignored) but its hermetic tests/, and nothing else. The GPU kits' own copy of pi-gpu's list matches too.
+	installed := piPackageFiles(t)
+	local := localPiPackages(t)
+	if names := slices.Sorted(maps.Keys(installed)); !slices.Equal(names, local) {
+		t.Errorf("picfg.PackageFiles packages %v, pi-packages %v", names, local)
+	}
+	for _, name := range local {
+		prefix := "pi-packages/" + name + "/"
+		var files []string
+		for _, path := range gitFiles(t, prefix) {
+			if relative := strings.TrimPrefix(path, prefix); !strings.HasPrefix(relative, "test/") {
+				files = append(files, relative)
+			}
+		}
+		if want := slices.Sorted(slices.Values(installed[name])); !slices.Equal(files, want) {
+			t.Errorf("%s: files %v, picfg.PackageFiles %v", name, files, want)
+		}
+	}
+	gpu := slices.Sorted(slices.Values(stringList(t, loadGoPackage(t, "tools/gpu/internal/install").value(t, "PackageFiles"))))
+	if want := slices.Sorted(slices.Values(installed["pi-gpu"])); !slices.Equal(gpu, want) {
+		t.Errorf("tools/gpu/internal/install.PackageFiles %v, picfg.PackageFiles[pi-gpu] %v", gpu, want)
+	}
+}
+
 func TestNoRegistryReleaseReceiptsOrFormerScope(t *testing.T) {
 	// Local packages are never published: no release receipts in the tree, and the settings baseline installs none
 	// of them from a registry.
