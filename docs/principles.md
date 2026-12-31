@@ -785,6 +785,16 @@ coverage check. The reason for the rule stands (errors correlated within a model
 its own family's output); the exception trades it, only when no cross-vendor subscription route is left, for neither
 blocking the review nor paying per use for it.
 
+*Explicit panel seat (owner, 2026-12-30; #645).* When the owner asks for a complete panel, one reviewer per vendor, the
+authors' vendor has a seat too: `lane start --role review --panel-vendor <vendor>` takes that vendor's subscription
+routes of the role's own chain and no other. It adds an opinion and satisfies nothing by itself. A completed seat of a
+vendor outside all the author vendors is an independent review: a substantive `RESULT: done` that names the verified
+commit, read on a clean checkout, from the assigned, current generation of the lane, and verified by the coordinator. A
+same-vendor seat, an absent, wrong-commit or stale result, and a same-vendor fallback's result never count as that
+independent review (the exception above lets the fallback stand in for it; it does not make it one). The coordinator reports every vendor the owner asked for, an unavailable or blocked seat as such.
+This stays a disclosure: no code claims a panel is complete, and the coverage check and the same-vendor fallback are
+unchanged.
+
 **Why.** A test that fails without the change proves the change does something and keeps it from silently
 regressing. A reviewer of another vendor reads the change and its test without the implementer's blind spots,
 so a test that encodes a wrong reading of the issue is caught there. A mutation shows that a replaced or merged
@@ -824,7 +834,9 @@ test can still fail where the change itself does not show it.
   `same_vendor_fallback = true` (review-class subscription entries only, else the table is refused) of the authors'
   vendor is deferred, not skipped, after every other subscription entry and before the metered ones; pinned paths and
   the coverage check ignore the flag, and a forwarded start accepts such a route only when the coordinator's walk took
-  it as the fallback (`tools/loomux/internal/lane/samevendor_test.go`, on Herdr and Rex).
+  it as the fallback (`tools/loomux/internal/lane/samevendor_test.go`, on Herdr and Rex). A panel seat takes only its
+  vendor's subscription entries, says when it is a same-vendor one (start, status, brief and result) and is never
+  forwarded, placed or rerouted (`tools/loomux/internal/lane/panel_test.go`, on Herdr and Rex).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

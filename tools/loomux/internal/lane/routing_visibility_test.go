@@ -341,3 +341,19 @@ func TestTheDocumentedTallyKeepsPlacementsAndExecutionsApart(t *testing.T) {
 		t.Error("an empty log", done)
 	}
 }
+
+// A panel seat's brief (#645) names its role, the role's about, then the seat and its note.
+func TestAPanelSeatsBriefShowsTheRolesAboutBeforeTheSeat(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(strings.Replace(panelChain, "[[roles.review.routes]]", "[roles.review]\nabout = \"cross-vendor reviews\"\n\n"+
+			"[[roles.review.routes]]", 1))
+		if code, out, errs := e.seat(checks, "rev-a", "anthropic", "anthropic"); code != 0 {
+			t.Fatalf("%d %s %s", code, out, errs)
+		}
+		if text := e.briefOf(t, "rev-a"); !strings.Contains(text, "\n- Role: review (review)\n- Role about: cross-vendor reviews\n"+
+			"- Panel seat: anthropic: route 1/6\n- "+sameVendorSeat645+"\n") {
+			t.Error(text)
+		}
+	})
+}

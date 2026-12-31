@@ -295,7 +295,7 @@ func Status(all, asJSON bool) int {
 		object := jsonvalue.NewObject("lane", name, "machine", strOrNone(label), "pane_id", pane,
 			"kind", record.Value("kind"), "model", record.Value("model"), "effort", record.Value("effort"),
 			"branch", record.Value("branch"), "role", record.Value("role"), "class", strOrNone(RecordClass(record)),
-			"route", nilObject(RouteOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
+			"route", nilObject(RouteOf(record)), panelSeatKey, nilObject(PanelSeatOf(record)), "depth", depth, "parent", record.Value("parent"), "state", state,
 			"coordinator", row.coordinator, "orphaned", row.orphaned, "own_job", ownJob, "situation", kind,
 			"marks", stringsAny(marks), "warnings", stringsAny(warnings), "wait_armed", armed, "listener", listener,
 			"listened", listeners.follow(name, textOf(row.coordinator)),
@@ -460,7 +460,10 @@ func printStatus(rows []*jsonvalue.Object, own *jsonvalue.Object, all bool, mine
 			fmt.Fprintln(stdout, "  runs: "+runs)
 		}
 		if route, ok := row.Value("route").(*jsonvalue.Object); ok {
-			fmt.Fprintln(stdout, "  route: "+RouteText(row.Value("role"), route))
+			fmt.Fprintln(stdout, "  route: "+RecordedRouteText(row.Value("role"), route, PanelSeatOf(row)))
+		}
+		if sameVendorSeat(PanelSeatOf(row)) {
+			fmt.Fprintln(stdout, "  NOTE: "+sameVendorSeatNote)
 		}
 		if row.Truthy("result_file") {
 			fmt.Fprintf(stdout, "  result: %s: %s\n", jsonvalue.Str(row.Value("result_file")), jsonvalue.Str(row.Value("result")))

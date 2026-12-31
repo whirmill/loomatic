@@ -859,6 +859,27 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   coordinator's walk took it as the fallback (`same_vendor_fallback: true`, routed, no explicit flag, no pin), and
   never on `--resume` or a metered route whatever the envelope says; it refuses it otherwise. `lane route` shows the
   flag on the entry.
+- **The panel seat (owner, 2026-12-30; #645).** Only when the owner asks for a reviewer of each vendor: one `lane start
+  <name> --role review --for … | --author … --panel-vendor <anthropic|google|openai>` per vendor, the authors' included.
+  - *Candidates:* that vendor's subscription entries of the role's chain, in chain order; the first is the seat's
+    primary. The authors' skip and the same-vendor fallback's order do not apply (a flagged entry is an ordinary
+    candidate). With none, or each one skipped, the start is refused: `no available subscription route of vendor V in
+    role R`. An entry that is metered by the time it starts is refused, `metered = "allow"` included.
+  - *Walk and pins:* the walk skips a candidate as any walk does, and a sole candidate under a quota marker is refused.
+    `--route N` (one of the candidates) and `--no-fallback` (the primary) pin the seat. `--kind`, `--model`, `--effort`
+    and `--resume` are refused.
+  - *Local:* the seat runs on the coordinator's machine: `--panel-vendor` implies `--local`, is refused with `--machine`
+    and in a forwarded start.
+  - *Shown:* the start prints `panel seat V: route i/n` (the full chain's numbers; `(--route N)` or `(--no-fallback)`
+    when pinned), `FALLBACK within V` only after an automatic skip, and for an author's vendor `NOTE: same-vendor panel
+    seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
+    `route` (`index`, `of`, `skipped`, `by` when pinned, `panel_primary`) and `panel_seat: {vendor, same_vendor}`, which
+    `lane status --json` shows.
+  - *Restart:* `lane reroute` refuses a seat, and its quota outcome says so: close it and start a new seat with
+    `--panel-vendor V`.
+  - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
+    same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
+    vendor asked for, with the seats that were unavailable or blocked.
 
 ### Second opinion
 
@@ -1191,7 +1212,8 @@ effort = "high"
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
   N`) and resends the brief with a note (kept as `brief_note` until a new brief; a writer is told its worktree is kept).
   The brief's result file must not exist yet: move it aside first. It arms no wait: arm the printed one. A lane on its
-  last entry gets no reroute: the next route is the coordinator's choice.
+  last entry gets no reroute: the next route is the coordinator's choice. Nor does a panel seat (#645): close it and
+  start a new one.
 
 ## 8. Coordinators
 

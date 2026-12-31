@@ -28,6 +28,7 @@ type RoutePlan struct {
 	// (#415).
 	Order    []int
 	Deferred map[int]bool
+	Panel    *PanelSeat // a --panel-vendor start's seat (#645): Order holds its candidates alone
 }
 
 // WalkOrder is the entries (0-based) an auto plan's walk tries, in order.
@@ -45,8 +46,13 @@ func (p *RoutePlan) WalkOrder() []int {
 // sameVendorWhy is what the FALLBACK: line and the record say of a same-vendor fallback taken (#415).
 const sameVendorWhy = "same-vendor fallback: no cross-vendor subscription route available"
 
-// Primary is entry 1.
-func (p *RoutePlan) Primary() Route { return p.Routes[0] }
+// Primary is entry 1; a panel seat's, its first candidate.
+func (p *RoutePlan) Primary() Route {
+	if p.Panel != nil {
+		return p.Routes[p.Panel.Candidates[0]]
+	}
+	return p.Routes[0]
+}
 
 // Line is the route line `start` prints once, for the entry (0-based) it took.
 func (p *RoutePlan) Line(index int) string {
@@ -98,13 +104,15 @@ type RoleArgs struct {
 	For, Author         []string // a review's --for and --author, as given
 	Authors, ReviewFor  []string // what Plan resolved them to: the authors' vendors and the --for lanes
 	KeptFor             []string // a reroute's recorded review_for: the --for lanes when none is given
+	PanelVendor         string   // --panel-vendor (#645), normalized by Plan
+	HasPanelVendor      bool
 }
 
 // Plan is args.Role's plan, explicit flags applied to entry 1; nil without --role. A review's plan skips every entry
-// of its authors' vendor on the walk and refuses one on a pinned path (#415).
+// of its authors' vendor on the walk and refuses one on a pinned path (#415), a panel seat's none (#645).
 func Plan(args *RoleArgs, path string) (*RoutePlan, error) {
 	plan, err := rolePlan(args, path)
-	if err != nil || plan == nil || len(args.Authors) == 0 {
+	if err != nil || plan == nil || len(args.Authors) == 0 || plan.Panel != nil {
 		return plan, err
 	}
 	return plan, skipAuthors(args, plan)
@@ -263,6 +271,11 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return nil, Fail("--fallback is retired (#221): `start --role` walks the role's route chain by itself, and " +
 			"--route N starts its entry N as it is (--route 2: the former declared fallback)")
 	}
+	if args.HasPanelVendor {
+		if err := checkedPanel(args); err != nil {
+			return nil, err
+		}
+	}
 	if args.Role == "" && !args.HasRole {
 		if args.Route != nil || args.NoFallback {
 			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
@@ -293,6 +306,10 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		return nil, err
 	}
 	args.Class, args.About = class, roleAbout(chains.About[role])
+	if args.HasPanelVendor && class != ClassReview {
+		return nil, Fail("--panel-vendor is a seat of a review: it goes with a review-class role only (role %s is of "+
+			"class %s); nothing was started", role, class)
+	}
 	if err := planAuthors(args, class, chains.OfClass(ClassReview)); err != nil {
 		return nil, err
 	}
@@ -303,6 +320,9 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if !isFile(path) {
 		_, _, err := ReadTable(path) // its refusal names the example to copy
 		return nil, err
+	}
+	if args.HasPanelVendor {
+		return panelPlan(args, chain, path)
 	}
 	var explicit []string
 	if args.HasModel {
@@ -598,6 +618,9 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 	}
 	what := fmt.Sprintf("metered route pi %s/%s (provider %s is no subscription: billed per use)", pi.Provider,
 		pi.Model, pi.Provider)
+	if args.RoutePlan != nil && args.RoutePlan.Panel != nil { // a subscription entry when planned: never paid for
+		return "", Fail("%s is refused: a panel seat takes only a subscription route, whatever metered says", what)
+	}
 	if billing.Metered == "deny" {
 		return "", Fail("%s is refused: metered = \"deny\" (%s)", what, billing.Source())
 	}

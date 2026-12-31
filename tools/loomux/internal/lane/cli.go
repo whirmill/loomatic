@@ -54,6 +54,8 @@ type parsed struct {
 	kindOpt, roleOpt, modelOpt, effortOpt, resumeOpt, workspaceOpt, baseOpt *cli.Option
 	machineOpt, wtBranchOpt, routeOpt                                       *cli.Option
 	route                                                                   int
+	panelVendor                                                             string
+	panelVendorOpt                                                          *cli.Option
 	closeArgs                                                               CloseArgs
 	lane, rerouteReason, file, source, putName, text, checkpointKind, topic string
 	checkpointsKind                                                         string
@@ -191,6 +193,10 @@ func buildParser() *parsed {
 	begin.Append(&p.start.Author, "with --role review (or another review-class role): the authors' vendors "+
 		"(anthropic, google, openai, or another vendor's name; comma-separated, repeatable), e.g. the coordinator's "+
 		"own work's; no route of theirs is taken", "--author").Metavar("VENDOR[,VENDOR...]")
+	p.panelVendorOpt = begin.String(&p.panelVendor, "with --role review (or another review-class role), when the owner "+
+		"asks for a reviewer of this vendor ("+strings.Join(KnownVendors, ", ")+"): a panel seat on that vendor's "+
+		"subscription routes of the role's chain alone, an author's vendor too (then never the cross-vendor review); "+
+		"local only", "--panel-vendor").Metavar("VENDOR")
 	begin.Flag(&p.start.ShareCwd, "with --wt-branch: allow another live lane in that worktree (read-only lanes; one "+
 		"writer per worktree), else refused; without it a shared cwd only warns", "--share-cwd")
 

@@ -387,7 +387,15 @@ func Brief(args BriefArgs) error {
 	if OwnerFacing(record) {
 		starter, coordinator = "Started by", coordinator+", which advises"
 	}
+	seat, seatNote := "", ""
+	if panel := PanelSeatOf(record); panel != nil {
+		seat = strings.TrimPrefix(SeatText(panel, RouteOf(record)), "panel seat ")
+		if sameVendorSeat(panel) {
+			seatNote = sameVendorSeatNote
+		}
+	}
 	fields := [][2]string{{starter, coordinator}, {"Machine", machine}, {"Role", role}, {"Role about", about},
+		{"Panel seat", seat}, {"NOTE", seatNote},
 		{"Working directory", cwd}, {"Branch", branch}, {"Ownership", ownership},
 		{"You may write", strings.Join(args.Writes, "; ")}, {"Forge and Git authority", forge}, gitGrantField(args.GitGrant),
 		{"Load these skills", strings.Join(args.Skill, ", ")},

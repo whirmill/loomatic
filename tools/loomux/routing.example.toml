@@ -46,6 +46,8 @@
 #   higher-tier model). For work of its own vendor it is then not skipped but taken only once no cross-vendor
 #   subscription route is available, before any metered route (docs/principles.md, principle 8). Subscription
 #   entries of [[roles.<role>.routes]] only; pinned starts and the coverage check ignore it.
+# - Panel seat (#645): `lane start --role review --panel-vendor <vendor>` walks that vendor's subscription entries of
+#   the chain alone, the authors' vendor too: give each vendor an entry here to have a seat for it.
 # - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model, or a
 #   claude or codex one of no known family: its harness's, claude anthropic, codex openai, agy both google and
 #   anthropic), each review-class chain needs a subscription route of another vendor, else the table is refused

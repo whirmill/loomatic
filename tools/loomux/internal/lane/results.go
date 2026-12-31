@@ -122,26 +122,10 @@ func RouteOf(record *jsonvalue.Object) *jsonvalue.Object {
 
 // RouteText is a record's route, as status and result say it.
 func RouteText(role any, route *jsonvalue.Object) string {
-	var skipped []*jsonvalue.Object
-	for _, item := range objects(route.Value("skipped")) {
-		skipped = append(skipped, item)
-	}
+	skipped := skippedOf(route)
 	how := orDefault(route.Str("by"), "?")
 	if len(skipped) > 0 {
-		var parts []string
-		for _, item := range skipped {
-			var values []string
-			if entry, ok := item.Value("route").(*jsonvalue.Object); ok {
-				for _, key := range entry.Keys() {
-					if value := entry.Value(key); jsonvalue.Truthy(value) {
-						values = append(values, jsonvalue.Str(value))
-					}
-				}
-			}
-			parts = append(parts, fmt.Sprintf("%s (%s)", orDefault(strings.Join(values, " / "), "?"),
-				orDefault(item.Str("reason"), "?")))
-		}
-		how = "skipped " + strings.Join(parts, "; ")
+		how = "skipped " + strings.Join(skipped, "; ")
 	}
 	if route.Value("same_vendor_fallback") == true {
 		if len(skipped) == 0 && !route.Truthy("by") {
@@ -150,6 +134,33 @@ func RouteText(role any, route *jsonvalue.Object) string {
 			how += "; " + sameVendorWhy
 		}
 	}
+	roleText := "?"
+	if jsonvalue.Truthy(role) {
+		roleText = jsonvalue.Str(role)
+	}
+	return fmt.Sprintf("FALLBACK of role %s: %s, %s", roleText, routeNumber(route), how)
+}
+
+// skippedOf are a recorded route's skips, each `kind / model / effort (why)`.
+func skippedOf(route *jsonvalue.Object) []string {
+	var parts []string
+	for _, item := range objects(route.Value("skipped")) {
+		var values []string
+		if entry, ok := item.Value("route").(*jsonvalue.Object); ok {
+			for _, key := range entry.Keys() {
+				if value := entry.Value(key); jsonvalue.Truthy(value) {
+					values = append(values, jsonvalue.Str(value))
+				}
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s)", orDefault(strings.Join(values, " / "), "?"),
+			orDefault(item.Str("reason"), "?")))
+	}
+	return parts
+}
+
+// routeNumber is a recorded route's `route <index>/<of>` in its role's chain.
+func routeNumber(route *jsonvalue.Object) string {
 	index, of := "?", "?"
 	if value, ok := route.Get("index"); ok {
 		index = jsonvalue.Str(value)
@@ -157,11 +168,7 @@ func RouteText(role any, route *jsonvalue.Object) string {
 	if value, ok := route.Get("of"); ok {
 		of = jsonvalue.Str(value)
 	}
-	roleText := "?"
-	if jsonvalue.Truthy(role) {
-		roleText = jsonvalue.Str(role)
-	}
-	return fmt.Sprintf("FALLBACK of role %s: route %s/%s, %s", roleText, index, of, how)
+	return "route " + index + "/" + of
 }
 
 // ArchivedNote is where a closed lane's files are; "" for a lane with no archive here.
@@ -218,7 +225,10 @@ func ShowResult(lane, path string, lines int, noDeliver bool) error {
 	}
 	fmt.Fprintf(stdout, "%s%s: %s\n", path, where, header)
 	if route := RouteOf(record); route != nil {
-		fmt.Fprintf(stdout, "route: %s\n", RouteText(record.Value("role"), route))
+		fmt.Fprintf(stdout, "route: %s\n", RecordedRouteText(record.Value("role"), route, PanelSeatOf(record)))
+	}
+	if sameVendorSeat(PanelSeatOf(record)) {
+		fmt.Fprintln(stdout, "NOTE: "+sameVendorSeatNote)
 	}
 	rows := splitLines(textOf(seen.Value("text")))
 	if len(rows) > lines {
