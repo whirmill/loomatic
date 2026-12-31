@@ -1053,9 +1053,18 @@ func TestTheRoutingTableIsCheckedByTheReleasesLoomux(t *testing.T) {
 	if _, err := os.Lstat(loomux); code != 1 || err == nil || !strings.Contains(output, refusal) {
 		t.Fatalf("%d %v\n%s", code, err, releaseTail(output))
 	}
+	// Nothing in the home changed, the receipt included: the release is only in mise's directories, and the line says so.
+	if _, err := os.Lstat(m.receiptPath()); err == nil || !strings.Contains(output, "no binary, Pi file or configuration was "+
+		"changed (it only fetched the release v0.2.0 to check with, into mise's and Go's own directories)") {
+		t.Fatalf("receipt %v\n%s", err, releaseTail(output))
+	}
+	if entries, err := os.ReadDir(filepath.Join(m.home, ".local")); err == nil {
+		t.Fatalf("the refused install wrote %v", entries)
+	}
 	writeReleaseFile(t, table, "")
 	if code, output = m.install(t, []string{"--binary-source", "release", "--components", "mux"}); code != 0 ||
-		readReleaseFile(t, loomux) != m.loomux || len(m.calls(t, "go-")) > 0 {
+		readReleaseFile(t, loomux) != m.loomux || len(m.calls(t, "go-")) > 0 ||
+		!strings.HasPrefix(readReleaseFile(t, m.receiptPath()), "v0.2.0 ") {
 		t.Fatalf("%d\n%s", code, releaseTail(output))
 	}
 	writeReleaseFile(t, table, "mistyped = true\n")
@@ -1063,5 +1072,24 @@ func TestTheRoutingTableIsCheckedByTheReleasesLoomux(t *testing.T) {
 	code, output = m.install(t, []string{"--skip-dependency-install", "--components", "mux"})
 	if code != 1 || readReleaseFile(t, loomux) != "a former loomux\n" || !strings.Contains(output, refusal) {
 		t.Fatalf("%d\n%s", code, releaseTail(output))
+	}
+}
+
+// #649: a configuration-only sync whose release is not there falls back to the pinned Go already installed, and that
+// loomux checks the table before anything changes, a renamed GPU kit's directory included.
+func TestTheReleaseSourcesFallbackBuildChecksTheTableBeforeAnythingChanges(t *testing.T) {
+	m := newReleaseMachine(t)
+	m.putPinnedGo(t)
+	former := filepath.Join(m.home, ".config/colab-qwen/profiles.toml")
+	writeReleaseFile(t, former, "# the user's\n")
+	writeReleaseFile(t, filepath.Join(m.home, ".config/loomux/routing.toml"), "mistyped = true\n")
+	code, output := m.install(t, []string{"--binary-source", "release", "--skip-dependency-install", "--components",
+		"mux,colab-llm"})
+	if code != 1 || !strings.Contains(output, "is refused by the lane this install brings (loomux built from "+
+		"./tools/loomux/cmd/loomux)") || strings.Count(output, "Binary source release: ") != 1 {
+		t.Fatalf("%d\n%s", code, releaseTail(output))
+	}
+	if readReleaseFile(t, former) != "# the user's\n" {
+		t.Fatal("the kit's directory moved")
 	}
 }

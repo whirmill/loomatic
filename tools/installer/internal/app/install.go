@@ -807,7 +807,11 @@ func (a *App) preflight(components []string) error {
 func (a *App) applyInstall(components []string, skipDependencyInstall bool) error {
 	a.SkipDependencyInstall = skipDependencyInstall
 	a.runComponents = a.EffectiveComponents(components, skipDependencyInstall)
-	if err := a.gateCohort(components, true); err != nil { // before the package step where it can be
+	// Before the kits' migration, the package step and the configuration: a refusal changes none of them.
+	if err := a.gateCohort(components); err != nil {
+		return err
+	}
+	if err := a.checkTerminated(); err != nil {
 		return err
 	}
 	spec := (*gpukit.Spec)(nil)
@@ -894,9 +898,6 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	}
 	a.goUnready = unready
 	a.runComponents = withoutUnready(a.runComponents, unready)
-	if err := a.gateCohort(components, false); err != nil {
-		return err
-	}
 	if err := a.checkTerminated(); err != nil {
 		return err
 	}

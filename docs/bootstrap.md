@@ -66,14 +66,19 @@ adopting them, `adopts_dependencies`, is recorded by name).
 `lane` (loomux), the Pi packages that call it (`pi-loomatic-core`, `pi-agy-acp`, `pi-gpu`) and the machine's routing
 table change together (#649; `tools/installer/internal/app/cohort.go`):
 
-- **Checked first, by the lane being installed.** Before any configuration is written, the loomux this run installs (the
-  build, or the verified release's binary; whichever component brings it: `mux`, `herdr` or `git`) loads the routing
-  table the install leaves in effect, with `lane route --json` on a copy: the overlay's, else the one already at
-  `${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml`, which no overlay need manage. A table it refuses stops the
-  install naming the problem, with no binary, Pi file or configuration changed. Where the pinned Go and the modules are
-  already there the check also precedes the package step; otherwise that step runs first, since it brings them. A run
-  that installs no loomux has the installed lane check the overlay's table. `--dry-run` builds nothing and only names
-  the check.
+- **Checked first, by the lane that will be in effect.** The loomux this run installs (the build, or the verified
+  release's binary; whichever component brings it: `mux`, `herdr` or `git`) loads the routing table the install leaves in
+  effect, with `lane route --json` on a copy: the overlay's, else the one already at
+  `${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml`, which no overlay need manage. A lane the run does not replace
+  checks the overlay's table itself: where no component installs loomux, or where only `git` or `herdr` does and
+  `~/.local/bin/lane` is a file of its own (they do not link it, `mux` does). `--dry-run` builds nothing and only names
+  the check of a loomux it would install.
+- **Before anything changes.** A refusal, exit 1, comes before the renamed GPU kits' directories move, the package lists,
+  the release's receipt and any binary, Pi file or configuration. One exception, on an explicit install that cannot have
+  its loomux yet (no pinned Go or a module missing, and always with `--binary-source release`, which verifies the release
+  each time): once the preflight has passed it first fetches only what loads the table, that is the pinned Go and the Go
+  modules, or the verified release, and mise itself from Homebrew on a Mac without it. They stay in mise's and Go's own
+  directories, with no link in `~/.local/bin`, and the refusal names what it fetched.
 - **Then in order:** loomux, Pi's files, the other components, Pi's npm extensions (explicit install), and the overlay's
   routing table last; the overlay's other files go before the components, which render from them. A run that fails on
   the way leaves the former table.
@@ -81,12 +86,17 @@ table change together (#649; `tools/installer/internal/app/cohort.go`):
   release not installed) is refused, exit 1 with nothing changed, if it would change the Pi packages or the table beside
   an installed lane; it names the explicit install to run. If neither changes, only the build is skipped, as for any Go
   command ([Go commands](#go-commands)). A home with no lane yet syncs the rest and has the table held back until an
-  install brings loomux. An install of loomux without the `pi` component is refused if it would write a new table while
-  the home's Pi packages are another checkout's.
-- **Compared after.** A run that synced loomux or Pi on a home that has both ends with one line: they match (both this
-  checkout's), they could not be compared (the run installed no loomux), or they do not match. A mismatch fails the
-  configuration-only sync (exit 1, everything synced), so `forge-task finish` shows that host as failed; an explicit
-  install only prints it.
+  install brings loomux. An install of loomux that leaves Pi packages of another checkout in the home is refused if it
+  would write a new table. A run that changes those packages without replacing the lane (`--components pi`, a GPU kit's
+  `pi-gpu`, or `git,pi` beside a lane of its own) goes on only where the lane is this checkout's loomux, byte for byte
+  (it builds one to compare); otherwise, or where it cannot build one, it is refused and names `mux,pi`.
+- **Leftovers count.** Any of those packages in the home counts, also one alone (a GPU kit's `pi-gpu`, under
+  `PI_CODING_AGENT_DIR` too) or without its `package.json`. Nothing uninstalls them: on a machine that dropped Pi or a
+  kit, remove the directory the message names.
+- **Compared after.** A run that synced loomux or one of those packages on a home that has both ends with one line: they
+  match (both this checkout's), they could not be compared (the run installed no loomux), or they do not match. A
+  mismatch fails the configuration-only sync (exit 1, everything synced), so `forge-task finish` shows that host as
+  failed; an explicit install only prints it.
 
 ### Profiles
 
@@ -308,7 +318,8 @@ root says so once).
   commit, and `gh attestation verify --source-digest` (which needs a GitHub login) binds the workflow and commit too;
   check a release by hand as in [Releases](#releases). An installed version is kept only when the receipt vouches for
   this very digest; anything else is reinstalled (`--force`) and verified. The installer then writes the receipt
-  `~/.local/state/loomatic/release-install` (`<tag> <platform> <sha256> <commit> <mise install directory>`) and places
+  `~/.local/state/loomatic/release-install` (`<tag> <platform> <sha256> <commit> <mise install directory>`), once the
+  [routing table's check](#loomux-pi-and-the-routing-table) has passed, and places
   each command from the release's `bin/` like a built one (an unchanged file is left as it is, anything else goes to
   the run's backup). The implied `go` key is not installed: a component that names it itself (`agent-shell`, which
   every harness implies, and `lsp-extra` for gopls) still installs the pinned Go, so on most machines `release` saves
@@ -502,7 +513,8 @@ Allowed targets (any other is refused; `ALLOWED_TARGETS` in
 - **Checked before anything is written.** The manifest (every machine's
   section), each source (a regular file inside the overlay, reached through no
   symlink, at most 1 MiB, UTF-8) and its content (the profile schema, TOML) are
-  checked first; any refusal stops the install with nothing changed. An overlay
+  checked first; any refusal stops the install with nothing changed. The routing table is then loaded by the lane that
+  will read it, [before anything changes](#loomux-pi-and-the-routing-table) too. An overlay
   inside this repository is refused, and so is a machine label (passed or
   remembered) that matches none of the manifest's `[machines.<label>.files]`
   tables, rather than installing only `[files]` there; with no machine table at

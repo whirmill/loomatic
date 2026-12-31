@@ -93,7 +93,7 @@ if [ "$1" = install ]; then
     [ "$key" = go ] || continue
     dir="$MISE_DATA_DIR/installs/go/{pin}"
     mkdir -p "$MISE_DATA_DIR/installs/go"
-    if [ -n "$FAKE_GOROOT" ]; then ln -s "$FAKE_GOROOT" "$dir"; continue; fi
+    if [ -n "$FAKE_GOROOT" ]; then [ -e "$dir" ] || ln -s "$FAKE_GOROOT" "$dir"; continue; fi
     mkdir -p "$dir/bin" && cat "$FAKE_GO_SOURCE" > "$dir/bin/go" && chmod 755 "$dir/bin/go"
   done
 fi

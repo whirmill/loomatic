@@ -1000,11 +1000,12 @@ behavior on the class, never on a role's name:
   there shows, whatever that machine's table says or lacks; a machine whose `lane` is older ignores the field, and its
   briefs name the role and class alone.
 - **Rollout of new roles, classes or keys** (gated): on each machine one `installer/sync install` brings the binary, the
-  matching Pi packages and the overlay's table, in that order. Before anything is written the `lane` being installed
-  loads the table that would be in effect, the overlay's or the machine's own (`lane route --json` on a copy), so a
-  table it does not know stops the install instead of half-applying
-  ([the order and its refusals](bootstrap.md#loomux-pi-and-the-routing-table)). Then check each new role with `lane
-  route <role>`. The overlay is shared: change its table once the checkout every machine installs from has the binary
+  matching Pi packages and the overlay's table, in that order. Before anything changes the `lane` that will be in effect
+  (the one being installed, or one the run leaves in place) loads the table that would be, the overlay's or the
+  machine's own (`lane route --json` on a copy), so a table it does not know stops the install instead of half-applying;
+  a cold explicit install first fetches only what that check needs
+  ([the order, its refusals and this exception](bootstrap.md#loomux-pi-and-the-routing-table)). Then check each new
+  role with `lane route <role>`. The overlay is shared: change its table once the checkout every machine installs from has the binary
   that knows it, since a machine still on an older checkout refuses it. Rollback: the overlay first, then the binary.
 
 ```sh

@@ -196,9 +196,9 @@ func TestANewKeyIsCheckedByTheLoomuxTheInstallBringsNotTheInstalledOne(t *testin
 }
 
 // (b) A table the new loomux refuses stops the install with the home as it was, though the installed lane accepts it;
-// where the pinned Go is there, before the package step too. git brings the same loomux as mux.
+// where the pinned Go is there, before the package step too. git and herdr bring the same loomux as mux.
 func TestATableTheNewLoomuxRefusesStopsTheInstallBeforeAnythingChanges(t *testing.T) {
-	for _, component := range []string{"mux", "git"} {
+	for _, component := range []string{"mux", "git", "herdr"} {
 		for _, warm := range []bool{false, true} {
 			c := newCohortMachine(t)
 			c.installedLane(t, laneScript("old"))
@@ -377,7 +377,11 @@ func TestALaneAndAPiPackageOfDifferentCheckoutsAreReported(t *testing.T) {
 		t.Fatalf("%d\n%s", code, tail(output))
 	}
 	c.unchanged(t, before, output)
-	// A lane that is not the loomux the run installed: git places loomux and leaves the lane name alone.
+	// A lane that is not the loomux the run installed: git places loomux and leaves the lane name alone. Pi's files are
+	// this checkout's already (one that would change them is refused: TestPiPackagesChangeOnlyBesideTheirOwnLoomux).
+	if code, output := c.run(t, "mux,pi", c.configurationOnly()); code != 0 {
+		t.Fatal(tail(output))
+	}
 	lane := filepath.Join(c.home, ".local/bin/lane")
 	if err := os.Remove(lane); err != nil {
 		t.Fatal(err)
@@ -429,6 +433,281 @@ func TestTheRealLoomuxChecksTheTable(t *testing.T) {
 	code, output := c.run(t, "mux", nil)
 	if code != 1 || !strings.Contains(output, "is refused by the lane this install brings") ||
 		!strings.Contains(output, "mistyped") || slices.Contains(c.calls(t, "lane "), "lane new") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	c.unchanged(t, before, output)
+}
+
+// A home with neither the pinned Go nor its modules: the refusal comes before the renamed GPU kit's directory moves and
+// before any other package, having fetched only what loads the table, and says so.
+func TestAColdInstallFetchesOnlyWhatChecksTheTableBeforeAnythingChanges(t *testing.T) {
+	for _, components := range []string{"mux,colab-llm", "mux,pi", "git,pi,colab-llm"} {
+		c := newCohortMachine(t)
+		c.installedLane(t, laneScript("old"))
+		c.table(t, wrongTable)
+		writeText(t, filepath.Join(c.home, ".config/colab-qwen/profiles.toml"), "# the user's\n")
+		before := c.state(t)
+		code, output := c.run(t, components, c.withOverlay())
+		if code != 1 || !strings.Contains(output, "unknown key mistyped; no binary, Pi file or configuration was changed "+
+			"(it only fetched the pinned Go and the Go modules to check with, into mise's and Go's own directories). Fix") {
+			t.Fatalf("%s: %d\n%s", components, code, tail(output))
+		}
+		c.unchanged(t, before, output)
+		if calls := c.calls(t, "mise "); !reflect.DeepEqual(calls, []string{"mise install --locked go"}) {
+			t.Fatalf("%s: %q", components, calls)
+		}
+	}
+	// Accepted, the same install goes on: the kit's directory moves, after the check (the fake go's loomgpu then fails it).
+	c := newCohortMachine(t)
+	c.table(t, aliasTable)
+	writeText(t, filepath.Join(c.home, ".config/colab-qwen/profiles.toml"), "# the user's\n")
+	_, output := c.run(t, "mux,colab-llm", c.withOverlay())
+	expectOrder(t, output, "accepted by the lane this install brings", "Moving "+filepath.Join(c.home, ".config/colab-qwen"))
+	if readText(t, filepath.Join(c.home, ".config/colab-llm/profiles.toml")) != "# the user's\n" {
+		t.Fatal(tail(output))
+	}
+}
+
+// Without mise (a distro package the installer never installs) loomux cannot be had: refused beside an installed lane
+// with nothing changed; a home without one goes on and has its table held back.
+func TestWithoutMiseATableWaitsOrIsRefused(t *testing.T) {
+	c := newCohortMachine(t)
+	if err := os.Remove(filepath.Join(c.bin, "mise")); err != nil {
+		t.Fatal(err)
+	}
+	c.table(t, plainTable)
+	code, output := c.run(t, "mux", c.withOverlay())
+	if code != app.PendingExit || exists(c.routing()) || !strings.Contains(output, "held back: this run brings no loomux") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	c.installedLane(t, laneScript("old"))
+	before := c.state(t)
+	code, output = c.run(t, "mux", c.withOverlay())
+	if code != 1 || !strings.Contains(output, "loomux cannot be built now: mise, which installs the pinned Go, is a distro "+
+		"package this machine lacks") || !strings.Contains(output, "it would change the routing table (from ") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	c.unchanged(t, before, output)
+}
+
+// git and herdr place loomux but not the lane name: a lane that is a file of its own stays in effect, so that lane, not
+// the loomux beside it, checks the overlay's table. One that leads to loomux, by any link, is the new one.
+func TestALaneTheRunDoesNotReplaceChecksTheTable(t *testing.T) {
+	for _, component := range []string{"git", "herdr"} {
+		c := newCohortMachine(t)
+		c.withGo(t)
+		c.installedLane(t, laneScript("old", "pi_aliases"))
+		lane := filepath.Join(c.home, ".local/bin/lane")
+		if err := os.Remove(lane); err != nil {
+			t.Fatal(err)
+		}
+		own := strings.ReplaceAll(laneScript("own", "pi_aliases"), "@LOG@", c.log)
+		writeText(t, lane, own)
+		if err := os.Chmod(lane, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c.table(t, aliasTable)
+		before := c.state(t)
+		code, output := c.run(t, component, c.withOverlay(c.configurationOnly()...))
+		if code != 1 || !strings.Contains(output, "is refused by this machine's lane ("+lane+"): lane route: ") ||
+			!strings.Contains(output, "This run does not replace that lane") || !strings.Contains(output, "--components mux;") {
+			t.Fatalf("%s: %d\n%s", component, code, tail(output))
+		}
+		c.unchanged(t, before, output)
+		if calls := c.calls(t, "lane "); !reflect.DeepEqual(calls, []string{"lane own"}) {
+			t.Fatalf("%s: checked by %q", component, calls)
+		}
+		// One it loads goes in, though the loomux placed beside it would refuse it.
+		c.checkout(t, laneScript("new", "claude"))
+		c.table(t, plainTable)
+		if code, output := c.run(t, component, c.withOverlay(c.configurationOnly()...)); code != 0 ||
+			readText(t, c.routing()) != plainTable || readText(t, lane) != own {
+			t.Fatalf("%s: %d\n%s", component, code, tail(output))
+		}
+		// An absolute link through another one is the new loomux's.
+		hop := filepath.Join(c.root, "hop")
+		if err := errors.Join(os.Remove(lane), os.Symlink(filepath.Join(c.home, ".local/bin/loomux"), hop),
+			os.Symlink(hop, lane)); err != nil {
+			t.Fatal(err)
+		}
+		if code, output := c.run(t, component, c.withOverlay(c.configurationOnly()...)); code != 1 ||
+			!strings.Contains(output, "is refused by the lane this install brings") {
+			t.Fatalf("%s: %d\n%s", component, code, tail(output))
+		}
+	}
+}
+
+// A run that changes Pi packages calling loomux and leaves the lane as it is: only beside a lane that is this
+// checkout's loomux. Pi alone, a GPU kit's pi-gpu, and git beside a lane of its own.
+func TestPiPackagesChangeOnlyBesideTheirOwnLoomux(t *testing.T) {
+	c := newCohortMachine(t)
+	c.withGo(t)
+	if code, output := c.run(t, "mux,pi", c.configurationOnly()); code != 0 {
+		t.Fatal(tail(output))
+	}
+	core := filepath.Join(c.repo, "pi-packages/pi-loomatic-core/index.ts")
+	gpu := filepath.Join(c.repo, "pi-packages/pi-gpu/index.ts")
+	lane := filepath.Join(c.home, ".local/bin/lane")
+	writeText(t, core, "// the next one\n")
+	if code, output := c.run(t, "pi", c.configurationOnly()); code != 0 ||
+		readText(t, filepath.Join(c.home, corePath)) != "// the next one\n" ||
+		!strings.Contains(output, "lane and Pi packages match") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	refused := func(components string, argv []string, names, why, run string, extra ...string) {
+		t.Helper()
+		before, packages := c.state(t), len(c.calls(t, "mise "))
+		code, output := c.run(t, components, argv, extra...)
+		if code != 1 || !strings.Contains(output, "this run would change the Pi packages "+names+" beside a lane of "+
+			"another checkout: "+lane+" "+why) || !strings.Contains(output, "nothing was changed. Run installer/sync "+
+			"install --yes --components "+run) {
+			t.Fatalf("%s: %d\n%s", components, code, tail(output))
+		}
+		c.unchanged(t, before, output)
+		if len(c.calls(t, "mise ")) != packages {
+			t.Fatalf("%s: the package step ran\n%s", components, tail(output))
+		}
+	}
+	c.checkout(t, laneScript("newer"))
+	writeText(t, core, "// the one after\n")
+	writeText(t, gpu, "// the one after\n")
+	const differs, unknown = "is not this checkout's loomux, and this run does not replace it", "is not replaced by this run, " +
+		"which cannot build this checkout's loomux to compare it with"
+	refused("pi", c.configurationOnly(), "pi-gpu, pi-loomatic-core", differs, "mux,pi")
+	refused("pi", nil, "pi-gpu, pi-loomatic-core", differs, "mux,pi")
+	refused("pi", c.configurationOnly(), "pi-gpu, pi-loomatic-core", unknown, "mux,pi", "FAKE_MODULES_MISSING=1")
+	refused("vast-llm", nil, "pi-gpu", differs, "mux,pi,vast-llm")
+	if err := os.Remove(lane); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, lane, "#!/bin/sh\n# another lane\n")
+	refused("git,pi", c.configurationOnly(), "pi-gpu, pi-loomatic-core", differs, "mux,pi")
+	if code, output := c.run(t, "mux,pi", c.configurationOnly()); code != 0 ||
+		readText(t, filepath.Join(c.home, corePath)) != "// the one after\n" {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+}
+
+// A Pi package that calls loomux counts without pi-loomatic-core's manifest: a GPU kit's pi-gpu, a leftover, a file of a
+// package, or one under PI_CODING_AGENT_DIR. One that is this checkout's asks for no other.
+func TestALeftoverPiPackageIsPartOfTheCohort(t *testing.T) {
+	for _, item := range []struct{ name, file, agent string }{{"pi-gpu", "index.ts", ""}, {"pi-agy-acp", "acp.ts", ""},
+		{"pi-loomatic-core", "listener.ts", ""}, {"pi-gpu", "package.json", "agent"}} {
+		c := newCohortMachine(t)
+		c.withGo(t)
+		c.installedLane(t, laneScript("old"))
+		c.table(t, aliasTable)
+		packages, extra := filepath.Join(c.home, ".pi/agent/packages"), []string{}
+		if item.agent != "" {
+			packages = filepath.Join(c.home, item.agent, "packages")
+			extra = append(extra, "PI_CODING_AGENT_DIR="+filepath.Join(c.home, item.agent))
+		}
+		directory := filepath.Join(packages, item.name)
+		writeText(t, filepath.Join(directory, item.file), "// another checkout's\n")
+		before := c.state(t)
+		code, output := c.run(t, "mux", c.withOverlay(), extra...)
+		if code != 1 || !strings.Contains(output, "but leave this home's Pi packages "+item.name+" as another checkout "+
+			"installed them") || !strings.Contains(output, "or remove "+directory+" if this machine no longer uses them") {
+			t.Fatalf("%+v: %d\n%s", item, code, tail(output))
+		}
+		c.unchanged(t, before, output)
+		if calls := c.calls(t, "mise "); len(calls) > 0 {
+			t.Fatalf("%+v: %q", item, calls)
+		}
+		code, output = c.run(t, "mux", c.configurationOnly(), extra...)
+		if code != 1 || !strings.Contains(output, "lane and Pi packages do not match: the Pi packages "+item.name+
+			" are not this checkout's; run ") || !strings.Contains(output, "or remove "+directory) {
+			t.Fatalf("%+v: %d\n%s", item, code, tail(output))
+		}
+		if item.name != "pi-gpu" {
+			continue
+		}
+		for _, name := range []string{"package.json", "README.md", "gpu-job.ts", "index.ts"} {
+			writeText(t, filepath.Join(directory, name), readText(t, filepath.Join(c.repo, "pi-packages/pi-gpu", name)))
+		}
+		if code, output := c.run(t, "mux", c.withOverlay(c.configurationOnly()...), extra...); code != 0 ||
+			readText(t, c.routing()) != aliasTable || !strings.Contains(output, "lane and Pi packages match") {
+			t.Fatalf("%+v: %d\n%s", item, code, tail(output))
+		}
+	}
+}
+
+// Another --home than the user's own has its own table: the user's XDG_CONFIG_HOME, outside it, is not read.
+func TestAnotherHomesTableIsNotTheUsersXdgOne(t *testing.T) {
+	c := newCohortMachine(t)
+	xdg := filepath.Join(c.root, "user/xdg")
+	writeText(t, filepath.Join(xdg, "loomux/routing.toml"), plainTable)
+	writeText(t, c.routing(), wrongTable)
+	extra := []string{"HOME=" + filepath.Join(c.root, "user"), "XDG_CONFIG_HOME=" + xdg}
+	if code, output := c.run(t, "mux", nil, extra...); code != 1 ||
+		!strings.Contains(output, "routing table: "+c.routing()+" is refused by the lane this install brings") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	writeText(t, filepath.Join(xdg, "loomux/routing.toml"), wrongTable)
+	writeText(t, c.routing(), plainTable)
+	if code, output := c.run(t, "mux", nil, extra...); code != 0 {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+}
+
+func TestAnUnreadableUnmanagedTableStopsTheInstall(t *testing.T) {
+	c := newCohortMachine(t)
+	c.withGo(t)
+	if err := os.MkdirAll(c.routing(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := c.state(t)
+	code, output := c.run(t, "mux", nil)
+	if code != 1 || !strings.Contains(output, "routing table: "+c.routing()+" cannot be read (") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	c.unchanged(t, before, output)
+}
+
+// A run that cannot build loomux and changes no piece of the cohort still has the installed lane check the overlay's
+// table: the one in effect must load.
+func TestWithoutItsLoomuxTheInstalledLaneChecksAnUnchangedTable(t *testing.T) {
+	c := newCohortMachine(t)
+	c.withGo(t)
+	c.installedLane(t, laneScript("old", "claude"))
+	c.table(t, plainTable)
+	writeText(t, c.routing(), plainTable)
+	before := c.state(t)
+	code, output := c.run(t, "mux", c.withOverlay(c.configurationOnly()...), "FAKE_MODULES_MISSING=1")
+	if code != 1 || !strings.Contains(output, "is refused by this machine's lane (") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	c.unchanged(t, before, output)
+}
+
+// A machine with a GPU kit whose sync can build neither loomux nor the kit changes neither: the pair is not verified,
+// which is no mismatch (#308: the run goes on).
+func TestAKitSkippedWithItsLoomuxIsNoMismatch(t *testing.T) {
+	c := newCohortMachine(t)
+	c.withGo(t)
+	c.installedLane(t, laneScript("old"))
+	index := filepath.Join(c.home, ".pi/agent/packages/pi-gpu/index.ts")
+	writeText(t, index, "// the former one\n")
+	code, output := c.run(t, "mux,vast-llm", c.configurationOnly(), "FAKE_MODULES_MISSING=1")
+	if code != 0 || readText(t, index) != "// the former one\n" ||
+		!strings.Contains(output, "lane and Pi packages not verified as a pair") ||
+		!strings.Contains(output, "--components mux,vast-llm") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+}
+
+// A lane link that leads nowhere is no lane: the loomux git brings checks the table.
+func TestADanglingLaneLeavesTheCheckToTheNewLoomux(t *testing.T) {
+	c := newCohortMachine(t)
+	c.withGo(t)
+	lane := filepath.Join(c.home, ".local/bin/lane")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(lane), 0o755), os.Symlink(filepath.Join(c.root, "gone"), lane)); err != nil {
+		t.Fatal(err)
+	}
+	c.table(t, wrongTable)
+	before := c.state(t)
+	code, output := c.run(t, "git", c.withOverlay(c.configurationOnly()...))
+	if code != 1 || !strings.Contains(output, "is refused by the lane this install brings") {
 		t.Fatalf("%d\n%s", code, tail(output))
 	}
 	c.unchanged(t, before, output)

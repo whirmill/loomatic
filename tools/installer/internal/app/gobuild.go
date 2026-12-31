@@ -61,8 +61,8 @@ func (a *App) goState() *goState { return &a.goModules }
 
 // PrefetchGoModules is the explicit install's package step for the go key: go mod download into the module cache.
 func (a *App) PrefetchGoModules() error {
-	if !isFile(filepath.Join(a.RepoRoot, "go.mod")) {
-		return nil
+	if a.goState().downloaded || !isFile(filepath.Join(a.RepoRoot, "go.mod")) {
+		return nil // downloaded: the gate did, to have the loomux that checks the routing table (fetchLoomux)
 	}
 	if a.Runner.DryRun {
 		a.Runner.Log("Would download the Go modules go.sum pins into the module cache (go mod download)")

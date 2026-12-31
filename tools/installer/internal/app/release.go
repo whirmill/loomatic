@@ -111,6 +111,7 @@ type releaseState struct {
 	bin     string // the verified release's bin directory, "" when its commands are not taken from it
 	why     string // why they are not, for the lines and the refusals
 	logged  bool
+	receipt string // the line RecordRelease writes for the release this run installed
 }
 
 // ReleasePlatform is this machine's release asset platform (darwin-arm64, linux-amd64, linux-arm64) and mise's lock
@@ -611,15 +612,21 @@ func (a *App) PrepareRelease(components []string) error {
 	if isLink(dir) || !isDir(dir) || isLink(bin) || !isDir(bin) {
 		return releaseRefused(tag, "mise installed no real %s", bin)
 	}
+	state.receipt = fmt.Sprintf("%s %s %s %s %s\n", tag, asset, digest, commit, dir)
+	state.bin = bin
+	return nil
+}
+
+// RecordRelease writes the receipt of the release this run installed (PrepareRelease). It is the package step's: the
+// gate may fetch the release before it to check the routing table with, and a refusal there leaves the home as it was.
+func (a *App) RecordRelease() error {
+	if a.release.receipt == "" {
+		return nil
+	}
 	if err := a.EnsureDirectory(filepath.Join(a.Home, paths.State)); err != nil {
 		return err
 	}
-	receipt := fmt.Sprintf("%s %s %s %s %s\n", tag, asset, digest, commit, dir)
-	if err := bsync.AtomicWriteBytes(filepath.Join(a.Home, ReleaseReceipt), []byte(receipt), bsync.Mode(0o644)); err != nil {
-		return err
-	}
-	state.bin = bin
-	return nil
+	return bsync.AtomicWriteBytes(filepath.Join(a.Home, ReleaseReceipt), []byte(a.release.receipt), bsync.Mode(0o644))
 }
 
 // resolvedDir is directory with its symlinked parents resolved (macOS: /var), for MISE_CEILING_PATHS.

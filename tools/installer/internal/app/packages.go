@@ -164,6 +164,9 @@ func (a *App) InstallPackageLists(components []string) error {
 		if err := a.PrepareRelease(components); err != nil {
 			return err
 		}
+		if err := a.RecordRelease(); err != nil {
+			return err
+		}
 	}
 	if slices.Contains(selected["mise"], pkglists.Go) || (release && a.ReleaseBin() == "") {
 		// The Go modules too, before any configuration is written (with the release source, only for a local build
@@ -396,6 +399,25 @@ func (a *App) MiseInstall(keys []string) error {
 	if len(keys) == 0 {
 		return nil
 	}
+	return a.installMiseKeys(keys, func(mise string, keys []string, env *py.Object, cwd string) error {
+		for _, key := range keys {
+			linked, err := a.LinkMiseTool(mise, key, env, cwd)
+			if err != nil {
+				return err
+			}
+			if slices.Contains(FormerSystemKeys, key) {
+				if err := a.ReportSystemCopies(linked, env); err != nil {
+					return err
+				}
+			}
+		}
+		return a.PruneMiseLinks(env)
+	})
+}
+
+// installMiseKeys runs mise install --locked with keys, then link (nil: nothing outside mise's own directories changes)
+// with mise, the keys in install order and the environment and directory mise ran in.
+func (a *App) installMiseKeys(keys []string, link func(string, []string, *py.Object, string) error) error {
 	// Node and Go first: the npm: keys run on node, the go: keys build with go.
 	rank := func(key string) int {
 		switch key {
@@ -437,21 +459,10 @@ func (a *App) MiseInstall(keys []string) error {
 		return err
 	}
 	if _, err := a.Runner.Run(append([]string{mise, "install", "--locked"}, keys...),
-		runner.Options{Cwd: cwd, Env: entries(env)}); err != nil {
+		runner.Options{Cwd: cwd, Env: entries(env)}); err != nil || link == nil {
 		return err
 	}
-	for _, key := range keys {
-		linked, err := a.LinkMiseTool(mise, key, env, cwd)
-		if err != nil {
-			return err
-		}
-		if slices.Contains(FormerSystemKeys, key) {
-			if err := a.ReportSystemCopies(linked, env); err != nil {
-				return err
-			}
-		}
-	}
-	return a.PruneMiseLinks(env)
+	return link(mise, keys, env, cwd)
 }
 
 // MiseInstalls is where mise installs tool versions in env (MISE_DATA_DIR/installs).

@@ -651,8 +651,10 @@ the rest needs the owner's approval. The costly mistakes are three:
   machine's `[billing]` does not allow, before it creates anything
   ([principle 4](#4-your-subscriptions-no-surprise-bills-no-silent-fallback)); login, account, credential and
   billing changes belong to the user.
-- **Secrets.** Any refused overlay file stops the install with nothing changed, and a profile with a key it does
-  not define, or one that is a link rather than a regular file, stops it before any write
+- **Secrets.** Any refused overlay file stops the install with nothing changed (one exception, #649: only a lane can
+  check the routing table, so an explicit install that has none to install yet first fetches what one comes from, the
+  pinned Go and its modules or the verified release, into mise's and Go's own directories, and says so), and a profile
+  with a key it does not define, or one that is a link rather than a regular file, stops it before any write
   ([principle 5](#5-secrets-and-machine-local-data-stay-on-the-machine-defaults-stay-neutral)); credentials are never exposed.
 - **Irreversible forge actions.** Merge, ready promotion, deploy, release, tags, force, reset and branch deletion
   need separate authority: enforced by the server where the forge offers it (a ruleset on the default branch,
@@ -686,6 +688,8 @@ session in scope; the real guarantee is a credential a session does not have.
 **Enforced.** `contracts/common/work.md`, `contracts/common/forge.md` and each harness template (billing), with
 their sentences in `tests/repo/root_contracts_test.go` (`contractInvariants`, principle 6);
 `tools/loomux/internal/lane/start_test.go` (`TestRoleRefusalsCreateNothing`); `tools/installer/internal/app/overlay_test.go`;
+`tools/installer/internal/bootstrap/cohort_test.go`
+(`TestAColdInstallFetchesOnlyWhatChecksTheTableBeforeAnythingChanges`);
 `installer/sync render-contracts` with `tests/repo/root_contracts_test.go` and
 `tools/installer/internal/syncmain/contracts_install_test.go` (`TestABadProfileStopsTheInstallBeforeAnyWrite`);
 `tools/installer/internal/hconfig` (`HookPython`, `HookPythonCheck`) with
