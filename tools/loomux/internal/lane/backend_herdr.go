@@ -746,6 +746,9 @@ func (h *HerdrBackend) StartAgent(name, kind, pane string, env [][2]string, argv
 			command += " " + pair[0] + "=" + word(pair[1])
 		}
 	}
+	if keys := piScrubbedKeys(envValue(env, PiRouteVar)); len(keys) > 0 {
+		command += "; unset " + strings.Join(keys, " ") // an OAuth route's API key: the login shell sourced it (#644)
+	}
 	if err := PaneRun(pane, command); err != nil {
 		return err
 	}

@@ -143,6 +143,9 @@ func RunnerMain(argv []string) int {
 		return 2
 	}
 	os.Unsetenv(piListener) // another command's, where the multiplexer was started below a Pi
+	for _, key := range piScrubbedKeys(os.Getenv(PiRouteVar)) {
+		os.Unsetenv(key) // an OAuth route's API key never reaches its Pi (#644)
+	}
 	name, generation := argv[0], argv[2]
 	var options []string
 	if split > 3 {

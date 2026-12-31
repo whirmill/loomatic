@@ -187,7 +187,7 @@ func fakeAgentMain(argv []string) int {
 	lane := os.Getenv("LOOMATIC_LANE")
 	seen := map[string]any{}
 	for _, key := range []string{"LOOMATIC_LANE", "LOOMATIC_LANE_GENERATION", "ENABLE_CLAUDEAI_MCP_SERVERS",
-		"CLAUDE_CODE_DISABLE_ARTIFACT", "LOOMATIC_LANE_SHIMS", "PATH", piListener} {
+		"CLAUDE_CODE_DISABLE_ARTIFACT", "LOOMATIC_LANE_SHIMS", "PATH", piListener, "OPENAI_API_KEY", PiRouteVar} {
 		if value, ok := os.LookupEnv(key); ok {
 			seen[key] = value
 		} else {

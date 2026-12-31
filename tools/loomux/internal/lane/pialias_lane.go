@@ -8,6 +8,7 @@ package lane
 
 import (
 	"os"
+	"strings"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
@@ -41,14 +42,43 @@ func piRouteEnv(args *StartArgs) [][2]string {
 		return nil
 	}
 	effort := any(nil)
-	if args.Effort != "" { // --thinking wins over the model's suffix in Pi
-		effort = args.Effort
-	} else if pi.Thinking != "" {
-		effort = pi.Thinking
+	if level := strings.ToLower(strings.TrimSpace(args.Effort)); level != "" { // --thinking wins over the suffix in Pi
+		effort = level
+	} else if level := strings.ToLower(strings.TrimSpace(pi.Thinking)); level != "" {
+		effort = level
 	}
 	route := jsonvalue.NewObject("provider", pi.Provider, "canonical", canonical, "model", pi.Model, "effort", effort,
 		"max_effort", billing.MaxEffort)
 	return [][2]string{{PiRouteVar, jsonvalue.Dump(route)}}
+}
+
+// piAPIKeyVars is the API-key environment variable of each declared OAuth subscription provider: unset before Pi
+// starts on that route, on both backends (Herdr's pane shell, Rex's runner), since Pi's model runtime reads it
+// before any extension runs (#644, PR #661 review B1); pi-loomatic-core drops it too.
+var piAPIKeyVars = map[string]string{"openai": "OPENAI_API_KEY"}
+
+// piScrubbedKeys is the API-key variables a lane's route (PiRouteVar's value) needs unset before its harness starts:
+// an OAuth route's, and every one when the value cannot be read (failing closed); none without a route.
+func piScrubbedKeys(route string) []string {
+	if strings.TrimSpace(route) == "" {
+		return nil
+	}
+	value, err := jsonvalue.DecodeString(route)
+	object, ok := value.(*jsonvalue.Object)
+	if err != nil || !ok {
+		var every []string
+		for _, provider := range PIOAuthProviders {
+			if key := piAPIKeyVars[provider]; key != "" {
+				every = append(every, key)
+			}
+		}
+		return every
+	}
+	provider := jsonvalue.Str(object.Value("provider"))
+	if key := piAPIKeyVars[provider]; key != "" && contains(PIOAuthProviders, provider) {
+		return []string{key}
+	}
+	return nil
 }
 
 // envValue is key's value in env ("" without it).
