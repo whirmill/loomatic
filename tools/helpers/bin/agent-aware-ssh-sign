@@ -45,14 +45,26 @@ signing_harness() {
     name="${name##*/}"
     case "${name}" in
       herdr | tmux | tmux:* | screen | zellij | sshd | login) return 0 ;;
-      codex | codex-*) echo codex; return 0 ;;
-      claude) echo claude; return 0 ;;
-      pi) echo pi; return 0 ;;
-      agy | antigravity) echo antigravity; return 0 ;;
+      codex | codex-*)
+        echo codex; return 0
+        ;;
+      claude)
+        echo claude; return 0
+        ;;
+      pi)
+        echo pi; return 0
+        ;;
+      agy | antigravity)
+        echo antigravity; return 0
+        ;;
     esac
     case "${command}" in
-      */@anthropic-ai/claude-code/*) echo claude; return 0 ;;
-      */pi-coding-agent/*) echo pi; return 0 ;;
+      */@anthropic-ai/claude-code/*)
+        echo claude; return 0
+        ;;
+      */pi-coding-agent/*)
+        echo pi; return 0
+        ;;
     esac
     pid="$(ps -o ppid= -p "${pid}" 2>/dev/null | tr -d ' ')" || return 0
     depth=$((depth + 1))
