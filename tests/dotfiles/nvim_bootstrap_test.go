@@ -484,22 +484,25 @@ func TestNeovimSourceAndLockContract(t *testing.T) {
 	if !strings.Contains(lsp, "vim.lsp.config") || !strings.Contains(lsp, "vim.lsp.enable") {
 		t.Error("the native Neovim 0.12 LSP API is not used")
 	}
-	if !strings.Contains(readFile(t, filepath.Join(config, "lua/loomatic/plugins/treesitter.lua")), "https://github.com/neovim-treesitter/nvim-treesitter.git") {
+	// The active upstream (#665), under its own name: a home's clone of the archived fork is named nvim-treesitter.
+	treesitter := readFile(t, filepath.Join(config, "lua/loomatic/plugins/treesitter.lua"))
+	if !strings.Contains(treesitter, "url = 'https://github.com/nvim-treesitter/nvim-treesitter.git'") ||
+		!strings.Contains(treesitter, "name = 'nvim-treesitter-upstream'") || strings.Contains(treesitter, "neovim-treesitter/") {
 		t.Error("Treesitter does not use the maintained origin")
 	}
 	var lock map[string]map[string]any
 	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(config, "lazy-lock.json"))), &lock); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"bufferline.nvim", "fff.nvim", "treesitter-parser-registry", "nvim-treesitter"} {
+	for _, name := range []string{"bufferline.nvim", "fff.nvim", "nvim-treesitter-upstream"} {
 		if lock[name] == nil {
 			t.Errorf("%s is not locked", name)
 		}
 	}
-	if lock["nvim-treesitter"]["branch"] != "main" {
+	if lock["nvim-treesitter-upstream"]["branch"] != "main" {
 		t.Error("the Treesitter main pin drifted")
 	}
-	for _, retired := range []string{"LuaSnip", "nvim-lint", "opencode.nvim"} {
+	for _, retired := range []string{"LuaSnip", "nvim-lint", "opencode.nvim", "nvim-treesitter", "treesitter-parser-registry"} {
 		if lock[retired] != nil {
 			t.Errorf("%s remains locked", retired)
 		}
@@ -590,6 +593,68 @@ func TestTreesitterSyncChecksTheParsersItInstalled(t *testing.T) {
 				}
 			} else if found.Ok || !strings.HasSuffix(found.Err, check.err) {
 				t.Errorf("sync: ok %v, error %q, expected one ending with %q", found.Ok, found.Err, check.err)
+			}
+		})
+	}
+}
+
+// forkParsersFixture runs loomatic.treesitter's setup() against a stand-in for nvim-treesitter whose setup prepends the
+// install directory to 'runtimepath', and records which yaml parser and query the session finds.
+const forkParsersFixture = `
+package.preload['nvim-treesitter'] = function()
+  return { setup = function(opts) vim.o.rtp = vim.fs.normalize(opts.install_dir) .. ',' .. vim.o.rtp end }
+end
+require('loomatic.treesitter').setup()
+local function found(name) return vim.api.nvim_get_runtime_file(name, false)[1] or '' end
+local file = assert(io.open(vim.env.LOOMATIC_TEST_LOG, 'w'))
+file:write(vim.json.encode { parser = found 'parser/yaml.so', query = found 'queries/yaml/highlights.scm' })
+file:close()
+vim.cmd 'qall!'
+`
+
+func TestTheForksParsersServeUntilTheFirstUpstreamInstall(t *testing.T) {
+	// A home that had the archived fork (#665) keeps the fork's parsers with the fork's queries after a
+	// configuration-only sync; once upstream has installed parsers, the fork's directory is out of the runtime path.
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim executable absent")
+	}
+	for _, check := range []struct {
+		name      string
+		installed string
+		fork      bool
+	}{
+		{name: "nothing installed yet", fork: true},
+		{name: "upstream installed", installed: "lua"},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			root := tempRoot(t)
+			script := writeFile(t, filepath.Join(root, "fixture.lua"), forkParsersFixture, 0o644)
+			data := filepath.Join(root, "xdg/data/nvim")
+			parser := writeFile(t, filepath.Join(data, "nvim-treesitter/parser/yaml.so"), "", 0o644)
+			query := writeFile(t, filepath.Join(data, "nvim-treesitter/queries/yaml/highlights.scm"), "", 0o644)
+			if check.installed != "" {
+				writeFile(t, filepath.Join(data, "nvim-treesitter-upstream/parser", check.installed+".so"), "", 0o644)
+			}
+			log := filepath.Join(root, "result.json")
+			env := gokit.With(isolatedNvim(t, filepath.Join(root, "xdg"), gokit.Env(t)), "LOOMATIC_TEST_LOG="+log)
+			done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE", "--cmd",
+				"set rtp^="+repoPath(t, nvimConfig), "-c", "luafile "+script)
+			if done.code != 0 {
+				t.Fatalf("nvim failed: %s", done.stderr)
+			}
+			var found struct {
+				Parser string `json:"parser"`
+				Query  string `json:"query"`
+			}
+			if err := json.Unmarshal([]byte(readFile(t, log)), &found); err != nil {
+				t.Fatal(err)
+			}
+			if !check.fork {
+				parser, query = "", ""
+			}
+			if found.Parser != parser || found.Query != query {
+				t.Errorf("found parser %q and query %q, expected %q and %q", found.Parser, found.Query, parser, query)
 			}
 		})
 	}

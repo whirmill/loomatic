@@ -10,12 +10,24 @@ local function parser_installed(language)
 end
 
 local function install_dir()
-  return vim.fs.joinpath(vim.fn.stdpath 'data', 'nvim-treesitter')
+  return vim.fs.joinpath(vim.fn.stdpath 'data', 'nvim-treesitter-upstream')
 end
 
 -- The file nvim-treesitter's install writes for a parser: <install_dir>/parser/<language>.so on every platform.
 local function parser_file(language)
   return vim.fs.joinpath(install_dir(), 'parser', language .. '.so')
+end
+
+-- The parsers and queries the archived fork left in its own install directory (#665). They keep working together, but
+-- upstream cannot take the directory over: its installs fail on the fork's copied query directories (EEXIST), its
+-- :TSUpdate on the revision files the fork did not write, and its queries do not fit the older parsers. So upstream
+-- installs beside it, and the fork's directory is read only while upstream's has no parser yet: a configuration-only
+-- sync keeps highlighting until setup-nvim.
+local function use_fork_parsers_until_the_first_install()
+  local fork = vim.fs.joinpath(vim.fn.stdpath 'data', 'nvim-treesitter')
+  if vim.uv.fs_stat(fork) and #vim.fn.glob(vim.fs.joinpath(install_dir(), 'parser', '*.so'), true, true) == 0 then
+    vim.opt.runtimepath:prepend(fork)
+  end
 end
 
 function M.missing()
@@ -25,7 +37,7 @@ function M.missing()
 end
 
 function M.sync()
-  require('lazy').load { plugins = { 'nvim-treesitter' } }
+  require('lazy').load { plugins = { 'nvim-treesitter-upstream' } }
   local config = require 'loomatic.config'
   local targets = vim.list_extend(vim.deepcopy(config.parsers), config.treesitter_queries)
   local task = require('nvim-treesitter').install(targets, { force = true })
@@ -56,6 +68,7 @@ function M.setup()
   -- nvim_get_runtime_file and the parser loader for the rest of the session (#391). Create it first; a read-only data
   -- directory only costs the installs (sync reports them), never the setup of the parsers already there.
   pcall(vim.fn.mkdir, install_dir(), 'p')
+  use_fork_parsers_until_the_first_install()
   require('nvim-treesitter').setup { install_dir = install_dir() }
   vim.treesitter.language.register('bash', { 'sh', 'bash', 'zsh' })
   vim.treesitter.language.register('vimdoc', 'help')

@@ -10,7 +10,7 @@ This note tracks the repo's current Treesitter assumptions after the Neovim
 - This repo now targets Neovim `0.12+` and uses `nvim-treesitter` `main`
 - Parser builds require tree-sitter CLI `0.26.1+`, a C compiler, and `make`
 - Installed and checked: Neovim `0.13.0` and tree-sitter CLI `0.27.3` (#658). They build and load every curated parser at
-  the plugin commits `lazy-lock.json` already had, so no parser pin moved
+  the upstream commit `lazy-lock.json` pins (#665), on macOS arm64 and Ubuntu 24.04 arm64
 - The CLI's Linux binaries need glibc `2.39+` (Ubuntu 24.04; `0.26.13`'s did too)
 
 The minimums stay at `0.12` and `0.26.1`: a configuration-only sync can bring the config to a machine before its next
@@ -44,18 +44,42 @@ In practice, that meant the machine had crossed a support boundary:
 
 The current repo config does not try to preserve the old module system. It now
 uses the rewrite branch and the new API. The plugin spec
-(`dotfiles/nvim/.config/nvim/lua/loomatic/plugins/treesitter.lua`) pins the
-`neovim-treesitter/nvim-treesitter` fork on its `main` branch, with
-`neovim-treesitter/treesitter-parser-registry` as its parser registry:
+(`dotfiles/nvim/.config/nvim/lua/loomatic/plugins/treesitter.lua`) uses upstream
+`nvim-treesitter/nvim-treesitter` on its `main` branch, under the lazy.nvim name
+`nvim-treesitter-upstream`; `lazy-lock.json` pins the commit, and that commit's
+`lua/nvim-treesitter/parsers.lua` pins every parser and its own `runtime/queries`
+the queries, so there is no separate registry:
 
 - `require('nvim-treesitter').setup { ... }`
 - `require('nvim-treesitter').install { ... }`
 - `vim.treesitter.start()` for highlighting
 - `require('nvim-treesitter').indentexpr()` for opt-in indentation
 
-Parsers are installed into `stdpath('data')/nvim-treesitter` and that directory
+Parsers are installed into `stdpath('data')/nvim-treesitter-upstream` and that directory
 is prepended to `runtimepath`, so parser/query precedence stays explicit and
 does not depend on whatever happens to live under the default `site/` tree.
+
+### Homes that had the fork
+
+Until #665 the config used the `neovim-treesitter/nvim-treesitter` fork, now
+archived: it stops installs and updates after 2027-01-04. Upstream takes over
+neither its clone nor its install directory (`stdpath('data')/nvim-treesitter`):
+
+- its installs fail with `EEXIST` on the query directories the fork copied
+- its `:TSUpdate` fails on the `parser-info/*.revision` files the fork did not write
+- its queries do not fit the fork's older `diff`, `vim` and `vimdoc` parsers
+
+So upstream has a clone and an install directory of its own. After a
+configuration-only sync, the next start clones upstream at the locked commit
+(it needs the network), and the fork's parsers and queries serve, unchanged,
+until upstream installs its first parser. `installer/sync setup-nvim --live`
+installs them all; a single `:TSInstall` also ends the fallback, and the
+curated parsers still missing are then named by a warning and
+`:checkhealth loomatic`.
+
+Nothing removes the fork's install directory. After `setup-nvim --live`, a
+parser you had added yourself needs `:TSInstall <language>` once; then remove
+`~/.local/share/nvim/nvim-treesitter` by hand.
 
 ## What We Keep
 
