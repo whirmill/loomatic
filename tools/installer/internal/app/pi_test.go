@@ -1231,7 +1231,7 @@ func TestWorktrunkPinAndProfileWhitelist(t *testing.T) {
 // sit exactly at them, on macOS and Linux alike (#249).
 func TestShellToolsCheckAcceptsTheFloorOrNewer(t *testing.T) {
 	f := newPiFixture(t)
-	floors := map[string]string{"uv": "0.13.9", "yq": "4.55.1", "shellcheck": "0.11.0", "shfmt": "3.14.1", "actionlint": "1.7.12",
+	floors := map[string]string{"uv": "0.14.0", "yq": "4.55.1", "shellcheck": "0.12.0", "shfmt": "3.15.0", "actionlint": "1.7.12",
 		"ast-grep": "0.51.4", "glab": "1.141.0", "semgrep": "1.190.0"}
 	tools := map[string]checks.ShellTool{}
 	got := map[string]string{}
@@ -1282,7 +1282,7 @@ func TestShellToolsCheckAcceptsTheFloorOrNewer(t *testing.T) {
 			t.Errorf("%s accepts the wrong versions", name)
 		}
 	}
-	if checks.AcceptedVersion(tools["shfmt"], "v3.14.1") != "3.14.1" || checks.AcceptedVersion(tools["semgrep"], "not semgrep") != "" {
+	if checks.AcceptedVersion(tools["shfmt"], "v3.15.0") != "3.15.0" || checks.AcceptedVersion(tools["semgrep"], "not semgrep") != "" {
 		t.Error("shfmt's v prefix or semgrep's garbage")
 	}
 	// Semgrep's probe turns its update check and metrics off, and reads the version line before an update notice.
@@ -1316,7 +1316,7 @@ func TestPiWaitsForItsPendingPackageStepAndNeedsMisesNode(t *testing.T) {
 	writeFile(t, filepath.Join(a.Home, ".local/bin/pi"), []byte("#!/bin/sh\n"), 0o755)
 	err := a.InstallPiExtensions()
 	var refused *bootstrapError
-	if !asError(err, &refused) || !regexp.MustCompile(`Pi's Node is missing at .*installs/node/24.24.0/bin/node`).MatchString(err.Error()) {
+	if !asError(err, &refused) || !regexp.MustCompile(`Pi's Node is missing at .*installs/node/26.15.1/bin/node`).MatchString(err.Error()) {
 		t.Errorf("missing node: %v", err)
 	}
 	if len(runs.commands) != 0 {
