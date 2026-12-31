@@ -99,6 +99,12 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return 0, QuotaMain(p.quota)
 	case "route":
+		if p.piAliases {
+			if p.routeRoleArg.Given() {
+				return 0, argError("--pi-aliases takes no role: the aliases are the table's [billing]")
+			}
+			return 0, PiAliasesMain()
+		}
 		return 0, RouteMain(p.role, p.routeRoleArg.Given(), p.asJSON)
 	case "read":
 		if p.linesOpt.Given() && p.lines <= 0 {

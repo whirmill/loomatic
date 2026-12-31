@@ -64,6 +64,24 @@ func Survey(role string, chain []Route, billing Billing, path string) *jsonvalue
 		"stops", strOrNone(stops))
 }
 
+// PiAliasesMain is `lane route --pi-aliases`: this machine's [billing.pi_aliases] as one JSON object, alias to
+// target, and nothing else ({} without a table); [billing] alone checked, as LoadBilling (a [roles.*] error refuses no
+// alias). It is pi-loomatic-core's one reader of the aliases (#644): Pi parses no TOML of its own, and any refusal
+// here (exit 1) makes it register none. Read-only.
+func PiAliasesMain() error {
+	path := TablePath()
+	billing, err := LoadBilling(path)
+	if err != nil {
+		return err
+	}
+	aliases := jsonvalue.NewObject()
+	for _, alias := range billing.Aliases.Names() {
+		aliases.Set(alias, billing.Aliases[alias])
+	}
+	fmt.Fprintln(stdout, jsonvalue.Dump(aliases))
+	return nil
+}
+
 // RouteMain is `lane route [role] [--json]`; one is whether a role was given (an empty one is refused as unknown,
 // never taken for every role).
 func RouteMain(role string, one, asJSON bool) error {

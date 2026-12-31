@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"regexp"
 	"unicode"
 
 	"github.com/BurntSushi/toml"
@@ -21,6 +22,7 @@ const (
 	routesKey        = "routes"
 	MaxChain         = 6
 	billingKey       = "billing"
+	piAliasesKey     = "pi_aliases"
 	DefaultMetered   = "deny"
 	DefaultMaxEffort = "high"
 	RoutingExample   = "tools/loomux/routing.example.toml"
@@ -33,6 +35,10 @@ var (
 	MeteredModes    = []string{"deny", "listed", "allow"}
 	listedKeys      = []string{"role", "provider", "model"}
 	PISubscriptions = []string{"google-ai-ultra", "openai-codex"}
+	// PIAliasKey is a [billing.pi_aliases] key: another login of a subscription provider (#644).
+	PIAliasKey = regexp.MustCompile(`^openai-codex-[a-z0-9]+(-[a-z0-9]+)*$`)
+	// PIAliasTargets are the providers an alias may log into in this version: OpenAI's subscription only.
+	PIAliasTargets = []string{"openai-codex"}
 	// roleKeys are a [roles.<role>] section's keys besides its route or chain: its class and its one-line about.
 	roleKeys = []string{"class", "about"}
 )
@@ -40,12 +46,27 @@ var (
 // Listed is one [[billing.listed]] route.
 type Listed struct{ Role, Provider, Model string }
 
+// PiAliases is [billing.pi_aliases]: each alias Pi provider and the subscription provider it is another login of
+// (#644). nil or empty: none. An alias route is a subscription route of its target, never metered.
+type PiAliases map[string]string
+
+// Names is the aliases, sorted.
+func (a PiAliases) Names() []string {
+	out := make([]string, 0, len(a))
+	for alias := range a {
+		out = append(out, alias)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Billing is the table's [billing] settings.
 type Billing struct {
 	Metered   string
 	MaxEffort string
 	Listed    []Listed
 	Path      string // "" for the defaults (no table)
+	Aliases   PiAliases
 }
 
 // DefaultBilling is the billing settings without a table.
@@ -80,6 +101,10 @@ type Route struct {
 	EmptyEffort, EmptyModel   bool
 	SameVendorFallback        bool
 	sameVendorSet             bool
+	// classified, metered: the entry's billing class, set once at its table's load from that load's [billing]
+	// (#644: its [billing.pi_aliases]); meteredEntry reads it. An entry never classified is classified without
+	// aliases (an alias is then metered: fail closed).
+	classified, metered bool
 }
 
 // Same is whether two routes are the same harness, model and effort.
@@ -295,7 +320,7 @@ func checkedFallbacks(where, role string, chain []Route, billing Billing, legacy
 			return Fail("%s: a pi fallback is <provider>/<model> (no space), so its billing can be checked: %s", at,
 				jsonvalue.Quote(route.Model))
 		}
-		if MeteredRoute(route.Kind, pi) && !billing.lists(Listed{role, pi.Provider, pi.Model}) {
+		if meteredEntry(route) && !billing.lists(Listed{role, pi.Provider, pi.Model}) {
 			return Fail("%s: metered route pi %s/%s (provider %s is no subscription: billed per use) is a fallback a "+
 				"start would take by itself, so it needs a [[billing.listed]] with role %s, provider %s, model %s (the "+
 				"listing is your consent; %s)", at, pi.Provider, pi.Model, pi.Provider, role, pi.Provider, pi.Model,
@@ -306,15 +331,11 @@ func checkedFallbacks(where, role string, chain []Route, billing Billing, legacy
 }
 
 // checkedOrder refuses a chain with a metered entry before a subscription one: a walk would spend money while a
-// subscription route is still untried.
+// subscription route is still untried (an alias route is a subscription one, #644).
 func checkedOrder(where, role string, chain []Route) error {
 	metered := -1
 	for number, route := range chain {
-		var pi *PiRoute
-		if route.Kind == "pi" {
-			pi = PiRouteOf(route.Model)
-		}
-		if MeteredRoute(route.Kind, pi) {
+		if meteredEntry(route) {
 			if metered < 0 {
 				metered = number
 			}
@@ -351,13 +372,28 @@ func checkedSameVendor(where, role, class string, chain []Route) error {
 	return nil
 }
 
-// meteredEntry is whether a chain entry is billed per use.
+// meteredEntry is whether a chain entry is billed per use: its class from its table's load (classify), else
+// MeteredRoute without aliases (fail closed).
 func meteredEntry(route Route) bool {
+	if route.classified {
+		return route.metered
+	}
+	return routeMetered(route, nil)
+}
+
+// routeMetered is MeteredRoute of a route.
+func routeMetered(route Route, aliases PiAliases) bool {
 	var pi *PiRoute
 	if route.Kind == "pi" {
 		pi = PiRouteOf(route.Model)
 	}
-	return MeteredRoute(route.Kind, pi)
+	return MeteredRoute(route.Kind, pi, aliases)
+}
+
+// classify is the route with its billing class under aliases, the deciding [billing.pi_aliases] (#644).
+func classify(route Route, aliases PiAliases) Route {
+	route.classified, route.metered = true, routeMetered(route, aliases)
+	return route
 }
 
 func hasSpace(text string) bool { return strings.IndexFunc(text, unicode.IsSpace) >= 0 }
@@ -369,9 +405,13 @@ func checkedBilling(path string, value any) (Billing, error) {
 	if !ok {
 		return Billing{}, Fail("%s must be a table", where)
 	}
-	if unknown := sortedObjectKeys(entry, []string{"metered", "max_effort", "listed"}); len(unknown) > 0 {
-		return Billing{}, Fail("%s: unknown key(s) %s (known: metered, max_effort, listed)", where,
-			strings.Join(unknown, ", "))
+	if unknown := sortedObjectKeys(entry, []string{"metered", "max_effort", "listed", piAliasesKey}); len(unknown) > 0 {
+		return Billing{}, Fail("%s: unknown key(s) %s (known: metered, max_effort, listed, %s)", where,
+			strings.Join(unknown, ", "), piAliasesKey)
+	}
+	aliases, err := checkedPiAliases(where, entry)
+	if err != nil {
+		return Billing{}, err
 	}
 	metered := any(DefaultMetered)
 	if entry.Has("metered") {
@@ -418,15 +458,47 @@ func checkedBilling(path string, value any) (Billing, error) {
 		}
 		routes = append(routes, Listed{role, object.Value("provider").(string), object.Value("model").(string)})
 	}
-	return Billing{metered.(string), strings.ToLower(strings.TrimSpace(text)), routes, path}, nil
+	return Billing{metered.(string), strings.ToLower(strings.TrimSpace(text)), routes, path, aliases}, nil
 }
 
-// Chains is every role's chain, in the table's order, with its class and about.
+// checkedPiAliases is [billing.pi_aliases], checked: each key an alias provider name (PIAliasKey), each value the
+// subscription provider it is another login of, openai-codex alone in this version (#644). A built-in or models.json
+// provider of the same name is refused where Pi runs (the preflight and pi-loomatic-core): this machine's table cannot
+// see that host's Pi.
+func checkedPiAliases(where string, entry *jsonvalue.Object) (PiAliases, error) {
+	if !entry.Has(piAliasesKey) {
+		return nil, nil
+	}
+	table, ok := entry.Value(piAliasesKey).(*jsonvalue.Object)
+	if !ok {
+		return nil, Fail("%s: %s must be a table, [billing.%s] (alias = \"openai-codex\")", where, piAliasesKey,
+			piAliasesKey)
+	}
+	aliases := PiAliases{}
+	for _, alias := range table.Keys() {
+		if !PIAliasKey.MatchString(alias) {
+			return nil, Fail("%s: [billing.%s] key %s is no alias name: an alias is %s", where, piAliasesKey,
+				jsonvalue.Quote(alias), PIAliasKey.String())
+		}
+		target, isText := table.Value(alias).(string)
+		if !isText || !contains(PIAliasTargets, target) {
+			return nil, Fail("%s: [billing.%s] %s = %s is refused: an alias logs into %s only in this version (another "+
+				"subscription provider, metered or not, is never aliased)", where, piAliasesKey, alias,
+				jsonvalue.Repr(table.Value(alias)), strings.Join(PIAliasTargets, ", "))
+		}
+		aliases[alias] = target
+	}
+	return aliases, nil
+}
+
+// Chains is every role's chain, in the table's order, with its class and about, and the table's
+// [billing.pi_aliases] (what classifies its entries, #644).
 type Chains struct {
-	Order []string
-	Of    map[string][]Route
-	Class map[string]string
-	About map[string]string
+	Order   []string
+	Of      map[string][]Route
+	Class   map[string]string
+	About   map[string]string
+	Aliases PiAliases
 }
 
 // ClassOf is a role's class: the table's for a role it declares, else the built-in role's (DefaultClasses); ok false
@@ -567,7 +639,8 @@ func ReadTable(path string) (Chains, Billing, error) {
 	if !ok {
 		return Chains{}, Billing{}, Fail("%s: `roles` must be tables, [roles.<role>]", path)
 	}
-	chains := Chains{Of: map[string][]Route{}, Class: map[string]string{}, About: map[string]string{}}
+	chains := Chains{Of: map[string][]Route{}, Class: map[string]string{}, About: map[string]string{},
+		Aliases: billing.Aliases}
 	for _, role := range roles.Keys() {
 		where := fmt.Sprintf("%s: [roles.%s]", path, role)
 		if issue, retired := RetiredRoles[role]; retired {
@@ -589,9 +662,21 @@ func ReadTable(path string) (Chains, Billing, error) {
 		if err != nil {
 			return Chains{}, Billing{}, err
 		}
+		for index := range chain {
+			chain[index] = classify(chain[index], billing.Aliases)
+		}
 		chains.Order = append(chains.Order, role)
 		chains.Of[role] = chain
 		chains.Class[role], chains.About[role] = class, about
+		for number, route := range chain {
+			if route.Kind != "pi" {
+				continue
+			}
+			if err := undeclaredAlias(fmt.Sprintf("%s entry %d", where, number+1), PiRouteOf(route.Model),
+				billing); err != nil {
+				return Chains{}, Billing{}, err
+			}
+		}
 		object, _ := entry.(*jsonvalue.Object)
 		legacy := object != nil && !object.Has(routesKey) && object.Has(fallbackKey)
 		if err := checkedFallbacks(where, role, chain, billing, legacy); err != nil {

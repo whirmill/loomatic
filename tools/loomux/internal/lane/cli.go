@@ -73,6 +73,7 @@ type parsed struct {
 	asNameOpt                                                               *cli.Option
 	days                                                                    float64
 	dryRun                                                                  bool
+	piAliases                                                               bool
 	quota                                                                   QuotaArgs
 	hours                                                                   float64
 	until                                                                   string
@@ -341,6 +342,8 @@ func buildParser() *parsed {
 	p.routeRoleArg = routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+
 		"class and about)")
 	routes.Flag(&p.asJSON, "print the chains as JSON", "--json")
+	routes.Flag(&p.piAliases, "print only [billing.pi_aliases] as JSON, [billing] alone checked (Pi's one reader of "+
+		"the aliases, #644)", "--pi-aliases")
 
 	quotas := p.command("quota", "list, mark or clear the quota markers start --role skips", true)
 	quotas.Arg(&p.quota.Action, "action", cli.Optional, "default: list (read-only)").Choices("list", "mark", "clear")
