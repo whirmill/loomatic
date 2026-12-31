@@ -74,6 +74,7 @@ jobs:
     uses: ./.github/workflows/_node-unit.yml
     with:
       package: |
+        pi-packages/pi-agy-acp node-tests
         pi-packages/pi-engram-memory node-tests
         pi-packages/pi-gpu
         pi-packages/pi-loomatic-core node-tests
@@ -82,6 +83,20 @@ jobs:
       os: macos-latest
       go: true
       timeout-minutes: 60
+
+  pi-agy-acp:
+    name: pi-agy-acp (${{ matrix.os }})
+    if: inputs.scope != 'macos'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    uses: ./.github/workflows/_node-unit.yml
+    with:
+      package: "pi-packages/pi-agy-acp"
+      os: ${{ matrix.os }}
+      node-tests: true
+      go: true
 
   pi-engram-memory:
     name: pi-engram-memory (${{ matrix.os }})

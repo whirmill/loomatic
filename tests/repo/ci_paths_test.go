@@ -504,7 +504,7 @@ func ciMatches(path string, patterns []string) bool {
 
 func checkoutCI(t *testing.T) ciRepo { return ciRepo{t, repoRoot(t)} }
 
-func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
+func TestTheTwelveUnitsAndEighteenWorkflowFiles(t *testing.T) {
 	r := checkoutCI(t)
 	// The dotfiles' configuration tests (tests/dotfiles) are Go since #312, no unit of their own: pr-gate's Go step
 	// runs them on every pull request, on-demand's go-core jobs on Ubuntu and macOS (goCorePackages).
@@ -513,7 +513,7 @@ func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 	}
 	units := slices.Sorted(maps.Keys(r.mustUnits()))
 	want := []string{"discord", "engram", "forge", "gpu", "helpers", "installer", "loomux",
-		"pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"}
+		"pi-agy-acp", "pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"}
 	if !slices.Equal(units, want) {
 		t.Errorf("units: %v", units)
 	}
@@ -525,7 +525,7 @@ func TestTheElevenUnitsAndSeventeenWorkflowFiles(t *testing.T) {
 		expected = append(expected, "unit-"+name+".yml")
 	}
 	slices.Sort(expected)
-	if !slices.Equal(files, expected) || len(files) != 17 {
+	if !slices.Equal(files, expected) || len(files) != 18 {
 		t.Errorf("workflow files: %v", files)
 	}
 }

@@ -124,7 +124,19 @@ func readQuotaSource(lane string, record *jsonvalue.Object, kind, model string, 
 			source.Missing = "the lane runs on another machine"
 			return source
 		}
-		return agySource(source, model, at)
+		return agySource(source, model, RouteKey(kind, model), at)
+	case "pi":
+		route := PiRouteOf(model)
+		if route == nil || strings.ToLower(route.Provider) != AgyACPProvider {
+			break
+		}
+		// pi-agy-acp (#648): the same agy, the same login and its buckets.
+		source := quotaSource{Name: "agy usage --json"}
+		if record != nil && record.Truthy("machine") {
+			source.Missing = "the lane runs on another machine"
+			return source
+		}
+		return agySource(source, route.Model, RouteKey(kind, model), at)
 	case "claude":
 		source := quotaSource{Name: "Claude's status line record", KeepMessage: true}
 		if record == nil || record.Len() == 0 || record.Truthy("machine") {
@@ -293,8 +305,9 @@ type agyGroup struct {
 	Buckets []agyBucket
 }
 
-// agySource reads `agy usage --json` and `agy models`: model's group, and its buckets spent.
-func agySource(source quotaSource, model string, at float64) quotaSource {
+// agySource reads `agy usage --json` and `agy models`: model's group (model: an agy model ID), and its buckets spent;
+// self is the failed route's key.
+func agySource(source quotaSource, model, self string, at float64) quotaSource {
 	if model == "" {
 		source.Missing = "the lane recorded no --model, so no group of agy's can be told"
 		return source
@@ -326,7 +339,7 @@ func agySource(source quotaSource, model string, at float64) quotaSource {
 	}
 	source.Group, source.Observed = group.Name, at
 	// The group's routes share what it says, a hold until cleared too (#529 review, S2).
-	source.Shared = agySharedRoutes(groups, group, names, model)
+	source.Shared = agySharedRoutes(groups, group, names, self)
 	var seen []string
 	var limits []sourceLimit // the source's limits only once every bucket of the group is consistent (B1)
 	for _, bucket := range group.Buckets {
@@ -464,28 +477,46 @@ func agyListed(group agyGroup, display string) bool {
 	return false
 }
 
-// agySharedRoutes are the routing table's other agy routes whose model the same group alone lists (they share its
-// buckets: agy's own description says so of a group's models), as route keys; none when the table cannot be read.
-func agySharedRoutes(groups []agyGroup, group agyGroup, names map[string]string, model string) []string {
+// agySharedRoutes are the routing table's other routes on agy whose model the same group alone lists (they share its
+// buckets: agy's own description says so of a group's models), as route keys: agy routes and pi-agy-acp's
+// (`pi` on `agy-acp/<model>`, #648: the same agy and login); self is the failed route's key; none when the table
+// cannot be read.
+func agySharedRoutes(groups []agyGroup, group agyGroup, names map[string]string, self string) []string {
 	chains, err := LoadTable(TablePath())
 	if err != nil {
 		return nil
 	}
-	seen := map[string]bool{model: true}
+	seen := map[string]bool{self: true}
 	var keys []string
 	for _, role := range chains.Known() {
 		for _, route := range chains.Get(role) {
-			if route.Kind != "agy" || route.Model == "" || seen[route.Model] {
+			model := agyModelOf(route)
+			key := RouteKey(route.Kind, route.Model)
+			if model == "" || seen[key] {
 				continue
 			}
-			seen[route.Model] = true
-			if other, why := agyGroupOf(groups, names, route.Model); why == "" && other.Name == group.Name {
-				keys = append(keys, RouteKey("agy", route.Model))
+			seen[key] = true
+			if other, why := agyGroupOf(groups, names, model); why == "" && other.Name == group.Name {
+				keys = append(keys, key)
 			}
 		}
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// agyModelOf is the agy model ID a route runs on: an agy route's model, a pi-agy-acp route's (`agy-acp/<model>`);
+// "" for any other route or none.
+func agyModelOf(route Route) string {
+	switch route.Kind {
+	case "agy":
+		return route.Model
+	case "pi":
+		if pi := PiRouteOf(route.Model); pi != nil && strings.ToLower(pi.Provider) == AgyACPProvider {
+			return pi.Model
+		}
+	}
+	return ""
 }
 
 // claudeWindows are the rate-limit windows of Claude Code's status line (rate_limits.<name>): their class and length.
