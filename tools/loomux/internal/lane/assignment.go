@@ -378,15 +378,24 @@ func Brief(args BriefArgs) error {
 	if remote {
 		machine = record.Str("machine_label")
 	}
-	role := ""
+	role, about := "", ""
 	if name := record.Str("role"); name != "" {
 		role = fmt.Sprintf("%s (%s)", name, orDefault(RecordClass(record), "unknown class"))
+		about = roleAbout(record.Str(roleAboutField))
 	}
 	starter := "Coordinator"
 	if OwnerFacing(record) {
 		starter, coordinator = "Started by", coordinator+", which advises"
 	}
-	fields := [][2]string{{starter, coordinator}, {"Machine", machine}, {"Role", role},
+	seat, seatNote := "", ""
+	if panel := PanelSeatOf(record); panel != nil {
+		seat = strings.TrimPrefix(SeatText(panel, RouteOf(record)), "panel seat ")
+		if sameVendorSeat(panel) {
+			seatNote = sameVendorSeatNote
+		}
+	}
+	fields := [][2]string{{starter, coordinator}, {"Machine", machine}, {"Role", role}, {"Role about", about},
+		{"Panel seat", seat}, {"NOTE", seatNote},
 		{"Working directory", cwd}, {"Branch", branch}, {"Ownership", ownership},
 		{"You may write", strings.Join(args.Writes, "; ")}, {"Forge and Git authority", forge}, gitGrantField(args.GitGrant),
 		{"Load these skills", strings.Join(args.Skill, ", ")},

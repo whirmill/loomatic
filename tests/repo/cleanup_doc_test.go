@@ -526,6 +526,37 @@ func TestTheK9sLinkGoesOnlyWhileItPointsIntoItsMiseInstall(t *testing.T) {
 	}
 }
 
+func TestTheTypescriptLanguageServerLinkGoesOnlyWhileItPointsIntoItsMiseInstall(t *testing.T) {
+	// nvim dropped the wrapper for TypeScript 7's own server (#663): the k9s rules, on its npm install. mise installs
+	// npm packages in directories with an "~aube~<digest>" suffix.
+	h := newCleanupHome(t)
+	command := "mise() { echo \"mise $*\" >> \"$HOME/mise-calls\"; }\n" +
+		cleanupBlockOf(t, "installs/npm-typescript-language-server")
+	const name = "typescript-language-server"
+	installs := h.path(".local/share/mise/installs")
+	for _, check := range []struct {
+		target string
+		kept   bool
+	}{{installs + "/npm-" + name + "/5.3.0~aube~0/node_modules/.bin/" + name, false}, {"/opt/homebrew/bin/" + name, true},
+		{installs + "/npm-typescript/7.1.2~aube~0/node_modules/.bin/tsc", true}, {"", true}} {
+		link := h.path(".local/bin/" + name)
+		_ = os.Remove(link)
+		_ = os.Remove(h.path("mise-calls"))
+		if check.target == "" {
+			h.file(".local/bin/"+name, "#!/bin/sh\n", 0o755)
+		} else {
+			h.link(".local/bin/"+name, check.target)
+		}
+		h.ok(command)
+		if _, err := os.Lstat(link); (err == nil) != check.kept {
+			t.Errorf("%q: kept %v", check.target, !check.kept)
+		}
+		if calls := readFile(t, h.path("mise-calls")); calls != "mise uninstall npm:"+name+"@5.3.0\n" {
+			t.Errorf("%q: mise calls %q", check.target, calls)
+		}
+	}
+}
+
 // The Codex skill catalog.
 
 func TestTheSkillCatalogGoesWithWhatItsReceiptListsOnly(t *testing.T) {

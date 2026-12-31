@@ -32,7 +32,9 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Loomatic's code is Go, standard library first; its modules only the owner's approved ones (BurntSushi/toml,
    modernc.org/sqlite, golang.org/x/sys, x/term), pinned in `go.sum` and downloaded once into the module cache (#303:
    Loomatic's units and tests are Go since #312; tools/gpu's remote scripts stay Python).
-3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges;
+3. Root sessions only, Rex and Herdr as peers. No native subagents, agent teams, custom schedulers or API bridges (a
+   first-party ACP client, `pi-agy-acp`, driving the unmodified harness on its own login is no API bridge; a model proxy
+   stays banned: #648, owner);
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
    one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance;
    an advisor root or lane (`--role advisor`) advises and relays the owner's decisions, and a message only on their
@@ -61,6 +63,8 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    Implementers may write their own tests, never weaken, skip or delete one to make a change pass; disputes go
    to the coordinator. Narrow exception (#415, owner): a review route flagged `same_vendor_fallback` may be of the
    authors' vendor only when no cross-vendor subscription route is left, before any metered one (docs/principles.md).
+   Explicit panel seat (#645, owner): when the owner asks for a reviewer per vendor, `--panel-vendor V` starts one on V's
+   subscription routes, the authors' vendor included; a same-vendor seat never counts as the cross-vendor review.
 
 ## Commands
 
@@ -103,6 +107,9 @@ user state; a PATH with system directories comes from `gokit.SystemPath`. Python
 (`tools/gpu/remote`, `tools/gpu/providers/*/remote`: standard library, run by the rented machine's python3, 3.11 at
 least), guarded by the Semgrep Python rules; Python and ruff are otherwise the user's tools (`installer/uv-tools.toml`,
 the nvim and agent-shell components).
+
+Shell scripts are `shfmt`-clean with `.editorconfig`'s options (`shfmt -d`, no formatting flag;
+`tests/repo/shell_format_test.go`); zsh files are not covered.
 
 The gate is split (`docs/orchestration.md`, the develop flow): a lane runs only the focused tests of its area. Feature
 pull requests target `develop` and run no CI: before their merge, the lane's focused tests, the tests of every unit the

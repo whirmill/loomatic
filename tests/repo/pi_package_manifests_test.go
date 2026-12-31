@@ -68,8 +68,26 @@ func piBaseline(t *testing.T) map[string]any {
 	return readJSONFile(t, filepath.Join(repoRoot(t), "dotfiles/pi/.pi/agent/settings.json"))
 }
 
+// localPiPackages are pi-packages' directories with a package.json, discovered: a new package is checked as it lands.
+func localPiPackages(t *testing.T) []string {
+	entries, err := os.ReadDir(piPackages(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() && isFile(filepath.Join(piPackages(t), entry.Name(), "package.json")) {
+			names = append(names, entry.Name())
+		}
+	}
+	if !slices.Contains(names, "pi-agy-acp") || !slices.Contains(names, "pi-loomatic-core") {
+		t.Fatalf("pi-packages discovered: %v", names)
+	}
+	return names
+}
+
 func TestLocalPackagesAreNotPublishable(t *testing.T) {
-	for _, name := range []string{"pi-engram-memory", "pi-gpu", "pi-loomatic-core", "pi-render"} {
+	for _, name := range localPiPackages(t) {
 		pkg := filepath.Join(piPackages(t), name)
 		info := readJSONFile(t, filepath.Join(pkg, "package.json"))
 		if info["name"] != piScope+name || info["private"] != true {
@@ -176,10 +194,11 @@ func TestRenderDependenciesAreExactPinsLockedByTheirLockfile(t *testing.T) {
 }
 
 func TestCoreRegistersBothFormerPackagesEntryPointsInLoadOrder(t *testing.T) {
-	// herdr-lane-wait's entry points, then pi-rex-status's index.ts (now rex-status.ts), as the two loaded.
+	// pi-aliases.ts first (#644: the OpenAI subscription aliases, registered and checked in its factory, before Pi is
+	// ready), then herdr-lane-wait's entry points, then pi-rex-status's index.ts (now rex-status.ts), as the two loaded.
 	core := filepath.Join(piPackages(t), "pi-loomatic-core")
 	info := readJSONFile(t, filepath.Join(core, "package.json"))
-	want := []string{"./index.ts", "./blocked.ts", "./root-notify.ts", "./lane-guard.ts", "./herdr-status.ts",
+	want := []string{"./pi-aliases.ts", "./index.ts", "./blocked.ts", "./root-notify.ts", "./lane-guard.ts", "./herdr-status.ts",
 		"./background.ts", "./sanitize-context.ts", "./rex-status.ts"}
 	if pi := table(info, "pi"); len(pi) != 1 || !slices.Equal(stringList(t, pi["extensions"]), want) {
 		t.Errorf("pi: %v", info["pi"])

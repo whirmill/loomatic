@@ -140,6 +140,22 @@ paths = [
 ]
 
 [[expected_jobs]]
+workflow = ".github/workflows/unit-pi-agy-acp.yml"
+jobs = ["pi-agy-acp / node"]
+paths = [
+    ".github/workflows/_node-unit.yml",
+    ".github/workflows/unit-pi-agy-acp.yml",
+    "go.mod",
+    "go.sum",
+    "internal/**",
+    "package-lock.json",
+    "package.json",
+    "pi-packages/pi-agy-acp/**",
+    "tools/installer/internal/antigravitycfg/**",
+    "tools/loomux/**",
+]
+
+[[expected_jobs]]
 workflow = ".github/workflows/unit-pi-engram-memory.yml"
 jobs = ["pi-engram-memory / node"]
 paths = [

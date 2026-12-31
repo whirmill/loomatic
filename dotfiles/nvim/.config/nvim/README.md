@@ -72,9 +72,11 @@ lists (see [Language servers](../../../docs/bootstrap.md#language-servers)):
 - Python: `basedpyright` for types, hover and navigation (its import organizing
   off) and `ruff` for lint, formatting (conform's `ruff_format`) and import
   sorting (its code action); ruff's hover is off so the two do not repeat.
-- `ts_ls`, `html`, `cssls`, `eslint` (with the project's own ESLint), `jsonls`,
-  `yamlls`, `taplo`, `lua_ls`, `marksman`, `lemminx`, `bashls` (ShellCheck
-  diagnostics, shfmt formatting), `dockerls` and
+- `tsc` (TypeScript 7's own server, `tsc --lsp`: the project's TypeScript when
+  it is 7 or newer, else the pinned one, which reports the options TypeScript 7
+  removed in an older `tsconfig.json`), `html`, `cssls`, `eslint` (with the
+  project's own ESLint), `jsonls`, `yamlls`, `taplo`, `lua_ls`, `marksman`,
+  `lemminx`, `bashls` (ShellCheck diagnostics, shfmt formatting), `dockerls` and
   `docker_compose_language_service` (beside `yamlls` on `compose.yaml`,
   `docker-compose.yml` and their `compose.*.yaml` variants, which get the
   `yaml.docker-compose` filetype here).

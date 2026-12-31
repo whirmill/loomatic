@@ -61,11 +61,17 @@ var Detectors = []Detector{
 	row("pi", Structured, Window, "Google AI Ultra allowance", `reached today's .*?(?:allowance|limit)`, true),
 	row("pi", Structured, Window, "ChatGPT subscription usage limit",
 		`You have hit your ChatGPT usage limit|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded`, true),
+	// Pi's openai provider on its ChatGPT sign-in (#644): the Responses API's error body, as Pi words it
+	// ("OpenAI API error (429): {...}"); a rate limit there names no code here (a throttle).
+	row("pi", Structured, Window, "ChatGPT subscription usage limit", `"code"\s*:\s*"usage_(?:limit_reached|not_included)"`,
+		false),
 	row("pi", Structured, Monthly, "OpenCode usage limit", `Monthly usage limit reached`, true),
 	row("pi", Structured, Window, "OpenCode usage limit", `GoUsageLimitError|FreeUsageLimitError`, true),
 	row("pi", Structured, Window, "Z.ai plan usage limit (1308)", `"code"\s*:\s*"?1308(?:[^0-9]|$)`, false),
 	row("pi", Structured, Credit, "out of credits (402)",
 		`requires more credits|insufficient credits|^(?:Error:?\s*)?402\b|\b402 Payment Required\b`, true),
+	// pi-agy-acp's turn error is agy's own message (#648): its quota error as agy words it.
+	row("pi", Structured, Window, "Antigravity individual quota (agy acp)", `\bIndividual quota reached\b`, true),
 	row("pi", Structured, Window, "insufficient_quota", `insufficient_quota`, true),
 	row("pi", Structured, Window, "quota exceeded", `quota exceeded`, true),
 	row("agy", Screen, Window, "Antigravity individual quota", `^⚠\x{fe0f}?\s*Individual quota reached\b`, true),
@@ -93,6 +99,9 @@ func SourceOf(record *jsonvalue.Object, detail string) string {
 	}
 	if kind, _ := record.Value("kind").(string); structuredOnRex[kind] && jsonvalue.Eq(record.Value("backend"), "rex") {
 		return Structured
+	}
+	if jsonvalue.Eq(record.Value("kind"), "pi") && piRecordStates(record, detail) {
+		return Structured // off Rex, only the lane's own failure record (#644): Pi's own error text, as on Rex
 	}
 	return ""
 }
@@ -136,8 +145,8 @@ func RouteKey(kind, model string) string {
 	return kind
 }
 
-// knownRoles are the roles a command may name here: the routing table's and the built-in ones (the built-in ones alone
-// without a table, or with one that cannot be read).
+// knownRoles are the roles a command may name here: the routing table's and the explicit-only anchors it does not
+// declare (the built-in ones without a table, or with one that cannot be read).
 func knownRoles() []string {
 	path := TablePath()
 	if !isFile(path) {
@@ -147,7 +156,7 @@ func knownRoles() []string {
 	if err != nil {
 		return Roles
 	}
-	return chains.Known()
+	return append(append([]string{}, chains.Order...), chains.Undeclared("")...)
 }
 
 // SplitKey is a key's (kind, model); a LaneError for a kind that is not a harness.
@@ -484,6 +493,9 @@ var resetTemplates = []resetTemplate{
 	{"claude", Weekly, []string{Screen}, regexp.MustCompile(`^You've hit your weekly limit · resets ` + claudeMonth +
 		claudeClock + `$`), readDateClock, 8 * 86_400,
 		"observed in Claude Code's /usage (the owner's screenshots, #480), not yet in a quota error"},
+	{"pi", Window, []string{Structured}, regexp.MustCompile(`^You have hit your ChatGPT usage limit(?: \([a-z0-9 _-]{1,40} ` +
+		`plan\))?\. Try again in ~([0-9]{1,5}) min\.$`), readPiMinutes, 8 * 86_400,
+		"Pi 1.12.0's own wording of a Codex usage-limit error (pi-ai openai-codex-responses.js, parseErrorResponse; #644)"},
 }
 
 // leadGlyphs are each harness's mark before its error text: the template reads the text after it.

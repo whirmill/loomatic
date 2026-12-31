@@ -38,22 +38,44 @@
 # Backends: sandbox-exec (macOS/Seatbelt), bwrap (Linux/bubblewrap).
 set -euo pipefail
 
-RW_DIRS=(); NETWORK=0; TEMP_HOME=0; DRY=0; TRUST_HOME=0
+RW_DIRS=()
+NETWORK=0
+TEMP_HOME=0
+DRY=0
+TRUST_HOME=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --rw)         RW_DIRS+=("$2"); shift 2;;
-    --ro-home)    shift;;
-    --temp-home)  TEMP_HOME=1; shift;;
-    --trust-home) TRUST_HOME=1; shift;;
-    --no-network) NETWORK=0; shift;;
-    --network)    NETWORK=1; shift;;
-    --dry-run)    DRY=1; shift;;
-    --)           shift; break;;
-    -h|--help)    sed -n '2,/^# Backends:/p' "$0"; exit 0;;
-    *)            break;;
+    --rw)
+      RW_DIRS+=("$2"); shift 2
+      ;;
+    --ro-home) shift ;;
+    --temp-home)
+      TEMP_HOME=1; shift
+      ;;
+    --trust-home)
+      TRUST_HOME=1; shift
+      ;;
+    --no-network)
+      NETWORK=0; shift
+      ;;
+    --network)
+      NETWORK=1; shift
+      ;;
+    --dry-run)
+      DRY=1; shift
+      ;;
+    --)
+      shift; break
+      ;;
+    -h | --help)
+      sed -n '2,/^# Backends:/p' "$0"; exit 0
+      ;;
+    *) break ;;
   esac
 done
-[ $# -gt 0 ] || { echo "safe-run: no command given" >&2; exit 2; }
+[ $# -gt 0 ] || {
+  echo "safe-run: no command given" >&2; exit 2
+}
 
 [ ${#RW_DIRS[@]} -gt 0 ] || RW_DIRS=("$PWD")
 
@@ -64,10 +86,10 @@ done
 sbpl_path_ok() {
   # shellcheck disable=SC1003  # '\' is a literal backslash, not an escaped quote
   case "$1" in
-    *'"'*|*'\'*) return 1 ;;
+    *'"'* | *'\'*) return 1 ;;
   esac
   case "$1" in
-    *$'\n'*|*$'\r'*) return 1 ;;
+    *$'\n'* | *$'\r'*) return 1 ;;
   esac
   return 0
 }
@@ -101,7 +123,7 @@ fi
 # (/tmp is a symlink to /private/tmp on macOS). Filters must be canonicalized.
 canon() {
   [ -e "$1" ] || return 1
-  ( cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")" )
+  (cd "$(dirname "$1")" 2>/dev/null && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")")
 }
 
 # The real path of an existing $1, its own symlink resolved too (canon resolves
@@ -109,10 +131,13 @@ canon() {
 # ~/.ssh or ~/.netrc is denied only through its target (system review carbon-b F9).
 resolved() {
   [ -e "$1" ] || return 1
-  if [ -d "$1" ]; then ( cd "$1" 2>/dev/null && pwd -P ); return; fi
+  if [ -d "$1" ]; then
+    (cd "$1" 2>/dev/null && pwd -P); return
+  fi
   local p="$1" t n=0
   while [ -L "$p" ]; do
-    n=$((n + 1)); [ "$n" -le 40 ] || return 1
+    n=$((n + 1))
+    [ "$n" -le 40 ] || return 1
     t="$(readlink "$p")" || return 1
     case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
   done
@@ -137,10 +162,10 @@ if [ "$TRUST_HOME" = 0 ] && [ -n "${HOME:-}" ]; then
   # sign-in, the Vast, Colab and Hugging Face tokens). Each one as named under $HOME
   # and, when it is a symlink, its real target as well.
   for rel in .ssh .gnupg Library/Keychains .aws .netrc .config/gh .config/glab-cli \
-             .config/zsh/secrets.zsh .kube .azure .docker/config.json .pi/agent/auth.json \
-             .codex/auth.json .claude/.credentials.json .claude.json .gemini/oauth_creds.json \
-             .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli \
-             .cache/huggingface/token .cache/huggingface/stored_tokens; do
+    .config/zsh/secrets.zsh .kube .azure .docker/config.json .pi/agent/auth.json \
+    .codex/auth.json .claude/.credentials.json .claude.json .gemini/oauth_creds.json \
+    .gemini/google_accounts.json .config/vastai .vast_api_key .config/colab-cli \
+    .cache/huggingface/token .cache/huggingface/stored_tokens; do
     c="$(canon "$HOME/$rel" 2>/dev/null || true)"
     [ -n "$c" ] || continue
     add_deny "$c"
@@ -178,8 +203,8 @@ if [ "$os" = "Darwin" ]; then
 else
   # bubblewrap: read-only root, writable listed dirs, private /tmp, optional net.
   CMD=(bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp
-       --bind "$TMPDIR_PRIV" "$TMPDIR_PRIV"
-       --die-with-parent --new-session)
+    --bind "$TMPDIR_PRIV" "$TMPDIR_PRIV"
+    --die-with-parent --new-session)
   for d in "${RW_DIRS[@]}"; do CMD+=(--bind "$d" "$d"); done
   # Mask secret paths. NOTE: unverified — no bwrap on the dev machine.
   for d in ${SECRET_DENIES[@]+"${SECRET_DENIES[@]}"}; do
@@ -190,7 +215,10 @@ else
   CMD+=("${ENV_PREFIX[@]}" "$@")
 fi
 
-if [ "$DRY" = 1 ]; then printf '%q ' "${CMD[@]}"; printf '\n'; exit 0; fi
+if [ "$DRY" = 1 ]; then
+  printf '%q ' "${CMD[@]}"
+  printf '\n'; exit 0
+fi
 
 # Run in the BACKGROUND and wait, so a signal delivered to THIS process is acted on
 # immediately. Bash defers trap handling while a foreground child runs, so a direct

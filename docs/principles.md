@@ -267,6 +267,16 @@ Claude Code can give a review to a Codex lane; the review runs in a pane you can
 its findings come back as a file the coordinator checks; a behavioral or risky change gets such a read-only
 reviewer of another vendor ([principle 8](#8-tested-changes-and-cross-vendor-review)).
 
+**What: a first-party ACP client is no API bridge** (owner decision, 2026-12-31, #648). Loomatic's own Pi package
+`pi-agy-acp` drives the unmodified `agy` binary through its Agent Client Protocol server (`agy acp --stdio`, a child
+process on stdio): agy runs its own agent loop, tools, permissions and login, in a private `--gemini-dir` with
+`useG1Credits: false` and Loomatic's PreToolUse guards (root-only, lane guard) in its `hooks.json`; Pi only sends the
+turn's prompt and shows what agy streams back. It proxies no model, reads, extracts or reuses no token or credential,
+opens no port and runs no harness for another harness's agent loop, so it is no API bridge. Still banned: a model proxy
+(a harness's CLI or login used as the model of another agent loop, Pi's tools included), token extraction or reuse
+outside the harness that owns it, and any bridge between harnesses over a shared port. A harness's headless one-shot
+mode stays no delegation ([delegation and review](#3-root-sessions-only-rex-and-herdr-are-peers), #370).
+
 **What: the advisor, and two panes you choose** (owner decision, #470). An *advisor* root or lane (`lane start
 --role advisor`, or the root the user tells to advise) thinks with the owner, advises the coordinator and relays the
 owner's decisions, quoted, and, only on the owner's explicit request in a turn they started, a message to the
@@ -312,6 +322,10 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 - Native subagents and agent teams in every harness, custom schedulers and API bridges between harnesses (named
   in the contract). The written record keeps the rule and the reasons above, not a separate comparison with each
   native feature.
+- For `pi-agy-acp` (#648): third-party ACP or CLI-backed Pi providers (large, single-maintainer, and some run read
+  tools twice or fake the mutating ones), Pi's tools offered to agy's model (a model proxy, banned above), and the
+  permission requests alone as the lane guard (agy asks none for its subagent tools: the PreToolUse hooks are the
+  guard).
 - For the advisor (#470): a `read`-class role named `advisor` (the code keys on the class, never the name, and an
   advisor needs its own brief, checkpoint kind, watch, no `--close-on-done` and no placement); a decision log beside
   the result file (the checkpoint log is already append-only, timed and forwarded); a relayed decision as full
@@ -373,6 +387,10 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   (`tools/installer/internal/billing`), checked by `tools/installer/internal/codexcfg/render_test.go`,
   `tools/installer/internal/app/billing_test.go` and the Go `check_codex_agents.py`; `tests/repo/codex_sources_test.go` (the Go `check_codex_agents.py`) checks that the contract says so.
 - Pi: no subagent package (`tools/installer/internal/app/pi_test.go`).
+- The first-party ACP client (#648): the contract keeps "API bridges" banned, unchanged (zero contract bytes), and
+  `tests/repo/root_contracts_test.go` checks that this document and `AGENTS.md` name `pi-agy-acp` as no API bridge and
+  keep the model proxy banned; the package's own guards (its private dir's root-only and lane-guard hooks, the
+  antigravity component's matchers) are tested in `pi-packages/pi-agy-acp/test/test_pi_agy_acp.mjs`.
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
   native workflows' (`run_workflow`), with a grouped, anchored matcher (`tools/installer/internal/antigravitycfg`, checked in
@@ -429,7 +447,9 @@ model, provider, harness or effort on its own: a lane reports `RESULT: BLOCKED` 
 The one exception is a fallback route you declared yourself (below).
 Claude Code, Codex and Antigravity run on the subscription you signed in to in that vendor's CLI. Pi uses only
 the subscription sign-ins Pi itself offers (today Google AI Ultra and ChatGPT's Codex service, see
-[Pi](pi-harness.md)) and otherwise pay-per-use providers you configure. A sign-in is never copied from one
+[Pi](pi-harness.md)), Antigravity's own sign-in through `pi-agy-acp` (`agy-acp`, agy's login with `useG1Credits:
+false`: [principle 3](#3-root-sessions-only-rex-and-herdr-are-peers), #648) and otherwise pay-per-use providers you
+configure. A sign-in is never copied from one
 harness into another: your Claude subscription stays in Claude Code, and Pi's sign-ins are independent of it.
 
 **Why.** Your accounts and money are yours. A silent fallback would also change the quality of the work
@@ -785,6 +805,16 @@ coverage check. The reason for the rule stands (errors correlated within a model
 its own family's output); the exception trades it, only when no cross-vendor subscription route is left, for neither
 blocking the review nor paying per use for it.
 
+*Explicit panel seat (owner, 2026-12-30; #645).* When the owner asks for a complete panel, one reviewer per vendor, the
+authors' vendor has a seat too: `lane start --role review --panel-vendor <vendor>` takes that vendor's subscription
+routes of the role's own chain and no other. It adds an opinion and satisfies nothing by itself. A completed seat of a
+vendor outside all the author vendors is an independent review: a substantive `RESULT: done` that names the verified
+commit, read on a clean checkout, from the assigned, current generation of the lane, and verified by the coordinator. A
+same-vendor seat, an absent, wrong-commit or stale result, and a same-vendor fallback's result never count as that
+independent review (the exception above lets the fallback stand in for it; it does not make it one). The coordinator reports every vendor the owner asked for, an unavailable or blocked seat as such.
+This stays a disclosure: no code claims a panel is complete, and the coverage check and the same-vendor fallback are
+unchanged.
+
 **Why.** A test that fails without the change proves the change does something and keeps it from silently
 regressing. A reviewer of another vendor reads the change and its test without the implementer's blind spots,
 so a test that encodes a wrong reading of the issue is caught there. A mutation shows that a replaced or merged
@@ -824,7 +854,9 @@ test can still fail where the change itself does not show it.
   `same_vendor_fallback = true` (review-class subscription entries only, else the table is refused) of the authors'
   vendor is deferred, not skipped, after every other subscription entry and before the metered ones; pinned paths and
   the coverage check ignore the flag, and a forwarded start accepts such a route only when the coordinator's walk took
-  it as the fallback (`tools/loomux/internal/lane/samevendor_test.go`, on Herdr and Rex).
+  it as the fallback (`tools/loomux/internal/lane/samevendor_test.go`, on Herdr and Rex). A panel seat takes only its
+  vendor's subscription entries, says when it is a same-vendor one (start, status, brief and result) and is never
+  forwarded, placed or rerouted (`tools/loomux/internal/lane/panel_test.go`, on Herdr and Rex).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

@@ -99,6 +99,18 @@ func (p *parsed) dispatch(command string) (int, error) {
 		}
 		return 0, QuotaMain(p.quota)
 	case "route":
+		if p.piAliases {
+			if p.routeRoleArg.Given() || p.routeSummary {
+				return 0, argError("--pi-aliases takes no role and no --summary: the aliases are the table's [billing]")
+			}
+			return 0, PiAliasesMain()
+		}
+		if p.routeSummary {
+			if p.asJSON {
+				return 0, argError("--summary and --json exclude each other: --json already carries each role's class and about")
+			}
+			return 0, RouteSummary(p.role, p.routeRoleArg.Given())
+		}
 		return 0, RouteMain(p.role, p.routeRoleArg.Given(), p.asJSON)
 	case "read":
 		if p.linesOpt.Given() && p.lines <= 0 {
@@ -248,6 +260,7 @@ func (p *parsed) startArgs() *StartArgs {
 	args.Role, args.HasRole = p.role, p.roleOpt.Given()
 	args.Model, args.HasModel = p.model, p.modelOpt.Given()
 	args.Effort, args.HasEffort = p.effort, p.effortOpt.Given()
+	args.PanelVendor, args.HasPanelVendor = p.panelVendor, p.panelVendorOpt.Given()
 	if p.routeOpt.Given() {
 		route := p.route
 		args.Route = &route
@@ -275,6 +288,9 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 			ForwardResult.Set("created", false)
 		}
 	}()
+	if err := panelStart(args); err != nil {
+		return 0, err
+	}
 	if args.Machine != "" || Forwarded != nil {
 		from := ""
 		if Forwarded != nil {
@@ -349,7 +365,7 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 		}
 		args.RoutePlan = plan
 		kind, model := args.Kind, args.Model
-		if plan != nil { // an explicit --model is on entry 1; the table's own routes were checked at load
+		if plan != nil { // an explicit --model is on the primary; the table's own routes were checked at load
 			kind, model = plan.Primary().Kind, plan.Primary().Model
 		}
 		if err := orchestratorRefusal("lane start "+args.Name, kind, model); err != nil {

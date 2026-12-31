@@ -40,7 +40,7 @@ You open the sessions: a harness's own session is what is tested, so no lane and
    repository, and the next run replaces them.
 6. In the bump's pull request, write one line per harness: its version, the date, passed or failed, and what failed.
 
-Each test starts one `editor` lane by the machine's routing table and runs [worker.md](worker.md) in it, so it uses the
+Each test starts one `patch` lane by the machine's routing table and runs [worker.md](worker.md) in it, so it uses the
 quota of the harness and of that route. Codex, Pi and Antigravity take a few minutes, Claude Code under two hours:
 its long idle is 64 minutes of [worker-idle.md](worker-idle.md), and [worker-resume.md](worker-resume.md) writes its result
 while the session is closed.

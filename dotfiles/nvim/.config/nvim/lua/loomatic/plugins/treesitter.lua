@@ -1,21 +1,22 @@
 return {
   {
-    'nvim-treesitter',
-    url = 'https://github.com/neovim-treesitter/nvim-treesitter.git',
-    name = 'nvim-treesitter',
+    -- Its own name, so its own clone: a home that still has the archived fork's clone (named nvim-treesitter) gets this
+    -- one at the locked commit on the next start, after a configuration-only sync too; `:Lazy sync` removes the fork's.
+    url = 'https://github.com/nvim-treesitter/nvim-treesitter.git',
+    name = 'nvim-treesitter-upstream',
     branch = 'main',
     lazy = false,
     build = ':TSUpdate',
-    dependencies = { 'neovim-treesitter/treesitter-parser-registry' },
     config = function()
       require('loomatic.treesitter').setup()
     end,
   },
   {
+    -- No dependency on the plugin above: it only needs Neovim's parsers, and lazy.nvim would fail the first file opened
+    -- while that one is not installed.
     'nvim-treesitter/nvim-treesitter-textobjects',
     branch = 'main',
     event = { 'BufReadPost', 'BufNewFile' },
-    dependencies = 'nvim-treesitter',
     config = function()
       require('nvim-treesitter-textobjects').setup {
         select = {

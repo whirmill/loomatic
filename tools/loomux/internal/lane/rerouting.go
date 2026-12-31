@@ -154,6 +154,10 @@ func (p *parsed) reroute() (int, error) {
 		return 0, Fail("%s was started from %s: its coordinator reroutes it there (%s reroute %s); nothing was done", name,
 			jsonvalue.Str(record.Value("coordinator_machine")), Tool, name)
 	}
+	if seat := PanelSeatOf(record); seat != nil {
+		return 0, Fail("%s is a panel seat of vendor %s, never rerouted: %s; nothing was done", name,
+			orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
+	}
 	role, _ := record.Value("role").(string)
 	if role == "" {
 		return 0, Fail("%s was started without --role: no route chain to walk on; close it and start the work again "+

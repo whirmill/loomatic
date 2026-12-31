@@ -859,6 +859,27 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   coordinator's walk took it as the fallback (`same_vendor_fallback: true`, routed, no explicit flag, no pin), and
   never on `--resume` or a metered route whatever the envelope says; it refuses it otherwise. `lane route` shows the
   flag on the entry.
+- **The panel seat (owner, 2026-12-30; #645).** Only when the owner asks for a reviewer of each vendor: one `lane start
+  <name> --role review --for … | --author … --panel-vendor <anthropic|google|openai>` per vendor, the authors' included.
+  - *Candidates:* that vendor's subscription entries of the role's chain, in chain order; the first is the seat's
+    primary. The authors' skip and the same-vendor fallback's order do not apply (a flagged entry is an ordinary
+    candidate). With none, or each one skipped, the start is refused: `no available subscription route of vendor V in
+    role R`. An entry that is metered by the time it starts is refused, `metered = "allow"` included.
+  - *Walk and pins:* the walk skips a candidate as any walk does, and a sole candidate under a quota marker is refused.
+    `--route N` (one of the candidates) and `--no-fallback` (the primary) pin the seat. `--kind`, `--model`, `--effort`
+    and `--resume` are refused.
+  - *Local:* the seat runs on the coordinator's machine: `--panel-vendor` implies `--local`, is refused with `--machine`
+    and in a forwarded start.
+  - *Shown:* the start prints `panel seat V: route i/n` (the full chain's numbers; `(--route N)` or `(--no-fallback)`
+    when pinned), `FALLBACK within V` only after an automatic skip, and for an author's vendor `NOTE: same-vendor panel
+    seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
+    `route` (`index`, `of`, `skipped`, `by` when pinned, `panel_primary`) and `panel_seat: {vendor, same_vendor}`, which
+    `lane status --json` shows.
+  - *Restart:* `lane reroute` refuses a seat, and its quota outcome says so: close it and start a new seat with
+    `--panel-vendor V`.
+  - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
+    same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
+    vendor asked for, with the seats that were unavailable or blocked.
 
 ### Second opinion
 
@@ -917,15 +938,19 @@ alone whenever the chain has a Pi route, whatever route 1's kind (its effort tha
 explicit override, which `metered = "listed"` refuses), metered and reported, under the billing checks (`metered`,
 `max_effort`). A bare `--model <listed review model>` is refused naming `--kind pi --model`, a chain without a Pi route
 refuses both forms, and anything else is refused too, each naming `lane route review` (#370). `lane route
-[<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now. Refused before
+[<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now; `lane route [<role>]
+--summary` only [the roles](#roles-and-classes). Refused before
 anything is created: an unknown role, a missing table or entry, an unknown key, a bad chain, a `pi` route without a
 model, an unlisted metered fallback, a metered entry before a subscription one, an agy model whose name contains
 `orchestrator` (it switches models inside a session; refused for an explicit `--model` and a forwarded start too), an
 effort above `max_effort`. Roles without a route start with explicit flags.
 
+The roles of the [example table](../tools/loomux/routing.example.toml):
+
 | Role | What the lane does |
 |---|---|
-| `writer` | code, docs and the tests of its change in its own worktree, within its write scope |
+| `patch`, `dev`, `deep` | code, docs and the tests of its change in its own worktree, within its write scope: the [write tiers](#choosing-a-write-role) |
+| `writer` | an alias of `dev`, for callers that still name it: prefer `dev` |
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`) |
 | `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
 | `coordinator` | a [coordinator lane](#coordinator-lanes) |
@@ -936,8 +961,12 @@ effort above `max_effort`. Roles without a route start with explicit flags.
 Roles are routing-table data (#415): every `[roles.<name>]` of the machine's table is a role (its name
 `[a-z][a-z0-9-]*`, never a harness's: `lane quota mark <role|key>` must tell them apart), so a machine can define,
 say, `engineer`, `builder`, `editor`, `audit`, `research` and `ops`. Each declares `class` and an optional one-line
-`about`; `lane route` (no argument) lists the roles with both, and `lane brief` writes `Role: <name> (<class>)` in the
-header. The code keys its behavior on the class, never on a role's name:
+`about`; `lane route` (no argument) lists the roles with both, and `lane route --summary` prints that list alone, grouped
+by class (`coordinator`, `write`, `read`, `review`, `advise`, in that order), with `coordinator` and `advisor` as
+explicit-only lines when the table does not declare them (`lane route <role> --summary`: that role's line; without a table: those two and `no write tiers
+configured`; `--summary --json` is refused, `--json` has both fields already). `lane brief` writes `Role: <name>
+(<class>)` in the header and the `about` on its own line, `Role about: <about>` (none: no line). The code keys its
+behavior on the class, never on a role's name:
 
 | Class | What lane does with a role of it |
 |---|---|
@@ -954,7 +983,16 @@ header. The code keys its behavior on the class, never on a role's name:
 - **Anchors.** Contracts, hooks and tests name three roles: `coordinator` is of class `coordinator` and the only role of
   it, `advisor` likewise of class `advise`, and `review`, when present, is of class `review`. A table that breaks any of them, names an unknown class, gives
   another role no class, or an `about` that is no one-line string is refused when it loads.
-- **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
+- **`--role <name>`** takes a role the table declares, or an explicit-only anchor (`coordinator`, `advisor`) it does not;
+  any other name, an undeclared `writer`, `review` or `ops` included, is refused before anything is created, listing the
+  declared roles with their class and `about` (#643). `lane route <role>` and `lane quota mark <role>` know the same
+  roles. Without a table the built-in names are known and a start says that it needs one. `[[billing.listed]]` may still
+  name a built-in role the table does not declare.
+- **A role's `about` is descriptive only** and authorizes nothing. A start records it as the table has it then
+  (`role_about`, one line of at most 300 characters), so a later edit of the table does not change a lane's brief, and a
+  `reroute` resends the brief file it had. A start on another machine carries the caller's text, which is what its brief
+  there shows, whatever that machine's table says or lacks; a machine whose `lane` is older ignores the field, and its
+  briefs name the role and class alone.
 - **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
   with `lane route` (the new binary lists the roles with their classes), then sync the overlay's table and check each
   new role with `lane route <role>`. `installer/sync` validates an overlay `routing.toml` with the
@@ -963,7 +1001,7 @@ header. The code keys its behavior on the class, never on a role's name:
   overlay first, then the binary.
 
 ```sh
-lane start <slug> --role writer --cwd <repo> --wt-branch <type>/<slug>
+lane start <slug> --role dev --cwd <repo> --wt-branch <type>/<slug>
 lane brief <slug> --task <task.md> --writes <scope> --skill implementation --check "<cmd>"
 lane send <slug> --brief --timeout-min 45
 ```
@@ -978,6 +1016,22 @@ triage (a "flake" counts once the coordinator confirms it), issue drafts in the 
 infrastructure and docs, never a behavioral change's tests. Never: syncs, installs, services, removals, Docker, kube,
 watching lanes, contracts, skills, hooks, auth code, product logic, pins, merge, finish, force. One-shot; `RESULT:
 BLOCKED` on a decision or an unexpected state.
+
+### Choosing a write role
+
+Read `lane route --summary` before the first delegation of a session. A table can declare several write roles as tiers,
+each `about` beginning with its label: `LIGHT`, `DEFAULT` or `ESCALATION ONLY`, then ` — ` and what it is for. Unless the
+user selects otherwise:
+
+1. a concrete high-risk trigger (authentication, secrets, cryptography, concurrency or locking, a schema or data
+   migration, a fail-closed guard, production, billing or CI permissions), even for one line: the `ESCALATION ONLY` role.
+   A flaky test, a failed login or a vague brief is no trigger;
+2. a mechanical or known-cause bounded edit that is easy to verify (docs, configuration, renames, fixtures): `LIGHT`;
+3. anything else: `DEFAULT`.
+
+The rule holds only when each label is on exactly one write role; otherwise follow the local guidance (the `about` texts,
+the user). The labels are for the people and coordinators who read them: no code reads one, and none ever chooses a
+model, a provider or a paid route by itself.
 
 ### Billing settings
 
@@ -994,8 +1048,9 @@ provider = "<provider>"
 model = "<model>"
 ```
 
-- A **metered** route is a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`); `claude`,
-  `codex` and `agy` run on their CLI's subscription login.
+- A **metered** route is a Pi provider outside `PI_SUBSCRIPTIONS` (`google-ai-ultra`, `openai-codex`, `agy-acp`:
+  [pi-agy-acp](pi-agy-acp.md), on agy's login), unless the table makes it a subscription one (an alias, an opted-in
+  OAuth provider: below); `claude`, `codex` and `agy` run on their CLI's subscription login.
 - `routing.check_billing` checks every attempted route before its login (chain entries, explicit flags, `--resume`; the
   same defaults without a table) and refuses, creating nothing: a Pi model without `<provider>/<model>`, an unknown
   effort or one above `max_effort` (a Pi `:<thinking>` suffix too), and a metered route unless allowed (`listed`: only a
@@ -1004,6 +1059,70 @@ model = "<model>"
   route`), never an explicit `--kind` start.
 - A metered chain entry after the first must be listed for its role, or the table is refused when it loads. Metered
   entries go last: one before a subscription entry refuses the table too. Set a credit limit on every metered key.
+
+#### More OpenAI subscriptions on Pi (#644)
+
+```toml
+[billing]
+pi_oauth_subscriptions = ["openai"]   # Pi's openai on its "Sign in with ChatGPT" (OAuth) is a subscription route
+
+[billing.pi_aliases]                  # another login of OpenAI's subscription provider, one per account
+openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)*$; the target is openai-codex only
+```
+
+- An alias route (`pi openai-codex-alt/<model>`) and, with the opt-in, a `pi openai/<model>` route are subscription
+  routes wherever billing is classified: one classifier (`MeteredRoute`), each chain entry classified once when its
+  table loads, a start's check on its one billing snapshot (Plan's, or a forwarded start's own, read once there). A
+  provider named like an alias that the deciding table does not declare is refused in every `metered` mode, never
+  billed as a metered route; without the opt-in `openai` stays metered (its API key, `OPENAI_API_KEY`, is billed per
+  use). Each host's own table decides: the origin's check before a placed start or reroute, the executing host's at
+  its login check; every host that runs such a route declares it (each holds its own login).
+- Login check, on the executing host: never `pi auth check` (it loads no extension, and for openai it would pass on an
+  API key). loomux reads only the `type` of that provider's credential in Pi's `auth.json`
+  (`$PI_CODING_AGENT_DIR`, else `~/.pi/agent`; a symlink followed to a regular file, a BOM stripped, a file Pi is
+  rewriting read again for about a second): `oauth` passes; no file or no entry is `login_failed` (the walk moves on);
+  another type or an unreadable file is a configuration refusal (the walk stops). No token is refreshed or checked: an
+  expired or revoked token shows when the lane starts.
+- Pi side (pi-loomatic-core's `pi-aliases.ts`): the aliases come from `lane route --pi-aliases` (the alias map alone,
+  `[billing]` alone checked, `{}` without a table) with a 2 s bound; on any failure none is registered. Each alias is a
+  clone of Pi's built-in `openai-codex` provider (its catalog, transport and OAuth sign-in, no API key). A lane on such a
+  route gets its admitted route (`LOOMATIC_LANE_PI_ROUTE`) and is held to it three times: the extension factory (alias
+  declared, no built-in or `models.json` provider of its name, the model exactly in the catalog, an effort the model
+  takes as is, no `--api-key`; for openai the stored credential an OAuth one, and `OPENAI_API_KEY` dropped from Pi's
+  environment) refuses before Pi is ready; `session_start` checks the session's model, thinking level (within
+  `max_effort` when the route names none) and that the provider is the extension's; the provider's stream wrapper
+  checks every request (provider, exact model, api, base URL, an effort never above the admitted one, no API key) and
+  sends nothing on a mismatch. In an openai lane the extension replaces Pi's openai with an OAuth-only clone. The
+  wrapper calls the built-in transport with the built-in provider's id, whose tool-call ids Pi keeps across a model
+  switch. A lane on such a route serves its admitted provider alone (no other alias); a root session registers every
+  alias (its `/login` and its use).
+- `OPENAI_API_KEY` on an opted-in openai route: `lane start` unsets it before Pi starts, on both backends (Herdr's pane
+  shell after the lane's exports, since its login shell sourced the user's secrets; Rex's runner before it starts the
+  harness), because Pi's model runtime reads it before any extension runs; the extension drops it again.
+- A refusal writes the lane's failure record with class `configuration`; `lane start` reports it as a configuration
+  refusal on both backends (rolled back, never a success, a login failure, a quota or a walk).
+- Failure record, every Pi lane: `.meta/pi-failure.json` (0600, atomic; generation, attempt, route, class, the
+  provider's `code` and `resets_at` when it gave them, Pi's message with credential shapes redacted and capped; error
+  codes and paths kept), written on a turn that ends in an error and cleared, its evidence included, at the next one.
+  The evidence is the turn's last HTTP answer's (a retry's replaces the earlier ones', a 2xx one clears them), read
+  from a bounded clone in the background (16 KiB, 2 s) so the response is never held back; a lane off a subscription
+  route has its built-in `openai-codex` instrumented for this evidence only (same provider, auth and billing; not when
+  `models.json` redefines it). The lane engine takes a record only for the lane's own route (provider/model, its
+  thinking suffix stripped; a configuration refusal whatever its route). Herdr reports it as the settled lane's failure (its state carries no Pi
+  error text), as Rex reports its root record; a tracker ignores one written before its send. Its typed class decides
+  first: a rate-limit code (or a bare 429) is a throttle, never quota, though Pi words it as a usage limit; a
+  usage-limit code is the route's quota, its `resets_at` the marker's expiry, else Pi's "Try again in ~N min.";
+  `usage_not_included` (the plan lacks the model) holds that route alone until cleared, never the account's other
+  models. Every hold is per route (`pi/<provider>/<model>`).
+- Rollout, in this order: (1) the promoted binary and the matching Pi package on every host (required: an older
+  `lane` refuses the new `[billing]` keys, and the installer's routing check stops that host's sync); (2) the owner
+  signs in on each host inside an interactive Pi session with pi-loomatic-core loaded: `/login openai-codex-alt`, and
+  `/login openai` choosing "Sign in with ChatGPT" (over SSH, the manual or device path); (3) a two-turn tool-call
+  spike on the alias, over WebSocket and with `transport: "sse"`; (4) the overlay with the new keys, checked on a
+  scratch copy by `lane route --json` on every host and by `installer/sync verify`; the OpenAI routes move to Pi,
+  their entries before the remaining Codex CLI ones (an overlay convention, no table rule). Rollback: revert the
+  overlay first, then the binary.
+- #646 (retiring the Codex CLI routes) waits on the owner's pass verdict of the trial on these routes.
 
 **Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
 "claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method
@@ -1122,8 +1241,9 @@ effort = "high"
   past is no spent limit, one beyond its own window (plus 2 min) is inconsistent. A snapshot counts only whole: one
   window or bucket that cannot be read or is inconsistent voids the others' resets (never held only until a shorter
   one). The same limits, or the same hold until cleared, are set on the routing table's other agy routes whose model
-  the same group lists (`shared_from` names the failed route): agy's own description says a group's models share its
-  buckets. A source **missing or unreadable** (no session recorded, no
+  the same group lists, `pi` routes on `agy-acp/<model>` included (`shared_from` names the failed route): agy's own
+  description says a group's models share its buckets. A `pi` lane on `agy-acp/<model>` ([pi-agy-acp](pi-agy-acp.md),
+  #648) has agy's source for its agy model. A source **missing or unreadable** (no session recorded, no
   `rate_limits` in it, a session file of another session, agy not on PATH, a failed or unexpected `agy usage --json` or
   `agy models`, a model no group lists, a lane without `--model`; Claude's record missing, of another start, without
   a spent window, or a window without a numeric `used_percentage` and `resets_at`) leaves the message to the templates above; a source
@@ -1141,8 +1261,8 @@ effort = "high"
     no record, and its resets come from its message only. That a spent window reads `used_percentage` 100 is Claude
     Code's documented range (0 to 100), not yet seen in a recorded quota failure: a record that shows less leaves the
     message to the templates. Its separate weekly Fable bucket appears in no structured source.
-  - **Pi**: no provider of Pi's records a structured usage source lane can read without a new tool; its quota errors
-    state no reset in a listed form and hold until cleared.
+  - **Pi**: no provider of Pi's records a structured usage source lane can read without a new tool (but `agy-acp`,
+    above: agy's); its quota errors state no reset in a listed form and hold until cleared.
   - **Codex**: a seat whose session records no `rate_limits` (the owner: not every plan's), and a failure before
     Codex recorded a snapshot showing the spent window (its latest snapshot then shows none spent: held until
     cleared). Codex's routes keep one marker each: nothing in `rate_limits` proves which models share its
@@ -1158,7 +1278,8 @@ effort = "high"
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
   N`) and resends the brief with a note (kept as `brief_note` until a new brief; a writer is told its worktree is kept).
   The brief's result file must not exist yet: move it aside first. It arms no wait: arm the printed one. A lane on its
-  last entry gets no reroute: the next route is the coordinator's choice.
+  last entry gets no reroute: the next route is the coordinator's choice. Nor does a panel seat (#645): close it and
+  start a new one.
 
 ## 8. Coordinators
 
@@ -1717,8 +1838,9 @@ unread` and `not told yet:` from them.
 
 `events.jsonl` in each machine's lane state directory (rotated once to `events.jsonl.1`) has one JSON line per start,
 send, armed wait or watch, delivered outcome and close of a lane there (time, target, send ID, caller, outcome, result
-digest, checkpoint kind, delivery latency, `forced`), never a body, brief or prompt: evidence, not authority. Run this
-on the lane's machine (`ssh <machine>` for a `--machine` lane); times are UTC.
+digest, checkpoint kind, delivery latency, `forced`; a start's `role`, none without `--role`, and `generation`, the
+lane's start identity, #643), never a body, brief or prompt: evidence, not authority. Run this on the lane's machine
+(`ssh <machine>` for a `--machine` lane); times are UTC.
 
 ```sh
 usage_log() ( # this machine's usage log, its rotation first
@@ -1740,10 +1862,46 @@ lane_starts() {
     inputs | fromjson? | objects | select(.ev == "start" and (.ts | strings // "" | startswith($day)))
     | [(.ts, .target, .kind, .backend, .caller | . // "" | tostring), if .forced then "forced" else "" end] | @tsv'
 }
+# Starts per role: cohort, role, count, the cohort's total. Then what the log cannot say, and the time it covers.
+lane_tally() {
+  usage_log | jq -nRr '
+    def tally($cohort; role): map(role | tostring) | length as $all | group_by(.)[] | [$cohort, .[0], length, $all];
+    def decision: .ev == "place" and (.placement | type) == "object";
+    def again: any(.placement.skipped[]?; .why | strings | startswith("created nothing"));
+    [inputs] as $lines | [$lines[] | fromjson? | objects] as $rows
+    | [$rows[] | select(decision)] as $placed
+    | [$rows[] | select(.ev == "start")] as $started
+    | (reduce ($rows[] | select(decision or .ev == "start")) as $row ({open: {}, lost: 0};
+        ($row.target | tostring) as $lane
+        | if $row.ev == "place" and .open[$lane] then .lost += 1 else . end
+        | .open[$lane] = ($row.ev == "place" and $row.placement.here? == true))
+      | .lost + ([.open[] | select(.)] | length)) as $lost
+    | ($placed | map(select(again | not)) | tally("placement"; .placement.role // "(no role)")),
+      ($started | tally("execution"; if .generation then .role // "(no role)" else "(not recorded)" end)),
+      ["missing", "placed here, no start row after it", $lost],
+      ["missing", "unreadable lines", ($lines | length) - ($rows | length)],
+      ["covers", ([$rows[].ts | strings] | min // "nothing", max // "")]
+    | @tsv'
+}
 ```
 
 `lane_timeline <lane>` prints time, event (`start`, `send`, `arm`, `outcome`, `deliver`, `announce`, `close`) and the
 other fields as `key=value`; `lane_starts 2026-12-17` a day's starts, `lane_starts | wc -l` today's count.
+
+`lane_tally` counts the starts per role in two cohorts, each with its own total:
+
+- **`placement`**: the decisions of [placement](#placement), logged on the machine that made them, wherever the
+  lane went. A start whose first machine created nothing is decided again (another `place` row) and counted once.
+- **`execution`**: the lanes started on this machine, whoever asked, logged once the pane is open and before the harness
+  starts; a `reroute` is another start. `(not recorded)` are rows from before `role` and `generation` were logged.
+
+A placed start is in both, so never add them up or divide one by the other: over several machines, run it on each and sum
+the placements with the placements, the executions with the executions. A start with no `[placement]` table, or
+forwarded with `--machine`, has no `place` row. `missing` counts a lane placed here with no `start` row after it (its
+start was refused or failed before its pane, or the row was lost) and the lines that are no JSON object; `covers` is the
+first and last time in the log and its one rotation: older rows are gone, so compare machines only over a time all of them
+cover. The counts say how often a role is chosen, not whether that was right or cheaper: no efficiency claim without the
+lanes' outcomes, retries and review results.
 
 ## 12. Backends
 

@@ -2,7 +2,7 @@
 
 Live test of the Loomatic lane event adapter for this harness, requested by the user. You are a root coordinator in Rex or Herdr; load the orchestration skill. Work in this checkout of the Loomatic repository and change no file of it.
 
-1. `lane start live-pi-w --role editor --cwd "$PWD" --local`
+1. `lane start live-pi-w --role patch --cwd "$PWD" --local`
 2. `lane brief live-pi-w --task docs/live-tests/worker.md --read-only`
 3. Send the brief with the `lane_wait` tool (lane live-pi-w, brief: true): the tool should answer that no wait is needed because your listener follows the lane.
 4. Then end your turn and arm nothing: no `lane wait`, no `lane watch`. The two events (a checkpoint, then the result about a minute later) must reach you by themselves.

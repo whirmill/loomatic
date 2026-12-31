@@ -109,11 +109,19 @@ func TestExpiryIsTheStatedResetElseUntilCleared(t *testing.T) {
 		t.Fatal("LANE_QUOTA_HOURS")
 	}
 	unsetenv(t, "LANE_QUOTA_HOURS")
-	for _, text := range []string{allowance, unexplained, chatgptLimit, "insufficient_quota. Resets in 2m",
-		"You have hit your ChatGPT usage limit. Try again in ~0 min.", "You have hit your ChatGPT usage limit. Try again in ~1500 min.",
+	for _, text := range []string{allowance, unexplained, "insufficient_quota. Resets in 2m",
 		"quota exceeded, resets in 45s", "quota exceeded, resets in 0m"} {
 		if until, how := Expiry("pi", Structured, text, now, Window); until != nil || how != "no reset time given: window, held until cleared" {
 			t.Errorf("%q: %v %q", text, until, how)
+		}
+	}
+	// Pi's own "Try again in ~N min." is a listed template (#644, the coordinator's decision of 2026-12-31): N minutes
+	// plus one (Pi rounds), the 5 min minimum kept.
+	for text, until := range map[string]float64{chatgptLimit: now + 43*60,
+		"You have hit your ChatGPT usage limit. Try again in ~0 min.":    now + 300,
+		"You have hit your ChatGPT usage limit. Try again in ~1500 min.": now + 1501*60} {
+		if got, _ := Expiry("pi", Structured, text, now, Window); got == nil || *got != until {
+			t.Errorf("%q: %v, want %v", text, got, until)
 		}
 	}
 }

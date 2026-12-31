@@ -36,7 +36,7 @@ local function setup_attach_handlers()
       end
 
       local function map(mode, lhs, rhs, desc)
-        vim.keymap.set(mode, lhs, rhs, { buffer = event.buf, desc = 'LSP: ' .. desc })
+        vim.keymap.set(mode, lhs, rhs, { buf = event.buf, desc = 'LSP: ' .. desc })
       end
 
       map('n', 'grn', vim.lsp.buf.rename, 'Rename')

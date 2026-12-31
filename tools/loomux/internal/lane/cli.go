@@ -54,6 +54,8 @@ type parsed struct {
 	kindOpt, roleOpt, modelOpt, effortOpt, resumeOpt, workspaceOpt, baseOpt *cli.Option
 	machineOpt, wtBranchOpt, routeOpt                                       *cli.Option
 	route                                                                   int
+	panelVendor                                                             string
+	panelVendorOpt                                                          *cli.Option
 	closeArgs                                                               CloseArgs
 	lane, rerouteReason, file, source, putName, text, checkpointKind, topic string
 	checkpointsKind                                                         string
@@ -61,7 +63,7 @@ type parsed struct {
 	rerouteRoute, lines                                                     int
 	linesOpt, rerouteReasonOpt, rerouteRouteOpt, fileOpt, putNameOpt        *cli.Option
 	textArg, routeRoleArg                                                   *cli.Positional
-	all, asJSON                                                             bool
+	all, asJSON, routeSummary                                               bool
 	brief                                                                   BriefArgs
 	briefResultOpt, branchOpt, forgeOpt, writesOpt, readOnlyOpt             *cli.Option
 	watch                                                                   WatchArgs
@@ -71,6 +73,7 @@ type parsed struct {
 	asNameOpt                                                               *cli.Option
 	days                                                                    float64
 	dryRun                                                                  bool
+	piAliases                                                               bool
 	quota                                                                   QuotaArgs
 	hours                                                                   float64
 	until                                                                   string
@@ -147,8 +150,8 @@ func buildParser() *parsed {
 	kinds := sortedStringKeys(Access)
 	p.kindOpt = begin.String(&p.kind, "the harness (required without --role)", "--kind").Choices(kinds...)
 	p.roleOpt = begin.String(&p.role, "take --kind, --model and --effort from this role's route in the routing table "+
-		"(${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml; any [roles.<name>] there, `lane route` lists them, or a "+
-		"built-in one: writer, review, ops, coordinator, advisor); explicit --model/--effort win and pin it, an explicit "+
+		"(${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml; any [roles.<name>] there, `lane route --summary` "+
+		"lists them, or coordinator or advisor); explicit --model/--effort win and pin it, an explicit "+
 		"--kind must be the role's (coordinator or advisor without a route: explicit --kind, --model and --effort, all "+
 		"three); it walks "+
 		"the role's route chain, skipping an entry on a failed login check or a quota marker, always printed "+
@@ -191,6 +194,10 @@ func buildParser() *parsed {
 	begin.Append(&p.start.Author, "with --role review (or another review-class role): the authors' vendors "+
 		"(anthropic, google, openai, or another vendor's name; comma-separated, repeatable), e.g. the coordinator's "+
 		"own work's; no route of theirs is taken", "--author").Metavar("VENDOR[,VENDOR...]")
+	p.panelVendorOpt = begin.String(&p.panelVendor, "with --role review (or another review-class role), when the owner "+
+		"asks for a reviewer of this vendor ("+strings.Join(KnownVendors, ", ")+"): a panel seat on that vendor's "+
+		"subscription routes of the role's chain alone, an author's vendor too (then never the cross-vendor review); "+
+		"local only", "--panel-vendor").Metavar("VENDOR")
 	begin.Flag(&p.start.ShareCwd, "with --wt-branch: allow another live lane in that worktree (read-only lanes; one "+
 		"writer per worktree), else refused; without it a shared cwd only warns", "--share-cwd")
 
@@ -335,6 +342,9 @@ func buildParser() *parsed {
 	p.routeRoleArg = routes.Arg(&p.role, "role", cli.Optional, "one role (default: every role in the table, listed first with its "+
 		"class and about)")
 	routes.Flag(&p.asJSON, "print the chains as JSON", "--json")
+	routes.Flag(&p.piAliases, "print only [billing.pi_aliases] as JSON, [billing] alone checked (Pi's one reader of "+
+		"the aliases, #644)", "--pi-aliases")
+	routes.Flag(&p.routeSummary, "only the roles, grouped by class, each with its about (with ROLE: its line)", "--summary")
 
 	quotas := p.command("quota", "list, mark or clear the quota markers start --role skips", true)
 	quotas.Arg(&p.quota.Action, "action", cli.Optional, "default: list (read-only)").Choices("list", "mark", "clear")

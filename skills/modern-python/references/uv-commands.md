@@ -149,7 +149,7 @@ uv run script_with_metadata.py
 | `UV_PYTHON` | Default Python version |
 | `UV_PROJECT` | Project directory path |
 | `UV_PROJECT_ENVIRONMENT` | Custom venv directory (e.g., `.venv-dev`, for a host venv beside a container's `.venv`) |
-| `UV_SYSTEM_PYTHON` | Use system Python |
+| `UV_PIP_SYSTEM_PYTHON` | Use system Python in `uv pip` and `uv python find` (before uv 0.14: `UV_SYSTEM_PYTHON`, now a deprecated alias) |
 
 ## Locking
 

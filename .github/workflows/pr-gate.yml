@@ -42,7 +42,7 @@ jobs:
       # Node runs the Node test kit's tests (TypeScript type stripping needs Node >= 23.6); the version Pi is pinned to.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.24.0" # installer/manifest.toml [dependencies.pi-coding-agent] node_version
+          node-version: "26.15.1" # installer/mise.toml node
 
       # The Go of installer/mise.toml (tests/repo/go_module_test.go keeps the two equal) for the Go step below.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -85,6 +85,22 @@ jobs:
           # The runner image leaves some zsh function directories group-writable, so compinit refuses them
           # ("insecure directories"): tighten what compaudit lists (tests/dotfiles' TestSingleCompinit).
           zsh -c 'autoload -Uz compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
+
+      # shfmt, for the repository test of the shell scripts' format (tests/repo/shell_format_test.go, #659), which also
+      # keeps the version and checksum equal to installer/mise.toml's and installer/mise.lock's.
+      - name: Install shfmt
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 sum=f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41 ;;
+            ARM64) arch=arm64 sum=80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a ;;
+            *) echo "::error title=shfmt::no pinned shfmt for $RUNNER_ARCH"; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/shfmt"
+          curl -fsSL -o "$RUNNER_TEMP/shfmt/shfmt" "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_$arch"
+          echo "$sum  $RUNNER_TEMP/shfmt/shfmt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/shfmt/shfmt"
+          echo "$RUNNER_TEMP/shfmt" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/shfmt/shfmt" --version
 
       # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
       # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,

@@ -66,6 +66,10 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 	role := record.Str("role")
 	manual := "Never restarted automatically: close it and start the work on another route yourself, or wait for " +
 		"the reset."
+	if seat := PanelSeatOf(record); seat != nil {
+		return fmt.Sprintf(" %s is a panel seat of vendor %s, never rerouted or restarted automatically: %s, or wait for "+
+			"the reset.", lane, orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
+	}
 	if role == "" {
 		return fmt.Sprintf(" %s was started without --role: no route chain applies to it. %s", lane, manual)
 	}
@@ -153,12 +157,12 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 	if !ok {
 		return "", jsonvalue.NewObject()
 	}
-	source := SourceOf(record, text)
+	source := SourceOf(namedRecord(record, lane), text)
 	if source == "" {
 		return "", jsonvalue.NewObject()
 	}
 	kind := jsonvalue.Str(record.Value("kind"))
-	found := Classify(kind, source, text)
+	found := piTyped(lane, kind, Classify(kind, source, text)) // a Pi failure's typed class first (#644)
 	if found == nil || found.Class == Throttle {
 		return "", jsonvalue.NewObject()
 	}
@@ -325,11 +329,14 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 	if backend != "" {
 		record.Set("backend", backend)
 	}
+	if start := StartRecord(lane); start != nil {
+		record = namedRecord(record.Set("generation", start.Value("generation")), lane) // its failure record's (#644)
+	}
 	source := SourceOf(record, detail)
 	if source == "" {
 		return ""
 	}
-	found := Classify(kind, source, detail)
+	found := piTyped(lane, kind, Classify(kind, source, detail)) // a Pi failure's typed class first (#644)
 	if found == nil || found.Class == Throttle {
 		return ""
 	}
@@ -354,8 +361,8 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 			fields...))
 }
 
-// TargetKey is `quota mark|clear <role|key>`: a role's primary route (a role of the table or a built-in one; a role
-// is never named like a harness), else a route key.
+// TargetKey is `quota mark|clear <role|key>`: a role's primary route (a role the table declares; an undeclared
+// explicit-only anchor has none; a role is never named like a harness), else a route key.
 func TargetKey(target string) (string, string, error) {
 	path := TablePath()
 	_, harness := Access[target]
@@ -364,7 +371,7 @@ func TargetKey(target string) (string, string, error) {
 		if err != nil {
 			return "", "", err
 		}
-		if _, known := chains.ClassOf(target); known {
+		if _, known := chains.Declared(target); known {
 			chain := chains.Get(target)
 			if len(chain) == 0 {
 				return "", "", Fail("%s has no [roles.%s]", path, target)

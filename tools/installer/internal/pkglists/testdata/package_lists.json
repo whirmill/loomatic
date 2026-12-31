@@ -88,7 +88,6 @@
     "aqua:sharkdp/fd",
     "npm:vscode-langservers-extracted",
     "npm:typescript",
-    "npm:typescript-language-server",
     "npm:basedpyright",
     "npm:bash-language-server",
     "npm:dockerfile-language-server-nodejs",
@@ -465,7 +464,7 @@
  "OP_URL": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/",
  "REX_URL": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/{asset}",
  "MISE": {
-  "node": "24.24.0",
+  "node": "26.15.1",
   "go": "1.27.5",
   "python": "3.15.3",
   "npm:@earendil-works/pi-coding-agent": {
@@ -477,11 +476,11 @@
    "minimum_release_age": "2026-12-18T00:00:00Z"
   },
   "aqua:gitleaks/gitleaks": "8.30.1",
-  "aqua:hadolint/hadolint": "2.18.0",
+  "aqua:hadolint/hadolint": "2.19.0",
   "aqua:jesseduffield/lazydocker": "0.25.2",
   "aqua:nektos/act": "0.2.99",
   "aqua:wagoodman/dive": "0.13.1",
-  "aqua:kubernetes/kubernetes/kubectl": "1.37.4",
+  "aqua:kubernetes/kubernetes/kubectl": "1.38.0",
   "aqua:helm/helm": "4.3.3",
   "aqua:Azure/kubelogin": "0.2.23",
   "aqua:nklmilojevic/sofka": "0.44.1",
@@ -491,7 +490,7 @@
   "aqua:openai/codex": "0.180.0",
   "aqua:max-sixty/worktrunk": "0.85.1",
   "github:herdrdev/herdr": "0.9.5",
-  "aqua:astral-sh/uv": "0.13.9",
+  "aqua:astral-sh/uv": "0.14.0",
   "aqua:mikefarah/yq": "4.55.1",
   "github:ast-grep/ast-grep": {
    "version": "0.51.4",
@@ -500,16 +499,16 @@
    ]
   },
   "aqua:gitlab.com/gitlab-org/cli": "1.141.0",
-  "aqua:koalaman/shellcheck": "0.11.0",
-  "aqua:mvdan/sh": "3.14.1",
+  "aqua:koalaman/shellcheck": "0.12.0",
+  "aqua:mvdan/sh": "3.15.0",
   "aqua:rhysd/actionlint": "1.7.12",
   "aqua:BurntSushi/ripgrep": "16.0.0",
   "aqua:sharkdp/fd": "10.5.2",
   "aqua:junegunn/fzf": "0.77.0",
   "aqua:jqlang/jq": "1.8.2",
   "aqua:cli/cli": "2.108.0",
-  "aqua:neovim/neovim": "0.12.7",
-  "aqua:tree-sitter/tree-sitter": "0.26.13",
+  "aqua:neovim/neovim": "0.13.0",
+  "aqua:tree-sitter/tree-sitter": "0.27.3",
   "aqua:jesseduffield/lazygit": "0.69.0",
   "aqua:LuaLS/lua-language-server": "3.19.4",
   "aqua:artempyanykh/marksman": "2026-12-18",
@@ -521,12 +520,8 @@
    "minimum_release_age": "2024-05-09T00:00:00Z"
   },
   "npm:typescript": {
-   "version": "7.0.2",
-   "minimum_release_age": "2026-07-09T00:00:00Z"
-  },
-  "npm:typescript-language-server": {
-   "version": "5.3.0",
-   "minimum_release_age": "2026-07-09T00:00:00Z"
+   "version": "7.1.2",
+   "minimum_release_age": "2026-12-18T00:00:00Z"
   },
   "npm:basedpyright": {
    "version": "1.40.3",
@@ -709,10 +704,10 @@
   "python": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3+20261215-",
   "aqua:jesseduffield/lazydocker": "https://github.com/jesseduffield/lazydocker/releases/download/v0.25.2/",
   "aqua:gitleaks/gitleaks": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/",
-  "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.18.0/",
+  "aqua:hadolint/hadolint": "https://github.com/hadolint/hadolint/releases/download/v2.19.0/",
   "aqua:nektos/act": "https://github.com/nektos/act/releases/download/v0.2.99/",
   "aqua:wagoodman/dive": "https://github.com/wagoodman/dive/releases/download/v0.13.1/",
-  "aqua:kubernetes/kubernetes/kubectl": "https://dl.k8s.io/v1.37.4/bin/",
+  "aqua:kubernetes/kubernetes/kubectl": "https://dl.k8s.io/v1.38.0/bin/",
   "aqua:helm/helm": "https://get.helm.sh/helm-v4.3.3-",
   "aqua:Azure/kubelogin": "https://github.com/Azure/kubelogin/releases/download/v0.2.23/",
   "aqua:nklmilojevic/sofka": "https://github.com/nklmilojevic/sofka/releases/download/v0.44.1/",
@@ -729,20 +724,20 @@
   "github:herdrdev/herdr": "https://github.com/herdrdev/herdr/releases/download/v0.9.5/",
   "aqua:max-sixty/worktrunk": "https://github.com/max-sixty/worktrunk/releases/download/v0.85.1/worktrunk-",
   "http:rex": "https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/",
-  "aqua:astral-sh/uv": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-",
+  "aqua:astral-sh/uv": "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-",
   "aqua:mikefarah/yq": "https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_",
   "github:ast-grep/ast-grep": "https://github.com/ast-grep/ast-grep/releases/download/0.51.4/app-",
   "aqua:gitlab.com/gitlab-org/cli": "https://gitlab.com/gitlab-org/cli/-/releases/v1.141.0/downloads/glab_1.141.0_",
-  "aqua:koalaman/shellcheck": "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.",
-  "aqua:mvdan/sh": "https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_",
+  "aqua:koalaman/shellcheck": "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.",
+  "aqua:mvdan/sh": "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_",
   "aqua:rhysd/actionlint": "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_",
   "aqua:BurntSushi/ripgrep": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-",
   "aqua:sharkdp/fd": "https://github.com/sharkdp/fd/releases/download/v10.5.2/fd-v10.5.2-",
   "aqua:junegunn/fzf": "https://github.com/junegunn/fzf/releases/download/v0.77.0/fzf-0.77.0-",
   "aqua:jqlang/jq": "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-",
   "aqua:cli/cli": "https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_",
-  "aqua:neovim/neovim": "https://github.com/neovim/neovim/releases/download/v0.12.7/nvim-",
-  "aqua:tree-sitter/tree-sitter": "https://github.com/tree-sitter/tree-sitter/releases/download/v0.26.13/tree-sitter-",
+  "aqua:neovim/neovim": "https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-",
+  "aqua:tree-sitter/tree-sitter": "https://github.com/tree-sitter/tree-sitter/releases/download/v0.27.3/tree-sitter-",
   "aqua:jesseduffield/lazygit": "https://github.com/jesseduffield/lazygit/releases/download/v0.69.0/lazygit_0.69.0_",
   "aqua:LuaLS/lua-language-server": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.4/lua-language-server-3.19.4-",
   "aqua:artempyanykh/marksman": "https://github.com/artempyanykh/marksman/releases/download/2026-12-18/marksman-",
@@ -751,7 +746,7 @@
   "github:jgm/pandoc": "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-",
   "http:1password-cli": "https://cache.agilebits.com/dist/1P/op2/pkg/v2.44.0/",
   "http:antidote": "https://github.com/mattmc3/antidote/archive/refs/tags/v2.4.0.tar.gz",
-  "node": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-"
+  "node": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-"
  },
  "FORMER_SHA256": {
   "github:tamasfe/taplo": {
@@ -833,8 +828,8 @@
    }
   },
   "aqua:astral-sh/uv": {
-   "linux-x64": "a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5",
-   "linux-arm64": "0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d"
+   "linux-x64": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+   "linux-arm64": "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
   },
   "github:ast-grep/ast-grep": {
    "linux-x64": "d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1",
@@ -855,8 +850,7 @@
   "npm:@earendil-works/pi-coding-agent": ".mise/locks/npm-earendil-works-pi-coding-agent/1.12.0",
   "npm:@playwright/cli": ".mise/locks/npm-playwright-cli/0.1.27",
   "npm:vscode-langservers-extracted": ".mise/locks/npm-vscode-langservers-extracted/4.10.0",
-  "npm:typescript": ".mise/locks/npm-typescript/7.0.2",
-  "npm:typescript-language-server": ".mise/locks/npm-typescript-language-server/5.3.0",
+  "npm:typescript": ".mise/locks/npm-typescript/7.1.2",
   "npm:basedpyright": ".mise/locks/npm-basedpyright/1.40.3",
   "npm:bash-language-server": ".mise/locks/npm-bash-language-server/5.8.1",
   "npm:dockerfile-language-server-nodejs": ".mise/locks/npm-dockerfile-language-server-nodejs/0.15.0",
@@ -1407,14 +1401,13 @@
   ]
  },
  "FAKE": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\n",
- "FAKE_MISE": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nprintf 'mise-env %s %s %s %s\\n' \"$MISE_GLOBAL_CONFIG_FILE\" \"$MISE_LOCKED\" \"$MISE_DATA_DIR\" \"$PWD\" >> \"$FAKE_LOG\"\ninstalls=\"$MISE_DATA_DIR/installs\"\ntool() {\n  case \"$1\" in\n    aqua:jesseduffield/lazydocker) echo lazydocker 0.25.2 ;;\n    aqua:kubernetes/kubernetes/kubectl) echo kubectl 1.37.4 ;;\n    aqua:helm/helm) echo helm 4.3.3 ;;\n    aqua:Azure/kubelogin) echo kubelogin 0.2.23 ;;\n    aqua:nklmilojevic/sofka) echo sofka 0.44.1 ;;\n    http:kdash) echo kdash 2.1.2 ;;\n    aqua:stern/stern) echo stern 1.35.0 ;;\n    aqua:argoproj/argo-cd) echo argocd 3.6.7 ;;\n    aqua:anthropics/claude-code) echo claude 2.1.358 ;;\n    aqua:openai/codex) echo codex 0.180.0 ;;\n    http:antigravity-cli) echo agy 1.6.1 ;;\n    aqua:gitlab.com/gitlab-org/cli) echo glab 1.141.0 ;;\n    aqua:astral-sh/uv) echo uv 0.13.9 ;;\n    aqua:mikefarah/yq) echo yq 4.55.1 ;;\n    github:ast-grep/ast-grep) echo ast-grep 0.51.4 ;;\n    aqua:max-sixty/worktrunk) echo wt 0.85.1 ;;\n    aqua:BurntSushi/ripgrep) echo rg 16.0.0 ;;\n    aqua:cli/cli) echo gh 2.108.0 ;;\n    aqua:mvdan/sh) echo shfmt 3.14.1 ;;\n    aqua:neovim/neovim) echo nvim 0.12.7 ;;\n    http:1password-cli) echo op 2.44.0 ;;\n    aqua:koalaman/shellcheck) echo shellcheck 0.11.0 ;;\n    aqua:rhysd/actionlint) echo actionlint 1.7.12 ;;\n    aqua:sharkdp/fd) echo fd 10.5.2 ;;\n    aqua:junegunn/fzf) echo fzf 0.77.0 ;;\n    aqua:jqlang/jq) echo jq 1.8.2 ;;\n    python) echo python3 3.15.3 ;;\n    *) name=\"${1##*/}\"; echo \"${name#*:}\" \"$(printf %s \"$1\" | tr ':/@' '___')\" ;;\n  esac\n}\nnode_dir=\"$installs/node/24.24.0/bin\"\ngo_dir=\"$installs/go/1.27.5/bin\"\nantidote_dir=\"$installs/http-antidote/2.4.0\"\nwhere() {\n  case \"$1\" in\n    http:antidote) echo \"${FAKE_ANTIDOTE_WHERE-$antidote_dir}\" ;;\n    npm:@earendil-works/pi-coding-agent) echo \"$installs/earendil-works-pi-coding-agent/1.12.0\" ;;\n    npm:@playwright/cli) echo \"$installs/playwright-cli/0.1.27\" ;;\n  esac\n}\ncase \"$1\" in\n  install) env > \"$FAKE_LOG.env\"; ls -A \"$MISE_CONFIG_DIR\" > \"$FAKE_LOG.config-dir\"; shift 2\n    for key in \"$@\"; do\n      if [ \"$key\" = node ]; then\n        mkdir -p \"$node_dir\"\n        for name in node npm npx; do printf '#!/bin/sh\\necho %s\\n' \"$name\" > \"$node_dir/$name\"; chmod 755 \"$node_dir/$name\"; done\n        continue\n      fi\n      if [ \"$key\" = go ]; then  # the pinned Go the go sync roots build with (fixture_tree.FAKE_PINNED_GO)\n        mkdir -p \"$go_dir\" && cat > \"$go_dir/go\" <<'FAKE_GO_EOF'\n#!/bin/sh\n[ \"$1\" = mod ] && exit 0\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift; fi\n  shift\ndone\n[ -n \"$out\" ] || exit 2\nprintf 'fixture go build\\n' > \"$out\"\nFAKE_GO_EOF\n        chmod 755 \"$go_dir/go\"\n        continue\n      fi\n      if [ \"$key\" = http:antidote ]; then\n        mkdir -p \"$antidote_dir/functions\" && printf '# antidote\\n' > \"$antidote_dir/antidote.zsh\"\n        continue\n      fi\n      root=$(where \"$key\")\n      if [ -n \"$root\" ]; then\n        package=\"$root/node_modules/${key#npm:}\"; mkdir -p \"$package\"\n        case \"$key\" in\n          npm:@earendil-works/pi-coding-agent) printf '{\"bin\": {\"pi\": \"dist/bundle/cli.js\"}}\\n' > \"$package/package.json\"\n            file=\"$package/dist/bundle/cli.js\"; mkdir -p \"${file%/*}\"; printf '// pi\\n' > \"$file\" ;;\n          npm:@playwright/cli) printf '{\"bin\": {\"playwright-cli\": \"playwright-cli.js\"}}\\n' > \"$package/package.json\"\n            file=\"$package/playwright-cli.js\"; mkdir -p \"${file%/*}\"; printf '// playwright-cli\\n' > \"$file\" ;;\n        esac\n        continue\n      fi\n      set -- $(tool \"$key\"); dir=\"$installs/$1/$2\"\n      mkdir -p \"$dir\" && printf '#!/bin/sh\\necho %s\\n' \"$1\" > \"$dir/$1\" && chmod 755 \"$dir/$1\" && printf 'license\\n' > \"$dir/LICENSE\"\n      if [ \"$1\" = uv ]; then cat \"${0%/*}/../fake-uv/uv\" > \"$dir/uv\"; fi\n    done ;;\n  bin-paths) if [ \"$2\" = node ]; then echo \"$node_dir\"; else set -- $(tool \"$2\"); echo \"$installs/$1/$2\"; fi ;;\n  where) where \"$2\" ;;\nesac\n",
- "FAKE_UV": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\n[ \"$1\" = \"--version\" ] && echo \"uv 0.13.9\"\n[ \"$1\" = \"tool\" ] && printf 'uv-env %s %s\\n' \"$UV_TOOL_DIR\" \"$UV_TOOL_BIN_DIR\" >> \"$FAKE_LOG\"\nexit 0\n",
+ "FAKE_MISE": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nprintf 'mise-env %s %s %s %s\\n' \"$MISE_GLOBAL_CONFIG_FILE\" \"$MISE_LOCKED\" \"$MISE_DATA_DIR\" \"$PWD\" >> \"$FAKE_LOG\"\ninstalls=\"$MISE_DATA_DIR/installs\"\ntool() {\n  case \"$1\" in\n    aqua:jesseduffield/lazydocker) echo lazydocker 0.25.2 ;;\n    aqua:kubernetes/kubernetes/kubectl) echo kubectl 1.38.0 ;;\n    aqua:helm/helm) echo helm 4.3.3 ;;\n    aqua:Azure/kubelogin) echo kubelogin 0.2.23 ;;\n    aqua:nklmilojevic/sofka) echo sofka 0.44.1 ;;\n    http:kdash) echo kdash 2.1.2 ;;\n    aqua:stern/stern) echo stern 1.35.0 ;;\n    aqua:argoproj/argo-cd) echo argocd 3.6.7 ;;\n    aqua:anthropics/claude-code) echo claude 2.1.358 ;;\n    aqua:openai/codex) echo codex 0.180.0 ;;\n    http:antigravity-cli) echo agy 1.6.1 ;;\n    aqua:gitlab.com/gitlab-org/cli) echo glab 1.141.0 ;;\n    aqua:astral-sh/uv) echo uv 0.14.0 ;;\n    aqua:mikefarah/yq) echo yq 4.55.1 ;;\n    github:ast-grep/ast-grep) echo ast-grep 0.51.4 ;;\n    aqua:max-sixty/worktrunk) echo wt 0.85.1 ;;\n    aqua:BurntSushi/ripgrep) echo rg 16.0.0 ;;\n    aqua:cli/cli) echo gh 2.108.0 ;;\n    aqua:mvdan/sh) echo shfmt 3.15.0 ;;\n    aqua:neovim/neovim) echo nvim 0.13.0 ;;\n    http:1password-cli) echo op 2.44.0 ;;\n    aqua:koalaman/shellcheck) echo shellcheck 0.12.0 ;;\n    aqua:rhysd/actionlint) echo actionlint 1.7.12 ;;\n    aqua:sharkdp/fd) echo fd 10.5.2 ;;\n    aqua:junegunn/fzf) echo fzf 0.77.0 ;;\n    aqua:jqlang/jq) echo jq 1.8.2 ;;\n    python) echo python3 3.15.3 ;;\n    *) name=\"${1##*/}\"; echo \"${name#*:}\" \"$(printf %s \"$1\" | tr ':/@' '___')\" ;;\n  esac\n}\nnode_dir=\"$installs/node/26.15.1/bin\"\ngo_dir=\"$installs/go/1.27.5/bin\"\nantidote_dir=\"$installs/http-antidote/2.4.0\"\nwhere() {\n  case \"$1\" in\n    http:antidote) echo \"${FAKE_ANTIDOTE_WHERE-$antidote_dir}\" ;;\n    npm:@earendil-works/pi-coding-agent) echo \"$installs/earendil-works-pi-coding-agent/1.12.0\" ;;\n    npm:@playwright/cli) echo \"$installs/playwright-cli/0.1.27\" ;;\n  esac\n}\ncase \"$1\" in\n  install) env > \"$FAKE_LOG.env\"; ls -A \"$MISE_CONFIG_DIR\" > \"$FAKE_LOG.config-dir\"; shift 2\n    for key in \"$@\"; do\n      if [ \"$key\" = node ]; then\n        mkdir -p \"$node_dir\"\n        for name in node npm npx; do printf '#!/bin/sh\\necho %s\\n' \"$name\" > \"$node_dir/$name\"; chmod 755 \"$node_dir/$name\"; done\n        continue\n      fi\n      if [ \"$key\" = go ]; then  # the pinned Go the go sync roots build with (fixture_tree.FAKE_PINNED_GO)\n        mkdir -p \"$go_dir\" && cat > \"$go_dir/go\" <<'FAKE_GO_EOF'\n#!/bin/sh\n[ \"$1\" = mod ] && exit 0\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; shift; fi\n  shift\ndone\n[ -n \"$out\" ] || exit 2\nprintf 'fixture go build\\n' > \"$out\"\nFAKE_GO_EOF\n        chmod 755 \"$go_dir/go\"\n        continue\n      fi\n      if [ \"$key\" = http:antidote ]; then\n        mkdir -p \"$antidote_dir/functions\" && printf '# antidote\\n' > \"$antidote_dir/antidote.zsh\"\n        continue\n      fi\n      root=$(where \"$key\")\n      if [ -n \"$root\" ]; then\n        package=\"$root/node_modules/${key#npm:}\"; mkdir -p \"$package\"\n        case \"$key\" in\n          npm:@earendil-works/pi-coding-agent) printf '{\"bin\": {\"pi\": \"dist/bundle/cli.js\"}}\\n' > \"$package/package.json\"\n            file=\"$package/dist/bundle/cli.js\"; mkdir -p \"${file%/*}\"; printf '// pi\\n' > \"$file\" ;;\n          npm:@playwright/cli) printf '{\"bin\": {\"playwright-cli\": \"playwright-cli.js\"}}\\n' > \"$package/package.json\"\n            file=\"$package/playwright-cli.js\"; mkdir -p \"${file%/*}\"; printf '// playwright-cli\\n' > \"$file\" ;;\n        esac\n        continue\n      fi\n      set -- $(tool \"$key\"); dir=\"$installs/$1/$2\"\n      mkdir -p \"$dir\" && printf '#!/bin/sh\\necho %s\\n' \"$1\" > \"$dir/$1\" && chmod 755 \"$dir/$1\" && printf 'license\\n' > \"$dir/LICENSE\"\n      if [ \"$1\" = uv ]; then cat \"${0%/*}/../fake-uv/uv\" > \"$dir/uv\"; fi\n    done ;;\n  bin-paths) if [ \"$2\" = node ]; then echo \"$node_dir\"; else set -- $(tool \"$2\"); echo \"$installs/$1/$2\"; fi ;;\n  where) where \"$2\" ;;\nesac\n",
+ "FAKE_UV": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\n[ \"$1\" = \"--version\" ] && echo \"uv 0.14.0\"\n[ \"$1\" = \"tool\" ] && printf 'uv-env %s %s\\n' \"$UV_TOOL_DIR\" \"$UV_TOOL_BIN_DIR\" >> \"$FAKE_LOG\"\nexit 0\n",
  "FAKE_PACMAN": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nif [ \"$1\" = \"-T\" ] && [ -n \"$FAKE_MISSING\" ]; then echo \"$FAKE_MISSING\"; exit 127; fi\nif [ \"$1\" = \"-Qqo\" ]; then echo \"pkg-$(basename \"$2\")\"; fi\nexit 0\n",
  "FAKE_BREW": "#!/bin/sh\nprintf '%s\\n' \"$(basename \"$0\") $*\" >> \"$FAKE_LOG\"\nfor arg in \"$@\"; do case \"$arg\" in --file=*) cat \"${arg#--file=}\" >> \"$FAKE_LOG\" ;; esac; done\n",
  "NVIM_MISE": [
   "npm:vscode-langservers-extracted",
   "npm:typescript",
-  "npm:typescript-language-server",
   "npm:basedpyright",
   "npm:bash-language-server",
   "npm:dockerfile-language-server-nodejs",

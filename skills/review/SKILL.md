@@ -24,7 +24,8 @@ Requirements -> changed behavior -> counterexamples -> source/test evidence.
 Look for omitted preconditions, regressions, contract violations and scope creep.
 Separate demonstrated objections, hypotheses and preferences; do not invent
 criticism to appear independent. Audit tests too (a behavioral or risky
-change gets you as its one reviewer of another vendor): each acceptance
+change gets you as its one reviewer of another vendor; if your brief says
+same-vendor panel seat, say so in your result: you are not that review): each acceptance
 criterion has one; expected values come from the spec, not the head's output;
 the PR's `Test:` line names a test that fails without the change by assertion
 (not an import or collection error); replaced or merged tests of a kept

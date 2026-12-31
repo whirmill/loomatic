@@ -26,7 +26,7 @@ for a pull request or make the change.
 ## Running the gate
 
 The installer, the products and the repository-level tests are Go (`go test`, the pinned Go of `installer/mise.toml`;
-Loomatic runs no Python of its own since #312), the Pi packages' tests Node; run them with Node 24, a current Git and
+Loomatic runs no Python of its own since #312), the Pi packages' tests Node; run them with Node 26, a current Git and
 zsh installed:
 
 ```sh

@@ -153,12 +153,49 @@ var preflightRun = runText
 
 // Preflight is the target's own login status command; LoginFailed only when it answered "logged out".
 func Preflight(kind, model string, overSSH bool) (string, error) {
-	line, _, err := preflight(kind, model, overSSH)
+	line, _, err := preflight(kind, model, overSSH, PiRoutes{})
 	return line, err
 }
 
-// preflight is Preflight with the command's stdout (agy's lists its models).
-func preflight(kind, model string, overSSH bool) (line, listing string, failure error) {
+// agyACPPackage is pi-agy-acp's extension where Pi loads it here (a test's own: a temporary one).
+var agyACPPackage = func() string {
+	agent := os.Getenv("PI_CODING_AGENT_DIR")
+	if agent == "" {
+		agent = filepath.Join(shared.Home(), ".pi", "agent")
+	}
+	return filepath.Join(agent, "packages", "pi-agy-acp", "index.ts")
+}
+
+// agyACPPreflight is a pi-agy-acp route's login check (#648): the package installed, then agy's own, `agy models`,
+// which must list the route's agy model (Pi's auth check knows no login of agy's).
+func agyACPPreflight(model string, overSSH bool) (line, listing string, failure error) {
+	if _, err := os.Stat(agyACPPackage()); err != nil {
+		return "", "", Fail("pi route %s/%s: the pi-agy-acp package is not installed here (%s): run `installer/sync "+
+			"install --yes --components pi` on this machine", AgyACPProvider, model, agyACPPackage())
+	}
+	line, listing, failure = preflight("agy", "", overSSH, PiRoutes{})
+	if failure != nil {
+		return "", "", failure
+	}
+	names := agyModelNames([]byte(listing))
+	if len(names) == 0 {
+		return "", "", Fail("pi route %s/%s: agy models listed no model this check can read (%s), so %s cannot be "+
+			"checked: run `agy models` on this machine", AgyACPProvider, model, orDefault(cut(pyStrip(listing), 160),
+			"no output"), jsonvalue.Quote(model))
+	}
+	if names[model] == "" {
+		return "", "", Fail("pi route %s/%s: agy models does not list %s on this machine: name a model it lists "+
+			"(agy's model ID, its effort included)", AgyACPProvider, model, jsonvalue.Quote(model))
+	}
+	return "login ok (pi on agy acp: agy)", listing, nil
+}
+
+// preflight is Preflight with the command's stdout (agy's lists its models); a Pi route on an alias or a declared OAuth
+// subscription provider (this machine's routes) is checked by its credential's type, never by `pi auth check` (#644).
+func preflight(kind, model string, overSSH bool, routes PiRoutes) (line, listing string, failure error) {
+	if route := PiRouteOf(model); kind == "pi" && route != nil && strings.ToLower(route.Provider) == AgyACPProvider {
+		return agyACPPreflight(route.Model, overSSH)
+	}
 	commands := map[string][]string{"agy": {"agy", "models"}, "claude": {"claude", "auth", "status"},
 		"codex": {"codex", "login", "status"}, "pi": {"pi", "auth", "check", "--model", model, "--json", "--no-refresh"}}
 	command, ok := commands[kind]
@@ -167,6 +204,10 @@ func preflight(kind, model string, overSSH bool) (line, listing string, failure 
 	}
 	if kind == "pi" && model == "" {
 		return "login not checked: Pi needs --model for `pi auth check`", "", nil
+	}
+	if pi := PiRouteOf(model); kind == "pi" && pi != nil && routes.subscription(pi.Provider) {
+		line, err := piAliasLogin(pi.Provider)
+		return line, "", err
 	}
 	code, out, errOut, err := preflightRun(command, 30*time.Second, nil)
 	if err != nil {
@@ -189,6 +230,19 @@ type CheckAnswer struct{ Login, Cwd, Billing string }
 
 // LoginCheck is the login check of the start's route, here where the lane runs; the route's billing first.
 func LoginCheck(args *StartArgs) (CheckAnswer, error) {
+	if args.Billing == nil { // a start without --role: its one snapshot, read here (#644)
+		path := TablePath()
+		if args.RoutePlan != nil {
+			path = args.RoutePlan.Path
+		} else if args.BillingPlan != nil {
+			path = args.BillingPlan.Path
+		}
+		billing, err := LoadBilling(path)
+		if err != nil {
+			return CheckAnswer{}, err
+		}
+		args.Billing = &billing
+	}
 	line, err := CheckBilling(&args.RoleArgs, nil)
 	if err != nil {
 		return CheckAnswer{}, err
@@ -197,11 +251,12 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 	if !isDir(cwd) {
 		return CheckAnswer{}, Fail("%s is not a directory on this machine", args.Cwd)
 	}
-	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil)
+	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil, args.Billing.Pi())
 	if err != nil {
 		return CheckAnswer{}, err
 	}
 	args.ModelShown = "" // the walk's earlier entry may have set it
+	// A pi-agy-acp route's stays "": Pi shows the model ID, never agy's display name.
 	if args.Kind == "agy" {
 		args.ModelShown = agyModelNames([]byte(listing))[args.Model]
 	}
@@ -236,10 +291,11 @@ func skippedText(skipped []skip) string {
 }
 
 // TakenRecord is the record's `route`: the entry taken (1-based), the chain's length and every skip, and for a
-// same-vendor fallback (#415) same_vendor_fallback true and its note; nil for entry 1 unskipped.
+// same-vendor fallback (#415) same_vendor_fallback true and its note; nil for entry 1 unskipped. A panel seat's is
+// always there, with its primary's number and what pinned it (#645).
 func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 	fallback := sameVendorTaken(plan, index)
-	if index == 0 && len(skipped) == 0 && !fallback {
+	if index == 0 && len(skipped) == 0 && !fallback && plan.Panel == nil {
 		return nil
 	}
 	items := []any{}
@@ -247,8 +303,11 @@ func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 		items = append(items, jsonvalue.NewObject("route", item.route.Fields(), "reason", cut(collapseSpaces(item.why), 300)))
 	}
 	record := jsonvalue.NewObject("index", index+1, "of", len(plan.Routes), "skipped", items)
-	if plan.Mode == "pinned" {
+	if plan.Mode == "pinned" || plan.Panel != nil && plan.Mode != "auto" {
 		record.Set("by", plan.OffReason)
+	}
+	if plan.Panel != nil {
+		record.Set("panel_primary", plan.Panel.Candidates[0]+1)
 	}
 	if fallback {
 		record.Set("same_vendor_fallback", true).Set("note", sameVendorWhy)
@@ -283,7 +342,9 @@ func sameVendorTaken(plan *RoutePlan, index int) bool {
 
 // announce is what a start on index prints once it runs: one FALLBACK: line, the billing line, the route line.
 func announce(plan *RoutePlan, index int, skipped []skip, answer CheckAnswer) {
-	if fallback := sameVendorTaken(plan, index); index != 0 || fallback {
+	if fallback := sameVendorTaken(plan, index); plan.Panel != nil {
+		announceSeat(plan, index, skipped)
+	} else if index != 0 || fallback {
 		why := orDefault(plan.OffReason, "None")
 		if len(skipped) > 0 {
 			why = "skipped " + skippedText(skipped)
@@ -394,6 +455,10 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		return answer, err
 	}
 	args.RouteTaken = nil
+	if plan.Panel != nil {
+		return CheckAnswer{}, Fail("%s: skipped %s; nothing was started", plan.Panel.unavailable(plan.Role),
+			skippedText(skipped))
+	}
 	return CheckAnswer{}, Fail("role %s: every route of its chain is skipped: %s; nothing was started", plan.Role,
 		skippedText(skipped))
 }
@@ -1155,6 +1220,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		env = append(env, [2]string{shared.LaneNotifyVar, shared.LaneNotifyOwner})
 	}
 	env = append(env, LaneEnvByKind[args.Kind]...)
+	env = append(env, piRouteEnv(args)...) // an alias lane's admitted route (#644)
 	var seeded []string
 	if contains(SessionTrust, args.Kind) {
 		var note string
@@ -1223,7 +1289,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			forced = true
 		}
 		UsageRecord("start", "target", args.Name, "kind", args.Kind, "backend", mux.Name(), "caller", coordinator,
-			"forced", forced)
+			"forced", forced, "role", strOrNone(args.Role), "generation", generation)
 		return nil
 	})
 	if err != nil {
@@ -1305,6 +1371,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	}
 	if args.Role != "" {
 		data.Set("role", args.Role).Set("role_class", args.Class)
+		if args.About != "" {
+			data.Set(roleAboutField, args.About) // as of this start: a later edit of the table does not change it (#643)
+		}
 	}
 	if args.OwnerFacing {
 		data.Set("reports_to", ReportsToUser)
@@ -1321,6 +1390,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	data.Update(LaneDepth(args.Class))
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
+	}
+	if args.RoutePlan != nil && args.RoutePlan.Panel != nil {
+		data.Set(panelSeatKey, args.RoutePlan.Panel.Record())
 	}
 	if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
 		data.Update(kept) // its result name is reserved once the start owns its record and runs (Start's defer)
@@ -1377,6 +1449,9 @@ func startedLine(args *StartArgs, tab, pane string, envelope *Envelope, resume s
 func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]string, argv []string, envelope *Envelope,
 	started *bool) (string, error) {
 	err := mux.StartAgent(args.Name, args.Kind, pane, env, argv)
+	if refusal := piConfigurationRefusal(args, env); refusal != nil {
+		return "", refusal // never started: rolled back, never a quota or a walk (#644)
+	}
 	if err == nil {
 		*started = true
 		return "", nil
@@ -1595,6 +1670,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 			argv = append(argv, "--arch", args.Arch) // the target refuses another architecture
 		}
 		route := jsonvalue.NewObject("role", strOrNone(args.Role), "role_class", strOrNone(args.Class), "trust", trust)
+		if args.About != "" {
+			route.Set(roleAboutField, args.About) // additive: an older target ignores it, and its brief shows none (#643)
+		}
 		route.Update(ParentRoute())
 		route.Set("taken", nilObject(args.RouteTaken))
 		explicit := []any{}
@@ -1863,21 +1941,32 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		return err
 	}
 	route := envelope.Start
+	if err := forwardedSeat(args.Name, route); err != nil {
+		return err
+	}
 	if nonce, ok := route.Get("nonce"); ok && !noncePattern.MatchString(textOf(nonce)) {
 		return Fail("the forwarded start carries an invalid start nonce %s; nothing was started here",
 			jsonvalue.Repr(nonce))
 	}
 	role := route.Value("role")
-	args.Class = ""
+	args.Class, args.About = "", ""
 	if role != nil {
 		class, err := forwardedClass(role, route.Value("role_class"))
 		if err != nil {
 			return err
 		}
-		args.Class = class
+		// Its caller's about, never this machine's table's; bounded again here, and one that is no text is dropped.
+		args.Class, args.About = class, roleAbout(textOf(route.Value(roleAboutField)))
 	}
 	args.Role, _ = role.(string)
 	args.RoutePlan = nil
+	// This machine's billing, read once for the start (#644): its own [billing.pi_aliases] classify the forwarded
+	// route, never the coordinator's, and CheckBilling reads this snapshot.
+	billing, err := LoadBilling(TablePath())
+	if err != nil {
+		return err
+	}
+	args.Billing = &billing
 	parent, err := ForwardedParent(envelope)
 	if err != nil {
 		return err
@@ -1896,7 +1985,7 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
-	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route)); err != nil {
+	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route, billing.Pi())); err != nil {
 		return err
 	}
 	if args.Role != "" {
@@ -1914,9 +2003,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 // same-vendor fallback (#415): its taken entry says so, on a routed start with no explicit flag and no pin; anything
 // else (an envelope from a binary before it, a pinned or explicit start) is no fallback, so fails closed. Whatever the
 // envelope says, the fallback is a fresh subscription route: never on --resume (a pin of its own harness) and never
-// a metered route (checkedSameVendor refuses the flag there in a table).
-func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object) bool {
-	if args.Resume != nil || meteredEntry(Route{Kind: args.Kind, Model: args.Model}) {
+// a metered route (checkedSameVendor refuses the flag there in a table), aliases this machine's Pi subscription routes.
+func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object, aliases PiRoutes) bool {
+	if args.Resume != nil || routeMetered(Route{Kind: args.Kind, Model: args.Model}, aliases) {
 		return false
 	}
 	taken, ok := route.Value("taken").(*jsonvalue.Object)
