@@ -99,7 +99,8 @@ export async function probePiAliases({sdk, repo}) {
  // The extension through Pi's own loader, in a temporary HOME whose lane prints the aliases.
  const {DefaultResourceLoader, SettingsManager, ModelRuntime, SessionManager, createAgentSession} = await import(pathToFileURL(path.join(sdk, 'dist/index.js')));
  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-aliases-probe-'));
- const kept = {HOME: process.env.HOME, LOOMATIC_LANE_PI_ROUTE: process.env.LOOMATIC_LANE_PI_ROUTE, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR};
+ const lanes = ['LOOMATIC_LANE', 'LOOMATIC_LANE_GENERATION', 'LOOMATIC_LANE_PI_ROUTE', 'DOTFILES_LANE', 'XDG_STATE_HOME', 'OPENAI_API_KEY'];
+ const kept = Object.fromEntries(['HOME', 'PI_CODING_AGENT_DIR', ...lanes].map((key) => [key, process.env[key]]));
  try {
   fs.mkdirSync(path.join(temp, '.local/bin'), {recursive: true});
   fs.mkdirSync(path.join(temp, 'agent'), {recursive: true});
@@ -107,7 +108,7 @@ export async function probePiAliases({sdk, repo}) {
   fs.writeFileSync(path.join(temp, 'agent/settings.json'), '{}');
   process.env.HOME = temp;
   process.env.PI_CODING_AGENT_DIR = path.join(temp, 'agent');
-  delete process.env.LOOMATIC_LANE_PI_ROUTE;
+  for (const key of lanes) delete process.env[key]; // a root session, even when the probe runs inside a lane
   const load = async () => {
    const settingsManager = SettingsManager.inMemory({}, {projectTrusted: false});
    const loader = new DefaultResourceLoader({cwd: temp, agentDir: path.join(temp, 'agent'), settingsManager, noThemes: true,
@@ -128,6 +129,28 @@ export async function probePiAliases({sdk, repo}) {
     assert(modelRuntime.getModel(alias, 'gpt-6-luna'), `${alias}/gpt-6-luna resolves`);
    }
   } finally { session.dispose(); }
+  // An opted-in openai OAuth lane through Pi's own loader (PR #661 review N6): its openai is the extension's OAuth-only
+  // clone, no alias is served there, and an API key in the environment is gone before the session starts.
+  fs.mkdirSync(path.join(temp, 'state/lane/probe-lane/.meta'), {recursive: true});
+  fs.writeFileSync(path.join(temp, 'state/lane/probe-lane/.meta/lane.json'), JSON.stringify({kind: 'pi', generation: 'g1'}));
+  fs.writeFileSync(path.join(temp, 'agent/auth.json'), JSON.stringify({openai: {type: 'oauth'}}), {mode: 0o600});
+  Object.assign(process.env, {LOOMATIC_LANE: 'probe-lane', LOOMATIC_LANE_GENERATION: 'g1', XDG_STATE_HOME: path.join(temp, 'state'),
+   OPENAI_API_KEY: 'sk-probe-not-a-key', LOOMATIC_LANE_PI_ROUTE: JSON.stringify({provider: 'openai', canonical: 'openai', model: sol.id,
+    effort: null, max_effort: 'high'})});
+  const oauthLane = await load();
+  assert.deepEqual(oauthLane.loader.getExtensions().errors, [], 'pi-aliases.ts loads in an opted-in openai lane');
+  assert.equal(process.env.OPENAI_API_KEY, undefined, 'the API key is dropped');
+  const laneRuntime = await ModelRuntime.create({modelsPath: path.join(temp, 'agent/models.json'), allowModelNetwork: false, refreshOnCreate: false});
+  const laneSession = (await createAgentSession({cwd: temp, agentDir: path.join(temp, 'agent'), modelRuntime: laneRuntime,
+   settingsManager: oauthLane.settingsManager, sessionManager: SessionManager.inMemory(temp), resourceLoader: oauthLane.loader})).session;
+  try {
+   const served = laneRuntime.getProvider('openai');
+   assert(served && aliases.isAliasProvider(served, 'openai'), "the lane's openai is the provider pi-aliases.ts registered");
+   assert.equal(served.auth.apiKey, undefined, "the lane's openai is OAuth only");
+   for (const alias of Object.keys(ALIASES)) assert.equal(laneRuntime.getProvider(alias), undefined, `${alias} is not served in an openai lane`);
+  } finally { laneSession.dispose(); }
+  fs.rmSync(path.join(temp, 'agent/auth.json'));
+  for (const key of lanes) delete process.env[key];
   process.env.LOOMATIC_LANE_PI_ROUTE = JSON.stringify({provider: 'openai-codex-gone', canonical: CANONICAL, model: 'gpt-6-luna', effort: 'high', max_effort: 'high'});
   const refused = await load();
   const errors = refused.loader.getExtensions().errors.map((item) => item.error).join('\n');

@@ -6,7 +6,7 @@
 // transport gets the canonical provider, and a failed request keeps its typed evidence, so a throttle Pi words as a
 // usage limit is never entitlement.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,6 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.
 const aliasesTs = await import(pathToFileURL(path.join(root, "pi-packages/pi-loomatic-core/pi-aliases.ts")).href);
 const failureTs = await import(pathToFileURL(path.join(root, "pi-packages/pi-loomatic-core/pi-failure.ts")).href);
 const { default: register, aliasProvider, Attempts, evidenceClass, evidenceFetch, errorEvidence, laneRoute, readAliases, CANONICAL } = aliasesTs;
+const within = (promise, ms) => Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms, "pending"))]);
 const { resetFailureState, sanitize } = failureTs;
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-aliases-"));
@@ -157,6 +158,8 @@ try {
 	const pi = fakePi("high");
 	await register(pi, { env: laneEnv(), runtime: runtime(calls), aliases: async () => ALIASES, argv: ["pi", "--model", "openai-codex-luna/gpt-6-luna"] });
 	const luna = pi.providers.get("openai-codex-luna");
+	// A route-bound lane serves its admitted provider alone (PR #661 review I3): no other alias, no instrumented built-in.
+	assert.deepEqual([...pi.providers.keys()], ["openai-codex-luna"]);
 	const model = luna.getModels().find((item) => item.id === "gpt-6-luna");
 	for (const reason of ["startup", "resume"]) {
 		let shut = 0;
@@ -223,21 +226,52 @@ try {
 	// A lower effort (compaction, a summary) stays admitted: never above the lane's.
 	luna.streamSimple(model, context, { reasoning: "low" });
 	assert.equal(calls.length, 2);
-	// The other alias, not the lane's, is no route of this lane: its requests are not checked against the lane's.
-	pi.providers.get("openai-codex-team").streamSimple({ ...pi.providers.get("openai-codex-team").getModels()[1] }, context, { reasoning: "high" });
 	assert.equal(calls.at(-1).model.provider, CANONICAL);
 
 	// Typed evidence: an SSE non-2xx body, read through a bounded clone; the response returned untouched.
 	const seen = [];
+	const reads = [];
+	const track = { track: (work) => reads.push(work) };
 	const body = (code, extra = {}) => JSON.stringify({ error: { code, message: "secret-detail", resets_at: 1767200000, ...extra } });
-	const fetched = await evidenceFetch(async () => new Response(body("usage_not_included"), { status: 429 }), (found) => seen.push(found))("https://x", {});
+	const fetched = await evidenceFetch(async () => new Response(body("usage_not_included"), { status: 429 }), (found) => seen.push(found), track)("https://x", {});
 	assert.equal(fetched.status, 429);
 	assert.equal(await fetched.text(), body("usage_not_included"), "the body is still the transport's to read");
+	await Promise.all(reads);
 	assert.deepEqual(seen.at(-1), { status: 429, code: "usage_not_included", resetsAt: 1767200000 });
-	await evidenceFetch(async () => new Response("not json", { status: 429 }), (found) => seen.push(found))("https://x", {});
+	await evidenceFetch(async () => new Response("not json", { status: 429 }), (found) => seen.push(found), track)("https://x", {});
+	await Promise.all(reads);
 	assert.deepEqual(seen.at(-1), { status: 429 });
-	await evidenceFetch(async () => new Response("{}", { status: 200 }), (found) => seen.push(found))("https://x", {});
-	assert.equal(seen.length, 2, "a 2xx answer is not read");
+	const counted = seen.length;
+	let oks = 0;
+	await evidenceFetch(async () => new Response("{}", { status: 200 }), (found) => seen.push(found), { ...track, onOk: () => oks++ })("https://x", {});
+	await Promise.all(reads);
+	assert.deepEqual([seen.length, oks], [counted, 1], "a 2xx answer is not read; it clears");
+	// A finite error body over the byte bound (the clone's cancellation stays pending until the original is read): the
+	// response is returned promptly and its whole body is unchanged; the evidence read still ends (the status alone).
+	{
+		const big = JSON.stringify({ error: { code: "rate_limit_exceeded", message: "x".repeat(40_000) } });
+		const answer = await within(evidenceFetch(async () => new Response(big, { status: 429 }), (found) => seen.push(found), track)("https://x", {}), 500);
+		assert.notEqual(answer, "pending", "an oversized error body never holds the response back");
+		assert.equal(await within(answer.text(), 500), big, "the original body, whole and unchanged");
+		assert.notEqual(await within(Promise.all(reads), 500), "pending");
+		assert.deepEqual(seen.at(-1), { status: 429 });
+		// A three-chunk closed stream over the bound, the same.
+		const chunk = new TextEncoder().encode("y".repeat(10_000));
+		const stream = () => new ReadableStream({ start(controller) { for (let i = 0; i < 3; i++) controller.enqueue(chunk); controller.close(); } });
+		const streamed = await within(evidenceFetch(async () => new Response(stream(), { status: 503 }), (found) => seen.push(found), track)("https://x", {}), 500);
+		assert.notEqual(streamed, "pending");
+		assert.equal((await within(streamed.text(), 500)).length, 30_000);
+	}
+	// A body that trickles and never ends: returned at once; the read stops at its time bound with the status alone.
+	{
+		const endless = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("{\"error\"")); } });
+		const before = seen.length;
+		const answer = await within(evidenceFetch(async () => new Response(endless, { status: 429 }), (found) => seen.push(found), { ...track, ms: 50 })("https://x", {}), 500);
+		assert.notEqual(answer, "pending");
+		assert.notEqual(await within(Promise.all(reads), 1000), "pending", "the time bound ends the read");
+		assert.deepEqual(seen.slice(before), [{ status: 429 }, { status: 429 }], "the status at once, the read's (still the status) at its bound");
+		answer.body.cancel().catch(() => {});
+	}
 	// The same status and Pi text, entitlement vs throttle: only the usage-limit code is entitlement.
 	assert.equal(evidenceClass({ status: 429, code: "usage_limit_reached" }), "entitlement");
 	assert.equal(evidenceClass({ status: 429, code: "usage_not_included" }), "entitlement");
@@ -266,6 +300,62 @@ try {
 		await pi.handlers.get("agent_start")();
 		assert.equal(record(), undefined, "agent_start clears it");
 	}
+	// A turn's evidence never reaches the next turn's failure: after agent_start, an error with no request of its own (an
+	// OAuth refresh that failed before the transport) is classified by its message alone, both ways.
+	for (const [code, cls] of [["usage_not_included", "entitlement"], ["rate_limit_exceeded", "throttle"]]) {
+		startRecord();
+		await pi.handlers.get("agent_start")();
+		luna.streamSimple(model, context, { reasoning: "high" });
+		await calls.at(-1).options.onProviderStreamEvent({ type: "error", error: { code, resets_at: 1767200000 } }, calls.at(-1).model);
+		await pi.handlers.get("message_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit." } });
+		assert.equal(record().class, cls, code);
+		const before = calls.length;
+		await pi.handlers.get("agent_start")();
+		await pi.handlers.get("message_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "OAuth token refresh failed" } });
+		assert.equal(calls.length, before, "no stream call in the second turn");
+		const second = record();
+		assert.deepEqual([second.class, second.code, second.resets_at, second.message], ["unclassified", undefined, undefined, "OAuth token refresh failed"], `after ${code}`);
+	}
+	// A late note of an earlier turn's attempt is dropped.
+	{
+		const attempts = new Attempts();
+		const first = attempts.start(["openai-codex"]);
+		attempts.turn();
+		attempts.note(first, { code: "usage_limit_reached" });
+		assert.equal(await attempts.settled("openai-codex"), undefined);
+		assert.ok(attempts.current > first, "the attempt order goes on");
+	}
+	// Retries inside one attempt (PR #661 review 2 I1): each HTTP answer's evidence replaces the earlier ones', a 2xx one
+	// clears them. 429 rate_limit_exceeded then 500: the 500 decides (unclassified); 429 usage_limit_reached then 200 and a
+	// stream error: no code left.
+	for (const [second, words] of [[new Response("{}", { status: 500 }), "429 -> 500"], [new Response("{}", { status: 200 }), "429 -> 200-then-error"]]) {
+		startRecord();
+		await pi.handlers.get("agent_start")();
+		const answers = [new Response(body("usage_limit_reached"), { status: 429 }), second];
+		luna.streamSimple(model, context, { reasoning: "high", fetch: async () => answers.shift() });
+		const retried = calls.at(-1).options.fetch;
+		await (await retried("https://x", {})).text();
+		await new Promise((resolve) => setTimeout(resolve, 50)); // the first answer's evidence read ends before the retry
+		await (await retried("https://x", {})).text();
+		await pi.handlers.get("message_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit." } });
+		assert.deepEqual([record().class, record().code, record().resets_at], ["unclassified", undefined, undefined], words);
+	}
+	// A late read of an earlier answer never overwrites a later one's: a slow 429 body, then a 500 answered first.
+	{
+		startRecord();
+		await pi.handlers.get("agent_start")();
+		let release;
+		const slow = new ReadableStream({ start(controller) { release = () => { controller.enqueue(new TextEncoder().encode(body("usage_limit_reached"))); controller.close(); }; } });
+		const answers = [new Response(slow, { status: 429 }), new Response("{}", { status: 500 })];
+		luna.streamSimple(model, context, { reasoning: "high", fetch: async () => answers.shift() });
+		const retried = calls.at(-1).options.fetch;
+		const first = await retried("https://x", {});
+		await (await retried("https://x", {})).text();
+		release();
+		await first.text();
+		await pi.handlers.get("message_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "Server error" } });
+		assert.deepEqual([record().class, record().code], ["unclassified", undefined], "the 500 is the attempt's last answer");
+	}
 	// SSE end to end through the wrapper's fetch, the inner fetch answering with the body.
 	for (const [code, cls] of [["usage_not_included", "entitlement"], ["rate_limit_exceeded", "throttle"]]) {
 		startRecord();
@@ -287,16 +377,67 @@ try {
 		assert.equal(second, 2);
 		assert.equal(attempts.latest(), undefined);
 	}
-	// A non-alias Pi lane: its failures are recorded too (unclassified: the lane engine reads Pi's text), no alias.
+	// A non-alias Pi lane: its failures are recorded too (unclassified: the lane engine reads Pi's text), no alias; its
+	// built-in openai-codex instrumented for evidence only.
 	{
 		startRecord();
 		const plain = fakePi();
 		await register(plain, { env: laneEnv({ LOOMATIC_LANE_PI_ROUTE: "" }), runtime: runtime([]), aliases: async () => ({}) });
-		assert.equal(plain.providers.size, 0);
+		assert.deepEqual([...plain.providers.keys()], [CANONICAL]);
 		await plain.handlers.get("message_end")({ message: { role: "assistant", provider: "google-ai-ultra", model: "gemini-4-neon", stopReason: "error", errorMessage: "Monthly Google AI Ultra allowance reached" } });
 		assert.deepEqual([record().class, record().route], ["unclassified", "google-ai-ultra/gemini-4-neon"]);
 		await plain.handlers.get("message_end")({ message: { role: "assistant", stopReason: "stop" } });
 		assert.equal(record().class, "unclassified", "an ordinary turn writes nothing");
+	}
+	// The built-in openai-codex in a Pi lane (the owner's credit account, no alias): instrumented for typed evidence only
+	// (same id, auth and models; the transport gets the request as Pi made it, no identity check), so its rate limit or a
+	// bare 429 is a throttle while a usage-limit code is entitlement, over SSE and WebSocket alike; a root session's is
+	// Pi's own.
+	{
+		const calls = [];
+		const lanePi = fakePi("medium");
+		await register(lanePi, { env: laneEnv({ LOOMATIC_LANE_PI_ROUTE: "" }), runtime: runtime(calls), aliases: async () => ALIASES, argv: [] });
+		const codex = lanePi.providers.get(CANONICAL);
+		assert.ok(codex, "instrumented");
+		assert.deepEqual([Object.keys(codex.auth).sort(), codex.auth.oauth], [["apiKey", "oauth"], { name: "OpenAI" }], "auth unchanged (billing unchanged)");
+		assert.deepEqual(codex.getModels(), builtin([]).getModels());
+		const luna6 = codex.getModels()[0];
+		const fail = { role: "assistant", provider: CANONICAL, model: "gpt-6-luna", stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit (plus plan). Try again in ~42 min." };
+		const sse = (status, payload) => async () => new Response(payload === undefined ? "" : JSON.stringify(payload), { status });
+		for (const [name, send, cls, code] of [
+			["SSE rate_limit_exceeded", { fetch: sse(429, { error: { code: "rate_limit_exceeded", message: "Rate limit reached" } }) }, "throttle", "rate_limit_exceeded"],
+			["SSE bare 429", { fetch: sse(429) }, "throttle", undefined],
+			["SSE usage_limit_reached", { fetch: sse(429, { error: { type: "usage_limit_reached", resets_at: 1767200000 } }) }, "entitlement", "usage_limit_reached"],
+			["WebSocket rate_limit_exceeded", { frame: { type: "error", error: { code: "rate_limit_exceeded" } } }, "throttle", "rate_limit_exceeded"],
+			["WebSocket usage_limit_reached", { frame: { type: "response.failed", response: { error: { code: "usage_limit_reached" } } } }, "entitlement", "usage_limit_reached"],
+		]) {
+			startRecord();
+			await lanePi.handlers.get("agent_start")();
+			codex.streamSimple(luna6, context, { reasoning: "medium", ...(send.fetch ? { fetch: send.fetch } : {}) });
+			const options = calls.at(-1).options;
+			assert.equal(calls.at(-1).model, luna6, "the request as Pi made it");
+			if (send.fetch) await (await options.fetch("https://chatgpt.com/backend-api/codex/responses", {})).text();
+			if (send.frame) await options.onProviderStreamEvent(send.frame, luna6);
+			await lanePi.handlers.get("message_end")({ message: fail });
+			assert.deepEqual([record().class, record().code, record().route], [cls, code, "openai-codex/gpt-6-luna"], name);
+		}
+		// Another provider's failure in the same turn takes none of openai-codex's evidence.
+		startRecord();
+		await lanePi.handlers.get("agent_start")();
+		codex.streamSimple(luna6, context, { fetch: sse(429, { error: { code: "rate_limit_exceeded" } }) });
+		await (await calls.at(-1).options.fetch("https://x", {})).text();
+		await lanePi.handlers.get("message_end")({ message: { ...fail, provider: "google-ai-ultra", model: "gemini-4-neon" } });
+		assert.deepEqual([record().class, record().code], ["unclassified", undefined]);
+		// models.json redefining openai-codex: left as Pi builds it.
+		writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: { [CANONICAL]: { baseUrl: "https://proxy" } } }));
+		const custom = fakePi();
+		await register(custom, { env: laneEnv({ LOOMATIC_LANE_PI_ROUTE: "" }), runtime: runtime([]), aliases: async () => ({}), argv: [] });
+		assert.ok(!custom.providers.has(CANONICAL));
+		rmSync(path.join(agent, "models.json"));
+		// A root session: nothing instrumented.
+		const rootPi = fakePi();
+		await register(rootPi, { env: { HOME: home, PI_CODING_AGENT_DIR: agent }, runtime: runtime([]), aliases: async () => ALIASES });
+		assert.ok(!rootPi.providers.has(CANONICAL));
 	}
 	// An opted-in openai OAuth route: OPENAI_API_KEY dropped, the stored credential must be OAuth, the built-in openai
 	// replaced in this lane by an OAuth-only guarded clone (the transport gets provider openai); a root session keeps
@@ -329,6 +470,7 @@ try {
 		assert.equal(env.OPENAI_API_KEY, undefined);
 		const openai = pi.providers.get("openai");
 		assert.ok(openai, "the lane's openai is the extension's clone");
+		assert.deepEqual([...pi.providers.keys()], ["openai"], "no alias in a route-bound lane (PR #661 review I3)");
 		assert.equal(openai.auth.apiKey, undefined, "OAuth only: no API key, no environment key");
 		assert.deepEqual(openai.auth.oauth, { name: "OpenAI (ChatGPT subscription)" });
 		const sol = openai.getModels()[0];
@@ -355,8 +497,59 @@ try {
 		assert.ok(!rootPi.providers.has("openai"));
 		rmSync(path.join(agent, "auth.json"));
 	}
+	// storedType (PR #661 review I4): retried a bounded time while auth.json's lock exists or it does not parse, a
+	// symlink followed only to a regular file, as the lane engine's check; the file is never written or locked.
+	{
+		const { storedType } = aliasesTs;
+		const dir = mkdtempSync(path.join(base, "auth-"));
+		const env = { HOME: home, PI_CODING_AGENT_DIR: dir };
+		const file = path.join(dir, "auth.json");
+		let pauses = 0;
+		const finishing = (text) => async () => { pauses++; writeFileSync(file, text); rmSync(`${file}.lock`, { force: true }); };
+		assert.equal(await storedType("openai", env, async () => { pauses++; }), undefined, "no file, no lock: none");
+		assert.equal(pauses, 0);
+		writeFileSync(`${file}.lock`, "");
+		assert.equal(await storedType("openai", env, finishing(JSON.stringify({ openai: { type: "oauth" } }))), "oauth", "missing under its lock: retried");
+		assert.equal(pauses, 1);
+		writeFileSync(file, '{"openai": {"ty');
+		assert.equal(await storedType("openai", env, finishing('\uFEFF{"openai": {"type": "oauth"}}')), "oauth", "half written: retried");
+		writeFileSync(file, "{");
+		pauses = 0;
+		await assert.rejects(storedType("openai", env, async () => { pauses++; }), /not JSON/);
+		assert.equal(pauses, 4, "bounded: five tries");
+		rmSync(file);
+		symlinkSync(path.join(dir, "gone"), file);
+		await assert.rejects(storedType("openai", env, async () => {}), /not a regular file/, "a dangling symlink");
+		rmSync(file);
+		mkdirSync(file);
+		await assert.rejects(storedType("openai", env, async () => {}), /not a regular file/, "a directory");
+		rmSync(file, { recursive: true });
+		writeFileSync(path.join(dir, "real.json"), JSON.stringify({ openai: { type: "api_key", key: "sk-x" } }));
+		symlinkSync(path.join(dir, "real.json"), file);
+		assert.equal(await storedType("openai", env, async () => {}), "api_key", "a symlink to a regular file is followed");
+	}
+	// A refusal never echoes the file's own type text (PR #661 review N5).
+	{
+		startRecord();
+		writeFileSync(path.join(agent, "auth.json"), JSON.stringify({ openai: { type: "x$(rm -rf)-weird" } }));
+		const openaiRoute = JSON.stringify({ provider: "openai", canonical: "openai", model: "gpt-6.2-sol", effort: "high", max_effort: "high" });
+		await assert.rejects(register(fakePi(), { env: laneEnv({ LOOMATIC_LANE_PI_ROUTE: openaiRoute }), runtime: runtime([]), aliases: async () => ({}), argv: [] }),
+			(error) => error.message.includes("of another type") && !error.message.includes("weird"));
+		rmSync(path.join(agent, "auth.json"));
+	}
 	// The message kept is sanitized and capped.
 	assert.equal(sanitize("Bearer abcdefghijklmnopqrstuvwxyz0123456789ABCD rest\n\u0007"), "[redacted] rest");
+	// Credential shapes are redacted; error codes and paths are kept (PR #661 review B2).
+	for (const kept of ["OpenAI API error (429): subscription_sharing_usage_limit_exceeded Check your ChatGPT usage: https://chatgpt.com/settings/usage",
+		"OpenAI API error (429): subscription_sharing_workplace_individual_usage_limit_exceeded",
+		"Codex error: websocket_connection_limit_reached", "cannot read /Users/someone/.pi/agent/auth.json.lock.d/entries"]) {
+		assert.equal(sanitize(kept), kept, kept);
+	}
+	for (const [secret, words] of [["Bearer short.token", "Bearer"], ["key sk-proj-abcDEF123456789xyz", "sk- key"],
+		["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl", "JWT"], ["token Ab3dEf6hIj9kLm2nOp5qRs8tUv", "mixed-case token"]]) {
+		const clean = sanitize(secret);
+		assert.ok(clean.includes("[redacted]") && !clean.includes(secret.split(" ").at(-1)), `${words}: ${clean}`);
+	}
 	assert.ok(Buffer.byteLength(sanitize("é".repeat(2000))) <= 1000);
 	console.log("pi-aliases ok");
 } finally {

@@ -27,7 +27,7 @@
  * the response itself returned unread), so a throttle Pi words as a usage limit is never taken as quota.
  */
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { clearFailure, cleanCode, laneOf, writeFailure, type FailureClass } from "./pi-failure.ts";
@@ -39,11 +39,18 @@ const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const rank = (level: string | undefined) => (level === "none" ? 0 : LEVELS.indexOf(level ?? "off"));
 const ALIASES_TIMEOUT_MS = 2000;
 const BODY_MAX = 16 * 1024;
+// How long an error body's clone is read for its evidence (a slow or trickling body yields its status only).
+const EVIDENCE_MS = 2000;
+// auth.json read retries while Pi rewrites it (its lock held, or a parse error), as the lane engine's login check.
+const AUTH_TRIES = 5;
+const AUTH_PAUSE_MS = 200;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 // `lane` (mux component): ~/.local/bin/lane, else `lane` on PATH (read when called: HOME may differ in a probe).
 const laneCommand = () => [path.join(homedir(), ".local/bin/lane")].find((local) => existsSync(local)) ?? "lane";
 const ENTITLEMENT = /^(?:usage_limit_reached|usage_not_included|insufficient_quota|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded)$/i;
 const THROTTLE = /^(?:rate_limit_exceeded|rate_limited|too_many_requests)$/i;
 const TAG = Symbol.for("loomatic.pi-alias");
+const EVIDENCE = Symbol.for("loomatic.pi-evidence"); // a built-in provider instrumented for evidence only
 
 /** A subscription lane's admitted route, as `lane start` exported it: its provider (an alias, or an OAuth provider
  * itself) and the built-in provider it runs on. */
@@ -99,13 +106,50 @@ export function readAliases(command = laneCommand(), timeoutMs = ALIASES_TIMEOUT
 const agentDir = (env: NodeJS.ProcessEnv) =>
 	env.PI_CODING_AGENT_DIR ? env.PI_CODING_AGENT_DIR.replace(/^~(?=$|\/)/, env.HOME || homedir()) : path.join(env.HOME || homedir(), ".pi/agent");
 
-/** The type of provider's stored credential in Pi's auth.json (read only; nothing else of the file kept). */
-export function storedType(provider: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+/** The type of provider's stored credential in Pi's auth.json (read only, never locked; nothing else of the file
+ * kept): a symlink followed only to a regular file, a BOM stripped, retried a bounded time while its lock exists or it
+ * does not parse (Pi rewriting it), as the lane engine's login check; undefined for no file or no entry; throws on a
+ * file that is not a regular one or never parses. */
+export async function storedType(provider: string, env: NodeJS.ProcessEnv = process.env,
+	pause: (ms: number) => Promise<void> = sleep): Promise<string | undefined> {
 	const file = path.join(agentDir(env), "auth.json");
-	if (!existsSync(file)) return undefined;
-	const value = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
-	const type = value?.[provider]?.type;
-	return typeof type === "string" ? type : undefined;
+	for (let attempt = 1; ; attempt++) {
+		const last = attempt >= AUTH_TRIES;
+		const locked = existsSync(`${file}.lock`);
+		let regular: boolean;
+		try {
+			regular = statSync(file).isFile();
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("auth.json cannot be read");
+			let dangling = false;
+			try {
+				dangling = lstatSync(file).isSymbolicLink();
+			} catch {}
+			if (dangling) throw new Error("auth.json is not a regular file");
+			if (locked && !last) {
+				await pause(AUTH_PAUSE_MS);
+				continue;
+			}
+			return undefined;
+		}
+		if (!regular) throw new Error("auth.json is not a regular file");
+		let value: any;
+		try {
+			value = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+		} catch {
+			if (!last) {
+				await pause(AUTH_PAUSE_MS);
+				continue;
+			}
+			throw new Error("auth.json is not JSON");
+		}
+		if (locked && !last) {
+			await pause(AUTH_PAUSE_MS);
+			continue;
+		}
+		const type = value?.[provider]?.type;
+		return typeof type === "string" ? type : undefined;
+	}
 }
 
 /** The providers a models.json in Pi's agent dir declares (a collision refuses the alias); throws on a bad file. */
@@ -139,20 +183,57 @@ export async function piRuntime(): Promise<Runtime> {
 /** Typed evidence of one request attempt's failure: the provider's code and reset, read before Pi words them. */
 export interface Evidence { code?: string; resetsAt?: number; status?: number }
 
-/** One alias session's request bookkeeping: attempts in order, the latest one's evidence. */
+/** A Pi lane's request bookkeeping: attempts in order, each bound to the providers that made it, the latest one's
+ * evidence and its pending reads. A new turn (agent_start) is a new attempt number too, so no evidence of an earlier
+ * turn reaches a later turn's failure, and a late note of an older attempt is dropped. */
 export class Attempts {
 	current = 0;
 	evidence = new Map<number, Evidence>();
-	start(): number {
+	providers = new Map<number, string[]>();
+	pending = new Map<number, Promise<void>[]>();
+	start(providers: string[] = []): number {
 		this.current += 1;
-		this.evidence.delete(this.current - 1);
+		this.forget();
+		this.providers.set(this.current, providers);
 		return this.current;
+	}
+	/** A new turn: the earlier turn's evidence is gone; the attempt order goes on. */
+	turn(): void {
+		this.current += 1;
+		this.forget();
+	}
+	private forget() {
+		for (const map of [this.evidence, this.providers, this.pending]) {
+			for (const key of [...map.keys()]) if (key !== this.current) map.delete(key);
+		}
 	}
 	note(attempt: number, found: Evidence) {
 		if (attempt !== this.current) return; // a late write of an older attempt
 		this.evidence.set(attempt, { ...this.evidence.get(attempt), ...found });
 	}
+	/** An HTTP answer's evidence, in place of the attempt's earlier answers' (a retry's own failure). */
+	replace(attempt: number, found: Evidence) {
+		if (attempt === this.current) this.evidence.set(attempt, { ...found });
+	}
+	/** A 2xx answer: the attempt's earlier answers' evidence is gone (a later failure is that answer's own). */
+	clear(attempt: number) {
+		if (attempt === this.current) this.evidence.delete(attempt);
+	}
+	/** A read of attempt's evidence still running (each is bounded in bytes and time). */
+	track(attempt: number, work: Promise<void>) {
+		if (attempt !== this.current) return;
+		this.pending.set(attempt, [...(this.pending.get(attempt) ?? []), work]);
+	}
 	latest(): Evidence | undefined { return this.evidence.get(this.current); }
+	/** The current attempt's evidence once its reads end; none when a newer attempt or turn began meanwhile, or when the
+	 * failed message is another provider's than the attempt's. */
+	async settled(provider?: unknown): Promise<Evidence | undefined> {
+		const attempt = this.current;
+		await Promise.allSettled(this.pending.get(attempt) ?? []);
+		if (attempt !== this.current) return undefined;
+		if (typeof provider === "string" && !(this.providers.get(attempt) ?? []).includes(provider)) return undefined;
+		return this.evidence.get(attempt);
+	}
 }
 
 /** The evidence of an error payload (an SSE body's or a WebSocket frame's): code and resets_at only. */
@@ -174,29 +255,107 @@ export function evidenceClass(found: Evidence | undefined): FailureClass | undef
 	return found.code ? "unclassified" : undefined;
 }
 
-/** The per-request fetch: a non-2xx answer's bounded clone read for its evidence; the response returned untouched. */
-export function evidenceFetch(inner: typeof fetch | undefined, onEvidence: (found: Evidence) => void): typeof fetch {
+/** At most bytes of a response's body, read for at most ms (or until signal aborts). Its reader is cancelled and never
+ * awaited: a clone's cancellation settles only once the original branch of the tee is consumed too, and the original
+ * is the caller's. */
+export async function readBounded(response: Response | undefined, bytes: number, ms: number, signal?: AbortSignal): Promise<string> {
+	const reader = response?.body?.getReader();
+	if (!reader) return "";
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort: (() => void) | undefined;
+	const stop = new Promise<undefined>((resolve) => {
+		timer = setTimeout(resolve, ms, undefined);
+		(timer as any).unref?.();
+		onAbort = () => resolve(undefined);
+		signal?.addEventListener?.("abort", onAbort, { once: true });
+	});
+	try {
+		while (size < bytes && !signal?.aborted) {
+			const read = reader.read();
+			read.catch(() => {});
+			const next = await Promise.race([read, stop]);
+			if (!next || next.done) break;
+			chunks.push(next.value);
+			size += next.value.byteLength;
+		}
+	} catch {
+		// an unreadable body: what was read so far
+	} finally {
+		clearTimeout(timer);
+		if (onAbort) signal?.removeEventListener?.("abort", onAbort);
+		reader.cancel().catch(() => {}); // never awaited (see above); its rejection handled
+	}
+	return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, bytes));
+}
+
+/** The per-request fetch: every answer is returned at once, untouched. A 2xx one calls onOk; a non-2xx one's status is
+ * given to onEvidence at once, then its clone is read in the background (bounded in bytes and time) and the fuller
+ * evidence given again, unless a later answer came meanwhile (onEvidence replaces, never merges: a retry's failure is
+ * its own). track gets each read, so a failure's writer can wait for it. */
+export function evidenceFetch(inner: typeof fetch | undefined, onEvidence: (found: Evidence) => void,
+	limits: { track?: (work: Promise<void>) => void; onOk?: () => void; bytes?: number; ms?: number } = {}): typeof fetch {
 	const base = inner ?? globalThis.fetch;
+	let answers = 0;
 	return (async (input: any, init?: any) => {
 		const response: Response = await base(input, init);
+		const mine = ++answers;
+		if (response.ok) limits.onOk?.();
 		if (!response.ok) {
 			const found: Evidence = { status: response.status };
+			onEvidence({ ...found });
+			let clone: Response | undefined;
 			try {
-				const reader = response.clone().body?.getReader();
-				let text = "";
-				const decoder = new TextDecoder();
-				while (reader && text.length < BODY_MAX) {
-					const { done, value } = await reader.read();
-					if (done) break;
-					text += decoder.decode(value, { stream: true });
-				}
-				await reader?.cancel().catch(() => {});
-				Object.assign(found, errorEvidence(JSON.parse(text.slice(0, BODY_MAX))) ?? {});
-			} catch {}
-			onEvidence(found);
+				clone = response.clone();
+			} catch {
+				// a body already used: the status alone
+			}
+			const work = readBounded(clone, limits.bytes ?? BODY_MAX, limits.ms ?? EVIDENCE_MS, init?.signal)
+				.then((text) => {
+					try {
+						Object.assign(found, errorEvidence(JSON.parse(text)) ?? {});
+					} catch {
+						// no JSON (or cut at the byte bound): the status alone
+					}
+				})
+				.catch(() => {})
+				.finally(() => {
+					if (mine === answers) onEvidence(found);
+				});
+			limits.track?.(work);
 		}
 		return response;
 	}) as typeof fetch;
+}
+
+/** A request's options instrumented for typed evidence: its fetch (SSE non-2xx bodies) and its provider stream events
+ * (WebSocket error frames), noted as a new attempt of providers. */
+export function instrumented(request: any, attempts: Attempts, providers: string[]): any {
+	const attempt = attempts.start(providers);
+	const note = (found: Evidence) => attempts.note(attempt, found);
+	const onEvent = request?.onProviderStreamEvent;
+	return {
+		...request,
+		fetch: evidenceFetch(request?.fetch, (found) => attempts.replace(attempt, found), {
+			track: (work) => attempts.track(attempt, work), onOk: () => attempts.clear(attempt),
+		}),
+		onProviderStreamEvent: async (event: any, inner: any) => {
+			if (event?.type === "error" || event?.type === "response.failed") {
+				const found = errorEvidence(event);
+				if (found) note(found);
+			}
+			return onEvent?.(event, inner);
+		},
+	};
+}
+
+/** The built-in provider of a Pi lane instrumented for typed evidence only: the same id, name, auth, models and
+ * transport, no identity check, no billing change (a built-in openai-codex throttle is then never read as quota). */
+export function evidenceProvider(base: any, attempts: Attempts): any {
+	const observed = (kind: "stream" | "streamSimple") => (model: any, context: any, request: any = {}) =>
+		base[kind](model, context, instrumented(request, attempts, [base.id]));
+	return { ...base, ...(base.stream ? { stream: observed("stream") } : {}), streamSimple: observed("streamSimple"), [EVIDENCE]: base.id };
 }
 
 /** What the wrapper refuses in a request, or undefined. */
@@ -230,20 +389,7 @@ export function aliasProvider(alias: string, base: any, runtime: Runtime, option
 			options.refuse(problem);
 			return runtime.errorStream(model, `${alias}: ${problem}; no request was sent (a configuration refusal)`, request?.signal);
 		}
-		const attempt = options.attempts.start();
-		const note = (found: Evidence) => options.attempts.note(attempt, found);
-		const onEvent = request?.onProviderStreamEvent;
-		return base[kind]({ ...model, provider: base.id }, context, {
-			...request,
-			fetch: evidenceFetch(request?.fetch, note),
-			onProviderStreamEvent: async (event: any, inner: any) => {
-				if (event?.type === "error" || event?.type === "response.failed") {
-					const found = errorEvidence(event);
-					if (found) note(found);
-				}
-				return onEvent?.(event, inner);
-			},
-		});
+		return base[kind]({ ...model, provider: base.id }, context, instrumented(request, options.attempts, [alias, base.id]));
 	};
 	return {
 		id: alias,
@@ -285,7 +431,8 @@ export function laneProblem(route: LaneRoute, aliases: Record<string, string>, b
 	argv: string[], stored?: string): string | undefined {
 	if (!oauthRoute(route) && aliases[route.provider] !== CANONICAL) return `alias ${route.provider} is not declared in this machine's [billing.pi_aliases]`;
 	if (oauthRoute(route) && stored !== "oauth") {
-		return `provider ${route.provider}'s stored credential is ${stored ? `of type ${stored}` : "missing"}, not its OAuth sign-in (an API key is metered)`;
+		const shown = stored === undefined ? "missing" : stored === "api_key" ? "of type api_key" : "of another type"; // never the file's own text
+		return `provider ${route.provider}'s stored credential is ${shown}, not its OAuth sign-in (an API key is metered)`;
 	}
 	const model = base.getModels().find((item: any) => item.id === route.model);
 	if (!model) return `model ${route.model} is not in ${base.id}'s catalog (exactly; Pi would otherwise make one up)`;
@@ -296,24 +443,34 @@ export function laneProblem(route: LaneRoute, aliases: Record<string, string>, b
 	return undefined;
 }
 
-export interface Options { env?: NodeJS.ProcessEnv; argv?: string[]; runtime?: Runtime; aliases?: () => Promise<Record<string, string>> }
+export interface Options {
+	env?: NodeJS.ProcessEnv; argv?: string[]; runtime?: Runtime; aliases?: () => Promise<Record<string, string>>;
+	pause?: (ms: number) => Promise<void>; // auth.json's retry pause (tests)
+}
 
 export default async function (pi: any, options: Options = {}) {
 	const env = options.env ?? process.env;
 	const route = laneRoute(env);
-	const attempts = new Attempts();
+	const attempts = new Attempts(); // the lane's one instrumented provider's
 	let admitted: LaneRoute | undefined;
 	const where = (lane: LaneRoute) => `${lane.provider}/${lane.model}`;
-	// Every Pi lane's failure record (the Herdr backend sees no Pi error text): the turn's last error, with a
-	// subscription route's typed evidence; cleared at the next agent_start. A root session writes none (laneOf, and the
-	// start record's kind and generation, pi-failure.ts).
-	if (laneOf(env)) {
-		pi.on("agent_start", async () => clearFailure(env));
+	// Every Pi lane's failure record (the Herdr backend sees no Pi error text): the turn's last error, with the typed
+	// evidence of this turn's own last attempt (an alias's, an OAuth route's or the built-in openai-codex's) when the
+	// failed message is that attempt's provider's; cleared, evidence included, at the next agent_start. A root session
+	// writes none (laneOf, and the start record's kind and generation, pi-failure.ts).
+	const lane = laneOf(env);
+	if (lane) {
+		pi.on("agent_start", async () => {
+			attempts.turn();
+			clearFailure(env);
+		});
 		pi.on("message_end", async (event: any) => {
 			const message = event?.message;
 			if (message?.role !== "assistant" || message?.stopReason !== "error") return;
-			const found = admitted ? attempts.latest() : undefined;
-			writeFailure({ attempt: attempts.current, route: admitted ? where(admitted) : `${message.provider}/${message.model}`,
+			const attempt = attempts.current;
+			const found = await attempts.settled(message.provider);
+			if (attempt !== attempts.current) return; // a newer attempt or turn began: this failure is no longer the lane's
+			writeFailure({ attempt, route: admitted ? where(admitted) : `${message.provider}/${message.model}`,
 				class: evidenceClass(found) ?? "unclassified", code: found?.code, resetsAt: found?.resetsAt,
 				message: String(message.errorMessage ?? "") }, env);
 		});
@@ -332,14 +489,16 @@ export default async function (pi: any, options: Options = {}) {
 		delete env.OPENAI_API_KEY;
 		if (env !== process.env) delete process.env.OPENAI_API_KEY;
 	}
-	let aliases: Record<string, string>;
-	try {
-		aliases = await (options.aliases ?? (() => readAliases(undefined, undefined, env)))();
-	} catch (error) {
-		if (route) refuse((error as Error).message);
-		return; // a root session: no alias
+	let aliases: Record<string, string> = {}; // a lane off a subscription route serves no alias
+	if (route || !lane) {
+		try {
+			aliases = await (options.aliases ?? (() => readAliases(undefined, undefined, env)))();
+		} catch (error) {
+			if (route) refuse((error as Error).message);
+			return; // a root session: no alias
+		}
 	}
-	if (!route && Object.keys(aliases).length === 0) return;
+	if (!route && !lane && Object.keys(aliases).length === 0) return;
 	const runtime = options.runtime ?? (await piRuntime());
 	const base = runtime.builtin();
 	if (!base) return route ? refuse(`Pi has no built-in ${CANONICAL} provider`) : undefined;
@@ -360,7 +519,7 @@ export default async function (pi: any, options: Options = {}) {
 			if (!oauthBase) refuse(`Pi has no built-in ${route.canonical} provider`);
 			if (declared.has(route.provider)) refuse(`models.json overrides provider ${route.provider}`);
 			try {
-				stored = storedType(route.provider, env);
+				stored = await storedType(route.provider, env, options.pause);
 			} catch {
 				refuse("auth.json in Pi's agent dir cannot be read");
 			}
@@ -373,21 +532,28 @@ export default async function (pi: any, options: Options = {}) {
 		if (admitted) writeFailure({ attempt: attempts.current + 1, route: where(admitted), class: "configuration",
 			message: `subscription request refused: ${why}` }, env);
 	};
-	for (const alias of Object.keys(aliases).sort()) {
-		pi.registerProvider(aliasProvider(alias, alias === admitted?.provider ? base : runtime.builtin(), runtime,
-			{ route: alias === admitted?.provider ? admitted : undefined, attempts, refuse: refused }));
+	if (admitted) {
+		// A route-bound lane serves its admitted provider alone (PR #661 review I3): no other alias or subscription, and
+		// its bookkeeping is that provider's. An OAuth route's is its OAuth-only, guarded clone (Pi serves an extension's
+		// provider over its built-in one of the same id).
+		pi.registerProvider(aliasProvider(admitted.provider, oauthBase ?? base, runtime, { route: admitted, attempts, refuse: refused }));
+	} else if (lane) {
+		// A lane off a subscription route: its built-in openai-codex instrumented for typed evidence only, unless
+		// models.json redefines it (a rate limit there is a throttle, never quota).
+		if (!declared.has(CANONICAL)) pi.registerProvider(evidenceProvider(base, attempts));
+		return;
+	} else {
+		// A root session: every declared alias (its /login and its use), each with its own bookkeeping.
+		for (const alias of Object.keys(aliases).sort()) {
+			pi.registerProvider(aliasProvider(alias, runtime.builtin(), runtime, { attempts: new Attempts(), refuse: refused }));
+		}
+		return;
 	}
-	if (admitted && oauthBase) {
-		// The lane's OAuth provider replaced by its OAuth-only, guarded clone (Pi serves an extension's provider over
-		// its built-in one of the same id).
-		pi.registerProvider(aliasProvider(admitted.provider, oauthBase, runtime, { route: admitted, attempts, refuse: refused }));
-	}
-	if (!admitted) return;
-	const lane = admitted;
+	const own = admitted;
 	pi.on("session_start", async (_event: any, ctx: any) => {
-		const problem = sessionProblem(lane, ctx.model, pi.getThinkingLevel(), ctx.modelRegistry?.getProvider?.(lane.provider), runtime.clamp);
+		const problem = sessionProblem(own, ctx.model, pi.getThinkingLevel(), ctx.modelRegistry?.getProvider?.(own.provider), runtime.clamp);
 		if (!problem) return;
-		writeFailure({ attempt: Number.MAX_SAFE_INTEGER, route: where(lane), class: "configuration",
+		writeFailure({ attempt: Number.MAX_SAFE_INTEGER, route: where(own), class: "configuration",
 			message: `subscription route refused: ${problem}` }, env);
 		ctx.shutdown();
 	});
