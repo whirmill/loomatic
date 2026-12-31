@@ -236,10 +236,11 @@ func skippedText(skipped []skip) string {
 }
 
 // TakenRecord is the record's `route`: the entry taken (1-based), the chain's length and every skip, and for a
-// same-vendor fallback (#415) same_vendor_fallback true and its note; nil for entry 1 unskipped.
+// same-vendor fallback (#415) same_vendor_fallback true and its note; nil for entry 1 unskipped. A panel seat's is
+// always there, with its primary's number and what pinned it (#645).
 func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 	fallback := sameVendorTaken(plan, index)
-	if index == 0 && len(skipped) == 0 && !fallback {
+	if index == 0 && len(skipped) == 0 && !fallback && plan.Panel == nil {
 		return nil
 	}
 	items := []any{}
@@ -247,8 +248,11 @@ func TakenRecord(plan *RoutePlan, index int, skipped []skip) *jsonvalue.Object {
 		items = append(items, jsonvalue.NewObject("route", item.route.Fields(), "reason", cut(collapseSpaces(item.why), 300)))
 	}
 	record := jsonvalue.NewObject("index", index+1, "of", len(plan.Routes), "skipped", items)
-	if plan.Mode == "pinned" {
+	if plan.Mode == "pinned" || plan.Panel != nil && plan.Mode != "auto" {
 		record.Set("by", plan.OffReason)
+	}
+	if plan.Panel != nil {
+		record.Set("panel_primary", plan.Panel.Candidates[0]+1)
 	}
 	if fallback {
 		record.Set("same_vendor_fallback", true).Set("note", sameVendorWhy)
@@ -283,7 +287,9 @@ func sameVendorTaken(plan *RoutePlan, index int) bool {
 
 // announce is what a start on index prints once it runs: one FALLBACK: line, the billing line, the route line.
 func announce(plan *RoutePlan, index int, skipped []skip, answer CheckAnswer) {
-	if fallback := sameVendorTaken(plan, index); index != 0 || fallback {
+	if fallback := sameVendorTaken(plan, index); plan.Panel != nil {
+		announceSeat(plan, index, skipped)
+	} else if index != 0 || fallback {
 		why := orDefault(plan.OffReason, "None")
 		if len(skipped) > 0 {
 			why = "skipped " + skippedText(skipped)
@@ -394,6 +400,10 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 		return answer, err
 	}
 	args.RouteTaken = nil
+	if plan.Panel != nil {
+		return CheckAnswer{}, Fail("%s: skipped %s; nothing was started", plan.Panel.unavailable(plan.Role),
+			skippedText(skipped))
+	}
 	return CheckAnswer{}, Fail("role %s: every route of its chain is skipped: %s; nothing was started", plan.Role,
 		skippedText(skipped))
 }
@@ -1322,6 +1332,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
 	}
+	if args.RoutePlan != nil && args.RoutePlan.Panel != nil {
+		data.Set(panelSeatKey, args.RoutePlan.Panel.Record())
+	}
 	if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
 		data.Update(kept) // its result name is reserved once the start owns its record and runs (Start's defer)
 	}
@@ -1863,6 +1876,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		return err
 	}
 	route := envelope.Start
+	if err := forwardedSeat(args.Name, route); err != nil {
+		return err
+	}
 	if nonce, ok := route.Get("nonce"); ok && !noncePattern.MatchString(textOf(nonce)) {
 		return Fail("the forwarded start carries an invalid start nonce %s; nothing was started here",
 			jsonvalue.Repr(nonce))
