@@ -1094,12 +1094,21 @@ openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)
   checks every request (provider, exact model, api, base URL, an effort never above the admitted one, no API key) and
   sends nothing on a mismatch. In an openai lane the extension replaces Pi's openai with an OAuth-only clone. The
   wrapper calls the built-in transport with the built-in provider's id, whose tool-call ids Pi keeps across a model
-  switch.
+  switch. A lane on such a route serves its admitted provider alone (no other alias); a root session registers every
+  alias (its `/login` and its use).
+- `OPENAI_API_KEY` on an opted-in openai route: `lane start` unsets it before Pi starts, on both backends (Herdr's pane
+  shell after the lane's exports, since its login shell sourced the user's secrets; Rex's runner before it starts the
+  harness), because Pi's model runtime reads it before any extension runs; the extension drops it again.
 - A refusal writes the lane's failure record with class `configuration`; `lane start` reports it as a configuration
   refusal on both backends (rolled back, never a success, a login failure, a quota or a walk).
 - Failure record, every Pi lane: `.meta/pi-failure.json` (0600, atomic; generation, attempt, route, class, the
-  provider's `code` and `resets_at` when it gave them, Pi's message sanitized and capped), written on a turn that
-  ends in an error and cleared at the next one. Herdr reports it as the settled lane's failure (its state carries no Pi
+  provider's `code` and `resets_at` when it gave them, Pi's message with credential shapes redacted and capped; error
+  codes and paths kept), written on a turn that ends in an error and cleared, its evidence included, at the next one.
+  The evidence is the turn's last HTTP answer's (a retry's replaces the earlier ones', a 2xx one clears them), read
+  from a bounded clone in the background (16 KiB, 2 s) so the response is never held back; a lane off a subscription
+  route has its built-in `openai-codex` instrumented for this evidence only (same provider, auth and billing; not when
+  `models.json` redefines it). The lane engine takes a record only for the lane's own route (provider/model, its
+  thinking suffix stripped; a configuration refusal whatever its route). Herdr reports it as the settled lane's failure (its state carries no Pi
   error text), as Rex reports its root record; a tracker ignores one written before its send. Its typed class decides
   first: a rate-limit code (or a bare 429) is a throttle, never quota, though Pi words it as a usage limit; a
   usage-limit code is the route's quota, its `resets_at` the marker's expiry, else Pi's "Try again in ~N min.";

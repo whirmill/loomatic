@@ -267,8 +267,9 @@ remains available for explicit root selection or requested comparisons, not
 autonomous consultation. More OpenAI subscription accounts run on Pi through the routing table (#644): an alias of
 `openai-codex` per extra account (`[billing.pi_aliases]`, e.g. `openai-codex-alt`), and Pi's own `openai` on its
 "Sign in with ChatGPT" sign-in (`[billing] pi_oauth_subscriptions = ["openai"]`; its API key stays metered).
-pi-loomatic-core's `pi-aliases.ts` registers the aliases (read from `lane route --pi-aliases`) and holds a lane on such
-a route to its admitted provider, model and effort, OAuth only; the sign-ins are `/login openai-codex-alt` and
+pi-loomatic-core's `pi-aliases.ts` registers the aliases in a root session (read from `lane route --pi-aliases`) and
+holds a lane on such a route to its admitted provider alone, model and effort, OAuth only (`lane start` unsets
+`OPENAI_API_KEY` before Pi starts on the openai route); the sign-ins are `/login openai-codex-alt` and
 `/login openai` ("Sign in with ChatGPT"), once per host, in an interactive Pi session (over SSH, the manual or device
 path). Rules, the rollout order and the rollback: [orchestration.md](orchestration.md#more-openai-subscriptions-on-pi-644).
 On every Pi pin bump `installer/checks/check_pi_runtime.mjs` runs the offline alias probe
