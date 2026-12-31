@@ -71,3 +71,16 @@ func TestRexsRunnerUnsetsAnOAuthRoutesAPIKeyBeforePiStarts(t *testing.T) {
 		}
 	}
 }
+
+// PR #661 review N1: the admitted route's effort is the one the lane engine ranks (case and spaces ignored), so Pi's
+// exact check never refuses a table's "HIGH".
+func TestTheAdmittedRoutesEffortIsNormalized(t *testing.T) {
+	billing := Billing{MaxEffort: "high", Aliases: PiAliases{"openai-codex-alt": "openai-codex"}}
+	for _, args := range []*StartArgs{{RoleArgs: RoleArgs{Kind: "pi", Model: "openai-codex-alt/gpt-6-luna", Effort: " HIGH ", Billing: &billing}},
+		{RoleArgs: RoleArgs{Kind: "pi", Model: "openai-codex-alt/gpt-6-luna:High", Billing: &billing}}} {
+		env := piRouteEnv(args)
+		if len(env) != 1 || !strings.Contains(env[0][1], `"effort": "high"`) {
+			t.Errorf("%s %q: %v", args.Model, args.Effort, env)
+		}
+	}
+}
