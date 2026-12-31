@@ -66,6 +66,10 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 	role := record.Str("role")
 	manual := "Never restarted automatically: close it and start the work on another route yourself, or wait for " +
 		"the reset."
+	if seat := PanelSeatOf(record); seat != nil {
+		return fmt.Sprintf(" %s is a panel seat of vendor %s, never rerouted or restarted automatically: %s, or wait for "+
+			"the reset.", lane, orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
+	}
 	if role == "" {
 		return fmt.Sprintf(" %s was started without --role: no route chain applies to it. %s", lane, manual)
 	}
@@ -354,8 +358,8 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 			fields...))
 }
 
-// TargetKey is `quota mark|clear <role|key>`: a role's primary route (a role of the table or a built-in one; a role
-// is never named like a harness), else a route key.
+// TargetKey is `quota mark|clear <role|key>`: a role's primary route (a role the table declares; an undeclared
+// explicit-only anchor has none; a role is never named like a harness), else a route key.
 func TargetKey(target string) (string, string, error) {
 	path := TablePath()
 	_, harness := Access[target]
@@ -364,7 +368,7 @@ func TargetKey(target string) (string, string, error) {
 		if err != nil {
 			return "", "", err
 		}
-		if _, known := chains.ClassOf(target); known {
+		if _, known := chains.Declared(target); known {
 			chain := chains.Get(target)
 			if len(chain) == 0 {
 				return "", "", Fail("%s has no [roles.%s]", path, target)

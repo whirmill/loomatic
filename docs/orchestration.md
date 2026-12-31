@@ -859,6 +859,27 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   coordinator's walk took it as the fallback (`same_vendor_fallback: true`, routed, no explicit flag, no pin), and
   never on `--resume` or a metered route whatever the envelope says; it refuses it otherwise. `lane route` shows the
   flag on the entry.
+- **The panel seat (owner, 2026-12-30; #645).** Only when the owner asks for a reviewer of each vendor: one `lane start
+  <name> --role review --for … | --author … --panel-vendor <anthropic|google|openai>` per vendor, the authors' included.
+  - *Candidates:* that vendor's subscription entries of the role's chain, in chain order; the first is the seat's
+    primary. The authors' skip and the same-vendor fallback's order do not apply (a flagged entry is an ordinary
+    candidate). With none, or each one skipped, the start is refused: `no available subscription route of vendor V in
+    role R`. An entry that is metered by the time it starts is refused, `metered = "allow"` included.
+  - *Walk and pins:* the walk skips a candidate as any walk does, and a sole candidate under a quota marker is refused.
+    `--route N` (one of the candidates) and `--no-fallback` (the primary) pin the seat. `--kind`, `--model`, `--effort`
+    and `--resume` are refused.
+  - *Local:* the seat runs on the coordinator's machine: `--panel-vendor` implies `--local`, is refused with `--machine`
+    and in a forwarded start.
+  - *Shown:* the start prints `panel seat V: route i/n` (the full chain's numbers; `(--route N)` or `(--no-fallback)`
+    when pinned), `FALLBACK within V` only after an automatic skip, and for an author's vendor `NOTE: same-vendor panel
+    seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
+    `route` (`index`, `of`, `skipped`, `by` when pinned, `panel_primary`) and `panel_seat: {vendor, same_vendor}`, which
+    `lane status --json` shows.
+  - *Restart:* `lane reroute` refuses a seat, and its quota outcome says so: close it and start a new seat with
+    `--panel-vendor V`.
+  - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
+    same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
+    vendor asked for, with the seats that were unavailable or blocked.
 
 ### Second opinion
 
@@ -917,15 +938,19 @@ alone whenever the chain has a Pi route, whatever route 1's kind (its effort tha
 explicit override, which `metered = "listed"` refuses), metered and reported, under the billing checks (`metered`,
 `max_effort`). A bare `--model <listed review model>` is refused naming `--kind pi --model`, a chain without a Pi route
 refuses both forms, and anything else is refused too, each naming `lane route review` (#370). `lane route
-[<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now. Refused before
+[<role>] [--json]` shows each entry's billing verdict and marker and what a start would take now; `lane route [<role>]
+--summary` only [the roles](#roles-and-classes). Refused before
 anything is created: an unknown role, a missing table or entry, an unknown key, a bad chain, a `pi` route without a
 model, an unlisted metered fallback, a metered entry before a subscription one, an agy model whose name contains
 `orchestrator` (it switches models inside a session; refused for an explicit `--model` and a forwarded start too), an
 effort above `max_effort`. Roles without a route start with explicit flags.
 
+The roles of the [example table](../tools/loomux/routing.example.toml):
+
 | Role | What the lane does |
 |---|---|
-| `writer` | code, docs and the tests of its change in its own worktree, within its write scope |
+| `patch`, `dev`, `deep` | code, docs and the tests of its change in its own worktree, within its write scope: the [write tiers](#choosing-a-write-role) |
+| `writer` | an alias of `dev`, for callers that still name it: prefer `dev` |
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`) |
 | `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
 | `coordinator` | a [coordinator lane](#coordinator-lanes) |
@@ -936,8 +961,12 @@ effort above `max_effort`. Roles without a route start with explicit flags.
 Roles are routing-table data (#415): every `[roles.<name>]` of the machine's table is a role (its name
 `[a-z][a-z0-9-]*`, never a harness's: `lane quota mark <role|key>` must tell them apart), so a machine can define,
 say, `engineer`, `builder`, `editor`, `audit`, `research` and `ops`. Each declares `class` and an optional one-line
-`about`; `lane route` (no argument) lists the roles with both, and `lane brief` writes `Role: <name> (<class>)` in the
-header. The code keys its behavior on the class, never on a role's name:
+`about`; `lane route` (no argument) lists the roles with both, and `lane route --summary` prints that list alone, grouped
+by class (`coordinator`, `write`, `read`, `review`, `advise`, in that order), with `coordinator` and `advisor` as
+explicit-only lines when the table does not declare them (`lane route <role> --summary`: that role's line; without a table: those two and `no write tiers
+configured`; `--summary --json` is refused, `--json` has both fields already). `lane brief` writes `Role: <name>
+(<class>)` in the header and the `about` on its own line, `Role about: <about>` (none: no line). The code keys its
+behavior on the class, never on a role's name:
 
 | Class | What lane does with a role of it |
 |---|---|
@@ -954,7 +983,16 @@ header. The code keys its behavior on the class, never on a role's name:
 - **Anchors.** Contracts, hooks and tests name three roles: `coordinator` is of class `coordinator` and the only role of
   it, `advisor` likewise of class `advise`, and `review`, when present, is of class `review`. A table that breaks any of them, names an unknown class, gives
   another role no class, or an `about` that is no one-line string is refused when it loads.
-- **`--role <name>`** takes any role of the table (or a built-in one); an unknown name is refused listing them.
+- **`--role <name>`** takes a role the table declares, or an explicit-only anchor (`coordinator`, `advisor`) it does not;
+  any other name, an undeclared `writer`, `review` or `ops` included, is refused before anything is created, listing the
+  declared roles with their class and `about` (#643). `lane route <role>` and `lane quota mark <role>` know the same
+  roles. Without a table the built-in names are known and a start says that it needs one. `[[billing.listed]]` may still
+  name a built-in role the table does not declare.
+- **A role's `about` is descriptive only** and authorizes nothing. A start records it as the table has it then
+  (`role_about`, one line of at most 300 characters), so a later edit of the table does not change a lane's brief, and a
+  `reroute` resends the brief file it had. A start on another machine carries the caller's text, which is what its brief
+  there shows, whatever that machine's table says or lacks; a machine whose `lane` is older ignores the field, and its
+  briefs name the role and class alone.
 - **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
   with `lane route` (the new binary lists the roles with their classes), then sync the overlay's table and check each
   new role with `lane route <role>`. `installer/sync` validates an overlay `routing.toml` with the
@@ -963,7 +1001,7 @@ header. The code keys its behavior on the class, never on a role's name:
   overlay first, then the binary.
 
 ```sh
-lane start <slug> --role writer --cwd <repo> --wt-branch <type>/<slug>
+lane start <slug> --role dev --cwd <repo> --wt-branch <type>/<slug>
 lane brief <slug> --task <task.md> --writes <scope> --skill implementation --check "<cmd>"
 lane send <slug> --brief --timeout-min 45
 ```
@@ -978,6 +1016,22 @@ triage (a "flake" counts once the coordinator confirms it), issue drafts in the 
 infrastructure and docs, never a behavioral change's tests. Never: syncs, installs, services, removals, Docker, kube,
 watching lanes, contracts, skills, hooks, auth code, product logic, pins, merge, finish, force. One-shot; `RESULT:
 BLOCKED` on a decision or an unexpected state.
+
+### Choosing a write role
+
+Read `lane route --summary` before the first delegation of a session. A table can declare several write roles as tiers,
+each `about` beginning with its label: `LIGHT`, `DEFAULT` or `ESCALATION ONLY`, then ` — ` and what it is for. Unless the
+user selects otherwise:
+
+1. a concrete high-risk trigger (authentication, secrets, cryptography, concurrency or locking, a schema or data
+   migration, a fail-closed guard, production, billing or CI permissions), even for one line: the `ESCALATION ONLY` role.
+   A flaky test, a failed login or a vague brief is no trigger;
+2. a mechanical or known-cause bounded edit that is easy to verify (docs, configuration, renames, fixtures): `LIGHT`;
+3. anything else: `DEFAULT`.
+
+The rule holds only when each label is on exactly one write role; otherwise follow the local guidance (the `about` texts,
+the user). The labels are for the people and coordinators who read them: no code reads one, and none ever chooses a
+model, a provider or a paid route by itself.
 
 ### Billing settings
 
@@ -1158,7 +1212,8 @@ effort = "high"
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
   N`) and resends the brief with a note (kept as `brief_note` until a new brief; a writer is told its worktree is kept).
   The brief's result file must not exist yet: move it aside first. It arms no wait: arm the printed one. A lane on its
-  last entry gets no reroute: the next route is the coordinator's choice.
+  last entry gets no reroute: the next route is the coordinator's choice. Nor does a panel seat (#645): close it and
+  start a new one.
 
 ## 8. Coordinators
 
@@ -1717,8 +1772,9 @@ unread` and `not told yet:` from them.
 
 `events.jsonl` in each machine's lane state directory (rotated once to `events.jsonl.1`) has one JSON line per start,
 send, armed wait or watch, delivered outcome and close of a lane there (time, target, send ID, caller, outcome, result
-digest, checkpoint kind, delivery latency, `forced`), never a body, brief or prompt: evidence, not authority. Run this
-on the lane's machine (`ssh <machine>` for a `--machine` lane); times are UTC.
+digest, checkpoint kind, delivery latency, `forced`; a start's `role`, none without `--role`, and `generation`, the
+lane's start identity, #643), never a body, brief or prompt: evidence, not authority. Run this on the lane's machine
+(`ssh <machine>` for a `--machine` lane); times are UTC.
 
 ```sh
 usage_log() ( # this machine's usage log, its rotation first
@@ -1740,10 +1796,46 @@ lane_starts() {
     inputs | fromjson? | objects | select(.ev == "start" and (.ts | strings // "" | startswith($day)))
     | [(.ts, .target, .kind, .backend, .caller | . // "" | tostring), if .forced then "forced" else "" end] | @tsv'
 }
+# Starts per role: cohort, role, count, the cohort's total. Then what the log cannot say, and the time it covers.
+lane_tally() {
+  usage_log | jq -nRr '
+    def tally($cohort; role): map(role | tostring) | length as $all | group_by(.)[] | [$cohort, .[0], length, $all];
+    def decision: .ev == "place" and (.placement | type) == "object";
+    def again: any(.placement.skipped[]?; .why | strings | startswith("created nothing"));
+    [inputs] as $lines | [$lines[] | fromjson? | objects] as $rows
+    | [$rows[] | select(decision)] as $placed
+    | [$rows[] | select(.ev == "start")] as $started
+    | (reduce ($rows[] | select(decision or .ev == "start")) as $row ({open: {}, lost: 0};
+        ($row.target | tostring) as $lane
+        | if $row.ev == "place" and .open[$lane] then .lost += 1 else . end
+        | .open[$lane] = ($row.ev == "place" and $row.placement.here? == true))
+      | .lost + ([.open[] | select(.)] | length)) as $lost
+    | ($placed | map(select(again | not)) | tally("placement"; .placement.role // "(no role)")),
+      ($started | tally("execution"; if .generation then .role // "(no role)" else "(not recorded)" end)),
+      ["missing", "placed here, no start row after it", $lost],
+      ["missing", "unreadable lines", ($lines | length) - ($rows | length)],
+      ["covers", ([$rows[].ts | strings] | min // "nothing", max // "")]
+    | @tsv'
+}
 ```
 
 `lane_timeline <lane>` prints time, event (`start`, `send`, `arm`, `outcome`, `deliver`, `announce`, `close`) and the
 other fields as `key=value`; `lane_starts 2026-12-17` a day's starts, `lane_starts | wc -l` today's count.
+
+`lane_tally` counts the starts per role in two cohorts, each with its own total:
+
+- **`placement`**: the decisions of [placement](#placement), logged on the machine that made them, wherever the
+  lane went. A start whose first machine created nothing is decided again (another `place` row) and counted once.
+- **`execution`**: the lanes started on this machine, whoever asked, logged once the pane is open and before the harness
+  starts; a `reroute` is another start. `(not recorded)` are rows from before `role` and `generation` were logged.
+
+A placed start is in both, so never add them up or divide one by the other: over several machines, run it on each and sum
+the placements with the placements, the executions with the executions. A start with no `[placement]` table, or
+forwarded with `--machine`, has no `place` row. `missing` counts a lane placed here with no `start` row after it (its
+start was refused or failed before its pane, or the row was lost) and the lines that are no JSON object; `covers` is the
+first and last time in the log and its one rotation: older rows are gone, so compare machines only over a time all of them
+cover. The counts say how often a role is chosen, not whether that was right or cheaper: no efficiency claim without the
+lanes' outcomes, retries and review results.
 
 ## 12. Backends
 

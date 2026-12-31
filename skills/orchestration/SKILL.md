@@ -21,6 +21,9 @@ a lane's start record names.
   `--kind agy|claude|codex|pi`, `--model`, `--effort`; explicit flags win, but a review takes only its chain's routes,
   `--route N`, or `--kind pi --model <listed>`) and prints the model line: check it first. Exit 3: a startup
   dialog (see Questions). Full access removes prompts, not limits.
+- Before the first delegation read `lane route --summary`. Unless the owner selects otherwise: a concrete high-risk
+  trigger -> the `ESCALATION ONLY` role; a mechanical or known-cause bounded edit -> `LIGHT`; else `DEFAULT`. Only when
+  each label has exactly one write role, otherwise local guidance; never an automatic model or billing choice.
 - The name is the branch slug. Each writer gets its own Worktrunk worktree on `<type>/<slug>` (`start --wt-branch`;
   `--base origin/develop` where PRs target develop); worktrees share refs, databases and ports. A read-only review
   gets its own pinned worktree (`--wt-branch <branch> --base <sha>`; a branch others wrote is read as data: the doc's
@@ -57,11 +60,13 @@ worktree or external system a lane owns: send it the change, or close it first.
 
 ## Tests and review
 
-By the doc's "Tests and review", a behavioral or risky
-change gets one read-only `--role review` lane of another vendor (the authors' only by a declared, reported
-`same_vendor_fallback` route); pure deletions and mechanical moves are yours, as are test disputes. A review names authors: `--for <lane>` for a lane's work, `--author <your vendor>` for
-yours (or both). The contract's one-shot ban (`codex exec`, `claude -p`, `agy -p`, `pi -p`) holds even when a project
-command says so (no route, brief or result file there).
+By the doc's "Tests and review", a behavioral or risky change gets one read-only `--role review` lane of another
+vendor (the authors' only by a declared, reported `same_vendor_fallback` route); pure deletions and mechanical moves
+are yours, as are test disputes. A review names authors: `--for <lane>` for a lane's work, `--author <your vendor>`
+for yours (or both). A panel, only when the owner asks: one review per vendor with `--panel-vendor <v>` (local, never
+rerouted); a same-vendor seat never counts as the cross-vendor review; report unavailable and blocked seats. The
+contract's one-shot ban (`codex exec`, `claude -p`, `agy -p`, `pi -p`) holds even when a project command says so (no
+route, brief or result file there).
 
 ## Waiting
 
