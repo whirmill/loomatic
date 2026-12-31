@@ -243,7 +243,7 @@ try {
 	assert.deepEqual(seen.at(-1), { status: 429 });
 	const counted = seen.length;
 	let oks = 0;
-	await evidenceFetch(async () => new Response("{}", { status: 200 }), (found) => seen.push(found), { ...track, onOk: () => oks++ })("https://x", {});
+	await evidenceFetch(async () => new Response("{}", { status: 200 }), (found) => seen.push(found), { ...track, onClear: () => oks++ })("https://x", {});
 	await Promise.all(reads);
 	assert.deepEqual([seen.length, oks], [counted, 1], "a 2xx answer is not read; it clears");
 	// A finite error body over the byte bound (the clone's cancellation stays pending until the original is read): the
@@ -339,6 +339,19 @@ try {
 		await (await retried("https://x", {})).text();
 		await pi.handlers.get("message_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "You have hit your ChatGPT usage limit." } });
 		assert.deepEqual([record().class, record().code, record().resets_at], ["unclassified", undefined, undefined], words);
+	}
+	// A retry that rejects with no HTTP answer (a network error) clears the earlier answer's evidence (PR #661 re-review N1).
+	{
+		startRecord();
+		await pi.handlers.get("agent_start")();
+		const answers = [async () => new Response(body("usage_limit_reached"), { status: 429 }), async () => { throw new TypeError("fetch failed"); }];
+		luna.streamSimple(model, context, { reasoning: "high", fetch: (...args) => answers.shift()(...args) });
+		const retried = calls.at(-1).options.fetch;
+		await (await retried("https://x", {})).text();
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		await assert.rejects(retried("https://x", {}), /fetch failed/, "the rejection is the caller's, unchanged");
+		await pi.handlers.get("message_end")({ message: { role: "assistant", stopReason: "error", errorMessage: "Connection error." } });
+		assert.deepEqual([record().class, record().code, record().resets_at], ["unclassified", undefined, undefined], "429 -> network error");
 	}
 	// A late read of an earlier answer never overwrites a later one's: a slow 429 body, then a 500 answered first.
 	{

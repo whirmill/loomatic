@@ -99,6 +99,7 @@ export async function probePiAliases({sdk, repo}) {
  // The extension through Pi's own loader, in a temporary HOME whose lane prints the aliases.
  const {DefaultResourceLoader, SettingsManager, ModelRuntime, SessionManager, createAgentSession} = await import(pathToFileURL(path.join(sdk, 'dist/index.js')));
  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-aliases-probe-'));
+ const checked = {};
  const lanes = ['LOOMATIC_LANE', 'LOOMATIC_LANE_GENERATION', 'LOOMATIC_LANE_PI_ROUTE', 'DOTFILES_LANE', 'XDG_STATE_HOME', 'OPENAI_API_KEY'];
  const kept = Object.fromEntries(['HOME', 'PI_CODING_AGENT_DIR', ...lanes].map((key) => [key, process.env[key]]));
  try {
@@ -141,15 +142,64 @@ export async function probePiAliases({sdk, repo}) {
   assert.deepEqual(oauthLane.loader.getExtensions().errors, [], 'pi-aliases.ts loads in an opted-in openai lane');
   assert.equal(process.env.OPENAI_API_KEY, undefined, 'the API key is dropped');
   const laneRuntime = await ModelRuntime.create({modelsPath: path.join(temp, 'agent/models.json'), allowModelNetwork: false, refreshOnCreate: false});
-  const laneSession = (await createAgentSession({cwd: temp, agentDir: path.join(temp, 'agent'), modelRuntime: laneRuntime,
-   settingsManager: oauthLane.settingsManager, sessionManager: SessionManager.inMemory(temp), resourceLoader: oauthLane.loader})).session;
+  const failure = path.join(temp, 'state/lane/probe-lane/.meta/pi-failure.json');
+  // The session on the admitted route; bindExtensions emits session_start, which the extension checks (PR #661
+  // re-review N2): the admitted model and a thinking level within max_effort pass, a level above it shuts down.
+  const laneSession = async (thinkingLevel) => {
+   const runtime = await ModelRuntime.create({modelsPath: path.join(temp, 'agent/models.json'), allowModelNetwork: false, refreshOnCreate: false});
+   const {session} = await createAgentSession({cwd: temp, agentDir: path.join(temp, 'agent'), modelRuntime: runtime,
+    settingsManager: oauthLane.settingsManager, sessionManager: SessionManager.inMemory(temp), resourceLoader: oauthLane.loader,
+    model: runtime.getModel('openai', sol.id), thinkingLevel});
+   let shut = 0;
+   await session.bindExtensions({shutdownHandler: () => { shut++; }});
+   return {runtime, session, shut: () => shut};
+  };
+  const passing = await laneSession('high');
   try {
-   const served = laneRuntime.getProvider('openai');
+   const served = passing.runtime.getProvider('openai');
    assert(served && aliases.isAliasProvider(served, 'openai'), "the lane's openai is the provider pi-aliases.ts registered");
    assert.equal(served.auth.apiKey, undefined, "the lane's openai is OAuth only");
-   for (const alias of Object.keys(ALIASES)) assert.equal(laneRuntime.getProvider(alias), undefined, `${alias} is not served in an openai lane`);
-  } finally { laneSession.dispose(); }
+   for (const alias of Object.keys(ALIASES)) assert.equal(passing.runtime.getProvider(alias), undefined, `${alias} is not served in an openai lane`);
+   assert.equal(passing.shut(), 0, 'session_start admits the session on its admitted route');
+   assert(!fs.existsSync(failure), 'no failure record for an admitted session');
+  } finally { passing.session.dispose(); }
+  // A route with an exact effort and a session at another level: session_start shuts it down and writes the lane's
+  // configuration record.
+  process.env.LOOMATIC_LANE_PI_ROUTE = JSON.stringify({provider: 'openai', canonical: 'openai', model: sol.id, effort: 'high', max_effort: 'high'});
+  fs.writeFileSync(path.join(temp, 'agent/auth.json'), JSON.stringify({openai: {type: 'oauth'}}), {mode: 0o600});
+  const exact = await load();
+  const mismatched = await (async () => {
+   const runtime = await ModelRuntime.create({modelsPath: path.join(temp, 'agent/models.json'), allowModelNetwork: false, refreshOnCreate: false});
+   const {session} = await createAgentSession({cwd: temp, agentDir: path.join(temp, 'agent'), modelRuntime: runtime,
+    settingsManager: exact.settingsManager, sessionManager: SessionManager.inMemory(temp), resourceLoader: exact.loader,
+    model: runtime.getModel('openai', sol.id), thinkingLevel: 'low'});
+   let shut = 0;
+   await session.bindExtensions({shutdownHandler: () => { shut++; }});
+   return {session, shut: () => shut};
+  })();
+  try {
+   assert.equal(mismatched.session.thinkingLevel, 'low', 'the session runs at low');
+   assert.equal(mismatched.shut(), 1, 'session_start shuts a session off its admitted effort down');
+   assert.equal(JSON.parse(fs.readFileSync(failure, 'utf8')).class, 'configuration', 'its configuration record is written');
+  } finally { mismatched.session.dispose(); fs.rmSync(failure, {force: true}); }
+  checked.sessionStart = 'admitted and refused';
   fs.rmSync(path.join(temp, 'agent/auth.json'));
+  // A lane off a subscription route: its built-in openai-codex is served instrumented for evidence only (same auth and
+  // models), and no alias (PR #661 re-review N2).
+  delete process.env.LOOMATIC_LANE_PI_ROUTE;
+  delete process.env.OPENAI_API_KEY;
+  const plainLane = await load();
+  assert.deepEqual(plainLane.loader.getExtensions().errors, [], 'pi-aliases.ts loads in a lane off a subscription route');
+  const plainRuntime = await ModelRuntime.create({modelsPath: path.join(temp, 'agent/models.json'), allowModelNetwork: false, refreshOnCreate: false});
+  const plainSession = (await createAgentSession({cwd: temp, agentDir: path.join(temp, 'agent'), modelRuntime: plainRuntime,
+   settingsManager: plainLane.settingsManager, sessionManager: SessionManager.inMemory(temp), resourceLoader: plainLane.loader})).session;
+  try {
+   const codex = plainRuntime.getProvider(CANONICAL);
+   assert(codex && aliases.isEvidenceProvider(codex, CANONICAL), "the lane's openai-codex is served instrumented for evidence");
+   assert.deepEqual(Object.keys(codex.auth).sort(), Object.keys(base.auth).sort(), 'its auth is the built-in one');
+   assert.deepEqual(codex.getModels().map((model) => model.id), base.getModels().map((model) => model.id), 'its models are the built-in ones');
+   for (const alias of Object.keys(ALIASES)) assert.equal(plainRuntime.getProvider(alias), undefined, `${alias} is not served off a subscription route`);
+  } finally { plainSession.dispose(); }
   for (const key of lanes) delete process.env[key];
   process.env.LOOMATIC_LANE_PI_ROUTE = JSON.stringify({provider: 'openai-codex-gone', canonical: CANONICAL, model: 'gpt-6-luna', effort: 'high', max_effort: 'high'});
   const refused = await load();
@@ -162,5 +212,5 @@ export async function probePiAliases({sdk, repo}) {
   }
   fs.rmSync(temp, {recursive: true, force: true});
  }
- return {aliases: Object.keys(ALIASES), sameModelCallId: same.call.call_id, switchedPaired: true, rawCallId: raw.call?.call_id ?? null};
+ return {aliases: Object.keys(ALIASES), sameModelCallId: same.call.call_id, switchedPaired: true, rawCallId: raw.call?.call_id ?? null, ...checked};
 }

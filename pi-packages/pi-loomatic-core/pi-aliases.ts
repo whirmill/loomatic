@@ -290,18 +290,26 @@ export async function readBounded(response: Response | undefined, bytes: number,
 	return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, bytes));
 }
 
-/** The per-request fetch: every answer is returned at once, untouched. A 2xx one calls onOk; a non-2xx one's status is
+/** The per-request fetch: every answer is returned at once, untouched. A 2xx one calls onClear, and so does a fetch
+ * that rejects with no HTTP answer (a network or transport error: the earlier answers' evidence is not its own); a non-2xx one's status is
  * given to onEvidence at once, then its clone is read in the background (bounded in bytes and time) and the fuller
  * evidence given again, unless a later answer came meanwhile (onEvidence replaces, never merges: a retry's failure is
  * its own). track gets each read, so a failure's writer can wait for it. */
 export function evidenceFetch(inner: typeof fetch | undefined, onEvidence: (found: Evidence) => void,
-	limits: { track?: (work: Promise<void>) => void; onOk?: () => void; bytes?: number; ms?: number } = {}): typeof fetch {
+	limits: { track?: (work: Promise<void>) => void; onClear?: () => void; bytes?: number; ms?: number } = {}): typeof fetch {
 	const base = inner ?? globalThis.fetch;
 	let answers = 0;
 	return (async (input: any, init?: any) => {
-		const response: Response = await base(input, init);
+		let response: Response;
+		try {
+			response = await base(input, init);
+		} catch (error) {
+			answers += 1; // an earlier answer's pending read is no longer the attempt's
+			limits.onClear?.();
+			throw error;
+		}
 		const mine = ++answers;
-		if (response.ok) limits.onOk?.();
+		if (response.ok) limits.onClear?.();
 		if (!response.ok) {
 			const found: Evidence = { status: response.status };
 			onEvidence({ ...found });
@@ -338,7 +346,7 @@ export function instrumented(request: any, attempts: Attempts, providers: string
 	return {
 		...request,
 		fetch: evidenceFetch(request?.fetch, (found) => attempts.replace(attempt, found), {
-			track: (work) => attempts.track(attempt, work), onOk: () => attempts.clear(attempt),
+			track: (work) => attempts.track(attempt, work), onClear: () => attempts.clear(attempt),
 		}),
 		onProviderStreamEvent: async (event: any, inner: any) => {
 			if (event?.type === "error" || event?.type === "response.failed") {
@@ -406,6 +414,9 @@ export function aliasProvider(alias: string, base: any, runtime: Runtime, option
 		[TAG]: alias,
 	};
 }
+
+/** Whether provider is this extension's built-in provider instrumented for evidence only (a lane off a subscription route). */
+export const isEvidenceProvider = (provider: any, id: string) => provider?.[EVIDENCE] === id;
 
 /** Whether provider is this extension's alias provider. */
 export const isAliasProvider = (provider: any, alias: string) => provider?.[TAG] === alias;
