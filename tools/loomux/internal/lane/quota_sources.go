@@ -132,6 +132,8 @@ func readQuotaSource(lane string, record *jsonvalue.Object, kind, model string, 
 			return source
 		}
 		return claudeSource(source, lane, record, at)
+	case "pi":
+		return piSource(quotaSource{Name: "Pi's failure record"}, lane, record, at) // #644
 	}
 	return quotaSource{Missing: "no structured source of " + kind + " (docs/orchestration.md, known limits)"}
 }

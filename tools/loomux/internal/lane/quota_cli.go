@@ -162,7 +162,7 @@ func QuotaOnFailure(lane string, detail any, via string) (string, *jsonvalue.Obj
 		return "", jsonvalue.NewObject()
 	}
 	kind := jsonvalue.Str(record.Value("kind"))
-	found := Classify(kind, source, text)
+	found := piTyped(lane, kind, Classify(kind, source, text)) // a Pi failure's typed class first (#644)
 	if found == nil || found.Class == Throttle {
 		return "", jsonvalue.NewObject()
 	}
@@ -333,7 +333,7 @@ func QuotaOnStartup(lane, kind, model, backend, detail, machine string) string {
 	if source == "" {
 		return ""
 	}
-	found := Classify(kind, source, detail)
+	found := piTyped(lane, kind, Classify(kind, source, detail)) // a Pi failure's typed class first (#644)
 	if found == nil || found.Class == Throttle {
 		return ""
 	}
