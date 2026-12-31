@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 
 // fakeCLI answers the pin, else records its pid and waits (exec: the pid is the waiting process's).
 const fakeCLI = `#!/bin/sh
-if [ "$1" = --version ]; then echo 0.1.25; exit 0; fi
+if [ "$1" = --version ]; then echo 0.1.27; exit 0; fi
 echo $$ > "$FAKE_PID.tmp" && mv "$FAKE_PID.tmp" "$FAKE_PID"
 exec sleep 30
 `

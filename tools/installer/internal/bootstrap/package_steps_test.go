@@ -538,12 +538,13 @@ func TestASystemCopyStaysBehindMisesLinkAndTheLogNamesItsRemoval(t *testing.T) {
 	}
 }
 
-// On macOS the toolbelt is mise's too (#249): the Brewfile brings only mise and coreutils, and mise installs every
-// toolbelt key with the harness CLI, at the same pins as on Linux.
+// On macOS the toolbelt is mise's too (#249): the Brewfile brings only mise, coreutils and the gawk, GNU sed and flock
+// macOS lacks (#638), and mise installs every toolbelt key with the harness CLI, at the same pins as on Linux.
 func TestMacosInstallsTheAgentToolbeltFromMise(t *testing.T) {
 	m := newStepMachine(t)
 	m.ok(m.install(macOS(), "claude"))
-	if got := m.bundled(); len(got) < 2 || !slices.Equal(got[:2], []string{`brew "mise"`, `brew "coreutils"`}) {
+	gnu := []string{`brew "mise"`, `brew "coreutils"`, `brew "gawk"`, `brew "gnu-sed"`, `brew "flock"`}
+	if got := m.bundled(); len(got) < len(gnu) || !slices.Equal(got[:len(gnu)], gnu) {
 		t.Errorf("bundle %v", got)
 	}
 	toolbelt := m.list("TOOLBELT_MISE")
@@ -1329,7 +1330,7 @@ func TestTheLanguageServersComeFromTheListsForNvimAndLspExtraOnly(t *testing.T) 
 func TestTheEditorToolchainAndRuffComeFromTheListsWithNvim(t *testing.T) {
 	m := newStepMachine(t)
 	data := loadPackageManifest(t, m.repo)
-	ruff := []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ruff==0.17.7"}
+	ruff := []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-18T00:00:00Z ruff==0.17.8"}
 	packageStep := func(platform platforms.Platform) (*app.App, string) {
 		m.clearLog()
 		var output bytes.Buffer
@@ -1425,7 +1426,7 @@ func TestMacosBundlesTheToolkitFromBothBrewfiles(t *testing.T) {
 	}
 	if !slices.Contains(m.calls("mise "), "mise install --locked aqua:gitleaks/gitleaks aqua:sharkdp/bat aqua:direnv/direnv "+
 		"aqua:jesseduffield/lazygit aqua:astral-sh/uv") || !slices.Equal(m.uvInstalls(), []string{"uv tool install --no-progress --python 3.13 " +
-		"--exclude-newer 2026-12-06T00:00:00Z glances==5.0.0"}) || !lexists(filepath.Join(m.home, ".local/state/loomatic/toolkit.installed")) {
+		"--exclude-newer 2026-12-25T00:00:00Z glances==5.0.1"}) || !lexists(filepath.Join(m.home, ".local/state/loomatic/toolkit.installed")) {
 		t.Errorf("mise %v uv %v", m.calls("mise "), m.uvInstalls())
 	}
 }
@@ -1535,7 +1536,7 @@ func TestARetiredDependencyNameOnTheCommandLineSelectsItsComponent(t *testing.T)
 	m.ok(m.run(linuxPacman(), []string{"install", "--yes", "--home", m.home, "--components", "git", "--dependencies", "dive,ty"}, ""))
 	// go: git's forge-task (#307).
 	if !slices.Contains(m.calls("mise "), "mise install --locked go aqua:wagoodman/dive aqua:astral-sh/uv") ||
-		!slices.Equal(m.uvInstalls(), []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-11T00:00:00Z ty==1.4.0"}) {
+		!slices.Equal(m.uvInstalls(), []string{"uv tool install --no-progress --python 3.13 --exclude-newer 2026-12-18T00:00:00Z ty==1.5.0"}) {
 		t.Errorf("mise %v uv %v", m.calls("mise "), m.uvInstalls())
 	}
 	for _, name := range []string{"dive", "ty"} {

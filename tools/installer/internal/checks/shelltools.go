@@ -28,16 +28,16 @@ type ShellTool struct {
 var ShellTools = []ShellTool{
 	{"uv", []string{"uv", "--version"}, regexp.MustCompile(`^uv ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`), "0.13.9"},
 	{"yq", []string{"yq", "-V"},
-		regexp.MustCompile(`yq \(https://github\.com/mikefarah/yq/\) version v([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "4.54.3"},
+		regexp.MustCompile(`yq \(https://github\.com/mikefarah/yq/\) version v([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "4.55.1"},
 	{"shellcheck", []string{"shellcheck", "--version"}, regexp.MustCompile(`version: ([0-9]+\.[0-9]+\.[0-9]+)\s`),
 		"0.11.0"},
 	{"shfmt", []string{"shfmt", "--version"}, regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "3.14.1"},
 	{"actionlint", []string{"actionlint", "-version"}, regexp.MustCompile(`^([0-9]+\.[0-9]+\.[0-9]+)\s`), "1.7.12"},
 	{"ast-grep", []string{"ast-grep", "--version"}, regexp.MustCompile(`^ast-grep ([0-9]+\.[0-9]+\.[0-9]+)\s*$`),
-		"0.51.3"},
-	{"glab", []string{"glab", "version"}, regexp.MustCompile(`^glab ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`), "1.131.0"},
+		"0.51.4"},
+	{"glab", []string{"glab", "version"}, regexp.MustCompile(`^glab ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)`), "1.141.0"},
 	{"semgrep", []string{"env", "SEMGREP_ENABLE_VERSION_CHECK=0", "SEMGREP_SEND_METRICS=off", "semgrep", "--version"},
-		regexp.MustCompile(`(?m)^\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "1.186.0"},
+		regexp.MustCompile(`(?m)^\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$`), "1.190.0"},
 }
 
 var shellSearch = []struct {

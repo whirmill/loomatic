@@ -18,6 +18,12 @@ type Look struct {
 	Pane, State, Error, Note string
 }
 
+// The sides of its anchor a split pane opens on (SplitLane).
+const (
+	SplitRight = "right"
+	SplitBelow = "below"
+)
+
 // LaneBackend is what the lane engine asks of a lane's multiplexer (mux_provider.LaneProvider): every Provider
 // primitive and a lane's agents. Every failure is a provider error or a LaneError, the multiplexer's code at the end
 // of its message where it has one.
@@ -43,6 +49,10 @@ type LaneBackend interface {
 	ShellPID(pane string, timeout *float64) (int, error) // timeout: a tighter bound than its call's own
 	OpenLane(name, workspace, cwd string, created *jsonvalue.Object, movedCwd bool, env [][2]string, argv []string,
 		generation string) (*jsonvalue.Object, error)
+	// SplitLane is OpenLane in a pane split from anchor, a pane of workspace, on side (SplitRight, SplitBelow): it shares
+	// anchor's tab, which it neither renames nor focuses.
+	SplitLane(name, anchor, side, workspace, cwd string, env [][2]string, argv []string, generation string) (
+		*jsonvalue.Object, error)
 	StartAgent(name, kind, pane string, env [][2]string, argv []string) error
 	CloseLane(pane string) error
 	Notice(title, body string, sound bool, timeout *float64) (string, error) // "" when shown

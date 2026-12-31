@@ -21,7 +21,7 @@ const (
 	// BrowserConfig is the configuration browser-session embeds and writes before an open.
 	BrowserConfig = "tools/helpers/internal/browsersession/owned-browser.json"
 	// PlaywrightCLIVersion is the pinned CLI whose resolver this probe calls.
-	PlaywrightCLIVersion = "0.1.25"
+	PlaywrightCLIVersion = "0.1.27"
 	browserInstall       = "installer/sync install --yes --components browser-debug"
 	browserPrefix        = "[check_browser_runtime] "
 	// browserResolve is the resolver call: hostile settings must not reach the owned configuration.

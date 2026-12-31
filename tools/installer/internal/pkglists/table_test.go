@@ -513,9 +513,9 @@ func TestInconsistentListsAreProblems(t *testing.T) {
 		{"never a registry short name", "installer/mise.toml", `"aqua:jesseduffield/lazydocker"`, text(`"lazydocker"`)},
 		// A release named by its full date is an exact pin (marksman's, #249); a partial date or latest is not.
 		{"marksman must pin an exact version, not '2026-02'", "installer/mise.toml",
-			`"aqua:artempyanykh/marksman" = "2026-02-08"`, text(`"aqua:artempyanykh/marksman" = "2026-02"`)},
+			`"aqua:artempyanykh/marksman" = "2026-12-18"`, text(`"aqua:artempyanykh/marksman" = "2026-02"`)},
 		{"marksman must pin an exact version, not 'latest'", "installer/mise.toml",
-			`"aqua:artempyanykh/marksman" = "2026-02-08"`, text(`"aqua:artempyanykh/marksman" = "latest"`)},
+			`"aqua:artempyanykh/marksman" = "2026-12-18"`, text(`"aqua:artempyanykh/marksman" = "latest"`)},
 		// mise's name is macos: darwin would match no platform and skip every checksum check.
 		{"os names darwin", "installer/mise.toml", lazydocker,
 			text(`"aqua:jesseduffield/lazydocker" = { version = "0.25.2", os = ["linux", "darwin"] }`)},
@@ -525,13 +525,13 @@ func TestInconsistentListsAreProblems(t *testing.T) {
 		{"no sha256 checksum for linux-x64", "installer/mise.lock", `checksum = "sha256:0d9dbfc2`, text(`checksum = "md5:0d9dbfc2`)},
 		// An npm: key keeps its cutoff and its aube sidecar (F6); a go: key needs no download checksum.
 		{"npm:basedpyright must set minimum_release_age", "installer/mise.toml",
-			`"npm:basedpyright" = { version = "1.39.9", minimum_release_age = "2026-06-28T00:00:00Z" }`, text(`"npm:basedpyright" = "1.39.9"`)},
-		{"npm:basedpyright 1.39.9 has no aube sidecar", "installer/mise.lock",
-			`aube = { path = ".mise/locks/npm-basedpyright/1.39.9", digest = "sha256:`,
-			text(`aube = { path = ".mise/locks/npm-basedpyright/1.39.9", digest = "md5:`)},
+			`"npm:basedpyright" = { version = "1.40.3", minimum_release_age = "2026-12-24T00:00:00Z" }`, text(`"npm:basedpyright" = "1.40.3"`)},
+		{"npm:basedpyright 1.40.3 has no aube sidecar", "installer/mise.lock",
+			`aube = { path = ".mise/locks/npm-basedpyright/1.40.3", digest = "sha256:`,
+			text(`aube = { path = ".mise/locks/npm-basedpyright/1.40.3", digest = "md5:`)},
 		{"must be a .mise/locks directory", "installer/mise.lock", `path = ".mise/locks/npm-basedpyright/`, text(`path = "../npm-basedpyright/`)},
-		{"sidecar .mise/locks/npm-basedpyright/1.39.9 lacks aube-lock.yaml",
-			"installer/.mise/locks/npm-basedpyright/1.39.9/aube-lock.yaml", "lockfileVersion", nil},
+		{"sidecar .mise/locks/npm-basedpyright/1.40.3 lacks aube-lock.yaml",
+			"installer/.mise/locks/npm-basedpyright/1.40.3/aube-lock.yaml", "lockfileVersion", nil},
 		{"go:golang.org/x/tools/gopls 0.25.0 must be locked exactly once", "installer/mise.lock",
 			"[[tools.\"go:golang.org/x/tools/gopls\"]]\nversion = \"0.25.0\"", text("[[tools.\"go:golang.org/x/tools/gopls\"]]\nversion = \"0.24.0\"")},
 	} {

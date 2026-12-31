@@ -39,12 +39,13 @@ type StartArgs struct {
 	Announce                                func()
 	AdmissionEvent                          *jsonvalue.Object
 	AdmissionDown                           []string
-	ModelShown                              string // Model's display name, as its CLI's login check listed it (agy; "" for none)
+	OwnPane                                 *jsonvalue.Object // the pane a start here runs in (nil: none, or a forwarded start)
+	ModelShown                              string            // Model's display name, as its CLI's login check listed it (agy; "" for none)
 }
 
 // AgentArgs are the harness's arguments: full access, the kind's lane arguments, model and effort; agy's session
-// settings with trusted, Codex's session-only trust of trusted; Claude's `--autocompact window`.
-func AgentArgs(kind, model, effort string, trusted []string, window string) []string {
+// settings with trusted, Codex's session-only trust of trusted; Claude's `--autocompact window`; Pi's excluded tools.
+func AgentArgs(kind, model, effort string, trusted []string, window string, excluded []string) []string {
 	args := append(append([]string{}, Access[kind]...), LaneArgs[kind]...)
 	if kind == "agy" {
 		args = append(args, "--settings", AgySessionSettings(trusted))
@@ -71,6 +72,9 @@ func AgentArgs(kind, model, effort string, trusted []string, window string) []st
 			args = append(args, "--effort", effort)
 		}
 	default:
+		if len(excluded) > 0 {
+			args = append(args, "--exclude-tools", strings.Join(excluded, ","))
+		}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -785,6 +789,7 @@ func Start(args *StartArgs) (int, error) {
 				}
 				args.Workspace = jsonvalue.Str(own.Value("workspace_id"))
 			}
+			args.OwnPane = own
 			if own != nil {
 				coordinator = own.Value("pane_id")
 			}
@@ -1169,24 +1174,42 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		}
 		argv = append(argv, resumed...)
 	}
-	argv = append(argv, AgentArgs(args.Kind, args.Model, args.Effort, seeded, window)...)
-	opened, err := mux.OpenLane(args.Name, workspace, cwd, created, args.WtBranch != "", env, argv, generation)
-	if err != nil {
-		return up, err
-	}
-	pane = jsonvalue.Str(opened.Object("root_pane").Value("pane_id"))
-	tab = jsonvalue.Str(opened.Object("tab").Value("tab_id"))
-	if opened.Truthy("workspace_id") {
-		workspace = jsonvalue.Str(opened.Value("workspace_id"))
-	}
-	data = startData(args, mux, pane, tab, workspace, cwd, coordinator, coordinatorWorkspace, generation, window,
-		resume, envelope)
-	err = RecordsLocked(nil, true, func() error {
-		if !isReservation(record, reservation) {
-			return Fail("%s: start reservation changed; stopped without replacing it", args.Name)
+	argv = append(argv, AgentArgs(args.Kind, args.Model, args.Effort, seeded, window,
+		PiExcludedTools(args.Class, args.OwnerFacing))...)
+	open := func() error { // opens the lane's pane and records it
+		anchor, side, err := advisorAnchor(args, mux, workspace, coordinator)
+		if err != nil {
+			return err
 		}
-		return writeJSON(record, data.Copy().Set("starting", true))
-	})
+		var opened *jsonvalue.Object
+		if anchor != "" {
+			opened, err = mux.SplitLane(args.Name, anchor, side, workspace, cwd, env, argv, generation)
+		} else {
+			opened, err = mux.OpenLane(args.Name, workspace, cwd, created, args.WtBranch != "", env, argv, generation)
+		}
+		if err != nil {
+			return err
+		}
+		pane = jsonvalue.Str(opened.Object("root_pane").Value("pane_id"))
+		tab = jsonvalue.Str(opened.Object("tab").Value("tab_id"))
+		if opened.Truthy("workspace_id") {
+			workspace = jsonvalue.Str(opened.Value("workspace_id"))
+		}
+		data = startData(args, mux, pane, tab, workspace, cwd, coordinator, coordinatorWorkspace, generation, window,
+			resume, envelope)
+		return RecordsLocked(nil, true, func() error {
+			if !isReservation(record, reservation) {
+				return Fail("%s: start reservation changed; stopped without replacing it", args.Name)
+			}
+			return writeJSON(record, data.Copy().Set("starting", true))
+		})
+	}
+	if args.Class == ClassAdvise && args.OwnPane != nil {
+		// One at a time, from the look for the last advisor to this one's record: two starts at once stay one column.
+		err = lockedIn("advisors.lock", open)
+	} else {
+		err = open()
+	}
 	if err != nil {
 		return up, err
 	}
@@ -1211,6 +1234,50 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		return up, err
 	}
 	return harnessUp{pane, tab, cwd, trust, resume}, nil
+}
+
+// advisorAnchor is the pane an advisor lane is split from, and on which side (#640): below the newest live advisor of this
+// coordinator in workspace, else right of the coordinator's own pane; "" for a tab of its own: any other class, a
+// forwarded start, and one with no pane of its own in workspace. A pane that took over a dead advisor's ID is none.
+func advisorAnchor(args *StartArgs, mux LaneBackend, workspace string, coordinator any) (string, string, error) {
+	if args.Class != ClassAdvise || args.OwnPane == nil || !jsonvalue.Eq(args.OwnPane.Value("workspace_id"), workspace) {
+		return "", "", nil
+	}
+	rows, err := mux.Panes(nil)
+	if err != nil {
+		return "", "", err
+	}
+	live := map[string]bool{}
+	for _, row := range rows {
+		if pane, ok := row.Value("pane_id").(string); ok && jsonvalue.Eq(row.Value("workspace_id"), workspace) {
+			live[pane] = true
+		}
+	}
+	anchor, newest := "", 0.0
+	for _, lane := range LaneRecords(".lane") {
+		record := lane.Record
+		pane, _ := record.Value("pane_id").(string)
+		if !live[pane] || !AdviseRecord(record) || RecordBackend(record) != mux.Name() || record.Truthy("machine") ||
+			record.Truthy("coordinator_machine") || !jsonvalue.Eq(record.Value("coordinator"), coordinator) ||
+			(anchor != "" && floatOf(record.Value("started")) <= newest) {
+			continue
+		}
+		if record.Has("instance") {
+			where, err := InstanceOf(mux, pane)
+			if err != nil {
+				return "", "", err
+			}
+			if where == nil || !jsonvalue.Eq(record.Value("instance"), where.Instance) {
+				continue
+			}
+		}
+		anchor, newest = pane, floatOf(record.Value("started"))
+	}
+	if anchor != "" {
+		return anchor, SplitBelow, nil
+	}
+	own, _ := args.OwnPane.Value("pane_id").(string)
+	return own, SplitRight, nil
 }
 
 // startData is the lane's start record.

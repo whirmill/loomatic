@@ -101,6 +101,8 @@ func (r *rex) run(argv []string) int {
 		return 0
 	case prefix(argv, "window", "new") || prefix(argv, "new"):
 		return r.newWindow(state, argv)
+	case prefix(argv, "split"):
+		return r.split(state, argv)
 	case prefix(argv, "block", "inspect") && len(argv) > 2:
 		block := argv[2]
 		row := object(blocks[block])
@@ -240,6 +242,11 @@ func (r *rex) run(argv []string) int {
 			all := object(state["blocks"])
 			window := str(object(all[block])["window_id"])
 			delete(all, block)
+			for _, other := range all { // a window lives as long as one of its blocks
+				if str(object(other)["window_id"]) == window {
+					return nil
+				}
+			}
 			var kept []any
 			for _, item := range list(state["windows"]) {
 				if str(object(item)["window_id"]) != window {
@@ -337,6 +344,22 @@ func (r *rex) blockCall(blocks map[string]any, argv []string) int {
 	return 0
 }
 
+// split is `rex split -b BLOCK --split DIRECTION`: a block in its anchor's window, which keeps its anchor, side and focus
+// for a test to read. Like Rex, its answer names the new block and the anchor but no window.
+func (r *rex) split(state State, argv []string) int {
+	anchor, _ := option(argv, "-b")
+	row := object(object(state["blocks"])[anchor])
+	if session, scoped := option(argv, "-s"); row == nil || (scoped && session != str(row["session"])) {
+		return missing(anchor)
+	}
+	if os.Getenv("FAKE_REX_SPLIT_FAILS") != "" {
+		fmt.Fprintln(os.Stderr, "Error: injected split failure")
+		return 1
+	}
+	return r.newWindow(state, argv)
+}
+
+// newWindow opens a block running its command: in a window of its own (`window new`, `new`) or its anchor's (`split`).
 func (r *rex) newWindow(state State, argv []string) int {
 	split := -1
 	for index, word := range argv {
@@ -346,7 +369,7 @@ func (r *rex) newWindow(state State, argv []string) int {
 		}
 	}
 	start := 2
-	if argv[0] == "new" {
+	if argv[0] == "new" || argv[0] == "split" {
 		start = 1
 	}
 	options, command := argv[start:split], argv[split+1:]
@@ -432,6 +455,18 @@ func (r *rex) newWindow(state State, argv []string) int {
 			where = here
 		}
 		blocksNow := object(state["blocks"])
+		if argv[0] == "split" {
+			anchor, _ := option(options, "-b")
+			side, _ := option(options, "--split")
+			label, _ := option(options, "--label")
+			beside := object(blocksNow[anchor])
+			blocksNow[block] = map[string]any{"window_id": beside["window_id"], "session": beside["session"], "pid": pid,
+				"out": out, "in": in, "label": label, "cwd": where, "anchor": anchor, "side": side,
+				"focused": !has(options, "--focus=false")}
+			state["pids"] = append(list(state["pids"]), pid)
+			return map[string]any{"anchor_id": anchor, "block_ids": []any{block},
+				"split_ids": []any{fmt.Sprintf("split:%s%02d", prefixText, serial)}, "revision": serial}
+		}
 		blocksNow[block] = map[string]any{"window_id": window, "session": session, "pid": pid, "out": out, "in": in,
 			"label": "shell", "cwd": where}
 		state["windows"] = append(list(state["windows"]), map[string]any{"window_id": window, "label": label,

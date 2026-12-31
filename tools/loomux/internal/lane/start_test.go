@@ -178,8 +178,56 @@ func TestARoleTakesItsRouteFromTheRoutingTable(t *testing.T) {
 	}
 	if done := l.start("lane-v", []string{"--role", "ops", "--cwd", l.cwd}, env); done.code != 0 ||
 		!strings.Contains(fileText(l.calls), "pi auth check --model openai-codex/gpt-6.2-sol --json --no-refresh") ||
-		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "-- --model openai-codex/gpt-6.2-sol --thinking high") {
+		!strings.HasSuffix(lastOf(l.callsOf("agent start")), "-- --no-mcp "+
+			"--exclude-tools ask_user_question,lane_wait,worktrunk --model openai-codex/gpt-6.2-sol --thinking high") {
 		t.Error(done)
+	}
+}
+
+func TestAPiLaneCarriesOnlyTheToolsItNeeds(t *testing.T) {
+	// #642: per lane kind, what `lane start` tells Pi to leave out; no MCP in any.
+	l := newLifecycle(t)
+	const model = "openai-codex/gpt-6.2-sol"
+	env := l.routing(`[roles.builder]
+class = "write"
+kind = "pi"
+model = "openai-codex/gpt-6.2-sol"
+
+[roles.research]
+class = "read"
+kind = "pi"
+model = "openai-codex/gpt-6.2-sol"
+
+[roles.audit]
+class = "review"
+kind = "pi"
+model = "google-ai-ultra/gemini-4-neon"
+`, true)
+	explicit := []string{"--kind", "pi", "--model", model, "--effort", "high"}
+	for _, test := range []struct {
+		name     string
+		flags    []string
+		excluded string
+	}{
+		{"plain", explicit, "ask_user_question,lane_wait,worktrunk"},
+		{"writer", []string{"--role", "builder"}, "ask_user_question,lane_wait,worktrunk"},
+		{"reader", []string{"--role", "research"}, "ask_user_question,lane_wait,worktrunk"},
+		{"reviewer", []string{"--role", "audit", "--author", "anthropic"}, "ask_user_question,edit,lane_wait,worktrunk"},
+		{"advisor", append([]string{"--role", "advisor"}, explicit...), "edit,lane_wait,worktrunk"},
+		{"coordinator", append([]string{"--role", "coordinator"}, explicit...), "ask_user_question,worktrunk"},
+		{"owner-facing", append([]string{"--role", "coordinator", "--owner-facing"}, explicit...), "worktrunk"},
+	} {
+		done := l.start(test.name, append(append([]string{}, test.flags...), "--cwd", l.cwd, "--share-cwd", "--force"), env)
+		_, argv, _ := strings.Cut(lastOf(l.callsOf("agent start "+test.name)), " -- ")
+		if done.code != 0 || !strings.HasPrefix(argv, "--no-mcp --exclude-tools "+test.excluded+" --model ") {
+			t.Errorf("%s: %q %s", test.name, argv, done)
+		}
+	}
+	// Only Pi has these tools and flags.
+	done := l.start("claude-a", l.cwdArgs("claude", "--share-cwd", "--force"))
+	if start := lastOf(l.callsOf("agent start claude-a")); done.code != 0 || start == "" || strings.Contains(start, "--exclude-tools") ||
+		strings.Contains(start, "--no-mcp") {
+		t.Errorf("claude: %q %s", start, done)
 	}
 }
 

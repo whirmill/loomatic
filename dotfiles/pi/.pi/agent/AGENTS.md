@@ -1,6 +1,6 @@
 # Pi contract
 
-Root default: the model and thinking level in settings.json. Keep explicit user model/provider choices. Never use xhigh/max or automatic model/provider fallback. Same model: original provider first; OpenRouter only explicitly or as a
+Root default: the model and thinking level in settings.json. Keep explicit user model/provider choices. No xhigh/max or automatic model/provider fallback. Same model: original provider first; OpenRouter only explicitly or as a
 listed route. Unpriced is not free.
 
 ## Root-only orchestration
@@ -26,7 +26,7 @@ Declined or deferred is not approval. Delegated roots end result files with `RES
 Answer the user in English in sessions they talk to directly.
 Coordinator-lane traffic is English only (every message and file,
 a lane's pane).
-No subagent packages or profiles. Ask with ask_user_question.
+No subagent packages or profiles. Ask with ask_user_question if offered.
 
 Implementation starts on a Worktrunk task branch/worktree (named per orchestration), never raw
 git branch/switch/worktree; read `wt` help first, use only flags it lists (`--no-hooks`, not
@@ -34,7 +34,7 @@ git branch/switch/worktree; read `wt` help first, use only flags it lists (`--no
 external system or app, across machines; keep review inputs stable; preserve unrelated edits and
 others' work (never revert, overwrite, stash). Remove only clean task-owned worktrees whose
 processes exited; keep unmerged branches; no `wt merge` cleanup.
-Use the worktrunk tool (no `command` inside `args`, no empty `args`)
+Use the worktrunk tool if offered (`args` non-empty, no `command`)
 or `/wt`. TUI/RPC queue directory changes; print/JSON restarts there.
 
 ## Work

@@ -7,13 +7,16 @@ mise
 base-devel
 coreutils
 curl
+gawk
 git
 make
 postgresql-libs
 procps-ng
 pv
+sed
 tar
 tree
 unzip
+util-linux
 valkey
 zsh

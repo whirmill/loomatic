@@ -427,8 +427,8 @@ esac
  assert.deepEqual(await gpu({source:'./packages/pi-gpu',extensions:[]}),[],'the inactive entry loads no kit');
  assert.deepEqual((await gpu({source:'./packages/pi-gpu',extensions:['index.ts']})).flatMap(e=>[...e.commands.keys()]),
   ['gpu'],"a kit's filter loads /gpu");
- // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) gets lane_wait too (any lane may send
- // to and wait on lanes, #167), and the dialog bridge stays active there.
+ // A delegated lane (LOOMATIC_LANE, exported by lane start before Pi runs) registers lane_wait too: `lane start` excludes
+ // it by Pi's --exclude-tools where the lane does not coordinate (#642). The dialog bridge stays active there.
  process.env.LOOMATIC_LANE='lane-probe';
  try {
   const lane=new DefaultResourceLoader({cwd,agentDir:agent,noSkills:true,noThemes:true,eventBus:createEventBus(),
@@ -440,7 +440,7 @@ esac
   const extensionAt=file=>laneExtensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core',file));
   const laneWaker=extensionAt('index.ts');
   assert(laneWaker,'Herdr lane waker must still load in a lane');
-  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','job_run','lane_wait'],'A delegated lane starts and waits on its own loomux-job jobs and waits on lanes');
+  assert.deepEqual([...laneWaker.tools.keys()],['job_wait','job_run','lane_wait'],'A delegated lane starts and waits on its own loomux-job jobs, and registers lane_wait');
   assert(laneWaker.handlers.has('session_shutdown')&&laneWaker.handlers.has('agent_settled'),'A lane stops its job waits and guards their wakes');
   const laneBridge=extensionAt('blocked.ts');
   assert(laneBridge?.handlers.has('ui_prompt_start')&&laneBridge.handlers.has('ui_prompt_end'),'Dialog bridge must stay active in a lane');

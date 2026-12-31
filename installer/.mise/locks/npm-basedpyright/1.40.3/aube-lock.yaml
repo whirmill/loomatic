@@ -9,13 +9,13 @@ importers:
   .:
     dependencies:
       basedpyright:
-        specifier: 1.39.9
-        version: 1.39.9
+        specifier: 1.40.3
+        version: 1.40.3
 
 packages:
 
-  basedpyright@1.39.9:
-    resolution: {integrity: sha512-7ijtpTtV3E3r5Lvv8GV0HfOyRrtDdLOj+xA4q3vv1Mg03F8k/vIBXSVLOQ7X5oNI52kFqiMQehhr8RS0CSP59w==}
+  basedpyright@1.40.3:
+    resolution: {integrity: sha512-9UpRumDWevPhAe/wf2a1TBYOfaRdQ6xpYuUevrxYFCVHen05rH+tDCGMNCsSneq8y/S0OJzl9KWMWzNa8lmk+A==}
     engines: {node: '>=14.0.0'}
     hasBin: true
 
@@ -26,7 +26,7 @@ packages:
 
 snapshots:
 
-  basedpyright@1.39.9:
+  basedpyright@1.40.3:
     optionalDependencies:
       fsevents: 2.3.3
 

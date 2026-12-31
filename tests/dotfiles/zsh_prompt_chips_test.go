@@ -30,16 +30,17 @@ const (
 // the segments, or segment states, it tints.
 var chipTones = map[string][]string{
 	merinoText: {"OS_ICON", "DIR", "TODO", "TIMEWARRIOR", "MISE_DENO"},
-	"#ff7b72":  {"STATUS_ERROR", "STATUS_ERROR_SIGNAL", "STATUS_ERROR_PIPE", "VCS_CONFLICTED", "CONTEXT_ROOT", "AWS"},
+	"#ff7b72":  {"STATUS_ERROR", "STATUS_ERROR_SIGNAL", "STATUS_ERROR_PIPE", "VCS_CONFLICTED", "CONTEXT_ROOT"},
 	"#3fb950":  {"STATUS_OK", "STATUS_OK_PIPE", "VCS_CLEAN", "NODEENV", "AWS_EB_ENV", "VIM_SHELL"},
 	"#d29922": {"VCS_UNTRACKED", "VCS_MODIFIED", "COMMAND_EXECUTION_TIME", "DIRENV", "HASKELL_STACK", "TOOLBOX",
 		"MIDNIGHT_COMMANDER", "RANGER", "PER_DIRECTORY_HISTORY_GLOBAL"},
-	"#58a6ff": {"AZURE", "GCLOUD", "GOOGLE_APP_CRED", "TERRAFORM", "VIRTUALENV", "ANACONDA", "NIX_SHELL",
+	"#58a6ff": {"AZURE", "GCLOUD", "GOOGLE_APP_CRED", "VIRTUALENV", "ANACONDA", "NIX_SHELL",
 		"CHEZMOI_SHELL", "NORDVPN"},
 	"#bc8cff": {"KUBECONTEXT", "PER_DIRECTORY_HISTORY_LOCAL"},
 	"#39c5cf": {"BACKGROUND_JOBS", "NNN", "LF", "XPLR", "TASKWARRIOR", "MISE"},
 	"#d7af87": {"CONTEXT"},
-	promptDim: {"VCS_LOADING"},
+	promptDim: {"VCS_LOADING", "MISE_MISSING"}, // a pinned mise tool that is not installed
+	"#ff9900": {"AWS"},
 	"#5fa04e": {"MISE_NODE"},
 	"#ffd43b": {"MISE_PYTHON"},
 	"#cc342d": {"MISE_RUBY"},
@@ -56,9 +57,10 @@ var chipTones = map[string][]string{
 	"#f05138": {"MISE_SWIFT"},
 	"#9558b2": {"MISE_JULIA"},
 	"#8f7fd0": {"MISE_HASKELL"},
-	"#a27de0": {"MISE_TERRAFORM"},
+	"#a27de0": {"MISE_TERRAFORM", "TERRAFORM"},
 	"#8b6cf0": {"MISE_DOTNET"},
 	"#42a5f5": {"MISE_FLUTTER"},
+	"#c71a36": {"MISE_MAVEN"},
 }
 
 func channels(t testing.TB, hex string) [3]int {
@@ -218,6 +220,17 @@ func TestPromptSettings(t *testing.T) {
 		"AWS_SHOW_ON_COMMAND": "aws|awless|cdk|" + infra, "AZURE_SHOW_ON_COMMAND": "az|" + infra,
 		"VCS_CONFLICTED_STATE":   "true", // else Powerlevel10k never uses the VCS_CONFLICTED chip
 		"GCLOUD_SHOW_ON_COMMAND": "gcloud|gcs|gsutil", "GOOGLE_APP_CRED_SHOW_ON_COMMAND": infra,
+		"DIRENV_ICON": "\U000F08AC", // a folder with a key (nf-md-folder_key), not Powerlevel10k's ▼
+		// A failed command shows its code, a signal its short name: ✘ (nf-md-close_thick) and ⚡ (nf-md-flash) in place of
+		// p10k's ↵, which the font lacks.
+		"STATUS_ERROR": "true", "STATUS_VERBOSE_SIGNAME": "false", "CARRIAGE_RETURN_ICON": "\U000F1398",
+		"STATUS_ERROR_SIGNAL_CARRIAGE_RETURN_ICON": "\U000F0241",
+		"TIME_UPDATE_ON_COMMAND":                   "true", "BACKGROUND_JOBS_VERBOSE": "true",
+		// GKE and EKS by their cluster's name, the namespace kept (KUBECONTEXT_SHORTEN would drop it)
+		"KUBECONTEXT_CONTENT_EXPANSION": "${P9K_KUBECONTEXT_CLOUD_CLUSTER:-${P9K_KUBECONTEXT_NAME}}" +
+			"${${:-/$P9K_KUBECONTEXT_NAMESPACE}:#/(default|$P9K_KUBECONTEXT_NAME)}",
+		"FLUTTER_ICON": "\uE7DD", "TODO_ICON": "\U000F0135", "GRADLE_ICON": "\uE7F2", "KOTLIN_ICON": "\uE81B",
+		"PNPM_ICON": "\uE865", "YARN_ICON": "\uE8EC", "HELM_ICON": "\uE7FB", "KUBECTL_ICON": "\U000F10FE",
 	}
 	for name, value := range want {
 		if got, set := parameters[name]; !set || got != value {
@@ -227,7 +240,8 @@ func TestPromptSettings(t *testing.T) {
 	if right := parameters["RIGHT_PROMPT_ELEMENTS"]; !strings.HasPrefix(right, "status command_execution_time mise ") {
 		t.Errorf("mise does not follow command_execution_time: %s", right)
 	}
-	for _, name := range []string{"TIME_SUFFIX", "PROMPT_CHAR_OK_VIVIS_CONTENT_EXPANSION", "PROMPT_CHAR_OK_VIOWR_CONTENT_EXPANSION"} {
+	for _, name := range []string{"TIME_SUFFIX", "PROMPT_CHAR_OK_VIVIS_CONTENT_EXPANSION", "PROMPT_CHAR_OK_VIOWR_CONTENT_EXPANSION",
+		"KUBECONTEXT_SHORTEN"} {
 		if value, set := parameters[name]; set {
 			t.Errorf("%s is set, to %q", name, value)
 		}
@@ -310,16 +324,39 @@ func promptMiseShell(t *testing.T, tools, script string) (output string, calls [
 func TestPromptMiseSegments(t *testing.T) {
 	output, calls := promptMiseShell(t, "node                24.24.0            ~/p/mise.toml  24\n"+
 		"node                22.24.0            ~/p/mise.toml  22\ndeno                2.1.0 (missing)    ~/p/mise.toml  2\n"+
-		"aqua:astral-sh/uv   0.1.0              ~/p/mise.toml  0.1.0\n1password           2%F                ~/p/mise.toml  2\n",
-		`prompt_mise; print -r -- "$POWERLEVEL9K_DENO_ICON$POWERLEVEL9K_BUN_ICON"`)
+		"aqua:astral-sh/uv   0.1.0              ~/p/mise.toml  0.1.0\n1password           2%F                ~/p/mise.toml  2\n"+
+		"maven               3.9.6              ~/p/mise.toml  3.9.6\nnpm:@scope/my-tool  1.0.0              ~/p/mise.toml  1\n"+
+		"kotlin              2.3.0              ~/p/mise.toml  2\nnpm:@scope/my-tool  2.0.0 (missing)    ~/p/mise.toml  2\n",
+		`prompt_mise; print -r -- "$POWERLEVEL9K_DENO_ICON$POWERLEVEL9K_BUN_ICON$POWERLEVEL9K_MAVEN_ICON"`)
+	// A tool without an icon shows its own name, not the upper-case state its parameters need; a pinned version mise has
+	// not installed is the dim MISSING chip, with the tool's icon or name.
 	want := "segment|-s|NODE|-r|-i|NODE_ICON|-t|24.24.0\nsegment|-s|NODE|-r|-i|NODE_ICON|-t|22.24.0\n" +
-		"segment|-s|DENO|-r|-i|DENO_ICON|-t|2.1.0\nsegment|-s|UV|-t|UV 0.1.0\nsegment|-s|X1PASSWORD|-t|1PASSWORD 2%%F\n" +
-		`\uE7C0\uE76F` + "\n"
+		"segment|-s|MISSING|-r|-i|DENO_ICON|-t|2.1.0\nsegment|-s|UV|-t|uv 0.1.0\nsegment|-s|X1PASSWORD|-t|1password 2%%F\n" +
+		"segment|-s|MAVEN|-r|-i|MAVEN_ICON|-t|3.9.6\nsegment|-s|MY_TOOL|-t|my-tool 1.0.0\n" +
+		"segment|-s|KOTLIN|-r|-i|KOTLIN_ICON|-t|2.3.0\nsegment|-s|MISSING|-t|my-tool 2.0.0\n" +
+		`\uE7C0\uE76F\uE82C` + "\n"
 	if output != want {
 		t.Errorf("segments:\n%s\nnot:\n%s", output, want)
 	}
 	if !slices.Equal(calls, []string{"offline=1 ls --current --no-global --no-truncate"}) {
 		t.Errorf("mise calls: %q", calls)
+	}
+}
+
+// The mise tools with an icon of their own: each is in _prompt_mise_icons (else the segment shows its name) and the ones
+// set in the file have their glyph (#638: maven, gradle, kotlin, pnpm, yarn, helm, kubectl).
+func TestPromptMiseIcons(t *testing.T) {
+	icons := strings.Fields(promptShell(t, tempRoot(t), `print -r -- $_prompt_mise_icons`))
+	for _, name := range []string{"NODE", "JAVA", "DENO", "BUN", "FLUTTER", "MAVEN", "GRADLE", "KOTLIN", "PNPM", "YARN", "HELM", "KUBECTL"} {
+		if !slices.Contains(icons, name) {
+			t.Errorf("%s is not in _prompt_mise_icons %v", name, icons)
+		}
+	}
+	parameters := promptParameters(t)
+	for _, name := range []string{"MAVEN", "GRADLE", "KOTLIN", "PNPM", "YARN", "HELM", "KUBECTL", "FLUTTER"} {
+		if parameters[name+"_ICON"] == "" {
+			t.Errorf("%s_ICON is not set", name)
+		}
 	}
 }
 
