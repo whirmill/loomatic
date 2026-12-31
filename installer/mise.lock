@@ -1283,16 +1283,10 @@ backend = "npm:dockerfile-language-server-nodejs"
 specifiers = ["0.15.0"]
 
 [[tools."npm:typescript"]]
-version = "7.0.2"
-aube = { path = ".mise/locks/npm-typescript/7.0.2", digest = "sha256:3d06b3b23564c68cdad7815c356edb1506fab1c42bfb8c54234134fd9650ec17" }
+version = "7.1.2"
+aube = { path = ".mise/locks/npm-typescript/7.1.2", digest = "sha256:0b55d5da4fc13e60abde9157379855fd7f019bc1e00b5efe783bbf1bd64dd964" }
 backend = "npm:typescript"
-specifiers = ["7.0.2"]
-
-[[tools."npm:typescript-language-server"]]
-version = "5.3.0"
-aube = { path = ".mise/locks/npm-typescript-language-server/5.3.0", digest = "sha256:6eaabf30ca08f5112e18b0edca76cac5ebb2a8635a78ba492231848f78d57c2d" }
-backend = "npm:typescript-language-server"
-specifiers = ["5.3.0"]
+specifiers = ["7.1.2"]
 
 [[tools."npm:vscode-langservers-extracted"]]
 version = "4.10.0"

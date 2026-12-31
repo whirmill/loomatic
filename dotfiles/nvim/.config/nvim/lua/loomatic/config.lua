@@ -96,7 +96,8 @@ M.indent_parsers = {
 -- (the nvim component's package lists) and have a Mason package below, which fills one in only where it
 -- is missing; the opt-in servers (the lsp-extra component) have none, so Mason never downloads them.
 M.servers = {
-  ts_ls = { executable = 'typescript-language-server' },
+  -- TypeScript 7's own language server (`tsc --lsp`): a project's TypeScript 7 where it has one, else tsc on PATH.
+  tsc = { executable = 'tsc' },
   html = { executable = 'vscode-html-language-server' },
   cssls = { executable = 'vscode-css-language-server' },
   eslint = { executable = 'vscode-eslint-language-server' },
@@ -147,7 +148,7 @@ M.formatters_by_ft = {
 -- Mason packages for the default servers and tools only: never for an opt-in server.
 M.mason = {
   servers = {
-    ts_ls = 'typescript-language-server',
+    tsc = 'tsc',
     html = 'html-lsp',
     cssls = 'css-lsp',
     eslint = 'eslint-lsp',

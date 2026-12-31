@@ -38,11 +38,12 @@ local fixtures = {
 		lines = { "local value={1,2}" },
 	},
 	{
-		server = "ts_ls",
+		server = "tsc",
 		file = "main.ts",
-		marker = "package.json",
-		marker_lines = { '{"private":true}' },
-		lines = { "const value: number = 1" },
+		marker = "tsconfig.json",
+		marker_lines = { '{"compilerOptions":{"strict":true}}' },
+		lines = { 'export const value: number = "one"' },
+		diagnostic = 2322, -- Type 'string' is not assignable to type 'number'.
 	},
 	{ server = "jsonls", file = "main.json", lines = { '{"value":1}' } },
 	{ server = "yamlls", file = "main.yaml", lines = { "value: 1" } },
@@ -67,7 +68,7 @@ local fixtures = {
 	{ server = "cssls", file = "main.css", lines = { "a { color: red; }" } },
 	{
 		server = "eslint",
-		servers = { "eslint", "ts_ls" },
+		servers = { "eslint", "tsc" },
 		file = "main.js",
 		marker = "eslint.config.js",
 		marker_lines = { "export default [];" },
@@ -165,9 +166,9 @@ local ok, failure = pcall(function()
 			vim.fn.mkdir(vim.fs.dirname(marker), "p")
 			vim.fn.writefile(fixture.marker_lines, marker)
 		end
-		-- The TypeScript server and the ESLint server run the project's own typescript and eslint.
+		-- The ESLint server runs the project's own eslint. The project's TypeScript 5 has no language server: tsc must
+		-- skip it for the one on PATH. The TypeScript project has none of its own.
 		local local_packages = ({
-			ts_ls = { "typescript@5.9.3" },
 			eslint = { "typescript@5.9.3", "eslint@9.39.5" },
 		})[fixture.server]
 		if local_packages then
@@ -195,6 +196,20 @@ local ok, failure = pcall(function()
 			("%s attached clients: %s"):format(fixture.file, table.concat(names, ", "))
 		)
 		assert(not vim.tbl_contains(names, "stylua"), "stylua started as an LSP")
+
+		if fixture.diagnostic then
+			local codes = {}
+			local reported = vim.wait(30000, function()
+				codes = vim.tbl_map(function(diagnostic)
+					return diagnostic.code
+				end, vim.diagnostic.get(buf))
+				return vim.tbl_contains(codes, fixture.diagnostic)
+			end, 100)
+			assert(
+				reported,
+				("%s did not report %d on %s: %s"):format(fixture.server, fixture.diagnostic, fixture.file, vim.inspect(codes))
+			)
+		end
 
 		local language = require("loomatic.config").parser_for_filetype[vim.bo[buf].filetype]
 		if language then

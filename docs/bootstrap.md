@@ -593,8 +593,8 @@ Neovim enables a server only while its executable is on `PATH` (Mason's `bin` co
 installed and costs nothing where it is not. They come from the package lists on an explicit install (pins: the
 [inventory](package-sources.md#inventory), rows 47-61 and 63; each `npm:` key locked through aube and run on mise's Node):
 
-- `nvim`: `basedpyright`, `ruff` (lint, format, imports; a uv tool), `lua_ls`, `marksman`, `ts_ls` (`typescript` and
-  `typescript-language-server`), `html`, `cssls`, `eslint` and `jsonls` (one package, `vscode-langservers-extracted`),
+- `nvim`: `basedpyright`, `ruff` (lint, format, imports; a uv tool), `lua_ls`, `marksman`, `tsc` (TypeScript 7's own
+  server, `tsc --lsp`), `html`, `cssls`, `eslint` and `jsonls` (one package, `vscode-langservers-extracted`),
   `bashls` (ShellCheck diagnostics), `dockerls`, `docker_compose_language_service`, `yamlls`, `taplo`, and StyLua;
 - `lsp-extra` (opt-in): `gopls` (built with your Go), `terraformls`, `postgres_lsp` and `tailwindcss`;
 - by hand: `rust_analyzer` (`rustup component add rust-analyzer`, the toolchain's version).
