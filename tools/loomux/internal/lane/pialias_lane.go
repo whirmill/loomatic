@@ -1,7 +1,7 @@
 package lane
 
 // An alias lane's route and its configuration refusal (#644). `lane start` exports the route it admitted to a Pi lane
-// on an alias provider (PiRouteVar); pi-loomatic-core (pi-aliases.ts) holds the lane to it, and when it refuses it
+// on an alias or a declared OAuth subscription provider (PiRouteVar); pi-loomatic-core (pi-aliases.ts) holds the lane to it, and when it refuses it
 // writes the lane's failure record with class configuration (PiFailureFile) and Pi exits: that start is a
 // configuration refusal here, on either backend: rolled back, never a successful start, a login failure, a quota or a
 // walk to the next entry.
@@ -13,14 +13,16 @@ import (
 	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
-// PiRouteVar is the admitted route of a Pi lane on an alias: {"alias", "model", "effort" (None when the route has
-// none), "max_effort"}.
+// PiRouteVar is the admitted route of a Pi lane on an alias or a declared OAuth subscription provider: {"provider",
+// "canonical" (the built-in provider it runs on: an alias's target, the OAuth provider itself), "model", "effort" (None
+// when the route has none), "max_effort"}.
 const PiRouteVar = shared.LaneVar + "_PI_ROUTE"
 
 // PiFailureFile is a Pi lane's failure record in its metadata directory (pi-failure.ts writes it).
 const PiFailureFile = ".pi-failure"
 
-// piRouteEnv is the PiRouteVar pair of a Pi start on an alias of billing, the start's snapshot; nil otherwise.
+// piRouteEnv is the PiRouteVar pair of a Pi start on a subscription route of billing's Pi routes (the start's
+// snapshot); nil otherwise.
 func piRouteEnv(args *StartArgs) [][2]string {
 	pi := PiRouteOf(args.Model)
 	if args.Kind != "pi" || pi == nil {
@@ -34,7 +36,8 @@ func piRouteEnv(args *StartArgs) [][2]string {
 		}
 		billing = &loaded
 	}
-	if billing.Aliases[pi.Provider] == "" {
+	canonical := billing.Pi().Canonical(pi.Provider)
+	if canonical == "" {
 		return nil
 	}
 	effort := any(nil)
@@ -43,7 +46,8 @@ func piRouteEnv(args *StartArgs) [][2]string {
 	} else if pi.Thinking != "" {
 		effort = pi.Thinking
 	}
-	route := jsonvalue.NewObject("alias", pi.Provider, "model", pi.Model, "effort", effort, "max_effort", billing.MaxEffort)
+	route := jsonvalue.NewObject("provider", pi.Provider, "canonical", canonical, "model", pi.Model, "effort", effort,
+		"max_effort", billing.MaxEffort)
 	return [][2]string{{PiRouteVar, jsonvalue.Dump(route)}}
 }
 

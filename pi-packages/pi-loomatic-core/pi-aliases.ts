@@ -5,7 +5,13 @@
  * (`/login openai-codex-<name>` once per machine). The aliases come from the lane engine alone (`lane route
  * --pi-aliases`, the one parser of the table); on any failure to read them none is registered.
  *
- * In an alias lane (LOOMATIC_LANE_PI_ROUTE, set by `lane start` for a route on an alias) three gates hold the route:
+ * The owner's addition (2026-12-31): a table with pi_oauth_subscriptions = ["openai"] makes Pi's built-in openai a
+ * subscription route through its stored OAuth sign-in ("Sign in with ChatGPT"); Pi's openai also takes an API key
+ * (OPENAI_API_KEY, metered), so in a lane on such a route the extension replaces it with an OAuth-only clone, guarded
+ * as an alias is, and drops OPENAI_API_KEY from Pi's environment before any provider resolves its auth.
+ *
+ * In a subscription lane (LOOMATIC_LANE_PI_ROUTE, set by `lane start` for a route on an alias or an opted-in OAuth
+ * provider) three gates hold the route:
  * - the factory (before Pi starts its session or reports ready): the alias must be read and registrable (no built-in
  *   or models.json provider of that name), the model exactly in the catalog, the effort one the model takes as is, no
  *   --api-key; otherwise it writes the lane's configuration failure record and throws, so Pi exits 1;
@@ -35,12 +41,17 @@ const ALIASES_TIMEOUT_MS = 2000;
 const BODY_MAX = 16 * 1024;
 // `lane` (mux component): ~/.local/bin/lane, else `lane` on PATH (read when called: HOME may differ in a probe).
 const laneCommand = () => [path.join(homedir(), ".local/bin/lane")].find((local) => existsSync(local)) ?? "lane";
-const ENTITLEMENT = /^(?:usage_limit_reached|usage_not_included|insufficient_quota)$/i;
+const ENTITLEMENT = /^(?:usage_limit_reached|usage_not_included|insufficient_quota|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded)$/i;
 const THROTTLE = /^(?:rate_limit_exceeded|rate_limited|too_many_requests)$/i;
 const TAG = Symbol.for("loomatic.pi-alias");
 
-/** An alias lane's admitted route, as `lane start` exported it. */
-export interface LaneRoute { alias: string; model: string; effort?: string; maxEffort: string }
+/** A subscription lane's admitted route, as `lane start` exported it: its provider (an alias, or an OAuth provider
+ * itself) and the built-in provider it runs on. */
+export interface LaneRoute { provider: string; canonical: string; model: string; effort?: string; maxEffort: string }
+/** The built-in providers a table may declare an OAuth subscription in this version. */
+export const OAUTH_PROVIDERS = ["openai"];
+/** Whether the route is an OAuth provider's own (not an alias). */
+export const oauthRoute = (route: LaneRoute) => route.provider === route.canonical;
 
 /** The lane's route: undefined outside an alias lane; an Error for one that cannot be read (a refusal). */
 export function laneRoute(env: NodeJS.ProcessEnv = process.env): LaneRoute | Error | undefined {
@@ -49,11 +60,13 @@ export function laneRoute(env: NodeJS.ProcessEnv = process.env): LaneRoute | Err
 	try {
 		const value = JSON.parse(raw);
 		const effort = value.effort === undefined || value.effort === null ? undefined : String(value.effort);
-		if (!ALIAS_NAME.test(value.alias) || typeof value.model !== "string" || !value.model || /[\s:/]/.test(value.model) ||
+		const known = (ALIAS_NAME.test(value.provider) && value.canonical === CANONICAL) ||
+			(OAUTH_PROVIDERS.includes(value.provider) && value.canonical === value.provider);
+		if (!known || typeof value.model !== "string" || !value.model || /[\s:/]/.test(value.model) ||
 			(effort !== undefined && rank(effort) < 0) || rank(value.max_effort) < 0) {
-			return new Error(`${ROUTE_ENV} names no valid alias route`);
+			return new Error(`${ROUTE_ENV} names no valid subscription route`);
 		}
-		return { alias: value.alias, model: value.model, effort, maxEffort: value.max_effort };
+		return { provider: value.provider, canonical: value.canonical, model: value.model, effort, maxEffort: value.max_effort };
 	} catch {
 		return new Error(`${ROUTE_ENV} is not JSON`);
 	}
@@ -82,10 +95,22 @@ export function readAliases(command = laneCommand(), timeoutMs = ALIASES_TIMEOUT
 	});
 }
 
+/** Pi's agent dir: $PI_CODING_AGENT_DIR (a leading ~ expanded), else ~/.pi/agent. */
+const agentDir = (env: NodeJS.ProcessEnv) =>
+	env.PI_CODING_AGENT_DIR ? env.PI_CODING_AGENT_DIR.replace(/^~(?=$|\/)/, env.HOME || homedir()) : path.join(env.HOME || homedir(), ".pi/agent");
+
+/** The type of provider's stored credential in Pi's auth.json (read only; nothing else of the file kept). */
+export function storedType(provider: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	const file = path.join(agentDir(env), "auth.json");
+	if (!existsSync(file)) return undefined;
+	const value = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+	const type = value?.[provider]?.type;
+	return typeof type === "string" ? type : undefined;
+}
+
 /** The providers a models.json in Pi's agent dir declares (a collision refuses the alias); throws on a bad file. */
 export function modelsJsonProviders(env: NodeJS.ProcessEnv = process.env): Set<string> {
-	const dir = env.PI_CODING_AGENT_DIR ? env.PI_CODING_AGENT_DIR.replace(/^~(?=$|\/)/, env.HOME || homedir()) : path.join(env.HOME || homedir(), ".pi/agent");
-	const file = path.join(dir, "models.json");
+	const file = path.join(agentDir(env), "models.json");
 	if (!existsSync(file)) return new Set();
 	const value = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
 	return new Set(Object.keys(value?.providers ?? {}));
@@ -93,7 +118,7 @@ export function modelsJsonProviders(env: NodeJS.ProcessEnv = process.env): Set<s
 
 /** The Pi runtime pieces the aliases use (injected in the tests). */
 export interface Runtime {
-	builtin: () => any; // a fresh built-in openai-codex Provider
+	builtin: (id?: string) => any; // a fresh built-in Provider (openai-codex by default)
 	builtinIds: () => string[]; // every built-in provider id
 	clamp: (model: any, level: string) => string; // Pi's clampThinkingLevel
 	errorStream: (model: any, message: string, signal?: AbortSignal) => any; // a stream that ends in that error
@@ -104,7 +129,7 @@ export async function piRuntime(): Promise<Runtime> {
 	const all: any = await import("@earendil-works/pi-ai/providers/all");
 	const ai: any = await import("@earendil-works/pi-ai");
 	return {
-		builtin: () => all.builtinProviders().find((provider: any) => provider.id === CANONICAL),
+		builtin: (id = CANONICAL) => all.builtinProviders().find((provider: any) => provider.id === id),
 		builtinIds: () => [...new Set([...all.getBuiltinProviders(), ...all.builtinProviders().map((provider: any) => provider.id)])],
 		clamp: ai.clampThinkingLevel,
 		errorStream: (model, message, signal) => ai.lazyStream(model, async () => { throw new Error(message); }, undefined, signal),
@@ -176,13 +201,14 @@ export function evidenceFetch(inner: typeof fetch | undefined, onEvidence: (foun
 
 /** What the wrapper refuses in a request, or undefined. */
 export function requestProblem(alias: string, base: any, route: LaneRoute | undefined, model: any, reasoning: string | undefined,
-	clamp: Runtime["clamp"]): string | undefined {
+	clamp: Runtime["clamp"], apiKey?: unknown): string | undefined {
 	const builtin = base.getModels().find((item: any) => item.id === model?.id);
 	if (model?.provider !== alias) return `the request names provider ${model?.provider}, not ${alias}`;
-	if (!builtin) return `model ${model?.id} is no ${CANONICAL} model`;
+	if (!builtin) return `model ${model?.id} is no ${base.id} model`;
+	if (typeof apiKey === "string" && /^sk-/.test(apiKey)) return "the request carries an API key, not the OAuth sign-in (metered)";
 	if (route && model.id !== route.model) return `the request names model ${model.id}, not the lane's ${route.model}`;
-	if (model.api !== builtin.api) return `the request's api ${model.api} is not ${CANONICAL}'s ${builtin.api}`;
-	if ((model.baseUrl ?? base.baseUrl) !== (builtin.baseUrl ?? base.baseUrl)) return `the request's base URL is not ${CANONICAL}'s`;
+	if (model.api !== builtin.api) return `the request's api ${model.api} is not ${base.id}'s ${builtin.api}`;
+	if ((model.baseUrl ?? base.baseUrl) !== (builtin.baseUrl ?? base.baseUrl)) return `the request's base URL is not ${base.id}'s`;
 	if (route) {
 		const effective = clamp(model, reasoning ?? "off");
 		const admitted = route.effort ?? route.maxEffort;
@@ -191,22 +217,23 @@ export function requestProblem(alias: string, base: any, route: LaneRoute | unde
 	return undefined;
 }
 
-/** The alias provider: the built-in openai-codex one under the alias's name, OAuth only, every request guarded. */
+/** The subscription provider: the built-in one (openai-codex for an alias, openai for its OAuth route) under the
+ * route's provider name, OAuth only, every request guarded; the transport gets the built-in provider's own id. */
 export function aliasProvider(alias: string, base: any, runtime: Runtime, options: {
 	route?: LaneRoute; attempts: Attempts; refuse: (why: string) => void;
 }): any {
 	const models = base.getModels().map((model: any) => ({ ...model, provider: alias }));
 	const guarded = (kind: "stream" | "streamSimple") => (model: any, context: any, request: any = {}) => {
 		const reasoning = kind === "streamSimple" ? request?.reasoning : request?.reasoningEffort;
-		const problem = requestProblem(alias, base, options.route, model, reasoning, runtime.clamp);
+		const problem = requestProblem(alias, base, options.route, model, reasoning, runtime.clamp, request?.apiKey);
 		if (problem) {
 			options.refuse(problem);
-			return runtime.errorStream(model, `alias ${alias}: ${problem}; no request was sent (a configuration refusal)`, request?.signal);
+			return runtime.errorStream(model, `${alias}: ${problem}; no request was sent (a configuration refusal)`, request?.signal);
 		}
 		const attempt = options.attempts.start();
 		const note = (found: Evidence) => options.attempts.note(attempt, found);
 		const onEvent = request?.onProviderStreamEvent;
-		return base[kind]({ ...model, provider: CANONICAL }, context, {
+		return base[kind]({ ...model, provider: base.id }, context, {
 			...request,
 			fetch: evidenceFetch(request?.fetch, note),
 			onProviderStreamEvent: async (event: any, inner: any) => {
@@ -220,7 +247,7 @@ export function aliasProvider(alias: string, base: any, runtime: Runtime, option
 	};
 	return {
 		id: alias,
-		name: `OpenAI Codex (${alias})`,
+		name: alias === base.id ? `${base.name} (subscription sign-in only)` : `OpenAI Codex (${alias})`,
 		baseUrl: base.baseUrl,
 		headers: base.headers,
 		auth: { oauth: base.auth.oauth }, // OAuth only: never an API key or an environment key
@@ -239,10 +266,10 @@ export const isAliasProvider = (provider: any, alias: string) => provider?.[TAG]
 
 /** The session's identity check: undefined when its model and thinking level are the lane's route. */
 export function sessionProblem(route: LaneRoute, model: any, level: string, provider: any, clamp: Runtime["clamp"]): string | undefined {
-	if (model?.provider !== route.alias || model?.id !== route.model) {
-		return `the session runs ${model?.provider}/${model?.id}, not the lane's ${route.alias}/${route.model}`;
+	if (model?.provider !== route.provider || model?.id !== route.model) {
+		return `the session runs ${model?.provider}/${model?.id}, not the lane's ${route.provider}/${route.model}`;
 	}
-	if (!isAliasProvider(provider, route.alias)) return `provider ${route.alias} is not this extension's alias (another registration replaced it)`;
+	if (!isAliasProvider(provider, route.provider)) return `provider ${route.provider} is not this extension's (another registration replaced it)`;
 	const effective = clamp(model, level);
 	if (route.effort !== undefined && (level !== route.effort || effective !== route.effort)) {
 		return `the session's thinking level is ${level} (effective ${effective}), not the lane's ${route.effort}`;
@@ -253,16 +280,19 @@ export function sessionProblem(route: LaneRoute, model: any, level: string, prov
 	return undefined;
 }
 
-/** The factory's checks of an alias lane: undefined when the route can start. */
+/** The factory's checks of a subscription lane: undefined when the route can start. */
 export function laneProblem(route: LaneRoute, aliases: Record<string, string>, base: any, clamp: Runtime["clamp"],
-	argv: string[]): string | undefined {
-	if (aliases[route.alias] !== CANONICAL) return `alias ${route.alias} is not declared in this machine's [billing.pi_aliases]`;
+	argv: string[], stored?: string): string | undefined {
+	if (!oauthRoute(route) && aliases[route.provider] !== CANONICAL) return `alias ${route.provider} is not declared in this machine's [billing.pi_aliases]`;
+	if (oauthRoute(route) && stored !== "oauth") {
+		return `provider ${route.provider}'s stored credential is ${stored ? `of type ${stored}` : "missing"}, not its OAuth sign-in (an API key is metered)`;
+	}
 	const model = base.getModels().find((item: any) => item.id === route.model);
-	if (!model) return `model ${route.model} is not in ${CANONICAL}'s catalog (exactly; Pi would otherwise make one up)`;
+	if (!model) return `model ${route.model} is not in ${base.id}'s catalog (exactly; Pi would otherwise make one up)`;
 	if (route.effort !== undefined && clamp(model, route.effort) !== route.effort) {
 		return `effort ${route.effort} is not one model ${route.model} takes (Pi would change it to ${clamp(model, route.effort)})`;
 	}
-	if (argv.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return "--api-key is refused on an alias route (OAuth only)";
+	if (argv.some((arg) => arg === "--api-key" || arg.startsWith("--api-key="))) return "--api-key is refused on a subscription route (OAuth only)";
 	return undefined;
 }
 
@@ -273,28 +303,35 @@ export default async function (pi: any, options: Options = {}) {
 	const route = laneRoute(env);
 	const attempts = new Attempts();
 	let admitted: LaneRoute | undefined;
-	// Every Pi lane's failure record (the Herdr backend sees no Pi error text): the turn's last error, with the alias
-	// route's typed evidence; cleared at the next agent_start. A root session writes none (laneOf, and the start
-	// record's kind and generation, pi-failure.ts).
+	const where = (lane: LaneRoute) => `${lane.provider}/${lane.model}`;
+	// Every Pi lane's failure record (the Herdr backend sees no Pi error text): the turn's last error, with a
+	// subscription route's typed evidence; cleared at the next agent_start. A root session writes none (laneOf, and the
+	// start record's kind and generation, pi-failure.ts).
 	if (laneOf(env)) {
 		pi.on("agent_start", async () => clearFailure(env));
 		pi.on("message_end", async (event: any) => {
 			const message = event?.message;
 			if (message?.role !== "assistant" || message?.stopReason !== "error") return;
 			const found = admitted ? attempts.latest() : undefined;
-			const where = admitted ? `${admitted.alias}/${admitted.model}` : `${message.provider}/${message.model}`;
-			writeFailure({ attempt: attempts.current, route: where, class: evidenceClass(found) ?? "unclassified", code: found?.code,
-				resetsAt: found?.resetsAt, message: String(message.errorMessage ?? "") }, env);
+			writeFailure({ attempt: attempts.current, route: admitted ? where(admitted) : `${message.provider}/${message.model}`,
+				class: evidenceClass(found) ?? "unclassified", code: found?.code, resetsAt: found?.resetsAt,
+				message: String(message.errorMessage ?? "") }, env);
 		});
 	}
 	const refuse = (why: string): never => {
 		if (laneOf(env)) {
-			writeFailure({ attempt: Number.MAX_SAFE_INTEGER, route: route instanceof Error || !route ? "pi" : `${route.alias}/${route.model}`,
-				class: "configuration", message: `alias route refused: ${why}` }, env);
+			writeFailure({ attempt: Number.MAX_SAFE_INTEGER, route: route instanceof Error || !route ? "pi" : where(route),
+				class: "configuration", message: `subscription route refused: ${why}` }, env);
 		}
-		throw new Error(`pi-loomatic-core: alias route refused: ${why} (a configuration refusal; no request was sent)`);
+		throw new Error(`pi-loomatic-core: subscription route refused: ${why} (a configuration refusal; no request was sent)`);
 	};
 	if (route instanceof Error) refuse(route.message);
+	// An OAuth route's API key never reaches Pi's auth: dropped here, before any provider resolves its auth (and from
+	// every process this Pi starts).
+	if (route && oauthRoute(route)) {
+		delete env.OPENAI_API_KEY;
+		if (env !== process.env) delete process.env.OPENAI_API_KEY;
+	}
 	let aliases: Record<string, string>;
 	try {
 		aliases = await (options.aliases ?? (() => readAliases(undefined, undefined, env)))();
@@ -315,26 +352,43 @@ export default async function (pi: any, options: Options = {}) {
 	const builtins = new Set(runtime.builtinIds());
 	const taken = Object.keys(aliases).filter((alias) => builtins.has(alias) || declared.has(alias));
 	if (taken.length) return route ? refuse(`provider ${taken.join(", ")} already exists (built in or in models.json)`) : undefined;
+	let oauthBase: any;
 	if (route) {
-		const problem = laneProblem(route as LaneRoute, aliases, base, runtime.clamp, options.argv ?? process.argv);
+		let stored: string | undefined;
+		if (oauthRoute(route)) {
+			oauthBase = runtime.builtin(route.canonical);
+			if (!oauthBase) refuse(`Pi has no built-in ${route.canonical} provider`);
+			if (declared.has(route.provider)) refuse(`models.json overrides provider ${route.provider}`);
+			try {
+				stored = storedType(route.provider, env);
+			} catch {
+				refuse("auth.json in Pi's agent dir cannot be read");
+			}
+		}
+		const problem = laneProblem(route, aliases, oauthBase ?? base, runtime.clamp, options.argv ?? process.argv, stored);
 		if (problem) refuse(problem);
-		admitted = route as LaneRoute;
+		admitted = route;
 	}
 	const refused = (why: string) => {
-		if (admitted) writeFailure({ attempt: attempts.current + 1, route: `${admitted.alias}/${admitted.model}`, class: "configuration",
-			message: `alias request refused: ${why}` }, env);
+		if (admitted) writeFailure({ attempt: attempts.current + 1, route: where(admitted), class: "configuration",
+			message: `subscription request refused: ${why}` }, env);
 	};
 	for (const alias of Object.keys(aliases).sort()) {
-		pi.registerProvider(aliasProvider(alias, alias === admitted?.alias ? base : runtime.builtin(), runtime,
-			{ route: alias === admitted?.alias ? admitted : undefined, attempts, refuse: refused }));
+		pi.registerProvider(aliasProvider(alias, alias === admitted?.provider ? base : runtime.builtin(), runtime,
+			{ route: alias === admitted?.provider ? admitted : undefined, attempts, refuse: refused }));
+	}
+	if (admitted && oauthBase) {
+		// The lane's OAuth provider replaced by its OAuth-only, guarded clone (Pi serves an extension's provider over
+		// its built-in one of the same id).
+		pi.registerProvider(aliasProvider(admitted.provider, oauthBase, runtime, { route: admitted, attempts, refuse: refused }));
 	}
 	if (!admitted) return;
 	const lane = admitted;
-	pi.on("session_start", async (event: any, ctx: any) => {
-		const problem = sessionProblem(lane, ctx.model, pi.getThinkingLevel(), ctx.modelRegistry?.getProvider?.(lane.alias), runtime.clamp);
+	pi.on("session_start", async (_event: any, ctx: any) => {
+		const problem = sessionProblem(lane, ctx.model, pi.getThinkingLevel(), ctx.modelRegistry?.getProvider?.(lane.provider), runtime.clamp);
 		if (!problem) return;
-		writeFailure({ attempt: Number.MAX_SAFE_INTEGER, route: `${lane.alias}/${lane.model}`, class: "configuration",
-			message: `alias route refused: ${problem}` }, env);
+		writeFailure({ attempt: Number.MAX_SAFE_INTEGER, route: where(lane), class: "configuration",
+			message: `subscription route refused: ${problem}` }, env);
 		ctx.shutdown();
 	});
 }

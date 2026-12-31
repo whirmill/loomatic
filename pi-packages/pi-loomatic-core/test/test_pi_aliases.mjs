@@ -39,8 +39,15 @@ function builtin(calls) {
 	return { id: CANONICAL, baseUrl: BASE_URL, auth: { oauth: { name: "OpenAI" }, apiKey: { resolve() {} } }, getModels: () => models,
 		stream: call("stream"), streamSimple: call("streamSimple") };
 }
+// A fake built-in openai provider: an API key and an OAuth method, the Responses API.
+function openaiBuiltin(calls) {
+	const models = [{ id: "gpt-6.2-sol", provider: "openai", api: "openai-responses", baseUrl: "https://api.openai.com/v1", reasoning: true }];
+	const call = (kind) => (model, context, options) => { calls.push({ kind, model, context, options }); return { inner: true, model }; };
+	return { id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", auth: { apiKey: { resolve() {} }, oauth: { name: "OpenAI (ChatGPT subscription)" } },
+		getModels: () => models, stream: call("stream"), streamSimple: call("streamSimple") };
+}
 const runtime = (calls, extra = {}) => ({
-	builtin: () => builtin(calls),
+	builtin: (id = CANONICAL) => (id === CANONICAL ? builtin(calls) : id === "openai" ? openaiBuiltin(calls) : undefined),
 	builtinIds: () => ["openai", CANONICAL, "anthropic"],
 	clamp: (_model, level) => (LEVELS.includes(level) ? level : "high"),
 	errorStream: (model, message) => ({ error: message, model }),
@@ -58,7 +65,7 @@ function fakePi(level = "high") {
 	};
 }
 const ALIASES = { "openai-codex-team": CANONICAL, "openai-codex-luna": CANONICAL };
-const route = (extra = {}) => JSON.stringify({ alias: "openai-codex-luna", model: "gpt-6-luna", effort: "high", max_effort: "high", ...extra });
+const route = (extra = {}) => JSON.stringify({ provider: "openai-codex-luna", canonical: CANONICAL, model: "gpt-6-luna", effort: "high", max_effort: "high", ...extra });
 const laneEnv = (extra = {}) => ({ HOME: home, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent, LOOMATIC_LANE: "lane-a",
 	LOOMATIC_LANE_GENERATION: "g1", LOOMATIC_LANE_PI_ROUTE: route(), ...extra });
 const meta = path.join(state, "lane/lane-a/.meta");
@@ -73,8 +80,8 @@ const startRecord = (kind = "pi", generation = "g1") => {
 try {
 	// The lane route: read from the environment; a bad one is an Error (a refusal), none outside an alias lane.
 	assert.equal(laneRoute({}), undefined);
-	assert.deepEqual(laneRoute({ LOOMATIC_LANE_PI_ROUTE: route({ effort: null }) }), { alias: "openai-codex-luna", model: "gpt-6-luna", effort: undefined, maxEffort: "high" });
-	for (const bad of ["{", route({ alias: "openai-codex" }), route({ model: "gpt-6-luna:high" }), route({ effort: "turbo" }), route({ max_effort: "" })]) {
+	assert.deepEqual(laneRoute({ LOOMATIC_LANE_PI_ROUTE: route({ effort: null }) }), { provider: "openai-codex-luna", canonical: CANONICAL, model: "gpt-6-luna", effort: undefined, maxEffort: "high" });
+	for (const bad of ["{", route({ provider: "openai-codex" }), route({ provider: "openai" }), route({ provider: "anthropic", canonical: "anthropic" }), route({ model: "gpt-6-luna:high" }), route({ effort: "turbo" }), route({ max_effort: "" })]) {
 		assert.ok(laneRoute({ LOOMATIC_LANE_PI_ROUTE: bad }) instanceof Error, bad);
 	}
 
@@ -127,7 +134,7 @@ try {
 		const found = record();
 		assert.equal(found?.class, "configuration", what);
 		assert.equal(found.generation, "g1");
-		assert.match(found.message, /alias route refused/);
+		assert.match(found.message, /subscription route refused/);
 		assert.equal(pi.providers.size, 0, what);
 		assert.equal(calls.length, 0, what);
 	}
@@ -290,6 +297,63 @@ try {
 		assert.deepEqual([record().class, record().route], ["unclassified", "google-ai-ultra/gemini-4-neon"]);
 		await plain.handlers.get("message_end")({ message: { role: "assistant", stopReason: "stop" } });
 		assert.equal(record().class, "unclassified", "an ordinary turn writes nothing");
+	}
+	// An opted-in openai OAuth route: OPENAI_API_KEY dropped, the stored credential must be OAuth, the built-in openai
+	// replaced in this lane by an OAuth-only guarded clone (the transport gets provider openai); a root session keeps
+	// Pi's own openai.
+	{
+		const openaiRoute = JSON.stringify({ provider: "openai", canonical: "openai", model: "gpt-6.2-sol", effort: "high", max_effort: "high" });
+		const auth = (type) => writeFileSync(path.join(agent, "auth.json"), type ? JSON.stringify({ openai: { type, key: "sk-secret" } }) : "{}");
+		for (const [type, words] of [[undefined, "stored credential is missing"], ["api_key", "of type api_key"]]) {
+			startRecord();
+			auth(type);
+			const env = laneEnv({ LOOMATIC_LANE_PI_ROUTE: openaiRoute, OPENAI_API_KEY: "sk-from-the-shell" });
+			const pi = fakePi();
+			await assert.rejects(register(pi, { env, runtime: runtime([]), aliases: async () => ({}), argv: [] }), new RegExp(words), String(type));
+			assert.equal(env.OPENAI_API_KEY, undefined, "the API key is dropped before anything else");
+			assert.equal(record().class, "configuration");
+			assert.ok(!record().message.includes("sk-"), "no key in the record");
+			assert.equal(pi.providers.size, 0);
+		}
+		startRecord();
+		auth("oauth");
+		writeFileSync(path.join(agent, "models.json"), JSON.stringify({ providers: { openai: { apiKey: "$OPENAI_API_KEY" } } }));
+		await assert.rejects(register(fakePi(), { env: laneEnv({ LOOMATIC_LANE_PI_ROUTE: openaiRoute }), runtime: runtime([]), aliases: async () => ({}), argv: [] }),
+			/models.json overrides provider openai/);
+		rmSync(path.join(agent, "models.json"));
+		startRecord();
+		const calls = [];
+		const env = laneEnv({ LOOMATIC_LANE_PI_ROUTE: openaiRoute, OPENAI_API_KEY: "sk-from-the-shell" });
+		const pi = fakePi("high");
+		await register(pi, { env, runtime: runtime(calls), aliases: async () => ALIASES, argv: [] });
+		assert.equal(env.OPENAI_API_KEY, undefined);
+		const openai = pi.providers.get("openai");
+		assert.ok(openai, "the lane's openai is the extension's clone");
+		assert.equal(openai.auth.apiKey, undefined, "OAuth only: no API key, no environment key");
+		assert.deepEqual(openai.auth.oauth, { name: "OpenAI (ChatGPT subscription)" });
+		const sol = openai.getModels()[0];
+		let shut = 0;
+		await pi.handlers.get("session_start")({ reason: "startup" }, { model: sol, modelRegistry: { getProvider: () => openai }, shutdown: () => shut++ });
+		assert.equal(shut, 0);
+		openai.streamSimple(sol, { messages: [] }, { reasoning: "high", apiKey: "eyJ.oauth.token" });
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].model.provider, "openai");
+		const keyed = openai.streamSimple(sol, { messages: [] }, { reasoning: "high", apiKey: "sk-explicit" });
+		assert.match(keyed.error, /carries an API key/);
+		assert.equal(calls.length, 1, "an API key reaches no transport");
+		const elsewhere = openai.streamSimple({ ...sol, baseUrl: "https://proxy" }, { messages: [] }, { reasoning: "high" });
+		assert.match(elsewhere.error, /base URL/);
+		assert.equal(calls.length, 1);
+		// The account's typed evidence: a subscription limit code is entitlement, a rate limit a throttle.
+		assert.equal(evidenceClass({ status: 429, code: "subscription_sharing_usage_limit_exceeded" }), "entitlement");
+		assert.equal(evidenceClass({ status: 429, code: "subscription_sharing_workplace_individual_usage_limit_exceeded" }), "entitlement");
+		assert.equal(evidenceClass({ status: 429, code: "rate_limit_exceeded" }), "throttle");
+		assert.deepEqual(errorEvidence({ error: { message: "x", type: "tokens", code: "rate_limit_exceeded" } }), { code: "rate_limit_exceeded", resetsAt: undefined });
+		// A root session: Pi's own openai stays (no clone registered).
+		const rootPi = fakePi();
+		await register(rootPi, { env: { HOME: home, PI_CODING_AGENT_DIR: agent }, runtime: runtime([]), aliases: async () => ALIASES });
+		assert.ok(!rootPi.providers.has("openai"));
+		rmSync(path.join(agent, "auth.json"));
 	}
 	// The message kept is sanitized and capped.
 	assert.equal(sanitize("Bearer abcdefghijklmnopqrstuvwxyz0123456789ABCD rest\n\u0007"), "[redacted] rest");

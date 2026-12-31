@@ -153,13 +153,13 @@ var preflightRun = runText
 
 // Preflight is the target's own login status command; LoginFailed only when it answered "logged out".
 func Preflight(kind, model string, overSSH bool) (string, error) {
-	line, _, err := preflight(kind, model, overSSH, nil)
+	line, _, err := preflight(kind, model, overSSH, PiRoutes{})
 	return line, err
 }
 
-// preflight is Preflight with the command's stdout (agy's lists its models); a Pi route on a provider of aliases (this
-// machine's [billing.pi_aliases]) is checked by its credential's type, never by `pi auth check` (#644).
-func preflight(kind, model string, overSSH bool, aliases PiAliases) (line, listing string, failure error) {
+// preflight is Preflight with the command's stdout (agy's lists its models); a Pi route on an alias or a declared OAuth
+// subscription provider (this machine's routes) is checked by its credential's type, never by `pi auth check` (#644).
+func preflight(kind, model string, overSSH bool, routes PiRoutes) (line, listing string, failure error) {
 	commands := map[string][]string{"agy": {"agy", "models"}, "claude": {"claude", "auth", "status"},
 		"codex": {"codex", "login", "status"}, "pi": {"pi", "auth", "check", "--model", model, "--json", "--no-refresh"}}
 	command, ok := commands[kind]
@@ -169,7 +169,7 @@ func preflight(kind, model string, overSSH bool, aliases PiAliases) (line, listi
 	if kind == "pi" && model == "" {
 		return "login not checked: Pi needs --model for `pi auth check`", "", nil
 	}
-	if pi := PiRouteOf(model); kind == "pi" && pi != nil && aliases[pi.Provider] != "" {
+	if pi := PiRouteOf(model); kind == "pi" && pi != nil && routes.subscription(pi.Provider) {
 		line, err := piAliasLogin(pi.Provider)
 		return line, "", err
 	}
@@ -215,7 +215,7 @@ func LoginCheck(args *StartArgs) (CheckAnswer, error) {
 	if !isDir(cwd) {
 		return CheckAnswer{}, Fail("%s is not a directory on this machine", args.Cwd)
 	}
-	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil, args.Billing.Aliases)
+	login, listing, err := preflight(args.Kind, args.Model, Forwarded != nil, args.Billing.Pi())
 	if err != nil {
 		return CheckAnswer{}, err
 	}
@@ -1941,7 +1941,7 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
-	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route, billing.Aliases)); err != nil {
+	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route, billing.Pi())); err != nil {
 		return err
 	}
 	if args.Role != "" {
@@ -1959,8 +1959,8 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 // same-vendor fallback (#415): its taken entry says so, on a routed start with no explicit flag and no pin; anything
 // else (an envelope from a binary before it, a pinned or explicit start) is no fallback, so fails closed. Whatever the
 // envelope says, the fallback is a fresh subscription route: never on --resume (a pin of its own harness) and never
-// a metered route (checkedSameVendor refuses the flag there in a table), aliases this machine's [billing.pi_aliases].
-func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object, aliases PiAliases) bool {
+// a metered route (checkedSameVendor refuses the flag there in a table), aliases this machine's Pi subscription routes.
+func forwardedSameVendor(args *StartArgs, route *jsonvalue.Object, aliases PiRoutes) bool {
 	if args.Resume != nil || routeMetered(Route{Kind: args.Kind, Model: args.Model}, aliases) {
 		return false
 	}

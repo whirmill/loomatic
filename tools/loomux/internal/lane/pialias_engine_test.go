@@ -36,7 +36,7 @@ func TestAnAliasLaneGetsItsAdmittedRoute(t *testing.T) {
 			t.Fatal(code, out, errs)
 		}
 		var got map[string]any
-		if err := json.Unmarshal([]byte(route), &got); err != nil || got["alias"] != "openai-codex-luna" ||
+		if err := json.Unmarshal([]byte(route), &got); err != nil || got["provider"] != "openai-codex-luna" || got["canonical"] != "openai-codex" ||
 			got["model"] != "gpt-6-luna" || got["effort"] != "high" || got["max_effort"] != "high" {
 			t.Errorf("%q: %v", route, err)
 		}
@@ -45,6 +45,22 @@ func TestAnAliasLaneGetsItsAdmittedRoute(t *testing.T) {
 				t.Errorf("an alias route ran %q", asked)
 			}
 		}
+		// An opted-in openai route gets its own (OAuth only, pi-loomatic-core); without the opt-in it is metered: the table
+		// is refused (a metered entry before a subscription one).
+		optIn := strings.Replace(strings.Replace(aliasEngineTable, "openai-codex-luna/gpt-6-luna", "openai/gpt-6.2-sol", 1),
+			"max_effort = \"high\"\n", "max_effort = \"high\"\npi_oauth_subscriptions = [\"openai\"]\n", 1)
+		e.routing(optIn)
+		os.WriteFile(filepath.Join(os.Getenv("PI_CODING_AGENT_DIR"), "auth.json"), []byte(`{"openai": {"type": "oauth"}}`), 0o600)
+		route = ""
+		if code, out, errs := e.start(checks, "ops-o", "--role", "ops"); code != 0 || !strings.Contains(route, `"provider": "openai"`) ||
+			!strings.Contains(route, `"canonical": "openai"`) {
+			t.Error(code, out, errs, route)
+		}
+		e.routing(strings.Replace(optIn, "pi_oauth_subscriptions = [\"openai\"]\n", "", 1))
+		if code, _, errs := e.start(checks, "ops-p", "--role", "ops"); code == 0 || !strings.Contains(errs, "has the metered entry 1 (pi / openai/gpt-6.2-sol") {
+			t.Error("not opted in:", code, errs)
+		}
+		aliasLogin(t)
 		// A route on the built-in provider, or another kind, gets none.
 		e.routing(strings.Replace(aliasEngineTable, "openai-codex-luna/gpt-6-luna", "openai-codex/gpt-6-luna", 1))
 		route = "unset"

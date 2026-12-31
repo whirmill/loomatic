@@ -384,7 +384,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	case len(explicit) > 0:
 		off = fmt.Sprintf("explicit --%s pin route 1", strings.Join(explicit, ", --"))
 	}
-	primary = classify(primary, billing.Aliases) // its model may be the explicit --model's
+	primary = classify(primary, billing.Pi()) // its model may be the explicit --model's
 	routes := append([]Route{primary}, chain[1:]...)
 	if args.WalkFrom > 0 {
 		if off != "" || args.WalkFrom >= len(chain) && len(deferredBefore(chain, args.Authors, args.WalkFrom)) == 0 {
@@ -562,10 +562,10 @@ func PiRouteOf(model string) *PiRoute {
 	return &PiRoute{provider, name, ""}
 }
 
-// MeteredRoute is whether a route is billed per use, with aliases the [billing.pi_aliases] of the billing that decides
-// (the table's at its load, the executing host's at a start's check): a Pi provider that is a subscription's, or an
-// alias of one, is no metered route (#644).
-func MeteredRoute(kind string, pi *PiRoute, aliases PiAliases) bool {
+// MeteredRoute is whether a route is billed per use, with routes the Pi subscription routes of the billing that
+// decides (the table's at its load, the executing host's at a start's check): a Pi provider that is a subscription's,
+// an alias of one or a declared OAuth subscription provider is no metered route (#644).
+func MeteredRoute(kind string, pi *PiRoute, routes PiRoutes) bool {
 	if kind != "pi" {
 		return false
 	}
@@ -575,8 +575,7 @@ func MeteredRoute(kind string, pi *PiRoute, aliases PiAliases) bool {
 	if contains(PISubscriptions, strings.ToLower(pi.Provider)) {
 		return false
 	}
-	_, alias := aliases[pi.Provider]
-	return !alias
+	return !routes.subscription(pi.Provider)
 }
 
 // undeclaredAlias refuses a Pi route whose provider is named like an alias (PIAliasKey) that the deciding billing
@@ -654,7 +653,7 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 	if err := undeclaredAlias("route "+shown, pi, *billing); err != nil {
 		return "", err
 	}
-	if !MeteredRoute(args.Kind, pi, billing.Aliases) {
+	if !MeteredRoute(args.Kind, pi, billing.Pi()) {
 		return "", nil
 	}
 	what := fmt.Sprintf("metered route pi %s/%s (provider %s is no subscription: billed per use)", pi.Provider,
@@ -702,7 +701,7 @@ func BillingVerdict(role string, route Route, billing Billing, path string) *jso
 	}
 	line, err := CheckBilling(args, &billing)
 	if err != nil {
-		return jsonvalue.NewObject("metered", MeteredRoute(route.Kind, pi, billing.Aliases), "verdict", "refused",
+		return jsonvalue.NewObject("metered", MeteredRoute(route.Kind, pi, billing.Pi()), "verdict", "refused",
 			"detail", errText(err))
 	}
 	verdict := "subscription"

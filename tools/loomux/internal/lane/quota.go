@@ -61,6 +61,10 @@ var Detectors = []Detector{
 	row("pi", Structured, Window, "Google AI Ultra allowance", `reached today's .*?(?:allowance|limit)`, true),
 	row("pi", Structured, Window, "ChatGPT subscription usage limit",
 		`You have hit your ChatGPT usage limit|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded`, true),
+	// Pi's openai provider on its ChatGPT sign-in (#644): the Responses API's error body, as Pi words it
+	// ("OpenAI API error (429): {...}"); a rate limit there names no code here (a throttle).
+	row("pi", Structured, Window, "ChatGPT subscription usage limit", `"code"\s*:\s*"usage_(?:limit_reached|not_included)"`,
+		false),
 	row("pi", Structured, Monthly, "OpenCode usage limit", `Monthly usage limit reached`, true),
 	row("pi", Structured, Window, "OpenCode usage limit", `GoUsageLimitError|FreeUsageLimitError`, true),
 	row("pi", Structured, Window, "Z.ai plan usage limit (1308)", `"code"\s*:\s*"?1308(?:[^0-9]|$)`, false),

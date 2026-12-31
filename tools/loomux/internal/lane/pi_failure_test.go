@@ -183,3 +183,30 @@ func TestHerdrReportsAPiLanesFailureRecord(t *testing.T) {
 		t.Errorf("no record: %q", state)
 	}
 }
+
+// Pi's openai provider (the owner's ChatGPT sign-in route): its Responses API errors as Pi words them, offline.
+func TestTheOpenAIResponsesErrorsArePiDetectorsToo(t *testing.T) {
+	for text, class := range map[string]string{
+		`OpenAI API error (429): {"error":{"message":"limit","type":"usage_limit_reached","code":"usage_limit_reached"}}`:                         Window,
+		`OpenAI API error (429): {"error":{"code":"usage_not_included","message":"not in your plan"}}`:                                            Window,
+		"OpenAI API error (429): subscription_sharing_usage_limit_exceeded\nCheck your ChatGPT usage: https://chatgpt.com/settings/usage":         Window,
+		`OpenAI API error (429): {"error":{"message":"Rate limit reached for gpt-6.2-sol on tokens per min (TPM)","code":"rate_limit_exceeded"}}`: "",
+		`OpenAI API error (429): {"error":{"message":"quota exceeded per minute","code":"rate_limit_exceeded"}}`:                                  Throttle,
+	} {
+		found := Classify("pi", Structured, text)
+		got := ""
+		if found != nil {
+			got = found.Class
+		}
+		if got != class {
+			t.Errorf("%q: %q, want %q", text, got, class)
+		}
+	}
+	// The typed record decides over the text: a rate-limit code is a throttle even where the text reads as a limit.
+	piFailureLane(t, "pi-o", "openai/gpt-6.2-sol", map[string]any{"class": "throttle", "code": "rate_limit_exceeded",
+		"route": "openai/gpt-6.2-sol", "message": "OpenAI API error (429): subscription_sharing_usage_limit_exceeded"})
+	if text, _ := QuotaOnFailure("pi-o", "OpenAI API error (429): subscription_sharing_usage_limit_exceeded", "wait"); text != "" ||
+		ActiveMarker("pi", "openai/gpt-6.2-sol", nil) != nil {
+		t.Error(text)
+	}
+}

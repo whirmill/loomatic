@@ -56,7 +56,7 @@ export async function probePiAliases({sdk, repo}) {
  const lazy = await import(pathToFileURL(path.join(ai, 'api/lazy.js')));
  const aliases = await import(pathToFileURL(path.join(repo, 'pi-packages/pi-loomatic-core/pi-aliases.ts')));
  const runtime = {
-  builtin: () => all.builtinProviders().find((provider) => provider.id === CANONICAL),
+  builtin: (id = CANONICAL) => all.builtinProviders().find((provider) => provider.id === id),
   builtinIds: () => all.getBuiltinProviders(),
   clamp: models.clampThinkingLevel,
   errorStream: (model, message, signal) => lazy.lazyStream(model, async () => { throw new Error(message); }, undefined, signal),
@@ -69,7 +69,7 @@ export async function probePiAliases({sdk, repo}) {
  assert(luna && other, 'the openai-codex catalog lacks gpt-6-luna or a second model');
 
  // Two-turn replay through the wrapper: the canonical provider keeps the pairing.
- const route = {alias: 'openai-codex-luna', model: 'gpt-6-luna', effort: 'high', maxEffort: 'high'};
+ const route = {provider: 'openai-codex-luna', canonical: CANONICAL, model: 'gpt-6-luna', effort: 'high', maxEffort: 'high'};
  const provider = aliases.aliasProvider('openai-codex-luna', base, runtime, {route, attempts: new aliases.Attempts(), refuse: () => {}});
  const aliasModel = provider.getModels().find((model) => model.id === 'gpt-6-luna');
  const same = await replay(provider.streamSimple, aliasModel, 'gpt-6-luna', CANONICAL);
@@ -82,6 +82,19 @@ export async function probePiAliases({sdk, repo}) {
  // foreign-provider path and flattens the stored ids (a same-model replay keeps them either way).
  const raw = await replay(base.streamSimple, aliasModel, other.id, 'openai-codex-luna');
  assert.notEqual(raw.call?.call_id, 'call_probe1', 'under the alias id Pi keeps the ids after a switch: the canonical provider is no longer needed (review the wrapper)');
+
+ // The owner's openai OAuth route (#644): Pi's built-in openai takes an API key and an OAuth sign-in, both against the
+ // Responses API; the lane's clone keeps the OAuth one alone and sends nothing on an API key.
+ const openai = runtime.builtin('openai');
+ assert(openai?.auth?.apiKey && openai?.auth?.oauth, "Pi's openai no longer has both an API key and an OAuth sign-in: review the OAuth route");
+ const sol = openai.getModels().find((model) => model.api === 'openai-responses');
+ assert(sol, "Pi's openai has no Responses API model");
+ const oauthRoute = {provider: 'openai', canonical: 'openai', model: sol.id, effort: undefined, maxEffort: 'high'};
+ const clone = aliases.aliasProvider('openai', openai, runtime, {route: oauthRoute, attempts: new aliases.Attempts(), refuse: () => {}});
+ assert.equal(clone.auth.apiKey, undefined, 'the openai clone is OAuth only');
+ const keyed = clone.streamSimple(clone.getModels().find((model) => model.id === sol.id), {messages: []}, {apiKey: 'sk-probe', reasoning: 'off'});
+ const keyedResult = await keyed.result();
+ assert.match(String(keyedResult.errorMessage), /carries an API key/, 'an API key is refused before any request');
 
  // The extension through Pi's own loader, in a temporary HOME whose lane prints the aliases.
  const {DefaultResourceLoader, SettingsManager, ModelRuntime, SessionManager, createAgentSession} = await import(pathToFileURL(path.join(sdk, 'dist/index.js')));
@@ -115,10 +128,10 @@ export async function probePiAliases({sdk, repo}) {
     assert(modelRuntime.getModel(alias, 'gpt-6-luna'), `${alias}/gpt-6-luna resolves`);
    }
   } finally { session.dispose(); }
-  process.env.LOOMATIC_LANE_PI_ROUTE = JSON.stringify({alias: 'openai-codex-gone', model: 'gpt-6-luna', effort: 'high', max_effort: 'high'});
+  process.env.LOOMATIC_LANE_PI_ROUTE = JSON.stringify({provider: 'openai-codex-gone', canonical: CANONICAL, model: 'gpt-6-luna', effort: 'high', max_effort: 'high'});
   const refused = await load();
   const errors = refused.loader.getExtensions().errors.map((item) => item.error).join('\n');
-  assert.match(errors, /alias route refused: alias openai-codex-gone is not declared/, 'an undeclared alias fails the factory (Pi exits 1 on it)');
+  assert.match(errors, /subscription route refused: alias openai-codex-gone is not declared/, 'an undeclared alias fails the factory (Pi exits 1 on it)');
  } finally {
   for (const [key, value] of Object.entries(kept)) {
    if (value === undefined) delete process.env[key];

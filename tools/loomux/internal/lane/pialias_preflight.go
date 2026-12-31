@@ -1,7 +1,8 @@
 package lane
 
-// The login check of a Pi alias route (#644): `pi auth check` loads no extension, so it cannot resolve a provider
-// pi-loomatic-core registers. For a declared alias the check reads only the `type` of that provider's credential in
+// The login check of a Pi subscription route on an alias or a declared OAuth provider (#644): `pi auth check` loads no
+// extension, so it cannot resolve a provider pi-loomatic-core registers, and for openai it would pass on an API key
+// (metered). For such a route the check reads only the `type` of that provider's credential in
 // the auth.json of Pi's agent dir: oauth passes, a missing file or entry is login_failed (the one skippable case), and
 // anything else is a configuration refusal. It refreshes no token, takes no lock and writes nothing; its errors name
 // the file and the case, never a byte of the file. An expired or revoked token is seen only when the lane starts.
@@ -46,8 +47,13 @@ func piAliasLogin(provider string) (string, error) {
 	path := filepath.Join(PiAgentDir(), "auth.json")
 	remedy := "sign in once on this machine with /login " + provider + " inside an interactive Pi session (pi-loomatic-core " +
 		"registers the aliases there; over SSH, its manual or device sign-in). Login belongs to the user."
+	if !PIAliasKey.MatchString(provider) {
+		remedy = "sign in once on this machine with /login " + provider + " inside an interactive Pi session, choosing " +
+			"its subscription sign-in (\"Sign in with ChatGPT\"; over SSH, its manual or device path), never an API key. " +
+			"Login belongs to the user."
+	}
 	refusal := func(why string) error {
-		return Fail("pi: alias provider %s: %s: %s; nothing was started (a configuration refusal: fix it, the chain "+
+		return Fail("pi: subscription provider %s: %s: %s; nothing was started (a configuration refusal: fix it, the chain "+
 			"is not walked on)", provider, path, why)
 	}
 	for attempt := 1; ; attempt++ {
@@ -57,7 +63,7 @@ func piAliasLogin(provider string) (string, error) {
 		last := attempt >= piAuthTries
 		switch {
 		case state == piAuthMissingFile:
-			return "", LoginFailed("pi is not logged in for alias provider " + provider + ": " + path + " does not " +
+			return "", LoginFailed("pi is not logged in for subscription provider " + provider + ": " + path + " does not " +
 				"exist; " + remedy)
 		case state == piAuthNotRegular:
 			return "", refusal("not a regular file (a symlink is followed only to one)")
@@ -69,11 +75,11 @@ func piAliasLogin(provider string) (string, error) {
 		case state == piAuthBadParse:
 			return "", refusal("not a JSON object of credentials by provider (its content is not shown)")
 		case kind == "":
-			return "", LoginFailed("pi is not logged in for alias provider " + provider + ": " + path + " holds no " +
+			return "", LoginFailed("pi is not logged in for subscription provider " + provider + ": " + path + " holds no " +
 				"credential for it; " + remedy)
 		case kind != "oauth":
-			return "", refusal("its credential is no OAuth sign-in (an alias logs in with the subscription's OAuth only, " +
-				"never an API key)")
+			return "", refusal("its credential is no OAuth sign-in (a subscription route logs in with the subscription's " +
+				"OAuth only, never an API key: that one is metered)")
 		}
 		return "login ok (pi " + provider + ": an OAuth credential in " + path + "; its token is not refreshed or " +
 			"checked here)", nil

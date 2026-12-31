@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
@@ -35,7 +36,7 @@ func TestPiAliasesAreReadFromBillingAndCheckedKeyAndTarget(t *testing.T) {
 		"[billing.pi_aliases]\nopenai-codex-work = \"openrouter\"\n":      "is refused: an alias logs into openai-codex only",
 		"[billing.pi_aliases]\nopenai-codex-work = 1\n":                   "openai-codex-work = 1 is refused",
 		"[billing]\npi_aliases = \"openai-codex-work\"\n":                 "pi_aliases must be a table, [billing.pi_aliases]",
-		"[billing]\naliases = {}\n":                                       "unknown key(s) aliases (known: metered, max_effort, listed, pi_aliases)",
+		"[billing]\naliases = {}\n":                                       "unknown key(s) aliases (known: metered, max_effort, listed, pi_aliases, pi_oauth_subscriptions)",
 	} {
 		if _, err := LoadBilling(r.table(text)); err == nil || !strings.Contains(errText(err), words) {
 			t.Errorf("%q: %v (want %q)", text, err, words)
@@ -59,11 +60,11 @@ func TestAnAliasRouteIsASubscriptionRouteAndNoOtherProviderIs(t *testing.T) {
 		{"openai-codex/gpt-6.2-sol", nil, false},
 		{"openrouter/openai/gpt-6.2-sol", aliases, true},
 	} {
-		if got := meteredEntry(classify(Route{Kind: "pi", Model: test.model}, test.aliases)); got != test.metered {
+		if got := meteredEntry(classify(Route{Kind: "pi", Model: test.model}, PiRoutes{Aliases: test.aliases})); got != test.metered {
 			t.Errorf("%s with %v: metered %v", test.model, test.aliases, got)
 		}
 	}
-	if !MeteredRoute("pi", nil, aliases) || MeteredRoute("codex", nil, aliases) {
+	if !MeteredRoute("pi", nil, PiRoutes{Aliases: aliases}) || MeteredRoute("codex", nil, PiRoutes{Aliases: aliases}) {
 		t.Error("a pi route without a provider stays metered, another kind never is")
 	}
 	if !meteredEntry(Route{Kind: "pi", Model: "openai-codex-work/gpt-6.2-sol"}) {
@@ -80,7 +81,7 @@ func TestATableLoadsWithAliasRoutesAsSubscriptionEntries(t *testing.T) {
 		claudeWriter + aliasReview + codexReview + meteredReview
 	chains, err := LoadTable(r.table(three))
 	if err != nil || chainFields(chains.Get("review")) != "pi|openai-codex-work/gpt-6.2-sol|,codex|gpt-6.2-sol|,pi|openrouter-alt/openai/model-a|" ||
-		chains.Aliases["openai-codex-work"] != "openai-codex" {
+		chains.Pi.Aliases["openai-codex-work"] != "openai-codex" {
 		t.Fatal(chains, err)
 	}
 	for name, text := range map[string]string{
@@ -231,10 +232,10 @@ func TestAForwardedSameVendorFallbackOnAnAliasReadsThisMachinesAliases(t *testin
 	route := jsonvalue.NewObject("taken", jsonvalue.NewObject("same_vendor_fallback", true), "routed", true, "explicit", []any{})
 	args := &StartArgs{}
 	args.Kind, args.Model = "pi", "openai-codex-work/gpt-6.2-sol"
-	if !forwardedSameVendor(args, route, PiAliases{"openai-codex-work": "openai-codex"}) {
+	if !forwardedSameVendor(args, route, PiRoutes{Aliases: PiAliases{"openai-codex-work": "openai-codex"}}) {
 		t.Error("a declared alias route is a subscription fallback")
 	}
-	if forwardedSameVendor(args, route, nil) {
+	if forwardedSameVendor(args, route, PiRoutes{}) {
 		t.Error("an undeclared alias route is metered here: never the fallback")
 	}
 }
@@ -373,7 +374,7 @@ func TestAnAliasStartChecksItsLoginWithoutPiAuthCheck(t *testing.T) {
 	}
 	// No auth.json: login_failed, the walk takes route 2.
 	walked := start("ops-a")
-	if walked.code != 0 || !strings.Contains(walked.stdout+walked.stderr, "pi is not logged in for alias provider openai-codex-work") ||
+	if walked.code != 0 || !strings.Contains(walked.stdout+walked.stderr, "pi is not logged in for subscription provider openai-codex-work") ||
 		strings.Contains(fileText(l.calls), "pi auth check") || !strings.Contains(walked.stdout, "claude") {
 		t.Fatal(walked, fileText(l.calls))
 	}
@@ -383,5 +384,78 @@ func TestAnAliasStartChecksItsLoginWithoutPiAuthCheck(t *testing.T) {
 	if refused.code == 0 || !strings.Contains(refused.stderr, "configuration refusal") || len(l.callsOf("tab create")) != 0 ||
 		strings.Contains(fileText(l.calls), "pi auth check") {
 		t.Error(refused)
+	}
+}
+
+// The owner's addition of 2026-12-31: pi_oauth_subscriptions = ["openai"] makes Pi's built-in openai a subscription
+// route through its stored OAuth sign-in ("Sign in with ChatGPT"); without it openai stays metered; its API key is
+// never a subscription (the login check refuses it).
+func TestAnOptedInOpenAIOAuthRouteIsASubscriptionAndOnlyThen(t *testing.T) {
+	r := newRoutingTables(t)
+	optIn := "[billing]\nmetered = \"deny\"\npi_oauth_subscriptions = [\"openai\"]\n\n"
+	billing, err := LoadBilling(r.table(optIn))
+	if err != nil || !slices.Equal(billing.OAuth, []string{"openai"}) || billing.Pi().Canonical("openai") != "openai" {
+		t.Fatal(billing, err)
+	}
+	for text, words := range map[string]string{
+		"[billing]\npi_oauth_subscriptions = \"openai\"\n":               "pi_oauth_subscriptions must be an array",
+		"[billing]\npi_oauth_subscriptions = [\"anthropic\"]\n":          "entry 'anthropic' is refused: only openai",
+		"[billing]\npi_oauth_subscriptions = [\"openai\", \"openai\"]\n": "entry 'openai' is refused",
+		"[billing]\npi_oauth_subscriptions = [\"openai-codex-x\"]\n":     "is refused: only openai",
+	} {
+		if _, err := LoadBilling(r.table(text)); err == nil || !strings.Contains(errText(err), words) {
+			t.Errorf("%q: %v (want %q)", text, err, words)
+		}
+	}
+	route := Route{Kind: "pi", Model: "openai/gpt-6.2-sol"}
+	if meteredEntry(classify(route, billing.Pi())) || !meteredEntry(classify(route, PiRoutes{})) {
+		t.Error("openai is a subscription route only when opted in")
+	}
+	// The table and the billing check.
+	table := optIn + claudeWriter + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n\n"
+	if _, err := LoadTable(r.table(table)); err != nil {
+		t.Error("coverage resting on the opted-in openai route:", err)
+	}
+	if _, err := LoadTable(r.table(strings.Replace(table, "pi_oauth_subscriptions = [\"openai\"]\n", "", 1))); err == nil ||
+		!strings.Contains(errText(err), "is not covered") {
+		t.Error("without the opt-in the openai route is metered: no coverage:", err)
+	}
+	args := &RoleArgs{Kind: "pi", Model: "openai/gpt-6.2-sol", Role: "review", RoutePlan: &RoutePlan{Path: "t", Routed: true}}
+	if line, err := CheckBilling(args, &billing); err != nil || line != "" {
+		t.Error(line, err)
+	}
+	plain := DefaultBilling()
+	if _, err := CheckBilling(args, &plain); err == nil || !strings.Contains(errText(err), "metered route pi openai/gpt-6.2-sol") {
+		t.Error("not opted in: metered, refused under deny:", err)
+	}
+}
+
+func TestAnOptedInOpenAIRouteChecksItsOAuthCredentialOnly(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	routes := PiRoutes{OAuth: []string{"openai"}}
+	if _, _, err := preflight("pi", "openai/gpt-6.2-sol", false, routes); !isKind(err, loginFailedErr) ||
+		!strings.Contains(errText(err), "Sign in with ChatGPT") {
+		t.Error("no credential: login_failed naming the ChatGPT sign-in:", err)
+	}
+	os.WriteFile(dir+"/auth.json", []byte(`{"openai": {"type": "api_key", "key": "sk-secret-key-material"}}`), 0o600)
+	if _, _, err := preflight("pi", "openai/gpt-6.2-sol", false, routes); err == nil || isKind(err, loginFailedErr) ||
+		!strings.Contains(errText(err), "that one is metered") || strings.Contains(errText(err), "sk-secret") {
+		t.Error("an API key is a configuration refusal:", err)
+	}
+	os.WriteFile(dir+"/auth.json", []byte(`{"openai": {"type": "oauth"}}`), 0o600)
+	if line, _, err := preflight("pi", "openai/gpt-6.2-sol", false, routes); err != nil || !strings.Contains(line, "OAuth credential") {
+		t.Error(line, err)
+	}
+	// Not opted in: Pi's own check, as before.
+	kept := preflightRun
+	defer func() { preflightRun = kept }()
+	asked := ""
+	preflightRun = func(argv []string, _ time.Duration, _ []string) (int, string, string, error) {
+		asked = strings.Join(argv, " ")
+		return 0, "", "", nil
+	}
+	if _, _, err := preflight("pi", "openai/gpt-6.2-sol", false, PiRoutes{}); err != nil || !strings.HasPrefix(asked, "pi auth check") {
+		t.Error(asked, err)
 	}
 }
