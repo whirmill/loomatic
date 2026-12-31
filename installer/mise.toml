@@ -67,10 +67,10 @@ python = "3.15.3"
 "aqua:cli/cli" = "2.108.0"
 
 # The editor's tools (the nvim component; lazygit the toolkit's too), #249. Neovim and the tree-sitter CLI stay on the
-# minor lines the Neovim config and its parser pins were checked with (0.12 and 0.26; see
+# minor lines the Neovim config and its parser pins were checked with (0.13 and 0.27; see
 # docs/nvim-treesitter-bootstrap-notes.md); marksman's releases are named by date.
-"aqua:neovim/neovim" = "0.12.7"
-"aqua:tree-sitter/tree-sitter" = "0.26.13"
+"aqua:neovim/neovim" = "0.13.0"
+"aqua:tree-sitter/tree-sitter" = "0.27.3"
 "aqua:jesseduffield/lazygit" = "0.69.0"
 "aqua:LuaLS/lua-language-server" = "3.19.4"
 "aqua:artempyanykh/marksman" = "2026-12-18"

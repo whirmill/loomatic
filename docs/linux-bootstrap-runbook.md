@@ -17,7 +17,7 @@ change made there.
    `installer/mise.toml` too, with the `herdr` or `rex` component: the machine's one backend
    ([one backend per machine](bootstrap.md#one-multiplexer-backend-per-machine)). The opt-in `nvim` component adds, from the package
    lists (an explicit install checks the distro packages and names any missing one with its `sudo pacman -S`),
-   Neovim 0.12.7 and the tree-sitter CLI 0.26.13 from `installer/mise.toml`, a C compiler (`base-devel`), `make`,
+   Neovim 0.13.0 and the tree-sitter CLI 0.27.3 from `installer/mise.toml`, a C compiler (`base-devel`), `make`,
    archive tools, language servers, `stylua`, `ruff` and `lazygit`; the `toolkit` component (`bat glances watch direnv
    tree pv gitleaks lazygit`, from the package lists) and `full` (every former default) are opt-in too.
 2. Installs antidote with the zsh component from `installer/mise.toml` (`http:antidote`) and links
