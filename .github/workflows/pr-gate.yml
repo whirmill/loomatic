@@ -90,11 +90,17 @@ jobs:
       # keeps the version and checksum equal to installer/mise.toml's and installer/mise.lock's.
       - name: Install shfmt
         run: |
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 sum=f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41 ;;
+            ARM64) arch=arm64 sum=80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a ;;
+            *) echo "::error title=shfmt::no pinned shfmt for $RUNNER_ARCH"; exit 1 ;;
+          esac
           mkdir -p "$RUNNER_TEMP/shfmt"
-          curl -fsSL -o "$RUNNER_TEMP/shfmt/shfmt" https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
-          echo "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  $RUNNER_TEMP/shfmt/shfmt" | sha256sum -c -
+          curl -fsSL -o "$RUNNER_TEMP/shfmt/shfmt" "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_$arch"
+          echo "$sum  $RUNNER_TEMP/shfmt/shfmt" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/shfmt/shfmt"
           echo "$RUNNER_TEMP/shfmt" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/shfmt/shfmt" --version
 
       # The whole Go module (GOTOOLCHAIN=local, GOFLAGS=-mod=readonly: go.mod and go.sum as committed, its modules from
       # the Go modules step): gofmt (any file listed fails; go list's package directories, never testdata/), go build,

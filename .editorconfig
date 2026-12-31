@@ -4,7 +4,7 @@
 root = true
 
 # The GPU kits and the helpers: two spaces, case arms indented.
-[{tools/gpu/**.sh,tools/gpu/providers/azure/azure-llm,tools/gpu/providers/colab/colab-llm,tools/gpu/providers/vast/vast-llm,tools/helpers/bin/*,tools/installer/internal/fixture/testdata/tree/tools/helpers/bin/*}]
+[{tools/gpu/**.sh,tools/gpu/providers/*/*-llm,tools/helpers/bin/*,tools/installer/internal/fixture/testdata/tree/tools/helpers/bin/*}]
 indent_style = space
 indent_size = 2
 switch_case_indent = true
