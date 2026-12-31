@@ -9,6 +9,14 @@ This note tracks the repo's current Treesitter assumptions after the Neovim
 - `nvim-treesitter` `main`: rewrite branch, requires Neovim `0.12+`
 - This repo now targets Neovim `0.12+` and uses `nvim-treesitter` `main`
 - Parser builds require tree-sitter CLI `0.26.1+`, a C compiler, and `make`
+- Installed and checked: Neovim `0.13.0` and tree-sitter CLI `0.27.3` (#658). They build and load every curated parser at
+  the plugin commits `lazy-lock.json` already had, so no parser pin moved
+- The CLI's Linux binaries need glibc `2.39+` (Ubuntu 24.04; `0.26.13`'s did too)
+
+The minimums stay at `0.12` and `0.26.1`: a configuration-only sync can bring the config to a machine before its next
+explicit install brings the new Neovim. So the config uses a `0.13` name only where `0.12` has it too or with a fallback
+(`vim.hl.hl_op`, else `vim.hl.on_yank`), and its autocommands keep the `buffer` key, which `0.13` renames to `buf` without
+a warning and `0.12.0` requires.
 
 ## Why The Old Config Broke
 
