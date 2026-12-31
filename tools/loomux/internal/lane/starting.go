@@ -1183,6 +1183,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		env = append(env, [2]string{shared.LaneNotifyVar, shared.LaneNotifyOwner})
 	}
 	env = append(env, LaneEnvByKind[args.Kind]...)
+	env = append(env, piRouteEnv(args)...) // an alias lane's admitted route (#644)
 	var seeded []string
 	if contains(SessionTrust, args.Kind) {
 		var note string
@@ -1408,6 +1409,9 @@ func startedLine(args *StartArgs, tab, pane string, envelope *Envelope, resume s
 func startAgent(args *StartArgs, mux LaneBackend, pane, cwd string, env [][2]string, argv []string, envelope *Envelope,
 	started *bool) (string, error) {
 	err := mux.StartAgent(args.Name, args.Kind, pane, env, argv)
+	if refusal := piConfigurationRefusal(args, env); refusal != nil {
+		return "", refusal // never started: rolled back, never a quota or a walk (#644)
+	}
 	if err == nil {
 		*started = true
 		return "", nil

@@ -46,6 +46,9 @@ type fakeLane struct {
 	splitFails     bool // SplitLane fails
 	virtual        bool // on a virtual engine: its streams' Next waits on the bubble's clock (waitingStream)
 
+	// onStartAgent: the harness as it starts (outside the lock), e.g. what Pi writes before it is ready (#644)
+	onStartAgent func(name string, env [][2]string)
+
 	// mu is the fake's one lock (#517, #519): a background run reads and writes the fake's state (its panes, their
 	// order, its workspaces, calls, notices, sidebar reports and pending events) while the test's goroutine changes it
 	// beside the run. Every member of fakeLane that touches that state holds it (a Lock statement of its own body,
@@ -458,6 +461,9 @@ func (f *fakeLane) tabOf(pane string) string {
 }
 
 func (f *fakeLane) StartAgent(name, kind, pane string, env [][2]string, argv []string) error {
+	if f.onStartAgent != nil {
+		f.onStartAgent(name, env)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("start_agent", name, kind, pane)

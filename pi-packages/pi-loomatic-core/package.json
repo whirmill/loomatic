@@ -4,12 +4,14 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
-  "description": "Herdr and Rex integration for Pi: run a coordinator's lane event listener and deliver its events (listener), send to a delegated lane and wake a Pi coordinator when it settles (lane), start loomux-job jobs (job_run) and wait on them without ending the turn (job_wait), report Pi's blocking dialogs to Herdr as blocked, show Pi's activity and running waits in Herdr's sidebar and as Rex OSC 7501 child Program Status records, forward a root session's questions to ntfy (root notifier), refuse destructive git and `&` in a delegated lane (lane guard), move a running bash command to the background with Ctrl+B (/jobs), and strip empty custom/user text blocks before LLM requests",
+  "description": "Herdr and Rex integration for Pi: register the routing table's OpenAI subscription aliases and hold an alias lane to its route (pi aliases), run a coordinator's lane event listener and deliver its events (listener), send to a delegated lane and wake a Pi coordinator when it settles (lane), start loomux-job jobs (job_run) and wait on them without ending the turn (job_wait), report Pi's blocking dialogs to Herdr as blocked, show Pi's activity and running waits in Herdr's sidebar and as Rex OSC 7501 child Program Status records, forward a root session's questions to ntfy (root notifier), refuse destructive git and `&` in a delegated lane (lane guard), move a running bash command to the background with Ctrl+B (/jobs), and strip empty custom/user text blocks before LLM requests",
   "keywords": [
     "pi-package"
   ],
   "files": [
     "index.ts",
+    "pi-aliases.ts",
+    "pi-failure.ts",
     "wake.ts",
     "listener.ts",
     "background.ts",
@@ -24,6 +26,7 @@
   ],
   "pi": {
     "extensions": [
+      "./pi-aliases.ts",
       "./index.ts",
       "./blocked.ts",
       "./root-notify.ts",
