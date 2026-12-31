@@ -396,7 +396,8 @@ Python notifier).
 ### The tools of a lane
 
 A delegated Pi lane carries only the tools it needs (#642): `lane start` runs Pi with `--no-mcp` (no server connects, no MCP
-tool) and `--exclude-tools`, and a root keeps them all.
+tool: the MCP servers of your own Pi configuration are not loaded in a lane) and `--exclude-tools` (the tools below that
+its class lacks). Root sessions are unchanged: a root keeps its servers and every tool.
 
 | Tool | Offered in |
 |---|---|

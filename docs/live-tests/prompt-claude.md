@@ -8,7 +8,7 @@ Keep notes for the report as you go, in `~/.local/state/loomatic/live-tests/repo
 
 **Idle and busy**
 
-1. `lane start live-claude-w --role editor --cwd "$PWD" --local`
+1. `lane start live-claude-w --role patch --cwd "$PWD" --local`
 2. `lane brief live-claude-w --task docs/live-tests/worker.md --read-only`
 3. `lane send live-claude-w --brief --no-wait`, then end your turn. The checkpoint must wake you while idle.
 4. When it arrives, run `lane send live-claude-w "Received; carry on." --no-wait`, then `sleep 90` as a foreground command, so that the result arrives while you are busy. Note whether it came in the same turn once the sleep ended (the hook armed by that send) or as a new turn right after this one (the hook armed at the turn's end). If it did not come in the same turn, end the turn.

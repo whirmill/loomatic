@@ -1252,7 +1252,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			forced = true
 		}
 		UsageRecord("start", "target", args.Name, "kind", args.Kind, "backend", mux.Name(), "caller", coordinator,
-			"forced", forced)
+			"forced", forced, "role", strOrNone(args.Role), "generation", generation)
 		return nil
 	})
 	if err != nil {
@@ -1334,6 +1334,9 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	}
 	if args.Role != "" {
 		data.Set("role", args.Role).Set("role_class", args.Class)
+		if args.About != "" {
+			data.Set(roleAboutField, args.About) // as of this start: a later edit of the table does not change it (#643)
+		}
 	}
 	if args.OwnerFacing {
 		data.Set("reports_to", ReportsToUser)
@@ -1630,6 +1633,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 			argv = append(argv, "--arch", args.Arch) // the target refuses another architecture
 		}
 		route := jsonvalue.NewObject("role", strOrNone(args.Role), "role_class", strOrNone(args.Class), "trust", trust)
+		if args.About != "" {
+			route.Set(roleAboutField, args.About) // additive: an older target ignores it, and its brief shows none (#643)
+		}
 		route.Update(ParentRoute())
 		route.Set("taken", nilObject(args.RouteTaken))
 		explicit := []any{}
@@ -1906,13 +1912,14 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 			jsonvalue.Repr(nonce))
 	}
 	role := route.Value("role")
-	args.Class = ""
+	args.Class, args.About = "", ""
 	if role != nil {
 		class, err := forwardedClass(role, route.Value("role_class"))
 		if err != nil {
 			return err
 		}
-		args.Class = class
+		// Its caller's about, never this machine's table's; bounded again here, and one that is no text is dropped.
+		args.Class, args.About = class, roleAbout(textOf(route.Value(roleAboutField)))
 	}
 	args.Role, _ = role.(string)
 	args.RoutePlan = nil

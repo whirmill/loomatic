@@ -585,6 +585,40 @@ func (c Chains) Known() []string {
 	return known
 }
 
+// Declared is a role's class in a table that exists: the table's for a role it declares, else an explicit-only anchor's
+// (coordinator, advisor); ok false for any other role, a built-in one it does not declare included (#643). What a
+// start, `lane route` and `lane quota mark` may name; ClassOf and Known stay the wider set [[billing.listed]] admits.
+func (c Chains) Declared(role string) (string, bool) {
+	if class, ok := c.Class[role]; ok {
+		return class, true
+	}
+	class := DefaultClasses[role]
+	return class, ExplicitOnly(class)
+}
+
+// Undeclared are the explicit-only anchors the table does not declare, of class ("" for all), in RoleClasses order.
+func (c Chains) Undeclared(class string) []string {
+	var out []string
+	for _, of := range RoleClasses {
+		for _, role := range Roles {
+			if _, declared := c.Class[role]; !declared && ExplicitOnly(of) && DefaultClasses[role] == of &&
+				(class == "" || class == of) {
+				out = append(out, role)
+			}
+		}
+	}
+	return out
+}
+
+// Named is a role as a list shows it: its name, its class and, when it has one, its about.
+func (c Chains) Named(role string) string {
+	text := fmt.Sprintf("%s (%s)", role, c.Class[role])
+	if about := c.About[role]; about != "" {
+		text += ": " + about
+	}
+	return text
+}
+
 // OfClass is the table's roles of a class, in its order.
 func (c Chains) OfClass(class string) []string {
 	var out []string
@@ -596,18 +630,30 @@ func (c Chains) OfClass(class string) []string {
 	return out
 }
 
-// RoleClass is role's class in chains (empty without a table, at path): an unknown role is refused, naming the roles a
-// start may name.
+// RoleClass is role's class in chains (empty without a table, at path). Without a table the built-in roles are known;
+// with one, only the roles it declares and the explicit-only anchors: any other is refused, naming the declared roles
+// with their class and about (#643).
 func RoleClass(chains Chains, role, path string) (string, error) {
-	if class, ok := chains.ClassOf(role); ok {
-		return class, nil
-	}
 	if !isFile(path) {
+		if class, ok := chains.ClassOf(role); ok {
+			return class, nil
+		}
 		return "", Fail("unknown role %s: without a routing table (%s does not exist) the roles are the built-in %s",
 			jsonvalue.Quote(role), path, strings.Join(Roles, ", "))
 	}
-	return "", Fail("unknown role %s: %s declares no [roles.%s] (roles: %s)", jsonvalue.Quote(role), path, role,
-		strings.Join(chains.Known(), ", "))
+	if class, ok := chains.Declared(role); ok {
+		return class, nil
+	}
+	named := make([]string, len(chains.Order))
+	for index, name := range chains.Order {
+		named[index] = chains.Named(name)
+	}
+	declared := orDefault(strings.Join(named, "; "), "none")
+	if anchors := chains.Undeclared(""); len(anchors) > 0 {
+		declared += "; with explicit --kind, --model and --effort: " + strings.Join(anchors, ", ")
+	}
+	return "", Fail("unknown role %s: %s declares no [roles.%s] (declared roles: %s)", jsonvalue.Quote(role), path, role,
+		declared)
 }
 
 // ResolveClass is role's class in the table at path (TablePath() for ""): ReadTable's refusal for a table it cannot

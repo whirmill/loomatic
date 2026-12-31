@@ -82,14 +82,67 @@ func PiAliasesMain() error {
 	return nil
 }
 
+// RouteSummary is `lane route [role] --summary` (#643): the declared roles grouped by class, in RoleClasses order and
+// the table's order inside one, with the explicit-only anchors the table does not declare; or role's line alone. No
+// chain, billing verdict or marker: what a coordinator reads to choose a role.
+func RouteSummary(role string, one bool) error {
+	path := TablePath()
+	chains, table := Chains{}, isFile(path)
+	if table {
+		var err error
+		if chains, _, err = ReadTable(path); err != nil {
+			return err
+		}
+	}
+	line := func(name string) string {
+		if chains.Has(name) {
+			return chains.Named(name)
+		}
+		return fmt.Sprintf("%s (%s): explicit-only: no [roles.%s], so it starts on --kind, --model and --effort", name,
+			DefaultClasses[name], name)
+	}
+	if one {
+		class, err := RoleClass(chains, role, path)
+		if err != nil {
+			return err
+		}
+		if !table && !ExplicitOnly(class) {
+			return noTable(path)
+		}
+		fmt.Fprintln(stdout, line(role))
+		return nil
+	}
+	if table {
+		fmt.Fprintf(stdout, "roles in %s:\n", path)
+	} else {
+		fmt.Fprintf(stdout, "no routing table (%s does not exist): no write tiers configured\n", path)
+	}
+	for _, class := range RoleClasses {
+		names := append(chains.OfClass(class), chains.Undeclared(class)...)
+		if len(names) == 0 {
+			continue
+		}
+		fmt.Fprintf(stdout, "%s:\n", class)
+		for _, name := range names {
+			fmt.Fprintln(stdout, "  "+line(name))
+		}
+	}
+	return nil
+}
+
+// noTable is `lane route`'s refusal without a routing table.
+func noTable(path string) error {
+	return Fail("no routing table on this machine to show: %s does not exist: copy %s from the Loomatic "+
+		"repository there and set your routes (with none, every lane starts on explicit --kind, --model and "+
+		"--effort)", path, RoutingExample)
+}
+
 // RouteMain is `lane route [role] [--json]`; one is whether a role was given (an empty one is refused as unknown,
 // never taken for every role).
 func RouteMain(role string, one, asJSON bool) error {
 	path := TablePath()
 	if !isFile(path) {
-		return Fail("no routing table on this machine to show: %s does not exist: copy %s from the Loomatic "+
-			"repository there and set your routes (with none, every lane starts on explicit --kind, --model and "+
-			"--effort)", path, RoutingExample)
+		return noTable(path)
 	}
 	chains, billing, err := ReadTable(path)
 	if err != nil {
@@ -102,12 +155,9 @@ func RouteMain(role string, one, asJSON bool) error {
 		if err != nil {
 			return err
 		}
-		if !chains.Has(role) {
-			if ExplicitOnly(class) {
-				return Fail("%s has no [roles.%s]: role %s starts on explicit --kind, --model and --effort, with no "+
-					"chain", path, role, role)
-			}
-			return Fail("%s has no [roles.%s]", path, role)
+		if !chains.Has(role) && ExplicitOnly(class) {
+			return Fail("%s has no [roles.%s]: role %s starts on explicit --kind, --model and --effort, with no "+
+				"chain", path, role, role)
 		}
 	}
 	views := []any{}
@@ -125,11 +175,7 @@ func RouteMain(role string, one, asJSON bool) error {
 	} else if !one {
 		fmt.Fprintf(stdout, "roles in %s:\n", path)
 		for _, name := range roles {
-			line := fmt.Sprintf("  %s (%s)", name, chains.Class[name])
-			if about := chains.About[name]; about != "" {
-				line += ": " + about
-			}
-			fmt.Fprintln(stdout, line)
+			fmt.Fprintln(stdout, "  "+chains.Named(name))
 		}
 	}
 	for _, item := range views {
