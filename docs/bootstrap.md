@@ -581,8 +581,9 @@ Install notes the [inventory](package-sources.md#inventory) does not show:
   a tool moved between managers (Homebrew to mise, a retired runtime manager), and the dangling links in the bin
   directories ([cleanup](cleanup.md#runtime-managers-the-runtime-policy-replaced-tfswitch-component-zsh-component)).
 - The tree-sitter CLI, a single binary, also leaves its platform-named file (`tree-sitter-linux-x64`, ...) in
-  `~/.local/bin`. Neovim and tree-sitter stay on the minor lines the Neovim config and `installer/sync setup-nvim` require (`0.12+`,
-  `0.26.1+`); a minor bump is a change of its own ([nvim-treesitter notes](nvim-treesitter-bootstrap-notes.md)).
+  `~/.local/bin`. Neovim and tree-sitter stay on the minor lines the Neovim config was checked with (`0.13`, `0.27`);
+  the config and `installer/sync setup-nvim` accept older ones down to their minimums (`0.12+`, `0.26.1+`). A minor
+  bump is a change of its own ([nvim-treesitter notes](nvim-treesitter-bootstrap-notes.md)).
 - glances replaced btop; an installed `btop` stays, like every Homebrew or distribution copy of a tool now from mise
   ([copies](package-sources.md#copies-from-homebrew-or-the-distribution)). A former archive install's `~/.local/share/<tool>/<version>`
   is yours to remove (its `~/.local/bin` link moves to the run's backup).
