@@ -59,11 +59,16 @@ function ownLane(env: NodeJS.ProcessEnv): { lane: string; generation: string; di
 	return { ...own, dir };
 }
 
-/** Pi's error text made safe to keep: control characters and long token-like runs dropped, capped. */
+/** Pi's error text made safe to keep: control characters dropped, credential shapes (Bearer tokens, JWTs, sk- keys,
+ * mixed-case high-entropy tokens) redacted, capped; error codes and paths kept (PR #661 review B2). */
 export function sanitize(text: string): string {
 	const clean = String(text ?? "")
 		.replace(/[\u0000-\u001f\u007f]+/g, " ")
-		.replace(/\b(?:Bearer\s+)?[A-Za-z0-9_\-.+/=]{32,}\b/g, "[redacted]")
+		.replace(/\bBearer\s+\S+/gi, "[redacted]")
+		.replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?/g, "[redacted]") // a JWT
+		.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "[redacted]") // an API key
+		// a high-entropy token: mixed case and digits; never a lowercase snake_case code or a path's segments
+		.replace(/[A-Za-z0-9_\-+=]{24,}/g, (run) => (/[A-Z]/.test(run) && /[a-z]/.test(run) && /[0-9]/.test(run) ? "[redacted]" : run))
 		.replace(/\s+/g, " ")
 		.trim();
 	const bytes = Buffer.from(clean, "utf8");
