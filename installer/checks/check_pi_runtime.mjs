@@ -167,6 +167,18 @@ const skillNames=loader.getSkills().skills.map(s=>s.name).sort();
 assert(!settings.packages.some(p=>JSON.stringify(p).includes('subagent')),'Native subagent packages must be inactive');
 for(const source of ['./packages/pi-engram-memory','./packages/pi-loomatic-core','./packages/pi-render','./packages/pi-agy-acp']) assert.equal(settings.packages.filter(p=>(typeof p==='string'?p:p.source)===source).length,1);
 for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render','pi-agy-acp']) assert.equal(read(path.join(root,'packages',name,'package.json')).private,true);
+// Pi's loader skips a package's declared extension whose file is absent without an error, so every entry point the
+// installed manifests declare must be on disk and loaded (#644 shipped pi-aliases.ts uninstalled: no alias registered).
+// The managed packages declare explicit files only (no directory, glob or override entry), which this holds them to.
+const loadedPaths=new Set(loader.getExtensions().extensions.map(e=>path.resolve(e.resolvedPath??e.path)));
+for(const name of ['pi-engram-memory','pi-loomatic-core','pi-render','pi-agy-acp']){
+ const pkg=path.join(root,'packages',name);
+ for(const entry of read(path.join(pkg,'package.json')).pi?.extensions??[]){
+  const file=path.resolve(pkg,entry);
+  assert(fs.statSync(file,{throwIfNoEntry:false})?.isFile(),`${name}: its declared extension ${entry} is not an installed file`);
+  assert(loadedPaths.has(file),`${name}: its declared extension ${entry} did not load`);
+ }
+}
 assert(!loader.getExtensions().extensions.some(e=>e.path.includes('pi-subagent')),'No native subagent extension may load');
 assert(skillNames.includes('orchestration'),'Shared orchestration skill must be natively discovered');
 assert.equal(loader.getSkills().skills.find(s=>s.name==='engram-memory')?.filePath,path.join(root,'skills/engram-memory/SKILL.md'));
