@@ -7,9 +7,10 @@
 # Rules:
 # - Roles are data (#415): every [roles.<name>] is a role (a name matching [a-z][a-z0-9-]*, never a harness's), with
 #   `class` = "coordinator", "write", "read", "review" or "advise" (what lane does with it) and an optional one-line
-#   `about` (`lane route` lists both). The built-in roles may omit their class: writer is write, review review, ops
-#   read, coordinator coordinator, advisor advise. Role coordinator is the one coordinator-class role, role advisor
-#   the one advise-class role, and role review stays a review.
+#   `about` (`lane route --summary` lists both; the lane's brief shows them, `about` up to 300 characters). The
+#   built-in roles may omit their class: writer is write, review review, ops read, coordinator coordinator, advisor
+#   advise. Role coordinator is the one coordinator-class role, role advisor the one advise-class role, and role
+#   review stays a review.
 #   A review-class role (review, or your own such as an audit role) gets everything below said of the review.
 # - A role is one route, [roles.<role>] with `kind` (agy, claude, codex or pi), optional `model` and `effort`, or
 #   an ordered route chain, [[roles.<role>.routes]] (the same keys per entry; below): entry 1 is its primary, the
@@ -27,9 +28,9 @@
 # - An agy model whose name contains "orchestrator" is refused, here and with an explicit --model: it switches models
 #   inside a session.
 # - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
-# - A role missing here is refused: add it, or start that lane with explicit --kind/--model/--effort. Without a
-#   [roles.coordinator], --role coordinator starts on explicit --kind, --model and --effort; so does --role advisor
-#   without a [roles.advisor].
+# - A role missing here is refused, a built-in one too, naming the roles declared here: add it, or start that lane
+#   with explicit --kind/--model/--effort and no --role. Without a [roles.coordinator], --role coordinator starts on
+#   explicit --kind, --model and --effort; so does --role advisor without a [roles.advisor].
 # - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin entry 1 (no walk); an explicit
 #   --kind must be the role's own.
@@ -74,8 +75,29 @@ max_effort = "high"
 # provider = "<provider>"
 # model = "<model>"
 
-[roles.writer]   # implementation lanes (class write, built in)
-about = "implementation in its own worktree"
+# The write tiers: a coordinator reads each label in `lane route --summary` and picks the role by it
+# (docs/orchestration.md, "Choosing a write role"); no code reads them. Keep each label on exactly one write role, and
+# give deep a stronger model than dev, and patch a lighter one, when your subscription has them.
+[roles.patch]
+class = "write"
+about = "LIGHT — mechanical or known-cause bounded edits: docs, config, renames, fixtures"
+kind = "codex"
+effort = "medium"
+
+[roles.dev]
+class = "write"
+about = "DEFAULT — features, fixes, refactors and their tests"
+kind = "codex"
+effort = "high"
+
+[roles.deep]
+class = "write"
+about = "ESCALATION ONLY — a concrete high-risk trigger: auth, secrets, concurrency, migrations, fail-closed guards"
+kind = "codex"
+effort = "high"
+
+[roles.writer]   # the former name of dev (class write, built in), for callers that still use it: the same route
+about = "ALIAS of dev: prefer dev"
 kind = "codex"
 effort = "high"
 
@@ -119,14 +141,8 @@ about = "advises the coordinator and relays the owner's decisions; read-only"
 kind = "codex"
 effort = "high"
 
-# Your own roles: any [roles.<name>] with its class, e.g. a write role for another kind of work, and a second
-# review-class role (its own chain; a start names its authors with --for/--author and the coverage check applies):
-# [roles.editor]
-# class = "write"
-# about = "documentation and copy"
-# kind = "codex"
-# effort = "medium"
-#
+# Your own roles: any [roles.<name>] with its class, e.g. a second review-class role (its own chain; a start names its
+# authors with --for/--author and the coverage check applies):
 # [roles.audit]
 # class = "review"
 # about = "security audits"

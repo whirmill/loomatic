@@ -53,7 +53,7 @@ func TestCoordinatorWithoutRouteStartsWithExplicitFlagsWhileOtherRolesStayRefuse
 		{"ops", "ops-no-route", "codex", "gpt-6.2-sol", "medium"}} {
 		refused := l.start(test[1], []string{"--role", test[0], "--kind", test[2], "--model", test[3], "--effort", test[4], "--cwd",
 			l.cwd}, env)
-		if refused.code == 0 || !strings.Contains(refused.stderr, "has no [roles."+test[0]+"]") || len(l.callsOf("tab create")) != 0 ||
+		if refused.code == 0 || !strings.Contains(refused.stderr, "declares no [roles."+test[0]+"] (declared roles: review (review);") || len(l.callsOf("tab create")) != 0 ||
 			exists(l.lanes()+"/"+test[1]+"/.meta/lane.json") {
 			t.Fatal(test[0], refused)
 		}
@@ -197,7 +197,7 @@ func TestRexCoordinatorWithoutRouteExplicitFlagsAndRefusals(t *testing.T) {
 	os.WriteFile(config+"/loomux/routing.toml", []byte(reviewOnlyRoutes), 0o644)
 	refused := f.lane([]string{"start", "writer-rex", "--role", "writer", "--kind", "claude", "--model", "claude-opus-5-5",
 		"--effort", "high", "--cwd", f.cwd}, "XDG_CONFIG_HOME="+config)
-	if refused.code == 0 || !strings.Contains(refused.stderr, "has no [roles.writer]") || exists(f.lanes+"/writer-rex/.meta/lane.json") {
+	if refused.code == 0 || !strings.Contains(refused.stderr, "declares no [roles.writer] (declared roles: review (review);") || exists(f.lanes+"/writer-rex/.meta/lane.json") {
 		t.Fatal(refused)
 	}
 	started := f.lane([]string{"start", "sub-rex", "--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",

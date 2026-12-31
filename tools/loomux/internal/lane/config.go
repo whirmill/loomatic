@@ -276,6 +276,17 @@ func OwnerFacing(record *jsonvalue.Object) bool {
 	return record != nil && record.Value("reports_to") == ReportsToUser
 }
 
+// roleAboutField is a start record's and a forwarded start's role about: the caller's table's text at that start (#643).
+// It describes the role to the lane and authorizes nothing.
+const roleAboutField = "role_about"
+
+// roleAboutMax bounds it, in runes.
+const roleAboutMax = 300
+
+// roleAbout is a role's about as a record, an envelope and a brief carry it: one printable line, at most roleAboutMax
+// runes, so that no text of it can add a field or a rule to a brief.
+func roleAbout(text string) string { return strings.TrimSpace(cut(oneLine(text), roleAboutMax)) }
+
 // RecordClass is a lane record's role class: its role_class, else its role's built-in class (a lane recorded before
 // classes); "" without a role or for an unknown one.
 func RecordClass(record *jsonvalue.Object) string {

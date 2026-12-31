@@ -90,6 +90,7 @@ type RoleArgs struct {
 	Role                string
 	HasRole             bool   // --role was given (an empty one too: refused as an unknown role, never dropped)
 	Class               string // the role's class, as Plan resolved it (a forwarded start: as its envelope names it)
+	About               string // the role's about, bounded (roleAbout), resolved as Class is: descriptive only (#643)
 	Route               *int
 	NoFallback          bool
 	Fallback            bool
@@ -279,7 +280,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 		if args.Route != nil || args.NoFallback {
 			return nil, Fail("--route and --no-fallback need --role (the chain is the role's, in its table)")
 		}
-		args.Class = ""
+		args.Class, args.About = "", ""
 		return nil, planAuthors(args, "", nil)
 	}
 	if args.Route != nil && args.NoFallback {
@@ -304,7 +305,7 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	args.Class = class
+	args.Class, args.About = class, roleAbout(chains.About[role])
 	if args.HasPanelVendor && class != ClassReview {
 		return nil, Fail("--panel-vendor is a seat of a review: it goes with a review-class role only (role %s is of "+
 			"class %s); nothing was started", role, class)
@@ -316,13 +317,11 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if !routed && ExplicitOnly(class) {
 		return explicitPlan(args, role, path)
 	}
-	if !isFile(path) {
-		_, _, err := ReadTable(path) // its refusal names the example to copy
-		return nil, err
-	}
-	if !routed {
-		return nil, Fail("%s has no [roles.%s]: add it or pass --kind/--model/--effort (never another role's route "+
-			"instead)", path, role)
+	if !routed { // a role with no chain in what was read above: there was no table (a declared role always has one)
+		if _, _, err := ReadTable(path); err != nil {
+			return nil, err // its refusal names the example to copy
+		}
+		return nil, Fail("%s changed while it was read: run the command again; nothing was started", path)
 	}
 	if args.HasPanelVendor {
 		return panelPlan(args, chain, path)
