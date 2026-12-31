@@ -101,7 +101,14 @@ local fixtures = {
 		marker_lines = { "module smoke", "", "go 1.22" },
 		lines = { "package main", "", 'import "os"', "", "func  main() {}" },
 	},
-	{ server = "terraformls", optional = true, file = "main.tf", marker = ".terraform/.keep", marker_lines = {}, lines = { 'terraform {}' } },
+	{
+		server = "terraformls",
+		optional = true,
+		file = "main.tf",
+		marker = ".terraform/.keep",
+		marker_lines = {},
+		lines = { "terraform {}" },
+	},
 	{
 		server = "postgres_lsp",
 		optional = true,
@@ -150,6 +157,8 @@ local function installed(fixture)
 	return true
 end
 
+local smoke_directory = vim.fs.dirname(debug.getinfo(1, "S").source:sub(2))
+local prettierd = dofile(vim.fs.joinpath(smoke_directory, "nvim_smoke_prettierd.lua")).new(root)
 local ok, failure = pcall(function()
 	for index, fixture in ipairs(fixtures) do
 		if fixture.optional and not installed(fixture) then
@@ -177,7 +186,10 @@ local ok, failure = pcall(function()
 		})[fixture.server]
 		if local_packages then
 			local npm = vim.system(
-				vim.list_extend({ "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--save-dev" }, local_packages),
+				vim.list_extend(
+					{ "npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--save-dev" },
+					local_packages
+				),
 				{ cwd = directory, text = true }
 			):wait(120000)
 			local wanted = table.concat(local_packages, " ")
@@ -219,7 +231,12 @@ local ok, failure = pcall(function()
 			end, 100)
 			assert(
 				reported,
-				("%s did not report %d on %s: %s"):format(fixture.server, fixture.diagnostic, fixture.file, vim.inspect(codes))
+				("%s did not report %d on %s: %s"):format(
+					fixture.server,
+					fixture.diagnostic,
+					fixture.file,
+					vim.inspect(codes)
+				)
 			)
 		end
 
@@ -242,7 +259,9 @@ local ok, failure = pcall(function()
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find("local value =", 1, true), "Stylua did not format the Lua fixture")
 		elseif fixture.server == "jsonls" then
+			prettierd.prepare()
 			require("conform").format({ bufnr = buf, async = false, lsp_format = "never" })
+			prettierd.verify()
 			local formatted = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
 			assert(formatted:find('"value": 1', 1, true), "Prettierd did not format the JSON fixture")
 		elseif fixture.server == "gopls" then
@@ -273,6 +292,19 @@ local ok, failure = pcall(function()
 	assert(lazy_config.plugins["bufferline.nvim"]._.loaded, "Bufferline did not load for IDE mode")
 end)
 
+-- Keep the portfiles until stop/status and the recorded PIDs agree, on success and on a fixture failure.
+local stopped, stop_failure = pcall(function()
+	prettierd.stop()
+end)
 vim.fn.delete(root, "rf")
+if not stopped then
+	failure = (ok and "" or tostring(failure) .. "\n") .. tostring(stop_failure)
+	ok = false
+end
 assert(ok, failure)
-print(vim.json.encode({ loaded_startup_plugins = stats.loaded, lsp_fixtures = checked, opt_in_not_installed = skipped, status = "ok" }))
+print(vim.json.encode({
+	loaded_startup_plugins = stats.loaded,
+	lsp_fixtures = checked,
+	opt_in_not_installed = skipped,
+	status = "ok",
+}))

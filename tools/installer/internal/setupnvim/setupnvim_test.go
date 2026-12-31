@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,69 @@ func TestTheSetupCommandsAndTheIsolatedTree(t *testing.T) {
 	}
 	if home, _ := gokit.Lookup(env, "HOME"); !strings.HasPrefix(home, xdg+string(filepath.Separator)) {
 		t.Errorf("the isolated setup kept HOME %s", home)
+	}
+	runtimeDir, _ := gokit.Lookup(env, "XDG_RUNTIME_DIR")
+	if runtimeDir != filepath.Join(xdg, "runtime") {
+		t.Errorf("the isolated setup kept XDG_RUNTIME_DIR %s", runtimeDir)
+	}
+	if info, err := os.Stat(runtimeDir); err != nil {
+		t.Errorf("the isolated runtime directory was not created: %v", err)
+	} else if !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Errorf("the isolated runtime directory must be a directory with mode 0700, got %v", info.Mode())
+	}
+	// rustup's proxies keep finding the real toolchains: the real HOME's rustup and cargo homes, unless set.
+	for name, want := range map[string]string{"RUSTUP_HOME": "/the/real/home/.rustup", "CARGO_HOME": "/the/real/home/.cargo"} {
+		if got, _ := gokit.Lookup(env, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	set, err := IsolatedEnvironment(filepath.Join(root, "xdg-set"), source, []string{"HOME=/the/real/home", "RUSTUP_HOME=/opt/rustup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := gokit.Lookup(set, "RUSTUP_HOME"); got != "/opt/rustup" {
+		t.Errorf("a set RUSTUP_HOME became %q", got)
+	}
+	if got, _ := gokit.Lookup(set, "CARGO_HOME"); got != "/the/real/home/.cargo" {
+		t.Errorf("CARGO_HOME = %q beside a set RUSTUP_HOME", got)
+	}
+}
+
+func TestAutomaticIsolatedHomeFitsPostgresUnixSocket(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS's HOME/Library/Caches socket and long default TMPDIR")
+	}
+	// The macOS default temp directory is already long before the smoke adds its isolated HOME.
+	t.Setenv("TMPDIR", t.TempDir())
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local/bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range Toolchain {
+		output := ""
+		switch tool.Name {
+		case "neovim":
+			output = "NVIM v0.13.0"
+		case "tree-sitter":
+			output = "tree-sitter 0.27.3"
+		}
+		if err := os.WriteFile(filepath.Join(bin, tool.Commands[0]), []byte("#!/bin/sh\nprintf '%s\\n' '"+output+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	if err := execute(gokit.RepoPath(t, "."), home, false, "", false, true,
+		[]string{"HOME=" + home, "PATH=" + bin}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`"([^"\n]+)/loomatic-health.txt"`).FindStringSubmatch(stdout.String())
+	if match == nil {
+		t.Fatalf("no isolated root in setup commands: %s", &stdout)
+	}
+	socket := filepath.Join(match[1], "home/Library/Caches/dev.supabase-community.pgls/pgls-socket-0.28.2")
+	if len(socket) >= 104 {
+		t.Fatalf("isolated postgres socket is %d bytes, must be shorter than macOS SUN_LEN (104): %s", len(socket), socket)
 	}
 }
 

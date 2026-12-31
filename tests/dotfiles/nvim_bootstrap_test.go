@@ -454,6 +454,47 @@ func TestTheConfigCallsNothingNeovimDeprecates(t *testing.T) {
 	}
 }
 
+func TestRuntimeSmokeStopsPrettierdAfterSuccessOrFailure(t *testing.T) {
+	smoke := readFile(t, repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
+	run := strings.Index(smoke, "local ok, failure = pcall(function()")
+	prepare := strings.Index(smoke, "prettierd.prepare()")
+	verify := strings.Index(smoke, "prettierd.verify()")
+	stop := strings.Index(smoke, "prettierd.stop()")
+	remove := strings.Index(smoke, `vim.fn.delete(root, "rf")`)
+	assertFailure := strings.Index(smoke, "assert(ok, failure)")
+	if run < 0 || prepare <= run || verify <= prepare || stop <= verify || remove <= stop || assertFailure <= remove {
+		t.Fatal("runtime smoke must resolve lazy-loaded Prettierd at formatting time, verify its daemon, then clean up before deleting state or reporting fixture failure")
+	}
+
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim is not installed")
+	}
+	root := t.TempDir()
+	env := gokit.With(isolatedNvim(t, root, gokit.Env(t)),
+		"LOOMATIC_PRETTIERD_HELPER="+repoPath(t, "tests/dotfiles/nvim_smoke_prettierd.lua"))
+	done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE",
+		"-l", repoPath(t, "tests/dotfiles/nvim_smoke_prettierd_test.lua"))
+	if done.code != 0 || !strings.Contains(done.stdout+done.stderr, "prettierd lifecycle: all scenarios passed") {
+		t.Fatalf("Prettierd lifecycle regression failed (%d): %s%s", done.code, done.stdout, done.stderr)
+	}
+}
+
+func TestRuntimeSmokeAlwaysDeletesScratchRootAndReportsBothFailures(t *testing.T) {
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim is not installed")
+	}
+	root := t.TempDir()
+	env := gokit.With(isolatedNvim(t, root, gokit.Env(t)),
+		"LOOMATIC_RUNTIME_SMOKE="+repoPath(t, "tests/dotfiles/nvim_runtime_smoke.lua"))
+	done := runDetached(t, root, env, "", nvim, "--headless", "-u", "NONE", "-i", "NONE",
+		"-l", repoPath(t, "tests/dotfiles/nvim_runtime_cleanup_test.lua"))
+	if done.code != 0 || !strings.Contains(done.stdout+done.stderr, "runtime cleanup: fixture and cleanup errors preserved") {
+		t.Fatalf("runtime cleanup regression failed (%d): %s%s", done.code, done.stdout, done.stderr)
+	}
+}
+
 func TestNeovimSourceAndLockContract(t *testing.T) {
 	config := repoPath(t, nvimConfig)
 	if cheatsheet := filepath.Join(config, "CHEATSHEET.md"); !exists(cheatsheet) || !strings.Contains(readFile(t, cheatsheet), "<leader>sc") {
