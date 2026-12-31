@@ -267,6 +267,16 @@ Claude Code can give a review to a Codex lane; the review runs in a pane you can
 its findings come back as a file the coordinator checks; a behavioral or risky change gets such a read-only
 reviewer of another vendor ([principle 8](#8-tested-changes-and-cross-vendor-review)).
 
+**What: a first-party ACP client is no API bridge** (owner decision, 2026-12-31, #648). Loomatic's own Pi package
+`pi-agy-acp` drives the unmodified `agy` binary through its Agent Client Protocol server (`agy acp --stdio`, a child
+process on stdio): agy runs its own agent loop, tools, permissions and login, in a private `--gemini-dir` with
+`useG1Credits: false` and Loomatic's PreToolUse guards (root-only, lane guard) in its `hooks.json`; Pi only sends the
+turn's prompt and shows what agy streams back. It proxies no model, reads, extracts or reuses no token or credential,
+opens no port and runs no harness for another harness's agent loop, so it is no API bridge. Still banned: a model proxy
+(a harness's CLI or login used as the model of another agent loop, Pi's tools included), token extraction or reuse
+outside the harness that owns it, and any bridge between harnesses over a shared port. A harness's headless one-shot
+mode stays no delegation ([delegation and review](#3-root-sessions-only-rex-and-herdr-are-peers), #370).
+
 **What: the advisor, and two panes you choose** (owner decision, #470). An *advisor* root or lane (`lane start
 --role advisor`, or the root the user tells to advise) thinks with the owner, advises the coordinator and relays the
 owner's decisions, quoted, and, only on the owner's explicit request in a turn they started, a message to the
@@ -312,6 +322,10 @@ parity lives in the code and its tests on both fakes, not in what every machine 
 - Native subagents and agent teams in every harness, custom schedulers and API bridges between harnesses (named
   in the contract). The written record keeps the rule and the reasons above, not a separate comparison with each
   native feature.
+- For `pi-agy-acp` (#648): third-party ACP or CLI-backed Pi providers (large, single-maintainer, and some run read
+  tools twice or fake the mutating ones), Pi's tools offered to agy's model (a model proxy, banned above), and the
+  permission requests alone as the lane guard (agy asks none for its subagent tools: the PreToolUse hooks are the
+  guard).
 - For the advisor (#470): a `read`-class role named `advisor` (the code keys on the class, never the name, and an
   advisor needs its own brief, checkpoint kind, watch, no `--close-on-done` and no placement); a decision log beside
   the result file (the checkpoint log is already append-only, timed and forwarded); a relayed decision as full
@@ -373,6 +387,10 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   (`tools/installer/internal/billing`), checked by `tools/installer/internal/codexcfg/render_test.go`,
   `tools/installer/internal/app/billing_test.go` and the Go `check_codex_agents.py`; `tests/repo/codex_sources_test.go` (the Go `check_codex_agents.py`) checks that the contract says so.
 - Pi: no subagent package (`tools/installer/internal/app/pi_test.go`).
+- The first-party ACP client (#648): the contract keeps "API bridges" banned, unchanged (zero contract bytes), and
+  `tests/repo/root_contracts_test.go` checks that this document and `AGENTS.md` name `pi-agy-acp` as no API bridge and
+  keep the model proxy banned; the package's own guards (its private dir's root-only and lane-guard hooks, the
+  antigravity component's matchers) are tested in `pi-packages/pi-agy-acp/test/test_pi_agy_acp.mjs`.
 - Antigravity: a managed PreToolUse hook denies the subagent tools (`invoke_subagent`, `define_subagent`,
   `manage_subagents`, `send_message`), the native swarm's (`swarm`, `post_message`, `read_board`, `swarm_wait`) and
   native workflows' (`run_workflow`), with a grouped, anchored matcher (`tools/installer/internal/antigravitycfg`, checked in

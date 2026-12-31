@@ -1,0 +1,116 @@
+# Antigravity through Pi: pi-agy-acp
+
+`pi-agy-acp` (#648, `pi-packages/pi-agy-acp`) lets Pi drive Antigravity through agy's Agent Client Protocol server,
+`agy acp --stdio`: a Pi session or lane on `--model agy-acp/<agy model id>` runs agy's agent loop, tools and login
+with Pi as the front end. It is the path to two harnesses only (Claude Code and Pi); `--kind agy` stays for every lane
+until the pilot below passes, and its retirement is a later change.
+
+It is Loomatic's first-party ACP client, which the owner decided is no API bridge
+([principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers), 2026-12-31): the unmodified `agy` binary
+runs as a child process on stdio, on its own login; Pi sends the turn's prompt and shows what agy streams back. No
+model is proxied, no token or credential is read, no port is opened. A model proxy (Pi's tools offered to agy's model)
+stays banned.
+
+## Install
+
+The Pi component installs the package into `${PI_CODING_AGENT_DIR:-~/.pi/agent}/packages/pi-agy-acp` and lists it in
+the Pi baseline's `packages`, enabled: it registers the provider and starts nothing until an `agy-acp` model takes a
+turn. It needs the antigravity component's pinned `agy` and the mux component's `loomux` (the lane guard). It registers
+the models a start names (`--model agy-acp/<id>`) and those of `PI_AGY_ACP_MODELS` (comma-separated), so `/model`
+offers only those; the ID is one `agy models` lists, its effort included (`gemini-4-neon-high`), and these models take
+no Pi thinking level.
+
+## The login
+
+There is one login, agy's own Google sign-in, and it belongs to the user: Loomatic never signs in, reads or copies it.
+`agy acp` runs on a private `--gemini-dir` (below), not on `~/.gemini`, but agy keeps its credential outside that
+directory: on macOS in the system keychain, on Linux without a reachable keyring in
+`~/.config/antigravity/plugin-secrets.json` ([Antigravity](antigravity.md#linux-sign-in-for-headless-use)). A probe on
+macOS (2026-12-30, the harness study for #648) found the keychain login held under a private dir; on Linux it is
+expected to hold the same way and is part of the pilot. So a machine where `agy models` works needs no new login.
+
+If a turn fails with `Authentication required: agy is not signed in for pi-agy-acp's private dir`, the user signs in
+once on that machine, in a terminal (`<dir>` is the private dir the message names):
+
+```sh
+agy acp --gemini-dir <dir> --login                               # macOS, or a Linux desktop session
+env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over SSH: agy's file store
+```
+
+## How a turn runs
+
+- One `agy acp --stdio --gemini-dir <dir> --include-default-customizations=false` per Pi process, in its own process
+  group, started on the first turn in Pi's working directory with Pi's environment (a lane's `LOOMATIC_LANE` included),
+  no MCP server, and client capabilities without file system or terminal (agy uses its own tools). Pi ending, or its
+  session ending, ends that process group.
+- Each Pi turn is one `session/prompt`. agy's text and thinking stream into Pi; each agy step shows as a line
+  `› <kind>: <title>` (and `› failed: ...`): display only, nothing runs twice and no tool call reaches Pi.
+- The agy session ID is the assistant message's `responseId` (`agy-acp:<id>`), saved in Pi's session file. A later
+  turn goes on in the same session; a restarted Pi, or a resumed Pi session (`lane resume` included), resumes it with
+  `session/resume` in a new `agy acp`. The first turn, or a conversation begun on another model, opens `session/new`
+  with Pi's system prompt appended to agy's (`_meta.antigravity.systemPrompt.append`: Pi's rendered contract and
+  context files) and the earlier transcript as text. If agy refuses the resume, a new session starts with the
+  transcript as text, and the turn says so.
+- The model is set with `session/set_model` (or the `model` session config option when agy has no such method).
+- Cancelling (Esc in Pi, `lane` interrupting a turn) sends `session/cancel`; when the turn has not ended 10 s later,
+  the process group is ended and the next turn resumes the session in a new one. A turn with no update from agy for
+  `PI_AGY_ACP_STALL_S` seconds (default 1800) is cancelled the same way and fails.
+- agy's own error is the turn's error message (its quota message too), so lane's quota detector reads it (below).
+- Pi's own compaction is cancelled while an `agy-acp` model is active (agy compacts its own conversation), and Pi's
+  idle cache warming is never sent.
+- Permission requests agy still makes (the lane guard's `ask` and agy's own prompts): in a delegated lane the first
+  allow option, as `--kind agy` lanes run with `--dangerously-skip-permissions` (the guards below judged first);
+  outside a lane the user picks in Pi; with no UI (print or RPC mode), the first reject option.
+
+## The private dir and its guards
+
+`PI_AGY_ACP_GEMINI_DIR`, else `${XDG_STATE_HOME:-~/.local/state}/pi-agy-acp/gemini` (mode 0700; agy keeps this
+integration's conversations there, apart from `~/.gemini`'s). With `--include-default-customizations=false` it gets no
+`~/.gemini` contract, skills or hooks. Before each start the package merges, keeping every other key and group:
+
+| File | Contents |
+|---|---|
+| `antigravity-cli/settings.json` | `useG1Credits: false`: no Google AI credits ([principle 4](principles.md#4-your-subscriptions-no-surprise-bills-no-silent-fallback)) |
+| `config/hooks.json` | `loomatic-root-only`: PreToolUse on agy's native subagents, swarm and workflows, always denied (the antigravity component's matcher and answer, [root-only](antigravity.md#root-only)); `loomatic-lane-guard`: PreToolUse on `run_command`, in a delegated lane a command naming git or holding an `&` goes to `~/.local/bin/loomux --as=bg-guard agy` ([the lane guard](loomux.md#the-lane-guard)), denied when that binary is missing or gives no answer; outside a lane, or any other command, `ask` |
+
+A file there that is not a JSON object stops the start and is left as it is (fail closed). The guards rest on agy's
+PreToolUse hooks, not on permission requests: agy asks none for its subagent tools. agy fails a user hook open on a
+crash or timeout ([Antigravity](antigravity.md#lane-authority)), so, as for `--kind agy`, they are friction against a
+confused agent, not a boundary.
+
+## Lanes and routing
+
+A route `kind = "pi"`, `model = "agy-acp/<agy model id>"` in the routing table (or `lane start --kind pi --model
+agy-acp/<id>`):
+
+- **Billing**: `agy-acp` is a subscription provider (`AgyACPProvider` in `PISubscriptions`,
+  `tools/loomux/internal/lane/routing.go`), never metered: agy's own login, with `useG1Credits: false`.
+- **Vendor**: told by the model's family as for any route (`gemini-*` google, `claude-*` anthropic).
+- **Login check** (`lane start`, where the lane runs): the package installed in Pi's agent dir, then agy's own `agy
+  models`, which must list the route's model (its logged-out answer is a login failure, as for `--kind agy`).
+- **Quota**: a turn failing with agy's `Individual quota reached` is a Pi structured quota error; its structured source
+  is agy's, `agy usage --json` for the route's agy model, and its group's limits are set on every agy and
+  `agy-acp` route of that group in the table (the same agy and login: [orchestration](orchestration.md)).
+
+## Pilot (not done yet)
+
+Two to three days of directed scenarios on both machines (Linux included), on review lanes on `agy-acp/*` compared with
+`--kind agy` on the same commits: long turns, cancellation and resume, a message during a turn, a resume more than 24 h
+later, a guard denial on each machine. Open points it settles:
+
+- A message sent during a turn waits in Pi until the turn ends (Pi's provider contract gives the provider no message
+  mid-turn), then goes as the next prompt; agy's own steering by a second `session/prompt` is not used.
+- That the model IDs agy's ACP server accepts are the IDs `agy models` lists, and the text of agy's quota error under
+  ACP (no reset template is recorded for it yet: until one is, the reset comes from `agy usage --json`, else the route
+  holds until cleared).
+- agy's `ask_question` under ACP (this client answers agy's own requests other than permission requests with "method
+  not found"); agy's `--agent` allowlist (a static agent without subagent tools) is not used.
+- The login under the private dir on Linux (above).
+
+The pilot needs no change here; `--kind agy` is retired in a later change once it passes.
+
+## Tests
+
+`pi-packages/pi-agy-acp/test/test_pi_agy_acp.mjs` (`node --test`, hermetic: a fake ACP server,
+`test/fake-agy.mjs`; never the real agy, never a login) and `tools/loomux/internal/lane/agyacp_test.go` (billing, the
+login check, quota detection, source and sharing).
