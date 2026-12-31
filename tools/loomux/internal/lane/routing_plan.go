@@ -317,9 +317,11 @@ func rolePlan(args *RoleArgs, path string) (*RoutePlan, error) {
 	if !routed && ExplicitOnly(class) {
 		return explicitPlan(args, role, path)
 	}
-	if !isFile(path) {
-		_, _, err := ReadTable(path) // its refusal names the example to copy
-		return nil, err
+	if !routed { // a role with no chain in what was read above: there was no table (a declared role always has one)
+		if _, _, err := ReadTable(path); err != nil {
+			return nil, err // its refusal names the example to copy
+		}
+		return nil, Fail("%s changed while it was read: run the command again; nothing was started", path)
 	}
 	if args.HasPanelVendor {
 		return panelPlan(args, chain, path)

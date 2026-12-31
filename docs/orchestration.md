@@ -962,8 +962,8 @@ Roles are routing-table data (#415): every `[roles.<name>]` of the machine's tab
 `[a-z][a-z0-9-]*`, never a harness's: `lane quota mark <role|key>` must tell them apart), so a machine can define,
 say, `engineer`, `builder`, `editor`, `audit`, `research` and `ops`. Each declares `class` and an optional one-line
 `about`; `lane route` (no argument) lists the roles with both, and `lane route --summary` prints that list alone, grouped
-by class in the order of the table below, with `coordinator` and `advisor` as explicit-only lines when the table does not
-declare them (`lane route <role> --summary`: that role's line; without a table: those two and `no write tiers
+by class (`coordinator`, `write`, `read`, `review`, `advise`, in that order), with `coordinator` and `advisor` as
+explicit-only lines when the table does not declare them (`lane route <role> --summary`: that role's line; without a table: those two and `no write tiers
 configured`; `--summary --json` is refused, `--json` has both fields already). `lane brief` writes `Role: <name>
 (<class>)` in the header and the `about` on its own line, `Role about: <about>` (none: no line). The code keys its
 behavior on the class, never on a role's name:
@@ -1800,11 +1800,12 @@ lane_starts() {
 lane_tally() {
   usage_log | jq -nRr '
     def tally($cohort; role): map(role | tostring) | length as $all | group_by(.)[] | [$cohort, .[0], length, $all];
+    def decision: .ev == "place" and (.placement | type) == "object";
     def again: any(.placement.skipped[]?; .why | strings | startswith("created nothing"));
     [inputs] as $lines | [$lines[] | fromjson? | objects] as $rows
-    | [$rows[] | select(.ev == "place" and (.placement | type) == "object")] as $placed
+    | [$rows[] | select(decision)] as $placed
     | [$rows[] | select(.ev == "start")] as $started
-    | (reduce ($rows[] | select(.ev == "place" or .ev == "start")) as $row ({open: {}, lost: 0};
+    | (reduce ($rows[] | select(decision or .ev == "start")) as $row ({open: {}, lost: 0};
         ($row.target | tostring) as $lane
         | if $row.ev == "place" and .open[$lane] then .lost += 1 else . end
         | .open[$lane] = ($row.ev == "place" and $row.placement.here? == true))

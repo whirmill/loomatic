@@ -6,6 +6,8 @@ package lane
 
 import (
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -245,6 +247,16 @@ func TestAForwardedStartCarriesItsCallersAbout(t *testing.T) {
 				f.peerConfig()); done.code != 0 {
 				t.Fatal(done)
 			}
+			// The about is additive: the start still goes at a start's floor, so a target of any interface served takes it.
+			var at []string
+			for _, argv := range f.sshArgvs() {
+				if _, after, ok := strings.Cut(strings.Join(argv, " "), "forwarded --interface "); ok {
+					at = append(at, regexp.MustCompile(`^\d+`).FindString(after))
+				}
+			}
+			if strings.Join(at, ",") != strconv.Itoa(StartInterfaceFloor) {
+				t.Errorf("forwarded at interfaces %v, not once at the floor of a start, %d", at, StartInterfaceFloor)
+			}
 			if text := f.peerBrief(); !strings.Contains(text, "\n- Role: dev (write)\n"+test.want+"- Working directory: ") {
 				t.Fatal(text)
 			}
@@ -322,6 +334,7 @@ func TestTheDocumentedTallyKeepsPlacementsAndExecutionsApart(t *testing.T) {
 		place("02", "a", `"dev"`, "true", "") + start("03", "a", `"generation":"g1","role":"dev",`) + "not json\n"
 	log := place("04", "b", `"dev"`, "false", "") + // created nothing there, decided again: here
 		place("05", "b", `"dev"`, "true", `{"machine":"box2","why":"created nothing: no answer"}`) +
+		`{"ev":"place","placement":"no record","target":"b","ts":"2026-12-05","v":1}` + "\n" + // no decision: ignored
 		start("06", "b", `"generation":"g2","role":"dev",`) +
 		place("07", "c", `"patch"`, "false", `{"machine":"mac","why":"at its lane cap"}`) + // runs on another machine
 		place("08", "d", "null", "true", "") + // its start failed
