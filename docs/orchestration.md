@@ -868,8 +868,16 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
   - *Walk and pins:* the walk skips a candidate as any walk does, and a sole candidate under a quota marker is refused.
     `--route N` (one of the candidates) and `--no-fallback` (the primary) pin the seat. `--kind`, `--model`, `--effort`
     and `--resume` are refused.
-  - *Local:* the seat runs on the coordinator's machine: `--panel-vendor` implies `--local`, is refused with `--machine`
-    and in a forwarded start.
+  - *Across machines (#650):* a seat runs here, on `--machine M`, or where [placement](#placement) puts it, as any
+    review. Its envelope carries it (`start.panel_seat`, the taken route's `panel_primary`) at `PanelSeatInterface`
+    (5): a target on 4 refuses it before reading it (placement then moves on: nothing ran there), never ignores it; a
+    `--panel-vendor` word in a forwarded start is refused. The target checks the seat again before anything is made:
+    a review-class role, a routed start with no explicit flag and no `--resume`, its authors, `1 <= panel_primary <=
+    index <= of` and a pin (`--route <index>`, or `--no-fallback` at the primary) with no skip, never a same-vendor
+    fallback, the argv model of the seat's vendor and a subscription route under its own `[billing]`; `same_vendor` is
+    its own, from the authors. A seat below interface 5, or one that fails a check, is a terminal refusal
+    (`terminal: true`, never `created: false`). The pointer keeps `panel_seat`, so `lane status` shows it offline too;
+    `lane reroute` of a seat on another machine is refused before the close (close it and start a new seat).
   - *Shown:* the start prints `panel seat V: route i/n` (the full chain's numbers; `(--route N)` or `(--no-fallback)`
     when pinned), `FALLBACK within V` only after an automatic skip, and for an author's vendor `NOTE: same-vendor panel
     seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
@@ -1433,10 +1441,13 @@ remote sides run as `zsh -lc '…'`).
 A `--machine` command runs `ssh <target> zsh -lc 'lane forwarded --interface N'` with one JSON envelope on stdin (the
 words as typed, the caller, the local files it reads, the caller's cursors, a start's resolved route, a command's own
 payload: `env-files`' wt-env request, never written to a file there); its last line,
-the trailer, carries the exit code and the caller's record changes, matched by a nonce. A start (and the resolution of
-a pending one), `lane locate` and `lane clone` need interface 3 on both machines; an `env-files`, and a start carrying
-a base bundle or holders of its branch, interface 4; every other command is sent as interface 2, which a target still
-serves, so a machine one version behind keeps answering for the lanes it runs ([Cutover](#cutover)).
+the trailer, carries the exit code and the caller's record changes, matched by a nonce (the target binds every
+answer written once it read the envelope, refusals included, #650). A start (and the resolution of a pending one),
+`lane locate` and `lane clone` need interface 3 on both machines; an `env-files`, placement's probe, and a start
+carrying a base bundle or holders of its branch, interface 4; a start carrying a review panel seat, interface 5; every
+other command is sent as interface 2, which a target still serves, so a machine one version behind keeps answering
+for the lanes it runs ([Cutover](#cutover)). `lane version [--machine M]` says which interface a machine speaks
+([loomux.md](loomux.md#forwarding-interfaces-and-lane-version)).
 
 - **Start:** the role is resolved on the coordinator; the target checks its billing, login, cwd and lane cap, applies
   the coordinator's trust decision (sent in the envelope), then opens the lane in the workspace labeled like the coordinator's. The coordinator keeps a pointer,
@@ -1461,7 +1472,17 @@ serves, so a machine one version behind keeps answering for the lanes it runs ([
   twice for one pending pointer.
 - **What the target says:** a start refused before it made anything (billing, login, cwd, lane cap, pause, interface,
   base) carries `created: false` in its trailer, and the coordinator says "nothing was created there"; a start that got
-  as far as a session, worktree or pane never carries it.
+  as far as a session, worktree or pane never carries it. A validation refusal of a forged or malformed start (a panel
+  seat that fails the target's check) carries `terminal: true` instead, never `created: false` (#650).
+- **Where a placed start goes next (#650):** on what each answer shows. No answer, or one that may have run there,
+  keeps its pending pointer and never moves. An answer showing it touched that machine (its lane runs, its
+  retained-checkout intent is kept or unknown, its harness came up on its quota, or it failed without `created: false`)
+  keeps every later attempt of the walk there. A target that never ran it (no SSH session, no `lane`, an older
+  interface) moves it to the next machine of the order. A terminal refusal (`terminal: true`, an `envelope` or any
+  other refusal of the forwarding itself) stops it there, whatever `created` says. A typed refusal before anything was
+  made (`created: false`) moves it, only while no attempt of its walk touched that machine; a panel seat's failed login
+  first walks its vendor's other routes there, and moves once they all failed with nothing made. The next machine
+  starts the walk from its first route, pins kept.
 - **Bases:** with `--wt-branch`, every `--base` check runs there before anything is made (so each refusal carries
   `created: false`). `--base origin/<ref>` is fetched first, the branch's own `origin/<branch>` too (the clone's origin
   refs may lag the coordinator's; a failed fetch with an older `origin/<ref>` there warns and uses it; a ref origin no
@@ -1627,6 +1648,12 @@ machine 4: sync the mux component on box2"); a start whose holders are none is s
 origin, so that lane's pointer, and its record once closed, hold the branch with the repository unknown: a start of
 the branch on another machine is refused, never admitted). `lane fetch` needs the updated target; every other command
 keeps working in both directions.
+
+**Interface 5 (#650, a panel seat).** Only a start carrying a review panel seat is sent at 5; every other message
+keeps its own interface, so machines on 4 and 5 keep starting and driving each other's lanes. A seat sent to a machine
+on 4 is refused there before it is read ("box2 speaks forwarding interface 4, this machine 5: sync the mux component
+on box2"; a placed seat moves on to the next machine), and a machine on 5 refuses a seat sent at 4 as forged. Check
+each machine with `lane version --machine M` before relying on seats there.
 
 **Interface 4 (#407, a base's bundle).** A start carrying no base bundle and no holders is still sent at interface 3,
 so machines on 3 and 4 start lanes on each other as before. A start whose base travels in a bundle needs 4 on both machines: the

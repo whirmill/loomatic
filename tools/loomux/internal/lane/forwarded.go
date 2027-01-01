@@ -100,6 +100,16 @@ func refuse(code, message string, fields ...any) int {
 	return RefusedExit
 }
 
+// refuseTerminal is a validation refusal (#650): a forged or malformed envelope that no caller of this version or an
+// older one sends. It never says `created: false`, so no caller, an older one included, moves the start to another
+// machine on it, and `terminal: true` says so to a current one.
+func refuseTerminal(message string) int {
+	fmt.Fprintf(stderr, "lane forwarded: %s\n", message)
+	writeTrailer(jsonvalue.NewObject("interface", ForwardInterface(), "error", "envelope", "message", message,
+		"terminal", true))
+	return RefusedExit
+}
+
 // readLine is the envelope line from fd, read without a buffer of its own.
 func readLine(fd int, bound int) []byte {
 	var data []byte
@@ -291,7 +301,7 @@ func staleLanes(envelope *Envelope) []string {
 // identityFields are what the caller's pointer keeps of this machine's record of a lane.
 var identityFields = []string{"pane_id", "generation", "started", "kind", "cwd", "role", "role_class", "depth",
 	"parent", "orchestrate", "workspace_id", "backend", "model", "effort", "coordinator", "branch", "route", "brief",
-	"brief_result", "brief_writer", "authors", "review_for", "start_nonce", "origin"}
+	"brief_result", "brief_writer", "authors", "review_for", "start_nonce", "origin", panelSeatKey}
 
 // recordIdentity is what the caller's pointer keeps of this machine's record of lane; nil without one.
 func recordIdentity(lane string) any {
@@ -381,10 +391,11 @@ func ForwardedMain(iface int, run func([]string) int) int {
 			"--skip-dependency-install there); nothing was done here", ForwardInterface(), iface, needs), "theirs",
 			ForwardInterface())
 	}
-	// An older caller's commands are still served (ForwardInterfaceFloor), but an env-files only at this interface
-	// (wt-env's, #411), and a start only at this interface or at 3 on 4: they differ by the base bundle and the
-	// branch's holders, which a caller sends only at 4 (ReceiveBaseBundle refuses a bundle sent at 3; holders, never
-	// sent at 3, are honored however they come: LeftBehindHolder). A newer caller's never.
+	// An older caller's commands are still served (ForwardInterfaceFloor), but a start only from StartInterfaceFloor
+	// and an env-files only from EnvFilesInterface (wt-env's, #411): each content is checked against its own floor
+	// where it is read (a base bundle at BundleInterface, ReceiveBaseBundle; holders, never sent below 4, are honored
+	// however they come, LeftBehindHolder; a panel seat at PanelSeatInterface, checkedSeatEnvelope). A newer
+	// caller's never.
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")
@@ -394,12 +405,17 @@ func ForwardedMain(iface int, run func([]string) int) int {
 		return refuse("envelope", fmt.Sprintf("invalid envelope: %s; nothing was done here", err))
 	}
 	envelope.Interface = iface
-	bundleOnly := iface == StartInterfaceFloor && ForwardInterface() == BundleInterface
-	if older && envelope.Argv[0] == "start" && !bundleOnly {
-		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", ForwardInterface()))
+	// The transport nonce, right after the envelope is read (#650): every refusal from here on carries it, so its
+	// caller binds it to its own request, never to a line any other program printed.
+	Forwarded = envelope
+	if envelope.Argv[0] == "start" && iface < StartInterfaceFloor {
+		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", StartInterfaceFloor))
 	}
-	if older && envelope.Argv[0] == "env-files" {
-		return interfaceRefusal(fmt.Sprintf(" (an env-files needs %d on both machines)", ForwardInterface()))
+	if envelope.Argv[0] == "env-files" && iface < EnvFilesInterface {
+		return interfaceRefusal(fmt.Sprintf(" (an env-files needs %d on both machines)", EnvFilesInterface))
+	}
+	if reason := checkedSeatEnvelope(envelope); reason != "" { // before any marker, scratch, bundle or worktree
+		return refuseTerminal(reason)
 	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
 		// In flight from here to its end, its checks and the admission lock's wait included (#407).
@@ -410,7 +426,6 @@ func ForwardedMain(iface int, run func([]string) int) int {
 		}
 		defer release()
 	}
-	Forwarded = envelope
 	if envelope.Backend != "" {
 		LauncherBackend = envelope.Backend
 	}

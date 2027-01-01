@@ -3,8 +3,9 @@ package lane
 // The panel seat (#645; owner, 2026-12-30): `lane start --role review --panel-vendor V` starts one review on vendor V's
 // own subscription routes of the role's chain, the authors' vendor included, when the owner asks for one reviewer per
 // vendor. A same-vendor seat is an extra opinion, never the cross-vendor review of docs/principles.md, principle 8.
-// The seat is local: never forwarded, never placed; `lane reroute` restarts it as a seat of its vendor, on the vendor's
-// candidates after the one it failed on (#651).
+// `lane reroute` restarts a seat here as a seat of its vendor, on the vendor's candidates after the one it failed on
+// (#651). Across machines (#650): a seat runs here, on --machine or where placement puts it; its envelope carries it at
+// PanelSeatInterface, and the target checks it again (checkedSeatEnvelope, forwardedSeatRoute).
 
 import (
 	"fmt"
@@ -188,30 +189,152 @@ func panelRestart(seat *jsonvalue.Object) string {
 	return "close it and start a new seat with --panel-vendor " + orDefault(seat.Str("vendor"), "?")
 }
 
-// forwardedSeat refuses a forwarded start whose envelope carries a seat or a seat's route: none ever travels, so its
-// sender is not one this machine knows.
-func forwardedSeat(name string, start *jsonvalue.Object) error {
+// seatOnEnvelope is whether a forwarded start's envelope carries a panel seat: its panel_seat, or a taken route's
+// panel_primary (either alone is a seat, and is checked as one).
+func seatOnEnvelope(start *jsonvalue.Object) bool {
 	taken, _ := start.Value("taken").(*jsonvalue.Object)
-	if start.Value(panelSeatKey) == nil && taken.Value("panel_primary") == nil {
-		return nil
-	}
-	return Fail("the forwarded start of %s carries a panel seat: a panel seat runs only on its coordinator's machine; "+
-		"nothing was started here", name)
+	return start.Has(panelSeatKey) || taken.Has("panel_primary")
 }
 
-// panelStart refuses a panel seat anywhere but on the machine its coordinator runs on, before any effect, and keeps
-// it there (--local).
-func panelStart(args *StartArgs) error {
-	switch {
-	case !args.HasPanelVendor:
-		return nil
-	case Forwarded != nil:
-		return Fail("the start forwarded from %s names --panel-vendor: a panel seat runs only on its coordinator's "+
-			"machine; nothing was started here", Forwarded.Machine())
-	case args.Machine != "":
-		return Fail("--panel-vendor runs its seat on this machine only: drop --machine %s; nothing was started",
-			args.Machine)
+// checkedSeatEnvelope is the target's early check of a forwarded panel seat (#650), right after the envelope is read
+// and before any marker, scratch, bundle or worktree: "" for an envelope that carries none, or a seat whose fields are
+// whole; else why it is refused, a terminal refusal (refuseTerminal: no caller moves it to another machine). The
+// checks of its argv (the model's vendor, --resume, a metered route) are ForwardedRoute's (forwardedSeatRoute).
+func checkedSeatEnvelope(envelope *Envelope) string {
+	start := envelope.Start
+	if !seatOnEnvelope(start) {
+		return ""
 	}
-	args.Local = true
+	name := "?"
+	if len(envelope.Argv) > 1 {
+		name = envelope.Argv[1]
+	}
+	refused := func(format string, values ...any) string {
+		return fmt.Sprintf("the forwarded panel seat %s %s; nothing was started here", name, fmt.Sprintf(format, values...))
+	}
+	if envelope.Argv[0] != "start" {
+		return fmt.Sprintf("a forwarded %s carries a panel seat: only a start does; nothing was done here",
+			envelope.Argv[0])
+	}
+	if envelope.Interface < PanelSeatInterface {
+		return refused("came at forwarding interface %d: a seat needs %d, which no caller below it sends", envelope.Interface,
+			PanelSeatInterface)
+	}
+	seat, ok := start.Value(panelSeatKey).(*jsonvalue.Object)
+	vendor, named := seat.Value("vendor").(string)
+	if !ok || !named || !contains(KnownVendors, vendor) {
+		return refused("names no known vendor (panel_seat %s; known: %s)", jsonvalue.Repr(start.Value(panelSeatKey)),
+			strings.Join(KnownVendors, ", "))
+	}
+	if value, has := seat.Get("same_vendor"); has {
+		if _, isBool := value.(bool); !isBool {
+			return refused("says same_vendor %s, no boolean", jsonvalue.Repr(value))
+		}
+	}
+	role, _ := start.Value("role").(string)
+	if class, err := forwardedClass(start.Value("role"), start.Value("role_class")); err != nil || class != ClassReview {
+		return refused("names role %s, of no review class: a seat is a review's", jsonvalue.Repr(start.Value("role")))
+	}
+	if start.Value("routed") != true {
+		return refused("is no routed start of role %s", role)
+	}
+	if explicit, isList := start.Value("explicit").([]any); !isList || len(explicit) > 0 {
+		return refused("carries explicit flags %s: a seat takes its vendor's routes as they are",
+			jsonvalue.Repr(start.Value("explicit")))
+	}
+	authors, isList := start.Value("authors").([]any)
+	if !isList || len(authors) == 0 {
+		return refused("names no authors")
+	}
+	for _, author := range authors {
+		if text, isText := author.(string); !isText || !authorValue.MatchString(text) {
+			return refused("names an invalid author %s", jsonvalue.Repr(author))
+		}
+	}
+	if contains(envelope.Argv, "--resume") {
+		return refused("resumes a session: a seat is a fresh start")
+	}
+	taken, ok := start.Value("taken").(*jsonvalue.Object)
+	if !ok {
+		return refused("carries no taken route")
+	}
+	number := func(key string) (int64, bool) {
+		value := taken.Value(key)
+		if _, isBool := value.(bool); isBool {
+			return 0, false
+		}
+		return jsonvalue.Int(value)
+	}
+	index, okIndex := number("index")
+	of, okOf := number("of")
+	primary, okPrimary := number("panel_primary")
+	if !okIndex || !okOf || !okPrimary || primary < 1 || primary > index || index > of {
+		return refused("carries a taken route out of bounds (%s): 1 <= panel_primary <= index <= of",
+			jsonvalue.Dump(taken))
+	}
+	skipped, isList := taken.Value("skipped").([]any)
+	if !isList {
+		return refused("carries a taken route whose skipped is no list")
+	}
+	if taken.Has("same_vendor_fallback") {
+		return refused("is taken as a same-vendor fallback: a seat never is one")
+	}
+	if by, has := taken.Get("by"); has {
+		pinned := by == fmt.Sprintf("--route %d", index) || (by == "--no-fallback" && index == primary)
+		if !pinned || len(skipped) > 0 {
+			return refused("is pinned by %s with %d skips at route %d (its primary %d): a pin takes its one route",
+				jsonvalue.Repr(by), len(skipped), index, primary)
+		}
+	}
+	return ""
+}
+
+// forwardedSeatRoute is the target's check of a forwarded seat's argv (#650), once the envelope's is whole: its model
+// is of the seat's vendor, a subscription route under this machine's billing, no --resume; the seat's same_vendor is
+// derived here from the authors, never taken from the envelope. It sets args.Seat; nil for a start that is no seat.
+// Each refusal is terminal.
+func forwardedSeatRoute(args *StartArgs, route *jsonvalue.Object, aliases PiRoutes) error {
+	args.Seat = nil
+	if !seatOnEnvelope(route) {
+		return nil
+	}
+	seat, _ := route.Value(panelSeatKey).(*jsonvalue.Object)
+	vendor := seat.Str("vendor")
+	refused := func(format string, values ...any) error {
+		failure := Fail("the forwarded panel seat %s of vendor %s %s; nothing was started here", args.Name, vendor,
+			fmt.Sprintf(format, values...))
+		failure.Terminal = true
+		return failure
+	}
+	if args.Resume != nil {
+		return refused("resumes a session: a seat is a fresh start")
+	}
+	if theirs := ModelVendor(args.Model); theirs != vendor {
+		return refused("runs model %s, of vendor %s: a seat runs only its vendor's routes", jsonvalue.Quote(args.Model),
+			orDefault(theirs, "none"))
+	}
+	if routeMetered(Route{Kind: args.Kind, Model: args.Model}, aliases) {
+		return refused("runs %s / %s, metered here: a panel seat takes only a subscription route, whatever metered says",
+			args.Kind, args.Model)
+	}
+	args.Seat = &PanelSeat{Vendor: vendor, SameVendor: contains(args.Authors, vendor)}
+	return nil
+}
+
+// seatOf is a start's panel seat: its plan's here, the one its envelope carried on a forwarded start; nil for none.
+func seatOf(args *RoleArgs) *PanelSeat {
+	if args.RoutePlan != nil && args.RoutePlan.Panel != nil {
+		return args.RoutePlan.Panel
+	}
+	return args.Seat
+}
+
+// panelStart refuses a panel seat's flags a forwarded start never carries (the seat travels in its envelope, #650):
+// a seat runs here, on --machine, or where placement puts it.
+func panelStart(args *StartArgs) error {
+	if args.HasPanelVendor && Forwarded != nil {
+		return Fail("the start forwarded from %s names --panel-vendor: a forwarded seat travels in its envelope, never "+
+			"as a flag; nothing was started here", Forwarded.Machine())
+	}
 	return nil
 }

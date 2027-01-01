@@ -1,0 +1,38 @@
+{
+  "interface": 3,
+  "match": {
+    "command": "start",
+    "seat": false
+  },
+  "envelope": {
+    "interface": 3,
+    "nonce": "abababababababababababababababab",
+    "backend": "herdr",
+    "caller": {
+      "machine": "mac",
+      "pane": "w9:p1",
+      "target": "box2"
+    },
+    "files": [],
+    "cursors": {},
+    "expect": {},
+    "held": false,
+    "argv": [
+      "start",
+      "rev-y",
+      "--kind",
+      "claude",
+      "--cwd",
+      "/nonexistent/old-peer-cwd"
+    ],
+    "start": {
+      "role": null,
+      "role_class": null,
+      "trust": {},
+      "taken": null,
+      "routed": null,
+      "explicit": [],
+      "nonce": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    }
+  }
+}

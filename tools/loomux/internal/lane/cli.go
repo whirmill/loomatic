@@ -197,7 +197,7 @@ func buildParser() *parsed {
 	p.panelVendorOpt = begin.String(&p.panelVendor, "with --role review (or another review-class role), when the owner "+
 		"asks for a reviewer of this vendor ("+strings.Join(KnownVendors, ", ")+"): a panel seat on that vendor's "+
 		"subscription routes of the role's chain alone, an author's vendor too (then never the cross-vendor review); "+
-		"local only", "--panel-vendor").Metavar("VENDOR")
+		"here, on --machine or where placement puts it", "--panel-vendor").Metavar("VENDOR")
 	begin.Flag(&p.start.ShareCwd, "with --wt-branch: allow another live lane in that worktree (read-only lanes; one "+
 		"writer per worktree), else refused; without it a shared cwd only warns", "--share-cwd")
 
@@ -376,6 +376,11 @@ func buildParser() *parsed {
 		"submodules (default %s)", jsonvalue.FormatG(CloneTimeoutMin)), "--timeout-min").Metavar("TIMEOUT_MIN")
 	cloner.Flag(&p.clone.JSON, "print the outcome as JSON", "--json")
 	cloner.Append(&p.clone.Remotes, "", "--with-remote").Suppress()
+
+	// Out of the top index (its line budget): the synopsis of `lane help all` and `lane version --help` show it.
+	versioned := p.command("version", "", false)
+	versioned.String(&p.machine, "a saved machine (loomux hosts): ask its lane", "--machine")
+	versioned.Flag(&p.asJSON, "print machine, interface and features as JSON", "--json")
 
 	topic := p.command("help", "what several commands share, by topic", true)
 	topic.Arg(&p.topic, "topic", cli.Optional, "").Choices(append(append([]string{}, TopicsOrder...), "all")...)

@@ -1,9 +1,9 @@
 package lane
 
 // #645: an owner-requested panel seat, `lane start --role review --panel-vendor V`: the walk over vendor V's own
-// subscription entries of the role's chain, the authors' vendor included, recorded and shown as a seat, never forwarded
-// or placed; rerouted as a seat of its vendor (#651). In process on both fakes (startengine_test.go); the forwarded and placed starts on the process
-// fixtures. panel_plan_test.go: the plan's own functions.
+// subscription entries of the role's chain, the authors' vendor included, recorded and shown as a seat; rerouted as a
+// seat of its vendor (#651). In process on both fakes (startengine_test.go). panel_plan_test.go: the plan's own
+// functions; panel_remote_test.go: seats forwarded and placed across machines (#650).
 
 import (
 	"fmt"
@@ -249,7 +249,6 @@ func TestAPanelSeatIsRefusedBeforeAnythingIsAskedOrMade(t *testing.T) {
 			{seat("google", "--route", "6"), "--route 6 is no subscription route of vendor google"}, // metered
 			{seat("google", "--route", "7"), "--route 7 is no subscription route of vendor google"},
 			{seat("google", "--route", "0"), "--route 0 is no subscription route of vendor google"},
-			{seat("google", "--machine", "box2"), "--panel-vendor runs its seat on this machine only: drop --machine box2"},
 		} {
 			code, out, errs := e.start(checks, "rev-z", test.flags...)
 			e.refusedBefore(t, checks, code, out, errs, test.words, "rev-z")
@@ -451,28 +450,8 @@ func TestAForwardedPanelSeatIsRefusedBeforeAnyEffect(t *testing.T) {
 func TestAnEnvelopeNamingAPanelSeatStartsNothingThereOnHerdr(t *testing.T) {
 	f := newForward(t)
 	f.nothingStarted(f.forwardedThere(f.startArgv("--panel-vendor", "anthropic"), map[string]any{"role": "review", "routed": true,
-		"explicit": []any{}, "authors": []any{"google"}}, nil), "the start forwarded from mac names --panel-vendor: a panel seat "+
-		"runs only on its coordinator's machine; nothing was started here")
-}
-
-// The envelope's own seat fields are refused as the flag is, whatever its argv says: a seat never travels (#655 review).
-func TestAnEnvelopeCarryingASeatsRecordStartsNothingThereOnHerdr(t *testing.T) {
-	f := newForward(t)
-	review := func(key string, value any) map[string]any {
-		return map[string]any{"role": "review", "routed": true, "explicit": []any{}, "authors": []any{"google"}, key: value}
-	}
-	argv := []string{"start", "fix-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", f.worktree}
-	taken := map[string]any{"index": 1, "of": 3, "skipped": []any{}}
-	seat := map[string]any{"index": 1, "of": 3, "skipped": []any{}, "panel_primary": 1}
-	for _, start := range []map[string]any{review("panel_seat", map[string]any{"vendor": "anthropic", "same_vendor": false}),
-		review("taken", seat)} {
-		f.nothingStarted(f.forwardedThere(argv, start, nil), "the forwarded start of fix-x carries a panel seat: a panel seat runs "+
-			"only on its coordinator's machine; nothing was started here")
-	}
-	// The same start without them is an ordinary review.
-	if out := f.forwardedThere(argv, review("taken", taken), nil); out.code != 0 || !exists(f.peer+"/fix-x/.meta/lane.json") {
-		t.Fatal(out)
-	}
+		"explicit": []any{}, "authors": []any{"google"}}, nil), "the start forwarded from mac names --panel-vendor: a forwarded "+
+		"seat travels in its envelope, never as a flag; nothing was started here")
 }
 
 // A machine whose lane is older than the seat lists none: its live rows read panel_seat null here, never without the key.
@@ -532,25 +511,4 @@ func TestACustomReviewRoleHasPanelSeats(t *testing.T) {
 			t.Fatal(code, out, errs, jsonvalue.Dump(record))
 		}
 	})
-}
-
-// With placement on, a seat stays here, where a review start of the same flags may be placed on another machine.
-func TestAPanelSeatIsNeverPlacedOnHerdr(t *testing.T) {
-	p := newPlaced(t, placementTable)
-	p.health(false, healthJSON("arm64", 50, 1)) // too loaded for a placed lane
-	os.WriteFile(p.base+"/config/loomux/routing.toml", []byte("[[roles.review.routes]]\nkind = \"claude\"\nmodel = "+
-		"\"claude-opus-5-5\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n"), 0o644)
-	start := func(name, author string, flags ...string) laneRun {
-		return p.lane(append([]string{"start", name, "--role", "review", "--author", author, "--cwd", p.here, "--wt-branch",
-			"feat/" + name}, flags...), p.sealed()...)
-	}
-	done := start("rev-a", "anthropic", "--panel-vendor", "anthropic")
-	if machine, line := placedOn(done); done.code != 0 || machine != "mac" || !strings.Contains(line, "here: --local") || p.sshCalls() != 0 {
-		t.Fatal(done)
-	}
-	if done := start("rev-b", "google"); done.code != 0 {
-		t.Fatal(done)
-	} else if machine, _ := placedOn(done); machine != "box2" {
-		t.Fatal("the fixture places a review elsewhere", done)
-	}
 }

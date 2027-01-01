@@ -18,6 +18,7 @@ var forwardFakes = map[string]func([]string) int{
 	"herdr-forward":  herdrForwardMain,
 	"codex-log":      codexLogMain,
 	"lane-interface": laneInterfaceMain,
+	"old-peer":       oldPeerMain,
 }
 
 func forwardOut(result any) int {

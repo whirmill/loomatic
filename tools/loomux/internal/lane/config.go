@@ -356,13 +356,16 @@ func PiExcludedTools(class string, ownerFacing bool) []string {
 	return append(excluded, "worktrunk")
 }
 
-// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 4 (a var only so a test's
-// engine of another version can speak another, in its own process, as the Python tests patch the module constant).
-// 3 (#407): a start is retry-safe (the caller's pending pointer and start nonce, the target's `created: false`, its
-// origin fetch and base refusal), so a start and a pending start's resolution need it on both sides; `lane locate`
-// and `lane clone`. 4 (#407): a start's base bundle (BundleInterface) and the branch's holders on other machines
-// (start.holders, HoldersInterface: its target refuses a branch another machine holds), and an env-files.
-var ForwardInterface = func() int { return 4 }
+// ForwardInterface is the forwarding interface's number (forwarding.go, forwarded.go): 5, the highest this machine
+// implements (a var only so a test's engine of another version can speak another, in its own process, as the Python
+// tests patch the module constant). One constant per wire-visible change; every message is sent at the highest its
+// content needs, never at ForwardInterface() because it is the newest (#650). 3 (#407): a start is retry-safe (the
+// caller's pending pointer and start nonce, the target's `created: false`, its origin fetch and base refusal), so a
+// start and a pending start's resolution need it on both sides; `lane locate` and `lane clone`. 4 (#407): a start's
+// base bundle (BundleInterface) and the branch's holders on other machines (start.holders, HoldersInterface: its
+// target refuses a branch another machine holds), the placement probe and an env-files. 5 (#650): a start carrying a
+// panel seat (PanelSeatInterface).
+var ForwardInterface = func() int { return PanelSeatInterface }
 
 // ForwardInterfaceFloor is the oldest interface a target still serves, for every command but a start: a machine one
 // version behind keeps answering for the lanes it already runs (docs/orchestration.md, Cutover).
@@ -382,6 +385,20 @@ const BundleInterface = 4
 // target on 3 refuses it. A start whose holders are none is sent at StartInterfaceFloor like any other.
 const HoldersInterface = 4
 
-// startInterface is the interface a start carrying no base bundle and no holders, and the commands of interface 3,
-// are sent at.
+// EnvFilesInterface is the interface an env-files (wt-env's, #411) is sent at and needs on the target: a target
+// older than it has no env-files, one newer serves it at it.
+const EnvFilesInterface = 4
+
+// ProbeInterface is the interface placement's probe (`locate --probe`, #407) is sent at: a target older than it
+// refuses the unknown --probe and says its interface (olderTarget).
+const ProbeInterface = 4
+
+// PanelSeatInterface is the interface a start carrying a panel seat (#650: start.panel_seat and its taken route's
+// panel_primary) is sent at and needs on the target: a target on 4 refuses it before it reads the envelope (it serves
+// its own interface and older), never ignores the seat, and a target on 5 refuses a seat sent at an older interface as
+// forged (no caller below 5 ever sends one).
+const PanelSeatInterface = 5
+
+// startInterface is the interface a start carrying no base bundle, no holders and no seat, and the commands of
+// interface 3, are sent at.
 func startInterface() int { return min(ForwardInterface(), StartInterfaceFloor) }

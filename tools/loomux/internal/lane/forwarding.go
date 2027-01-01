@@ -535,7 +535,7 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 					} else if data != nil && !data.Has("nonce") && (data.Value("error") == "interface" ||
 						data.Value("error") == "envelope") {
 						kept := jsonvalue.NewObject()
-						for _, key := range []string{"interface", "error", "theirs", "message", "created"} {
+						for _, key := range []string{"interface", "error", "theirs", "message", "created", "terminal"} {
 							if value, ok := data.Get(key); ok {
 								kept.Set(key, value)
 							}
