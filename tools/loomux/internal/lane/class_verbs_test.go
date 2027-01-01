@@ -351,6 +351,7 @@ func TestARerouteOfARoleLaneOnAnOlderMachineIsRefusedEndToEnd(t *testing.T) {
 // A reroute of a lane whose record names a class no live read takes (the spelling before the verbs, or no class of
 // its role) is refused before its close (#649): its bound class is unknown, so it is closed and started again.
 func TestARerouteOfALaneOfALegacyOrInvalidClassIsRefusedBeforeTheClose(t *testing.T) {
+	osTest(t, "the lifecycle process fixture, one per class")
 	for _, test := range []struct{ class, words string }{
 		{LegacyCoordinatorClass, "its record's role_class 'coordinator' is the spelling before #649 of coordinate"},
 		{"bogus", "its record's role_class 'bogus' is no class of role 'review'"},
