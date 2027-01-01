@@ -152,7 +152,33 @@ assert.equal(settings.compaction,undefined,'No managed compaction override: Pi d
 // its own agy-acp model is active, since agy compacts its own conversation (docs/pi-agy-acp.md). The exception is the
 // managed entry point itself, with exactly one handler, called here with Pi's real event shapes to prove that scope.
 const agyAcpEntry=path.resolve(root,'packages/pi-agy-acp/index.ts');
+// The one context_with_system handler allowed is pi-loomatic-core's lane prompt (#690): probed here, it returns nothing
+// outside a delegated lane and, in one, the same messages without the docs section: nothing removed, added or summarized.
+const lanePromptEntry=path.resolve(root,'packages/pi-loomatic-core/lane-prompt.ts');
 for(const e of loader.getExtensions().extensions.filter(e=>e.handlers.has('context_with_system')||e.handlers.has('session_before_compact'))){
+ if(path.resolve(e.resolvedPath??e.path)===lanePromptEntry){
+  assert(!e.handlers.has('session_before_compact'),'lane-prompt never touches compaction');
+  const handlers=e.handlers.get('context_with_system');
+  assert.equal(handlers.length,1,'lane-prompt registers exactly one context_with_system handler');
+  const messages=[
+   {role:'system',content:'',sections:{preamble:'P',docs:'<docs>\nD\n</docs>',cwd:'<cwd>\n/w\n</cwd>'},timestamp:1},
+   {role:'user',content:[{type:'text',text:'hi'}],timestamp:2},
+   {role:'assistant',content:[{type:'text',text:'ok'}],timestamp:3},
+  ];
+  const LANE=/^(LOOMATIC_LANE|DOTFILES_LANE)/;
+  const saved=Object.fromEntries(Object.entries(process.env).filter(([k])=>LANE.test(k)));
+  const call=async env=>{
+   for(const k of Object.keys(process.env))if(LANE.test(k))delete process.env[k];
+   Object.assign(process.env,env);
+   const given=structuredClone(messages);
+   try{return await handlers[0]({type:'context_with_system',messages:given},{cwd})}
+   finally{for(const k of Object.keys(process.env))if(LANE.test(k))delete process.env[k];Object.assign(process.env,saved);assert.deepEqual(given,messages,'lane-prompt never edits the event\'s own messages')}
+  };
+  assert.equal(await call({}),undefined,'lane-prompt leaves a root session\'s request to Pi');
+  assert.deepEqual(await call({LOOMATIC_LANE:'verify-probe'}),{messages:[{...messages[0],sections:{preamble:'P',cwd:'<cwd>\n/w\n</cwd>'}},messages[1],messages[2]]},
+   'in a lane, lane-prompt drops only the docs section');
+  continue;
+ }
  assert(!e.handlers.has('context_with_system')&&path.resolve(e.resolvedPath??e.path)===agyAcpEntry,`No extension may replace or cancel native context compaction: ${e.path}`);
  const handlers=e.handlers.get('session_before_compact');
  assert.equal(handlers.length,1,'pi-agy-acp registers exactly one compaction handler');

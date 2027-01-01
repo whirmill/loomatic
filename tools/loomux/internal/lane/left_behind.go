@@ -2,8 +2,9 @@ package lane
 
 // Left-behind records (#407): a lane on another machine that closes (or reroutes, which closes first) leaves its
 // worktree and branch there; this machine keeps a record of them (origin, branch, machine, path, commit), so a branch
-// keeps one holder across machines, `lane fetch` can still bring it back and `lane prune` lists it. Nothing here
-// removes a worktree or a branch.
+// keeps one holder across machines, `lane fetch` can still bring it back and `lane prune` lists it. A start forwarded
+// there that failed and kept its worktree (its checkout intent retained or unknown) leaves one too (#679). Nothing
+// here removes a worktree or a branch.
 
 import (
 	"crypto/sha256"
@@ -158,9 +159,16 @@ func originOf(info *jsonvalue.Object) (string, bool) {
 // instance cannot be told (no pane, or a malformed pane, generation or start: SameIdentity fails on itself) is taken
 // for the one closing (a record is written: a holder too many only refuses).
 func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
+	_, err := leaveBehind(lane, pointer, reported, nil)
+	return err
+}
+
+// leaveBehind is LeaveBehind with extra fields for the record; it returns the record written (nil for none).
+func leaveBehind(lane string, pointer *jsonvalue.Object, reported any, extra *jsonvalue.Object) (*jsonvalue.Object,
+	error) {
 	branch, path := pointer.Str("branch"), pointer.Str("cwd")
 	if branch == "" || path == "" {
-		return nil
+		return nil, nil
 	}
 	info, _ := reported.(*jsonvalue.Object)
 	if info != nil && info.Str("branch") != branch {
@@ -178,9 +186,11 @@ func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
 		"target", pointer.Value("target"), "origin", strOrNone(origin), "origin_known", known, "branch", branch, "path",
 		path, "commit", strOrNone(commit), "pane_id", pointer.Value("pane_id"), "generation", pointer.Value("generation"),
 		"left", jsonvalue.Round(now(), 3))
+	record.Update(extra)
 	expected := Expected(pointer)
 	identifiable := SameIdentity(pointer, expected)
-	return RecordsLocked(nil, true, func() error {
+	var written *jsonvalue.Object
+	err := RecordsLocked(nil, true, func() error {
 		for _, row := range Pointers() {
 			newer := row.Lane != lane || (identifiable && !SameIdentity(row.Record, expected))
 			if newer && jsonvalue.Eq(row.Record.Value("machine"), pointer.Value("machine")) &&
@@ -188,8 +198,89 @@ func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
 				return nil // a lane started there since holds them (#407)
 			}
 		}
-		return WriteLeftBehind(record)
+		if err := WriteLeftBehind(record); err != nil {
+			return err
+		}
+		written = record
+		return nil
 	})
+	return written, err
+}
+
+// keptIntent is the checkout a forwarded start of branch says its failure kept there (its trailer's checkout_intent,
+// retained or unknown: #651); nil for none (the lane runs, or nothing was left), and for another branch's.
+func keptIntent(answer *Answer, branch string) *jsonvalue.Object {
+	intent, _ := answer.Trailer.Value("checkout_intent").(*jsonvalue.Object)
+	if state := intent.Str("state"); branch == "" || intent.Str("branch") != branch ||
+		(state != intentRetained && state != intentUnknown) {
+		return nil
+	}
+	return intent
+}
+
+// intentPlaced is whether a reported intent places its checkout: an absolute clean path, with the branch's commit and
+// the repository's origin looked up there (each may be null). A target older than #679 looks up neither: not placed.
+func intentPlaced(intent *jsonvalue.Object) bool {
+	return cleanPath(intent.Str("path")) && intent.Has("commit") && intent.Has("origin")
+}
+
+// laterIntent is the kept checkout of a start's walk once an attempt reported next (nil: nothing): the last one, but a
+// placed one is never replaced by one that names no worktree, unless that says a lane there holds it (#679).
+func laterIntent(kept, next *jsonvalue.Object) *jsonvalue.Object {
+	if next == nil || (kept != nil && intentPlaced(kept) && !intentPlaced(next) && !next.Truthy("held_by")) {
+		return kept
+	}
+	return next
+}
+
+// unrecordedText is a kept intent this machine writes no record of, and what to do.
+func unrecordedText(lane, label string, intent *jsonvalue.Object) string {
+	why := "a lane with a pointer here works in its worktree"
+	if held := intent.Str("held_by"); held != "" {
+		why = "its worktree is held by " + held + " there"
+	} else if !intentPlaced(intent) {
+		why = "no worktree of it was found there, or that machine's lane is older"
+	}
+	return fmt.Sprintf("a checkout intent (%s) on %s with no left-behind record here (%s): run %s cleanup %s on %s",
+		intent.Str("state"), label, why, Tool, lane, label)
+}
+
+// LeaveIntent writes the left-behind record of the checkout a failed start forwarded there kept (#679): pending is
+// that start's pending pointer, intent what its target reported (keptIntent). The record written; nil when there is
+// none to write: the target names no worktree (intentPlaced), or a lane with a pointer here works in it, whatever
+// branch its pointer names.
+func LeaveIntent(lane string, pending, intent *jsonvalue.Object) (*jsonvalue.Object, error) {
+	if !intentPlaced(intent) {
+		return nil, nil
+	}
+	pointer := jsonvalue.NewObject("machine", pending.Value("machine"), "backend", pending.Value("backend"), "target",
+		pending.Value("target"), "branch", pending.Value("branch"), "cwd", intent.Value("path"))
+	if pending.Truthy("origin") { // a placed start's, for a target whose origin is none this takes
+		pointer.Set("origin", pending.Value("origin"))
+	}
+	extra := jsonvalue.NewObject("intent_state", intent.Value("state"))
+	if id := intent.Str("start_id"); intentID.MatchString(id) {
+		extra.Set("intent", id)
+	}
+	for _, row := range Pointers() {
+		cwd := row.Record.Str("cwd")
+		if _, inside := relativeTo(cwd, intent.Str("path")); inside && cwd != "" && row.Lane != lane &&
+			jsonvalue.Eq(row.Record.Value("machine"), pending.Value("machine")) {
+			return nil, nil
+		}
+	}
+	return leaveBehind(lane, pointer, intent, extra)
+}
+
+// leftByStart is the left-behind record of the checkout the start of pending kept there (LeaveIntent); nil for none.
+func leftByStart(lane string, pending *jsonvalue.Object) *jsonvalue.Object {
+	for _, record := range LeftBehind() {
+		if record.Str("lane") == lane && record.Truthy("intent_state") && record.Str("branch") == pending.Str("branch") &&
+			jsonvalue.Eq(record.Value("machine"), pending.Value("machine")) {
+			return record
+		}
+	}
+	return nil
 }
 
 // Supersede drops the left-behind records of branch in path on machine: a lane of that machine runs there again (its
@@ -251,8 +342,13 @@ func leftBehindText(record *jsonvalue.Object) string {
 	} else if known {
 		origin = "no network origin"
 	}
-	return fmt.Sprintf("%s: %s at %s on %s in %s (%s), left %s", record.Str("lane"), record.Str("branch"), commit,
-		record.Str("machine"), record.Str("path"), origin, time.Unix(0, int64(floatOf(record.Value("left"))*1e9)).Format("2006-01-02 15:04"))
+	kept := ""
+	if state := record.Str("intent_state"); state != "" { // no lane closed there: a failed start kept it (#679)
+		kept = fmt.Sprintf(" by a start that failed (checkout intent %s, %s)", orDefault(record.Str("intent"), "?"), state)
+	}
+	return fmt.Sprintf("%s: %s at %s on %s in %s (%s), left %s%s", record.Str("lane"), record.Str("branch"), commit,
+		record.Str("machine"), record.Str("path"), origin,
+		time.Unix(0, int64(floatOf(record.Value("left"))*1e9)).Format("2006-01-02 15:04"), kept)
 }
 
 // recordOrigin is a left-behind record's origin: (origin, known). A record written before its origin was known to be

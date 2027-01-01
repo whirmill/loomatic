@@ -5,7 +5,7 @@ package lane
 // here restarts here (--local), a lane there on its exact recorded target, never on a machine resolved or placed
 // anew; its class is the one it started with; the destination's remote pause is read before the close; the close and
 // the brief's resend are bound to the instance read and to the restart's new instance; a panel seat restarts as a
-// seat of its vendor.
+// seat of its vendor, here or on its machine there (#686).
 
 import (
 	"fmt"
@@ -42,11 +42,14 @@ func remoteFailure(lane string, pointer *jsonvalue.Object) any {
 }
 
 // probedThere is what one `status --json --all` on a lane's machine says: its row's failure, the machine's remote
-// pause (nil: none) and whether its trailer carries the pause at all (a machine before #651 never sends it).
+// pause (nil: none), whether its trailer carries the pause at all (a machine before #651 never sends it) and the
+// forwarding interface it speaks (ifaceKnown: its trailer names one).
 type probedThere struct {
 	failure     any
 	paused      any
 	pausedKnown bool
+	iface       int64
+	ifaceKnown  bool
 	refused     string
 	code        int    // the status's exit status there
 	malformed   string // why its output is no status rows ("": rows, or none)
@@ -62,6 +65,7 @@ func probeThere(lane string, pointer *jsonvalue.Object) (probedThere, error) {
 	}
 	out := probedThere{refused: answer.Refused(), code: answer.Code}
 	out.paused, out.pausedKnown = answer.Trailer.Get("paused")
+	out.iface, out.ifaceKnown = trailerInterface(answer)
 	stdout := answer.Stdout
 	if stdout == "" {
 		stdout = "[]"
@@ -111,7 +115,8 @@ func shownTarget(target Target) string {
 
 // remotePreflight is a lane there's reroute checks before its close (#651): its machine resolves to the exact target
 // its pointer recorded, answers its status (failing closed), and is not paused (a machine before #651 says nothing of
-// its pause: refused, sync it). The recorded failure, as QuotaFailure reads it.
+// its pause: refused, sync it). A panel seat's machine speaks PanelSeatInterface too (#686): an older one would refuse
+// the seat's start after the close. The recorded failure, as QuotaFailure reads it.
 func remotePreflight(name string, remote *jsonvalue.Object) (*jsonvalue.Object, *Target, error) {
 	recorded := TargetOf(remote)
 	resolved, err := Resolve(recorded.Label)
@@ -135,6 +140,16 @@ func remotePreflight(name string, remote *jsonvalue.Object) (*jsonvalue.Object, 
 	if err != nil {
 		return nil, nil, Fail("%s: %s did not answer its status before the close (%s): never rerouted on a guess; "+
 			"nothing was done", name, recorded.Label, strings.TrimSuffix(errText(err), "."))
+	}
+	if seat := PanelSeatOf(remote); seat != nil && (!probed.ifaceKnown || probed.iface < PanelSeatInterface) {
+		speaks := "names no forwarding interface"
+		if probed.ifaceKnown {
+			speaks = fmt.Sprintf("speaks forwarding interface %d", probed.iface)
+		}
+		return nil, nil, Fail("%s is a panel seat of vendor %s, whose restart needs forwarding interface %d on %s, which "+
+			"%s: sync the mux component on %s (installer/sync install --yes --skip-dependency-install there), then "+
+			"reroute again; nothing was done", name, orDefault(seat.Str("vendor"), "?"), PanelSeatInterface,
+			recorded.Label, speaks, recorded.Label)
 	}
 	if !probed.pausedKnown {
 		return nil, nil, Fail("%s: %s's lane says nothing of its remote pause (it is older than this one): sync the mux "+
@@ -245,7 +260,7 @@ func (p *parsed) reroute() (int, error) {
 			jsonvalue.Str(record.Value("coordinator_machine")), Tool, name)
 	}
 	seat := PanelSeatOf(record)
-	if seat != nil && (remote != nil || !contains(KnownVendors, seat.Str("vendor"))) {
+	if seat != nil && !contains(KnownVendors, seat.Str("vendor")) {
 		return 0, Fail("%s is a panel seat of vendor %s that this reroute cannot restart as one: %s; nothing was done",
 			name, orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
 	}

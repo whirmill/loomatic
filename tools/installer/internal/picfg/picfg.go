@@ -55,7 +55,8 @@ var LoomuxPackages = []string{"pi-loomatic-core", "pi-agy-acp", "pi-gpu"}
 var PackageFiles = []Package{
 	{"pi-gpu", []string{"package.json", "README.md", "gpu-job.ts", "index.ts"}},
 	{"pi-loomatic-core", []string{"package.json", "README.md", "pi-aliases.ts", "pi-failure.ts", "index.ts", "blocked.ts", "root-notify.ts",
-		"lane-guard.ts", "activity.ts", "herdr-status.ts", "wake.ts", "listener.ts", "background.ts", "sanitize-context.ts", "rex-status.ts"}},
+		"lane-guard.ts", "activity.ts", "herdr-status.ts", "wake.ts", "listener.ts", "background.ts", "sanitize-context.ts", "lane-prompt.ts",
+		"rex-status.ts"}},
 	{"pi-render", []string{"package.json", "package-lock.json", "README.md", "NOTICE", "index.ts", "src/chrome.ts",
 		"src/diff.ts", "src/highlight.ts", "src/renderers.ts", "src/view.ts"}},
 	{"pi-engram-memory", []string{"package.json", "README.md", "extensions/engram.ts"}},

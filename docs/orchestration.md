@@ -876,8 +876,8 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     index <= of` and a pin (`--route <index>`, or `--no-fallback` at the primary) with no skip, never a same-vendor
     fallback, the argv model of the seat's vendor and a subscription route under its own `[billing]`; `same_vendor` is
     its own, from the authors. A seat below interface 5, or one that fails a check, is a terminal refusal
-    (`terminal: true`, never `created: false`). The pointer keeps `panel_seat`, so `lane status` shows it offline too;
-    `lane reroute` of a seat on another machine is refused before the close (close it and start a new seat).
+    (`terminal: true`, never `created: false`), checked before the start's own floor (3), so at interface 2 too (#686).
+    The pointer keeps `panel_seat`, so `lane status` shows it offline too.
   - *Shown:* the start prints `panel seat V: route i/n` (the full chain's numbers; `(--route N)` or `(--no-fallback)`
     when pinned), `FALLBACK within V` only after an automatic skip, and for an author's vendor `NOTE: same-vendor panel
     seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
@@ -887,6 +887,8 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     it failed on (`--route N` names any of them, pinned), its seat recorded again; none left after it, or a chain whose
     failed entry is no longer the route the seat ran on (its harness, model and effort; a chain too short to have it),
     is refused before the close (close it and start a new seat with `--panel-vendor V`). Its quota outcome names both.
+    A seat on another machine restarts there, on its pointer's exact target (#686), by the chain here; that machine's
+    status must say it speaks `PanelSeatInterface` (5) or newer, else the reroute is refused before the close (sync it).
   - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
     same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
     vendor asked for, with the seats that were unavailable or blocked.
@@ -1562,7 +1564,8 @@ nothing it made there is lost when it closes or reroutes (#407).
   the record keeps the pointer's origin and no commit. A pointer written before its machine reported its origin leaves
   a record whose origin is unknown. A record that cannot be written keeps the pointer (a wait says so: `lane close`
   writes it). A close that ends after a new start of the same branch and path there writes no record over that lane's
-  pointer.
+  pointer. A start forwarded there that failed and kept its worktree leaves a record too, with its intent's id and state
+  (#679, retained-checkout intents below).
 - **One holder per branch across machines.** A branch of a repository (its normalized origin) has one holder: a
   left-behind record, a lane running on another machine (its pointer, which keeps the origin its machine reported), a
   start there not confirmed (its pending pointer) or in flight, or a lane of this machine. A start of that branch here
@@ -1623,6 +1626,20 @@ nothing it made there is lost when it closes or reroutes (#407).
   I/O error, is no proof), is dropped; the others are reported, with the worktree found, and kept until `lane cleanup
   <lane> --drop-intent <id>` after you checked it (the worktree itself is never touched). With no
   left-behind record of the lane it stops there, exit 0.
+- **A forwarded start's kept checkout (#679).** When a start on another machine fails with its intent `retained` or
+  `unknown`, its trailer's `checkout_intent` also carries where the checkout is: its worktree, symlinks resolved (the
+  intent's path, else the one its repository there lists for the branch; never the primary checkout), the branch's
+  commit and the repository's origin. A worktree another lane there works in, or may (its state cannot be told), is no
+  checkout this start left: the answer names no path but who holds it (`held_by`), and a lane with a pointer here in
+  that worktree, on whatever branch, holds it too. This machine writes a left-behind record of it before it drops the pending pointer, and says so:
+  the branch stays held on that machine, `lane prune` lists it with the intent's id and state, and `lane cleanup <lane>`
+  here removes the worktree with a left-behind record's checks; the cleanup also drops, there, that lane's intent of
+  that branch and path once the worktree is gone (no other intent). An intent an earlier attempt of the start's walk
+  left counts, and a start that then runs there leaves no record. With no worktree found there, one held by a lane, or
+  an answer from a machine older than #679 (no commit and origin in it), no record is written: the start says why and
+  names the `lane cleanup <lane>` to run on that machine. When a later attempt is not confirmed, or the record cannot
+  be written, the pending pointer stays and notes the intent, with no record meanwhile: `lane status` writes the record
+  once no lane of that start is there, then drops the pointer; a lane that runs there leaves none.
 
 ### Cutover
 
@@ -1652,7 +1669,8 @@ keeps working in both directions.
 **Interface 5 (#650, a panel seat).** Only a start carrying a review panel seat is sent at 5; every other message
 keeps its own interface, so machines on 4 and 5 keep starting and driving each other's lanes. A seat sent to a machine
 on 4 is refused there before it is read ("box2 speaks forwarding interface 4, this machine 5: sync the mux component
-on box2"; a placed seat moves on to the next machine), and a machine on 5 refuses a seat sent at 4 as forged. Check
+on box2"; a placed seat moves on to the next machine; a seat's reroute asks first and is refused before its close,
+#686), and a machine on 5 refuses a seat sent at 4 or below as forged. Check
 each machine with `lane version --machine M` before relying on seats there.
 
 **Interface 4 (#407, a base's bundle).** A start carrying no base bundle and no holders is still sent at interface 3,

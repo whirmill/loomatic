@@ -361,7 +361,23 @@ func fakeAgentMain(argv []string) int {
 		a.say("fake agent ready")
 		a.report("idle", "", "")
 	}
+	if mode == "quota" {
+		return a.outOfQuota()
+	}
 	return a.prompts()
+}
+
+// outOfQuota answers each prompt with FAKE_QUOTA_TEXT as its error, the one report of the prompt: once a send has seen
+// it submitted, the harness is settled on its quota failure, whatever the machine's timing (no `working` turn to race).
+func (a *fakeAgent) outOfQuota() int {
+	for {
+		prompt := a.line()
+		if strings.HasPrefix(prompt, "KEY:") {
+			continue
+		}
+		a.say("> " + prompt)
+		a.report("error", os.Getenv("FAKE_QUOTA_TEXT"), "")
+	}
 }
 
 func anyList(value any) []any {
