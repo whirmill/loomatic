@@ -90,6 +90,7 @@ type App struct {
 	// ToldBinarySource is --binary-source ("": the install record's, else source); release the run's decision.
 	ToldBinarySource string
 	release          releaseState
+	cohort           cohortState
 
 	Overlay        *OverlayPlan
 	MuxBackendFile *OverlayFile

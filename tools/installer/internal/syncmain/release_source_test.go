@@ -199,6 +199,7 @@ var releaseTools = []string{"sh", "bash", "env", "cat", "mkdir", "chmod", "ln", 
 type releaseMachine struct {
 	root, repo, home, log, releases, lockCopy, pin string
 	env                                            []string
+	loomux                                         string // the archive's bin/loomux ("": none)
 }
 
 func newReleaseMachine(t *testing.T) *releaseMachine {
@@ -316,11 +317,16 @@ func (m *releaseMachine) publish(t *testing.T, tag, text string, sums func(name,
 	zipped := gzip.NewWriter(&buffer)
 	archive := tar.NewWriter(zipped)
 	top := strings.TrimSuffix(name, ".tar.gz")
-	for _, entry := range []struct {
+	type file struct {
 		name string
 		mode int64
 		body string
-	}{{top + "/", 0o755, ""}, {top + "/bin/", 0o755, ""}, {top + "/bin/hello", 0o755, text}} {
+	}
+	entries := []file{{top + "/", 0o755, ""}, {top + "/bin/", 0o755, ""}, {top + "/bin/hello", 0o755, text}}
+	if m.loomux != "" {
+		entries = append(entries, file{top + "/bin/loomux", 0o755, m.loomux})
+	}
+	for _, entry := range entries {
 		header := &tar.Header{Name: entry.name, Mode: entry.mode, Size: int64(len(entry.body)), Typeflag: tar.TypeReg}
 		if strings.HasSuffix(entry.name, "/") {
 			header.Typeflag = tar.TypeDir
@@ -1028,5 +1034,62 @@ func TestTheRemoteTagCheckReadsNoInheritedOrLocalGitConfiguration(t *testing.T) 
 				t.Fatalf("%d %q %v\n%s", code, m.targetText(), m.calls(t, "git-"), releaseTail(output))
 			}
 		})
+	}
+}
+
+// #649: with the release source the routing table is loaded by the release's own loomux before any configuration is
+// written, on the explicit install and on the configuration-only sync, which refuses it before anything changes.
+func TestTheRoutingTableIsCheckedByTheReleasesLoomux(t *testing.T) {
+	m := newReleaseMachine(t)
+	m.git(t, "tag", "v0.2.0")
+	m.loomux = "#!/bin/sh\n[ \"${0##*/} $*\" = \"lane route --json\" ] || exit 64\n" +
+		"if grep -q mistyped \"$XDG_CONFIG_HOME/loomux/routing.toml\"; then echo 'unknown key mistyped' >&2; exit 1; fi\n"
+	m.publish(t, "v0.2.0", "release hello\n", nil)
+	table, loomux := filepath.Join(m.home, ".config/loomux/routing.toml"), filepath.Join(m.home, ".local/bin/loomux")
+	refusal := "routing table: " + table + " is refused by the lane this install brings (loomux from the release " +
+		"v0.2.0): unknown key mistyped"
+	writeReleaseFile(t, table, "mistyped = true\n")
+	code, output := m.install(t, []string{"--binary-source", "release", "--components", "mux"})
+	if _, err := os.Lstat(loomux); code != 1 || err == nil || !strings.Contains(output, refusal) {
+		t.Fatalf("%d %v\n%s", code, err, releaseTail(output))
+	}
+	// Nothing in the home changed, the receipt included: the release is only in mise's directories, and the line says so.
+	if _, err := os.Lstat(m.receiptPath()); err == nil || !strings.Contains(output, "no binary, Pi file or configuration was "+
+		"changed (it only fetched the release v0.2.0 to check with, into mise's and Go's own directories)") {
+		t.Fatalf("receipt %v\n%s", err, releaseTail(output))
+	}
+	if entries, err := os.ReadDir(filepath.Join(m.home, ".local")); err == nil {
+		t.Fatalf("the refused install wrote %v", entries)
+	}
+	writeReleaseFile(t, table, "")
+	if code, output = m.install(t, []string{"--binary-source", "release", "--components", "mux"}); code != 0 ||
+		readReleaseFile(t, loomux) != m.loomux || len(m.calls(t, "go-")) > 0 ||
+		!strings.HasPrefix(readReleaseFile(t, m.receiptPath()), "v0.2.0 ") {
+		t.Fatalf("%d\n%s", code, releaseTail(output))
+	}
+	writeReleaseFile(t, table, "mistyped = true\n")
+	writeReleaseFile(t, loomux, "a former loomux\n")
+	code, output = m.install(t, []string{"--skip-dependency-install", "--components", "mux"})
+	if code != 1 || readReleaseFile(t, loomux) != "a former loomux\n" || !strings.Contains(output, refusal) {
+		t.Fatalf("%d\n%s", code, releaseTail(output))
+	}
+}
+
+// #649: a configuration-only sync whose release is not there falls back to the pinned Go already installed, and that
+// loomux checks the table before anything changes, a renamed GPU kit's directory included.
+func TestTheReleaseSourcesFallbackBuildChecksTheTableBeforeAnythingChanges(t *testing.T) {
+	m := newReleaseMachine(t)
+	m.putPinnedGo(t)
+	former := filepath.Join(m.home, ".config/colab-qwen/profiles.toml")
+	writeReleaseFile(t, former, "# the user's\n")
+	writeReleaseFile(t, filepath.Join(m.home, ".config/loomux/routing.toml"), "mistyped = true\n")
+	code, output := m.install(t, []string{"--binary-source", "release", "--skip-dependency-install", "--components",
+		"mux,colab-llm"})
+	if code != 1 || !strings.Contains(output, "is refused by the lane this install brings (loomux built from "+
+		"./tools/loomux/cmd/loomux)") || strings.Count(output, "Binary source release: ") != 1 {
+		t.Fatalf("%d\n%s", code, releaseTail(output))
+	}
+	if readReleaseFile(t, former) != "# the user's\n" {
+		t.Fatal("the kit's directory moved")
 	}
 }

@@ -61,8 +61,8 @@ func (a *App) goState() *goState { return &a.goModules }
 
 // PrefetchGoModules is the explicit install's package step for the go key: go mod download into the module cache.
 func (a *App) PrefetchGoModules() error {
-	if !isFile(filepath.Join(a.RepoRoot, "go.mod")) {
-		return nil
+	if a.goState().downloaded || !isFile(filepath.Join(a.RepoRoot, "go.mod")) {
+		return nil // downloaded: the gate did, to have the loomux that checks the routing table (fetchLoomux)
 	}
 	if a.Runner.DryRun {
 		a.Runner.Log("Would download the Go modules go.sum pins into the module cache (go mod download)")
@@ -399,19 +399,15 @@ func (a *App) installGoBinary(pkg, target string) (bool, error) {
 		if built, err = a.releaseCommand(bin, pkg); err != nil {
 			return false, err
 		}
+	} else if pkg == LoomuxPackage && a.cohort.loomux != "" {
+		built = a.cohort.loomux // built, and its routing table checked, before anything was written (cohort.go)
 	} else {
 		staging, err := os.MkdirTemp("", "bootstrap-go-")
 		if err != nil {
 			return false, err
 		}
 		defer os.RemoveAll(staging)
-		built, err = gobuild.BuildBinary(goPath, a.RepoRoot, pkg, filepath.Join(staging, filepath.Base(target)),
-			a.env(), a.Runner.Run)
-		if err != nil {
-			var buildError *gobuild.Error
-			if as(err, &buildError) {
-				return false, runner.Errorf("%s", buildError.Message)
-			}
+		if built, err = a.buildGoBinary(pkg, filepath.Join(staging, filepath.Base(target))); err != nil {
 			return false, err
 		}
 	}
