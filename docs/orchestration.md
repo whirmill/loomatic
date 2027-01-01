@@ -876,8 +876,8 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     index <= of` and a pin (`--route <index>`, or `--no-fallback` at the primary) with no skip, never a same-vendor
     fallback, the argv model of the seat's vendor and a subscription route under its own `[billing]`; `same_vendor` is
     its own, from the authors. A seat below interface 5, or one that fails a check, is a terminal refusal
-    (`terminal: true`, never `created: false`). The pointer keeps `panel_seat`, so `lane status` shows it offline too;
-    `lane reroute` of a seat on another machine is refused before the close (close it and start a new seat).
+    (`terminal: true`, never `created: false`), checked before the start's own floor (3), so at interface 2 too (#686).
+    The pointer keeps `panel_seat`, so `lane status` shows it offline too.
   - *Shown:* the start prints `panel seat V: route i/n` (the full chain's numbers; `(--route N)` or `(--no-fallback)`
     when pinned), `FALLBACK within V` only after an automatic skip, and for an author's vendor `NOTE: same-vendor panel
     seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
@@ -887,6 +887,8 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     it failed on (`--route N` names any of them, pinned), its seat recorded again; none left after it, or a chain whose
     failed entry is no longer the route the seat ran on (its harness, model and effort; a chain too short to have it),
     is refused before the close (close it and start a new seat with `--panel-vendor V`). Its quota outcome names both.
+    A seat on another machine restarts there, on its pointer's exact target (#686), by the chain here; that machine's
+    status must say it speaks `PanelSeatInterface` (5) or newer, else the reroute is refused before the close (sync it).
   - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
     same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
     vendor asked for, with the seats that were unavailable or blocked.
@@ -1667,7 +1669,8 @@ keeps working in both directions.
 **Interface 5 (#650, a panel seat).** Only a start carrying a review panel seat is sent at 5; every other message
 keeps its own interface, so machines on 4 and 5 keep starting and driving each other's lanes. A seat sent to a machine
 on 4 is refused there before it is read ("box2 speaks forwarding interface 4, this machine 5: sync the mux component
-on box2"; a placed seat moves on to the next machine), and a machine on 5 refuses a seat sent at 4 as forged. Check
+on box2"; a placed seat moves on to the next machine; a seat's reroute asks first and is refused before its close,
+#686), and a machine on 5 refuses a seat sent at 4 or below as forged. Check
 each machine with `lane version --machine M` before relying on seats there.
 
 **Interface 4 (#407, a base's bundle).** A start carrying no base bundle and no holders is still sent at interface 3,

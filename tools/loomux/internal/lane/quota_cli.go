@@ -61,6 +61,16 @@ func unrouted(role string) bool {
 	return ExplicitOnly(class) && !chains.Has(role)
 }
 
+// recordedMachine is the saved machine a lane of another machine runs on, by its pointer there or its own record here
+// (a start forwarded in); "" for a lane its coordinator's own machine runs.
+func recordedMachine(record *jsonvalue.Object) string {
+	machine := record.Str("machine")
+	if machine == "" && record.Truthy("coordinator_machine") {
+		machine = record.Str("machine_label")
+	}
+	return machine
+}
+
 // Recovery is the one command that restarts a failed lane on its role's chain (`lane reroute`), with what it does.
 func Recovery(lane string, record *jsonvalue.Object) string {
 	role := record.Str("role")
@@ -68,9 +78,14 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 		"the reset."
 	if seat := PanelSeatOf(record); seat != nil {
 		vendor := orDefault(seat.Str("vendor"), "?")
+		where := ""
+		if machine := recordedMachine(record); machine != "" {
+			where = fmt.Sprintf(", on %s, its own machine", machine) // its exact recorded target (#686)
+		}
 		return fmt.Sprintf(" %s is a panel seat of vendor %s. Recovery, never automatic: %s reroute %s (it closes %s and "+
-			"starts it again as a seat of vendor %s on that vendor's next subscription route of role %s, #651), or %s, "+
-			"or wait for the reset.", lane, vendor, Tool, lane, lane, vendor, orDefault(role, "?"), panelRestart(seat))
+			"starts it again as a seat of vendor %s on that vendor's next subscription route of role %s%s; with none left "+
+			"it is refused before the close), or %s, or wait for the reset.", lane, vendor, Tool, lane, lane, vendor,
+			orDefault(role, "?"), where, panelRestart(seat))
 	}
 	if role == "" {
 		return fmt.Sprintf(" %s was started without --role: no route chain applies to it. %s", lane, manual)
@@ -128,11 +143,7 @@ func Recovery(lane string, record *jsonvalue.Object) string {
 	if record.Truthy("branch") {
 		start = append(start, "--wt-branch", jsonvalue.Str(record.Value("branch")))
 	}
-	machine := record.Str("machine")
-	if machine == "" && record.Truthy("coordinator_machine") {
-		machine = record.Str("machine_label")
-	}
-	if machine != "" {
+	if machine := recordedMachine(record); machine != "" {
 		start = append(start, "--machine", machine)
 	}
 	send := fmt.Sprintf("has no brief to resend (none from %s brief): send its prompt again yourself", Tool)

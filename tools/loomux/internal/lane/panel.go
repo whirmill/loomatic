@@ -3,9 +3,10 @@ package lane
 // The panel seat (#645; owner, 2026-12-30): `lane start --role review --panel-vendor V` starts one review on vendor V's
 // own subscription routes of the role's chain, the authors' vendor included, when the owner asks for one reviewer per
 // vendor. A same-vendor seat is an extra opinion, never the cross-vendor review of docs/principles.md, principle 8.
-// `lane reroute` restarts a seat here as a seat of its vendor, on the vendor's candidates after the one it failed on
-// (#651). Across machines (#650): a seat runs here, on --machine or where placement puts it; its envelope carries it at
-// PanelSeatInterface, and the target checks it again (checkedSeatEnvelope, forwardedSeatRoute).
+// `lane reroute` restarts a seat as a seat of its vendor, on the vendor's candidates after the one it failed on (#651),
+// on its own machine when it runs on another one (#686). Across machines (#650): a seat runs here, on --machine or
+// where placement puts it; its envelope carries it at PanelSeatInterface, and the target checks it again
+// (checkedSeatEnvelope, forwardedSeatRoute).
 
 import (
 	"fmt"

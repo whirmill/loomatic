@@ -408,14 +408,16 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	// The transport nonce, right after the envelope is read (#650): every refusal from here on carries it, so its
 	// caller binds it to its own request, never to a line any other program printed.
 	Forwarded = envelope
+	// Before any marker, scratch, bundle or worktree, and before the commands' own floors: a seat below its interface is
+	// forged, a terminal refusal, never the floor's `created: false`, which moves a placed start (#686).
+	if reason := checkedSeatEnvelope(envelope); reason != "" {
+		return refuseTerminal(reason)
+	}
 	if envelope.Argv[0] == "start" && iface < StartInterfaceFloor {
 		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", StartInterfaceFloor))
 	}
 	if envelope.Argv[0] == "env-files" && iface < EnvFilesInterface {
 		return interfaceRefusal(fmt.Sprintf(" (an env-files needs %d on both machines)", EnvFilesInterface))
-	}
-	if reason := checkedSeatEnvelope(envelope); reason != "" { // before any marker, scratch, bundle or worktree
-		return refuseTerminal(reason)
 	}
 	if envelope.Argv[0] == "start" && len(envelope.Argv) > 1 && LaneName.MatchString(envelope.Argv[1]) {
 		// In flight from here to its end, its checks and the admission lock's wait included (#407).

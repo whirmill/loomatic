@@ -7,7 +7,7 @@
  * level), starts nothing until the first turn, cancels Pi's own compaction while an agy-acp model is active (agy
  * compacts its own conversation) and ends agy's process group when the session or Pi ends.
  */
-import { createAssistantMessageEventStream, getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { prepareGeminiDir } from "./gemini-dir.ts";
 import { AgyAcpProvider, API, PROVIDER, type PermissionOutcome, type PermissionRequest, reject } from "./provider.ts";
@@ -70,7 +70,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	const provider = new AgyAcpProvider({
 		createStream: createAssistantMessageEventStream,
-		systemPrompt: (messages) => getCurrentSystemPrompt(messages as any),
+		promptSections: (messages) => getCurrentSystemMessage(messages as any)?.sections,
 		env: process.env,
 		cwd: () => process.cwd(),
 		permission,

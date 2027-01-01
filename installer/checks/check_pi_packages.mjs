@@ -202,6 +202,26 @@ esac
  assert(laneGuard,'Lane guard bridge must load from local sources');
  assert.equal(laneGuard.tools.size,0);
  assert.deepEqual([...laneGuard.handlers.keys()],['tool_call'],'the lane guard registers only tool_call');
+ // The lane prompt (#690) drops the docs section of the pinned Pi's real prompt in a lane, and nothing outside one.
+ const lanePrompt=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/lane-prompt.ts'));
+ assert(lanePrompt,'Lane prompt must load from local sources');
+ for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(lanePrompt[kind].size,0,`lane-prompt registered ${kind}`);
+ assert.deepEqual([...lanePrompt.handlers.keys()],['context_with_system'],'lane-prompt registers only context_with_system');
+ assert.equal(lanePrompt.handlers.get('context_with_system').length,1,'lane-prompt registers one context_with_system handler');
+ {
+  const {buildSystemPromptState}=await import(pathToFileURL(path.join(sdk,'dist/core/system-prompt.js')));
+  const state=buildSystemPromptState({cwd,toolSnippets:{read:'Read a file'},contextFiles:[{path:'AGENTS.md',content:'Rules.'}],sections:{engram_memory:'Notes.'},model:{id:'m',name:'M',provider:'p'}});
+  assert.match(state.sections.docs??'',/^<docs>\nPi documentation/,'Pi renamed or moved its docs section: lane-prompt.ts drops it by name');
+  const messages=[{role:'system',...state,timestamp:1},{role:'user',content:[{type:'text',text:'hi'}],timestamp:2}];
+  const sent=async lane=>{
+   if(lane)process.env.LOOMATIC_LANE='lane-a';else delete process.env.LOOMATIC_LANE;
+   try{return (await lanePrompt.handlers.get('context_with_system')[0]({type:'context_with_system',messages:structuredClone(messages)},{cwd}))?.messages}
+   finally{delete process.env.LOOMATIC_LANE}
+  };
+  const {docs,...rest}=state.sections;
+  assert.equal(await sent(false),undefined,'a root session sends Pi\'s own prompt');
+  assert.deepEqual(await sent(true),[{...messages[0],sections:rest},messages[1]],'a lane loses the docs section only');
+ }
  // The context sanitizer drops display-only empty custom/user messages (such as pi-worktrunk transition cards)
  // before convertToLlm so google-interactions never receives `{ type: "text", text: "" }`.
  const sanitizer=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-loomatic-core/sanitize-context.ts'));

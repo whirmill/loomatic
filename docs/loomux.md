@@ -291,7 +291,8 @@ interface was added for it (it stayed 4): a target older than #651 checks only b
 against it is bound on this side (its pointer) and there only up to that first check. A reroute of a lane there
 restarts on the pointer's exact target and reads the target's remote pause from its forwarded `status` trailer
 (`paused`: null or the marker), which a target older than #651 does not send: such a reroute is refused until that
-machine is synced. Both backends behave alike: the binding is in the lane core, not in a provider.
+machine is synced. A panel seat's reroute there also reads the trailer's `interface`, refused below 5 before the close
+(#686). Both backends behave alike: the binding is in the lane core, not in a provider.
 
 ### Forwarding interfaces and lane version
 

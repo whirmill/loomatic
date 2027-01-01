@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Hermetic tests of pi-agy-acp (#648): the private --gemini-dir and its guards (run with sh against a fake loomux), and
 // the agy-acp provider driving a fake `agy acp --stdio` (test/fake-agy.mjs) through whole turns: a new session with
-// Pi's system prompt appended, the model set, text, thinking and step lines streamed; the session kept in responseId
+// the prompt sections agy can use appended (never Pi's own), the model set, text, thinking and step lines streamed; the session kept in responseId
 // and resumed by a new process; a failed resume, a quota error, cancellation (answered and ignored), a stall,
 // permission answers in and out of a lane, the set_config_option fallback, a missing login; and the extension's
 // registration and compaction gate. Never the real agy, never a login.
@@ -23,8 +23,20 @@ export function createAssistantMessageEventStream() {
 	const events = []; let resolve; const done = new Promise((r) => { resolve = r; });
 	return { events, done, push(event) { events.push(event); }, end() { resolve(events); } };
 }
+// As Pi 1.12.0's utils/transcript.js: later content is added, sections are patched by name (null removes one).
+export function getCurrentSystemMessage(messages) {
+	const system = messages.filter((m) => m.role === "system");
+	if (!system.length) return undefined;
+	const sections = new Map();
+	for (const m of system) for (const [name, text] of Object.entries(m.sections ?? {})) {
+		if (text === null) sections.delete(name); else sections.set(name, text);
+	}
+	return { role: "system", content: system.map((m) => m.content).filter(Boolean).join("\\n\\n"),
+		...(sections.size ? { sections: Object.fromEntries(sections) } : {}), timestamp: 0 };
+}
 export function getCurrentSystemPrompt(messages) {
-	return messages.filter((m) => m.role === "system").map((m) => m.content).join("\\n");
+	const m = getCurrentSystemMessage(messages);
+	return m ? [m.content, ...Object.values(m.sections ?? {})].filter(Boolean).join("\\n\\n") : "";
 }`;
 registerHooks({
 	resolve(specifier, context, next) {
@@ -41,6 +53,7 @@ registerHooks({
 const gemini = await import(`${pkg}/gemini-dir.ts`);
 const provider = await import(`${pkg}/provider.ts`);
 const extension = await import(`${pkg}/index.ts`);
+const { getCurrentSystemMessage } = await import("@earendil-works/pi-ai");
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-agy-acp-"));
 process.on("exit", () => rmSync(base, { recursive: true, force: true }));
@@ -108,7 +121,7 @@ function providerOf(box, overrides = {}) {
 			const done = new Promise((r) => { resolve = r; });
 			return { events, done, push: (e) => events.push(e), end: () => resolve(events) };
 		},
-		systemPrompt: (messages) => messages.filter((m) => m.role === "system").map((m) => m.content).join("\n"),
+		promptSections: (messages) => getCurrentSystemMessage(messages)?.sections,
 		env: box.env,
 		cwd: () => box.dir,
 		permission: async (request) => provider.reject(request.options),
@@ -121,7 +134,11 @@ function providerOf(box, overrides = {}) {
 
 const model = { id: "gemini-test-medium", api: "agy-acp", provider: "agy-acp" };
 const user = (text) => ({ role: "user", content: text, timestamp: 1 });
-const system = (text) => ({ role: "system", content: text, timestamp: 0 });
+const section = (name, text) => `<${name}>\n${text}\n</${name}>`;
+/** Pi's leading system message: its own preamble, and text as the context files. */
+const system = (text) => ({ role: "system", content: "", timestamp: 0,
+	sections: { preamble: "PI PREAMBLE", project_context: section("project_context", text) } });
+const appendOf = (request) => request.params._meta?.antigravity.systemPrompt.append;
 async function turn(p, messages, options = {}) {
 	const stream = p.streamSimple(model, { messages }, options);
 	const events = await stream.done;
@@ -219,7 +236,7 @@ test("the lane guard hook: ask outside a lane, loomux's answer in one, fail clos
 	assert.match(silent.reason, /gave no answer/);
 });
 
-test("a first turn: a new session with Pi's system prompt, the model set, text, thinking and steps streamed", { timeout: TEST_TIMEOUT_MS }, async () => {
+test("a first turn: a new session with the context files appended, the model set, text, thinking and steps streamed", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({
 		turns: [[
 			{ update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "plan" } } },
@@ -248,7 +265,7 @@ test("a first turn: a new session with Pi's system prompt, the model set, text, 
 		const [created] = box.received("session/new");
 		assert.equal(created.params.cwd, box.dir);
 		assert.deepEqual(created.params.mcpServers, []);
-		assert.equal(created.params._meta.antigravity.systemPrompt.append, "LOOMATIC CONTRACT");
+		assert.equal(appendOf(created), section("project_context", "LOOMATIC CONTRACT"));
 		const [init] = box.received("initialize");
 		assert.equal(init.params.clientCapabilities.terminal, false);
 		assert.deepEqual(box.received("session/set_model").map((m) => m.params), [{ sessionId: "s-1", modelId: model.id }]);
@@ -277,7 +294,7 @@ test("a new process resumes the session its transcript names; a failed resume st
 		assert.equal(message.responseId, "agy-acp:s-old");
 		const [resumed] = box.received("session/resume");
 		assert.equal(resumed.params.sessionId, "s-old");
-		assert.equal(resumed.params._meta.antigravity.systemPrompt.append, "C");
+		assert.equal(appendOf(resumed), section("project_context", "C"));
 		assert.equal(box.received("session/new").length, 0);
 		assert.deepEqual(box.received("session/prompt")[0].params.prompt, [{ type: "text", text: "two" }]);
 	} finally {
@@ -292,10 +309,102 @@ test("a new process resumes the session its transcript names; a failed resume st
 		assert.match(textOf(message), /^› agy could not resume session s-old \(trajectory not found\)/);
 		const prompt = again.received("session/prompt")[0].params.prompt;
 		assert.equal(prompt.length, 2);
+		assert.equal(appendOf(again.received("session/new")[0]), section("project_context", "C"));
 		assert.match(prompt[0].text, /User: one\n\nAssistant: first answer/);
 		assert.deepEqual(prompt[1], { type: "text", text: "two" });
 	} finally {
 		q.close();
+	}
+});
+
+/** Runs body with the extension's own provider (as Pi would call it) on the sandbox's environment. */
+async function withExtension(box, body) {
+	const saved = { ...process.env };
+	Object.assign(process.env, box.env);
+	const handlers = {};
+	let streamSimple;
+	try {
+		extension.default({
+			registerProvider: (_name, config) => { streamSimple = config.streamSimple; },
+			on: (event, handler) => { handlers[event] = handler; },
+		});
+		await body({ streamSimple });
+	} finally {
+		await handlers.session_shutdown?.({}, {});
+		for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+		Object.assign(process.env, saved);
+	}
+}
+
+test("only the sections agy can use are appended, in Pi's order, by a new, a resumed and a switched session alike", { timeout: TEST_TIMEOUT_MS }, async () => {
+	// Pi 1.12.0's sections in its order (core/system-prompt.js; an extension's own come last), and two it does not have.
+	const kept = {
+		project_context: section("project_context", "# Pi contract\n<docs>\nquoted by a context file\n</docs>"),
+		skills: section("skills", "SKILL LIST"),
+		model: section("model", "You are powered by the model M."),
+		cwd: section("cwd", "/work"),
+		engram_memory: section("engram_memory", "MEMORY"),
+	};
+	const prompt = {
+		role: "system", content: "FORCED OR LATER TEXT", timestamp: 0,
+		sections: {
+			preamble: "You are a coding assistant running inside pi.",
+			tools: section("tools", "- bash: PI TOOL"), rules: section("rules", "- PI RULE"), docs: section("docs", "PI DOCS"),
+			addendum: section("addendum", "ADDENDUM"),
+			project_context: kept.project_context, skills: kept.skills, model: kept.model, cwd: kept.cwd,
+			unknown_section: section("unknown_section", "UNKNOWN"), engram_memory: kept.engram_memory,
+		},
+	};
+	const expected = Object.values(kept).join("\n\n");
+	const box = sandbox();
+	let answer;
+	await withExtension(box, async (p) => {
+		answer = (await turn(p, [prompt, user("one")])).message;
+		assert.equal(answer.stopReason, "stop", answer.errorMessage);
+		assert.equal(appendOf(box.received("session/new")[0]), expected);
+	});
+	// A new Pi process resumes the session.
+	await withExtension(box, async (p) => {
+		const { message } = await turn(p, [prompt, user("one"), answer, user("two")]);
+		assert.equal(message.stopReason, "stop", message.errorMessage);
+		assert.equal(appendOf(box.received("session/resume")[0]), expected);
+	});
+	// Another model answered in between: Pi patched its sections, then patched them back.
+	await withExtension(box, async (p) => {
+		const patch = (sections) => ({ role: "system", content: "", sections, timestamp: 3 });
+		const other = { role: "assistant", provider: "openai-codex", api: "openai-codex-responses", model: "gpt-x",
+			content: [{ type: "text", text: "other" }], usage: {}, stopReason: "stop", timestamp: 4 };
+		const { message } = await turn(p, [prompt, user("one"), answer,
+			patch({ model: section("model", "OTHER MODEL"), rules: section("rules", "- OTHER RULE") }), user("two"), other,
+			patch({ model: kept.model, rules: null }), user("three")]);
+		assert.equal(message.stopReason, "stop", message.errorMessage);
+		assert.equal(appendOf(box.received("session/resume")[1]), expected);
+	});
+	// A later patch that leaves a net change (a new engram_memory, model removed) is what agy gets, not the first prompt.
+	await withExtension(box, async (p) => {
+		const patch = (sections) => ({ role: "system", content: "", sections, timestamp: 5 });
+		const { message } = await turn(p, [prompt, user("one"), answer,
+			patch({ engram_memory: section("engram_memory", "MEMORY TWO"), model: null }), user("four")]);
+		assert.equal(message.stopReason, "stop", message.errorMessage);
+		assert.equal(appendOf(box.received("session/resume")[2]),
+			[kept.project_context, kept.skills, kept.cwd, section("engram_memory", "MEMORY TWO")].join("\n\n"));
+	});
+	assert.equal(box.received("session/new").length, 1);
+});
+
+test("a prompt without a section agy can use appends nothing", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const own = { preamble: "PI PREAMBLE", tools: section("tools", "t"), rules: section("rules", "r"), docs: section("docs", "d") };
+	for (const prompt of [
+		{ role: "system", content: "", sections: own, timestamp: 0 },
+		// An extension's forced prompt: text without sections, whatever tags it holds.
+		{ role: "system", content: `PI PREAMBLE\n\n${section("project_context", "c")}`, timestamp: 0 },
+	]) {
+		const box = sandbox();
+		await withExtension(box, async (p) => {
+			const { message } = await turn(p, [prompt, user("one")]);
+			assert.equal(message.stopReason, "stop", message.errorMessage);
+			assert.equal(box.received("session/new")[0].params._meta, undefined);
+		});
 	}
 });
 

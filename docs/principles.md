@@ -860,8 +860,9 @@ test can still fail where the change itself does not show it.
   vendor is deferred, not skipped, after every other subscription entry and before the metered ones; pinned paths and
   the coverage check ignore the flag, and a forwarded start accepts such a route only when the coordinator's walk took
   it as the fallback (`tools/loomux/internal/lane/samevendor_test.go`, on Herdr and Rex). A panel seat takes only its
-  vendor's subscription entries, says when it is a same-vendor one (start, status, brief and result) and is never
-  forwarded, placed or rerouted (`tools/loomux/internal/lane/panel_test.go`, on Herdr and Rex).
+  vendor's subscription entries, says when it is a same-vendor one (start, status, brief and result) and stays a
+  seat of its vendor when forwarded, placed or rerouted (`tools/loomux/internal/lane/panel_test.go` and
+  `panel_remote_test.go`, on Herdr and Rex).
 - forge-task checks no test record: a `[tests]` table left in a repository's `.agents/forge.toml` is ignored
   with a warning (`tools/forge/internal/forgetask/issues_test.go`), and `lane start` refuses a routing table that still routes a
   retired role (`tools/loomux/internal/lane/start_test.go`).

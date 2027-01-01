@@ -56,8 +56,8 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
   resumes that session and still sends everything agy has not received (the failed turn's messages included). A later
   turn goes on in the same session; a restarted Pi, or a resumed Pi session (`lane start --resume` included), resumes
   it with `session/resume` in a new `agy acp`. The first turn, or a conversation begun on another model, opens
-  `session/new` with Pi's system prompt appended to agy's (`_meta.antigravity.systemPrompt.append`: Pi's rendered
-  contract and context files) and the earlier transcript as text. A switch to another model and back sends what agy
+  `session/new` with part of Pi's system prompt appended to agy's ([below](#what-agy-gets-of-pis-system-prompt)) and the
+  earlier transcript as text. A switch to another model and back sends what agy
   has not seen (the other model's answers, its tool calls and their results, in order, as text: already run, never run
   again) before the new user message, into the resumed session. If agy no longer has the session (not found, or no
   resume at all), a new session starts with the transcript as text, and the turn says so; any other resume error fails
@@ -84,6 +84,20 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
 - Permission requests agy still makes (the lane guard's `ask` and agy's own prompts): in a delegated lane the first
   allow option, as `--kind agy` lanes run with `--dangerously-skip-permissions` (the guards below judged first);
   outside a lane the user picks in Pi; with no UI (print or RPC mode), the first reject option.
+
+## What agy gets of Pi's system prompt
+
+Pi keeps its system prompt as named sections. The package appends to agy's own prompt
+(`_meta.antigravity.systemPrompt.append`, at `session/new` and `session/resume` alike) only those agy can use, verbatim
+and in Pi's order: `project_context` (the Pi contract and the repository's context files), `skills`, `model`, `cwd`
+and `engram_memory` (an extension's section comes after Pi's own; owner decision, 2027-01-01, #648). Pi's own `preamble`, `tools`, `rules` and `docs` are never sent:
+they describe Pi's tools and Pi's documentation, which agy does not have. This only leaves text out: nothing is added or
+reworded, and the client still names itself `pi-agy-acp`.
+
+Every other section is left out too, a new one of Pi's or an extension's included, until it is added to
+`PROMPT_SECTIONS` (`provider.ts`). That covers `addendum` (Pi's `--append-system-prompt` and `APPEND_SYSTEM.md`) and
+text outside the sections; a prompt an extension forces as one text has no sections, so nothing of it is appended.
+Loomatic uses neither.
 
 ## The private dir and its guards
 
@@ -115,16 +129,30 @@ agy-acp/<id>`):
   is agy's, `agy usage --json` for the route's agy model, and its group's limits are set on every agy and
   `agy-acp` route of that group in the table (the same agy and login: [orchestration](orchestration.md)).
 
-## Pilot (blocked)
+## Pilot (to be re-run)
 
-The pilot is blocked: the provider refuses requests whose system prompt names another harness (observed 2027-01-01, agy
-1.6.1, #648). It answers `429 RESOURCE_EXHAUSTED` to each of them, with quota available. In one-line prompts on fresh
-private dirs, the same login, model and settings succeeded without an appended system prompt and with 30 KB of neutral
-text appended, and failed with Pi's system prompt or its opening sentence alone ("You are a coding assistant running
-inside pi, a coding agent harness..."). The server gives no reason beyond the 429; that it is a restriction on other
-harnesses is our reading. There is no workaround, by design: the package does not shorten, reword or hide Pi's system
-prompt to get past a provider's refusal (coordinator decision, 2027-01-01). No route uses `agy-acp`; `--kind agy`
-stays. The pilot resumes only if the provider accepts such requests. Its plan, unchanged:
+The first pilot stopped on 2027-01-01 (agy 1.6.1, `gemini-4-neon-high`, #648): with Pi's whole system prompt appended,
+the provider answered `429 RESOURCE_EXHAUSTED` to every request, with quota available. Two probes that day, one-line
+prompts on fresh private dirs with the same login and settings, changed only the appended text:
+
+| Appended | Result |
+|---|---|
+| nothing | answered |
+| 30 KB of neutral text | answered |
+| Pi's whole prompt, or its preamble alone | 429 |
+| all but the preamble (Pi's tools, rules and docs kept) | 429, twice |
+| `project_context`, `skills`, `engram_memory`, `model`, `cwd` (27.5 KB) | answered, twice |
+| `project_context`, `engram_memory`, `cwd` | answered, twice |
+
+So neither the size nor naming Pi is the cause (the accepted sections name it 28 times): our reading is that the provider
+recognises Pi's own default prompt text. The server gives no reason beyond the 429, and which of tools, rules and docs
+triggers it was not isolated. The owner then decided that agy gets only the sections it can use
+([above](#what-agy-gets-of-pis-system-prompt)), which replaces the coordinator's earlier decision to send no reduced
+prompt. The answers do not show that Google permits the setup; if the provider refuses these sections too, the route
+stays off: text is never reworded, and the client's identity never changed, to get past a refusal.
+
+No long or tool-using turn has run with these sections yet. No route uses `agy-acp` and `--kind agy` stays until the
+pilot, to be re-run, passes. Its plan, unchanged:
 
 Two to three days of directed scenarios on both machines (Linux included), on review lanes on `agy-acp/*` compared with
 `--kind agy` on the same commits: long turns, cancellation and resume, a message during a turn, a resume more than 24 h
