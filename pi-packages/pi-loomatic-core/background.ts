@@ -95,6 +95,7 @@ interface Job {
 	control: AbortController;
 	detach: () => void;
 	announced: boolean;
+	userBash?: boolean;
 	excludeFromContext?: boolean;
 }
 
@@ -124,7 +125,9 @@ const FOCUS_LABEL: Record<string, string> = { rex: "Focus Rex pane", herdr: "Foc
 interface EditorLike {
 	handleInput(data: string): void;
 	getText?(): string;
+	setText?(text: string): void;
 	getExpandedText?(): string;
+	submitValue?(): void;
 	onSubmit?: (text: string) => void | Promise<void>;
 	isShowingAutocomplete?(): boolean;
 	confirmAutocomplete?(): string;
@@ -164,7 +167,7 @@ function wrapEditorForSendNow(existing: EditorFactory | undefined, onSendNow: (e
 				super.handleInput(data);
 			}
 		}
-		return new BackgroundEditor(tui as never, theme as never, keybindings as never);
+		return new BackgroundEditor(tui as never, theme as never, keybindings as never, { embedWorkingStatus: true });
 	};
 }
 
@@ -513,6 +516,13 @@ export function createBackground(deps: Deps) {
 				ui?.notify(head, job.state === "done" ? "info" : "warning");
 				return;
 			}
+			// User `!` commands match stock Pi semantics: recorded for the next prompt without starting an
+			// unrequested LLM turn, while notifying the user immediately.
+			if (job.userBash) {
+				pi.sendMessage({ customType: MESSAGE_TYPE, content, display: true, details }, { deliverAs: "nextTurn" });
+				ui?.notify(head, job.state === "done" ? "info" : "warning");
+				return;
+			}
 			// A deliberate stop is the user's own act: it reaches the model with the next prompt and wakes nobody.
 			if (job.state === "stopped") pi.sendMessage({ customType: MESSAGE_TYPE, content, display: true, details }, { deliverAs: "nextTurn" });
 			else waker.deliver({ customType: MESSAGE_TYPE, content, deliverAs: "steer", details: details as Record<string, unknown> });
@@ -541,17 +551,43 @@ export function createBackground(deps: Deps) {
 		};
 
 		const handleSendNow = (editor: EditorLike) => {
-			if (sendingNow) return;
 			const raw = (editor.getExpandedText?.() ?? editor.getText?.() ?? "").trim();
+			// Empty editor: detach immediately regardless of sendingNow (there is no submit to order against).
 			if (!raw) {
 				if (foreground.size) detachForeground();
 				return;
 			}
-			const plainSubmit = !currentCtx || currentCtx.isIdle() || raw.startsWith("/") || raw.startsWith("!");
+			const isSlashCommand = /^\/[a-zA-Z0-9_:-]+(?:\s|$)/.test(raw);
+			const plainSubmit = !currentCtx || currentCtx.isIdle() || isSlashCommand || raw.startsWith("!");
+			if (plainSubmit) {
+				// Use the editor's own submitValue() when available (clears text, pastes, undo stack and history
+				// browsing before calling onSubmit, matching Enter), and never hold sendingNow so a `!cmd` started
+				// with Ctrl+Enter can be detached immediately with a second Ctrl+Enter.
+				if (typeof editor.submitValue === "function") {
+					try {
+						editor.submitValue();
+					} catch (err) {
+						ui?.notify(oneLine(err instanceof Error ? err.message : String(err), 200) ?? "Submit failed", "error");
+					}
+				} else {
+					editor.setText?.("");
+					void Promise.resolve()
+						.then(() => editor.onSubmit?.(raw))
+						.catch((err) => {
+							ui?.notify(oneLine(err instanceof Error ? err.message : String(err), 200) ?? "Submit failed", "error");
+						});
+				}
+				return;
+			}
+			if (sendingNow) return;
 			sendingNow = true;
-			void Promise.resolve(editor.onSubmit?.(raw))
+			void Promise.resolve()
+				.then(() => editor.onSubmit?.(raw))
 				.then(() => {
-					if (!plainSubmit && foreground.size) detachForeground();
+					if (foreground.size) detachForeground();
+				})
+				.catch((err) => {
+					ui?.notify(oneLine(err instanceof Error ? err.message : String(err), 200) ?? "Submit failed", "error");
 				})
 				.finally(() => {
 					sendingNow = false;
@@ -604,13 +640,6 @@ export function createBackground(deps: Deps) {
 						details: { ...baseDetails, backgroundable: true, elapsedMs: Date.now() - job.startedAt },
 					} as never);
 				});
-				if (emitUpdate) {
-					ticker = setInterval(() => {
-						if (job.state !== "foreground") return stopTicker();
-						emitUpdate(lastUpdate ?? { content: [{ type: "text", text: job.text }] });
-					}, FOREGROUND_TICK_MS);
-					ticker.unref?.();
-				}
 				const decoder = new StringDecoder("utf8");
 				const operations: BashOperations = {
 					async exec(command, cwd, options) {
@@ -652,10 +681,18 @@ export function createBackground(deps: Deps) {
 				const abort = () => job.control.abort();
 				if (signal?.aborted) abort();
 				signal?.addEventListener("abort", abort, { once: true });
-				const run = definition.execute(toolCallId, params, job.control.signal, emitUpdate as never, ctx);
-				foreground.add(job);
+				let run;
 				let first;
 				try {
+					if (emitUpdate && ctx?.mode === "tui") {
+						ticker = setInterval(() => {
+							if (job.state !== "foreground") return stopTicker();
+							emitUpdate(lastUpdate ?? { content: [{ type: "text", text: job.text }] });
+						}, FOREGROUND_TICK_MS);
+						ticker.unref?.();
+					}
+					run = definition.execute(toolCallId, params, job.control.signal, emitUpdate as never, ctx);
+					foreground.add(job);
 					first = await Promise.race([run, moved]);
 				} finally {
 					stopTicker();
@@ -716,6 +753,7 @@ export function createBackground(deps: Deps) {
 						text: "",
 						control: new AbortController(),
 						announced: false,
+						userBash: true,
 						excludeFromContext: Boolean(event.excludeFromContext),
 						detach: () => {
 							if (job.state !== "foreground" || job.control.signal.aborted) return;
@@ -764,8 +802,14 @@ export function createBackground(deps: Deps) {
 		});
 
 		pi.on("session_start", (_event, ctx) => {
-			// Clear any previous session's announced jobs if shutdown did not run before replacement.
-			for (const job of running(session)) announce(job, false);
+			// Stop any previous session's running jobs if shutdown did not run before replacement.
+			const prev = session;
+			prev.closed = true;
+			for (const job of running(prev)) {
+				job.state = "stopped";
+				announce(job, false);
+				job.control.abort();
+			}
 			session = newSession();
 			currentCtx = ctx;
 			shown = "";

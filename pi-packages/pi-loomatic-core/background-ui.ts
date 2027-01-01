@@ -51,7 +51,7 @@ export interface JobsOverlayOptions {
 	onFocus: (job: JobSnapshot) => Promise<string | undefined>;
 	initialName?: string;
 	formatDuration: (ms: number) => string;
-	tui: { requestRender(): void };
+	tui: { requestRender(): void; terminal?: { rows?: number } };
 	theme: ThemeLike;
 	done: () => void;
 	refreshMs?: number;
@@ -161,16 +161,21 @@ function parseJobMessage(customType: string, rawContent: string, details?: JobMe
 			command = cleanLine(trimmed.slice("Command:".length));
 			continue;
 		}
-		if (!inTail && trimmed.startsWith("Log:")) {
-			logPath = cleanLine(trimmed.slice("Log:".length));
+		if (!inTail && /^log:/i.test(trimmed)) {
+			logPath = cleanLine(trimmed.slice(4));
 			continue;
 		}
-		if (!inTail && (trimmed === "Last lines:" || trimmed === "Output:")) {
+		if (!inTail && /^started .+;\s*cwd /i.test(trimmed)) {
+			if (!command) command = cleanLine(trimmed);
+			continue;
+		}
+		if (!inTail && (/^(?:Last lines|Output):$/.test(trimmed) || /^last \d+ lines of output:$/i.test(trimmed))) {
 			inTail = true;
 			continue;
 		}
-		if (!inTail && trimmed === "(no output)") continue;
-		if (inTail || trimmed) tail.push(line);
+		if (!inTail && (trimmed === "(no output)" || trimmed === "no output")) continue;
+		if (inTail) tail.push(line.startsWith("  ") ? line.slice(2) : line);
+		else if (trimmed) tail.push(line);
 	}
 
 	const bgMatch = /^Background job (\S+) \((.+?)\) (ended: .+|was stopped by the user .+)\.$/.exec(head);
@@ -178,6 +183,15 @@ function parseJobMessage(customType: string, rawContent: string, details?: JobMe
 		const [, name, summary, rest] = bgMatch;
 		const status = rest!.startsWith("was stopped") ? rest!.replace("was stopped by the user ", "stopped ") : rest!.replace(/^ended:\s*/, "");
 		return { title: "Background", arg: `${name} · ${summary}`, status, tone, command, logPath, tail, verdict };
+	}
+
+	// Real loomux-job result header (`tools/loomux/internal/job/runner.go`):
+	// `loomux-job <name>: exit <code> after <dur> (<summary>)[; <why>]`
+	const muxMatch = /^loomux-job (\S+): (exit -?\d+ after [^(]+?) \((.+?)\)(; .+)?$/.exec(head);
+	if (muxMatch) {
+		const [, name, statusCore, summary, why] = muxMatch;
+		const status = `${statusCore!.trim()}${why ?? ""}`;
+		return { title: "Job", arg: `${name} · ${summary}`, status, tone, command, logPath, tail, verdict };
 	}
 
 	return {
@@ -424,12 +438,21 @@ export function createJobsOverlay(opts: JobsOverlayOptions) {
 			const title = `${opts.theme.fg("accent", bold(opts.theme, "Background jobs"))} ${opts.theme.fg("muted", `(${runningCount} running · ${items.length} total)`)}`;
 			const lines: string[] = [top, row(title), divider];
 
+			// Size list and tail windows to the overlay height budget (~80% of terminal rows) so the status line,
+			// key hints and bottom border stay visible even on short (e.g. 24-row) panes.
+			const maxRows = opts.tui.terminal?.rows ? Math.max(11, Math.floor(opts.tui.terminal.rows * 0.8)) : 28;
+			const footerRows = 3 + (statusText ? 1 : 0); // divider + [status] + hints + bottom
+			const current = selected();
+			const detailOverhead = current ? (2 + (current.logPath ? 1 : 0)) : 0; // divider + detailHead + [logPath]
+			const bodyBudget = Math.max(2, maxRows - lines.length - footerRows - detailOverhead);
+			const listLimit = Math.max(1, Math.min(LIST_WINDOW, items.length, current ? Math.max(1, Math.min(LIST_WINDOW, bodyBudget - 2)) : bodyBudget));
+
 			if (!items.length) {
 				lines.push(row(opts.theme.fg("muted", "No background jobs.")));
 			} else {
 				const idx = selectedIndex();
-				const start = Math.max(0, Math.min(idx - Math.floor(LIST_WINDOW / 2), items.length - LIST_WINDOW));
-				const visible = items.slice(start, start + LIST_WINDOW);
+				const start = Math.max(0, Math.min(idx - Math.floor(listLimit / 2), items.length - listLimit));
+				const visible = items.slice(start, start + listLimit);
 				for (const job of visible) {
 					const active = job.name === selectedName;
 					const cursor = active ? opts.theme.fg("accent", "❯") : " ";
@@ -440,10 +463,10 @@ export function createJobsOverlay(opts: JobsOverlayOptions) {
 					const namePart = active ? opts.theme.fg("accent", bold(opts.theme, job.name)) : job.name;
 					lines.push(row(`${cursor} ${glyphFor(job)} ${namePart} ${opts.theme.fg("muted", `[${meta}]`)} ${cleanLine(job.summary)}`));
 				}
-				if (items.length > LIST_WINDOW) {
+				const extraScrollRow = items.length > listLimit && (lines.length + 1 + detailOverhead + 1 + footerRows <= maxRows);
+				if (extraScrollRow) {
 					lines.push(row(opts.theme.fg("muted", `Showing ${start + 1}-${start + visible.length} of ${items.length}`)));
 				}
-				const current = selected();
 				if (current) {
 					lines.push(divider);
 					const detailHead = current.command
@@ -451,7 +474,8 @@ export function createJobsOverlay(opts: JobsOverlayOptions) {
 						: `${opts.theme.fg("toolTitle", bold(opts.theme, current.name))} ${opts.theme.fg("muted", cleanLine(current.summary))}`;
 					lines.push(row(detailHead));
 					if (current.logPath) lines.push(row(opts.theme.fg("dim", `Log: ${cleanLine(current.logPath)}`)));
-					const tail = current.tail().slice(-TAIL_WINDOW);
+					const tailLimit = Math.max(1, Math.min(TAIL_WINDOW, maxRows - lines.length - footerRows));
+					const tail = current.tail().slice(-tailLimit);
 					if (tail.length) {
 						for (const line of tail) lines.push(row(opts.theme.fg("toolOutput", stripControl(line))));
 					} else {
@@ -462,7 +486,6 @@ export function createJobsOverlay(opts: JobsOverlayOptions) {
 
 			lines.push(divider);
 			if (statusText) lines.push(row(opts.theme.fg(statusTone, cleanLine(statusText))));
-			const current = selected();
 			const hints = [
 				items.length > 1 ? "↑/↓ select" : "",
 				current?.focus ? "f focus" : "",

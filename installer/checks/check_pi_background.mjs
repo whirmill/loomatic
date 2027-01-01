@@ -33,6 +33,7 @@ registerHooks({
 });
 const { createBashToolDefinition } = await import("@earendil-works/pi-coding-agent");
 const { createBackground, tailLines, muxJobs, duration, stateDir, WIDGET, MESSAGE_TYPE } = await import(`${pkg}/background.ts`);
+const { wrapEditorWithPrompt } = await import(`${root}/pi-packages/pi-render/src/chrome.ts`);
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-bg-test-"));
 const home = path.join(base, "home");
@@ -294,19 +295,43 @@ try {
 		await h.fire("session_shutdown");
 	}
 
-	// ---- Ctrl+Enter, Kitty key release, user_bash, mux:lane-wait, message renderers on Pi 1.12.0's real SDK ----
+	// ---- Ctrl+Enter, Kitty key release, user_bash, mux:lane-wait, message renderers, real editor composition ----
 	{
 		const t = setup();
+		let idle = false;
+		t.ctx.isIdle = () => idle;
 		assert.ok(t.messageRenderers.has(MESSAGE_TYPE));
 		assert.ok(t.messageRenderers.has("loomux-job"));
 		await t.fire("session_start");
-		const editor = t.makeEditor();
+		// Real composition of loomatic-core's BackgroundEditor wrapped by pi-render's wrapEditorWithPrompt (managed order).
+		const wrappedFactory = wrapEditorWithPrompt(t.ctx.ui.getEditorComponent(), () => (g) => g);
+		const editor = wrappedFactory(
+			{ terminal: { rows: 20, columns: 80 }, requestRender() {} },
+			{ borderColor: (s) => s, selectList: { selectedPrefix: (s) => s, selectedText: (s) => s, description: (s) => s, scrollInfo: (s) => s, noMatch: (s) => s } },
+			{ matches: () => false, getKeys: () => [] },
+		);
 		assert.ok(editor);
+		assert.equal(editor.embedWorkingStatus, true);
+		assert.equal(editor.getPaddingX(), 2);
+		assert.ok(editor.render(40)[1].startsWith("❯ "));
 		const submitted = [];
+		// Mirrors Pi's real onSubmit: streaming branch clears the editor, idle branch does NOT clear it.
 		editor.onSubmit = async (text) => {
-			await sleep(20);
+			if (!idle && !text.startsWith("!")) {
+				editor.setText("");
+				await sleep(20);
+			}
 			submitted.push(text);
 		};
+		// B1 on real CustomEditor: idle Ctrl+Enter submits AND clears editor text.
+		idle = true;
+		editor.setText("hello idle");
+		editor.handleInput("\x1b[13;5u");
+		assert.deepEqual(submitted, ["hello idle"]);
+		assert.equal(editor.getText(), "", "real CustomEditor cleared on idle Ctrl+Enter");
+		idle = false;
+		submitted.length = 0;
+
 		const call = t.run("echo start; sleep 0.6; echo done");
 		await sleep(120);
 		// Real pi-tui key parser: Kitty release events must not detach.
@@ -319,20 +344,35 @@ try {
 		editor.handleInput("\x1b[13;5u");
 		const res = await call;
 		assert.deepEqual(submitted, ["steer now"]);
+		assert.equal(editor.getText(), "");
 		assert.equal(res.details.backgroundJob, "bg-1");
 		assert.equal(t.events.at(-1).payload.active, true);
 		assert.equal(t.events.at(-1).payload.lane, "bg-1");
 		await until(() => t.sent.length === 1, "Ctrl+Enter job finished");
 		assert.equal(t.events.at(-1).payload.active, false);
-		// Real user_bash (`!`) detach.
-		const ub = await t.fire("user_bash", { type: "user_bash", command: "echo hi; sleep 0.4; echo bye", excludeFromContext: false, cwd });
+
+		// B2 + N3 on real CustomEditor: `!cmd` started via Ctrl+Enter clears editor, detaches on second Ctrl+Enter,
+		// and finishes with nextTurn + notify (no unrequested wake).
+		idle = true;
 		const chunks = [];
-		const ubRun = ub.operations.exec("echo hi; sleep 0.4; echo bye", cwd, { onData: (d) => chunks.push(String(d)) });
+		let bangDone = false;
+		editor.onSubmit = async (text) => {
+			if (text.startsWith("!")) {
+				const ub = await t.fire("user_bash", { type: "user_bash", command: text.slice(1).trim(), excludeFromContext: false, cwd });
+				const ubRes = await ub.operations.exec(text.slice(1).trim(), cwd, { onData: (d) => chunks.push(String(d)) });
+				assert.equal(ubRes.exitCode, null);
+				bangDone = true;
+			}
+		};
+		editor.setText("!echo hi; sleep 0.5; echo bye");
+		editor.handleInput("\x1b[13;5u");
+		assert.equal(editor.getText(), "");
 		await sleep(120);
-		assert.deepEqual(t.key("\x02"), { consume: true });
-		assert.equal((await ubRun).exitCode, null);
+		editor.handleInput("\x1b[13;5u");
+		await until(() => bangDone, "second Ctrl+Enter detaches real !cmd");
 		assert.match(chunks.join(""), /\[Moved to background as bg-2 — \/jobs\]/);
 		await until(() => t.sent.length === 2, "user_bash finished");
+		assert.deepEqual(t.sent[1].options, { deliverAs: "nextTurn" });
 		assert.match(t.sent[1].message.content, /RESULT: done$/);
 		await t.fire("session_shutdown");
 	}

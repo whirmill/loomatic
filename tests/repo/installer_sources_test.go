@@ -596,7 +596,7 @@ func TestWhitelistAndPins(t *testing.T) {
 	}
 	// The installer's merge keeps both owned keys over a home's own value and sets them on a fresh home (a Pi install
 	// into a home without settings.json, and into one whose settings.json says radiusIntroShown false).
-	for _, current := range []string{"", "{\"radiusIntroShown\": false}\n"} {
+	for _, current := range []string{"", "{\"radiusIntroShown\": false, \"steeringMode\": \"one-at-a-time\"}\n"} {
 		home := gokit.Home(t)
 		if current != "" {
 			writeFile(t, filepath.Join(home, ".pi/agent/settings.json"), current)

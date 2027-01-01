@@ -26,11 +26,17 @@ const agentStub = `
 export class CustomEditor {
   constructor(tui, theme, keybindings, options = {}) {
     this.tui = tui; this.theme = theme; this.keybindings = keybindings; this.options = options;
+    this.embedWorkingStatus = options.embedWorkingStatus ?? false;
     this.text = ""; this.actionHandlers = new Map(); this.handled = []; this.autocomplete = false;
   }
   getText() { return this.text; }
   setText(t) { this.text = t; }
   getExpandedText() { return this.text; }
+  submitValue() {
+    const val = this.getExpandedText().trim();
+    this.text = "";
+    this.onSubmit?.(val);
+  }
   isShowingAutocomplete() { return this.autocomplete; }
   confirmAutocomplete() { return this.autocomplete ? "applied" : "none"; }
   handleInput(data) { this.handled.push(data); }
@@ -665,10 +671,19 @@ try {
 		await t.fire("session_start");
 		const editor = t.makeEditor();
 		assert.ok(editor, "BackgroundEditor registered in TUI");
+		assert.equal(editor.embedWorkingStatus, true, "BackgroundEditor keeps Pi's embedded working status");
 		const order = [];
+		// Mirrors Pi's real onSubmit: streaming branch clears the editor, idle branch does NOT clear it (the editor's
+		// submitValue() must clear it), and `!cmd` awaits the user_bash execution.
 		editor.onSubmit = async (text) => {
 			order.push(`submit-start:${text}`);
-			await sleep(25);
+			if (text.startsWith("!")) {
+				const ub = await t.fire("user_bash", { type: "user_bash", command: text.slice(1).trim(), excludeFromContext: false, cwd });
+				await ub.operations.exec(text.slice(1).trim(), cwd, { onData: () => {} });
+			} else if (!t.ctx.isIdle() && !/^\/[a-zA-Z0-9_:-]+(?:\s|$)/.test(text)) {
+				editor.setText("");
+				await sleep(25);
+			}
 			order.push(`submit-done:${text}`);
 		};
 
@@ -690,6 +705,7 @@ try {
 		const res = await call;
 		order.push("detached");
 		assert.deepEqual(order, ["submit-start:check the logs too", "submit-done:check the logs too", "detached"]);
+		assert.equal(editor.getText(), "");
 		assert.equal(res.details.backgroundJob, "bg-1");
 		assert.equal(res.details.summary, "npm test");
 		assert.deepEqual(res.details.outputSoFar, ["running"]);
@@ -712,19 +728,28 @@ try {
 		const res2 = await call2;
 		assert.equal(res2.details.backgroundJob, "bg-2");
 
-		// Idle + text in editor (or /command or !command while busy): Ctrl+Enter submits without detaching.
+		// Busy + Unix path starting with `/` (not a slash command): submits as steer and detaches!
+		order.length = 0;
+		const callPath = t.run("sleep 11");
+		editor.setText("/tmp/foo.log fails");
+		editor.handleInput("\x1b[13;5u");
+		assert.equal((await callPath).details.backgroundJob, "bg-3");
+		assert.ok(order.includes("submit-done:/tmp/foo.log fails"));
+
+		// Idle + text in editor (or /command while busy): Ctrl+Enter clears editor and submits without detaching (B1).
 		order.length = 0;
 		const call3 = t.run("sleep 10");
 		editor.setText("/jobs");
 		editor.handleInput("\x1b[13;5u");
 		await until(() => order.includes("submit-done:/jobs"), "slash submit");
-		// call3 is still foreground!
-		assert.equal(t.events.filter((e) => e.payload.lane === "bg-3").length, 0);
+		assert.equal(editor.getText(), "", "slash command submit clears editor");
+		assert.equal(t.events.filter((e) => e.payload.lane === "bg-4").length, 0);
 		t.setIdle(true);
 		editor.setText("hello idle");
 		editor.handleInput("\x1b[13;5u");
 		await until(() => order.includes("submit-done:hello idle"), "idle submit");
-		assert.equal(t.events.filter((e) => e.payload.lane === "bg-3").length, 0);
+		assert.equal(editor.getText(), "", "idle Ctrl+Enter clears editor so a second press does not resend");
+		assert.equal(t.events.filter((e) => e.payload.lane === "bg-4").length, 0);
 		t.setIdle(false);
 		// Autocomplete open: Ctrl+Enter applies suggestion and does not submit or detach.
 		editor.autocomplete = true;
@@ -736,7 +761,47 @@ try {
 		procs.at(-1).exit(0);
 		await call3;
 
-		// user_bash (`!` and `!!`): `!` detaches and delivers completion steer; `!!` detaches and only notifies.
+		// B2: `!cmd` started with Ctrl+Enter clears editor and CAN be detached with a second Ctrl+Enter.
+		order.length = 0;
+		t.setIdle(true);
+		editor.setText("!sleep 300");
+		editor.handleInput("\x1b[13;5u");
+		assert.equal(editor.getText(), "", "!cmd Ctrl+Enter clears editor");
+		await until(() => procs.at(-1)?.command === "sleep 300", "!sleep started");
+		const bangProc = procs.at(-1);
+		editor.handleInput("\x1b[13;5u");
+		await until(() => order.includes("submit-done:!sleep 300"), "second Ctrl+Enter detaches !sleep");
+		// N3: detached `!` delivers with nextTurn + notify (never wakes the model unasked).
+		const notesBeforeBang = t.notes.length;
+		const sentBeforeBang = t.sent.length;
+		bangProc.exit(0);
+		await until(() => t.sent.length > sentBeforeBang && t.notes.length > notesBeforeBang, "! finish");
+		assert.deepEqual(t.sent.at(-1).options, { deliverAs: "nextTurn" });
+		assert.match(t.notes.at(-1).message, /^Background job bg-5 \(sleep\) ended: exit 0/);
+		t.setIdle(false);
+
+		// N1: synchronous throw and async rejection in onSubmit do not wedge sendingNow or escape unhandled.
+		const origSubmit = editor.onSubmit;
+		const syncCall = t.run("sleep 20");
+		editor.onSubmit = () => { throw new Error("sync boom"); };
+		editor.setText("will throw");
+		editor.handleInput("\x1b[13;5u");
+		await until(() => t.notes.at(-1)?.message === "sync boom", "sync throw notified");
+		editor.setText("");
+		editor.handleInput("\x1b[13;5u");
+		assert.equal((await syncCall).details.backgroundJob, "bg-6", "Ctrl+Enter still works after sync throw");
+
+		const asyncCall = t.run("sleep 21");
+		editor.onSubmit = async () => { throw new Error("async boom"); };
+		editor.setText("will reject");
+		editor.handleInput("\x1b[13;5u");
+		await until(() => t.notes.at(-1)?.message === "async boom", "async rejection notified");
+		editor.setText("");
+		editor.handleInput("\x1b[13;5u");
+		assert.equal((await asyncCall).details.backgroundJob, "bg-7", "Ctrl+Enter still works after rejection");
+		editor.onSubmit = origSubmit;
+
+		// user_bash (`!` and `!!`): `!` detaches and delivers nextTurn + notify; `!!` detaches and only notifies.
 		const ub1 = await t.fire("user_bash", { type: "user_bash", command: "make build", excludeFromContext: false, cwd });
 		assert.ok(ub1?.operations);
 		const userChunks = [];
@@ -746,11 +811,13 @@ try {
 		assert.deepEqual(t.key("\x02"), { consume: true });
 		const ub1Res = await ub1Run;
 		assert.equal(ub1Res.exitCode, null);
-		assert.match(userChunks.join(""), /\[Moved to background as bg-4 — \/jobs\]/);
+		assert.match(userChunks.join(""), /\[Moved to background as bg-8 — \/jobs\]/);
+		const sentBeforeUb1 = t.sent.length;
 		ub1Proc.emit("built\n");
 		ub1Proc.exit(0);
-		await until(() => t.sent.length === 2, "user_bash ! finish");
-		assert.match(t.sent[1].message.content, /^Background job bg-4 \(make build\) ended: exit 0/);
+		await until(() => t.sent.length > sentBeforeUb1, "user_bash ! finish");
+		assert.deepEqual(t.sent.at(-1).options, { deliverAs: "nextTurn" });
+		assert.match(t.sent.at(-1).message.content, /^Background job bg-8 \(make build\) ended: exit 0/);
 
 		const ub2 = await t.fire("user_bash", { type: "user_bash", command: "tail -f x", excludeFromContext: true, cwd });
 		const ub2Run = ub2.operations.exec("tail -f x", cwd, { onData: () => {} });
@@ -764,7 +831,7 @@ try {
 		await until(() => t.notes.length > notesBefore, "!! notify");
 		await sleep(30);
 		assert.equal(t.sent.length, sentBefore, "!! must not wake or send a message to the model");
-		assert.match(t.notes.at(-1).message, /^Background job bg-5 \(tail\) ended: exit 0/);
+		assert.match(t.notes.at(-1).message, /^Background job bg-9 \(tail\) ended: exit 0/);
 
 		// Session replacement (/new): previous jobs are cleared and a slow-stopping old job never leaks into new session.
 		const slow = t.run("slow-stop old");
@@ -854,12 +921,50 @@ try {
 		assert.match(expanded, /RESULT: done/);
 
 		const jobRenderer = t.messageRenderers.get(JOB_MESSAGE_TYPE);
+		// Real loomux-job result format (`tools/loomux/internal/job/runner.go`).
+		const realLoomuxResult = [
+			"loomux-job build: exit 0 after 12s (make test)",
+			"started 18:00:00, ended 18:00:12; cwd /repo",
+			"log: /tmp/build.log (loomux-job log build)",
+			"last 2 lines of output:",
+			"  compiling",
+			"  ok 42 tests",
+			"RESULT: done",
+		].join("\n");
 		const jobRendered = jobRenderer({
 			customType: JOB_MESSAGE_TYPE,
-			content: "Job build finished (exit 0)\nCommand: make\nLast lines:\nok\nRESULT: done",
+			content: realLoomuxResult,
 		}, { expanded: false, outputPad: 1, keyText: () => "ctrl+o" }, t.theme).render(80).join("\n");
-		assert.match(jobRendered, /⏺ Job\(Job build finished \(exit 0\)\) \(done\)/);
-		assert.match(jobRendered, /ok/);
+		assert.match(jobRendered, /⏺ Job\(build · make test\) \(exit 0 after 12s\)/);
+		assert.match(jobRendered, /compiling/);
+		assert.match(jobRendered, /ok 42 tests/);
+		assert.ok(!jobRendered.includes("started 18:00:00"), "metadata hidden when collapsed");
+		const jobExpanded = jobRenderer({
+			customType: JOB_MESSAGE_TYPE,
+			content: realLoomuxResult,
+		}, { expanded: true, outputPad: 1 }, t.theme).render(80).join("\n");
+		assert.match(jobExpanded, /Log: \/tmp\/build\.log/);
+		assert.match(jobExpanded, /RESULT: done/);
+
+		// N5: short terminal (24 rows -> 19-row overlay budget) keeps hints and bottom border inside the budget.
+		const shortTest = setup({ REX_BLOCK: "block:ov" }, {}, {
+			withCustom: true,
+			onOverlay: (comp, _options, tui) => {
+				tui.terminal = { rows: 24 };
+				const rows = comp.render(80);
+				assert.ok(rows.length <= 19, `short terminal overlay ${rows.length} rows exceeds 19`);
+				assert.match(rows.at(-2), /Esc close/);
+				assert.match(rows.at(-1), /^╰.*╯$/);
+				comp.handleInput("\x1b");
+			},
+		});
+		await shortTest.fire("session_start");
+		const manyLines = shortTest.run("echo many");
+		procs.at(-1).emit(Array.from({ length: 25 }, (_, i) => `out-${i}`).join("\n") + "\n");
+		shortTest.key("\x02");
+		await manyLines;
+		await shortTest.commands.get("jobs").handler("", shortTest.ctx);
+		await shortTest.fire("session_shutdown");
 
 		// Create a running loomux-job record and a running pi-bg job, then open /jobs overlay.
 		const rex = path.join(state, "loomux-job", "rex");
