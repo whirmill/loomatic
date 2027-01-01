@@ -221,6 +221,28 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   assert.ok(coloured(failed[1], "toolOutput", "line 7"));
   assert.equal(text(resultRows(r.bash, textResult(""), ctx)), "   ⎿  (No output)");
   assert.equal(text(resultRows(r.bash, textResult(""), ctx, false, true)), "   ⎿  Running…");
+  // Backgroundable bash (from loomatic-core background.ts) shows elapsed duration and shortcut hint while running,
+  // and a compact Claude Code-style row once detached (hiding the LLM instruction preamble unless expanded).
+  assert.equal(
+    text(resultRows(r.bash, { ...textResult(""), details: { backgroundable: true, elapsedMs: 200 } }, ctx, false, true)),
+    "   ⎿  Running… (ctrl+b / ctrl+enter to background)",
+  );
+  assert.equal(
+    text(resultRows(r.bash, { ...textResult("step 1\nstep 2"), details: { backgroundable: true, elapsedMs: 12_400 } }, ctx, false, true)),
+    "   ⎿  step 1\n      step 2\n      Running… 12s · ctrl+b / ctrl+enter to background",
+  );
+  const detachedRes = {
+    ...textResult("The user moved this command to the background (Ctrl+B) as job bg-1; it keeps running.\nLog: /repo/bg-1.log\nOutput so far:\nhello"),
+    details: { backgroundJob: "bg-1", summary: "npm test", logPath: "/repo/bg-1.log", outputSoFar: ["hello"] },
+  };
+  assert.equal(
+    text(resultRows(r.bash, detachedRes, ctx, false, false), 80),
+    "   ⎿  Running in the background (bg-1 · /jobs) (ctrl+o to expand)",
+  );
+  assert.equal(
+    text(resultRows(r.bash, detachedRes, ctx, true, false)),
+    "   ⎿  Running in the background (bg-1 · /jobs)\n      Log: bg-1.log\n      hello",
+  );
   assert.ok(coloured(lines(resultRows(r.bash, textResult("spawn failed"), { ...ctx, isError: true }))[0], "error", "spawn failed"));
   // The saved full output: Pi's footer is replaced by a warning row.
   const saved = text(resultRows(r.bash, {
@@ -990,9 +1012,30 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
     assert.equal(handlers.get("session_start")({ reason: "startup" }, fakeCtx(mode)), undefined);
     assert.equal(uiCalls.length, 0, `no editor or footer in ${mode.mode} mode`);
   }
-  // A custom editor another extension set first is kept; the footer is still drawn.
-  handlers.get("session_start")({ reason: "startup" }, fakeCtx({ ui: { ...fakeCtx().ui, getEditorComponent: () => () => ({}) } }));
-  assert.deepEqual(uiCalls.map(([kind]) => kind), ["footer"]);
+  // A custom editor another extension set first is wrapped so its behavior stays intact while still getting the `❯ `
+  // prompt (and an opaque non-editor object is returned untouched); the footer is still drawn.
+  const opaque = { custom: true };
+  handlers.get("session_start")({ reason: "startup" }, fakeCtx({ ui: { ...fakeCtx().ui, getEditorComponent: () => () => opaque } }));
+  assert.deepEqual(uiCalls.map(([kind]) => kind), ["editor", "footer"]);
+  assert.equal(uiCalls[0][1]({ requestRender() {} }, {}, {}), opaque);
+  uiCalls.length = 0;
+  const wrappedCalls = [];
+  const earlierFactory = () => ({
+    padding: 0,
+    embedWorkingStatus: false,
+    getPaddingX() { return this.padding; },
+    setPaddingX(p) { this.padding = p; },
+    handleInput(d) { wrappedCalls.push(d); },
+    render(w) { return ["─".repeat(w), `${" ".repeat(this.padding)}hi`, "─".repeat(w)]; },
+  });
+  handlers.get("session_start")({ reason: "startup" }, fakeCtx({ ui: { ...fakeCtx().ui, getEditorComponent: () => earlierFactory } }));
+  assert.deepEqual(uiCalls.map(([kind]) => kind), ["editor", "footer"]);
+  const wrappedEditor = uiCalls[0][1]({ requestRender() {} }, {}, {});
+  assert.equal(wrappedEditor.embedWorkingStatus, true);
+  assert.equal(wrappedEditor.getPaddingX(), 2);
+  assert.equal(strip(wrappedEditor.render(20)[1]).slice(0, 2), "❯ ");
+  wrappedEditor.handleInput("x");
+  assert.deepEqual(wrappedCalls, ["x"], "wrapped editor keeps its own handleInput");
   uiCalls.length = 0;
   assert.equal(handlers.get("session_start")({ reason: "startup" }, fakeCtx()), undefined);
   assert.deepEqual(uiCalls.map(([kind]) => kind), ["editor", "footer"]);

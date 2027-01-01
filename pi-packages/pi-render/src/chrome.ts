@@ -79,6 +79,42 @@ export function createPromptEditor<T extends EditorClass>(Base: T, colour: () =>
   return Mixin as unknown as T;
 }
 
+/**
+ * Wraps an editor factory registered by an earlier extension so its behavior (handleInput, keybindings, etc.)
+ * is preserved while still drawing the `❯ ` prompt and embedding working status in the top border. An opaque
+ * non-editor object without `render`/`getPaddingX`/`setPaddingX` is returned untouched.
+ */
+export function wrapEditorWithPrompt(
+  factory: (tui: any, theme: any, keybindings: any) => any,
+  colour: () => (glyph: string) => string,
+): (tui: any, theme: any, keybindings: any) => any {
+  return (tui, theme, keybindings) => {
+    const editor = factory(tui, theme, keybindings);
+    if (!editor || typeof editor.render !== "function" || typeof editor.getPaddingX !== "function" || typeof editor.setPaddingX !== "function") {
+      return editor;
+    }
+    if ("embedWorkingStatus" in editor) editor.embedWorkingStatus = true;
+    let hiddenAbove = 0;
+    const origSetPaddingX = editor.setPaddingX.bind(editor);
+    editor.setPaddingX = (padding: number) => origSetPaddingX(clampPadding(padding));
+    origSetPaddingX(clampPadding(editor.getPaddingX()));
+    if (typeof editor.renderTopBorder === "function") {
+      const origTop = editor.renderTopBorder.bind(editor);
+      editor.renderTopBorder = (width: number, hiddenLineCount: number) => {
+        hiddenAbove = hiddenLineCount;
+        return origTop(width, hiddenLineCount);
+      };
+    }
+    const origRender = editor.render.bind(editor);
+    editor.render = (width: number) => {
+      hiddenAbove = 0;
+      const lines: string[] = origRender(width);
+      return decoratePrompt(lines, { width, paddingX: editor.getPaddingX(), hiddenAbove, colour: colour() });
+    };
+    return editor;
+  };
+}
+
 // ---- footer data -----------------------------------------------------------------------------------------
 
 /** Pi's built-in footer token format (dist/modes/interactive/components/footer.js, Pi 1.8.0). */

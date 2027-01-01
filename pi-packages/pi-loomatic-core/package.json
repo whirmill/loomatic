@@ -15,6 +15,7 @@
     "wake.ts",
     "listener.ts",
     "background.ts",
+    "background-ui.ts",
     "blocked.ts",
     "root-notify.ts",
     "lane-guard.ts",
