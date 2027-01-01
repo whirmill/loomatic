@@ -89,8 +89,8 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
 
 Pi keeps its system prompt as named sections. The package appends to agy's own prompt
 (`_meta.antigravity.systemPrompt.append`, at `session/new` and `session/resume` alike) only those agy can use, verbatim
-and in Pi's order: `project_context` (the Pi contract and the repository's context files), `skills`, `engram_memory`,
-`model` and `cwd` (owner decision, 2027-01-01, #648). Pi's own `preamble`, `tools`, `rules` and `docs` are never sent:
+and in Pi's order: `project_context` (the Pi contract and the repository's context files), `skills`, `model`, `cwd`
+and `engram_memory` (an extension's section comes after Pi's own; owner decision, 2027-01-01, #648). Pi's own `preamble`, `tools`, `rules` and `docs` are never sent:
 they describe Pi's tools and Pi's documentation, which agy does not have. This only leaves text out: nothing is added or
 reworded, and the client still names itself `pi-agy-acp`.
 

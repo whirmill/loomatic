@@ -380,6 +380,15 @@ test("only the sections agy can use are appended, in Pi's order, by a new, a res
 		assert.equal(message.stopReason, "stop", message.errorMessage);
 		assert.equal(appendOf(box.received("session/resume")[1]), expected);
 	});
+	// A later patch that leaves a net change (a new engram_memory, model removed) is what agy gets, not the first prompt.
+	await withExtension(box, async (p) => {
+		const patch = (sections) => ({ role: "system", content: "", sections, timestamp: 5 });
+		const { message } = await turn(p, [prompt, user("one"), answer,
+			patch({ engram_memory: section("engram_memory", "MEMORY TWO"), model: null }), user("four")]);
+		assert.equal(message.stopReason, "stop", message.errorMessage);
+		assert.equal(appendOf(box.received("session/resume")[2]),
+			[kept.project_context, kept.skills, kept.cwd, section("engram_memory", "MEMORY TWO")].join("\n\n"));
+	});
 	assert.equal(box.received("session/new").length, 1);
 });
 
