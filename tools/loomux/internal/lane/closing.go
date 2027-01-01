@@ -646,15 +646,15 @@ func Close(args CloseArgs) (int, error) {
 							"name forwarded to %s is pending since it was read; left untouched", name,
 							jsonvalue.Str(bound.Value("pane_id")), jsonvalue.Str(pending.Value("machine"))), nil
 					}
-					outcome, err := ResolvePending(name, pending) // #407: close what the start made there, if anything
+					found, err := ResolvePending(name, pending) // #407: close what the start made there, if anything
 					if err != nil {
 						return false, "", Fail("its start forwarded to %s is not confirmed and stays pending, nothing "+
 							"was closed: %s", jsonvalue.Str(pending.Value("machine")), errText(err))
 					}
-					if outcome == pendingAbsent {
-						return true, resolvedText(name, pending, outcome), nil
+					if found.outcome == pendingAbsent {
+						return true, resolvedText(name, found), nil
 					}
-					fmt.Fprintln(stdout, resolvedText(name, pending, outcome))
+					fmt.Fprintln(stdout, resolvedText(name, found))
 					record = Pointer(name)
 				}
 				if record != nil {
