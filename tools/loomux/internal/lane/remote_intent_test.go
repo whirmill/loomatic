@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
 // intentSide is one backend's fixture with a repository on box2 (feat/x checked out in tree) and its clone here.
@@ -20,6 +22,8 @@ type intentSide struct {
 	constants        map[string]any
 	run              func(args []string, extra ...string) laneRun
 	env              []string
+	seat             *seatSide // the same fixture with routing tables
+	wtDir            string    // where its wt makes worktrees
 }
 
 func eachIntentSide(t *testing.T, body func(t *testing.T, k *intentSide)) {
@@ -27,7 +31,7 @@ func eachIntentSide(t *testing.T, body func(t *testing.T, k *intentSide)) {
 		w := newForwardWriter(t)
 		body(t, &intentSide{t: t, lanes: w.lanes, peerLanes: w.peer, repo: w.repo, tree: w.tree,
 			local: fetchRepos(t, w.repo, w.tree, w.base), bin: w.bin, constants: w.constants, run: w.lane,
-			env: append([]string{"FAKE_WT_DIR=" + w.base}, gitEnv...)})
+			env: gitEnv, seat: herdrSeatSide(t, w.forward), wtDir: w.base})
 	})
 	t.Run("rex", func(t *testing.T) {
 		r := newRemoteRex(t)
@@ -35,14 +39,31 @@ func eachIntentSide(t *testing.T, body func(t *testing.T, k *intentSide)) {
 		writeScript(t, r.bin+"/wt", fakeWT)
 		body(t, &intentSide{t: t, lanes: r.lanes, peerLanes: r.peerLanes, repo: repo, tree: tree,
 			local: fetchRepos(t, repo, tree, r.tmp), bin: r.bin, constants: r.constants, run: r.lane,
-			env: append([]string{"FAKE_AGENT_MODE=idle", "FAKE_WT_DIR=" + r.tmp, "FAKE_LOG=" + r.tmp + "/wt.log"}, gitEnv...)})
+			env:  append([]string{"FAKE_AGENT_MODE=idle", "FAKE_LOG=" + r.tmp + "/wt.log"}, gitEnv...),
+			seat: rexSeatSide(t, r), wtDir: r.tmp})
 	})
 }
 
 func (k *intentSide) lane(args ...string) laneRun {
 	k.t.Helper()
-	return k.run(args, k.env...)
+	return k.run(args, k.environ()...)
 }
+
+func (k *intentSide) environ(extra ...string) []string {
+	return append(append([]string{"FAKE_WT_DIR=" + k.wtDir}, k.env...), extra...)
+}
+
+// linked has wt make and name its worktrees through a symlink.
+func (k *intentSide) linked() {
+	link := k.t.TempDir() + "/worktrees"
+	if err := os.Symlink(k.wtDir, link); err != nil {
+		k.t.Fatal(err)
+	}
+	k.wtDir = link
+}
+
+// fixedWT puts fakeWT back after brokenWT.
+func (k *intentSide) fixedWT() { writeScript(k.t, k.bin+"/wt", fakeWT) }
 
 func (k *intentSide) start(branch string) laneRun {
 	k.t.Helper()
@@ -83,7 +104,7 @@ func (k *intentSide) held(failed laneRun, state string) map[string]any {
 	}
 	record, id := records[0], strings.TrimSuffix(filepath.Base(k.intentsThere("wr-k")[0]), ".json")
 	if record["lane"] != "wr-k" || record["machine"] != "box2" || record["branch"] != "feat/x" ||
-		realpath(record["path"].(string)) != realpath(k.tree) || record["origin"] != fetchedOrigin(k.t, k.local) ||
+		record["path"] != realpath(k.tree) || record["origin"] != fetchedOrigin(k.t, k.local) ||
 		record["origin_known"] != true || record["commit"] != revOf(k.t, k.repo, "refs/heads/feat/x") ||
 		record["intent"] != id || record["intent_state"] != state {
 		k.t.Fatal(record)
@@ -153,8 +174,8 @@ func TestARemoteStartsCheckoutNotFoundThereLeavesNoRecordAndNamesTheCleanupThere
 		t.Helper()
 		if failed.code == 0 || len(leftBehindHere(t, k.lanes)) != 0 || len(k.intentsThere("wr-k")) != 1 ||
 			exists(k.lanes+"/wr-k/.meta/forward-pending.json") ||
-			!strings.Contains(failed.stdout, "wr-k: its failed start left a checkout intent ("+state+") on box2, with no worktree "+
-				"this can record") || !strings.Contains(failed.stdout, "run lane cleanup wr-k on box2") {
+			!strings.Contains(failed.stdout, "wr-k: its failed start left a checkout intent ("+state+") on box2 with no left-behind "+
+				"record here (no worktree of it was found there, or that machine's lane is older): run lane cleanup wr-k on box2") {
 			t.Fatal(failed, leftBehindHere(t, k.lanes))
 		}
 	}
@@ -182,15 +203,83 @@ func TestARemoteStartsCheckoutNotFoundThereLeavesNoRecordAndNamesTheCleanupThere
 
 func TestARemoteStartThatRunsLeavesNoRecordAndReplacesTheFailedOnes(t *testing.T) {
 	osTest(t, "the forwarding process fixtures of both backends")
-	eachIntentSide(t, func(t *testing.T, k *intentSide) {
-		release := k.busy()
-		k.held(k.start("feat/x"), intentRetained)
-		release()
-		started := k.start("feat/x")
-		if started.code != 0 || len(leftBehindHere(t, k.lanes)) != 0 || !exists(k.lanes+"/wr-k/.meta/forward.json") ||
-			strings.Contains(started.stdout, "left behind by the failed start") {
-			t.Fatal(started, leftBehindHere(t, k.lanes))
+	for _, test := range []struct{ name, state string }{{"retained", intentRetained}, {"unknown", intentUnknown}} {
+		for _, linked := range []bool{false, true} {
+			name := test.name
+			if linked {
+				name += " through a symlink"
+			}
+			t.Run(name, func(t *testing.T) {
+				eachIntentSide(t, func(t *testing.T, k *intentSide) {
+					if linked {
+						k.linked()
+					}
+					again := k.fixedWT
+					if test.state == intentRetained {
+						again = k.busy()
+					} else {
+						k.brokenWT()
+					}
+					k.held(k.start("feat/x"), test.state)
+					again()
+					started := k.start("feat/x")
+					if started.code != 0 || len(leftBehindHere(t, k.lanes)) != 0 ||
+						readMap(t, k.lanes+"/wr-k/.meta/forward.json")["cwd"] != realpath(k.tree) ||
+						strings.Contains(started.stdout, "left behind by the failed start") {
+						t.Fatal(started, leftBehindHere(t, k.lanes))
+					}
+				})
+			})
 		}
+	}
+}
+
+// A worktree another live lane works in is no checkout a failed start left (review B2): box2 does not place it, whoever
+// started that lane, and when it cannot tell, neither.
+func TestARemoteStartNeverRecordsAWorktreeAnotherLaneWorksIn(t *testing.T) {
+	osTest(t, "the forwarding process fixtures of both backends")
+	onBranch := func(k *intentSide) laneRun {
+		return k.lane("start", "wr-a", "--kind", "claude", "--machine", "box2", "--cwd", k.repo, "--wt-branch", "feat/x")
+	}
+	inTree := func(k *intentSide) laneRun {
+		return k.lane("start", "wr-a", "--kind", "claude", "--machine", "box2", "--cwd", k.tree)
+	}
+	for _, test := range []struct {
+		name         string
+		first        func(k *intentSide) laneRun
+		known, found bool // this machine has the lane's pointer; the worktree is the one git lists (wt failed)
+	}{{"another coordinator's", onBranch, false, false}, {"another coordinator's, found by git", onBranch, false, true},
+		{"ours with no branch", inTree, true, false}, {"ours, found by git", onBranch, true, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			eachIntentSide(t, func(t *testing.T, k *intentSide) {
+				if first := test.first(k); first.code != 0 {
+					t.Fatal(first)
+				}
+				if !test.known {
+					os.RemoveAll(k.lanes + "/wr-a")
+				}
+				if test.found {
+					k.brokenWT()
+				}
+				failed := k.start("feat/x")
+				if failed.code == 0 || len(leftBehindHere(t, k.lanes)) != 0 || len(k.intentsThere("wr-k")) != 1 ||
+					!strings.Contains(failed.stdout, "(its worktree is held by lane wr-a there): run lane cleanup wr-k on box2") {
+					t.Fatal(failed, leftBehindHere(t, k.lanes))
+				}
+			})
+		})
+	}
+	t.Run("a lane there cannot be read", func(t *testing.T) {
+		eachIntentSide(t, func(t *testing.T, k *intentSide) {
+			k.brokenWT()
+			os.MkdirAll(k.peerLanes+"/wr-z/.meta", 0o755)
+			os.WriteFile(k.peerLanes+"/wr-z/.meta/lane.json", []byte("{"), 0o644)
+			failed := k.start("feat/x")
+			if failed.code == 0 || len(leftBehindHere(t, k.lanes)) != 0 ||
+				!strings.Contains(failed.stdout, "held by a lane whose state cannot be told there") {
+				t.Fatal(failed, leftBehindHere(t, k.lanes))
+			}
+		})
 	})
 }
 
@@ -206,6 +295,11 @@ func TestACleanupDropsOnlyTheIntentOfItsLaneBranchAndPathThere(t *testing.T) {
 			"wr-k/00000000000000a3":  {"branch": "feat/x"},                            // names no path
 			"other/00000000000000a4": {"branch": "feat/x", "path": k.tree},            // another lane's
 		}
+		spelled := k.t.TempDir() + "/up"
+		os.Symlink(filepath.Dir(realpath(k.tree)), spelled)
+		writeJSONFile(t, k.peerLanes+"/.checkouts/wr-k/00000000000000a5.json", map[string]any{"v": 1, "lane": "wr-k",
+			"start_id": "00000000000000a5", "state": intentRetained, "repo": k.repo, "created": 1, "branch": "feat/x",
+			"path": spelled + "/" + filepath.Base(k.tree)}) // the same worktree, through a symlink: dropped
 		for name, fields := range others {
 			lane, id, _ := strings.Cut(name, "/")
 			record := map[string]any{"v": 1, "lane": lane, "start_id": id, "state": intentRetained, "repo": k.repo, "created": 1}
@@ -253,32 +347,140 @@ func TestARemoteStartWhoseRecordCannotBeWrittenKeepsItsPendingPointerUntilItCan(
 }
 
 // keepingTarget is a saved machine's lane whose first start fails on a quota error with its worktree kept
-// ($KEPT_PATH), and whose later ones are refused at their login before anything is made, with no intent to say.
+// ($KEPT_PATH; $DROP_FILE, when given, is removed meanwhile). Its later ones, by $LATER: "" are refused at their login
+// before anything is made (with $LATER_INTENT in the answer); "lost" never run, with no answer; "ran" run, and their
+// answer is lost. Any other command is the real lane's.
 const keepingTarget = "#!/bin/sh\nline=$(cat)\ncase \"$line\" in\n*'\"argv\": [\"start\"'*)\n" +
 	"  nonce=$(printf '%s\\n' \"$line\" | sed -n 's/^{\"interface\": [0-9]*, \"nonce\": \"\\([0-9a-f]*\\)\".*/\\1/p')\n" +
 	"  if [ ! -e \"$TOUCHED_MARK\" ]; then : > \"$TOUCHED_MARK\"\n" +
+	"    [ -z \"$DROP_FILE\" ] || rm -f \"$DROP_FILE\"\n" +
 	"    echo 'lane start: came up on its quota error' >&2\n" +
 	"    printf '\\036lane-forwarded {\"interface\": 4, \"code\": 1, \"startup_quota\": \"window\", \"records\": {}, \"quota\": [], " +
-	"\"checkout_intent\": {\"start_id\": \"00000000000000b1\", \"state\": \"retained\", \"branch\": \"feat/q\", \"path\": \"%s\", " +
-	"\"commit\": null, \"origin\": null}, \"nonce\": \"%s\"}\\n' \"$KEPT_PATH\" \"$nonce\"\n  else\n" +
-	"    echo 'lane start: not logged in' >&2\n" +
+	"\"checkout_intent\": {\"start_id\": \"00000000000000b1\", \"state\": \"retained\", \"branch\": \"feat/x\", \"path\": \"%s\", " +
+	"\"commit\": null, \"origin\": null}, \"nonce\": \"%s\"}\\n' \"$KEPT_PATH\" \"$nonce\"\n" +
+	"  elif [ \"$LATER\" = lost ]; then echo 'the connection dropped' >&2\n" +
+	"  elif [ \"$LATER\" = ran ]; then printf '%s\\n' \"$line\" | lane \"$@\" > /dev/null 2>&1; echo 'the connection dropped' >&2\n" +
+	"  else\n    echo 'lane start: not logged in' >&2\n" +
 	"    printf '\\036lane-forwarded {\"interface\": 4, \"code\": 1, \"created\": false, \"login_failed\": true, \"records\": {}, " +
-	"\"quota\": [], \"nonce\": \"%s\"}\\n' \"$nonce\"\n  fi\n  exit 1 ;;\nesac\nprintf '%s\\n' \"$line\" | exec lane \"$@\"\n"
+	"%s\"quota\": [], \"nonce\": \"%s\"}\\n' \"$LATER_INTENT\" \"$nonce\"\n  fi\n  exit 1 ;;\nesac\n" +
+	"printf '%s\\n' \"$line\" | exec lane \"$@\"\n"
+
+// walk starts wr-k on box2 by its role's two routes, with keepingTarget answering the first as a start that kept path.
+func (k *intentSide) walk(path string, extra ...string) laneRun {
+	k.t.Helper()
+	k.seat.tables(fallbackRoutes, peerRoutes)
+	writeScript(k.t, k.bin+"/keeping-lane", keepingTarget)
+	k.constants["mux_lane.forwarding.REMOTE_TOOL"] = "keeping-lane"
+	defer delete(k.constants, "mux_lane.forwarding.REMOTE_TOOL")
+	return k.seat.lane([]string{"start", "wr-k", "--role", "review", "--author", "other", "--cwd", k.repo, "--machine", "box2",
+		"--wt-branch", "feat/x"}, k.environ(append([]string{"TOUCHED_MARK=" + k.t.TempDir() + "/touched", "KEPT_PATH=" + path},
+		extra...)...)...)
+}
 
 func TestARemoteStartRemembersTheCheckoutAnEarlierAttemptOfItsWalkKept(t *testing.T) {
 	osTest(t, "the forwarding process fixtures of both backends")
-	eachSeatSide(t, func(t *testing.T, s *seatSide) {
-		s.tables(fallbackRoutes, peerRoutes)
-		base := t.TempDir()
-		writeScript(t, s.bin+"/keeping-lane", keepingTarget)
-		s.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "keeping-lane"}, func() {
-			failed := s.lane([]string{"start", "rev-q", "--role", "review", "--author", "other", "--cwd", s.cwd, "--machine", "box2",
-				"--wt-branch", "feat/q"}, "TOUCHED_MARK="+base+"/touched", "KEPT_PATH=/box2/wt-feat-q")
-			records := leftBehindHere(t, s.lanes)
-			if failed.code == 0 || !strings.Contains(failed.stderr, "not logged in") || len(records) != 1 ||
-				records[0]["path"] != "/box2/wt-feat-q" || records[0]["intent"] != "00000000000000b1" {
+	const later = "\"checkout_intent\": {\"start_id\": \"00000000000000b1\", \"state\": \"unknown\", \"branch\": \"feat/x\", " +
+		"\"path\": null, \"commit\": null, \"origin\": null"
+	for _, test := range []struct {
+		name  string
+		extra []string
+		held  bool
+	}{{"said nothing of it later", nil, false}, {"named no worktree later", []string{"LATER_INTENT=" + later + "}, "}, false},
+		{"held by another lane later", []string{"LATER_INTENT=" + later + ", \"held_by\": \"lane wr-a\"}, "}, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			eachIntentSide(t, func(t *testing.T, k *intentSide) {
+				failed := k.walk("/box2/wt-feat-x", test.extra...)
+				records := leftBehindHere(t, k.lanes)
+				if failed.code == 0 || !strings.Contains(failed.stderr, "not logged in") {
+					t.Fatal(failed)
+				}
+				if test.held {
+					if len(records) != 0 || !strings.Contains(failed.stdout, "held by lane wr-a there") {
+						t.Fatal(failed, records)
+					}
+				} else if len(records) != 1 || records[0]["path"] != "/box2/wt-feat-x" || records[0]["intent"] != "00000000000000b1" {
+					t.Fatal(failed, records)
+				}
+			})
+		})
+	}
+	t.Run("its pending pointer gone meanwhile", func(t *testing.T) {
+		eachIntentSide(t, func(t *testing.T, k *intentSide) {
+			failed := k.walk("/box2/wt-feat-x", "DROP_FILE="+k.lanes+"/wr-k/.meta/forward-pending.json")
+			if records := leftBehindHere(t, k.lanes); failed.code == 0 || len(records) != 1 || records[0]["machine"] != "box2" {
 				t.Fatal(failed, records)
 			}
 		})
 	})
+}
+
+// An earlier attempt's checkout is no leftover while a later one may run there (review B1): the pending pointer notes
+// it, and its resolution writes the record only once no lane of the start is there.
+func TestAnUnconfirmedRemoteStartRecordsAnEarlierCheckoutOnlyOnceItsLaneIsAbsent(t *testing.T) {
+	osTest(t, "the forwarding process fixtures of both backends")
+	for _, test := range []struct{ name, later string }{{"it never ran", "lost"}, {"it ran", "ran"}} {
+		t.Run(test.name, func(t *testing.T) {
+			eachIntentSide(t, func(t *testing.T, k *intentSide) {
+				lost := k.walk(realpath(k.tree), "LATER="+test.later)
+				pending := k.lanes + "/wr-k/.meta/forward-pending.json"
+				if lost.code == 0 || !exists(pending) || len(leftBehindHere(t, k.lanes)) != 0 ||
+					!strings.Contains(lost.stderr, "is not confirmed") || strings.Contains(lost.stdout, "left behind") {
+					t.Fatal(lost, leftBehindHere(t, k.lanes))
+				}
+				if fetched := k.lane("fetch", "wr-k", "--repo", k.local); fetched.code == 0 ||
+					!strings.Contains(fetched.stderr, "not confirmed") {
+					t.Fatal(fetched)
+				}
+				told := k.lane("status", "--all")
+				records, ran := leftBehindHere(t, k.lanes), exists(k.lanes+"/wr-k/.meta/forward.json")
+				if exists(pending) || ran != (test.later == "ran") || (len(records) == 1) == ran {
+					t.Fatal(told, records)
+				}
+				if !ran && (records[0]["path"] != realpath(k.tree) || !strings.Contains(told.stdout+told.stderr, "kept its worktree")) {
+					t.Fatal(told, records)
+				}
+			})
+		})
+	}
+}
+
+// This machine's own guard (review B2): a lane with a pointer here in that worktree holds it, whatever branch its
+// pointer names, though box2 placed the intent.
+func TestALaneHereInTheWorktreeKeepsARemoteStartFromRecordingIt(t *testing.T) {
+	osTest(t, "the forwarding process fixtures of both backends")
+	eachIntentSide(t, func(t *testing.T, k *intentSide) {
+		if first := k.lane("start", "wr-a", "--kind", "claude", "--machine", "box2", "--cwd", k.tree); first.code != 0 {
+			t.Fatal(first)
+		}
+		failed := k.walk(realpath(k.tree))
+		if failed.code == 0 || len(leftBehindHere(t, k.lanes)) != 0 ||
+			!strings.Contains(failed.stdout, "(a lane with a pointer here works in its worktree)") {
+			t.Fatal(failed, leftBehindHere(t, k.lanes))
+		}
+	})
+}
+
+// A worktree whose repository has no primary checkout to tell (a separate Git directory, a submodule) is not placed:
+// `lane cleanup` always refuses one (review NB5).
+func TestAReportedIntentPlacesNoCheckoutLaneCleanupAlwaysRefuses(t *testing.T) {
+	osTest(t, "git repositories on disk")
+	stateDirFixture(t)
+	repo := realpath(t.TempDir()) + "/repo"
+	gitIn(t, "init", "-q", "-b", "feat/s", "--separate-git-dir", t.TempDir()+"/store", repo)
+	commitIn(t, repo, "one")
+	said := reportedIntent(jsonvalue.NewObject("lane", "wr-s", "start_id", "0123456789abcdef", "state", intentUnknown,
+		"branch", "feat/s", "repo", repo), "")
+	if said.Value("path") != nil || said.Truthy("held_by") || intentPlaced(said) {
+		t.Fatal(jsonvalue.Dump(said))
+	}
+}
+
+func TestAForwardedCleanupRefusesWhatIsNoLaneName(t *testing.T) {
+	stateDirFixture(t)
+	saved := Forwarded
+	defer func() { Forwarded = saved }()
+	Forwarded = &Envelope{Payload: jsonvalue.NewObject("path", "/box2/wt", "branch", "feat/x")}
+	if _, err := CleanupThere(".."); err == nil || !strings.Contains(errText(err), "is not a lane name") {
+		t.Fatal(err)
+	}
 }

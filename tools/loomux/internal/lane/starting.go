@@ -1187,7 +1187,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			}
 			return up, Fail("worktree for %s: %s", args.WtBranch, why)
 		}
-		cwd = jsonvalue.Str(tree.Value("path"))
+		cwd = realpath(jsonvalue.Str(tree.Value("path"))) // one spelling wherever it is recorded or reported (#679)
 		treeMade = true
 		if intentWritten {
 			if _, _, err := noteIntent(args.Name, args.StartID, "", jsonvalue.NewObject("path", cwd, "action",
@@ -1788,9 +1788,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 			started = answer
 		}
 		touched = touched || touchedThere(answer, started != nil)
-		if intent := keptIntent(answer, args.WtBranch); intent != nil {
-			kept = intent
-		}
+		kept = laterIntent(kept, keptIntent(answer, args.WtBranch))
 		if answer.Trailer.Value("terminal") == true || answer.Refused() != "" {
 			terminal = true
 			return CheckAnswer{}, FailCode(max(min(answer.Code, 3), 1), "start on %s refused (exit %d): %s; nothing was "+
@@ -1842,12 +1840,17 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return 0, &placedFallbackError{fallback}
 	}
 	if started == nil {
-		// Before the pending pointer goes: the worktree this start kept there keeps its branch held here (#679).
-		if kept != nil && !leaveKept(args.Name, target.Label, nonce, kept) {
-			keepPending = true
-		}
 		if unconfirmed != nil {
 			keepPending = true
+			// An earlier attempt kept a checkout, but this start may run there: no record yet. Its resolution writes it
+			// once the lane is proven absent there, never when it ran (#679).
+			if kept != nil {
+				if err := KeepPendingIntent(args.Name, nonce, kept); err != nil {
+					fmt.Fprintf(stderr, "%s: an attempt of its start left a checkout intent on %s, which its pending pointer "+
+						"could not note (%s): if no lane runs there, run %s cleanup %s on %s\n", args.Name, target.Label,
+						errText(err), Tool, args.Name, target.Label)
+				}
+			}
 			if walked == nil {
 				walked = unconfirmed
 			}
@@ -1855,6 +1858,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 				"its branch, and no other start takes them; %s status resolves it once %s answers (the lane is kept "+
 				"if it started there, the pointer dropped if not)", strings.TrimSuffix(errText(walked), "."),
 				args.Name, target.Label, Tool, target.Label)
+		}
+		// Before the pending pointer goes: the worktree this start kept there keeps its branch held here (#679).
+		if kept != nil && !leaveKept(args.Name, nonce, jsonvalue.NewObject("machine", target.Label, "backend",
+			strOrNone(target.Backend), "target", strOrNone(target.SSHTarget), "branch", args.WtBranch, "origin",
+			strOrNone(args.Origin)), kept) {
+			keepPending = true
 		}
 		return 0, walked
 	}
@@ -1882,28 +1891,27 @@ func ForwardStart(args *StartArgs) (int, error) {
 	return 0, nil
 }
 
-// leaveKept writes the left-behind record of the checkout the failed start nonce of lane kept on machine label, and
-// says so (#679). false when it could not be written: the pending pointer, which then carries the intent, must stay,
-// and its resolution writes the record (ResolvePending).
-func leaveKept(lane, label, nonce string, kept *jsonvalue.Object) bool {
-	record, err := LeaveIntent(lane, PendingPointer(lane), kept)
+// leaveKept writes the left-behind record of the checkout the failed start nonce of lane kept (where: its machine,
+// branch and origin, as its pending pointer has them) and says so (#679). false when it could not be written: the
+// pending pointer, which then carries the intent, must stay, and its resolution writes the record (ResolvePending).
+func leaveKept(lane, nonce string, where, kept *jsonvalue.Object) bool {
+	label := where.Str("machine")
+	record, err := LeaveIntent(lane, where, kept)
 	if err != nil {
 		held := "holds the name and the branch"
 		if fault := KeepPendingIntent(lane, nonce, kept); fault != nil {
-			held = fmt.Sprintf("could not note it either (%s): %s cleanup %s on %s reports it", osErrorText(fault), Tool,
-				lane, label)
+			held = fmt.Sprintf("could not note it either (%s): %s cleanup %s on %s reports it", errText(fault), Tool, lane,
+				label)
 		}
 		fmt.Fprintf(stderr, "%s: its start kept the worktree %s on %s, but its left-behind record could not be written "+
 			"(%s): its pending pointer stays and %s\n", lane, kept.Str("path"), label, osErrorText(err), held)
 		return false
 	}
-	switch {
-	case record != nil:
+	if record != nil {
 		fmt.Fprintf(stdout, "left behind by the failed start: %s; %s cleanup %s removes it there, losing nothing\n",
 			leftBehindText(record), Tool, lane)
-	case !intentPlaced(kept):
-		fmt.Fprintf(stdout, "%s: its failed start left a checkout intent (%s) on %s, with no worktree this can record (none "+
-			"found there, or its lane is older): no left-behind record here; run %s cleanup %s on %s\n", lane, kept.Str("state"), label, Tool, lane, label)
+	} else {
+		fmt.Fprintf(stdout, "%s: its failed start left %s\n", lane, unrecordedText(lane, label, kept))
 	}
 	return true
 }

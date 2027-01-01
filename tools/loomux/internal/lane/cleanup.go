@@ -268,6 +268,9 @@ func CleanupThere(lane string) (int, error) {
 	if spec == nil {
 		return 0, Fail("the forwarded cleanup names no worktree; nothing removed")
 	}
+	if !LaneName.MatchString(lane) {
+		return 0, Fail("the forwarded cleanup names %s, which is not a lane name; nothing removed", jsonvalue.Quote(lane))
+	}
 	path, branch := spec.Str("path"), spec.Str("branch")
 	if !BranchName.MatchString(branch) || strings.Contains(branch, "..") || !cleanPath(path) {
 		return 0, Fail("the forwarded cleanup names branch %s in %s, which this does not accept; nothing removed",
@@ -502,7 +505,7 @@ func cleanupInFlight(path, branch string) error {
 // state cannot be told refuses too).
 func cleanupHolders(path string) error {
 	here := cleanupHere()
-	holder, err := laneIn(path)
+	holder, err := laneIn(path, "")
 	if err != nil {
 		return err
 	}
@@ -525,13 +528,16 @@ func cleanupHolders(path string) error {
 	return nil
 }
 
-// laneIn is the lane recorded here in path or below it whose pane is live ("" for none); a lane whose pane cannot be
+// laneIn is the lane recorded here, other than but, in path or below it whose pane is live ("" for none); a lane whose pane cannot be
 // told (no pane recorded, or its multiplexer cannot be asked or answers without a pane list) refuses: it may still
 // work there. So does a record that cannot be read, or one of this machine's that names no working directory.
-func laneIn(path string) (string, error) {
+func laneIn(path, but string) (string, error) {
 	here := NewLocalPanes(nil)
 	here.lister = strictLive
 	for _, found := range shared.LaneRecords(".lane", nil) {
+		if found.Lane == but {
+			continue
+		}
 		record := readJSON(found.Path)
 		if record == nil {
 			return "", Fail("cannot tell whether lane %s works in %s on %s (its record %s cannot be read): repair or "+

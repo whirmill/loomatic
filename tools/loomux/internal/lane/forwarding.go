@@ -233,8 +233,9 @@ func WritePending(lane string, target Target, nonce, branch, cwd, coordinator st
 	return writeJSON(path, data)
 }
 
-// KeepPendingIntent notes in the lane's pending pointer (of the start nonce) the checkout that start kept there, whose
-// left-behind record could not be written: ResolvePending writes it before the pointer goes (#679).
+// KeepPendingIntent notes in the lane's pending pointer (of the start nonce) the checkout that start kept there, while
+// its left-behind record cannot be written, or the start is not confirmed: ResolvePending writes the record before the
+// pointer goes, once no lane of it is there (#679).
 func KeepPendingIntent(lane, nonce string, intent *jsonvalue.Object) error {
 	current := PendingPointer(lane)
 	if current == nil || !jsonvalue.Eq(current.Value("nonce"), nonce) {

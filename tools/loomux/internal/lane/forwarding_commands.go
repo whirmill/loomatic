@@ -292,7 +292,7 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 		}
 		return pendingConfirmed, nil
 	}
-	if intent, ok := current.Value("checkout_intent").(*jsonvalue.Object); ok { // a record its start could not write (#679)
+	if intent, ok := current.Value("checkout_intent").(*jsonvalue.Object); ok { // what its start kept there, not recorded yet (#679)
 		if _, err := LeaveIntent(lane, current, intent); err != nil {
 			return "", Fail("the left-behind record of the worktree its start kept on %s could not be written (%s)",
 				target.Label, osErrorText(err))
@@ -313,6 +313,10 @@ func resolvedText(lane string, pending *jsonvalue.Object, outcome string) string
 		return fmt.Sprintf("%s: its start forwarded to %s made no lane there but kept its worktree: its pending pointer is "+
 			"dropped, its left-behind record holds the branch (%s); %s cleanup %s removes it there, losing nothing", lane,
 			machine, leftBehindText(left), Tool, lane)
+	}
+	if intent, ok := pending.Value("checkout_intent").(*jsonvalue.Object); ok {
+		return fmt.Sprintf("%s: its start forwarded to %s made no lane there: its pending pointer is dropped; it left %s",
+			lane, machine, unrecordedText(lane, machine, intent))
 	}
 	return fmt.Sprintf("%s: its start forwarded to %s made no lane there: its pending pointer is dropped (the name and "+
 		"the branch are free)", lane, machine)

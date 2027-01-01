@@ -1625,16 +1625,19 @@ nothing it made there is lost when it closes or reroutes (#407).
   <lane> --drop-intent <id>` after you checked it (the worktree itself is never touched). With no
   left-behind record of the lane it stops there, exit 0.
 - **A forwarded start's kept checkout (#679).** When a start on another machine fails with its intent `retained` or
-  `unknown`, its trailer's `checkout_intent` also carries where the checkout is: its worktree (the intent's path, else
-  the one its repository there lists for the branch; never the primary checkout), the branch's commit and the
-  repository's origin. This machine writes a left-behind record of it before it drops the pending pointer, and says so:
+  `unknown`, its trailer's `checkout_intent` also carries where the checkout is: its worktree, symlinks resolved (the
+  intent's path, else the one its repository there lists for the branch; never the primary checkout), the branch's
+  commit and the repository's origin. A worktree another lane there works in, or may (its state cannot be told), is no
+  checkout this start left: the answer names no path but who holds it (`held_by`), and a lane with a pointer here in
+  that worktree, on whatever branch, holds it too. This machine writes a left-behind record of it before it drops the pending pointer, and says so:
   the branch stays held on that machine, `lane prune` lists it with the intent's id and state, and `lane cleanup <lane>`
   here removes the worktree with a left-behind record's checks; the cleanup also drops, there, that lane's intent of
   that branch and path once the worktree is gone (no other intent). An intent an earlier attempt of the start's walk
-  left counts, and a start that then runs there leaves no record. With no worktree found there, or from a machine older
-  than #679 (no commit and origin in its answer), no record is written: the start names the `lane cleanup <lane>` to
-  run on that machine. A record that cannot be written keeps the pending pointer, which notes the intent: the next
-  `lane status` writes the record, then drops the pointer.
+  left counts, and a start that then runs there leaves no record. With no worktree found there, one held by a lane, or
+  an answer from a machine older than #679 (no commit and origin in it), no record is written: the start says why and
+  names the `lane cleanup <lane>` to run on that machine. When a later attempt is not confirmed, or the record cannot
+  be written, the pending pointer stays and notes the intent, with no record meanwhile: `lane status` writes the record
+  once no lane of that start is there, then drops the pointer; a lane that runs there leaves none.
 
 ### Cutover
 

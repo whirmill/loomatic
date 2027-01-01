@@ -224,9 +224,31 @@ func intentPlaced(intent *jsonvalue.Object) bool {
 	return cleanPath(intent.Str("path")) && intent.Has("commit") && intent.Has("origin")
 }
 
+// laterIntent is the kept checkout of a start's walk once an attempt reported next (nil: nothing): the last one, but a
+// placed one is never replaced by one that names no worktree, unless that says a lane there holds it (#679).
+func laterIntent(kept, next *jsonvalue.Object) *jsonvalue.Object {
+	if next == nil || (kept != nil && intentPlaced(kept) && !intentPlaced(next) && !next.Truthy("held_by")) {
+		return kept
+	}
+	return next
+}
+
+// unrecordedText is a kept intent this machine writes no record of, and what to do.
+func unrecordedText(lane, label string, intent *jsonvalue.Object) string {
+	why := "a lane with a pointer here works in its worktree"
+	if held := intent.Str("held_by"); held != "" {
+		why = "its worktree is held by " + held + " there"
+	} else if !intentPlaced(intent) {
+		why = "no worktree of it was found there, or that machine's lane is older"
+	}
+	return fmt.Sprintf("a checkout intent (%s) on %s with no left-behind record here (%s): run %s cleanup %s on %s",
+		intent.Str("state"), label, why, Tool, lane, label)
+}
+
 // LeaveIntent writes the left-behind record of the checkout a failed start forwarded there kept (#679): pending is
 // that start's pending pointer, intent what its target reported (keptIntent). The record written; nil when there is
-// none to write: the target names no worktree (intentPlaced), or a lane with a pointer here holds it.
+// none to write: the target names no worktree (intentPlaced), or a lane with a pointer here works in it, whatever
+// branch its pointer names.
 func LeaveIntent(lane string, pending, intent *jsonvalue.Object) (*jsonvalue.Object, error) {
 	if !intentPlaced(intent) {
 		return nil, nil
@@ -239,6 +261,13 @@ func LeaveIntent(lane string, pending, intent *jsonvalue.Object) (*jsonvalue.Obj
 	extra := jsonvalue.NewObject("intent_state", intent.Value("state"))
 	if id := intent.Str("start_id"); intentID.MatchString(id) {
 		extra.Set("intent", id)
+	}
+	for _, row := range Pointers() {
+		cwd := row.Record.Str("cwd")
+		if _, inside := relativeTo(cwd, intent.Str("path")); inside && cwd != "" && row.Lane != lane &&
+			jsonvalue.Eq(row.Record.Value("machine"), pending.Value("machine")) {
+			return nil, nil
+		}
 	}
 	return leaveBehind(lane, pointer, intent, extra)
 }

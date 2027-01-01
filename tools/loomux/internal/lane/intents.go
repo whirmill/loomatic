@@ -170,10 +170,11 @@ func branchWorktree(repo, branch string) (string, bool) {
 	return "", true
 }
 
-// reportedIntent is a kept intent as a forwarded start's trailer carries it (#679): with its worktree (its path, else
-// made, the one this start made, else the one its repository lists for its branch), the branch's commit and the
-// repository's normalized origin, for its caller's left-behind record. The primary checkout is no worktree a start
-// leaves: no path then.
+// reportedIntent is a kept intent as a forwarded start's trailer carries it (#679): with its worktree, symlinks
+// resolved (its path, else made, the one this start made, else the one its repository lists for its branch), the
+// branch's commit and the repository's normalized origin, for its caller's left-behind record. No path for the primary
+// checkout, or one no primary checkout can be told of (`lane cleanup` never removes either), and for a worktree another
+// lane here works in, or may (held_by says which): that is no checkout this start left.
 func reportedIntent(record *jsonvalue.Object, made string) *jsonvalue.Object {
 	out := record.Copy()
 	repo, branch := record.Str("repo"), record.Str("branch")
@@ -181,13 +182,27 @@ func reportedIntent(record *jsonvalue.Object, made string) *jsonvalue.Object {
 	if path == "" && repo != "" && branch != "" {
 		path, _ = branchWorktree(repo, branch)
 	}
-	if path != "" && realpath(path) == PrimaryCheckout(path) {
-		path = ""
+	where := repo
+	if path != "" {
+		path = realpath(path)
+		where = path
+		if primary := PrimaryCheckout(path); primary == "" || primary == path {
+			path = ""
+		}
 	}
-	if path != "" && record.Str("path") == "" { // so a cleanup forwarded here matches the intent by its path
+	if path != "" {
+		holder, err := laneIn(path, record.Str("lane"))
+		if err != nil {
+			holder = "a lane whose state cannot be told"
+		}
+		if holder != "" {
+			out.Set("held_by", holder)
+			path = ""
+		}
+	}
+	if path != "" && record.Str("path") != path { // so a cleanup forwarded here matches the intent by its path
 		noteIntent(record.Str("lane"), record.Str("start_id"), "", jsonvalue.NewObject("path", path))
 	}
-	where := orDefault(path, repo)
 	return out.Set("path", strOrNone(path)).Set("commit", strOrNone(commitOf(where, "refs/heads/"+branch))).
 		Set("origin", strOrNone(shared.NormalizeRemote(GitOrigin(where))))
 }
@@ -200,7 +215,7 @@ func dropRemoved(lane, path, branch string) {
 	}
 	for _, item := range laneIntents(lane) {
 		theirs := item.record.Str("path")
-		if theirs == "" || filepath.Clean(theirs) != filepath.Clean(path) || item.record.Str("branch") != branch {
+		if theirs == "" || realpath(theirs) != realpath(path) || item.record.Str("branch") != branch {
 			continue
 		}
 		if removeIntent(item) == "" {
