@@ -229,6 +229,29 @@ func TestAnOlderCallersRoleStartIsRefusedBeforeAnythingHere(t *testing.T) {
 				t.Errorf("%d %v %v: %v", test.iface, test.role, test.class, out)
 			}
 		}
+		// A class without a role, the role null or absent, at every interface: forged, refused before anything is done
+		// (terminal: no created false, so no caller moves it elsewhere), never a roleless start that drops its class.
+		absent := oldCallerStart(nil, "write")
+		delete(absent, "role")
+		for index, test := range []struct {
+			iface int
+			start map[string]any
+			hint  string
+		}{
+			{ClassInterface, oldCallerStart(nil, "write"), ""}, {ClassInterface, absent, ""},
+			{ClassInterface, oldCallerStart(nil, "coordinator"), "class 'coordinator' is the spelling before #649"},
+			{ClassInterface, oldCallerStart(nil, 1), ""}, {5, oldCallerStart(nil, "write"), ""}, {5, absent, ""},
+			{3, oldCallerStart(nil, "coordinate"), ""}, {4, oldCallerStart(nil, "coordinator"), "spelling before #649"},
+		} {
+			name := "bare-" + strconv.Itoa(index)
+			out := s.seatThere(test.iface, argv(name), test.start)
+			trailer := trailerOf(out)
+			if out.code == 0 || trailer == nil || trailer["terminal"] != true || trailer["created"] != nil ||
+				!strings.Contains(out.stderr, "without a role (a class comes only with its role; a roleless start's class "+
+					"is null)") || !strings.Contains(out.stderr, test.hint) || s.peerRecord(name) != nil {
+				t.Errorf("%d %v: %v", test.iface, test.start, out)
+			}
+		}
 		if out := s.seatThere(3, argv("plain-y"), oldCallerStart(nil, nil)); out.code != 0 || s.peerRecord("plain-y") == nil ||
 			s.peerRecord("plain-y")["role"] != nil {
 			t.Error("an older caller's roleless start is no longer served", out)
@@ -298,5 +321,59 @@ func TestARerouteOfARoleLaneOnAnOlderMachineIsRefusedBeforeTheClose(t *testing.T
 	}
 	if err := roleRerouteGap("plain-a", jsonvalue.NewObject("role", nil), "box2", 5, true); err != nil {
 		t.Error(err)
+	}
+}
+
+// The same end to end (#649): a role lane on box2, whose machine is then the old peer of interface 5, is refused
+// before its close with exit 69 naming the gap; one status crossed, the lane there and its pointer are as they were.
+func TestARerouteOfARoleLaneOnAnOlderMachineIsRefusedEndToEnd(t *testing.T) {
+	osTest(t, "the forwarding process fixtures of both backends")
+	eachSeatSide(t, func(t *testing.T, s *seatSide) {
+		s.tables(devTable, devTable)
+		if started := s.classDev("dev-a"); started.code != 0 {
+			t.Fatal(started)
+		}
+		record, pointer := seatJSON(s.peerRecord("dev-a")), seatJSON(s.pointer("dev-a"))
+		old := installOldPeerOf(t, s.bin, "oldpeer5")
+		s.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "old-peer"}, func() {
+			refused := s.lane([]string{"reroute", "dev-a", "--reason", "a test"}, old, "FAKE_RESTARTS=1")
+			if refused.code != 69 || !strings.Contains(refused.stderr, "dev-a has role dev, whose restart needs "+
+				"forwarding interface 6 on box2 (role classes as verbs, #649), which speaks forwarding interface 5") ||
+				!strings.Contains(refused.stderr, "nothing was done") || strings.Contains(refused.stderr, "no transcript") ||
+				!strings.Contains(s.wire(), "old-peer forwarded --interface 2") ||
+				seatJSON(s.peerRecord("dev-a")) != record || seatJSON(s.pointer("dev-a")) != pointer {
+				t.Fatal(refused, s.wire())
+			}
+		})
+	})
+}
+
+// A reroute of a lane whose record names a class no live read takes (the spelling before the verbs, or no class of
+// its role) is refused before its close (#649): its bound class is unknown, so it is closed and started again.
+func TestARerouteOfALaneOfALegacyOrInvalidClassIsRefusedBeforeTheClose(t *testing.T) {
+	for _, test := range []struct{ class, words string }{
+		{LegacyCoordinatorClass, "its record's role_class 'coordinator' is the spelling before #649 of coordinate"},
+		{"bogus", "its record's role_class 'bogus' is no class of role 'review'"},
+		{"write", "its record's role_class 'write' is no class of role 'review'"},
+	} {
+		r := newRerouteHerdr(t)
+		r.briefed("rev-l", []string{"--read-only"})
+		r.failOnQuota("rev-l")
+		record := r.record("rev-l")
+		record["role_class"] = test.class
+		writeLaneJSON(t, r.lanes()+"/rev-l/.meta/lane.json", record)
+		refused := r.reroute([]string{"rev-l"})
+		if refused.code != 1 || !strings.Contains(refused.stderr, "rev-l: "+test.words) ||
+			!strings.Contains(refused.stderr, "so a reroute cannot keep the class it started as: close it and start it "+
+				"again (lane close rev-l, then lane start --role); nothing was done") ||
+			len(r.callsOf("pane close")) != 0 || r.record("rev-l")["generation"] != record["generation"] {
+			t.Error(test.class, refused)
+		}
+	}
+	r := newRerouteHerdr(t) // its class as a verb: rerouted
+	r.briefed("rev-v", []string{"--read-only"})
+	r.failOnQuota("rev-v")
+	if done := r.reroute([]string{"rev-v"}); done.code != 0 {
+		t.Error(done)
 	}
 }

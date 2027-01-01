@@ -437,8 +437,9 @@ const PanelSeatInterface = 5
 
 // ClassInterface is the interface a start carrying a role (#649: start.role and its role_class, a verb) is sent at
 // and needs on both machines. A target below it would read class coordinate as unknown, or write the old spelling, so
-// it refuses the start before it reads the envelope (it serves its own interface and older); a target on it refuses
-// a role sent at an older interface (checkedClassEnvelope). The caller never sends it again at an older one: a start
+// it refuses the start before it reads the envelope (it serves its own interface and older); a target on it reads the
+// envelope and refuses a role sent at an older interface before anything is done (ForwardedMain), and a class without
+// a role at any interface. The caller never sends it again at an older one: a start
 // without a role keeps StartInterfaceFloor, and every other command its own floor.
 const ClassInterface = 6
 

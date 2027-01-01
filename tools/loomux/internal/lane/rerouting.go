@@ -289,6 +289,12 @@ func (p *parsed) reroute() (int, error) {
 		return 0, Fail("%s was started without --role: no route chain to walk on; close it and start the work again "+
 			"yourself; nothing was done", name)
 	}
+	// A class its record names but no live read takes (the spelling before #649, or no class of its role): its bound
+	// class is unknown, so the guard below could not hold it (#651); refused before the close (#649).
+	if legacy := LegacyClass(record); legacy != "" {
+		return 0, Fail("%s: its record's %s, so a reroute cannot keep the class it started as: close it and start it "+
+			"again (%s close %s, then %s start --role); nothing was done", name, legacy, Tool, name, Tool)
+	}
 	var failure *jsonvalue.Object
 	var boundTarget *Target
 	if remote != nil { // before the close: its exact target, its answer and its pause (#651)

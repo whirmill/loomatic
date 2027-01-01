@@ -190,6 +190,14 @@ func TestAForwardedRoleCarriesItsClass(t *testing.T) {
 			t.Errorf("%v: %v", test, err)
 		}
 	}
+	// ForwardedRoute: a class without a role is refused, never a roleless start that drops its class.
+	for _, given := range []any{"write", "coordinator", "coordinate", 1} {
+		args := &StartArgs{Name: "bare-y", Kind: "claude"}
+		err := ForwardedRoute(args, &Envelope{Start: jsonvalue.NewObject("role", nil, "role_class", given)})
+		if err == nil || !strings.Contains(errText(err), "without a role") || args.Class != "" {
+			t.Errorf("%v: %v", given, err)
+		}
+	}
 	_, err := forwardedClass("coordinator", "coordinator")
 	if err == nil {
 		t.Fatal("the class before the verbs was taken")

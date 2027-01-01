@@ -2086,6 +2086,13 @@ func legacyHint(given any) string {
 		"the mux component there", jsonvalue.Quote(LegacyCoordinatorClass), ClassCoordinate)
 }
 
+// classWithoutRole is the refusal of a forwarded start carrying a class but no role (#649): a class comes only with its
+// role, and a roleless start's class is null.
+func classWithoutRole(given any) string {
+	return fmt.Sprintf("the forwarded start carries class %s without a role (a class comes only with its role; a "+
+		"roleless start's class is null)%s; nothing was started here", jsonvalue.Repr(given), legacyHint(given))
+}
+
 // ForwardedRoute is a forwarded start's route as the coordinator resolved it: its role label and chain entry for the
 // record, and what this machine's billing check needs.
 func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
@@ -2099,6 +2106,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	}
 	role := route.Value("role")
 	args.Class, args.About = "", ""
+	if role == nil && route.Value("role_class") != nil { // refused before anything in ForwardedMain too
+		return Fail("%s", classWithoutRole(route.Value("role_class")))
+	}
 	if role != nil {
 		class, err := forwardedClass(role, route.Value("role_class"))
 		if err != nil {
