@@ -77,8 +77,8 @@ table change together (#649; `tools/installer/internal/app/cohort.go`):
   the release's receipt and any binary, Pi file or configuration. One exception, on an explicit install that cannot have
   its loomux yet (no pinned Go or a module missing, and always with `--binary-source release`, which verifies the release
   each time): once the preflight has passed it first fetches only what loads the table, that is the pinned Go and the Go
-  modules, or the verified release, and mise itself from Homebrew on a Mac without it. They stay in mise's and Go's own
-  directories, with no link in `~/.local/bin`, and the refusal names what it fetched.
+  modules, or the verified release, and mise itself from Homebrew on a Mac without it. All but that mise stay in mise's
+  and Go's own directories, with no link in `~/.local/bin`, and the refusal names what it fetched.
 - **Then in order:** loomux, Pi's files, the other components, Pi's npm extensions (explicit install), and the overlay's
   routing table last; the overlay's other files go before the components, which render from them. A run that fails on
   the way leaves the former table.

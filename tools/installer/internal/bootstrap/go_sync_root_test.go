@@ -110,6 +110,7 @@ var (
 type goMachine struct {
 	root, repo, home, bin, log, fakeGo, path, goroot, pin string
 	stubs                                                 *app.Stubs
+	platform                                              *platforms.Platform // nil: linuxPacman
 }
 
 func newGoMachine(t *testing.T) *goMachine {
@@ -187,6 +188,9 @@ func (m *goMachine) install(t *testing.T, components string, argv []string, extr
 	}
 	var out bytes.Buffer
 	platform := linuxPacman()
+	if m.platform != nil {
+		platform = *m.platform
+	}
 	deps := Deps{Root: m.repo, App: app.Deps{Environ: m.env(extra...), Stdout: &out, Stderr: &out, Platform: &platform,
 		Stubs: m.stubs}}
 	args, code, ok := Parse(append([]string{"install", "--yes", "--home", m.home, "--components", components,

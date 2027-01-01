@@ -18,6 +18,7 @@ import (
 
 	"github.com/whirmill/loomatic/tools/installer/internal/app"
 	"github.com/whirmill/loomatic/tools/installer/internal/fixture"
+	"github.com/whirmill/loomatic/tools/installer/internal/platforms"
 )
 
 // laneScript is a loomux of a version: it refuses a table holding a refused word, only under the name lane.
@@ -488,6 +489,33 @@ func TestWithoutMiseATableWaitsOrIsRefused(t *testing.T) {
 		t.Fatalf("%d\n%s", code, tail(output))
 	}
 	c.unchanged(t, before, output)
+}
+
+// On a Mac without mise, Homebrew brings it first, alone; a refusal names it with the rest.
+func TestARefusalNamesTheMiseHomebrewBrought(t *testing.T) {
+	c := newCohortMachine(t)
+	c.platform = &platforms.Platform{Key: "darwin", InstallerPriority: []string{"brew"}}
+	mise := filepath.Join(c.bin, "mise")
+	if err := os.Rename(mise, filepath.Join(c.root, "brewed-mise")); err != nil {
+		t.Fatal(err)
+	}
+	writeText(t, filepath.Join(c.bin, "brew"), "#!/bin/sh\nprintf 'brew %s\\n' \"$1 $2\" >> \"$FAKE_LOG\"\ncat \"${4#--file=}\" \"${5#--file=}\" "+
+		"2>/dev/null >> \"$FAKE_LOG\"\nln -s ../brewed-mise '"+mise+"'\n")
+	if err := os.Chmod(filepath.Join(c.bin, "brew"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c.installedLane(t, laneScript("old"))
+	c.table(t, wrongTable)
+	before := c.state(t)
+	code, output := c.run(t, "mux,git", c.withOverlay())
+	if code != 1 || !strings.Contains(output, "no binary, Pi file or configuration was changed (it only installed mise with "+
+		"Homebrew, then fetched the pinned Go and the Go modules to check with, into mise's and Go's own directories). Fix") {
+		t.Fatalf("%d\n%s", code, tail(output))
+	}
+	c.unchanged(t, before, output)
+	if got := c.calls(t, "brew "); !reflect.DeepEqual(got, []string{"brew bundle install", `brew "mise"`}) {
+		t.Fatalf("%q", got)
+	}
 }
 
 // git and herdr place loomux but not the lane name: a lane that is a file of its own stays in effect, so that lane, not

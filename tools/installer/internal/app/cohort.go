@@ -10,8 +10,8 @@ package app
 // Every refusal comes before anything of the run changes: the renamed GPU kits' directories, the package lists, the
 // release's receipt and the configuration all wait for it. One narrow exception, on an explicit install that has no loomux
 // to check with yet: it first fetches what one comes from, and only that (fetchLoomux: the pinned Go and the modules, or
-// the verified release; mise itself where Homebrew provides it), into mise's and Go's own directories; the refusal names
-// it.
+// the verified release), into mise's and Go's own directories, and mise itself with Homebrew on a Mac without it; the
+// refusal names what was fetched.
 //
 // The order: loomux, then Pi's files, then the other components, the overlay's table last. A run that should bring
 // loomux and cannot (no pinned Go, a module missing from the cache) is refused whole where it would change the Pi
@@ -64,6 +64,7 @@ type cohortState struct {
 	loomux   string   // this checkout's loomux ("" when the run has none)
 	origin   string   // where it comes from, for the lines
 	fetched  []string // what this run fetched to have it, before the check
+	brewed   bool     // mise itself came first, with Homebrew
 	withheld bool     // the overlay's table waits for a loomux to check it
 }
 
@@ -296,6 +297,7 @@ func (a *App) fetchLoomux(components []string) error {
 		if err := a.BrewBundle(only("brew")); err != nil {
 			return err
 		}
+		a.cohort.brewed = a.LocalCommand("mise") != ""
 		if err := a.CheckDistroPackages(only("distro")); err != nil {
 			return err
 		}
@@ -327,11 +329,18 @@ func (a *App) fetchLoomux(components []string) error {
 
 // fetchedNote is what a refusal says this run did fetch, "" when it fetched nothing.
 func (a *App) fetchedNote() string {
-	if len(a.cohort.fetched) == 0 {
+	var did []string
+	if a.cohort.brewed {
+		did = append(did, "installed mise with Homebrew")
+	}
+	if len(a.cohort.fetched) > 0 {
+		did = append(did, "fetched "+strings.Join(a.cohort.fetched, " and ")+" to check with, into mise's and Go's own "+
+			"directories")
+	}
+	if len(did) == 0 {
 		return ""
 	}
-	return " (it only fetched " + strings.Join(a.cohort.fetched, " and ") + " to check with, into mise's and Go's own " +
-		"directories)"
+	return " (it only " + strings.Join(did, ", then ") + ")"
 }
 
 // carriersReady reports a run without a loomux at hand can build or take one after all, saying why not: GoReady's
