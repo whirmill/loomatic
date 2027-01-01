@@ -441,6 +441,13 @@ export function createRenderers(options: RendererOptions) {
 
   // ---- bash and powershell -------------------------------------------------------------------------
 
+  function formatElapsed(ms: number): string {
+    const seconds = Math.floor(ms / 1000);
+    if (seconds < 60) return `${seconds}s`;
+    const minutes = Math.floor(seconds / 60);
+    return minutes < 60 ? `${minutes}m ${seconds % 60}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  }
+
   function shell(title: string): ToolRenderers {
     return {
       renderShell: "self",
@@ -462,6 +469,24 @@ export function createRenderers(options: RendererOptions) {
       renderResult(res, options, theme, context) {
         context = { ...context, expanded: options.expanded };
         const details = detailsOf(res);
+        // A bash call detached to the background by loomatic-core's background.ts: draw a compact Claude Code-style
+        // row instead of the raw LLM instruction text, keeping log path and captured output expandable with Ctrl+O.
+        const bgJob = sanitizeInline(str(details.backgroundJob));
+        if (bgJob && !options.isPartial && !context.isError) {
+          const logPath = str(details.logPath);
+          const outputSoFar = Array.isArray(details.outputSoFar)
+            ? details.outputSoFar.map((line) => sanitize(str(line)))
+            : [];
+          const hasExtra = Boolean(logPath || outputSoFar.length);
+          const summary: Seg[] = [seg(`Running in the background (${bgJob} · /jobs)`, "muted")];
+          if (!context.expanded && hasExtra) summary.push(seg(keyHint(context, "expand"), "muted"));
+          const rows: Row[] = [first(summary)];
+          if (context.expanded) {
+            if (logPath) rows.push(indented([seg(`Log: ${displayPath(logPath, context.cwd)}`, "dim")]));
+            if (outputSoFar.length) outputRows(rows, outputSoFar, context, "toolOutput", "head", 0);
+          }
+          return view(rows, theme, context);
+        }
         let text = textOf(res);
         // The status line Pi appends ("Command exited with code 2"), drawn on its own in the error colour.
         let status = "";
@@ -479,8 +504,16 @@ export function createRenderers(options: RendererOptions) {
         while (lines.length && !lines[0].trim()) lines.shift();
         const rows: Row[] = [];
         const failed = context.isError && !status;
-        if (!lines.length && !status) rows.push(first([seg(options.isPartial ? "Running…" : "(No output)", "muted")]));
-        else outputRows(rows, lines, context, failed ? "error" : "toolOutput", context.isError || options.isPartial ? "tail" : "head");
+        const bgHint = options.isPartial && title === "Bash" && details.backgroundable === true
+          ? (typeof details.elapsedMs === "number" && Number.isFinite(details.elapsedMs) && details.elapsedMs >= 1000
+              ? `Running… ${formatElapsed(details.elapsedMs)} · ctrl+b / ctrl+enter to background`
+              : "Running… (ctrl+b / ctrl+enter to background)")
+          : undefined;
+        if (!lines.length && !status) rows.push(first([seg(bgHint ?? (options.isPartial ? "Running…" : "(No output)"), "muted")]));
+        else {
+          outputRows(rows, lines, context, failed ? "error" : "toolOutput", context.isError || options.isPartial ? "tail" : "head");
+          if (bgHint) rows.push(indented([seg(bgHint, "muted")]));
+        }
         if (status) result(rows, rows.length, [seg(status, "error")]);
         const warnings: string[] = [];
         if (details.fullOutputPath) warnings.push(`Full output: ${displayPath(str(details.fullOutputPath), context.cwd)}`);
