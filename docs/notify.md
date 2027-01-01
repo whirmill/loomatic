@@ -4,7 +4,8 @@ When a root session (a coordinator, or any root that never delegated) asks you a
 question, the root notifier can send it to an [ntfy](https://docs.ntfy.sh/) topic,
 so it reaches your phone or any other ntfy client. Questions and permission prompts notify only from the sessions that
 talk to you directly: roots, owner-facing coordinator lanes (`lane start --role coordinator --owner-facing`) and advisor
-lanes (`lane start --role advisor`, #545), a lane by its start record on this machine. Every other lane (writers,
+lanes (class `advise`, `lane start --role advisor`, #545), a lane by its start record on this machine, read strictly
+(#649: a class its role may not take, or the spelling before the verbs, is none). Every other lane (writers,
 readers, reviewers, coordinator lanes that are not owner-facing) is silent: it asks its coordinator.
 You answer in the session itself: open Rex (or Herdr) and look for the session the
 notification names. Away from the desk, do it from the phone with the Rex mobile

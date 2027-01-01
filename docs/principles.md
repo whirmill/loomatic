@@ -256,7 +256,7 @@ session* of any harness, started by `lane start` in its own pane of Rex or Herdr
 with a written brief, a result file and a final `RESULT: done` or `RESULT: BLOCKED <reason>` line. Native
 subagents, agent teams, custom schedulers and API bridges are off. The coordinator keeps the user's authority: it
 decides what a lane may do, answers its questions or asks the user, verifies the result and integrates it. A lane
-never starts lanes of its own, with one exception: a *coordinator lane* (a sub-coordinator), started as such by a
+never starts lanes of its own, with one exception: a *coordinator lane*, started as such by a
 root coordinator (`lane start --role coordinator`), may start, brief, drive, wait on and close lanes of its own.
 Delegation nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1): by default that is one level
 below the root, so a coordinator lane never starts another coordinator lane and its lanes never start any; a
@@ -337,9 +337,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   own); a message taken as a decision (it carries the owner's request, not their decision, and no authority).
 - Promoting a running lane to coordinator in place: a new root takes over instead
   ([promoting a lane](orchestration.md#promoting-a-lane-to-coordinator)).
-- For sub-coordinators: peer roots the owner opens and that relay the owner's decisions by message (unverifiable,
+- For coordinator lanes: peer roots the owner opens and that relay the owner's decisions by message (unverifiable,
   and outside every lane record), and a fixed depth in code (each level adds latency and dilutes who answered
-  what, so the default stays one level, which covers a project per sub-coordinator; the owner may raise
+  what, so the default stays one level, which covers a project per coordinator lane; the owner may raise
   `LANE_MAX_DEPTH` where a deeper tree pays off).
 - Emulating a missing native feature badly on the other backend; a built-in default backend (in the loomux commands
   or in the installer's defaults: neither `rex` nor `herdr` is a default component); install parity, the default
@@ -399,8 +399,9 @@ parity lives in the code and its tests on both fakes, not in what every machine 
   ([Antigravity](antigravity.md#lane-authority)), so this hook is friction too.
 - The start role check, `StartRole()` in `tools/loomux/internal/lane/api.go`: only a root and a coordinator lane start
   lanes; a lane's `lane start` is refused, with nothing created, unless its own record (found by its name, or by
-  the caller's pane) holds role class `coordinator` (the anchor role `coordinator`, the one role of that class; a
-  record before classes, #415: its role's built-in class, `RecordClass()`), `orchestrate = true` and a depth >= 1
+  the caller's pane) holds role class `coordinate` (#649: the protected role `coordinator` is of that class, and any
+  other role may be; read strictly, `RecordClass()`: a record before classes takes its protected role's class, any
+  other value, the old spelling `coordinator` included, is no class), `orchestrate = true` and a depth >= 1
   (`CoordinatorLane()`).
   Every other lane command (brief, send, wait, watch, read, result, close, put, prune, quota) works from any lane.
   `lane start` checks the depth once, before anything is created (`DepthRefusal()` in

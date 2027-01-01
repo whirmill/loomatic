@@ -61,7 +61,7 @@ lane in one command (the role is [routed](#7-routing-and-spend); without one, `-
   lane's questions through to the [root notifier](notify.md), which then checks its start record.
 - **Full access,** in the task worktree, so a lane never stops for a person: Claude `--permission-mode
   bypassPermissions --no-chrome` with the [lean context](claude-code.md#lean-context) variables and, on Opus,
-  `--autocompact 600k` unless its role is of class `coordinator`; Codex `--dangerously-bypass-approvals-and-sandbox
+  `--autocompact 600k` unless its role is of class `coordinate`; Codex `--dangerously-bypass-approvals-and-sandbox
   --dangerously-bypass-hook-trust`; agy `--dangerously-skip-permissions` ([Antigravity](antigravity.md#lanes)); Pi as
   configured, with `--no-mcp` and [a lane's tools](pi-harness.md#the-tools-of-a-lane) only. Scope still comes from the
   assignment: no paid smoke prompts, login automation, fallback beyond a declared chain or trust beyond
@@ -368,7 +368,7 @@ outcome anywhere ends the rest. Output ends with `Summary (N events):` and one `
 every machine, still without an ending outcome.
 
 **One watch per coordinator** (#444): `lane watch --mine` names no lane. It follows every open lane whose coordinator
-is the caller's pane (as `lane status` counts its own: no orphan, no lane of a sub-coordinator below it), here and on
+is the caller's pane (as `lane status` counts its own: no orphan, no lane of a coordinator lane below it), here and on
 other machines, and looks for lanes started, forwarded or closed since on a file event (the state directory and each
 lane directory's start record and pointer, #549), with a look every 30 s as the backstop (every 10 s, the watch's
 tick, with no native file watch): a
@@ -869,8 +869,9 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     `--route N` (one of the candidates) and `--no-fallback` (the primary) pin the seat. `--kind`, `--model`, `--effort`
     and `--resume` are refused.
   - *Across machines (#650):* a seat runs here, on `--machine M`, or where [placement](#placement) puts it, as any
-    review. Its envelope carries it (`start.panel_seat`, the taken route's `panel_primary`) at `PanelSeatInterface`
-    (5): a target on 4 refuses it before reading it (placement then moves on: nothing ran there), never ignores it; a
+    review. Its envelope carries it (`start.panel_seat`, the taken route's `panel_primary`), at `ClassInterface` (6)
+    since a seat is a role's start (#649; the seat itself needs `PanelSeatInterface`, 5): a target below it refuses it
+    before reading it (placement then moves on: nothing ran there), never ignores it; a
     `--panel-vendor` word in a forwarded start is refused. The target checks the seat again before anything is made:
     a review-class role, a routed start with no explicit flag and no `--resume`, its authors, `1 <= panel_primary <=
     index <= of` and a pin (`--route <index>`, or `--no-fallback` at the primary) with no skip, never a same-vendor
@@ -888,7 +889,8 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     failed entry is no longer the route the seat ran on (its harness, model and effort; a chain too short to have it),
     is refused before the close (close it and start a new seat with `--panel-vendor V`). Its quota outcome names both.
     A seat on another machine restarts there, on its pointer's exact target (#686), by the chain here; that machine's
-    status must say it speaks `PanelSeatInterface` (5) or newer, else the reroute is refused before the close (sync it).
+    status must say it speaks `PanelSeatInterface` (5) or newer, and as for any role lane `ClassInterface` (6), else the
+    reroute is refused before the close (sync it).
   - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
     same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
     vendor asked for, with the seats that were unavailable or blocked.
@@ -968,7 +970,7 @@ The roles of the [example table](../tools/loomux/routing.example.toml):
 | Role | What the lane does |
 |---|---|
 | `patch`, `dev`, `deep` | code, docs and the tests of its change in its own worktree, within its write scope: the [write tiers](#choosing-a-write-role) |
-| `writer` | an alias of `dev`, for callers that still name it: prefer `dev` |
+| `writer` | an alias of `dev`, for callers that still name it: prefer `dev` (no built-in role since #649) |
 | `review` | a read-only review in its own pinned worktree (`--read-only`, `--wt-branch review/<slug> --base <sha>`) |
 | `ops` | gates, suite reruns, read-only checks, benchmarks, cleanup surveys, failure triage: evidence, never decisions |
 | `coordinator` | a [coordinator lane](#coordinator-lanes) |
@@ -980,32 +982,39 @@ Roles are routing-table data (#415): every `[roles.<name>]` of the machine's tab
 `[a-z][a-z0-9-]*`, never a harness's: `lane quota mark <role|key>` must tell them apart), so a machine can define,
 say, `engineer`, `builder`, `editor`, `audit`, `research` and `ops`. Each declares `class` and an optional one-line
 `about`; `lane route` (no argument) lists the roles with both, and `lane route --summary` prints that list alone, grouped
-by class (`coordinator`, `write`, `read`, `review`, `advise`, in that order), with `coordinator` and `advisor` as
+by class (`coordinate`, `write`, `read`, `review`, `advise`, in that order), with `coordinator` and `advisor` as
 explicit-only lines when the table does not declare them (`lane route <role> --summary`: that role's line; without a table: those two and `no write tiers
 configured`; `--summary --json` is refused, `--json` has both fields already). `lane brief` writes `Role: <name>
 (<class>)` in the header and the `about` on its own line, `Role about: <about>` (none: no line). The code keys its
-behavior on the class, never on a role's name:
+behavior on the class, never on a role's name. Classes are verbs (#649); roles are job labels:
 
 | Class | What lane does with a role of it |
 |---|---|
 | `write` | a writer: its worktree writes; its routes' vendors are what every review-class chain must cover |
-| `read` | read-only work, as `ops` |
+| `read` | read-only work, as the example's `ops` |
 | `review` | everything said of `review` here: its chain only (#370), `--for`/`--author` required, the authors' vendor skipped or refused, a chain told apart by vendor, the coverage check, the authors kept on `reroute` (#415); each such role with its own chain and `[[billing.listed]]` entries |
-| `coordinator` | a [coordinator lane](#coordinator-lanes): explicit `--kind`/`--model`/`--effort` without a route, the nesting rules |
+| `coordinate` | a [coordinator lane](#coordinator-lanes): explicit `--kind`/`--model`/`--effort` without a route, the nesting rules |
 | `advise` | an [advisor lane](#advisors): explicit `--kind`/`--model`/`--effort` without a route, never placed unasked, its own brief and checkpoint kinds; no review route, no vendor to cover |
 
-- **Compatibility.** The built-in names keep working with no `class` key: `writer` is `write`, `review` `review`, `ops`
-  `read`, `coordinator` `coordinator`, `advisor` `advise`, so a table written before classes loads unchanged; without a table they are the
-  roles there are (today's behavior). A lane recorded before classes takes its class from these defaults; a new record
-  stores it (`role_class`), and a forwarded start carries it to the machine it runs on.
-- **Anchors.** Contracts, hooks and tests name three roles: `coordinator` is of class `coordinator` and the only role of
-  it, `advisor` likewise of class `advise`, and `review`, when present, is of class `review`. A table that breaks any of them, names an unknown class, gives
-  another role no class, or an `about` that is no one-line string is refused when it loads.
-- **`--role <name>`** takes a role the table declares, or an explicit-only anchor (`coordinator`, `advisor`) it does not;
-  any other name, an undeclared `writer`, `review` or `ops` included, is refused before anything is created, listing the
+- **Every role declares its class** (#649): `class = "<class>"` in each `[roles.<name>]`, a route chain's role included
+  (`[roles.review]` with `class = "review"` beside its `[[roles.review.routes]]`). A record stores it (`role_class`),
+  a forwarded start carries it to the machine it runs on, and a start's usage row logs it.
+- **Protected roles.** Contracts, hooks and tests name three roles, built in and bound to their class: `coordinator`
+  is class `coordinate`, `review` class `review`, `advisor` class `advise`. The binding is one way: another role may
+  take any class, `coordinate` and `advise` included. `writer` and `ops` are no longer built in; a table may keep
+  routing them as ordinary roles (`class = "write"`, `class = "read"`). A table that breaks a binding, names an unknown
+  class (the spelling before #649, `class = "coordinator"`, is refused with its fix), gives a role no class, or an
+  `about` that is no one-line string is refused when it loads.
+- **Live records are read strictly** (#649): a lane's class is its `role_class` when that is a class its role may
+  take, else, when it names none, its protected role's (a lane recorded before classes); any other value, the old
+  spelling included, or a class without a role, is no class: nothing keyed on the class applies, and `lane status`
+  shows the class null with a warning naming the value (reporting only). Archives, pending pointers and the usage log
+  are read as they were written and never rewritten.
+- **`--role <name>`** takes a role the table declares, or an explicit-only protected role (`coordinator`, `advisor`)
+  it does not; any other name, an undeclared `review` included, is refused before anything is created, listing the
   declared roles with their class and `about` (#643). `lane route <role>` and `lane quota mark <role>` know the same
-  roles. Without a table the built-in names are known and a start says that it needs one. `[[billing.listed]]` may still
-  name a built-in role the table does not declare.
+  roles. Without a table the protected roles are known and a start says that it needs one. `[[billing.listed]]` may
+  still name a protected role the table does not declare.
 - **A role's `about` is descriptive only** and authorizes nothing. A start records it as the table has it then
   (`role_about`, one line of at most 300 characters), so a later edit of the table does not change a lane's brief, and a
   `reroute` resends the brief file it had. A start on another machine carries the caller's text, which is what its brief
@@ -1036,6 +1045,26 @@ triage (a "flake" counts once the coordinator confirms it), issue drafts in the 
 infrastructure and docs, never a behavioral change's tests. Never: syncs, installs, services, removals, Docker, kube,
 watching lanes, contracts, skills, hooks, auth code, product logic, pins, merge, finish, force. One-shot; `RESULT:
 BLOCKED` on a decision or an unexpected state.
+
+### Migrating to class verbs
+
+One cutover (#649, owner 2027-01-01), on every machine at once in a quiet window:
+
+1. **Close every lane first**, on every machine (`lane status --all` empty). A live record written before the cutover
+   names class `coordinator`, which the new `lane` reads as no class: such a lane would lose its coordinator-lane
+   behavior (its nesting, its stop guard) until closed. This is acceptable only because no lane is live at the switch.
+2. **Edit the routing table** (the overlay's, or the machine's own `routing.toml`): every `[roles.<name>]` declares
+   `class`, a chain-only role too (add `[roles.review]` with `class = "review"` beside `[[roles.review.routes]]`);
+   `class = "coordinator"` becomes `class = "coordinate"`; a `[roles.writer]` or `[roles.ops]` you keep declares
+   `class = "write"` or `class = "read"`. The new `lane` refuses any other table, naming the file, the role and the fix
+   (`lane route --json` on a copy checks it first).
+3. **Sync every machine together** (`installer/sync install --yes`): a start carrying a role needs interface 6
+   (`ClassInterface`) on both machines and is refused with exit 69 by, or from, a machine below it, while roleless
+   starts, status, read and stream keep working. `lane version --machine M` says `class_verbs` on each machine.
+
+Rollback: reinstall the previous main from a Worktrunk worktree with the matching overlay and Pi cohort, the table's
+classes set back to `coordinator` with the lanes closed again. History (archives, events.jsonl) is byte for byte as
+written, before and after.
 
 ### Choosing a write role
 
@@ -1446,8 +1475,8 @@ payload: `env-files`' wt-env request, never written to a file there); its last l
 the trailer, carries the exit code and the caller's record changes, matched by a nonce (the target binds every
 answer written once it read the envelope, refusals included, #650). A start (and the resolution of a pending one),
 `lane locate` and `lane clone` need interface 3 on both machines; an `env-files`, placement's probe, and a start
-carrying a base bundle or holders of its branch, interface 4; a start carrying a review panel seat, interface 5; every
-other command is sent as interface 2, which a target still serves, so a machine one version behind keeps answering
+carrying a base bundle or holders of its branch, interface 4; a start carrying a review panel seat, interface 5; a
+start carrying a role, interface 6 (#649); every other command is sent as interface 2, which a target still serves, so a machine one version behind keeps answering
 for the lanes it runs ([Cutover](#cutover)). `lane version [--machine M]` says which interface a machine speaks
 ([loomux.md](loomux.md#forwarding-interfaces-and-lane-version)).
 
@@ -1672,6 +1701,16 @@ on 4 is refused there before it is read ("box2 speaks forwarding interface 4, th
 on box2"; a placed seat moves on to the next machine; a seat's reroute asks first and is refused before its close,
 #686), and a machine on 5 refuses a seat sent at 4 or below as forged. Check
 each machine with `lane version --machine M` before relying on seats there.
+
+**Interface 6 (#649, role classes as verbs).** Every start carrying a role (and so every seat) is sent at 6, its
+class a verb (`coordinate`, `write`, `read`, `review`, `advise`); a start without a role stays at 3, and every other
+command at its own floor, so status, read and stream keep working across the cutover. A role start to a machine
+below 6 is refused with exit 69 ("box2 speaks forwarding interface 5, and a start with a role (class write) needs 6
+on both machines (role classes as verbs, #649): sync the mux component on box2"; a placed start moves on, nothing
+having run there), never sent again at an older interface with an older class; a machine on 6 refuses a role start
+sent at 5 or below before it reads it, as an interface gap that names the machine to sync. A role lane's reroute asks
+first and is refused before its close by a machine below 6 (exit 69). [Migrating to class verbs](#migrating-to-class-verbs)
+is the cutover.
 
 **Interface 4 (#407, a base's bundle).** A start carrying no base bundle and no holders is still sent at interface 3,
 so machines on 3 and 4 start lanes on each other as before. A start whose base travels in a bundle needs 4 on both machines: the
@@ -1927,7 +1966,8 @@ unread` and `not told yet:` from them.
 `events.jsonl` in each machine's lane state directory (rotated once to `events.jsonl.1`) has one JSON line per start,
 send, armed wait or watch, delivered outcome and close of a lane there (time, target, send ID, caller, outcome, result
 digest, checkpoint kind, delivery latency, `forced`; a start's `role`, none without `--role`, and `generation`, the
-lane's start identity, #643), never a body, brief or prompt: evidence, not authority. Run this on the lane's machine
+lane's start identity, #643; its `role_class`, #649, absent from the rows written before), never a body, brief or
+prompt: evidence, not authority. Run this on the lane's machine
 (`ssh <machine>` for a `--machine` lane); times are UTC.
 
 ```sh

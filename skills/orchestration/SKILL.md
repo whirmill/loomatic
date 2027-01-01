@@ -31,8 +31,8 @@ a lane's start record names.
   `lane start` hydrates nothing: if a lane needs development `.env` files, run `wt-env hydrate` in its worktree
   (`wt-env push --machine <label>` sends them elsewhere).
 - `start` refuses a taken name or `--wt-branch` worktree, a branch another machine holds, a machine at its lane cap
-  (`--force` lifts only the cap). Only a `--role coordinator` lane starts lanes. Read `lane-heavy status` before
-  opening lanes.
+  (`--force` lifts only the cap). Only a coordinate-class lane (`--role coordinator`) starts lanes. Read `lane-heavy
+  status` before opening lanes.
 - Advisors: `lane help advisor`.
 
 ## Machines
