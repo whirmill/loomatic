@@ -179,7 +179,7 @@ func reconcileIntents(lane, dropID string) (int, error) {
 		return 0, Fail("--drop-intent %s is no intent id; nothing removed", jsonvalue.Quote(dropID))
 	}
 	live := StartRecord(lane)
-	left, dropped := 0, false
+	left, dropped, dropFailed := 0, false, ""
 	for _, item := range intents {
 		record := item.record
 		if record == nil {
@@ -193,9 +193,10 @@ func reconcileIntents(lane, dropID string) (int, error) {
 		}
 		if id == dropID {
 			dropped = true
-			if err := removeIntent(item); err != "" {
-				say("could not be removed (%s); kept", err)
+			if why := removeIntent(item); why != "" {
+				say("could not be removed (%s); kept", why)
 				left++
+				dropFailed = why
 				continue
 			}
 			say("dropped as asked; its worktree, if any, is left as it is")
@@ -221,12 +222,19 @@ func reconcileIntents(lane, dropID string) (int, error) {
 				there, path = true, found
 			}
 		}
-		if live != nil && path != "" && realpath(live.Str("cwd")) == realpath(path) { // its path recorded or found
-			if removeIntent(item) == "" {
-				say("resolved: the checkout is the live lane %s's (pane %s); dropped", lane,
-					jsonvalue.Str(live.Value("pane_id")))
+		// Only a readable record naming its pane and its checkout proves the live lane's: an empty or unreadable one
+		// names no checkout (and realpath("") would be the caller's own directory).
+		if liveCwd, _ := live.Value("cwd").(string); path != "" && liveCwd != "" && live.Truthy("pane_id") &&
+			realpath(liveCwd) == realpath(path) { // its path recorded or found
+			pane := jsonvalue.Str(live.Value("pane_id"))
+			if why := removeIntent(item); why != "" {
+				say("the checkout is the live lane %s's (pane %s), but the intent could not be removed (%s): leave the "+
+					"worktree as it is; %s cleanup %s --drop-intent %s once it can be; kept", lane, pane, why, Tool, lane, id)
+				left++
 				continue
 			}
+			say("resolved: the checkout is the live lane %s's (pane %s); dropped", lane, pane)
+			continue
 		}
 		if path != "" && !there {
 			// Only a proven absence drops it: a path that cannot be looked at (permission, I/O) may still hold work.
@@ -247,10 +255,14 @@ func reconcileIntents(lane, dropID string) (int, error) {
 			}
 		}
 		if !there && (path != "" || (repo != "" && branch != "")) {
-			if removeIntent(item) == "" {
-				say("resolved: no checkout of it is there; dropped")
+			if why := removeIntent(item); why != "" {
+				say("no checkout of it is there, but the intent could not be removed (%s): %s cleanup %s --drop-intent %s "+
+					"once it can be; kept", why, Tool, lane, id)
+				left++
 				continue
 			}
+			say("resolved: no checkout of it is there; dropped")
+			continue
 		}
 		if there {
 			say("its worktree %s is there: check it (git -C %s status), keep or remove it yourself (wt remove), then "+
@@ -263,6 +275,9 @@ func reconcileIntents(lane, dropID string) (int, error) {
 	}
 	if dropID != "" && !dropped {
 		return left, Fail("%s has no checkout intent %s here; nothing removed", lane, dropID)
+	}
+	if dropFailed != "" { // an explicit drop that did not happen fails the command (the intent is kept)
+		return left, Fail("%s: its checkout intent %s could not be removed (%s); kept", lane, dropID, dropFailed)
 	}
 	return left, nil
 }
