@@ -204,6 +204,17 @@ function stopOf(reason: unknown): { stop: "stop" | "length" | "error" | "aborted
 	return { stop: "stop", note: reason === undefined ? undefined : `agy ended the turn: ${String(reason)}` };
 }
 
+/** agy's own error line: `⚠ <STATUS> (code <n>): <message>`, or its quota error as agy words it. */
+const AGY_ERROR = /^\u26a0\ufe0f?\s*([A-Z][A-Z_]+ \(code \d+\):.*|Individual quota reached\b.*)$/;
+
+/** The error agy ended the turn with, from the text it sent last (since its last step or thought), or undefined: agy
+ * reports a model request that failed after its own retries as such a line, then ends the turn with `end_turn` (#648:
+ * the turn looked done and the lane settled without a failure). Only the last line counts, and only when it is that
+ * error whole: an answer that quotes one within a line, or goes on after it, is an answer. */
+export function agyError(text: string): string | undefined {
+	return AGY_ERROR.exec(text.trimEnd().split("\n").at(-1)?.trim() ?? "")?.[1];
+}
+
 /** ACP usage as Pi's (no cost: a subscription). */
 function usageOf(usage: any) {
 	const result = zeroUsage();
@@ -483,16 +494,22 @@ export class AgyAcpProvider {
 		if (opened.note) line(opened.note);
 
 		const steps = new Map<string, string>();
+		let lastText = ""; // agy's message text since its last step or thought
 		this.updateHandlers.set(sessionId, (update) => {
 			const chunk = update?.content;
 			switch (update?.sessionUpdate) {
 				case "agent_message_chunk":
-					if (chunk?.type === "text") emit("text", String(chunk.text ?? ""));
+					if (chunk?.type === "text") {
+						lastText += String(chunk.text ?? "");
+						emit("text", String(chunk.text ?? ""));
+					}
 					break;
 				case "agent_thought_chunk":
+					lastText = "";
 					if (chunk?.type === "text") emit("thinking", String(chunk.text ?? ""));
 					break;
 				case "tool_call": {
+					lastText = "";
 					const shown = stepLine(update);
 					if (update.toolCallId) steps.set(update.toolCallId, shown);
 					line(shown);
@@ -548,6 +565,7 @@ export class AgyAcpProvider {
 			if (!client.alive) await this.drop(client);
 		}
 		const mapped = stopOf(result?.stopReason);
+		const failed = mapped.stop === "stop" || mapped.stop === "length" ? agyError(lastText) : undefined;
 		if (mapped.note && mapped.stop !== "error") line(mapped.note);
 		close();
 		output.usage = usageOf(result?.usage);
@@ -560,9 +578,9 @@ export class AgyAcpProvider {
 			output.stopReason = "aborted";
 			output.errorMessage = "cancelled";
 			stream.push({ type: "error", reason: "aborted", error: output });
-		} else if (mapped.stop === "error") {
+		} else if (mapped.stop === "error" || failed) {
 			output.stopReason = "error";
-			output.errorMessage = mapped.note;
+			output.errorMessage = failed ?? mapped.note;
 			stream.push({ type: "error", reason: "error", error: output });
 		} else {
 			output.stopReason = mapped.stop;

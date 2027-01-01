@@ -69,7 +69,12 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
   turn's setup (agy's start and `initialize`, `session/new` or `session/resume`, the model) is under the same cancel
   and limit: a cancel, a setup agy does not answer within the limit, or a failed setup ends agy before the turn ends
   (an `initialize` refused for the login names the sign-in below).
-- agy's own error is the turn's error message (its quota message too), so lane's quota detector reads it (below).
+- agy's own error is the turn's error message (its quota message too), so lane's quota detector reads it (below). agy
+  reports a model request that failed after its own retries as text, `⚠ <STATUS> (code <n>): <message>`, and ends the
+  turn normally (`end_turn`): a turn whose last line is such an error (or `⚠ Individual quota reached...`) fails with
+  it, never counts as done. In a lane, pi-loomatic-core then writes the
+  [failure record](orchestration.md#more-openai-subscriptions-on-pi-644) with agy's status as its code:
+  `RESOURCE_EXHAUSTED` is a throttle, so it sets no quota marker and holds no route.
 - Pi's own compaction is cancelled while an `agy-acp` model is active (agy compacts its own conversation), and Pi's
   idle cache warming is never sent.
 - Permission requests agy still makes (the lane guard's `ask` and agy's own prompts): in a delegated lane the first
@@ -106,7 +111,16 @@ agy-acp/<id>`):
   is agy's, `agy usage --json` for the route's agy model, and its group's limits are set on every agy and
   `agy-acp` route of that group in the table (the same agy and login: [orchestration](orchestration.md)).
 
-## Pilot (not done yet)
+## Pilot (blocked)
+
+The pilot is blocked: the provider refuses requests whose system prompt names another harness (observed 2027-01-01, agy
+1.6.1, #648). It answers `429 RESOURCE_EXHAUSTED` to each of them, with quota available. In one-line prompts on fresh
+private dirs, the same login, model and settings succeeded without an appended system prompt and with 30 KB of neutral
+text appended, and failed with Pi's system prompt or its opening sentence alone ("You are a coding assistant running
+inside pi, a coding agent harness..."). The server gives no reason beyond the 429; that it is a restriction on other
+harnesses is our reading. There is no workaround, by design: the package does not shorten, reword or hide Pi's system
+prompt to get past a provider's refusal (coordinator decision, 2027-01-01). No route uses `agy-acp`; `--kind agy`
+stays. The pilot resumes only if the provider accepts such requests. Its plan, unchanged:
 
 Two to three days of directed scenarios on both machines (Linux included), on review lanes on `agy-acp/*` compared with
 `--kind agy` on the same commits: long turns, cancellation and resume, a message during a turn, a resume more than 24 h
