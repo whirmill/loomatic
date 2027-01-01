@@ -875,8 +875,10 @@ Every behavioral change ships a test that fails without it ([principle 8](princi
     seat: never the cross-vendor review`; `lane status`, the brief and `lane result` repeat them. The record always has
     `route` (`index`, `of`, `skipped`, `by` when pinned, `panel_primary`) and `panel_seat: {vendor, same_vendor}`, which
     `lane status --json` shows.
-  - *Restart:* `lane reroute` refuses a seat, and its quota outcome says so: close it and start a new seat with
-    `--panel-vendor V`.
+  - *Restart:* `lane reroute` restarts a seat as a seat of its vendor (#651): on V's subscription routes after the one
+    it failed on (`--route N` names any of them, pinned), its seat recorded again; none left after it, or a chain whose
+    failed entry is no longer the route the seat ran on (its harness, model and effort; a chain too short to have it),
+    is refused before the close (close it and start a new seat with `--panel-vendor V`). Its quota outcome names both.
   - *What it counts for:* a completed seat of a vendor outside all the author vendors is an independent review; a
     same-vendor one never is ([principle 8](principles.md#8-tested-changes-and-cross-vendor-review)). Report every
     vendor asked for, with the seats that were unavailable or blocked.
@@ -915,6 +917,12 @@ origin/develop`); each plan stage reaches `main` with one `develop -> main` prom
   macOS runs on the free `macos-latest` only, never a larger (paid) runner. `on-demand-rerun` reruns jobs no runner
   acquired, never a test failure ([validation](bootstrap.md#validation)).
 - **After a promotion** `verify --changed` runs on `main`; a failure stops the next promotion.
+  `forge-task finish` has already fast-forwarded `develop` (the remote branch, then its worktree when clean) to the
+  promotion merge: without it the next promotion's head lacks `main`'s tip and the `[[expected_jobs]]` check refuses it.
+  The push is leased to the tip it read, so a `develop` moved or deleted meanwhile is neither rewritten nor recreated.
+  When its `Develop` line says it left something as it is (`develop` moved, the push was refused, the worktree is not
+  clean, no longer on `develop` or could not be looked for), do the manual step that line prints before the next
+  promotion.
 
 Pending, skipped or failed CI is never passing.
 
@@ -993,12 +1001,14 @@ behavior on the class, never on a role's name:
   `reroute` resends the brief file it had. A start on another machine carries the caller's text, which is what its brief
   there shows, whatever that machine's table says or lacks; a machine whose `lane` is older ignores the field, and its
   briefs name the role and class alone.
-- **Rollout of new roles** (gated): ship the binary to every machine first (`installer/sync install`), check each
-  with `lane route` (the new binary lists the roles with their classes), then sync the overlay's table and check each
-  new role with `lane route <role>`. `installer/sync` validates an overlay `routing.toml` with the
-  machine's installed `lane` before anything is written (it runs `lane route --json` on the overlay's table), so a
-  table using roles that machine's `lane` does not know fails the sync instead of half-applying. Rollback: the
-  overlay first, then the binary.
+- **Rollout of new roles, classes or keys** (gated): on each machine one `installer/sync install` brings the binary, the
+  matching Pi packages and the overlay's table, in that order. Before anything changes the `lane` that will be in effect
+  (the one being installed, or one the run leaves in place) loads the table that would be, the overlay's or the
+  machine's own (`lane route --json` on a copy), so a table it does not know stops the install instead of half-applying;
+  a cold explicit install first fetches only what that check needs
+  ([the order, its refusals and this exception](bootstrap.md#loomux-pi-and-the-routing-table)). Then check each new
+  role with `lane route <role>`. The overlay is shared: change its table once the checkout every machine installs from has the binary
+  that knows it, since a machine still on an older checkout refuses it. Rollback: the overlay first, then the binary.
 
 ```sh
 lane start <slug> --role dev --cwd <repo> --wt-branch <type>/<slug>
@@ -1115,7 +1125,8 @@ openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)
   `usage_not_included` (the plan lacks the model) holds that route alone until cleared, never the account's other
   models. Every hold is per route (`pi/<provider>/<model>`).
 - Rollout, in this order: (1) the promoted binary and the matching Pi package on every host (required: an older
-  `lane` refuses the new `[billing]` keys, and the installer's routing check stops that host's sync); (2) the owner
+  `lane` refuses the new `[billing]` keys; the installer checks the table with the `lane` it installs and writes it
+  [last](bootstrap.md#loomux-pi-and-the-routing-table), so a host whose checkout is older stops its sync); (2) the owner
   signs in on each host inside an interactive Pi session with pi-loomatic-core loaded: `/login openai-codex-alt`, and
   `/login openai` choosing "Sign in with ChatGPT" (over SSH, the manual or device path); (3) a two-turn tool-call
   spike on the alias, over WebSocket and with `transport: "sse"`; (4) the overlay with the new keys, checked on a
@@ -1278,8 +1289,25 @@ effort = "high"
   moves a working lane, then closes it, starts the same name, cwd, worktree and machine from the next entry (or `--route
   N`) and resends the brief with a note (kept as `brief_note` until a new brief; a writer is told its worktree is kept).
   The brief's result file must not exist yet: move it aside first. It arms no wait: arm the printed one. A lane on its
-  last entry gets no reroute: the next route is the coordinator's choice. Nor does a panel seat (#645): close it and
-  start a new one.
+  last entry gets no reroute: the next route is the coordinator's choice. A panel seat restarts as a seat of its vendor
+  ([tests and review](#tests-and-review), the panel seat).
+- **A reroute is bound (#651)** to what it read, every check before the close:
+  - *Where:* a lane here restarts here (`--local`: placement never decides it); a lane on another machine restarts
+    only on its exact recorded target (its pointer's machine, backend and SSH target): a machine that now resolves to
+    another target is refused (close it and start it again yourself). That machine must answer its status, and say it
+    is not paused: a remote pause there, a status that fails (a nonzero exit, even with its trailer, or output that is
+    not its status rows; `--reason` does not lift it), or a machine older than #651 that says nothing of its pause
+    (sync it) is refused, as its restart would be refused there after the close.
+  - *Class:* a role redeclared with another class since the lane started is refused (a lane is never restarted as
+    another class); the start checks it again after the close, on the class of the plan it runs (a table whose class
+    changed between the start's reads of it refuses any start: run it again).
+  - *Close and resend:* the close takes only the instance the reroute read (its pane and generation, and its machine
+    for a lane there): a lane closed and started again under the name meanwhile, here or as a start forwarded to another
+    machine (its pending pointer is never resolved by a bound close), is left alone and nothing is restarted. The brief is resent only to the instance the restart made (bound to its new generation), under the
+    lane's start/close claim; a name that is another instance by then is refused, nothing sent. Ordinary `lane close`
+    and `lane send` keep acting on whatever the name records when they run; a close or send forwarded to another
+    machine acts only on the instance its pointer binds, checked there again at the point of the close or the
+    submission ([bound operations](loomux.md#bound-operations)).
 
 ## 8. Coordinators
 
@@ -1560,6 +1588,20 @@ nothing it made there is lost when it closes or reroutes (#407).
   that matches none and a lane still running here exit 1, and so does a record of the lane, or a left-behind record, that
   cannot be read: the refusal names the file.
   Refused inside a worker lane. A machine without `lane cleanup` refuses it (sync it).
+- **Retained-checkout intents (#651).** A start with `--wt-branch` writes, before it makes anything, an intent under
+  `<state dir>/.checkouts/<lane>/<start id>.json` (lane, start id, machine, repository, branch; the worktree's path
+  once made). The start id is one per `lane start` (its route walk's attempts share it), a forwarded start's nonce on
+  the target. The start prints `checkout intent <id>: written before its worktree is made` and resolves it: a lane
+  that runs (or whose record stays, its start not over) supersedes it and the file goes; a failure after the worktree
+  was made marks it `retained` (the worktree is kept, and the start says so); a failure before any checkout drops an
+  intent the same attempt wrote. A start cut short (killed, an unwritable update) leaves it `unknown`. The state only
+  moves forward: a later attempt that touches nothing never downgrades a `retained` or `unknown` intent. A forwarded
+  start's trailer carries it (`checkout_intent`). `lane cleanup <lane>` reconciles this machine's intents of the lane
+  first: one whose checkout (its path, or its branch's worktree git finds) is the live lane's, or is provably not there
+  (its path gone, or no worktree of its branch in its repository; a path that cannot be looked at, for a permission or
+  I/O error, is no proof), is dropped; the others are reported, with the worktree found, and kept until `lane cleanup
+  <lane> --drop-intent <id>` after you checked it (the worktree itself is never touched). With no
+  left-behind record of the lane it stops there, exit 0.
 
 ### Cutover
 
@@ -1650,7 +1692,8 @@ start's, and this machine's `[billing]` is checked before anything is forwarded.
   origin at that clone, an interface below 4, no answer) created nothing: the next machine of the order is tried.
 - **A placed writer** works in its worktree on that machine; its commits come back only with `lane fetch <lane>`
   (fast-forward only, [results back](#results-back-and-left-behind-records)); its close leaves a left-behind record
-  that holds the branch there. `lane reroute` restarts it on its own machine (`--machine`, no placement and no probe),
+  that holds the branch there. `lane reroute` restarts it on its own machine's exact recorded target (no placement and
+  no probe; a machine that now resolves to another target, or is paused there, is refused before the close, #651),
   in its kept worktree and branch, whose pointer replaces the close's record and keeps its `PLACEMENT:` record and
   origin. This machine's `[billing]` decides its routes as at its placed start: the route the restart takes first,
   refused here, is refused before the close, and each route forwarded is checked here first, whatever that machine's

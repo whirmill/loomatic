@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -86,6 +87,9 @@ func IsolatedEnvironment(root, configSource string, environ []string) ([]string,
 			return nil, err
 		}
 	}
+	if err := os.MkdirAll(filepath.Join(root, "runtime"), 0o700); err != nil {
+		return nil, err
+	}
 	target := filepath.Join(configHome, "nvim")
 	if _, err := os.Lstat(target); err == nil {
 		return nil, &os.PathError{Op: "mkdir", Path: target, Err: os.ErrExist}
@@ -93,9 +97,19 @@ func IsolatedEnvironment(root, configSource string, environ []string) ([]string,
 	if err := bsync.CopyTree(configSource, target); err != nil {
 		return nil, err
 	}
-	return append(append([]string{}, environ...), "HOME="+filepath.Join(root, "home"), "XDG_CONFIG_HOME="+configHome,
+	env := append([]string{}, environ...)
+	// rustup's proxies (rust-analyzer, cargo) find their toolchains under the real HOME; keep those homes when the
+	// environment names none, or the isolated HOME hides every toolchain and rust_analyzer never attaches.
+	if realHome, ok := lookup(environ, "HOME"); ok && realHome != "" {
+		for name, dir := range map[string]string{"RUSTUP_HOME": ".rustup", "CARGO_HOME": ".cargo"} {
+			if _, set := lookup(environ, name); !set {
+				env = append(env, name+"="+filepath.Join(realHome, dir))
+			}
+		}
+	}
+	return append(env, "HOME="+filepath.Join(root, "home"), "XDG_CONFIG_HOME="+configHome,
 		"XDG_DATA_HOME="+filepath.Join(root, "data"), "XDG_STATE_HOME="+filepath.Join(root, "state"),
-		"XDG_CACHE_HOME="+filepath.Join(root, "cache")), nil
+		"XDG_CACHE_HOME="+filepath.Join(root, "cache"), "XDG_RUNTIME_DIR="+filepath.Join(root, "runtime")), nil
 }
 
 // ToolProblem is what keeps a toolchain entry from being usable on PATH ("": it is).
@@ -265,10 +279,27 @@ func execute(root, home string, xdgGiven bool, xdgRoot string, live, dryRun bool
 	if xdgGiven {
 		return runIsolated(resolve(xdgRoot))
 	}
-	directory, err := os.MkdirTemp("", "loomatic-nvim-xdg-")
+	tempParent := ""
+	if runtime.GOOS == "darwin" {
+		// postgres-language-server puts its Unix socket under HOME/Library/Caches. macOS's long per-user
+		// TMPDIR makes that exceed SUN_LEN (104). A short, private root keeps HOME isolated and the socket usable.
+		tempParent = "/tmp"
+	}
+	directory, err := os.MkdirTemp(tempParent, "lnvim-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(directory)
 	return runIsolated(directory)
+}
+
+// lookup is the last value of name in environ (as the kernel's getenv sees a repeated entry).
+func lookup(environ []string, name string) (string, bool) {
+	value, found := "", false
+	for _, entry := range environ {
+		if key, v, ok := strings.Cut(entry, "="); ok && key == name {
+			value, found = v, true
+		}
+	}
+	return value, found
 }

@@ -41,6 +41,14 @@ type StartArgs struct {
 	AdmissionDown                           []string
 	OwnPane                                 *jsonvalue.Object // the pane a start here runs in (nil: none, or a forwarded start)
 	ModelShown                              string            // Model's display name, as its CLI's login check listed it (agy; "" for none)
+	// A reroute's bindings (#651): the exact target a lane there restarts on (nil: Resolve --machine), the class it
+	// started with ("" for none bound), and the new instance its start made (BoundIdentity; set by the start).
+	BoundTarget *Target
+	BoundClass  string
+	Started     *jsonvalue.Object
+	// StartID names this start's retained-checkout intent (#651): a forwarded start's nonce, else one per `lane start`,
+	// shared by the attempts of its walk.
+	StartID string
 }
 
 // AgentArgs are the harness's arguments: full access, the kind's lane arguments, model and effort; agy's session
@@ -414,6 +422,9 @@ func RoutedCheck(args *StartArgs, check func(*StartArgs) (CheckAnswer, error), r
 	var skipped []skip
 	order := plan.WalkOrder()
 	for index, why := range plan.FirstWhys {
+		if plan.Panel != nil && !slices.Contains(plan.Panel.Candidates, index) {
+			continue // a seat's walk never had another vendor's entry to skip (#651)
+		}
 		if !slices.Contains(order, index) { // an earlier same-vendor fallback a reroute walks again (#415)
 			skipped = append(skipped, skip{plan.Routes[index], why})
 		}
@@ -809,6 +820,9 @@ func OwnerFacingRefusal(args *StartArgs) string {
 // envelope names and, without --workspace, the lane opens in the session or workspace labeled like the
 // coordinator's).
 func Start(args *StartArgs) (int, error) {
+	if args.StartID == "" {
+		args.StartID = startIDOf(args)
+	}
 	record := StatePath(args.Name, ".lane")
 	if err := os.MkdirAll(StateDir(), 0o777); err != nil {
 		return 0, err
@@ -1040,6 +1054,8 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		return isReservation(record, reservation) || (data != nil && SameIdentity(StartRecord(args.Name), data))
 	}
 	trust := ""
+	// The start's retained-checkout intent (#651): written before anything is made, resolved below.
+	intentWritten, intentFresh, touched, treeMade := false, false, false, false
 	defer func() {
 		recovered := recover()
 		if recovered != nil || failure != nil {
@@ -1058,6 +1074,10 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 					return nil
 				})
 			}
+		}
+		if intentWritten {
+			resolveIntent(args, data, started, recovered != nil || failure != nil, intentFresh, touched, treeMade,
+				cwd)
 		}
 		closeClaims()
 		if started && args.Announce != nil {
@@ -1112,6 +1132,19 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			return up, err
 		}
 	}
+	if args.WtBranch != "" && args.StartID != "" { // before the first effect that may retain a checkout (#651)
+		_, existed, err := noteIntent(args.Name, args.StartID, intentUnknown, jsonvalue.NewObject("branch",
+			args.WtBranch, "repo", cwd))
+		if err != nil {
+			return up, Fail("%s: its retained-checkout intent could not be written (%s): nothing was made",
+				args.Name, strings.TrimSuffix(errText(err), "."))
+		}
+		intentWritten, intentFresh = true, !existed
+		if !existed {
+			fmt.Fprintf(stdout, "checkout intent %s: written before its worktree is made (%s cleanup %s reconciles "+
+				"what a start cut short leaves)\n", args.StartID, Tool, args.Name)
+		}
+	}
 	StartTouched = true // from here on a failure may leave a session, a worktree or a pane behind
 	workspace := args.Workspace
 	var created *jsonvalue.Object
@@ -1142,6 +1175,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 		fmt.Fprintln(stdout, LaneFreshMain(cwd, args.Name, rootPane))
 	}
 	if args.WtBranch != "" {
+		touched = true
 		tree, err := MakeWorktree(cwd, args.WtBranch, args.Base)
 		if err != nil {
 			return up, err
@@ -1154,6 +1188,13 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			return up, Fail("worktree for %s: %s", args.WtBranch, why)
 		}
 		cwd = jsonvalue.Str(tree.Value("path"))
+		treeMade = true
+		if intentWritten {
+			if _, _, err := noteIntent(args.Name, args.StartID, "", jsonvalue.NewObject("path", cwd, "action",
+				tree.Value("action"))); err != nil {
+				return up, err
+			}
+		}
 		releaseBase() // the branch holds the base commit now: its private bundle ref goes (#407)
 		line := fmt.Sprintf("worktree: %s %s at %s", jsonvalue.Str(tree.Value("action")), jsonvalue.Str(tree.Value("branch")), cwd)
 		if tree.Truthy("base") {
@@ -1267,7 +1308,11 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			if !isReservation(record, reservation) {
 				return Fail("%s: start reservation changed; stopped without replacing it", args.Name)
 			}
-			return writeJSON(record, data.Copy().Set("starting", true))
+			if err := writeJSON(record, data.Copy().Set("starting", true)); err != nil {
+				return err
+			}
+			args.Started = BoundIdentity(data) // the instance this start made: a reroute's resend is bound to it (#651)
+			return nil
 		})
 	}
 	if args.Class == ClassAdvise && args.OwnPane != nil {
@@ -1519,8 +1564,11 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if reason := recorded(); reason != "" {
 		return 0, Fail("%s", reason)
 	}
-	target, err := Resolve(args.Machine)
-	if err != nil {
+	var target Target
+	var err error
+	if args.BoundTarget != nil { // a reroute's lane there restarts on its exact recorded target, never resolved anew
+		target = *args.BoundTarget
+	} else if target, err = Resolve(args.Machine); err != nil {
 		return 0, err
 	}
 	bundle := args.BaseBundle // the --base commit origin lacks, sent in the start's envelope (#407)
@@ -1779,10 +1827,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return 0, walked
 	}
 	applyAnswer(started)
-	if err := ConfirmPending(args.Name, target, StartedHere(started, args.Name, nonce), args.WtBranch); err != nil {
+	identity := StartedHere(started, args.Name, nonce)
+	if err := ConfirmPending(args.Name, target, identity, args.WtBranch); err != nil {
 		keepPending = true
 		return 0, err
 	}
+	args.Started = BoundIdentity(merge(Expected(identity), jsonvalue.NewObject("machine", target.Label)))
 	if walked != nil {
 		sayListener(args)
 		return 0, walked // it runs there, and its pointer binds it, but its start failed (a dialog, a login blocker)
@@ -2046,4 +2096,46 @@ func forwardedReviewRefusal(args *StartArgs, fallback bool) error {
 			authorsNamed(args.Authors, args.ReviewFor))
 	}
 	return nil
+}
+
+// resolveIntent is the start's retained-checkout intent once it ends (#651): a lane that runs (or whose record stays,
+// its start not over) supersedes it; a failure after its worktree was made marks it retained; a failure in making it
+// leaves it unknown; a failure before any checkout drops it when this attempt wrote it. What is kept is said, and a
+// forwarded start's caller gets it in its trailer.
+func resolveIntent(args *StartArgs, data *jsonvalue.Object, started, failed, fresh, touched, treeMade bool,
+	cwd string) {
+	runs := started || (data != nil && SameIdentity(StartRecord(args.Name), data))
+	var kept *jsonvalue.Object
+	var err error
+	switch {
+	case runs:
+		_, _, err = noteIntent(args.Name, args.StartID, intentLive, nil)
+	case !failed:
+		return
+	case treeMade:
+		kept, _, err = noteIntent(args.Name, args.StartID, intentRetained, jsonvalue.NewObject("path", cwd))
+	case touched:
+		kept = readJSON(intentPath(args.Name, args.StartID)) // its worktree may be half made: unknown
+	case fresh:
+		dropUntouched(args.Name, args.StartID)
+	default:
+		kept = readJSON(intentPath(args.Name, args.StartID)) // an earlier attempt's, never downgraded
+	}
+	if err != nil {
+		fmt.Fprintf(stdout, "warning: checkout intent %s of %s could not be updated (%s): %s cleanup %s reports it\n",
+			args.StartID, args.Name, errText(err), Tool, args.Name)
+		kept = readJSON(intentPath(args.Name, args.StartID))
+	}
+	if kept != nil {
+		fmt.Fprintf(stdout, "%s: kept; %s cleanup %s reports it\n", intentText(kept), Tool, args.Name)
+	}
+	if Forwarded != nil && ForwardResult != nil {
+		state := any(nil)
+		if kept != nil {
+			state = kept
+		} else if runs {
+			state = jsonvalue.NewObject("start_id", args.StartID, "state", intentLive)
+		}
+		ForwardResult.Set("checkout_intent", state)
+	}
 }

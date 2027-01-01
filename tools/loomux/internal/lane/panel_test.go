@@ -1,8 +1,8 @@
 package lane
 
 // #645: an owner-requested panel seat, `lane start --role review --panel-vendor V`: the walk over vendor V's own
-// subscription entries of the role's chain, the authors' vendor included, recorded and shown as a seat, never forwarded,
-// placed or rerouted. In process on both fakes (startengine_test.go); the forwarded and placed starts on the process
+// subscription entries of the role's chain, the authors' vendor included, recorded and shown as a seat, never forwarded
+// or placed; rerouted as a seat of its vendor (#651). In process on both fakes (startengine_test.go); the forwarded and placed starts on the process
 // fixtures. panel_plan_test.go: the plan's own functions.
 
 import (
@@ -339,7 +339,8 @@ func TestAPanelSeatIsShownInStatusTheBriefTheResultAndTheQuotaRecovery(t *testin
 			}
 
 			hint := Recovery(name, record)
-			if !strings.Contains(hint, "close it and start a new seat with --panel-vendor "+vendor) || strings.Contains(hint, "lane reroute") {
+			if !strings.Contains(hint, "close it and start a new seat with --panel-vendor "+vendor) ||
+				!strings.Contains(hint, "lane reroute "+name+" (it closes "+name+" and starts it again as a seat of vendor "+vendor) {
 				t.Errorf("%s recovery: %s", name, hint)
 			}
 		}
@@ -366,23 +367,59 @@ func laneBlock(status, lane string) string {
 	return strings.Join(out, "\n")
 }
 
-func TestAPanelSeatIsNeverRerouted(t *testing.T) {
+// A panel seat's reroute restarts it as a seat of its vendor (#651): on the vendor's next subscription route of the
+// chain, its seat recorded again; --route N names one of the vendor's routes only; none left after the failed one, or a
+// chain whose failed entry changed, is refused before the close.
+func TestAPanelSeatReroutesToASeatOfItsVendor(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks := e.logins()
 		e.routing(panelChain)
 		if code, out, errs := e.seat(checks, "rev-a", "anthropic", "anthropic"); code != 0 {
 			t.Fatal(code, out, errs)
 		}
-		before := jsonvalue.Dump(e.startRecord("rev-a"))
-		for _, flags := range [][]string{nil, {"--reason", "a test"}, {"--reason", "a test", "--route", "4"}} {
+		// untouched runs the reroute argv and checks it was refused naming words, its record as it was before it.
+		untouched := func(what, words string, argv ...string) {
+			t.Helper()
+			before := jsonvalue.Dump(e.startRecord("rev-a"))
 			e.fake.resetCalls()
-			code, out, errs := e.run(append([]string{"reroute", "rev-a"}, flags...)...)
-			if code != 1 || !strings.Contains(errs, "close it and start a new seat with --panel-vendor anthropic; nothing was "+
-				"done") || len(e.calls("close_lane", "open_lane", "start_agent")) != 0 ||
-				jsonvalue.Dump(e.startRecord("rev-a")) != before {
-				t.Errorf("%v: %d %s%s", flags, code, out, errs)
+			code, out, errs := e.run(append([]string{"reroute", "rev-a"}, argv...)...)
+			if code != 1 || !strings.Contains(errs, words) || !strings.Contains(errs, "nothing was ") ||
+				len(e.calls("close_lane", "open_lane", "start_agent")) != 0 || jsonvalue.Dump(e.startRecord("rev-a")) != before {
+				t.Errorf("%s: %d %s%s", what, code, out, errs)
 			}
 		}
+		untouched("another vendor's route", "--route 2 is no subscription route of vendor anthropic", "--route", "2",
+			"--reason", "a test")
+
+		e.fake.resetCalls()
+		code, out, errs := e.run("reroute", "rev-a", "--reason", "a test")
+		seat, route := e.panelRecord("rev-a")
+		if code != 0 || !strings.Contains(out, "FALLBACK within anthropic: role review: claude / claude-opus-5-5 / high -> route 4/6 "+
+			"claude / claude-fable-5-2 / high: skipped claude / claude-opus-5-5 / high (lane reroute: rev-a failed on route 1: a test)") ||
+			seat != `{"vendor": "anthropic", "same_vendor": true}` || !strings.Contains(route, `"index": 4, "of": 6`) ||
+			e.startRecord("rev-a").Str("model") != "claude-fable-5-2" || len(e.calls("close_lane")) != 1 {
+			t.Fatalf("%d %s%s %s %s", code, out, errs, seat, route)
+		}
+
+		// Route 5 (Pi, anthropic) is the vendor's next; after it none is left.
+		if code, out, errs = e.run("reroute", "rev-a", "--reason", "again"); code != 0 ||
+			e.startRecord("rev-a").Str("model") != "google-ai-ultra/claude-opus-5-5" {
+			t.Fatal(code, out, errs)
+		}
+		untouched("no candidate left", "has no subscription route of vendor anthropic after route 5", "--reason", "once more")
+
+		// The chain changed under the seat: its failed entry is found by identity (harness, model, effort), never by
+		// position alone, and a chain that no longer has it is changed too.
+		e.routing(strings.Replace(panelChain, "model = \"google-ai-ultra/claude-opus-5-5\"", "model = \"google-ai-ultra/claude-fable-5-2\"", 1))
+		untouched("a changed chain", "its chain changed", "--reason", "changed", "--route", "1")
+		e.routing(strings.Replace(panelChain, "model = \"google-ai-ultra/claude-opus-5-5\"\n",
+			"model = \"google-ai-ultra/claude-opus-5-5\"\neffort = \"high\"\n", 1))
+		untouched("an effort changed", "route 5 of role review is pi / google-ai-ultra/claude-opus-5-5 / high now, not the "+
+			"pi / google-ai-ultra/claude-opus-5-5 the seat ran on: its chain changed", "--reason", "changed", "--route", "1")
+		e.routing(strings.Replace(panelChain, "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/claude-opus-5-5\"\n\n"+
+			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/google/gemini-4-carbon\"\n", "", 1))
+		untouched("a shorter chain", "role review's chain has 4 route(s) now, no route 5, the pi / "+
+			"google-ai-ultra/claude-opus-5-5 the seat ran on: its chain changed", "--reason", "changed", "--route", "1")
 	})
 }
 

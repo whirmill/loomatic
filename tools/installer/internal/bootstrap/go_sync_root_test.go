@@ -93,7 +93,7 @@ if [ "$1" = install ]; then
     [ "$key" = go ] || continue
     dir="$MISE_DATA_DIR/installs/go/{pin}"
     mkdir -p "$MISE_DATA_DIR/installs/go"
-    if [ -n "$FAKE_GOROOT" ]; then ln -s "$FAKE_GOROOT" "$dir"; continue; fi
+    if [ -n "$FAKE_GOROOT" ]; then [ -e "$dir" ] || ln -s "$FAKE_GOROOT" "$dir"; continue; fi
     mkdir -p "$dir/bin" && cat "$FAKE_GO_SOURCE" > "$dir/bin/go" && chmod 755 "$dir/bin/go"
   done
 fi
@@ -109,6 +109,8 @@ var (
 
 type goMachine struct {
 	root, repo, home, bin, log, fakeGo, path, goroot, pin string
+	stubs                                                 *app.Stubs
+	platform                                              *platforms.Platform // nil: linuxPacman
 }
 
 func newGoMachine(t *testing.T) *goMachine {
@@ -186,7 +188,11 @@ func (m *goMachine) install(t *testing.T, components string, argv []string, extr
 	}
 	var out bytes.Buffer
 	platform := linuxPacman()
-	deps := Deps{Root: m.repo, App: app.Deps{Environ: m.env(extra...), Stdout: &out, Stderr: &out, Platform: &platform}}
+	if m.platform != nil {
+		platform = *m.platform
+	}
+	deps := Deps{Root: m.repo, App: app.Deps{Environ: m.env(extra...), Stdout: &out, Stderr: &out, Platform: &platform,
+		Stubs: m.stubs}}
 	args, code, ok := Parse(append([]string{"install", "--yes", "--home", m.home, "--components", components,
 		"--dependencies", "none"}, argv...), deps)
 	if !ok {

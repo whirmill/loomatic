@@ -692,12 +692,13 @@ func (a *App) resetRunState() {
 	a.PendingPackages, a.PendingComponents, a.WithheldComponents = nil, nil, nil
 	a.DeferredMiseKeys, a.DeferredUVTools, a.RetiredNodeMoved, a.runComponents = nil, nil, nil, nil
 	a.goUnready = nil
-	a.release = releaseState{}
+	a.release, a.cohort = releaseState{}, cohortState{}
 }
 
 func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, withSkillDependents bool) error {
 	// The run's mode before any preflight: a configuration-only run never validates the package lists.
 	a.SkipDependencyInstall = skipDependencyInstall
+	defer a.cleanCohort()
 	if withSkillDependents {
 		dependents, err := a.skillDependents(components, skipDependencyInstall, a.selectionPreflight(components))
 		if err != nil {
@@ -770,6 +771,9 @@ func (a *App) lockedApplyInstall(components []string, skipDependencyInstall, wit
 	// Only a successful run prunes: a failed one keeps every backup it may need.
 	backups.Prune(a.Home, backups.KeepRuns, a.BackupDir, a.Runner.DryRun, a.Runner.Log)
 	a.ReportManualSteps()
+	if err := a.reportCohort(components); err != nil {
+		return err
+	}
 	return a.ReportPendingPackages() // last, so it is the line a summary shows
 }
 
@@ -803,6 +807,13 @@ func (a *App) preflight(components []string) error {
 func (a *App) applyInstall(components []string, skipDependencyInstall bool) error {
 	a.SkipDependencyInstall = skipDependencyInstall
 	a.runComponents = a.EffectiveComponents(components, skipDependencyInstall)
+	// Before the kits' migration, the package step and the configuration: a refusal changes none of them.
+	if err := a.gateCohort(components); err != nil {
+		return err
+	}
+	if err := a.checkTerminated(); err != nil {
+		return err
+	}
 	spec := (*gpukit.Spec)(nil)
 	for _, name := range a.KitComponents(components) {
 		// A configuration-only sync that cannot build the kit's Go commands leaves the kit as it is (GoOnly).
@@ -894,7 +905,7 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 	if err := a.unlessSkipped("apply_overlay", a.ApplyOverlay); err != nil {
 		return err
 	}
-	for _, component := range SyncOrder(components, a.KitComponents(components)) {
+	for _, component := range a.cohortOrder(SyncOrder(components, a.KitComponents(components))) {
 		if err := a.checkTerminated(); err != nil {
 			return err
 		}
@@ -920,6 +931,9 @@ func (a *App) applyInstall(components []string, skipDependencyInstall bool) erro
 		if err != nil {
 			return err
 		}
+	}
+	if err := a.unlessSkipped("apply_overlay", a.ApplyRouting); err != nil {
+		return err
 	}
 	if slices.Contains(components, "zsh") {
 		if err := a.unlessSkipped("check_antidote", a.CheckAntidote); err != nil {

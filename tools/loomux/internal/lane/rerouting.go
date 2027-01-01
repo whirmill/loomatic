@@ -1,7 +1,11 @@
 package lane
 
 // `lane reroute` (rerouting.py): restart a lane that failed on its route's quota or credit limit on its role's next
-// route (#221). It never moves a running lane; every refusal comes before anything is closed.
+// route (#221). It never moves a running lane; every refusal comes before anything is closed. Bound (#651): a lane
+// here restarts here (--local), a lane there on its exact recorded target, never on a machine resolved or placed
+// anew; its class is the one it started with; the destination's remote pause is read before the close; the close and
+// the brief's resend are bound to the instance read and to the restart's new instance; a panel seat restarts as a
+// seat of its vendor.
 
 import (
 	"fmt"
@@ -22,6 +26,67 @@ func QuotaFailure(lane string, remote *jsonvalue.Object) *jsonvalue.Object {
 	} else if found := ViewOf(lane, DefaultCaller, nil, true); found.Assigned() {
 		failure = found.Record.Value("failure")
 	}
+	return quotaOf(failure)
+}
+
+// remoteFailure is the `failure` of a lane on another machine: its row of one `status --json --all` there.
+func remoteFailure(lane string, pointer *jsonvalue.Object) any {
+	probed, err := probeThere(lane, pointer)
+	if err != nil {
+		if isLane(err) {
+			return nil
+		}
+		panic(err)
+	}
+	return probed.failure
+}
+
+// probedThere is what one `status --json --all` on a lane's machine says: its row's failure, the machine's remote
+// pause (nil: none) and whether its trailer carries the pause at all (a machine before #651 never sends it).
+type probedThere struct {
+	failure     any
+	paused      any
+	pausedKnown bool
+	refused     string
+	code        int    // the status's exit status there
+	malformed   string // why its output is no status rows ("": rows, or none)
+}
+
+// probeThere asks the lane's machine once: its status row of the lane and its remote pause.
+func probeThere(lane string, pointer *jsonvalue.Object) (probedThere, error) {
+	command := NewCommand("status", "--json", "--all")
+	command.Lanes, command.Expect = []string{lane}, jsonvalue.NewObject(lane, Expected(pointer))
+	answer, err := Call(TargetOf(pointer), command, CallOptions{Timeout: ShortS(), Relay: false})
+	if err != nil {
+		return probedThere{}, err
+	}
+	out := probedThere{refused: answer.Refused(), code: answer.Code}
+	out.paused, out.pausedKnown = answer.Trailer.Get("paused")
+	stdout := answer.Stdout
+	if stdout == "" {
+		stdout = "[]"
+	}
+	value, err := jsonvalue.DecodeString(stdout)
+	if err != nil {
+		out.malformed = "its output is not JSON"
+		return out, nil // no row to read: no recorded failure
+	}
+	rows, isRows := value.([]any)
+	if !isRows {
+		out.malformed = "its output is not a list of status rows"
+	}
+	for _, item := range rows {
+		row, ok := item.(*jsonvalue.Object)
+		if ok && jsonvalue.Eq(row.Value("lane"), lane) && jsonvalue.Eq(row.Value("pane_id"), pointer.Value("pane_id")) {
+			out.failure = row.Value("failure")
+			break
+		}
+	}
+	return out, nil
+}
+
+// quotaOf is a failure as QuotaFailure takes it: a recorded quota or credit failure, else nil.
+func quotaOf(failure any) *jsonvalue.Object {
 	object, ok := failure.(*jsonvalue.Object)
 	if !ok {
 		return nil
@@ -32,33 +97,58 @@ func QuotaFailure(lane string, remote *jsonvalue.Object) *jsonvalue.Object {
 	return object
 }
 
-// remoteFailure is the `failure` of a lane on another machine: its row of one `status --json --all` there.
-func remoteFailure(lane string, pointer *jsonvalue.Object) any {
-	command := NewCommand("status", "--json", "--all")
-	command.Lanes, command.Expect = []string{lane}, jsonvalue.NewObject(lane, Expected(pointer))
-	answer, err := Call(TargetOf(pointer), command, CallOptions{Timeout: ShortS(), Relay: false})
+// sameTarget is whether resolved is the target recorded: the same saved machine, backend and SSH target.
+func sameTarget(resolved, recorded Target) bool {
+	return strings.EqualFold(resolved.Label, recorded.Label) && resolved.Backend == recorded.Backend &&
+		resolved.SSHTarget == recorded.SSHTarget
+}
+
+// shownTarget is a target as a refusal names it.
+func shownTarget(target Target) string {
+	return fmt.Sprintf("%s (%s, %s)", target.Label, orDefault(target.Backend, "no backend"),
+		orDefault(target.SSHTarget, "no SSH target"))
+}
+
+// remotePreflight is a lane there's reroute checks before its close (#651): its machine resolves to the exact target
+// its pointer recorded, answers its status (failing closed), and is not paused (a machine before #651 says nothing of
+// its pause: refused, sync it). The recorded failure, as QuotaFailure reads it.
+func remotePreflight(name string, remote *jsonvalue.Object) (*jsonvalue.Object, *Target, error) {
+	recorded := TargetOf(remote)
+	resolved, err := Resolve(recorded.Label)
 	if err != nil {
-		if isLane(err) {
-			return nil
-		}
-		panic(err)
+		return nil, nil, Fail("%s: its machine %s cannot be resolved (%s): a reroute restarts a lane only on its "+
+			"recorded target; nothing was done", name, recorded.Label, strings.TrimSuffix(errText(err), "."))
 	}
-	stdout := answer.Stdout
-	if stdout == "" {
-		stdout = "[]"
+	if !sameTarget(resolved, recorded) {
+		return nil, nil, Fail("%s: its machine %s now resolves to %s, not the recorded %s: a reroute restarts a lane only "+
+			"on its exact recorded target; close it and start it again yourself where it belongs; nothing was done",
+			name, recorded.Label, shownTarget(resolved), shownTarget(recorded))
 	}
-	value, err := jsonvalue.DecodeString(stdout)
+	probed, err := probeThere(name, remote)
+	if err == nil && probed.refused != "" {
+		err = Fail("it refused the status (%s)", probed.refused)
+	} else if err == nil && probed.code != 0 { // a status that failed there, even with its trailer (#651)
+		err = Fail("its status exited %d", probed.code)
+	} else if err == nil && probed.malformed != "" {
+		err = Fail("%s", probed.malformed)
+	}
 	if err != nil {
-		return nil
+		return nil, nil, Fail("%s: %s did not answer its status before the close (%s): never rerouted on a guess; "+
+			"nothing was done", name, recorded.Label, strings.TrimSuffix(errText(err), "."))
 	}
-	rows, _ := value.([]any)
-	for _, item := range rows {
-		row, ok := item.(*jsonvalue.Object)
-		if ok && jsonvalue.Eq(row.Value("lane"), lane) && jsonvalue.Eq(row.Value("pane_id"), pointer.Value("pane_id")) {
-			return row.Value("failure")
-		}
+	if !probed.pausedKnown {
+		return nil, nil, Fail("%s: %s's lane says nothing of its remote pause (it is older than this one): sync the mux "+
+			"component on %s (installer/sync install --yes --skip-dependency-install there), then reroute again; "+
+			"nothing was done", name, recorded.Label, recorded.Label)
 	}
-	return nil
+	if marker, ok := probed.paused.(*jsonvalue.Object); ok {
+		return nil, nil, Fail("%s: %s has %s: its restart there would be refused after the close; %s reroute %s once "+
+			"it is resumed there; nothing was done", name, recorded.Label, DescribePause(marker), Tool, name)
+	} else if probed.paused != nil {
+		return nil, nil, Fail("%s: %s answered a malformed remote pause: never rerouted on a guess; nothing was done",
+			name, recorded.Label)
+	}
+	return quotaOf(probed.failure), &recorded, nil
 }
 
 // FailedIndex is the chain entry (1-based) the lane ran on: its record's `route`, entry 1 without one.
@@ -154,16 +244,26 @@ func (p *parsed) reroute() (int, error) {
 		return 0, Fail("%s was started from %s: its coordinator reroutes it there (%s reroute %s); nothing was done", name,
 			jsonvalue.Str(record.Value("coordinator_machine")), Tool, name)
 	}
-	if seat := PanelSeatOf(record); seat != nil {
-		return 0, Fail("%s is a panel seat of vendor %s, never rerouted: %s; nothing was done", name,
-			orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
+	seat := PanelSeatOf(record)
+	if seat != nil && (remote != nil || !contains(KnownVendors, seat.Str("vendor"))) {
+		return 0, Fail("%s is a panel seat of vendor %s that this reroute cannot restart as one: %s; nothing was done",
+			name, orDefault(seat.Str("vendor"), "?"), panelRestart(seat))
 	}
 	role, _ := record.Value("role").(string)
 	if role == "" {
 		return 0, Fail("%s was started without --role: no route chain to walk on; close it and start the work again "+
 			"yourself; nothing was done", name)
 	}
-	failure := QuotaFailure(name, remote)
+	var failure *jsonvalue.Object
+	var boundTarget *Target
+	if remote != nil { // before the close: its exact target, its answer and its pause (#651)
+		var err error
+		if failure, boundTarget, err = remotePreflight(name, remote); err != nil {
+			return 0, err
+		}
+	} else {
+		failure = QuotaFailure(name, nil)
+	}
 	reason := ""
 	if p.rerouteReasonOpt.Given() {
 		reason = collapseSpaces(p.rerouteReason)
@@ -206,6 +306,11 @@ func (p *parsed) reroute() (int, error) {
 	}
 	if remote != nil {
 		argv = append(argv, "--machine", jsonvalue.Str(remote.Value("machine")))
+	} else {
+		argv = append(argv, "--local") // a lane here restarts here: never placed anew (#651)
+	}
+	if seat != nil {
+		argv = append(argv, "--panel-vendor", seat.Str("vendor")) // a seat restarts as a seat of its vendor (#651)
 	}
 	if OwnerFacing(record) {
 		argv = append(argv, "--owner-facing")
@@ -218,6 +323,8 @@ func (p *parsed) reroute() (int, error) {
 		return 0, &exitError{code}
 	}
 	args := again.startArgs()
+	args.BoundTarget = boundTarget
+	args.BoundClass = RecordClass(record)
 	// A placed lane's restart stays placed (#407): its PLACEMENT record and origin go on to the new pointer, and this
 	// machine's [billing] is checked before anything is forwarded, as at its placed start (ForwardStart).
 	// a placement key of any other value than a non-empty object is malformed, whatever its type: refused (fail
@@ -243,6 +350,24 @@ func (p *parsed) reroute() (int, error) {
 	planned, err := Plan(&args.RoleArgs, "")
 	if err != nil {
 		return 0, err
+	}
+	if args.BoundClass != "" && args.Class != args.BoundClass { // the class it started with is bound (#651)
+		return 0, Fail("%s started as class %s, but role %s is of class %s now: a reroute never restarts a lane as "+
+			"another class; close it and start it again on a declared role (%s route); nothing was done", name,
+			args.BoundClass, role, orDefault(args.Class, "none"), Tool)
+	}
+	if seat != nil && planned != nil {
+		// a seat's failed route is found by identity (harness, model, effort) in the current chain: a changed chain,
+		// or one that no longer has that entry, is refused (#651)
+		ran := Route{Kind: record.Str("kind"), Model: record.Str("model"), Effort: record.Str("effort")}
+		if index < 1 || index > len(planned.Routes) {
+			return 0, Fail("%s: role %s's chain has %d route(s) now, no route %d, the %s the seat ran on: its chain "+
+				"changed; %s; nothing was done", name, role, len(planned.Routes), index, ran.Shown(), panelRestart(seat))
+		}
+		if failed := planned.Routes[index-1]; !failed.Same(ran) {
+			return 0, Fail("%s: route %d of role %s is %s now, not the %s the seat ran on: its chain changed; %s; "+
+				"nothing was done", name, index, role, failed.Shown(), ran.Shown(), panelRestart(seat))
+		}
 	}
 	if planned != nil && planned.Mode == "auto" {
 		left := planned.WalkOrder()
@@ -372,7 +497,12 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 	backend := Backend
 	code, err := func() (int, error) {
 		defer func() { Backend = backend }()
-		return rerouteClose(CloseArgs{Names: []string{name}, TimeoutMin: CloseWaitMin})
+		bound := record // the instance read: the close never takes another one of the name (#651)
+		if remote != nil {
+			bound = remote
+		}
+		return rerouteClose(CloseArgs{Names: []string{name}, TimeoutMin: CloseWaitMin,
+			Bound: map[string]*jsonvalue.Object{name: BoundIdentity(bound)}})
 	}()
 	if err != nil {
 		return 0, err
@@ -423,13 +553,25 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 			name, Tool, prompt)
 		return 0, nil
 	}
+	if args.Started == nil { // never guessed by name (#651)
+		return 0, FailCode(3, "%s restarted, but its start named no new instance to resend its brief to: check it (%s "+
+			"status), then resend its brief with the restart note yourself (%s send %s --brief)", name, Tool, Tool, name)
+	}
 	if remote != nil {
-		KeepBrief(name, fields)
+		if kept, err := KeepBriefBound(name, fields, args.Started); err != nil || !kept {
+			why := "its pointer here is no longer that instance"
+			if err != nil {
+				why = "its pointer here could not be updated: " + strings.TrimSuffix(errText(err), ".")
+			}
+			return 0, FailCode(3, "%s restarted, but %s (pane %s): its brief was not resent; check it (%s status)",
+				name, why, jsonvalue.Str(args.Started.Value("pane_id")), Tool)
+		}
 	}
 	send := buildParser()
 	if code, ok := send.top.Run([]string{"send", name, "--brief", "--no-wait"}); !ok {
 		return code, nil
 	}
+	send.send.Bound = args.Started // the resend goes to the restart's new instance only (#651)
 	sent := send.sendOrWait("send")
 	if sent == 0 && !args.OwnerFacing && !rewoken(name) { // the send said what tells such a caller its events
 		fmt.Fprintf(stdout, "next: arm a wait on it: %s wait %s (Claude Code: its own run_in_background command)\n", Tool,

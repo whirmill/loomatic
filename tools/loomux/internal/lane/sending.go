@@ -36,6 +36,56 @@ type SendArgs struct {
 	TimeoutMin    float64
 	AsName        *string
 	NoCheckpoints bool
+	// Bound is the instance a reroute's brief resend is bound to (#651: BoundIdentity of the restart's new lane); an
+	// ordinary send has none.
+	Bound *jsonvalue.Object
+}
+
+// sendBound is the instance a send submits to only: a reroute's resend's, else the one the caller's pointer binds for a
+// send forwarded here; nil for an ordinary send typed here.
+func sendBound(args *SendArgs) *jsonvalue.Object {
+	if args.Bound != nil {
+		return args.Bound
+	}
+	return expectedHere(args.Lane)
+}
+
+// boundSendRefused refuses a bound send whose lane is not its instance: nothing was sent.
+func boundSendRefused(lane, refusal string) int {
+	Log(StatePath(lane, ".log"), "send refused: "+refusal)
+	fmt.Fprintf(stderr, "%s lane %s: refused: %s; nothing was sent.\n", MuxLabel(), lane, refusal)
+	return notSent()
+}
+
+// beforeBoundSubmit runs after a send's early checks, before boundSubmit (a test seam: the name replaced in between).
+var beforeBoundSubmit = func(string) {}
+
+// boundSubmit holds the lane's start/close claim from the identity check to the submission, so no close or start of
+// the name runs between them (#651): the release, or a refusal. A send with no bound instance takes nothing.
+func boundSubmit(lane string, bound *jsonvalue.Object) (func(), string, error) {
+	if bound == nil {
+		return func() {}, "", nil
+	}
+	claimed, release, err := LaneClaim(lane)
+	if err != nil {
+		return nil, "", err
+	}
+	if !claimed {
+		return nil, fmt.Sprintf("another %s start or close of %s is running", Tool, lane), nil
+	}
+	refusal := ""
+	err = RecordsLocked(nil, true, func() error {
+		if current := StartRecord(lane); !SameIdentity(current, bound) {
+			refusal = fmt.Sprintf("its start record is not the instance this send is bound to (pane %s): the name was "+
+				"closed or started again", jsonvalue.Str(bound.Value("pane_id")))
+		}
+		return nil
+	})
+	if err != nil || refusal != "" {
+		release()
+		return nil, refusal, err
+	}
+	return release, "", nil
 }
 
 func notSent() int {
@@ -148,6 +198,16 @@ func SendOrWait(args *SendArgs) (int, error) {
 		return 1, nil
 	}
 	snapshot := StartRecord(args.Lane)
+	if args.Command == "send" && args.Bound != nil && Forwarded == nil {
+		if refusal := boundRefusal(args.Lane, "send", remote, args.Bound); refusal != "" {
+			return boundSendRefused(args.Lane, refusal), nil
+		}
+	}
+	if bound := sendBound(args); args.Command == "send" && remote == nil && bound != nil &&
+		!SameIdentity(snapshot, bound) {
+		return boundSendRefused(args.Lane, fmt.Sprintf("its start record is not the instance this send is bound to "+
+			"(pane %s): the name was closed or started again", jsonvalue.Str(bound.Value("pane_id")))), nil
+	}
 	if args.CloseOnDone && (AdviseRecord(snapshot) || AdviseRecord(remote)) {
 		return 0, Fail("--close-on-done is refused for an advisor lane (class %s): an advisor stays open between "+
 			"consultations; end it with %s close %s; nothing was sent or armed", ClassAdvise, Tool, args.Lane)
@@ -304,6 +364,20 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue
 	if spec != nil {
 		marker.Set("checkpoints", spec)
 	}
+	beforeBoundSubmit(args.Lane)
+	release, refusal, err := boundSubmit(args.Lane, sendBound(args))
+	if err != nil {
+		return 0, true, err
+	}
+	if refusal != "" {
+		return boundSendRefused(args.Lane, refusal), true, nil
+	}
+	submitted := false
+	defer func() {
+		if !submitted {
+			release()
+		}
+	}()
 	if plan != nil {
 		if _, err := plan.Begin(resultPath, spec, &sent); err != nil {
 			if isKind(err, lockBusyErr) {
@@ -318,6 +392,8 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue
 		}
 	}
 	failure, submittedNote, shown, err := Submit(args.Lane, *args.Text)
+	submitted = true
+	release() // the submission is made: a close or start of the name may run again
 	if err != nil {
 		return 0, true, err
 	}

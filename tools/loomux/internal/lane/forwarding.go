@@ -175,16 +175,19 @@ func Expected(record *jsonvalue.Object) *jsonvalue.Object {
 	return out
 }
 
-// WritePointer writes the lane's pointer here.
+// WritePointer writes the lane's pointer here, under the records lock: every writer of a pointer (this one,
+// DropPointer, KeepBrief, KeepBriefBound) reads and writes it under that lock (#651).
 func WritePointer(lane string, target Target, identity *jsonvalue.Object, coordinator string) error {
 	data := merge(identity, jsonvalue.NewObject("machine", target.Label, "backend", strOrNone(target.Backend),
 		"target", strOrNone(target.SSHTarget), "coordinator", strOrNone(coordinator), "forwarded",
 		jsonvalue.Round(now(), 3)))
 	path := PointerPath(lane)
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		return err
-	}
-	return writeJSON(path, data)
+	return RecordsLocked(nil, true, func() error {
+		if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+			return err
+		}
+		return writeJSON(path, data)
+	})
 }
 
 // PendingPath is the lane's pending pointer here: a start forwarded to another machine that has not confirmed yet.
@@ -237,13 +240,22 @@ func DropPending(lane, nonce string) {
 	}
 }
 
-// DropPointer removes the lane's pointer (only the instance record names, when given) and the cursors kept here.
+// DropPointer removes the lane's pointer (only the instance record names, when given) and the cursors kept here. The
+// pointer is read and removed under the records lock (#651), so a pointer written meanwhile is never removed unread.
 func DropPointer(lane string, record *jsonvalue.Object) bool {
-	current := Pointer(lane)
-	if current == nil || (record != nil && !jsonvalue.Eq(Expected(current), Expected(record))) {
+	dropped := false
+	RecordsLocked(nil, true, func() error {
+		current := Pointer(lane)
+		if current == nil || (record != nil && !jsonvalue.Eq(Expected(current), Expected(record))) {
+			return nil
+		}
+		os.Remove(PointerPath(lane))
+		dropped = true
+		return nil
+	})
+	if !dropped {
 		return false
 	}
-	os.Remove(PointerPath(lane))
 	if meta, err := LaneMeta(lane); err == nil { // the last send it forwarded there (#444): no lane to re-arm now
 		os.Remove(filepath.Join(meta, forwardedSendName))
 	}

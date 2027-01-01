@@ -78,12 +78,36 @@ func BriefFields(value any) *jsonvalue.Object {
 	return out
 }
 
-// KeepBrief keeps a forwarded lane's brief fields in its pointer here.
+// KeepBrief keeps a forwarded lane's brief fields in its pointer here, read and written under the records lock like
+// every other writer of the pointer (#651): a pointer dropped or replaced meanwhile is never written back stale.
 func KeepBrief(lane string, fields *jsonvalue.Object) {
-	current := Pointer(lane)
-	if current != nil && fields.Len() > 0 {
-		writeJSON(PointerPath(lane), merge(current, fields))
+	if fields.Len() == 0 {
+		return
 	}
+	RecordsLocked(nil, true, func() error {
+		if current := Pointer(lane); current != nil {
+			return writeJSON(PointerPath(lane), merge(current, fields))
+		}
+		return nil
+	})
+}
+
+// KeepBriefBound is KeepBrief of the instance bound only, read and written under the records lock (#651): false, and
+// nothing written, when the pointer here is no longer that instance.
+func KeepBriefBound(lane string, fields, bound *jsonvalue.Object) (bool, error) {
+	kept := false
+	err := RecordsLocked(nil, true, func() error {
+		current := Pointer(lane)
+		if !boundMatches(current, bound) {
+			return nil
+		}
+		kept = true
+		if fields.Len() > 0 {
+			return writeJSON(PointerPath(lane), merge(current, fields))
+		}
+		return nil
+	})
+	return kept, err
 }
 
 // ForwardBrief is `brief` of a forwarded lane.

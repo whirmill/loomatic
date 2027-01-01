@@ -3,7 +3,8 @@ package lane
 // The panel seat (#645; owner, 2026-12-30): `lane start --role review --panel-vendor V` starts one review on vendor V's
 // own subscription routes of the role's chain, the authors' vendor included, when the owner asks for one reviewer per
 // vendor. A same-vendor seat is an extra opinion, never the cross-vendor review of docs/principles.md, principle 8.
-// The seat is local: never forwarded, never placed, never rerouted.
+// The seat is local: never forwarded, never placed; `lane reroute` restarts it as a seat of its vendor, on the vendor's
+// candidates after the one it failed on (#651).
 
 import (
 	"fmt"
@@ -82,6 +83,30 @@ func panelPlan(args *RoleArgs, chain []Route, path string) (*RoutePlan, error) {
 		plan.Mode, plan.OffReason, plan.Pinned = "pinned", fmt.Sprintf("--route %d", number), number-1
 	case args.NoFallback:
 		plan.Mode, plan.OffReason, plan.Pinned = "off", "--no-fallback", seat.Candidates[0]
+	case args.WalkFrom > 0: // a reroute: the vendor's candidates after the entry the seat failed on (#651)
+		var later []int
+		for _, index := range seat.Candidates {
+			if index >= args.WalkFrom {
+				later = append(later, index)
+			}
+		}
+		if len(later) == 0 {
+			return nil, Fail("--panel-vendor %s: role %s's chain in %s has no subscription route of vendor %s after route "+
+				"%d (its: %s): nothing to walk on to (--route N starts one of them); nothing was started", vendor, args.Role, path, vendor,
+				args.WalkFrom, seat.numbers())
+		}
+		whys := make([]string, args.WalkFrom)
+		for index := 0; index < args.WalkFrom-1; index++ {
+			whys[index] = fmt.Sprintf("not taken before route %d", args.WalkFrom)
+			for _, item := range args.WalkSkipped {
+				if item.route.Same(chain[index]) {
+					whys[index] = item.why
+					break
+				}
+			}
+		}
+		whys[args.WalkFrom-1] = orDefault(args.WalkWhy, fmt.Sprintf("lane reroute after route %d", args.WalkFrom))
+		plan.Order, plan.First, plan.FirstWhys = later, args.WalkFrom, whys
 	}
 	return plan, nil
 }
@@ -158,7 +183,7 @@ func announceSeat(plan *RoutePlan, index int, skipped []skip) {
 	}
 }
 
-// panelRestart is what a failed or rerouted seat's coordinator does instead of `lane reroute`.
+// panelRestart is what a seat's coordinator does when `lane reroute` cannot restart it as a seat.
 func panelRestart(seat *jsonvalue.Object) string {
 	return "close it and start a new seat with --panel-vendor " + orDefault(seat.Str("vendor"), "?")
 }

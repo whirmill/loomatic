@@ -1,10 +1,12 @@
 package app
 
-// #415: roles are routing-table data, so an overlay routing.toml is loaded by the machine's installed lane before
-// anything is written: a table that lane refuses (roles or classes an older binary does not know) fails the sync,
-// never half-applies; without an installed lane there is nothing to check yet.
+// #415: roles are routing-table data, so on a run that installs no loomux an overlay routing.toml is loaded by the
+// machine's installed lane before anything is written: a table that lane refuses (roles or classes an older binary does
+// not know) fails the sync, never half-applies; without an installed lane there is nothing to check yet. (The runs that
+// install loomux check with that one: bootstrap/cohort_test.go, #649.)
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,6 +38,35 @@ func (f *overlayFixture) installLane(seen string) {
 	writeFile(f.t, filepath.Join(f.home, InstalledLane), []byte(script), 0o755)
 }
 
+// sync runs a configuration-only sync of a component without loomux with the overlay, under environ.
+func (f *overlayFixture) sync(environ ...string) error {
+	f.t.Helper()
+	var out bytes.Buffer
+	a, err := New(f.singleRepo(), f.home, singleManifest(), false, Deps{Stdout: &out, Stderr: &out,
+		Environ: append([]string{"HOME=" + f.home}, environ...)})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := a.SetOverlay(f.overlay, ""); err != nil {
+		return err
+	}
+	return a.ApplyInstall([]string{"single"}, true)
+}
+
+// syncRefused checks the sync is refused with text, nothing written.
+func (f *overlayFixture) syncRefused(text string) {
+	f.t.Helper()
+	err := f.sync("PATH=" + gokit.SystemPath())
+	if err == nil || !strings.Contains(err.Error(), text) {
+		f.t.Fatalf("refusal %v, want %q", err, text)
+	}
+	for _, path := range []string{".config/loomux/routing.toml", ".managed"} {
+		if _, err := os.Stat(filepath.Join(f.home, path)); !os.IsNotExist(err) {
+			f.t.Errorf("%s was written: %v", path, err)
+		}
+	}
+}
+
 func TestAnOverlayRoutingTableTheInstalledLaneRefusesFailsTheSync(t *testing.T) {
 	f := newOverlayFixture(t)
 	seen := filepath.Join(f.root, "seen")
@@ -43,10 +74,9 @@ func TestAnOverlayRoutingTableTheInstalledLaneRefusesFailsTheSync(t *testing.T) 
 	f.installLane(seen)
 	f.manifest("[files]\n\"~/.config/loomux/routing.toml\" = \"routing.toml\"\n")
 	source := f.write("routing.toml", engineerTable)
-	// The check runs with the installer's PATH (LoadOverlay's lookup), never the process's own.
+	// The check runs with the installer's PATH (the run's environment), never the process's own.
 	path := filepath.Join(f.root, "marker-bin") + ":" + gokit.SystemPath()
-	lookup := envOf(map[string]string{"PATH": path})
-	_, err := LoadOverlay(f.overlay, f.home, "", lookup, nil)
+	err := f.sync("PATH=" + path)
 	if err == nil || !strings.Contains(err.Error(), "is refused by this machine's lane ("+filepath.Join(f.home,
 		InstalledLane)+"): lane route: "+source+": [roles.engineer]: unknown role") {
 		t.Fatal(err)
@@ -55,14 +85,16 @@ func TestAnOverlayRoutingTableTheInstalledLaneRefusesFailsTheSync(t *testing.T) 
 		t.Errorf("env %s", env)
 	}
 	message := err.Error()
-	if !strings.Contains(message, "needs the newer binary first") || strings.Contains(message, "loomatic-routing-") ||
+	if !strings.Contains(message, "needs the newer binary, which an install that includes the mux component brings "+
+		"first") || strings.Contains(message, "loomatic-routing-") ||
 		strings.Contains(message, overlaySecret) ||
-		!strings.Contains(message, "check the binary with `lane route` (it lists the roles with their classes), then "+
-			"add the table and check `lane route <role>`") {
+		!strings.Contains(message, "installer/sync install --yes --components mux; docs/orchestration.md, Roles and classes") {
 		t.Error(message)
 	}
-	if _, err := os.Stat(filepath.Join(f.home, ".config/loomux/routing.toml")); !os.IsNotExist(err) {
-		t.Errorf("the table was written: %v", err)
+	for _, path := range []string{".config/loomux/routing.toml", ".managed"} {
+		if _, err := os.Stat(filepath.Join(f.home, path)); !os.IsNotExist(err) {
+			t.Errorf("%s was written: %v", path, err)
+		}
 	}
 	if got := readText(t, filepath.Join(seen, "table")); got != engineerTable {
 		t.Errorf("lane read %q", got)
@@ -77,9 +109,9 @@ func TestAnOverlayRoutingTableTheInstalledLaneRefusesFailsTheSync(t *testing.T) 
 	}
 	// A table that lane loads passes, and nothing of the check is left behind.
 	f.write("routing.toml", routingText)
-	if plan, err := LoadOverlay(f.overlay, f.home, "", lookup, nil); err != nil || len(plan.Files) != 1 ||
-		string(plan.Files[0].Content) != routingText {
-		t.Fatal(plan, err)
+	if err := f.sync("PATH=" + path); err != nil ||
+		readText(t, filepath.Join(f.home, ".config/loomux/routing.toml")) != routingText {
+		t.Fatal(err)
 	}
 	scratch := ""
 	for _, line := range strings.Split(readText(t, filepath.Join(seen, "env")), "\n") {
@@ -96,8 +128,9 @@ func TestWithoutAnInstalledLaneTheOverlayRoutingTableIsOnlyCheckedAsToml(t *test
 	f := newOverlayFixture(t)
 	f.manifest("[files]\n\"~/.config/loomux/routing.toml\" = \"routing.toml\"\n")
 	f.write("routing.toml", engineerTable)
-	if plan, err := f.load(""); err != nil || len(plan.Files) != 1 {
-		t.Fatal(plan, err)
+	if err := f.sync("PATH=" + gokit.SystemPath()); err != nil ||
+		readText(t, filepath.Join(f.home, ".config/loomux/routing.toml")) != engineerTable {
+		t.Fatal(err)
 	}
 	f.write("routing.toml", "[roles\n")
 	f.refused(regexp.QuoteMeta("not valid TOML"), "")
@@ -122,8 +155,8 @@ func TestAnInstalledLaneThatCannotBeStattedFailsTheSync(t *testing.T) {
 	if err := os.MkdirAll(lane, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	f.refused(regexp.QuoteMeta("overlay: "+source+" (for ~/.config/loomux/routing.toml) cannot be checked by this "+
-		"machine's lane ("+lane+"): it is no file; nothing was written"), "")
+	f.syncRefused("overlay: " + source + " (for ~/.config/loomux/routing.toml) cannot be checked by this " +
+		"machine's lane (" + lane + "): it is no file; nothing was written")
 	if err := os.Remove(lane); err != nil {
 		t.Fatal(err)
 	}
@@ -137,9 +170,6 @@ func TestAnInstalledLaneThatCannotBeStattedFailsTheSync(t *testing.T) {
 	if _, err := os.Stat(lane); err == nil || os.IsNotExist(err) {
 		t.Skipf("this user can stat %s in an unsearchable directory (root?): %v", lane, err)
 	}
-	f.refused(regexp.QuoteMeta("cannot be checked by this machine's lane ("+lane+"): stat "+lane+": permission "+
-		"denied; nothing was written"), "")
-	if _, err := os.Stat(filepath.Join(f.home, ".config/loomux/routing.toml")); !os.IsNotExist(err) {
-		t.Errorf("the table was written: %v", err)
-	}
+	f.syncRefused("cannot be checked by this machine's lane (" + lane + "): stat " + lane + ": permission " +
+		"denied; nothing was written")
 }
