@@ -128,8 +128,7 @@ func seatJSON(value any) string {
 }
 
 // A seat with --machine goes at PanelSeatInterface; the target records it, its same_vendor derived from the authors,
-// and the pointer here keeps it, so status shows it offline too and a reroute here refuses to restart it as another
-// review before anything is closed.
+// and the pointer here keeps it, so status shows it offline too.
 func TestAPanelSeatStartsOnASavedMachineAtThePanelSeatInterface(t *testing.T) {
 	osTest(t, "the forwarding and placement process fixtures of both backends")
 	eachSeatSide(t, func(t *testing.T, s *seatSide) {
@@ -154,13 +153,94 @@ func TestAPanelSeatStartsOnASavedMachineAtThePanelSeatInterface(t *testing.T) {
 		if row := statusRow(t, shown.stdout, "rev-g"); shown.code != 0 || seatJSON(row["panel_seat"]) != `{"same_vendor":false,"vendor":"google"}` {
 			t.Fatal(shown)
 		}
-		before := seatJSON(s.peerRecord("rev-g"))
-		refused := s.lane([]string{"reroute", "rev-g", "--reason", "a test"})
-		if refused.code != 1 || !strings.Contains(refused.stderr, "rev-g is a panel seat of vendor google that this reroute cannot "+
-			"restart as one: close it and start a new seat with --panel-vendor google; nothing was done") ||
-			seatJSON(s.peerRecord("rev-g")) != before || s.pointer("rev-g") == nil {
-			t.Fatal("a seat there is never restarted as another review", refused)
+	})
+}
+
+// anthropicTriple is a review chain of three anthropic entries around a google one.
+const anthropicTriple = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n\n" +
+	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/claude-opus-5-5\"\n\n" +
+	"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\n"
+
+// A seat on another machine reroutes there as a seat of its vendor (#686): on the vendor's next subscription route of
+// the chain here, its seat, authors and brief kept, sent at PanelSeatInterface to its pointer's machine; --route N pins
+// one of the vendor's; none left is refused before the close. Its quota recovery hint says so.
+func TestAPanelSeatThereReroutesThereAsASeatOfItsVendor(t *testing.T) {
+	osTest(t, "the forwarding and placement process fixtures of both backends")
+	eachSeatSide(t, func(t *testing.T, s *seatSide) {
+		s.tables(anthropicTriple, anthropicTriple)
+		if started := s.seat("rev-a", "anthropic", "anthropic"); started.code != 0 {
+			t.Fatal(started)
 		}
+		if briefed := s.lane([]string{"brief", "rev-a", "--task", briefTask(t, t.TempDir()), "--read-only"}); briefed.code != 0 {
+			t.Fatal(briefed)
+		}
+		first := s.peerRecord("rev-a")
+		if hint := Recovery("rev-a", jsonObject(first)); !strings.Contains(hint, "lane reroute rev-a (it closes rev-a and starts it again as "+
+			"a seat of vendor anthropic on that vendor's next subscription route of role review, on box2, its own machine; with none "+
+			"left it is refused before the close)") {
+			t.Error(hint)
+		}
+		seats := func() int {
+			return strings.Count(s.wire(), "lane forwarded --interface "+strconv.Itoa(PanelSeatInterface))
+		}
+		// runs checks that the seat runs there on route index, its record and the pointer here agreeing.
+		runs := func(what string, done laneRun, model, route string) {
+			t.Helper()
+			record, pointer := s.peerRecord("rev-a"), s.pointer("rev-a")
+			if done.code != 0 || record["model"] != model || seatJSON(record["panel_seat"]) != `{"same_vendor":true,"vendor":"anthropic"}` ||
+				!strings.HasPrefix(seatJSON(record["route"]), route) || seatJSON(record["authors"]) != `["anthropic"]` ||
+				record["brief"] != first["brief"] || record["brief_result"] != first["brief_result"] ||
+				pointer["machine"] != "box2" || pointer["model"] != model || pointer["pane_id"] != record["pane_id"] ||
+				seatJSON(pointer["panel_seat"]) != seatJSON(record["panel_seat"]) || exists(s.lanes+"/rev-a/.meta/lane.json") {
+				t.Fatal(what, done, record, pointer)
+			}
+		}
+		before := seats()
+		next := s.lane([]string{"reroute", "rev-a", "--reason", "a test"}, "FAKE_RESTARTS=1")
+		runs("its vendor's next route", next, "google-ai-ultra/claude-opus-5-5", `{"index":3,"of":4,"panel_primary":1,"skipped":[`)
+		if !strings.Contains(next.stdout, "FALLBACK within anthropic: role review: claude / claude-opus-5-5 -> route 3/4 pi / "+
+			"google-ai-ultra/claude-opus-5-5: skipped claude / claude-opus-5-5 (lane reroute: rev-a failed on route 1: a test)") ||
+			!strings.Contains(next.stdout, sameVendorSeat645+"\n") || seats() <= before {
+			t.Fatal(next)
+		}
+		pinned := s.lane([]string{"reroute", "rev-a", "--route", "4", "--reason", "a test"}, "FAKE_RESTARTS=1")
+		runs("a pinned route", pinned, "claude-fable-5-2", `{"by":"--route 4","index":4,"of":4,"panel_primary":1,"skipped":[]}`)
+
+		for words, argv := range map[string][]string{
+			"has no subscription route of vendor anthropic after route 4": nil,
+			"--route 2 is no subscription route of vendor anthropic":      {"--route", "2"},
+		} {
+			record, pointer := seatJSON(s.peerRecord("rev-a")), seatJSON(s.pointer("rev-a"))
+			refused := s.lane(append([]string{"reroute", "rev-a", "--reason", "a test"}, argv...), "FAKE_RESTARTS=1")
+			if refused.code != 1 || !strings.Contains(refused.stderr, words) || seatJSON(s.peerRecord("rev-a")) != record ||
+				seatJSON(s.pointer("rev-a")) != pointer {
+				t.Error("refused before the close", refused)
+			}
+		}
+	})
+}
+
+// A seat whose machine speaks less than PanelSeatInterface now is refused before its close (#686): one status crossed,
+// the lane there and its pointer are as they were.
+func TestAPanelSeatsRerouteIsRefusedBeforeTheCloseByAnOlderMachine(t *testing.T) {
+	osTest(t, "the forwarding and placement process fixtures of both backends")
+	eachSeatSide(t, func(t *testing.T, s *seatSide) {
+		s.tables(anthropicTriple, anthropicTriple)
+		if started := s.seat("rev-a", "anthropic", "google"); started.code != 0 {
+			t.Fatal(started)
+		}
+		record, pointer := seatJSON(s.peerRecord("rev-a")), seatJSON(s.pointer("rev-a"))
+		old := installOldPeer(t, s.bin)
+		s.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "old-peer"}, func() {
+			refused := s.lane([]string{"reroute", "rev-a", "--reason", "a test"}, old, "FAKE_RESTARTS=1")
+			if refused.code != 1 || !strings.Contains(refused.stderr, "rev-a is a panel seat of vendor anthropic, whose restart needs "+
+				"forwarding interface 5 on box2, which speaks forwarding interface 4: sync the mux component on box2") ||
+				!strings.Contains(refused.stderr, "nothing was done") || strings.Contains(refused.stderr, "no transcript") ||
+				seatJSON(s.peerRecord("rev-a")) != record || seatJSON(s.pointer("rev-a")) != pointer {
+				t.Fatal(refused)
+			}
+		})
 	})
 }
 
@@ -220,6 +300,8 @@ func TestTheTargetChecksAForwardedSeatAgainAndRefusesItTerminally(t *testing.T) 
 			words string
 		}{
 			{4, argv(), seatStart(), "came at forwarding interface 4: a seat needs 5"},
+			// Below a start's own floor too (#686): never the floor's refusal, whose created: false moves a placed start.
+			{2, argv(), seatStart(), "came at forwarding interface 2: a seat needs 5"},
 			{5, argv(), with(func(start map[string]any) { delete(start, "taken") }), "carries no taken route"},
 			{5, argv(), with(taken(map[string]any{"panel_primary": 3, "of": 3})), "out of bounds"},
 			{5, argv(), with(taken(map[string]any{"of": 1})), "out of bounds"},

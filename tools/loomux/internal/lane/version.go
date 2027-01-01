@@ -33,16 +33,21 @@ func remoteInterface(machine string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	value := answer.Trailer.Value("interface")
-	iface, ok := jsonvalue.Int(value)
-	if _, isBool := value.(bool); isBool {
-		ok = false
-	}
+	iface, ok := trailerInterface(answer)
 	if refused := answer.Refused(); refused != "" || answer.Code != 0 || !ok || !answer.Trailer.Has("nonce") {
 		return "", 0, Fail("%s gave no answer of its own to a read-only status (exit %d%s): its interface is unknown",
 			target.Label, answer.Code, orDefault(withPrefix("; ", orDefault(refused, LastError(answer))), ""))
 	}
 	return target.Label, iface, nil
+}
+
+// trailerInterface is the forwarding interface an answer's trailer names; false when it names no integer.
+func trailerInterface(answer *Answer) (int64, bool) {
+	value := answer.Trailer.Value("interface")
+	if _, isBool := value.(bool); isBool {
+		return 0, false
+	}
+	return jsonvalue.Int(value)
 }
 
 func withPrefix(prefix, text string) string {
