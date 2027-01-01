@@ -70,9 +70,13 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
   and limit: a cancel, a setup agy does not answer within the limit, or a failed setup ends agy before the turn ends
   (an `initialize` refused for the login names the sign-in below).
 - agy's own error is the turn's error message (its quota message too), so lane's quota detector reads it (below). agy
-  reports a model request that failed after its own retries as text, `⚠ <STATUS> (code <n>): <message>`, and ends the
-  turn normally (`end_turn`): a turn whose last line is such an error (or `⚠ Individual quota reached...`) fails with
-  it, never counts as done. In a lane, pi-loomatic-core then writes the
+  reports a model request that failed after its own retries as text, a last line `⚠ <STATUS> (code <n>): <message>`,
+  and ends the turn normally (`end_turn`): a turn that ends with such a line fails with it, never counts as done. Only
+  agy's exact forms count: a Google API status with its HTTP code, or the whole quota banner (`⚠ Individual quota
+  reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.`), on a line of its own with
+  a line end before and after it and no later text, step or thought. Known limit: ACP gives no other sign of the
+  failure, so an answer that ends by quoting such a line exactly, its line end included, fails too; and an error agy
+  words in another way still counts as an answer. In a lane, pi-loomatic-core then writes the
   [failure record](orchestration.md#more-openai-subscriptions-on-pi-644) with agy's status as its code:
   `RESOURCE_EXHAUSTED` is a throttle, so it sets no quota marker and holds no route.
 - Pi's own compaction is cancelled while an `agy-acp` model is active (agy compacts its own conversation), and Pi's

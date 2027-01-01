@@ -204,15 +204,22 @@ function stopOf(reason: unknown): { stop: "stop" | "length" | "error" | "aborted
 	return { stop: "stop", note: reason === undefined ? undefined : `agy ended the turn: ${String(reason)}` };
 }
 
-/** agy's own error line: `⚠ <STATUS> (code <n>): <message>`, or its quota error as agy words it. */
-const AGY_ERROR = /^\u26a0\ufe0f?\s*([A-Z][A-Z_]+ \(code \d+\):.*|Individual quota reached\b.*)$/;
+/** The statuses a Google API error names (google.rpc.Code), as agy prints them. */
+const STATUS = "CANCELLED|UNKNOWN|INVALID_ARGUMENT|DEADLINE_EXCEEDED|NOT_FOUND|ALREADY_EXISTS|PERMISSION_DENIED|" +
+	"UNAUTHENTICATED|RESOURCE_EXHAUSTED|FAILED_PRECONDITION|ABORTED|OUT_OF_RANGE|UNIMPLEMENTED|INTERNAL|UNAVAILABLE|DATA_LOSS";
+/** agy's quota banner, whole: the wording lane reads its reset from (tools/loomux/internal/lane/quota.go). */
+const QUOTA = "Individual quota reached\\. Please upgrade your subscription to increase your limits\\. " +
+	"Resets in (?:\\d{1,4}h)?(?:\\d{1,4}m)?\\d{1,4}s\\.";
+/** An error as agy acp sends it: a line of its own, a line end before and one after, and nothing else after it. */
+const AGY_ERROR = new RegExp(`\\n\\u26a0\\ufe0f? ((?:${STATUS}) \\(code [45]\\d\\d\\): \\S.*|${QUOTA})\\n$`);
 
 /** The error agy ended the turn with, from the text it sent last (since its last step or thought), or undefined: agy
  * reports a model request that failed after its own retries as such a line, then ends the turn with `end_turn` (#648:
- * the turn looked done and the lane settled without a failure). Only the last line counts, and only when it is that
- * error whole: an answer that quotes one within a line, or goes on after it, is an answer. */
+ * the turn looked done and the lane settled without a failure). Only agy's exact forms count, its line ends included
+ * (`\n\u26a0 ...\n`, as in every failed turn recorded): prose that starts like one is an answer. ACP gives no other sign of
+ * the failure, so an answer that ends by quoting such a line with its line end is still taken for it. */
 export function agyError(text: string): string | undefined {
-	return AGY_ERROR.exec(text.trimEnd().split("\n").at(-1)?.trim() ?? "")?.[1];
+	return AGY_ERROR.exec(text)?.[1];
 }
 
 /** ACP usage as Pi's (no cost: a subscription). */

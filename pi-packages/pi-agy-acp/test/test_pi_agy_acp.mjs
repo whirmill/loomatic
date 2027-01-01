@@ -368,6 +368,39 @@ test("an agy error an answer only mentions, or that agy went on after, is no err
 	}
 });
 
+test("an answer that ends with a warning-shaped line of its own is no error", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const quota = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.";
+	const answers = [
+		// The reviews' counterexamples (#648).
+		"\u26a0 Individual quota reached does not apply to this successful run.",
+		"\u26a0 Individual quota reached is the banner agy shows.",
+		`The banner to look for is:\n\u26a0 ${EXHAUSTED}`,
+		`The failure log ends with:\n\u26a0 ${EXHAUSTED}`,
+		// The same with agy's line ends, so the wording alone decides.
+		"\n\u26a0 Individual quota reached does not apply to this successful run.\n",
+		"\n\u26a0 Individual quota reached is the banner agy shows.\n",
+		"\n\u26a0 Individual quota reached. That is the banner agy shows.\n",
+		`\n\u26a0 ${quota} That is the banner agy shows.\n`,
+		"\n\u26a0 NOTE (code 12): the script exits early.\n",
+		"\n\u26a0 RESOURCE_EXHAUSTED (code 429) is a throttle.\n",
+		"\n\u26a0 RESOURCE_EXHAUSTED (code 8): gRPC's number, which agy does not show.\n",
+		// An indented quotation, and one followed by a blank line.
+		`The log:\n    \u26a0 ${EXHAUSTED}\n`,
+		`The log:\n\u26a0 ${EXHAUSTED}\n\n`,
+	];
+	const box = sandbox({ turns: answers.map((text) => [chunk(text), { stopReason: "end_turn" }]) });
+	const p = providerOf(box);
+	try {
+		for (const text of answers) {
+			const { last, message } = await turn(p, [user("hi")]);
+			assert.equal(last.type, "done", `${JSON.stringify(text)}: ${message.errorMessage}`);
+			assert.equal(message.stopReason, "stop");
+		}
+	} finally {
+		await p.close();
+	}
+});
+
 test("in a lane, that error writes the failure record the lane engine reads, typed", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const core = await import(`${root}/pi-packages/pi-loomatic-core/pi-aliases.ts`);
 	const box = sandbox({ turns: [[chunk(`\n\u26a0 ${EXHAUSTED}\n`), { stopReason: "end_turn" }]] },
