@@ -86,6 +86,24 @@ func KeepBrief(lane string, fields *jsonvalue.Object) {
 	}
 }
 
+// KeepBriefBound is KeepBrief of the instance bound only, read and written under the records lock (#651): false, and
+// nothing written, when the pointer here is no longer that instance.
+func KeepBriefBound(lane string, fields, bound *jsonvalue.Object) (bool, error) {
+	kept := false
+	err := RecordsLocked(nil, true, func() error {
+		current := Pointer(lane)
+		if !boundMatches(current, bound) {
+			return nil
+		}
+		kept = true
+		if fields.Len() > 0 {
+			return writeJSON(PointerPath(lane), merge(current, fields))
+		}
+		return nil
+	})
+	return kept, err
+}
+
 // ForwardBrief is `brief` of a forwarded lane.
 func ForwardBrief(args BriefArgs, record *jsonvalue.Object) (int, error) {
 	command := NewCommand("brief", args.Lane)

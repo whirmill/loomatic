@@ -48,6 +48,8 @@ type probedThere struct {
 	paused      any
 	pausedKnown bool
 	refused     string
+	code        int    // the status's exit status there
+	malformed   string // why its output is no status rows ("": rows, or none)
 }
 
 // probeThere asks the lane's machine once: its status row of the lane and its remote pause.
@@ -58,7 +60,7 @@ func probeThere(lane string, pointer *jsonvalue.Object) (probedThere, error) {
 	if err != nil {
 		return probedThere{}, err
 	}
-	out := probedThere{refused: answer.Refused()}
+	out := probedThere{refused: answer.Refused(), code: answer.Code}
 	out.paused, out.pausedKnown = answer.Trailer.Get("paused")
 	stdout := answer.Stdout
 	if stdout == "" {
@@ -66,9 +68,13 @@ func probeThere(lane string, pointer *jsonvalue.Object) (probedThere, error) {
 	}
 	value, err := jsonvalue.DecodeString(stdout)
 	if err != nil {
+		out.malformed = "its output is not JSON"
 		return out, nil // no row to read: no recorded failure
 	}
-	rows, _ := value.([]any)
+	rows, isRows := value.([]any)
+	if !isRows {
+		out.malformed = "its output is not a list of status rows"
+	}
 	for _, item := range rows {
 		row, ok := item.(*jsonvalue.Object)
 		if ok && jsonvalue.Eq(row.Value("lane"), lane) && jsonvalue.Eq(row.Value("pane_id"), pointer.Value("pane_id")) {
@@ -121,6 +127,10 @@ func remotePreflight(name string, remote *jsonvalue.Object) (*jsonvalue.Object, 
 	probed, err := probeThere(name, remote)
 	if err == nil && probed.refused != "" {
 		err = Fail("it refused the status (%s)", probed.refused)
+	} else if err == nil && probed.code != 0 { // a status that failed there, even with its trailer (#651)
+		err = Fail("its status exited %d", probed.code)
+	} else if err == nil && probed.malformed != "" {
+		err = Fail("%s", probed.malformed)
 	}
 	if err != nil {
 		return nil, nil, Fail("%s: %s did not answer its status before the close (%s): never rerouted on a guess; "+
@@ -346,13 +356,17 @@ func (p *parsed) reroute() (int, error) {
 			"another class; close it and start it again on a declared role (%s route); nothing was done", name,
 			args.BoundClass, role, orDefault(args.Class, "none"), Tool)
 	}
-	if seat != nil && planned != nil && index >= 1 && index <= len(planned.Routes) {
-		// a seat's failed route is found by identity in the current chain: a changed chain is refused (#651)
-		failed := planned.Routes[index-1]
-		if failed.Kind != record.Str("kind") || failed.Model != record.Str("model") {
-			return 0, Fail("%s: route %d of role %s is %s now, not the %s / %s the seat ran on: its chain changed; "+
-				"%s; nothing was done", name, index, role, failed.Shown(), record.Str("kind"), record.Str("model"),
-				panelRestart(seat))
+	if seat != nil && planned != nil {
+		// a seat's failed route is found by identity (harness, model, effort) in the current chain: a changed chain,
+		// or one that no longer has that entry, is refused (#651)
+		ran := Route{Kind: record.Str("kind"), Model: record.Str("model"), Effort: record.Str("effort")}
+		if index < 1 || index > len(planned.Routes) {
+			return 0, Fail("%s: role %s's chain has %d route(s) now, no route %d, the %s the seat ran on: its chain "+
+				"changed; %s; nothing was done", name, role, len(planned.Routes), index, ran.Shown(), panelRestart(seat))
+		}
+		if failed := planned.Routes[index-1]; !failed.Same(ran) {
+			return 0, Fail("%s: route %d of role %s is %s now, not the %s the seat ran on: its chain changed; %s; "+
+				"nothing was done", name, index, role, failed.Shown(), ran.Shown(), panelRestart(seat))
 		}
 	}
 	if planned != nil && planned.Mode == "auto" {
@@ -544,11 +558,14 @@ func (p *parsed) restart(name string, record, remote *jsonvalue.Object, args *St
 			"status), then resend its brief with the restart note yourself (%s send %s --brief)", name, Tool, Tool, name)
 	}
 	if remote != nil {
-		if current := Pointer(name); !boundMatches(current, args.Started) {
-			return 0, FailCode(3, "%s restarted, but its pointer here is no longer that instance (pane %s): its brief "+
-				"was not resent; check it (%s status)", name, jsonvalue.Str(args.Started.Value("pane_id")), Tool)
+		if kept, err := KeepBriefBound(name, fields, args.Started); err != nil || !kept {
+			why := "its pointer here is no longer that instance"
+			if err != nil {
+				why = "its pointer here could not be updated: " + strings.TrimSuffix(errText(err), ".")
+			}
+			return 0, FailCode(3, "%s restarted, but %s (pane %s): its brief was not resent; check it (%s status)",
+				name, why, jsonvalue.Str(args.Started.Value("pane_id")), Tool)
 		}
-		KeepBrief(name, fields)
 	}
 	send := buildParser()
 	if code, ok := send.top.Run([]string{"send", name, "--brief", "--no-wait"}); !ok {

@@ -57,6 +57,9 @@ func boundSendRefused(lane, refusal string) int {
 	return notSent()
 }
 
+// beforeBoundSubmit runs after a send's early checks, before boundSubmit (a test seam: the name replaced in between).
+var beforeBoundSubmit = func(string) {}
+
 // boundSubmit holds the lane's start/close claim from the identity check to the submission, so no close or start of
 // the name runs between them (#651): the release, or a refusal. A send with no bound instance takes nothing.
 func boundSubmit(lane string, bound *jsonvalue.Object) (func(), string, error) {
@@ -361,6 +364,7 @@ func submitSend(args *SendArgs, who string, plan *Assigning, snapshot *jsonvalue
 	if spec != nil {
 		marker.Set("checkpoints", spec)
 	}
+	beforeBoundSubmit(args.Lane)
 	release, refusal, err := boundSubmit(args.Lane, sendBound(args))
 	if err != nil {
 		return 0, true, err

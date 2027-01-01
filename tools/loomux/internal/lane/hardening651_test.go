@@ -6,6 +6,8 @@ package lane
 // intent's state is monotonic.
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -212,4 +214,256 @@ func TestARetainedCheckoutIntentIsMonotonic(t *testing.T) {
 	if written, _, err := noteIntent("wr-m", id, intentLive, nil); err != nil || written != nil || exists(path) {
 		t.Fatal(written, err)
 	}
+}
+
+// swapClassOnce makes AsyncList (read between the start's class check and its final Plan) rewrite role ops to class
+// write once: the table changed between the start's two reads of it.
+func swapClassOnce(t *testing.T, e *engine) *int {
+	t.Helper()
+	saved := AsyncList
+	t.Cleanup(func() { AsyncList = saved })
+	swapped := 0
+	AsyncList = func() bool {
+		if swapped == 0 {
+			e.routing(strings.Replace(boundChain, "class = \"read\"", "class = \"write\"", 1))
+		}
+		swapped++
+		return false
+	}
+	return &swapped
+}
+
+// The class a start runs as is the one its checks read: a table rewritten between the class check and the final
+// Plan is refused, a reroute's restart by its bound class and any other start as a changed table (#651).
+func TestAStartRunsOnlyAsTheClassItsChecksRead(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(boundChain)
+		if code, out, errs := e.start(checks, "ops-t", "--role", "ops"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		swapped := swapClassOnce(t, e)
+		e.fake.resetCalls()
+		code, out, errs := e.run("reroute", "ops-t", "--reason", "a test")
+		if code == 0 || *swapped != 1 || !strings.Contains(errs, "role ops is of class write now, not the class read its "+
+			"lane started as: a reroute never restarts a lane as another class; nothing was started") ||
+			len(e.calls("open_lane", "start_agent")) != 0 || e.startRecord("ops-t") != nil {
+			t.Errorf("reroute: %d %s%s; calls %v", code, out, errs, e.calls("close_lane", "open_lane", "start_agent"))
+		}
+		e.routing(boundChain)
+		swapped = swapClassOnce(t, e)
+		code, out, errs = e.start(checks, "ops-u", "--role", "ops")
+		if code == 0 || *swapped != 1 || !strings.Contains(errs, "role ops changed class while it was read (read, then "+
+			"write): run the command again; nothing was started") || len(e.calls("open_lane", "start_agent")) != 0 ||
+			e.startRecord("ops-u") != nil {
+			t.Errorf("start: %d %s%s; calls %v", code, out, errs, e.fake.callList())
+		}
+	})
+}
+
+// reconciled is one reconcileIntents pass over lane's intents: how many are left and what it printed.
+func reconciled(t *testing.T, lane string) (int, string) {
+	t.Helper()
+	var out strings.Builder
+	kept := stdout
+	stdout = &out
+	defer func() { stdout = kept }()
+	left, err := reconcileIntents(lane, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left, out.String()
+}
+
+// Cleanup drops an intent only on a proven absence of its checkout: a checkout it cannot look at (an ancestor it may
+// not search) is kept and reported; once it is gone, the intent is dropped.
+func TestCleanupDropsACheckoutIntentOnlyWhenItsCheckoutIsProvablyAbsent(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root searches any directory")
+	}
+	stateDirFixture(t)
+	const id = "0123456789abcdef"
+	locked := t.TempDir() + "/locked"
+	tree := locked + "/wt-i"
+	if err := os.MkdirAll(tree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noteIntent("wr-i", id, intentUnknown, jsonvalue.NewObject("branch", "feat/i", "repo", "/r", "path", tree))
+	noteIntent("wr-i", id, intentRetained, nil)
+	os.Chmod(locked, 0o000)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	left, out := reconciled(t, "wr-i")
+	if left != 1 || !exists(intentPath("wr-i", id)) || strings.Contains(out, "resolved") ||
+		!strings.Contains(out, tree+" cannot be looked at (") || !strings.Contains(out, "--drop-intent "+id+"; kept") {
+		t.Fatal(left, out)
+	}
+	os.Chmod(locked, 0o755)
+	if !isDir(tree) {
+		t.Fatal("the checkout was touched")
+	}
+	os.RemoveAll(tree)
+	if left, out := reconciled(t, "wr-i"); left != 0 || exists(intentPath("wr-i", id)) ||
+		!strings.Contains(out, "resolved: no checkout of it is there; dropped") {
+		t.Fatal(left, out)
+	}
+}
+
+// An intent whose path was never recorded (its start was killed before) is the live lane's once git finds its
+// branch's worktree where that lane runs: resolved and dropped, not reported as a leftover.
+func TestCleanupResolvesAnIntentWithoutAPathAsTheLiveLanesCheckout(t *testing.T) {
+	osTest(t, "git makes a repository and a worktree of its branch")
+	stateDirFixture(t)
+	const id = "0123456789abcdef"
+	base := t.TempDir()
+	repo, tree := base+"/repo", base+"/wt-n"
+	gitIn(t, "init", "-q", repo)
+	commitIn(t, repo, "first")
+	gitIn(t, "-C", repo, "worktree", "add", "-q", "-b", "feat/n", tree)
+	noteIntent("wr-n", id, intentUnknown, jsonvalue.NewObject("branch", "feat/n", "repo", repo))
+	record := StatePath("wr-n", ".lane")
+	os.MkdirAll(filepath.Dir(record), 0o755)
+	if err := os.WriteFile(record, []byte(`{"cwd": "`+tree+`", "pane_id": "w1:p1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	left, out := reconciled(t, "wr-n")
+	if left != 0 || exists(intentPath("wr-n", id)) ||
+		!strings.Contains(out, "resolved: the checkout is the live lane wr-n's (pane w1:p1); dropped") || !isDir(tree) {
+		t.Fatal(left, out)
+	}
+}
+
+// removeIntent reports an intent it could not read again as not removed, never as gone.
+func TestRemoveIntentKeepsAnIntentItCannotReadAgain(t *testing.T) {
+	stateDirFixture(t)
+	const id = "0123456789abcdef"
+	written, _, err := noteIntent("wr-r", id, intentUnknown, jsonvalue.NewObject("branch", "feat/r", "path", "/r"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := intentPath("wr-r", id)
+	os.WriteFile(path, []byte("{not json"), 0o644)
+	if why := removeIntent(intent{path: path, record: written}); why != "it cannot be read now" || !exists(path) {
+		t.Fatal(why)
+	}
+}
+
+// A bound close of a lane here never resolves a pending pointer: a start of the name forwarded to another machine
+// after the bound instance was read (its record gone, its pending pointer written) is refused, neither resolved nor
+// closed there, and nothing is restarted.
+func TestABoundCloseNeverResolvesAPendingStartOfTheName(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		e.routing(boundChain)
+		if code, out, errs := e.start(checks, "rev-p", "--role", "review", "--author", "google"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		restoreReroute(t)
+		saved := boundChecked
+		t.Cleanup(func() { boundChecked = saved })
+		pending := `{"machine": "box2", "nonce": "` + strings.Repeat("ab", 16) + `", "branch": "feat/p"}`
+		replaced := 0
+		boundChecked = func(name string) {
+			// Between the bound check and the pending pointer's read: closed here, started again on box2.
+			replaced++
+			os.Remove(StatePath(name, ".lane")) // in the running command's context (e.statePath would reset it)
+			os.WriteFile(PendingPath(name), []byte(pending), 0o644)
+		}
+		startNow, started := rerouteStart, 0
+		rerouteStart = func(p *parsed, args *StartArgs) (int, error) { started++; return startNow(p, args) }
+		e.fake.resetCalls()
+		code, out, errs := e.run("reroute", "rev-p", "--reason", "a test")
+		if code != 1 || replaced != 1 || started != 0 || !strings.Contains(out, "rev-p: not the instance this close is "+
+			"bound to (pane ") || !strings.Contains(out, "a start of the name forwarded to box2 is pending since it was "+
+			"read; left untouched") || !strings.Contains(errs, "rev-p was not closed (above): nothing was restarted") ||
+			fileText(PendingPath("rev-p")) != pending || len(e.calls("close_lane", "open_lane", "start_agent")) != 0 {
+			t.Errorf("%d %s%s; calls %v", code, out, errs, e.fake.callList())
+		}
+	})
+}
+
+// The help of reroute and quota tells what a panel seat's reroute does since #651: a restart as a seat of its vendor.
+func TestTheHelpTellsAPanelSeatReroutesAsASeatOfItsVendor(t *testing.T) {
+	for _, command := range []string{"reroute", "quota"} {
+		text := CommandHelp[command]
+		if !strings.Contains(text, "seat restarts as a seat of its vendor") || strings.Contains(text, "seat is refused") ||
+			strings.Contains(text, "seat's: a new one") {
+			t.Errorf("%s: %s", command, text)
+		}
+	}
+}
+
+// A reroute keeps its brief fields only in the pointer of the instance it started, checked and written under the
+// records lock: a replacement's pointer is never stamped with them.
+func TestAReroutesBriefFieldsGoOnlyToThePointerOfItsInstance(t *testing.T) {
+	stateDirFixture(t)
+	path := PointerPath("fix-k")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	const replacement = `{"machine": "box2", "pane_id": "w1:p9", "generation": "another-generation"}`
+	os.WriteFile(path, []byte(replacement), 0o644)
+	bound := jsonvalue.NewObject("machine", "box2", "pane_id", "w1:p2", "generation", "the-restart")
+	fields := jsonvalue.NewObject("brief", "/b.md", "brief_result", "/r.md")
+	if kept, err := KeepBriefBound("fix-k", fields, bound); err != nil || kept || fileText(path) != replacement {
+		t.Fatal(kept, err, fileText(path))
+	}
+	os.WriteFile(path, []byte(`{"machine": "box2", "pane_id": "w1:p2", "generation": "the-restart"}`), 0o644)
+	if kept, err := KeepBriefBound("fix-k", fields, bound); err != nil || !kept || readJSON(path).Str("brief") != "/b.md" ||
+		readJSON(path).Str("pane_id") != "w1:p2" {
+		t.Fatal(kept, err, fileText(path))
+	}
+}
+
+// A bound send (here: one forwarded here) checks its instance again at the submission itself, under the claim it
+// holds through the submission: a replacement made after its early checks is refused, nothing submitted; a close of
+// the name while it submits finds the lane owned and leaves it.
+func TestABoundSendRechecksItsInstanceAtTheSubmission(t *testing.T) {
+	eachBackendVirtual(t, func(t *testing.T, e *engine) {
+		checks := e.logins()
+		if code, out, errs := e.start(checks, "lane-g", "--kind", "claude"); code != 0 {
+			t.Fatal(code, out, errs)
+		}
+		expected := Expected(e.startRecord("lane-g"))
+		saved := beforeBoundSubmit
+		t.Cleanup(func() { beforeBoundSubmit = saved })
+		replaced := 0
+		beforeBoundSubmit = func(lane string) { // past the send's early checks, before its submission: replaced
+			replaced++
+			// in the running command's context (e.updateStart would reset it)
+			UpdateRecord(StatePath(lane, ".lane"), func(data *jsonvalue.Object) bool {
+				data.Set("generation", "another-generation")
+				return true
+			}, false, nil)
+		}
+		e.fake.resetCalls()
+		code, out, errs := forwardedHere(t, e, "lane-g", expected, "send", "lane-g", "hello", "--no-wait")
+		if code == 0 || replaced != 1 || !strings.Contains(errs, "its start record is not the instance this send is bound "+
+			"to") || len(e.calls("submit")) != 0 {
+			t.Errorf("replaced: %d %s%s; replaced %d, calls %v", code, out, errs, replaced, e.fake.callList())
+		}
+		beforeBoundSubmit = saved
+
+		expected = Expected(e.startRecord("lane-g"))
+		var closed string
+		e.fake.onSubmit = func(lane, text string) (*string, string, string) {
+			_, message, err := func() (bool, string, error) {
+				var out strings.Builder
+				kept := stdout
+				stdout = &out
+				defer func() { stdout = kept }()
+				_, err := Close(CloseArgs{Names: []string{lane}, Force: true})
+				return false, out.String(), err
+			}()
+			if closed = message; err != nil {
+				closed += errText(err)
+			}
+			return e.fake.submit(lane, text)
+		}
+		e.fake.resetCalls()
+		code, out, errs = forwardedHere(t, e, "lane-g", expected, "send", "lane-g", "hello", "--no-wait")
+		e.fake.onSubmit = nil
+		if code != 0 || len(e.calls("submit")) != 1 || len(e.calls("close_lane")) != 0 ||
+			!strings.Contains(closed, "lane-g: another start or close owns this lane; left untouched") ||
+			e.startRecord("lane-g").Str("generation") != "another-generation" {
+			t.Errorf("close while submitting: %d %s%s; close said %q; calls %v", code, out, errs, closed, e.fake.callList())
+		}
+	})
 }

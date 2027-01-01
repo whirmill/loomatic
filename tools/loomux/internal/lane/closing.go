@@ -619,6 +619,10 @@ func isOSError(err error) bool {
 	return errors.As(err, &path) || errors.As(err, &link) || errors.As(err, &syscallErr) || errors.As(err, &errno)
 }
 
+// boundChecked runs after a bound close found its instance, before it reads anything else of the name (a test seam:
+// the name replaced in between).
+var boundChecked = func(string) {}
+
 // Close is `lane close`: exit 1 when any lane did not close.
 func Close(args CloseArgs) (int, error) {
 	failed := 0
@@ -634,8 +638,14 @@ func Close(args CloseArgs) (int, error) {
 					if refusal := boundRefusal(name, "close", record, bound); refusal != "" {
 						return false, refusal, nil
 					}
+					boundChecked(name)
 				}
 				if pending := PendingPointer(name); record == nil && pending != nil && StartRecord(name) == nil {
+					if bound != nil { // a start forwarded since the bound instance was read: never resolved nor closed
+						return false, fmt.Sprintf("%s: not the instance this close is bound to (pane %s): a start of the "+
+							"name forwarded to %s is pending since it was read; left untouched", name,
+							jsonvalue.Str(bound.Value("pane_id")), jsonvalue.Str(pending.Value("machine"))), nil
+					}
 					outcome, err := ResolvePending(name, pending) // #407: close what the start made there, if anything
 					if err != nil {
 						return false, "", Fail("its start forwarded to %s is not confirmed and stays pending, nothing "+

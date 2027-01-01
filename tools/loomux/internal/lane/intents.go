@@ -211,14 +211,7 @@ func reconcileIntents(lane, dropID string) (int, error) {
 			release()
 		}
 		path, branch, repo := record.Str("path"), record.Str("branch"), record.Str("repo")
-		if live != nil && path != "" && realpath(live.Str("cwd")) == realpath(path) {
-			if removeIntent(item) == "" {
-				say("resolved: the checkout is the live lane %s's (pane %s); dropped", lane,
-					jsonvalue.Str(live.Value("pane_id")))
-				continue
-			}
-		}
-		there := path != "" && isDir(path)
+		there := false
 		if path == "" && repo != "" && branch != "" {
 			if found, known := branchWorktree(repo, branch); !known {
 				say("git cannot list the worktrees of %s: kept", repo)
@@ -226,6 +219,31 @@ func reconcileIntents(lane, dropID string) (int, error) {
 				continue
 			} else if found != "" {
 				there, path = true, found
+			}
+		}
+		if live != nil && path != "" && realpath(live.Str("cwd")) == realpath(path) { // its path recorded or found
+			if removeIntent(item) == "" {
+				say("resolved: the checkout is the live lane %s's (pane %s); dropped", lane,
+					jsonvalue.Str(live.Value("pane_id")))
+				continue
+			}
+		}
+		if path != "" && !there {
+			// Only a proven absence drops it: a path that cannot be looked at (permission, I/O) may still hold work.
+			info, err := os.Stat(path)
+			switch {
+			case err == nil && info.IsDir():
+				there = true
+			case err == nil:
+				say("%s is there but is no directory: check it, then %s cleanup %s --drop-intent %s; kept", path, Tool,
+					lane, id)
+				left++
+				continue
+			case !errors.Is(err, fs.ErrNotExist):
+				say("%s cannot be looked at (%s): check it, then %s cleanup %s --drop-intent %s; kept", path,
+					osErrorText(err), Tool, lane, id)
+				left++
+				continue
 			}
 		}
 		if !there && (path != "" || (repo != "" && branch != "")) {
@@ -252,9 +270,16 @@ func reconcileIntents(lane, dropID string) (int, error) {
 // removeIntent removes an intent file unless it changed since it was read: "" when it is gone, else why not.
 func removeIntent(item intent) string {
 	why := ""
-	RecordsLocked(nil, true, func() error {
+	err := RecordsLocked(nil, true, func() error {
+		if _, err := os.Lstat(item.path); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			why = osErrorText(err)
+			return nil
+		}
 		now := readJSON(item.path)
 		if now == nil {
+			why = "it cannot be read now"
 			return nil
 		}
 		if jsonvalue.Dump(now) != jsonvalue.Dump(item.record) {
@@ -266,5 +291,8 @@ func removeIntent(item intent) string {
 		}
 		return nil
 	})
+	if err != nil && why == "" {
+		why = errText(err)
+	}
 	return why
 }

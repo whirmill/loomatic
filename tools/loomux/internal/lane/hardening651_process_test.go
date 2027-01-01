@@ -94,6 +94,33 @@ func TestARerouteOfALaneThereIsRefusedWhenItsMachineSaysNothingOfItsPause(t *tes
 	}
 }
 
+// A status there that failed, or answered something other than status rows, is no answer: even with its trailer (pause
+// null) and an explicit --reason, the reroute fails closed before the close.
+func TestARerouteOfALaneThereIsRefusedWhenItsStatusThereFails(t *testing.T) {
+	osTest(t, "a forwarding fixture per case, its status answered by a wrapper script")
+	for _, c := range []struct{ name, status, refusal string }{
+		{"exits-nonzero", "cat \"$out\"\nrm -f \"$out\"\nexit 1\n", "(its status exited 1)"},
+		{"not-json", "echo 'not json'\ngrep \"$(printf '\\036')lane-forwarded\" \"$out\"\nrm -f \"$out\"\nexit 0\n",
+			"(its output is not JSON)"},
+		{"not-rows", "echo '{\"lane\": \"fix-x\"}'\ngrep \"$(printf '\\036')lane-forwarded\" \"$out\"\nrm -f \"$out\"\n" +
+			"exit 0\n", "(its output is not a list of status rows)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newForward(t)
+			pointer := f.startedThere(t)
+			// the status alone (its trailer carries the pause) is answered so; every other command as it is
+			writeScript(t, f.bin+"/failing-lane", "#!/bin/sh\nout=$(mktemp)\nlane \"$@\" > \"$out\"\ncode=$?\n"+
+				"if grep -q '\"paused\":' \"$out\"; then\n"+c.status+"fi\ncat \"$out\"\nrm -f \"$out\"\nexit $code\n")
+			f.constants["mux_lane.forwarding.REMOTE_TOOL"] = "failing-lane"
+			done := f.lane([]string{"reroute", "fix-x", "--reason", "a test"}, f.peerConfig(), "FAKE_RESTARTS=1")
+			if done.code != 1 || !strings.Contains(done.stderr, "fix-x: box2 did not answer its status before the close "+
+				c.refusal+": never rerouted on a guess; nothing was done") || !f.untouchedThere(pointer) {
+				t.Fatal(done)
+			}
+		})
+	}
+}
+
 // intentOf is the one retained-checkout intent of lane in the state directory lanes: its path and record.
 func intentOf(t *testing.T, lanes, lane string) (string, map[string]any) {
 	t.Helper()
