@@ -4,7 +4,7 @@
   "private": true,
   "license": "UNLICENSED",
   "type": "module",
-  "description": "Pi drives Antigravity through its Agent Client Protocol server (agy acp --stdio) as the provider agy-acp: a private --gemini-dir with useG1Credits false and Loomatic's PreToolUse guards (root-only, lane guard), the system prompt appended at session/new, session/resume across processes, cancellation and stall limits; Loomatic's first-party ACP client (principle 3)",
+  "description": "Pi drives Antigravity through its Agent Client Protocol server (agy acp --stdio) as the provider agy-acp: a private --gemini-dir with useG1Credits false and Loomatic's PreToolUse guards (root-only, lane guard), the prompt sections agy can use appended at session/new, session/resume across processes, cancellation and stall limits; Loomatic's first-party ACP client (principle 3)",
   "keywords": [
     "pi-package"
   ],
