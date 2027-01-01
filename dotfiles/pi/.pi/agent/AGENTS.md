@@ -63,7 +63,7 @@ write. safe-run/read-only rules are no sandbox or secrecy boundary. Login, accou
 and billing changes belong to the user. Shell-neutral commands: quote `* ? [ ]` and URLs; no
 unquoted `$var` splitting, 0-based arrays or `path`/`status`, else `bash -c`. Never background
 with `&`; outside Rex/Herdr use background mode.
-Web search/fetch: pi-web-access (Keenable, then DuckDuckGo).
+Web: pi-web-access.
 
 ## Processes
 
@@ -72,8 +72,8 @@ explicit IDs, never focus; never attach to, type into or close a terminal you do
 user's included. Persistent services use `loomux-service`; report any left running with its stop
 command. In Rex/Herdr launch long checks (CI watches, `forge-task finish`, full suites, heavy
 builds) with `loomux-job run`, servers and watchers with `loomux-service start`; harness
-background mode only waits. Databases: only Docker on 127.0.0.1 via `docker exec`, removed
-unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Lane
+background mode only waits. Scratch only in `mktemp -d`, databases only in Docker on 127.0.0.1
+via `docker exec`; each removed unless kept. Never kill shared sessions or processes by name, or stop/restart Herdr or Rex. Lane
 events reach you as `lane start` says. Wait on a `loomux-job`
 with job_wait (re-arm unless told); launch jobs with job_run.
 

@@ -203,7 +203,7 @@ clipboard as before.
   installed (a one-kit home offers exactly its own), and holds no provider logic: it runs what the kits' provider
   interface (`~/.local/bin/loomgpu provider`, #334, which every kit component builds) plans, its billing guards included
   ([Colab](colab-llm.md), [Vast](vast-llm.md), [Azure](azure-llm.md)).
-- Local `pi-agy-acp` (#648, in pilot): the provider `agy-acp`, Pi driving Antigravity through `agy acp --stdio` on agy's
+- Local `pi-agy-acp` (#648): the provider `agy-acp`, Pi driving Antigravity through `agy acp --stdio` on agy's
   own login, a private `--gemini-dir` and Loomatic's guards; it registers the models a start names (`--model
   agy-acp/<agy model id>`) and starts nothing until such a model takes a turn ([pi-agy-acp](pi-agy-acp.md)).
 

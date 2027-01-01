@@ -1143,7 +1143,8 @@ openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)
   scratch copy by `lane route --json` on every host and by `installer/sync verify`; the OpenAI routes move to Pi,
   their entries before the remaining Codex CLI ones (an overlay convention, no table rule). Rollback: revert the
   overlay first, then the binary.
-- #646 (retiring the Codex CLI routes) waits on the owner's pass verdict of the trial on these routes.
+- The trial on these routes ended with Pi for real use; the Codex CLI harness stays supported (owner, 2027-01-01: an
+  adopter may prefer Codex or Antigravity over Pi; #646 and #647 not planned).
 
 **Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
 "claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method

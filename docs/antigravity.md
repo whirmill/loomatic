@@ -23,9 +23,9 @@ switching to them without an explicit user decision:
 
 Reference: <https://antigravity.google/docs/>.
 
-Pi can also drive agy through its ACP server, `agy acp`, as the provider `agy-acp` (#648, in pilot): a private
-`--gemini-dir` with its own guards and `useG1Credits: false`, on the same login ([pi-agy-acp](pi-agy-acp.md)). `--kind
-agy` lanes and everything below stay until that pilot passes.
+Pi can also drive agy through its ACP server, `agy acp`, as the provider `agy-acp` (#648; its pilot passed): a
+private `--gemini-dir` with its own guards and `useG1Credits: false`, on the same login ([pi-agy-acp](pi-agy-acp.md)).
+`--kind agy` lanes and everything below stay supported beside it (owner, 2027-01-01).
 
 ## Install / sync
 
