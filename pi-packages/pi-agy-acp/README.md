@@ -11,8 +11,8 @@ login and the pilot: [docs/pi-agy-acp.md](../../docs/pi-agy-acp.md).
   `PI_AGY_ACP_MODELS` (comma-separated), starts nothing at load, cancels Pi's own compaction while an `agy-acp` model
   is active (agy compacts its own conversation) and ends agy's process group when the session or Pi ends.
 - `provider.ts`: one `agy acp` process per Pi process, started on the first turn. Each Pi turn is one
-  `session/prompt`: agy's text and thinking stream into Pi, each agy step as a `› <kind>: <title>` line (display only:
-  no tool call reaches Pi, nothing runs twice). The agy session ID is the assistant message's `responseId`
+  `session/prompt`: agy's text and thinking stream into Pi, each agy step as a text block of its own (display
+  only: no tool call reaches Pi, nothing runs twice). The agy session ID is the assistant message's `responseId`
   (`agy-acp:<id>`), so a later turn, a restarted Pi or a resumed Pi session goes on with `session/resume`; the first
   turn (or a conversation begun on another model) opens `session/new` with the sections of Pi's system prompt that agy can use appended
   (`_meta.antigravity.systemPrompt.append`, sent again at each `session/resume`: `project_context`, `skills`, `model`, `cwd` and `engram_memory`, never
@@ -27,6 +27,8 @@ login and the pilot: [docs/pi-agy-acp.md](../../docs/pi-agy-acp.md).
   being ended (an agy that exited by itself included) stays owned until it is gone: the turn and session shutdown
   wait for it, and Pi's exit kills it at once. agy's own error (a quota message included) is the turn's error message. A replay without continuation
   (Pi's cache warming) is never sent.
+- `steps.ts`: a step's text (`› <kind>: <title>`, its bounded output or diff in a fence, a failed line), which pi-render
+  draws as a tool card ([agy's steps](../../docs/pi-agy-acp.md#agys-steps)).
 - Permission requests: in a delegated lane (`LOOMATIC_LANE` or `LOOMATIC_LANE_GENERATION`) the first allow option,
   as `--kind agy` lanes run with `--dangerously-skip-permissions` (the guards below have judged first); outside a
   lane the user picks in Pi; without a UI (print or RPC mode) the first reject option.

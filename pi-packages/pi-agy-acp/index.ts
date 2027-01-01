@@ -8,7 +8,7 @@
  * compacts its own conversation) and ends agy's process group when the session or Pi ends.
  */
 import { createAssistantMessageEventStream, getCurrentSystemMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, generateDiffString } from "@earendil-works/pi-coding-agent";
 import { prepareGeminiDir } from "./gemini-dir.ts";
 import { AgyAcpProvider, API, PROVIDER, type PermissionOutcome, type PermissionRequest, reject } from "./provider.ts";
 
@@ -75,6 +75,7 @@ export default function (pi: ExtensionAPI) {
 		cwd: () => process.cwd(),
 		permission,
 		prepare: () => prepareGeminiDir(process.env),
+		diff: (before, after) => generateDiffString(before, after).diff,
 	});
 	pi.registerProvider(PROVIDER, {
 		name: "Antigravity (agy acp)",

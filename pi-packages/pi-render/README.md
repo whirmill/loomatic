@@ -23,6 +23,8 @@ colours. It replaces the `pi-pigment` package.
   syntax colours and word-level marks), `write` (a diff against the file as it was when the call completed,
   else a preview of the new content), `grep`, `find` and `ls` (counts, expandable lists). Other tools and MCP
   tools (`mcp__server__tool` shows as `server - tool (MCP)`) get a generic row unless they draw themselves.
+- The steps agy ran on an `agy-acp` model, which reach Pi as text and never as tool calls, get the same rows, always
+  collapsed (`src/agy-steps.ts`, [agy's steps](../../docs/pi-agy-acp.md#agys-steps)).
 - Pi's own expand toggle (`app.tools.expand`, ctrl+o by default) expands and collapses; there is no new key.
 - Errors use the theme's `error` colour; paths are relative to the working directory.
 
@@ -65,7 +67,8 @@ The real terminal cursor (which blinks) comes from `"showHardwareCursor": true` 
 
 ## Rendering only, no model context
 
-`index.ts` calls `pi.registerToolRenderer`, and `pi.on` for exactly four notification events
+`index.ts` calls `pi.registerToolRenderer`, `pi.registerMarkdownTransformer` (Pi applies it to what it draws, never to
+the message, the session or the model context), and `pi.on` for exactly four notification events
 (`session_start`, `agent_start`, `agent_settled`, `session_shutdown`) whose handlers return nothing: no
 tools, prompt snippets or guidelines, system-prompt, context or tool hooks. Tool results reach the model
 exactly as the tools return them. `test/test_pi_render.mjs` fails on any such API, or on any other event,

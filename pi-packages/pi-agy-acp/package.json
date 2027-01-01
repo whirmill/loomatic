@@ -12,6 +12,7 @@
     "index.ts",
     "acp.ts",
     "provider.ts",
+    "steps.ts",
     "gemini-dir.ts",
     "README.md"
   ],

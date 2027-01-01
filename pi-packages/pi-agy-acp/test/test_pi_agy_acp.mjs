@@ -38,13 +38,18 @@ export function getCurrentSystemPrompt(messages) {
 	const m = getCurrentSystemMessage(messages);
 	return m ? [m.content, ...Object.values(m.sections ?? {})].filter(Boolean).join("\\n\\n") : "";
 }`;
+// Pi's own diff, by its display form alone: every old line removed, every new one added.
+const piAgent = `export function generateDiffString(before, after) {
+	const lines = (text, sign) => text.split("\\n").slice(0, -1).map((line, i) => sign + (i + 1) + " " + line);
+	return { diff: [...lines(before, "-"), ...lines(after, "+")].join("\\n") };
+}`;
 registerHooks({
 	resolve(specifier, context, next) {
 		if (specifier === "@earendil-works/pi-ai") {
 			return { url: `data:text/javascript,${encodeURIComponent(piAi)}`, shortCircuit: true };
 		}
 		if (specifier === "@earendil-works/pi-coding-agent") {
-			return { url: `data:text/javascript,${encodeURIComponent("export {};")}`, shortCircuit: true };
+			return { url: `data:text/javascript,${encodeURIComponent(piAgent)}`, shortCircuit: true };
 		}
 		return next(specifier, context);
 	},
@@ -52,7 +57,9 @@ registerHooks({
 
 const gemini = await import(`${pkg}/gemini-dir.ts`);
 const provider = await import(`${pkg}/provider.ts`);
+const steps = await import(`${pkg}/steps.ts`);
 const extension = await import(`${pkg}/index.ts`);
+const { generateDiffString } = await import("@earendil-works/pi-coding-agent");
 const { getCurrentSystemMessage } = await import("@earendil-works/pi-ai");
 
 const base = mkdtempSync(path.join(tmpdir(), "pi-agy-acp-"));
@@ -126,6 +133,7 @@ function providerOf(box, overrides = {}) {
 		cwd: () => box.dir,
 		permission: async (request) => provider.reject(request.options),
 		prepare: () => gemini.prepareGeminiDir(box.env),
+		diff: (before, after) => generateDiffString(before, after).diff,
 		...overrides,
 	});
 	providers.push(made);
@@ -254,7 +262,8 @@ test("a first turn: a new session with the context files appended, the model set
 		assert.equal(events.at(-1).type, "done");
 		assert.equal(message.stopReason, "stop");
 		assert.equal(message.responseId, "agy-acp:s-1");
-		assert.deepEqual(message.content.map((b) => b.type), ["thinking", "text"]);
+		// Each step is a block of its own, and no block or event is a tool call.
+		assert.deepEqual(message.content.map((b) => b.type), ["thinking", "text", "text", "text"]);
 		assert.equal(message.content[0].thinking, "plan");
 		assert.equal(textOf(message), "› execute: ls -la\nDone.\n› execute: rm x\n› failed: execute: rm x\n");
 		assert.equal(message.usage.input, 10);
@@ -281,6 +290,74 @@ test("a first turn: a new session with the context files appended, the model set
 	} finally {
 		p.close();
 	}
+});
+
+// agy 1.6.1's own notifications (recorded 2027-01-01), shortened to the fields the package reads.
+const stepUpdate = (id, kind, title, rest) => ({ update: { sessionUpdate: "tool_call_update", toolCallId: id, kind, title, status: "completed", ...rest } });
+const stepStart = (id, kind, title, rest) => ({ update: { sessionUpdate: "tool_call", toolCallId: id, kind, title, status: "in_progress", ...rest } });
+const textContent = (text) => [{ type: "content", content: { type: "text", text } }];
+const commandEnd = (code, output) => ({ rawOutput: { output: `Command exited with code ${code}.\n\nCommand output:\n${output}`, exit_code: code },
+	content: textContent(`Command exited with code ${code}.\n\nCommand output:\n${output}`) });
+
+test("agy's steps: one text block each, in turn order, with output, diff and failure; never a tool call", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const box = sandbox();
+	const file = path.join(box.dir, "a.txt");
+	box.setPlan({ turns: [[
+		stepStart("r", "read", "File ../../a.txt", { rawInput: { Path: file } }),
+		stepUpdate("r", "read", "File ../../a.txt", { rawOutput: "Showing lines 1-3 of 3\nalpha\nbeta\ngamma", content: textContent("Showing lines 1-3 of 3\nalpha\nbeta\ngamma") }),
+		{ update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Editing." } } },
+		stepStart("e", "edit", "File ../../a.txt", { rawInput: { Path: file, Target: "beta", Replacement: "delta" } }),
+		stepStart("x", "execute", "ls /nonexistent-x"),
+		{ update: { sessionUpdate: "tool_call_update", toolCallId: "x", kind: "execute", title: "ls /nonexistent-x", status: "pending" } },
+		// The later step ends first, and agy talks before the edit ends: each result still goes to its own step.
+		stepUpdate("x", "execute", "ls /nonexistent-x", commandEnd(1, "ls: /nonexistent-x: No such file or directory\r\n")),
+		{ update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } },
+		stepUpdate("e", "edit", "File ../../a.txt", { rawOutput: {}, content: [{ type: "diff", path: file, oldText: "beta\n", newText: "delta\n" }] }),
+		stepStart("o", "execute", "cat \u001b[31mx"),
+		stepUpdate("o", "execute", "cat x", commandEnd(0, "\u001b[31m```\u001b[0m\r\n")),
+		stepStart("q", "other", "never ends"),
+		{ stopReason: "end_turn" },
+	]] });
+	const p = providerOf(box);
+	const { events, message } = await turn(p, [user("go")]);
+	assert.equal(message.stopReason, "stop");
+	assert.deepEqual(message.content.map((block) => block.text), [
+		"› read: a.txt\n```text\nRead 3 lines\n```\n",
+		"Editing.\n",
+		"› edit: a.txt\n```diff\n-1 beta\n+1 delta\n```\n",
+		"› execute: ls /nonexistent-x\n```text\nls: /nonexistent-x: No such file or directory\n```\n› failed (exit code 1): execute: ls /nonexistent-x\n",
+		"Done.\n",
+		"› execute: cat x\n````text\n```\n````\n",
+		"› other: never ends\n",
+	]);
+	assert.ok(message.content.every((block) => block.type === "text"));
+	assert.deepEqual(events.filter((event) => /^tool/i.test(event.type)), []);
+	// The stream is well formed: each block starts once, its deltas add up to its text, and it ends once with it.
+	message.content.forEach((block, index) => {
+		const own = events.filter((event) => event.contentIndex === index);
+		assert.equal(own[0].type, "text_start");
+		assert.equal(own.filter((event) => event.type === "text_delta").map((event) => event.delta).join(""), block.text);
+		assert.deepEqual(own.filter((event) => event.type === "text_end").map((event) => event.content), [block.text]);
+		assert.equal(own.at(-1).type, "text_end");
+	});
+});
+
+test("a step's output and diff are bounded: the start kept, a failed step's end", { timeout: TEST_TIMEOUT_MS }, () => {
+	const diff = (before, after) => generateDiffString(before, after).diff;
+	const many = Array.from({ length: 50 }, (_, index) => `line ${index + 1}`).join("\n");
+	const ended = (rest) => steps.stepResult("execute: x", { status: "completed", ...rest }, diff).split("\n");
+	const ok = ended(commandEnd(0, many));
+	assert.deepEqual([ok[1], ok[20], ok[21], ok.length], ["line 1", "line 20", "… +30 lines", 24]);
+	const bad = ended(commandEnd(2, many));
+	assert.deepEqual([bad[1], bad[2], bad[21]], ["… +30 lines", "line 31", "line 50"]);
+	assert.equal(ended(commandEnd(0, "y".repeat(5_000)))[1].length, 301);
+	const big = ended({ content: [{ type: "diff", path: "b", newText: `${many}\n${many}\n` }] });
+	assert.deepEqual([big[1], big[61]], ["+1 line 1", "… +40 lines"]);
+	const huge = ended({ content: [{ type: "diff", path: "b", newText: "z\n".repeat(400_000) }] });
+	assert.equal(huge[1], "(too large to compare)");
+	assert.equal(steps.stepResult("execute: x", { status: "in_progress" }, diff), undefined);
+	assert.equal(steps.stepLabel({ kind: "read", title: "File x", rawInput: { Path: "/etc/hosts" } }, "/tmp/w"), "read: /etc/hosts");
+	assert.equal(steps.stepLabel({ title: "odd\nname" }, "/tmp/w"), "other: odd name");
 });
 
 test("a new process resumes the session its transcript names; a failed resume starts over with the transcript", { timeout: TEST_TIMEOUT_MS }, async () => {

@@ -10,6 +10,7 @@
   "type": "module",
   "files": [
     "index.ts",
+    "src/agy-steps.ts",
     "src/chrome.ts",
     "src/diff.ts",
     "src/highlight.ts",

@@ -6,6 +6,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { AgyStep } from "./agy-steps.ts";
 import { diffStats, lineDiff, parsePiDiff, type DiffLine } from "./diff.ts";
 import { Highlighter, languageFor, ROLES, type Token } from "./highlight.ts";
 import { bgAnsi, RowsView, sanitize, sanitizeInline, seg, type Component, type Row, type Seg, type ThemeLike, type TuiHelpers } from "./view.ts";
@@ -74,6 +75,12 @@ interface DiffBackgrounds {
 }
 
 export const BUILT_IN_TOOLS = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"] as const;
+
+/** The card titles of agy's step kinds (ACP's); any other is a Tool. */
+const AGY_TITLES: Record<string, string> = {
+  read: "Read", edit: "Update", delete: "Delete", move: "Move", search: "Search", execute: "Bash", think: "Think",
+  fetch: "Fetch", switch_mode: "Mode",
+};
 
 const ELBOW = "  ⎿  ";
 const INDENT = "     ";
@@ -721,6 +728,44 @@ export function createRenderers(options: RendererOptions) {
     };
   }
 
+  // ---- agy's steps (pi-agy-acp) ----------------------------------------------------------------------
+
+  /** A step agy ran, drawn like the tool rows above. It is text Pi shows, no tool: nothing can expand or redraw it. */
+  function agyStep(step: AgyStep, where: { cwd: string; streaming: boolean }, theme: ThemeLike): Component {
+    const running = step.body === undefined && !step.failed;
+    const context: RenderContext = {
+      args: {}, invalidate: () => {}, state: {}, cwd: where.cwd, executionStarted: true, argsComplete: true,
+      isPartial: running, expanded: false, isError: step.failed, outputPad: 0,
+    };
+    const isFile = step.kind === "read" || step.kind === "edit" || step.kind === "delete";
+    const shownTitle = isFile ? displayPath(step.title, where.cwd) : sanitizeInline(step.title);
+    const rows: Row[] = [header(AGY_TITLES[step.kind] ?? "Tool", [seg(shownTitle)], context)];
+    const more = (hidden: number) => expandHint(context, hidden);
+    const start = rows.length;
+    if (running) rows.push(first([seg(where.streaming ? "Running…" : "(No result)", "muted")]));
+    else if (step.diff) {
+      const lines = parsePiDiff(sanitize(step.body ?? ""));
+      const stats = step.omitted ? { additions: 0, removals: 0 } : diffStats(lines); // a cut diff has no true counts
+      rows.push(first(changeSummary("Updated", shownTitle, stats)));
+      diffRows(rows, lines.slice(0, VIEW_LIMITS.collapsedDiff), languageFor(step.title), VIEW_LIMITS.collapsedDiff, context, theme);
+      const hidden = Math.max(0, lines.length - VIEW_LIMITS.collapsedDiff) + step.omitted;
+      if (hidden) rows.push(indented([more(hidden)]));
+    } else if (step.body !== undefined) {
+      const lines = splitLines(sanitize(step.body));
+      const limit = VIEW_LIMITS.collapsed;
+      const hidden = Math.max(0, lines.length - limit) + step.omitted;
+      const colour = step.failed && step.exitCode === undefined ? "error" : "toolOutput";
+      if (hidden && step.failed) result(rows, rows.length - start, [more(hidden)]);
+      for (const line of step.failed ? lines.slice(-limit) : lines.slice(0, limit)) {
+        result(rows, rows.length - start, [seg(line, colour)], { maxLines: VIEW_LIMITS.collapsedWrap });
+      }
+      if (hidden && !step.failed) result(rows, rows.length - start, [more(hidden)]);
+    }
+    if (step.failed && step.body === undefined && step.exitCode === undefined) rows.push(first([seg("Failed", "error")]));
+    if (step.exitCode !== undefined) result(rows, rows.length - start, [seg(`Command exited with code ${step.exitCode}`, "error")]);
+    return view(rows, theme, context);
+  }
+
   const builtIns: Record<string, ToolRenderers> = {
     read,
     bash: shell("Bash"),
@@ -736,6 +781,7 @@ export function createRenderers(options: RendererOptions) {
   return {
     builtIns,
     generic,
+    agyStep,
     highlighter,
     /**
      * A ToolRendererResolver: ours for built-in and MCP tools (Pi's MCP extension draws those with a generic

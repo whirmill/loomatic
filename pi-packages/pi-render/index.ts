@@ -1,17 +1,18 @@
 /**
  * pi-render: compact, Claude Code style tool rows with Shiki syntax highlighting in the active Pi theme's
  * colours, a `❯ ` prompt in the input editor and a two-line footer. Rendering only: the package registers a
- * tool renderer resolver, and listens to four notification events (session_start, agent_start,
+ * tool renderer resolver and a display-only Markdown transformer (agy's steps as cards, #704), and listens to four notification events (session_start, agent_start,
  * agent_settled, session_shutdown) that return nothing, to draw the editor and footer; it adds no tools,
  * prompt text, context hooks or tokens to what the model sees.
  */
 
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import * as piTui from "@earendil-works/pi-tui";
+import { createAgyStepTransformer, type MarkdownTransformer } from "./src/agy-steps.ts";
 import { createFooter, createPromptEditor, type FooterContext, type FooterProvider, type ChromeTheme } from "./src/chrome.ts";
 import { Highlighter } from "./src/highlight.ts";
 import { createRenderers } from "./src/renderers.ts";
-import type { TuiHelpers } from "./src/view.ts";
+import type { ThemeLike, TuiHelpers } from "./src/view.ts";
 
 type Resolver = (toolName: string, next: () => { renderCall?: unknown; renderResult?: unknown } | undefined) => unknown;
 
@@ -29,6 +30,7 @@ interface SessionContext extends FooterContext {
 
 interface PiApi {
   registerToolRenderer(resolver: Resolver): void;
+  registerMarkdownTransformer(transformer: MarkdownTransformer): void;
   on(event: "session_start" | "agent_start" | "agent_settled" | "session_shutdown", handler: (event: unknown, ctx: SessionContext) => void): void;
   getThinkingLevel(): string;
 }
@@ -54,6 +56,9 @@ export default function piRender(pi: PiApi): void {
   let requestRender: (() => void) | undefined;
   // The prompt's colour is read from the live theme on every render, so `/theme` applies at once.
   let activeUi: SessionContext["ui"] | undefined;
+  // Pi applies it to what it draws only: the message, the session file and the model keep the text.
+  pi.registerMarkdownTransformer(createAgyStepTransformer({ draw: renderers.agyStep, theme: () => activeUi?.theme as ThemeLike | undefined,
+    cwd: () => process.cwd() }), { messageTypes: ["assistant"] });
   const PromptEditor = createPromptEditor(CustomEditor, () => (glyph) => activeUi?.theme.fg("accent", glyph) ?? glyph);
 
   pi.on("session_start", (_event, ctx) => {
