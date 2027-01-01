@@ -19,7 +19,7 @@ const request = async (messages, env) => {
 	for (const key of Object.keys(process.env)) if (LANE.test(key)) delete process.env[key];
 	Object.assign(process.env, env);
 	try {
-		return (await handlers.get("context_with_system")({ type: "context_with_system", messages }, {}))?.messages;
+		return await handlers.get("context_with_system")({ type: "context_with_system", messages }, {});
 	} finally {
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
 		Object.assign(process.env, saved);
@@ -53,7 +53,7 @@ test("registers only the request hook", () => {
 test("in a lane the prompt loses its docs section and nothing else", async () => {
 	const input = [head, ...talk];
 	const before = structuredClone(input);
-	const sent = await request(input, lane);
+	const sent = (await request(input, lane))?.messages;
 	assert(sent, "the lane's request is rewritten");
 	assert.deepEqual(sent, [{ ...head, sections: withoutDocs }, ...talk]);
 	assert.deepEqual(Object.keys(sent[0].sections), Object.keys(withoutDocs), "the sections keep their order");
@@ -61,8 +61,12 @@ test("in a lane the prompt loses its docs section and nothing else", async () =>
 });
 
 test("outside a lane the request is Pi's", async () => {
-	assert.equal(await request([head, ...talk], {}), undefined);
-	assert.equal(await request([head, ...talk], { LOOMATIC_LANE: "" }), undefined);
+	// The hook's own return, not its messages: an empty object or an edit in place would change Pi's request.
+	const input = [head, ...talk];
+	const before = structuredClone(input);
+	assert.equal(await request(input, {}), undefined);
+	assert.equal(await request(input, { LOOMATIC_LANE: "" }), undefined);
+	assert.deepEqual(input, before, "the event's own messages are not edited");
 });
 
 test("a later patch never brings the docs section back", async () => {
@@ -72,7 +76,7 @@ test("a later patch never brings the docs section back", async () => {
 	const text = at({ content: "Note.", sections: { docs: null } });
 	const only = at({ sections: { docs: "<docs>\nnew\n</docs>" } });
 	const gone = at({ sections: { docs: null } });
-	const sent = await request([head, talk[0], mixed, only, tools, gone, text, talk[1]], lane);
+	const sent = (await request([head, talk[0], mixed, only, tools, gone, text, talk[1]], lane))?.messages;
 	assert.deepEqual(sent, [
 		{ ...head, sections: withoutDocs }, talk[0],
 		at({ sections: { model: "<model>\nN\n</model>", skills: null } }),
@@ -85,6 +89,6 @@ test("a prompt without a docs section is left alone; the leading message always 
 	assert.equal(await request([{ role: "system", content: "Forced.", timestamp: 1 }, ...talk], lane), undefined);
 	assert.equal(await request([{ ...head, sections: withoutDocs }, ...talk], lane), undefined);
 	assert.equal(await request(talk, lane), undefined);
-	assert.deepEqual(await request([{ role: "system", content: "", sections: { docs }, timestamp: 1 }, ...talk], lane),
+	assert.deepEqual((await request([{ role: "system", content: "", sections: { docs }, timestamp: 1 }, ...talk], lane))?.messages,
 		[{ role: "system", content: "", timestamp: 1 }, ...talk]);
 });

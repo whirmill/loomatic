@@ -207,6 +207,7 @@ esac
  assert(lanePrompt,'Lane prompt must load from local sources');
  for(const kind of ['tools','commands','flags','shortcuts','messageRenderers','entryRenderers'])assert.equal(lanePrompt[kind].size,0,`lane-prompt registered ${kind}`);
  assert.deepEqual([...lanePrompt.handlers.keys()],['context_with_system'],'lane-prompt registers only context_with_system');
+ assert.equal(lanePrompt.handlers.get('context_with_system').length,1,'lane-prompt registers one context_with_system handler');
  {
   const {buildSystemPromptState}=await import(pathToFileURL(path.join(sdk,'dist/core/system-prompt.js')));
   const state=buildSystemPromptState({cwd,toolSnippets:{read:'Read a file'},contextFiles:[{path:'AGENTS.md',content:'Rules.'}],sections:{engram_memory:'Notes.'},model:{id:'m',name:'M',provider:'p'}});
