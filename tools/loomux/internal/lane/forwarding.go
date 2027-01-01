@@ -233,6 +233,16 @@ func WritePending(lane string, target Target, nonce, branch, cwd, coordinator st
 	return writeJSON(path, data)
 }
 
+// KeepPendingIntent notes in the lane's pending pointer (of the start nonce) the checkout that start kept there, whose
+// left-behind record could not be written: ResolvePending writes it before the pointer goes (#679).
+func KeepPendingIntent(lane, nonce string, intent *jsonvalue.Object) error {
+	current := PendingPointer(lane)
+	if current == nil || !jsonvalue.Eq(current.Value("nonce"), nonce) {
+		return Fail("its pending pointer is gone")
+	}
+	return writeJSON(PendingPath(lane), current.Set("checkout_intent", intent))
+}
+
 // DropPending removes the lane's pending pointer (only the start nonce names).
 func DropPending(lane, nonce string) {
 	if current := PendingPointer(lane); current != nil && jsonvalue.Eq(current.Value("nonce"), nonce) {

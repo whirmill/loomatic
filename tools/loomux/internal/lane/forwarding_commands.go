@@ -254,7 +254,8 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 		return "", Fail("a start or close of %s still runs here", lane)
 	}
 	nonce := jsonvalue.Str(pending.Value("nonce"))
-	if current := PendingPointer(lane); current == nil || !jsonvalue.Eq(current.Value("nonce"), nonce) {
+	current := PendingPointer(lane)
+	if current == nil || !jsonvalue.Eq(current.Value("nonce"), nonce) {
 		// The start that held the claim resolved it meanwhile: its pointer, or nothing.
 		if pointer := Pointer(lane); pointer != nil && jsonvalue.Eq(pointer.Value("start_nonce"), nonce) {
 			return pendingConfirmed, nil
@@ -291,6 +292,12 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 		}
 		return pendingConfirmed, nil
 	}
+	if intent, ok := current.Value("checkout_intent").(*jsonvalue.Object); ok { // a record its start could not write (#679)
+		if _, err := LeaveIntent(lane, current, intent); err != nil {
+			return "", Fail("the left-behind record of the worktree its start kept on %s could not be written (%s)",
+				target.Label, osErrorText(err))
+		}
+	}
 	DropPending(lane, nonce) // no lane there, or another start's: this start made none
 	return pendingAbsent, nil
 }
@@ -301,6 +308,11 @@ func resolvedText(lane string, pending *jsonvalue.Object, outcome string) string
 	if outcome == pendingConfirmed {
 		return fmt.Sprintf("%s: its start forwarded to %s is confirmed: it runs there, and its pointer is written", lane,
 			machine)
+	}
+	if left := leftByStart(lane, pending); left != nil {
+		return fmt.Sprintf("%s: its start forwarded to %s made no lane there but kept its worktree: its pending pointer is "+
+			"dropped, its left-behind record holds the branch (%s); %s cleanup %s removes it there, losing nothing", lane,
+			machine, leftBehindText(left), Tool, lane)
 	}
 	return fmt.Sprintf("%s: its start forwarded to %s made no lane there: its pending pointer is dropped (the name and "+
 		"the branch are free)", lane, machine)

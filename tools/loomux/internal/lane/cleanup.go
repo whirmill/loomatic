@@ -329,6 +329,7 @@ func CleanupThere(lane string) (int, error) {
 				}
 			}
 			answer.Set("removed", true).Set("env", stringsAny(lines))
+			dropRemoved(lane, path, branch) // the intent of a failed start that kept it (#679)
 		}
 		ForwardResult.Set("cleanup", answer)
 		return nil
