@@ -58,7 +58,7 @@ export default function piRender(pi: PiApi): void {
   let activeUi: SessionContext["ui"] | undefined;
   // Pi applies it to what it draws only: the message, the session file and the model keep the text.
   pi.registerMarkdownTransformer(createAgyStepTransformer({ draw: renderers.agyStep, theme: () => activeUi?.theme as ThemeLike | undefined,
-    cwd: () => process.cwd() }));
+    cwd: () => process.cwd() }), { messageTypes: ["assistant"] });
   const PromptEditor = createPromptEditor(CustomEditor, () => (glyph) => activeUi?.theme.fg("accent", glyph) ?? glyph);
 
   pi.on("session_start", (_event, ctx) => {

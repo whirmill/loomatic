@@ -33,7 +33,7 @@ export type DiffText = (before: string, after: string) => string;
 const ESCAPES = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[@-Z\\-_])/g;
 const CONTROLS = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 const clean = (text: string) => text.replace(/\r\n?/g, "\n").replace(ESCAPES, "").replace(CONTROLS, "");
-const inline = (text: string) => clean(text).replace(/\s+/g, " ").trim().slice(0, STEP_LIMITS.title);
+const inline = (text: string) => clean(text).replace(/\s+/g, " ").trim().slice(0, STEP_LIMITS.title).trimEnd();
 
 /** agy's own frame around a command's output. */
 const COMMAND_FRAME = /^Command exited with code -?\d+\.\n*(?:Command output:\n)?/;

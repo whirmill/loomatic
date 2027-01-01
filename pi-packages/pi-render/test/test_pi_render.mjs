@@ -880,6 +880,34 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   // Backticks in a row, and narrow panes.
   assert.equal(plain("› execute: echo `date`\n````text\n```\n````")[1], "  ⎿  ```");
   for (const width of [1, 7, 20]) card(`› execute: ${"long ".repeat(20)}\n\`\`\`text\n${"界".repeat(50)}\n\`\`\``, width);
+  // A failed step's count is its first line (its end is kept): a last output line shaped like a count stays output.
+  assert.deepEqual(plain(`› execute: x\n\`\`\`text\n… +30 lines\n${ten}\n… +2 lines\n\`\`\`\n› failed (exit code 2): execute: x`).slice(1),
+    ["  ⎿  … +37 lines", "     l8", "     l9", "     l10", "     … +2 lines", "     Command exited with code 2"]);
+  // Escapes in a spoofed step reach no row raw: only the renderer's own colours.
+  for (const row of card("› execute: \x1b]52;c;aGk=\x07x\x1b[2J\n```text\n\x1bP+q\x1b\\y\x9b31m\x1b]8;;http://e\x07z\n```")) {
+    assert.ok(!/\x1b(?!\[[0-9;]*m)|[\x80-\x9f]|[\x00-\x08\x0b-\x1a\x1c-\x1f]/.test(row), JSON.stringify(row));
+  }
+  // What pi-agy-acp writes is what this parses: its label and result, through this parser.
+  {
+    const steps = await import(`${path.join(root, "pi-packages/pi-agy-acp")}/steps.ts`);
+    const diff = (before, after) => `-1 ${before}\n+1 ${after}`;
+    const block = (update, result) => {
+      const label = steps.stepLabel(update, "/work");
+      return `› ${label}\n${steps.stepResult(label, result, diff) ?? ""}`;
+    };
+    const long = { kind: "execute", title: `${"a".repeat(199)} bar baz` };
+    const failedLong = parseAgyStep(block(long, { status: "completed", rawOutput: { output: "boom", exit_code: 3 } }));
+    assert.ok(failedLong?.failed && failedLong.exitCode === 3, "a long failed title round-trips");
+    const many = Array.from({ length: 25 }, (_, index) => `o${index + 1}`).join("\n");
+    const failedMany = parseAgyStep(block({ kind: "execute", title: "t" }, { status: "failed", rawOutput: { output: many } }));
+    assert.equal(failedMany?.omitted, 5);
+    assert.equal(failedMany?.body.split("\n").at(-1), "o25");
+    const okMany = parseAgyStep(block({ kind: "execute", title: "t" }, { status: "completed", rawOutput: { output: many, exit_code: 0 } }));
+    assert.equal(okMany?.omitted, 5);
+    assert.equal(okMany?.body.split("\n")[0], "o1");
+    const read = parseAgyStep(block({ kind: "read", title: "File", rawInput: { Path: "/work/a.txt" } }, { status: "completed", rawOutput: { output: "x\ny" } }));
+    assert.deepEqual([read?.title, read?.body], ["a.txt", "Read 2 lines"]);
+  }
   // Only a whole step is a card: prose, notes and the older one-block form stay text.
   for (const text of ["Done.", "› agy ended the turn: odd", "› execute: ls\nDone.", "see\n› execute: ls", "› execute: a\n› failed: execute: b",
     "› execute: a\n```text\nx\n```\nand\n```text\ny\n```"]) {

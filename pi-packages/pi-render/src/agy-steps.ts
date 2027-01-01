@@ -41,12 +41,12 @@ export function parseAgyStep(text: string): AgyStep | undefined {
     // Two fences in one block are agy's own prose, not a step.
     if (body.split("\n").some((line) => line.startsWith(fence))) return undefined;
     const lines = body.split("\n");
-    for (const [index, line] of [[lines.length - 1, lines[lines.length - 1]], [0, lines[0]]] as const) {
-      const cut = OMITTED.exec(line);
-      if (!cut) continue;
+    // pi-agy-acp puts the count where it cut: first for a failed step's output (its end is kept), last otherwise.
+    const index = failed && language !== "diff" ? 0 : lines.length - 1;
+    const cut = OMITTED.exec(lines[index]);
+    if (cut) {
       omitted = Number(cut[1]);
       lines.splice(index, 1);
-      break;
     }
     body = lines.join("\n");
   }
