@@ -330,12 +330,24 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 			return 0, err
 		}
 	}
-	if Forwarded == nil && (args.Role != "" || args.HasRole) {
+	roled := Forwarded == nil && (args.Role != "" || args.HasRole)
+	boundClass := func(class string) error { // a reroute's class, checked again after its close
+		if args.BoundClass != "" && class != args.BoundClass {
+			return Fail("role %s is of class %s now, not the class %s its lane started as: a reroute never restarts "+
+				"a lane as another class; nothing was started", args.Role, orDefault(class, "none"), args.BoundClass)
+		}
+		return nil
+	}
+	classRead := ""
+	if roled {
 		class, err := ResolveClass(args.Role, "")
 		if err != nil {
 			return 0, err
 		}
-		args.Class = class
+		if err := boundClass(class); err != nil {
+			return 0, err
+		}
+		args.Class, classRead = class, class
 	}
 	if reason := OwnerFacingRefusal(args); reason != "" {
 		return 0, Fail("%s", reason)
@@ -364,6 +376,17 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 			return 0, err
 		}
 		args.RoutePlan = plan
+		// Plan read the table again and set the class it found: the class every check above read, and a reroute's
+		// bound class, or nothing is started (#651).
+		if roled {
+			if err := boundClass(args.Class); err != nil {
+				return 0, err
+			}
+			if args.Class != classRead {
+				return 0, Fail("role %s changed class while it was read (%s, then %s): run the command again; nothing "+
+					"was started", args.Role, orDefault(classRead, "none"), orDefault(args.Class, "none"))
+			}
+		}
 		kind, model := args.Kind, args.Model
 		if plan != nil { // an explicit --model is on the primary; the table's own routes were checked at load
 			kind, model = plan.Primary().Kind, plan.Primary().Model

@@ -7,7 +7,9 @@ package lane
 // machine checks that every commit of its branch is here (on a branch or an origin/* ref of this clone) or on origin
 // there. Then its machine checks everything again, under its start admission lock, with the branch pinned to the
 // commit this machine judged, and removes the worktree with Worktrunk (`wt remove --no-delete-branch --no-hooks`): the
-// branch is never deleted. The record goes only after the removal succeeded.
+// branch is never deleted. The record goes only after the removal succeeded. Before that, the lane's retained-checkout
+// intents here (#651, intents.go) are reconciled: resolved where provable, reported and kept otherwise (--drop-intent
+// ID drops one after a check).
 
 import (
 	"errors"
@@ -27,6 +29,7 @@ import (
 type CleanupArgs struct {
 	Lane, Branch, Repo, Machine, Path string
 	RepoGiven, ArchiveEnv, DiscardEnv bool
+	DropIntent                        string // --drop-intent ID: a retained-checkout intent here, dropped (#651)
 }
 
 // cleanupRemoveS bounds the worktree's removal there (wt remove in the foreground).
@@ -43,6 +46,15 @@ func Cleanup(args CleanupArgs) (int, error) {
 	}
 	if _, err := StartRole(nil, "removes left-behind worktrees on saved machines"); err != nil {
 		return 0, err
+	}
+	// This machine's retained-checkout intents of the lane first (#651): what a start here cut short may have left.
+	if args.DropIntent != "" || len(laneIntents(lane)) > 0 {
+		if _, err := reconcileIntents(lane, args.DropIntent); err != nil {
+			return 0, err
+		}
+		if args.DropIntent != "" || (args.Branch == "" && args.Machine == "" && args.Path == "" && leftNothing(lane)) {
+			return 0, nil // no left-behind record on another machine to go on to
+		}
 	}
 	where := orDefault(args.Repo, ".")
 	code, out, errOut, err := gitHere(where, "rev-parse", "--show-toplevel")

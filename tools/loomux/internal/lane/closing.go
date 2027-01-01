@@ -465,6 +465,60 @@ type CloseArgs struct {
 	TimeoutMin float64
 	Force      bool
 	Cascade    bool
+	// Bound is, per name, the instance a reroute's close is bound to (#651: BoundIdentity); an ordinary close has none
+	// and closes the lane the name records when it runs.
+	Bound map[string]*jsonvalue.Object
+}
+
+// BoundIdentity is the instance an operation is bound to (#651): the record's pane and start identity (generation,
+// else started), and the machine of a lane there (its pointer's).
+func BoundIdentity(record *jsonvalue.Object) *jsonvalue.Object {
+	out := Expected(record)
+	if machine, ok := record.Value("machine").(string); ok && machine != "" {
+		out.Set("machine", machine)
+	}
+	return out
+}
+
+// boundMatches is whether record (a start record here, or a pointer) is the instance bound names.
+func boundMatches(record, bound *jsonvalue.Object) bool {
+	if record == nil || !SameIdentity(record, bound) {
+		return false
+	}
+	recorded, _ := record.Value("machine").(string)
+	return strings.EqualFold(recorded, bound.Str("machine"))
+}
+
+// boundRefusal is why name's record (pointer: its pointer here, nil for a lane here) is not the instance an operation
+// is bound to: the name was closed and started again since it was read ("" when it is that instance).
+func boundRefusal(name, operation string, pointer, bound *jsonvalue.Object) string {
+	current := pointer
+	if bound.Str("machine") == "" {
+		if pointer != nil {
+			current = nil // bound to a lane here: a pointer is another lane
+		} else {
+			current = StartRecord(name)
+		}
+	}
+	if boundMatches(current, bound) {
+		return ""
+	}
+	where := ""
+	if machine := bound.Str("machine"); machine != "" {
+		where = " on " + machine
+	}
+	return fmt.Sprintf("%s: not the instance this %s is bound to (pane %s%s): the name was closed or started again "+
+		"since it was read; left untouched", name, operation, jsonvalue.Str(bound.Value("pane_id")), where)
+}
+
+// expectedHere is the instance the caller's pointer binds for a command forwarded here (its envelope's expectation
+// of name), nil for any other command: consumed at the point of mutation, not only before dispatch (#651).
+func expectedHere(name string) *jsonvalue.Object {
+	if Forwarded == nil {
+		return nil
+	}
+	expected, _ := Forwarded.Expect.Value(name).(*jsonvalue.Object)
+	return expected
 }
 
 // Cascade closes a coordinator lane's own lanes before it: nil when it has none; a result that stops its close.
@@ -565,17 +619,33 @@ func isOSError(err error) bool {
 	return errors.As(err, &path) || errors.As(err, &link) || errors.As(err, &syscallErr) || errors.As(err, &errno)
 }
 
+// boundChecked runs after a bound close found its instance, before it reads anything else of the name (a test seam:
+// the name replaced in between).
+var boundChecked = func(string) {}
+
 // Close is `lane close`: exit 1 when any lane did not close.
 func Close(args CloseArgs) (int, error) {
 	failed := 0
 	for _, name := range args.Names {
+		bound := args.Bound[name]
 		closed, message, err := func() (bool, string, error) {
 			if Forwarded == nil {
 				record, err := CheckedLane(name)
 				if err != nil {
 					return false, "", err
 				}
+				if bound != nil {
+					if refusal := boundRefusal(name, "close", record, bound); refusal != "" {
+						return false, refusal, nil
+					}
+					boundChecked(name)
+				}
 				if pending := PendingPointer(name); record == nil && pending != nil && StartRecord(name) == nil {
+					if bound != nil { // a start forwarded since the bound instance was read: never resolved nor closed
+						return false, fmt.Sprintf("%s: not the instance this close is bound to (pane %s): a start of the "+
+							"name forwarded to %s is pending since it was read; left untouched", name,
+							jsonvalue.Str(bound.Value("pane_id")), jsonvalue.Str(pending.Value("machine"))), nil
+					}
 					outcome, err := ResolvePending(name, pending) // #407: close what the start made there, if anything
 					if err != nil {
 						return false, "", Fail("its start forwarded to %s is not confirmed and stays pending, nothing "+
@@ -599,6 +669,15 @@ func Close(args CloseArgs) (int, error) {
 				}
 			}
 			snapshot := StartRecord(name)
+			// A bound close, or one forwarded here, closes only the instance it names: the snapshot every later step
+			// checks again under the records lock (closeLaneWait) is that instance or nothing.
+			for _, expected := range []*jsonvalue.Object{bound, expectedHere(name)} {
+				if expected != nil && snapshot != nil && !SameIdentity(snapshot, expected) {
+					return false, fmt.Sprintf("%s: its start record is not the instance this close is bound to (pane %s): "+
+						"the name was closed or started again; the replacement was left alone", name,
+						jsonvalue.Str(expected.Value("pane_id"))), nil
+				}
+			}
 			closed, message, err := closeOne(name, snapshot, args, map[string]bool{})
 			if closed {
 				reportLeftBehind(name, snapshot)
