@@ -401,6 +401,18 @@ try {
 		assert.deepEqual([record().class, record().route], ["unclassified", "google-ai-ultra/gemini-4-neon"]);
 		await plain.handlers.get("message_end")({ message: { role: "assistant", stopReason: "stop" } });
 		assert.equal(record().class, "unclassified", "an ordinary turn writes nothing");
+		// An agy-acp turn's error (#648): agy's status and code from its text, a 429 a throttle; its quota error stays
+		// unclassified (the lane engine reads that text); the same text from another provider is no such evidence.
+		for (const [provider, errorMessage, expected] of [
+			["agy-acp", "RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).", ["throttle", "RESOURCE_EXHAUSTED"]],
+			["agy-acp", "UNAVAILABLE (code 503): overloaded", ["unclassified", "UNAVAILABLE"]],
+			["agy-acp", "Individual quota reached. Resets in 5h34m51s.", ["unclassified", undefined]],
+			["google-ai-ultra", "RESOURCE_EXHAUSTED (code 429): x", ["unclassified", undefined]],
+		]) {
+			await plain.handlers.get("agent_start")();
+			await plain.handlers.get("message_end")({ message: { role: "assistant", provider, model: "gemini-4-neon-high", stopReason: "error", errorMessage } });
+			assert.deepEqual([record().class, record().code], expected, `${provider}: ${errorMessage}`);
+		}
 	}
 	// The built-in openai-codex in a Pi lane (the owner's credit account, no alias): instrumented for typed evidence only
 	// (same id, auth and models; the transport gets the request as Pi made it, no identity check), so its rate limit or a

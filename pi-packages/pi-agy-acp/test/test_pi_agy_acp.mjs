@@ -314,6 +314,122 @@ test("a quota error keeps agy's own message (lane's quota detector reads it)", {
 	}
 });
 
+const chunk = (text) => ({ update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
+// agy's text on 2027-01-01 (#648), its turn ended with end_turn after its own retries.
+const EXHAUSTED = "RESOURCE_EXHAUSTED (code 429): Resource has been exhausted (e.g. check quota).";
+
+test("an error agy reports as its last line of a turn it ends normally is the turn's error", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const quota = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.";
+	const step = { update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute" } };
+	const box = sandbox({
+		turns: [
+			[chunk(`\n\u26a0 ${EXHAUSTED}\n`), { stopReason: "end_turn" }],
+			[chunk("Reading."), step, chunk("\n\u26a0\ufe0f UNAVAILABLE "), chunk("(code 503): overloaded\n"), { stopReason: "end_turn" }],
+			[chunk(`\n\u26a0 ${quota}\n`), { stopReason: "end_turn" }],
+		],
+	});
+	const p = providerOf(box);
+	try {
+		const messages = [user("hi")];
+		for (const expected of [EXHAUSTED, "UNAVAILABLE (code 503): overloaded", quota]) {
+			const { last, message } = await turn(p, messages);
+			assert.equal(last.type, "error", expected);
+			assert.equal(last.reason, "error");
+			assert.equal(message.stopReason, "error");
+			assert.equal(message.errorMessage, expected);
+			assert.equal(message.responseId, "agy-acp:s-1"); // agy holds the prompt: the next turn goes on in its session
+			messages.push(message, user("go on"));
+		}
+		assert.equal(box.received("session/new").length, 1);
+	} finally {
+		await p.close();
+	}
+});
+
+test("an agy error an answer only mentions, or that agy went on after, is no error", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const step = { update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "ls", kind: "execute" } };
+	const box = sandbox({
+		turns: [
+			[chunk(`The log says:\n\u26a0 ${EXHAUSTED}\nIt is a throttle.`), { stopReason: "end_turn" }],
+			[chunk(`The lane failed with \u26a0 ${EXHAUSTED}`), { stopReason: "end_turn" }],
+			[chunk(`\n\u26a0 ${EXHAUSTED}\n`), step, { stopReason: "end_turn" }],
+			[chunk("\u26a0 Two tests were not run."), { stopReason: "end_turn" }],
+		],
+	});
+	const p = providerOf(box);
+	try {
+		for (let index = 0; index < 4; index++) {
+			const { last, message } = await turn(p, [user("hi")]);
+			assert.equal(last.type, "done", `turn ${index}: ${message.errorMessage}`);
+			assert.equal(message.stopReason, "stop");
+		}
+	} finally {
+		await p.close();
+	}
+});
+
+test("an answer that ends with a warning-shaped line of its own is no error", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const quota = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h34m51s.";
+	const answers = [
+		// The reviews' counterexamples (#648).
+		"\u26a0 Individual quota reached does not apply to this successful run.",
+		"\u26a0 Individual quota reached is the banner agy shows.",
+		`The banner to look for is:\n\u26a0 ${EXHAUSTED}`,
+		`The failure log ends with:\n\u26a0 ${EXHAUSTED}`,
+		// The same with agy's line ends, so the wording alone decides.
+		"\n\u26a0 Individual quota reached does not apply to this successful run.\n",
+		"\n\u26a0 Individual quota reached is the banner agy shows.\n",
+		"\n\u26a0 Individual quota reached. That is the banner agy shows.\n",
+		`\n\u26a0 ${quota} That is the banner agy shows.\n`,
+		"\n\u26a0 NOTE (code 12): the script exits early.\n",
+		"\n\u26a0 RESOURCE_EXHAUSTED (code 429) is a throttle.\n",
+		"\n\u26a0 RESOURCE_EXHAUSTED (code 8): gRPC's number, which agy does not show.\n",
+		// An indented quotation, and one followed by a blank line.
+		`The log:\n    \u26a0 ${EXHAUSTED}\n`,
+		`The log:\n\u26a0 ${EXHAUSTED}\n\n`,
+	];
+	const box = sandbox({ turns: answers.map((text) => [chunk(text), { stopReason: "end_turn" }]) });
+	const p = providerOf(box);
+	try {
+		for (const text of answers) {
+			const { last, message } = await turn(p, [user("hi")]);
+			assert.equal(last.type, "done", `${JSON.stringify(text)}: ${message.errorMessage}`);
+			assert.equal(message.stopReason, "stop");
+		}
+	} finally {
+		await p.close();
+	}
+});
+
+test("in a lane, that error writes the failure record the lane engine reads, typed", { timeout: TEST_TIMEOUT_MS }, async () => {
+	const core = await import(`${root}/pi-packages/pi-loomatic-core/pi-aliases.ts`);
+	const box = sandbox({ turns: [[chunk(`\n\u26a0 ${EXHAUSTED}\n`), { stopReason: "end_turn" }]] },
+		{ LOOMATIC_LANE: "rev-acp", LOOMATIC_LANE_GENERATION: "g1" });
+	const meta = path.join(box.home, ".local/state/lane/rev-acp/.meta");
+	mkdirSync(meta, { recursive: true });
+	writeFileSync(path.join(meta, "lane.json"), JSON.stringify({ kind: "pi", generation: "g1" }));
+	const handlers = new Map();
+	await core.default({ on: (event, handler) => handlers.set(event, handler), registerProvider() {} }, {
+		env: box.env, argv: [],
+		runtime: { builtin: () => ({ id: "openai-codex", streamSimple() {}, getModels: () => [] }), builtinIds: () => [], clamp: (_m, level) => level },
+	});
+	const p = providerOf(box);
+	try {
+		await handlers.get("agent_start")();
+		const { message } = await turn(p, [user("hi")]);
+		await handlers.get("message_end")({ message });
+		assert.ok(existsSync(path.join(meta, "pi-failure.json")), "no failure record: the lane would settle as done");
+		const record = JSON.parse(readFileSync(path.join(meta, "pi-failure.json"), "utf8"));
+		assert.equal(record.generation, "g1");
+		assert.equal(record.route, "agy-acp/gemini-test-medium");
+		assert.equal(record.class, "throttle");
+		assert.equal(record.code, "RESOURCE_EXHAUSTED");
+		assert.equal(record.message, EXHAUSTED);
+	} finally {
+		await p.close();
+	}
+});
+
 test("cancelling: session/cancel ends the turn; an agy that ignores it is ended after the grace", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const box = sandbox({ turns: [[{ hang: true }]] });
 	const p = providerOf(box, { cancelGraceMs: 300 });

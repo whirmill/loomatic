@@ -48,7 +48,9 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 // `lane` (mux component): ~/.local/bin/lane, else `lane` on PATH (read when called: HOME may differ in a probe).
 const laneCommand = () => [path.join(homedir(), ".local/bin/lane")].find((local) => existsSync(local)) ?? "lane";
 const ENTITLEMENT = /^(?:usage_limit_reached|usage_not_included|insufficient_quota|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded)$/i;
-const THROTTLE = /^(?:rate_limit_exceeded|rate_limited|too_many_requests)$/i;
+const THROTTLE = /^(?:rate_limit_exceeded|rate_limited|too_many_requests|resource_exhausted)$/i;
+/** agy's error as pi-agy-acp reports it (#648): `<STATUS> (code <n>): <message>`. */
+const AGY_ERROR = /^([A-Z][A-Z_]+) \(code (\d+)\):/;
 const TAG = Symbol.for("loomatic.pi-alias");
 const EVIDENCE = Symbol.for("loomatic.pi-evidence"); // a built-in provider instrumented for evidence only
 
@@ -253,6 +255,13 @@ export function evidenceClass(found: Evidence | undefined): FailureClass | undef
 	if (found.code && THROTTLE.test(found.code)) return "throttle";
 	if (!found.code && found.status === 429) return "throttle";
 	return found.code ? "unclassified" : undefined;
+}
+
+/** The evidence of a failed agy-acp turn, which has no HTTP answer here: agy's status and code, read from its error
+ * text. Its quota error names none (the lane engine reads that text). */
+export function agyEvidence(message: any): Evidence | undefined {
+	const found = message?.provider === "agy-acp" ? AGY_ERROR.exec(String(message.errorMessage ?? "")) : null;
+	return found ? { code: cleanCode(found[1]), status: Number(found[2]) } : undefined;
 }
 
 /** At most bytes of a response's body, read for at most ms (or until signal aborts). Its reader is cancelled and never
@@ -479,7 +488,7 @@ export default async function (pi: any, options: Options = {}) {
 			const message = event?.message;
 			if (message?.role !== "assistant" || message?.stopReason !== "error") return;
 			const attempt = attempts.current;
-			const found = await attempts.settled(message.provider);
+			const found = (await attempts.settled(message.provider)) ?? agyEvidence(message);
 			if (attempt !== attempts.current) return; // a newer attempt or turn began: this failure is no longer the lane's
 			writeFailure({ attempt, route: admitted ? where(admitted) : `${message.provider}/${message.model}`,
 				class: evidenceClass(found) ?? "unclassified", code: found?.code, resetsAt: found?.resetsAt,
