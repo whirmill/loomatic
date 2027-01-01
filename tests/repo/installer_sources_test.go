@@ -548,6 +548,7 @@ func TestWhitelistAndPins(t *testing.T) {
 		"neon enabled":       slices.Contains(enabled, "google-ai-ultra/gemini-4-neon"),
 		"neon high":          levels["google-ai-ultra/gemini-4-neon"] == "high",
 		"defaultThinking":    baseline["defaultThinkingLevel"] == "high",
+		"steeringMode":       baseline["steeringMode"] == "all",
 		"showHardwareCursor": baseline["showHardwareCursor"] == true,
 		"radiusIntroShown":   baseline["radiusIntroShown"] == true,
 		"luna enabled":       slices.Contains(enabled, "openai-codex/gpt-6-luna"),
@@ -605,6 +606,7 @@ func TestWhitelistAndPins(t *testing.T) {
 		}
 		merged := readJSONFile(t, filepath.Join(home, ".pi/agent/settings.json"))
 		checks["merged showHardwareCursor into "+current] = merged["showHardwareCursor"] == true
+		checks["merged steeringMode into "+current] = merged["steeringMode"] == "all"
 		checks["merged radiusIntroShown into "+current] = merged["radiusIntroShown"] == true
 	}
 	manifest := tomlMap(t, "installer/manifest.toml")

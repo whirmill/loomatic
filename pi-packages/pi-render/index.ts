@@ -9,7 +9,7 @@
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import * as piTui from "@earendil-works/pi-tui";
 import { createAgyStepTransformer, type MarkdownTransformer } from "./src/agy-steps.ts";
-import { createFooter, createPromptEditor, type FooterContext, type FooterProvider, type ChromeTheme } from "./src/chrome.ts";
+import { createFooter, createPromptEditor, wrapEditorWithPrompt, type FooterContext, type FooterProvider, type ChromeTheme } from "./src/chrome.ts";
 import { Highlighter } from "./src/highlight.ts";
 import { createRenderers } from "./src/renderers.ts";
 import type { ThemeLike, TuiHelpers } from "./src/view.ts";
@@ -59,7 +59,8 @@ export default function piRender(pi: PiApi): void {
   // Pi applies it to what it draws only: the message, the session file and the model keep the text.
   pi.registerMarkdownTransformer(createAgyStepTransformer({ draw: renderers.agyStep, theme: () => activeUi?.theme as ThemeLike | undefined,
     cwd: () => process.cwd() }), { messageTypes: ["assistant"] });
-  const PromptEditor = createPromptEditor(CustomEditor, () => (glyph) => activeUi?.theme.fg("accent", glyph) ?? glyph);
+  const promptColour = () => (glyph: string) => activeUi?.theme.fg("accent", glyph) ?? glyph;
+  const PromptEditor = createPromptEditor(CustomEditor, promptColour);
 
   pi.on("session_start", (_event, ctx) => {
     working = false;
@@ -67,13 +68,14 @@ export default function piRender(pi: PiApi): void {
     // Component factories work only in the interactive TUI (RPC ignores them; print and JSON have no UI).
     if (!ctx.hasUI || (ctx.mode !== undefined && ctx.mode !== "tui")) return;
     activeUi = ctx.ui;
-    // Pi resets extension UI on reload and session replacement, so a factory here belongs to another
-    // extension loaded before this one: keep it rather than replace it.
-    if (!ctx.ui.getEditorComponent?.()) {
-      ctx.ui.setEditorComponent(
-        (tuiRef, theme, keybindings) => new PromptEditor(tuiRef, theme, keybindings, { embedWorkingStatus: true }),
-      );
-    }
+    // Pi resets extension UI on reload and session replacement; wrap an earlier extension's editor factory so
+    // its input handling stays intact while still drawing the `❯ ` prompt.
+    const existing = ctx.ui.getEditorComponent?.();
+    ctx.ui.setEditorComponent(
+      typeof existing === "function"
+        ? wrapEditorWithPrompt(existing as (tui: unknown, theme: unknown, keybindings: unknown) => unknown, promptColour)
+        : (tuiRef, theme, keybindings) => new PromptEditor(tuiRef, theme, keybindings, { embedWorkingStatus: true }),
+    );
     ctx.ui.setFooter((tuiRef, theme, footerData) => {
       const render = () => tuiRef.requestRender();
       requestRender = render;

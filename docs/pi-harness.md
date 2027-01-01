@@ -375,21 +375,25 @@ conversation when the agent settles. Steering is Enter (soft steer) and Esc, the
 Enter (stop and redirect), as in the other harnesses
 ([steering](orchestration.md#steering-a-busy-harness)).
 
-A foreground `bash` call that runs longer than expected can be moved to the
-background with Ctrl+B (`background.ts`, same package): the call returns at once with
-the output so far, so the turn goes on and a queued or new message is handled right
-away, while the command keeps running; its exit code, last 20 lines and log path
-(`~/.local/state/pi-bg/`, pruned after 7 days) arrive later as a steer. The package
-registers Pi's own `bash` again (`createBashToolDefinition` with wrapped local shell
-operations: same prompt text, results and renderer, so no new tool and no system prompt
-change). Ctrl+B is taken only while a `bash` call runs; otherwise it stays the editor's
-cursor left, with no keybinding change. A detached command lives inside Pi: the model's
-`timeout` no longer bounds it, Esc does not stop it, and `/jobs` stop or the end of the
-session does. Use `loomux-job` for anything that must outlive Pi. A line above the editor
-lists running jobs (these and this pane's or lane's `loomux-job` jobs) while there are any;
-`/jobs` shows a job's last lines, focuses a `loomux-job` job's own pane (its Rex block or
-Herdr tab), or stops a job
-(`/jobs tail|focus|stop <name>`). `pi-packages/pi-loomatic-core/test/test_pi_background.mjs` tests it on a stub SDK;
+A foreground `bash` call or user `!` / `!!` command (`user_bash`) that runs longer than expected can be moved to
+the background with **Ctrl+B** or **Ctrl+Enter** (`background.ts` + `background-ui.ts`, same package, #706): Ctrl+B
+detaches immediately; Ctrl+Enter sends typed text first (awaiting `editor.onSubmit` so the steer is queued without
+racing) then detaches, or detaches immediately on an empty editor (both ignore Kitty key-release events). The
+managed `settings.json` sets `"steeringMode": "all"` so multiple queued steers or background completions flush
+together. Detached `bash` calls return at once with the output so far (`pi-render` draws a compact `Running in the
+background (bg-N · /jobs)` row and shows a running elapsed/shortcut hint while in foreground), while the command
+keeps running; its exit code, last 20 lines and log path (`~/.local/state/pi-bg/`, pruned after 7 days) arrive later
+as a steer with compact expandable (`Ctrl+O`) message rendering for both `pi-bg` and `loomux-job` (`!!` commands
+notify the user without waking the model). The package registers Pi's own `bash` again (`createBashToolDefinition`
+with wrapped local shell operations: same prompt text and schema, so no new tool and no system prompt change).
+Ctrl+B is taken only while a foreground bash call runs; otherwise it stays the editor's cursor left. Detached jobs
+emit `mux:lane-wait` so Rex (`rex-status.ts`) and Herdr (`herdr-status.ts`) show them while Pi is idle. A detached
+command lives inside Pi: the model's `timeout` no longer bounds it, Esc does not stop it, and `/jobs` stop or the
+end/replacement of the session does. Use `loomux-job` for anything that must outlive Pi. A line above the editor
+lists running jobs (these and this pane's or lane's `loomux-job` jobs) while there are any; `/jobs` opens a live
+interactive overlay in TUI (durations, live tail, `f` focus pane, `k` stop, `r` refresh, `Esc` close), while
+`/jobs tail|focus|stop <name>` and non-TUI fallback stay intact.
+`pi-packages/pi-loomatic-core/test/test_pi_background.mjs` tests it on a stub SDK;
 `installer/checks/check_pi_background.mjs` (a Pi runtime check) runs it on the pinned Pi's real `bash`.
 
 The lane authority guard's `lane-authority.ts` is retired (#167;

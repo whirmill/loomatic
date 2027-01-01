@@ -19,7 +19,9 @@ colours. It replaces the `pi-pigment` package.
      13 + const b = 3;
 ```
 
-- Every built-in tool: `read`, `bash`, `powershell`, `edit` (diff with line numbers, red and green rows,
+- Every built-in tool: `read`, `bash` (including elapsed duration + `ctrl+b / ctrl+enter to background` hint when
+  running under `loomatic-core`'s `background.ts`, and a compact `Running in the background` row once detached),
+  `powershell`, `edit` (diff with line numbers, red and green rows,
   syntax colours and word-level marks), `write` (a diff against the file as it was when the call completed,
   else a preview of the new content), `grep`, `find` and `ls` (counts, expandable lists). Other tools and MCP
   tools (`mcp__server__tool` shows as `server - tool (MCP)`) get a generic row unless they draw themselves.
@@ -45,7 +47,9 @@ footer (`src/chrome.ts`), as Claude Code draws them:
 - The prompt: a `❯ ` in the theme's `accent` colour fills the two left padding cells of the first input row;
   continuation rows keep their spaces, and a scrolled editor (rows hidden above) shows none. The editor keeps
   at least 2 cells of padding (`editorPaddingX` lower than 2 is raised to 2), so text columns, mouse mapping
-  and the cursor position are unchanged. A custom editor another extension set first is kept.
+  and the cursor position are unchanged. When another extension registered a `CustomEditor`-like factory first
+  (such as `loomatic-core`'s Ctrl+Enter handler), `pi-render` wraps it (`wrapEditorWithPrompt`) so its input
+  handling stays intact while still drawing the `❯ ` prompt; an opaque non-editor object is left untouched.
 - Footer line 1: the working directory (home as `~`), the git branch, the session name, every extension
   status (`ctx.ui.setStatus`, sorted by key like Pi's footer: lane waits, Rex status) and `esc to interrupt`
   from `agent_start` until `agent_settled` (not `agent_end`: retries and queued messages run after it). On a

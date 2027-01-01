@@ -55,7 +55,7 @@ var LoomuxPackages = []string{"pi-loomatic-core", "pi-agy-acp", "pi-gpu"}
 var PackageFiles = []Package{
 	{"pi-gpu", []string{"package.json", "README.md", "gpu-job.ts", "index.ts"}},
 	{"pi-loomatic-core", []string{"package.json", "README.md", "pi-aliases.ts", "pi-failure.ts", "index.ts", "blocked.ts", "root-notify.ts",
-		"lane-guard.ts", "activity.ts", "herdr-status.ts", "wake.ts", "listener.ts", "background.ts", "sanitize-context.ts", "lane-prompt.ts",
+		"lane-guard.ts", "activity.ts", "herdr-status.ts", "wake.ts", "listener.ts", "background.ts", "background-ui.ts", "sanitize-context.ts", "lane-prompt.ts",
 		"rex-status.ts"}},
 	{"pi-render", []string{"package.json", "package-lock.json", "README.md", "NOTICE", "index.ts", "src/agy-steps.ts", "src/chrome.ts",
 		"src/diff.ts", "src/highlight.ts", "src/renderers.ts", "src/view.ts"}},
@@ -315,6 +315,10 @@ func MergeSettings(current, baseline *py.Object) (*py.Object, error) {
 	// Pi's own record that its one-time fullscreen Radius intro was shown.
 	if baseline.Has("radiusIntroShown") {
 		result.Set("radiusIntroShown", baseline.Value("radiusIntroShown"))
+	}
+	// Optional: a baseline without steeringMode leaves the installed choice alone.
+	if baseline.Has("steeringMode") {
+		result.Set("steeringMode", baseline.Value("steeringMode"))
 	}
 	// Optional: a baseline without a theme leaves the installed choice alone.
 	if baseline.Has("theme") {

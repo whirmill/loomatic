@@ -1,24 +1,27 @@
 /**
- * Ctrl+B: move a running `bash` tool call to the background, so Pi's turn goes on at once (a queued or new
- * message is handled right away) and the command's outcome arrives later as a steer.
+ * Ctrl+B and Ctrl+Enter: move a running `bash` tool call or user `!` command to the background, so Pi's turn goes
+ * on at once (a typed or queued message is handled right away) and the command's outcome arrives later as a steer.
  * - Detach: this extension registers Pi's own bash tool again (createBashToolDefinition, same name,
  *   description, prompt snippet and renderers, so the system prompt does not change) with BashOperations that
- *   wrap Pi's local shell backend. The command runs under an abort signal of its own, linked to the turn's
- *   only while it is in the foreground; Ctrl+B unlinks it and returns the tool call with the output so far,
- *   while the same process keeps running. Its outcome (exit code, duration, last lines, log path, RESULT:
- *   line) is delivered with the lost-wake guard (wake.ts). The model's timeout is enforced here, not by the
- *   backend, so a detached command is no longer bounded by it.
- * - Ctrl+B is read with ctx.ui.onTerminalInput and consumed only while a bash call runs in the foreground;
- *   otherwise it reaches the editor (cursor left), so the key needs no shortcut registration and no
- *   conflict with Pi's keybindings.
- * - The process belongs to this Pi: /jobs stop, or the end of the session, stops it. A job that must outlive
- *   Pi is a loomux-job.
+ *   wrap Pi's local shell backend, and wraps `user_bash` (`!` / `!!`) the same way. The command runs under an
+ *   abort signal of its own, linked to the turn's only while it is in the foreground; Ctrl+B or Ctrl+Enter unlinks
+ *   it and returns the call with the output so far, while the same process keeps running. Its outcome (exit code,
+ *   duration, last lines, log path, RESULT: line) is delivered with the lost-wake guard (wake.ts; `!!` commands
+ *   notify the user without waking the model). The model's timeout is enforced here, not by the backend, so a
+ *   detached command is no longer bounded by it.
+ * - Ctrl+B is read with ctx.ui.onTerminalInput (ignoring Kitty key-release events) and consumed only while a
+ *   foreground bash call runs; otherwise it reaches the editor (cursor left).
+ * - Ctrl+Enter is read on a CustomEditor wrapper (only when the editor is focused, ignoring Kitty key-release
+ *   events): when idle or given `/...`/`!...` it submits normally; when busy with text it awaits `editor.onSubmit`
+ *   (so the steer is queued cleanly without racing) then detaches foreground bash calls; when busy with an empty
+ *   editor it detaches foreground bash calls immediately.
+ * - Running detached `pi-bg` jobs emit `mux:lane-wait` events so Rex (OSC 7501 child records) and Herdr (sidebar
+ *   `$activity`/`waits`) show active background work even while Pi is idle.
+ * - Compact, expandable (`Ctrl+O`) custom message renderers draw `pi-bg` and `loomux-job` completions cleanly.
  * - A widget above the editor lists running jobs (these and this pane's or lane's loomux-job jobs) only while
- *   there are any. It follows loomux-job's records with fs.watch on their state directories (a directory not
- *   created yet through its nearest existing parent), only a record's events (not a job log's), a burst read
- *   once; a slow backstop re-arms the watches and rereads the records all along (a runner killed by SIGKILL
- *   writes nothing, a watch can fail or miss a directory). /jobs shows a job's last lines, focuses a loomux-job
- *   job's own pane (its Rex block, or its Herdr tab), or stops a job.
+ *   there are any, following loomux-job's records with fs.watch plus a slow backstop. `/jobs` opens a live
+ *   interactive overlay in TUI (with durations, live tail, focus `f`, stop `k`, close `Esc`), while keeping
+ *   `/jobs [tail|focus|stop] [name]` and non-TUI fallback intact.
  */
 import {
 	closeSync, createWriteStream, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync,
@@ -28,23 +31,29 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import {
+	CustomEditor,
 	createBashToolDefinition,
 	createLocalBashOperations,
 	type BashOperations,
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { matchesKey } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey } from "@earendil-works/pi-tui";
 import { oneLine, summarizeCommand } from "./activity.ts";
+import { createJobMessageRenderer, createJobsOverlay, type JobMessageDetails, type JobSnapshot } from "./background-ui.ts";
 import { createWaker } from "./wake.ts";
 
 export const WIDGET = "pi-bg-jobs";
 export const MESSAGE_TYPE = "pi-bg";
+export const JOB_MESSAGE_TYPE = "loomux-job";
+export const WAIT_EVENT = "mux:lane-wait";
 export const DETACH_KEY = "ctrl+b";
+export const SEND_NOW_KEY = "ctrl+enter";
 const TAIL_LINES = 20;
 const KEEP_CHARS = 1 << 20;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const PRUNE_MS = 7 * 24 * 3600_000;
+const FOREGROUND_TICK_MS = 1000;
 const FINAL = new Set(["done", "failed", "stopped", "gone"]);
 /** A burst of record writes (a temporary file, its rename) is read once, this long after its first event. */
 const COALESCE_MS = 100;
@@ -85,13 +94,79 @@ interface Job {
 	logPath?: string;
 	control: AbortController;
 	detach: () => void;
+	announced: boolean;
+	excludeFromContext?: boolean;
 }
 
+interface Session {
+	jobs: Map<string, Job>;
+	serial: number;
+	closed: boolean;
+}
+
+const newSession = (): Session => ({ jobs: new Map(), serial: 0, closed: false });
+
 /** A loomux-job job; `focus` is the argv that brings its own pane forward (`rex focus <block>`, `herdr tab focus <tab>`). */
-export interface MuxJob { name: string; backend: string; summary: string; block?: string; tab?: string; focus?: string[]; log?: string }
+export interface MuxJob {
+	name: string;
+	backend: string;
+	summary: string;
+	createdAt?: number;
+	block?: string;
+	tab?: string;
+	focus?: string[];
+	log?: string;
+}
 
 /** The menu label of focusing a job's own pane, per backend. */
 const FOCUS_LABEL: Record<string, string> = { rex: "Focus Rex pane", herdr: "Focus Herdr tab" };
+
+interface EditorLike {
+	handleInput(data: string): void;
+	getText?(): string;
+	getExpandedText?(): string;
+	onSubmit?: (text: string) => void | Promise<void>;
+	isShowingAutocomplete?(): boolean;
+	confirmAutocomplete?(): string;
+}
+type EditorFactory = (tui: unknown, theme: unknown, keybindings: unknown) => unknown;
+
+function attachSendNow(editor: EditorLike, onSendNow: (ed: EditorLike) => void): void {
+	const origHandleInput = editor.handleInput.bind(editor);
+	editor.handleInput = (data: string) => {
+		if (matchesKey(data, SEND_NOW_KEY)) {
+			if (isKeyRelease(data)) return;
+			if (editor.isShowingAutocomplete?.() && editor.confirmAutocomplete?.() === "applied") return;
+			onSendNow(editor);
+			return;
+		}
+		origHandleInput(data);
+	};
+}
+
+function wrapEditorForSendNow(existing: EditorFactory | undefined, onSendNow: (ed: EditorLike) => void): EditorFactory {
+	if (existing) {
+		return (tui, theme, keybindings) => {
+			const editor = existing(tui, theme, keybindings) as EditorLike | undefined;
+			if (editor && typeof editor.handleInput === "function") attachSendNow(editor, onSendNow);
+			return editor;
+		};
+	}
+	return (tui, theme, keybindings) => {
+		class BackgroundEditor extends CustomEditor {
+			override handleInput(data: string): void {
+				if (matchesKey(data, SEND_NOW_KEY)) {
+					if (isKeyRelease(data)) return;
+					if (this.isShowingAutocomplete() && this.confirmAutocomplete() === "applied") return;
+					onSendNow(this as unknown as EditorLike);
+					return;
+				}
+				super.handleInput(data);
+			}
+		}
+		return new BackgroundEditor(tui as never, theme as never, keybindings as never);
+	};
+}
 
 export function stateDir(env: NodeJS.ProcessEnv, home: string): string {
 	return join(env.XDG_STATE_HOME || join(home, ".local/state"), "pi-bg");
@@ -198,10 +273,12 @@ export function muxJobs(env: NodeJS.ProcessEnv, home: string, now = Date.now()):
 			if ((record.owner_pane || null) !== pane) continue;
 			const block = backend === "rex" && typeof record.block_id === "string" && record.block_id ? record.block_id : undefined;
 			const tab = backend === "herdr" && typeof record.tab_id === "string" && record.tab_id ? record.tab_id : undefined;
+			const createdAt = typeof record.created_at === "number" && Number.isFinite(record.created_at) ? record.created_at * 1000 : undefined;
 			jobs.push({
 				name: String(record.name ?? file.slice(0, -5)),
 				backend,
 				summary: oneLine(record.summary, 40) ?? "command",
+				createdAt,
 				block,
 				tab,
 				focus: block ? ["rex", "focus", block] : tab ? ["herdr", "tab", "focus", tab] : undefined,
@@ -341,18 +418,34 @@ export function watchRecords(dirs: () => string[], changed: () => void, open: ty
 export function createBackground(deps: Deps) {
 	return function (pi: ExtensionAPI) {
 		const waker = createWaker(pi);
-		const jobs = new Map<string, Job>();
+		let session = newSession();
 		const foreground = new Set<Job>();
-		let serial = 0;
+		let currentCtx: ExtensionContext | undefined;
 		let ui: ExtensionContext["ui"] | undefined;
 		let timer: NodeJS.Timeout | undefined;
 		let watcher: ReturnType<typeof watchRecords> | undefined;
 		let unsubscribe: (() => void) | undefined;
 		let shown = "";
-		let closed = false;
+		let sendingNow = false;
 		const dir = stateDir(deps.env, deps.home);
 
-		const running = () => [...jobs.values()].filter((job) => job.state === "running");
+		const messageRenderer = createJobMessageRenderer();
+		pi.registerMessageRenderer?.(MESSAGE_TYPE, messageRenderer as never);
+		pi.registerMessageRenderer?.(JOB_MESSAGE_TYPE, messageRenderer as never);
+
+		const running = (own = session) => [...own.jobs.values()].filter((job) => job.state === "running");
+
+		const announce = (job: Job, active: boolean) => {
+			if (active) {
+				if (job.announced) return;
+				job.announced = true;
+				pi.events.emit(WAIT_EVENT, { active: true, lane: job.name, label: `Background ${job.name}: ${job.summary}` });
+			} else if (job.announced) {
+				job.announced = false;
+				pi.events.emit(WAIT_EVENT, { active: false, lane: job.name });
+			}
+		};
+
 		const refresh = () => {
 			if (!ui) return;
 			const mux = muxJobs(deps.env, deps.home);
@@ -375,21 +468,35 @@ export function createBackground(deps: Deps) {
 			job.log?.write(chunk);
 		};
 
-		const finish = (job: Job, error?: unknown) => {
+		const finish = (job: Job, own: Session, error?: unknown) => {
 			job.endedAt = Date.now();
+			announce(job, false);
 			if (job.state === "running") {
 				job.state = error === undefined && job.exitCode === 0 ? "done" : "failed";
 				if (error !== undefined && job.exitCode === undefined) job.error = oneLine(error instanceof Error ? error.message : String(error), 300);
 			}
+			const elapsed = duration(job.endedAt - job.startedAt);
 			const verdict = job.state === "done" ? "RESULT: done"
 				: job.state === "stopped" ? "RESULT: BLOCKED stopped"
 				: `RESULT: BLOCKED ${job.exitCode == null ? (job.error ?? "no exit code") : `exit ${job.exitCode}`}`;
 			const head = job.state === "stopped"
-				? `Background job ${job.name} (${job.summary}) was stopped by the user after ${duration(job.endedAt - job.startedAt)}.`
-				: `Background job ${job.name} (${job.summary}) ended: ${job.exitCode == null ? job.error ?? "no exit code" : `exit ${job.exitCode}`} after ${duration(job.endedAt - job.startedAt)}.`;
+				? `Background job ${job.name} (${job.summary}) was stopped by the user after ${elapsed}.`
+				: `Background job ${job.name} (${job.summary}) ended: ${job.exitCode == null ? job.error ?? "no exit code" : `exit ${job.exitCode}`} after ${elapsed}.`;
 			const tail = tailLines(job.text);
-			const content = [head, `Command: ${oneLine(job.command, 200)}`, ...(job.logPath ? [`Log: ${job.logPath}`] : []),
+			const commandLine = oneLine(job.command, 200) ?? job.summary;
+			const content = [head, `Command: ${commandLine}`, ...(job.logPath ? [`Log: ${job.logPath}`] : []),
 				...(tail.length ? ["Last lines:", ...tail] : ["(no output)"]), verdict].join("\n");
+			const details: JobMessageDetails = {
+				job: job.name,
+				summary: job.summary,
+				command: commandLine,
+				state: job.state,
+				exitCode: job.exitCode ?? null,
+				...(job.error ? { error: job.error } : {}),
+				duration: elapsed,
+				...(job.logPath ? { logPath: job.logPath } : {}),
+				tail,
+			};
 			const log = job.log;
 			job.log = undefined;
 			const logPath = job.logPath;
@@ -398,15 +505,20 @@ export function createBackground(deps: Deps) {
 					if (logPath) writeFileSync(`${logPath.slice(0, -4)}.result`, `${content}\n`, { mode: 0o600 });
 				} catch {}
 			});
+			// Jobs stopped by the end of the session (or a replaced session) leave only their files.
+			if (session !== own || own.closed) return;
 			refresh();
-			// Jobs stopped by the end of the session leave only their files.
-			if (closed) return;
+			// `!!` commands are excluded from model context: inform the user without waking the model.
+			if (job.excludeFromContext) {
+				ui?.notify(head, job.state === "done" ? "info" : "warning");
+				return;
+			}
 			// A deliberate stop is the user's own act: it reaches the model with the next prompt and wakes nobody.
-			if (job.state === "stopped") pi.sendMessage({ customType: MESSAGE_TYPE, content, display: true }, { deliverAs: "nextTurn" });
-			else waker.deliver({ customType: MESSAGE_TYPE, content, deliverAs: "steer" });
+			if (job.state === "stopped") pi.sendMessage({ customType: MESSAGE_TYPE, content, display: true, details }, { deliverAs: "nextTurn" });
+			else waker.deliver({ customType: MESSAGE_TYPE, content, deliverAs: "steer", details: details as Record<string, unknown> });
 		};
 
-		const moveToBackground = (job: Job) => {
+		const moveToBackground = (job: Job, own: Session) => {
 			try {
 				mkdirSync(dir, { recursive: true, mode: 0o700 });
 				const logPath = join(dir, `${process.pid}-${job.startedAt.toString(36)}-${job.name}.log`);
@@ -420,32 +532,85 @@ export function createBackground(deps: Deps) {
 				job.log = undefined;
 			}
 			job.state = "running";
+			own.jobs.set(job.name, job);
+			announce(job, true);
+		};
+
+		const detachForeground = () => {
+			for (const job of [...foreground]) job.detach();
+		};
+
+		const handleSendNow = (editor: EditorLike) => {
+			if (sendingNow) return;
+			const raw = (editor.getExpandedText?.() ?? editor.getText?.() ?? "").trim();
+			if (!raw) {
+				if (foreground.size) detachForeground();
+				return;
+			}
+			const plainSubmit = !currentCtx || currentCtx.isIdle() || raw.startsWith("/") || raw.startsWith("!");
+			sendingNow = true;
+			void Promise.resolve(editor.onSubmit?.(raw))
+				.then(() => {
+					if (!plainSubmit && foreground.size) detachForeground();
+				})
+				.finally(() => {
+					sendingNow = false;
+				});
 		};
 
 		const template = createBashToolDefinition(process.cwd());
 		pi.registerTool({
 			...template,
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
-				if (ctx) waker.use(ctx);
+				if (ctx) {
+					currentCtx = ctx;
+					waker.use(ctx);
+				}
+				const own = session;
 				const settings = (pi.getSettings?.() ?? {}) as { shellPath?: string; shellCommandPrefix?: string };
 				const local = deps.operations?.() ?? createLocalBashOperations({ shellPath: settings.shellPath });
 				let resolveMoved: () => void = () => {};
 				const moved = new Promise<"moved">((resolve) => (resolveMoved = () => resolve("moved")));
+				let ticker: NodeJS.Timeout | undefined;
+				const stopTicker = () => {
+					if (!ticker) return;
+					clearInterval(ticker);
+					ticker = undefined;
+				};
 				const job: Job = {
-					name: `bg-${++serial}`,
+					name: `bg-${++own.serial}`,
 					command: params.command,
 					summary: summarizeCommand(params.command) ?? "command",
 					startedAt: Date.now(),
 					state: "foreground",
 					text: "",
 					control: new AbortController(),
+					announced: false,
 					detach: () => {
 						// A command already being stopped (the turn's abort or the model's timeout) is not detached.
 						if (job.state !== "foreground" || job.control.signal.aborted) return;
-						moveToBackground(job);
+						stopTicker();
+						moveToBackground(job, own);
 						resolveMoved();
 					},
 				};
+				let lastUpdate: { content: Array<{ type: "text"; text: string }>; details?: unknown } | undefined;
+				const emitUpdate = onUpdate && ((update: { content: Array<{ type: "text"; text: string }>; details?: unknown }) => {
+					if (job.state !== "foreground") return;
+					lastUpdate = update;
+					const baseDetails = update.details && typeof update.details === "object" ? (update.details as Record<string, unknown>) : {};
+					onUpdate({
+						...update,
+						details: { ...baseDetails, backgroundable: true, elapsedMs: Date.now() - job.startedAt },
+					} as never);
+				});
+				if (emitUpdate) {
+					ticker = setInterval(() => {
+						if (job.state !== "foreground") return stopTicker();
+						emitUpdate(lastUpdate ?? { content: [{ type: "text", text: job.text }] });
+					}, FOREGROUND_TICK_MS);
+					ticker.unref?.();
+				}
 				const decoder = new StringDecoder("utf8");
 				const operations: BashOperations = {
 					async exec(command, cwd, options) {
@@ -487,20 +652,19 @@ export function createBackground(deps: Deps) {
 				const abort = () => job.control.abort();
 				if (signal?.aborted) abort();
 				signal?.addEventListener("abort", abort, { once: true });
-				const run = definition.execute(toolCallId, params, job.control.signal,
-					onUpdate && ((update) => job.state === "foreground" && onUpdate(update)), ctx);
+				const run = definition.execute(toolCallId, params, job.control.signal, emitUpdate as never, ctx);
 				foreground.add(job);
 				let first;
 				try {
 					first = await Promise.race([run, moved]);
 				} finally {
+					stopTicker();
 					foreground.delete(job);
 					signal?.removeEventListener("abort", abort);
 				}
 				if (first !== "moved") return first;
-				jobs.set(job.name, job);
 				refresh();
-				run.then(() => finish(job), (error) => finish(job, error));
+				run.then(() => finish(job, own), (error) => finish(job, own, error));
 				const tail = tailLines(job.text);
 				const lines = tailLines(job.text, Number.MAX_SAFE_INTEGER);
 				return {
@@ -510,7 +674,12 @@ export function createBackground(deps: Deps) {
 							job.logPath ? `Log: ${job.logPath}` : "",
 							tail.length ? `Output so far:\n${tail.join("\n")}` : "No output so far."].filter(Boolean).join("\n"),
 					}],
-					details: undefined,
+					details: {
+						backgroundJob: job.name,
+						summary: job.summary,
+						...(job.logPath ? { logPath: job.logPath } : {}),
+						outputSoFar: tail,
+					},
 					// For codemode scripts, which read a tool with an outputSchema through structuredContent. The command
 					// has no exit code yet: -1, with the job's name and log beside it.
 					structuredContent: {
@@ -525,8 +694,81 @@ export function createBackground(deps: Deps) {
 			},
 		});
 
+		// User `!` / `!!` bash commands can also be moved to background with Ctrl+B or Ctrl+Enter.
+		pi.on("user_bash", (event, ctx) => {
+			if (ctx) {
+				currentCtx = ctx;
+				waker.use(ctx);
+			}
+			const own = session;
+			const settings = (pi.getSettings?.() ?? {}) as { shellPath?: string };
+			const local = deps.operations?.() ?? createLocalBashOperations({ shellPath: settings.shellPath });
+			const operations: BashOperations = {
+				async exec(command, cwd, options) {
+					let resolveMoved: () => void = () => {};
+					const moved = new Promise<"moved">((resolve) => (resolveMoved = () => resolve("moved")));
+					const job: Job = {
+						name: `bg-${++own.serial}`,
+						command: event.command || command,
+						summary: summarizeCommand(event.command || command) ?? "command",
+						startedAt: Date.now(),
+						state: "foreground",
+						text: "",
+						control: new AbortController(),
+						announced: false,
+						excludeFromContext: Boolean(event.excludeFromContext),
+						detach: () => {
+							if (job.state !== "foreground" || job.control.signal.aborted) return;
+							moveToBackground(job, own);
+							resolveMoved();
+						},
+					};
+					const decoder = new StringDecoder("utf8");
+					const abort = () => job.control.abort();
+					if (options.signal?.aborted) abort();
+					options.signal?.addEventListener("abort", abort, { once: true });
+					const run = local.exec(command, cwd, {
+						...options,
+						signal: job.control.signal,
+						onData: (data) => {
+							if (job.state === "foreground") options.onData(data);
+							append(job, decoder.write(data));
+						},
+					}).then((res) => {
+						const rest = decoder.end();
+						if (rest) append(job, rest);
+						job.exitCode = res.exitCode;
+						return res;
+					}, (error) => {
+						const rest = decoder.end();
+						if (rest) append(job, rest);
+						throw error;
+					});
+					foreground.add(job);
+					let first;
+					try {
+						first = await Promise.race([run, moved]);
+					} finally {
+						foreground.delete(job);
+						options.signal?.removeEventListener("abort", abort);
+					}
+					if (first !== "moved") return first;
+					const prefix = job.text && !job.text.endsWith("\n") ? "\n" : "";
+					options.onData(Buffer.from(`${prefix}[Moved to background as ${job.name} — /jobs]\n`));
+					refresh();
+					run.then(() => finish(job, own), (error) => finish(job, own, error));
+					return { exitCode: null };
+				},
+			};
+			return { operations };
+		});
+
 		pi.on("session_start", (_event, ctx) => {
-			closed = false;
+			// Clear any previous session's announced jobs if shutdown did not run before replacement.
+			for (const job of running(session)) announce(job, false);
+			session = newSession();
+			currentCtx = ctx;
+			shown = "";
 			waker.use(ctx);
 			let files: string[] = [];
 			try {
@@ -542,10 +784,14 @@ export function createBackground(deps: Deps) {
 			}
 			if (!ctx.hasUI) return;
 			ui = ctx.ui;
+			if (ctx.mode === "tui" && typeof ctx.ui.setEditorComponent === "function") {
+				const existing = ctx.ui.getEditorComponent?.() as EditorFactory | undefined;
+				ctx.ui.setEditorComponent(wrapEditorForSendNow(existing, handleSendNow) as never);
+			}
 			unsubscribe?.();
 			unsubscribe = ctx.ui.onTerminalInput((data) => {
-				if (!foreground.size || !matchesKey(data, DETACH_KEY)) return undefined;
-				for (const job of [...foreground]) job.detach();
+				if (isKeyRelease(data) || !foreground.size || !matchesKey(data, DETACH_KEY)) return undefined;
+				detachForeground();
 				return { consume: true };
 			});
 			watcher?.close();
@@ -572,18 +818,22 @@ export function createBackground(deps: Deps) {
 			unsubscribe?.();
 			unsubscribe = undefined;
 			waker.clear();
-			closed = true;
-			for (const job of running()) {
+			const ended = session;
+			ended.closed = true;
+			session = { jobs: new Map(), serial: 0, closed: true };
+			for (const job of running(ended)) {
 				job.state = "stopped";
+				announce(job, false);
 				job.control.abort();
 			}
 			ui?.setWidget(WIDGET, undefined);
 			ui = undefined;
+			currentCtx = undefined;
 			shown = "";
 		});
 
 		const describe = (name: string): { label: string; job?: Job; mux?: MuxJob } | undefined => {
-			const job = jobs.get(name);
+			const job = session.jobs.get(name);
 			if (job) {
 				const age = duration((job.endedAt ?? Date.now()) - job.startedAt);
 				return { job, label: `${job.name} · ${job.state}${job.exitCode != null && job.state !== "running" ? ` (exit ${job.exitCode})` : ""} · ${age} · ${job.summary}` };
@@ -591,7 +841,71 @@ export function createBackground(deps: Deps) {
 			const mux = muxJobs(deps.env, deps.home).find((entry) => entry.name === name);
 			return mux && { mux, label: `${mux.name} · running (loomux-job, ${mux.backend}) · ${mux.summary}` };
 		};
-		const names = () => [...[...jobs.keys()].reverse(), ...muxJobs(deps.env, deps.home).map((job) => job.name)];
+		const names = () => [...[...session.jobs.keys()].reverse(), ...muxJobs(deps.env, deps.home).map((job) => job.name)];
+
+		const snapshots = (): JobSnapshot[] => {
+			const piJobs: JobSnapshot[] = [...session.jobs.values()].reverse().map((job) => ({
+				name: job.name,
+				kind: "pi-bg",
+				state: job.state,
+				exitCode: job.exitCode,
+				summary: job.summary,
+				command: oneLine(job.command, 200),
+				startedAt: job.startedAt,
+				endedAt: job.endedAt,
+				logPath: job.logPath,
+				tail: () => tailLines(job.text),
+			}));
+			const external: JobSnapshot[] = muxJobs(deps.env, deps.home).map((mux) => ({
+				name: mux.name,
+				kind: "loomux-job",
+				backend: mux.backend,
+				state: "running",
+				summary: mux.summary,
+				startedAt: mux.createdAt,
+				logPath: mux.log,
+				focus: mux.focus,
+				tail: () => {
+					if (!mux.log) return [];
+					try {
+						return tailLines(readTail(mux.log));
+					} catch {
+						return [];
+					}
+				},
+			}));
+			return [...piJobs, ...external];
+		};
+
+		const stopJob = async (entry: { job?: Job; mux?: MuxJob }, name: string): Promise<{ ok: boolean; message: string }> => {
+			if (entry.job) {
+				if (entry.job.state !== "running") return { ok: true, message: `${name} is not running.` };
+				entry.job.state = "stopped";
+				entry.job.control.abort();
+				return { ok: true, message: `Stopping ${name}.` };
+			}
+			const command = jobCommand(deps.home);
+			// On the job's own backend, which the dispatcher would not pick in a Herdr pane inside a Rex terminal.
+			const backend = entry.mux!.backend;
+			const result = await pi.exec("env", [`LOOMUX_BACKEND=${backend}`, command, "stop", name],
+				{ timeout: 60_000 });
+			refresh();
+			return result.code === 0
+				? { ok: true, message: `Stopped ${name}.` }
+				: { ok: false, message: `loomux-job stop ${name} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}` };
+		};
+
+		const focusJob = async (entry: { job?: Job; mux?: MuxJob }, name: string): Promise<string | undefined> => {
+			if (!entry.mux?.focus) {
+				return `${name} has no pane of its own: ${entry.job ? "it runs inside Pi" : "its record names none yet"}.`;
+			}
+			const [command, ...rest] = entry.mux.focus;
+			const result = await pi.exec(command, rest, { timeout: 10_000 });
+			if (result.code !== 0) {
+				return `${entry.mux.focus.slice(0, -1).join(" ")} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}`;
+			}
+			return undefined;
+		};
 
 		const act = async (action: string, name: string, ctx: ExtensionContext) => {
 			const entry = describe(name);
@@ -607,34 +921,20 @@ export function createBackground(deps: Deps) {
 				return ctx.ui.notify([entry.label, ...(tail.length ? tail : ["(no output yet)"])].join("\n"), "info");
 			}
 			if (action === "focus") {
-				if (!entry.mux?.focus) return ctx.ui.notify(`${name} has no pane of its own: ${entry.job ? "it runs inside Pi" : "its record names none yet"}.`, "warning");
-				const [command, ...rest] = entry.mux.focus;
-				const result = await pi.exec(command, rest, { timeout: 10_000 });
-				if (result.code !== 0) ctx.ui.notify(`${entry.mux.focus.slice(0, -1).join(" ")} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}`, "error");
+				const err = await focusJob(entry, name);
+				if (err) ctx.ui.notify(err, entry.mux?.focus ? "error" : "warning");
 				return;
 			}
 			if (action === "stop") {
-				if (entry.job) {
-					if (entry.job.state !== "running") return ctx.ui.notify(`${name} is not running.`, "info");
-					entry.job.state = "stopped";
-					entry.job.control.abort();
-					return ctx.ui.notify(`Stopping ${name}.`, "info");
-				}
-				const command = jobCommand(deps.home);
-				// On the job's own backend, which the dispatcher would not pick in a Herdr pane inside a Rex terminal.
-				const backend = entry.mux.backend;
-				const result = await pi.exec("env", [`LOOMUX_BACKEND=${backend}`, command, "stop", name],
-					{ timeout: 60_000 });
-				ctx.ui.notify(result.code === 0 ? `Stopped ${name}.` : `loomux-job stop ${name} failed: ${oneLine(result.stderr, 200) ?? `exit ${result.code}`}`,
-					result.code === 0 ? "info" : "error");
-				refresh();
+				const outcome = await stopJob(entry, name);
+				ctx.ui.notify(outcome.message, outcome.ok ? "info" : "error");
 				return;
 			}
 			ctx.ui.notify(`/jobs: unknown action ${action} (tail, focus or stop)`, "warning");
 		};
 
 		pi.registerCommand("jobs", {
-			description: "Background jobs (Ctrl+B and loomux-job): show output, focus its own pane, or stop one",
+			description: "Background jobs (Ctrl+B / Ctrl+Enter and loomux-job): inspect live output, focus pane, or stop",
 			getArgumentCompletions: (prefix: string) => {
 				const words = prefix.split(/\s+/);
 				const options = words.length > 1 ? names().map((name) => `${words[0]} ${name}`) : [...names(), "tail", "focus", "stop"];
@@ -646,8 +946,37 @@ export function createBackground(deps: Deps) {
 				let action = ["tail", "focus", "stop"].includes(words[0] ?? "") ? words.shift() : undefined;
 				let name = words[0];
 				const all = names();
+				if (!action && ctx.hasUI && ctx.mode === "tui" && typeof ctx.ui.custom === "function") {
+					if (!all.length) {
+						return ctx.ui.notify("No background jobs. Ctrl+B or Ctrl+Enter moves a running bash command here; loomux-job runs long ones in their own pane.", "info");
+					}
+					if (name && !describe(name)) return ctx.ui.notify(`/jobs: no job ${name}`, "warning");
+					await ctx.ui.custom<void>(
+						(tui, theme, _kb, done) => createJobsOverlay({
+							list: snapshots,
+							initialName: name,
+							formatDuration: duration,
+							tui,
+							theme,
+							done: () => done(undefined),
+							onStop: async (snap) => {
+								const entry = describe(snap.name);
+								if (!entry) return `No job ${snap.name}.`;
+								return (await stopJob(entry, snap.name)).message;
+							},
+							onFocus: async (snap) => {
+								const entry = describe(snap.name);
+								if (!entry) return `No job ${snap.name}.`;
+								return await focusJob(entry, snap.name);
+							},
+						}),
+						{ overlay: true, overlayOptions: { width: "85%", maxHeight: "80%", anchor: "center" } },
+					);
+					refresh();
+					return;
+				}
 				if (!name) {
-					if (!all.length) return ctx.ui.notify("No background jobs. Ctrl+B moves a running bash command here; loomux-job runs long ones in their own pane.", "info");
+					if (!all.length) return ctx.ui.notify("No background jobs. Ctrl+B or Ctrl+Enter moves a running bash command here; loomux-job runs long ones in their own pane.", "info");
 					const labels = all.map((entry) => describe(entry)?.label ?? entry);
 					if (!ctx.hasUI) return ctx.ui.notify(labels.join("\n"), "info");
 					const picked = await ctx.ui.select("Background jobs", labels);

@@ -732,8 +732,9 @@ per pane (`listener_keeper.go`), its files in `<state dir>/.watch-mine/` named `
 
 In all four harnesses **Enter** while the agent works is a soft steer (read after the running tool call) and **Esc,
 then Enter** stops the turn and redirects (agy needs its managed `queuedMessages: "send-immediately"`). Queue for the end
-of the turn: Claude Code Ctrl+X Enter, Pi Alt+Enter, Codex Tab, agy Alt+M. Background a running command: Ctrl+B (Codex
-auto-yields). Esc in Pi also clears a queued wake; its lost-wake guard resends it ([pi-harness](pi-harness.md)).
+of the turn: Claude Code Ctrl+X Enter, Pi Alt+Enter, Codex Tab, agy Alt+M. Background a running command: Ctrl+B (or
+Ctrl+Enter in Claude Code and Pi to send typed/queued steers and background running bash; Codex auto-yields). Esc in Pi
+also clears a queued wake; its lost-wake guard resends it ([pi-harness](pi-harness.md)).
 
 ## 5. Acceptance and cleanup
 

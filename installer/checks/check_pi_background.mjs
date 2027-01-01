@@ -52,21 +52,25 @@ function setup(env = {}) {
 	const tools = new Map();
 	const commands = new Map();
 	const handlers = new Map();
+	const messageRenderers = new Map();
+	const events = [];
 	const sent = [];
 	const execs = [];
 	const widgets = [];
 	const notes = [];
 	let input;
+	let editorFactory;
 	const selects = [];
 	const pi = {
 		on(name, fn) { handlers.set(name, [...(handlers.get(name) ?? []), fn]); },
 		registerTool(tool) { tools.set(tool.name, tool); },
 		registerCommand(name, options) { commands.set(name, options); },
+		registerMessageRenderer(type, renderer) { messageRenderers.set(type, renderer); },
 		registerShortcut() { throw new Error("background.ts must not register a shortcut"); },
 		sendMessage(message, options) { sent.push({ message, options }); },
 		getSettings() { return {}; },
 		async exec(command, args) { execs.push([path.basename(command), ...args]); return { code: 0, stdout: "", stderr: "" }; },
-		events: { on() {}, emit() {} },
+		events: { on() {}, emit(name, payload) { events.push({ name, payload }); } },
 	};
 	const ctx = {
 		cwd,
@@ -81,13 +85,24 @@ function setup(env = {}) {
 			setWidget(key, content) { assert.equal(key, WIDGET); widgets.push(content); },
 			notify(message, type) { notes.push({ message, type }); },
 			async select(title, options) { selects.push({ title, options }); return selects.answer?.shift(); },
+			getEditorComponent() { return editorFactory; },
+			setEditorComponent(factory) { editorFactory = factory; },
 		},
 	};
 	createBackground({ env: { XDG_STATE_HOME: state, ...env }, home, pollMs: 0 })(pi);
-	const fire = async (name, event = {}) => { for (const fn of handlers.get(name) ?? []) await fn(event, ctx); };
+	const fire = async (name, event = {}) => {
+		let last;
+		for (const fn of handlers.get(name) ?? []) last = await fn(event, ctx);
+		return last;
+	};
 	const bash = tools.get("bash");
 	const run = (command, timeout, signal, onUpdate) => bash.execute("t1", { command, ...(timeout === undefined ? {} : { timeout }) }, signal, onUpdate, ctx);
-	return { pi, ctx, tools, commands, handlers, sent, execs, widgets, notes, selects, fire, run, key: (data) => input?.(data), hasInput: () => !!input };
+	const makeEditor = () => editorFactory?.(
+		{ terminal: { rows: 20, columns: 80 }, requestRender() {} },
+		{ borderColor: (s) => s, selectList: { selectedPrefix: (s) => s, selectedText: (s) => s, description: (s) => s, scrollInfo: (s) => s, noMatch: (s) => s } },
+		{ matches: () => false, getKeys: () => [] },
+	);
+	return { pi, ctx, tools, commands, handlers, messageRenderers, events, sent, execs, widgets, notes, selects, fire, run, key: (data) => input?.(data), hasInput: () => !!input, makeEditor };
 }
 
 try {
@@ -279,11 +294,54 @@ try {
 		await h.fire("session_shutdown");
 	}
 
+	// ---- Ctrl+Enter, Kitty key release, user_bash, mux:lane-wait, message renderers on Pi 1.12.0's real SDK ----
+	{
+		const t = setup();
+		assert.ok(t.messageRenderers.has(MESSAGE_TYPE));
+		assert.ok(t.messageRenderers.has("loomux-job"));
+		await t.fire("session_start");
+		const editor = t.makeEditor();
+		assert.ok(editor);
+		const submitted = [];
+		editor.onSubmit = async (text) => {
+			await sleep(20);
+			submitted.push(text);
+		};
+		const call = t.run("echo start; sleep 0.6; echo done");
+		await sleep(120);
+		// Real pi-tui key parser: Kitty release events must not detach.
+		assert.equal(t.key("\x1b[98;5:3u"), undefined);
+		editor.handleInput("\x1b[13;5:3u");
+		await sleep(20);
+		assert.equal(t.events.length, 0);
+		// Real Kitty Ctrl+Enter with typed text submits first, then detaches.
+		editor.setText("steer now");
+		editor.handleInput("\x1b[13;5u");
+		const res = await call;
+		assert.deepEqual(submitted, ["steer now"]);
+		assert.equal(res.details.backgroundJob, "bg-1");
+		assert.equal(t.events.at(-1).payload.active, true);
+		assert.equal(t.events.at(-1).payload.lane, "bg-1");
+		await until(() => t.sent.length === 1, "Ctrl+Enter job finished");
+		assert.equal(t.events.at(-1).payload.active, false);
+		// Real user_bash (`!`) detach.
+		const ub = await t.fire("user_bash", { type: "user_bash", command: "echo hi; sleep 0.4; echo bye", excludeFromContext: false, cwd });
+		const chunks = [];
+		const ubRun = ub.operations.exec("echo hi; sleep 0.4; echo bye", cwd, { onData: (d) => chunks.push(String(d)) });
+		await sleep(120);
+		assert.deepEqual(t.key("\x02"), { consume: true });
+		assert.equal((await ubRun).exitCode, null);
+		assert.match(chunks.join(""), /\[Moved to background as bg-2 — \/jobs\]/);
+		await until(() => t.sent.length === 2, "user_bash finished");
+		assert.match(t.sent[1].message.content, /RESULT: done$/);
+		await t.fire("session_shutdown");
+	}
+
 	// ---- package wiring --------------------------------------------------------------------------------------
 	{
 		const manifest = JSON.parse(readFileSync(path.join(pkg, "package.json"), "utf8"));
 		assert.ok(manifest.pi.extensions.includes("./background.ts"));
-		for (const file of ["background.ts", "wake.ts", "activity.ts"]) assert.ok(manifest.files.includes(file), file);
+		for (const file of ["background.ts", "background-ui.ts", "wake.ts", "activity.ts"]) assert.ok(manifest.files.includes(file), file);
 	}
 } finally {
 	rmSync(base, { recursive: true, force: true });
