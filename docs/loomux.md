@@ -300,9 +300,10 @@ Each wire-visible change has its own interface constant (`tools/loomux/internal/
 sent at the highest its content needs, never at the newest because it is the newest (#650): a start at 3, with a base
 bundle or holders of its branch at 4 (`BundleInterface`, `HoldersInterface`), placement's probe at 4
 (`ProbeInterface`), an `env-files` at 4 (`EnvFilesInterface`), a start carrying a review panel seat at 5
-(`PanelSeatInterface`), every other command at 2. `ForwardInterface()` (5) is the highest this machine implements; a
-target serves its own interface and every older one down to each content's floor, and refuses a newer one before it
-reads the envelope. `lane version` prints this machine's interface and features (`panel_seat` from 5); with
+(`PanelSeatInterface`), a start carrying a role at 6 (`ClassInterface`, #649: its class a verb), every other command
+at 2. `ForwardInterface()` (6) is the highest this machine implements; a target serves its own interface and every
+older one down to each content's floor, and refuses a newer one before it reads the envelope. `lane version` prints
+this machine's interface and features (`panel_seat` from 5, `class_verbs` from 6); with
 `--machine M` it asks M over SSH with a read-only forwarded `status` at 2, so a machine one version behind answers
 too, and trusts only a trailer bound to that request's nonce that refused nothing and exited 0 (`--json`: `machine`,
 `interface`, `features`). It says nothing of the overlay or the Pi assets there.
@@ -315,7 +316,10 @@ a workstation whose installed lane is that main (`installer/sync install` after 
 ~/.local/bin/loomux` matches a `go build -trimpath -buildvcs=false ./tools/loomux/cmd/loomux` of the commit):
 `tools/loomux/internal/lane/testdata/oldpeer/record.sh --commit <main commit> [LANE]` (LANE defaults to the `lane` on
 PATH; needs `jq`), then commit `responses/` and `SOURCE`. It runs each request with `lane forwarded --interface N` in
-an empty temporary home (no multiplexer, no SSH), and is never run in CI.
+an empty temporary home (no multiplexer, no SSH), and is never run in CI. `testdata/oldpeer5/` is a second old peer,
+the lane of interface 5 before the class verbs (#649), recorded with `record.sh --commit <main commit> --dir
+testdata/oldpeer5 [LANE]`; `oldpeer/requests/role-start-at-6.json` was added to the first from a `-trimpath
+-buildvcs=false` build of its `SOURCE` commit, which answers the other requests byte for byte.
 
 ### forge-task and the saved machines
 

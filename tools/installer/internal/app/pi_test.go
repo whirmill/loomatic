@@ -727,7 +727,7 @@ func TestSkippedDependenciesSyncLocalPackageFilesAndReportTheNpmStep(t *testing.
 		return nil
 	})
 	sort.Strings(files)
-	if want := []string{"NOTICE", "README.md", "index.ts", "package-lock.json", "package.json", "src/chrome.ts", "src/diff.ts",
+	if want := []string{"NOTICE", "README.md", "index.ts", "package-lock.json", "package.json", "src/agy-steps.ts", "src/chrome.ts", "src/diff.ts",
 		"src/highlight.ts", "src/renderers.ts", "src/view.ts"}; !slices.Equal(files, want) || fileExists(filepath.Join(target, "node_modules")) {
 		t.Errorf("files %v", files)
 	}

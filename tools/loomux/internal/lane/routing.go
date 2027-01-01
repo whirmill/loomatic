@@ -569,13 +569,13 @@ type Chains struct {
 	Pi    PiRoutes
 }
 
-// ClassOf is a role's class: the table's for a role it declares, else the built-in role's (DefaultClasses); ok false
+// ClassOf is a role's class: the table's for a role it declares, else the built-in role's (BoundClasses); ok false
 // for a role neither declares.
 func (c Chains) ClassOf(role string) (string, bool) {
 	if class, ok := c.Class[role]; ok {
 		return class, true
 	}
-	class, ok := DefaultClasses[role]
+	class, ok := BoundClasses[role]
 	return class, ok
 }
 
@@ -597,7 +597,7 @@ func (c Chains) Declared(role string) (string, bool) {
 	if class, ok := c.Class[role]; ok {
 		return class, true
 	}
-	class := DefaultClasses[role]
+	class := BoundClasses[role]
 	return class, ExplicitOnly(class)
 }
 
@@ -606,7 +606,7 @@ func (c Chains) Undeclared(class string) []string {
 	var out []string
 	for _, of := range RoleClasses {
 		for _, role := range Roles {
-			if _, declared := c.Class[role]; !declared && ExplicitOnly(of) && DefaultClasses[role] == of &&
+			if _, declared := c.Class[role]; !declared && ExplicitOnly(of) && BoundClasses[role] == of &&
 				(class == "" || class == of) {
 				out = append(out, role)
 			}
@@ -677,25 +677,37 @@ func ResolveClass(role, path string) (string, error) {
 	return RoleClass(chains, role, path)
 }
 
-// checkedClass is a [roles.<role>] section's class and about, and the section without them (its route or chain): a
-// built-in role may omit its class; the anchors keep theirs (role coordinator the one coordinator, role review a
-// review).
+// formerBuiltIns are the roles built in before #649 that are not protected, with the class they had: a table may keep
+// routing them, with that class declared.
+var formerBuiltIns = map[string]string{"writer": ClassWrite, "ops": ClassRead}
+
+// checkedClass is a [roles.<role>] section's class and about, and the section without them (its route or chain):
+// every role declares its class (#649), and a protected role declares its own (role coordinator class coordinate, role
+// review class review, role advisor class advise); class coordinator, the spelling before #649, is refused with the fix.
 func checkedClass(where, role string, value any) (string, string, any, error) {
 	entry, ok := value.(*jsonvalue.Object)
 	if !ok {
 		return "", "", value, nil // checkedEntry refuses it
 	}
-	class, declared := DefaultClasses[role], entry.Has("class")
-	if declared {
-		text, isText := entry.Value("class").(string)
-		if !isText || !contains(RoleClasses, text) {
-			return "", "", nil, Fail("%s: class must be one of %s, not %s", where, strings.Join(RoleClasses, ", "),
-				jsonvalue.Repr(entry.Value("class")))
+	if !entry.Has("class") {
+		example := "<class>"
+		if bound, protected := BoundClasses[role]; protected {
+			example = bound
+		} else if former, was := formerBuiltIns[role]; was {
+			example = former
 		}
-		class = text
-	} else if class == "" {
-		return "", "", nil, Fail("%s: role %s has no class: add class = \"<class>\" (%s; only the built-in roles %s "+
-			"may omit it)", where, role, strings.Join(RoleClasses, ", "), strings.Join(Roles, ", "))
+		return "", "", nil, Fail("%s: role %s has no class: add class = \"%s\" (one of %s; every role declares one "+
+			"since #649)", where, role, example, strings.Join(RoleClasses, ", "))
+	}
+	class, isText := entry.Value("class").(string)
+	if class == LegacyCoordinatorClass {
+		return "", "", nil, Fail("%s: class \"%s\" is now \"%s\" (#649): set class = \"%s\" in [roles.%s] "+
+			"(docs/orchestration.md, Migrating to class verbs)", where, LegacyCoordinatorClass, ClassCoordinate,
+			ClassCoordinate, role)
+	}
+	if !isText || !contains(RoleClasses, class) {
+		return "", "", nil, Fail("%s: class must be one of %s, not %s", where, strings.Join(RoleClasses, ", "),
+			jsonvalue.Repr(entry.Value("class")))
 	}
 	about := ""
 	if entry.Has("about") {
@@ -705,22 +717,8 @@ func checkedClass(where, role string, value any) (string, string, any, error) {
 		}
 		about = strings.TrimSpace(text)
 	}
-	switch {
-	case role == CoordinatorRole && class != ClassCoordinator:
-		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role,
-			ClassCoordinator, class)
-	case role == ReviewRole && class != ClassReview:
-		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role, ClassReview,
-			class)
-	case role == AdvisorRole && class != ClassAdvise:
-		return "", "", nil, Fail("%s: role %s is the anchor of class %s and keeps it, not %s", where, role, ClassAdvise,
-			class)
-	case class == ClassCoordinator && role != CoordinatorRole:
-		return "", "", nil, Fail("%s: class %s is role %s's alone (one coordinator role); give role %s another class",
-			where, ClassCoordinator, CoordinatorRole, role)
-	case class == ClassAdvise && role != AdvisorRole:
-		return "", "", nil, Fail("%s: class %s is role %s's alone (one advisor role); give role %s another class",
-			where, ClassAdvise, AdvisorRole, role)
+	if bound, protected := BoundClasses[role]; protected && class != bound {
+		return "", "", nil, Fail("%s: role %s is bound to class %s and keeps it, not %s", where, role, bound, class)
 	}
 	rest := entry.Copy()
 	for _, key := range roleKeys {

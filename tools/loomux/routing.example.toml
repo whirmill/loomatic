@@ -6,11 +6,11 @@
 #
 # Rules:
 # - Roles are data (#415): every [roles.<name>] is a role (a name matching [a-z][a-z0-9-]*, never a harness's), with
-#   `class` = "coordinator", "write", "read", "review" or "advise" (what lane does with it) and an optional one-line
-#   `about` (`lane route --summary` lists both; the lane's brief shows them, `about` up to 300 characters). The
-#   built-in roles may omit their class: writer is write, review review, ops read, coordinator coordinator, advisor
-#   advise. Role coordinator is the one coordinator-class role, role advisor the one advise-class role, and role
-#   review stays a review.
+#   `class` = "coordinate", "write", "read", "review" or "advise" (what lane does with it, a verb since #649) and an
+#   optional one-line `about` (`lane route --summary` lists both; the lane's brief shows them, `about` up to 300
+#   characters). Every role declares its class. The protected roles keep theirs: coordinator is coordinate, review
+#   review, advisor advise; any other role may take any class. The spelling before #649, class = "coordinator", is
+#   refused: write class = "coordinate".
 #   A review-class role (review, or your own such as an audit role) gets everything below said of the review.
 # - A role is one route, [roles.<role>] with `kind` (agy, claude, codex or pi), optional `model` and `effort`, or
 #   an ordered route chain, [[roles.<role>.routes]] (the same keys per entry; below): entry 1 is its primary, the
@@ -28,9 +28,9 @@
 # - An agy model whose name contains "orchestrator" is refused, here and with an explicit --model: it switches models
 #   inside a session.
 # - The former single fallback, [roles.<role>.fallback], is read for one release as entry 2, with a warning.
-# - A role missing here is refused, a built-in one too, naming the roles declared here: add it, or start that lane
-#   with explicit --kind/--model/--effort and no --role. Without a [roles.coordinator], --role coordinator starts on
-#   explicit --kind, --model and --effort; so does --role advisor without a [roles.advisor].
+# - A role missing here is refused, naming the roles declared here: add it, or start that lane with explicit
+#   --kind/--model/--effort and no --role. Without a [roles.coordinator], --role coordinator starts on explicit --kind,
+#   --model and --effort; so does --role advisor without a [roles.advisor].
 # - `effort` is never above [billing] max_effort (below; default high), here or on the command line.
 # - Explicit --model and --effort on the command line win over the table and pin entry 1 (no walk); an explicit
 #   --kind must be the role's own.
@@ -48,8 +48,8 @@
 #   entries of [[roles.<role>.routes]] only; pinned starts and the coverage check ignore it.
 # - Panel seat (#645): `lane start --role review --panel-vendor <vendor>` walks that vendor's subscription entries of
 #   the chain alone, the authors' vendor too: give each vendor an entry here to have a seat for it.
-# - Coverage check: for each vendor the write-class and coordinator routes can produce (a route without a model, or a
-#   claude or codex one of no known family: its harness's, claude anthropic, codex openai, agy both google and
+# - Coverage check: for each vendor the write-class and coordinate-class routes can produce (a route without a model,
+#   or a claude or codex one of no known family: its harness's, claude anthropic, codex openai, agy both google and
 #   anthropic), each review-class chain needs a subscription route of another vendor, else the table is refused
 #   naming that vendor. A refused table stops --role starts and `lane route`; an explicit --kind start reads
 #   [billing] only.
@@ -104,18 +104,20 @@ about = "ESCALATION ONLY — a concrete high-risk trigger: auth, secrets, concur
 kind = "codex"
 effort = "high"
 
-[roles.writer]   # the former name of dev (class write, built in), for callers that still use it: the same route
+[roles.writer]   # the former name of dev (no longer built in, #649), for callers that still use it: the same route
+class = "write"
 about = "ALIAS of dev: prefer dev"
 kind = "codex"
 effort = "high"
 
 [roles.review]   # read-only reviews: a subscription route of another vendor than the writer's and coordinator's
+class = "review"
 kind = "claude"
 model = "claude-<model>"   # set your model: a review route names a model of a known family
 effort = "high"
 
-# Optional: a route chain instead of the single route above (replace the whole [roles.review] table with it),
-# walked only as the rules above say and always reported. For example two harnesses of two vendors on your own
+# Optional: a route chain instead of the single route above (replace the route keys of [roles.review] with it, its
+# class kept), walked only as the rules above say and always reported. For example two harnesses of two vendors on your own
 # subscriptions, so a review start skipping its authors' vendor still has one (an agy model ID carries the effort);
 # a listed metered Pi route would come after them:
 # [[roles.review.routes]]
@@ -133,12 +135,14 @@ effort = "high"
 # model = "claude-<higher-tier model>"
 # same_vendor_fallback = true
 
-[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys (class read, built in)
+[roles.ops]      # operations: gates, suite reruns, read-only checks, surveys (no longer built in, #649)
+class = "read"
 about = "gates, suite reruns, read-only checks, surveys"
 kind = "codex"
 effort = "medium"
 
-[roles.coordinator]   # coordinator lanes (sub-coordinators): one project's lanes, started from a root
+[roles.coordinator]   # coordinator lanes: one project's lanes, started from a root
+class = "coordinate"
 about = "one project's lanes, started from a root"
 kind = "codex"
 effort = "high"

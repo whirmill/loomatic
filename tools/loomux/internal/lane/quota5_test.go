@@ -179,10 +179,10 @@ func TestACodexWeeklySourceHoldStaysPastAShortWindowsReset(t *testing.T) {
 	}
 }
 
-const sharedTable = "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
+const sharedTable = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"claude-opus-5-5-high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
-	"[roles.ops]\nkind = \"agy\"\nmodel = \"gemini-4-carbon-high\"\n"
+	"[roles.ops]\nclass = \"read\"\nkind = \"agy\"\nmodel = \"gemini-4-carbon-high\"\n"
 
 func writeSharedTable(t *testing.T) {
 	t.Helper()

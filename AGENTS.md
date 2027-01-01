@@ -36,7 +36,7 @@ A principle marked as a goal there is not fully true in the code yet: do not des
    first-party ACP client, `pi-agy-acp`, driving the unmodified harness on its own login is no API bridge; a model proxy
    stays banned: #648, owner);
    delegation never broadens authority and nests coordinators only as deep as `LANE_MAX_DEPTH` allows (default 1,
-   one level below the root: a sub-coordinator lane); the coordinator owns authority and acceptance;
+   one level below the root: a coordinator lane); the coordinator owns authority and acceptance;
    an advisor root or lane (`--role advisor`) advises and relays the owner's decisions, and a message only on their
    explicit request (#504, owner), holds no authority and is no reviewer, and the user may be expected in two panes
    they chose (an advisor's, an owner-facing coordinator lane's: #470, owner). Rex and Herdr

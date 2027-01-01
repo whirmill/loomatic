@@ -222,11 +222,11 @@ func TestTheRecoveryNamesOnlyARouteThatExists(t *testing.T) {
 		"--cwd /w/tree walking the chain from route 3 on") {
 		t.Fatal(text)
 	}
-	q.routingTable("[roles.review]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n")
+	q.routingTable("[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n")
 	if text, _ = QuotaOnFailure("rev-n", allowance, "wait"); !strings.Contains(text, "Role review declares one route in") || strings.Contains(text, "lane start rev-n") {
 		t.Fatal(text)
 	}
-	q.routingTable("[roles.writer]\nkind = \"codex\"\n")
+	q.routingTable("[roles.writer]\nclass = \"write\"\nkind = \"codex\"\n")
 	if text, _ = QuotaOnFailure("rev-n", allowance, "wait"); strings.Contains(text, "route 1/0") || !strings.Contains(text, "Role review has no route ([roles.review]) in") ||
 		!strings.Contains(text, "explicit --kind, --model and --effort") || strings.Contains(text, "lane start rev-n") {
 		t.Fatal(text)

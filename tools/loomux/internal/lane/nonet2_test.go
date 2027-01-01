@@ -38,7 +38,7 @@ type rerouteScene struct {
 	backend string
 }
 
-const rerouteNoNetTable = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+const rerouteNoNetTable = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
 
 // rerouteNoNet: a briefed lane rerouted (it restarts, then resends its brief with --no-wait) says the gap once.

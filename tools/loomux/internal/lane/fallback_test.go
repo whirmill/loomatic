@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const legacyReview = "[roles.review]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
+const legacyReview = "[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
 	"[roles.review.fallback]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 
 const codexEntry = "\n[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
@@ -49,10 +49,10 @@ func TestAChainIsReadInOrderAndOneRouteIsItsSugar(t *testing.T) {
 	if err != nil || chainFields(chains.Get("review")) != "pi|google-ai-ultra/gemini-4-neon|high,agy|gemini-4-neon-high|,codex|gpt-6.2-sol|" {
 		t.Fatal(chains, err)
 	}
-	if sugar, _ := LoadTable(r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")); chainFields(sugar.Get("review")) != "agy|gemini-4-neon-high|" {
+	if sugar, _ := LoadTable(r.table("[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")); chainFields(sugar.Get("review")) != "agy|gemini-4-neon-high|" {
 		t.Fatal(sugar)
 	}
-	if inline, _ := LoadTable(r.table("[roles.review]\nroutes = [{kind = \"agy\", model = \"gemini-4-neon-high\"}, {kind = \"codex\", model = \"gpt-6.2-sol\"}]\n")); chainFields(inline.Get("review")) != "agy|gemini-4-neon-high|,codex|gpt-6.2-sol|" {
+	if inline, _ := LoadTable(r.table("[roles.review]\nclass = \"review\"\nroutes = [{kind = \"agy\", model = \"gemini-4-neon-high\"}, {kind = \"codex\", model = \"gpt-6.2-sol\"}]\n")); chainFields(inline.Get("review")) != "agy|gemini-4-neon-high|,codex|gpt-6.2-sol|" {
 		t.Error(inline)
 	}
 }
@@ -84,7 +84,7 @@ func TestALegacyFallbackIsReadAsAChainOfTwoWithADeprecationWarning(t *testing.T)
 
 func TestARefusedLegacyFallbackIsNamedAsWrittenAndNotWarnedAbout(t *testing.T) {
 	r := newRoutingTables(t)
-	primary := "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\nkind = \"pi\"\n"
+	primary := "[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\nkind = \"pi\"\n"
 	for _, test := range [][2]string{{"openrouter/openai/model-b", "[roles.review.fallback]: metered route pi openrouter/"},
 		{"gemini-4-neon", "[roles.review.fallback]: a pi fallback is <provider>/<model>"}} {
 		var err error
@@ -97,9 +97,10 @@ func TestARefusedLegacyFallbackIsNamedAsWrittenAndNotWarnedAbout(t *testing.T) {
 
 func TestChainRefusals(t *testing.T) {
 	r := newRoutingTables(t)
-	primary := "[roles.review]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n"
+	primary := "[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n"
 	entry := "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
-	var seven string
+	head := "[roles.review]\nclass = \"review\"\n\n" // every role declares its class (#649)
+	seven := "[roles.review]\nclass = \"review\"\n\n"
 	for n := range 7 {
 		seven += fmt.Sprintf("[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"m%d\"\n", n)
 	}
@@ -110,28 +111,28 @@ func TestChainRefusals(t *testing.T) {
 		{primary + "fallback = \"agy\"\n", "[roles.review.fallback] must be a table"},
 		{primary + "fallback = [{kind = \"agy\"}]\n", "[roles.review.fallback] must be a table"},
 		{primary + entry, "mixes [[roles.review.routes]] with effort, kind, model"},
-		{"[roles.review]\nkind = \"agy\"\nroutes = [{kind = \"codex\"}]\n", "mixes [[roles.review.routes]] with kind"},
-		{"[roles.review.fallback]\nkind = \"agy\"\n\n" + entry, "mixes [[roles.review.routes]] with fallback"},
-		{"[roles.review]\nroutes = []\n", "routes must be a non-empty array of route tables"},
-		{"[roles.review]\nroutes = \"agy\"\n", "routes must be a non-empty array of route tables"},
-		{"[roles.review]\nroutes = [[\"agy\"]]\n", "routes must be a non-empty array of route tables"},
+		{"[roles.review]\nclass = \"review\"\nkind = \"agy\"\nroutes = [{kind = \"codex\"}]\n", "mixes [[roles.review.routes]] with kind"},
+		{head + "[roles.review.fallback]\nkind = \"agy\"\n\n" + entry, "mixes [[roles.review.routes]] with fallback"},
+		{"[roles.review]\nclass = \"review\"\nroutes = []\n", "routes must be a non-empty array of route tables"},
+		{"[roles.review]\nclass = \"review\"\nroutes = \"agy\"\n", "routes must be a non-empty array of route tables"},
+		{"[roles.review]\nclass = \"review\"\nroutes = [[\"agy\"]]\n", "routes must be a non-empty array of route tables"},
 		{seven, "7 routes: a chain has at most 6"},
-		{entry + "[[roles.review.routes]]\nkind = \"codex\"\n" + entry, "[roles.review.routes] entry 3 is identical to entry 1"},
-		{entry + "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\nfallback = \"codex\"\n", "entry 2: unknown key(s) fallback"},
-		{entry + "[[roles.review.routes]]\nkind = \"agy\"\n[roles.review.routes.fallback]\nkind = \"codex\"\n", "entry 2: unknown key(s) fallback"},
-		{entry + "[[roles.review.routes]]\nkind = \"agy\"\nalternative = \"codex\"\n", "unknown key(s) alternative"},
-		{entry + "[[roles.review.routes]]\nmodel = \"x\"\n", "kind is required"},
-		{entry + "[[roles.review.routes]]\nkind = \"gemini\"\n", "unknown kind gemini"},
-		{entry + "[[roles.review.routes]]\nkind = \"agy\"\neffort = \"max\"\n", "effort max is refused"},
-		{entry + "[[roles.review.routes]]\nkind = \"agy\"\nmodel = [\"a\", \"b\"]\n", "model must be a non-empty string"},
-		{entry + "[[roles.review.routes]]\nkind = \"pi\"\n", "a pi route needs a model"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"codex\"\n" + entry, "[roles.review.routes] entry 3 is identical to entry 1"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\nfallback = \"codex\"\n", "entry 2: unknown key(s) fallback"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"agy\"\n[roles.review.routes.fallback]\nkind = \"codex\"\n", "entry 2: unknown key(s) fallback"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"agy\"\nalternative = \"codex\"\n", "unknown key(s) alternative"},
+		{head + entry + "[[roles.review.routes]]\nmodel = \"x\"\n", "kind is required"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"gemini\"\n", "unknown kind gemini"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"agy\"\neffort = \"max\"\n", "effort max is refused"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"agy\"\nmodel = [\"a\", \"b\"]\n", "model must be a non-empty string"},
+		{head + entry + "[[roles.review.routes]]\nkind = \"pi\"\n", "a pi route needs a model"},
 	}
 	for _, model := range []string{"gemini-4-neon", "/gemini-4-neon", "google-ai-ultra/", " google-ai-ultra/gemini-4-neon", "google-ai-ultra/gemini 4",
 		"google-ai-ultra /gemini-4-neon"} {
-		cases = append(cases, [2]string{entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + model + "\"\n", "entry 2: a pi fallback is <provider>/<model>"})
+		cases = append(cases, [2]string{head + entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + model + "\"\n", "entry 2: a pi fallback is <provider>/<model>"})
 	}
 	for _, provider := range []string{"openrouter", "anthropic", "openai", "zai", "google", "google-vertex", "amazon-bedrock", "xai", "my-proxy", "OpenRouter"} {
-		cases = append(cases, [2]string{entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + provider + "/gpt-some-model\"\n",
+		cases = append(cases, [2]string{head + entry + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + provider + "/gpt-some-model\"\n",
 			"entry 2: metered route pi " + provider + "/gpt-some-model (provider " + provider + " is no subscription"})
 	}
 	for _, test := range cases {
@@ -145,7 +146,7 @@ func TestChainRefusals(t *testing.T) {
 	// Entry 1 is metered only before a metered entry (TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable).
 	for _, test := range [][3]string{{"openai-codex/gpt-6.2-sol", "", "google-ai-ultra"}, {"google-ai-ultra/gemini-4-carbon", "", "openai-codex"},
 		{"OpenAI-Codex/gpt-6.2-sol", "", "google-ai-ultra"}, {"zai/gpt-m", listed, "openrouter"}, {"zai/gpt-m:high", listed, "openrouter"}} {
-		allowed, err := LoadTable(r.table(test[1] + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[2] + "/gpt-some-model\"\n" +
+		allowed, err := LoadTable(r.table(test[1] + head + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[2] + "/gpt-some-model\"\n" +
 			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"" + test[0] + "\"\n"))
 		if err != nil || allowed.Get("review")[1].Model != test[0] {
 			t.Errorf("%s: %v", test[0], err)
@@ -192,7 +193,7 @@ func TestThePlanNeverChangesArgsAndSaysHowItWalks(t *testing.T) {
 	if resumed, _ := planOf(path, func(a *RoleArgs) { a.Resume = &session }); resumed.Mode != "off" {
 		t.Fatal(resumed)
 	}
-	bare := r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")
+	bare := r.table("[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")
 	if none, _ := planOf(bare, nil); none.Mode != "off" || none.OffReason != "none declared" {
 		t.Error(none)
 	}
@@ -200,7 +201,7 @@ func TestThePlanNeverChangesArgsAndSaysHowItWalks(t *testing.T) {
 
 func TestFlagRefusals(t *testing.T) {
 	r := newRoutingTables(t)
-	path, bare := r.table(reviewChain2), r.table("[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")
+	path, bare := r.table(reviewChain2), r.table("[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n")
 	session := "sess-1"
 	for _, test := range []struct {
 		path   string
@@ -323,7 +324,7 @@ func TestTheFailureSaysWhichItIs(t *testing.T) {
 func TestTakeKeepsAModelOrEffortGivenEmptyAsGiven(t *testing.T) {
 	r := newRoutingTables(t)
 	// writer, not review: a review refuses a model chosen by hand (#370), an empty one included
-	path := r.table("[roles.writer]\nkind = \"claude\"\nmodel = \"claude-a\"\n")
+	path := r.table("[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-a\"\n")
 	args := &RoleArgs{Role: "writer", HasModel: true, HasEffort: true}
 	plan, err := Plan(args, path)
 	if err != nil {

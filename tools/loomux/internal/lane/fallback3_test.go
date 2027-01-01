@@ -145,7 +145,7 @@ func TestNoWalkForABadModelAMissingCliOrWithoutPermission(t *testing.T) {
 
 func TestAnErrorAfterASkipStopsTheWalkNamingBoth(t *testing.T) {
 	c := newChainStart(t)
-	table := c.routing("[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[[roles.review.routes]]\nkind = \"pi\"\n"+
+	table := c.routing("[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[[roles.review.routes]]\nkind = \"pi\"\n"+
 		"model = \"google-ai-ultra/gemini-4-neon\"\n"+codexEntry, true)
 	result := c.roleStart("rev-z", nil, "FAKE_LOGIN=false", "FAKE_PI_LOGIN=invalid", table)
 	if result.code != 1 || !strings.Contains(result.stderr, "role review: skipped agy / gemini-4-neon-high (login check failed: agy is not logged in") ||

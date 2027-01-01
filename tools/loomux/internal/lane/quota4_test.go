@@ -344,9 +344,9 @@ func TestAgysGroupRoutesShareItsSpentBuckets(t *testing.T) {
 	s := newSourceFixture(t)
 	fiveHours, _ := s.agyUsage(map[string]float64{"gemini-5h": 0}, "")
 	os.MkdirAll(filepath.Dir(TablePath()), 0o755)
-	os.WriteFile(TablePath(), []byte("[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n"+
-		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"claude-opus-5-5-high\"\n\n[roles.ops]\nkind = \"agy\"\n"+
-		"model = \"gemini-4-carbon-high\"\n\n[roles.writer]\nkind = \"agy\"\nmodel = \"gemini-helium-high\"\n"), 0o600)
+	os.WriteFile(TablePath(), []byte("[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n"+
+		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"claude-opus-5-5-high\"\n\n[roles.ops]\nclass = \"read\"\nkind = \"agy\"\n"+
+		"model = \"gemini-4-carbon-high\"\n\n[roles.writer]\nclass = \"write\"\nkind = \"agy\"\nmodel = \"gemini-helium-high\"\n"), 0o600)
 	if _, err := LoadTable(TablePath()); err != nil {
 		t.Fatal(err)
 	}

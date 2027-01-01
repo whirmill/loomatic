@@ -485,3 +485,129 @@ func TestAForwardedCleanupRefusesWhatIsNoLaneName(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The caller's guard reads the pointers under the lock that writes the record (#695): a lane whose pointer is written
+// just before this start takes that lock holds the worktree, whatever its branch and directory in it.
+func TestAPointerWrittenBeforeTheRecordsLockKeepsAnIntentUnrecorded(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		pointer map[string]any
+		held    bool
+	}{{"no branch", map[string]any{"machine": "box2", "cwd": "/box2/wt"}, true},
+		{"another branch, below it", map[string]any{"machine": "box2", "cwd": "/box2/wt/sub", "branch": "feat/other"}, true},
+		{"beside it", map[string]any{"machine": "box2", "cwd": "/box2/wt-other"}, false},
+		{"another machine's", map[string]any{"machine": "box3", "cwd": "/box2/wt"}, false}} {
+		t.Run(test.name, func(t *testing.T) {
+			lanes := stateDirFixture(t)
+			os.MkdirAll(lanes+"/wr-a/.meta", 0o755)
+			test.pointer["pane_id"] = "pane-a"
+			saved, asked := flock, false
+			t.Cleanup(func() { flock = saved })
+			flock = func(fd, how int) error {
+				if !asked {
+					asked = true
+					writeJSONFile(t, lanes+"/wr-a/.meta/forward.json", test.pointer) // another start's, which held the lock
+				}
+				return saved(fd, how)
+			}
+			record, err := LeaveIntent("wr-k", jsonvalue.NewObject("machine", "box2", "branch", "feat/x"),
+				jsonvalue.NewObject("start_id", "00000000000000b1", "state", intentRetained, "branch", "feat/x", "path", "/box2/wt",
+					"commit", nil, "origin", nil))
+			if !asked || Pointer("wr-a") == nil {
+				t.Fatal("no pointer was written at the lock")
+			}
+			if err != nil || (record == nil) != test.held || (len(leftBehindHere(t, lanes)) == 0) != test.held {
+				t.Fatal(err, jsonvalue.Dump(record), leftBehindHere(t, lanes))
+			}
+		})
+	}
+}
+
+// pendingIntent leaves wr-k's start on box2 unconfirmed, its pending pointer noting the intent b1 of a checkout at path.
+func (k *intentSide) pendingIntent(path string) (string, map[string]any) {
+	k.t.Helper()
+	lost := k.walk(path, "LATER=lost")
+	pending := k.lanes + "/wr-k/.meta/forward-pending.json"
+	if lost.code == 0 || !exists(pending) {
+		k.t.Fatal(lost)
+	}
+	noted := readMap(k.t, pending)
+	if intent, _ := noted["checkout_intent"].(map[string]any); intent["start_id"] != "00000000000000b1" {
+		k.t.Fatal(noted)
+	}
+	return pending, noted
+}
+
+const unplacedText = "wr-k: its start forwarded to box2 made no lane there: its pending pointer is dropped; it left a checkout " +
+	"intent (retained) on box2 with no left-behind record here (no worktree of it was found there, or that machine's lane is " +
+	"older): run lane cleanup wr-k on box2"
+
+// An older start's record of the same lane, branch and machine is not this start's (#695): the summary is of the
+// pending intent's own start_id, by `lane status` and by `lane close`.
+func TestAnAbsentStartsSummaryIsNotAnOlderStartsRecord(t *testing.T) {
+	osTest(t, "the forwarding process fixtures of both backends")
+	for _, command := range [][]string{{"status", "--all"}, {"close", "wr-k"}} {
+		for _, placed := range []bool{false, true} {
+			name := command[0] + ", not placed"
+			if placed {
+				name = command[0] + ", placed"
+			}
+			t.Run(name, func(t *testing.T) {
+				eachIntentSide(t, func(t *testing.T, k *intentSide) {
+					pending, noted := k.pendingIntent("/box2/wt-feat-x")
+					if !placed {
+						noted["checkout_intent"].(map[string]any)["path"] = nil
+						writeJSONFile(t, pending, noted)
+					}
+					os.MkdirAll(k.lanes+"/.left-behind", 0o755)
+					writeJSONFile(t, k.lanes+"/.left-behind/older.json", map[string]any{"lane": "wr-k", "machine": "box2",
+						"branch": "feat/x", "path": "/box2/older", "origin": nil, "origin_known": true, "commit": nil,
+						"intent": "00000000000000a1", "intent_state": intentRetained, "left": 1.0})
+					told := k.lane(command...)
+					said, records := told.stdout+told.stderr, leftBehindHere(t, k.lanes)
+					if exists(pending) || strings.Contains(said, "00000000000000a1") {
+						t.Fatal(told)
+					}
+					if placed && (len(records) != 2 || !strings.Contains(said, "kept its worktree") ||
+						!strings.Contains(said, "(checkout intent 00000000000000b1, retained)")) {
+						t.Fatal(told, records)
+					}
+					if !placed && (len(records) != 1 || !strings.Contains(said, unplacedText)) {
+						t.Fatal(told, records)
+					}
+				})
+			})
+		}
+	}
+}
+
+// notingTarget is a saved machine's lane during whose first answer wr-k's start, still running here, notes its kept
+// checkout in its pending pointer ($NOTED becomes $PENDING).
+const notingTarget = "#!/bin/sh\n[ ! -e \"$NOTED\" ] || mv \"$NOTED\" \"$PENDING\"\nexec lane \"$@\"\n"
+
+// The summary is of the pending pointer read under the lane's claim (#695), not of the one listed before it: here wr-k's
+// takes its intent while aa-k's start, listed with it, is resolved first.
+func TestAnAbsentStartsSummaryIsOfThePendingPointerItsResolutionRead(t *testing.T) {
+	osTest(t, "the forwarding process fixtures of both backends")
+	eachIntentSide(t, func(t *testing.T, k *intentSide) {
+		pending, noted := k.pendingIntent("/box2/wt-feat-x")
+		noted["checkout_intent"].(map[string]any)["path"] = nil
+		later := t.TempDir() + "/noted.json"
+		writeJSONFile(t, later, noted)
+		delete(noted, "checkout_intent")
+		writeJSONFile(t, pending, noted)
+		noted["nonce"], noted["branch"] = strings.Repeat("cd", 16), "feat/aa"
+		os.MkdirAll(k.lanes+"/aa-k/.meta", 0o755)
+		writeJSONFile(t, k.lanes+"/aa-k/.meta/forward-pending.json", noted)
+		writeScript(t, k.bin+"/noting-lane", notingTarget)
+		k.constants["mux_lane.forwarding.REMOTE_TOOL"] = "noting-lane"
+		told := k.run([]string{"status", "--all"}, k.environ("NOTED="+later, "PENDING="+pending)...)
+		said := told.stdout + told.stderr
+		if exists(later) || exists(pending) || !strings.Contains(said, "aa-k: its start forwarded to box2 made no lane there") {
+			t.Fatal(told)
+		}
+		if !strings.Contains(said, unplacedText) {
+			t.Fatal(told)
+		}
+	})
+}

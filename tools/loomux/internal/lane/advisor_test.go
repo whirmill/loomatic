@@ -69,8 +69,8 @@ func TestARoleOfClassAdviseLoadsAndItsAnchorIsKept(t *testing.T) {
 	if err != nil || chains.Class["advisor"] != "advise" || chains.About["advisor"] != "advises the coordinator" {
 		t.Fatal(chains, err)
 	}
-	// the built-in role may omit its class
-	if built, err := LoadTable(r.table("[roles.advisor]\nkind = \"codex\"\n")); err != nil || built.Class["advisor"] != "advise" {
+	// the protected role declares its class, as every role does (#649)
+	if built, err := LoadTable(r.table("[roles.advisor]\nclass = \"advise\"\nkind = \"codex\"\n")); err != nil || built.Class["advisor"] != "advise" {
 		t.Fatal(built, err)
 	}
 	if class, err := ResolveClass("advisor", r.dir+"/none.toml"); err != nil || class != "advise" {
@@ -81,15 +81,19 @@ func TestARoleOfClassAdviseLoadsAndItsAnchorIsKept(t *testing.T) {
 	}
 	for _, test := range [][2]string{
 		{"[roles.advisor]\nclass = \"read\"\nkind = \"codex\"\n",
-			"[roles.advisor]: role advisor is the anchor of class advise and keeps it, not read"},
-		{"[roles.advisor]\nclass = \"coordinator\"\nkind = \"codex\"\n",
-			"[roles.advisor]: role advisor is the anchor of class advise and keeps it, not coordinator"},
-		{advisorRoute + "\n[roles.counsel]\nclass = \"advise\"\nkind = \"codex\"\n",
-			"[roles.counsel]: class advise is role advisor's alone (one advisor role)"},
+			"[roles.advisor]: role advisor is bound to class advise and keeps it, not read"},
+		{"[roles.advisor]\nclass = \"coordinate\"\nkind = \"codex\"\n",
+			"[roles.advisor]: role advisor is bound to class advise and keeps it, not coordinate"},
+		{"[roles.advisor]\nkind = \"codex\"\n", "[roles.advisor]: role advisor has no class: add class = \"advise\""},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
 			t.Errorf("%q: %v", test[0], err)
 		}
+	}
+	// The binding is one way (#649): another role may be of class advise too.
+	if both, err := LoadTable(r.table(advisorRoute + "\n[roles.counsel]\nclass = \"advise\"\nkind = \"codex\"\n")); err != nil ||
+		both.Class["counsel"] != ClassAdvise {
+		t.Error(both, err)
 	}
 	// Without a [roles.advisor], the start needs explicit --kind, --model and --effort, as a coordinator lane does.
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
@@ -157,7 +161,7 @@ func TestAnAdvisorRouteIsNoReviewRouteAndAddsNoVendorToCover(t *testing.T) {
 	r := newRoutingTables(t)
 	// an advisor on anthropic beside a review on anthropic only: no write or coordinator route produces anthropic, so
 	// the table loads (an advisor's route is no work a review must cover)
-	table := "[roles.writer]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n[roles.review]\nkind = \"claude\"\nmodel = \"claude-r\"\n\n" +
+	table := "[roles.writer]\nclass = \"write\"\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n[roles.review]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-r\"\n\n" +
 		"[roles.advisor]\nclass = \"advise\"\nkind = \"claude\"\nmodel = \"claude-a\"\neffort = \"high\"\n"
 	chains, err := LoadTable(r.table(table))
 	if err != nil {

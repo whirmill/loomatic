@@ -159,13 +159,15 @@ func originOf(info *jsonvalue.Object) (string, bool) {
 // instance cannot be told (no pane, or a malformed pane, generation or start: SameIdentity fails on itself) is taken
 // for the one closing (a record is written: a holder too many only refuses).
 func LeaveBehind(lane string, pointer *jsonvalue.Object, reported any) error {
-	_, err := leaveBehind(lane, pointer, reported, nil)
+	_, err := leaveBehind(lane, pointer, reported, nil, nil)
 	return err
 }
 
-// leaveBehind is LeaveBehind with extra fields for the record; it returns the record written (nil for none).
-func leaveBehind(lane string, pointer *jsonvalue.Object, reported any, extra *jsonvalue.Object) (*jsonvalue.Object,
-	error) {
+// leaveBehind is LeaveBehind with extra fields for the record; it returns the record written (nil for none). holds (nil:
+// none) is whether a pointer here holds the checkout too: read under the lock that writes the record, as every pointer
+// is written under it, so none lands between the two (#695).
+func leaveBehind(lane string, pointer *jsonvalue.Object, reported any, extra *jsonvalue.Object,
+	holds func(row LaneRecordPair) bool) (*jsonvalue.Object, error) {
 	branch, path := pointer.Str("branch"), pointer.Str("cwd")
 	if branch == "" || path == "" {
 		return nil, nil
@@ -192,6 +194,9 @@ func leaveBehind(lane string, pointer *jsonvalue.Object, reported any, extra *js
 	var written *jsonvalue.Object
 	err := RecordsLocked(nil, true, func() error {
 		for _, row := range Pointers() {
+			if holds != nil && holds(row) {
+				return nil
+			}
 			newer := row.Lane != lane || (identifiable && !SameIdentity(row.Record, expected))
 			if newer && jsonvalue.Eq(row.Record.Value("machine"), pointer.Value("machine")) &&
 				row.Record.Str("branch") == branch && filepath.Clean(row.Record.Str("cwd")) == filepath.Clean(path) {
@@ -262,19 +267,23 @@ func LeaveIntent(lane string, pending, intent *jsonvalue.Object) (*jsonvalue.Obj
 	if id := intent.Str("start_id"); intentID.MatchString(id) {
 		extra.Set("intent", id)
 	}
-	for _, row := range Pointers() {
+	return leaveBehind(lane, pointer, intent, extra, func(row LaneRecordPair) bool {
 		cwd := row.Record.Str("cwd")
-		if _, inside := relativeTo(cwd, intent.Str("path")); inside && cwd != "" && row.Lane != lane &&
-			jsonvalue.Eq(row.Record.Value("machine"), pending.Value("machine")) {
-			return nil, nil
-		}
-	}
-	return leaveBehind(lane, pointer, intent, extra)
+		_, inside := relativeTo(cwd, intent.Str("path"))
+		return inside && cwd != "" && row.Lane != lane && jsonvalue.Eq(row.Record.Value("machine"), pending.Value("machine"))
+	})
 }
 
-// leftByStart is the left-behind record of the checkout the start of pending kept there (LeaveIntent); nil for none.
+// leftByStart is the left-behind record of the checkout the start of pending kept there (LeaveIntent); nil for none. When
+// pending notes its intent, only that intent's record is: an older start of the lane may have left one of the same branch
+// there (#695).
 func leftByStart(lane string, pending *jsonvalue.Object) *jsonvalue.Object {
+	intent, _ := pending.Value("checkout_intent").(*jsonvalue.Object)
+	id := intent.Str("start_id")
 	for _, record := range LeftBehind() {
+		if intentID.MatchString(id) && record.Str("intent") != id {
+			continue
+		}
 		if record.Str("lane") == lane && record.Truthy("intent_state") && record.Str("branch") == pending.Str("branch") &&
 			jsonvalue.Eq(record.Value("machine"), pending.Value("machine")) {
 			return record

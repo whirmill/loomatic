@@ -57,10 +57,10 @@ var PackageFiles = []Package{
 	{"pi-loomatic-core", []string{"package.json", "README.md", "pi-aliases.ts", "pi-failure.ts", "index.ts", "blocked.ts", "root-notify.ts",
 		"lane-guard.ts", "activity.ts", "herdr-status.ts", "wake.ts", "listener.ts", "background.ts", "sanitize-context.ts", "lane-prompt.ts",
 		"rex-status.ts"}},
-	{"pi-render", []string{"package.json", "package-lock.json", "README.md", "NOTICE", "index.ts", "src/chrome.ts",
+	{"pi-render", []string{"package.json", "package-lock.json", "README.md", "NOTICE", "index.ts", "src/agy-steps.ts", "src/chrome.ts",
 		"src/diff.ts", "src/highlight.ts", "src/renderers.ts", "src/view.ts"}},
 	{"pi-engram-memory", []string{"package.json", "README.md", "extensions/engram.ts"}},
-	{"pi-agy-acp", []string{"package.json", "README.md", "index.ts", "acp.ts", "provider.ts", "gemini-dir.ts"}},
+	{"pi-agy-acp", []string{"package.json", "README.md", "index.ts", "acp.ts", "provider.ts", "steps.ts", "gemini-dir.ts"}},
 }
 
 // WebAccessConflicts are the search selection keys the managed default replaces: the managed searchRouting needs no

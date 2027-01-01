@@ -163,7 +163,7 @@ dependencies, log in or run model inference. How pull requests and CI gate a cha
 | [notify.md](docs/notify.md) | forward a root session's questions to ntfy (`loomux notify`) |
 | [rex.md](docs/rex.md) | Rex terminal: app, managed config, CLI shim, agent status |
 | [pi-engram-memory.md](docs/pi-engram-memory.md) | shared Engram memory |
-| [pi-agy-acp.md](docs/pi-agy-acp.md) | Antigravity driven from Pi through ACP (`agy-acp/*`, in pilot) |
+| [pi-agy-acp.md](docs/pi-agy-acp.md) | Antigravity driven from Pi through ACP (`agy-acp/*`) |
 | [github-keys.md](docs/github-keys.md) | commit signing and GitHub SSH authentication |
 | [codex-mcp-startup-latency.md](docs/codex-mcp-startup-latency.md) | Codex MCP startup troubleshooting |
 | [browser-tools-and-process-lifecycle.md](docs/browser-tools-and-process-lifecycle.md) | browser routing and owned processes |

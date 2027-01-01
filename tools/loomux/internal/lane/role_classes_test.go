@@ -1,10 +1,11 @@
 package lane
 
-// #415 (PR B3): roles are routing-table data. Every [roles.<name>] is a role with a class (coordinator, write, read,
-// review) and an optional about; the built-in names keep working without a class; the anchors coordinator and review
-// keep theirs; the code keys on the class: a custom review-class role (audit) gets the whole review behavior, a
-// custom write or read role starts as writer or ops do; `lane route` lists the roles, the brief names the role and
-// its class, the record stores it (a record before classes takes the built-in one), and a forwarded start carries it.
+// #415 (PR B3): roles are routing-table data. Every [roles.<name>] is a role with a class (coordinate, write, read,
+// review, advise: verbs since #649) and an optional about; every role declares its class, and the protected roles
+// coordinator, review and advisor keep theirs (one way: another role may take any class); the code keys on the class:
+// a custom review-class role (audit) gets the whole review behavior, a custom write or read role starts by its class;
+// `lane route` lists the roles, the brief names the role and its class, the record stores it (a live record is read
+// strictly, #649), and a forwarded start carries it.
 
 import (
 	"encoding/json"
@@ -57,39 +58,45 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 		len(chains.Get("audit")) != 3 {
 		t.Fatalf("%+v", chains)
 	}
-	if known := strings.Join(chains.Known(), ","); known != "engineer,audit,research,writer,review,ops,coordinator,advisor" {
-		t.Error(known)
+	if known := strings.Join(chains.Known(), ","); known != "engineer,audit,research,coordinator,review,advisor" {
+		t.Error(known) // writer and ops are no built-in roles since #649
 	}
-	// A table written before classes loads unchanged: the built-in names take their classes.
+	// The lifecycle table, every role with its class, loads; a protected role it does not route keeps its class.
 	old, err := LoadTable(r.table(lifecycleRoutes))
 	if err != nil || old.Class["writer"] != ClassWrite || old.Class["review"] != ClassReview ||
 		old.Class["ops"] != ClassRead || len(old.Order) != 3 {
 		t.Fatal(old, err)
 	}
-	if class, ok := old.ClassOf("coordinator"); !ok || class != ClassCoordinator {
+	if class, ok := old.ClassOf("coordinator"); !ok || class != ClassCoordinate {
 		t.Error(class, ok) // a built-in role the table does not route
 	}
-	// A built-in role other than the anchors takes the class the table gives it.
+	// A role that is not protected takes the class the table gives it, whatever its name (#649: one way).
 	moved, err := LoadTable(r.table("[roles.ops]\nclass = \"write\"\nkind = \"codex\"\n\n[roles.writer]\nclass = \"read\"\n" +
-		"kind = \"codex\"\n"))
-	if err != nil || moved.Class["ops"] != ClassWrite || moved.Class["writer"] != ClassRead {
+		"kind = \"codex\"\n\n[roles.lead]\nclass = \"coordinate\"\nkind = \"codex\"\n\n[roles.counsel]\nclass = " +
+		"\"advise\"\nkind = \"codex\"\n"))
+	if err != nil || moved.Class["ops"] != ClassWrite || moved.Class["writer"] != ClassRead ||
+		moved.Class["lead"] != ClassCoordinate || moved.Class["counsel"] != ClassAdvise {
 		t.Fatal(moved, err)
 	}
 	for _, test := range [][2]string{
 		{"[roles.engineer]\nclass = \"builder\"\nkind = \"codex\"\n",
-			"[roles.engineer]: class must be one of coordinator, write, read, review, advise, not 'builder'"},
-		{"[roles.engineer]\nclass = 1\nkind = \"codex\"\n", "class must be one of coordinator, write, read, review, advise, not 1"},
+			"[roles.engineer]: class must be one of coordinate, write, read, review, advise, not 'builder'"},
+		{"[roles.engineer]\nclass = 1\nkind = \"codex\"\n", "class must be one of coordinate, write, read, review, advise, not 1"},
 		{"[roles.engineer]\nkind = \"codex\"\n", "[roles.engineer]: role engineer has no class: add class = \"<class>\""},
+		// Every role declares its class (#649), a protected or formerly built-in one too: the fix names it.
+		{"[roles.writer]\nkind = \"codex\"\n", "[roles.writer]: role writer has no class: add class = \"write\" (one of " +
+			"coordinate, write, read, review, advise; every role declares one since #649)"},
+		{"[roles.ops]\nkind = \"codex\"\n", "[roles.ops]: role ops has no class: add class = \"read\""},
+		{"[roles.coordinator]\nkind = \"codex\"\n", "[roles.coordinator]: role coordinator has no class: add class = \"coordinate\""},
+		{"[roles.review]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n", "role review has no class: add class = \"review\""},
 		{"[roles.engineer]\nclass = \"write\"\nabout = 1\nkind = \"codex\"\n", "about must be one line of text, not 1"},
 		{"[roles.engineer]\nclass = \"write\"\nabout = \"two\\nlines\"\nkind = \"codex\"\n", "about must be one line of text"},
 		{"[roles.Engineer]\nclass = \"write\"\nkind = \"codex\"\n", "[roles.Engineer]: a role's name is [a-z][a-z0-9-]*"},
 		{"[roles.claude]\nclass = \"write\"\nkind = \"codex\"\n", "[roles.claude]: a role is never named like a harness"},
 		{"[roles.coordinator]\nclass = \"write\"\nkind = \"codex\"\n",
-			"[roles.coordinator]: role coordinator is the anchor of class coordinator and keeps it, not write"},
+			"[roles.coordinator]: role coordinator is bound to class coordinate and keeps it, not write"},
 		{"[roles.review]\nclass = \"read\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
-			"[roles.review]: role review is the anchor of class review and keeps it, not read"},
-		{"[roles.lead]\nclass = \"coordinator\"\nkind = \"codex\"\n",
-			"[roles.lead]: class coordinator is role coordinator's alone (one coordinator role)"},
+			"[roles.review]: role review is bound to class review and keeps it, not read"},
 		{"[roles.engineer]\nclass = \"write\"\n\n[[roles.engineer.routes]]\nkind = \"codex\"\nmodel = \"m\"\n\n" +
 			"[[roles.engineer.routes]]\nkind = \"codex\"\nmodel = \"m\"\n", "[roles.engineer.routes] entry 2 is identical"},
 		// A review-class role's chain is told apart by vendor and covers every write and coordinator vendor.
@@ -99,11 +106,11 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 			"model = \"claude-opus-5-5\"\n", "vendor anthropic (role engineer's route 1, claude) is not covered: role " +
 			"audit's chain has no subscription route of another vendor"},
 		// Each review-class role is checked, not only review.
-		{"[roles.engineer]\nclass = \"write\"\nkind = \"claude\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n" +
+		{"[roles.engineer]\nclass = \"write\"\nkind = \"claude\"\n\n[roles.review]\nclass = \"review\"\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n" +
 			"\n[roles.audit]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
 			"vendor anthropic (role engineer's route 1, claude) is not covered: role audit's chain"},
 		{"[[billing.listed]]\nrole = \"ghost\"\nprovider = \"p\"\nmodel = \"m\"\n\n" + classesTable,
-			"listed role ghost is unknown (known: engineer, audit, research, writer, review, ops, coordinator, advisor)"},
+			"listed role ghost is unknown (known: engineer, audit, research, coordinator, review, advisor)"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
 			t.Errorf("%q: %v", test[0], err)
@@ -122,47 +129,83 @@ func TestRoleClassesAreReadAndRefusedAtLoad(t *testing.T) {
 	}
 }
 
-func TestARecordBeforeClassesTakesItsBuiltInClass(t *testing.T) {
+// A live record's class is read strictly (#649): its role_class when it is a class its role may take, else, when it
+// names none, its protected role's; an invalid value, the spelling before the verbs included, a class without a role
+// or one its protected role refuses is no class, and only a report names it (LegacyClass, the legacy value apart).
+func TestALiveRecordsClassIsReadStrictly(t *testing.T) {
 	for _, test := range []struct {
 		record *jsonvalue.Object
 		class  string
+		report string
 	}{
-		{jsonvalue.NewObject("role", "writer"), ClassWrite},
-		{jsonvalue.NewObject("role", "review"), ClassReview},
-		{jsonvalue.NewObject("role", "ops"), ClassRead},
-		{jsonvalue.NewObject("role", "coordinator"), ClassCoordinator},
-		{jsonvalue.NewObject("role", "engineer"), ""},
-		{jsonvalue.NewObject("role", "engineer", "role_class", "write"), ClassWrite},
-		{jsonvalue.NewObject("role", "audit", "role_class", "review"), ClassReview},
-		{jsonvalue.NewObject("role", "writer", "role_class", "bogus"), ClassWrite},
-		{jsonvalue.NewObject(), ""},
-		{nil, ""},
+		{jsonvalue.NewObject("role", "review"), ClassReview, ""},
+		{jsonvalue.NewObject("role", "coordinator"), ClassCoordinate, ""},
+		{jsonvalue.NewObject("role", "advisor", "role_class", nil), ClassAdvise, ""},
+		{jsonvalue.NewObject("role", "writer"), "", ""}, // no built-in role since #649
+		{jsonvalue.NewObject("role", "engineer"), "", ""},
+		{jsonvalue.NewObject("role", "engineer", "role_class", "write"), ClassWrite, ""},
+		{jsonvalue.NewObject("role", "lead", "role_class", "coordinate"), ClassCoordinate, ""},
+		{jsonvalue.NewObject("role", "audit", "role_class", "review"), ClassReview, ""},
+		{jsonvalue.NewObject("role", "writer", "role_class", "bogus"), "", "role_class 'bogus' is no class of role 'writer'"},
+		{jsonvalue.NewObject("role", "review", "role_class", "write"), "", "role_class 'write' is no class of role 'review'"},
+		{jsonvalue.NewObject("role", "coordinator", "role_class", "coordinator"), "",
+			"role_class 'coordinator' is the spelling before #649 of coordinate: it grants no class here"},
+		{jsonvalue.NewObject("role", "lead", "role_class", "coordinator"), "", "the spelling before #649 of coordinate"},
+		{jsonvalue.NewObject("role_class", "write"), "", "role_class 'write' is no class of role None"},
+		{jsonvalue.NewObject("role", nil, "role_class", "review"), "", "role_class 'review' is no class of role None"},
+		{jsonvalue.NewObject("role", "engineer", "role_class", 1), "", "role_class 1 is no class of role 'engineer'"},
+		{jsonvalue.NewObject(), "", ""},
+		{nil, "", ""},
 	} {
 		if got := RecordClass(test.record); got != test.class {
 			t.Errorf("%v: %q, want %q", test.record, got, test.class)
 		}
+		if got := LegacyClass(test.record); test.report == "" && got != "" || !strings.Contains(got, test.report) {
+			t.Errorf("%v: report %q, want %q", test.record, got, test.report)
+		}
 	}
 }
 
+// A forwarded role carries its class, typed (#649): never one guessed from the role's name, never the spelling before
+// the verbs (the refusal says the caller's lane is the older one), never one its protected role refuses.
 func TestAForwardedRoleCarriesItsClass(t *testing.T) {
 	for _, test := range []struct {
 		role, given any
 		class       string
 	}{
-		{"writer", nil, ClassWrite}, {"coordinator", nil, ClassCoordinator}, {"engineer", "write", ClassWrite},
-		{"audit", "review", ClassReview}, {"review", "review", ClassReview}, {"coordinator", "coordinator", ClassCoordinator},
+		{"engineer", "write", ClassWrite}, {"writer", "write", ClassWrite}, {"audit", "review", ClassReview},
+		{"review", "review", ClassReview}, {"coordinator", "coordinate", ClassCoordinate},
+		{"lead", "coordinate", ClassCoordinate}, {"advisor", "advise", ClassAdvise}, {"counsel", "advise", ClassAdvise},
 	} {
 		if class, err := forwardedClass(test.role, test.given); err != nil || class != test.class {
 			t.Errorf("%v %v: %q %v", test.role, test.given, class, err)
 		}
 	}
-	for _, test := range [][2]any{{"engineer", nil}, {"admin", "boss"}, {"lead", "coordinator"},
-		{"coordinator", "write"}, {"review", "read"}, {"Engineer", "write"}, {"test-author", "write"}, {1, "write"},
+	for _, test := range [][2]any{{"engineer", nil}, {"writer", nil}, {"coordinator", nil}, {"review", nil},
+		{"admin", "boss"}, {"lead", "coordinator"}, {"coordinator", "coordinator"}, {"coordinator", "write"},
+		{"review", "read"}, {"advisor", "read"}, {"Engineer", "write"}, {"test-author", "write"}, {1, "write"},
 		{"engineer", 1}, {"claude", "write"}, {"codex", "review"}, {"agy", "read"}, {"pi", "write"}} {
 		if _, err := forwardedClass(test[0], test[1]); err == nil ||
 			!strings.Contains(errText(err), "the forwarded start names an unknown role") {
 			t.Errorf("%v: %v", test, err)
 		}
+	}
+	// ForwardedRoute: a class without a role is refused, never a roleless start that drops its class.
+	for _, given := range []any{"write", "coordinator", "coordinate", 1} {
+		args := &StartArgs{Name: "bare-y", Kind: "claude"}
+		err := ForwardedRoute(args, &Envelope{Start: jsonvalue.NewObject("role", nil, "role_class", given)})
+		if err == nil || !strings.Contains(errText(err), "without a role") || args.Class != "" {
+			t.Errorf("%v: %v", given, err)
+		}
+	}
+	_, err := forwardedClass("coordinator", "coordinator")
+	if err == nil {
+		t.Fatal("the class before the verbs was taken")
+	}
+	if text := errText(err); !strings.Contains(text, "class 'coordinator' is the spelling before #649 of coordinate, so "+
+		"the caller's lane is older than this one; sync the mux component there; nothing was started here") ||
+		!strings.Contains(text, "role coordinator is class coordinate, role review is class review, role advisor is class advise") {
+		t.Error(text)
 	}
 }
 
@@ -197,15 +240,15 @@ func TestCustomRolesStartByTheirClassOnHerdr(t *testing.T) {
 		l.record("res-a")["role_class"] != "read" || l.record("res-a")["kind"] != "codex" {
 		t.Fatal(done)
 	}
-	// The coordinator anchor without a route: explicit flags, a coordinator lane.
+	// The protected coordinator role without a route: explicit flags, a coordinator lane.
 	if done := l.start("sub-a", []string{"--role", "coordinator", "--kind", "codex", "--model", "gpt-6.2-sol", "--effort",
-		"high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-a")["role_class"] != "coordinator" ||
+		"high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-a")["role_class"] != "coordinate" ||
 		l.record("sub-a")["orchestrate"] != true {
 		t.Fatal(done)
 	}
 	// A coordinator on Claude Opus keeps its whole window: the autocompact cap is a non-coordinator lane's.
 	if done := l.start("sub-b", []string{"--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
-		"--effort", "high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-b")["role_class"] != "coordinator" ||
+		"--effort", "high", "--cwd", l.cwd}, table); done.code != 0 || l.record("sub-b")["role_class"] != "coordinate" ||
 		l.record("sub-b")["autocompact"] != nil {
 		t.Fatal(done, l.record("sub-b"))
 	}
@@ -306,20 +349,28 @@ func TestRouteListsTheRolesWithTheirClassAndAbout(t *testing.T) {
 	}
 }
 
+// A brief names a lane's role and class as its record reads strictly (#649): a protected role recorded before classes
+// takes its bound class; a role that is no longer built in, recorded without one, has an unknown class.
 func TestABriefOfALaneRecordedBeforeClassesNamesItsBuiltInClass(t *testing.T) {
 	l := newLifecycle(t)
 	table := l.routing(lifecycleRoutes, true)
+	if done := l.start("sub-a", []string{"--role", "coordinator", "--kind", "claude", "--model", "claude-opus-5-5",
+		"--effort", "high", "--cwd", l.cwd}, table); done.code != 0 {
+		t.Fatal(done)
+	}
 	if done := l.start("wr-a", []string{"--role", "writer", "--cwd", l.cwd}, table); done.code != 0 {
 		t.Fatal(done)
 	}
-	record := l.record("wr-a")
-	if record["role_class"] != "write" {
-		t.Fatal(record)
-	}
-	delete(record, "role_class")
-	writeLaneJSON(t, l.lanes()+"/wr-a/.meta/lane.json", record)
-	if text := briefText(t, l.brief("wr-a", "", []string{"--read-only"})); !strings.Contains(text, "\n- Role: writer (write)\n") {
-		t.Fatal(text)
+	for lane, want := range map[string]string{"sub-a": "coordinator (coordinate)", "wr-a": "writer (unknown class)"} {
+		record := l.record(lane)
+		if record["role_class"] == nil {
+			t.Fatal(record)
+		}
+		delete(record, "role_class")
+		writeLaneJSON(t, l.lanes()+"/"+lane+"/.meta/lane.json", record)
+		if text := briefText(t, l.brief(lane, "", []string{"--read-only"})); !strings.Contains(text, "\n- Role: "+want+"\n") {
+			t.Fatal(lane, text)
+		}
 	}
 }
 

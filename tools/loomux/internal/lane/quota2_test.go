@@ -26,7 +26,7 @@ esac
 `
 
 // reviewChain2 is test_lane_fallback.py's REVIEW: a pi route, then an agy one.
-const reviewChain2 = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
+const reviewChain2 = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 
 type quotaCommand struct {

@@ -81,10 +81,13 @@ func TestOnlyThisMachinesAdvisorRecordOpensTheHook(t *testing.T) {
 	f.switchOn()
 	f.laneRecord("writer", `{"pane_id": "block:writer", "backend": "rex", "role": "engineer", "role_class": "write"}`)
 	f.laneRecord("review", `{"pane_id": "block:review", "backend": "rex", "role": "review", "role_class": "review"}`)
-	f.laneRecord("sub-a", `{"pane_id": "block:sub-a", "backend": "rex", "role": "coordinator", "role_class": "coordinator"}`)
+	f.laneRecord("sub-a", `{"pane_id": "block:sub-a", "backend": "rex", "role": "coordinator", "role_class": "coordinate"}`)
 	f.laneRecord("remote", strings.Replace(advisorRecord, `"backend"`, `"machine": "box2", "backend"`, 1))
 	f.laneRecord("broken", advisorRecord[:len(advisorRecord)-1])
+	// read strictly (#649): a class the advisor role may not take is none, never its role's
+	f.laneRecord("misclassed", `{"pane_id": "block:mis", "backend": "rex", "role": "advisor", "role_class": "bogus"}`)
 	for label, lane := range map[string]string{
+		"an advisor of an invalid class": "misclassed",
 		"a writer":                       "writer",
 		"a reviewer":                     "review",
 		"a coordinator not owner-facing": "sub-a",

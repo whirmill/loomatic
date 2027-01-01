@@ -131,8 +131,8 @@ esac
  assert.equal(memoryExtension.tools.size,0);
  assert(memoryExtension.handlers.has('session_compact')&&memoryExtension.handlers.has('before_agent_start'));
  assert(!memoryExtension.handlers.has('session_before_compact'),'Memory must never cancel or replace compaction');
- // pi-render only draws: one tool renderer and the UI lifecycle handlers of its prompt and footer; no tools,
- // other handlers, commands, flags, keys or other renderers.
+ // pi-render only draws: one tool renderer, one Markdown transformer (agy-acp's steps, #704) and the UI lifecycle
+ // handlers of its prompt and footer; no tools, other handlers, commands, flags, keys or other renderers.
  // pi-agy-acp (#648) only registers its provider at load: no tools, commands or flags, and only the handlers that
  // keep the provider's state (its compaction gate is scoped to an agy-acp model); it starts no agy until a turn.
  const agyAcp=loader.getExtensions().extensions.find(e=>e.path===path.join(agent,'packages/pi-agy-acp/index.ts'));

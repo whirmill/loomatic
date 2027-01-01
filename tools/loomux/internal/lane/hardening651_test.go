@@ -16,7 +16,7 @@ import (
 
 // boundChain is a review role of a claude and a pi route (a reroute walks to the second) and an ops role of class read
 // with the same two routes.
-const boundChain = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+const boundChain = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\n\n" +
 	"[roles.ops]\nclass = \"read\"\n\n[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
 	"[[roles.ops.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\n"

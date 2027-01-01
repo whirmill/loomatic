@@ -224,12 +224,18 @@ func (r *runs) fabricate(name, state string, age float64, fields ...any) *jsonva
 	return data
 }
 
+// cleanup ends every process the test started before its temporary directory is removed: the panes first (a runner
+// writes the fake's state and the records), then the job groups the records, now settled, name.
 func (r *runs) cleanup() {
-	r.provider.Cleanup()
+	left := r.provider.Cleanup()
+	var groups []int
 	for _, name := range r.names() {
 		if pgid, ok := jsonvalue.Int(r.record(name).Value("job_pgid")); ok && pgid > 0 {
-			syscall.Kill(-int(pgid), syscall.SIGKILL)
+			groups = append(groups, int(pgid))
 		}
+	}
+	if left = append(left, fakes.KillGroups(groups...)...); len(left) > 0 {
+		r.t.Errorf("process groups still running after the cleanup: %v", left)
 	}
 }
 

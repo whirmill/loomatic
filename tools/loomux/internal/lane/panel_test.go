@@ -18,7 +18,8 @@ import (
 // panelChain has two anthropic claude entries, the second flagged (#415), and one more on Pi; one google and one openai
 // subscription entry; and a metered google one, whatever metered says.
 const panelChain = "[billing]\nmetered = \"allow\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\n" +
-	"model = \"google/gemini-4-carbon\"\n\n[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+	"model = \"google/gemini-4-carbon\"\n\n[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+	"[roles.review]\nclass = \"review\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\n\n" +
@@ -449,7 +450,7 @@ func TestAForwardedPanelSeatIsRefusedBeforeAnyEffect(t *testing.T) {
 
 func TestAnEnvelopeNamingAPanelSeatStartsNothingThereOnHerdr(t *testing.T) {
 	f := newForward(t)
-	f.nothingStarted(f.forwardedThere(f.startArgv("--panel-vendor", "anthropic"), map[string]any{"role": "review", "routed": true,
+	f.nothingStarted(f.forwardedThere(f.startArgv("--panel-vendor", "anthropic"), map[string]any{"role": "review", "role_class": "review", "routed": true,
 		"explicit": []any{}, "authors": []any{"google"}}, nil), "the start forwarded from mac names --panel-vendor: a forwarded "+
 		"seat travels in its envelope, never as a flag; nothing was started here")
 }
@@ -493,8 +494,8 @@ func TestAPanelSeatForAWriterLaneTellsItsVendorFromTheLanesModel(t *testing.T) {
 func TestACustomReviewRoleHasPanelSeats(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks := e.logins()
-		table := strings.NewReplacer("role = \"review\"", "role = \"audit\"", "roles.review.", "roles.audit.").Replace(panelChain)
-		e.routing(strings.Replace(table, "[[roles.audit.routes]]", "[roles.audit]\nclass = \"review\"\n\n[[roles.audit.routes]]", 1))
+		e.routing(strings.NewReplacer("role = \"review\"", "role = \"audit\"", "roles.review.", "roles.audit.", "[roles.review]",
+			"[roles.audit]").Replace(panelChain))
 		if code, out, errs := e.run("quota", "mark", "claude/claude-opus-5-5", "--hours", "1"); code != 0 {
 			t.Fatal(out, errs)
 		}

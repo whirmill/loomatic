@@ -12,7 +12,7 @@ import (
 
 const (
 	aliasForwardBilling = "[billing]\nmetered = \"deny\"\n\n[billing.pi_aliases]\nopenai-codex-alt = \"openai-codex\"\n\n"
-	aliasForwardRoutes  = "[roles.review]\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n"
+	aliasForwardRoutes  = "[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n"
 	aliasForwardBare    = "[billing]\nmetered = \"allow\"\n\n"
 )
 
@@ -56,7 +56,7 @@ func TestAForwardedOpenAIOAuthRouteIsDecidedByEachHostsOwnOptIn(t *testing.T) {
 	agent := f.base + "/pi-agent"
 	os.MkdirAll(agent, 0o700)
 	os.WriteFile(agent+"/auth.json", []byte(`{"openai": {"type": "oauth"}}`), 0o600)
-	routes := "[roles.review]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n"
+	routes := "[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n"
 	f.tables("[billing]\nmetered = \"deny\"\npi_oauth_subscriptions = [\"openai\"]\n\n"+routes, "[billing]\nmetered = \"deny\"\n\n"+routes)
 	refused := f.roleStartThere("PI_CODING_AGENT_DIR=" + agent)
 	if refused.code == 0 || !strings.Contains(refused.stderr, "metered route pi openai/gpt-6.2-sol") ||

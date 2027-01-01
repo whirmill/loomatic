@@ -24,7 +24,7 @@ const (
 	overlaySecret = "overlay-fixture-secret-value"
 	privateKey    = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + overlaySecret + "\n-----END OPENSSH PRIVATE KEY-----\n" // gitleaks:allow (synthetic test value)
 	profileText   = "[language]\nuser = \"French\"\n"
-	routingText   = "[roles.writer]\nkind = \"claude\"\neffort = \"high\"\n"
+	routingText   = "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\neffort = \"high\"\n"
 	// A generic direnv helper (paths only) a one-line .envrc calls, and direnv's [global] options.
 	direnvrcText   = "use_tool_config() {\n  export EXAMPLE_TOOL_CONFIG_DIR=\"$HOME/.config/example-tool/$1\"\n}\n"
 	direnvTOMLText = "[global]\nhide_env_diff = true\n"

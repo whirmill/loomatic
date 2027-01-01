@@ -9,11 +9,17 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
+// classVerbsFeature is ClassInterface's feature: a start with a role carries its class as a verb (#649).
+const classVerbsFeature = "class_verbs"
+
 // interfaceFeatures are the features a lane of interface iface gives, each from its own constant.
 func interfaceFeatures(iface int64) []any {
 	features := []any{}
 	if iface >= PanelSeatInterface {
 		features = append(features, panelSeatKey)
+	}
+	if iface >= ClassInterface {
+		features = append(features, classVerbsFeature) // a role's class is a verb on the wire (#649)
 	}
 	return features
 }

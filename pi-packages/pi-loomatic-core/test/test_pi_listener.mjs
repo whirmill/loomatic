@@ -441,11 +441,11 @@ for (const [what, env, mode, runs] of [
 	test(`${what} ${runs ? "runs" : "never runs"} a listener`, async () => {
 		for (const [lane, record] of Object.entries({
 			worker: { role: "builder", role_class: "write" }, advisor: { role: "advisor", role_class: "advise" },
-			sub: { role: "lead", role_class: "coordinator", orchestrate: true },
+			sub: { role: "lead", role_class: "coordinate", orchestrate: true },
 			renamed: { role: "lead", role_class: "lead", orchestrate: true },
-			away: { role: "lead", role_class: "coordinator", orchestrate: true, machine: "box2" },
-			words: { role: "lead", role_class: "coordinator", orchestrate: "true" },
-			classed: { role: "coordinator", role_class: "coordinator" }, torn: "{", empty: null,
+			away: { role: "lead", role_class: "coordinate", orchestrate: true, machine: "box2" },
+			words: { role: "lead", role_class: "coordinate", orchestrate: "true" },
+			classed: { role: "coordinator", role_class: "coordinate" }, torn: "{", empty: null,
 		})) {
 			const meta = path.join(home, ".local/state/lane", lane, ".meta");
 			mkdirSync(meta, { recursive: true });
