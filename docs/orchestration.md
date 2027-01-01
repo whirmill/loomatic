@@ -1172,7 +1172,8 @@ openai-codex-alt = "openai-codex"     # name ^openai-codex-[a-z0-9]+(-[a-z0-9]+)
   scratch copy by `lane route --json` on every host and by `installer/sync verify`; the OpenAI routes move to Pi,
   their entries before the remaining Codex CLI ones (an overlay convention, no table rule). Rollback: revert the
   overlay first, then the binary.
-- #646 (retiring the Codex CLI routes) waits on the owner's pass verdict of the trial on these routes.
+- The trial on these routes ended with Pi for real use; the Codex CLI harness stays supported (owner, 2027-01-01: an
+  adopter may prefer Codex or Antigravity over Pi; #646 and #647 not planned).
 
 **Harness defaults** (installed, overridable): Claude Code `maxEffortLevel: "high"`, fast mode off, `forceLoginMethod:
 "claudeai"`, `fallbackModel: []`, API credential variables blanked; agy `useG1Credits: false`; Codex `forced_login_method
@@ -1660,7 +1661,9 @@ nothing it made there is lost when it closes or reroutes (#407).
   intent's path, else the one its repository there lists for the branch; never the primary checkout), the branch's
   commit and the repository's origin. A worktree another lane there works in, or may (its state cannot be told), is no
   checkout this start left: the answer names no path but who holds it (`held_by`), and a lane with a pointer here in
-  that worktree, on whatever branch, holds it too. This machine writes a left-behind record of it before it drops the pending pointer, and says so:
+  that worktree, on whatever branch, holds it too (its pointer is looked for under the lock that writes the record, so
+  one written meanwhile counts: #695). This machine writes a left-behind record of it before it drops the pending
+  pointer, and says so:
   the branch stays held on that machine, `lane prune` lists it with the intent's id and state, and `lane cleanup <lane>`
   here removes the worktree with a left-behind record's checks; the cleanup also drops, there, that lane's intent of
   that branch and path once the worktree is gone (no other intent). An intent an earlier attempt of the start's walk
@@ -1668,7 +1671,9 @@ nothing it made there is lost when it closes or reroutes (#407).
   an answer from a machine older than #679 (no commit and origin in it), no record is written: the start says why and
   names the `lane cleanup <lane>` to run on that machine. When a later attempt is not confirmed, or the record cannot
   be written, the pending pointer stays and notes the intent, with no record meanwhile: `lane status` writes the record
-  once no lane of that start is there, then drops the pointer; a lane that runs there leaves none.
+  once no lane of that start is there, then drops the pointer; a lane that runs there leaves none. The line `lane status`
+  or `lane close` prints then is of that start's own intent, as its resolution read it, never of a record an older start
+  of the same lane and branch left there (#695).
 
 ### Cutover
 

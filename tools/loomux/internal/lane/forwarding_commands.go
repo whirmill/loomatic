@@ -239,31 +239,38 @@ const (
 	pendingAbsent    = "absent"
 )
 
+// resolution is how a pending start was resolved (pendingConfirmed or pendingAbsent), and its pending pointer as its
+// resolution read it: under the lane's claim, so with what the start noted in it since the caller listed it (#695).
+type resolution struct {
+	outcome string
+	pending *jsonvalue.Object
+}
+
 // ResolvePending asks a pending start's machine, by name, whether the lane of that start runs there (#407): its
 // pointer replaces the pending one (pendingConfirmed), or nothing of it runs there and the pending pointer goes
 // (pendingAbsent); an error, and it stays pending, when the machine does not answer or the start still runs, there
 // or here. It holds the name's claim throughout, so a start of the name still running here (it holds the claim and
 // its in-flight entry while it waits for the target) is never resolved under it.
-func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
+func ResolvePending(lane string, pending *jsonvalue.Object) (resolution, error) {
 	claimed, release, err := LaneClaim(lane)
 	if err != nil {
-		return "", err
+		return resolution{}, err
 	}
 	defer release()
 	if !claimed || Duplicate(lane) {
-		return "", Fail("a start or close of %s still runs here", lane)
+		return resolution{}, Fail("a start or close of %s still runs here", lane)
 	}
 	nonce := jsonvalue.Str(pending.Value("nonce"))
 	current := PendingPointer(lane)
 	if current == nil || !jsonvalue.Eq(current.Value("nonce"), nonce) {
-		// The start that held the claim resolved it meanwhile: its pointer, or nothing.
+		// The start that held the claim resolved it meanwhile: its pointer, or nothing (pending is all there is to tell).
 		if pointer := Pointer(lane); pointer != nil && jsonvalue.Eq(pointer.Value("start_nonce"), nonce) {
-			return pendingConfirmed, nil
+			return resolution{pendingConfirmed, pending}, nil
 		}
 		if current == nil {
-			return pendingAbsent, nil
+			return resolution{pendingAbsent, pending}, nil
 		}
-		return "", Fail("another start of %s replaced its pending pointer meanwhile", lane)
+		return resolution{}, Fail("another start of %s replaced its pending pointer meanwhile", lane)
 	}
 	target := TargetOf(pending)
 	command := NewCommand("status", "--json", "--all")
@@ -271,41 +278,42 @@ func ResolvePending(lane string, pending *jsonvalue.Object) (string, error) {
 	command.Interface = startInterface() // its starts in flight: a target that knows pending starts
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {
-		return "", err
+		return resolution{}, err
 	}
 	if answer.Refused() != "" || answer.Code != 0 {
-		return "", Fail("status on %s failed (exit %d): %s", target.Label, answer.Code, LastError(answer))
+		return resolution{}, Fail("status on %s failed (exit %d): %s", target.Label, answer.Code, LastError(answer))
 	}
 	running, ok := jsonvalue.List(answer.Trailer.Value("in_flight"))
 	if !ok {
-		return "", Fail("%s did not say which starts still run there", target.Label)
+		return resolution{}, Fail("%s did not say which starts still run there", target.Label)
 	}
 	// A start still running there may yet roll back the record it wrote (`starting`): it is confirmed once it ended.
 	for _, item := range running {
 		if jsonvalue.Eq(item, lane) {
-			return "", Fail("a start of %s still runs on %s", lane, target.Label)
+			return resolution{}, Fail("a start of %s still runs on %s", lane, target.Label)
 		}
 	}
 	if identity := StartedHere(answer, lane, nonce); identity != nil {
 		if err := ConfirmPending(lane, target, identity, pending.Str("branch")); err != nil {
-			return "", err
+			return resolution{}, err
 		}
-		return pendingConfirmed, nil
+		return resolution{pendingConfirmed, current}, nil
 	}
 	if intent, ok := current.Value("checkout_intent").(*jsonvalue.Object); ok { // what its start kept there, not recorded yet (#679)
 		if _, err := LeaveIntent(lane, current, intent); err != nil {
-			return "", Fail("the left-behind record of the worktree its start kept on %s could not be written (%s)",
+			return resolution{}, Fail("the left-behind record of the worktree its start kept on %s could not be written (%s)",
 				target.Label, osErrorText(err))
 		}
 	}
 	DropPending(lane, nonce) // no lane there, or another start's: this start made none
-	return pendingAbsent, nil
+	return resolution{pendingAbsent, current}, nil
 }
 
 // resolvedText is a pending start's outcome, one line.
-func resolvedText(lane string, pending *jsonvalue.Object, outcome string) string {
+func resolvedText(lane string, found resolution) string {
+	pending := found.pending
 	machine := jsonvalue.Str(pending.Value("machine"))
-	if outcome == pendingConfirmed {
+	if found.outcome == pendingConfirmed {
 		return fmt.Sprintf("%s: its start forwarded to %s is confirmed: it runs there, and its pointer is written", lane,
 			machine)
 	}
@@ -331,12 +339,12 @@ func resolvePendings(coordinators, quiet map[string]bool) []string {
 		if coordinators != nil && !coordinators[pane] || quiet[pane] {
 			continue
 		}
-		outcome, err := ResolvePending(row.Lane, row.Record)
+		found, err := ResolvePending(row.Lane, row.Record)
 		if err != nil {
 			lines = append(lines, fmt.Sprintf("%s; still pending: %s", PendingText(row.Lane, row.Record), errText(err)))
 			continue
 		}
-		lines = append(lines, resolvedText(row.Lane, row.Record, outcome))
+		lines = append(lines, resolvedText(row.Lane, found))
 	}
 	return lines
 }
